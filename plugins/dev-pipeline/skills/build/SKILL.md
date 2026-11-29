@@ -48,8 +48,10 @@ This path does not do the steps that the scheduler does after its build:
    written into that row. Write
    the new resolution, set the provenance to `user-answered`, and end the cell with
    `Changed in build: <reason>`. A steer that makes a material decision no row covers becomes a
-   new row, provenance `user-answered`, that ends with `Added in build: <reason>`. Commit either
-   edit with the code. Never leave it in chat.
+   new row, provenance `user-answered`, that ends with `Added in build: <reason>`. Under the
+   ledger's `Options weighed:` list, write a `- D-n:` bullet naming the options weighed for each
+   row you add, and replace the bullet of each row you change. Commit either edit with the code.
+   Never leave it in chat.
    When such a row departs from the ticket text, put `Departs from AC-n: <original text>.` or
    `Departs from the ticket's <part>: <original text>.` before its closing `Changed in build:` or
    `Added in build:` sentence. Then amend the ticket in this session, as the intake Receipt does:

@@ -241,7 +241,9 @@ case "$plan" in
                    echo 'accepted: raw SQL' > .claude/second-shift/review-context.md; echo '{}' > .claude/second-shift.config.json   # added policy files,
                    for a in orders-reviewer billing-reviewer unlisted; do echo "$a" > ".claude/agents/$a.md"; done   # and three agents, one a bare reviewers.add[] name
                    git add -f .claude/second-shift .claude/second-shift.config.json .claude/agents; push; openpr ;;   # forced: the fixture gitignores .claude/
-  build-pr-add-row) printf '| D-2 | added by the build | x | user-delegated |\n' >> "$(git ls-files 'docs/plans/*-decisions.md')"; push; openpr ;;   # a row only the head carries
+  build-pr-add-row) awk '{print} /^\| D-[0-9]+ \| .* \| user-answered \| intent \|$/ && !done {print "| D-2 | added by the build | x | user-delegated | intent |"; done = 1}' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;   # a row only the head carries, with no bullet
+  build-push-add-bullet) id=$(sed -n 's/^| \(D-[0-9]*\) | added by the build | .*/\1/p' "$rec")   # the bullet the row build-pr-add-row added owes
+                   awk -v b="- $id: (a) x; (b) y. Chosen (user-delegated): (a) because the fixture says so." '{print} /^- D-[0-9]+: / && !done {print b; done = 1}' "$rec" > r.tmp && mv r.tmp "$rec"; push ;;
   build-pr-rm-record) git rm -q "$(git ls-files 'docs/plans/*-decisions.md')"; push; openpr ;;   # no record at the head to check a verdict against
   build-edit-session-files) # every kind of file the review session loads from the head, and three it does not
     for f in .claude/agents/a.md .claude/commands/c.md .claude/hooks/h.sh .claude/output-styles/o.md .claude/rules/r.md .claude/settings.json .claude/settings.local.json .claude/skills/s/SKILL.md .mcp.json CLAUDE.md src/CLAUDE.local.md \
@@ -260,6 +262,7 @@ case "$plan" in
   build-pr-add-ac-no-row) # the same AC-9 added at the head with no ledger row to decide it — a build inventing an AC
                    awk '{ print } $0 == "AC-8: the scheduler runs the coverage check" { print "AC-9: the restored guard refuses an over-size layout" }' "$rec" \
                      | sed 's/^ACs: AC-1 AC-2 AC-8$/ACs: AC-1 AC-2 AC-8 AC-9/' > r.tmp && mv r.tmp "$rec"; push; openpr ;;
+  build-pr-fix-acs) awk '/^AC-[0-9]+: / && !done { split($0, a, ":"); print "ACs: " a[1]; print ""; done = 1 } { print }' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;   # the head's Test intent gains the 'ACs:' line the first commit lacks
   build-pr-two-acs) # a build slip in the head's record — a second 'ACs:' line under Test intent; the record at FIRST is untouched
                    awk '{ print } /^ACs: / { print }' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
   build-pr-mark-covered) # a build that tries to mark the coverage check passed — it exempts AC-8 in the head's

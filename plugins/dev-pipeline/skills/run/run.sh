@@ -81,8 +81,8 @@
 #         the PR body's 'Record baseline:' line could not be moved to the new record commit)
 #       2 usage-* (the argv), env-* (the environment; most fire before anything is spawned, but
 #         env-not-ready, env-worktree*, env-remote-unreadable, env-tracker-unreadable, env-shallow-history,
-#         env-smoke-unconfigured and env-state-dir can fire after a paid session; env-receipt-lint-unavailable: no
-#         trusted lint for the receipt), claimed-elsewhere
+#         env-smoke-unconfigured, env-state-dir and env-receipt-lint-unavailable can fire after a paid session;
+#         env-receipt-lint-unavailable: no trusted lint for the record), claimed-elsewhere
 #       3 RESUMABLE — not-queued, env-no-record, env-receipt-invalid: pay off intake and re-launch the same command
 #       4 budget spent — rounds-spent, checks-red-spent, cost-spent
 #       5 review-unbound — no verdict usable against the current head, after one re-spawn (a verdict
@@ -549,8 +549,8 @@ resolve_intake_lint() {
   INTAKE_LINT="$root/skills/plan-interview/tools/ledger-lint.sh"
   [ -f "$INTAKE_LINT" ] || { LINT_WHY="$from names $root, which has no skills/plan-interview/tools/ledger-lint.sh"; return 1; }
 }
-receipt_version() { # the highest `Receipt: v<N>` line in the receipt; none is v1 (the lint itself refuses two, or a misplaced one)
-  local v; v="$(sed -n 's/^[Rr][Ee][Cc][Ee][Ii][Pp][Tt]:[[:space:]]*v\([0-9][0-9]*\).*$/\1/p' "$RECORD" | sort -n | tail -n 1)"
+receipt_version() { # receipt_version < record -> its highest `Receipt: v<N>` line; none is v1 (the lint itself refuses two, or a misplaced one)
+  local v; v="$(sed -n 's/^[Rr][Ee][Cc][Ee][Ii][Pp][Tt]:[[:space:]]*v\([0-9][0-9]*\).*$/\1/p' | sort -n | tail -n 1)"
   printf '%s' "$((10#${v:-1}))"
 }
 # what the record's readers key on, all of them line-anchored: each line's text and whether it is indented. Cell padding, table
@@ -1159,7 +1159,7 @@ REPLY
     if [ "$BOT_OK" -eq 1 ]; then echo "Here the bot wrapper's status is ok: post each reply with '$GH pr comment <pr> --body-file <a file you wrote with Write>'."
     else echo "Here the bot is off: post each reply with 'gh pr comment <pr> --body-file <a file you wrote with Write>'."; fi
   fi
-  echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution and set the provenance to user-delegated. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
+  echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution and set the provenance to user-delegated. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, replace its bullet. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
   local asks; asks="$(pause_regions)"
   if [ -n "$asks" ]; then
     echo; echo "The record's '## Open Regions' table marks these regions pause-and-ask:"; echo "- ${asks//$'\n'/$'\n'- }"
@@ -1539,6 +1539,20 @@ sync_to_remote() { # after a collected build: the worktree at the pushed head, w
   HEAD_SHA="$(git -C "$WT" rev-parse --verify "refs/remotes/origin/$BRANCH" 2>/dev/null)" || terminal env-remote-unreadable "origin/$BRANCH does not resolve after the fetch"
   [ "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" = "$HEAD_SHA" ] || terminal env-worktree-diverged "$WT is not at origin/$BRANCH ($HEAD_SHA) after the fast-forward"
 }
+head_record_lint() { # head_record_lint <attempt> -> 0 clean, 1 red (the log is the next build's findings); a lint that gives no verdict is terminal
+  # a head with no record is the verdict check's (verdict-uncheckable). The lint refuses a process substitution, so the
+  # record is a file in $STATE
+  git -C "$WT" cat-file -e "$HEAD_SHA:$RECORD_REL" 2>/dev/null || return 0
+  local rec="$STATE/head-record-$1.md" log="$STATE/record-lint-$1.log" out rc
+  record_at_head > "$rec" || terminal env-worktree "cannot read the record at $HEAD_SHA:$RECORD_REL"
+  out="$(bash "$INTAKE_LINT" --receipt "$rec" 2>&1)"; rc=$?
+  case "$rc" in
+    0) say "record lint: the record at $HEAD_SHA lints clean"; return 0 ;;
+    1) printf 'The record at the pushed head (%s, %s) fails ledger-lint.sh --receipt. Fix these in %s:\n%s\n' "$HEAD_SHA" "$RECORD_REL" "$RECORD_REL" "$out" > "$log"
+       say "record lint: the record at $HEAD_SHA fails ledger-lint.sh --receipt ($log)"; return 1 ;;
+    *) terminal env-receipt-lint-unavailable "$INTAKE_LINT --receipt exited $rc on the record at $HEAD_SHA, which is no verdict on it: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)" ;;
+  esac
+}
 premise_holds() { # rows J2, J4-J8: re-asked before every build spawn; a predicate that cannot be evaluated is not one that passed
   local st base_now overlap
   st="$(issue_state)"; [ -n "$st" ] || terminal staleness-unreadable "could not read #$ISSUE from the tracker mid-run"
@@ -1845,17 +1859,18 @@ bad_lane="$(lanes_malformed)"; [ -z "$bad_lane" ] || terminal env-config-lanes "
 if [ "$RECORD_SOURCE" = receipt ] && ! design_declared; then
   terminal env-design-undeclared "design.provider is configured but the record's design section ('## Design frames' or '## Design') neither carries RS rows nor a 'Design: none — <reason>' line — a UI ticket cannot skip the render silently"
 fi
-# a receipt from disk is linted before the claim; a committed record was linted when it was a receipt and is not
-# re-linted. The lint's rc 1 is the receipt's fault (resumable); anything else, or a lint that knows fewer receipt
-# versions than the receipt carries, is a lint this run cannot trust
+# the lint is resolved and its versions checked on both record paths before the claim, because every reviewed head is
+# linted with it (head_record_lint); the version is the committed record's when there is one. Only a receipt from disk
+# is linted here. Its rc 1 is the receipt's fault (resumable); any other rc, or a lint that knows fewer receipt versions
+# than the record carries, is a lint this run cannot trust
+resolve_intake_lint || terminal env-receipt-lint-unavailable "cannot lint the receipt: $LINT_WHY — install or enable intake-toolkit (or set SECOND_SHIFT_INTAKE_TOOLKIT_ROOT), then re-launch"
+if [ "$RECORD_SOURCE" = committed ]; then receipt_v="$(record_at_pushed_tip | receipt_version)"; else receipt_v="$(receipt_version < "$RECORD")"; fi
+lint_knows="$(bash "$INTAKE_LINT" --receipt-version 2>/dev/null)"; lint_rc=$?
+if [ "$lint_rc" -ne 0 ] || ! [[ "$lint_knows" =~ ^[0-9]+$ ]]; then
+  terminal env-receipt-lint-unavailable "$INTAKE_LINT --receipt-version exited $lint_rc printing '$(printf '%s' "$lint_knows" | tr '\n' ' ' | cut -c1-100)' — an intake-toolkit that predates receipt versions; update it, then re-launch"
+fi
+[ "$lint_knows" -ge "$receipt_v" ] || terminal env-receipt-lint-unavailable "the receipt is v$receipt_v but $INTAKE_LINT knows receipts up to v$lint_knows — it cannot check the sections a v$receipt_v receipt carries; update intake-toolkit, then re-launch"
 if [ "$RECORD_SOURCE" = receipt ]; then
-  resolve_intake_lint || terminal env-receipt-lint-unavailable "cannot lint the receipt: $LINT_WHY — install or enable intake-toolkit (or set SECOND_SHIFT_INTAKE_TOOLKIT_ROOT), then re-launch"
-  receipt_v="$(receipt_version)"
-  lint_knows="$(bash "$INTAKE_LINT" --receipt-version 2>/dev/null)"; lint_rc=$?
-  if [ "$lint_rc" -ne 0 ] || ! [[ "$lint_knows" =~ ^[0-9]+$ ]]; then
-    terminal env-receipt-lint-unavailable "$INTAKE_LINT --receipt-version exited $lint_rc printing '$(printf '%s' "$lint_knows" | tr '\n' ' ' | cut -c1-100)' — an intake-toolkit that predates receipt versions; update it, then re-launch"
-  fi
-  [ "$lint_knows" -ge "$receipt_v" ] || terminal env-receipt-lint-unavailable "the receipt is v$receipt_v but $INTAKE_LINT knows receipts up to v$lint_knows — it cannot check the sections a v$receipt_v receipt carries; update intake-toolkit, then re-launch"
   lint_err="$(bash "$INTAKE_LINT" --receipt "$RECORD" 2>&1 >/dev/null)"; lint_rc=$?
   case "$lint_rc" in
     0) say "receipt: v$receipt_v, lints clean ($INTAKE_LINT)" ;;
@@ -2137,6 +2152,7 @@ while :; do
     RA="$A"; [ "$review_tries" -eq 0 ] || RA="$A-retry$review_tries"
     if [ "$NEED_CHECKS" -eq 1 ]; then
       sync_to_remote
+      head_record_lint "$RA" || { red_attempt "record lint" "$STATE/record-lint-$RA.log"; continue; }
       CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$FIRST" HEAD 2>/dev/null)" || terminal env-worktree "cannot diff $FIRST..HEAD in $WT — a diff that cannot be read must not skip every when-scoped lane"
       run_checks "$RA" || { red_attempt checks "$STATE/checks-$RA.log"; continue; }
       plan_coverage "$RA"; pcrc=$?   # after the checks, before the smoke; not-applicable goes on

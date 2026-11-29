@@ -291,8 +291,9 @@ fixture_v4 pc5 $'\n## Test intent\n\nACs: none — the ticket has no AC block\n'
 expect approved "(pc5) 'ACs: none'"
 grep -q 'plan coverage: not-applicable — the ticket has no AC block' <<<"$OUT" && ! grep -q 'plan coverage: exit 0' <<<"$OUT" \
   && ok "(pc5) AC-4: no AC block is reported not-applicable, distinct from a pass" || bad "(pc5) $(grep 'plan ' <<<"$OUT" | tr '\n' '|')"
-# (pc6) a committed record (never re-linted) whose Test intent has no 'ACs:' line cannot be checked: a human's stop, exit 1
-fixture_v4 pc6 $'\n## Test intent\n\nAC-1: a duplicate import answers 409\n'; commit_record; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+# (pc6) a committed record whose Test intent has no 'ACs:' line cannot be checked: a human's stop, exit 1. The build adds
+# the line at the head, so the head lint passes; the record at FIRST still has none
+fixture_v4 pc6 $'\n## Test intent\n\nAC-1: a duplicate import answers 409\n'; commit_record; printf 'build-pr-fix-acs\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect plan-coverage-uncheckable "(pc6) a record whose Test intent carries no AC set"
 [ "$RC" -eq 1 ] && grep -q "carries 0 'ACs:' lines" <<<"$OUT" && ok "(pc6) exits 1, naming why" || bad "(pc6) rc=$RC $(grep 'terminal:' <<<"$OUT")"
 
@@ -308,11 +309,59 @@ fixture_v4 pc7b; printf '%s\n' "$PLAN_OK" '- [ ] 1.3 the guard (src/guard.spec.t
 RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(pc7) [#1085] an AC only the head defines, with no operator row"
 grep -q 'plan-coverage: RED: task 1.3 tags AC-9, which only the record at the head defines' "$(SD)/plan-coverage-1.1.log" \
   && ok "(pc7) the red names the head-only AC and the missing operator row" || bad "(pc7b) log=$(tr '\n' '|' 2>/dev/null < "$(SD)/plan-coverage-1.1.log")"
-# a head record whose Test intent no longer parses is the build's to fix: a red attempt naming it, never a stop for a human
+# a head record whose Test intent no longer parses is the build's to fix: a red attempt naming it, never a stop for a human.
+# The head lint, which runs before the coverage, is the one that names it
 fixture_v4 pc7c; printf '%s\n' "$PLAN_OK" > "$FAKE_GH/plan-1.md"; printf 'build-pr-two-acs\n' > "$FAKE_CLAUDE_PLAN"
 RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(pc7) [#1085] a head record with two 'ACs:' lines"
-grep -q "plan-coverage: RED: the head record's Test intent carries 2 'ACs:' lines" "$(SD)/plan-coverage-1.1.log" \
-  && ok "(pc7) an unparseable Test intent at the head is a red attempt, named" || bad "(pc7c) $(grep -E 'plan |terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/plan-coverage-1.1.log")"
+grep -q "Test intent carries 2 'ACs:' lines" "$(SD)/record-lint-1.1.log" \
+  && ok "(pc7) an unparseable Test intent at the head is a red attempt, named" || bad "(pc7c) $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
+
+# (hl) the record at every pushed head is linted with the launch's lint before the checks. The receipt is the fixture
+# moved to v6: a Test intent with no AC block, and the Options weighed bullet its one user-answered row owes
+fixture_v6() { # fixture_v6 <case>
+  fixture "$1" "- true" $'\n## Test intent\n\nACs: none — the fixture ticket has no AC block\n'
+  awk '/^Receipt: v3$/ {print "Receipt: v6"; next} {print}
+       /^\| D-[0-9]+ \| .* \| user-answered \| intent \|$/ {split($0, c, "|"); id = c[2]; gsub(/ /, "", id); print ""; print "Options weighed:"; print ""; print "- " id ": (a) a; (b) b. The operator (user-answered) chose (a) because the fixture says so."}' \
+    "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/r.tmp" && mv "$d/r.tmp" "$d/main/.claude/pipeline-state/42-ledger.md"
+}
+# (hl1) a build that adds a user-delegated intent row with no bullet: the head lint is red before any check or review,
+# on the checks-red counter, and its violation is the log
+HL_OWES="D-[0-9]+ row: an intent row with provenance 'user-delegated' owes a '- D-[0-9]+:' bullet"
+fixture_v6 hl1; printf 'build-pr-add-row\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
+expect checks-red-spent "(hl1) an unbulleted user-delegated row at the head on the last checks-red attempt"
+grep -q 'receipt: v6, lints clean' <<<"$OUT" && grep -q 'terminal: checks-red-spent — record lint red 1 times' <<<"$OUT" \
+  && grep -qE "$HL_OWES" "$(SD)/record-lint-1.1.log" \
+  && [ "$(cat "$FAKE_GH/calls")" = 1 ] && ! grep -q '^ok: ' "$(SD)/checks-1.1.log" 2>/dev/null \
+  && ok "(hl1) the head lint names the row, spends the attempt, and no check or review ran" || bad "(hl1) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
+# (hl2) the next build reads the violation and adds the bullet: the head lints clean and the run goes on to its review
+fixture_v6 hl2; printf 'build-pr-add-row\nbuild-push-add-bullet\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(hl2) a head-lint red, then a build that writes the bullet"
+grep -q 'record lint red — the findings are the log; another BUILD attempt of round 1' <<<"$OUT" \
+  && grep -qE "$HL_OWES" <<<"$(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt")" \
+  && grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
+  && ok "(hl2) the next build is handed the lint's violation, and its head lints clean" || bad "(hl2) $(grep -E 'record lint' <<<"$OUT" | tr '\n' '|') prompt-2: $(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt" | tr '\n' '|' | cut -c1-400)"
+# (hl3) a resume of a committed record resolves the lint before the claim: with none to resolve, or one that knows
+# fewer versions than the committed record, it ends env-receipt-lint-unavailable with nothing spawned. The receipt on
+# disk is gone, so the version can only come from the committed record
+hl_resume() { # hl_resume <case> <toolkit root> <detail fragment>
+  fixture_v6 "$1"; printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 1; expect rounds-spent "($1) first run commits the v6 record"
+  rm -f "$d/main/.claude/pipeline-state/42-ledger.md"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
+  SECOND_SHIFT_INTAKE_TOOLKIT_ROOT="$2" run_case "$d" --resume; expect env-receipt-lint-unavailable "($1) --resume"
+  [ "$RC" -eq 2 ] && grep -qF -- "$3" <<<"$OUT" && [ ! -s "$FAKE_GH/calls" ] && [ "$(tr '\n' ' ' < "$FAKE_GH/labels")" = "in-progress opus " ] \
+    && ok "($1) exits 2 before the claim, nothing spawned, naming why" || bad "($1) rc=$RC calls=$(cat "$FAKE_GH/calls") $(grep -E 'record:|terminal:' <<<"$OUT" | tr '\n' '|')"
+}
+# shellcheck disable=SC2016  # the stub bodies expand in the stub, not here
+{
+hl_resume hl3 "$T/no-such-toolkit" "SECOND_SHIFT_INTAKE_TOOLKIT_ROOT names $T/no-such-toolkit, which has no skills/plan-interview/tools/ledger-lint.sh"
+hl_resume hl3b "$(stub_lint v5 '[ "$1" = --receipt-version ] && { echo 5; exit 0; }; exit 0')" 'the receipt is v6 but'
+}
+# (hl4) a head lint that answers neither 0 nor 1 is no verdict: the run ends env-receipt-lint-unavailable, never a review
+fixture_v6 hl4; commit_record; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"
+# shellcheck disable=SC2016  # the stub body expands in the stub, not here
+SECOND_SHIFT_INTAKE_TOOLKIT_ROOT="$(stub_lint rc3 '[ "$1" = --receipt-version ] && { echo 6; exit 0; }; echo "lint crashed" >&2; exit 3')" run_case "$d"
+expect env-receipt-lint-unavailable "(hl4) a head lint that exits 3"
+[ "$RC" -eq 2 ] && grep -q -- '--receipt exited 3 on the record at [0-9a-f]*, which is no verdict on it: lint crashed' <<<"$OUT" && [ "$(cat "$FAKE_GH/calls")" = 1 ] \
+  && ok "(hl4) exits 2 after the build, naming the rc, with no review spawned" || bad "(hl4) rc=$RC calls=$(cat "$FAKE_GH/calls") $(grep 'terminal:' <<<"$OUT")"
 
 # (fw) #1040: after the checks and the coverage pass, the scheduler applies the head's tagged test files onto the record
 # commit's tree and runs each through its configured runner — every one must fail there. The record's four forms: AC-1 a

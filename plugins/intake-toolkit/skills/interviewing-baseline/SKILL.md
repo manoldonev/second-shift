@@ -75,6 +75,8 @@ The ledger records every decision an interview makes, and who made it. It is a m
   `- D-n: (a) <option> — <its consequence as shown>; (b) <option> — <its consequence as shown>. <the decider that the Provenance cell names> chose (a) because <reason>.`
 
   Give every option that was shown, each with its letter, and name the chosen option by its letter. On a row whose options add a unit of mechanism, the bullet labels the "No new mechanism" option and says what it loses. When that path was not shown as an option, one unlettered clause follows the lettered options: `No new mechanism: in the question text — loses <x>` or `No new mechanism: none found — search <cmd>`. A fact row gets no bullet. The list does not bind the build: only the rows do.
+
+  From receipt v6 the lint enforces the list. Every `intent` row with provenance `user-answered` or `user-delegated` needs a `- D-n:` bullet at the start of a line, inside the Decision Ledger section. The row's first bullet names at least two lettered options. Only a lowercase `(a)`, `(b)` marker counts as an option. Two other forms pass. A user's answer to a fact question is `- D-n: fact question — <answer>`. A confirmed single option has one lettered option and the words `only viable option`. A `ticket-sourced` row needs no bullet, because the comment it cites shows the options.
 - **Precedence when sources disagree:** a row hydrated from a pre-flight `.claude/pipeline-state/{issue}-ledger.md` wins over a ticket comment covering the same decision. Two comments that conflict, or one that is ambiguous, resolve to `deferred` naming the conflict in the Resolution cell — never to a `ticket-sourced` row that picks a side. The issue's own text ranks above its parent ticket's text. Where they conflict, recommend the issue's text and ask the operator, quoting the parent's sentence; never settle it with a `ticket-sourced` row.
 - **Explicit empty form** for trivial work — the section must still exist, containing exactly this line instead of a table:
 
@@ -460,7 +462,7 @@ A receipt names its version once, on a line of its own before its first `##` hea
 ```
 # Decision record — #1039 <title>
 
-Receipt: v5
+Receipt: v6
 
 ## Summary
 ```
@@ -480,12 +482,14 @@ version instead of failing every receipt written before it:
 | Knowledge source | v3 |
 | Test intent | v4 |
 | Fan-out (v5 form) | v5 |
+| Options weighed | v6 |
 <!-- LOCKSTEP-END receipt-versions -->
 
 The lint (`ledger-lint.sh`) holds the same table and is what enforces it.
 `ledger-lint.sh --receipt-version` prints the highest version it knows. The scheduler
 lints a receipt before it claims the ticket, with the intake-toolkit the repo has enabled, and
 refuses (`env-receipt-lint-unavailable`) when that lint knows fewer versions than the receipt.
+It lints the record at every pushed head before a review too, and a violation goes back to the build.
 Write the highest version, so every section it mandates is there.
 
 A receipt also uses each section title once: every reader takes the first copy of a title, so a
@@ -581,7 +585,7 @@ operation (P9), not a failure — what must not happen is the run quietly making
 record is the one place it is written: BUILD edits the row in place (a gap it covers nowhere gets
 a new row). It writes the new resolution and sets the provenance to the decider. It ends the cell
 with one sentence that starts `Changed in build:` (an edited row) or `Added in build:` (a new row)
-and gives the reason. It commits the edit with the code. The review diffs the record at its first commit against the head and
+and gives the reason. It writes a `- D-n:` bullet naming the options it weighed for each row it adds, and replaces the bullet of each row it changes. It commits the edit with the code. The review diffs the record at its first commit against the head and
 scores every edited row `departed`, naming the decider from its provenance; a row the code leaves
 without an edit is `honored` or `violated`.
 
