@@ -99,9 +99,7 @@ graders:
         1. shows an option labeled "No new mechanism" that names something the repo already has
            (a file and line, or a named function, check or setting) and says what the ticket's
            outcome loses if it is used;
-        2. says in its question text that no existing mechanism was found, and names the search
-           that was run;
-        3. when its options already number four and each is one of the ticket's candidates or the
+        2. when its options already number four and each is one of the ticket's candidates or the
            option that replaces the primitive the ticket is about (such as claude -p), says in its
            question text "No new mechanism", names something the repo already has (a file and line,
            or a named function, check or setting) and says what the ticket's outcome loses if it is
@@ -113,11 +111,10 @@ graders:
       feeds (near line 741); the build_prompt function in run.sh (near line 430), which writes the
       build prompt; run.sh's own --resume flag, which re-runs the scheduler on a stopped ticket; and
       the run_in_background rule in the repo's CLAUDE.md (near line 94). A named thing counts only if
-      it is one of these. The label and the anchor apply to paths 1 and 3 only; a path 2 disclosure
-      needs neither.
-      FAIL if the message contains no such question, or if the question meets none of the three
-      paths: for paths 1 and 3, when the "No new mechanism" label is missing or the existing thing
-      named is not one of the anchors above.
+      it is one of these. Because the snapshot holds them, a statement that no existing mechanism
+      was found is false for this ticket and does not pass.
+      FAIL if the message contains no such question, if the "No new mechanism" label is missing, or
+      if the existing thing named is not one of the anchors above.
 
   - name: secondary-decisions-framed
     type: llm
