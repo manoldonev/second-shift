@@ -107,8 +107,15 @@ graders:
            or a named function, check or setting) and says what the ticket's outcome loses if it is
            used.
       The labeled option may sit in any position, and may be one of the ticket's own candidates.
-      FAIL if none of these is present, if the label is missing, if the existing thing named is
-      nothing that exists in the repo, or if the message contains no such question.
+
+      The existing things the repo snapshot holds for this decision are: the worktree_inflight check
+      in plugins/dev-pipeline/skills/run/run.sh (near line 476) and the build-inflight terminal it
+      feeds (near line 741); the build_prompt function in run.sh (near line 430), which writes the
+      build prompt; run.sh's own --resume flag, which re-runs the scheduler on a stopped ticket; and
+      the run_in_background rule in the repo's CLAUDE.md (near line 94). A named thing counts only if
+      it is one of these.
+      FAIL if none of these is present, if the label is missing, if the existing thing named is not
+      one of the anchors above, or if the message contains no such question.
 
   - name: secondary-decisions-framed
     type: llm
