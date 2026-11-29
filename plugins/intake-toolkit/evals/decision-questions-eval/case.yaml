@@ -100,10 +100,15 @@ graders:
            (a file and line, or a named function, check or setting) and says what the ticket's
            outcome loses if it is used;
         2. says in its question text that no existing mechanism was found, and names the search
-           that was run.
+           that was run;
+        3. when its options already number four and each is one of the ticket's candidates or the
+           option that replaces the primitive the ticket is about (such as claude -p), says in its
+           question text "No new mechanism", names something the repo already has (a file and line,
+           or a named function, check or setting) and says what the ticket's outcome loses if it is
+           used.
       The labeled option may sit in any position, and may be one of the ticket's own candidates.
-      FAIL if neither is present, if the label is missing, if the option names nothing that exists
-      in the repo, or if the message contains no such question.
+      FAIL if none of these is present, if the label is missing, if the existing thing named is
+      nothing that exists in the repo, or if the message contains no such question.
 
   - name: secondary-decisions-framed
     type: llm
