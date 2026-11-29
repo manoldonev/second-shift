@@ -5,7 +5,7 @@
 # skills/run/run-joined-selftest.sh.
 #
 # INVARIANTS GUARDED: a review-lead report in the lane grammar is joined by the verdict rules: a plain blocker within 3
-# lines of a lane blocker tags it [lane+blind]; any other plain blocker or note is added as [blind] with the next free
+# lines of a lane blocker tags it [lane+blind], one within 3 lines of a lane note tags that note [blind: blocker]; any other plain blocker or note is added as [blind] with the next free
 # id and flips an approve; one near a lane finding is not listed again; an added note keeps within the checker's
 # four-line limit. Both formats end with one visible
 # `lane vs blind:` line and the hidden machine line, and write no fold, pair list, session line or blind draft; the
@@ -127,10 +127,11 @@ OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain-note.md" --format report)"
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/b.ts:5 — the loop is quadratic' > "$T/plain-on-note.md"
 sed 's/— slow$/— slow, as the plain review also says/' "$T/lead.md" > "$T/lead-cites.md"
 OUT="$(bash "$TOOL" "$T/lead-cites.md" "$T/plain-on-note.md" --format report)"
-grep -qxF -- '- [blocker] B2 [blind] src/b.ts:5 — the loop is quadratic' <<<"$OUT" \
-  && jq -e '.m_n_b == 1 and .plain_only == 1 and .lane_cites_plain == 1' <<<"$(devjs "$OUT")" >/dev/null \
+! grep -q 'the loop is quadratic' <<<"$OUT" && [ "$(findings "$OUT" | grep -c '^- \[')" -eq 2 ] \
+  && grep -qxF -- '- [note] N1 [blind: blocker] [Performance] src/b.ts:5 — slow, as the plain review also says' <<<"$OUT" \
+  && jq -e '.m_n_b == 1 and .plain_only == 0 and .lane_cites_plain == 1' <<<"$(devjs "$OUT")" >/dev/null \
   && grep -qxF 'lane vs blind: 0 agreed, 1 rated differently, 1 lane alone, 0 blind alone' <<<"$OUT" \
-  && ok "(r14) a plain blocker the lane rated a note is still added; the line counts it as rated differently" || bad "(r14) $(devjs "$OUT")"
+  && ok "(r14) a plain blocker at a lane note's site tags that note [blind: blocker] and is not listed again; the line counts it as rated differently" || bad "(r14) $(devjs "$OUT")"
 
 printf '%s\n' 'verdict: approve' '## Findings' '- [note] N0 src/a.ts:1 — ticket-unavailable — getJiraIssue could not fetch GH-42' > "$T/plain-noticket.md"
 OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain-noticket.md" --format report --ticket true)"

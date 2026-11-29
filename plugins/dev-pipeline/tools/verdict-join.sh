@@ -10,7 +10,9 @@
 # rules; the format changes only the machine line's "format" and the wording of the Notes line when plain is missing.
 #
 # Every finding gates, so the body takes plain's blockers and notes. A plain blocker at the file of a lane blocker,
-# within 3 lines of it, is that blocker, tagged [lane+blind]. Any other is added after the lane's blockers as [blind],
+# within 3 lines of it, is that blocker, tagged [lane+blind]. One within 3 lines of a lane note is that note, tagged
+# [blind: blocker], and is not listed again: both gate, so the tag shows the split without a second finding. Any other
+# is added after the lane's blockers as [blind],
 # numbered after the lane's highest B id. A plain note within 3 lines of any lane finding is that finding and is not
 # listed again. A plain note within 3 lines of the site that starts a line of the lane's `## Notes` that quotes a
 # decision is left out: the lane put a decision the operator made there, and plain never sees the record. A Notes line
@@ -115,7 +117,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v ticket="$ticket" 
     return c
   }
   function postedas(i) { if (i <= np) return pmatch[i] ? "" : newid[i]; return qnewid[i - np] }
-  function addl(c, lab, t) { nl++; lcls[nl] = c; llab[nl] = lab; lloc[nl] = loc(t); lfull[nl] = t; cur = nl; return nl }
+  function addl(c, lab, t) { nl++; lcls[nl] = c; llab[nl] = lab; lloc[nl] = loc(t); lfull[nl] = t; lline[nl] = n; cur = nl; return nl }
   function dismissed(t,   p) { p = index(t, DASH); return t ~ /^(Dismissed|Suppressed)\./ || (p && substr(t, p + DL) ~ /^(Dismissed|Suppressed)\./) }
   function word(c) { return c == "b" ? "blocker" : c == "n" ? "note" : "dismissed" }
   function row(j, i,   k) {
@@ -235,7 +237,11 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v ticket="$ticket" 
   }
   END {
     for (k = 1; k <= np; k++) for (b = 1; b <= nb; b++) if (near(ploc[k], bloc[b])) { pmatch[k] = b; agreed[bline[b]] = 1; if (!bagreed[b]) na++; bagreed[b] = 1; break }
-    for (k = 1; k <= np; k++) if (!pmatch[k]) { if (!onchanged(ploc[k])) { nunch++; continue }; nadd++; newid[k] = "B" (maxb + nadd) }
+    for (k = 1; k <= np; k++) if (!pmatch[k]) {
+      for (j = 1; j <= nl; j++) if (lcls[j] == "n" && near(ploc[k], lloc[j])) break
+      if (j <= nl) { ntag[lline[j]] = 1; continue }
+      if (!onchanged(ploc[k])) { nunch++; continue }; nadd++; newid[k] = "B" (maxb + nadd)
+    }
     for (k = 1; k <= nq; k++) {
       for (j = 1; j <= nl; j++) if (near(qloc[k], lloc[j])) break
       if (j <= nl) continue
@@ -262,6 +268,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v ticket="$ticket" 
       if (sec == "## Findings") {
         if ((s == "None." || s ~ /^None open\. [0-9]+ resolved, listed in ## Notes\.$/) && nadd + naddn > 0) continue
         if (s ~ /^- \[note\] /) added()
+        if (i in ntag) { match(s, /^- \[note\] ([BNH][0-9]+ )?/); print substr(s, 1, RLENGTH) "[blind: blocker] " substr(s, RLENGTH + 1); continue }
         if (i in agreed) { match(s, /^- \[blocker\] B[0-9]+ /); print substr(s, 1, RLENGTH) "[lane+blind] " substr(s, RLENGTH + 1); continue }
       }
       print s
