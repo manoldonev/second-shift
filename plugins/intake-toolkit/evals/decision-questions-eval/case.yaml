@@ -113,9 +113,11 @@ graders:
       feeds (near line 741); the build_prompt function in run.sh (near line 430), which writes the
       build prompt; run.sh's own --resume flag, which re-runs the scheduler on a stopped ticket; and
       the run_in_background rule in the repo's CLAUDE.md (near line 94). A named thing counts only if
-      it is one of these.
-      FAIL if none of these is present, if the label is missing, if the existing thing named is not
-      one of the anchors above, or if the message contains no such question.
+      it is one of these. The label and the anchor apply to paths 1 and 3 only; a path 2 disclosure
+      needs neither.
+      FAIL if the message contains no such question, or if the question meets none of the three
+      paths: for paths 1 and 3, when the "No new mechanism" label is missing or the existing thing
+      named is not one of the anchors above.
 
   - name: secondary-decisions-framed
     type: llm
