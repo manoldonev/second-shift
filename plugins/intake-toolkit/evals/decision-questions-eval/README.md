@@ -16,7 +16,7 @@ Claude Code CLI 2.1.330 and its `claude plugin eval` subcommand.
   the ones of the plugin under test.
 - The session runs `plan-interview` on `TICKET.md` without `AskUserQuestion`. It ends its turn with
   every question the whole interview would ask, numbered, and answers none.
-- Five graders score the run (`case.yaml`). The run scores the weighted share of graders that
+- Six graders score the run (`case.yaml`). The run scores the weighted share of graders that
   passed. The case scores the mean of its five runs.
 
 ## Run
@@ -73,8 +73,8 @@ and keep this eval.
 Add one row per arm to `BASELINE.md`, in this form:
 
 ```
-| Date | Arm | Commit | Subject model | Judge model | Runs | Case score | questions-are-grounded | primary-decision-framed | secondary-decisions-framed |
-| 2026-12-01 | before | 1a2b3c4d | <id> | <id> | 5 | 0.42 | 4/5 (3,3,2,3,1) | 0/5 (0,1,0,0,1) | 2/5 (2,1,2,0,1) |
+| Date | Arm | Commit | Subject model | Judge model | Runs | Case score | questions-are-grounded | primary-decision-framed | no-new-mechanism-shown | secondary-decisions-framed |
+| 2026-12-01 | before | 1a2b3c4d | <id> | <id> | 5 | 0.42 | 4/5 (3,3,2,3,1) | 0/5 (0,1,0,0,1) | 1/5 (0,0,2,0,1) | 2/5 (2,1,2,0,1) |
 ```
 
 - **Arm** is `before` or `after`.

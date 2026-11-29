@@ -10,7 +10,7 @@ once **per slice**.
 The interview itself is `plan-interview`'s protocol, steps 2 to 5: read
 `$SKILL_DIR/../plan-interview/SKILL.md` and follow its **materiality bar** (what the user gets
 first, then how it is built, and data provenance), its rule that the ticket's candidate fixes are
-input rather than the option set, its **surface enumeration**, its **traversal** choice, and its
+input rather than the option set, its **Size the mechanism to the need** rule, its **surface enumeration**, its **traversal** choice, and its
 **What NOT to do**. `interviewing-baseline` owns the loop rules. This file adds only what is
 specific to an intake ticket.
 
