@@ -245,8 +245,9 @@ case "$plan" in
   build-push-add-bullet) id=$(sed -n 's/^| \(D-[0-9]*\) | added by the build | .*/\1/p' "$rec")   # the bullet the row build-pr-add-row added owes
                    awk -v b="- $id: (a) x; (b) y. Chosen (user-delegated): (a) because the fixture says so." '{print} /^- D-[0-9]+: / && !done {print b; done = 1}' "$rec" > r.tmp && mv r.tmp "$rec"; push ;;
   build-pr-cite-head-file) mkdir -p docs; echo 'the shape' > docs/head-only.md   # a contract row citing a file only the head carries, bulleted
-                   awk '/^\| D-1 \| .* \| intent \|$/ {print; print "| D-2 | the head-only API | Inputs: none — x. Outputs: x. Errors: none — x. cited (convention): docs/head-only.md:1 | user-delegated | intent |"; next}
-                        /^- D-1: / {print; print "- D-2: (a) x; (b) y. Chosen (user-delegated): (a) because the fixture says so."; next}
+                   awk 'BEGIN {row = "| D-2 | the head-only API | Inputs: none — x. Outputs: x. Errors: none — x. cited (convention): docs/head-only.md:1 | user-delegated | intent |"; split(row, c, "|"); id = c[2]; gsub(/ /, "", id)}
+                        /^\| D-[0-9]+ \| .* \| intent \|$/ && !r {print; print row; r = 1; next}
+                        /^- D-[0-9]+: / && !b {print; print "- " id ": (a) x; (b) y. Chosen (user-delegated): (a) because the fixture says so."; b = 1; next}
                         /^No user-visible surface/ {print "| ID | Surface | Disposition |"; print "| --- | --- | --- |"; print "| S-1 | the head-only API | contract (D-2) |"; next} {print}' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
   build-push-lower-receipt)sed 's/^Receipt: v6$/Receipt: v5/' "$rec" > r.tmp && mv r.tmp "$rec"; push ;;   # below the version the lint gates the bullet check on
   build-pr-rm-record) git rm -q "$(git ls-files 'docs/plans/*-decisions.md')"; push; openpr ;;   # no record at the head to check a verdict against
