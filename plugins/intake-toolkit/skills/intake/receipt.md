@@ -81,7 +81,7 @@ highest version the lint knows (`ledger-lint.sh --receipt-version`).
 ```
 # Decision record — #<issue> <title>
 
-Receipt: v5
+Receipt: v6
 
 ## Summary
 

@@ -126,6 +126,13 @@
 #   `questions added <n> (D-a, D-b)` lists n ids, each declared and named after a `became`. Only the
 #   comma list directly after `became` or `From:` counts. Below v5 the section lints as before.
 #
+#   `Options weighed`, from v6 (no section of its own: the list under the ledger table). Every `intent`
+#   row with provenance `user-answered` or `user-delegated` owes a `- D-n:` line at the start of a line
+#   between the Decision Ledger heading and the next heading. The row's first such line is judged: it
+#   names at least two distinct lowercase `(a)`, `(b)` markers, or one marker and `only viable option`,
+#   or is `- D-n: fact question — <answer>`. Text outside a marker is not an option. `ticket-sourced`
+#   rows owe none: the comment they cite shows the options.
+#
 # Receipt mode also refuses a section title used twice: every reader takes the first copy, so
 # the second is never read.
 #
@@ -155,6 +162,7 @@ RECEIPT_SECTIONS="$(grep -v 'LOCKSTEP-' <<'TABLE'
 | Knowledge source | v3 |
 | Test intent | v4 |
 | Fan-out (v5 form) | v5 |
+| Options weighed | v6 |
 # LOCKSTEP-END receipt-versions
 TABLE
 )"
@@ -356,6 +364,27 @@ check_fanout_links() {
   done
 }
 
+OPTIONS_PROVENANCE='user-answered|user-delegated'
+check_options_weighed() {
+  local bullets i id prov line body n
+  bullets="$(awk '{sub(/\r$/, "")} on && /^#+[[:space:]]/ {exit} tolower($0) ~ /^(#+[[:space:]]+|\*\*)[[:space:]]*decision ledger/ {on = 1; next} on && /^- D-[0-9]+:/' "$PLAN")"
+  for i in ${ROW_IDS[@]+"${!ROW_IDS[@]}"}; do
+    id="${ROW_IDS[$i]}"; prov="${ROW_PROVENANCES[$i]}"
+    [[ "${ROW_KINDS[$i]}" == intent && "$prov" =~ ^(${OPTIONS_PROVENANCE})$ ]] || continue
+    line="$(grep -m 1 -E "^- ${id}:" <<< "$bullets" || true)"
+    if [[ -z "$line" ]]; then
+      violate "$id row: an intent row with provenance '$prov' owes a '- $id:' bullet in the Decision Ledger section's 'Options weighed:' list — the options weighed, '(a) …; (b) …', or '- $id: fact question — <answer>'"
+      continue
+    fi
+    body="${line#*:}"
+    [[ "$body" =~ ^[[:space:]]*fact[[:space:]]+question[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] && continue
+    n="$( { grep -oE '\([a-z]\)' <<< "$body" || true; } | sort -u | wc -l | tr -d ' ')"
+    (( n >= 2 )) && continue
+    (( n == 1 )) && grep -qi 'only viable option' <<< "$body" && continue
+    violate "$id row: its '- $id:' bullet names $n lettered option(s) — a decision bullet names at least two, '(a)' and '(b)'; a single confirmed option says 'only viable option'; a fact answer is '- $id: fact question — <answer>': $line"
+  done
+}
+
 check_fanout_tally() { # check_fanout_tally <the Tally: line>
   local tally="$1" link tag d added=" " n_added n_over=0 want body tok listed=" " n_listed=0 named=" "
   for link in ${FANOUT_LINKS[@]+"${FANOUT_LINKS[@]}"}; do
@@ -414,6 +443,7 @@ ROW_COUNT=0
 declare -a ROW_IDS=()
 declare -a ROW_RESOLUTIONS=()
 declare -a ROW_KINDS=()
+declare -a ROW_PROVENANCES=()
 declare -a OPEN_CITATIONS=()
 
 # An N-column row splits into N+1 cells: the leading empty before the first pipe,
@@ -460,6 +490,7 @@ while IFS= read -r line; do
   provenance="$(trim "${cells[4]}")"
   ROW_IDS+=("$id")
   ROW_RESOLUTIONS+=("$resolution")
+  ROW_PROVENANCES+=("$provenance")
   row_kind=""
   if (( RECEIPT == 1 )); then row_kind="$(trim "${cells[5]}")"; fi
   ROW_KINDS+=("$row_kind")
@@ -759,7 +790,10 @@ if (( RECEIPT == 1 )); then
         fi
         if (( CT_ROOT_READ == 0 )); then
           CT_ROOT_READ=1
-          if common="$(git -C "$(dirname "$PLAN")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+          # a copy of a record linted outside its checkout names the tree its paths resolve against
+          if [[ -n "${LEDGER_LINT_REPO_ROOT:-}" ]]; then
+            CT_ROOT="$LEDGER_LINT_REPO_ROOT"
+          elif common="$(git -C "$(dirname "$PLAN")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
             CT_ROOT="$(dirname "$common")"
           fi
         fi
@@ -1110,6 +1144,8 @@ if (( RECEIPT == 1 )); then
       (( n_holds + n_unchecked == 0 )) || TI_FORM="$TI_FORM, $n_holds holds, $n_unchecked unchecked"
     else TI_FORM="malformed"; fi
   fi
+
+  if mandated 'Options weighed'; then check_options_weighed; fi
 fi
 
 echo "ledger-lint: ${ROW_COUNT} ledger row(s)"
