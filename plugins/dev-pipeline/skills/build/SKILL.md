@@ -75,8 +75,8 @@ This path does not do the steps that the scheduler does after its build:
    On `needs-work`, do these steps in this session. Fix each finding, `[blocker]` or `[note]`, or
    rebut it in a PR comment. A `- later-round note:` line in the verdict's `## Notes` is not a
    finding: it is for the human who merges, and fixing it is optional. Fix each record row scored `violated` or `undeterminable`, or edit the
-   row as step 3 allows. A finding whose `Fix:` line reads `accept the gap, or add <unit>` can be
-   answered without the unit: post a reply that leaves the choice to the requester, and add the
+   row as step 3 allows. A finding that offers `accept the gap, or add <unit>`, in its `Fix:` line or
+   in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the
    line `Accept the gap, or add <unit>: <the finding>` to the PR body's `## Before you merge`
    section. Push, then tell the operator to run a fresh review. When such a gap was the only open
    finding, there is nothing to push: tell the operator to run the fresh review, which accepts
