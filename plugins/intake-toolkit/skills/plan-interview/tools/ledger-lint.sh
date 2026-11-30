@@ -790,7 +790,10 @@ if (( RECEIPT == 1 )); then
         fi
         if (( CT_ROOT_READ == 0 )); then
           CT_ROOT_READ=1
-          if common="$(git -C "$(dirname "$PLAN")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
+          # a copy of a record linted outside its checkout names the tree its paths resolve against
+          if [[ -n "${LEDGER_LINT_REPO_ROOT:-}" ]]; then
+            CT_ROOT="$LEDGER_LINT_REPO_ROOT"
+          elif common="$(git -C "$(dirname "$PLAN")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"; then
             CT_ROOT="$(dirname "$common")"
           fi
         fi

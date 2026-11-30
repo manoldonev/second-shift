@@ -37,6 +37,7 @@ Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a 
 | D-21 | When a resumed run resolves the lint | At launch, before the claim, on both record paths. The version comes from the committed record when one exists, because `receipt_version` reads the receipt on disk. The head lint keeps only the leg for an rc other than 0 or 1. cited (convention): plugins/dev-pipeline/skills/run/run.sh:1844 | user-answered | intent |
 | D-22 | The receipt templates | Both `Receipt:` template lines move to v6. The v5 bump changed the same two files. run: `git show --stat 6c6b99dd \| grep -cE 'intake/receipt.md\|interviewing-baseline/SKILL.md'` → 2 | codebase-derived | fact |
 | D-23 | A head record that lowers its receipt version | The head lint compares the `Receipt:` version at the head with the record's version at the first commit. A lower one, a deleted line included, is a `record lint` red attempt like D-4, and its log names both versions and asks the build to restore the line. The lint does not run on that head. Added in build: the lint gates its checks on the version the record declares, so a build could lower it and switch the bullet check off, as the review found. | user-delegated | intent |
+| D-24 | The tree the head lint resolves contract citations against | The worktree at the pushed head. run.sh sets `LEDGER_LINT_REPO_ROOT` to it, and the lint resolves a contract row's `cited` paths there instead of in the checkout that holds the record copy. Unset, the lint keeps its old root. Added in build: the D-7 copy sits under the main checkout, so a file the build adds and cites failed the lint, as the review found. | user-delegated | intent |
 
 Options weighed:
 
@@ -56,6 +57,7 @@ Options weighed:
 - D-20: (a) Inside the Decision Ledger section — one section-bounds reader; (b) anywhere in the file — an unindented bullet in another section counts; (c) only after `Options weighed:` — new strictness beyond the ticket. The operator (user-answered) chose (a) because it matches where the baseline puts the list.
 - D-21: (a) At launch, before the claim — refuses before any paid session; (b) lazily at the head lint — a resumed run pays for a build first. The operator (user-answered) chose (a) because the launch block refuses before it claims.
 - D-23: (a) A red attempt naming both versions — the build restores the line, one checks-red attempt; (b) terminal stop — a human is called for a fix the build can make; (c) lint at the first commit's version — a second version input to the lint. Chosen (user-delegated): (a) because a lowered version is the build's own edit, like any other head-lint violation.
+- D-24: (a) An env root the scheduler sets to the worktree — one optional input, unset callers keep their root; (b) copy the record into the worktree — the git common dir still names the main checkout; (c) skip citation paths at the head — a missing file goes unchecked. Chosen (user-delegated): (a) because it is the smallest change that checks the head's own tree.
 
 ## Open Regions
 

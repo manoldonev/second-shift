@@ -626,6 +626,16 @@ GIT_CEILING_DIRECTORIES="$TMP" ct_bad "a contract receipt outside any git checko
   '| S-1 | Import create endpoint | contract (D-1) |' \
   'is not in a git checkout' \
   '' "$TMP/ct-nogit"
+# LEDGER_LINT_REPO_ROOT names the tree the cited paths resolve against, in place of the receipt's own checkout
+mkdir -p "$TMP/ct-head/docs"
+printf 'only the named tree has this\n' > "$TMP/ct-head/docs/head-only.md"
+LEDGER_LINT_REPO_ROOT="$TMP/ct-head" ct_ok 'a cited path only the LEDGER_LINT_REPO_ROOT tree has' \
+  "| D-1 | Import route shape | $CT_SHAPE cited (convention): docs/head-only.md:1 | codebase-derived | fact |" \
+  '| S-1 | Import create endpoint | contract (D-1) |'
+LEDGER_LINT_REPO_ROOT="$TMP/ct-head" ct_bad "a cited path only the receipt's checkout has, under LEDGER_LINT_REPO_ROOT" \
+  "| D-1 | Import route shape | $CT_SHAPE cited (convention): docs/api-conventions.md:3 | codebase-derived | fact |" \
+  '| S-1 | Import create endpoint | contract (D-1) |' \
+  'names a path this repo does not have: docs/api-conventions.md'
 
 # (ll-as) MODE ISOLATION for the new section, matching (ll-y). The inventory is
 # receipt-only, so an in-plan ledger must lint clean by default — otherwise every

@@ -46,9 +46,10 @@ This path does not do the steps that the scheduler does after its build:
    harness resets the working directory between calls, so a call without the `cd` runs in the main
    checkout. The operator can steer the build. A steer that changes the decision of a record row is
    written into that row. Write
-   the new resolution, set the provenance to `user-answered`, and end the cell with
-   `Changed in build: <reason>`. A steer that makes a material decision no row covers becomes a
-   new row, provenance `user-answered`, that ends with `Added in build: <reason>`. Under the
+   the new resolution, set the provenance to `user-answered` and the Kind cell to `intent`, and end
+   the cell with `Changed in build: <reason>`. A steer that makes a material decision no row covers
+   becomes a new five-cell row, provenance `user-answered` and Kind `intent`, that ends with
+   `Added in build: <reason>`. Under the
    ledger's `Options weighed:` list, write a `- D-n:` bullet naming the options weighed for each
    row you add, and write or replace the bullet of each row you change. Commit either edit with the code.
    Never leave it in chat.

@@ -348,6 +348,11 @@ grep -q 'terminal: checks-red-spent — record lint red 2 times' <<<"$OUT" \
   && grep -q 'declares receipt v5, below the v6 it carries at [0-9a-f]*\. Restore its Receipt: v6 line' "$(SD)/record-lint-1.2.log" \
   && [ "$(cat "$FAKE_GH/calls")" = 2 ] \
   && ok "(hl5) a lowered receipt version is a record-lint red, naming both versions, with no review spawned" || bad "(hl5) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.2.log")"
+# (hl6) a build that cites a file it adds: the head lint resolves the path against the head's tree, not the main checkout
+fixture_v6 hl6; printf 'build-pr-cite-head-file\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(hl6) a contract row citing a file only the head carries"
+[ ! -e "$d/main/docs/head-only.md" ] && grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
+  && ok "(hl6) the head-only cited file resolves, and the run goes on to its review" || bad "(hl6) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
 # (hl3) a resume of a committed record resolves the lint before the claim: with none to resolve, or one that knows
 # fewer versions than the committed record, it ends env-receipt-lint-unavailable with nothing spawned. The receipt on
 # disk is gone, so the version can only come from the committed record
