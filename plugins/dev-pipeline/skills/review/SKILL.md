@@ -226,6 +226,7 @@ review.
    <!-- LOCKSTEP-BEGIN review-later-round -->
    In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the bot or the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
    - Check each finding of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Raise again a finding that is neither fixed nor validly rebutted. It gates, on a changed or an unchanged line.
+   - A finding whose `Fix:` line offered `accept the gap, or add <unit>` is validly rebutted by a build reply that leaves that choice to the requester, with the choice in the PR body's `## Before you merge` section.
    - Do not raise again a finding that an earlier verdict accepted, unless the code it points at changed since that verdict. A verdict accepted a finding when it agreed with the build's rebuttal or turned the finding into a ticket edit.
    - A new `[note]` on a line unchanged since the last reviewed head is not a finding, from pass 1 or from you. Write it in `## Notes` as a later-round note, in the form the verdict grammar gives. It does not gate.
    - Check each later-round note of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Write each other one again as a later-round note, so that the human who merges still sees it. It does not gate.
@@ -283,7 +284,9 @@ review.
    - Put blockers first and notes after them.
    - Give the defect in the first sentence of each finding.
    - Put the evidence on continuation lines. Indent them two spaces.
-   - End each finding, a note too, with the continuation line `Fix: <one instruction>`.
+   - End each finding, a note too, with the continuation line `Fix: <one instruction>`. It states the outcome to restore and never prescribes a new unit of mechanism.
+   - A unit of mechanism is a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control.
+   - When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.`
    - Write a note in at most four lines, its Fix line included.
    In `## Notes`:
    - Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the resolved lines and the two lines of their fold.

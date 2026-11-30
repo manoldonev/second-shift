@@ -713,7 +713,7 @@ carries at least one finding, `[blocker]` or `[note]`, or a `reason:` line; unde
 (`lead-pass-checklist.md`, "Data provenance") are findings.
 
 The rows-table lines of the style block below do not apply to this report: it has no rows table. The two blocks are
-the lane's own, kept word for word.
+the lane's own, kept word for word. In a `Fix:` line, "the requester" means the PR author.
 
 <!-- LOCKSTEP-BEGIN verdict-style -->
 Write the verdict for the human who decides the merge.
@@ -734,7 +734,9 @@ In `## Findings`:
 - Put blockers first and notes after them.
 - Give the defect in the first sentence of each finding.
 - Put the evidence on continuation lines. Indent them two spaces.
-- End each finding, a note too, with the continuation line `Fix: <one instruction>`.
+- End each finding, a note too, with the continuation line `Fix: <one instruction>`. It states the outcome to restore and never prescribes a new unit of mechanism.
+- A unit of mechanism is a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control.
+- When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.`
 - Write a note in at most four lines, its Fix line included.
 In `## Notes`:
 - Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the resolved lines and the two lines of their fold.

@@ -49,7 +49,9 @@ This path does not do the steps that the scheduler does after its build:
    the new resolution, set the provenance to `user-answered` and the Kind cell to `intent`, and end
    the cell with `Changed in build: <reason>`. A steer that makes a material decision no row covers
    becomes a new five-cell row, provenance `user-answered` and Kind `intent`, that ends with
-   `Added in build: <reason>`. Under the
+   `Added in build: <reason>`. A steer that hands the choice to you ("your call") sets the
+   provenance to `user-delegated` instead; a steer that picks an option stays `user-answered`. The
+   prompt's size rule then applies to the row. Under the
    ledger's `Options weighed:` list, write a `- D-n:` bullet naming the options weighed for each
    row you add, and write or replace the bullet of each row you change. Commit either edit with the code.
    Never leave it in chat.
@@ -73,7 +75,12 @@ This path does not do the steps that the scheduler does after its build:
    On `needs-work`, do these steps in this session. Fix each finding, `[blocker]` or `[note]`, or
    rebut it in a PR comment. A `- later-round note:` line in the verdict's `## Notes` is not a
    finding: it is for the human who merges, and fixing it is optional. Fix each record row scored `violated` or `undeterminable`, or edit the
-   row as step 3 allows. Push, then tell the operator to run a fresh review.
+   row as step 3 allows. A finding whose `Fix:` line reads `accept the gap, or add <unit>` can be
+   answered without the unit: post a reply that leaves the choice to the requester, and add the
+   line `Accept the gap, or add <unit>: <the finding>` to the PR body's `## Before you merge`
+   section. Push, then tell the operator to run a fresh review. When such a gap was the only open
+   finding, there is nothing to push: tell the operator to run the fresh review, which accepts
+   the reply as a rebuttal.
 
    <!-- LOCKSTEP-BEGIN build-reply -->
    Each reply to the review is a PR comment. Its first line is exactly `build: reply`, alone on
