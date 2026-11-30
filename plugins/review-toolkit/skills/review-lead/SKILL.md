@@ -736,7 +736,7 @@ In `## Findings`:
 - Put the evidence on continuation lines. Indent them two spaces.
 - End each finding, a note too, with the continuation line `Fix: <one instruction>`. It states the outcome to restore and never prescribes a new unit of mechanism.
 - A unit of mechanism is a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control.
-- When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.`
+- When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.` A unit that the ticket or a record row requires is not new mechanism: the line names it and cites that requirement.
 - Write a note in at most four lines, its Fix line included.
 In `## Notes`:
 - Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the resolved lines and the two lines of their fold.
