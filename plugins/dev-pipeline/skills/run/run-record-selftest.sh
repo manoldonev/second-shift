@@ -340,6 +340,14 @@ grep -q 'record lint red — the findings are the log; another BUILD attempt of 
   && grep -qE "$HL_OWES" <<<"$(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt")" \
   && grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
   && ok "(hl2) the next build is handed the lint's violation, and its head lints clean" || bad "(hl2) $(grep -E 'record lint' <<<"$OUT" | tr '\n' '|') prompt-2: $(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt" | tr '\n' '|' | cut -c1-400)"
+# (hl5) the next build lowers the record's Receipt: line below v6 instead: the head is red on the version the record carries
+# at the first commit, so the bullet check stays on
+fixture_v6 hl5; printf 'build-pr-add-row\nbuild-push-lower-receipt\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"
+expect checks-red-spent "(hl5) a build that lowers the record's receipt version"
+grep -q 'terminal: checks-red-spent — record lint red 2 times' <<<"$OUT" \
+  && grep -q 'declares receipt v5, below the v6 it carries at [0-9a-f]*\. Restore its Receipt: v6 line' "$(SD)/record-lint-1.2.log" \
+  && [ "$(cat "$FAKE_GH/calls")" = 2 ] \
+  && ok "(hl5) a lowered receipt version is a record-lint red, naming both versions, with no review spawned" || bad "(hl5) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.2.log")"
 # (hl3) a resume of a committed record resolves the lint before the claim: with none to resolve, or one that knows
 # fewer versions than the committed record, it ends env-receipt-lint-unavailable with nothing spawned. The receipt on
 # disk is gone, so the version can only come from the committed record

@@ -39,7 +39,7 @@
 #   4 claim      (the first write: the label swap and the claim marker, or a re-entry)
 #   5 baseline   (worktree on the branch; the record is the branch's first commit, pushed)
 #   6 rounds     (premise; worktree at the pushed head; BUILD; its stop on a pause-and-ask region; in-flight check; one PR;
-#                 conventions; checks from the first commit; the plan's AC coverage
+#                 conventions; record lint at the head; checks from the first commit; the plan's AC coverage
 #                 (tools/plan-coverage.sh: the record at the first commit, the plan at the head, and
 #                 the record at the head for an AC added under a recorded departure);
 #                 fails without the change (the head's tagged test files on the record commit's
@@ -1543,8 +1543,15 @@ head_record_lint() { # head_record_lint <attempt> -> 0 clean, 1 red (the log is 
   # a head with no record is the verdict check's (verdict-uncheckable). The lint refuses a process substitution, so the
   # record is a file in $STATE
   git -C "$WT" cat-file -e "$HEAD_SHA:$RECORD_REL" 2>/dev/null || return 0
-  local rec="$STATE/head-record-$1.md" log="$STATE/record-lint-$1.log" out rc
+  local rec="$STATE/head-record-$1.md" log="$STATE/record-lint-$1.log" out rc first first_v head_v
   record_at_head > "$rec" || terminal env-worktree "cannot read the record at $HEAD_SHA:$RECORD_REL"
+  # the lint gates its checks on the version the record declares, so a head that lowers it would switch them off
+  first="$(record_at_first)" || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL"
+  first_v="$(receipt_version <<<"$first")"; head_v="$(receipt_version < "$rec")"
+  if [ "$head_v" -lt "$first_v" ]; then
+    printf 'The record at the pushed head (%s, %s) declares receipt v%s, below the v%s it carries at %s. Restore its Receipt: v%s line in %s.\n' "$HEAD_SHA" "$RECORD_REL" "$head_v" "$first_v" "$FIRST" "$first_v" "$RECORD_REL" > "$log"
+    say "record lint: the record at $HEAD_SHA lowers its receipt version from v$first_v to v$head_v ($log)"; return 1
+  fi
   out="$(bash "$INTAKE_LINT" --receipt "$rec" 2>&1)"; rc=$?
   case "$rc" in
     0) say "record lint: the record at $HEAD_SHA lints clean"; return 0 ;;

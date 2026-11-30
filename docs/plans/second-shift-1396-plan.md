@@ -12,7 +12,7 @@
 
 ## 2. Head lint
 
-- [ ] 2.1 Case: a build that pushes an unbulleted user-delegated row at the head goes back to the build with the violations, one checks-red attempt, no review (plugins/dev-pipeline/skills/run/run-record-selftest.sh) [AC-7]
+- [ ] 2.1 Case: a build that pushes an unbulleted user-delegated row at the head goes back to the build with the violations, one checks-red attempt, no review; a head that lowers its Receipt: version below the first commit's is red the same way (plugins/dev-pipeline/skills/run/run-record-selftest.sh) [AC-7]
 - [ ] 2.2 Cases: a resume of a committed record with no lint, or a lint that knows fewer versions, ends env-receipt-lint-unavailable (plugins/dev-pipeline/skills/run/run-record-selftest.sh) [AC-8]
 - [ ] 2.3 Resolve the lint on both record paths at launch; lint the record at the pushed head before the checks (plugins/dev-pipeline/skills/run/run.sh)
 - [ ] 2.4 Fake builds that edit the head record write rows the head lint accepts (plugins/dev-pipeline/skills/run/run-selftest-lib.sh, plugins/dev-pipeline/skills/run/run-record-selftest.sh)
