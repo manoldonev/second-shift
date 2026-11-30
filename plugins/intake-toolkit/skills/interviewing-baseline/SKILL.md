@@ -585,7 +585,7 @@ operation (P9), not a failure — what must not happen is the run quietly making
 record is the one place it is written: BUILD edits the row in place (a gap it covers nowhere gets
 a new row). It writes the new resolution and sets the provenance to the decider. It ends the cell
 with one sentence that starts `Changed in build:` (an edited row) or `Added in build:` (a new row)
-and gives the reason. It writes a `- D-n:` bullet naming the options it weighed for each row it adds, and replaces the bullet of each row it changes. It commits the edit with the code. The review diffs the record at its first commit against the head and
+and gives the reason. It writes a `- D-n:` bullet naming the options it weighed for each row it adds, and writes or replaces the bullet of each row it changes. It commits the edit with the code. The review diffs the record at its first commit against the head and
 scores every edited row `departed`, naming the decider from its provenance; a row the code leaves
 without an edit is `honored` or `violated`.
 

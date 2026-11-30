@@ -477,9 +477,9 @@ remote_head() { local out; out="$(git -C "$WT" ls-remote origin "refs/heads/$BRA
 # The record commit is walked over the parents each commit was pushed with: a shallow file or info/grafts in the checkout
 # rewrites the parents a walk sees. An empty GIT_SHALLOW_FILE is git's own "no shallow file" (fetch-pack passes it).
 # 2 when a parent is not local (a shallow clone), 1 when no commit adds the record.
-record_first_commit() {
+record_first_commit() { # record_first_commit [<repo> <rev>] — the worktree's HEAD when none is given
   local adds
-  adds="$(GIT_SHALLOW_FILE='' GIT_GRAFT_FILE=/dev/null git -C "$WT" log --format=%H --diff-filter=A -- "$RECORD_REL" 2>/dev/null)" || return 2
+  adds="$(GIT_SHALLOW_FILE='' GIT_GRAFT_FILE=/dev/null git -C "${1:-$WT}" log --format=%H --diff-filter=A "${2:-HEAD}" -- "$RECORD_REL" 2>/dev/null)" || return 2
   adds="$(tail -n 1 <<<"$adds")"; [ -n "$adds" ] || return 1
   printf '%s\n' "$adds"
 }
@@ -1159,7 +1159,7 @@ REPLY
     if [ "$BOT_OK" -eq 1 ]; then echo "Here the bot wrapper's status is ok: post each reply with '$GH pr comment <pr> --body-file <a file you wrote with Write>'."
     else echo "Here the bot is off: post each reply with 'gh pr comment <pr> --body-file <a file you wrote with Write>'."; fi
   fi
-  echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution and set the provenance to user-delegated. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, replace its bullet. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
+  echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution and set the provenance to user-delegated. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, write or replace its bullet. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
   local asks; asks="$(pause_regions)"
   if [ -n "$asks" ]; then
     echo; echo "The record's '## Open Regions' table marks these regions pause-and-ask:"; echo "- ${asks//$'\n'/$'\n'- }"
@@ -1867,11 +1867,19 @@ if [ "$RECORD_SOURCE" = receipt ] && ! design_declared; then
   terminal env-design-undeclared "design.provider is configured but the record's design section ('## Design frames' or '## Design') neither carries RS rows nor a 'Design: none — <reason>' line — a UI ticket cannot skip the render silently"
 fi
 # the lint is resolved and its versions checked on both record paths before the claim, because every reviewed head is
-# linted with it (head_record_lint); the version is the committed record's when there is one. Only a receipt from disk
+# linted with it (head_record_lint); the version is the committed record's when there is one, the higher of its tip's
+# and its first commit's, since head_record_lint holds every head to the first commit's. Only a receipt from disk
 # is linted here. Its rc 1 is the receipt's fault (resumable); any other rc, or a lint that knows fewer receipt versions
 # than the record carries, is a lint this run cannot trust
 resolve_intake_lint || terminal env-receipt-lint-unavailable "cannot lint the receipt: $LINT_WHY — install or enable intake-toolkit (or set SECOND_SHIFT_INTAKE_TOOLKIT_ROOT), then re-launch"
-if [ "$RECORD_SOURCE" = committed ]; then receipt_v="$(record_at_pushed_tip | receipt_version)"; else receipt_v="$(receipt_version < "$RECORD")"; fi
+if [ "$RECORD_SOURCE" = committed ]; then
+  receipt_v="$(record_at_pushed_tip | receipt_version)"
+  # a shallow history finds no first commit here; phase 5 refuses it (env-shallow-history) before any build
+  if pushed_first="$(record_first_commit "$MAIN_ROOT" "$PUSHED_TIP")"; then
+    first_v="$(git -C "$MAIN_ROOT" show "$pushed_first:$RECORD_REL" 2>/dev/null | receipt_version)"
+    [ "$first_v" -le "$receipt_v" ] || receipt_v="$first_v"
+  fi
+else receipt_v="$(receipt_version < "$RECORD")"; fi
 lint_knows="$(bash "$INTAKE_LINT" --receipt-version 2>/dev/null)"; lint_rc=$?
 if [ "$lint_rc" -ne 0 ] || ! [[ "$lint_knows" =~ ^[0-9]+$ ]]; then
   terminal env-receipt-lint-unavailable "$INTAKE_LINT --receipt-version exited $lint_rc printing '$(printf '%s' "$lint_knows" | tr '\n' ' ' | cut -c1-100)' — an intake-toolkit that predates receipt versions; update it, then re-launch"

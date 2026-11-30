@@ -363,6 +363,16 @@ hl_resume() { # hl_resume <case> <toolkit root> <detail fragment>
 hl_resume hl3 "$T/no-such-toolkit" "SECOND_SHIFT_INTAKE_TOOLKIT_ROOT names $T/no-such-toolkit, which has no skills/plan-interview/tools/ledger-lint.sh"
 hl_resume hl3b "$(stub_lint v5 '[ "$1" = --receipt-version ] && { echo 5; exit 0; }; exit 0')" 'the receipt is v6 but'
 }
+# (hl3c) the tip's record says v5 (an hl5-style build) while its first commit says v6: the head lint holds every head to
+# v6, so a lint that knows v5 is refused at launch, not after the claim
+fixture_v6 hl3c; printf 'build-pr-add-row\nbuild-push-lower-receipt\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"
+expect checks-red-spent "(hl3c) first run leaves a v5 record at the tip over a v6 first commit"
+rm -f "$d/main/.claude/pipeline-state/42-ledger.md"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
+# shellcheck disable=SC2016  # the stub body expands in the stub, not here
+SECOND_SHIFT_INTAKE_TOOLKIT_ROOT="$(stub_lint v5c '[ "$1" = --receipt-version ] && { echo 5; exit 0; }; exit 0')" run_case "$d" --resume
+expect env-receipt-lint-unavailable "(hl3c) --resume"
+[ "$RC" -eq 2 ] && grep -qF 'the receipt is v6 but' <<<"$OUT" && [ ! -s "$FAKE_GH/calls" ] && [ "$(tr '\n' ' ' < "$FAKE_GH/labels")" = "in-progress opus " ] \
+  && ok "(hl3c) the version is the first commit's when the tip's is lower: exits 2 before the claim, nothing spawned" || bad "(hl3c) rc=$RC calls=$(cat "$FAKE_GH/calls") $(grep -E 'record:|terminal:' <<<"$OUT" | tr '\n' '|')"
 # (hl4) a head lint that answers neither 0 nor 1 is no verdict: the run ends env-receipt-lint-unavailable, never a review
 fixture_v6 hl4; commit_record; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"
 # shellcheck disable=SC2016  # the stub body expands in the stub, not here
