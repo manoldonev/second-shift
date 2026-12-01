@@ -59,7 +59,9 @@ This path does not do the steps that the scheduler does after its build:
    `Departs from the ticket's <part>: <original text>.` before its closing `Changed in build:` or
    `Added in build:` sentence. Then amend the ticket in this session, as the intake Receipt does:
    rewrite the departed text in place so that it states the chosen behavior, keep its id and its
-   position, and change nothing else. On github: `gh issue view <issue> --json body`, edit,
+   position, and change nothing else. When the departed text is a comment's, never edit the
+   comment: add one sentence at the end of the body that names the comment's author and states the
+   chosen behavior. On github: `gh issue view <issue> --json body`, edit,
    `gh issue edit <issue> --body-file <file>`. Under jira, edit the description. Under jira
    `tracker.writes: false`, make no write: add the ticket edit as a request to the PR body's
    `## Before you merge` section. The same holds for an answer that the operator gives in this

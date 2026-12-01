@@ -511,7 +511,7 @@ pause_detail() { # pause_detail <the build's pause file> -> the terminal's detai
   region=""; [ -z "$or" ] || region="$(pause_regions | grep -m 1 -- "^$or — ")"
   ask="$(sed '1d' "$1" 2>/dev/null | tr '\n' ' ' | sed 's/^ *//; s/  */ /g; s/ *$//' | cut -c1-400)"
   if [ -n "$region" ]; then
-    echo "the build stopped on $region. The record marks that region pause-and-ask, so only the requester decides it. The build's question: ${ask:-(none written)} — write the answer into the row that cites $or in $RECORD_REL on $BRANCH, with provenance user-answered. When the answer departs from the ticket text, also rewrite that text in the ticket body in place: keep its id and its position, and change nothing else. Then push, and --resume. Worktree and claim left in place"
+    echo "the build stopped on $region. The record marks that region pause-and-ask, so only the requester decides it. The build's question: ${ask:-(none written)} — write the answer into the row that cites $or in $RECORD_REL on $BRANCH, with provenance user-answered. When the answer departs from the ticket text, also rewrite that text in the ticket body in place: keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. Then push, and --resume. Worktree and claim left in place"
   else
     echo "the build stopped and wrote $PAUSE_FILE, but its first line names no pause-and-ask region of the record ('$(head -n 1 "$1" 2>/dev/null | cut -c1-80)'). What it wrote: ${ask:-(nothing)} — a human decides what happens next. Worktree and claim left in place"
   fi
@@ -1173,9 +1173,9 @@ REPLY
       if [ "$TRACKER" = jira ] && [ "$TRACKER_WRITES" = false ]; then
         echo "When the answer departs from the ticket text, make no ticket write: tracker.writes is false. Add the ticket edit as a request to the PR body's '## Before you merge' section."
       elif [ "$TRACKER" = jira ]; then
-        echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket's description in place, keep its id and its position, and change nothing else."
+        echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket's description in place, keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the description that names the comment's author and states the chosen behavior."
       else
-        echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket body in place, keep its id and its position, and change nothing else. Read the body with 'gh issue view $ISSUE --json body', and write it with 'gh issue edit $ISSUE --body-file <a file you wrote with Write>'."
+        echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket body in place, keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. Read the body with 'gh issue view $ISSUE --json body', and write it with 'gh issue edit $ISSUE --body-file <a file you wrote with Write>'."
       fi
     fi
   fi
