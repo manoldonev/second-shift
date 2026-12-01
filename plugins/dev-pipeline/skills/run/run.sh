@@ -1086,8 +1086,61 @@ policy_edited() { # policy_edited <name-status> -> each row that adds, edits, de
         || f ~ /^\.claude\/settings(\.local)?\.json$/ || f ~ /(^|\/)CLAUDE(\.local)?\.md$/ }
     policy($2) || ($3 != "" && policy($3)) { print; k++ } END { if (!k) print "(none)" }' <<<"$1"
 }
+path_refs() { # path_refs <attempt>: each path the PR's own diff deletes or renames away, with the lines at the head that still name it; 1 with REFS_WHY
+  # -z: a path holding a quote or a tab is read raw. --no-renames lists a rename's old path as a deletion under any diff.renames
+  local list="$STATE/path-refs-$1.list" pats="$STATE/path-refs-$1.pats" files="$STATE/path-refs-$1.files" hits="$STATE/path-refs-$1.hits" p f rc
+  git -C "$WT" -c core.quotePath=false diff -z --no-renames --diff-filter=D --name-only "origin/$BASE_NAME...HEAD" -- . ":(exclude)$PLANS_DIR" > "$list" 2>/dev/null \
+    || { REFS_WHY="git diff could not list the paths that origin/$BASE_NAME...HEAD deletes in $WT"; return 1; }
+  # one pattern a line: a path holding a newline can never be named on one line, so it is dropped here
+  while IFS= read -r -d '' p; do [[ "$p" == *$'\n'* ]] || printf '%s\n' "$p"; done < "$list" > "$pats"
+  : > "$files"; : > "$hits"
+  if [ -s "$pats" ]; then
+    # one grep for every path; exit 1 is no match, anything above it is a grep that did not run, never an empty section
+    git -C "$WT" -c core.quotePath=false grep -l -z -I -F --no-color -f "$pats" HEAD -- . ":(exclude)$PLANS_DIR" > "$files" 2>/dev/null; rc=$?
+    [ "$rc" -le 1 ] || { REFS_WHY="git grep for the deleted paths at HEAD failed in $WT (exit $rc)"; return 1; }
+  fi
+  while IFS= read -r -d '' f; do
+    f="${f#HEAD:}"
+    # git grep -F finds the candidate files; the boundary is checked around each occurrence, so no PCRE is needed
+    git -C "$WT" cat-file blob "HEAD:$f" 2>/dev/null | F="$f" awk '
+      function pathc(c) { return c != "" && index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-", c) > 0 }
+      NR == FNR { p[++np] = $0; next }
+      { line = $0; len = length(line)
+        for (j = 1; j <= np; j++) {
+          if (!index(line, p[j])) continue
+          n = length(p[j]); off = 0; rest = line
+          while ((i = index(rest, p[j])) > 0) {
+            s = off + i; e = s + n - 1
+            lb = (s == 1 || !pathc(substr(line, s - 1, 1)) || (s >= 3 && substr(line, s - 2, 2) == "./" && (s == 3 || !pathc(substr(line, s - 3, 1)))))
+            rb = (e == len || !pathc(substr(line, e + 1, 1)) || (substr(line, e + 1, 1) == "." && (e + 1 == len || substr(line, e + 2, 1) ~ /[[:space:]]/)))
+            if (lb && rb) { print j "\t" ENVIRON["F"] ":" FNR ":" substr(line, 1, 200); break }
+            off = s; rest = substr(line, s + 1) } } }' "$pats" - >> "$hits" \
+      || { REFS_WHY="git grep for the deleted paths at HEAD found $f, and it could not be read in $WT"; return 1; }
+  done < "$files"
+  awk -F'\t' '
+    NR == FNR { p[++np] = $0; next }
+    { j = $1; sub(/^[0-9]+\t/, ""); h[j, ++c[j]] = $0 }
+    END {
+      for (j = 1; j <= np; j++) {
+        if (!c[j]) continue
+        if (listed >= 200) { unlisted += c[j]; mpaths++; cut = 1; continue }
+        print p[j]; any = 1
+        k = c[j] < 20 ? c[j] : 20
+        if (k > 200 - listed) { k = 200 - listed; cut = 1 }
+        for (i = 1; i <= k; i++) print "  " h[j, i]
+        listed += k
+        if (c[j] > k) { unlisted += c[j] - k; mpaths++; if (k >= 20) printf "  (… %d more)\n", c[j] - k }
+      }
+      if (!any) print "(none)"
+      if (cut) printf "(… %d more hits in %d paths)\n", unlisted, mpaths
+    }' "$pats" "$hits"
+  rm -f "$list" "$pats" "$files" "$hits"
+}
 review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt>.md; 1 when a diff cannot be read (the caller refuses)
-  local out="$STATE/review-input-$1.md" ns full names lanes
+  local out="$STATE/review-input-$1.md" ns full names lanes refs="$STATE/path-refs-$1.md"
+  # the base moves under a merge from it; a stale origin/<base> would list the base's own deletions as the PR's
+  git -C "$WT" fetch -q origin "$BASE_NAME" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BASE_NAME before the review input; --resume"
+  path_refs "$1" > "$refs" || terminal env-worktree "$REFS_WHY — an empty section is never written for a grep that did not run"
   ns="$(git -C "$WT" -c core.quotePath=false diff --name-status "$FIRST"..HEAD 2>/dev/null)" || return 1
   full="$(git -C "$WT" diff "$FIRST"..HEAD 2>/dev/null)" || return 1
   names="$(git -C "$WT" -c core.quotePath=false diff --name-only "$FIRST"..HEAD 2>/dev/null)" || return 1
@@ -1095,6 +1148,8 @@ review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt
     # stack-neutral and advisory: on a non-JS repo an empty section must not read as clean evidence
     echo "### Deleted or renamed test files"
     TEST_PATH_ERE="$TEST_PATH_ERE" awk -F'\t' '$1 ~ /^[DR]/ && $2 ~ ENVIRON["TEST_PATH_ERE"] { print; n++ } END { if (!n) print "(none)" }' <<<"$ns"; echo
+    echo "### Deleted or renamed paths still named at the head"
+    cat "$refs"; echo
     echo "### Existing test or snapshot expectations changed (removed lines)"
     expectations_changed "$ns"; echo
     echo "### Added skips / forced-green lines"
@@ -1260,6 +1315,13 @@ REACH
   echo "Dispatch no other reviewer."
   echo "For every file under 'Existing test or snapshot expectations changed' in the scheduler input below, trace its removed expectation to an acceptance criterion of the ticket or a row of the decision record. An entry you cannot trace is a [blocker]. Name the file and the expectation. Require the build to cite the criterion or row that authorized the change."
   echo "For every file under 'Review policy edited' in the scheduler input below, trace the edit to an acceptance criterion of the ticket or a row of the decision record. You load these files from the head, so this PR is reviewed against the policy it edits. An entry you cannot trace is a [blocker]. Name the file. Require the build to cite the criterion or row that authorized the edit. The edit itself is never the blocker. The blocker is a merge that does not name who decided the edit."
+  echo "Under 'Deleted or renamed paths still named at the head', the scheduler input below lists each path that the PR's own diff deletes or renames away, and each line at the head that still names that path in full. Apply this rule to it:"
+  # stated once here and once in review/SKILL.md step 5
+  grep -v 'LOCKSTEP-' <<'HITS'
+# LOCKSTEP-BEGIN deleted-path-hits
+- Open each hit of a path that the PR deletes or renames. A reference that still expects the old path is a `[blocker]` at that file:line. A hit that is history or prose is not a finding. A reference to the path in another repo, such as a consumer's file or a URL, is not a finding. The deleted path is in the diff, so this rule permits the read of the hit's file and a finding at a line that the diff does not touch.
+# LOCKSTEP-END deleted-path-hits
+HITS
   echo; echo "## The build's account"
   echo "Read the build's own account last, after pass 2. Only then read the PR description and the build's PR comments. Use them to reconcile the departures and rebuttals they state. Measurements show that an author's framing lowers what a reviewer finds. If that reading changes a score or a finding, say so in the verdict's '## Notes' with a line 'revised after reading the build's account: <what changed>'."
   if [ -n "$PRIOR_SHA" ]; then
@@ -1352,7 +1414,7 @@ STYLE
     echo "The previous review's draft, joined with the blind review's, does not support its own verdict line. The scheduler rejected it before posting, so the PR carries no comment and no status for it, and spawned you in its place. Review the head yourself. Write a new draft in the grammar above. The rejected draft broke these rules:"
     sed 's/^/- /' "$4"
   fi
-  echo; echo "## Scheduler input (deleted or skipped tests, changed test or snapshot expectations, config edits, review-policy edits, the build's permission denials, and the untracked files archived after it)"; cat "$2"
+  echo; echo "## Scheduler input (deleted or skipped tests, deleted or renamed paths still named at the head, changed test or snapshot expectations, config edits, review-policy edits, the build's permission denials, and the untracked files archived after it)"; cat "$2"
 }
 # one rule for the build's sequence, both allowlists and the review's design-fidelity reviewer: the config alone, unset is figma
 design_family() { [ "$DESIGN_PROVIDER" = claude-design ] && printf claude-design || printf figma; }

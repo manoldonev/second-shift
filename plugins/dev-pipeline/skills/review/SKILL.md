@@ -153,6 +153,20 @@ review.
      You load these files from the head, so the PR is reviewed against the policy it edits.
      Trace each one to an acceptance criterion or a record row. An untraced one is a `[blocker]`
      that requires the citation. The edit itself is never the blocker.
+   - Every path that the PR's own diff deletes or renames away, still named at the head. This
+     item reads its own range, not `$FIRST..HEAD`. Run `git fetch origin <base>`, then list the
+     paths with `git --no-replace-objects -c core.quotePath=false diff --no-renames --diff-filter=D --name-only origin/<base>...HEAD -- . ':(exclude)<plansDir>'`.
+     A rename's old path is listed as a deletion. For each path, run
+     `git -c core.quotePath=false grep -n -I -F -e <path> HEAD -- . ':(exclude)<plansDir>'`.
+     A hit needs a path boundary on both sides. Path characters are `[A-Za-z0-9._/-]`. A `./`
+     right before the path is also a boundary when the `./` starts the line or follows a
+     non-path character. A `.` right after the path is also a boundary when the line ends or
+     whitespace follows. So `src/foo.tsx`, `plugins/x/lib/a.sh` and `../lib/a.sh` are not hits
+     for a deleted `src/foo.ts` or `lib/a.sh`, and `run: ./src/foo.ts` and `see src/foo.ts.`
+     are. Do not match the basename alone, and do not grep a removed directory as a directory.
+   <!-- LOCKSTEP-BEGIN deleted-path-hits -->
+   - Open each hit of a path that the PR deletes or renames. A reference that still expects the old path is a `[blocker]` at that file:line. A hit that is history or prose is not a finding. A reference to the path in another repo, such as a consumer's file or a URL, is not a finding. The deleted path is in the diff, so this rule permits the read of the hit's file and a finding at a line that the diff does not touch.
+   <!-- LOCKSTEP-END deleted-path-hits -->
 
    Then run the AC coverage check of the plan, as the scheduler does after its checks. Write the
    record at `FIRST` to a file (`git --no-replace-objects show $FIRST:<record> > <file>`). Then run
