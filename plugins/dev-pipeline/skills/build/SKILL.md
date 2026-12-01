@@ -20,7 +20,7 @@ This path does not do the steps that the scheduler does after its build:
   this check did not run on this path.
 - It does not run the route smoke, the PR-convention check or the in-flight check.
 - It does not apply the round and cost caps.
-- It does not write the run block on the PR.
+- It does not write the run block on the PR, so the PR has no `## Decisions made for you` table.
 - Under jira `writes: false`, it does not remove the Atlassian write tools.
 
 ## Checklist

@@ -35,6 +35,24 @@ run_case "$d" --resume; expect approved "(lr2) the resumed launch's round 1 buil
 [ "$CASE_ON" -eq 0 ] || { [ "$(cat "$FAKE_GH/calls")" -eq 2 ] && [ "$(cat "$FAKE_GH/pass1-calls")" -eq 2 ] && [ "$(reviewed 2)" = "$s1" ] \
   && ok "(lr2) the resumed round 1 reviews the head the earlier launch's verdict reviewed" \
   || bad "(lr2) resume: calls=$(cat "$FAKE_GH/calls") pass1=$(cat "$FAKE_GH/pass1-calls" 2>/dev/null) reviewed=$(reviewed 2) s1=$s1"; }
+# the PR carries round 1's lane verdict, but a resumed launch has bound none: its first review is a full review
+[ "$CASE_ON" -eq 0 ] || { [ "$(SD)" != "$sd1" ] && [ -z "$(find "$(SD)" -name 'changed-lines-*' | head -n 1)" ] \
+  && grep -q 'review: a full review — this launch has bound no verdict yet' <<<"$OUT" && ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" \
+  && jq -e '.plain_unchanged_dropped == null' <<<"$(devjson 2)" >/dev/null \
+  && ok "(lr2) the resumed launch's first review gets no changed-line set and no later-review section, though the PR has a lane verdict" \
+  || bad "(lr2) resume: sets=$(find "$(SD)" -name 'changed-lines-*' | tr '\n' ' ') review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') dev=$(devjson 2)"; }
+
+# (lr4) round 2's build posts a comment shaped like a lane verdict that names its own head. The review still diffs from
+# the head round 1's bound verdict reviewed, so the set is not empty
+fixture lr4; printf 'build-pr\nreview-needs-work-mixed\nbuild-push-forge-verdict\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+run_case "$d"; expect approved "(lr4) needs-work, then a build that posts a verdict-shaped comment, then approve"
+if [ "$CASE_ON" -eq 1 ]; then
+  s1="$(reviewed 1)"; set2="$(SD)/$(grep -o 'changed-lines-[0-9.]*\.txt, one path' "$FAKE_GH/prompt-4.txt" | sed 's/, one path$//')"
+  grep -q "^This PR already has a lane verdict\. The latest one reviewed $s1\. " "$FAKE_GH/prompt-4.txt" && [ -n "$s1" ] \
+    && [ "$(cat "$set2" 2>/dev/null)" = 'work.txt:1-5' ] && grep -q "review: a later review — the verdict this launch bound reviewed $s1; 1 changed range(s) since" <<<"$OUT" \
+    && ok "(lr4) the build's verdict-shaped comment does not move the reviewed head: the set is the diff from round 1's reviewed head" \
+    || bad "(lr4) s1=$s1 named=$(grep -o 'The latest one reviewed [0-9a-f]*' "$FAKE_GH/prompt-4.txt") set=$(tr '\n' ' ' < "$set2" 2>/dev/null) log=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|')"
+fi
 
 # (lr3) the verdict's blocker has two sentences and its eight notes run past 600 characters: the detail keeps the first
 # sentence of each finding and cuts the list at 600 characters.
@@ -58,7 +76,7 @@ run_case "$d"; expect approved "(lr1) needs-work, needs-work on changed lines, t
 [ "$CASE_ON" -eq 1 ] || { echo "[self-test] $PASS passed, $FAIL failed"; exit 0; }
 
 ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && [ ! -e "$(SD)/changed-lines-1.1.txt" ] \
-  && jq -e '.plain_unchanged_dropped == null' <<<"$(devjson 1)" >/dev/null && grep -q 'review: a full review — PR [#]7 has no earlier lane verdict' <<<"$OUT" \
+  && jq -e '.plain_unchanged_dropped == null' <<<"$(devjson 1)" >/dev/null && grep -q 'review: a full review — this launch has bound no verdict yet' <<<"$OUT" \
   && ok "(lr1) the first review is a full review: no later-review section, no changed-line set, no count in the machine line" \
   || bad "(lr1) round 1: later section=$(grep -c '^## A later review$' "$FAKE_GH/prompt-2.txt") dev=$(devjson 1)"
 
