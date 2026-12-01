@@ -127,6 +127,22 @@ grep -q 'A row the build listed' "$FAKE_GH/live-body.md" && [ "$(grep -c '^## De
 [ "$(outside "$B")" = "$kept" ] \
   && ok "(b6) every other line the build wrote, its '## Checks' table included, is unchanged and in place" || bad "(b6) outside the region: $(diff <(printf '%s\n' "$kept") <(outside "$B") | tr '\n' '|')"
 
+# (b7) round 1 binds needs-work at its head; round 2's build edits D-1, adds a delegated row and pushes, and the run
+# ends on the cost ceiling before any check reads that head. The table reads the branch's pushed head, not the last
+# checked one
+fixture b7; commit_record
+mkdir -p "$FAKE_GH/tree-3/docs/plans"
+awk '$0 == "| D-1 | a | b | user-answered | intent |" { print "| D-1 | a | c. Changed in build: b broke. | user-delegated | intent |"
+  print "| D-2 | Page size | 50. Added in build: the API caps a page at 50. | user-delegated | intent |"; next } { print }' \
+  "$d/main/.claude/pipeline-state/42-ledger.md" > "$FAKE_GH/tree-3/docs/plans/main-42-decisions.md"
+printf 'build-pr\nreview-needs-work\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; FAKE_COST=40 RUN_COST_CEILING=100 run_case "$d"
+expect cost-spent "(b7) a round-2 build that pushes, then crosses the cost ceiling"
+B="$FAKE_GH/pr-body.md"
+got="$(awk '/^## Decisions made for you$/ { s = 1 } /^## second-shift run$/ { s = 0 } s' "$B" 2>/dev/null)"
+grep -qF '| D-1 | Edited. a. Was: b. Now: c. Changed in build: b broke. | user-delegated |' <<<"$got" \
+  && grep -qF '| D-2 | Added. Page size. 50. Added in build: the API caps a page at 50. | user-delegated |' <<<"$got" \
+  && ok "(b7) the table lists the rows the last pushed head changed, though no check read that head" || bad "(b7) section: $(tr '\n' '|' <<<"$got")"
+
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
 exit $?

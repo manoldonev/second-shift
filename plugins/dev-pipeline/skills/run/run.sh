@@ -1764,14 +1764,18 @@ run_summary() { # <terminal slug>
     /^verdicts: earlier ones NOT all minimized/ { printf " · verdicts NOT all minimized" }
     /^pr: NOT turned into a draft/ { printf " · NOT a draft" }'
 }
-# the changed-row table, derived from the record at FIRST and at the head.
+# the changed-row table, derived from the record at FIRST and at the branch's pushed head, fetched now: $HEAD_SHA is the
+# last checked head, and a run can end after a build pushed past it.
 # Read through $MAIN_ROOT, because the approved close-out removes $WT before the run block is written
 decisions_made() {
-  local first="$STATE/decisions-first.md" head="$STATE/decisions-head.md"
+  local first="$STATE/decisions-first.md" head="$STATE/decisions-head.md" tip
   echo "## Decisions made for you"; echo
-  if [ -z "$FIRST" ] || [ -z "$HEAD_SHA" ]; then echo "Not derived — this run read no record baseline or no pushed head."; echo; return 0; fi
+  if [ -z "$FIRST" ]; then echo "Not derived — this run read no record baseline."; echo; return 0; fi
+  if ! git -C "$MAIN_ROOT" fetch -q origin "$BRANCH" 2>/dev/null || ! tip="$(git -C "$MAIN_ROOT" rev-parse --verify -q "refs/remotes/origin/$BRANCH^{commit}" 2>/dev/null)"; then
+    echo "Not derived — the pushed head of $BRANCH cannot be fetched."; echo; return 0
+  fi
   if ! git -C "$MAIN_ROOT" show "$FIRST:$RECORD_REL" > "$first" 2>/dev/null; then echo "Not derived — the record at $FIRST:$RECORD_REL cannot be read."; echo; return 0; fi
-  if ! git -C "$MAIN_ROOT" show "$HEAD_SHA:$RECORD_REL" > "$head" 2>/dev/null; then echo "Not derived — the record at $HEAD_SHA:$RECORD_REL cannot be read."; echo; return 0; fi
+  if ! git -C "$MAIN_ROOT" show "$tip:$RECORD_REL" > "$head" 2>/dev/null; then echo "Not derived — the record at $tip:$RECORD_REL cannot be read."; echo; return 0; fi
   # a row is an unindented `| D-n |` line, keyed by id; its cells split on unescaped pipes, and an escaped pipe stays
   # escaped in the copy. Edited = the line differs with all whitespace removed, so a re-padded table lists nothing
   awk '

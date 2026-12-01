@@ -19,3 +19,5 @@
 - [ ] 3.4 The `--handoff` build prompt drops item 7 as the lane prompt does; the build skill says a handoff PR has no table (plugins/dev-pipeline/skills/run/run.sh, plugins/dev-pipeline/skills/build/SKILL.md)
 - [ ] 3.5 Test: a body that holds a build-written `## Decisions made for you` above the empty markers ends the run with one such section, the derived one in the run block, and every other line kept (plugins/dev-pipeline/skills/run/run-block-selftest.sh) [AC-1]
 - [ ] 3.6 `write_run_block` drops a build-written `## Decisions made for you` section above the markers (plugins/dev-pipeline/skills/run/run.sh)
+- [ ] 3.7 Test: a round-2 build that edits and adds rows, pushes, and crosses the cost ceiling before any check reads its head gets a table that lists both rows (plugins/dev-pipeline/skills/run/run-block-selftest.sh) [AC-1]
+- [ ] 3.8 `decisions_made` reads the record at the branch's pushed head, fetched when it writes the table, not at the last checked head (plugins/dev-pipeline/skills/run/run.sh)
