@@ -49,7 +49,7 @@ Pointers inside the file are paths relative to its repo root. A pointer path tha
 
 **Placeholders.** `{env:NAME}` is for a non-secret per-operator value only, such as a tenant slug or a seed record id. Every placeholder, the frontend file's included, reads the `.env` of the backend checkout: the checkout whose `qa-context.md` declares a target of kind backend or API. With no backend checkout, every variable counts as absent.
 
-- Read one named variable at a time, never the whole file: `grep -m1 -E '^(export )?NAME=' <backend checkout>/.env | cut -d= -f2-`.
+- Read one named variable at a time, never the whole file: `grep -m1 -E '^(export )?NAME=' <backend checkout>/.env | cut -d= -f2-`. That prints the raw right-hand side. Clean it before use, as a `.env` loader does: remove a trailing `\r`; if the value starts with `"` or `'`, keep only what is between that quote and the next same quote; else cut it at the first ` #` and remove trailing spaces.
 - Before the read, lowercase the name and remove its underscores. If the result matches the secret-name pattern `secret|token|password|passwd|passphrase|privatekey|apikey|accesskey|signingkey|authorization|bearer|pem|credential` (the pattern doctor masks config keys with), do not read it. Preflight names it, and the rows that need it go under "Not run live".
 - A read that a permission rule blocks counts as an absent variable. Never try another way to read the file.
 - Credentials are read only by the consumer's own helper. A target that needs a password login is logged in by the operator.
@@ -74,23 +74,31 @@ Pointers inside the file are paths relative to its repo root. A pointer path tha
 ## 2. Preflight (read-only)
 
 1. **Resolve the PR.** `gh pr view <ref> --json number,url,headRefName,headRefOid,baseRefName,baseRefOid,files,body`. Find the sibling PR for the same ticket: from the PR's links and body, and in each `## Sources` repo.
-2. **Map listeners to checkouts.** List every listening process: `lsof -nP -iTCP -sTCP:LISTEN`. For each one, read its working directory: `lsof -a -p <pid> -d cwd -Fn`. Keep each listener whose directory is a git checkout (`git -C <dir> rev-parse --show-toplevel`) whose remote (`git -C <dir> remote get-url origin`) matches a PR's repo. Load the `qa-context.md` of those checkouts. Then keep the listeners whose remote matches a `## Sources` slug from those files, and load their files too. Name every other listener in preflight.
-3. **Check each checkout against its PR head.** Stop at the first problem and give the one command the operator must run. Never stash, reset, pull or commit the operator's work.
+2. **Map listeners to checkouts.** List every listening process: `lsof -nP -iTCP -sTCP:LISTEN`. For each one, read its working directory: `lsof -a -p <pid> -d cwd -Fn`. Keep each listener whose directory is a git checkout (`git -C <dir> rev-parse --show-toplevel`) whose remote (`git -C <dir> remote get-url origin`) matches a PR's repo. Load the `qa-context.md` of those checkouts. For a PR's repo that no listener maps to, load the file at the session's own repo root when that root is a checkout of the repo. Then keep the listeners whose remote matches a `## Sources` slug from the loaded files, and load their files too. Name every other listener in preflight.
+3. **Pick one checkout or one target for each PR's repo.** Only the row that says "Stop" stops the run.
 
    | Finding | Action |
    | --- | --- |
-   | No listener for a PR's repo | Stop: the server is down. Name the checkout to start it from. |
+   | Two or more checkouts of the repo have a listener | Pick the one whose HEAD is `headRefOid`; else the one on `headRefName`; else any one. Name the others. Do not stop. |
+   | One checkout of the repo has a listener | Pick it. |
+   | No checkout of the repo has a listener, and a target of the repo that a loaded `## Targets` declares, or the start URL, answers (`curl -sS -o /dev/null -w '%{http_code}' <url>` returns any HTTP status) | Pick that target. It maps to no checkout (a remote or preview URL, a container, a listener whose directory is not a checkout). Go on with no step 4 for it. The run conditions say "SHA not verified" for it. Write scenarios run there only when the `## Test data` of the file that declares the target is present; otherwise they go under "Not run live". |
+   | No checkout of the repo has a listener, and no declared target or start URL answers | Stop: the server is down. Name the checkout to start it from, or ask for a start URL. |
+   | A running sibling repo with no PR in the ticket | Use what it serves. Record its SHA and mark it "not under test". |
+
+4. **Check each picked checkout against its PR head.** Run these rows on the picked checkout only, in this order. Stop at the first problem and give the one command the operator must run. Never stash, reset, pull or commit the operator's work. A `git fetch` is not needed: a missing commit is a finding.
+
+   | Finding | Action |
+   | --- | --- |
    | The checkout is on another branch | Stop: `git -C <checkout> switch <headRefName>`. |
-   | Uncommitted changes (`git status --porcelain`) or commits not in the PR head (`git log <headRefOid>..HEAD`) | Stop. Name the files or the commits. The operator decides. |
-   | On the PR branch but behind the PR head | Stop: `git -C <checkout> pull`. |
+   | Uncommitted changes (`git status --porcelain`) | Stop. Name the files. The operator decides. |
+   | `headRefOid` is not in the checkout (`git -C <checkout> cat-file -e <headRefOid>^{commit}` fails): the checkout is behind the PR head | Stop: `git -C <checkout> pull`. |
+   | Commits not in the PR head (`git -C <checkout> log --oneline <headRefOid>..HEAD` prints any) | Stop. Name the commits. The operator decides. |
+   | HEAD is not `headRefOid`: on the PR branch but behind the PR head | Stop: `git -C <checkout> pull`. |
    | The process started before HEAD last moved (`ps -o lstart= -p <pid>` against `git -C <checkout> reflog -1 --date=iso HEAD`), and `## Run channels` does not say the server reloads on change | Stop: the server is stale. Name the restart the operator runs. |
    | `## Run channels` names a build-output path that is older than HEAD's commit (`git log -1 --format=%ct`) | Stop: the build is stale. Name the build command. |
-   | The same repo runs from two checkouts | Test the checkout at the PR head. Name the other. Do not stop. |
-   | A running sibling repo with no PR in the ticket | Use what it serves. Record its SHA and mark it "not under test". |
-   | A target that maps to no checkout (a remote or preview URL, a container, a listener whose directory is not a checkout) | Go on. The run conditions say "SHA not verified" for it. Write scenarios run there only when the `## Test data` of the file that declares the target is present; otherwise they go under "Not run live". |
 
-4. **Record the SHA tested** for each checkout. If a head moves during the run, say which scenarios ran on which SHA.
-5. Name in preflight each missing pointer path, each absent or refused variable, and each changed `qa-context.md` or pointed file.
+5. **Record the SHA tested** for each checkout. If a head moves during the run, say which scenarios ran on which SHA.
+6. Name in preflight each missing pointer path, each absent or refused variable, and each changed `qa-context.md` or pointed file.
 
 ## 3. Build the scenario list before running anything
 
@@ -98,7 +106,7 @@ Sources, in this order:
 
 1. The PR diff, and the sibling PR's diff.
 2. The ticket.
-3. The committed intake record, when there is one. For each PR's checkout, read the plans directory with `jq -r '.paths.plansDir // "docs/plans"' "${SECOND_SHIFT_CONFIG:-<checkout root>/.claude/second-shift.config.json}"`. Use the record from the repo where `<plansDir>/<repo>-<key>-decisions.md` exists.
+3. The committed intake record, when there is one. For each PR's checkout, read the plans directory from that checkout's own config file: `jq -r '.paths.plansDir // "docs/plans"' <checkout root>/.claude/second-shift.config.json`. When the file does not exist, the plans directory is `docs/plans`. Use the record from the repo where `<plansDir>/<repo>-<key>-decisions.md` exists.
 4. The tickets that depend on this one, from the dependency graph `## Sources` names. Each downstream caller is a scenario group, written as that caller will use the change.
 
 Walk the whole file list of the PR, not only the feature folder. For each changed file outside the feature folder (a shared service method, a schema, a route table, a constant), find its other callers and write one regression scenario per caller, as that caller uses it.
