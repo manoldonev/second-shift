@@ -6,6 +6,7 @@
 # marks each head line within 3 lines of a hunk of `git diff <reviewed> <head>`, new side, for a changed, an added and
 # a pure-deletion hunk, and none for a deleted file; the two-dot diff works when the reviewed sha is no ancestor of the
 # head; a hunk line that reads `+++ …` stays hunk content. With no earlier lane verdict, unreadable comments or an unreadable reviewed sha, the tool writes no set (exit 3).
+# --reviewed <sha> diffs from that sha and makes no gh call; a value that is not a 40-hex sha is usage.
 # The run.sh wiring is a scenario case in skills/run/run-later-round-selftest.sh.
 #
 # Operator-safe: a fake gh, no network. Exit code = number of failed checks.
@@ -110,6 +111,24 @@ run -C "$R" 7 "$P2" "$S/set"; rc=$?
 printf 'p.diff:1-7\np.diff:13-19\n' > "$S/want"
 [ "$rc" -eq 0 ] && diff -u "$S/want" "$S/set" > "$S/diff" \
   && ok "(cl7) a hunk line that reads like a file header leaves the later hunks of that file under its path" || bad "(cl7) rc=$rc $(cat "$S/diff" 2>/dev/null || echo 'no set written')"
+
+# (cl8) --reviewed names the reviewed head: no gh call is made, though the PR's latest lane verdict names another sha.
+# The gh here logs each call and fails it
+cat > "$T/bin/gh-refuse" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$FAKE_GH/gh-calls"; exit 1
+EOF
+chmod +x "$T/bin/gh-refuse"
+setup reviewed "$(c 1 tester User $t1 $t1 $'verdict: needs-work\nreviewed: '"$H")"
+FAKE_GH="$S" GH="$T/bin/gh-refuse" bash "$TOOL" --reviewed "$B" -C "$R" 7 "$H" "$S/set" > "$S/out" 2> "$S/err"; rc=$?
+printf 'f:1-7\nf:11-17\ng:1-5\n' > "$S/want"
+[ "$rc" -eq 0 ] && [ "$(cat "$S/out")" = "reviewed: $B" ] && diff -q "$S/want" "$S/set" >/dev/null 2>&1 && [ ! -e "$S/gh-calls" ] \
+  && ok "(cl8) --reviewed <sha>: the set is diffed from that sha, and no PR comment is read" || bad "(cl8) rc=$rc out=$(cat "$S/out") set=$(tr '\n' ' ' < "$S/set" 2>/dev/null) gh calls=$(tr '\n' '|' < "$S/gh-calls" 2>/dev/null)"
+rm -f "$S/set"
+FAKE_GH="$S" GH="$T/bin/gh-refuse" bash "$TOOL" --reviewed "${B:0:7}" -C "$R" 7 "$H" "$S/set" > "$S/out" 2> "$S/err"; rc1=$?
+FAKE_GH="$S" GH="$T/bin/gh-refuse" bash "$TOOL" --reviewed "$(tr 'a-f' 'A-F' <<<"$B")" -C "$R" 7 "$H" "$S/set" > "$S/out" 2> "$S/err"; rc2=$?
+[ "$rc1" -eq 2 ] && [ "$rc2" -eq 2 ] && [ ! -e "$S/set" ] && [ ! -e "$S/gh-calls" ] \
+  && ok "(cl8) --reviewed with a short or an upper-case sha is usage (exit 2)" || bad "(cl8) rc=$rc1/$rc2 set=$([ -e "$S/set" ] && echo present || echo absent)"
 
 # (cl6) usage
 setup usage

@@ -2,7 +2,8 @@
 # shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
 # run-block-selftest.sh — run.sh scenario slice: the run block in the PR body. The build writes one pipeline fold after
 # the template, with the record link, the baseline and an empty marker pair; run.sh fills the marker region in place,
-# rewrites the fold's summary to the outcome, and wraps only its own block when no fold encloses it.
+# rewrites the fold's summary to the outcome, and wraps only its own block when no fold encloses it. The region opens
+# with the '## Decisions made for you' table, derived from the record at FIRST and at the head.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
@@ -71,6 +72,46 @@ r="$(awk '$0 == "<!-- pipeline-cost-block -->" { s = 1 } s { print } $0 == "<!--
 [ "$(sed -n 2p <<<"$r")" != "${r%%$'\n'*}" ] && grep -qxE "<details><summary>$SUMMARY_RE</summary>" <<<"$(sed -n 2p <<<"$r")" \
   && [ "$(tail -n 2 <<<"$r" | head -n 1)" = '</details>' ] && [ "$(grep -c '^<details' <<<"$r")" = 1 ] && ! grep -q 'Run details\|Outcome: old' <<<"$r" \
   && ok "(b3) the region wraps only its own block in one fold under the outcome summary" || bad "(b3) region: $(tr '\n' '|' <<<"$r" | cut -c1-400)"
+
+# (b4) the scheduler derives '## Decisions made for you' from the record at FIRST and at the head. Since FIRST, the build
+# re-pads D-5 (an escaped pipe in its cell), edits D-3, deletes D-4 and adds D-6; D-2 is user-delegated at FIRST and
+# unchanged. The knowledge source's indented '| D-9 |' line is not a row
+fixture b4
+L="$d/main/.claude/pipeline-state/42-ledger.md"
+awk '{ print } $0 == "| D-1 | a | b | user-answered | intent |" {
+  print "| D-2 | Retry cap | Three tries. | user-delegated | intent |"
+  print "| D-3 | Cache key | The user id. | user-answered | intent |"
+  print "| D-4 | Log level | Info. | user-answered | intent |"
+  print "| D-5 | Timeout | 30 s \\| 60 s under load. | user-answered | intent |" }' "$L" > "$L.tmp" && mv "$L.tmp" "$L"
+commit_record
+mkdir -p "$FAKE_GH/tree-1/docs/plans"
+awk '/^\| D-3 \|/ { print "| D-3 | Cache key | The tenant id \\| the user id. Changed in build: the user id collides across tenants. | user-delegated | intent |"; next }
+     /^\| D-4 \|/ { next }
+     /^\| D-5 \|/ { print "| D-5   | Timeout   | 30 s \\|   60 s under load.    | user-answered   | intent |"; print "| D-6 | Batch size | 50. Added in build: the API caps a page at 50. | user-delegated | intent |"; next }
+     { print }' "$L" > "$FAKE_GH/tree-1/docs/plans/main-42-decisions.md"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+ROWS=$'| D-1 | honored | fake |\n| D-2 | honored | fake |\n| D-3 | honored | fake |\n| D-4 | honored | fake |\n| D-5 | honored | fake |\n| D-6 | honored | fake |' run_case "$d"
+expect approved "(b4) a build that adds, edits, deletes and re-pads record rows"
+B="$FAKE_GH/pr-body.md"
+region="$(awk '$0 == "<!-- pipeline-cost-block -->" { s = 1; next } $0 == "<!-- /pipeline-cost-block -->" { s = 0 } s' "$B")"
+got="$(awk '/^## Decisions made for you$/ { s = 1 } /^## second-shift run$/ { s = 0 } s' <<<"$region")"
+want="$(printf '%s\n' '## Decisions made for you' '' \
+  'The record has 5 rows at the head. The requester answered 2. The agent decided 3 for you (user-delegated).' '' \
+  '| Row | Decision | Provenance |' '| --- | --- | --- |' \
+  '| D-2 | Retry cap. Three tries. | user-delegated |' \
+  '| D-3 | Edited. Cache key. Was: The user id. Now: The tenant id \| the user id. Changed in build: the user id collides across tenants. | user-delegated |' \
+  '| D-6 | Added. Batch size. 50. Added in build: the API caps a page at 50. | user-delegated |' \
+  '| D-4 | Deleted. Log level. Was: Info. | deleted (was user-answered) |' '')"
+[ "$(grep -c '^## Decisions made for you$' "$B")" = 1 ] && [ "$got" = "$want" ] \
+  && ok "(b4) the run block holds the derived table: the count line, the row delegated at FIRST, the added, edited and deleted rows, and no re-padded row" \
+  || bad "(b4) section: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | tr '\n' '|')"
+
+# (b5) the build deletes the record: the section says why it holds no table, and the rest of the run block is written
+fixture b5; printf 'build-pr-rm-record\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect verdict-uncheckable "(b5) no record at the head"
+B="$FAKE_GH/pr-body.md"
+got="$(awk '/^## Decisions made for you$/ { s = 1 } /^## second-shift run$/ { s = 0 } s' "$B" 2>/dev/null)"
+[[ "$got" =~ ^'## Decisions made for you'$'\n\n''Not derived — the record at '[0-9a-f]{40}':docs/plans/main-42-decisions.md cannot be read.'$'\n'?$ ]] && grep -q '| verdict-uncheckable |' "$B" \
+  && ok "(b5) the section holds one 'Not derived' line naming the record it could not read, and the run report follows" || bad "(b5) section: $(tr '\n' '|' <<<"$got")"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

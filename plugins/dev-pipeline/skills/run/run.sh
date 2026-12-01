@@ -50,7 +50,7 @@
 #                 REVIEW, re-spawned once when dark or when its pass 1 leaves no findings: pass 1 and a
 #                 plain session, each blind to the record (tools/plain-review.sh), then pass 2 in a fresh
 #                 session given the pass-1 findings; the pass-2 and plain drafts joined by tools/verdict-join.sh
-#                 into one verdict the scheduler checks and posts; once the PR has a lane verdict, pass 2 and
+#                 into one verdict the scheduler checks and posts; once this launch has bound a verdict, pass 2 and
 #                 the join get the head it reviewed and the lines changed since (tools/changed-lines.sh); verdict bound to the
 #                 review window, unedited, naming the current head, its body backing its own
 #                 verdict line (tools/verdict-check.sh); the bound verdict posted as the
@@ -1141,14 +1141,13 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "2. The repo's pull request template, when it has one. Keep its headings and their order. Fill its sections with what changes for the users of this code and why, and with the changes. Do not add a '## What this changes' heading of your own. When the repo has no template, write '## What this changes' and then '## Changes'. What this changes has at most 80 words. It says what changes for the users of this code, and why. It does not describe the implementation. Give the changes grouped by area, in at most 8 bullets, with at most 20 words in each bullet. Do not repeat a decision or a default that another section states. When you cite a record row or an acceptance criterion, put its id in parentheses after the sentence that states it. Do not write a list of ids without the facts they stand for."
     echo "3. '## Before you merge', only when it has something to say. Leave the section out when there is nothing. It names each thing the reviewer must decide or do before the merge. For each record row with provenance deferred, name its open region. If the region's disposition is pause-and-ask, say what the build stopped on and what it asks. If it is reversible-default-and-flag, name the default you used. Include each deploy, migration or other PR that must land first."
     if [ "$TRACKER" = github ]; then echo "4. The line 'Closes #$ISSUE', so the ticket closes on merge. Put it where the template asks for linked issues. When it does not ask, or there is no template, put it here."; else echo "4. The template's '### Jira Items' heading, or your own here, and under it the line 'Closes [$ISSUE]'."; fi
-    echo "5. One collapsed fold that holds every pipeline section. Open it with the line '<details><summary>second-shift</summary>' and a blank line. Never write '<details open>'. Items 6 to 10 go inside the fold."
+    echo "5. One collapsed fold that holds every pipeline section. Open it with the line '<details><summary>second-shift</summary>' and a blank line. Never write '<details open>'. Items 6 to 9 go inside the fold."
     echo "6. '## Review focus': start with 'The build suggests:', then one to three bullets. Each bullet names a file or an area where a human check adds the most, and says why in one sentence. Examples: a security boundary, an assumption that no test covers, a choice that is easy to get wrong."
-    echo "7. '## Decisions made for you': first one line that counts the record rows by provenance, in plain words. Example: 'The record has 9 rows. The requester answered 5 at intake. The codebase settles 3. The build added 1.' Then a table '| Row | Decision | Provenance |'. Give one line to each row with provenance user-delegated, and to each row you added or edited after commit $FIRST. For an edited row, give the old resolution, the new resolution and the reason. Use at most 40 words in a Decision cell. If no row qualifies, write 'No row was decided for you.'"
-    echo "8. '## Checks': a table '| Check | Result |' with each check you ran. Then a line 'Skipped:' that names each skipped command and its reason. If you skipped nothing, write 'Skipped: none.' If you think a test is wrong, name it here and give the reason."
-    echo "9. A line 'Decision record:' with a link to $RECORD_REL that opens on GitHub, then the line 'Record baseline: $FIRST'."
-    echo "10. A blank line, the line '<!-- pipeline-cost-block -->', the line '<!-- /pipeline-cost-block -->', a blank line, and the line '</details>' that closes the fold. Write nothing between the two marker lines. The scheduler writes its run report there and its outcome into the fold's summary."
+    echo "7. '## Checks': a table '| Check | Result |' with each check you ran. Then a line 'Skipped:' that names each skipped command and its reason. If you skipped nothing, write 'Skipped: none.' If you think a test is wrong, name it here and give the reason."
+    echo "8. A line 'Decision record:' with a link to $RECORD_REL that opens on GitHub, then the line 'Record baseline: $FIRST'."
+    echo "9. A blank line, the line '<!-- pipeline-cost-block -->', the line '<!-- /pipeline-cost-block -->', a blank line, and the line '</details>' that closes the fold. Write nothing between the two marker lines. The scheduler writes its run report there, with the table of the record rows decided for you or changed since $FIRST, and its outcome into the fold's summary."
   else
-    echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A finding that offers 'accept the gap, or add <unit>', in its Fix line or in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the line 'Accept the gap, or add <unit>: <the finding>' to the PR body's '## Before you merge' section. The next review accepts that reply as a rebuttal. When such a gap is the only open finding, push nothing: the run then stops no-progress, and the requester chooses. A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. Fix each record row the review scored violated or undeterminable, or edit that row as the record rules below allow. Then commit and push $BRANCH. If you added or edited a record row, add it to the '## Decisions made for you' table inside the PR body's second-shift fold. Keep every other line of the body, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'."
+    echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A finding that offers 'accept the gap, or add <unit>', in its Fix line or in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the line 'Accept the gap, or add <unit>: <the finding>' to the PR body's '## Before you merge' section. The next review accepts that reply as a rebuttal. When such a gap is the only open finding, push nothing: the run then stops no-progress, and the requester chooses. A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. Fix each record row the review scored violated or undeterminable, or edit that row as the record rules below allow. Then commit and push $BRANCH. When you edit the PR body, keep every other line of it, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'."
     # stated once here and once in build/SKILL.md step 5
     grep -v 'LOCKSTEP-' <<'REPLY'
 # LOCKSTEP-BEGIN build-reply
@@ -1159,7 +1158,7 @@ REPLY
     if [ "$BOT_OK" -eq 1 ]; then echo "Here the bot wrapper's status is ok: post each reply with '$GH pr comment <pr> --body-file <a file you wrote with Write>'."
     else echo "Here the bot is off: post each reply with 'gh pr comment <pr> --body-file <a file you wrote with Write>'."; fi
   fi
-  echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution, set the provenance to user-delegated and set the Kind cell to intent. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated and Kind intent, five cells like the other rows. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, write or replace its bullet. A delegated or build-time choice takes the smallest mechanism that delivers the outcome for the callers that exist. A unit of mechanism is one from this closed list: a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control. A row you add or edit, in any round, whose resolution adds such a unit gives each option its consequence in its bullet. One option is \"No new mechanism\", and it names the existing thing at path:line. The bullet ends with 'the build chose (x) because <reason>' on a user-delegated row, and with 'the operator chose (x) because <reason>' on a row whose steer picked an option. In the PR body's '## Decisions made for you' table, the Decision cell of such a row starts with 'Added in build:' or 'Changed in build:' and names the unit. Such a row does not stop the run. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
+  echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution, set the provenance to user-delegated and set the Kind cell to intent. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated and Kind intent, five cells like the other rows. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, write or replace its bullet. A delegated or build-time choice takes the smallest mechanism that delivers the outcome for the callers that exist. A unit of mechanism is one from this closed list: a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control. A row you add or edit, in any round, whose resolution adds such a unit gives each option its consequence in its bullet. One option is \"No new mechanism\", and it names the existing thing at path:line. The bullet ends with 'the build chose (x) because <reason>' on a user-delegated row, and with 'the operator chose (x) because <reason>' on a row whose steer picked an option. The row's own 'Added in build:' or 'Changed in build:' sentence names the unit. Such a row does not stop the run. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
   local asks; asks="$(pause_regions)"
   if [ -n "$asks" ]; then
     echo; echo "The record's '## Open Regions' table marks these regions pause-and-ask:"; echo "- ${asks//$'\n'/$'\n'- }"
@@ -1438,15 +1437,16 @@ other_comments() { # other_comments <attempt> <start-iso>: the other reviewers' 
   err="$(GH="$GH_READ" bash "$TOOLS/other-comments.sh" --repo "$repo" -C "$MAIN_ROOT" "$PR" "$2" "$STATE/other-comments-$1.json" 2>&1 >/dev/null)" \
     || say "other comments: not counted — $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-200)"
 }
-later_review() { # later_review <attempt>: the head the latest lane verdict reviewed in PRIOR_SHA, and the lines changed since in
-  # CHANGED_SET (the join's copy) and CHANGED_SEEN (the review session's copy, in its scratch); all empty for a full review
-  local repo out
+later_review() { # later_review <attempt>: the head the verdict this launch bound reviewed in PRIOR_SHA, and the lines changed since in
+  # CHANGED_SET (the join's copy) and CHANGED_SEEN (the review session's copy, in its scratch); all empty for a full review.
+  # Never read from the PR comments: the build can post a comment shaped like a verdict, and one naming the head empties the set
+  local out
   PRIOR_SHA=""; CHANGED_SET=""; CHANGED_SEEN=""
-  repo="$(repo_slug)" || { say "review: a full review — the repo slug could not be read"; return 0; }
-  if out="$(GH="$GH" GH_READ="$GH_READ" bash "$TOOLS/changed-lines.sh" --repo "$repo" -C "$WT" "$PR" "$HEAD_SHA" "$STATE/changed-lines-$1.txt" 2>/dev/null)"; then
+  [ -n "$BOUND_SHA" ] || { say "review: a full review — this launch has bound no verdict yet"; return 0; }
+  if out="$(bash "$TOOLS/changed-lines.sh" --reviewed "$BOUND_SHA" -C "$WT" "$PR" "$HEAD_SHA" "$STATE/changed-lines-$1.txt" 2>/dev/null)"; then
     PRIOR_SHA="${out#reviewed: }"; CHANGED_SET="$STATE/changed-lines-$1.txt"; CHANGED_SEEN="$CHANGED_SET"
     [ -z "$SCRATCH" ] || { cp "$CHANGED_SET" "$SCRATCH/changed-lines-$1.txt" && CHANGED_SEEN="$SCRATCH/changed-lines-$1.txt"; }
-    say "review: a later review — the latest lane verdict reviewed $PRIOR_SHA; $(grep -c . "$CHANGED_SET") changed range(s) since"
+    say "review: a later review — the verdict this launch bound reviewed $PRIOR_SHA; $(grep -c . "$CHANGED_SET") changed range(s) since"
   else say "review: a full review — ${out#full review: }"; fi
 }
 join_verdicts() { # join_verdicts <lane draft> <plain draft or ''> <why plain is missing> [verdict-join.sh flags]: the joined verdict on stdout
@@ -1764,7 +1764,66 @@ run_summary() { # <terminal slug>
     /^verdicts: earlier ones NOT all minimized/ { printf " · verdicts NOT all minimized" }
     /^pr: NOT turned into a draft/ { printf " · NOT a draft" }'
 }
+# the changed-row table, derived from the record at FIRST and at the head: the build's own list once went unchecked.
+# Read through $MAIN_ROOT, because the approved close-out removes $WT before the run block is written
+decisions_made() {
+  local first="$STATE/decisions-first.md" head="$STATE/decisions-head.md"
+  echo "## Decisions made for you"; echo
+  if [ -z "$FIRST" ] || [ -z "$HEAD_SHA" ]; then echo "Not derived — this run read no record baseline or no pushed head."; echo; return 0; fi
+  if ! git -C "$MAIN_ROOT" show "$FIRST:$RECORD_REL" > "$first" 2>/dev/null; then echo "Not derived — the record at $FIRST:$RECORD_REL cannot be read."; echo; return 0; fi
+  if ! git -C "$MAIN_ROOT" show "$HEAD_SHA:$RECORD_REL" > "$head" 2>/dev/null; then echo "Not derived — the record at $HEAD_SHA:$RECORD_REL cannot be read."; echo; return 0; fi
+  # a row is an unindented `| D-n |` line, keyed by id; its cells split on unescaped pipes, and an escaped pipe stays
+  # escaped in the copy. Edited = the line differs with all whitespace removed, so a re-padded table lists nothing
+  awk '
+    function row(line, side,    i, ch, cell, n, id, key, k) {
+      sub(/\r$/, "", line); n = 0; cell = ""; for (k in C) delete C[k]
+      for (i = 2; i <= length(line); i++) {
+        ch = substr(line, i, 1)
+        if (ch == "\\" && substr(line, i + 1, 1) == "|") { cell = cell "\\|"; i++; continue }
+        if (ch == "|") { C[++n] = trim(cell); cell = ""; continue }
+        cell = cell ch
+      }
+      if (trim(cell) != "") C[++n] = trim(cell)
+      id = C[1]; key = side SUBSEP id
+      if (key in Q) return
+      Q[key] = C[2]; R[key] = C[3]; P[key] = C[4]; gsub(/[ \t]/, "", line); N[key] = line
+      if (side == "f") F[++nf] = id; else H[++nh] = id
+    }
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function stop(s) { return (s ~ /[.?!]$/) ? s : s "." }
+    { side = (FILENAME == ARGV[1]) ? "f" : "h" }
+    /^\|[ \t]*D-[0-9]+[ \t]*\|/ { row($0, side) }
+    END {
+      split("user-answered ticket-sourced codebase-derived user-delegated deferred", order, " ")
+      words["user-answered"] = "The requester answered %d."; words["ticket-sourced"] = "A ticket comment settles %d."
+      words["codebase-derived"] = "The codebase settles %d."; words["user-delegated"] = "The agent decided %d for you (user-delegated)."
+      words["deferred"] = "The record defers %d."
+      for (i = 1; i <= nh; i++) cnt[P["h" SUBSEP H[i]]]++
+      line = sprintf("The record has %d rows at the head.", nh)
+      for (i = 1; i <= 5; i++) if (order[i] in cnt) { line = line " " sprintf(words[order[i]], cnt[order[i]]); done[order[i]] = 1 }
+      for (p in cnt) if (!(p in done)) line = line " " sprintf("Provenance %s: %d.", (p == "" ? "(none)" : p), cnt[p])
+      print line; print ""
+      n = 0
+      for (i = 1; i <= nh; i++) {
+        id = H[i]; h = "h" SUBSEP id; f = "f" SUBSEP id
+        if (!(f in Q)) d = "Added. " stop(Q[h]) " " R[h]
+        else if (N[f] != N[h]) d = "Edited. " stop(Q[h]) " Was: " stop(R[f]) " Now: " R[h]
+        else if (P[h] == "user-delegated") d = stop(Q[h]) " " R[h]
+        else continue
+        T[++n] = "| " id " | " d " | " P[h] " |"
+      }
+      for (i = 1; i <= nf; i++) {
+        id = F[i]; f = "f" SUBSEP id
+        if (!(("h" SUBSEP id) in Q)) T[++n] = "| " id " | Deleted. " stop(Q[f]) " Was: " R[f] " | deleted (was " P[f] ") |"
+      }
+      if (!n) { print "No row was decided for you."; exit }
+      print "| Row | Decision | Provenance |"; print "| --- | --- | --- |"
+      for (i = 1; i <= n; i++) print T[i]
+    }' "$first" "$head"
+  echo
+}
 run_report() { # <terminal slug>: the block's content, between its markers
+  decisions_made
   echo "## second-shift run"; echo
   local head="${HEAD_SHA:0:7}"
   echo "Outcome: $1 after $ROUND round(s). Verdict: ${VERDICT:-none}. Reviewed head: ${head:-none}. CI: $CI. Cost: \$$(usd "$COST")${UNPRICED:+ + unpriced}."; echo
