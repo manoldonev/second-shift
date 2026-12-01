@@ -4,6 +4,157 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.4.0
+
+### `dev-pipeline` 19.2.0 → 19.3.0
+
+- **feat(intake-toolkit,dev-pipeline): lint the Options weighed list and the record at every pushed head** (#1406)
+  intake receipts move to v6, and from v6 the lint checks the
+  Options weighed list. The scheduler lints the record at every pushed head
+  before the checks; a violation goes back to the build on the checks-red
+  counter, and a resume refuses before the claim when the lint cannot run.
+  Migration: a committed record that fails the current lint now goes red at
+  the head until the build fixes it; receipts below v6 skip the bullet check.
+  a resumed run whose tip record lowered its receipt version is
+  refused before the claim when the lint cannot check the first commit's
+  version, and the build writes a bullet for a changed row that had none.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit): the build sizes its own mechanism choices and a review Fix line offers "accept the gap"** (#1407)
+  a build-time choice now takes the smallest mechanism that
+  delivers the outcome; a build row that adds a unit of mechanism lists
+  its options with "No new mechanism" at path:line, and the PR body's
+  decisions table marks it "Added in build:" or "Changed in build:".
+  Review Fix lines (lane, manual review, review-lead and the blind
+  review) state the outcome and offer "accept the gap, or add <unit> —
+  the requester chooses" instead of prescribing new mechanism; the
+  build may answer with a reply plus a Before-you-merge line, which the
+  next review accepts. The plain-review.sh default prompt changed: pass
+  the old file with --prompt to compare with earlier scores.
+  Migration: none.
+  a blind-review finding that offers "accept the gap" can be
+  answered with a reply and a "## Before you merge" line, the same as a
+  lane finding's Fix: line.
+  Migration: none.
+  a review Fix line offers "accept the gap" only for a unit no
+  requirement names; a unit the ticket or a record row requires is named
+  with that requirement. A build-time options bullet ends with "the build
+  chose" or "the operator chose".
+  Migration: none.
+- **feat(dev-pipeline): the scheduler writes the changed-row table, and a lane review diffs from the verdict its launch bound** (#1409)
+  the PR body's '## Decisions made for you' table is written by
+  the scheduler inside the run block, from the record diff, instead of by
+  the build. A lane review takes its prior reviewed head from the verdict
+  its own launch bound, never from PR comments, so the first review of a
+  resumed launch is a full review. changed-lines.sh gains an optional
+  --reviewed <sha> flag; the manual /dev-pipeline:review is unchanged.
+  Migration: none.
+  a PR built through /dev-pipeline:build --handoff still gets
+  its "## Decisions made for you" table, written by the build.
+  Migration: none.
+  a lane run on a PR whose build wrote its own
+  "## Decisions made for you" table replaces it with the derived one,
+  instead of leaving two tables in the body.
+  Migration: none.
+  a PR built through /dev-pipeline:build --handoff has no
+  "## Decisions made for you" table; the build no longer writes one.
+  A lane resume of that PR writes the derived table.
+  Migration: none.
+- **fix(dev-pipeline): the build is granted only the bot wrapper's reply, and no session may edit or delete the last comment** (#1410)
+  with the bot on, a lane build can no longer run any bot
+  wrapper command other than the review reply, and no lane session can
+  edit or delete the last PR comment (the verdict) with
+  `gh pr comment --edit-last` or `--delete-last`.
+  Migration: none.
+- **feat(dev-pipeline): pass 2 is given the deleted or renamed paths that the head still names** (#1411)
+  the lane review now sees each path that a PR deletes or renames
+  and that another tracked file still names, and treats a live reference as a
+  blocker. A run whose fetch of the base or whose grep fails stops before the
+  review instead of reviewing without the list.
+  Migration: none.
+- **fix(dev-pipeline): the review sessions read the ticket's comments** (#1412)
+  the build, the review and both blind review sessions now read the ticket's comments, under jira and under github.
+  under jira, the build, review and blind review sessions read
+  the ticket's comments through getJiraIssue; under github, the blind
+  sessions no longer see an earlier run's closing comment.
+  Migration: none.
+  the blind review sessions of /dev-pipeline:review and review-lead now read the ticket's
+  comments under github too, and where a comment and the ticket body disagree, the body wins. Intake
+  writes an operator's departure from a comment into the ticket body.
+  Migration: none.
+  a pause answer or build-time row that departs from a ticket comment now amends the
+  ticket body, so the blind review passes do not block on the comment.
+  Migration: none.
+
+### `intake-toolkit` 8.10.0 → 8.11.0
+
+- **feat(intake-toolkit): intake shows the option that adds no new mechanism** (#1402)
+  intake and plan-interview ask about every new unit of mechanism
+  (a cache, timeout, flag, config key, control and the like) and show a
+  "No new mechanism" option that names what the repo already has; placement
+  of a new file is asked unless two examples or a convention settle it.
+  Migration: none.
+- **feat(intake-toolkit,dev-pipeline): lint the Options weighed list and the record at every pushed head** (#1406)
+  intake receipts move to v6, and from v6 the lint checks the
+  Options weighed list. The scheduler lints the record at every pushed head
+  before the checks; a violation goes back to the build on the checks-red
+  counter, and a resume refuses before the claim when the lint cannot run.
+  Migration: a committed record that fails the current lint now goes red at
+  the head until the build fixes it; receipts below v6 skip the bullet check.
+  a resumed run whose tip record lowered its receipt version is
+  refused before the claim when the lint cannot check the first commit's
+  version, and the build writes a bullet for a changed row that had none.
+  Migration: none.
+- **fix(dev-pipeline): the review sessions read the ticket's comments** (#1412)
+  the build, the review and both blind review sessions now read the ticket's comments, under jira and under github.
+  under jira, the build, review and blind review sessions read
+  the ticket's comments through getJiraIssue; under github, the blind
+  sessions no longer see an earlier run's closing comment.
+  Migration: none.
+  the blind review sessions of /dev-pipeline:review and review-lead now read the ticket's
+  comments under github too, and where a comment and the ticket body disagree, the body wins. Intake
+  writes an operator's departure from a comment into the ticket body.
+  Migration: none.
+  a pause answer or build-time row that departs from a ticket comment now amends the
+  ticket body, so the blind review passes do not block on the comment.
+  Migration: none.
+
+### `review-toolkit` 12.3.0 → 12.4.0
+
+- **feat(dev-pipeline,review-toolkit): the build sizes its own mechanism choices and a review Fix line offers "accept the gap"** (#1407)
+  a build-time choice now takes the smallest mechanism that
+  delivers the outcome; a build row that adds a unit of mechanism lists
+  its options with "No new mechanism" at path:line, and the PR body's
+  decisions table marks it "Added in build:" or "Changed in build:".
+  Review Fix lines (lane, manual review, review-lead and the blind
+  review) state the outcome and offer "accept the gap, or add <unit> —
+  the requester chooses" instead of prescribing new mechanism; the
+  build may answer with a reply plus a Before-you-merge line, which the
+  next review accepts. The plain-review.sh default prompt changed: pass
+  the old file with --prompt to compare with earlier scores.
+  Migration: none.
+  a blind-review finding that offers "accept the gap" can be
+  answered with a reply and a "## Before you merge" line, the same as a
+  lane finding's Fix: line.
+  Migration: none.
+  a review Fix line offers "accept the gap" only for a unit no
+  requirement names; a unit the ticket or a record row requires is named
+  with that requirement. A build-time options bullet ends with "the build
+  chose" or "the operator chose".
+  Migration: none.
+- **fix(dev-pipeline): the review sessions read the ticket's comments** (#1412)
+  the build, the review and both blind review sessions now read the ticket's comments, under jira and under github.
+  under jira, the build, review and blind review sessions read
+  the ticket's comments through getJiraIssue; under github, the blind
+  sessions no longer see an earlier run's closing comment.
+  Migration: none.
+  the blind review sessions of /dev-pipeline:review and review-lead now read the ticket's
+  comments under github too, and where a comment and the ticket body disagree, the body wins. Intake
+  writes an operator's departure from a comment into the ticket body.
+  Migration: none.
+  a pause answer or build-time row that departs from a ticket comment now amends the
+  ticket body, so the blind review passes do not block on the comment.
+  Migration: none.
+
 ## v19.3.0
 
 ### `dev-pipeline` 19.1.0 → 19.2.0
