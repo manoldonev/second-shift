@@ -1088,45 +1088,53 @@ policy_edited() { # policy_edited <name-status> -> each row that adds, edits, de
 }
 path_refs() { # path_refs <attempt>: each path the PR's own diff deletes or renames away, with the lines at the head that still name it; 1 with REFS_WHY
   # -z: a path holding a quote or a tab is read raw. --no-renames lists a rename's old path as a deletion under any diff.renames
-  local list="$STATE/path-refs-$1.list" files="$STATE/path-refs-$1.files" hits="$STATE/path-refs-$1.hits" p f rc c k listed=0 unlisted=0 mpaths=0 cut=0 any=0
+  local list="$STATE/path-refs-$1.list" pats="$STATE/path-refs-$1.pats" files="$STATE/path-refs-$1.files" hits="$STATE/path-refs-$1.hits" p f rc
   git -C "$WT" -c core.quotePath=false diff -z --no-renames --diff-filter=D --name-only "origin/$BASE_NAME...HEAD" -- . ":(exclude)$PLANS_DIR" > "$list" 2>/dev/null \
     || { REFS_WHY="git diff could not list the paths that origin/$BASE_NAME...HEAD deletes in $WT"; return 1; }
-  while IFS= read -r -d '' p; do
-    # exit 1 is no match; anything above it is a grep that did not run, never an empty section
-    git -C "$WT" -c core.quotePath=false grep -l -z -I -F --no-color -e "$p" HEAD -- . ":(exclude)$PLANS_DIR" > "$files" 2>/dev/null; rc=$?
-    [ "$rc" -le 1 ] || { REFS_WHY="git grep for $p at HEAD failed in $WT (exit $rc)"; return 1; }
-    : > "$hits"
-    while IFS= read -r -d '' f; do
-      f="${f#HEAD:}"
-      # git grep -F finds the candidate files; the boundary is checked around each occurrence, so no PCRE is needed
-      git -C "$WT" cat-file blob "HEAD:$f" 2>/dev/null | P="$p" F="$f" awk '
-        function pathc(c) { return c != "" && index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-", c) > 0 }
-        BEGIN { p = ENVIRON["P"]; n = length(p) }
-        { line = $0; len = length(line); off = 0; rest = line
-          while ((i = index(rest, p)) > 0) {
+  # one pattern a line: a path holding a newline can never be named on one line, so it is dropped here
+  while IFS= read -r -d '' p; do [[ "$p" == *$'\n'* ]] || printf '%s\n' "$p"; done < "$list" > "$pats"
+  : > "$files"; : > "$hits"
+  if [ -s "$pats" ]; then
+    # one grep for every path; exit 1 is no match, anything above it is a grep that did not run, never an empty section
+    git -C "$WT" -c core.quotePath=false grep -l -z -I -F --no-color -f "$pats" HEAD -- . ":(exclude)$PLANS_DIR" > "$files" 2>/dev/null; rc=$?
+    [ "$rc" -le 1 ] || { REFS_WHY="git grep for the deleted paths at HEAD failed in $WT (exit $rc)"; return 1; }
+  fi
+  while IFS= read -r -d '' f; do
+    f="${f#HEAD:}"
+    # git grep -F finds the candidate files; the boundary is checked around each occurrence, so no PCRE is needed
+    git -C "$WT" cat-file blob "HEAD:$f" 2>/dev/null | F="$f" awk '
+      function pathc(c) { return c != "" && index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-", c) > 0 }
+      NR == FNR { p[++np] = $0; next }
+      { line = $0; len = length(line)
+        for (j = 1; j <= np; j++) {
+          if (!index(line, p[j])) continue
+          n = length(p[j]); off = 0; rest = line
+          while ((i = index(rest, p[j])) > 0) {
             s = off + i; e = s + n - 1
             lb = (s == 1 || !pathc(substr(line, s - 1, 1)) || (s >= 3 && substr(line, s - 2, 2) == "./" && (s == 3 || !pathc(substr(line, s - 3, 1)))))
             rb = (e == len || !pathc(substr(line, e + 1, 1)) || (substr(line, e + 1, 1) == "." && (e + 1 == len || substr(line, e + 2, 1) ~ /[[:space:]]/)))
-            if (lb && rb) { print ENVIRON["F"] ":" FNR ":" substr(line, 1, 200); next }
-            off = s; rest = substr(line, s + 1) } }' >> "$hits" \
-        || { REFS_WHY="git grep for $p at HEAD found $f, and it could not be read in $WT"; return 1; }
-    done < "$files"
-    c="$(awk 'END { print NR }' "$hits")"
-    [ "$c" -gt 0 ] || continue
-    if [ "$listed" -ge 200 ]; then unlisted=$((unlisted + c)); mpaths=$((mpaths + 1)); cut=1; continue; fi
-    printf '%s\n' "$p"; any=1
-    k="$c"; [ "$k" -le 20 ] || k=20
-    [ "$k" -le $((200 - listed)) ] || { k=$((200 - listed)); cut=1; }
-    awk -v k="$k" 'NR <= k { print "  " $0 }' "$hits"
-    listed=$((listed + k))
-    if [ "$c" -gt "$k" ]; then
-      unlisted=$((unlisted + c - k)); mpaths=$((mpaths + 1))
-      [ "$k" -lt 20 ] || printf '  (… %d more)\n' $((c - k))
-    fi
-  done < "$list"
-  rm -f "$list" "$files" "$hits"
-  [ "$any" -eq 1 ] || echo "(none)"
-  [ "$cut" -eq 0 ] || printf '(… %d more hits in %d paths)\n' "$unlisted" "$mpaths"
+            if (lb && rb) { print j "\t" ENVIRON["F"] ":" FNR ":" substr(line, 1, 200); break }
+            off = s; rest = substr(line, s + 1) } } }' "$pats" - >> "$hits" \
+      || { REFS_WHY="git grep for the deleted paths at HEAD found $f, and it could not be read in $WT"; return 1; }
+  done < "$files"
+  awk -F'\t' '
+    NR == FNR { p[++np] = $0; next }
+    { j = $1; sub(/^[0-9]+\t/, ""); h[j, ++c[j]] = $0 }
+    END {
+      for (j = 1; j <= np; j++) {
+        if (!c[j]) continue
+        if (listed >= 200) { unlisted += c[j]; mpaths++; cut = 1; continue }
+        print p[j]; any = 1
+        k = c[j] < 20 ? c[j] : 20
+        if (k > 200 - listed) { k = 200 - listed; cut = 1 }
+        for (i = 1; i <= k; i++) print "  " h[j, i]
+        listed += k
+        if (c[j] > k) { unlisted += c[j] - k; mpaths++; if (k >= 20) printf "  (… %d more)\n", c[j] - k }
+      }
+      if (!any) print "(none)"
+      if (cut) printf "(… %d more hits in %d paths)\n", unlisted, mpaths
+    }' "$pats" "$hits"
+  rm -f "$list" "$pats" "$files" "$hits"
 }
 review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt>.md; 1 when a diff cannot be read (the caller refuses)
   local out="$STATE/review-input-$1.md" ns full names lanes refs="$STATE/path-refs-$1.md"

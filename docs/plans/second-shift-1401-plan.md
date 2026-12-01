@@ -9,7 +9,8 @@
 - [ ] 1.5 Scenario cases: a failed git grep stops the run with env-worktree, and a failed fetch of the base stops it with env-remote-unreadable, with no review spawned (plugins/dev-pipeline/skills/run/run-rows-selftest.sh) [AC-7] [AC-14]
 - [ ] 1.6 Scenario case: a file that a merge from the base deleted, after a head move during the checks, is not listed (plugins/dev-pipeline/skills/run/run-rows-selftest.sh) [AC-11]
 - [ ] 1.7 Scenario assertion: the pass-1 and plain prompts carry no scheduler input (plugins/dev-pipeline/skills/run/run-rows-selftest.sh) [AC-10]
-- [ ] 1.8 Fetch the base, list the PR's own deleted and renamed-away paths, grep the head with the boundary rule, write the bounded section, and stop on a failed fetch or grep (plugins/dev-pipeline/skills/run/run.sh)
+- [ ] 1.8 Scenario assertion: a deleted path that is non-ASCII, holds a double quote or holds a space is grepped and listed as written (plugins/dev-pipeline/skills/run/run-rows-selftest.sh) [AC-1]
+- [ ] 1.9 Fetch the base, list the PR's own deleted and renamed-away paths, grep the head for all of them in one pass with the boundary rule, write the bounded section, and stop on a failed fetch or grep (plugins/dev-pipeline/skills/run/run.sh)
 
 ## 2. The review prompts
 

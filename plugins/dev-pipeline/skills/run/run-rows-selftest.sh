@@ -241,13 +241,16 @@ s="$(rsec 'Deleted or renamed paths still named at the head')"; [ "$s" = "(none)
 cafe=$'caf\303\251'
 FIXTURE_FILES="src/$cafe.spec.ts scripts/x-selftest.sh" FIXTURE_BODY=$'expect(a).toBe(1)\nexpect(b).toBe(2)' \
   FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"extraLanes":[{"name":"cafe","when":["src/'"$cafe"'.spec.ts"],"commands":["true cafe"]}]}}}' fixture rp4 ""
-mkdir -p "$d/main/src/old dir"; echo x > "$d/main/src/old dir/y.spec.ts"; git -C "$d/main" add -A; git -C "$d/main" commit -qm "spaced spec"; git -C "$d/main" push -q origin main 2>/dev/null
+mkdir -p "$d/main/src/old dir" "$d/main/lib"; echo x > "$d/main/src/old dir/y.spec.ts"; echo x > "$d/main/lib/$cafe.sh"; echo x > "$d/main/lib/say\"hi\".sh"
+printf '%s\n' "run: lib/$cafe.sh" 'see src/old dir/y.spec.ts' 'run: lib/say"hi".sh' > "$d/main/paths.txt"; git -C "$d/main" add -A; git -C "$d/main" commit -qm "spaced spec"; git -C "$d/main" push -q origin main 2>/dev/null
 printf 'build-path-names\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.quotePath GIT_CONFIG_VALUE_0=true run_case "$d"; expect approved "[I10] run"
 want="$(printf 'scripts/x-selftest.sh\n  -expect(a).toBe(1)\nsrc/%s.spec.ts\n  -expect(a).toBe(1)' "$cafe")"
 s="$(rsec 'Existing test or snapshot expectations changed')"; [ "$s" = "$want" ] && ok "[I10] a non-ASCII spec and a *-selftest.sh are named with their removed expectations" || bad "[I10] expectations section: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Deleted or renamed test files')"; [ "$s" = $'D\tsrc/old dir/y.spec.ts' ] && ok "[I10] a deleted spec whose path holds a space is listed whole" || bad "[I10] deleted section: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'CI or check configuration edited')"; [ "$s" = ".github/workflows/$cafe.yml" ] && ok "[I10] a non-ASCII CI config is listed unquoted" || bad "[I10] config section: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Configured lanes not run')"; [ "$s" = "(none)" ] && grep -qx 'ok: true cafe' "$(SD)/checks-1.1.log" && ok "[I10] a when-glob naming the non-ASCII path runs its lane" || bad "[I10] lanes section: $(tr '\n' '|' <<<"$s"); log: $(tr '\n' '|' < "$(SD)/checks-1.1.log")"
+want="$(printf 'lib/%s.sh\n  paths.txt:1:run: lib/%s.sh\nlib/say"hi".sh\n  paths.txt:3:run: lib/say"hi".sh\nsrc/old dir/y.spec.ts\n  paths.txt:2:see src/old dir/y.spec.ts' "$cafe" "$cafe")"
+s="$(rsec 'Deleted or renamed paths still named at the head')"; [ "$s" = "$want" ] && ok "[I10] a deleted path that is non-ASCII, holds a quote or holds a space is grepped and listed as written" || bad "[I10] deleted paths: $(tr '\n' '|' <<<"$s")"
 
 # I10: each path the PR deletes or renames away is grepped at the head in full, with a path boundary on both sides,
 # outside the plans dir; only pass 2 is given the hits
@@ -289,7 +292,7 @@ cat > "$T/gitgrepdead/git" <<EOF
 case " \$* " in *" grep "*) echo "fatal: unable to read tree" >&2; exit 128 ;; esac; exec "$(command -v git)" "\$@"
 EOF
 chmod +x "$T/gitgrepdead/git"; PATH="$T/gitgrepdead:$PATH" run_case "$d"; expect env-worktree "[I10] a git grep that fails"
-[ "$RC" -eq 2 ] && printf '%s\n' "$OUT" | grep -q 'git grep for src/a.spec.ts at HEAD failed' && [ "$(cat "$FAKE_GH/calls")" = 1 ] && [ ! -f "$FAKE_GH/pass1-calls" ] && [ ! -f "$FAKE_GH/plain-calls" ] \
+[ "$RC" -eq 2 ] && printf '%s\n' "$OUT" | grep -q 'git grep for the deleted paths at HEAD failed' && [ "$(cat "$FAKE_GH/calls")" = 1 ] && [ ! -f "$FAKE_GH/pass1-calls" ] && [ ! -f "$FAKE_GH/plain-calls" ] \
   && ok "[I10] exit 2, the grep named, and no review session spawned" || bad "[I10] rc=$RC calls=$(cat "$FAKE_GH/calls") pass1=$(cat "$FAKE_GH/pass1-calls" 2>/dev/null) plain=$(cat "$FAKE_GH/plain-calls" 2>/dev/null)"
 
 # I10: a fetch of the base that fails before the review input stops the run; the fetch before the build still passes
