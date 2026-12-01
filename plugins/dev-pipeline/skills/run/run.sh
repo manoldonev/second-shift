@@ -1116,7 +1116,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   echo "Implement ticket $ISSUE of this repository. Fetch the ticket text yourself from the tracker (${TRACKER})."
   # the fetch is named, so the build's first command is never composed
   if [ "$TRACKER" = github ]; then echo "Fetch it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
-  else echo "Fetch it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Read its comments too, with the listJiraIssueComments tool of that namespace."; fi
+  else echo "Fetch it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too."; fi
   echo "Do not merge. Do not delete, skip or weaken a test to make a check pass. If a test is wrong, say so in the PR."
   if [ -n "$SCRATCH" ]; then
     echo "Your scratch directory is $SCRATCH. It is already added to this session. Put all logs, probes, and PR or comment bodies in it. Never put them in the worktree or in /tmp. Put scratch files there; the scheduler removes it at the end of the run. A probe that you never committed is not a test that the PR deletes."
@@ -1220,7 +1220,7 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> [<the 
   echo "You review PR #$1 of this repository at its current head. Your session is separate from the session that built it. Check out the PR head. The review has two passes. Pass 1 ran before you, in its own session, and its findings are below. You run pass 2."
   echo "Read ticket $ISSUE yourself from the tracker (${TRACKER}). Never read the PR body to find the ticket."
   if [ "$TRACKER" = github ]; then echo "Read it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
-  else echo "Read it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Read its comments too, with the listJiraIssueComments tool of that namespace."; fi
+  else echo "Read it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too."; fi
   echo "If you cannot read the ticket, you cannot review the PR: post 'verdict: needs-work' with line 3 'reason: ticket-unreadable'."
   echo "Read .claude/second-shift/review-context.md at the head when it exists. It is the repo's context for this review."
   echo "Your scratch directory is $SCRATCH (already added to this session). It is the only place for logs, probes, and your verdict and comment drafts. Never use the worktree or /tmp for them. Put scratch files there; the scheduler removes it at the end of the run."
@@ -1391,7 +1391,7 @@ plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body an
   # read that fails writes the no-ticket line instead and returns 1
   local j
   if [ "$TRACKER" = jira ]; then bash "$TOOLS/plain-review.sh" ticket-text jira "$ISSUE" > "$1"; return 0; fi
-  if j="$("$GH_READ" issue view "$ISSUE" --json title,body,comments 2>/dev/null)" && jq -er '"# " + .title, "", (.body // ""), ((.comments // [])[] | select((.body // "") | test("<!-- (dev-pipeline -->|stage: |run_id: )") | not) | "", "## Comment by " + (.author.login // "unknown"), "", (.body // ""))' <<<"$j" > "$1.raw" 2>/dev/null; then
+  if j="$("$GH_READ" issue view "$ISSUE" --json title,body,comments 2>/dev/null)" && jq -er '"# " + .title, "", (.body // ""), ((.comments // [])[] | select((.body // "") | test("<!-- (dev-pipeline -->|stage: |run_id: )|^second-shift run ") | not) | "", "## Comment by " + (.author.login // "unknown"), "", (.body // ""))' <<<"$j" > "$1.raw" 2>/dev/null; then
     bash "$TOOLS/plain-review.sh" strip "$PLANS_DIR" "${RECORD_REL##*/}" < "$1.raw" > "$1"
     return 0
   fi

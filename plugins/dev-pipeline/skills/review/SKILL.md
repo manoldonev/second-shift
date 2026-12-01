@@ -33,7 +33,7 @@ review.
    operator in one line that the PR is not a lane PR, and end the turn. Do nothing else.
    **Read the ticket yourself.** Under github, run `gh issue view <N> --json title,body,comments`.
    Under jira, use the `getJiraIssue` MCP tool, under whichever Atlassian namespace this session
-   exposes, and read the ticket's comments with that namespace's `listJiraIssueComments`. If you cannot read the ticket, you cannot review the PR: post `verdict: needs-work`
+   exposes, with the `fields` summary, description and comment, so that it returns the comments too. If you cannot read the ticket, you cannot review the PR: post `verdict: needs-work`
    with line 3 `reason: ticket-unreadable`.
    The filter is not a read of the build's account. Read no other part of the body before step 8.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that

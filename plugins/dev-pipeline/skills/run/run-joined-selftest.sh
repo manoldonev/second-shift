@@ -35,8 +35,8 @@ pp="$FAKE_GH/plain-prompt-1.txt"
 grep -q '^# a change$' "$pp" && grep -q 'Do the thing in src/a.ts' "$pp" && ! grep -q 'docs/plans' "$pp" && grep -q '^+1$' "$pp" \
   && ! grep -q '{out}\|{ticket}\|{diff}\|Adapted from\|ticket-only:\|^---$' "$pp" && grep -qF "saved to \`${tree%/tree}/scratch/verdict.md\`" "$pp" \
   && ok "(j1) its prompt is plain-review.md below its header: the ticket less the line linking the record, the diff without the plans dir, and its draft path" || bad "(j1) plain prompt: $(head -c 600 "$pp" | tr '\n' '|')"
-grep -qx '## Comment by jdoe' "$pp" && grep -q 'Keep the log line in src/b.ts' "$pp" && ! grep -q 'Claimed by the lane\|lean-claimed' "$pp" \
-  && ok "(j1) the ticket carries its comments, less the lane's own and the line linking the record" || bad "(j1) ticket comments: $(sed -n '/<ticket>/,/<\/ticket>/p' "$pp" | tr '\n' '|')"
+grep -qx '## Comment by jdoe' "$pp" && grep -q 'Keep the log line in src/b.ts' "$pp" && ! grep -q 'Claimed by the lane\|lean-claimed\|second-shift run ' "$pp" \
+  && ok "(j1) the ticket carries its comments, less the lane's claim and closing comments and the line linking the record" || bad "(j1) ticket comments: $(sed -n '/<ticket>/,/<\/ticket>/p' "$pp" | tr '\n' '|')"
 allow="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$FAKE_GH/args-2.txt")"
 [[ "$allow" != *'Bash(gh pr comment'* ]] && grep -q '^Write your verdict to .*/verdict-draft-1.1.md with the Write tool. Do not post it' "$FAKE_GH/prompt-2.txt" \
   && ok "(j1) the lane review may not comment and is told to write its draft" || bad "(j1) lane allowlist/prompt: $(grep -o 'Bash(gh pr comment[^,]*' <<<"$allow")"
@@ -139,14 +139,14 @@ jira_run() { # jira_run <label>: the fixture's run under the jira key GH-42
 FIXTURE_CONFIG="$JIRACFG" fixture j8; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_PLAIN_PLAN"; jira_run j8
 pa="$FAKE_GH/plain-args-1.txt"; pp="$FAKE_GH/plain-prompt-1.txt"
 allow="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$pa")"
-[ "$allow" = 'Read,Grep,Glob,mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue,mcp__atlassian__listJiraIssueComments,mcp__plugin_atlassian_atlassian__listJiraIssueComments,mcp__claude_ai_Atlassian_Rovo__listJiraIssueComments,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources' ] \
+[ "$allow" = 'Read,Grep,Glob,mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources' ] \
   && ! grep -qx -- --strict-mcp-config "$pa" \
-  && ok "(j8) the plain session loads MCP servers and is allowed getJiraIssue, the comments read and their cloudId lookup alone, under each Atlassian namespace" || bad "(j8) allow=$allow strict=$(grep -cx -- --strict-mcp-config "$pa")"
+  && ok "(j8) the plain session loads MCP servers and is allowed getJiraIssue and its cloudId lookup alone, under each Atlassian namespace" || bad "(j8) allow=$allow strict=$(grep -cx -- --strict-mcp-config "$pa")"
 dis="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$pa")"
 [[ "$dis" == *mcp__atlassian__editJiraIssue* && "$dis" == *mcp__claude_ai_Atlassian_Rovo__createConfluencePage* ]] && ! grep -qE 'editJiraIssue|createJiraIssue|transitionJiraIssue|addCommentToJiraIssue|Confluence|search' <<<"$allow" \
   && ok "(j8) no Atlassian write, Confluence or search tool is allowed, and the write tools are denied" || bad "(j8) allow=$allow"
 grep -qx 'Fetch ticket GH-42 with the getJiraIssue tool and read its summary and description. Ignore any link to a decision record or plan.' "$pp" \
-  && grep -q "^Read the ticket's comments with the listJiraIssueComments tool\. A requirement that a comment states is the ticket's\." "$pp" \
+  && grep -q "^Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too\. A requirement that a comment states is the ticket's\." "$pp" \
   && grep -q '^Also flag a requirement the ticket states' "$pp" && ! grep -q 'No ticket is available' "$pp" \
   && ok "(j8) the prompt names the key, asks for the ticket's comments and keeps the ticket-requirement paragraph" || bad "(j8) prompt: $(sed -n '/<ticket>/,/^Ignore style/p' "$pp" | tr '\n' '|')"
 [ "$(jq length "$FAKE_GH/comments.json")" -eq 1 ] && grep -q 'state=success' "$FAKE_GH/statuses" && join_tail 1 && jq -e '.ticket == true and .plain_returned == true' <<<"$(devjson 1)" >/dev/null \
