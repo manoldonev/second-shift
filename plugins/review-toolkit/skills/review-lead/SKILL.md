@@ -372,10 +372,18 @@ the error it printed:
 bash "<skill dir>/../../scripts/plain-review-tools.sh"
 ```
 
-**Start it (Process step 6).** When a GitHub issue number was given, write its title and body to
-`<scratch dir>/plain-ticket.md`
-(`gh issue view <N> --json title,body --jq '"# " + .title, "", (.body // "")' > "<scratch dir>/plain-ticket.md"`)
-and pass `--ticket "<scratch dir>/plain-ticket.md"`. When a Jira key was given, pass `--jira-key <KEY>`: the
+**Start it (Process step 6).** When a GitHub issue number was given, write its title, body and comments to
+`<scratch dir>/plain-ticket.md`, less the lane's own comments, and pass `--ticket "<scratch dir>/plain-ticket.md"`.
+An installed dev-pipeline that cannot render the comments gets the title and body only:
+
+```bash
+PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" && \
+gh issue view <N> --json title,body,comments > "<scratch dir>/plain-issue.json" && \
+{ bash "$PT/plain-review.sh" ticket-text github < "<scratch dir>/plain-issue.json" 2>/dev/null \
+  || jq -r '"# " + .title, "", (.body // "")' "<scratch dir>/plain-issue.json"; } > "<scratch dir>/plain-ticket.md"
+```
+
+When a Jira key was given, pass `--jira-key <KEY>`: the
 session may then read that issue with `getJiraIssue`, look up its cloudId with `getAccessibleAtlassianResources`, and
 call nothing else. With neither, the plain review reviews the diff alone. Pass `--record <name>` when a decision
 record was found in Process step 4, so a ticket line naming it is dropped. Run this with `run_in_background`, never in the foreground:

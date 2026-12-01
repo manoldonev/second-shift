@@ -82,11 +82,11 @@ FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA
 ALW="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$T/args")"
 DIS="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$T/args")"
 grep -q 'Fetch ticket ABC-12 with the getJiraIssue tool' "$T/prompt" && grep -q '^Also flag a requirement the ticket states' "$T/prompt" \
-  && grep -q 'take it from the getAccessibleAtlassianResources tool' "$T/prompt" \
+  && grep -q 'take it from the getAccessibleAtlassianResources tool' "$T/prompt" && grep -q "^Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too" "$T/prompt" \
   && ! grep -qx -- '--strict-mcp-config' "$T/args" && [ "$(cat "$T/o5/ticket")" = true ] \
   && [ "$ALW" = "Read,Grep,Glob,mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources" ] \
   && [[ "$DIS" != *getJiraIssue* && "$DIS" != *getAccessibleAtlassianResources* ]] \
-  && ok "(p7) --jira-key: MCP loads, getJiraIssue and the cloudId lookup it needs are the tools added, none denied, and the prompt names the key" || bad "(p7) allow=$ALW"
+  && ok "(p7) --jira-key: MCP loads, getJiraIssue and the cloudId lookup it needs are the tools added, none denied, and the prompt names the key and asks for the comments" || bad "(p7) allow=$ALW"
 bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o6" --ticket "$T/ticket.md" --jira-key ABC-12 >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 2 ] && ok "(p8) --ticket and --jira-key together is usage: exit 2" || bad "(p8) rc=$RC"
 
@@ -154,6 +154,11 @@ FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA
 git -C "$R" replace -d "$HEAD_SHA" >/dev/null
 [ "$RC" -eq 0 ] && grep -qx '+two' "$T/prompt" && grep -qx two "$T/o8/tree/src/a.txt" \
   && ok "(p23) a replace ref on the head changes neither the diff nor the tree: both are the head as committed" || bad "(p23) rc=$RC why=$(cat "$T/o8/why" 2>/dev/null) tree=$(tr '\n' ' ' < "$T/o8/tree/src/a.txt" 2>/dev/null)"
+
+# (p29) the github ticket block: a ticket whose only comment is the lane's renders as title and body alone
+TT="$(jq -n '{title:"t",body:"b",comments:[{author:{login:"lane"},body:"second-shift run r1: approve"}]}' | bash "$TOOL" ticket-text github)"; RC=$?
+[ "$RC" -eq 0 ] && [ "$TT" = "$(printf '# t\n\nb')" ] \
+  && ok "(p29) ticket-text github: with no comment left after the lane's are dropped, the block is the title and body, with no precedence line" || bad "(p29) rc=$RC $(tr '\n' '|' <<<"$TT")"
 
 echo "plain-review-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"

@@ -56,19 +56,22 @@ corpus.
 
 ### 3. Amend the ticket
 
-The review's first pass grades the diff against the ticket body alone, and no record row clears
-its finding. So a departure that only the record states blocks every review round.
+The review's first pass grades the diff against the ticket body and its comments, and no record
+row clears its finding. Where a comment and the body disagree, the body wins. So a departure that
+only the record states blocks every review round.
 
 Read each `intent` row that the operator chose: `user-answered`, `user-delegated` or
-`ticket-sourced`. Compare it with the whole ticket body: the ACs, the Scope bullets and all other
-text. Where the row chose a behavior that differs from that text, mark the row as a departure if it
-is not marked yet. Then rewrite that text in the ticket body, in place, so that it states the
-chosen behavior. Keep the id and the position of that text. Change nothing else in the body. The
-row's departure sentence keeps the original text.
+`ticket-sourced`. Compare it with the whole ticket body (the ACs, the Scope bullets and all other
+text) and with each requirement that a comment states. Where the row chose a behavior that differs
+from that text, mark the row as a departure if it is not marked yet. When the text is in the body,
+rewrite it in place so that it states the chosen behavior. Keep the id and the position of that
+text. When the text is in a comment, never edit the comment: add one sentence at the end of the
+body that names the comment's author and states the chosen behavior. Change nothing else in the
+body. The row's departure sentence keeps the original text.
 
 The operator's choice of the departure authorizes the write, as in the post-merge scan. On github:
-`gh issue view <issue> --json body`, edit, `gh issue edit <issue> --body-file <file>`. Under jira,
-edit the description. No departure → no edit.
+`gh issue view <issue> --json body,comments`, edit the body, `gh issue edit <issue> --body-file
+<file>`. Under jira, edit the description. No departure → no edit.
 
 A later step that adds or changes an operator-chosen row ("Act on the report", "Lint it") runs
 this gate again over that row, and then lints again.

@@ -33,7 +33,7 @@ review.
    operator in one line that the PR is not a lane PR, and end the turn. Do nothing else.
    **Read the ticket yourself.** Under github, run `gh issue view <N> --json title,body,comments`.
    Under jira, use the `getJiraIssue` MCP tool, under whichever Atlassian namespace this session
-   exposes. If you cannot read the ticket, you cannot review the PR: post `verdict: needs-work`
+   exposes, with the `fields` summary, description and comment, so that it returns the comments too. If you cannot read the ticket, you cannot review the PR: post `verdict: needs-work`
    with line 3 `reason: ticket-unreadable`.
    The filter is not a read of the build's account. Read no other part of the body before step 8.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
@@ -67,8 +67,10 @@ review.
    one headless session with Read, Grep and Glob only, in a copy of the head with no `.git` and no
    plans directory, given the diff and the ticket. Pass 1 reviews the ticket, the diff and the code
    with the pass-1 prompt. The plain review is the second, plain reviewer whose draft step 8 joins.
-   Under github, write the ticket you read in step 1 to a file, as `# <title>`, a blank line, then
-   the body, and pass it as `--ticket <file>`. Under jira, pass `--jira-key <KEY>` instead: each
+   Under github, write the ticket to a file with `gh issue view <N> --json title,body,comments |
+   bash <this skill's base directory>/../../tools/plain-review.sh ticket-text github > <file>`, and
+   pass it as `--ticket <file>`. It holds the title, the body and the comments, less the lane's own
+   comments. Under jira, pass `--jira-key <KEY>` instead: each
    session may then read that issue with `getJiraIssue`, look up its cloudId with
    `getAccessibleAtlassianResources`, and call nothing else. Then run each of these two blocks with
    `run_in_background`, never in the foreground. Pass 1:
