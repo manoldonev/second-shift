@@ -1141,7 +1141,8 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "2. The repo's pull request template, when it has one. Keep its headings and their order. Fill its sections with what changes for the users of this code and why, and with the changes. Do not add a '## What this changes' heading of your own. When the repo has no template, write '## What this changes' and then '## Changes'. What this changes has at most 80 words. It says what changes for the users of this code, and why. It does not describe the implementation. Give the changes grouped by area, in at most 8 bullets, with at most 20 words in each bullet. Do not repeat a decision or a default that another section states. When you cite a record row or an acceptance criterion, put its id in parentheses after the sentence that states it. Do not write a list of ids without the facts they stand for."
     echo "3. '## Before you merge', only when it has something to say. Leave the section out when there is nothing. It names each thing the reviewer must decide or do before the merge. For each record row with provenance deferred, name its open region. If the region's disposition is pause-and-ask, say what the build stopped on and what it asks. If it is reversible-default-and-flag, name the default you used. Include each deploy, migration or other PR that must land first."
     if [ "$TRACKER" = github ]; then echo "4. The line 'Closes #$ISSUE', so the ticket closes on merge. Put it where the template asks for linked issues. When it does not ask, or there is no template, put it here."; else echo "4. The template's '### Jira Items' heading, or your own here, and under it the line 'Closes [$ISSUE]'."; fi
-    # a handoff ends before a PR exists, so no run block and no derived table follow it: that build writes the table
+    # a handoff ends before a PR exists, so no run block follows it unless the lane resumes it: that build writes the
+    # table, and a resumed run's block drops it for the derived one
     local n=7
     echo "5. One collapsed fold that holds every pipeline section. Open it with the line '<details><summary>second-shift</summary>' and a blank line. Never write '<details open>'. Items 6 to $((9 + HANDOFF)) go inside the fold."
     echo "6. '## Review focus': start with 'The build suggests:', then one to three bullets. Each bullet names a file or an area where a human check adds the most, and says why in one sentence. Examples: a security boundary, an assumption that no test covers, a choice that is easy to get wrong."
@@ -1858,7 +1859,7 @@ write_run_block() { # <terminal slug>; a body that cannot be read is never repla
   # the earlier block is replaced where it stands: ours ends at the closing marker, the old lane's at its `Cache-hit rate:`
   # line. CR-stripped first: a body round-tripped through the GitHub API carries CRLF, and `$0 == m` never matches then.
   # The innermost <details> still open above the marker is the build's fold: its summary is rewritten, and every other
-  # line it wrote is kept. With no such fold the block wraps itself, inside its markers, so a re-run finds it the same way.
+  # line it wrote is kept, but for its own changed-row table. With no such fold the block wraps itself, inside its markers, so a re-run finds it the same way.
   # With no marker the block is appended, wrapped.
   printf '%s\n' "$body" | tr -d '\r' | awk -v sum="$(run_summary "$1")" -v rep="$STATE/run-report.md" '
     function report(wrap,    l) {
@@ -1886,7 +1887,15 @@ write_run_block() { # <terminal slug>; a body that cannot be read is never repla
         else if (f < b - 1 && L[f + 1] ~ /^[ \t]*<summary>.*<\/summary>[ \t]*$/) L[f + 1] = "<summary>" sum "</summary>"
         else sub(/<details[^>]*>/, "&<summary>" t "</summary>", L[f])
       }
-      for (i = 1; i < b; i++) print L[i]
+      # a build-written "## Decisions made for you" above the markers (a handoff build resumed by the lane, or a lane build
+      # under the old prompt) is dropped, so the derived one is the only one. It ends at a heading, an HTML line, or text
+      # after its table
+      for (i = 1; i < b; i++) {
+        if (L[i] ~ /^##[ \t]+Decisions made for you[ \t]*$/) { x = 1; tb = 0; X[i] = 1; continue }
+        if (x && (L[i] ~ /^#+[ \t]/ || L[i] ~ /^[ \t]*</ || (tb && L[i] !~ /^[ \t]*(\||$)/))) x = 0
+        if (x) { X[i] = 1; if (L[i] ~ /^[ \t]*\|/) tb = 1 }
+      }
+      for (i = 1; i < b; i++) if (!(i in X)) print L[i]
       report(d == 0)
       if (!e) { print "<!-- an earlier cost block had no terminator; text below it was not preserved -->"; exit }
       for (i = e + 1; i <= n; i++) print L[i]

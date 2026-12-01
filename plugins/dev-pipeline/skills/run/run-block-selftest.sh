@@ -111,6 +111,23 @@ got="$(awk '/^## Decisions made for you$/ { s = 1 } /^## second-shift run$/ { s 
 [[ "$got" =~ ^'## Decisions made for you'$'\n\n''Not derived — the record at '[0-9a-f]{40}':docs/plans/main-42-decisions.md cannot be read.'$'\n'?$ ]] && grep -q '| verdict-uncheckable |' "$B" \
   && ok "(b5) the section holds one 'Not derived' line naming the record it could not read, and the run report follows" || bad "(b5) section: $(tr '\n' '|' <<<"$got")"
 
+# (b6) the lane ends a run on the body a handoff build left, or a lane build under the earlier prompt: the build wrote
+# its own '## Decisions made for you' table above the empty markers. The body then holds one table, the derived one
+fixture b6; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+printf '%s\n' 'built-by: second-shift run x' '' '## Summary' '' 'The consumer template section.' '' 'Closes #42' '' \
+  '<details><summary>second-shift</summary>' '' '## Review focus' '' 'The build suggests:' '- a file worth a look' '' \
+  '## Decisions made for you' '' 'The record has 2 rows. The build added 1.' '' '| Row | Decision | Provenance |' '| --- | --- | --- |' \
+  '| D-9 | A row the build listed. | user-delegated |' '' '## Checks' '' '| Check | Result |' '| --- | --- |' '| shellcheck | green |' \
+  'Skipped: none.' '' "$LINK" "$BASE" '' '<!-- pipeline-cost-block -->' '<!-- /pipeline-cost-block -->' '' '</details>' > "$FAKE_GH/live-body.md"
+RUN_GH="$T/bin/gh-live" run_case "$d"; expect approved "(b6) a body that holds a build-written changed-row table"
+B="$FAKE_GH/pr-body.md"
+region="$(awk '$0 == "<!-- pipeline-cost-block -->" { s = 1; next } $0 == "<!-- /pipeline-cost-block -->" { s = 0 } s' "$B")"
+kept="$(outside "$FAKE_GH/live-body.md" | awk '/^## Decisions made for you$/ { s = 1; next } /^## Checks$/ { s = 0 } !s')"
+[ "$(grep -c '^## Decisions made for you$' "$B")" = 1 ] && grep -q '^## Decisions made for you$' <<<"$region" && ! grep -q 'A row the build listed' "$B" \
+  && ok "(b6) the body holds one '## Decisions made for you', the derived one inside the run block" || bad "(b6) sections: $(grep -n 'Decisions made for you\|A row the build listed' "$B" | tr '\n' '|')"
+[ "$(outside "$B")" = "$kept" ] \
+  && ok "(b6) every other line the build wrote, its '## Checks' table included, is unchanged and in place" || bad "(b6) outside the region: $(diff <(printf '%s\n' "$kept") <(outside "$B") | tr '\n' '|')"
+
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
 exit $?

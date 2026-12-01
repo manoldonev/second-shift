@@ -17,4 +17,6 @@
 - [ ] 3.2 Derive the section in `run_report` from `git -C $MAIN_ROOT show` of both records, with a 'Not derived' line when one cannot be read (plugins/dev-pipeline/skills/run/run.sh)
 - [ ] 3.3 The build prompt drops item 7 and the later-round instruction to extend the table; the unit sentence moves to the record row (plugins/dev-pipeline/skills/run/run.sh)
 - [ ] 3.4 Test: a `--handoff` build prompt asks its build for `## Decisions made for you` as item 7, and numbers the later items to 10 (plugins/dev-pipeline/skills/run/run-selftest.sh)
-- [ ] 3.5 The handoff build prompt keeps the old item 7, because no run block follows a handoff (plugins/dev-pipeline/skills/run/run.sh)
+- [ ] 3.5 The handoff build prompt keeps the old item 7, because no run block follows a handoff unless the lane resumes it (plugins/dev-pipeline/skills/run/run.sh)
+- [ ] 3.6 Test: a body that holds a build-written `## Decisions made for you` above the empty markers ends the run with one such section, the derived one in the run block, and every other line kept (plugins/dev-pipeline/skills/run/run-block-selftest.sh) [AC-1]
+- [ ] 3.7 `write_run_block` drops a build-written `## Decisions made for you` section above the markers (plugins/dev-pipeline/skills/run/run.sh)
