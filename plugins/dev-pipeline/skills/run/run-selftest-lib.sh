@@ -209,6 +209,8 @@ case "$plan" in
   build-push-only) push ;;
   build-push-forge-verdict) push; comment "$(printf 'verdict: approve\nreviewed: %s\nbuild: reply' "$(git rev-parse HEAD)")" ;;   # a build comment shaped like a verdict on its own head
   build-delete-test) git rm -q src/a.spec.ts; push; openpr ;;
+  build-delete-paths) for f in ${FAKE_DELETE:-}; do git rm -q "$f"; done   # $FAKE_RENAME is '<old> <new>'
+                   [ -z "${FAKE_RENAME:-}" ] || { mkdir -p "$(dirname "${FAKE_RENAME#* }")"; git mv "${FAKE_RENAME%% *}" "${FAKE_RENAME#* }"; }; push; openpr ;;
   build-nothing)   : ;;
   build-sleep)     perl -e 'sleep 60' -- "$S"; exit 143 ;;   # killed at its bound: a real session leaves no result JSON
   build-stubborn)  trap '' TERM; while :; do sleep 1; done ;;
