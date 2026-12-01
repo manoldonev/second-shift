@@ -431,6 +431,9 @@ cmd_grants() { # cmd_grants <command> [xargs]: one ',Bash(...)' rule per command
 DISALLOWED="AskUserQuestion,EnterWorktree,ExitWorktree"
 ATLASSIAN_WRITES="$(bash "$TOOLS/plain-review.sh" atlassian-writes)" || terminal env-session-flags "cannot read the Atlassian write tools from $TOOLS/plain-review.sh"
 [ "$TRACKER_WRITES" = true ] || DISALLOWED="$DISALLOWED$ATLASSIAN_WRITES"
+# the verdict is the last comment of $GH's identity; literal gh too, which the build holds as Bash(gh pr comment*)
+DISALLOWED="$DISALLOWED,Bash(gh pr comment *--edit-last*),Bash(gh pr comment *--delete-last*)"
+[ "$GH" = gh ] || DISALLOWED="$DISALLOWED,Bash($GH pr comment *--edit-last*),Bash($GH pr comment *--delete-last*)"
 MCP_ALLOW=""; [ "$TRACKER" = jira ] && MCP_ALLOW=",mcp__atlassian,mcp__plugin_atlassian_atlassian,mcp__claude_ai_Atlassian_Rovo"
 # No session gets a directory grant for the config's directory: by default it is the main checkout's .claude/, which
 # holds the config, this run's $STATE and every other ticket's receipt. No directory grant is all that is: it does not
@@ -1359,7 +1362,7 @@ build_allowlist() { # row F3: derived from what the record and config name
   # bash $WT/*: a build runs the scripts it writes in its worktree, which the checks already execute.
   # Grep and Glob are its lookups, never a Bash grep, ls, wc or head; a later round may edit the PR body
   local allow="Read,Grep,Glob,Edit,Write,Agent,Bash(git *),Bash(gh pr create*),Bash(gh pr view*),Bash(gh pr comment*),Bash(gh pr edit * --body-file *),Bash(gh issue view*),Bash(bash $WT/*)$MCP_ALLOW" c
-  [ "$BOT_OK" -eq 1 ] && allow="$allow,Bash($TOOLS/bot-commit.sh*),Bash(bash $TOOLS/bot-commit.sh*),Bash($GH *)"   # the bash form too: the scheduler calls it that way, and a build copies it
+  [ "$BOT_OK" -eq 1 ] && allow="$allow,Bash($TOOLS/bot-commit.sh*),Bash(bash $TOOLS/bot-commit.sh*),Bash($GH pr comment * --body-file *)"   # the bash form too: the scheduler calls it that way, and a build copies it
   [ -n "$(frames_rows)" ] && allow="$allow$(design_grants)"
   while IFS= read -r c; do [ -n "$c" ] && allow="$allow$(cmd_grants "$c" xargs)"; done <<EOF
 $(checks_list all)

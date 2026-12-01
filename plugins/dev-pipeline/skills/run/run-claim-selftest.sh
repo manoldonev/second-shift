@@ -18,6 +18,9 @@ fixture t2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 # no bot configured, RUN_GH unset: the plain-gh swap must be taken (the fake sits on PATH as `gh`)
 OUT="$( cd "$d/main" && PATH="$T/bin:$PATH" env -u RUN_GH bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect approved "(t2) a consumer with no bot configured can run (plain gh claim swap)"
+dis=$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/args-1.txt")
+[[ ",$dis," == *',Bash(gh pr comment *--edit-last*),'* && ",$dis," == *',Bash(gh pr comment *--delete-last*),'* ]] \
+  && ok "(t2) with no bot the build is denied gh pr comment --edit-last and --delete-last" || bad "(t2) build --disallowedTools: $dis"
 fixture t3; : > "$FAKE_GH/state"; cat > "$T/bin/gh-dead" <<EOF
 #!/usr/bin/env bash
 if [ "\$1 \$2" = "issue view" ] && [[ "\$*" == *state* ]]; then exit 1; fi; exec "$T/bin/gh" "\$@"
@@ -95,6 +98,12 @@ granted() { # granted <command> [<allowlist>, default $bal]: a 'Bash(x)' rule ma
     esac; done
   done; return 1; }
 [ -n "$bcall" ] && granted "$bcall" && granted "bash $bcall" && ok "(v1) the prompt's bot-commit call and its bash form are both granted" || bad "(v1) bot-commit call '${bcall:-none}' not granted, bare or through bash"
+w="$T/bin/gh"; dis=$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/args-1.txt")
+granted "$w pr comment 12 --body-file f.md" && ok "(v1) the build is granted the wrapper's reply, pr comment --body-file" || bad "(v1) wrapper reply not granted: $bal"
+miss=""; for c in "$w api -X DELETE x" "$w pr merge 12" "$w issue edit 3 --add-label x"; do granted "$c" && miss="$miss [$c]"; done
+[ -z "$miss" ] && ok "(v1) the build is granted no other wrapper subcommand" || bad "(v1) wrapper granted:$miss"
+miss=""; for r in gh "$w"; do for f in edit-last delete-last; do [[ ",$dis," == *",Bash($r pr comment *--$f*),"* ]] || miss="$miss [$r --$f]"; done; done
+[ -z "$miss" ] && ok "(v1) the build is denied pr comment --edit-last and --delete-last through plain gh and the wrapper" || bad "(v1) deny rules missing:$miss · $dis"
 [ "$(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)" = 'second-shift-bot[bot]' ] && ok "(v1) [E3] the record commit carries the bot's identity" || bad "(v1) [E3] record commit author: $(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)"
 # every command of a piped or chained check is granted (each is checked on its own), a later one by its own text only,
 # never one led by rm; the build may run its worktree's scripts, the review jq but not shasum
