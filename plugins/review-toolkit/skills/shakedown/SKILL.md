@@ -45,7 +45,7 @@ Everything specific to one product lives in this file, in the consumer's repo. T
 
 Pointers inside the file are paths relative to its repo root. A pointer path that does not exist is named in preflight, and the run continues without it.
 
-**Which file loads.** One file per exercised checkout that preflight finds (section 2). Each file governs the targets of its own repo. With no checkout found, the file at the session's own repo root is the fallback.
+**Which file loads.** One file per exercised checkout that preflight finds (section 2). Each file governs the targets of its own repo. For a PR's repo that no listener maps to, the file at the session's own repo root is the fallback, and only when that root is a checkout of that PR's repo (section 2, step 2). A session root in any other repo loads no file.
 
 **Placeholders.** `{env:NAME}` is for a non-secret per-operator value only, such as a tenant slug or a seed record id. Every placeholder, the frontend file's included, reads the `.env` of the backend checkout: the checkout whose `qa-context.md` declares a target of kind backend or API. With no backend checkout, every variable counts as absent. When two or more checkouts declare such a target, preflight names each of them. An interactive session asks once which checkout's `.env` every placeholder reads, and uses that one for the whole run. A session that cannot ask counts every variable as absent.
 
