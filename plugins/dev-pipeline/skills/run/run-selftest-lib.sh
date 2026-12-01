@@ -65,7 +65,7 @@ S="$FAKE_GH"; sub="$1 $2"; path="${2:-}"; shift 2
 case "$sub" in
   "issue view")  case "$*" in *state*) cat "$S/state" ;; *labels*) cat "$S/labels" 2>/dev/null ;;
                    *body*) [ -f "$S/issue-unreadable" ] && exit 1   # the joined review's ticket read; its second line links the record
-                           jq -n '{title:"a change",body:"Do the thing in src/a.ts.\nSee docs/plans/main-42-decisions.md for the record."}' ;; esac ;;
+                           jq -n '{title:"a change",body:"Do the thing in src/a.ts.\nSee docs/plans/main-42-decisions.md for the record.",comments:[{author:{login:"jdoe"},body:"Keep the log line in src/b.ts.\nThe record is docs/plans/main-42-decisions.md."},{author:{login:"lane"},body:"<!-- dev-pipeline -->\n<!-- stage: lean-claimed -->\nClaimed by the lane."}]}' ;; esac ;;
   "issue edit")  add=""; rm=""; while [ $# -gt 0 ]; do case "$1" in --add-label) add="$2"; shift 2;; --remove-label) rm="$2"; shift 2;; *) shift;; esac; done
                  [ -n "$add" ] && echo "$add" >> "$S/labels"; [ -n "$rm" ] && { grep -vx "$rm" "$S/labels" > "$S/l.tmp"; mv "$S/l.tmp" "$S/labels"; } ;;
   "issue comment") echo "$*" >> "$S/issue-comments" ;;

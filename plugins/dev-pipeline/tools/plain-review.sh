@@ -30,6 +30,7 @@ export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
 JIRA_READ="mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue"
+JIRA_READ="$JIRA_READ,mcp__atlassian__listJiraIssueComments,mcp__plugin_atlassian_atlassian__listJiraIssueComments,mcp__claude_ai_Atlassian_Rovo__listJiraIssueComments"
 JIRA_READ="$JIRA_READ,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources"
 usage() { sed -n '7,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
@@ -65,6 +66,8 @@ strip() { awk -v a="$1/" -v b="$2" 'index($0, a) == 0 && (b == "" || index($0, b
 ticket_text() {
   case "$1" in
     jira) printf '%s\n' "Fetch ticket $2 with the getJiraIssue tool and read its summary and description. Ignore any link to a decision record or plan." \
+      "Read the ticket's comments with the listJiraIssueComments tool. A requirement that a comment states is the ticket's. Ignore a comment that quotes a decision record, a plan or a review verdict." \
+      "If the comments cannot be read, review with the summary and description." \
       "getJiraIssue needs a cloudId: when you have none, take it from the getAccessibleAtlassianResources tool." \
       "If getJiraIssue cannot fetch it, review the diff alone and add the finding \`- [note] N0 ticket-unavailable — getJiraIssue could not fetch $2\`." ;;
     none) echo "No ticket is available for this change." ;;
@@ -88,8 +91,8 @@ prompt() {
 }
 
 # Only its own tree and scratch are added. Under github no MCP server loads, so no tracker or code-host tool can fetch the
-# record. Under jira the servers load as they do for the lane sessions, and the allowlist grants getJiraIssue and the
-# getAccessibleAtlassianResources lookup of the cloudId it requires, both read-only: every other MCP tool needs a grant this
+# record. Under jira the servers load as they do for the lane sessions, and the allowlist grants getJiraIssue, listJiraIssueComments and the
+# getAccessibleAtlassianResources lookup of the cloudId they require, all read-only: every other MCP tool needs a grant this
 # session never gets, and --permission-prompts none denies it
 args() {
   local sets mcp=--strict-mcp-config allow="Read,Grep,Glob"

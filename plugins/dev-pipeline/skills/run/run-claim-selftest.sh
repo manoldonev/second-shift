@@ -127,7 +127,7 @@ FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/",
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
 OUT="$( cd "$d/main" && bash "$RUN" GH-42 --build-model opus 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect approved "(v2) jira key"
-grep -q 'Fetch it with the getJiraIssue MCP tool' "$FAKE_GH/prompt-1.txt" && ! grep -q 'gh issue view GH-42' "$FAKE_GH/prompt-1.txt" \
+grep -q 'Fetch it with the getJiraIssue MCP tool' "$FAKE_GH/prompt-1.txt" && grep -q 'Read its comments too, with the listJiraIssueComments tool' "$FAKE_GH/prompt-1.txt" && ! grep -q 'gh issue view GH-42' "$FAKE_GH/prompt-1.txt" \
   && ok "(v2) #1048 D-5 D-19: under jira the build prompt names getJiraIssue as the ticket fetch" || bad "(v2) #1048 jira fetch: $(grep -i 'fetch' "$FAKE_GH/prompt-1.txt" | head -n 2 | tr '\n' '|')"
 git -C "$d/origin.git" rev-parse -q --verify refs/heads/jdoe/gh-42 >/dev/null && ok "(v2) the jira key is lowercased in the branch name, as the adapter documents" || bad "(v2) branches: $(git -C "$d/origin.git" branch --list | tr '\n' ' ')"
 fixture v3; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
