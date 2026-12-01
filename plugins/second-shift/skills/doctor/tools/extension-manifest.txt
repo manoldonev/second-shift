@@ -10,5 +10,6 @@ security-rules.md
 review-context.md
 review-context/*.md
 intake-context.md
+qa-context.md
 doc-routing.md
 design-tokens/*.md

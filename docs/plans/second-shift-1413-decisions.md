@@ -62,6 +62,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-46 | A checkout at the PR head with uncommitted changes or unpushed commits | Preflight stops and names the uncommitted files or the unpushed commits. The operator decides. The skill never stashes, resets or commits the operator's work. | user-answered | intent |
 | D-37 | A checkout on the PR branch but behind the PR head | Preflight stops and gives the one `git pull` command. | user-answered | intent |
 | D-38 | Which repo's config and record the skill reads | For each PR, the config of the checkout that preflight found for it. The record is used from the repo where `<plansDir>/<repo>-<key>-decisions.md` exists. | user-answered | intent |
+| D-47 | A base-branch helper that cannot run outside the head's checkout | When D-23 or D-35 picks the base branch's version of a pointed file, the skill reads it with `git show <base sha>:<path>`. When that version cannot run apart from the head's checkout, the rows that need it go under "Not run live". Added in build: D-35 says which version to use but not what happens when the base version cannot run, and running the head's changed helper would break D-35. | user-delegated | intent |
 
 Options weighed:
 

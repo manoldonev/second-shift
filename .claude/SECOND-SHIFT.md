@@ -22,7 +22,7 @@ repo enables `dev-pipeline`, `review-toolkit`, `intake-toolkit`, `audit-toolkit`
 - Shell tools (`run.sh`, `config-lint.sh`, `gh-bot.sh`, `bot-commit.sh`, `claim-issue.sh`…) run only when `/dev-pipeline:run`, `/dev-pipeline:build`, the lane's sessions or a `/second-shift:*` command invokes them; run logs live in `.claude/pipeline-state/`.
 
 ### review-toolkit
-- Skills: `review-lead`, `mutation-review`, `reviewer-baseline` — loaded only when invoked.
+- Skills: `review-lead`, `mutation-review`, `reviewer-baseline`, `shakedown` (manual QA of a PR against the stack you run) — loaded only when invoked.
 - Agents: the reviewer panel (scope-completeness, security, performance, maintainability, complexity, db, pipeline, a11y, test-coverage, unit-test-mutation, spec, plan reviewers, …) — dispatched only by review runs. The lane's review is one session that dispatches none of them, except a design-fidelity reviewer on a record with design frames; `/review-toolkit:review-lead` dispatches the panel when you run it yourself.
 - Hooks: two PreToolUse gates on `git commit` commands — reviewer-reference drift check and model-tier lockstep check.
 
