@@ -1391,7 +1391,7 @@ plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body an
   # read that fails writes the no-ticket line instead and returns 1
   local j
   if [ "$TRACKER" = jira ]; then bash "$TOOLS/plain-review.sh" ticket-text jira "$ISSUE" > "$1"; return 0; fi
-  if j="$("$GH_READ" issue view "$ISSUE" --json title,body,comments 2>/dev/null)" && jq -er '"# " + .title, "", (.body // ""), ((.comments // [])[] | select((.body // "") | test("<!-- (dev-pipeline -->|stage: |run_id: )|^second-shift run ") | not) | "", "## Comment by " + (.author.login // "unknown"), "", (.body // ""))' <<<"$j" > "$1.raw" 2>/dev/null; then
+  if j="$("$GH_READ" issue view "$ISSUE" --json title,body,comments 2>/dev/null)" && bash "$TOOLS/plain-review.sh" ticket-text github <<<"$j" > "$1.raw" 2>/dev/null; then
     bash "$TOOLS/plain-review.sh" strip "$PLANS_DIR" "${RECORD_REL##*/}" < "$1.raw" > "$1"
     return 0
   fi

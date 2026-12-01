@@ -155,5 +155,10 @@ git -C "$R" replace -d "$HEAD_SHA" >/dev/null
 [ "$RC" -eq 0 ] && grep -qx '+two' "$T/prompt" && grep -qx two "$T/o8/tree/src/a.txt" \
   && ok "(p23) a replace ref on the head changes neither the diff nor the tree: both are the head as committed" || bad "(p23) rc=$RC why=$(cat "$T/o8/why" 2>/dev/null) tree=$(tr '\n' ' ' < "$T/o8/tree/src/a.txt" 2>/dev/null)"
 
+# (p29) the github ticket block: a ticket whose only comment is the lane's renders as title and body alone
+TT="$(jq -n '{title:"t",body:"b",comments:[{author:{login:"lane"},body:"second-shift run r1: approve"}]}' | bash "$TOOL" ticket-text github)"; RC=$?
+[ "$RC" -eq 0 ] && [ "$TT" = "$(printf '# t\n\nb')" ] \
+  && ok "(p29) ticket-text github: with no comment left after the lane's are dropped, the block is the title and body, with no precedence line" || bad "(p29) rc=$RC $(tr '\n' '|' <<<"$TT")"
+
 echo "plain-review-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"

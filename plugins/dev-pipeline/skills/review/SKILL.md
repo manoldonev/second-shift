@@ -67,8 +67,10 @@ review.
    one headless session with Read, Grep and Glob only, in a copy of the head with no `.git` and no
    plans directory, given the diff and the ticket. Pass 1 reviews the ticket, the diff and the code
    with the pass-1 prompt. The plain review is the second, plain reviewer whose draft step 8 joins.
-   Under github, write the ticket you read in step 1 to a file, as `# <title>`, a blank line, then
-   the body, and pass it as `--ticket <file>`. Under jira, pass `--jira-key <KEY>` instead: each
+   Under github, write the ticket to a file with `gh issue view <N> --json title,body,comments |
+   bash <this skill's base directory>/../../tools/plain-review.sh ticket-text github > <file>`, and
+   pass it as `--ticket <file>`. It holds the title, the body and the comments, less the lane's own
+   comments. Under jira, pass `--jira-key <KEY>` instead: each
    session may then read that issue with `getJiraIssue`, look up its cloudId with
    `getAccessibleAtlassianResources`, and call nothing else. Then run each of these two blocks with
    `run_in_background`, never in the foreground. Pass 1:

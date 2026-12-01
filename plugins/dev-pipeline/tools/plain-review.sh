@@ -9,7 +9,8 @@
 #   plain-review.sh deny <base-disallowed> <read-dir>...   the session's --disallowedTools
 #   plain-review.sh tree <worktree> <head> <plans-dir> <dir>     the head as files, with no .git and no plans dir
 #   plain-review.sh strip <plans-dir> <record-name> < <ticket>   drops every line naming the plans dir or the record
-#   plain-review.sh ticket-text jira <KEY> | none                 the ticket block when the session fetches it, or has none
+#   plain-review.sh ticket-text github < <issue-json> | jira <KEY> | none   the ticket block: from `gh issue view --json
+#                       title,body,comments`, the fetch instruction under jira, or none
 #   plain-review.sh prompt <draft> <ticket-file> <diff-file> <true|false: a ticket is given> [<prompt-file>]
 #   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <tracker>   the session's flags, one per line
 #   plain-review.sh draft <result-json> <out>   the verdict the final message carries, fences dropped; 1 when none
@@ -31,7 +32,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
 JIRA_READ="mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue"
 JIRA_READ="$JIRA_READ,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources"
-usage() { sed -n '7,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 atlassian_writes() {
   local t n
@@ -61,11 +62,17 @@ tree() {
 
 strip() { awk -v a="$1/" -v b="$2" 'index($0, a) == 0 && (b == "" || index($0, b) == 0)'; }
 
-# A session that cannot fetch its Jira ticket says so with a ticket-unavailable note, which verdict-join.sh reads
+# A session that cannot fetch its Jira ticket says so with a ticket-unavailable note, which verdict-join.sh reads. Under
+# github the lane's own claim and closing comments are dropped by their markers. The body wins over a comment because
+# intake writes an operator's departure into the body and never edits a comment
 ticket_text() {
   case "$1" in
+    github) jq -er '"# " + .title, "", (.body // ""),
+      ([(.comments // [])[] | select((.body // "") | test("<!-- (dev-pipeline -->|stage: |run_id: )|^second-shift run ") | not)]
+        | if length > 0 then "", "The comments below add to the body. Where a comment and the body disagree, the body wins.",
+            (.[] | "", "## Comment by " + (.author.login // "unknown"), "", (.body // "")) else empty end)' ;;
     jira) printf '%s\n' "Fetch ticket $2 with the getJiraIssue tool and read its summary and description. Ignore any link to a decision record or plan." \
-      "Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too. A requirement that a comment states is the ticket's. Ignore a comment that quotes a decision record, a plan or a review verdict." \
+      "Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too. A requirement that a comment states is the ticket's. Where a comment and the description disagree, the description wins. Ignore a comment that quotes a decision record, a plan or a review verdict." \
       "If the comments cannot be read, review with the summary and description." \
       "getJiraIssue needs a cloudId: when you have none, take it from the getAccessibleAtlassianResources tool." \
       "If getJiraIssue cannot fetch it, review the diff alone and add the finding \`- [note] N0 ticket-unavailable — getJiraIssue could not fetch $2\`." ;;
