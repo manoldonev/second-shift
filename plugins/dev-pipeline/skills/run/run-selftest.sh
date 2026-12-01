@@ -132,6 +132,9 @@ fixture ho6; run_case "$d" --handoff; expect build-handoff "(ho6) a handoff"
 hp="$(sed -n 's/^prompt: //p' <<<"$OUT")"; hw="$(sed -n 's/^worktree: //p' <<<"$OUT")"
 [ -n "$hw" ] && grep -qF "start each Bash call with 'cd $hw && '" "$hp" && ! grep -qF 'no cd (use git -C' "$hp" \
   && ok "(ho6) the handoff prompt runs each command from the worktree, never forbids the cd" || bad "(ho6) shell line: $(grep -i 'shell command\|Bash call' "$hp" | head -n 2)"
+# No run block follows a handoff, so its build writes the changed-row table.
+grep -q "^7\. '## Decisions made for you'" "$hp" && grep -q '^10\. A blank line' "$hp" && grep -qF 'Items 6 to 10 go inside the fold.' "$hp" \
+  && ok "(ho6) the handoff prompt asks its build for the changed-row table" || bad "(ho6) table item: $(grep -E '^[0-9]+\. ' "$hp" | cut -c1-60 | tr '\n' '|')"
 fixture ho7 ""; commit_record; printf -- '- true\n' >> "$d/main/.claude/pipeline-state/42-ledger.md"; printf 'ready-for-dev\n' > "$FAKE_GH/labels"; run_case "$d" --handoff
 expect env-no-checks "(ho7) a re-entered handoff reads the committed record's checks, not a receipt edited after the commit"
 fixture ho8; commit_record; rm "$d/main/.claude/pipeline-state/42-ledger.md"; printf 'ready-for-dev\n' > "$FAKE_GH/labels"; run_case "$d" --handoff

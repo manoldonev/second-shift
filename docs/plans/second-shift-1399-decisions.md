@@ -32,6 +32,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-14 | Does the scheduler cut long cells in the table? | No. It copies each resolution whole. It escapes every pipe and newline in the copied text. | user-answered | intent |
 | D-15 | The table when the record cannot be read at the run's end | The section holds one line, 'Not derived — <reason>'. The rest of the run block is written as usual. | user-answered | intent |
 | D-16 | Which checkout and commits the table reads | `$FIRST:$RECORD_REL` and `$HEAD_SHA:$RECORD_REL` through `git -C "$MAIN_ROOT"`, never `$WT`. The approved close-out removes `$WT` before `terminal approved`, so record_at_first fails there. run: `grep -cF 'git -C "$MAIN_ROOT" worktree remove "$WT"' plugins/dev-pipeline/skills/run/run.sh` → 1, before `terminal approved` at line 2291. | codebase-derived | fact |
+| D-17 | Who writes the changed-row table on the `--handoff` path | The build, as before this change. When `HANDOFF` is 1, the round-1 build prompt keeps the old item 7 that asks for `## Decisions made for you`, and item 9 does not say that the scheduler writes the table. A handoff ends with `terminal build-handoff` before a PR exists, so no run block and no derived table follow it. The lane prompt does not change. Departs from AC-4: The build prompt no longer tells the build to write or extend `## Decisions made for you`. Added in build: the review found that D-2 left a handoff PR with no table; no new unit is added, only a condition on the existing `HANDOFF` flag. | user-delegated | intent |
 
 Options weighed:
 
@@ -49,6 +50,7 @@ Options weighed:
 - D-13: (a) Move it to the record row — the merger still sees the unit, one sentence edit; (b) Delete it — smallest edit, the merger can lose the unit name. The operator chose (a) because it keeps a recently shipped behavior.
 - D-14: (a) Full text — nothing is cut, the table is longer inside the collapsed fold; (b) Truncate to 40 words — a short table, a cut can drop a condition. The operator chose (a) because a cut copy hides conditions.
 - D-15: (a) A not-derived line — the merger sees an explained gap; (b) Leave the section out — the merger cannot tell a failure from a run that writes none. The operator chose (a) because a silent gap breaks the no-silent-decisions rule.
+- D-17: (a) No new mechanism: keep the old item 7 in the build prompt when `HANDOFF` is 1 (`plugins/dev-pipeline/skills/run/run.sh`, `build_prompt`) — the handoff PR gets the build's table as before this change, and that table stays unchecked on this path; (b) A handoff-path step writes the derived table — a second writer of the run block, a new entry point that /dev-pipeline:review or /dev-pipeline:build must call, and a new contract outside the lane; (c) Accept the gap — a handoff PR has no table. The build chose (a) because it is the smallest change that gives a handoff PR its table, and the handoff path already trusts its build for every other post-build step.
 
 ## Open Regions
 
