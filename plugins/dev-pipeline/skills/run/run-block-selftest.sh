@@ -74,21 +74,19 @@ r="$(awk '$0 == "<!-- pipeline-cost-block -->" { s = 1 } s { print } $0 == "<!--
   && ok "(b3) the region wraps only its own block in one fold under the outcome summary" || bad "(b3) region: $(tr '\n' '|' <<<"$r" | cut -c1-400)"
 
 # (b4) the scheduler derives '## Decisions made for you' from the record at FIRST and at the head. Since FIRST, the build
-# re-pads D-5 (an escaped pipe in its cell), edits D-3, deletes D-4 and adds D-6; D-2 is user-delegated at FIRST and
-# unchanged. The knowledge source's indented '| D-9 |' line is not a row
+# edits one row, deletes one, adds one and re-pads one whose cell holds an escaped pipe; one row is user-delegated at
+# FIRST and unchanged. The knowledge source's indented row is not a row
 fixture b4
-L="$d/main/.claude/pipeline-state/42-ledger.md"
-awk '{ print } $0 == "| D-1 | a | b | user-answered | intent |" {
-  print "| D-2 | Retry cap | Three tries. | user-delegated | intent |"
-  print "| D-3 | Cache key | The user id. | user-answered | intent |"
-  print "| D-4 | Log level | Info. | user-answered | intent |"
-  print "| D-5 | Timeout | 30 s \\| 60 s under load. | user-answered | intent |" }' "$L" > "$L.tmp" && mv "$L.tmp" "$L"
+L="$d/main/.claude/pipeline-state/42-ledger.md"; cp "$L" "$d/ledger-0.md"
+with_rows() { NEW_ROWS="$(printf '%s\n' "$@")" awk '{ print } $0 == "| D-1 | a | b | user-answered | intent |" { print ENVIRON["NEW_ROWS"] }' "$d/ledger-0.md"; }
+delegated='| D-2 | Retry cap | Three tries. | user-delegated | intent |'
+with_rows "$delegated" '| D-3 | Cache key | The user id. | user-answered | intent |' '| D-4 | Log level | Info. | user-answered | intent |' \
+  '| D-5 | Timeout | 30 s \| 60 s under load. | user-answered | intent |' > "$L"
 commit_record
 mkdir -p "$FAKE_GH/tree-1/docs/plans"
-awk '/^\| D-3 \|/ { print "| D-3 | Cache key | The tenant id \\| the user id. Changed in build: the user id collides across tenants. | user-delegated | intent |"; next }
-     /^\| D-4 \|/ { next }
-     /^\| D-5 \|/ { print "| D-5   | Timeout   | 30 s \\|   60 s under load.    | user-answered   | intent |"; print "| D-6 | Batch size | 50. Added in build: the API caps a page at 50. | user-delegated | intent |"; next }
-     { print }' "$L" > "$FAKE_GH/tree-1/docs/plans/main-42-decisions.md"
+with_rows "$delegated" '| D-3 | Cache key | The tenant id \| the user id. Changed in build: the user id collides across tenants. | user-delegated | intent |' \
+  '| D-5   | Timeout   | 30 s \|   60 s under load.    | user-answered   | intent |' \
+  '| D-6 | Batch size | 50. Added in build: the API caps a page at 50. | user-delegated | intent |' > "$FAKE_GH/tree-1/docs/plans/main-42-decisions.md"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 ROWS=$'| D-1 | honored | fake |\n| D-2 | honored | fake |\n| D-3 | honored | fake |\n| D-4 | honored | fake |\n| D-5 | honored | fake |\n| D-6 | honored | fake |' run_case "$d"
 expect approved "(b4) a build that adds, edits, deletes and re-pads record rows"
