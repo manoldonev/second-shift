@@ -127,7 +127,7 @@ grep -q 'A row the build listed' "$FAKE_GH/live-body.md" && [ "$(grep -c '^## De
 [ "$(outside "$B")" = "$kept" ] \
   && ok "(b6) every other line the build wrote, its '## Checks' table included, is unchanged and in place" || bad "(b6) outside the region: $(diff <(printf '%s\n' "$kept") <(outside "$B") | tr '\n' '|')"
 
-# (b7) round 1 binds needs-work at its head; round 2's build edits D-1, adds a delegated row and pushes, and the run
+# (b7) round 1 binds needs-work at its head; round 2's build edits a row, adds a delegated row and pushes, and the run
 # ends on the cost ceiling before any check reads that head. The table reads the branch's pushed head, not the last
 # checked one
 fixture b7; commit_record
