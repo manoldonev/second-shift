@@ -108,7 +108,7 @@ Sources, in this order:
 
 1. The PR diff, and the sibling PR's diff.
 2. The ticket.
-3. The committed intake record, when there is one. For each PR's checkout, read the plans directory from that checkout's own config file: `jq -r '.paths.plansDir // "docs/plans"' <checkout root>/.claude/second-shift.config.json`. When the file does not exist, the plans directory is `docs/plans`. Use the record from the repo where `<plansDir>/<repo>-<key>-decisions.md` exists.
+3. The committed intake record, when there is one. For each PR's checkout, read the plans directory from that checkout's own config file: `jq -r '.paths.plansDir // "docs/plans"' <checkout root>/.claude/second-shift.config.json`. When the file does not exist, the plans directory is `docs/plans`. Use the record from the repo where a file matches `<plansDir>/*-<key>-decisions.md`. Match it by the ticket key alone: the prefix is the directory name of the checkout that wrote the record, which need not be the repo's name or the name of the operator's clone. When a checkout holds two or more matches, use the one in the PR's file list; when none of them is there, name them in preflight and use none.
 4. The tickets that depend on this one, from the dependency graph `## Sources` names. Each downstream caller is a scenario group, written as that caller will use the change.
 
 Walk the whole file list of the PR, not only the feature folder. For each changed file outside the feature folder (a shared service method, a schema, a route table, a constant), find its other callers and write one regression scenario per caller, as that caller uses it.
