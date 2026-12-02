@@ -1718,6 +1718,7 @@ pr_conventions() { # pr_conventions <pr> <attempt> -> 0, 1 unmet (reasons in $ST
 }
 ci_status() { # one word for the report, never waited on (row G11)
   local out; out="$("$GH_READ" pr checks "$PR" --json name,state 2>/dev/null)" || { echo unavailable; return; }
+  out="$(printf '%s' "$out" | jq -c --arg c "$STATUS_CONTEXT" 'map(select(.name != $c))' 2>/dev/null)"   # our own status is the verdict, not CI
   [ "$(printf '%s' "$out" | jq 'length')" -gt 0 ] || { echo none; return; }
   printf '%s' "$out" | jq -e 'any(.[]; .state=="FAILURE" or .state=="ERROR")' >/dev/null && { echo red; return; }
   printf '%s' "$out" | jq -e 'all(.[]; .state=="SUCCESS" or .state=="NEUTRAL" or .state=="SKIPPED")' >/dev/null && { echo green; return; }

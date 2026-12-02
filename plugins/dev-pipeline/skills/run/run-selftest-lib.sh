@@ -70,7 +70,12 @@ case "$sub" in
                  [ -n "$add" ] && echo "$add" >> "$S/labels"; [ -n "$rm" ] && { grep -vx "$rm" "$S/labels" > "$S/l.tmp"; mv "$S/l.tmp" "$S/labels"; } ;;
   "issue comment") echo "$*" >> "$S/issue-comments" ;;
   "pr list")     cat "$S/prs" 2>/dev/null ;;
-  "pr checks")   [ -f "$S/ci-red" ] && echo '[{"name":"ci","state":"FAILURE"}]' || echo '[]' ;;
+  # each posted commit status, the latest post per context, as real gh lists one: {"name":"<context>","state":"FAILURE"},
+  # exit 0 (recorded from `gh pr checks --json name,state,workflow,event` on a head carrying a failure status). An empty
+  # set prints [], where real gh exits 1 with "no checks reported"
+  "pr checks")   { [ -f "$S/ci-red" ] && echo '{"name":"ci","state":"FAILURE"}'
+                   [ -f "$S/statuses" ] && awk '{ c = ""; s = ""; for (i = 2; i <= NF; i++) if ($(i-1) == "-f") { if ($i ~ /^context=/) c = substr($i, 9); if ($i ~ /^state=/) s = toupper(substr($i, 7)) }
+                                                  if (c != "") st[c] = s } END { for (k in st) printf "{\"name\":\"%s\",\"state\":\"%s\"}\n", k, st[k] }' "$S/statuses"; } | jq -s . ;;
   "pr comment")  echo "$*" >> "$S/cost-comments"   # a --body-file's text goes to pr-comment-bodies, one comment after another
                  prev=""; for a in "$@"; do [ "$prev" = --body-file ] && { cat "$a"; echo '<!-- end of comment -->'; } >> "$S/pr-comment-bodies"; prev="$a"; done
                  # a verdict the scheduler posts lands among the PR's comments, as the operator unless a case names the account
