@@ -277,7 +277,7 @@ Dependency graph: <where the graph of dependent tickets lives>
 ## Run channels
 - Logged-in session: <target>
 - Reloads on change: <yes | no>
-- Build output: <repo-relative path>
+- Build output: <repo-relative path of a file that every build rewrites, not a directory>
 - In-process boot: <how to boot the app without a listener, from the scratchpad>
 - Context recipe: <repo-relative path to a skill of this repo>
 
