@@ -298,8 +298,8 @@ Upstream restore: <the channel that writes an upstream value back>
 - **Pointers are repo-relative paths.** A path that does not exist is named in preflight, and the
   run goes on without it.
 - **`{env:NAME}` is for non-secret per-operator values only.** The skill reads each named variable
-  alone from the `.env` of the backend checkout, the one whose file declares a target of kind
-  backend or API. It never reads or prints the whole file. It refuses a name shaped like a secret
+  alone from the `.env` of a backend checkout, one whose file declares a target of kind backend or
+  API: its own when this file declares one, else the backend checkout's. It never reads or prints the whole file. It refuses a name shaped like a secret
   (`*_PASS`, `*_KEY` and `*_TOKEN` included) and a URL value with credentials in it. Credentials
   are read only by your own helper.
 - **A PR that changes this file** or a file it points at is shown in preflight. An interactive run
