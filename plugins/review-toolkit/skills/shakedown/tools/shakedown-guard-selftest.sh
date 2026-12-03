@@ -59,16 +59,16 @@ echo "== before the yes: a change is blocked, reading is free =="
 for c in "$START" "node $SCR/run.mjs" 'npx tsx src/main.ts' './scripts/boot.sh' 'curl -X POST http://localhost:3000/api/bookings' \
   "curl -sd '{}' http://localhost:3000/api" 'curl -sSXDELETE localhost:3000/api/1' 'gh pr comment 7 --body x' 'gh api repos/o/r/issues -f title=x' \
   'git checkout main' 'git -C /x stash' 'git fetch origin main:main' 'docker compose up -d' 'mongosh mongodb://h/db' "bash -c 'git status'" 'kill 123' \
-  'git status && node x.js' 'echo "$(node x.js)"' 'ls | xargs node' 'if true; then python3 x.py; fi' 'echo x > src/a.ts' 'rm -rf src' 'FOO=1 yarn dev'; do
+  'git status && node x.js' 'echo "$(node x.js)"' 'echo $(( $(node x.js) + 1 ))' 'echo $((node x.js) )' 'ls | xargs node' 'if true; then python3 x.py; fi' 'echo x > src/a.ts' 'rm -rf src' 'FOO=1 yarn dev'; do
   sh_want deny "$c" 'has not approved the test plan'
 done
 for c in 'gh pr view 7 --json number,url' 'gh pr list --state open --jq ".[] | select(.x) | .url"' 'gh api --paginate repos/o/r/pulls/7/files --jq ".[] | .filename"' \
   'lsof -nP -iTCP -sTCP:LISTEN' 'lsof -a -p 12 -d cwd -Fn' 'git -C /x rev-parse --show-toplevel' 'git -C /x remote -v' 'git -C /x diff HEAD | git hash-object --stdin' \
-  'git -C /x fetch origin pull/7/head' 'git fetch https://github.com/o/r refs/heads/a''git -C /x branch --show-current' 'git -C /x config --get branch.a.remote' 'git -C /x reflog -1 --date=iso HEAD' \
+  'git -C /x fetch origin pull/7/head' 'git fetch https://github.com/o/r refs/heads/a' 'git -C /x branch --show-current' 'git -C /x config --get branch.a.remote' 'git -C /x reflog -1 --date=iso HEAD' \
   "git -C /x diff HEAD -- . ':(exclude,glob)**/.env*' > $SCR/stub.diff" "curl -sS -o /dev/null -w '%{http_code} %{remote_ip}' http://localhost:3000" \
   "grep -E '^[[:space:]]*NAME[[:space:]]*=' /x/.env | tail -n 1 | cut -d= -f2- | grep -vE '://[^/@]*@'" 'ps -o lstart= -p 12' 'stat -f %m /x' \
   'jq -r ".paths.plansDir // \"docs/plans\"" /x/c.json 2>/dev/null' 'grep -rn "deleteMany\|DROP TABLE" src' 'cd /x && git status' 'node --version' 'cat a.json | python3 -m json.tool' \
-  'for f in a b; do cat "$f"; done' "mkdir -p $SCR/out" 'git log -1 # then node x.js'; do
+  'for f in a b; do cat "$f"; done' "mkdir -p $SCR/out" 'git log -1 # then node x.js' 'echo "$(( (1 + 2) * 3 ))" $((4))'; do
   sh_want allow "$c"
 done
 sh_want ask 'frobnicate --list' 'does not know'
@@ -96,7 +96,12 @@ want deny "two questions in the Start? dialog" "$(tool AskUserQuestion '{"questi
 
 yes_
 for c in "$START" "node $SCR/run.mjs" "curl -X POST http://localhost:3000/api/bookings" "node --input-type=module -e 'await x()'" 'frobnicate --list' \
-  'gh pr comment 7 --body "the route no longer calls deleteMany"' "python3 - <<'EOF'
+  'gh pr comment 7 --body "the route no longer calls deleteMany"' "gh pr comment 7 --body-file - <<'EOF'
+The route no longer calls deleteMany.
+EOF" "gh pr comment 7 --body \"\$(cat <<'EOF'
+The route doesn't call \`deleteMany\` now.
+EOF
+)\"" "python3 - <<'EOF'
 print(1)
 EOF"; do sh_want allow "$c"; done
 want allow "a browser script after the yes" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')"
@@ -115,19 +120,28 @@ yes_; SID=s-2; want deny "another session" "$(bash_ "$START")"; SID=s-1
 echo "== a wipe is blocked after the yes too =="
 yes_
 for c in "psql -c 'DROP TABLE users'" "psql -c 'truncate users'" "psql -c 'DELETE FROM users'" "psql -c \"update users set a = 1\"" \
-  "mongosh --eval 'db.users.deleteMany({})'" "mongosh --eval 'db.dropDatabase()'" 'redis-cli flushall' 'npx prisma migrate deploy' \
-  'npm run db:seed' "echo 'DROP TABLE x' | psql" "psql <<'EOF'
+  "mongosh --eval 'db.users.deleteMany({})'" "mongosh --eval 'db.dropDatabase()'" "mongosh --eval 'db.users.remove({})'" \
+  "mongosh --eval 'db.users.update({}, {\$set: {a: 1}}, {multi: true})'" 'redis-cli flushall' 'npx prisma migrate deploy' 'alembic -c a.ini upgrade head' \
+  'docker compose down -v' 'docker compose -f docker-compose.dev.yml down -v' 'docker-compose -p app --env-file .env down --volumes' 'docker --context x volume rm v' \
+  'npm run db:seed' 'yarn workspace api seed' 'yarn workspace api run reset' 'yarn workspaces foreach -A --include api run seed' "echo 'DROP TABLE x' | psql" "psql <<'EOF'
 drop table x;
-EOF" "bash -c 'redis-cli FLUSHDB'" 'echo $(redis-cli flushall)' "node -e 'Booking.deleteMany({})'" \
+EOF" "psql <<'EOF'
+-- all of them
+TRUNCATE users;
+EOF" "bash -c 'redis-cli FLUSHDB'" 'echo $(redis-cli flushall)' 'echo $(( $(redis-cli flushall | wc -l) ))' "node -e 'Booking.deleteMany({})'" \
   "curl localhost:3000/graphql -d '{\"query\":\"mutation{deleteMany{n}}\"}'"; do
   sh_want deny "$c" 'No approval permits this'
 done
 printf 'const { Booking } = await boot()\nawait Booking\n  .deleteMany({})\n' > "$SCR/wipe.mjs"
 printf 'DELETE\nFROM users;\n' > "$SCR/wipe.sql"
+printf 'TRUNCATE users' > "$SCR/first.sql"; printf '%s\n' '-- all of them' 'TRUNCATE users, "bookings" CASCADE;' > "$SCR/later.sql"
 printf '#!/bin/sh\nredis-cli flushall\n' > "$SCR/wipe"
+BIN="$REPO/node_modules/.bin"; mkdir -p "$BIN" "$REPO/node_modules/jest/bin"
+for c in "$BIN/tsx" "$BIN/vite-node" "$BIN/jest" "$REPO/node_modules/jest/bin/jest.js"; do printf '#!/usr/bin/env node\nrequire("../cli")\n' > "$c"; done
 echo 'await Model.collection.drop()' > "$REPO/scripts/empty.js"; echo 'await run()' > "$REPO/scripts/reset.js"
 for c in "node $SCR/wipe.mjs" "npx tsx $SCR/wipe.mjs" "FOO=1 timeout 9 node --import tsx $SCR/wipe.mjs --dry" "node -r $SCR/run.mjs $SCR/wipe.mjs" "psql -f $SCR/wipe.sql" "psql < $SCR/wipe.sql" \
-  "cat $SCR/wipe.sql | psql" "$SCR/wipe" "bash $SCR/wipe" "cd $SCR && node wipe.mjs" "cd $SCR; node ./wipe.mjs" 'node scripts/reset.js' 'npm run clear' 'yarn clear' "npm --prefix $REPO run clear"; do
+  "psql -f $SCR/first.sql" "psql -f $SCR/later.sql" "$BIN/tsx $SCR/wipe.mjs" "./node_modules/.bin/vite-node $SCR/wipe.mjs" "node node_modules/.bin/tsx $SCR/wipe.mjs" \
+  "yarn workspace api tsx $SCR/wipe.mjs" "$BIN/yarn workspace api seed" "cat $SCR/wipe.sql | psql" "$SCR/wipe" "bash $SCR/wipe" "cd $SCR && node wipe.mjs" "cd $SCR; node ./wipe.mjs" 'node scripts/reset.js' 'npm run clear' 'yarn clear' "npm --prefix $REPO run clear"; do
   sh_want deny "$c" 'No approval permits this'
 done
 want deny "a browser script that wipes" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"api.deleteMany({})"}')" 'No approval permits this'
@@ -135,6 +149,8 @@ sh_want allow "cat $SCR/wipe.mjs"
 sh_want allow "grep -n deleteMany $SCR/wipe.mjs; node $SCR/run.mjs"
 sh_want ask 'node scripts/missing.js' 'cannot find the script'
 sh_want ask 'npm run missing' 'cannot find the package script'
+sh_want ask 'yarn workspace api dev' 'cannot find the package script'
+sh_want allow "./node_modules/.bin/tsx $SCR/run.mjs"
 
 echo "== a script that loads the repo's test code =="
 for l in "import { db } from '../repo/test/helpers'" "const s = require('./fixtures/bookings')" "await import('/x/src/a.spec.ts')" "const h = require(path.join(root, 'test/setup'))" "import x from './seed'"; do
@@ -143,8 +159,20 @@ done
 for l in "import { Test } from '@nestjs/testing'" "import { chromium } from '@playwright/test'" "import t from 'node:test'" "await fetch('/api/tests/1')" "import { latest } from '../src/latest'" "import { S } from '../src/helpers/setup'"; do
   echo "$l" > "$SCR/t.mjs"; want allow "$l" "$(bash_ "node $SCR/t.mjs")"
 done
-sh_want deny 'npx jest src/a.spec.ts' 'test code'
-sh_want deny 'npm run t' 'test code'
+for c in 'npx jest src/a.spec.ts' 'npm run t' './node_modules/.bin/jest' 'node node_modules/.bin/jest' 'node --inspect node_modules/jest/bin/jest.js a' 'yarn workspace api jest'; do
+  sh_want deny "$c" 'test code'
+done
+
+echo "== the folders above a checkout do not count =="
+APP="$T/test/app"; mkdir -p "$APP/.git" "$APP/src" "$APP/test" "$T/reset/.git"; echo 'await run()' > "$T/reset/server.js"
+for l in "import { A } from '$APP/src/app.module'" "await import('file://$APP/src/app.module')" "import { A } from '../test/app/src/app.module'" "require(path.join('$APP', 'src/app.module'))"; do
+  echo "$l" > "$SCR/t.mjs"; want allow "$l" "$(bash_ "node $SCR/t.mjs")"
+done
+for l in "import { db } from '$APP/test/helpers'" "import { db } from '../test/app/test/helpers'" "require(path.join('$APP', 'test/helpers'))" \
+  "import { A } from '$APP/src/app.module'; import { db } from '$APP/test/helpers'"; do
+  echo "$l" > "$SCR/t.mjs"; want deny "$l" "$(bash_ "node $SCR/t.mjs")" 'test code'
+done
+sh_want allow "node $T/reset/server.js"
 
 echo "== edits, subagents and other skills =="
 for m in closed yes; do

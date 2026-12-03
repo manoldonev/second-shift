@@ -82,32 +82,49 @@ in_scratch() { # in_scratch <path>: an absolute path whose nearest existing fold
 }
 
 S='[[:space:]]'
+O="($S+-[^[:space:]]+($S+[^-[:space:]][^[:space:]]*)?)*" # global options and their values, between a tool and its subcommand
+N="[\"\`[:alnum:]_.]+"
 WIPE="drop$S+(table|database|schema|collection|index|view|column|constraint)|alter$S+table|truncate$S+table"
 WIPE="$WIPE|[\"'\`;]$S*truncate$S+[[:alpha:]_]|delete$S+from$S+[\"\`[:alpha:]_]|update$S+[^[:space:]]+$S+set$S+[^[:space:]=]+$S*="
+WIPE="$WIPE|truncate$S+(only$S+)?$N($S*,$S*$N)*$S*(;|cascade|restart$S|continue$S|\$)"
+WIPE="$WIPE|\\.remove\\($S*\\{$S*\\}|\\.update\\([^;]*multi[\"']?$S*:$S*true"
 WIPE="$WIPE|(delete|update|remove|destroy)[_-]?(many|all)([^[:alnum:]]|\$)|bulk[_-]?write|sync[_-]?indexes|_by_query"
 WIPE="$WIPE|(drop|flush)[_-]?(databases?|collections?|tables?|schema|index|indexes|db|all|all[_-]?tables)([^[:alnum:]]|\$)"
 WIPE="$WIPE|\\.(drop|truncate)\\($S*\\)|truncate:$S*true|[^[:alnum:]]sync\\($S*\\{[^}]*(force|alter)|synchronize(\\(|:$S*true)"
 WIPE="$WIPE|db:(seed|drop|reset|migrate|truncate|wipe|purge|setup|push|rollback)|migration:(run|revert)|schema:(drop|sync)"
 WIPE="$WIPE|migrate[:.](latest|up|down|run|refresh|fresh|reset|rollback|undo|deploy)|run_?migrations|prisma$S+(migrate|db$S+(push|seed|execute))"
-WIPE="$WIPE|(knex|manage\\.py|drizzle-kit)$S+(migrate|seed|flush|reset_db|push|drop)|alembic$S+(upgrade|downgrade)|(flyway|liquibase)$S"
-WIPE="$WIPE|migrate-mongo$S+(up|down)|mongorestore|pg_restore|docker$S+volume$S+(rm|prune)|compose$S+down[^;|&]*$S(-v|--volumes)"
+WIPE="$WIPE|(knex|manage\\.py|drizzle-kit)$O$S+(migrate|seed|flush|reset_db|push|drop)|alembic$O$S+(upgrade|downgrade)|(flyway|liquibase)$S"
+WIPE="$WIPE|migrate-mongo$O$S+(up|down)|mongorestore|pg_restore|docker$O$S+volume$S+(rm|prune)|compose$O$S+down[^;|&]*$S(-v|--volumes)"
 # A name of a script that resets, seeds or clears data.
 NAMED='(^|[/:._-])(seed|seeds|seeder|reset|wipe|purge|truncate|teardown|migrate|migration|migrations|nuke)([/:._-]|$)'
 Q="[\"'\`]"; P="[^\"'\`]"
 TESTDIR="(__tests__|__mocks__|__fixtures__|tests?|specs?|e2e|fixtures?|seeds?|seeders?)"
 TESTFILE="[._-](spec|test|fixture|seed)s?(\\.[cm]?[jt]sx?)?|(jest|vitest|tests?)[._-]?(setup|helpers?|utils?)(\\.[cm]?[jt]sx?)?|conftest|teardown(\\.[cm]?[jt]sx?)?"
-TESTCODE="((from|import)$S*\\(?$S*|(require|import)$S*\\([^;\"'\`]*)$Q(([^\"'\`@]$P*/)?$TESTDIR(/$P*)?|([^\"'\`@]$P*)?($TESTFILE))$Q"
+TESTCODE="((from|import)$S*\\(?$S*|(require|import)$S*\\([^;\"'\`]*($Q$P*${Q}[^;\"'\`)]*)*)$Q(([^\"'\`@]$P*/)?$TESTDIR(/$P*)?|([^\"'\`@]$P*)?($TESTFILE))$Q"
 TESTCODE="$TESTCODE|from$S+tests?(\\.[a-z_]+)*$S+import|import$S+conftest|(spec|rails|test)_helper"
 TESTCODE="$TESTCODE|playwright$S+test([^[:alnum:]]|\$)|node$S+--test|(go|cargo)$S+test([^[:alnum:]]|\$)"
 
+app_code() { # app_code <TESTCODE match>: true when only a folder above the checkout made its path match
+  local path dir root base=""
+  case "$1" in *$Q) ;; *) return 1 ;; esac
+  path="${1%?}"; path="${path##*[\"\'\`]}"
+  case "$path" in /*|./*|../*|file:///*) at "${path#file://}" ;; *) return 1 ;; esac
+  dir="$F"; [ -d "$dir" ] || { base="/${F##*/}"; dir="${F%/*}"; }
+  dir="$(cd -P "$dir" 2>/dev/null && pwd -P)" || return 1
+  root="$dir"; while [ -n "$root" ] && [ ! -e "$root/.git" ]; do root="${root%/*}"; done
+  [ -n "$root" ] || return 1
+  ! grep -qiE -e "$TESTCODE" <<<"${1%"$path"?}.${dir#"$root"}$base'"
+}
 scan() { # scan <text> <what it is>
-  local hit rc
+  local hit rc hits
   hit="$(grep -oiE -e "$WIPE" <<<"$1")"; rc=$?
   [ "$rc" -le 1 ] || exit 1
   [ "$rc" = 1 ] || raise 2 "$2 wipes data or changes many rows (\"${hit%%$'\n'*}\"). No approval permits this. Change one row at a time, by id, through the app."
-  hit="$(grep -oiE -e "$TESTCODE" <<<"$1")"; rc=$?
+  hits="$(grep -oiE -e "$TESTCODE" <<<"$1")"; rc=$?
   [ "$rc" -le 1 ] || exit 1
-  [ "$rc" = 1 ] || raise 2 "$2 loads the repo's test code (\"${hit%%$'\n'*}\"). No approval permits this. Use only the app's own code."
+  [ "$rc" = 1 ] || while IFS= read -r hit; do
+    app_code "$hit" || { raise 2 "$2 loads the repo's test code (\"$hit\"). No approval permits this. Use only the app's own code."; break; }
+  done <<<"$hits"
 }
 named() { # named <script name or path> <what it is>
   if [[ "$(tr '[:upper:]' '[:lower:]' <<<"$1")" =~ $NAMED ]]; then
@@ -115,19 +132,20 @@ named() { # named <script name or path> <what it is>
   fi
 }
 script() { # script <file>
-  local text
-  in_scratch "$1" || named "${1#"${1%/*/*}"/}" "the script" # the file and its folder, not the folders above them
+  local text name="${1#"${1%/*/*}"/}" CW="${1%/*}" # an import in the script starts at its folder
+  [ ! -e "$CW/.git" ] || name="${1##*/}"
+  in_scratch "$1" || named "$name" "the script" # the file and its folder, not the checkout's folder or one above it
   [ "$(wc -c <"$1")" -le 2000000 ] || { raise 1 "the script $1 is too large for the hook to read. Run it?"; return; }
   text="$(tr '\000\n\r\t' '    ' <"$1")" || { raise 1 "the hook cannot read the script $1. Run it?"; return; }
-  scan "$text" "the script $1"
+  scan ";$text" "the script $1"
 }
 at() { case "$1" in /*) F="$1" ;; *) F="${CW:-/nonexistent}/$1" ;; esac; } # the path a command in CW opens, in F
 
 is_in() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
 DBSHELLS="mongosh mongo psql mysql mariadb sqlite3 redis-cli"
-RUNNERS="node nodejs tsx ts-node deno python python2 python3 ruby perl php bash sh zsh dash ksh osascript npm npx pnpm pnpx yarn bun bunx $DBSHELLS"
-CHANGERS=". source eval exec sudo go cargo make just java gradle mvn dotnet docker-compose podman kubectl kill pkill killall open ssh scp rsync launchctl systemctl brew dd nc crontab unzip rails rake bundle nest next vite nodemon"
-TESTERS="jest vitest mocha ava cypress pytest rspec karma"
+RUNNERS="node nodejs tsx ts-node vite-node nodemon deno python python2 python3 ruby perl php bash sh zsh dash ksh osascript npm npx pnpm pnpx yarn bun bunx $DBSHELLS"
+CHANGERS=". source eval exec sudo go cargo make just java gradle mvn dotnet docker-compose podman kubectl kill pkill killall open ssh scp rsync launchctl systemctl brew dd nc crontab unzip rails rake bundle nest next vite"
+TESTERS="^(.*(bin|node_modules/[^/]+)/)?(jest|vitest|mocha|ava|cypress|pytest|rspec|karma)(\\.[cm]?js)?\$"
 READERS="cat head tail wc cut tr uniq grep egrep fgrep rg ls stat file du df ps lsof pgrep date echo printf true false : test [ [[ pwd cd basename dirname realpath readlink sleep which type diff cmp comm nl column jq md5 md5sum shasum sha256sum uname hostname id whoami set export unset local read shift wait exit return for done fi }"
 
 # One line for each simple command of a shell text, its fields separated by \037: C, or P when a pipe follows, then the
@@ -138,15 +156,22 @@ commands() {
     function put(c) { cur[d] = cur[d] c; has[d] = 1 }
     function endw() { if (has[d]) { rec[d] = rec[d] "\037" mark[d] cur[d]; mark[d] = "" } cur[d] = ""; has[d] = 0 }
     function endc(k) { endw(); if (rec[d] != "") { gsub(/\n/, " ", rec[d]); print k rec[d] } rec[d] = ""; mark[d] = "" }
-    function push(k) { d++; kind[d] = k; cur[d] = rec[d] = mark[d] = ""; has[d] = dq[d] = 0 }
+    function push(k) { d++; kind[d] = k; from[d] = i; cur[d] = rec[d] = mark[d] = ""; has[d] = dq[d] = par[d] = 0 }
     BEGIN { RS = "\034" }
     {
       s = $0; n = length(s); i = 1; d = 0; kind[0] = cur[0] = rec[0] = mark[0] = ""; has[0] = dq[0] = 0
       while (i <= n) {
         c = substr(s, i, 1); c2 = substr(s, i, 2)
-        if (substr(s, i, 3) == "$((") { k = index(substr(s, i), "))"); if (!k) { bad = 1; break } put("0"); i += k + 1; continue }
+        if (substr(s, i, 3) == "$((" && !(i in subshell)) { put("0"); push("a"); i += 3; continue }
         if (c2 == "$(") { put("$()"); push("s"); i += 2; continue }
         if (c == "`") { if (kind[d] == "b") { endc("C"); d-- } else { put("$()"); push("b") } i++; continue }
+        if (kind[d] == "a") { # only its substitutions run; without a closing "))" it is a subshell in a substitution
+          if (c == "(") par[d]++
+          else if (c == ")" && par[d]) par[d]--
+          else if (c2 == "))") { d--; i++ }
+          else if (c == ")") { i = from[d]; subshell[i] = 1; d--; continue }
+          i++; continue
+        }
         if (dq[d]) {
           if (c == "\"") { dq[d] = 0; i++ }
           else if (c == "\\") { x = substr(s, i + 1, 1); if (x != "\n") put(index("\"\\$`", x) ? x : c x); i += 2 }
@@ -318,11 +343,12 @@ runs() { # runs <word>...: the script that a command runs, wherever the interpre
   local first="$1" w
   if [[ "$first" == */* ]]; then
     at "$first"
-    if [ -f "$F" ] && [ "$(head -c 2 "$F" | tr -d '\000')" = '#!' ]; then script "$F"; return; fi
+    case "$F" in */node_modules/.bin/*) ! is_in "$RUNNERS" "${F##*/}" || F="" ;; esac # an installed interpreter, as with npx
+    if [ -f "$F" ] && [ "$(head -c 2 "$F" | tr -d '\000')" = '#!' ]; then script "$F"; fi
   fi
   while [ "$#" -gt 0 ]; do
     w="${1##*/}"
-    if is_in "$TESTERS" "${1##*bin/}"; then raise 2 "$1 runs the repo's tests, and they load the repo's test code. No approval permits this."; return; fi
+    if [[ "$1" =~ $TESTERS ]]; then raise 2 "$1 runs the repo's tests, and they load the repo's test code. No approval permits this."; return; fi
     case "$w" in
       npm|pnpm|yarn|bun) package "$@"; return ;;
       make|just|rake) shift; for w in "$@"; do named "$w" "the target"; done; return ;;
@@ -339,25 +365,28 @@ runs() { # runs <word>...: the script that a command runs, wherever the interpre
 }
 files() { # files <interpreter> <word>...: an option's file does not end the search, because the script can follow it
   local tool="${1##*/}" prev="" found="" w; shift
-  for w in "$@"; do
+  while [ "$#" -gt 0 ]; do
+    w="$1"
+    if ! is_in "$DBSHELLS" "$tool" && { [[ "$w" =~ $TESTERS ]] || { [[ "$w" == */* ]] && is_in "$RUNNERS" "${w##*/}"; }; }; then runs "$@"; return; fi
     case "$w" in -e|-c|-p|-pe|--eval*|--print*|-|json.tool|--version|-v|-V) found=1 ;; esac
     case "$w" in --*=*) at "${w#*=}" ;; *) at "$w" ;; esac
     if [ -f "$F" ]; then
       script "$F"; found=1
       case "$prev$w" in -*) ;; *) is_in "$DBSHELLS" "$tool" || return ;; esac
     fi
-    prev="$w"
+    prev="$w"; shift
   done
   [ -n "$found$STDIN" ] || is_in "$DBSHELLS" "$tool" || raise 1 "the hook cannot find the script that this command runs. Run it? Write its full path to avoid the question."
 }
 package() { # package <npm|pnpm|yarn|bun> <word>...: the entry in package.json
-  local tool="$1" dir="$CW" name="" run="" lost="" text was="$CW"; shift
+  local tool="${1##*/}" dir="$CW" name="" run="" lost="" text was="$CW"; shift
   while [ "$#" -gt 0 ]; do
+    case "$tool$run $1" in "yarn workspace") set -- --workspace "${@:2}" ;; "yarn workspaces") set -- --workspaces "${@:2}" ;; esac
     case "$1" in
       -C|--prefix|--cwd|--dir) at "${2:-}"; dir="$F"; [ "$#" = 1 ] || shift ;;
       --prefix=*|--cwd=*|--dir=*) at "${1#*=}"; dir="$F" ;;
-      -w|--workspace|--filter|-F) lost=1; [ "$#" = 1 ] || shift ;;
-      --workspace*|--filter=*|-r|--recursive|-ws) lost=1 ;;
+      -w|--workspace|--filter|-F|--include|--exclude|--from|-j|--jobs) lost=1; [ "$#" = 1 ] || shift ;;
+      --workspace*|--filter=*|-r|--recursive|-ws|foreach) lost=1 ;;
       -*) ;;
       run|run-script) run=1 ;;
       *) name="$1"; shift; break ;;
@@ -381,8 +410,10 @@ package() { # package <npm|pnpm|yarn|bun> <word>...: the entry in package.json
   [ -n "$lost" ] || [ -z "$dir" ] || text="$(jq -r --arg n "$name" --arg a "$*" \
     '.scripts // {} | if .[$n] then [.["pre" + $n], .[$n] + " " + $a, .["post" + $n]] | map(strings) | join("\n") else "" end' "$dir/package.json")" || text=""
   if [ -n "$text" ]; then CW="$dir"; judge "$text"; CW="$was"
-  elif [ -n "$run$lost" ] || [ "$tool" = npm ]; then raise 1 "the hook cannot find the package script \"$name\". Run it?"
-  else runs "$name" "$@"; fi
+  else
+    if [ -n "$run$lost" ] || [ "$tool" = npm ]; then raise 1 "the hook cannot find the package script \"$name\". Run it?"; fi
+    [ -n "$run" ] || runs "$name" "$@"
+  fi
 }
 
 DEPTH=0
@@ -408,7 +439,7 @@ judge() { # judge <shell text>
         esac
       done
       CLASS=reads; [ "${#A[@]}" = 0 ] || classify "${A[@]}"
-      if [ "$pass" = 1 ]; then [ "$CLASS" = reads ] || busy=1; continue; fi
+      if [ "$pass" = 1 ]; then case "$CLASS ${A[0]:-}" in "reads "*|*" git"|*" gh") ;; *) busy=1 ;; esac; continue; fi
 
       for w in ${OUTS[@]+"${OUTS[@]}"}; do sink "$w" || hold "This command writes the file $w, which is not in the scratch folder."; done
       [ "${#A[@]}" -gt 0 ] || continue

@@ -252,7 +252,8 @@ Before the run changes anything or boots the app, show a test plan in the chat i
 
 - The scenarios of section 3 all run. A technical check, such as invalid input, runs under the scenario that it belongs to and appears only in the report. The checks that no user action covers share one summary line.
 - "Effect on real data" names everything that the run creates, changes, deletes or sends, in the app and in other systems. It also says each of these when it applies:
-  - The run starts the PR's code itself on the real database, and that code comes from a fork.
+  - The run starts the PR's code itself on the real database.
+  - The PR's code comes from a fork.
   - The run changes a value directly in another system, and restores it at the end.
   - The run changes data on a server whose code it cannot check. Name the server.
   - Test rows will stay, because the app refuses to delete them.
