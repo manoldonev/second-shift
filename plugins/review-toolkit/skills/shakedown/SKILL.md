@@ -6,25 +6,25 @@ hooks:
     - matcher: "*"
       hooks:
         - type: command
-          command: 'r="${CLAUDE_PLUGIN_ROOT}"; bash "${r%/skills/shakedown}/skills/shakedown/tools/shakedown-guard.sh" new-run'
+          command: 'r="${CLAUDE_PLUGIN_ROOT}"; bash "${r%/skills/shakedown}/skills/shakedown/tools/shakedown-guard.sh" new-run || exit 2'
           once: true
           timeout: 30
           onFailure: block
         - type: command
-          command: 'r="${CLAUDE_PLUGIN_ROOT}"; bash "${r%/skills/shakedown}/skills/shakedown/tools/shakedown-guard.sh"'
+          command: 'r="${CLAUDE_PLUGIN_ROOT}"; bash "${r%/skills/shakedown}/skills/shakedown/tools/shakedown-guard.sh" || exit 2'
           timeout: 30
           onFailure: block
   PostToolUse:
     - matcher: AskUserQuestion
       hooks:
         - type: command
-          command: 'r="${CLAUDE_PLUGIN_ROOT}"; bash "${r%/skills/shakedown}/skills/shakedown/tools/shakedown-guard.sh"'
+          command: 'r="${CLAUDE_PLUGIN_ROOT}"; bash "${r%/skills/shakedown}/skills/shakedown/tools/shakedown-guard.sh" || exit 2'
           timeout: 30
           onFailure: block
   UserPromptExpansion:
     - hooks:
         - type: command
-          command: 'r="${CLAUDE_PLUGIN_ROOT}"; bash "${r%/skills/shakedown}/skills/shakedown/tools/shakedown-guard.sh"'
+          command: 'r="${CLAUDE_PLUGIN_ROOT}"; bash "${r%/skills/shakedown}/skills/shakedown/tools/shakedown-guard.sh" || exit 2'
           timeout: 30
           onFailure: block
 ---
@@ -62,7 +62,7 @@ These hold before any extension file is loaded. Nothing loaded later changes the
 **What hooks enforce.** The hooks of this skill start with it, and stay on until the session ends or the operator types `/clear`.
 
 - Until the operator answers yes to the test plan, they block each call that starts the app, runs a script or sends a change. Reading stays free. They ask the operator about a command that they do not know.
-- With or without a yes, they block a command, a script file or a browser script that wipes data, and a script that loads the repo's test code. This holds for the throwaway database too. They check each line of a shell script like a typed command. They ask the operator about a target of `make` or another task runner, because they do not read what it runs.
+- With or without a yes, they block a command, a script file or a browser script that wipes data, and a script that loads the repo's test code. This holds for the throwaway database too. They check each line of a shell script like a typed command. They ask the operator about a target of `make` or another task runner, because they do not read what it runs. They also ask about a delete by an id that can match more than one row.
 - After a `stop`, they ask the operator about a `gh pr comment`, so a post that the operator requests still works (section 7).
 - They ask the operator before each edit outside the scratchpad and before another skill loads. They block subagents, so the run starts none.
 - They compare text with known patterns, so they do not catch a wipe that is written in another way. They do not catch a wipe inside the app's own code, in a file that a script loads, in a script that the same command writes, in a command that a script in another language starts, or in text that another program produces for the command. They do not see a file that a command changes. The other hard rules are instructions to the model.

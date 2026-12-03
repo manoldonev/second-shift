@@ -46,6 +46,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-28 | Whether the prompt or `Upstream restore:` in `qa-context.md` still permits a direct change in another system | No. Only the yes to a plan that names the change does. Added in build: every run now needs that yes, so a second source of permission has no use. | user-delegated | intent |
 | D-29 | What happens to the test rows when the operator answers stop to a later question | The run cleans up before it asks each later question that offers stop, and creates rows again after a new yes. Added in build: a stop blocks changes again (D-19), so a cleanup after the question cannot run. | user-delegated | intent |
 | D-30 | Whether the run can post the results to the PR after a stop | Yes, when the operator asks for the post. The hook asks the operator about the `gh pr comment` command. Every other change stays blocked (D-19). Added in build: a stop removes the approval that the post needs, so the build adds a permission prompt. | user-delegated | intent |
+| D-31 | Whether a delete call may run when its filter holds another id than the row's own, such as `{ bookingId }` | The hook asks the operator. A delete by the row's own `id` or `_id` runs. A delete by another filter is blocked, and so is the MongoDB shell's `remove` by another id. Added in build: such an id can match one row or many, and the hook cannot tell, so the build adds a permission prompt. | user-delegated | intent |
 
 Options weighed:
 
@@ -72,6 +73,7 @@ Options weighed:
 - D-28: (a) only the yes — a run with the old typed sentence still asks; (b) keep the old permissions next to the yes — a change that the plan does not name can run. The build chose (a) because the plan names every effect.
 - D-29: (a) No new mechanism: clean up before the question, with the cleanup rules at plugins/review-toolkit/skills/shakedown/SKILL.md:332 — the run creates some rows twice; (b) the hook asks about each change after a later stop — a stop no longer blocks changes, against D-19. The build chose (a) because nothing stays behind, also when nobody answers the question.
 - D-30: (a) ask the operator about the post — one more prompt for a post that the operator already requested; (b) let the post through — Claude can post without a request; (c) No new mechanism: `/clear` turns the hooks off, at plugins/review-toolkit/skills/shakedown/SKILL.md:62 — the session loses the report that the operator wants to post. The build chose (a) because the hook cannot see the operator's request.
+- D-31: (a) ask the operator about the call — one more prompt for an app whose delete takes such an id; (b) let the call through — a delete by a customer's id removes all bookings of that customer; (c) No new mechanism: block it with the wipe patterns at plugins/review-toolkit/skills/shakedown/tools/shakedown-guard.sh:138 — the run cannot delete its own test rows in such an app. The build chose (a) because the operator can see which row the id names.
 
 ## Open Regions
 

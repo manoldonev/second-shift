@@ -9,7 +9,8 @@
 #   new-run: the frontmatter's `once` hook. It drops a yes that an earlier run of the same session left behind.
 # PreToolUse: no output lets the call through; a permissionDecision of deny or ask comes as JSON.
 # PostToolUse on AskUserQuestion records the answer. UserPromptExpansion of a new shakedown drops it.
-# Exit 0, or 1 on input it cannot read: the frontmatter sets `onFailure: block`, so that call is blocked.
+# Exit 0, or 1 on input it cannot read. The frontmatter turns each failure into exit 2, which blocks the call in each
+# version of Claude Code. Its `onFailure: block` covers a timeout.
 #
 # Not caught: a wipe that no pattern below covers, a wipe inside the app's own code, in what a script loads, in a script that the same command writes, in
 # a command that a script in another language starts, or in text that another program produces for the command.
@@ -91,7 +92,11 @@ WIPE="drop$S+(table|database|schema|collection|index|view|column|constraint)|alt
 WIPE="$WIPE|[\"'\`;]$S*truncate$S+$I|delete$S+from$S+$I|update$S+[^[:space:]]+$S+set$S+[^[:space:]=]+$S*="
 WIPE="$WIPE|truncate$S+(only$S+)?$N($S*,$S*$N)*$S*(;|cascade|restart$S|continue$S|\$)"
 WIPE="$WIPE|update$S+[^[:space:]]+$S+(as$S+[^[:space:]]+|[[:alnum:]]{1,2})$S+set$S+[^[:space:]=]+$S*="
-WIPE="$WIPE|\\.(remove|delete)\\($S*\\{$S*\\}|\\.update\\([^;]*multi[\"']?$S*:$S*true"
+WIPE="$WIPE|delete$S+([[:alnum:]]|[[:alnum:]_]+\\.\\*)$S+from$S+$I|drop$S+(owned$S+by|materialized$S+view|keyspace)"
+WIPE="$WIPE|db\\.[[:alnum:]_.]+\\.remove\\($S*\\{$S*[\"']?([^i_\"'}[:space:]]|i[^d]|_[^i])|\\.update\\([^;]*multi[\"']?$S*:$S*true"
+WIPE="$WIPE|\\{$S*[\"']?\\\$(out|merge)[\"']?$S*:|[{,]$S*[\"']?drop[\"']?$S*:$S*[\"']|[\"' ,]deletes[\"']?$S*:$S*\\["
+WIPE="$WIPE|mysqladmin$O$S+drop|mongoimport[^;|&]*$S--(drop|mode)|mysqlimport[^;|&]*$S(-d|-r|--delete|--replace)|xargs[^;|&]*redis-cli[^;|&]*$S(del|unlink)"
+WIPE="$WIPE|db:(schema|structure):load|supabase$S+db$S+(push|reset)|ef$S+database$S+(drop|update)|ecto\\.(drop|reset|migrate|rollback)"
 WIPE="$WIPE|(destroy|update)\\([^;()]*where$S*:$S*\\{$S*\\}|destroy\\($S*\\{[^()]*where$S*:$S*\\{$S*([^i_}[:space:]]|i[^d]|_[^i])"
 WIPE="$WIPE|repo(sitory)?(\\([^()]*\\))?\\.clear\\(|\\.del\\($S*\\)|\\.(all|filter|exclude|query)\\([^()]*\\)$S*\\.(delete|update)\\(|\\.delete\\($S*\\)$S*\\.from\\("
 WIPE="$WIPE|(delete|update|remove|destroy)[_-]?(many|all)([^[:alnum:]]|\$)|bulk[_-]?write|sync[_-]?indexes|_by_query"
@@ -101,6 +106,11 @@ WIPE="$WIPE|db:(seed|drop|reset|migrate|truncate|wipe|purge|setup|push|rollback)
 WIPE="$WIPE|migrate[:.](latest|up|down|run|refresh|fresh|reset|rollback|undo|deploy)|run_?migrations|prisma$S+(migrate|db$S+(push|seed|execute))"
 WIPE="$WIPE|(knex|manage\\.py|drizzle-kit|artisan)$O$S+(migrate|seed|flush|reset_db|push|drop)|alembic$O$S+(upgrade|downgrade)|(flyway|liquibase)($S|migrate|clean|update|drop)"
 WIPE="$WIPE|migrate-mongo$O$S+(up|down)|mongorestore|pg_restore|docker$O$S+volume$S+(rm|prune)|compose$O$S+down[^;|&]*$S(-v|--volumes)"
+# A delete with a filter, up to the first value in braces. One row is an id with one value, or an app call that holds the id deeper.
+FILTER="\\.(remove|delete)\\($S*\\{[^{}]*"
+VALUE="[\"']?$S*(:$S*([^[:space:][I]|I[^n])|,|\$)"
+ONE_ROW="[{,]$S*[\"']?(_?id|ID)$VALUE|[{,]$S*[\"']?([Ww]here|[Kk]ey|path|params|url)[\"']?$S*(:|,|\$)"
+OTHER_ID="[{,]$S*[\"']?[[:alnum:]_]+(Id|_id)$VALUE"
 # A name of a script that resets, seeds or clears data.
 NAMED='(^|[/:._-])(seed|seeds|seeder|reset|wipe|purge|truncate|teardown|migrate|migration|migrations|nuke)([/:._-]|$)'
 Q="[\"'\`]"; P="[^\"'\`]"
@@ -126,6 +136,17 @@ scan() { # scan <text> <what it is>
   hit="$(grep -oiE -e "$WIPE" <<<"$1")"; rc=$?
   [ "$rc" -le 1 ] || exit 1
   [ "$rc" = 1 ] || raise 2 "$2 wipes data or changes many rows (\"${hit%%$'\n'*}\"). No approval permits this. Change one row at a time, by id, through the app."
+  hits="$(grep -oiE -e "$FILTER" <<<"$1")"; rc=$?
+  [ "$rc" -le 1 ] || exit 1
+  [ "$rc" = 1 ] || while IFS= read -r hit; do
+    if [[ "$hit" =~ $ONE_ROW ]]; then continue
+    elif [[ "$hit" =~ $OTHER_ID ]]; then raise 1 "$2 deletes by an id that can match more than one row (\"$hit\"). Run it?"
+    else raise 2 "$2 can delete many rows (\"$hit\"). No approval permits this. Delete one row at a time, by id, through the app."; fi
+  done <<<"$hits"
+  test_code "$1" "$2"
+}
+test_code() { # test_code <text> <what it is>
+  local hit rc hits
   hits="$(grep -oiE -e "$TESTCODE" <<<"$1")"; rc=$?
   [ "$rc" -le 1 ] || exit 1
   [ "$rc" = 1 ] || while IFS= read -r hit; do
@@ -140,8 +161,11 @@ named() { # named <script name or path> <what it is>
 script() { # script <file> [<how to avoid a wrong block>] [<shell>]: with <shell>, and in a shell script, its lines are commands
   local text first name="${1#"${1%/*/*}"/}" from="$CW" CW="${1%/*}" # an import in the script starts at its folder, a command does not
   [ ! -e "$CW/.git" ] || name="${1##*/}"
-  in_scratch "$1" || named "$name" "the script" # the file and its folder, not the checkout's folder or one above it
-  [ "$(wc -c <"$1")" -le 2000000 ] || { raise 1 "the script $1 is too large for the hook to read. Run it?"; return; }
+  if ! in_scratch "$1"; then
+    named "$name" "the script" # the file and its folder, not the checkout's folder or one above it
+    [[ ! "$1" =~ $SCRIPTFILE ]] || test_code "from '$1'" "the command"
+  fi
+  [ "$(wc -c <"$1")" -le 1000000 ] || { raise 1 "the script $1 is too large for the hook to read. Run it?"; return; }
   text="$(tr '\000\n\r\t' '    ' <"$1")" || { raise 1 "the hook cannot read the script $1. Run it?"; return; }
   scan ";$text" "the script $1${2:-}"
   IFS= read -r first <"$1"
@@ -196,7 +220,13 @@ is_in() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
 DBSHELLS="mongosh mongo psql mysql mariadb sqlite3 redis-cli"
 RUNNERS="node nodejs tsx ts-node vite-node nodemon deno python python2 python3 ruby perl php bash sh zsh dash ksh osascript npm npx pnpm pnpx yarn bun bunx $DBSHELLS"
 CHANGERS=". source eval exec sudo go cargo make just java gradle mvn dotnet docker-compose podman kubectl kill pkill killall open ssh scp rsync launchctl systemctl brew dd nc crontab unzip rails rake bundle nest next vite"
-TESTERS="^(.*(bin|node_modules/[^/]+)/)?(jest|vitest|mocha|ava|cypress|pytest|rspec|karma)(\\.[cm]?js)?\$"
+TESTERS="^(.*(bin|node_modules/[^/]+)/)?(jest|vitest|mocha|ava|cypress|pytest|py\\.test|unittest|nosetests|rspec|karma|jasmine|phpunit|pest|cucumber(-js)?)(\\.[cm]?js)?\$"
+TESTCMD="$S([^[:space:]]*/)?(go|cargo|bun|deno|artisan|manage\\.py|django|rails|mix|dotnet|swift|ng|react-scripts|craco)$O$S+test($S|:)"
+# Variables that hold a command which another program runs, and variables that change which program or settings a command loads.
+RUNVAR='^(GIT_(EXTERNAL_DIFF|SSH|SSH_COMMAND|ASKPASS|PROXY_COMMAND)|SSH_ASKPASS|BASH_ENV|PROMPT_COMMAND|LESS(OPEN|CLOSE)|([A-Z]+_)*(PAGER|EDITOR|BROWSER)|VISUAL)$'
+LOADVAR='^(PATH|HOME|XDG_CONFIG_HOME|GIT_(CONFIG.*|EXEC_PATH|ALLOW_PROTOCOL)|GH_CONFIG_DIR|CURL_HOME|RIPGREP_CONFIG_PATH|(LD|DYLD)_.*|PYTHON(PATH|HOME|STARTUP)|NODE_OPTIONS|PERL5(LIB|OPT)|RUBY(LIB|OPT))$'
+# The options of git that name a program or an output file. Git accepts a shortened name.
+GITOPT="--(ou|op|upl|exe)|--up?([=[:space:]]|\$)"
 READERS="cat head tail wc cut tr grep egrep fgrep ls stat file du df ps lsof pgrep date echo printf true false : test [ [[ pwd cd basename dirname realpath readlink sleep which type diff cmp comm nl column jq md5 md5sum shasum sha256sum uname hostname id whoami set export unset local read shift wait exit return for done fi }"
 
 # One line for each simple command of a shell text, its fields separated by \037: S in a substitution, P when a pipe
@@ -303,9 +333,20 @@ classify() { # classify <word>...: CLASS is reads, change or unknown. OPTS holds
   local p="$1" args w last=""; shift; args=" $* "
   case "$p" in /bin/*|/usr/bin/*|/usr/sbin/*|/usr/local/bin/*|/opt/homebrew/bin/*) p="${p##*/}" ;; esac
   CLASS=unknown; OPTS=""
-  if is_in "$READERS" "$p"; then CLASS=reads; return; fi
+  if is_in "$READERS" "$p"; then
+    CLASS=reads
+    case "$p ${1:-}" in "export "*|"local "*|"read "*|"for "*|"printf -v")
+      for w in "$@"; do
+        if [[ "$w" =~ $RUNVAR || "$w" =~ $LOADVAR ]]; then CLASS=unknown; fi
+        case "$p $w" in "export "*"$DYN"*|"local "*"$DYN"*) CLASS=unknown ;; esac
+      done ;;
+    esac
+    return
+  fi
   OPTS="$args"
-  if [ "$#" = 1 ] && is_in "$RUNNERS" "$p"; then case "$1" in --version|-v|-V) CLASS=reads; return ;; esac; fi
+  if [ "$#" = 1 ] && is_in "$RUNNERS" "$p"; then # for a shell, Python and mysql, -v is not the version, and they run their input
+    case "$1 $p" in "--version "*|"-v node"|"-v nodejs"|"-v npm"|"-v npx"|"-v pnpm"|"-v yarn"|"-v bun"|"-v ruby"|"-v perl"|"-v php"|"-V "python*|"-V deno"|"-V psql"|"-V mysql"|"-V mariadb") CLASS=reads; return ;; esac
+  fi
   case "$p$args" in "python3 -m json.tool ") CLASS=reads; return ;; esac
   case "$p" in
     uniq) OPTS=""; [[ "$args" =~ ^($S+-[^[:space:]]*)*($S+[^[:space:]]+)?$S*$ ]] && CLASS=reads ;; # a second file is its output
@@ -348,17 +389,33 @@ git_class() {
   case "$sub" in
     -c|--config-env*|--exec-path*) CLASS=unknown ;;
     ''|--version|status|diff|log|show|rev-parse|cat-file|merge-base|ls-files|ls-tree|ls-remote|blame|grep|describe|rev-list|shortlog|name-rev|for-each-ref|show-ref|diff-tree|diff-index|check-ignore|var)
-      case "$args" in *" --output"*|*" -O"*) ;; *) CLASS=reads ;; esac
-      case "$WHOLE" in *--output*|*" -O"*) ;; *) OPTS="" ;; esac ;; # a value there is a ref or a path
+      [[ "$args" =~ $S($GITOPT|-O) || "$sub$args" =~ ^grep\ (.*$S)?-[a-df-zA-Z]*O ]] || CLASS=reads
+      [[ "$WHOLE" =~ $GITOPT|[^[:alnum:]]-[[:alpha:]]*O ]] || OPTS="" ;; # a value there is a ref or a path
     hash-object) case "$args" in *" -w "*) ;; *) CLASS=reads ;; esac ;;
-    fetch) [[ "$args" =~ $S\+?[[:alnum:]_./-]+:[[:alnum:]_.-] ]] || CLASS=reads ;; # `a:b` moves the local branch b
+    fetch) [[ "$args" =~ $S($GITOPT|\+?[[:alnum:]_./-]+:[[:alnum:]_.-]) ]] || CLASS=reads ;; # `a:b` moves the local branch b
     branch) [[ "$args" =~ ^($S+(-a|-r|-v|-vv|--all|--remotes|--show-current|--list|--format=[^[:space:]]+|(--contains|--merged|--points-at)$S+[^-[:space:]][^[:space:]]*))*$S*$ ]] && CLASS=reads ;;
-    config) case "$args" in *" --get"*|*" --list "*|*" -l "*|" get "*|" list "*) CLASS=reads ;; esac ;;
+    config) [[ "$args" =~ ^($S+(--(global|local|system|worktree|null|name-only|show-origin|show-scope|type=[a-z]+)|-z|(-f|--file)$S+[^[:space:]]+))*$S+(--get[a-z-]*|--list|-l|get|list)$S ]] && CLASS=reads ;;
     remote) case "${1:-}" in ''|-v|show|get-url) CLASS=reads ;; esac ;;
     reflog) case "${1:-}" in expire|delete|drop|write) ;; *) CLASS=reads ;; esac ;;
     worktree|stash) case "${1:-}" in list|show) CLASS=reads ;; esac ;;
     tag) case "${1:-}" in ''|-l|--list) CLASS=reads ;; esac ;;
   esac
+}
+git_runs() { # git_runs <word>...: the programs that a git command names
+  local prev=""
+  while [ "$#" -gt 0 ]; do
+    case "$prev" in
+      -c) case "$1" in *=*) prev="${1#*=}"; judge "${prev#!}" ;; esac ;;
+      --u|--up|--upl*|--exe*|--receive-pack|-x) judge "$1" ;;
+      -m|--message) ;;
+      *) case "$1" in
+           --up*=*|--exe*=*|--op*=*|--receive-pack=*) judge "${1#*=}" ;;
+           -O?*) judge "${1#-O}" ;;
+           run|foreach) shift; judge "$*"; return ;;
+         esac ;;
+    esac
+    prev="$1"; shift
+  done
 }
 gh_class() {
   local method="" fields="" w
@@ -435,6 +492,7 @@ launches() { # launches <word>...: the files that a command takes when no known 
 runs() { # runs <word>...: the script that a command runs, wherever the interpreter stands in it
   local first="$1" w prev=""; local -a all=("$@")
   [ "$first" != curl ] || return # the last part of a URL is not a command
+  if [[ " $* " =~ $TESTCMD ]]; then raise 2 "this command runs the repo's tests, and they load the repo's test code. No approval permits this."; return; fi
   if [[ "$first" == */* ]]; then
     at "$first"
     case "$F" in */node_modules/.bin/*) ! is_in "$RUNNERS" "${F##*/}" || F="" ;; esac # an installed interpreter, as with npx
@@ -481,7 +539,7 @@ files() { # files <interpreter> <word>...: an option's file does not end the sea
   while [ "$#" -gt 0 ]; do
     w="$1"
     if ! is_in "$DBSHELLS" "$tool" && { [[ "$w" =~ $TESTERS ]] || { [[ "$w" == */* ]] && is_in "$RUNNERS" "${w##*/}"; }; }; then runs "$@"; return; fi
-    case "$w" in -e|-c|-p|-pe|--eval*|--print*|-|json.tool|--version|-v|-V) found=1 ;; esac
+    case "$lines$w" in -e|-c|-p|-pe|--eval*|--print*|-|json.tool|--version) found=1 ;; esac # a shell gives -e and -p another meaning
     file="$w"; case "$tool $w" in "$tool --"*=*) file="${w#*=}" ;; psql\ -f?*|mongosh\ -f?*) file="${w#-f}" ;; esac
     if opens "$file" "" "$lines"; then
       found=1
@@ -589,6 +647,11 @@ judge() { # judge <shell text>
               case "$w" in "${BASH_REMATCH[1]}+="*) printf -v "$name" '%s' "${!name:-}${E#*=}"; K="$DYN" ;; *) printf -v "$name" '%s' "${E#*=}" ;; esac
               name="SURE_${name#VALUE_}"
               if [ "$pass" = 0 ]; then case "$K${!name+$DYN}" in *"$DYN"*) K="$DYN" ;; esac; printf -v "$name" '%s' "${K#*=}"; fi
+              if [ "$pass" = 2 ]; then
+                name="${name#SURE_}"
+                if [[ "$name" =~ $RUNVAR ]]; then judge "${E#*=}"
+                elif [[ "$name" =~ $LOADVAR ]]; then unknown "$w"; fi
+              fi
             else
               A+=("$w"); X+=("$E")
               if [ -n "$SPLIT" ]; then IFS=' ' read -r -a P <<<"$K"; C+=(${P[@]+"${P[@]}"}); else C+=("$K"); fi
@@ -635,7 +698,7 @@ judge() { # judge <shell text>
         done
         continue
       fi
-      case "${A[0]}" in git|gh) continue ;; esac # their arguments are commit, PR and comment text
+      case "${A[0]}" in git) git_runs "${X[@]}"; continue ;; gh) continue ;; esac # their other arguments are commit, PR and comment text
       text="${X[*]}"; for w in "${X[@]}"; do text="$text$NL\"$w"; done
       scan "${text//$MARK/ }" "the command"
       name=""; ! shells "${X[@]}" || name=1
@@ -667,17 +730,19 @@ case "$TOOL" in
     c="$(j '.tool_input.command // ""')"
     if [ -n "$c" ]; then judge "$c"; else unknown "$TOOL"; fi ;;
   *)
+    name="$(tr '[:upper:]' '[:lower:]' <<<"${TOOL##*__}")"; name="${name#browser_}"
+    action="$(j '.tool_input | (.action // "" | tostring) + (if (.method // "" | tostring | test("^(post|put|patch|delete)$"; "i")) then " sends" else "" end)')" || exit 1
+    case "$TOOL:$name:$action" in # a read can name a wipe word
+      *" sends") ;;
+      mcp__*:computer:screenshot|mcp__*:computer:zoom|mcp__*:computer:scroll|mcp__*:computer:scroll_to|mcp__*:computer:wait) finish ;;
+      mcp__*:navigate*) case "$(j '.tool_input.url // ""' | tr '[:upper:]' '[:lower:]')" in javascript:*) name=javascript ;; *) finish ;; esac ;;
+      mcp__*:get*|mcp__*:list*|mcp__*:read*|mcp__*:search*|mcp__*:find*|mcp__*:fetch*|mcp__*:view*|mcp__*:lookup*|mcp__*:whoami*|mcp__*:atlassianuserinfo*|mcp__*:tabs_*|mcp__*:snapshot*|mcp__*:take_s*|mcp__*:wait*|mcp__*:console_messages*|mcp__*:network_requests*) finish ;;
+    esac
     text="$(j '[.tool_name, (.tool_input | .. | strings | gsub("[\\n\\t]"; " "))] | join("\n\"")')" || exit 1
     scan "$text" "this call"
-    name="$(tr '[:upper:]' '[:lower:]' <<<"${TOOL##*__}")"; name="${name#browser_}"
-    action="$(j '.tool_input.action // "" | tostring')"
     case "$TOOL:$name:$action" in
-      mcp__*:computer:screenshot|mcp__*:computer:zoom|mcp__*:computer:scroll|mcp__*:computer:scroll_to|mcp__*:computer:wait) ;;
       mcp__*:computer:*) hold "This acts in the browser." ;;
-      mcp__*:navigate*)
-        case "$(j '.tool_input.url // ""' | tr '[:upper:]' '[:lower:]')" in javascript:*) hold "This runs a script in the browser." ;; esac ;;
-      mcp__*:get*|mcp__*:list*|mcp__*:read*|mcp__*:search*|mcp__*:find*|mcp__*:fetch*|mcp__*:view*|mcp__*:lookup*|mcp__*:whoami*|mcp__*:atlassianuserinfo*|mcp__*:tabs_*|mcp__*:snapshot*|mcp__*:take_s*|mcp__*:wait*|mcp__*:console_messages*|mcp__*:network_requests*) ;;
-      mcp__*:javascript*|mcp__*:eval*|mcp__*:exec*|mcp__*:run*|mcp__*:click*|mcp__*:type*|mcp__*:fill*|mcp__*:form*|mcp__*:press*|mcp__*:drag*|mcp__*:create*|mcp__*:add*|mcp__*:update*|mcp__*:edit*|mcp__*:delete*|mcp__*:remove*|mcp__*:insert*|mcp__*:send*|mcp__*:post*|mcp__*:upload*|mcp__*:transition*|REPL:*)
+      *" sends"|mcp__*:javascript*|mcp__*:eval*|mcp__*:exec*|mcp__*:run*|mcp__*:click*|mcp__*:type*|mcp__*:fill*|mcp__*:form*|mcp__*:press*|mcp__*:drag*|mcp__*:create*|mcp__*:add*|mcp__*:update*|mcp__*:edit*|mcp__*:delete*|mcp__*:remove*|mcp__*:insert*|mcp__*:send*|mcp__*:post*|mcp__*:upload*|mcp__*:transition*|REPL:*)
         hold "This changes something or runs code: $TOOL." ;;
       *) unknown "$TOOL" ;;
     esac ;;

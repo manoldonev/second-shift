@@ -89,7 +89,23 @@ for c in "awk -f $SCR/x.awk" "awk -F, -f$SCR/x.awk a.csv" "ls | xargs awk -f $SC
 done
 for c in "rg --pre $SCR/run.sh x src" 'uniq a.txt src/a.ts' 'sort --compress-program=./x.sh a.txt' "sed '1e node x.js' a.txt"; do sh_want ask "$c" 'does not know'; done
 for c in "awk -F: -v n=2 '{print \$n}' a.txt" "sed -n -e '1,5p' a.txt" 'rg "$PATTERN" src | sort -u | uniq -c' 'uniq -d a.txt' 'ls src'; do sh_want allow "$c"; done
+for c in "GIT_EXTERNAL_DIFF='node $SCR/run.mjs' git diff HEAD" "export GIT_EXTERNAL_DIFF='node x.js'; git diff" "P='node x.js'; GIT_SSH_COMMAND=\"\$P\" git fetch origin" "git -c diff.external='node x.js' diff" \
+  "git fetch --upload-pack='node x.js' origin" "git ls-remote --upload-pack 'node x.js' ." "git ls-remote --u 'node x.js' ." "git grep --open-files-in-pager='node x.js' a" "git grep -lO'node x.js' a" "git config core.pager 'node -l x.js'" \
+  'bash -v < run.sh' 'cat run.sh | bash -v' 'python3 -v < x.py' 'mysql -v < x.sql' 'zsh -V < run.sh'; do
+  sh_want deny "$c" 'has not approved the test plan'
+done
+for c in "PATH=$SCR:\$PATH git status" "HOME=$SCR git status" 'GIT_CONFIG_GLOBAL=a.cfg git status' 'read -r GIT_EXTERNAL_DIFF < a; export GIT_EXTERNAL_DIFF; git diff' 'export "$V=node x.js"; git diff' \
+  'GIT_EXTERNAL_DIFF="$(cat a)" git diff'; do
+  sh_want ask "$c" 'does not know'
+done
+for c in 'GIT_PAGER=cat git log -1' 'PAGER= git diff' 'GIT_TERMINAL_PROMPT=0 git fetch origin' 'ROOT=/x; LC_ALL=C sort a.txt; git -C "$ROOT" diff --exit-code' 'git config --global --get user.name' 'git log --oneline -STODO' \
+  'node -v' 'python3 -V' 'bash --version'; do
+  sh_want allow "$c"
+done
 want allow "Read" "$(tool Read '{"file_path":"/x"}')"
+want allow "a search for a wipe word" "$(tool mcp__github__search_code '{"query":"deleteMany repo:o/api"}')"
+want allow "a page whose address has a wipe word" "$(tool mcp__claude-in-chrome__navigate '{"url":"https://github.com/search?q=deleteMany"}')"
+want deny  "a fetch that sends a change" "$(tool mcp__http__fetch '{"url":"http://localhost:3000/api/1","method":"DELETE"}')" 'has not approved'
 want allow "a browser read" "$(tool mcp__claude-in-chrome__get_page_text '{"tabId":1}')"
 want deny  "a browser script" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')" 'has not approved'
 want deny  "a browser click" "$(tool mcp__claude-in-chrome__computer '{"action":"left_click"}')" 'has not approved'
@@ -158,7 +174,7 @@ printf 'const { Booking } = await boot()\nawait Booking\n  .deleteMany({})\n' > 
 printf 'DELETE\nFROM users;\n' > "$SCR/wipe.sql"
 printf 'TRUNCATE users' > "$SCR/first.sql"; printf '%s\n' '-- all of them' 'TRUNCATE users, "bookings" CASCADE;' > "$SCR/later.sql"
 printf '#!/bin/sh\nredis-cli flushall\n' > "$SCR/wipe"
-BIN="$REPO/node_modules/.bin"; mkdir -p "$BIN" "$REPO/node_modules/jest/bin"
+BIN="$REPO/node_modules/.bin"; mkdir -p "$BIN" "$REPO/node_modules/jest/bin" "$REPO/test"; echo 'await run()' | tee "$REPO/test/clean.js" > "$REPO/src/a.spec.ts"
 for c in "$BIN/tsx" "$BIN/vite-node" "$BIN/jest" "$REPO/node_modules/jest/bin/jest.js"; do printf '#!/usr/bin/env node\nrequire("../cli")\n' > "$c"; done
 echo 'await Model.collection.drop()' > "$REPO/scripts/empty.js"; echo 'await run()' > "$REPO/scripts/reset.js"
 for c in "node $SCR/wipe.mjs" "npx tsx $SCR/wipe.mjs" "FOO=1 timeout 9 node --import tsx $SCR/wipe.mjs --dry" "node -r $SCR/run.mjs $SCR/wipe.mjs" "psql -f $SCR/wipe.sql" "psql < $SCR/wipe.sql" \
@@ -182,7 +198,17 @@ for l in "await prisma.\$executeRawUnsafe('TRUNCATE \"Booking\"')" 'await db.que
   echo "$l" > "$SCR/t.mjs"; want deny "$l" "$(bash_ "node $SCR/t.mjs")" 'No approval permits this'
 done
 echo "log(_.truncate(title, { length: 9 }), _.drop(rows, 2))" > "$SCR/t.mjs"; sh_want allow "node $SCR/t.mjs"
-for c in "node -e 'sessionStorage.clear(); seen.clear()'""node -e 'Booking.destroy({ where: { id } })'" "node -e 'redis.del(key); seen.delete(id)'"; do sh_want allow "$c"; done
+for c in "node -e 'sessionStorage.clear(); seen.clear()'" "node -e 'Booking.destroy({ where: { id } })'" "node -e 'redis.del(key); seen.delete(id)'"; do sh_want allow "$c"; done
+for c in "mongosh \"\$URI\" --eval 'db.bookings.remove({status: \"old\"})'" "mongosh --eval 'db.bookings.remove({customerId: 5})'" "mongosh --eval 'db.bookings.remove({_id: {\$ne: null}})'" "node -e 'repo.delete({ status: 1 })'" "node -e 'repo.delete({ id: In(ids) })'" \
+  "mongosh --eval 'db.a.aggregate([{\$out: \"users\"}])'" "mongosh --eval 'db.runCommand({drop: \"users\"})'" 'mysqladmin -f drop app' 'mysqladmin -h db -u root drop app' 'mongoimport --db app --drop --file a.json' "mysqlimport --delete app a.txt" \
+  "redis-cli --scan | xargs redis-cli del" 'mysql -e "DELETE b FROM bookings b"' 'psql -c "DROP OWNED BY app"' 'bin/rails db:schema:load' 'npx supabase db reset' 'dotnet ef database drop' \
+  "GIT_EXTERNAL_DIFF='node $SCR/wipe.mjs' git diff" "git -c alias.x='!node $SCR/wipe.mjs' x" "git bisect run node $SCR/wipe.mjs" \
+  "mysql -v < $SCR/wipe.sql" "cat $SCR/wipe | bash -v" "bash -v < $SCR/wipe"; do
+  sh_want deny "$c" 'No approval permits this'
+done
+for c in "mongosh --eval 'db.bookings.remove({_id: ObjectId(\"1\")})'" "node -e 'bookings.remove({ id })'" "node -e 'prisma.booking.delete({ where: { id } })'" "mongoimport --db app --file a.json" 'git -c core.quotepath=off diff' 'git commit -m "stop --exec=deleteMany in a dry run"'; do sh_want allow "$c"; done
+sh_want ask "node -e 'bookings.remove({ bookingId: 1 })'" 'more than one row'
+sh_want ask 'bash -e missing.sh' 'cannot find the script'
 
 echo "== the script file of a database shell or of another launcher =="
 echo 'Booking.delete_all' > "$SCR/wipe.rb"; cp "$SCR/wipe.rb" "$SCR/wipe.py"; mkdir -p "$REPO/cmd/clean"; echo 'db.Exec("DROP TABLE x")' | tee "$SCR/wipe.go" > "$REPO/cmd/clean/main.go"
@@ -264,9 +290,11 @@ sh_want deny "node -e \"\$(cat $SCR/t.mjs)\"" 'test code'
 for l in "import { Test } from '@nestjs/testing'" "import { chromium } from '@playwright/test'" "import t from 'node:test'" "await fetch('/api/tests/1')" "import { latest } from '../src/latest'" "import { S } from '../src/helpers/setup'"; do
   echo "$l" > "$SCR/t.mjs"; want allow "$l" "$(bash_ "node $SCR/t.mjs")"
 done
-for c in 'npx jest src/a.spec.ts' 'npm run t' './node_modules/.bin/jest' 'node node_modules/.bin/jest' 'node --inspect node_modules/jest/bin/jest.js a' 'yarn workspace api jest'; do
+for c in 'npx jest src/a.spec.ts' 'npm run t' './node_modules/.bin/jest' 'node node_modules/.bin/jest' 'node --inspect node_modules/jest/bin/jest.js a' 'yarn workspace api jest' \
+  'bun test' 'bun --cwd api test src' 'php artisan test' 'deno test' 'python3 manage.py test' 'python3 -m unittest' 'bin/rails test' 'bin/rails test:system' 'mix test' 'dotnet test' 'vendor/bin/phpunit' 'node test/clean.js' 'npx tsx src/a.spec.ts'; do
   sh_want deny "$c" 'test code'
 done
+sh_want allow "curl -X POST localhost:3000/api -d 'name=swift test'"
 
 echo "== the folders above a checkout do not count =="
 APP="$T/test/app"; mkdir -p "$APP/.git" "$APP/src" "$APP/test" "$T/reset/.git"; echo 'await run()' > "$T/reset/server.js"
@@ -296,11 +324,15 @@ sh_want ask "$START" 'could not read the answer'
 sh_want deny "node $SCR/wipe.mjs" 'No approval permits this'
 
 echo "== input and install =="
-want error "no session id" "$(call "$PRE" PreToolUse '{"session_id":null,"tool_name":"Bash","tool_input":{"command":"ls"}}')"
-want error "no tool input" "$(call "$PRE" PreToolUse '{"tool_name":"Bash"}')"
+# Exit code 2 blocks the call in each version of Claude Code. Another code blocks it only through onFailure.
+want "error 2" "no session id" "$(call "$PRE" PreToolUse '{"session_id":null,"tool_name":"Bash","tool_input":{"command":"ls"}}')"
+want "error 2" "no tool input" "$(call "$PRE" PreToolUse '{"tool_name":"Bash"}')"
+mkdir "$T/bare"; ln -s "$(command -v bash)" "$T/bare/bash"
+want "error 2" "no jq" "$(call "PATH='$T/bare'; $PRE" PreToolUse '{"tool_name":"Bash","tool_input":{"command":"ls"}}')"
 ROOT_AS="$PLUGIN"; SID=s-3
 want deny "CLAUDE_PLUGIN_ROOT is the plugin, not the skill" "$(bash_ "$START")" 'has not approved'
-ROOT_AS="$T/none"; want error "a missing script fails, and onFailure blocks the call" "$(bash_ ls)"
+ROOT_AS="$T/none"
+for c in "$PRE" "$NEW_RUN" "$POST" "$EXPAND"; do want "error 2" "a missing script" "$(call "$c" PreToolUse '{"tool_name":"Bash","tool_input":{"command":"ls"}}')"; done
 [ "$(grep -c '^ *onFailure: block$' "$SKILL_DIR/SKILL.md")" = "$(grep -c '^ *- type: command$' "$SKILL_DIR/SKILL.md")" ] && ok || bad "a registered hook has no onFailure: block"
 
 echo "shakedown-guard-selftest: $PASS passed, $FAIL failed"

@@ -16,7 +16,7 @@ second-shift reads no credentials of its own. `gh`, git and MCP servers use thei
 Hooks enforce two parts of these rules. They start with the skill, and stay on until the session ends or you type `/clear`.
 
 - **Your yes comes first.** Until you answer yes to the test plan, the hooks block each call that starts the app, runs a script or sends a change. Reading stays free. The hooks ask you about a command that they do not know. After you answer stop, they ask you about a PR comment, so you can still request one.
-- **No wipe.** With or without your yes, the hooks block a command, a script file or a browser script that wipes data or changes many rows, and a script that loads your repo's test code. They check each line of a shell script like a typed command. They ask you about a target of `make` or another task runner, because they do not read what it runs.
+- **No wipe.** With or without your yes, the hooks block a command, a script file or a browser script that wipes data or changes many rows, and a script that loads your repo's test code. They check each line of a shell script like a typed command. They ask you about a target of `make` or another task runner, because they do not read what it runs. They also ask about a delete by an id that can match more than one row.
 
 The hooks also ask you before an edit outside the session's scratch folder and before another skill loads, and they block subagents.
 
@@ -32,7 +32,7 @@ They do not catch:
 - a file that a command changes, instead of the edit tool, after your yes
 - anything after a `/resume`, until the skill starts again
 
-A hook that fails blocks the action. Claude Code before 2.1.295 ignores that setting, and lets the action through.
+A hook that fails or runs out of time blocks the action. Claude Code before 2.1.295 ignores the setting for this, so there a hook that runs out of time lets the action through.
 
 ## Retention
 
