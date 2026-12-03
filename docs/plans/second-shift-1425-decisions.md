@@ -43,6 +43,8 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-25 | Whether the hook stops a script that loads the repo's test code | Deferred under OR-3. Owner: the operator. Resolve it in the review of the PR. | deferred | open |
 | D-26 | Small details of the hooks | Deferred under OR-4. Owner: the operator. Resolve it in the review of the PR. | deferred | open |
 | D-27 | Which wipes the hook blocks | The fixed list in section 3 of the ticket, and nothing else. The hook does not catch another way to wipe data, and the docs say so. Harmless text that holds a listed form is blocked too. Departs from the ticket's section 3: it asked for the strictest possible enforcement, and this row limits the wipe check to a list. | user-answered | intent |
+| D-28 | Whether the prompt or `Upstream restore:` in `qa-context.md` still permits a direct change in another system | No. Only the yes to a plan that names the change does. Added in build: every run now needs that yes, so a second source of permission has no use. | user-delegated | intent |
+| D-29 | Whether two preflight commands that write a little count as plain reads | Yes: a `git fetch` of a PR head, and a read whose output goes to a file in the scratch folder. Added in build: preflight runs both on each checkout, and neither changes a branch, a project file or the app's data. | user-delegated | intent |
 
 Options weighed:
 
@@ -66,6 +68,8 @@ Options weighed:
 - D-22: (a) start shakedown again — if Claude forgets, the run continues unprotected; (b) hooks in the plugin that survive a resume — a broken hook blocks every session of every review-toolkit user. The operator chose (a) because it costs nothing to build. No new mechanism: option (a) adds none.
 - D-23: (a) ask before each edit — a prompt for each stub edit; (b) block every edit — the operator makes the changes; (c) not in this ticket — a change that git does not show can stay behind. The operator chose (a) because the operator sees each edit.
 - D-27: (a) a fixed list — an unusual wipe in a script can pass after the yes; (b) recognize every way to wipe data — the first build tried it, and six reviews found new gaps each time. No new mechanism: in the skill text only — loses any stop when Claude ignores a rule. The operator chose (a) because the intake recommended it after two runs without an approval.
+- D-28: (a) only the yes; (b) keep both sources next to the yes.
+- D-29: (a) run them without a question; (b) ask the operator about each one.
 
 ## Open Regions
 
