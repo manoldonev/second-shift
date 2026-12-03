@@ -4,6 +4,68 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.5.0
+
+### `dev-pipeline` 19.3.0 → 19.3.1
+
+- **fix(dev-pipeline): the CI word leaves out the run's own review status** (#1416)
+  the run report's CI word no longer counts the run's own
+  second-shift/review status. A needs-work run no longer reads CI red, and
+  an approved run with no other check reads CI none, not CI green.
+  Migration: none.
+
+### `review-toolkit` 12.4.0 → 12.5.0
+
+- **feat(review-toolkit,second-shift): ship the shakedown skill for manual QA of a PR against a running stack** (#1414)
+  review-toolkit ships /review-toolkit:shakedown, manual QA of a
+  PR against the stack you run. It checks that each running server
+  serves the PR head, builds and runs a scenario list, reads results
+  back from the source of truth, and reports in the chat. Product
+  targets, helpers and test data come from the new optional extension
+  file .claude/second-shift/qa-context.md, which doctor now accepts.
+  Migration: none.
+  the shakedown preflight no longer stops on a container-served
+  backend or on a second checkout, detects a checkout behind the PR head,
+  and cleans quoted or CRLF `.env` values.
+  Migration: none.
+  /review-toolkit:shakedown no longer reads DB_PASS, JWT_KEY or
+  a DATABASE_URL with credentials, finds a fork checkout through its
+  upstream remote, and gives git pull only to a checkout that is behind.
+  Migration: none.
+  /review-toolkit:shakedown tests a checkout detached at the PR
+  head instead of stopping it, and reads the same .env value the app loads.
+  Migration: none.
+  the shakedown skill no longer accepts a checkout on a same-named
+  base branch as the PR branch, and asks which backend .env to read when two
+  checkouts declare a backend target.
+  Migration: none.
+
+### `second-shift` 14.1.0 → 14.2.0
+
+- **feat(review-toolkit,second-shift): ship the shakedown skill for manual QA of a PR against a running stack** (#1414)
+  review-toolkit ships /review-toolkit:shakedown, manual QA of a
+  PR against the stack you run. It checks that each running server
+  serves the PR head, builds and runs a scenario list, reads results
+  back from the source of truth, and reports in the chat. Product
+  targets, helpers and test data come from the new optional extension
+  file .claude/second-shift/qa-context.md, which doctor now accepts.
+  Migration: none.
+  the shakedown preflight no longer stops on a container-served
+  backend or on a second checkout, detects a checkout behind the PR head,
+  and cleans quoted or CRLF `.env` values.
+  Migration: none.
+  /review-toolkit:shakedown no longer reads DB_PASS, JWT_KEY or
+  a DATABASE_URL with credentials, finds a fork checkout through its
+  upstream remote, and gives git pull only to a checkout that is behind.
+  Migration: none.
+  /review-toolkit:shakedown tests a checkout detached at the PR
+  head instead of stopping it, and reads the same .env value the app loads.
+  Migration: none.
+  the shakedown skill no longer accepts a checkout on a same-named
+  base branch as the PR branch, and asks which backend .env to read when two
+  checkouts declare a backend target.
+  Migration: none.
+
 ## v19.4.0
 
 ### `dev-pipeline` 19.2.0 → 19.3.0
