@@ -302,6 +302,8 @@ Upstream restore: <the channel that writes an upstream value back>
   API: its own when this file declares one, else the backend checkout's. It never reads or prints the whole file. It refuses a name shaped like a secret
   (`*_PASS`, `*_PW`, `*_KEY` and `*_TOKEN` included) and a URL value with credentials in it. Credentials
   are read only by your own helper.
+- **The in-process boot also serves a state that depends on time,** such as an expired lease: the
+  skill calls your service through it with the clock of that one call set back.
 - **A PR that changes this file** or a file it points at is shown in preflight. An interactive run
   asks before it uses the change; a run that cannot ask uses the base branch's version.
 

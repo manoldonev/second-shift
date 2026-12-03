@@ -160,6 +160,12 @@ When preflight found no live run (section 2, step 3, the row where no target ans
 - **Authenticated routes:** through the logged-in browser session that `## Run channels` declares, with the browser tool the session has. Read one real request in that tab to get the URL shape, then call the route from that tab.
 - **UI:** drive the browser. Prefer page text and computed values over screenshots as evidence.
 - **Callers that do not exist yet:** a script from the scratchpad plays their part, through the in-process boot `## Run channels` declares. Follow its `Context recipe:` when it names one.
+- **A state that depends on time,** such as an expired lease or a record whose end date has passed: the app's own code writes the row.
+  - When the wait is short (at most 2 minutes), wait, and run other scenarios in the meantime.
+  - Otherwise, set back the clock of one call. A script in the scratchpad calls the app's own service through the in-process boot `## Run channels` declares. The script sets its own `Date` back for that one call, then restores it, also when the call fails. It runs nothing else during that call. The running server and its clock are not touched.
+  - The scenario's result says "state set by a shifted clock". Every other time that the app stamps during that call is shifted too, so a result that depends on one of them says so.
+  - With no declared in-process boot, or with a time that the database sets, the run can only wait. Write the row early and run the other scenarios in the meantime. When they are done and the rest of the wait is not short, the scenario goes under "Not run live".
+- **A state that no code path of the app writes,** such as an old record without a new field, goes under "Not run live".
 - **Read back from the source of truth, not from the route under test.** Use the `## Read-back` `Command:` with read expressions only. When it cannot be used, read through another route, name that route, and state what it hides.
 - **Every refusal also checks that the stored record did not change,** its last-modified time included.
 - A scenario that cannot run live is never skipped silently: name the spec that covers it, or report that nothing does.
@@ -172,7 +178,8 @@ When preflight found no live run (section 2, step 3, the row where no target ans
 - Create test rows only through the app.
 - Name every row `QA <ticket key> <what>`. With no ticket key, name it `QA PR-<number> <what>`.
 - Start from the seed record `## Test data` names, when it names one. Never change a row the run did not create.
-- Clean up at the end with the cleanup verb `## Test data` names, and say so. List each row that could not be cleaned and what it can still do.
+- Create as few rows that the app refuses to clean up as the scenarios need.
+- Clean up at the end with the cleanup verb `## Test data` names, and say so. List each row that could not be cleaned, with its id and what it can still do.
 - Before the first write to an upstream system, record the values it will change. Restore them at the end through the declared channel. Name each upstream write and its restore in the report.
 
 ## 7. Report
