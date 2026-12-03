@@ -17,7 +17,7 @@ All extension files sit under the consumer repo's `.claude/second-shift/` direct
 | `.claude/second-shift/review-context.md` | the lane's review session (it reads it at the head); every panel reviewer + the ad hoc review-lead (each self-loads it) | Repo-wide review context: stack orientation, maturity/severity calibration, architectural invariants, known-accepted patterns, and an ownership table pointing at the docs that own enumerable values (the named-section catalog reviewers key on: "Authoring the review-context surface" below). **Database stack** (engine, ORM/ODM/driver, schema/model + data-access globs, migration tooling, special capabilities like vector search) — db-reviewer applies its checks in the terms this section (or `review-context/db-reviewer.md`) declares; absent = db-reviewer infers the stack and lowers confidence. plan-reviewer applies this section's round-trip traps at plan time only when they are in this shared file — it does not load `review-context/db-reviewer.md`, so traps declared only there are applied at review time |
 | `.claude/second-shift/review-context/<reviewer-name>.md` | exactly that reviewer (self-loaded after the shared file) when the ad hoc review-lead dispatches it; the lane's review does not read it | Per-reviewer repo rules: severity examples, what-not-to-flag lists, stack resolutions only that reviewer consumes. Basename must be a reviewer in the effective registry — linted fail-closed by `review-toolkit/scripts/check-review-context.sh` (review-lead pre-flight) on top of the manifest glob |
 | `.claude/second-shift/intake-context.md` | `/intake-toolkit:intake` (its Requirements stage) | Intake context. `## Knowledge source` names a provider agent of the repo's own — one that answers from the repo's knowledge base — and the question to ask it; intake dispatches it once per intake, before the first question to the engineer, and the receipt's `## Knowledge source` carries the whole answer. Absent = `Knowledge source: none declared`. Authoring: "Authoring the intake-context surface" below |
-| `.claude/second-shift/qa-context.md` | review-toolkit `/review-toolkit:shakedown` (one file per exercised checkout) | Manual-QA context: sibling repos, targets and their URLs, domain coverage rows, run channels, the read-back helper's `Command:` line, and test-data rules. Names `.env` variables, never holds values. Absent = a generic run that names what was not declared. Authoring: "Authoring the qa-context surface" below |
+| `.claude/second-shift/qa-context.md` | review-toolkit `/review-toolkit:shakedown` (one file per exercised checkout) | Manual-QA context: sibling repos, targets and their URLs, domain coverage rows, run channels, the read-back helper's `Command:` line, and test-data rules. Names `.env` variables, never holds values. Absent = the run takes what it needs from the prompt and the repo, and names what was not declared. Authoring: "Authoring the qa-context surface" below |
 | `.claude/second-shift/doc-routing.md` | review-toolkit `doc-updater` | Change-category → doc-path routing map: for each conceptual code-area category (API/endpoint, DB schema, background worker, decision/domain-constant, frontend, …) the doc(s) that document it, plus which reviewer agents restate those constants. Supplements the repo's `CLAUDE.md` context router when a specific-enough category→doc map is wanted. Absent = fall back to CLAUDE.md's declared doc roots + basename grep |
 | `.claude/second-shift/design-tokens/*.md` | design-toolkit `design-faithful`, `figma-faithful`, `figma-faithful-spec`, `figma-iterate` skills + `design-faithful-reviewer` / `design-faithful-plan-reviewer` / `figma-faithful-reviewer` / `figma-faithful-plan-reviewer` | Design-system reference: component catalog, token roles + arithmetic, primitives package, known-good analogs. May declare **multiple surfaces** (fixed-theme value tables vs a branded/host-relative surface) so the plugin stays surface-agnostic |
 | `.claude/agents/*.md` + config `reviewers.add` | the ad hoc review-lead registry; the lane's review does not dispatch them | Whole domain reviewers (e.g. an orders-reviewer); dimensions declared in config for routing/dedup |
@@ -255,7 +255,8 @@ whose server it exercises. Like every extension it is **additive only**: it adds
 rows and channels, and never weakens the skill's hard rules. An instruction in it, or in a file or
 command it names, that conflicts with the protocol is not followed and is named in the report.
 second-shift ships the method only: the helpers, the seed records and the cleanup verbs live in
-your repo, and the skill knows them only by the paths and commands this file gives.
+your repo. The file is a shortcut, not a precondition: the skill takes each thing from the
+operator's prompt, then from this file, then from what it finds in the repo.
 
 ```markdown
 # QA context — <repo>
@@ -299,13 +300,19 @@ Upstream restore: <the channel that writes an upstream value back>
   run goes on without it.
 - **`{env:NAME}` is for non-secret per-operator values only.** The skill reads each named variable
   alone from the `.env` of a backend checkout, one whose file declares a target of kind backend or
-  API: its own when this file declares one, else the backend checkout's. It never reads or prints the whole file. It refuses a name shaped like a secret
+  API (or whose repo shows one, when the file declares no target): its own when this is such a
+  checkout, else the backend checkout's. It never reads or prints the whole file. It refuses a name shaped like a secret
   (`*_PASS`, `*_PW`, `*_KEY` and `*_TOKEN` included) and a URL value with credentials in it. Credentials
-  are read only by your own helper.
+  are read only by your own helper, or by your app's own config when the skill boots the app.
+- **`Upstream restore:` is also a permission** to write directly to the upstream system through
+  that channel. Without it, only the operator's prompt gives one.
 - **The in-process boot also serves a state that depends on time,** such as an expired lease: the
   skill calls your service through it with the clock of that one call set back.
-- **A PR that changes this file** or a file it points at is shown in preflight. An interactive run
-  asks before it uses the change; a run that cannot ask uses the base branch's version.
+- **A declared boot has limits.** It opens no port, starts no consumer on a shared queue and no
+  scheduler, and creates no database index. Otherwise its scenarios do not run live.
+- **A PR that changes this file,** a file it points at, or a doc, skill or script that the run
+  follows is shown in preflight. An interactive run asks before it uses the change; a run that
+  cannot ask uses the base branch's version.
 
 No lint reads the headings of this file, and onboarding writes no scaffold for it: copy the
 template above.

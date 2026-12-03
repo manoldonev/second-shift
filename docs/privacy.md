@@ -11,7 +11,7 @@ second-shift is a set of Claude Code plugins that run on your machine, inside yo
 
 second-shift reads no credentials of its own. `gh`, git and MCP servers use their own logins. When doctor prints your config for a bug report, it masks the value of every key named like a secret.
 
-`/review-toolkit:shakedown` reads only the `.env` variables that your `.claude/second-shift/qa-context.md` names, one at a time, from your backend checkout; it refuses a name shaped like a secret or a URL value with credentials in it, and never reads or prints the whole file. Its hard rules (no listening server started or stopped, no direct write to the app's database, no printed credential) are instructions to the model, and no hook or permission enforces them.
+`/review-toolkit:shakedown` itself reads only the `.env` variables that your `.claude/second-shift/qa-context.md` names, one at a time, from your backend checkout; it refuses a name shaped like a secret or a URL value with credentials in it, and never reads or prints the whole file. It can also boot your app from a script. Then your app's own config loads its credentials, and the skill can read stored records through the app's database connection. Those records enter your Claude session, with the fields named like a secret redacted. Its hard rules are instructions to the model, and no hook or permission enforces them: it starts no listening server except a throwaway database and your app on it, on loopback only, stops no server of yours, writes nothing directly to the app's database, and prints no credential.
 
 ## Retention
 
