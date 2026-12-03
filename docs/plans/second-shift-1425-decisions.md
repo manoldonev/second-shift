@@ -8,7 +8,7 @@ Receipt: v6
 
 Open regions: OR-1, how the hook reads the answer of the dialog. Default: from `tool_response.answers`. OR-2, whether the hooks cover a subagent. Default: the run starts none. OR-3, scripts that load the repo's test code. Default: the hook blocks them. OR-4, small details of the hooks. Default: the stricter reading.
 
-Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a fact from the code or the docs, with its proof. `deferred` = not decided yet, under an open region.
+Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a fact from the code or the docs, with its proof. `deferred` = not decided yet, under an open region. `user-delegated` = the build decided under the operator's standing delegation.
 
 Open region legend: `reversible-default-and-flag` = the build uses the stated default.
 
@@ -42,6 +42,8 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-24 | A Start? dialog that closes by itself | It is not a yes. The hook needs an explicit yes in the answer. The dialog asks one question only. run: `grep -c "submits any options you'd already selected" tools-reference.md` → 1, in the Claude Code docs on the question timeout | codebase-derived | fact |
 | D-25 | Whether the hook stops a script that loads the repo's test code | Deferred under OR-3. Owner: the operator. Resolve it in the review of the PR. | deferred | open |
 | D-26 | Small details of the hooks | Deferred under OR-4. Owner: the operator. Resolve it in the review of the PR. | deferred | open |
+| D-27 | Whether another skill can load while the hooks are active | The hook asks the operator first. Added in build: a skill can run commands and subagents that the hooks do not see, so the build adds a permission prompt. | user-delegated | intent |
+| D-28 | Whether the prompt or `Upstream restore:` in `qa-context.md` still permits a direct change in another system | No. Only the yes to a plan that names the change does. Added in build: every run now needs that yes, so a second source of permission has no use. | user-delegated | intent |
 
 Options weighed:
 
@@ -64,6 +66,8 @@ Options weighed:
 - D-21: (a) the yes covers it when the plan names the server — one yes allows more; (b) keep the typed sentence — the operator types a technical sentence and starts again. The operator chose (a) because it matches D-7.
 - D-22: (a) start shakedown again — if Claude forgets, the run continues unprotected; (b) hooks in the plugin that survive a resume — a broken hook blocks every session of every review-toolkit user. The operator chose (a) because it costs nothing to build. No new mechanism: option (a) adds none.
 - D-23: (a) ask before each edit — a prompt for each stub edit; (b) block every edit — the operator makes the changes; (c) not in this ticket — a change that git does not show can stay behind. The operator chose (a) because the operator sees each edit.
+- D-27: (a) ask before each load — a prompt for each skill that Claude loads, until the session ends or /clear; (b) block it — the run cannot use the repo's own skills; (c) No new mechanism: the rule that the run starts no subagent, at plugins/review-toolkit/skills/shakedown/SKILL.md:66 — a skill that runs in a subagent changes data before the yes. The build chose (a) because the operator knows what the skill does.
+- D-28: (a) only the yes — a run with the old typed sentence still asks; (b) keep the old permissions next to the yes — a change that the plan does not name can run. The build chose (a) because the plan names every effect.
 
 ## Open Regions
 
