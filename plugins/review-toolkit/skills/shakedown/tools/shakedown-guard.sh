@@ -11,8 +11,8 @@
 # PostToolUse on AskUserQuestion records the answer. UserPromptExpansion of a new shakedown drops it.
 # Exit 0, or 1 on input it cannot read: the frontmatter sets `onFailure: block`, so that call is blocked.
 #
-# Not caught: a wipe that no pattern below covers, a wipe inside the app's own code, in what a script loads, in a script that the same command writes, or in
-# text that another program produces for the command.
+# Not caught: a wipe that no pattern below covers, a wipe inside the app's own code, in what a script loads, in a script that the same command writes, in
+# a command that a script in another language starts, or in text that another program produces for the command.
 set -uo pipefail
 export LC_ALL=C
 
@@ -23,6 +23,7 @@ jq -e 'type == "object" and (.session_id | type == "string" and test("^[A-Za-z0-
 # Outside the session's scratch folder, so that a file that Claude writes there is never read as a yes.
 STATE="${TMPDIR:-/tmp}/second-shift-shakedown-$(j .session_id)"
 forget() { rm -f "$STATE" || exit 1; }
+record() { printf '%s\n' "$1" > "$STATE" || exit 1; } # yes, stop or unreadable
 
 case "$(j '.hook_event_name // ""')" in
   UserPromptExpansion)
@@ -40,7 +41,7 @@ case "$(j '.hook_event_name // ""')" in
         elif $q != ["Start?"] or .tool_response.afkTimeoutMs != null then "stop"
         elif $a["Start?"] // "" | tostring | test("^\\s*(yes|skip\\s+[0-9]+((\\s*,\\s*|\\s+)(and\\s+)?[0-9]+)*)[.!]?\\s*$"; "i") then "yes"
         else "stop" end')" || exit 1
-    case "$got" in stop) forget ;; yes|unreadable) printf '%s\n' "$got" > "$STATE" || exit 1 ;; none) ;; *) exit 1 ;; esac
+    case "$got" in yes|stop|unreadable) record "$got" ;; none) ;; *) exit 1 ;; esac
     exit 0 ;;
   PreToolUse) ;;
   *) exit 1 ;;
@@ -85,8 +86,9 @@ in_scratch() { # in_scratch <path>: an absolute path whose nearest existing fold
 S='[[:space:]]'
 O="($S+-[^[:space:]]+($S+[^-[:space:]][^[:space:]]*)?)*" # global options and their values, between a tool and its subcommand
 N="[\"\`\${}[:alnum:]_.]+"
+I="[\"'\`\\\\\${[:alpha:]_[]" # the start of a table name, quoted, escaped or added to the string
 WIPE="drop$S+(table|database|schema|collection|index|view|column|constraint)|alter$S+table|truncate$S+table"
-WIPE="$WIPE|[\"'\`;]$S*truncate$S+[\${[:alpha:]_]|delete$S+from$S+[\"\`\${[:alpha:]_]|update$S+[^[:space:]]+$S+set$S+[^[:space:]=]+$S*="
+WIPE="$WIPE|[\"'\`;]$S*truncate$S+$I|delete$S+from$S+$I|update$S+[^[:space:]]+$S+set$S+[^[:space:]=]+$S*="
 WIPE="$WIPE|truncate$S+(only$S+)?$N($S*,$S*$N)*$S*(;|cascade|restart$S|continue$S|\$)"
 WIPE="$WIPE|update$S+[^[:space:]]+$S+(as$S+[^[:space:]]+|[[:alnum:]]{1,2})$S+set$S+[^[:space:]=]+$S*="
 WIPE="$WIPE|\\.(remove|delete)\\($S*\\{$S*\\}|\\.update\\([^;]*multi[\"']?$S*:$S*true"
@@ -94,7 +96,7 @@ WIPE="$WIPE|(destroy|update)\\([^;()]*where$S*:$S*\\{$S*\\}|destroy\\($S*\\{[^()
 WIPE="$WIPE|repo(sitory)?(\\([^()]*\\))?\\.clear\\(|\\.del\\($S*\\)|\\.(all|filter|exclude|query)\\([^()]*\\)$S*\\.(delete|update)\\(|\\.delete\\($S*\\)$S*\\.from\\("
 WIPE="$WIPE|(delete|update|remove|destroy)[_-]?(many|all)([^[:alnum:]]|\$)|bulk[_-]?write|sync[_-]?indexes|_by_query"
 WIPE="$WIPE|(drop|flush)[_-]?(databases?|collections?|tables?|schema|index|indexes|db|all|all[_-]?tables)([^[:alnum:]]|\$)"
-WIPE="$WIPE|\\.(drop|truncate)\\($S*\\)|truncate:$S*true|[^[:alnum:]]sync\\($S*\\{[^}]*(force|alter)|synchronize(\\(|:$S*true)"
+WIPE="$WIPE|\\.(drop|truncate)\\($S*([){]|opt)|truncate:$S*true|[^[:alnum:]]sync\\($S*\\{[^}]*(force|alter)|synchronize(\\(|:$S*true)"
 WIPE="$WIPE|db:(seed|drop|reset|migrate|truncate|wipe|purge|setup|push|rollback)|migration:(run|revert)|schema:(drop|sync)"
 WIPE="$WIPE|migrate[:.](latest|up|down|run|refresh|fresh|reset|rollback|undo|deploy)|run_?migrations|prisma$S+(migrate|db$S+(push|seed|execute))"
 WIPE="$WIPE|(knex|manage\\.py|drizzle-kit|artisan)$O$S+(migrate|seed|flush|reset_db|push|drop)|alembic$O$S+(upgrade|downgrade)|(flyway|liquibase)($S|migrate|clean|update|drop)"
@@ -135,20 +137,24 @@ named() { # named <script name or path> <what it is>
     raise 2 "$2 ($1) is named like one that resets, seeds or clears data. No approval permits this."
   fi
 }
-script() { # script <file> [<how to avoid a wrong block>]
-  local text name="${1#"${1%/*/*}"/}" CW="${1%/*}" # an import in the script starts at its folder
+script() { # script <file> [<how to avoid a wrong block>] [<shell>]: with <shell>, and in a shell script, its lines are commands
+  local text first name="${1#"${1%/*/*}"/}" from="$CW" CW="${1%/*}" # an import in the script starts at its folder, a command does not
   [ ! -e "$CW/.git" ] || name="${1##*/}"
   in_scratch "$1" || named "$name" "the script" # the file and its folder, not the checkout's folder or one above it
   [ "$(wc -c <"$1")" -le 2000000 ] || { raise 1 "the script $1 is too large for the hook to read. Run it?"; return; }
   text="$(tr '\000\n\r\t' '    ' <"$1")" || { raise 1 "the hook cannot read the script $1. Run it?"; return; }
   scan ";$text" "the script $1${2:-}"
+  IFS= read -r first <"$1"
+  [ -n "${3:-}" ] || case "$1" in */node_modules/*) return ;; *.sh) ;; *) [[ "$first" =~ ^#!.*sh($|$S) ]] || return ;; esac
+  [ "$(wc -c <"$1")" -le 50000 ] || { raise 1 "the shell script $1 is too large for the hook to read in time. Run it?"; return; }
+  text="$(tr -d '\000\r' <"$1")"; CW="$from"; judge "$text"
 }
 at() { case "$1" in /*) F="$1" ;; \~|\~/*) F="${HOME:-/nonexistent}${1#?}" ;; *) F="${CW:-/nonexistent}/$1" ;; esac; } # the path a command in CW opens, in F
-opens() { # opens <word> [<see script>]: check each file that the word names, a pattern included; false when there is none
+opens() { # opens <word> [<see script>] [<shell>]: check each file that the word names, a pattern included; false when there is none
   local f none=1; at "$1"
-  if [ -f "$F" ]; then script "$F" "${2:-}"; return 0; fi
+  if [ -f "$F" ]; then script "$F" "${2:-}" "${3:-}"; return 0; fi
   case "$F" in
-    *[*?[]*) while IFS= read -r f; do [ ! -f "$f" ] || { script "$f" "${2:-}"; none=0; }; done <<<"$(compgen -G "$F")" ;;
+    *[*?[]*) while IFS= read -r f; do [ ! -f "$f" ] || { script "$f" "${2:-}" "${3:-}"; none=0; }; done <<<"$(compgen -G "$F")" ;;
   esac
   return "$none"
 }
@@ -191,7 +197,7 @@ DBSHELLS="mongosh mongo psql mysql mariadb sqlite3 redis-cli"
 RUNNERS="node nodejs tsx ts-node vite-node nodemon deno python python2 python3 ruby perl php bash sh zsh dash ksh osascript npm npx pnpm pnpx yarn bun bunx $DBSHELLS"
 CHANGERS=". source eval exec sudo go cargo make just java gradle mvn dotnet docker-compose podman kubectl kill pkill killall open ssh scp rsync launchctl systemctl brew dd nc crontab unzip rails rake bundle nest next vite"
 TESTERS="^(.*(bin|node_modules/[^/]+)/)?(jest|vitest|mocha|ava|cypress|pytest|rspec|karma)(\\.[cm]?js)?\$"
-READERS="cat head tail wc cut tr uniq grep egrep fgrep rg ls stat file du df ps lsof pgrep date echo printf true false : test [ [[ pwd cd basename dirname realpath readlink sleep which type diff cmp comm nl column jq md5 md5sum shasum sha256sum uname hostname id whoami set export unset local read shift wait exit return for done fi }"
+READERS="cat head tail wc cut tr grep egrep fgrep ls stat file du df ps lsof pgrep date echo printf true false : test [ [[ pwd cd basename dirname realpath readlink sleep which type diff cmp comm nl column jq md5 md5sum shasum sha256sum uname hostname id whoami set export unset local read shift wait exit return for done fi }"
 
 # One line for each simple command of a shell text, its fields separated by \037: S in a substitution, P when a pipe
 # follows, else C, with the nesting depth, then the words without their quotes. \002 marks a word as a file read by `<`,
@@ -302,10 +308,17 @@ classify() { # classify <word>...: CLASS is reads, change or unknown. OPTS holds
   if [ "$#" = 1 ] && is_in "$RUNNERS" "$p"; then case "$1" in --version|-v|-V) CLASS=reads; return ;; esac; fi
   case "$p$args" in "python3 -m json.tool ") CLASS=reads; return ;; esac
   case "$p" in
-    sed)  [[ "$args" =~ $S(-[a-zA-Z]*i|--in-place)|[^[:alpha:]]w$S ]] || CLASS=reads ;;
-    awk)  case "$args" in *system*|*'>'*|*'|'*) ;; *"$DYN"*) CLASS=reads; OPTS=" $DYN" ;; *) CLASS=reads ;; esac ;;
+    uniq) OPTS=""; [[ "$args" =~ ^($S+-[^[:space:]]*)*($S+[^[:space:]]+)?$S*$ ]] && CLASS=reads ;; # a second file is its output
+    rg)   case "$args" in *" --pre"*|*" --hostname-bin"*) ;; *) CLASS=reads ;; esac
+          case "$WHOLE" in *--pre*|*--hostname-bin*) ;; *) OPTS="" ;; esac ;;
+    sed)
+      for w in "$@"; do [[ ! "$w" =~ ^(-[nErsuz]*f|--fil) ]] || { CLASS=change; return; }; done # a program file can run and write anything
+      [[ "$args" =~ $S(-[a-zA-Z]*i|--in-place)|[^[:alpha:]]w$S|[^[:alpha:][:space:]-]e$S ]] || CLASS=reads ;;
+    awk)
+      for w in "$@"; do case "$w" in -F*|-v*|-) ;; -*) CLASS=change; return ;; esac; done
+      case "$args" in *system*|*'>'*|*'|'*) ;; *"$DYN"*) CLASS=reads; OPTS=" $DYN" ;; *) CLASS=reads ;; esac ;;
     find) [[ "$args" =~ $S-(delete|exec|ok|fprint|fls) ]] || CLASS=reads ;;
-    sort) [[ "$args" =~ $S(-[a-zA-Z]*o|--output) ]] || CLASS=reads ;;
+    sort) [[ "$args" =~ $S(-[a-zA-Z]*o|--output|--com) ]] || CLASS=reads ;;
     command) case "${1:-}" in -v|-V) CLASS=reads ;; esac ;;
     time) [ "$#" = 0 ] || classify "$@" ;;
     xargs)
@@ -404,7 +417,7 @@ sink() { case "$1" in /dev/null|/dev/stdout|/dev/stderr|-) return 0 ;; esac; in_
 
 SCRIPTFILE='\.([cm]?[jt]sx?|sql|py|rb|php|pl|sh|go|lua|exs?|kts?|groovy|swift|scala|java|cs)$'
 # Commands that take a file and do not run it.
-HANDLERS="mkdir touch rm rmdir mv tee ln cp chmod sed awk find sort curl kill pkill killall open docker docker-compose podman kubectl rsync scp tar zip unzip"
+HANDLERS="mkdir touch rm rmdir mv tee ln cp chmod sed awk find sort kill pkill killall open docker docker-compose podman kubectl rsync scp tar zip unzip"
 launches() { # launches <word>...: the files that a command takes when no known interpreter stands in it
   local w prev=""
   is_in "$HANDLERS" "${1##*/}" && return
@@ -420,21 +433,32 @@ launches() { # launches <word>...: the files that a command takes when no known 
   done
 }
 runs() { # runs <word>...: the script that a command runs, wherever the interpreter stands in it
-  local first="$1" w prev; local -a all=("$@")
+  local first="$1" w prev=""; local -a all=("$@")
+  [ "$first" != curl ] || return # the last part of a URL is not a command
   if [[ "$first" == */* ]]; then
     at "$first"
     case "$F" in */node_modules/.bin/*) ! is_in "$RUNNERS" "${F##*/}" || F="" ;; esac # an installed interpreter, as with npx
-    if [ -f "$F" ] && [ "$(head -c 2 "$F" | tr -d '\000')" = '#!' ]; then script "$F"; fi
+    if [ -f "$F" ] && grep -qI . "$F"; then # a text file; without a #! line the shell runs it
+      w=1; [ "$(head -c 2 "$F")" != '#!' ] || w=""
+      script "$F" "" "$w"
+    fi
   fi
   while [ "$#" -gt 0 ]; do
     w="${1##*/}"
     if [[ "$1" =~ $TESTERS ]]; then raise 2 "$1 runs the repo's tests, and they load the repo's test code. No approval permits this."; return; fi
     case "$w" in
       npm|pnpm|yarn|bun) package "$@"; return ;;
-      make|just|rake) shift; for w in "$@"; do named "$w" "the target"; done; return ;;
+      make|just|rake|turbo|nx|lerna|gradle|gradlew|mvn|mvnw|composer)
+        raise 1 "the hook does not read what a target of $w runs. Run it?"
+        shift; for w in "$@"; do named "$w" "the target"; done; return ;;
+      awk|sed) # only the program file: the other files are data
+        for w in "$@"; do
+          if [[ "$w" =~ ^(-f|--file=)(.+)$ ]]; then opens "${BASH_REMATCH[2]}" || no_script
+          elif [[ "$prev" =~ ^(-[a-zA-Z]*[fE]|--file|--exec)$ ]]; then opens "$w" || [[ "$prev" == *E ]] || no_script; fi
+          prev="$w"
+        done; return ;;
       eval) shift; judge "$*"; return ;;
       bash|sh|zsh|dash|ksh)
-        prev=""
         for w in "$@"; do
           if [[ "$prev" =~ ^-[a-z]*c$ ]]; then judge "$w"; STDIN=1; fi
           prev="$w"
@@ -452,15 +476,16 @@ runs() { # runs <word>...: the script that a command runs, wherever the interpre
 FILEOPT='^-[aAbeEHlnqsStwWxX01]*f$'
 LOADS="(^|[;[:space:]\"'])(source$S|\\\\ir?$S|\\\\\\.$S|\\.read$S|load\\()$S*[\"']?([^[:space:]\"';)]*[./][^[:space:]\"';)]*)"
 files() { # files <interpreter> <word>...: an option's file does not end the search, because the script can follow it
-  local tool="${1##*/}" prev="" found="" w file; shift
+  local tool="${1##*/}" prev="" found="" w file lines=""; shift
+  case "$tool" in .|source|bash|sh|zsh|dash|ksh) lines=1 ;; esac
   while [ "$#" -gt 0 ]; do
     w="$1"
     if ! is_in "$DBSHELLS" "$tool" && { [[ "$w" =~ $TESTERS ]] || { [[ "$w" == */* ]] && is_in "$RUNNERS" "${w##*/}"; }; }; then runs "$@"; return; fi
     case "$w" in -e|-c|-p|-pe|--eval*|--print*|-|json.tool|--version|-v|-V) found=1 ;; esac
     file="$w"; case "$tool $w" in "$tool --"*=*) file="${w#*=}" ;; psql\ -f?*|mongosh\ -f?*) file="${w#-f}" ;; esac
-    if opens "$file"; then
+    if opens "$file" "" "$lines"; then
       found=1
-      case "$prev$w" in -*) ;; *) is_in "$DBSHELLS" "$tool" || return ;; esac
+      case "$prev$w" in -*) ;; *) is_in "$DBSHELLS" "$tool" || { [ -z "$lines" ] || [ "$#" = 1 ] || runs "${@:2}"; return; } ;; esac # a shell script can run its arguments
     elif is_in "$DBSHELLS" "$tool"; then
       case "$tool" in
         psql|mongosh) if [ "$w" != - ] && { [[ "$prev" =~ $FILEOPT ]] || [[ "$prev" = --file || "$w" = --file=* || "$w" = -f?* ]]; }; then no_script; fi ;;
@@ -531,6 +556,8 @@ flows() { # flows <line>: true when what that reading command reads can reach a 
   done
 }
 
+shells() { local w; for w in "$@"; do case "${w##*/}" in bash|sh|zsh|dash|ksh|eval) return 0 ;; esac; done; return 1; }
+
 DEPTH=0
 judge() { # judge <shell text>
   local out line kind w raw busy="" shell="" code="" group="" STDIN CLASS GATE OPTS text pass n name WHOLE; local -a W A X C P INS OUTS TEXTS KIND PLAIN
@@ -583,16 +610,18 @@ judge() { # judge <shell text>
       fi
       if [ "$pass" = 1 ]; then
         case "$CLASS ${A[0]:-}" in "reads "*|*" git"|*" gh") ;; *) busy=1 ;; esac
-        for w in ${A[@]+"${A[@]}"}; do
-          case "${w##*/}" in bash|sh|zsh|dash|ksh|eval) shell=1 ;; esac
-          ! is_in "$RUNNERS" "${w##*/}" || code=1
-        done
+        ! shells ${A[@]+"${A[@]}"} || shell=1
+        for w in ${A[@]+"${A[@]}"}; do ! is_in "$RUNNERS" "${w##*/}" || code=1; done
         case "$CLASS ${W[1]:-}" in "reads read"|"reads while"|"reads until"|"reads for"|"reads if"|"reads {") ;; reads*) PLAIN[n]=1 ;; esac
         continue
       fi
 
       for w in ${OUTS[@]+"${OUTS[@]}"}; do sink "$w" || hold "This command writes the file $w, which is not in the scratch folder."; done
-      case "$GATE" in change) hold "This command changes something or runs code: ${A[*]}." ;; unknown) unknown "${A[*]}" ;; esac
+      case "$GATE $MODE ${A[*]-}" in
+        "change stop gh pr comment "*) raise 1 "this posts to the PR. Allow it only if you asked for the post." ;;
+        change*) hold "This command changes something or runs code: ${A[*]}." ;;
+        unknown*) unknown "${A[*]}" ;;
+      esac
       for w in ${TEXTS[@]+"${TEXTS[@]}"}; do
         [ -z "$busy" ] || case "$w" in $'\005'*) passes "${w#?}" "$shell" ;; *) passes "$w" ;; esac
       done
@@ -602,14 +631,15 @@ judge() { # judge <shell text>
         case "${A[0]:-}" in echo|printf|for|set) passes "${X[*]:1}" "$shell" ;; ?*) passes "${X[*]:1}" ;; esac
         is_in "$NO_TEXT" "${A[0]:-}" && continue
         for w in ${X[@]+"${X[@]:1}"} ${INS[@]+"${INS[@]}"}; do
-          opens "$w" " (to only read this file, run that part alone)" || [ -z "$code" ] || if [[ "$w" =~ $SCRIPTFILE || "${A[0]:-}$w" =~ ^cat.*\$ ]]; then no_script; fi
+          opens "$w" " (to only read this file, run that part alone)" "$shell" || [ -z "$code" ] || if [[ "$w" =~ $SCRIPTFILE || "${A[0]:-}$w" =~ ^cat.*\$ ]]; then no_script; fi
         done
         continue
       fi
       case "${A[0]}" in git|gh) continue ;; esac # their arguments are commit, PR and comment text
       text="${X[*]}"; for w in "${X[@]}"; do text="$text$NL\"$w"; done
       scan "${text//$MARK/ }" "the command"
-      for w in ${INS[@]+"${INS[@]}"}; do opens "$w" || case "$w" in ''|/dev/*) ;; *) no_script ;; esac; done
+      name=""; ! shells "${X[@]}" || name=1
+      for w in ${INS[@]+"${INS[@]}"}; do opens "$w" "" "$name" || case "$w" in ''|/dev/*) ;; *) no_script ;; esac; done
       case "${A[0]}" in \$*) IFS=' ' read -r -a W <<<"${X[0]}"; runs ${W[@]+"${W[@]}"} "${X[@]:1}" ;; *) runs "${X[@]}" ;; esac
     done <<<"$out"
   done
@@ -620,7 +650,7 @@ case "$TOOL" in
   Read|Glob|Grep|LSP|WebFetch|WebSearch|ToolSearch|TodoWrite|TaskCreate|TaskUpdate|TaskGet|TaskList|TaskOutput|TaskStop|AskUserQuestion|EnterPlanMode|ExitPlanMode|ListMcpResourcesTool|ReadMcpResourceTool|ReadMcpResourceDirTool|ListAgents|CronList)
     # A new Start? question ends the earlier yes, so a dialog that the operator closes leaves no approval behind.
     if [ "$TOOL" = AskUserQuestion ] && jq -e '[.tool_input.questions[]?.question] | index("Start?")' >/dev/null <<<"$IN"; then
-      forget
+      record stop
       jq -e '.tool_input.questions | length == 1' >/dev/null <<<"$IN" || raise 2 "the Start? dialog asks one question only. Ask it alone."
     fi ;;
   Skill)

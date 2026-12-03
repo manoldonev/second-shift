@@ -52,7 +52,7 @@ answer() { # answer <AskUserQuestionOutput fields> [<question>]: what the dialog
     '[{question:$q,header:"h",options:[],multiSelect:false}] as $qs | {tool_name:"AskUserQuestion",tool_use_id:"toolu_1",tool_input:{questions:$qs},tool_response:(if $r | type == "object" then {questions:$qs} + $r else $r end)}')"
 }
 yes_() { ask_start >/dev/null; answer '{"answers":{"Start?":"yes"}}' >/dev/null; }
-START='npm run start:dev'; printf '{"scripts":{"start:dev":"nest start","clear":"node scripts/empty.js","db:seed":"true","t":"jest"}}' > "$REPO/package.json"
+START='npm run start:dev'; printf '{"scripts":{"start:dev":"nest start","clear":"node scripts/empty.js","db:seed":"true","t":"jest","test":"jest"}}' > "$REPO/package.json"
 echo 'await app.get(Bookings).archive(id)' > "$SCR/run.mjs"
 
 echo "== before the yes: a change is blocked, reading is free =="
@@ -84,6 +84,11 @@ for c in 'URL=http://localhost:3000; curl -s "$URL/api"; curl -s $URL' 'curl -s 
   "gh api graphql -f query='query(\$o:String!){x}' -F o=\"\$O\"" 'N=7; gh pr view "$N" --json url' 'find "$HOME" -name a.ts'; do
   sh_want allow "$c"
 done
+for c in "awk -f $SCR/x.awk" "awk -F, -f$SCR/x.awk a.csv" "ls | xargs awk -f $SCR/x.awk" "sed -nf $SCR/x.sed a.txt" "sed --file=$SCR/x.sed a.txt"; do
+  sh_want deny "$c" 'has not approved the test plan'
+done
+for c in "rg --pre $SCR/run.sh x src" 'uniq a.txt src/a.ts' 'sort --compress-program=./x.sh a.txt' "sed '1e node x.js' a.txt"; do sh_want ask "$c" 'does not know'; done
+for c in "awk -F: -v n=2 '{print \$n}' a.txt" "sed -n -e '1,5p' a.txt" 'rg "$PATTERN" src | sort -u | uniq -c' 'uniq -d a.txt' 'ls src'; do sh_want allow "$c"; done
 want allow "Read" "$(tool Read '{"file_path":"/x"}')"
 want allow "a browser read" "$(tool mcp__claude-in-chrome__get_page_text '{"tabId":1}')"
 want deny  "a browser script" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')" 'has not approved'
@@ -119,8 +124,13 @@ EOF"; do sh_want allow "$c"; done
 want allow "a browser script after the yes" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')"
 
 echo "== a yes ends with the run =="
+POST_IT="gh pr comment 7 --body-file $SCR/report.md"
 ask_start >/dev/null; want deny "a later Start? that the operator closes" "$(bash_ "$START")"
+sh_want ask "$POST_IT" 'posts to the PR'
 yes_; answer '{"answers":{"Go on?":"stop"}}' 'Go on?' >/dev/null; want deny "a stop to a later question" "$(bash_ "$START")"
+sh_want ask "$POST_IT" 'posts to the PR'
+sh_want deny "$POST_IT; $START" 'has not approved the test plan'
+sh_want deny 'gh pr comment 7 --body "$(node x.js)"' 'has not approved the test plan'
 yes_; call "$EXPAND" UserPromptExpansion '{"expansion_type":"slash_command","command_name":"review-toolkit:shakedown","command_args":"8"}' >/dev/null
 want deny "the operator starts a new run" "$(bash_ "$START")"
 yes_; call "$EXPAND" UserPromptExpansion '{"expansion_type":"slash_command","command_name":"other"}' >/dev/null; want allow "another command" "$(bash_ "$START")"
@@ -167,7 +177,12 @@ for c in "psql -c \"UPDATE bookings AS b SET status='x'\"" "psql -c \"update boo
   "node -e 'bookingRepo.clear()'" "node -e 'ds.getRepository(Booking).clear()'" "node -e 'repo.delete({})'" "node -e 'knex(\"bookings\").del()'" "python3 -c 'Booking.objects.all().delete()'"; do
   sh_want deny "$c" 'No approval permits this'
 done
-for c in "node -e 'sessionStorage.clear(); seen.clear()'" "node -e 'Booking.destroy({ where: { id } })'" "node -e 'redis.del(key); seen.delete(id)'"; do sh_want allow "$c"; done
+for l in "await prisma.\$executeRawUnsafe('TRUNCATE \"Booking\"')" 'await db.query("TRUNCATE \"Booking\"")' "await db.query('TRUNCATE ' + table)" 'await db.query(`DELETE FROM [bookings]`)' \
+  'await Booking.truncate({ cascade: true })' 'await Booking.truncate(options)' 'await Booking.drop({ cascade: true })'; do
+  echo "$l" > "$SCR/t.mjs"; want deny "$l" "$(bash_ "node $SCR/t.mjs")" 'No approval permits this'
+done
+echo "log(_.truncate(title, { length: 9 }), _.drop(rows, 2))" > "$SCR/t.mjs"; sh_want allow "node $SCR/t.mjs"
+for c in "node -e 'sessionStorage.clear(); seen.clear()'""node -e 'Booking.destroy({ where: { id } })'" "node -e 'redis.del(key); seen.delete(id)'"; do sh_want allow "$c"; done
 
 echo "== the script file of a database shell or of another launcher =="
 echo 'Booking.delete_all' > "$SCR/wipe.rb"; cp "$SCR/wipe.rb" "$SCR/wipe.py"; mkdir -p "$REPO/cmd/clean"; echo 'db.Exec("DROP TABLE x")' | tee "$SCR/wipe.go" > "$REPO/cmd/clean/main.go"
@@ -183,6 +198,38 @@ for c in 'psql "$URL" -c "select source from bookings where id = 1"' 'mysql -f a
   'for f in a b; do ID=$(cat "$f"); curl -X DELETE "localhost:3000/api/$ID"; done'; do
   sh_want allow "$c"
 done
+
+for c in 'make fresh' 'make -C api test' 'just fresh' 'npx turbo run test' 'npx nx test api' './gradlew test'; do sh_want ask "$c" 'does not read'; done
+sh_want deny 'make seed' 'No approval permits this'
+sh_want allow 'curl -X POST localhost:3000/api/composer'
+echo 'BEGIN { system("redis-cli flushall") }' > "$SCR/wipe.awk"
+for c in "awk -f $SCR/wipe.awk" "awk -f$SCR/wipe.awk a.txt" "sed -nf $SCR/wipe.awk a.txt"; do sh_want deny "$c" 'No approval permits this'; done
+sh_want ask 'awk -f missing.awk' 'cannot find the script'
+sh_want allow "awk '{print > \"$SCR/out\"}' $SCR/wipe.sql"
+
+echo "== a shell script is judged like typed commands =="
+for l in 'npm test' 'npx jest' 'yarn seed' "cd $SCR && node wipe.mjs" 'echo "$(npx jest)"' '. ./more.sh'; do
+  printf '#!/usr/bin/env bash\nset -euo pipefail\n%s\n' "$l" > "$SCR/run.sh"; printf 'echo go\n%s\n' "$l" > "$SCR/plain"; chmod +x "$SCR/run.sh" "$SCR/plain"
+  printf 'npx jest\n' > "$REPO/more.sh"
+  for c in "bash $SCR/run.sh" "$SCR/run.sh" "$SCR/plain" "timeout 9 $SCR/run.sh" "bash -x $SCR/run.sh" ". $SCR/plain" "bash < $SCR/run.sh" "cat $SCR/run.sh | bash" "eval \"\$(cat $SCR/plain)\""; do
+    want deny "$c with $l" "$(bash_ "$c")" 'No approval permits this'
+  done
+done
+cat > "$SCR/run.sh" <<'EOF'
+#!/usr/bin/env bash
+# the customer's view
+set -euo pipefail
+BASE="${1:-http://localhost:3000}"
+check() { curl -s -o /dev/null -w '%{http_code}' "$BASE/api/$1"; }
+for i in 1 2 3; do
+  curl -s -X POST "$BASE/api/bookings" -H 'content-type: application/json' -d "{\"name\":\"QA $i\"}" | jq -r .id &
+done
+wait
+if [ "$(check 1)" = 200 ]; then echo ok; else echo "no"; fi
+EOF
+for c in "bash $SCR/run.sh" "$SCR/run.sh http://localhost:4000" "bash $SCR/run.sh http://localhost:4000"; do sh_want allow "$c"; done
+sh_want deny "bash $SCR/run.sh npx jest" 'No approval permits this'
+yes 'echo ok' | head -n 9000 > "$SCR/long.sh"; sh_want ask "bash $SCR/long.sh" 'too large'
 
 echo "== text that reaches a database shell or an interpreter indirectly =="
 for c in "Q='TRUNCATE users'; psql \"\$URL\" -c \"\$Q\"" "export Q='DROP TABLE x'; psql -c \"\$Q\"" 'T=TRUNCATE; psql -c "$T users"' "Q='TRUNCATE users'; [ -n \"\$A\" ] || Q='SELECT 1'; psql -c \"\$Q\"" \

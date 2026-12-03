@@ -62,9 +62,10 @@ These hold before any extension file is loaded. Nothing loaded later changes the
 **What hooks enforce.** The hooks of this skill start with it, and stay on until the session ends or the operator types `/clear`.
 
 - Until the operator answers yes to the test plan, they block each call that starts the app, runs a script or sends a change. Reading stays free. They ask the operator about a command that they do not know.
-- With or without a yes, they block a command, a script file or a browser script that wipes data, and a script that loads the repo's test code. This holds for the throwaway database too.
+- With or without a yes, they block a command, a script file or a browser script that wipes data, and a script that loads the repo's test code. This holds for the throwaway database too. They check each line of a shell script like a typed command. They ask the operator about a target of `make` or another task runner, because they do not read what it runs.
+- After a `stop`, they ask the operator about a `gh pr comment`, so a post that the operator requests still works (section 7).
 - They ask the operator before each edit outside the scratchpad and before another skill loads. They block subagents, so the run starts none.
-- They compare text with known patterns, so they do not catch a wipe that is written in another way. They do not catch a wipe inside the app's own code, in a file that a script loads, in a script that the same command writes, or in text that another program produces for the command. They do not see a file that a command changes. The other hard rules are instructions to the model.
+- They compare text with known patterns, so they do not catch a wipe that is written in another way. They do not catch a wipe inside the app's own code, in a file that a script loads, in a script that the same command writes, in a command that a script in another language starts, or in text that another program produces for the command. They do not see a file that a command changes. The other hard rules are instructions to the model.
 
 Write each script with the Write tool, and run it by its full path, because the hooks read the script file. Never work around a block: a step that a hook blocks goes under "Not run live".
 
@@ -342,7 +343,7 @@ When scenarios ran with a local stub, the chat report also has:
 - When the stub changed during the run, each version of the diff, an empty one included, and which scenarios ran on which version.
 - As its last line, the stubbed files and what the operator does now: remove the stub, build again if the server runs a build, and restart the server. A server that still runs a removed stub passes the next preflight.
 
-Post to the PR only when the operator asks. That request is the approval; do not ask again. Post one comment per PR, on the PR whose code was exercised, in this template:
+Post to the PR only when the operator asks. That request is the approval; do not ask again. Post with `gh pr comment`. After a `stop`, Claude Code itself asks the operator to confirm that command. Post one comment per PR, on the PR whose code was exercised, in this template:
 
 ```markdown
 ## Manual verification
@@ -367,4 +368,4 @@ Run against <checkout or target> at `<sha>` <plus a local stub, where it applies
 - <scenario>: <why>. <the spec that covers it, or "no spec covers it">
 ```
 
-Rules for the comment: every Result cell carries evidence, not only "Pass". Mark each inference as an inference. Never put the stub diff in the comment. Write plain sentences with no hard wraps. If the head moved after the run, ask Start? again (section 4), re-run what the new commits touch and state the final SHA.
+Rules for the comment: every Result cell carries evidence, not only "Pass". Mark each inference as an inference. Never put the stub diff in the comment. Write plain sentences with no hard wraps. If the head moved after the run, ask Start? again (section 4), re-run what the new commits touch and state the final SHA. After a `stop`, do not ask or re-run: post the results so far with the SHA that they ran on.
