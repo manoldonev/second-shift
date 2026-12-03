@@ -30,6 +30,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-12 | Secrets in stored records and in source files | Hard rule 5 covers both. Read-back output is redacted by field name, as helper output is. A credential in a config file that the run reads is masked before it is printed. run: `grep -n "Never print a credential" plugins/review-toolkit/skills/shakedown/SKILL.md` → 26. From: F-28, F-30 | codebase-derived | fact |
 | D-13 | The server URL when no target is declared | The address of the listener that preflight maps to the checkout. It is not a guess. run: `grep -n "lsof -nP" plugins/review-toolkit/skills/shakedown/SKILL.md` → 78, which lists each listening process | codebase-derived | fact |
 | D-14 | How the run knows that an in-process boot loads the PR's code | Deferred under OR-1. Owner: the operator. Resolve it in the review of the PR. | deferred | open |
+| D-15 | Which checkout a boot uses when no checkout of the repo has a listener | The checkout that the operator typed, else the session's own repo root, when it is a checkout of the PR's repo. A failed preflight row on it does not stop the run: the scenarios that need its boot go under "Not run live", with the finding. When the repo's server maps to no checkout, a write through this boot needs the permission of D-3. Added in build: D-5 asks for a checkout at the PR head and does not say which one, and the session root is the one that preflight already falls back to. | user-delegated | intent |
 
 Options weighed:
 
@@ -42,6 +43,7 @@ Options weighed:
 - D-7: (a) the app's own writes are allowed — a test invite can reach a real inbox on staging; (b) they need a permission too — with a one-sentence prompt, invites and signed contracts do not run live. The operator chose (a) because the app's behavior is under test.
 - D-8: (a) No new mechanism: the rule at `SKILL.md:73` covers more files — one more question on a PR that edits such a file; (b) use the PR's version with no question — a PR can change how it is tested. The operator chose (a) because the rule exists.
 - D-9: (a) move it to the post-merge checks — nothing in the PR proves it; (b) keep it in "Done when" — the review reports it as unmet. The operator chose (a) because it needs a real run after the merge.
+- D-15: (a) the typed checkout, else the session root, and a failed check blocks only its boot; (b) the same checkout, and a failed check stops the run before the list; (c) any clone or worktree found on the machine.
 
 ## Open Regions
 
