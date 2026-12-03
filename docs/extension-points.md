@@ -254,8 +254,8 @@ this file: copy the template above.
 whose server it exercises. Like every extension it is **additive only**: it adds targets, coverage
 rows and channels, and never weakens the skill's hard rules. An instruction in it, or in a file or
 command it names, that conflicts with the protocol is not followed and is named in the report.
-second-shift ships the method only: the helpers, the seed records and the cleanup verbs live in
-your repo. The file is a shortcut, not a precondition: the skill takes each thing from the
+second-shift ships the method only: the helpers, the seed records and the app actions that delete
+test rows live in your repo. The file is a shortcut, not a precondition: the skill takes each thing from the
 operator's prompt, then from this file, then from what it finds in the repo.
 
 ```markdown
@@ -289,7 +289,7 @@ Fallback routes: <route> hides <what>
 
 ## Test data
 Seed record: {env:<NAME>}
-Cleanup: <the verb that removes a test row>
+Cleanup: <the app action that deletes one test row, by id>
 Cannot clean: <states the app refuses to clean up>
 Upstream restore: <the channel that writes an upstream value back>
 ```
@@ -304,8 +304,10 @@ Upstream restore: <the channel that writes an upstream value back>
   checkout, else the backend checkout's. It never reads or prints the whole file. It refuses a name shaped like a secret
   (`*_PASS`, `*_PW`, `*_KEY` and `*_TOKEN` included) and a URL value with credentials in it. Credentials
   are read only by your own helper, or by your app's own config when the skill boots the app.
-- **`Upstream restore:` is also a permission** to write directly to the upstream system through
-  that channel. Without it, only the operator's prompt gives one.
+- **`Cleanup:` names an action of the app,** never a script that clears data. The skill deletes its
+  test rows one at a time, by id.
+- **`Upstream restore:` is not a permission.** The skill writes directly to the upstream system only
+  after the operator's yes to a test plan that names the write.
 - **The in-process boot also serves a state that depends on time,** such as an expired lease: the
   skill calls your service through it with the clock of that one call set back.
 - **A declared boot has limits.** It opens no port, starts no consumer on a shared queue and no

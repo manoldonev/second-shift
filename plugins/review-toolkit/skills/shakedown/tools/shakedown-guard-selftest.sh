@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # the commands fed to the hook carry a literal $( ) and backticks
+# shakedown-guard-selftest.sh — behavioral coverage for the shakedown skill's hooks.
+#
+# Every case runs the command line that the skill's own frontmatter registers for the event, so a broken registration
+# fails here too. The input has the shape of code.claude.com/docs/en/hooks. The answer of the Start? dialog has the
+# shape of AskUserQuestionOutput in code.claude.com/docs/en/agent-sdk/typescript. That a hook gets this shape as its
+# tool_response is not documented, so only a live run proves it.
+#
+# Operator-safe: no network, no Claude CLI.
+set -uo pipefail
+TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SKILL_DIR="$(dirname "$TOOLS")"; PLUGIN="$(dirname "$(dirname "$SKILL_DIR")")"
+PASS=0; FAIL=0
+ok()  { PASS=$((PASS + 1)); }
+bad() { FAIL=$((FAIL + 1)); echo "  FAIL: $1" >&2; }
+
+T="$(mktemp -d "${TMPDIR:-/tmp}/shakedown-guard-selftest.XXXXXX")" || exit 1
+trap 'rm -rf "$T"' EXIT
+T="$(cd "$T" && pwd -P)"
+export TMPDIR="$T/tmp" HOME="$T"; REPO="$T/repo"; SCR="$T/scratch"
+mkdir -p "$TMPDIR" "$REPO/src" "$SCR"
+SID=s-1; ROOT_AS="$SKILL_DIR"
+
+registered() { # registered <event> <n>: the nth command line that the frontmatter registers for the event
+  awk -v e="$1" -v n="$2" '
+    /^---/ { if (++f == 2) exit }
+    /^  [A-Za-z]+:$/ { on = ($1 == e ":") }
+    on && /^ +command: / { if (++k == n) { sub(/^ +command: \047/, ""); sub(/\047$/, ""); print } }' "$SKILL_DIR/SKILL.md"
+}
+NEW_RUN="$(registered PreToolUse 1)"; PRE="$(registered PreToolUse 2)"; POST="$(registered PostToolUse 1)"; EXPAND="$(registered UserPromptExpansion 1)"
+
+call() { # call <command line> <event> <extra-json>: allow, "ask <reason>", "deny <reason>" or "error <code>"
+  local out rc
+  out="$(jq -cn --arg s "$SID" --arg e "$2" --arg c "$REPO" --arg d "$SCR" --argjson x "$3" \
+    '{session_id:$s,transcript_path:"/x.jsonl",cwd:$c,scratchpad_dir:$d,permission_mode:"bypassPermissions",hook_event_name:$e} + $x' \
+    | CLAUDE_PLUGIN_ROOT="$ROOT_AS" sh -c "$1" 2>/dev/null)"; rc=$?
+  if [ "$rc" != 0 ]; then echo "error $rc"
+  elif [ -z "$out" ]; then echo allow
+  else jq -r '.hookSpecificOutput | select(.hookEventName == "PreToolUse") | .permissionDecision + " " + .permissionDecisionReason' <<<"$out"; fi
+}
+tool() { call "$PRE" PreToolUse "$(jq -cn --arg t "$1" --argjson i "$2" '{tool_name:$t,tool_input:$i,tool_use_id:"toolu_1"}')"; }
+bash_() { tool Bash "$(jq -cn --arg c "$1" '{command:$c,description:"d"}')"; }
+want() { # want <allow|ask|deny|error> <label> <decision> [<phrase in the reason>]
+  if [[ "$3" == "$1"* ]] && [[ "$3" == *"${4:-}"* ]]; then ok; else bad "$2: want $1 ${4:-}, got: $3"; fi
+}
+sh_want() { want "$1" "$2" "$(bash_ "$2")" "${3:-}"; } # sh_want <decision> <command> [<phrase>]
+answer() { # answer <AskUserQuestionOutput fields> [<question>]: what the dialog returns
+  call "$POST" PostToolUse "$(jq -cn --arg q "${2:-Start?}" --argjson r "$1" \
+    '[{question:$q,header:"h",options:[],multiSelect:false}] as $qs | {tool_name:"AskUserQuestion",tool_use_id:"toolu_1",tool_input:{questions:$qs},tool_response:(if $r | type == "object" then {questions:$qs} + $r else $r end)}')"
+}
+ask_start() { tool AskUserQuestion '{"questions":[{"question":"Start?","header":"Test plan","options":[{"label":"yes","description":"d"},{"label":"stop","description":"d"}],"multiSelect":false}]}'; }
+yes_() { ask_start >/dev/null; answer '{"answers":{"Start?":"yes"}}' >/dev/null; }
+NOT_YET='has not answered yes'; WIPE='No approval permits it'
+START='npm run start:dev'
+echo 'await app.get(Bookings).archive(id)' > "$SCR/run.mjs"
+
+echo "== the same changes: blocked before the yes, free after it =="
+CHANGES=("$START" "node $SCR/run.mjs" './boot.sh' "$SCR/boot.py" 'FOO=1 yarn dev' 'docker compose up -d' "bash -c 'git status'" 'git status && node x.js' 'ls | xargs node'
+  'curl -X POST http://localhost:3000/api/bookings' "curl -sd '{}' http://localhost:3000/api" 'curl -sSXDELETE localhost:3000/api/1' 'psql -c "select 1"' 'rm -rf src')
+for c in "${CHANGES[@]}"; do sh_want deny "$c" "$NOT_YET"; done
+want deny "a browser script" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')" "$NOT_YET"
+want deny "Monitor runs a command" "$(tool Monitor '{"command":"node x.js","description":"d"}')" "$NOT_YET"
+yes_
+for c in "${CHANGES[@]}" 'frobnicate --list'; do sh_want allow "$c"; done
+want allow "a browser script after the yes" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')"
+answer '{"answers":{"Start?":"stop"}}' >/dev/null
+
+echo "== before the yes: the commands that preflight uses are free =="
+for c in 'gh pr view 7 --json number,url' 'gh pr list --state open --limit 1000 --json url --jq ".[] | select(.x) | .url"' "gh api --paginate repos/o/r/pulls/7/files --jq '.[] | .filename, (.previous_filename // empty)'" \
+  'lsof -nP -iTCP -sTCP:LISTEN' 'lsof -a -p 12 -d cwd -Fn' 'git -C /x rev-parse --show-toplevel' 'git -C /x remote -v' 'git -C /x diff HEAD | git hash-object --stdin' \
+  'git -C /x cat-file -e abc^{commit}' 'git -C /x merge-base --is-ancestor HEAD abc' 'git -C /x log --oneline abc..HEAD' 'git -C /x status --porcelain' 'git show abc:docs/a.md' 'git log --oneline HEAD~3' \
+  'git -C /x fetch origin pull/7/head' 'git -C /x branch --show-current' 'git -C /x config --get branch.a.remote' 'git -C /x reflog -1 --date=iso HEAD' \
+  "git -C /x diff HEAD -- . ':(exclude,glob)**/.env*' > $SCR/stub.diff" "curl -sS -o /dev/null -w '%{http_code} %{remote_ip} %{remote_port}' http://localhost:3000" \
+  "grep -E '^[[:space:]]*(export[[:space:]]+)?NAME[[:space:]]*=' /x/.env | tail -n 1 | cut -d= -f2- | grep -vE '://[^/@]*@'" 'ps -o lstart= -p 12' 'stat -f %m /x' \
+  'jq -r ".paths.plansDir // \"docs/plans\"" /x/c.json 2>/dev/null' 'cd /x && git status' "sed -n '1,20p' a.ts" 'test -d /x'; do
+  sh_want allow "$c"
+done
+want allow "Read" "$(tool Read '{"file_path":"/x"}')"
+want allow "a browser read" "$(tool mcp__claude-in-chrome__get_page_text '{"tabId":1}')"
+
+echo "== before the yes: the operator is asked about anything that is not a plain read =="
+for c in 'frobnicate --list' 'cat a > src/a.ts' "cat a > $SCR/../a" 'cat a >> src/a.ts' 'cat $F' 'cat `x`' 'echo "$(x)"' 'cat <(x)' 'sort -o a b' 'uniq a b' 'find . -delete' 'find . -exec rm {} +' \
+  'git diff --output=a' 'git grep -O x' 'git -c core.pager=x log' 'git branch x' 'git branch -D x' 'git config a b' 'git fetch --upload-pack=x origin' 'git fetch origin main:main' 'git reflog expire' 'git commit -m x' \
+  "sed -n 'w x' a" "rg --pre x y" 'curl -o a http://localhost' "curl -w '%output{a}' http://localhost" 'curl $OPTS http://localhost' 'gh api graphql --input a' 'gh pr comment 7 --body-file a' 'cat a &'; do
+  sh_want ask "$c" 'plain reads'
+done
+want ask "a tool that the hook does not know" "$(tool mcp__x__frobnicate '{}')"
+want ask "PowerShell" "$(tool PowerShell '{"command":"cat a"}')"
+
+echo "== only an explicit yes to Start? starts the run =="
+for r in '{"answers":{"Start?":"stop"}}' '{"answers":{"Start?":"yes but not the emails"}}' '{"answers":{}}' '{"answers":{},"response":"yes"}' \
+  '{"answers":{"Start?":"yes"},"afkTimeoutMs":60000}' '{"answers":{"Start?":"skip the last one"}}'; do
+  answer "$r" >/dev/null; want deny "answer $r" "$(bash_ "$START")" "$NOT_YET"
+done
+answer '{"answers":{"Is this a local stub?":"yes"}}' 'Is this a local stub?' >/dev/null
+want deny "a yes to another question" "$(bash_ "$START")" "$NOT_YET"
+for r in yes Yes 'skip 4' 'skip 2, 4 and 5'; do
+  answer "$(jq -cn --arg a "$r" '{answers:{"Start?":$a}}')" >/dev/null
+  want allow "answer $r" "$(bash_ "$START")"
+  answer '{"answers":{"Start?":"stop"}}' >/dev/null
+done
+want deny "two questions in the Start? dialog" "$(tool AskUserQuestion '{"questions":[{"question":"Start?"},{"question":"Which?"}]}')" 'one question'
+
+echo "== a yes ends with the run =="
+yes_; ask_start >/dev/null; want deny "a later Start? that the operator closes" "$(bash_ "$START")" "$NOT_YET"
+yes_; answer '{"answers":{"Go on?":"stop"}}' 'Go on?' >/dev/null; want deny "a stop to a later question" "$(bash_ "$START")" "$NOT_YET"
+sh_want ask "gh pr comment 7 --body-file $SCR/report.md"
+yes_; call "$EXPAND" UserPromptExpansion '{"expansion_type":"slash_command","command_name":"other"}' >/dev/null; want allow "another command" "$(bash_ "$START")"
+call "$EXPAND" UserPromptExpansion '{"expansion_type":"slash_command","command_name":"review-toolkit:shakedown","command_args":"8"}' >/dev/null
+want deny "the operator starts a new run" "$(bash_ "$START")" "$NOT_YET"
+yes_; tool Skill '{"skill":"review-toolkit:shakedown"}' >/dev/null; want deny "Claude starts a new run" "$(bash_ "$START")" "$NOT_YET"
+yes_; want deny "the first call of a resumed run" "$(call "$NEW_RUN" PreToolUse "$(jq -cn --arg c "$START" '{tool_name:"Bash",tool_input:{command:$c}}')")" "$NOT_YET"
+want deny "the next call of a resumed run" "$(bash_ "$START")" "$NOT_YET"
+yes_; SID=s-2; want deny "another session" "$(bash_ "$START")" "$NOT_YET"; SID=s-1
+
+echo "== each form of the fixed list is blocked after the yes: in a command, a script file and a browser script =="
+yes_
+while IFS= read -r l; do
+  sh_want deny "frobnicate $l" "$WIPE"
+  printf 'first line\n%s\n' "$l" > "$SCR/t.mjs"
+  want deny "a script with $l" "$(bash_ "node $SCR/t.mjs")" "$WIPE"
+  want deny "a browser script with $l" "$(tool mcp__claude-in-chrome__javascript_tool "$(jq -cn --arg t "$l" '{text:$t}')")" "$WIPE"
+done <<'EOF'
+drop table users
+DROP DATABASE app
+Drop  Schema public
+TRUNCATE TABLE users
+DELETE FROM users
+db.query('delete from "users"'); db.query('select 1 from a where id = 1')
+await q('DELETE FROM users') || await q('select 1 from a where id = 1')
+UPDATE users SET a = 1
+update users as u set a = 'x'; select 1 where true
+await q(`UPDATE users SET ${cols}`) || find({ where: 1 })
+db.dropDatabase()
+db.dropCollection('users')
+users.drop()
+Users.truncate({ cascade: true })
+users.deleteMany()
+repo.delete({})
+users.deleteMany({ })
+users.remove({}, 1)
+users.update({}, { $set: { a: 1 } })
+users.UPDATEMANY({}, x)
+dropdb app
+docker compose down -v
+docker compose -f a.yml down --remove-orphans -v
+docker-compose down --volumes
+npm run db:migrate
+npx prisma migrate reset
+yarn seed
+pnpm --filter api run reset
+make db_seed
+rake db:reset
+prisma db seed
+./node_modules/.bin/knex migrate:latest
+sequelize db:seed:all
+npx jest src
+yarn vitest run
+./node_modules/.bin/mocha
+python3 -m pytest
+import { db } from '../test/helpers'
+import '../../tests/setup.js'
+const a = require("./__tests__/a")
+await import('/x/fixtures/a.mjs')
+require(path.join(root, 'test', 'setup'))
+export * from '../seeds'
+from app.tests.factories import user
+import os, tests.factories
+import tests.factories, os
+from app import users, fixtures
+require_relative('../test/helper')
+EOF
+printf 'DELETE\nFROM users;\n' > "$SCR/wipe.sql"; printf 'echo\ndropdb app\n' > "$SCR/wipe"; mkdir "$SCR/a b"; cp "$SCR/wipe" "$SCR/a b/wipe.sh"; cp "$SCR/wipe" "$REPO/src/wipe.sh"
+mkdir "$SCR/old"; echo 'users.deleteMany({})' | tee "$SCR/clear.js" > "$SCR/old/index.js"
+printf 'import (\n\t"fmt" // prints (a lot)\n\t"example.com/app/test/fixtures"\n)\n' > "$SCR/run.go"
+printf 'require(\n  path.join(\n    path.dirname(root),\n    "test",\n    "setup"\n  )\n)\n' > "$SCR/load.js"
+for c in "psql -f $SCR/wipe.sql" "psql -f$SCR/wipe.sql" "psql < $SCR/wipe.sql" "cat $SCR/wipe.sql | psql" "bash $SCR/wipe" 'bash ~/scratch/wipe' "bash '$SCR/a b/wipe.sh'" "bash $SCR/a\\ b/wipe.sh" \
+  "bash -c 'sh $SCR/wipe'" 'sh src/wipe.sh' "cd $SCR && sh wipe" 'cd src; sh ./wipe.sh' 'cd ~/scratch && sh wipe' 'cd ~ && sh scratch/wipe' 'cd ~ && cd scratch && sh wipe' \
+  "node $SCR/clear" 'cd ~/scratch && node -r dotenv/config ./clear' "npx tsx '$SCR/clear'" "node $SCR/old" "go run $SCR/run.go" "node $SCR/load.js" "psql <<'X'
+truncate
+table users
+X" 'npx \
+  jest'; do
+  sh_want deny "$c" "$WIPE"
+done
+
+echo "== other text and other files are free after the yes =="
+while IFS= read -r l; do
+  printf '%s\n' "$l" > "$SCR/t.mjs"; want allow "a script with $l" "$(bash_ "node $SCR/t.mjs")"
+done <<'EOF'
+db.query("DELETE FROM users WHERE id = 'x'"); db.query('UPDATE users SET a = \'x\' WHERE id = 1')
+log('hi'); db.query("UPDATE users SET a = 'x', b = lower('Y') WHERE id = 1")
+users.deleteOne({ _id: id }); users.updateOne({ _id: id }, {})
+import { chromium } from '@playwright/test'
+import test from 'node:test'
+import test, { after } from 'node:test'
+const a = require('a'), b = get('/test/b')
+import { latest } from '../src/latest'
+process.env.RUN_MIGRATIONS = 'false'
+fetch('/api/logos', { body: 'QA ABC-12 logo test' })
+EOF
+echo 'the route calls deleteMany() now' | tee "$SCR/report.md" > "$SCR/app.db"
+for c in "gh pr comment 7 --body-file $SCR/report.md" "sqlite3 $SCR/app.db 'select 1'" "cat $SCR/wipe.sql" 'docker compose down' 'npm run build && node reset.js' 'npm test' 'cat jest.config.js' \
+  "node -e \"require('$SCR/clear').list()\"" "node --input-type=module -e \"import a from '$SCR/clear'\""; do sh_want allow "$c"; done
+APP="$T/test/app"; mkdir -p "$APP/src"; git init -q "$APP"; echo "import { A } from '$APP/src/a'" > "$SCR/t.mjs"
+REPO="$APP"; sh_want allow "node $SCR/t.mjs"
+echo "import { A } from '$APP/test/a'" > "$SCR/t.mjs"; sh_want deny "node $SCR/t.mjs" "$WIPE"
+
+echo "== edits, subagents and other skills =="
+for m in stop yes; do
+  if [ "$m" = yes ]; then yes_; else answer '{"answers":{"Start?":"stop"}}' >/dev/null; fi
+  want allow "$m: a scratch file" "$(tool Write "$(jq -cn --arg p "$SCR/new/a.mjs" '{file_path:$p,content:"x"}')")"
+  want ask "$m: a project file" "$(tool Edit "$(jq -cn --arg p "$REPO/src/a.ts" '{file_path:$p}')")"
+  want ask "$m: a path that leaves the scratch folder" "$(tool Write "$(jq -cn --arg p "$SCR/../repo/a.ts" '{file_path:$p}')")"
+  want deny "$m: a subagent" "$(tool Agent '{"prompt":"p","description":"d"}')" 'subagent'
+  want ask "$m: another skill" "$(tool Skill '{"skill":"run"}')"
+done
+
+echo "== an answer that the hook cannot read: it asks about each change, and a wipe stays blocked =="
+ask_start >/dev/null; answer '"User has answered your questions"' >/dev/null
+sh_want ask "$START" 'could not read the answer'
+sh_want deny 'dropdb app' "$WIPE"
+
+echo "== a failure blocks the call =="
+want "error 2" "no session id" "$(call "$PRE" PreToolUse '{"session_id":null,"tool_name":"Bash","tool_input":{"command":"ls"}}')"
+want "error 2" "no tool input" "$(call "$PRE" PreToolUse '{"tool_name":"Bash"}')"
+mkdir "$T/bare"; ln -s "$(command -v bash)" "$T/bare/bash"; ln -s "$(command -v cat)" "$T/bare/cat"
+want "error 2" "no jq" "$(call "PATH='$T/bare'; $PRE" PreToolUse '{"tool_name":"Bash","tool_input":{"command":"ls"}}')"
+ROOT_AS="$PLUGIN"; SID=s-3
+want deny "CLAUDE_PLUGIN_ROOT is the plugin, not the skill" "$(bash_ "$START")" "$NOT_YET"
+ROOT_AS="$T/none"
+for c in "$PRE" "$NEW_RUN" "$POST" "$EXPAND"; do want "error 2" "a missing script" "$(call "$c" PreToolUse '{"tool_name":"Bash","tool_input":{"command":"ls"}}')"; done
+if [ "$(grep -c '^ *onFailure: block$' "$SKILL_DIR/SKILL.md")" = "$(grep -c '^ *- type: command$' "$SKILL_DIR/SKILL.md")" ]; then ok; else bad "a registered hook has no onFailure: block"; fi
+
+echo "shakedown-guard-selftest: $PASS passed, $FAIL failed"
+exit $((FAIL > 0))
