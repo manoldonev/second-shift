@@ -283,11 +283,13 @@ its status codes, its claim or its lease. A clash often sits across several rows
    504, when its text says to try again, or when no answer came. Example: a 502 after a failed
    create, and then 409 `already_submitted` for every save in the next 5 minutes.
 
-Two cases are not a clash: a retry that is truthfully told that the work is done, and a retry that
-gets the same invitation again, such as a second 429.
+A refusal that itself says to try again is still a refusal: a 502 whose every retry gets 503 is a
+clash. A retry that runs the work again is not refused, even when the work fails again. Two refusals
+are not a clash: one that truthfully says that the work is done, and a 429 that follows a 429.
 
-Write the answer into the contract row, and correct every other row that says otherwise. Then read
-that route's rows once more. When the operator keeps a clash, the row says so, and you do not ask
+Write the answer into the contract row. Correct every other row, and every `AC-n` line of
+`## Test intent`, that says otherwise: the build's tests prove those lines. Then read that route's
+rows and `AC-n` lines once more. When the operator keeps a clash, the row says so, and you do not ask
 again. A lint fix that changes one of these answers runs this check again.
 
 ## Lint it
