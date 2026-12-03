@@ -21,11 +21,13 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-3 | How long a wait is short | Deferred under OR-1. Owner: the operator. Resolve it in the review of the PR. | deferred | open |
 | D-4 | Whether hard rule 2 and the privacy text change | Neither changes, because both stay true. run: `git grep -c 'direct write' origin/main -- plugins/review-toolkit/skills/shakedown/SKILL.md docs/privacy.md` → 1 in each file | codebase-derived | fact |
 | D-5 | Whether the in-process boot exists today | It does. The skill already allows a scratchpad script to call the app through it. run: `git grep -n -i 'in-process boot' origin/main -- plugins/review-toolkit/skills/shakedown/SKILL.md` → lines 22 and 155 | codebase-derived | fact |
+| D-6 | When a wait is too long, for a run that can only wait | The run writes the row early and runs the other scenarios in the meantime. The wait is too long when those are done and the rest of the wait is not short (OR-1). Added in build: D-1 names a wait that is too long and gives no limit. | user-delegated | intent |
 
 Options weighed:
 
 - D-1: (a) clock shift through the in-process boot, No new mechanism — the app's rules and the claim token stay correct, and accepted rows stay live; it needs a declared in-process boot; (b) a consumer write helper that takes row ids — it reaches any state; each consumer builds it, and it can create states the app never writes; (c) a consumer write helper that takes a filter, as the ticket proposed — the same reach over many rows; more checks, and as listed it allows a write that moves a row to another org. The operator chose (a) because it needs no consumer helper and it keeps the app's own rules.
 - D-2: (a) clean up through the app, create as few refused rows as needed, and list each leftover, No new mechanism — some rows stay on the board; (b) the report gives a database command for the operator to run — the board gets clean; each consumer keeps a correct command; (c) shakedown runs that write after a yes — the least work each time; it brings back the write helper in every consumer. The operator raised this question and chose (a). No reason was stated.
+- D-6: (a) the wait lasts as long as the other scenarios, then at most the short wait of OR-1, No new mechanism — a 5-minute lease is usually reached at no cost; (b) every wait over the short wait of OR-1 is too long — a 5-minute lease never runs without an in-process boot; (c) a second number — one more value to tune. The build chose (a) because it runs the most scenarios and adds no number.
 
 ## Open Regions
 
