@@ -31,9 +31,9 @@ drop(?:database|collection)\s*\(
 (?<![\w.-])(?:npm|npx|yarn|pnpm|make|rake|prisma|knex|sequelize)(?!\w)[^;&|\n]*?(?<![a-z0-9])(?:migrate|seed|reset)(?![a-z0-9])
 (?<![\w.-])(?:jest|vitest|mocha|pytest)(?![\w.-])
 \b(?:from|import|require(?:_once|_relative)?)\s*["'`](?:[^"'`\n]*/)?(?<!@playwright/)FOLDER(?:/[^"'`\n]*)?["'`]
-\b(?:import|require(?:\.resolve)?)\s*\(\s*[^;\n]*?["'`/](?<!@playwright/)FOLDER["'`/]
+\b(?:import|require(?:_once|_relative|\.resolve)?)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)|\()*?["'`/](?<!@playwright/)FOLDER["'`/]
 \bfrom\s+\.*(?:\w+\.)*FOLDER(?:\.\w+)*\s+import\b
-\bimport\s+(?:\w+\.)*FOLDER(?:\.\w+)*(?=\s+as\b|\s*(?:[\n"';]|\z))
+\bimport\s+\(?\s*(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:\w+\.)*FOLDER(?:\.\w+)*(?=\s+as\b|\s*(?:[\n"';)]|,(?!\s*[{*])|\z))
 (?:\bsource|(?<!\S)\.)\s+["']?(?:[^\s;&|"']*/)?FOLDER/
 EOF
 FORMS="${FORMS//FOLDER/(?:test|tests|__tests__|fixtures|seeds)}"
@@ -136,10 +136,19 @@ SCRATCH="$(j '.scratchpad_dir // ""')"
 scripts() { # scripts <text>: the script files that the text names, one on each line
   local words w d
   local dirs=("$CWD")
+  # Node finds a script without its extension, and a later cd starts in the folder of the earlier one. The text after
+  # node -e is code, and a file that it loads is not one that the command runs.
   words="$(jq -Rrs '
-    [ (scan("\"[^\"\n]*\"|\\x27[^\\x27\n]*\\x27") | .[1:-1]),
-      (scan("(?:\\\\.|[^\\s\"\\x27=<>;&|()`\\\\])+") | gsub("\\\\(?<c>.)"; .c)) ]
-    | . + map(select(test("\\A-[A-Za-z].")) | .[2:]) | unique[]' <<<"$1")" || exit 2
+    def words: [ (scan("\"[^\"\n]*\"|\\x27[^\\x27\n]*\\x27") | .[1:-1]),
+        (scan("(?:\\\\.|[^\\s\"\\x27=<>;&|()`\\\\])+") | gsub("\\\\(?<c>.)"; .c)) ]
+      | . + map(select(test("\\A-[A-Za-z].")) | .[2:]);
+    split("\\\n") | join(" ")
+    | words
+      + [scan("(?<![\\w-])(?:[\\w-]*node|nodemon|tsx|bun)(?![\\w-])((?:(?!\\s-(?:\\w*[ep]|-eval|-print)\\b)[^;&|()\n])*)")[0]
+         | words[] + ("", "/index" | . + (".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx"))]
+      + [foreach (scan("(?<![\\w-])cd\\s+[\"\\x27]?([^\\s\"\\x27;&|()]+)")[0]) as $d
+          (""; if . == "" or ($d | test("\\A[/~]")) then $d else . + "/" + $d end)]
+    | unique[] | sub("\\A~(?=/|\\z)"; $ENV.HOME // "~")' <<<"$1")" || exit 2
   while IFS= read -r w; do
     case "$w" in
       "") ;;
@@ -148,8 +157,7 @@ scripts() { # scripts <text>: the script files that the text names, one on each 
     esac
   done <<<"$words"
   while IFS= read -r w; do
-    # shellcheck disable=SC2088  # the text holds a literal ~
-    case "$w" in "") continue ;; "~/"*) w="$HOME/${w:2}" ;; esac
+    [ -n "$w" ] || continue
     case "${w##*/}" in
       *.js|*.mjs|*.cjs|*.jsx|*.ts|*.mts|*.cts|*.tsx|*.py|*.rb|*.php|*.pl|*.sh|*.bash|*.zsh|*.sql|*.go|*.java|*.kts|*.groovy|*.lua|*.exs|*.ps1) ;;
       *.*) continue ;;

@@ -29,6 +29,7 @@ The hooks do not catch another way to wipe data. They also do not catch:
 - what `npm run <name>` or `make <target>` runs
 - a wipe inside your app's own code, or in a file that a script loads
 - a script whose path holds a variable, or a script that the same command writes
+- a script that the command names only by its package or module, such as `go run .` or `python -m <name>`, or that `package.json` names for `node .`
 - a wipe through a tool that is not a command or a browser, such as a database MCP server
 - a file that a command changes, instead of the edit tool, after your yes
 - anything after a `/resume`, until the skill starts again

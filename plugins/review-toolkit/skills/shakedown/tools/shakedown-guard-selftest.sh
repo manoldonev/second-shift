@@ -166,10 +166,18 @@ await import('/x/fixtures/a.mjs')
 require(path.join(root, 'test', 'setup'))
 export * from '../seeds'
 from app.tests.factories import user
+import os, tests.factories
+import tests.factories, os
+from app import users, fixtures
+require_relative('../test/helper')
 EOF
 printf 'DELETE\nFROM users;\n' > "$SCR/wipe.sql"; printf 'echo\ndropdb app\n' > "$SCR/wipe"; mkdir "$SCR/a b"; cp "$SCR/wipe" "$SCR/a b/wipe.sh"; cp "$SCR/wipe" "$REPO/src/wipe.sh"
+mkdir "$SCR/old"; echo 'users.deleteMany({})' | tee "$SCR/clear.js" > "$SCR/old/index.js"
+printf 'import (\n\t"fmt" // prints (a lot)\n\t"example.com/app/test/fixtures"\n)\n' > "$SCR/run.go"
+printf 'require(\n  path.join(\n    path.dirname(root),\n    "test",\n    "setup"\n  )\n)\n' > "$SCR/load.js"
 for c in "psql -f $SCR/wipe.sql" "psql -f$SCR/wipe.sql" "psql < $SCR/wipe.sql" "cat $SCR/wipe.sql | psql" "bash $SCR/wipe" 'bash ~/scratch/wipe' "bash '$SCR/a b/wipe.sh'" "bash $SCR/a\\ b/wipe.sh" \
-  "bash -c 'sh $SCR/wipe'" 'sh src/wipe.sh' "cd $SCR && sh wipe" 'cd src; sh ./wipe.sh' "psql <<'X'
+  "bash -c 'sh $SCR/wipe'" 'sh src/wipe.sh' "cd $SCR && sh wipe" 'cd src; sh ./wipe.sh' 'cd ~/scratch && sh wipe' 'cd ~ && sh scratch/wipe' 'cd ~ && cd scratch && sh wipe' \
+  "node $SCR/clear" 'cd ~/scratch && node -r dotenv/config ./clear' "npx tsx '$SCR/clear'" "node $SCR/old" "go run $SCR/run.go" "node $SCR/load.js" "psql <<'X'
 truncate
 table users
 X" 'npx \
@@ -186,12 +194,15 @@ log('hi'); db.query("UPDATE users SET a = 'x', b = lower('Y') WHERE id = 1")
 users.deleteOne({ _id: id }); users.updateOne({ _id: id }, {})
 import { chromium } from '@playwright/test'
 import test from 'node:test'
+import test, { after } from 'node:test'
+const a = require('a'), b = get('/test/b')
 import { latest } from '../src/latest'
 process.env.RUN_MIGRATIONS = 'false'
 fetch('/api/logos', { body: 'QA ABC-12 logo test' })
 EOF
 echo 'the route calls deleteMany() now' | tee "$SCR/report.md" > "$SCR/app.db"
-for c in "gh pr comment 7 --body-file $SCR/report.md" "sqlite3 $SCR/app.db 'select 1'" "cat $SCR/wipe.sql" 'docker compose down' 'npm run build && node reset.js' 'npm test' 'cat jest.config.js'; do sh_want allow "$c"; done
+for c in "gh pr comment 7 --body-file $SCR/report.md" "sqlite3 $SCR/app.db 'select 1'" "cat $SCR/wipe.sql" 'docker compose down' 'npm run build && node reset.js' 'npm test' 'cat jest.config.js' \
+  "node -e \"require('$SCR/clear').list()\"" "node --input-type=module -e \"import a from '$SCR/clear'\""; do sh_want allow "$c"; done
 APP="$T/test/app"; mkdir -p "$APP/src"; git init -q "$APP"; echo "import { A } from '$APP/src/a'" > "$SCR/t.mjs"
 REPO="$APP"; sh_want allow "node $SCR/t.mjs"
 echo "import { A } from '$APP/test/a'" > "$SCR/t.mjs"; sh_want deny "node $SCR/t.mjs" "$WIPE"
