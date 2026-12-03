@@ -30,6 +30,8 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-12 | What "read-only" means for the connection | Read operations only, and no index creation. A connection that registers the app's models creates indexes unless that is turned off. run: `grep -n "options.autoIndex=true" <a consumer's mongoose>/lib/connection.js` → 1045. From: F-2, F-4 | codebase-derived | fact |
 | D-13 | What "the same app" means in the same-database check | A server of the repo that the boot runs from. run: `sed -n 203p plugins/review-toolkit/skills/shakedown/SKILL.md` → "When the run uses a server of the repo" | codebase-derived | fact |
 | D-14 | How the run proves D-8 | Deferred under OR-1. Owner: the operator. Resolve it in the review of the PR. From: F-24 | deferred | open |
+| D-15 | What a boot of a sibling app with no PR in the ticket loads when its build is old | What its checkout holds, the old build included. The report names the old build. Added in build: the boot rule asked for a new build, and D-10 says that a sibling app never stops the run. | user-delegated | intent |
+| D-16 | Whether a frontend and its backend are two apps under D-3 | No, they count as one app. Added in build: a browser test changes rows through the backend's API, so D-3 alone would let it change any existing row. | user-delegated | intent |
 
 Options weighed:
 
@@ -43,6 +45,8 @@ Options weighed:
 - D-8: (a) check first — one short check for each run; (b) only report the address — the operator learns at the end that the tests do not count; (c) No new mechanism: the same-database check (`SKILL.md:203`) — loses the proof, because it cannot see which server the app calls. The operator chose (a) because a pass must come from the PR's code.
 - D-9: (a) say it in the plan — the message can reach the test recipient after the run; (b) only on a throwaway database — repos without one lose these checks; (c) name it afterwards — the operator learns too late. The operator chose (a) because the plan already lists the effects for approval.
 - D-10: (a) also the branch and how far behind — one more line for each sibling app; (b) only the existing checks — no warning for an app that declares no build file. The operator chose (a) because a result can come from older or unmerged code.
+- D-15: (a) the old build, named in the report; (b) the scenario goes under "Not run live".
+- D-16: (a) one app; (b) two apps, so a browser test may change an existing row and restore it.
 
 ## Open Regions
 
