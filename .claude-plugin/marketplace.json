@@ -17,7 +17,7 @@
     {
       "name": "review-toolkit",
       "source": "./plugins/review-toolkit",
-      "description": "Multi-agent parallel code review: review-lead orchestration with its Workflow-based fan-out, reviewer-baseline protocol, and the generic reviewer panel."
+      "description": "Multi-agent parallel code review: review-lead orchestration with its Workflow-based fan-out, reviewer-baseline protocol, the generic reviewer panel, and the shakedown skill for manual QA of a PR against a running stack."
     },
     {
       "name": "intake-toolkit",

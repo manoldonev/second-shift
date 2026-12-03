@@ -11,6 +11,8 @@ second-shift is a set of Claude Code plugins that run on your machine, inside yo
 
 second-shift reads no credentials of its own. `gh`, git and MCP servers use their own logins. When doctor prints your config for a bug report, it masks the value of every key named like a secret.
 
+`/review-toolkit:shakedown` reads only the `.env` variables that your `.claude/second-shift/qa-context.md` names, one at a time, from your backend checkout; it refuses a name shaped like a secret or a URL value with credentials in it, and never reads or prints the whole file. Its hard rules (no listening server started or stopped, no direct write to the app's database, no printed credential) are instructions to the model, and no hook or permission enforces them.
+
 ## Retention
 
 The author keeps nothing, because nothing reaches the author. Files in your repository and on your machine stay until you delete them. What GitHub, JIRA or Figma keep follows their own policies.
