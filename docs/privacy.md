@@ -24,6 +24,7 @@ The hooks compare text with known patterns. They also block a call to your app's
 
 They do not catch:
 
+- a wipe that no pattern covers, such as one through a less common library or database tool
 - a wipe inside your app's own code, or in a file that a script loads
 - a wipe in a script that the same command writes and runs
 - a wipe in text that another program produces for the command, such as a download or a decoded file

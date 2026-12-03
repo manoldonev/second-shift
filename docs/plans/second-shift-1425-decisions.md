@@ -44,6 +44,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-26 | Small details of the hooks | Deferred under OR-4. Owner: the operator. Resolve it in the review of the PR. | deferred | open |
 | D-27 | Whether another skill can load while the hooks are active | The hook asks the operator first. Added in build: a skill can run commands and subagents that the hooks do not see, so the build adds a permission prompt. | user-delegated | intent |
 | D-28 | Whether the prompt or `Upstream restore:` in `qa-context.md` still permits a direct change in another system | No. Only the yes to a plan that names the change does. Added in build: every run now needs that yes, so a second source of permission has no use. | user-delegated | intent |
+| D-29 | What happens to the test rows when the operator answers stop to a later question | The run cleans up before it asks each later question that offers stop, and creates rows again after a new yes. Added in build: a stop blocks changes again (D-19), so a cleanup after the question cannot run. | user-delegated | intent |
 
 Options weighed:
 
@@ -68,6 +69,7 @@ Options weighed:
 - D-23: (a) ask before each edit — a prompt for each stub edit; (b) block every edit — the operator makes the changes; (c) not in this ticket — a change that git does not show can stay behind. The operator chose (a) because the operator sees each edit.
 - D-27: (a) ask before each load — a prompt for each skill that Claude loads, until the session ends or /clear; (b) block it — the run cannot use the repo's own skills; (c) No new mechanism: the rule that the run starts no subagent, at plugins/review-toolkit/skills/shakedown/SKILL.md:66 — a skill that runs in a subagent changes data before the yes. The build chose (a) because the operator knows what the skill does.
 - D-28: (a) only the yes — a run with the old typed sentence still asks; (b) keep the old permissions next to the yes — a change that the plan does not name can run. The build chose (a) because the plan names every effect.
+- D-29: (a) No new mechanism: clean up before the question, with the cleanup rules at plugins/review-toolkit/skills/shakedown/SKILL.md:331 — the run creates some rows twice; (b) the hook asks about each change after a later stop — a stop no longer blocks changes, against D-19. The build chose (a) because nothing stays behind, also when nobody answers the question.
 
 ## Open Regions
 

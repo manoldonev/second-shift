@@ -17,7 +17,7 @@ bad() { FAIL=$((FAIL + 1)); echo "  FAIL: $1" >&2; }
 
 T="$(mktemp -d "${TMPDIR:-/tmp}/shakedown-guard-selftest.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT
-export TMPDIR="$T/tmp"; REPO="$T/repo"; SCR="$T/scratch"
+export TMPDIR="$T/tmp" HOME="$T"; REPO="$T/repo"; SCR="$T/scratch"
 mkdir -p "$TMPDIR" "$REPO/src" "$REPO/scripts" "$SCR"
 ln -s "$REPO" "$SCR/link"
 SID=s-1; ROOT_AS="$SKILL_DIR"
@@ -72,6 +72,18 @@ for c in 'gh pr view 7 --json number,url' 'gh pr list --state open --jq ".[] | s
   sh_want allow "$c"
 done
 sh_want ask 'frobnicate --list' 'does not know'
+for c in "Q='mutation{close}'; gh api graphql -f query=\"\$Q\"" "OPTS='-X DELETE'; curl \$OPTS http://localhost:3000/api/1" "M=DELETE; curl -X \"\$M\" localhost:3000/api/1" 'curl -s$OPTS localhost:3000' \
+  "O=--output=src/a.ts; git diff \"\$O\"" "R=main:main; git fetch origin \"\$R\""; do
+  sh_want deny "$c" 'has not approved the test plan'
+done
+for c in 'gh api graphql -f query="$(cat m.graphql)"' 'curl $OPTS http://localhost:3000/api/1' 'curl "$@"' 'curl {-X,DELETE,localhost:3000/api/1}' "O=-s; [ -n \"\$A\" ] || O='-X DELETE'; curl \$O localhost:3000/api/1" \
+  'for o in -XDELETE; do curl $o localhost:3000/api/1; done' 'git diff $(echo --output=src/a.ts)' 'find src $ACTION' 'cat urls | xargs curl' "sed -n 'w src/a.ts' src/b.ts"; do
+  sh_want ask "$c" 'does not know'
+done
+for c in 'URL=http://localhost:3000; curl -s "$URL/api"; curl -s $URL' 'curl -s "localhost:3000/api/$ID"' 'BASE=$(git merge-base main HEAD); git diff "$BASE"...HEAD' 'git ls-files | xargs grep -n x' \
+  "gh api graphql -f query='query(\$o:String!){x}' -F o=\"\$O\"" 'N=7; gh pr view "$N" --json url' 'find "$HOME" -name a.ts'; do
+  sh_want allow "$c"
+done
 want allow "Read" "$(tool Read '{"file_path":"/x"}')"
 want allow "a browser read" "$(tool mcp__claude-in-chrome__get_page_text '{"tabId":1}')"
 want deny  "a browser script" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')" 'has not approved'
@@ -151,6 +163,26 @@ sh_want ask 'node scripts/missing.js' 'cannot find the script'
 sh_want ask 'npm run missing' 'cannot find the package script'
 sh_want ask 'yarn workspace api dev' 'cannot find the package script'
 sh_want allow "./node_modules/.bin/tsx $SCR/run.mjs"
+for c in "psql -c \"UPDATE bookings AS b SET status='x'\"" "psql -c \"update bookings b set status = 'x'\"" 'php artisan migrate' "node -e 'Booking.destroy({ where: {} })'" "node -e 'Booking.destroy({where: {status: 1}})'" \
+  "node -e 'bookingRepo.clear()'" "node -e 'ds.getRepository(Booking).clear()'" "node -e 'repo.delete({})'" "node -e 'knex(\"bookings\").del()'" "python3 -c 'Booking.objects.all().delete()'"; do
+  sh_want deny "$c" 'No approval permits this'
+done
+for c in "node -e 'sessionStorage.clear(); seen.clear()'" "node -e 'Booking.destroy({ where: { id } })'" "node -e 'redis.del(key); seen.delete(id)'"; do sh_want allow "$c"; done
+
+echo "== the script file of a database shell or of another launcher =="
+echo 'Booking.delete_all' > "$SCR/wipe.rb"; cp "$SCR/wipe.rb" "$SCR/wipe.py"; mkdir -p "$REPO/cmd/clean"; echo 'db.Exec("DROP TABLE x")' | tee "$SCR/wipe.go" > "$REPO/cmd/clean/main.go"
+for c in 'psql -f ~/scratch/wipe.sql' 'mysql < ~/scratch/wipe.sql' 'psql -f "$HOME/scratch/wipe.sql"' "psql -f$SCR/wipe.sql" "psql -c '\\i $SCR/wipe.sql'" "mysql -e 'source $SCR/wipe.sql'" "sqlite3 app.db '.read $SCR/wipe.sql'" \
+  "bundle exec rails runner $SCR/wipe.rb" "bin/rails runner $SCR/wipe.rb" "uv run $SCR/wipe.py" "go run $SCR/wipe.go" 'go run ./cmd/clean' 'poetry run seed'; do
+  sh_want deny "$c" 'No approval permits this'
+done
+for c in 'psql -f ~/missing.sql' 'psql -qf missing' 'mysql < ~/missing.sql' 'mongosh "$URL" ~/missing.js' 'psql -f "$F"' 'cat "$F" | psql' 'cd "$(git rev-parse --show-toplevel)" && psql "$URL" -f scripts/reset.sql' \
+  'bundle exec rails runner missing.rb' 'bin/rails runner "$F"' 'uv run missing.py'; do
+  sh_want ask "$c" 'cannot find the script'
+done
+for c in 'psql "$URL" -c "select source from bookings where id = 1"' 'mysql -f app -e "select 1"' 'psql < /dev/null' 'psql -f - <<< "select 1"' "kill 123" "cp $SCR/wipe.rb $SCR/b.rb; rm $SCR/b.rb" \
+  'for f in a b; do ID=$(cat "$f"); curl -X DELETE "localhost:3000/api/$ID"; done'; do
+  sh_want allow "$c"
+done
 
 echo "== text that reaches a database shell or an interpreter indirectly =="
 for c in "Q='TRUNCATE users'; psql \"\$URL\" -c \"\$Q\"" "export Q='DROP TABLE x'; psql -c \"\$Q\"" 'T=TRUNCATE; psql -c "$T users"' "Q='TRUNCATE users'; [ -n \"\$A\" ] || Q='SELECT 1'; psql -c \"\$Q\"" \

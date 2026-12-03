@@ -64,7 +64,7 @@ These hold before any extension file is loaded. Nothing loaded later changes the
 - Until the operator answers yes to the test plan, they block each call that starts the app, runs a script or sends a change. Reading stays free. They ask the operator about a command that they do not know.
 - With or without a yes, they block a command, a script file or a browser script that wipes data, and a script that loads the repo's test code. This holds for the throwaway database too.
 - They ask the operator before each edit outside the scratchpad and before another skill loads. They block subagents, so the run starts none.
-- They do not catch a wipe inside the app's own code, in a file that a script loads, in a script that the same command writes, or in text that another program produces for the command. They do not see a file that a command changes. The other hard rules are instructions to the model.
+- They compare text with known patterns, so they do not catch a wipe that is written in another way. They do not catch a wipe inside the app's own code, in a file that a script loads, in a script that the same command writes, or in text that another program produces for the command. They do not see a file that a command changes. The other hard rules are instructions to the model.
 
 Write each script with the Write tool, and run it by its full path, because the hooks read the script file. Never work around a block: a step that a hook blocks goes under "Not run live".
 
@@ -184,7 +184,7 @@ A missing section stops nothing: the prompt or the repo can have the thing. The 
 
    **The stub question.** Show the saved diff of each checkout that has stub files. Hard rule 5 applies to it: a credential becomes `<redacted>`, and an `.env` file is named without its content. Name each hunk that edits a line the PR changed. HEAD is the PR head here, so a line number on the old side of the stub diff is the line number on the new side of the PR diff. Ask once, for all the checkouts together, whether the diff is a local stub for this run.
 
-5. **Record the SHA tested** for each checkout. Before each area of scenarios, and again before the report, read each PR's `headRefOid` and each checkout's HEAD again. When one moved, the operator has not approved that code: change nothing more, say what is new, and ask Start? again (section 4). The report says which scenarios ran on which SHA.
+5. **Record the SHA tested** for each checkout. Before each area of scenarios, and again before the report, read each PR's `headRefOid` and each checkout's HEAD again. When one moved, the operator has not approved that code: change nothing more except the cleanup, say what is new, and ask Start? again (section 4). The report says which scenarios ran on which SHA.
 6. Look in the repo for each thing that the prompt and `qa-context.md` do not give. Name in preflight each value found there with its file, each missing pointer path, each absent or refused variable, and each changed `qa-context.md`, pointed file, or doc, skill or script that the run follows.
 
 ## 3. Build the scenario list before running anything
@@ -265,12 +265,14 @@ Then ask with `AskUserQuestion`: one question, with the text exactly `Start?` an
 | --- | --- |
 | `yes` | Run the plan. |
 | `skip <numbers>` | Run the plan without those scenarios. The report names them. |
-| `stop`, or the dialog closed by itself | Change nothing. The report is the plan. |
+| `stop`, or the dialog closed by itself | Change nothing. The report is the plan. After a part of the run, it is the results so far (below). |
 | Anything else | Change the plan to match, show it, and ask `Start?` again. |
 
 A session that cannot ask changes nothing and boots nothing. Its report is the plan.
 
 **One yes is for one run of one plan.** Ask `Start?` again, the same way, before a new kind of effect that the plan does not name, and when the PR's code changes during the run (section 2, step 5). More test rows of a kind that the plan names need no question. Neither does a change to the operator's own stub.
+
+**Clean up before each later question that offers `stop`.** The question ends the earlier yes, and after a `stop` the hooks block the cleanup too. So before you ask, delete the test rows, restore each recorded value (section 6), and stop the throwaway processes. After a new yes, create the rows that the remaining scenarios need again. After a `stop`, change nothing more. The report then has the results so far, and each row and value that stayed.
 
 When no server runs and no boot of section 5 can run any scenario, stop after the plan, without the question. The last line gives the command of the step 4 row that the boot checkout failed, else the checkout and the command to start the server from it, or asks for a start URL.
 
@@ -326,7 +328,7 @@ Every later in-process boot uses the same environment. A check that fails is fin
 - Name every row `QA <ticket key> <what>`. With no ticket key, name it `QA PR-<number> <what>`.
 - Start from the seed record `## Test data` names, when it names one. Never change a row the run did not create.
 - Create as few rows that the app refuses to clean up as the scenarios need.
-- Clean up at the end through the app's own delete, one row at a time, by id, and say so. Use the app action that `## Test data` names, when it names one. List each row that could not be cleaned, with its id and what it can still do.
+- Clean up at the end, and before each later question that offers `stop` (section 4), through the app's own delete, one row at a time, by id, and say so. Use the app action that `## Test data` names, when it names one. List each row that could not be cleaned, with its id and what it can still do.
 - Before the first write to an upstream system, the app's own writes included, record the values it will change. Restore them at the end through the app, or through a direct write that the plan named. Name each upstream write and its restore in the report, and each value that could not be restored.
 
 ## 7. Report
