@@ -97,9 +97,14 @@ A missing section stops nothing: the prompt or the repo can have the thing. The 
    Each load in this step picks the file's version first. When the file, or a path it points at, is in the file list of a PR for that file's repo, apply the rule for a PR that changes its own `qa-context.md` (above) before this step reads the file's `## Sources`: show the change, ask once or take the base branch's version (`baseRefOid` from step 1), and after a yes read the head's version at `headRefOid`, not the file on disk. Steps 2 to 6 and sections 3 to 7 read only the chosen version. A file whose repo has no PR is not changed by the run and loads as it is on disk.
 3. **Pick one checkout or one target for each PR's repo.** No row here stops preflight.
 
-   When the operator typed a start URL, first find what serves it: `curl -sS -o /dev/null -w '%{http_code} %{remote_ip} %{remote_port}' <url>`. When the address belongs to this machine, the listener on that port (step 2) serves the URL, and the listener's directory gives the checkout. In every other case, and when that directory is not a git checkout, the URL maps to no checkout.
+   When the operator typed a start URL, first find what serves it: `curl -sS -o /dev/null -w '%{http_code} %{remote_ip} %{remote_port}' <url>`. A checkout serves the URL in two cases. In every other case, the URL maps to no checkout.
 
-   - A URL served from a checkout counts only for that checkout's repo.
+   - The address belongs to this machine, and the directory of the listener on that port (step 2) is that checkout.
+   - A proxy or a tunnel on this machine forwards the URL to a listener of step 2 whose directory is that checkout. Look in the proxy's config file, in its command line and in the repo, with hard rule 5 applied. `lsof` does not list a proxy that another user runs, such as `root`.
+
+   The URL then counts as follows:
+
+   - A URL served from a checkout counts only for that checkout's repo. A proxy can forward to two or more checkouts, by path.
    - A URL that maps to no checkout counts for each PR's repo that it serves. A page serves the frontend's repo, and the backend's repo too unless the page calls a listener of step 2. When the run cannot tell, the URL counts for each PR's repo.
    - A URL that does not answer is named in preflight and not used.
 
@@ -108,10 +113,10 @@ A missing section stops nothing: the prompt or the repo can have the thing. The 
    | Finding | Action |
    | --- | --- |
    | The start URL is served from a checkout of the repo | Pick that checkout, also when another one is at `headRefOid`. Name the others. |
-   | The start URL counts for the repo and maps to no checkout | Pick the URL as the target, also when a checkout of the repo has a listener. The rules for a target that maps to no checkout (below) apply. |
+   | The start URL counts for the repo and maps to no checkout | Pick the URL as the target, also when a checkout of the repo has a listener. The rules for a target that maps to no checkout (below) apply. When the URL's address belongs to this machine and a checkout of the repo has a listener, also pick that checkout by the next two rows, and run step 4 on it: a proxy that the run did not find can serve the URL from it. |
    | Two or more checkouts of the repo have a listener | Pick the one whose HEAD is `headRefOid`; else the one whose branch tracks the PR head (step 4); else any one. Name the others. Do not stop. |
    | One checkout of the repo has a listener | Pick it. |
-   | No checkout of the repo has a listener, and a target of the repo that a loaded `## Targets` declares or the repo names for its dev server answers (`curl -sS -o /dev/null -w '%{http_code}' <url>` returns any HTTP status). A URL on a port that a checkout of another repo serves does not count. | Pick that target. It maps to no checkout (a remote or preview URL, a container, a listener whose directory is not a checkout). Go on with no step 4 for it. The run conditions say "SHA not verified" for it. Write scenarios run there, and through an in-process boot of this repo, only when the operator's prompt permits them, or when the `## Test data` of the file that declares the target is present. Otherwise they go under "Not run live", and the report gives the text to type, for example `write scenarios on <target> are allowed`. |
+   | No checkout of the repo has a listener, and a target of the repo that a loaded `## Targets` declares or the repo names for its dev server answers (`curl -sS -o /dev/null -w '%{http_code}' <url>` returns any HTTP status). A URL on a port that a checkout of another repo serves does not count. A URL on this machine, and each URL that the repo names, counts only when the run can show that the app answers, for example with a route whose answer the repo's code defines. A status code alone does not show it, because another program can hold the port. | Pick that target. It maps to no checkout (a remote or preview URL, a container, a listener whose directory is not a checkout). Go on with no step 4 for it. The run conditions say "SHA not verified" for it. Write scenarios run there, and through an in-process boot of this repo, only when the operator's prompt permits them, or when the `## Test data` of the file that declares the target is present. Otherwise they go under "Not run live", and the report gives the text to type, for example `write scenarios on <target> are allowed`. |
    | No checkout of the repo has a listener, and no such URL answers | No server runs for this repo. Do not stop. Name in preflight the checkout to start the server from and the command that starts it. The browser and route scenarios that need this server go under "Not run live", with that command. The scenarios that a boot of section 5 can run still run, from the boot checkout. Never guess a URL. |
    | A running sibling repo with no PR in the ticket | Use what it serves. Record its SHA and mark it "not under test". |
 
@@ -193,7 +198,13 @@ When no server runs and no boot of section 5 can run any scenario, stop after th
 
 When a boot cannot meet a limit, or the run cannot show that it does, the scenario goes under "Not run live" with that limit.
 
-**The same-database check.** When the run uses a server of the repo, the in-process boot must use that server's database. Before the boot writes anything or reads a result back, create one test row through the server and read it through the boot's connection. Every later in-process boot uses the same environment. When the row is not there, or the run cannot create one, the scenarios that write through the boot go under "Not run live", and read-back does not use the boot.
+**The same-database check.** When the run uses a server of the repo, the in-process boot must use that server's database. Check this before the boot writes anything or reads a result back, with the first of these that the run can do:
+
+1. Create one test row through the server, and read it through the boot's connection.
+2. Take the newest record that the server returns on any route, and read it through the boot's connection. The id and the last-modified time must match. An old record proves less, because a copy of the database holds it too.
+3. Compare the database host and port in the open connections of the server's process and of the boot's process (`lsof -nP -a -p <pid> -iTCP -sTCP:ESTABLISHED`). The report says that the database name was not compared.
+
+Every later in-process boot uses the same environment. A check that fails is final: do not try the next one. When the check fails, or the run can do none of the three, the scenarios that write through the boot go under "Not run live", and read-back does not use the boot.
 
 **The throwaway database** is for a state that no code path of the app writes, such as an old record without a new field. Use it when the repo's tests already use an in-memory database.
 
@@ -214,6 +225,7 @@ When a boot cannot meet a limit, or the run cannot show that it does, the scenar
   - Otherwise, set back the clock of one call. A script in the scratchpad calls the app's own service through the in-process boot. The script sets its own `Date` back for that one call, then restores it, also when the call fails. It runs nothing else during that call. The running server and its clock are not touched.
   - The scenario's result says "state set by a shifted clock". Every other time that the app stamps during that call is shifted too, so a result that depends on one of them says so.
   - With no in-process boot, or with a time that the database sets, the run can only wait. Write the row early and run the other scenarios in the meantime. When they are done and the rest of the wait is not short, the scenario goes under "Not run live".
+- **A scenario that depends on an index the PR adds,** such as uniqueness, a race or a query plan: first check that the database has the index, because the in-process boot creates none. When the index is missing, the scenario goes under "Not run live", and the missing index is not a defect. It is a defect only when the run uses a server at the PR head that creates its indexes when it starts.
 - **A state that no code path of the app writes** runs on the throwaway database. When the repo's tests use no in-memory database, the scenario goes under "Not run live".
 - **Read back from the source of truth, not from the route under test.** Use the `## Read-back` `Command:` with read expressions only. With no such command, or when it fails, read through the database connection of the in-process boot, with read operations only, after the same-database check. When neither can be used, read through another route, name that route, and state what it hides.
 - **Every refusal also checks that the stored record did not change,** its last-modified time included.
