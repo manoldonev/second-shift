@@ -14,8 +14,8 @@ in this same plugin.
 ## The exit gates, in order
 
 Run these before writing, in this order. Each runs once per ticket or slice, except that gate 3
-runs again for a row a later step adds or changes. The probe runs after the write ("Probe the
-record").
+runs again for a row a later step adds or changes. The probe and the check of the retry answers run
+after the write ("Probe the record", "Check the retry answers").
 
 ### 1. Post-merge scan
 
@@ -73,8 +73,8 @@ The operator's choice of the departure authorizes the write, as in the post-merg
 `gh issue view <issue> --json body,comments`, edit the body, `gh issue edit <issue> --body-file
 <file>`. Under jira, edit the description. No departure → no edit.
 
-A later step that adds or changes an operator-chosen row ("Act on the report", "Lint it") runs
-this gate again over that row, and then lints again.
+A later step that adds or changes an operator-chosen row ("Act on the report", "Check the retry
+answers", "Lint it") runs this gate again over that row, and then lints again.
 
 ## Write the receipt
 
@@ -172,7 +172,9 @@ The interview resolved 2 gaps."
   or parses: an HTTP endpoint, an SDK or library method, an event or message, a CLI or script
   interface, or output a machine reads. Its cited row states `Inputs:` (each input, required or
   optional), `Outputs:` and `Errors:` (each status, error or exit code)
-  (`interviewing-baseline`, "The Surface Inventory"). Write the Surface cell in at most 10 words.
+  (`interviewing-baseline`, "The Surface Inventory"). A route that calls an external system or takes
+  a claim or lease is a `contract` too, and its `Errors:` states the retry answers
+  (`interviewing-baseline`, "Retry answers"). Write the Surface cell in at most 10 words.
   Write an `out-of-scope` reason in one sentence.
 - **Checks** — start from the repo's verification recipe (its CLAUDE.md, the config's `commands.*`)
   and list only what the configured lanes would miss — the selftest the ticket touches, a script its
@@ -267,6 +269,28 @@ A row is marked as a departure when its Resolution ends with a `Departs from AC-
 
 The probe runs once per ticket or slice. Only the resumes of a partial report repeat it. It never
 blocks without an operator question.
+
+## Check the retry answers
+
+Do this last, on the finished record, after the probe's answers are in it and before the lint. It
+runs with or without a probe. For each route that owes retry answers (`interviewing-baseline`,
+"Retry answers"), read its contract row beside every other row and every ticket sentence that names
+its status codes, its claim or its lease. A clash often sits across several rows.
+
+1. **A failure with no answer** → resolve it from the code, or ask the operator.
+2. **A clash** → ask the operator. A clash is a response that invites a retry, beside a retry that is
+   refused although the work was not done. A response invites a retry when it is 429, 502, 503 or
+   504, when its text says to try again, or when no answer came. Example: a 502 after a failed
+   create, and then 409 `already_submitted` for every save in the next 5 minutes.
+
+A refusal that itself says to try again is still a refusal: a 502 whose every retry gets 503 is a
+clash. A retry that runs the work again is not refused, even when the work fails again. Two refusals
+are not a clash: one that truthfully says that the work is done, and a 429 that follows a 429.
+
+Write the answer into the contract row. Correct every other row, and every `AC-n` line of
+`## Test intent`, that says otherwise: the build's tests prove those lines. Then read that route's
+rows and `AC-n` lines once more. When the operator keeps a clash, the row says so, and you do not ask
+again. A lint fix that changes one of these answers runs this check again.
 
 ## Lint it
 
