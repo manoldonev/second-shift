@@ -64,7 +64,7 @@ These hold before any extension file is loaded. Nothing loaded later changes the
 - Until the operator answers yes to the test plan, they block each call that starts the app, runs a script or sends a change. Reading stays free. They ask the operator about a command that they do not know.
 - With or without a yes, they block a command, a script file or a browser script that wipes data, and a script that loads the repo's test code. This holds for the throwaway database too.
 - They ask the operator before each edit outside the scratchpad and before another skill loads. They block subagents, so the run starts none.
-- They do not catch a wipe inside the app's own code, in a file that a script loads, or in a script that the same command writes. They do not see a file that a command changes. The other hard rules are instructions to the model.
+- They do not catch a wipe inside the app's own code, in a file that a script loads, in a script that the same command writes, or in text that another program produces for the command. They do not see a file that a command changes. The other hard rules are instructions to the model.
 
 Write each script with the Write tool, and run it by its full path, because the hooks read the script file. Never work around a block: a step that a hook blocks goes under "Not run live".
 

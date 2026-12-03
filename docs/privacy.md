@@ -20,10 +20,13 @@ Hooks enforce two parts of these rules. They start with the skill, and stay on u
 
 The hooks also ask you before an edit outside the session's scratch folder and before another skill loads, and they block subagents.
 
-The hooks compare text with known patterns. They do not catch:
+The hooks compare text with known patterns. They also block a call to your app's own bulk feature when its name looks like a wipe, such as `deleteMany`. The report then lists that check as not run.
+
+They do not catch:
 
 - a wipe inside your app's own code, or in a file that a script loads
 - a wipe in a script that the same command writes and runs
+- a wipe in text that another program produces for the command, such as a download or a decoded file
 - a file that a command changes, instead of the edit tool, after your yes
 - anything after a `/resume`, until the skill starts again
 

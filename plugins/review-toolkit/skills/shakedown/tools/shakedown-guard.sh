@@ -11,7 +11,8 @@
 # PostToolUse on AskUserQuestion records the answer. UserPromptExpansion of a new shakedown drops it.
 # Exit 0, or 1 on input it cannot read: the frontmatter sets `onFailure: block`, so that call is blocked.
 #
-# Not caught: a wipe inside the app's own code, in what a script loads, or in a script that the same command writes.
+# Not caught: a wipe inside the app's own code, in what a script loads, in a script that the same command writes, or in
+# text that another program produces for the command.
 set -uo pipefail
 export LC_ALL=C
 
@@ -83,9 +84,9 @@ in_scratch() { # in_scratch <path>: an absolute path whose nearest existing fold
 
 S='[[:space:]]'
 O="($S+-[^[:space:]]+($S+[^-[:space:]][^[:space:]]*)?)*" # global options and their values, between a tool and its subcommand
-N="[\"\`[:alnum:]_.]+"
+N="[\"\`\${}[:alnum:]_.]+"
 WIPE="drop$S+(table|database|schema|collection|index|view|column|constraint)|alter$S+table|truncate$S+table"
-WIPE="$WIPE|[\"'\`;]$S*truncate$S+[[:alpha:]_]|delete$S+from$S+[\"\`[:alpha:]_]|update$S+[^[:space:]]+$S+set$S+[^[:space:]=]+$S*="
+WIPE="$WIPE|[\"'\`;]$S*truncate$S+[\${[:alpha:]_]|delete$S+from$S+[\"\`\${[:alpha:]_]|update$S+[^[:space:]]+$S+set$S+[^[:space:]=]+$S*="
 WIPE="$WIPE|truncate$S+(only$S+)?$N($S*,$S*$N)*$S*(;|cascade|restart$S|continue$S|\$)"
 WIPE="$WIPE|\\.remove\\($S*\\{$S*\\}|\\.update\\([^;]*multi[\"']?$S*:$S*true"
 WIPE="$WIPE|(delete|update|remove|destroy)[_-]?(many|all)([^[:alnum:]]|\$)|bulk[_-]?write|sync[_-]?indexes|_by_query"
@@ -131,15 +132,35 @@ named() { # named <script name or path> <what it is>
     raise 2 "$2 ($1) is named like one that resets, seeds or clears data. No approval permits this."
   fi
 }
-script() { # script <file>
+script() { # script <file> [<how to avoid a wrong block>]
   local text name="${1#"${1%/*/*}"/}" CW="${1%/*}" # an import in the script starts at its folder
   [ ! -e "$CW/.git" ] || name="${1##*/}"
   in_scratch "$1" || named "$name" "the script" # the file and its folder, not the checkout's folder or one above it
   [ "$(wc -c <"$1")" -le 2000000 ] || { raise 1 "the script $1 is too large for the hook to read. Run it?"; return; }
   text="$(tr '\000\n\r\t' '    ' <"$1")" || { raise 1 "the hook cannot read the script $1. Run it?"; return; }
-  scan ";$text" "the script $1"
+  scan ";$text" "the script $1${2:-}"
 }
 at() { case "$1" in /*) F="$1" ;; *) F="${CW:-/nonexistent}/$1" ;; esac; } # the path a command in CW opens, in F
+opens() { # opens <word> [<see script>]: check each file that the word names, a pattern included; false when there is none
+  local f none=1; at "$1"
+  if [ -f "$F" ]; then script "$F" "${2:-}"; return 0; fi
+  case "$F" in
+    *[*?[]*) while IFS= read -r f; do [ ! -f "$f" ] || { script "$f" "${2:-}"; none=0; }; done <<<"$(compgen -G "$F")" ;;
+  esac
+  return "$none"
+}
+
+NL=$'\n'; MARK=$'\004' # the newline in a word, see commands
+VAR='\$(\{([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))'
+expand() { # expand <word>: E is the word with the values that the same command gave to its variables
+  local rest="$1" m ref; E=""
+  while [[ "$rest" =~ $VAR ]]; do
+    m="${BASH_REMATCH[0]}"; ref="VALUE_${BASH_REMATCH[2]:-}${BASH_REMATCH[3]:-}"
+    E="$E${rest%%"$m"*}"; rest="${rest#*"$m"}"
+    if [ -z "${!ref+x}" ]; then E="$E$m"; else E="$E${!ref}"; case "$m" in *'{'*) rest="${rest#\}}" ;; esac; fi
+  done
+  E="$E$rest"
+}
 
 is_in() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
 DBSHELLS="mongosh mongo psql mysql mariadb sqlite3 redis-cli"
@@ -148,14 +169,24 @@ CHANGERS=". source eval exec sudo go cargo make just java gradle mvn dotnet dock
 TESTERS="^(.*(bin|node_modules/[^/]+)/)?(jest|vitest|mocha|ava|cypress|pytest|rspec|karma)(\\.[cm]?js)?\$"
 READERS="cat head tail wc cut tr uniq grep egrep fgrep rg ls stat file du df ps lsof pgrep date echo printf true false : test [ [[ pwd cd basename dirname realpath readlink sleep which type diff cmp comm nl column jq md5 md5sum shasum sha256sum uname hostname id whoami set export unset local read shift wait exit return for done fi }"
 
-# One line for each simple command of a shell text, its fields separated by \037: C, or P when a pipe follows, then the
-# words without their quotes. \002 marks a word as a file read by `<`, \003 as a file written by `>`. H is the text of a
-# heredoc. U is a part that the scanner cannot read. A substitution gives its own line, and `$()` in the outer word.
+# One line for each simple command of a shell text, its fields separated by \037: S in a substitution, P when a pipe
+# follows, else C, with the nesting depth, then the words without their quotes. \002 marks a word as a file read by `<`,
+# \003 as a file written by `>`, \005 as a text read by `<<<`. \004 stands for a newline. H is the text of a heredoc. G
+# says that a group, a loop or a function can pass on its output. U is a part that the scanner cannot read. A substitution
+# gives its own line, and `$()` in the outer word.
 commands() {
   tr '\000-\010\013-\037' ' ' <<<"$1" | awk '
     function put(c) { cur[d] = cur[d] c; has[d] = 1 }
     function endw() { if (has[d]) { rec[d] = rec[d] "\037" mark[d] cur[d]; mark[d] = "" } cur[d] = ""; has[d] = 0 }
-    function endc(k) { endw(); if (rec[d] != "") { gsub(/\n/, " ", rec[d]); print k rec[d] } rec[d] = ""; mark[d] = "" }
+    function endc(k,  x) {
+      endw()
+      if (rec[d] != "") {
+        for (x = d; x > 0; x--) if (kind[x] == "s" || kind[x] == "b") k = "S"
+        if (rec[d] ~ /^\037function\037/) print "G"
+        gsub(/\n/, "\004", rec[d]); print k d rec[d]
+      }
+      rec[d] = ""; mark[d] = ""
+    }
     function push(k) { d++; kind[d] = k; from[d] = i; cur[d] = rec[d] = mark[d] = ""; has[d] = dq[d] = par[d] = 0 }
     BEGIN { RS = "\034" }
     {
@@ -181,7 +212,7 @@ commands() {
         if (c == "\\") { x = substr(s, i + 1, 1); if (x != "\n") put(x); i += 2; continue }
         if (c2 == "$\047") {
           has[d] = 1
-          for (i += 2; i <= n && (c = substr(s, i, 1)) != "\047"; i++) { if (c == "\\") c = substr(s, ++i, 1); put(c) }
+          for (i += 2; i <= n && (c = substr(s, i, 1)) != "\047"; i++) { if (c == "\\") { c = substr(s, ++i, 1); if (c == "n") c = "\n"; if (c == "t") c = "\t" } put(c) }
           i++; continue
         }
         if (c == "\047") { k = index(substr(s, i + 1), "\047"); if (!k) { bad = 1; break } put(substr(s, i + 1, k - 1)); i += k + 1; continue }
@@ -196,14 +227,14 @@ commands() {
               k = index(substr(s, i), "\n"); if (!k) k = n - i + 2
               line = substr(s, i, k - 1); i += k
               if (hdash[h]) sub(/^\t+/, "", line)
-              if (line == hend[h]) found = 1; else body = body line " "
+              if (line == hend[h]) found = 1; else body = body line "\004"
             }
             print "H\037" body
             if (!hquoted[h] && body ~ /\$\(|`/) print "U"
           }
           hn = 0; continue
         }
-        if (substr(s, i, 3) == "<<<") { endw(); i += 3; continue }
+        if (substr(s, i, 3) == "<<<") { endw(); mark[d] = "\005"; i += 3; continue }
         if (c2 == "<<") {
           endw(); i += 2; hn++; hdash[hn] = hquoted[hn] = 0; hend[hn] = ""
           if (substr(s, i, 1) == "-") { hdash[hn] = 1; i++ }
@@ -223,8 +254,9 @@ commands() {
           mark[d] = "\003"; continue
         }
         if (c2 == "||" || c2 == "&&") { endc("C"); i += 2; continue }
-        if (c == "|") { endc("P"); i++; continue }
+        if (c == "|") { endw(); if (rec[d] ~ /^(\037(done|fi|esac|[}]|[\002\003][^\037]*))*$/) print "G"; endc("P"); i++; continue }
         if (c == ";" || c == "&") { endc("C"); i++; continue }
+        if (c2 == "()") print "G"
         if (c == "(") { endc("C"); push("p"); i++; continue }
         if (c == ")") { endc("C"); if (kind[d] == "s" || kind[d] == "p") d--; i++; continue }
         put(c); i++
@@ -340,7 +372,7 @@ curl_class() { # reads only a request that has no body, an explicit GET or HEAD,
 sink() { case "$1" in /dev/null|/dev/stdout|/dev/stderr|-) return 0 ;; esac; in_scratch "$1"; }
 
 runs() { # runs <word>...: the script that a command runs, wherever the interpreter stands in it
-  local first="$1" w
+  local first="$1" w prev
   if [[ "$first" == */* ]]; then
     at "$first"
     case "$F" in */node_modules/.bin/*) ! is_in "$RUNNERS" "${F##*/}" || F="" ;; esac # an installed interpreter, as with npx
@@ -354,8 +386,12 @@ runs() { # runs <word>...: the script that a command runs, wherever the interpre
       make|just|rake) shift; for w in "$@"; do named "$w" "the target"; done; return ;;
       eval) shift; judge "$*"; return ;;
       bash|sh|zsh|dash|ksh)
-        if [[ "${2:-}" =~ ^-[a-z]*c$ ]]; then judge "${3:-}"; else files "$@"; fi
-        return ;;
+        prev=""
+        for w in "$@"; do
+          if [[ "$prev" =~ ^-[a-z]*c$ ]]; then judge "$w"; STDIN=1; fi
+          prev="$w"
+        done
+        files "$@"; return ;;
     esac
     if { is_in "$RUNNERS" "$w" && [[ "$w" != *px && "$w" != bunx ]]; } || { [ "$1" = "$first" ] && { [ "$1" = . ] || [ "$1" = source ]; }; }; then
       files "$@"; return
@@ -364,20 +400,22 @@ runs() { # runs <word>...: the script that a command runs, wherever the interpre
   done
 }
 files() { # files <interpreter> <word>...: an option's file does not end the search, because the script can follow it
-  local tool="${1##*/}" prev="" found="" w; shift
+  local tool="${1##*/}" prev="" found="" w file; shift
   while [ "$#" -gt 0 ]; do
     w="$1"
     if ! is_in "$DBSHELLS" "$tool" && { [[ "$w" =~ $TESTERS ]] || { [[ "$w" == */* ]] && is_in "$RUNNERS" "${w##*/}"; }; }; then runs "$@"; return; fi
     case "$w" in -e|-c|-p|-pe|--eval*|--print*|-|json.tool|--version|-v|-V) found=1 ;; esac
-    case "$w" in --*=*) at "${w#*=}" ;; *) at "$w" ;; esac
-    if [ -f "$F" ]; then
-      script "$F"; found=1
+    file="$w"; case "$w" in --*=*) file="${w#*=}" ;; esac
+    if opens "$file"; then
+      found=1
       case "$prev$w" in -*) ;; *) is_in "$DBSHELLS" "$tool" || return ;; esac
     fi
+    case "$prev $w" in "-f "*\$*|"--file "*\$*) ! is_in "$DBSHELLS" "$tool" || no_script ;; esac
     prev="$w"; shift
   done
-  [ -n "$found$STDIN" ] || is_in "$DBSHELLS" "$tool" || raise 1 "the hook cannot find the script that this command runs. Run it? Write its full path to avoid the question."
+  [ -n "$found$STDIN" ] || is_in "$DBSHELLS" "$tool" || no_script
 }
+no_script() { raise 1 "the hook cannot find the script that this command runs. Run it? Write its full path to avoid the question."; }
 package() { # package <npm|pnpm|yarn|bun> <word>...: the entry in package.json
   local tool="${1##*/}" dir="$CW" name="" run="" lost="" text was="$CW"; shift
   while [ "$#" -gt 0 ]; do
@@ -416,50 +454,84 @@ package() { # package <npm|pnpm|yarn|bun> <word>...: the entry in package.json
   fi
 }
 
+NO_TEXT="ls stat file du df ps lsof pgrep wc test [ [[ basename dirname realpath readlink md5 md5sum shasum sha256sum cmp find" # readers that never print a file's content
+passes() { # passes <text> [<shell>]: a text that the command gives to a program; with <shell>, its lines are commands
+  local text="${1//$MARK/$NL}" was="$CW"
+  text="${text//\\n/$NL}"
+  scan "\"${text//$NL/ }" "the command"
+  [ -z "${2:-}" ] || judge "$text"
+  CW="$was"
+}
+flows() { # flows <line>: true when what that reading command reads can reach a command that runs code
+  local k="$1"
+  [ -n "$busy" ] || return 1
+  case "${A[0]:-} ${A[1]:-}" in "read "*|"set "*|"for "*|"done "*|"fi "*|"} "*|"printf -v") return 0 ;; esac
+  case "$group${KIND[k]}" in C*) return 1 ;; P*) ;; *) return 0 ;; esac
+  while [ "$k" -lt "$((${#KIND[@]} - 1))" ]; do # the rest of the pipeline
+    k=$((k + 1))
+    [ -n "${PLAIN[k]}" ] || return 0
+    case "${KIND[k]}" in S*) ;; "P${KIND[$1]#?}") ;; "C${KIND[$1]#?}") return 1 ;; *) return 0 ;; esac
+  done
+}
+
 DEPTH=0
 judge() { # judge <shell text>
-  local out line kind w busy="" STDIN text; local -a W A INS OUTS
-  DEPTH=$((DEPTH + 1)); [ "$DEPTH" -le 8 ] || { raise 1 "the command runs too many scripts inside each other for the hook to read. Run it?"; return; }
+  local out line kind w busy="" shell="" group="" STDIN CLASS text pass n name; local -a W A X INS OUTS TEXTS KIND PLAIN
+  DEPTH=$((DEPTH + 1)); [ "$DEPTH" -le 8 ] || { raise 1 "the command runs too many scripts inside each other for the hook to read. Run it?"; DEPTH=$((DEPTH - 1)); return; }
+  set -- "${1//$MARK/$NL}"
   out="$(commands "$1")" || exit 1
-  local pass
   for pass in 1 2; do
+    n=-1
     while IFS= read -r line; do
-      IFS=$'\037' read -r -a W <<<"$line"; kind="${W[0]:-}"; A=(); INS=(); OUTS=(); STDIN=""
+      n=$((n + 1))
+      IFS=$'\037' read -r -a W <<<"$line"; kind="${W[0]:-}"; A=(); X=(); INS=(); OUTS=(); TEXTS=(); STDIN=""
+      [ "$pass" = 2 ] || { KIND[n]="$kind"; PLAIN[n]=""; }
       case "$kind" in
         '') continue ;;
+        G) group=G; continue ;;
         U) [ "$pass" = 1 ] || { scan "$1" "the command"; raise 1 "the hook cannot read this whole command. Run it?"; }; continue ;;
-        H) [ "$pass" = 1 ] || [ -z "$busy" ] || scan "\"${W[1]:-}" "the command"; continue ;;
+        H) [ "$pass" = 1 ] || [ -z "$busy" ] || passes "${W[1]:-}" "$shell"; continue ;;
       esac
-      for w in "${W[@]:1}"; do
+      for w in "${W[@]:1}"; do # A holds the words as written, X with the values of the variables
+        expand "$w"; w="${w//$MARK/ }"
         case "$w" in
-          $'\002'*) STDIN=1; INS+=("${w#?}") ;;
+          $'\002'*) STDIN=1; INS+=("${E#?}") ;;
           $'\003'*) OUTS+=("${w#?}") ;;
-          do|then|else|elif|if|while|until|!|'{') [ "${#A[@]}" = 0 ] || A+=("$w") ;;
-          *) if [ "${#A[@]}" -gt 0 ] || ! [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]]; then A+=("$w"); fi ;;
+          $'\005'*) STDIN=1; TEXTS+=("$E") ;;
+          do|then|else|elif|if|while|until|!|'{') [ "${#A[@]}" = 0 ] || { A+=("$w"); X+=("$E"); } ;;
+          *)
+            if [[ "$w" =~ ^([A-Za-z_][A-Za-z0-9_]*)\+?= ]] && { [ "${#A[@]}" = 0 ] || is_in "export local readonly declare typeset" "${A[0]}"; }; then
+              name="VALUE_${BASH_REMATCH[1]}"; TEXTS+=("${E#*=}")
+              case "$w" in "${BASH_REMATCH[1]}+="*) printf -v "$name" '%s' "${!name:-}${E#*=}" ;; *) printf -v "$name" '%s' "${E#*=}" ;; esac
+            else A+=("$w"); X+=("$E"); fi ;;
         esac
       done
       CLASS=reads; [ "${#A[@]}" = 0 ] || classify "${A[@]}"
-      if [ "$pass" = 1 ]; then case "$CLASS ${A[0]:-}" in "reads "*|*" git"|*" gh") ;; *) busy=1 ;; esac; continue; fi
+      if [ "$pass" = 1 ]; then
+        case "$CLASS ${A[0]:-}" in "reads "*|*" git"|*" gh") ;; *) busy=1 ;; esac
+        for w in ${A[@]+"${A[@]}"}; do case "${w##*/}" in bash|sh|zsh|dash|ksh|eval) shell=1 ;; esac; done
+        case "$CLASS ${W[1]:-}" in "reads read"|"reads while"|"reads until"|"reads for"|"reads if"|"reads {") ;; reads*) PLAIN[n]=1 ;; esac
+        continue
+      fi
 
       for w in ${OUTS[@]+"${OUTS[@]}"}; do sink "$w" || hold "This command writes the file $w, which is not in the scratch folder."; done
-      [ "${#A[@]}" -gt 0 ] || continue
       case "$CLASS" in change) hold "This command changes something or runs code: ${A[*]}." ;; unknown) unknown "${A[*]}" ;; esac
+      for w in ${TEXTS[@]+"${TEXTS[@]}"}; do
+        [ -z "$busy" ] || case "$w" in $'\005'*) passes "${w#?}" "$shell" ;; *) passes "$w" ;; esac
+      done
       if [ "$CLASS" = reads ]; then
-        case "${A[0]}" in
-          cd) at "${A[1]:-$HOME}"; CW="$F" ;;
-          cat|echo|printf) # its text becomes the input of a command that does more than read
-            if [ "$kind" = P ] && [ -n "$busy" ]; then
-              scan "\"${A[*]:1}" "the command"
-              for w in "${A[@]:1}"; do at "$w"; [ ! -f "$F" ] || script "$F"; done
-            fi ;;
-        esac
+        if [ "${A[0]:-}" = cd ]; then at "${X[1]:-$HOME}"; CW="$F"; continue; fi
+        flows "$n" || continue
+        case "${A[0]:-}" in echo|printf|for|set) passes "${X[*]:1}" "$shell" ;; ?*) passes "${X[*]:1}" ;; esac
+        is_in "$NO_TEXT" "${A[0]:-}" && continue
+        for w in ${X[@]+"${X[@]:1}"} ${INS[@]+"${INS[@]}"}; do opens "$w" " (to only read this file, run that part alone)"; done
         continue
       fi
       case "${A[0]}" in git|gh) continue ;; esac # their arguments are commit, PR and comment text
-      text="${A[*]}"; for w in "${A[@]}"; do text="$text"$'\n'"\"$w"; done
-      scan "$text" "the command"
-      for w in ${INS[@]+"${INS[@]}"}; do [ -z "$w" ] || { at "$w"; [ ! -f "$F" ] || script "$F"; }; done
-      runs "${A[@]}"
+      text="${X[*]}"; for w in "${X[@]}"; do text="$text$NL\"$w"; done
+      scan "${text//$MARK/ }" "the command"
+      for w in ${INS[@]+"${INS[@]}"}; do opens "$w" || case "$w" in *\$*) no_script ;; esac; done
+      case "${A[0]}" in \$*) IFS=' ' read -r -a W <<<"${X[0]}"; runs ${W[@]+"${W[@]}"} "${X[@]:1}" ;; *) runs "${X[@]}" ;; esac
     done <<<"$out"
   done
   DEPTH=$((DEPTH - 1))

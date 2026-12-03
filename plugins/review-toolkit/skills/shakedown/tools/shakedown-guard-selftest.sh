@@ -152,10 +152,36 @@ sh_want ask 'npm run missing' 'cannot find the package script'
 sh_want ask 'yarn workspace api dev' 'cannot find the package script'
 sh_want allow "./node_modules/.bin/tsx $SCR/run.mjs"
 
+echo "== text that reaches a database shell or an interpreter indirectly =="
+for c in "Q='TRUNCATE users'; psql \"\$URL\" -c \"\$Q\"" "export Q='DROP TABLE x'; psql -c \"\$Q\"" 'T=TRUNCATE; psql -c "$T users"' "Q='TRUNCATE users'; [ -n \"\$A\" ] || Q='SELECT 1'; psql -c \"\$Q\"" \
+  "mongosh \"\$URI\" --eval \"\$(cat $SCR/wipe.mjs)\"" "psql -c \"\$(< $SCR/wipe.sql)\"" "Q=\$(head -n 9 $SCR/wipe.sql); psql -c \"\$Q\"" "S=$SCR; mongosh \"\$URI\" \"\$S/wipe.mjs\"" "F=$SCR/wipe.sql; psql < \"\$F\"" \
+  'for t in users bookings; do echo "TRUNCATE TABLE $t;"; done | psql "$URL"' 'for t in users; do psql -c "DELETE FROM $t"; done' "for q in 'DROP TABLE x'; do psql -c \"\$q\"; done" "for f in $SCR/wipe.sql; do psql -f \"\$f\"; done" \
+  "{ cat $SCR/wipe.sql; } | psql" "(cat $SCR/wipe.sql) 2>/dev/null | psql" "sed -n p $SCR/wipe.sql | psql" "cat $SCR/wi*.sql | psql" "cat $SCR/wipe.sql | grep -v x | psql" "if true; then cat $SCR/wipe.sql; fi | psql" \
+  "cat $SCR/wipe.sql | while read -r l; do psql -c \"\$l\"; done" "while read -r l; do psql -c \"\$l\"; done < $SCR/wipe.sql" "cat $SCR/wipe.sql | (psql)" "read -r Q <<< 'DROP TABLE x'; psql -c \"\$Q\"" \
+  "f() { echo 'DROP TABLE x'; }; f | psql" "psql <(cat $SCR/wipe.sql)"; do
+  sh_want deny "$c" 'No approval permits this'
+done
+for c in "bash -c 'set -e
+node $SCR/wipe.mjs'" "eval 'cd $SCR
+npm run seed'" "bash -c '# go
+node $SCR/wipe.mjs'" "bash -c \$'echo go\\nnode $SCR/wipe.mjs'" "bash -eu -o pipefail -c 'node $SCR/wipe.mjs'" "bash <<'EOF'
+set -e
+node $SCR/wipe.mjs
+EOF" "echo 'node $SCR/wipe.mjs' | bash" "printf 'set -e\\nnode $SCR/wipe.mjs\\n' | sh" "bash <<< 'node $SCR/wipe.mjs'" "bash $SCR/wipe <<< 'echo go'" "C='node $SCR/wipe.mjs'; \$C" "C='node $SCR/wipe.mjs'; bash -c \"\$C\""; do
+  sh_want deny "$c" 'No approval permits this'
+done
+echo 'query: DELETE FROM bookings WHERE id = 1' > "$SCR/server.log"
+for c in "curl -X DELETE localhost:3000/api/1; tail -n 20 $SCR/server.log | grep -i delete | head" "S=$SCR; node \"\$S/run.mjs\"" "psql \"\$URL\" -c \"select 1 from users where id = '\$ID'\"" \
+  "ID=\$(jq -r .id $SCR/login.json); '' ; curl -X POST \"localhost:3000/api/\$ID\"" "bash -c 'set -e
+node $SCR/run.mjs'"; do
+  sh_want allow "$c"
+done
+
 echo "== a script that loads the repo's test code =="
 for l in "import { db } from '../repo/test/helpers'" "const s = require('./fixtures/bookings')" "await import('/x/src/a.spec.ts')" "const h = require(path.join(root, 'test/setup'))" "import x from './seed'"; do
   echo "$l" > "$SCR/t.mjs"; want deny "$l" "$(bash_ "node $SCR/t.mjs")" 'test code'
 done
+sh_want deny "node -e \"\$(cat $SCR/t.mjs)\"" 'test code'
 for l in "import { Test } from '@nestjs/testing'" "import { chromium } from '@playwright/test'" "import t from 'node:test'" "await fetch('/api/tests/1')" "import { latest } from '../src/latest'" "import { S } from '../src/helpers/setup'"; do
   echo "$l" > "$SCR/t.mjs"; want allow "$l" "$(bash_ "node $SCR/t.mjs")"
 done
