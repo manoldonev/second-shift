@@ -25,6 +25,7 @@ Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a 
 | D-9 | A credential or an `.env` file in the stub diff | Hard rule 5 applies to the diff in preflight and in the report. A credential becomes `<redacted>`. An `.env` file is named without its content. run: `git grep -n "Never print a credential" origin/main -- plugins/review-toolkit/skills/shakedown/SKILL.md` → 26: Never print a credential or the content of an `.env` file | codebase-derived | fact |
 | D-10 | A diff that the operator does not confirm as a stub | The current stop applies. run: `git grep -n "Uncommitted changes" origin/main -- plugins/review-toolkit/skills/shakedown/SKILL.md` → 98: Stop. Name the files. The operator decides. | codebase-derived | fact |
 | D-11 | An `.env` file in the saved stub diff | The diff text in the scratchpad leaves out `.env` files. The comparison uses a hash of the full diff, so a change to an `.env` file is still noticed. Added in build: D-3 saves the diff text, and the skill never reads or copies the content of an `.env` file. | user-delegated | intent |
+| D-12 | Edits that appear after a clean preflight | The run goes on and asks nothing. The edits count as a local stub from then on, so the report and the PR comment name them. Added in build: D-3 notices such edits, and no row says what the run does with them. | user-delegated | intent |
 
 Options weighed:
 
@@ -37,6 +38,7 @@ Options weighed:
 - D-7: (a) only the replaced behavior — a pass through the stub reads like a normal pass; (b) every scenario that uses the stub — almost nothing counts as run. The operator chose (a) because both real runs reported this way.
 - D-8: (a) name it in the first line — a reviewer cannot read the exact stub; (b) add the full diff too — code that must not be committed stays on the PR page; (c) No new mechanism: keep the template — loses the stub at the top of the comment. The operator chose (a) because it is what the ticket asks.
 - D-11: (a) leave `.env` files out of the saved text and compare a hash of the full diff — the report cannot show what changed in an `.env` file; (b) No new mechanism: save the full `git diff HEAD` text, as D-3 says (`docs/plans/second-shift-1418-decisions.md:23`) — the content of an `.env` file is copied to the scratchpad; (c) leave `.env` files out of the comparison too — a changed `.env` file is not noticed. The build chose (a) because it notices each change and copies no `.env` content.
+- D-12: (a) go on and name the edits as a stub — the report can name an edit that the operator did not mean as a stub; (b) ask the stub question again in the middle of the run — a session that cannot ask stops and loses its results. The build chose (a) because the report shows the edits in full.
 
 ## Open Regions
 

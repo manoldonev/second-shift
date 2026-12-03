@@ -92,7 +92,7 @@ Pointers inside the file are paths relative to its repo root. A pointer path tha
 
    A branch tracks the PR head only through its upstream, never through its name alone: a fork's `main` and the base repo's `main` share a name. Read the current branch (`git -C <checkout> branch --show-current`), then its `branch.<name>.remote` and `branch.<name>.merge` (`git -C <checkout> config --get`). The remote is a remote name (resolve it with `git -C <checkout> remote get-url <name>`) or a URL; reduce it to `owner/repo` as in step 2. The branch tracks the PR head when the merge ref is `refs/heads/<headRefName>` and the remote is `<headRepositoryOwner.login>/<headRepository.name>`, or when the merge ref is `refs/pull/<number>/head` and the remote is the PR's repo.
 
-   A local stub is a set of uncommitted edits to tracked files that the operator applied for this run. The operator applies it and removes it. The stub files are the files that `git -C <checkout> diff HEAD --name-only` lists, staged or not.
+   A local stub is a set of uncommitted edits to tracked files that the operator applied for this run. The operator applies it and removes it. The stub files are the files that `git -C <checkout> diff HEAD --name-only` lists, staged or not. A stop for a stale server or a stale build names them: the restart or the build loads them, so the operator first removes each edit that is not a stub.
 
    | Finding | Action |
    | --- | --- |
@@ -103,9 +103,11 @@ Pointers inside the file are paths relative to its repo root. A pointer path tha
    | HEAD is not `headRefOid`: HEAD is an ancestor of the PR head, so the checkout is behind it | Stop: `git -C <checkout> pull`. When the checkout has uncommitted edits, say that git can refuse the pull until the operator removes them. |
    | The process started before HEAD last moved (`ps -o lstart= -p <pid>` against `git -C <checkout> reflog -1 --date=iso HEAD`) or before a stub file was last modified (`stat -f %Sm <checkout>/<file>` on macOS, `stat -c %y <checkout>/<file>` on Linux; a deleted file has no such time, so skip it), and `## Run channels` does not say the server reloads on change | Stop: the server is stale. Name the restart the operator runs. |
    | `## Run channels` names a build-output path whose modification time (`stat -f %m <path>` on macOS, `stat -c %Y <path>` on Linux) is older than the time HEAD last moved in the checkout (the number in `HEAD@{...}` from `git -C <checkout> reflog -1 --date=unix HEAD`), or older than the modification time of a stub file | Stop: the build is stale. Name the build command. A build made before a pull holds the old code even when it is newer than the PR's commits. The path must name a file that every build rewrites. A directory's modification time changes only when an entry is added, removed or renamed, so a build that rewrites its files in place leaves it old. When the path is a directory (`test -d <path>`), name it in preflight and do not run this row. |
-   | The checkout has stub files. Run this row last, after every picked checkout passed all the rows above | Ask the stub question below. After a no, and in a session that cannot ask, stop. Name the files. The operator decides. |
+   | The checkout has stub files. Run this row last, after every picked checkout passed all the rows above | Ask the stub question below. After a no, and in a session that cannot ask, stop. Name the files. The operator decides. Say that the server can already run these edits: after the operator removes them, they build again if the server runs a build, and restart the server. |
 
-   **The stub question.** Show the full diff of each checkout that has stub files: `git -C <checkout> diff HEAD -- . ':(exclude,glob)**/.env*'`. Hard rule 5 applies to it: a credential becomes `<redacted>`, and an `.env` file is named without its content. Name each hunk that edits a line the PR changed. HEAD is the PR head here, so a line number on the old side of the stub diff is the line number on the new side of the PR diff. Ask once, for all the checkouts together, whether the diff is a local stub for this run. After a yes, save two things per checkout in the scratchpad: the output of that diff command, and the hash of the full diff (`git -C <checkout> diff HEAD | git hash-object --stdin`). The hash also covers the `.env` files and prints none of their content.
+   **Save the diff.** After every picked checkout passed all the rows above the last one, and before the stub question, save two things in the scratchpad for each picked checkout, a checkout with no stub files included: the output of `git -C <checkout> diff HEAD -- . ':(exclude,glob)**/.env*'`, and the hash of the full diff (`git -C <checkout> diff HEAD | git hash-object --stdin`). The hash also covers the `.env` files and prints none of their content.
+
+   **The stub question.** Show the saved diff of each checkout that has stub files. Hard rule 5 applies to it: a credential becomes `<redacted>`, and an `.env` file is named without its content. Name each hunk that edits a line the PR changed. HEAD is the PR head here, so a line number on the old side of the stub diff is the line number on the new side of the PR diff. Ask once, for all the checkouts together, whether the diff is a local stub for this run.
 
 5. **Record the SHA tested** for each checkout. If a head moves during the run, say which scenarios ran on which SHA.
 6. Name in preflight each missing pointer path, each absent or refused variable, and each changed `qa-context.md` or pointed file.
@@ -163,7 +165,7 @@ When preflight found no live run (section 2, step 3, the row where no target ans
 - A scenario that cannot run live is never skipped silently: name the spec that covers it, or report that nothing does.
 - Do not write "not verified" for something the access at hand can verify. Verify it.
 - **With a local stub:** a scenario whose expected result is the behavior the stub replaced goes under "Not run live", for example scope enforcement when the scopes are stubbed. Every other scenario runs and counts.
-- **A stub that changes during the run:** before each area of scenarios, and again before the report, compute the hash of the full diff again (section 2, the stub question). When it differs from the last one, save the new diff and its hash. The scenarios that ran since the last comparison ran on an unknown state, and the report says so. A server that does not reload on change, or a build not made again, still runs the earlier stub.
+- **A stub that changes during the run:** before each area of scenarios, and again before the report, compute the hash of the full diff again for each picked checkout (section 2, step 4, "Save the diff"). When it differs from the last one, save the new diff and its hash. The scenarios that ran since the last comparison ran on an unknown state, and the report says so. A server that does not reload on change, or a build not made again, still runs the earlier code. Edits that appear in a checkout that had no stub at preflight count as a local stub from then on, without a question.
 
 ## 6. Test data
 
@@ -181,7 +183,7 @@ When scenarios ran with a local stub, the chat report also has:
 
 - "tested at `<sha>` plus a local stub" in the result line, and the stub diff in full, with hard rule 5 applied as in preflight.
 - Each stub hunk that edits a line the PR changed. The PR line that it replaces counts as not tested.
-- When the stub changed during the run, each version of the diff, and which scenarios ran on which version.
+- When the stub changed during the run, each version of the diff, an empty one included, and which scenarios ran on which version.
 - As its last line, the stubbed files and what the operator does now: remove the stub, build again if the server runs a build, and restart the server. A server that still runs a removed stub passes the next preflight.
 
 Post to the PR only when the operator asks. That request is the approval; do not ask again. Post one comment per PR, on the PR whose code was exercised, in this template:
