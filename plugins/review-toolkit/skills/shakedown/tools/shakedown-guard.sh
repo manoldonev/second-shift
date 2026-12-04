@@ -2,9 +2,9 @@
 # shellcheck disable=SC2016  # the jq programs hold a literal $
 # shakedown-guard.sh — the hooks of the shakedown skill, registered in the skill's own frontmatter.
 #
-# Until the operator answers yes to the Start? dialog, only plain reads run without a question. With or without a yes,
-# a call that holds a form of FORMS is blocked. The list is complete by decision: the skill's rules cover each other
-# way to wipe data, so do not add patterns for it here.
+# Until the operator answers yes to the Start? dialog, a call that starts the app, runs a script or sends a change is
+# blocked. With or without a yes, a call that holds a form of FORMS is blocked. The list is complete by decision: the
+# skill's rules cover each other way to wipe data, so do not add patterns for it here.
 #
 # Usage: shakedown-guard.sh   < hook input JSON
 # Exit 0: no output lets the call through, and a permissionDecision of deny or ask comes as JSON.
@@ -37,7 +37,8 @@ drop(?:database|collection)\s*\(
 EOF
 FORMS="${FORMS//FOLDER/(?:test|tests|__tests__|fixtures|seeds)}"
 
-# The plain reads, one command on each line. A space separates two words, and ARG is a word that is not an option. An
+# The plain reads, one command on each line. Their text can hold a form of CHANGES, or name a script that they do not
+# run, and they stay free. A space separates two words, and ARG is a word that is not an option. An
 # option that a line does not hold can write a file or run a program, so it never makes a plain read.
 IFS= read -r -d '' READS <<'EOF'
 pwd
@@ -72,9 +73,9 @@ gh (?:pr|issue) (?:view|list|diff|checks)(?: -[HLRq]| --(?:json|jq|repo|state|li
 gh api(?: --paginate| --jq| -q| ARG)*
 EOF
 
-# A known change is blocked before the yes. The operator is asked about each other command that is not a plain read.
+# Blocked before the yes, unless the command is a plain read.
 IFS= read -r -d '' CHANGES <<'EOF'
-(?:\A|[\n;&|(`])\s*(?:\w+=\S*\s+)*(?:(?:env|sudo|time|nohup|exec|command|xargs)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
+(?:\A|[\n;&|(`])\s*(?:(?:\w+=\S*|env|sudo|time|timeout\s+\S+|nohup|exec|command|xargs|do|then|else|if|while|until|!|\{)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
 \bcurl\b[^\n]*?\s["']?(?:-[A-Za-z]*[XdFT]|--(?:request|data|json|form|upload-file))
 EOF
 
@@ -117,17 +118,15 @@ say() { # say <deny|ask> <reason>
     '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:$d,permissionDecisionReason:$r}}' || exit 2
   exit 0
 }
-hold() { # hold <deny|ask> <reason>: applies until the yes
+hold() { # blocks the call until the yes
   local approved=""
   [ ! -f "$STATE" ] || approved="$(cat "$STATE")" || exit 2
   case "$approved" in
     yes) exit 0 ;;
     unreadable) say ask "The hook could not read the answer to Start?, so it asks about each change." ;;
   esac
-  say "$1" "$2"
+  say deny "The operator has not answered yes to the test plan. Show the plan and ask Start? first."
 }
-NOT_YET="The operator has not answered yes to the test plan. Show the plan and ask Start? first."
-UNKNOWN="Before the yes to the test plan, this call is not on the list of plain reads."
 
 CWD="$(j '.cwd // ""')"
 SCRATCH="$(j '.scratchpad_dir // ""')"
@@ -229,11 +228,9 @@ case "$TOOL" in
   Bash|Monitor|PowerShell)
     command="$(j '.tool_input.command // ""')"
     kind="$(kind "$command")" || exit 2
-    [ "$TOOL" != PowerShell ] || [ "$kind" != read ] || kind=unknown
     if [ "$kind" = read ]; then check "$command" read; exit 0; fi
     check "$command" run
-    [ "$kind" != change ] || hold deny "$NOT_YET"
-    hold ask "$UNKNOWN" ;;
+    [ "$kind" != change ] || hold ;;
   mcp__*)
     case "$TOOL" in
       *[Bb]rowser*|*[Cc]hrome*|*playwright*|*puppeteer*|*evaluate*|*script*)
@@ -242,8 +239,7 @@ case "$TOOL" in
     esac
     name="${TOOL##*__}"
     [[ "$name" =~ ^(get|read|list|search)(_|[A-Z]) ]] && exit 0
-    case "$name" in *script*|*evaluate*|*run_code*) hold deny "$NOT_YET" ;; esac
-    hold ask "$UNKNOWN" ;;
-  *) hold ask "$UNKNOWN" ;;
+    # A batch holds the names of the tools that it calls.
+    case "$name $(j '[.tool_input.actions[]?.name?] | join(" ")' 2>/dev/null)" in *script*|*evaluate*|*run_code*) hold ;; esac ;;
 esac
 exit 0
