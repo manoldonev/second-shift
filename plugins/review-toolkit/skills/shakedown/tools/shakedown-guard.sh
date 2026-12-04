@@ -75,7 +75,7 @@ EOF
 
 # Blocked before the yes, unless the command is a plain read.
 IFS= read -r -d '' CHANGES <<'EOF'
-(?:\A|[\n;&|(`])\s*(?:(?:\w+=\S*|env|sudo|time|timeout\s+\S+|nohup|exec|command|xargs(?:\s+-\S+(?:\s+\d+)?)*|do|then|else|if|while|until|!|\{)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
+(?:\A|[\n;&|(`])\s*(?:(?:\w+=\S*|env|sudo|time|timeout\s+\S+|nohup|exec|command|xargs(?:\s+-\S+(?:\s+\d+)?)*|do|then|else|if|while|until|!|\{)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|tmux|screen|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
 \bcurl\b[^\n]*?\s["']?(?:-[A-Za-z]*[XdFT]|--(?:request|data|json|form|upload-file))
 EOF
 
@@ -200,14 +200,15 @@ kind() { # kind <command>: read, change or unknown
         and all($commands[]; all(.[]; . != ">") and (map(gsub("[\"\\x27]"; "")) | join("\u0001") as $w | any($reads[]; . as $r | $w | test($r))))
       then "read"
       else
-        # A separator inside a quoted text starts no command, unless the text holds a substitution.
-        ($c | gsub("(?<q>\\\\.|\\x27[^\\x27\n]*\\x27|\"(?:\\\\.|[^\"\\\\\n])*\")"; .q | if test("\\A\".*(?:\\$\\(|`)") then . else gsub("[;&|(`]"; " ") end)) as $t
+        # A separator in the quoted text of one of these commands starts no command. Another program can run its quoted text.
+        ($c | gsub("(?<t>(?<![\\w./-])(?:e?grep|rg|awk|sed|jq|echo|printf|git|gh)(?![\\w-])(?:\\\\.|\\x27[^\\x27\n]*\\x27|\"(?:\\\\.|[^\"\\\\\n`$]|\\$(?!\\())*\"|[^\\\\;&|(`\n\\x27\"])*)"; .t | gsub("[;&|(`]"; " "))) as $t
         | if any($changes | split("\n")[] | select(. != ""); . as $r | $t | test($r)) then "change" else "unknown" end
       end' || exit 2
 }
 
 read_back() { # read_back <command>: true when its only script is the read-back script that qa-context.md declares
-  local dir rest context declared word words script="" pattern="" base
+  local dir rest context declared word words pattern="" base
+  local files=()
   dir="$(jq -nr --arg c "$1" '$c | capture("\\A\\s*cd\\s+(?<d>[\\w@%+=:,./~-]+)\\s*&&").d // ""')"
   rest="$1"; [ -z "$dir" ] || rest="${1#*&&}"
   [[ "$rest" =~ (^|[^[:alnum:]_-])cd[[:space:]] ]] && return 1
@@ -217,14 +218,14 @@ read_back() { # read_back <command>: true when its only script is the read-back 
   declared="$(awk '/^## /{ on = /^## Read-back/ } on && sub(/^(- )?`?Command:[ `]*/, "") { print; exit }' "$context")"
   read -ra words <<<"${declared%%[<\'\"\`\$\{\[]*}"
   for word in ${words[@]+"${words[@]}"}; do
-    [ ! -f "$dir/$word" ] || script="$word"
+    [ ! -f "$dir/$word" ] || files+=("$dir/$word")
     pattern="$pattern${pattern:+ }\\Q$word\\E"
   done
-  [ -n "$script" ] || return 1
+  [ ${#files[@]} -gt 0 ] || return 1
   # The PR under test can change the script or its declaration. Then the script waits for the yes.
   base="$(jq -r '.baseBranch // empty' "$dir/.claude/second-shift.config.json" 2>/dev/null)"
   base="$(git -C "$dir" merge-base HEAD "origin/${base:-HEAD}" 2>/dev/null)" || return 1
-  git -C "$dir" diff --quiet "$base" -- "$context" "$dir/$script" || return 1
+  git -C "$dir" diff --quiet "$base" -- "$context" "${files[@]}" || return 1
   [ "$(READS="$READS$pattern(?: [^\x01]*)*" kind "$1")" = read ]
 }
 

@@ -92,7 +92,7 @@ for c in 'frobnicate --list' 'for n in A B; do printf "%s=" $n; grep -E "^$n=" .
   sh_want allow "$c"
 done
 for c in "lsof -nP -iTCP | awk 'NR==1 || /node|mongo|nginx/'" 'ps aux | awk "/x|node y/"' 'for f in a b; do grep -E "x|node " $f; done'; do sh_want allow "$c"; done
-for c in 'echo "$a"; node x.js; echo "b"' 'echo "$(node x.js)"' "echo 'a'; node x.js; echo 'b'" 'ls | xargs -n 1 node'; do sh_want deny "$c" "$NOT_YET"; done
+for c in 'echo "$a"; node x.js; echo "b"' 'echo "$(node x.js)"' "echo 'a'; node x.js; echo 'b'" 'ls | xargs -n 1 node' "tmux new-session -d 'cd app && npm run start:dev'" "tmux new -d 'npm start'" "ssh box 'cd app && node x.js'" 'grep "$(node x.js)" a' "grep 'a' b; node x.js 'c'"; do sh_want deny "$c" "$NOT_YET"; done
 want allow "a tool that the hook does not know" "$(tool mcp__x__frobnicate '{}')"
 want allow "a browser page" "$(tool mcp__claude-in-chrome__navigate '{"url":"http://localhost:3000","tabId":1}')"
 want allow "a browser batch" "$(tool mcp__claude-in-chrome__browser_batch '{"actions":[{"name":"navigate","input":{"url":"http://localhost:3000"}}]}')"
@@ -110,6 +110,9 @@ echo '// edited' >> "$QA/.claude/qa.js"; sh_want deny "$READ" "$NOT_YET"
 qa_git commit -qam 'the PR changes the script'; sh_want deny "$READ" "$NOT_YET"
 qa_git update-ref refs/remotes/origin/next HEAD; sh_want deny "$READ" "$NOT_YET"
 echo '{"baseBranch":"next"}' > "$QA/.claude/second-shift.config.json"; sh_want allow "$READ"
+echo '{}' > "$QA/conf.json"; sed -i.bak 's|Command: node .claude/qa.js|& conf.json|' "$QA/.claude/second-shift/qa-context.md"; qa_git add .; qa_git commit -qm two-files; qa_git update-ref refs/remotes/origin/next HEAD
+READ='node .claude/qa.js conf.json users find'; sh_want allow "$READ"
+echo '// edited' >> "$QA/.claude/qa.js"; sh_want deny "$READ" "$NOT_YET"
 REPO="$T/repo"
 
 echo "== only an explicit yes to Start? starts the run =="
