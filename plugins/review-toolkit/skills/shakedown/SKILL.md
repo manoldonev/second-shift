@@ -404,6 +404,13 @@ When scenarios ran with a local stub, the chat report also has:
 
 **A finding that reaches a customer** comes right after the result line, also when its cause is in another app or is older than the PR. Such a finding is a wrong amount, lost data, a message to the wrong person, or a result that differs from what the customer accepted. Before the report, trace it to its cause in the code and in the stored records, and say what the customer sees or pays. It is never an inference under "Findings for later tickets".
 
+**Search the tracker before you report a finding,** a defect in this PR included. Use any tracker access that the session has, and only read. Open and closed tickets count.
+
+- Look at the ticket's linked issues, and at the other children of its epic or parent issue.
+- Search the text of the tracker for the words of the finding: the feature, the field, the error text. Never search for customer data.
+- Read a ticket that seems to match before you name it. The finding then gives its key and status, and what the ticket does not cover. With no match, the finding gives the searches that found none. With no tracker access, it says "tracker not searched".
+- A matching ticket never makes a finding less serious, and never removes it from the report.
+
 **Additions to `qa-context.md`.** At the end of the run, print in the chat report the lines that the operator can paste into `qa-context.md`, so that later runs need not ask or search. Write nothing to the file. A session that cannot ask prints them too. They come before the last line that a stop or a local stub requires, and never go into a PR comment. With no additions, print nothing.
 
 - An addition is a value that this run needed, that the file did not have, and that worked in this run. Its source is the prompt, an answer of the operator, or the repo.
@@ -429,7 +436,7 @@ Run against <checkout or target> at `<sha>` <plus a local stub, where it applies
 **Result: <n> of <n> scenarios pass. <No defect found in this PR. | Defects: …>**
 
 ### Reaches a customer
-<only with such a finding: what the customer sees or pays, the cause, and the app that owns it>
+<only with such a finding: what the customer sees or pays, the cause, the app that owns it, and the ticket or the searches that found none>
 
 ### <Area>
 
@@ -441,7 +448,7 @@ Run against <checkout or target> at `<sha>` <plus a local stub, where it applies
 <only if commits followed the run: the defect, the fix, the commit SHA>
 
 ### Findings for later tickets, none a defect here
-- **<finding>.** <evidence>. <which ticket decides it>
+- **<finding>.** <evidence>. <the ticket that covers it, or the searches that found none>
 
 ### Not run live
 - <scenario>: <why>. <the spec that covers it, or "no spec covers it">
