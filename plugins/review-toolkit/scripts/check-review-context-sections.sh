@@ -6,23 +6,30 @@
 # "silent inside the file" gap where a renamed or emptied section silently degrades the
 # reviewer that keys on it.
 #
-# TWO TARGETS. The catalog's optional fourth column names the file a section lives in:
-# review-context.md (the default, which also covers the per-reviewer review-context/<reviewer>.md)
-# or intake-context.md, which /intake-toolkit:intake reads. A heading is checked only against its
-# own file's sections, and a target's sections count toward coverage only when its file is there.
-# A reader that is not a reviewer — the /intake session — is declared in the catalog as a
-# `reader:` token, so the coverage line names it instead of dropping it.
+# THREE TARGETS. The catalog's optional fourth column names the file a section lives in:
+# review-context.md (the default, which also covers the per-reviewer review-context/<reviewer>.md),
+# intake-context.md, which /intake-toolkit:intake reads, or qa-context.md, which
+# /review-toolkit:shakedown reads. A heading is checked only against its own file's sections, and a
+# target's sections count toward coverage only when its file is there. A reader that is not a
+# reviewer — the /intake session — is declared in the catalog as a `reader:` token, so the coverage
+# line names it instead of dropping it.
+#
+# qa-context.md DIFFERS TWICE. Shakedown ignores what stands under a heading it does not know, so an
+# unknown heading there is a finding, not a novel heading. And each of its sections is optional, so
+# they never count toward coverage.
 #
 # SCOPE: H2 headings only (`^## `). H1 title lines (`^# `) are NEVER linted — a repo's
 # per-reviewer files legitimately open with `# <reviewer> — <repo>` — and H3+ headings are
 # section content (subsection structure), not sections. Fenced code lines are never headings.
 #
 # VENUES / MODES (severity by venue — the approved ladder):
-#   (default, no flag)  mid-run posture: alias hits + present-but-empty catalog sections
-#                       print as WARN; novel + missing suppressed (unless --verbose). Exit 0
-#                       ALWAYS — mid-run never blocks on a pre-existing heading.
-#   --preflight         pre-work gate: alias hits + present-but-empty catalog sections are
-#                       ERRORS (non-zero exit); novel headings WARN; missing = coverage INFO.
+#   (default, no flag)  mid-run posture: alias hits + present-but-empty catalog sections + unknown
+#                       qa-context.md headings print as WARN; novel + missing suppressed (unless
+#                       --verbose). Exit 0 ALWAYS — mid-run never blocks on a pre-existing heading.
+#                       /second-shift:doctor shows these lines.
+#   --preflight         pre-work gate: alias hits + present-but-empty catalog sections + unknown
+#                       qa-context.md headings are ERRORS (non-zero exit); novel headings WARN;
+#                       missing = coverage INFO.
 #                       Also prints the one-line coverage summary (exit-neutral).
 #   --report            informational: prints ONLY the one-line coverage summary. Exit 0
 #                       ALWAYS (coverage can never contribute to the exit code — asserted by
@@ -38,7 +45,8 @@
 #   PLUGIN root    = $SECOND_SHIFT_PLUGIN_ROOT  or  $SCRIPT_DIR/..   (catalog = $SCRIPT_DIR/section-catalog.txt)
 #   CONSUMER root  = $1  or  $SECOND_SHIFT_REPO_ROOT  or  dirname(git --git-common-dir)
 #   config         = $SECOND_SHIFT_CONFIG  or  <consumer>/.claude/second-shift.config.json
-# Missing review-context.md, review-context/ dir AND intake-context.md = clean (surface unused).
+# Missing review-context.md, review-context/ dir, intake-context.md AND qa-context.md = clean
+# (surface unused).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -69,10 +77,11 @@ SS_DIR="$CONSUMER_ROOT/.claude/second-shift"
 SHARED="$SS_DIR/review-context.md"
 RC_DIR="$SS_DIR/review-context"
 INTAKE_CTX="$SS_DIR/intake-context.md"
+QA_CTX="$SS_DIR/qa-context.md"
 CONFIG="${SECOND_SHIFT_CONFIG:-$CONSUMER_ROOT/.claude/second-shift.config.json}"
 
 # Surface unused → clean, whatever the mode.
-if [ ! -f "$SHARED" ] && [ ! -d "$RC_DIR" ] && [ ! -f "$INTAKE_CTX" ]; then
+if [ ! -f "$SHARED" ] && [ ! -d "$RC_DIR" ] && [ ! -f "$INTAKE_CTX" ] && [ ! -f "$QA_CTX" ]; then
     if [ "$MODE" = "report" ]; then
         echo "context-coverage: no review-context surface (clean)"
     else
@@ -106,7 +115,7 @@ while IFS='|' read -r c_name c_readers c_status c_file; do
     status="$(trim_ws "$c_status")"
     target="$(trim_ws "$c_file")"; target="${target:-review-context.md}"
     case "$target" in
-        review-context.md|intake-context.md) ;;
+        review-context.md|intake-context.md|qa-context.md) ;;
         *) echo "check-review-context-sections: WARN — unknown file '$target' for section '$name' in catalog" >&2; continue ;;
     esac
     case "$status" in
@@ -206,12 +215,15 @@ intake-context.md	$INTAKE_CTX"
     TARGETS_PRESENT="${TARGETS_PRESENT}intake-context.md
 "
 fi
+[ -f "$QA_CTX" ] && HOMES="$HOMES
+qa-context.md	$QA_CTX"
 
 # Accumulators (newline lists).
 PRESENT=""       # "<target>/<name>" active sections present with non-empty body
 EMPTY_HITS=""    # "name<TAB>file" active names present but empty-bodied
 ALIAS_HITS=""    # "alias<TAB>canonical<TAB>file"
 NOVEL=""         # "heading<TAB>file"
+UNKNOWN_QA=""    # newline list of unknown qa-context.md headings
 
 while IFS='	' read -r target home; do
     [ -z "$home" ] && continue
@@ -231,6 +243,9 @@ while IFS='	' read -r target home; do
 "
         elif is_known "$heading"; then
             :   # recognized-and-intentional — never flagged
+        elif [ "$target" = "qa-context.md" ]; then
+            UNKNOWN_QA="$UNKNOWN_QA$heading
+"
         else
             NOVEL="$NOVEL$heading	$home
 "
@@ -260,6 +275,7 @@ reader_effective() {  # $1 = reader token; true if 'all', a declared non-reviewe
 # repo with no intake-context.md has declared no knowledge source, which degrades nothing.
 coverage_line() {
     local total=0 present_n=0 absent_readers="" degraded=""
+    if [ -z "$TARGETS_PRESENT" ]; then echo "context-coverage: no review-context surface (clean)"; return 0; fi
     while IFS='	' read -r name readers; do
         [ -z "$name" ] && continue
         printf '%s' "$TARGETS_PRESENT" | grep -Fxq "${name%%/*}" || continue
@@ -307,9 +323,18 @@ emit_empty() {
     while IFS='	' read -r name file; do
         [ -z "$name" ] && continue
         local rel="${file#"$CONSUMER_ROOT"/}"
-        local msg="EMPTY-SECTION: \"## $name\" in $rel has an empty/TODO body — a reviewer that keys on it gets nothing (treated as absent). Fill it in or delete the heading."
+        local msg="EMPTY-SECTION: \"## $name\" in $rel has an empty/TODO body — its reader gets nothing (treated as absent). Fill it in or delete the heading."
         if [ "$MODE" = "preflight" ]; then echo "$msg" >&2; RC=1; else echo "check-review-context-sections: WARN — $msg" >&2; fi
     done < <(printf '%s' "$EMPTY_HITS")
+}
+emit_unknown_qa() {
+    local names
+    names="$(printf '%s' "$ACTIVE_NAMES" | sed -n 's|^qa-context\.md/||p' | paste -sd ',' - | sed 's/,/, /g')"
+    while IFS= read -r heading; do
+        [ -z "$heading" ] && continue
+        local msg="UNKNOWN-SECTION: \"## $heading\" in ${QA_CTX#"$CONSUMER_ROOT"/} is not a section that /review-toolkit:shakedown reads, so it ignores the content. Rename the heading to one of: $names. To keep it as a note, list it in .claude/second-shift/.known-sections."
+        if [ "$MODE" = "preflight" ]; then echo "$msg" >&2; RC=1; else echo "check-review-context-sections: WARN — $msg" >&2; fi
+    done < <(printf '%s' "$UNKNOWN_QA")
 }
 emit_novel() {
     while IFS='	' read -r heading file; do
@@ -327,13 +352,15 @@ case "$MODE" in
     preflight)
         emit_alias
         emit_empty
+        emit_unknown_qa
         emit_novel
         coverage_line   # exit-neutral informational line
-        if [ "$RC" -eq 0 ]; then echo "check-review-context-sections: preflight OK (no alias/empty-section blockers)"; fi
+        if [ "$RC" -eq 0 ]; then echo "check-review-context-sections: preflight OK (no alias/empty-section/unknown-section blockers)"; fi
         exit "$RC" ;;
     default)
         emit_alias      # WARN only (RC untouched in non-preflight)
         emit_empty      # WARN only
+        emit_unknown_qa # WARN only
         emit_novel      # suppressed unless --verbose
         [ "$VERBOSE" = "1" ] && coverage_line
         echo "check-review-context-sections: OK (mid-run advisory; use --preflight for the gate, --report for coverage)"

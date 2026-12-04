@@ -440,6 +440,20 @@ case "$ext_rc" in
   *) bad "extension check could not run (rc=$ext_rc): $(tail -1 <<< "$ext_err")" ;;
 esac
 
+# --- 6.65 sections inside the context files (informational, never a FAIL) ------------------
+ctx_lint="${SECOND_SHIFT_REVIEW_TOOLKIT_ROOT:-$rt_path}/scripts/check-review-context-sections.sh"
+if [[ -f "$ctx_lint" ]]; then
+  ctx_rc=0
+  ctx_err="$(bash "$ctx_lint" "$ROOT" 2>&1 >/dev/null)" || ctx_rc=$?
+  if [[ "$ctx_rc" -ne 0 ]]; then
+    warn "the section check of the context files could not run (rc=$ctx_rc): $(tail -1 <<< "$ctx_err")"
+  else
+    while IFS= read -r line; do
+      [[ -n "$line" ]] && warn "${line#check-review-context-sections: WARN — }"
+    done <<< "$ctx_err"
+  fi
+fi
+
 # --- 6.7 is the review status required? (informational, never a FAIL) ----------------------
 # /dev-pipeline:run posts its bound verdict as the `second-shift/review` commit status. Requiring
 # it is the consumer's branch-protection choice (onboard writes no protection), so doctor only

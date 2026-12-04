@@ -13,7 +13,7 @@
 #   readers = effective-registry reviewer names (no plugin: prefix), the sentinel `all`
 #             (every panel reviewer reads it, via review-lead), or a declared reader token.
 #   file    = review-context.md (the default when the column is absent; it covers the
-#             per-reviewer review-context/<reviewer>.md too) | intake-context.md (#1032).
+#             per-reviewer review-context/<reviewer>.md too) | intake-context.md | qa-context.md.
 #
 # DECLARED READER TOKENS. A reader that is not a reviewer is declared on a line of its own,
 #   reader: <token> | <what reads the section>
@@ -54,3 +54,10 @@ reader: intake | the /intake-toolkit:intake session — its Requirements stage d
 Knowledge source | intake | active | intake-context.md
 reader: review-lead | the lane's review session, and the ad hoc review-lead's lead pass — each applies the section's inclusion test and writes the knowledge-base contributions, which the lane's verdict carries in ## Notes
 Knowledge-base contributions | review-lead | active
+reader: shakedown | the /review-toolkit:shakedown session — every section of its file is optional, so none counts toward coverage
+Sources | shakedown | active | qa-context.md
+Targets | shakedown | active | qa-context.md
+Domain coverage | shakedown | active | qa-context.md
+Run channels | shakedown | active | qa-context.md
+Read-back | shakedown | active | qa-context.md
+Test data | shakedown | active | qa-context.md

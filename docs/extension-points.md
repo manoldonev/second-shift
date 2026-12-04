@@ -326,8 +326,13 @@ Upstream restore: <the channel that writes an upstream value back>
   follows is shown in preflight. An interactive run asks before it uses the change; a run that
   cannot ask uses the base branch's version.
 
-No lint reads the headings of this file, and onboarding writes no scaffold for it: copy the
-template above.
+To build or complete this file, ask `/second-shift:onboard` for `qa-context.md`, or copy the template
+above. Onboarding never offers it by itself. At the end of a run, shakedown prints additions for you to
+paste, and writes nothing.
+
+`check-review-context-sections.sh` checks the H2 headings of this file, not the lines under them. An
+unknown heading and an empty section each fail `--preflight`, and `/second-shift:doctor` shows them as
+warnings. A heading listed in `.known-sections` is accepted, but shakedown still ignores its content.
 
 ## Cross-cutting tool contracts
 

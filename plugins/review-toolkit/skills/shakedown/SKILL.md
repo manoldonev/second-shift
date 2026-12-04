@@ -384,6 +384,15 @@ When scenarios ran with a local stub, the chat report also has:
 - When the stub changed during the run, each version of the diff, an empty one included, and which scenarios ran on which version.
 - As its last line, the stubbed files and what the operator does now: remove the stub, build again if the server runs a build, and restart the server. A server that still runs a removed stub passes the next preflight.
 
+**Additions to `qa-context.md`.** At the end of the run, print in the chat report the lines that the operator can paste into `qa-context.md`, so that later runs need not ask or search. Write nothing to the file. A session that cannot ask prints them too. They come before the last line that a stop or a local stub requires, and never go into a PR comment. With no additions, print nothing.
+
+- An addition is a value that this run needed, that the file did not have, and that worked in this run. Its source is the prompt, an answer of the operator, or the repo.
+- It helps later runs too: a run of another PR in the same repo would need it. A route, a parameter or a test row of this PR does not qualify.
+- The organization and the recipients qualify. A permission never does.
+- Write a value that differs per person as `{env:NAME}`, with a name that the checks under "Placeholders" accept, and say what to add to `.env`. Never print a credential.
+- Print one block for each repo's file, and name the file. Put each line under its H2 heading from the six, in the form that the table of sections names.
+- When the checkout is a linked worktree without the file, first compare with the file of the main checkout, the first entry of `git -C <checkout> worktree list`. Print only what that file does not have.
+
 Post to the PR only when the operator asks. That request is the approval; do not ask again. Post with `gh pr comment --body-file`, from a file in the scratchpad. After a `stop`, Claude Code itself asks the operator to confirm that command. Post one comment per PR, on the PR whose code was exercised, in this template:
 
 ```markdown

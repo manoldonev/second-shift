@@ -28,6 +28,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-10 | Which doc text the change makes false | One sentence says that no lint reads this file's headings and that onboarding writes no scaffold for it. run: `grep -n "No lint reads the headings of this file" docs/extension-points.md` → 317 | codebase-derived | fact |
 | D-12 | How onboarding writes a value that differs per person | As `{env:NAME}`, with a note on what to add to `.env`. cited (convention): docs/extension-points.md:20 | codebase-derived | fact |
 | D-11 | Small details of the lint, onboarding and the printed additions | Deferred under OR-1. Owner: the operator. Resolve it in the review of the PR. run: `grep -c "of the file that declares the target is present" plugins/review-toolkit/skills/shakedown/SKILL.md` → 1. From: F-18, F-24, F-27, F-28 | deferred | open |
+| D-13 | Whether shakedown and onboarding say that a new `## Test data` section permits write scenarios on a server with no checkout | No. This replaces that line of the OR-1 default. Added in build: shakedown no longer has that rule, so the note would be false; only the yes to a test plan that names the server permits those writes (`plugins/review-toolkit/skills/shakedown/SKILL.md:179`). | user-delegated | intent |
 
 Options weighed:
 
@@ -40,6 +41,7 @@ Options weighed:
 - D-7: (a) all but permissions — later runs stop asking for the organization and the recipients; (b) permissions too — a permission typed for one test applies to every later run; (c) not organization or recipients — those stay a question in every run. The operator chose (a) because a one-run permission must not become permanent.
 - D-8: (a) no test, the operator checks after the merge — the PR merges before the result is known; (b) a paid model eval — it needs a running test app. The operator chose (a) because the repo does not test skill text.
 - D-9: (a) only setup facts — a few more questions for the admin; (b) everything it finds — the admin must spot a harmful line in a long draft. The operator chose (a) because a wrong cleanup line is later used on a real database.
+- D-13: (a) leave the note out — nothing false is printed; (b) print it as the OR-1 default says — the admin reads about a permission that does not exist.
 
 ## Open Regions
 
