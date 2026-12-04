@@ -283,7 +283,7 @@ Dependency graph: <where the graph of dependent tickets lives>
 - Context recipe: <repo-relative path to a skill of this repo>
 
 ## Read-back
-Command: <repo-relative helper> '<read expression>'
+Command: node <repo-relative script> '<read expression>'
 Upstream: <the upstream system, and how to read it directly>
 Fallback routes: <route> hides <what>
 
@@ -314,6 +314,10 @@ Upstream restore: <the channel that writes an upstream value back>
 - **`Recipients:` lists who may get a message from the app,** such as an email, a signature request or
   an invoice. Each one is an exact address, not a domain. Without this line, the skill asks once, and
   with no answer it sends nothing. Only the skill's text enforces this too.
+- **`Command:` can run before the operator's yes,** so that the skill can look at the test data before it
+  writes the plan. For this, the line must start with `node`, `python`, `ruby`, `bash` or `sh` and the
+  repo-relative path of a `.js`, `.cjs`, `.mjs`, `.py`, `.rb` or `.sh` file. The script must only read: the
+  hooks do not check that.
 - **`Cleanup:` names an action of the app,** never a script that clears data. The skill deletes its
   test rows one at a time, by id.
 - **`Upstream restore:` is not a permission.** The skill writes directly to the upstream system only

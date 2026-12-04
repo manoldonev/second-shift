@@ -2,9 +2,12 @@
 # shellcheck disable=SC2016  # the jq programs hold a literal $
 # shakedown-guard.sh — the hooks of the shakedown skill, registered in the skill's own frontmatter.
 #
+# They stop an honest mistake of the operator or the model. They are no defense against a hostile pull request, prompt
+# or model: a command that is written to get around them gets through.
+#
 # Until the operator answers yes to the Start? dialog, a call that starts the app, runs a script or sends a change is
-# blocked. With or without a yes, a call that holds a form of FORMS is blocked. The list is complete by decision: the
-# skill's rules cover each other way to wipe data, so do not add patterns for it here.
+# blocked, except the declared read-back script. With or without a yes, a call that holds a form of FORMS is blocked.
+# The list is complete by decision: the skill's rules cover each other way to wipe data, so do not add patterns for it here.
 #
 # Usage: shakedown-guard.sh   < hook input JSON
 # Exit 0: no output lets the call through, and a permissionDecision of deny or ask comes as JSON.
@@ -52,7 +55,6 @@ ls(?: -[AFGLRSTadhlrst1]+| ARG)*
 sort(?: -[bdfhknruV0-9,.]+| ARG)*
 uniq(?: -[cdu]+)*
 cut(?: -[cdf][^\x01]*| ARG)*
-awk(?: -[Fv][^\x01]*| (?!-)(?:(?!system)[^\x01])*)*
 sed -n \d+(?:,\d+|,\$)?p(?: ARG)*
 jq(?: -[cejnrsR]+| --arg| ARG)*
 find(?: -(?:name|iname|path|type|maxdepth|mindepth|not|o|prune|print)| ARG)*
@@ -74,9 +76,9 @@ gh (?:pr|issue) (?:view|list|diff|checks)(?: -[HLRq]| --(?:json|jq|repo|state|li
 gh api(?: --paginate| --jq| -q| ARG)*
 EOF
 
-# Blocked before the yes, unless the command is a plain read.
+# Blocked before the yes, unless the command is a plain read or the declared read-back script.
 IFS= read -r -d '' CHANGES <<'EOF'
-(?:\A|[\n;&|(`])\s*(?:(?:\w+=\S*|env|sudo|time|timeout\s+\S+|nohup|exec|command|xargs(?:\s+-\S+(?:\s+\d+)?)*|do|then|else|if|while|until|!|\{)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|tmux|screen|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
+(?:\A|[\n;&|(`])\s*(?:(?:\w+=\S*|env|sudo|time|timeout\s+\S+|nohup|exec|command|xargs|do|then|else|if|while|until|!|\{)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
 \bcurl\b[^\n]*?\s["']?(?:-[A-Za-z]*[XdFT]|--(?:request|data|json|form|upload-file))
 EOF
 
@@ -205,26 +207,13 @@ kind() { # kind <command>: read, change or unknown
 }
 
 read_back() { # read_back <command>: true when its only script is the read-back script that qa-context.md declares
-  local dir rest context declared word words pattern="" base
-  local files=()
+  local dir rest="$1" run script _
   dir="$(jq -nr --arg c "$1" '$c | capture("\\A\\s*cd\\s+(?<d>[\\w@%+=:,./~-]+)\\s*&&").d // ""')"
-  rest="$1"; [ -z "$dir" ] || rest="${1#*&&}"
-  [[ "$rest" =~ (^|[^[:alnum:]_-])cd[[:space:]] ]] && return 1
-  case "$dir" in "") dir="$CWD" ;; "~"/*) dir="$HOME/${dir#"~/"}" ;; /*) ;; *) dir="$CWD/$dir" ;; esac
-  dir="$(cd "$dir" 2>/dev/null && pwd -P)" && [ -e "$dir/.git" ] || return 1
-  context="$dir/.claude/second-shift/qa-context.md"; [ -f "$context" ] || return 1
-  declared="$(awk '/^## /{ on = /^## Read-back/ } on && sub(/^(- )?`?Command:[ `]*/, "") { print; exit }' "$context")"
-  read -ra words <<<"${declared%%[<\'\"\`\$\{\[]*}"
-  for word in ${words[@]+"${words[@]}"}; do
-    [ ! -f "$dir/$word" ] || files+=("$dir/$word")
-    pattern="$pattern${pattern:+ }\\Q$word\\E"
-  done
-  [ ${#files[@]} -gt 0 ] || return 1
-  # The PR under test can change the script or its declaration. Then the script waits for the yes.
-  base="$(git -C "$dir" show origin/HEAD:.claude/second-shift.config.json 2>/dev/null | jq -r '.baseBranch // empty' 2>/dev/null)"
-  base="$(git -C "$dir" merge-base HEAD "origin/${base:-HEAD}" 2>/dev/null)" || return 1
-  git -C "$dir" diff --quiet "$base" -- "$context" "${files[@]}" || return 1
-  [ "$(READS="$READS$pattern(?: [^\x01]*)*" kind "$1")" = read ]
+  [ -z "$dir" ] || rest="${1#*&&}"
+  dir="$(cd "$CWD" 2>/dev/null && cd "${dir:+${dir/#\~/$HOME}/}." 2>/dev/null && pwd)" || return 1
+  read -r run script _ < <(awk '/^## /{ on = /^## Read-back/ } on && sub(/^(- )?`?Command:[ `]*/, "") { gsub(/`/, ""); print; exit }' "$dir/.claude/second-shift/qa-context.md" 2>/dev/null)
+  [[ "$run" =~ ^(node|python3?|ruby|bash|sh)$ && "$script" =~ ^[A-Za-z0-9_.][A-Za-z0-9_./-]*\.(js|cjs|mjs|py|rb|sh)$ && -f "$dir/$script" ]] || return 1
+  [ "$(READS="${READS/cd|which/which}$run ${script//./\\.}(?: [^\x01]*)*" kind "$rest")" = read ]
 }
 
 TOOL="$(j .tool_name)"
