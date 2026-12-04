@@ -18,17 +18,17 @@ bad() { FAIL=$((FAIL + 1)); echo "  FAIL: $1" >&2; }
 T="$(mktemp -d "${TMPDIR:-/tmp}/shakedown-guard-selftest.XXXXXX")" || exit 1
 trap 'rm -rf "$T"' EXIT
 T="$(cd "$T" && pwd -P)"
-export TMPDIR="$T/tmp" HOME="$T"; REPO="$T/repo"; SCR="$T/scratch"
+export TMPDIR="$T/tmp" HOME="$T" CLAUDE_PID=1; REPO="$T/repo"; SCR="$T/scratch"
 mkdir -p "$TMPDIR" "$REPO/src" "$SCR"
 SID=s-1; ROOT_AS="$SKILL_DIR"
 
-registered() { # registered <event> <n>: the nth command line that the frontmatter registers for the event
-  awk -v e="$1" -v n="$2" '
+registered() { # registered <event>: each command line that the frontmatter registers for the event
+  awk -v e="$1" '
     /^---/ { if (++f == 2) exit }
     /^  [A-Za-z]+:$/ { on = ($1 == e ":") }
-    on && /^ +command: / { if (++k == n) { sub(/^ +command: \047/, ""); sub(/\047$/, ""); print } }' "$SKILL_DIR/SKILL.md"
+    on && /^ +command: / { sub(/^ +command: \047/, ""); sub(/\047$/, ""); print }' "$SKILL_DIR/SKILL.md"
 }
-NEW_RUN="$(registered PreToolUse 1)"; PRE="$(registered PreToolUse 2)"; POST="$(registered PostToolUse 1)"; EXPAND="$(registered UserPromptExpansion 1)"
+PRE="$(registered PreToolUse)"; POST="$(registered PostToolUse)"; EXPAND="$(registered UserPromptExpansion)"
 
 call() { # call <command line> <event> <extra-json>: allow, "ask <reason>", "deny <reason>" or "error <code>"
   local out rc
@@ -39,7 +39,11 @@ call() { # call <command line> <event> <extra-json>: allow, "ask <reason>", "den
   elif [ -z "$out" ]; then echo allow
   else jq -r '.hookSpecificOutput | select(.hookEventName == "PreToolUse") | .permissionDecision + " " + .permissionDecisionReason' <<<"$out"; fi
 }
-tool() { call "$PRE" PreToolUse "$(jq -cn --arg t "$1" --argjson i "$2" '{tool_name:$t,tool_input:$i,tool_use_id:"toolu_1"}')"; }
+tool() { # each registered command runs on each call, and the strictest answer counts: it sorts last
+  local c x
+  x="$(jq -cn --arg t "$1" --argjson i "$2" '{tool_name:$t,tool_input:$i,tool_use_id:"toolu_1"}')"
+  while IFS= read -r c; do call "$c" PreToolUse "$x"; done <<<"$PRE" | sort | tail -n 1
+}
 bash_() { tool Bash "$(jq -cn --arg c "$1" '{command:$c,description:"d"}')"; }
 want() { # want <allow|ask|deny|error> <label> <decision> [<phrase in the reason>]
   if [[ "$3" == "$1"* ]] && [[ "$3" == *"${4:-}"* ]]; then ok; else bad "$2: want $1 ${4:-}, got: $3"; fi
@@ -63,6 +67,7 @@ want deny "a browser script" "$(tool mcp__claude-in-chrome__javascript_tool '{"t
 want deny "Monitor runs a command" "$(tool Monitor '{"command":"node x.js","description":"d"}')" "$NOT_YET"
 yes_
 for c in "${CHANGES[@]}" 'frobnicate --list'; do sh_want allow "$c"; done
+want yes "the state file after the changes" "$(cat "$TMPDIR"/second-shift-shakedown-*)"
 want allow "a browser script after the yes" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')"
 answer '{"answers":{"Start?":"stop"}}' >/dev/null
 
@@ -109,10 +114,14 @@ sh_want ask "gh pr comment 7 --body-file $SCR/report.md"
 yes_; call "$EXPAND" UserPromptExpansion '{"expansion_type":"slash_command","command_name":"other"}' >/dev/null; want allow "another command" "$(bash_ "$START")"
 call "$EXPAND" UserPromptExpansion '{"expansion_type":"slash_command","command_name":"review-toolkit:shakedown","command_args":"8"}' >/dev/null
 want deny "the operator starts a new run" "$(bash_ "$START")" "$NOT_YET"
-yes_; tool Skill '{"skill":"review-toolkit:shakedown"}' >/dev/null; want deny "Claude starts a new run" "$(bash_ "$START")" "$NOT_YET"
-yes_; want deny "the first call of a resumed run" "$(call "$NEW_RUN" PreToolUse "$(jq -cn --arg c "$START" '{tool_name:"Bash",tool_input:{command:$c}}')")" "$NOT_YET"
+yes_; want allow "a new yes after the operator starts a new run" "$(bash_ "$START")"
+tool Skill '{"skill":"review-toolkit:shakedown"}' >/dev/null; want deny "Claude starts a new run" "$(bash_ "$START")" "$NOT_YET"
+yes_; want allow "a new yes after Claude starts a new run" "$(bash_ "$START")"
+CLAUDE_PID=2; want deny "the first call of a resumed run" "$(bash_ "$START")" "$NOT_YET"
 want deny "the next call of a resumed run" "$(bash_ "$START")" "$NOT_YET"
-yes_; SID=s-2; want deny "another session" "$(bash_ "$START")" "$NOT_YET"; SID=s-1
+yes_; want allow "a new yes in a resumed run" "$(bash_ "$START")"
+SID=s-2; want deny "another session" "$(bash_ "$START")" "$NOT_YET"; SID=s-1
+unset CLAUDE_PID; yes_; want allow "a yes in a Claude Code version that gives no process id" "$(bash_ "$START")"; export CLAUDE_PID=1
 
 echo "== each form of the fixed list is blocked after the yes: in a command, a script file and a browser script =="
 yes_
@@ -230,7 +239,7 @@ want "error 2" "no jq" "$(call "PATH='$T/bare'; $PRE" PreToolUse '{"tool_name":"
 ROOT_AS="$PLUGIN"; SID=s-3
 want deny "CLAUDE_PLUGIN_ROOT is the plugin, not the skill" "$(bash_ "$START")" "$NOT_YET"
 ROOT_AS="$T/none"
-for c in "$PRE" "$NEW_RUN" "$POST" "$EXPAND"; do want "error 2" "a missing script" "$(call "$c" PreToolUse '{"tool_name":"Bash","tool_input":{"command":"ls"}}')"; done
+for c in "$PRE" "$POST" "$EXPAND"; do want "error 2" "a missing script" "$(call "$c" PreToolUse '{"tool_name":"Bash","tool_input":{"command":"ls"}}')"; done
 if [ "$(grep -c '^ *onFailure: block$' "$SKILL_DIR/SKILL.md")" = "$(grep -c '^ *- type: command$' "$SKILL_DIR/SKILL.md")" ]; then ok; else bad "a registered hook has no onFailure: block"; fi
 
 echo "shakedown-guard-selftest: $PASS passed, $FAIL failed"
