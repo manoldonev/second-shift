@@ -4,6 +4,20 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.7.0
+
+### `review-toolkit` 12.6.0 → 12.7.0
+
+- **fix(review-toolkit): shakedown keeps the yes to Start?** (#1439)
+  shakedown runs the changes of the test plan after you answer yes
+  to `Start?`. Before, its hooks blocked each change even after the yes.
+  Migration: none.
+- **feat(review-toolkit): shakedown accepts a fresh build after a commit, and applies temporary edits** (#1440)
+  `/review-toolkit:shakedown` no longer calls a build or a server stale
+  after a commit that changed no file. After your yes to the exact patch, it can
+  apply a temporary edit to the code, node_modules or .env, and undo it at the end.
+  You do the builds and the restarts. Migration: none.
+
 ## v19.6.0
 
 ### `intake-toolkit` 8.11.0 → 8.12.0
