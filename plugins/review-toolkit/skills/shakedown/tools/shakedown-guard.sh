@@ -187,7 +187,8 @@ check() { # check <text>: blocks the call when the text holds a form, or a scrip
   hit="$({
       printf '%s' "$1"
       while IFS= read -r f; do
-        case "$f" in "") continue ;; "${SCRATCH:-/dev/null}"/*) ;; *.spec.*|*.test.*) continue ;; esac
+        [ -n "$f" ] || continue
+        [[ "$f" == "${SCRATCH:-/dev/null}"/* || "$f" != *.spec.* && "$f" != *.test.* ]] || continue
         printf '\n;\n'; cat "$f"
       done <<<"$files"
     } | jq -Rrs --arg forms "$FORMS" --arg above "$above" '

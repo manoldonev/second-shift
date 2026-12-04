@@ -24,7 +24,7 @@ repo enables `dev-pipeline`, `review-toolkit`, `intake-toolkit`, `audit-toolkit`
 ### review-toolkit
 - Skills: `review-lead`, `mutation-review`, `reviewer-baseline`, `shakedown` (manual QA of a PR against the stack you run) — loaded only when invoked.
 - Agents: the reviewer panel (scope-completeness, security, performance, maintainability, complexity, db, pipeline, a11y, test-coverage, unit-test-mutation, spec, plan reviewers, …) — dispatched only by review runs. The lane's review is one session that dispatches none of them, except a design-fidelity reviewer on a record with design frames; `/review-toolkit:review-lead` dispatches the panel when you run it yourself.
-- Hooks: two PreToolUse gates on `git commit` commands — reviewer-reference drift check and model-tier lockstep check. `shakedown` has hooks of its own. From its start until the session ends or you type `/clear`, they check every tool call: they hold back changes until you approve the test plan, and they block a fixed list of commands and scripts that wipe data.
+- Hooks: two PreToolUse gates on `git commit` commands — reviewer-reference drift check and model-tier lockstep check. `shakedown` has hooks of its own. From its start until you answer yes to `Is the test run over?`, the session ends, or you type `/clear`, they check every tool call: they hold back changes until you approve the test plan, and they block a fixed list of commands and scripts that wipe data.
 
 ### intake-toolkit
 - Skills: `intake` (the only way into intake — its stages are supporting files only it reads), `plan-interview` (plan-mode Decision Ledger), `grill-me`, `interviewing-baseline` — loaded only when invoked.
