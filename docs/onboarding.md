@@ -158,8 +158,8 @@ running without context.
 ## Verify
 
 `/second-shift:doctor` checks the installed plugins against the lockfile, the settings pin, the
-config, and extension file names under `.claude/second-shift/`. Every FAIL prints its fix, and the
-exit code is the FAIL count. Run it after cloning, after upgrades, and whenever the toolkit seems
+config, and extension file names under `.claude/second-shift/`. It warns about headings in the context
+files there that their readers miss. Every FAIL prints its fix, and the exit code is the FAIL count. Run it after cloning, after upgrades, and whenever the toolkit seems
 missing.
 
 Rolling out to the rest of the team, upgrades and rollback: [`team-rollout.md`](team-rollout.md).

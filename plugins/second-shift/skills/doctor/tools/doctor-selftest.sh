@@ -346,6 +346,27 @@ ccout2="$(env "${ccenv[@]}" SECOND_SHIFT_REVIEW_TOOLKIT_ROOT="" bash "$DOCTOR" -
 grep -q "review-toolkit not resolved" <<< "$ccout2" && check "context-coverage unresolved -> fallback line" 0 \
   || { check "context-coverage unresolved -> fallback line" 1; echo "$ccout2" | grep -A2 'context coverage' | sed 's/^/      /'; }
 
+# --- sections inside the context files -------------------------------------------------------
+# Warnings in a normal run, and exit 0. An extra heading is allowed in review-context.md and
+# intake-context.md, so it stays silent there.
+mkdir -p "$TMP/ctx-sections/.claude/second-shift"
+printf '# Review context\n\n## Maturity calibration (MVP stage)\nPre-auth MVP.\n\n## House rules\nOurs.\n' > "$TMP/ctx-sections/.claude/second-shift/review-context.md"
+printf '# Intake context\n\n## Knowledge source\n\n## Contacts\nOurs.\n' > "$TMP/ctx-sections/.claude/second-shift/intake-context.md"
+printf '# QA context\n\n## Test Data\nOrganization: northwind-test\n' > "$TMP/ctx-sections/.claude/second-shift/qa-context.md"
+for want in 'WARN  ALIAS: "## Maturity calibration (MVP stage)" in .claude/second-shift/review-context.md' \
+            'WARN  EMPTY-SECTION: "## Knowledge source" in .claude/second-shift/intake-context.md' \
+            'WARN  UNKNOWN-SECTION: "## Test Data" in .claude/second-shift/qa-context.md'; do
+  SECOND_SHIFT_REVIEW_TOOLKIT_ROOT="$RT_REAL" \
+  scenario ctx-sections   plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "$want"
+done
+if grep -qE 'House rules|Contacts' <<< "$LAST_OUT"; then check "an extra heading in the other two files stays silent" 1
+else check "an extra heading in the other two files stays silent" 0; fi
+# A lint that dies is named, and still does not fail doctor.
+mkdir -p "$TMP/rt-broken/scripts"
+printf '#!/usr/bin/env bash\necho "catalog not found" >&2; exit 2\n' > "$TMP/rt-broken/scripts/check-review-context-sections.sh"
+SECOND_SHIFT_REVIEW_TOOLKIT_ROOT="$TMP/rt-broken" \
+scenario ctx-lint-broken  plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "WARN  the section check of the context files could not run (rc=2): catalog not found"
+
 # --- is the second-shift/review status required? (#915 D-9) — informational in every arm ---------
 # The fake answers `repo view`, then the classic branch read and the rulesets read with whatever
 # $GH_CLASSIC / $GH_RULES hold; a value of FAIL makes that read fail (no admin, offline mid-run).

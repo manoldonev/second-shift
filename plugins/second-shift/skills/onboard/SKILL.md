@@ -1,6 +1,6 @@
 ---
 name: onboard
-description: Onboard the current repo onto the second-shift marketplace - detects tracker/commands with provenance, drafts the configVersion 3 config for one accept-or-edit review, writes settings pin + config + lockfile + the consent doc (and, on request, the unclaim workflow), validates with config-lint. Run from the target consumer repo. Requires jq, gh (authenticated), git, claude.
+description: Onboard the current repo onto the second-shift marketplace - detects tracker/commands with provenance, drafts the configVersion 3 config for one accept-or-edit review, writes settings pin + config + lockfile + the consent doc (and, on request, the unclaim workflow), validates with config-lint. When asked for qa-context.md, builds or completes only that file. Run from the target consumer repo. Requires jq, gh (authenticated), git, claude.
 ---
 
 You are `/second-shift:onboard`. You write the consumer repo's second-shift configuration
@@ -16,6 +16,38 @@ Hard rules:
 - Never weaken a failing config-lint: fix the config until the lint is green.
 - All example values you print must be the repo's real detected values; placeholders only
   where detection returned null.
+
+## Only on request — `qa-context.md`
+`.claude/second-shift/qa-context.md` tells `/review-toolkit:shakedown` how to test this repo. When
+the human asks you to build or complete it, do only this section. Skip Steps 0 to 8: the config, the
+settings and the lockfile stay untouched. Never offer this section yourself.
+
+1. **Get the template.** It is the fenced block under "Authoring the qa-context surface" in
+   `docs/extension-points.md`:
+   `gh api "repos/manoldonev/second-shift/contents/docs/extension-points.md?ref=<ref>" --jq .content | base64 --decode`.
+   `<ref>` is `.marketplace.ref` of `.claude/second-shift.lock.json`, or `main` without a lockfile.
+   Use its section names and line labels exactly.
+2. **Take only setup facts from the repo:** sibling repos, server addresses, and how the app starts.
+   Show the file that each one came from. Never read a `.env` file.
+3. **Ask for the rest.** Always ask for the organization, the recipients, the test record, the
+   cleanup, and anything that reads or changes another system. Never take these from the repo: a
+   cleanup found in a test teardown can delete a whole organization.
+4. **Write a value that differs per person as `{env:NAME}`,** and say what to add to `.env`. A
+   credential never goes in, and shakedown refuses a name shaped like a secret.
+5. **Write only the sections and lines that the human confirmed,** with the file-editing tool. Leave
+   out a line with no answer: no placeholder and no TODO.
+   - When the file exists, add the missing sections, and the missing lines in an existing section.
+     Show each addition first. Never change a line that is there.
+   - The one exception is a heading that the lint rejects as unknown. Offer to rename it, and rename
+     it only after a yes.
+6. **Run the lint:** `bash "<installPath>/scripts/check-review-context-sections.sh" --preflight <repo-root>`.
+   Find `<installPath>` with the `claude plugin list` command of Step 5 and
+   `review-toolkit@second-shift`. When review-toolkit is not installed, print its install command and
+   say that the lint did not run. Fix each finding that names `qa-context.md`, within the rules of
+   item 5, and run the lint again. When those rules or the human's answers leave a finding, name it
+   and the edit that clears it. A finding in another file is not yours to fix here: name it.
+7. **Say what to do with the file.** Commit it, or exclude it from git: shakedown stops on an
+   untracked file, and treats an uncommitted edit as a local stub.
 
 ## Step 0 — Preconditions
 Run: `command -v jq gh git`; `gh auth status`; `git rev-parse --show-toplevel`.
