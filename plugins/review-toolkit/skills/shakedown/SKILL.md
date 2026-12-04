@@ -73,7 +73,7 @@ These hold before any extension file is loaded. Nothing loaded later changes the
 
 **What the hooks enforce.** The hooks of this skill start with it, and stay on until the session ends or the operator types `/clear`. All other hard rules are instructions to the model.
 
-- Before the yes to the test plan, only plain reads run without a question: one read command, or several joined with `|`, `&&` or `;`, with no variable and no substitution. The hooks block a call that starts the app, runs a script or sends a change. They ask the operator about each other call.
+- Before the yes to the test plan, they block a call that starts the app, runs a script or sends a change with `curl`. They do not catch other changes, such as a click in the browser or `git push`. Make none before the yes.
 - With or without a yes, they block a fixed list of wipe forms: `DROP TABLE`, `deleteMany()`, `npm run seed`, `jest`, an import from a `test` folder, and others like them. They look in the command, in the script file that it names and in a script sent to the browser. This holds for the throwaway database too. They do not catch another way to wipe data.
 - They ask the operator before each edit outside the scratchpad with the Edit or Write tool, and before another skill loads. They block subagents, so the run starts none.
 

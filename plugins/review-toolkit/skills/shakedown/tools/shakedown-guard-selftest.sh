@@ -60,14 +60,17 @@ START='npm run start:dev'
 echo 'await app.get(Bookings).archive(id)' > "$SCR/run.mjs"
 
 echo "== the same changes: blocked before the yes, free after it =="
-CHANGES=("$START" "node $SCR/run.mjs" './boot.sh' "$SCR/boot.py" 'FOO=1 yarn dev' 'docker compose up -d' "bash -c 'git status'" 'git status && node x.js' 'ls | xargs node'
+CHANGES=("$START" "node $SCR/run.mjs" './boot.sh' "$SCR/boot.py" 'FOO=1 yarn dev' 'docker compose up -d' "bash -c 'git status'" 'git status && node x.js' 'ls | xargs node' 'timeout 120 node x.js' 'for f in a b; do python3 $f; done' 'if true; then A=1 npm start; fi' 'env A=1 node x.js'
   'curl -X POST http://localhost:3000/api/bookings' "curl -sd '{}' http://localhost:3000/api" 'curl -sSXDELETE localhost:3000/api/1' 'psql -c "select 1"' 'rm -rf src')
 for c in "${CHANGES[@]}"; do sh_want deny "$c" "$NOT_YET"; done
 want deny "a browser script" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')" "$NOT_YET"
+BATCH='{"actions":[{"name":"navigate","input":{"url":"http://localhost"}},{"name":"javascript_tool","input":{"text":"fetch(1)"}}]}'
+want deny "a script in a browser batch" "$(tool mcp__claude-in-chrome__browser_batch "$BATCH")" "$NOT_YET"
 want deny "Monitor runs a command" "$(tool Monitor '{"command":"node x.js","description":"d"}')" "$NOT_YET"
 yes_
 for c in "${CHANGES[@]}" 'frobnicate --list'; do sh_want allow "$c"; done
 want yes "the state file after the changes" "$(cat "$TMPDIR"/second-shift-shakedown-*)"
+want allow "a script in a browser batch after the yes" "$(tool mcp__claude-in-chrome__browser_batch "$BATCH")"
 want allow "a browser script after the yes" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')"
 answer '{"answers":{"Start?":"stop"}}' >/dev/null
 
@@ -84,14 +87,13 @@ done
 want allow "Read" "$(tool Read '{"file_path":"/x"}')"
 want allow "a browser read" "$(tool mcp__claude-in-chrome__get_page_text '{"tabId":1}')"
 
-echo "== before the yes: the operator is asked about anything that is not a plain read =="
-for c in 'frobnicate --list' 'cat a > src/a.ts' "cat a > $SCR/../a" 'cat a >> src/a.ts' 'cat $F' 'cat `x`' 'echo "$(x)"' 'cat <(x)' 'sort -o a b' 'uniq a b' 'find . -delete' 'find . -exec rm {} +' \
-  'git diff --output=a' 'git grep -O x' 'git -c core.pager=x log' 'git branch x' 'git branch -D x' 'git config a b' 'git fetch --upload-pack=x origin' 'git fetch origin main:main' 'git reflog expire' 'git commit -m x' \
-  "sed -n 'w x' a" "rg --pre x y" 'curl -o a http://localhost' "curl -w '%output{a}' http://localhost" 'curl $OPTS http://localhost' 'gh api graphql --input a' 'gh pr comment 7 --body-file a' 'cat a &'; do
-  sh_want ask "$c" 'plain reads'
+echo "== before the yes: any other command is free =="
+for c in 'frobnicate --list' 'for n in A B; do printf "%s=" $n; grep -E "^$n=" .env | tail -n 1; done' 'for p in $(lsof -ti :3000); do ps -o lstart= -p $p; done' 'cat $F' 'git commit -m x'; do
+  sh_want allow "$c"
 done
-want ask "a tool that the hook does not know" "$(tool mcp__x__frobnicate '{}')"
-want ask "PowerShell" "$(tool PowerShell '{"command":"cat a"}')"
+want allow "a tool that the hook does not know" "$(tool mcp__x__frobnicate '{}')"
+want allow "a browser page" "$(tool mcp__claude-in-chrome__navigate '{"url":"http://localhost:3000","tabId":1}')"
+want allow "a browser batch" "$(tool mcp__claude-in-chrome__browser_batch '{"actions":[{"name":"navigate","input":{"url":"http://localhost:3000"}}]}')"
 
 echo "== only an explicit yes to Start? starts the run =="
 for r in '{"answers":{"Start?":"stop"}}' '{"answers":{"Start?":"yes but not the emails"}}' '{"answers":{}}' '{"answers":{},"response":"yes"}' \
@@ -110,7 +112,6 @@ want deny "two questions in the Start? dialog" "$(tool AskUserQuestion '{"questi
 echo "== a yes ends with the run =="
 yes_; ask_start >/dev/null; want deny "a later Start? that the operator closes" "$(bash_ "$START")" "$NOT_YET"
 yes_; answer '{"answers":{"Go on?":"stop"}}' 'Go on?' >/dev/null; want deny "a stop to a later question" "$(bash_ "$START")" "$NOT_YET"
-sh_want ask "gh pr comment 7 --body-file $SCR/report.md"
 yes_; call "$EXPAND" UserPromptExpansion '{"expansion_type":"slash_command","command_name":"other"}' >/dev/null; want allow "another command" "$(bash_ "$START")"
 call "$EXPAND" UserPromptExpansion '{"expansion_type":"slash_command","command_name":"review-toolkit:shakedown","command_args":"8"}' >/dev/null
 want deny "the operator starts a new run" "$(bash_ "$START")" "$NOT_YET"
