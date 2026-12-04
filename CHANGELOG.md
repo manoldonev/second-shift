@@ -4,6 +4,95 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.6.0
+
+### `intake-toolkit` 8.11.0 → 8.12.0
+
+- **feat(intake-toolkit): intake asks about the ticket's architecture and what a retry gets after each failure** (#1431)
+  intake asks about four kinds of architecture that a ticket states
+  (what starts the work, sync or async, which process runs it, one route that
+  does two jobs), even when an ADR or the ticket says it is decided. The
+  contract row of a route that calls an external system or takes a claim or
+  lease states what a retry gets after each failure, and intake asks about a
+  status that invites a retry which is then refused.
+  Migration: none.
+
+### `review-toolkit` 12.5.0 → 12.6.0
+
+- **feat(review-toolkit): shakedown runs on a checkout with a confirmed local stub** (#1420)
+  /review-toolkit:shakedown shows the uncommitted edits of a checkout
+  under test and asks once whether they are a local stub for the run. After a
+  yes the run goes on, and the report and the PR comment name the stub. An
+  untracked file still stops the run, and so does a session that cannot ask.
+  Migration: none.
+- **feat(review-toolkit): shakedown reaches a state that depends on time through the app's own code** (#1421)
+  /review-toolkit:shakedown can test a state that depends on time,
+  such as an expired lease, when qa-context.md declares an in-process boot.
+  Its report lists each leftover test row with its id.
+  Migration: none.
+- **feat(review-toolkit): shakedown takes what it needs from the prompt, qa-context.md, then the repo** (#1424)
+  /review-toolkit:shakedown no longer needs qa-context.md to boot the
+  app in process, read stored records back, or run when no server is up. It
+  takes free text in the prompt, and it runs old-record scenarios on a throwaway
+  database when the repo's tests already use one. A boot that qa-context.md
+  declares must now start no consumer on a shared queue and no scheduler, and
+  create no database index.
+  Migration: none.
+  shakedown finds the code that serves a typed start URL, and checks
+  that an in-process boot uses the running server's database before it writes.
+  Migration: none.
+  shakedown checks the checkout behind a local proxy, tells the app
+  from another program on its port, and reports no false defect for an index
+  that the PR adds and the database does not have yet.
+  Migration: none.
+  shakedown tests a backend that it can reach only through a frontend's
+  dev server, and no longer tests another program that holds the port of a typed
+  local start URL.
+  Migration: none.
+- **feat(review-toolkit): shakedown shows a plain-language test plan and waits for approval** (#1432)
+  /review-toolkit:shakedown shows a test plan in plain language and
+  waits for your yes before it changes anything. Hooks hold back changes until
+  then, and block a fixed list of commands and scripts that wipe data.
+  Migration: `Cleanup:` in qa-context.md names an app action that deletes one
+  row, not a script. `Upstream restore:` and the operator's prompt no longer
+  permit direct writes to another system; the yes to the plan does.
+- **feat(review-toolkit): shakedown tests a PR together with another repo's app** (#1433)
+  /review-toolkit:shakedown can test a PR whose caller or callee is
+  another repo's app. It can replace a service with a fake, read a second app's
+  database and stored files, and it names the branch and the age of each
+  sibling app. A PR that only mentions the ticket no longer counts as its PR.
+  Migration: none.
+- **feat(review-toolkit): shakedown uses one test organization and messages only allowed recipients** (#1434)
+  /review-toolkit:shakedown reads and writes the data of one test
+  organization, and sends messages only to addresses that you allow. Declare
+  both on the `Organization:` and `Recipients:` lines under `## Test data` in
+  qa-context.md, or type them in the prompt. Otherwise the run asks once.
+  Migration: none.
+- **feat(review-toolkit,second-shift): qa-context.md gets a lint and a guided setup** (#1435)
+  the section lint checks the headings of qa-context.md, and
+  /second-shift:doctor warns about old, empty or unknown headings in the context
+  files. Ask /second-shift:onboard for qa-context.md to build or complete that
+  file. /review-toolkit:shakedown ends its report with lines to paste into it.
+  Migration: none. A heading in qa-context.md that is not one of the six sections
+  now fails the lint's --preflight; rename it or list it in .known-sections.
+
+### `second-shift` 14.2.0 → 14.3.0
+
+- **feat(review-toolkit): shakedown shows a plain-language test plan and waits for approval** (#1432)
+  /review-toolkit:shakedown shows a test plan in plain language and
+  waits for your yes before it changes anything. Hooks hold back changes until
+  then, and block a fixed list of commands and scripts that wipe data.
+  Migration: `Cleanup:` in qa-context.md names an app action that deletes one
+  row, not a script. `Upstream restore:` and the operator's prompt no longer
+  permit direct writes to another system; the yes to the plan does.
+- **feat(review-toolkit,second-shift): qa-context.md gets a lint and a guided setup** (#1435)
+  the section lint checks the headings of qa-context.md, and
+  /second-shift:doctor warns about old, empty or unknown headings in the context
+  files. Ask /second-shift:onboard for qa-context.md to build or complete that
+  file. /review-toolkit:shakedown ends its report with lines to paste into it.
+  Migration: none. A heading in qa-context.md that is not one of the six sections
+  now fails the lint's --preflight; rename it or list it in .known-sections.
+
 ## v19.5.0
 
 ### `dev-pipeline` 19.3.0 → 19.3.1
