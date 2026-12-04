@@ -34,6 +34,8 @@ The hooks do not catch another way to wipe data. They also do not catch:
 - a file that a command changes, instead of the edit tool, after your yes
 - anything after a `/resume`, until the skill starts again
 
+No hook keeps a run inside your test organization, and no hook checks who gets a message. Only the skill's text holds these two rules. The test plan names the organization and each address, so check them before you say yes.
+
 A hook that fails or runs out of time blocks the action. Claude Code before 2.1.295 ignores the setting for this, so there a hook that runs out of time lets the action through.
 
 ## Retention

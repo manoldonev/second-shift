@@ -288,6 +288,8 @@ Upstream: <the upstream system, and how to read it directly>
 Fallback routes: <route> hides <what>
 
 ## Test data
+Organization: <the id of the test organization, as this repo's app uses it | none>
+Recipients: <address>, {env:QA_RECIPIENT_EMAIL}
 Seed record: {env:<NAME>}
 Cleanup: <the app action that deletes one test row, by id>
 Cannot clean: <states the app refuses to clean up>
@@ -305,6 +307,13 @@ Upstream restore: <the channel that writes an upstream value back>
   (`*_PASS`, `*_PW`, `*_KEY` and `*_TOKEN` included) and a URL value with credentials in it. Credentials
   are read only by your own helper, or by an app's own config when the skill boots the app or opens a
   read-only connection to a second app.
+- **`Organization:` names the one test organization** that a run reads and writes, in every app that
+  it touches. Write `none` for an app without organizations. Without this line, the skill asks once.
+  Only the skill's text keeps a run inside that organization, and nothing blocks a wrong one. The test
+  plan names the organization, so check it before you say yes.
+- **`Recipients:` lists who may get a message from the app,** such as an email, a signature request or
+  an invoice. Each one is an exact address, not a domain. Without this line, the skill asks once, and
+  with no answer it sends nothing. Only the skill's text enforces this too.
 - **`Cleanup:` names an action of the app,** never a script that clears data. The skill deletes its
   test rows one at a time, by id.
 - **`Upstream restore:` is not a permission.** The skill writes directly to the upstream system only

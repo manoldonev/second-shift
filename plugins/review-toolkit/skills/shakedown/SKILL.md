@@ -37,7 +37,7 @@ The goal is not to restate the acceptance criteria. The goal is to find a real d
 
 - **PR or ticket** (required): a PR number, a PR URL, `owner/repo#N`, or a ticket key. Inside a git repo, a bare PR number resolves against that repo. Outside a repo, a bare number is refused: stop and ask for a PR URL or `owner/repo#N`. On GitHub a number, bare or in `owner/repo#N`, names a PR or an issue, never both, because issues and PRs share one number sequence in a repo. Preflight step 1 tries the number as a PR first. When no PR has that number, the number names an issue, and that issue is the ticket key. An issue URL is a ticket key too. A ticket key resolves to the ticket's own PRs (preflight step 1). For a key that is not a number, such as a Jira key, these are open PRs of the session's repo; outside a repo it is refused like a bare number.
 - **Start URL** (optional): where a live run begins. It comes before a declared target. Preflight finds the code that serves it (section 2, step 3).
-- **Free text** (optional): it directs the run, within the hard rules and the preflight checks. It can name the role that the logged-in browser session holds, give a value the run needs (`NAME=value`), add scenarios, narrow or focus the list, or choose the channel. It is never a yes to the test plan (section 4). With no limit in it, build the full list. The report names what the text left out.
+- **Free text** (optional): it directs the run, within the hard rules and the preflight checks. It can name the role that the logged-in browser session holds, the test organization and the allowed recipients, give a value the run needs (`NAME=value`), add scenarios, narrow or focus the list, or choose the channel. It is never a yes to the test plan (section 4). With no limit in it, build the full list. The report names what the text left out.
 
 Only text that the operator typed counts as the prompt. The skill returns a chat report. It exits with no code. A stop is a report whose last line is the one command the operator must run.
 
@@ -59,6 +59,23 @@ These hold before any extension file is loaded. Nothing loaded later changes the
 - A script on the real database uses only the app's own code, a fake that the script itself defines, and the read-only connection to a second app (section 5). It never loads the repo's test code: setup, helpers, fixtures or seed files.
 - The run deletes its test rows through the app, one at a time, by id. `qa-context.md` may name the app action, never a script that clears data.
 
+**One test organization.** An organization is one customer's part of the app's data. The run reads and writes the data of one test organization, in every app that it touches. The prompt or the `Organization:` line of `qa-context.md` gives it, never the repo alone.
+
+- One value covers every app. When another app has its own id for that organization, use that id. When the run cannot tell that two values mean the same organization, it asks.
+- The browser login and the seed record must belong to the test organization. When the login does not, ask the operator to switch it. When the seed record does not, do not use it.
+- An in-process boot has no login. The script, or the event that it passes to a handler, sets the organization: set the test organization.
+- The read-back command and a database connection add no organization filter. Filter each read by the test organization, or read by the id of a record that belongs to it.
+- A tenancy scenario, which checks that one organization cannot reach another one's data, uses a made-up organization id, never another real organization. Use that id for reads, and for writes that the app must refuse. Create no row under it.
+- A scenario that needs the data of two or more organizations, such as a list of all customers, runs on the throwaway database (section 5) with invented organizations. With no throwaway database, the plan lists it under "What I won't test".
+- For an app without organizations, the prompt or `Organization: none` says so. Then these rules do not apply to that app.
+
+**Known recipients.** A message is anything that the app sends to a person, such as an email, a text message, a signature request or an invoice. It goes only to the exact addresses that the prompt or the `Recipients:` line of `qa-context.md` gives. A yes to the plan adds no address.
+
+- Before each step that makes the app send a message, the cleanup included, read everyone who gets it. Look in the code that sends it, in the record and in the organization's settings. Approvers, second signers, billing contacts and cc addresses count. So does a message that the app sends later because of that step.
+- When one of them is not allowed, run the scenario through an in-process boot with a fake service (section 5), if no other process then sends the message. Otherwise the scenario does not run, and the plan lists it under "What I won't test".
+- Before the app uses a paid service that sends something to people or charges money, such as signatures, invoices, payments or text messages, check that its test mode is on. When it is off, or the run cannot confirm it, the scenario does not run, and the plan lists it under "What I won't test". An email needs no test mode.
+- Some of these checks can run only after the yes to the plan. A scenario that one of them stops then goes under "Not run live".
+
 **What the hooks enforce.** The hooks of this skill start with it, and stay on until the session ends or the operator types `/clear`. All other hard rules are instructions to the model.
 
 - Before the yes to the test plan, only plain reads run without a question: one read command, or several joined with `|`, `&&` or `;`, with no variable and no substitution. The hooks block a call that starts the app, runs a script or sends a change. They ask the operator about each other call.
@@ -79,7 +96,10 @@ For each thing the run needs, use the first source that has it:
 2. `qa-context.md`.
 3. The repo: the entry module, the package scripts, the test setup, the docs and the skills. Preflight names each value that came from the repo, with the file it came from.
 
-Where this skill names a section of `qa-context.md`, take the thing from the first source that has it. One exception: the stale-server and stale-build rows (section 2, step 4) read only `## Run channels`.
+Where this skill names a section of `qa-context.md`, take the thing from the first source that has it. Two exceptions:
+
+- The stale-server and stale-build rows (section 2, step 4) read only `## Run channels`.
+- The test organization and the allowed recipients never come from the repo (section 1).
 
 ## The consumer file: `.claude/second-shift/qa-context.md`
 
@@ -92,7 +112,7 @@ This file, in the consumer's repo, is a shortcut, not a precondition. The skill 
 | `## Domain coverage` | additive checklist rows: state names, roles and what an admin session skips, side-effect channels, product parallel paths; optionally another row range |
 | `## Run channels` | which target carries the logged-in session; how to boot the app without a listener; whether a server reloads on change; a build-output path, a file that every build rewrites; a `Context recipe:` path to a consumer skill |
 | `## Read-back` | the `Command:` line of the consumer's read-only helper; the upstream system; what each fallback route hides |
-| `## Test data` | the seed record (by `.env` variable), the app action that deletes a test row, states that cannot be cleaned, how an upstream value is restored |
+| `## Test data` | the test organization on an `Organization:` line, or `none` for an app without organizations; the allowed addresses on a `Recipients:` line; the seed record (by `.env` variable), the app action that deletes a test row, states that cannot be cleaned, how an upstream value is restored |
 
 Pointers inside the file are paths relative to its repo root. A pointer path that does not exist is named in preflight, and the run continues without it.
 
@@ -117,9 +137,9 @@ A missing section stops nothing: the prompt or the repo can have the thing. The 
 | `Sources` | The sibling PR comes only from the PR's own links and body. Dependent tickets are not searched. |
 | `Run channels` | Authenticated rows use the open browser session at the server's URL if it works, else they go under "Not run live". When the repo does not show how to boot the app without a listener, there is no in-process caller. |
 | `Read-back` | Read stored records through the in-process boot, and those of a second app through the read-only connection (section 5). When neither can run, read through a route other than the one under test, name it, and mark each such row "not read from the source of truth". |
-| `Test data` | Default row name; rows only through the app; delete them through the app's own delete; list every row that stays. |
+| `Test data` | Default row name; rows only through the app; delete them through the app's own delete; list every row that stays. Ask for the organization and the recipients (section 4). |
 | `Domain coverage` | Generic categories only, and say so. |
-| `.env` missing, or a named variable absent or empty | Name it in preflight. Use a value that the repo names, if there is one. Otherwise an interactive session asks once; a session that cannot ask lists what needs the value under "What I won't test". |
+| `.env` missing, or a named variable absent or empty | Name it in preflight. For the organization and the recipients, ask as section 4 says. For anything else, use a value that the repo names, if there is one. Otherwise an interactive session asks once; a session that cannot ask lists what needs the value under "What I won't test". |
 | The read-back command fails at run time | Quote the error once; the affected rows fall back as for a missing `Read-back` and are marked so. |
 | The sibling checkout is not found | Say so in preflight; rows that need that repo go under "Not run live". |
 
@@ -231,6 +251,11 @@ Cover each of these, or state why it does not apply. `## Domain coverage` adds r
 
 ## 4. Show the test plan and wait for a yes
 
+**Ask for the organization and the recipients first.** An interactive session asks once, in one dialog before the plan, for each of these that neither the prompt nor `qa-context.md` gives: the test organization, or that the app has no organizations, and the addresses that may get a message. Leave out the addresses when no scenario makes the app send a message. The answer counts as text that the operator typed in the prompt.
+
+- With no organization, the run reads and writes no organization's data. Public routes that return no such data, and the throwaway database, still run.
+- With no addresses, the run sends no message, and the plan says so.
+
 Before the run changes anything or boots the app, show a test plan in the chat in place of the scenario list, and wait for the answer. Write it for a QA engineer or a product manager: what a user does, and what should happen. It has no code, file paths, route names or status codes, and it fits on one screen. Example:
 
 > **Test plan: archive a booking**
@@ -249,14 +274,15 @@ Before the run changes anything or boots the app, show a test plan in the chat i
 > I also check that 6 related features still work.
 >
 > **Effect on real data**
+> - I'll work only in the test organization, northwind-test.
 > - I'll create 6 test bookings and delete them at the end.
-> - Two emails will go to our test customer.
+> - Two emails will go to our test customer, qa@example.com.
 > - No real customer or booking is changed.
 >
 > **What I won't test:** the nightly cleanup, because it would affect real bookings.
 
 - The scenarios of section 3 all run. A technical check, such as invalid input, runs under the scenario that it belongs to and appears only in the report. The checks that no user action covers share one summary line.
-- "Effect on real data" names everything that the run creates, changes, deletes or sends, in the app and in other systems. It also says each of these when it applies:
+- "Effect on real data" names everything that the run creates, changes, deletes or sends, in the app and in other systems. It names the test organization, and each address that gets a message. It also says each of these when it applies:
   - The run starts the PR's code itself on the real database, and whether that code comes from a fork.
   - The run changes a value directly in another system, and restores it at the end.
   - The run changes data on a server whose code it cannot check. Name the server.
@@ -294,7 +320,7 @@ When a boot cannot meet a limit, or the run cannot show that it does, the scenar
 **The same-database check.** When a server of the repo that the in-process boot runs from is running, the boot must use that server's database. When two or more run, take the one that the run uses. Never compare a boot of one app with a server of another app. Check this before the boot writes anything or reads a result back, with the first of these that the run can do:
 
 1. Create one test row through the server, and read it through the boot's connection.
-2. Take the newest record that the server returns on any route, and read it through the boot's connection. The id and the last-modified time must match. An old record proves less, because a copy of the database holds it too.
+2. Take the newest record of the test organization that the server returns on any route, and read it through the boot's connection. The id and the last-modified time must match. An old record proves less, because a copy of the database holds it too.
 3. Compare the database host and port in the open connections of the server's process and of the boot's process (`lsof -nP -a -p <pid> -iTCP -sTCP:ESTABLISHED`). The report says that the database name was not compared.
 
 Every later in-process boot of that app uses the same environment. A check that fails is final: do not try the next one. When the check fails, or the run can do none of the three, the scenarios that write through the boot go under "Not run live", and read-back does not use the boot.
@@ -310,7 +336,7 @@ The same port on another host is another server. Without this proof, the scenari
 
 **The read-only connection to a second app** reads the stored records and the stored files of another repo's app without a boot. A script in the scratchpad loads the credentials through that app's own config, and never prints them. It does read operations only and creates no index: a connection that registers the app's models creates indexes unless the script turns that off. When a server of that app runs, the same-database check covers this connection as it covers a boot. When the check fails, or the run can do none of the three, read through that app's pages or API, and the report says so.
 
-**The throwaway database** is for a state that no code path of the app writes, such as an old record without a new field, and for a check that could change many records at once. Use it when the repo's tests already use an in-memory database. The hooks block the wipe forms here too, so a migration that the PR adds cannot run on it.
+**The throwaway database** is for a state that no code path of the app writes, such as an old record without a new field, for a check that could change many records at once, and for a scenario that needs the data of two or more organizations. Use it when the repo's tests already use an in-memory database. The hooks block the wipe forms here too, so a migration that the PR adds cannot run on it.
 
 - Start that database from a script in the scratchpad, make the address check below, seed the old record, boot the real service against the database, and run the scenario. The database and the app listen on loopback only. The boot loads the PR's code by the same rule as the in-process boot.
 - Replace every outside connection, not only the database: the queue, the cache, email and other services, each with a fake service (above).

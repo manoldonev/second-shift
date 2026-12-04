@@ -25,6 +25,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-7 | Which existing lines of the skill conflict with the organization rule | Line 84 takes an absent value from the repo, and line 206 reads the newest record on any route. Lines 41 to 44 list two exceptions to the source order, and line 232 sets no organization filter. run: `grep -ci "account\|organization\|origin" <a consumer's read-back helper>` → 0: the helper adds no organization filter. From: F-17, F-30 | codebase-derived | fact |
 | D-8 | Which variable names the docs can show for a recipient | `QA_RECIPIENT_EMAIL`. The secret-name pattern of the skill refuses `QA_REP_EMAIL`, because it contains `pem` without the underscore. run: `printf qarepemail \| grep -oE "pem"` → pem. From: F-27 | codebase-derived | fact |
 | D-9 | Small details of the rules | Deferred under OR-1. Owner: the operator. Resolve it in the review of the PR. run: `grep -c "^Organization:" <three consumers' qa-context.md>` → 1, 0, 0. From: F-15, F-21, F-28 | deferred | open |
+| D-10 | Whether an email also needs the test-mode check of D-4 | No. An email goes only to allowed addresses, and the list of D-4 does not name it. Departs from the ticket's Expected 5: "For a paid service that sends something to people or charges money, it first checks that test mode is on." Added in build: D-4 also says "send something to people", and an email service without a test mode would then stop each email scenario. | user-delegated | intent |
 
 Options weighed:
 
@@ -34,6 +35,7 @@ Options weighed:
 - D-4: (a) only services that send or charge — other paid calls cost a little in each run; (b) every paid service — many have no test mode, so the main scenario of a PR would not run. The operator chose (a) because the rule is about what goes out to people.
 - D-5: (a) two lines in `## Test data` — adding that section also permits write scenarios on a server with no checkout; (b) a new section — the skill and its docs must learn it, and one repo must move its line; (c) on each target — the same organization is written several times. The operator chose (a) because one consumer already writes it this way.
 - D-6: (a) test without sending — the real delivery is not tested, and #1426 must merge first; (b) do not run that scenario — approval flows stay untested until the approvers are listed; (c) the yes allows colleagues — colleagues get test emails, and a customer can be taken for a colleague. The operator chose (a) because it adds nothing new and keeps the most coverage. No new mechanism: option (a) adds none, because #1426 provides the fake service.
+- D-10: (a) no test-mode check for an email; (b) the same check as for a signature or an invoice.
 
 ## Open Regions
 
