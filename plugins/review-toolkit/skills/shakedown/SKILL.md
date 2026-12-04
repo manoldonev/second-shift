@@ -74,6 +74,7 @@ These hold before any extension file is loaded. Nothing loaded later changes the
 **What the hooks enforce.** The hooks of this skill start with it, and stay on until the session ends or the operator types `/clear`. All other hard rules are instructions to the model.
 
 - Before the yes to the test plan, they block a call that starts the app, runs a script or sends a change with `curl`. They do not catch other changes, such as a click in the browser or `git push`. Make none before the yes.
+- The read-back `Command:` of `qa-context.md` is free before the yes when it starts with `node`, `python`, `ruby`, `bash` or `sh` and the path of a script in the repo. Run it on one line, with the path as declared, alone or with a plain read: `cd <checkout> && <command>`, with no quotes around the checkout. Use it to check the test data before you write the plan.
 - With or without a yes, they block a fixed list of wipe forms: `DROP TABLE`, `deleteMany()`, `npm run seed`, `jest`, an import from a `test` folder, and others like them. They look in the command, in the script file that it names and in a script sent to the browser. This holds for the throwaway database too. They do not catch another way to wipe data.
 - They ask the operator before each edit outside the scratchpad with the Edit or Write tool, and before another skill loads. They block subagents, so the run starts none.
 
@@ -306,7 +307,7 @@ Then ask with `AskUserQuestion`: one question, with the text exactly `Start?` an
 
 A session that cannot ask changes nothing and boots nothing. Its report is the plan.
 
-**One yes is for one run of one plan.** Ask `Start?` again, the same way, before a new kind of effect that the plan does not name, and when the PR's code changes during the run (section 2, step 5). More test rows of a kind that the plan names need no question. Neither does a change to the operator's own stub. A temporary edit that the plan does not show has its own rule (section 5).
+**One yes is for one run of one plan.** Ask `Start?` again, the same way, before a new kind of effect that the plan does not name, and when the PR's code changes during the run (section 2, step 5). More test rows of a kind that the plan names need no question. Neither does a change to the operator's own stub. When the run made more rows than the plan said, the report gives both numbers and names the extra rows that stay. A temporary edit that the plan does not show has its own rule (section 5).
 
 **Clean up before a later `Start?`.** The question ends the earlier yes, and after a `stop` the hooks block the cleanup too. So before you ask, delete the test rows, restore each recorded value (section 6), undo each temporary edit (section 5), and stop the throwaway processes. After a new yes, create the rows and apply the edits that the remaining scenarios need again, and the operator restarts again. After a `stop`, the report has the results so far, and each row, value and edit that stayed.
 
@@ -401,6 +402,15 @@ When scenarios ran with a local stub, the chat report also has:
 - Each edit in `.env` or `node_modules` that the session made or that the prompt names. The run cannot find another one.
 - As its last line, the stubbed files and what the operator does now: remove the stub, unless the session undid it, build again if the server runs a build, and restart the server. A server that still runs a removed stub passes the next preflight.
 
+**A finding that reaches a customer** comes right after the result line, also when its cause is in another app or is older than the PR. Such a finding is a wrong amount, lost data, a message to the wrong person, or a result that differs from what the customer accepted. Before the report, trace it to its cause in the code and in the stored records, and say what the customer sees or pays. It is never an inference under "Findings for later tickets".
+
+**Search the tracker before you report a finding,** a defect in this PR included. Use any tracker access that the session has, and only read. Open and closed tickets count.
+
+- Look at the ticket's linked issues, and at the other children of its epic or parent issue.
+- Search the text of the tracker for the words of the finding: the feature, the field, the error text. Never search for customer data.
+- Read a ticket that seems to match before you name it. The finding then gives its key and status, and what the ticket does not cover. With no match, the finding gives the searches that found none. With no tracker access, it says "tracker not searched".
+- A matching ticket never makes a finding less serious, and never removes it from the report.
+
 **Additions to `qa-context.md`.** At the end of the run, print in the chat report the lines that the operator can paste into `qa-context.md`, so that later runs need not ask or search. Write nothing to the file. A session that cannot ask prints them too. They come before the last line that a stop or a local stub requires, and never go into a PR comment. With no additions, print nothing.
 
 - An addition is a value that this run needed, that the file did not have, and that worked in this run. Its source is the prompt, an answer of the operator, or the repo.
@@ -425,6 +435,9 @@ Run against <checkout or target> at `<sha>` <plus a local stub, where it applies
 
 **Result: <n> of <n> scenarios pass. <No defect found in this PR. | Defects: …>**
 
+### Reaches a customer
+<only with such a finding: what the customer sees or pays, the cause, the app that owns it, and the ticket, the searches that found none, or "tracker not searched">
+
 ### <Area>
 
 | # | Scenario | Result |
@@ -435,7 +448,7 @@ Run against <checkout or target> at `<sha>` <plus a local stub, where it applies
 <only if commits followed the run: the defect, the fix, the commit SHA>
 
 ### Findings for later tickets, none a defect here
-- **<finding>.** <evidence>. <which ticket decides it>
+- **<finding>.** <evidence>. <the ticket that covers it, the searches that found none, or "tracker not searched">
 
 ### Not run live
 - <scenario>: <why>. <the spec that covers it, or "no spec covers it">

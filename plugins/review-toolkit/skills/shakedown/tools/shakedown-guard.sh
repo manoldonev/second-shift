@@ -2,9 +2,12 @@
 # shellcheck disable=SC2016  # the jq programs hold a literal $
 # shakedown-guard.sh — the hooks of the shakedown skill, registered in the skill's own frontmatter.
 #
+# They stop an honest mistake of the operator or the model. They are no defense against a hostile pull request, prompt
+# or model: a command that is written to get around them gets through.
+#
 # Until the operator answers yes to the Start? dialog, a call that starts the app, runs a script or sends a change is
-# blocked. With or without a yes, a call that holds a form of FORMS is blocked. The list is complete by decision: the
-# skill's rules cover each other way to wipe data, so do not add patterns for it here.
+# blocked, except the declared read-back script. With or without a yes, a call that holds a form of FORMS is blocked.
+# The list is complete by decision: the skill's rules cover each other way to wipe data, so do not add patterns for it here.
 #
 # Usage: shakedown-guard.sh   < hook input JSON
 # Exit 0: no output lets the call through, and a permissionDecision of deny or ask comes as JSON.
@@ -73,7 +76,7 @@ gh (?:pr|issue) (?:view|list|diff|checks)(?: -[HLRq]| --(?:json|jq|repo|state|li
 gh api(?: --paginate| --jq| -q| ARG)*
 EOF
 
-# Blocked before the yes, unless the command is a plain read.
+# Blocked before the yes, unless the command is a plain read or the declared read-back script.
 IFS= read -r -d '' CHANGES <<'EOF'
 (?:\A|[\n;&|(`])\s*(?:(?:\w+=\S*|env|sudo|time|timeout\s+\S+|nohup|exec|command|xargs|do|then|else|if|while|until|!|\{)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
 \bcurl\b[^\n]*?\s["']?(?:-[A-Za-z]*[XdFT]|--(?:request|data|json|form|upload-file))
@@ -188,7 +191,7 @@ kind() { # kind <command>: read, change or unknown
     | ($reads | split("\n") | map(select(. != "")
         | gsub("\\AGIT"; "git(?: -C ARG| --no-pager)*") | gsub("ARG"; "(?!-)[^\\x01]*") | gsub(" "; "\\x01")
         | "\\A(?:" + . + ")\\z")) as $reads
-    | [$c | scan("(?:\\x27[^\\x27\n\u0001]*\\x27|\"(?:\\\\[^\n\u0001]|[^\"$`\\\\\n\u0001])*\"|[@^]\\{\\w*\\}|[\\w@%+=:,./^~-])+|[ \t]+|\\|\\|?|&&|;|\n|>")] as $parts
+    | [$c | scan("(?:\\x27[^\\x27\n\u0001]*\\x27|\"(?:\\\\[^\n\u0001]|[^\"$`\\\\\n\u0001])*\"|[@^]\\{\\w*\\}|[\\w@%+=:,./^~*?-])+|[ \t]+|\\|\\|?|&&|;|\n|>")] as $parts
     | (reduce $parts[] as $p ([[]];
         if $p | test("\\A[ \t]") then .
         elif $p | test("\\A(?:\\|\\|?|&&|;|\n)\\z") then . + [[]]
@@ -201,6 +204,16 @@ kind() { # kind <command>: read, change or unknown
       then "read"
       elif any($changes | split("\n")[] | select(. != ""); . as $r | $c | test($r)) then "change"
       else "unknown" end' || exit 2
+}
+
+read_back() { # read_back <command>: true when its only script is the read-back script that qa-context.md declares
+  local dir rest="$1" run script _
+  dir="$(jq -nr --arg c "$1" '$c | capture("\\A\\s*cd\\s+(?<d>[\\w@%+=:,./~-]+)\\s*&&").d // ""')"
+  [ -z "$dir" ] || rest="${1#*&&}"
+  dir="$(cd "$CWD" 2>/dev/null && cd "${dir:+${dir/#\~/$HOME}/}." 2>/dev/null && pwd)" || return 1
+  read -r run script _ < <(awk '/^## /{ on = /^## Read-back/ } on && sub(/^(- )?`?Command:[ `]*/, "") { gsub(/`/, ""); print; exit }' "$dir/.claude/second-shift/qa-context.md" 2>/dev/null)
+  [[ "$run" =~ ^(node|python3?|ruby|bash|sh)$ && "$script" =~ ^[A-Za-z0-9_.][A-Za-z0-9_./-]*\.(js|cjs|mjs|py|rb|sh)$ && -f "$dir/$script" ]] || return 1
+  [ "$(READS="${READS/cd|which/which}$run ${script//./\\.}(?: [^\x01]*)*" kind "$rest")" = read ]
 }
 
 TOOL="$(j .tool_name)"
@@ -230,7 +243,7 @@ case "$TOOL" in
     kind="$(kind "$command")" || exit 2
     if [ "$kind" = read ]; then check "$command" read; exit 0; fi
     check "$command" run
-    [ "$kind" != change ] || hold ;;
+    [ "$kind" != change ] || read_back "$command" || hold ;;
   mcp__*)
     case "$TOOL" in
       *[Bb]rowser*|*[Cc]hrome*|*playwright*|*puppeteer*|*evaluate*|*script*)
