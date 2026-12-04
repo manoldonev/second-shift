@@ -29,6 +29,9 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-11 | Files that the build reads, when its configuration does not show it | Deferred under OR-1. Owner: the operator. Resolve it in the review of the PR. | deferred | open |
 | D-12 | Whether the hooks need a change | No. The new git command is a plain read, and a Bash edit after the yes runs with no question. run: `grep -n "yes) exit 0" plugins/review-toolkit/skills/shakedown/tools/shakedown-guard.sh` → 125 | codebase-derived | fact |
 | D-13 | How the results count while a session edit is in place | As with a local stub that the operator applied: the same "Not run live", report and PR comment rules. run: `grep -n "Edits that appear in a checkout" plugins/review-toolkit/skills/shakedown/SKILL.md` → 365 | codebase-derived | fact |
+| D-14 | How the run tells when a file was deleted | It uses the modification time of the nearest folder above the file that still exists. Added in build: a deletion that is not committed stays in the diff of D-8, so the run would stop again after each clean build. | user-delegated | intent |
+| D-15 | A build or a server that is older than the git log of HEAD in the checkout | It counts as stale. Added in build: git then compares with a later commit, which can hide changed code. | user-delegated | intent |
+| D-16 | An edit in `.env` that the plan does not show | It needs a changed plan and a new `Start?`. Departs from D-5: "An edit that the plan does not show goes through the Edit tool". Added in build: the Edit tool reads the file, and D-4 forbids that. | user-delegated | intent |
 
 Options weighed:
 
@@ -42,6 +45,9 @@ Options weighed:
 - D-8: (a) a deletion counts — delete, build and then commit gives a false stop that a clean build clears; (b) No new mechanism: skip it — loses the stop after a pull that only deletes or renames files. The operator chose (a) because it was recommended: the run must not test deleted code.
 - D-9: (a) restore first, as the cleanup does — one more restart when the run goes on; (b) keep the edits in place — after a `stop` the edit stays until the operator approves the undo. The operator chose (a) because it was recommended: a `stop` then leaves no edit. No new mechanism: option (a) extends the cleanup rule that exists.
 - D-10: (a) compare the process start time — one `ps` command; (b) No new mechanism: trust the operator's word — loses the proof that the server loaded the edit. The operator chose (a) because it was recommended: a missed restart gives false results.
+- D-14: (a) compare the folder's modification time — another change in that folder can give a false stop; (b) count each deletion — a stub that deletes a file stops every run; (c) skip a deletion that is not committed — misses one made after the build. The build chose (a) because a clean build then clears the stop.
+- D-15: (a) count it as stale — a clean build or a restart clears the stop; (b) use the oldest entry of the log — can pass old code. The build chose (a) because the run must not test old code.
+- D-16: (a) a changed plan and a new `Start?` — one more question; (b) the Edit tool — reads every credential in the file. The build chose (a) because D-4 forbids the read.
 
 ## Open Regions
 
