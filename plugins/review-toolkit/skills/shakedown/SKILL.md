@@ -410,9 +410,13 @@ When scenarios ran with a local stub, the chat report also has:
 - Print one block for each repo's file, and name the file. Put each line under its H2 heading from the six, in the form that the table of sections names.
 - When the checkout is a linked worktree without the file, first compare with the file of the main checkout, the first entry of `git -C <checkout> worktree list`. Print only what that file does not have.
 
-Post to the PR only when the operator asks. That request is the approval; do not ask again. Post with `gh pr comment --body-file`, from a file in the scratchpad. After a `stop`, Claude Code itself asks the operator to confirm that command. Post one comment per PR, on the PR whose code was exercised, in this template:
+Post to the PR only when the operator asks. That request is the approval; do not ask again. Post with `gh pr comment --body-file`, from a file in the scratchpad. Post one comment per PR, on the PR whose code was exercised, in the template below.
+
+Line 1 of the comment is exactly `verified-by: second-shift shakedown (v<release>)`. `<release>` is the content of `<this skill's base directory>/../../.claude-plugin/release`. When that file is absent, the line is `verified-by: second-shift shakedown`.
 
 ```markdown
+verified-by: second-shift shakedown (v<release>)
+
 ## Manual verification
 
 Run against <checkout or target> at `<sha>` <plus a local stub, where it applies> (<SHA not verified | not under test>, where it applies), through <channels>, on <environment>. <With a stub in any checkout the run used: one sentence that names the stubbed files and what the stub bypassed.> <With a fake service: one sentence that names each replaced service.> <How stored values were read back.>
