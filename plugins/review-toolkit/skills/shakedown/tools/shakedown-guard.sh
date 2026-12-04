@@ -52,6 +52,7 @@ ls(?: -[AFGLRSTadhlrst1]+| ARG)*
 sort(?: -[bdfhknruV0-9,.]+| ARG)*
 uniq(?: -[cdu]+)*
 cut(?: -[cdf][^\x01]*| ARG)*
+awk(?: -[Fv][^\x01]*| (?!-)(?:(?!system)[^\x01])*)*
 sed -n \d+(?:,\d+|,\$)?p(?: ARG)*
 jq(?: -[cejnrsR]+| --arg| ARG)*
 find(?: -(?:name|iname|path|type|maxdepth|mindepth|not|o|prune|print)| ARG)*
@@ -199,11 +200,8 @@ kind() { # kind <command>: read, change or unknown
     | if ($parts | join("")) == $c and ($commands | length) > 0
         and all($commands[]; all(.[]; . != ">") and (map(gsub("[\"\\x27]"; "")) | join("\u0001") as $w | any($reads[]; . as $r | $w | test($r))))
       then "read"
-      else
-        # A separator in the quoted text of one of these commands starts no command. Another program can run its quoted text.
-        ($c | gsub("(?<t>(?<![\\w./-])(?:e?grep|rg|awk|sed|jq|echo|printf|git|gh)(?![\\w-])(?:\\\\.|\\x27[^\\x27\n]*\\x27|\"(?:\\\\.|[^\"\\\\\n`$]|\\$(?!\\())*\"|[^\\\\;&|(`\n\\x27\"])*)"; .t | gsub("[;&|(`]"; " "))) as $t
-        | if any($changes | split("\n")[] | select(. != ""); . as $r | $t | test($r)) then "change" else "unknown" end
-      end' || exit 2
+      elif any($changes | split("\n")[] | select(. != ""); . as $r | $c | test($r)) then "change"
+      else "unknown" end' || exit 2
 }
 
 read_back() { # read_back <command>: true when its only script is the read-back script that qa-context.md declares
@@ -223,7 +221,7 @@ read_back() { # read_back <command>: true when its only script is the read-back 
   done
   [ ${#files[@]} -gt 0 ] || return 1
   # The PR under test can change the script or its declaration. Then the script waits for the yes.
-  base="$(jq -r '.baseBranch // empty' "$dir/.claude/second-shift.config.json" 2>/dev/null)"
+  base="$(git -C "$dir" show origin/HEAD:.claude/second-shift.config.json 2>/dev/null | jq -r '.baseBranch // empty' 2>/dev/null)"
   base="$(git -C "$dir" merge-base HEAD "origin/${base:-HEAD}" 2>/dev/null)" || return 1
   git -C "$dir" diff --quiet "$base" -- "$context" "${files[@]}" || return 1
   [ "$(READS="$READS$pattern(?: [^\x01]*)*" kind "$1")" = read ]
