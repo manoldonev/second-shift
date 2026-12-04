@@ -32,6 +32,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-14 | How the run tells when a file was deleted | It uses the modification time of the nearest folder above the file that still exists. Added in build: a deletion that is not committed stays in the diff of D-8, so the run would stop again after each clean build. | user-delegated | intent |
 | D-15 | A build or a server that is older than the git log of HEAD in the checkout | It counts as stale. Added in build: git then compares with a later commit, which can hide changed code. | user-delegated | intent |
 | D-16 | An edit in `.env` that the plan does not show | It needs a changed plan and a new `Start?`. Departs from D-5: "An edit that the plan does not show goes through the Edit tool". Added in build: the Edit tool reads the file, and D-4 forbids that. | user-delegated | intent |
+| D-17 | Whether `docs/privacy.md` changes too | Yes. It says what the skill can edit after a yes, and which edits the hooks ask about. Added in build: the Summary names only the skill file, and the old text of the document was no longer true. | user-delegated | intent |
 
 Options weighed:
 
@@ -48,6 +49,7 @@ Options weighed:
 - D-14: (a) compare the folder's modification time — another change in that folder can give a false stop; (b) count each deletion — a stub that deletes a file stops every run; (c) skip a deletion that is not committed — misses one made after the build. The build chose (a) because a clean build then clears the stop.
 - D-15: (a) count it as stale — a clean build or a restart clears the stop; (b) use the oldest entry of the log — can pass old code. The build chose (a) because the run must not test old code.
 - D-16: (a) a changed plan and a new `Start?` — one more question; (b) the Edit tool — reads every credential in the file. The build chose (a) because D-4 forbids the read.
+- D-17: (a) change the document — one more file in the PR; (b) leave it — a user reads a false statement about edits. The build chose (a) because the document must match the behavior.
 
 ## Open Regions
 
