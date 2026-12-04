@@ -6,11 +6,6 @@ hooks:
     - matcher: "*"
       hooks:
         - type: command
-          command: 'r="${CLAUDE_PLUGIN_ROOT}"; bash "${r%/skills/shakedown}/skills/shakedown/tools/shakedown-guard.sh" new-run || exit 2'
-          once: true
-          timeout: 30
-          onFailure: block
-        - type: command
           command: 'r="${CLAUDE_PLUGIN_ROOT}"; bash "${r%/skills/shakedown}/skills/shakedown/tools/shakedown-guard.sh" || exit 2'
           timeout: 30
           onFailure: block

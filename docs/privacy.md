@@ -33,6 +33,7 @@ The hooks do not catch another way to wipe data. They also do not catch:
 - a wipe through a tool that is not a command or a browser, such as a database MCP server
 - a file that a command changes, instead of the edit tool, after your yes
 - anything after a `/resume`, until the skill starts again
+- a change that an old yes allows, until the skill asks `Start?` again. This can happen after a `/resume` to another session and back in the same Claude Code process. In Claude Code before 2.1.214, it can happen after any resume.
 
 No hook keeps a run inside your test organization, and no hook checks who gets a message. Only the skill's text holds these two rules. The test plan names the organization and each address, so check them before you say yes.
 
