@@ -84,8 +84,9 @@ jq -e '(.session_id | type == "string" and test("\\A[A-Za-z0-9_-]+\\z")) and
        (.hook_event_name != "PreToolUse" or ((.tool_name | type == "string") and (.tool_input | type == "object")))' \
   >/dev/null <<<"$IN" || { echo "shakedown-guard: cannot read the hook input" >&2; exit 2; }
 
-# Not in the session's scratch folder, where Claude writes files without a question. A resumed session keeps its id but
-# has a new process id, so an old yes does not count there. Claude Code before 2.1.214 gives no CLAUDE_PID.
+# Not in the session's scratch folder, where Claude writes files without a question. A session resumed in a new process
+# keeps its id, so the process id is what drops an old yes. After a /resume away and back in one process, the old yes can
+# still count. Claude Code before 2.1.214 gives no CLAUDE_PID.
 STATE="${TMPDIR:-/tmp}/second-shift-shakedown-$(j .session_id)-${CLAUDE_PID:-}"
 forget() { rm -f "$STATE" || exit 2; }
 record() { printf '%s\n' "$1" > "$STATE" || exit 2; }
