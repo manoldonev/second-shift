@@ -6,7 +6,7 @@ Receipt: v6
 
 `/review-toolkit:shakedown` can test a PR whose caller or callee is another repo's app. The change corrects six rules in `plugins/review-toolkit/skills/shakedown/SKILL.md`, and the sentences in two docs that become false. It is skill text only. #1425 changes the same file and merges first.
 
-Open regions: OR-1, how the run proves that the calls reach the PR's server. Default: one read call, then the open connections of the script's process.
+Open regions: OR-1, how the run proves that the calls reach the PR's server. The build replaced the default: see D-14.
 
 Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a fact from the code or the docs, with its proof. `deferred` = not decided yet, under an open region.
 
@@ -29,7 +29,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-11 | Which docs the change makes false | Two docs say that credentials load only through the consumer's helper or a boot. Lines 69, 81 and 232 of the skill say the same. run: `grep -ln "are read only by your own helper\|boot your app from a script" docs/*.md` → docs/privacy.md, docs/extension-points.md | codebase-derived | fact |
 | D-12 | What "read-only" means for the connection | Read operations only, and no index creation. A connection that registers the app's models creates indexes unless that is turned off. run: `grep -n "options.autoIndex=true" <a consumer's mongoose>/lib/connection.js` → 1045. From: F-2, F-4 | codebase-derived | fact |
 | D-13 | What "the same app" means in the same-database check | A server of the repo that the boot runs from. run: `sed -n 203p plugins/review-toolkit/skills/shakedown/SKILL.md` → "When the run uses a server of the repo" | codebase-derived | fact |
-| D-14 | How the run proves D-8 | Deferred under OR-1. Owner: the operator. Resolve it in the review of the PR. From: F-24 | deferred | open |
+| D-14 | How the run proves D-8 | The script makes one call that only reads, and prints the URL that answered. The proof holds when that URL leads to the picked server, directly or through a proxy. From: F-24. Changed in build: the OR-1 default looked for an open connection to the server's port, which misses a closed or proxied connection and accepts another host on the same port. | user-delegated | intent |
 | D-15 | What a boot of a sibling app with no PR in the ticket loads when its build is old | What its checkout holds, the old build included. The report names the old build. Added in build: the boot rule asked for a new build, and D-10 says that a sibling app never stops the run. | user-delegated | intent |
 | D-16 | Whether a frontend and its backend are two apps under D-3 | No, they count as one app. Added in build: a browser test changes rows through the backend's API, so D-3 alone would let it change any existing row. | user-delegated | intent |
 
@@ -45,6 +45,7 @@ Options weighed:
 - D-8: (a) check first — one short check for each run; (b) only report the address — the operator learns at the end that the tests do not count; (c) No new mechanism: the same-database check (`SKILL.md:203`) — loses the proof, because it cannot see which server the app calls. The operator chose (a) because a pass must come from the PR's code.
 - D-9: (a) say it in the plan — the message can reach the test recipient after the run; (b) only on a throwaway database — repos without one lose these checks; (c) name it afterwards — the operator learns too late. The operator chose (a) because the plan already lists the effects for approval.
 - D-10: (a) also the branch and how far behind — one more line for each sibling app; (b) only the existing checks — no warning for an app that declares no build file. The operator chose (a) because a result can come from older or unmerged code.
+- D-14: (a) the URL that answered the call — the script must read it from the client's call; (b) the open connections of the script's process, the OR-1 default — it rejects calls that reach the server and accepts calls that do not; (c) the address in the calling app's settings — a config loader can replace it. The build chose (a) because it names the server that the call reached.
 - D-15: (a) the old build, named in the report; (b) the scenario goes under "Not run live".
 - D-16: (a) one app; (b) two apps, so a browser test may change an existing row and restore it.
 
@@ -54,7 +55,7 @@ Options weighed:
 | --- | --- | --- |
 | OR-1 | How the run proves that the calling app's calls reach the PR's server | reversible-default-and-flag |
 
-OR-1 default: the script makes one call that only reads, and the run then looks for an open connection from the script's process to the server's port. The intake chose this default, because an idle app shows no such connection. Reversing it costs one sentence in the skill.
+OR-1 default: the script makes one call that only reads, and the run then looks for an open connection from the script's process to the server's port. The intake chose this default, because an idle app shows no such connection. Reversing it costs one sentence in the skill. The build replaced this default: see D-14.
 
 ## Test intent
 
