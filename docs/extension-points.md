@@ -303,7 +303,8 @@ Upstream restore: <the channel that writes an upstream value back>
   API (or whose repo shows one, when the file declares no target): its own when this is such a
   checkout, else the backend checkout's. It never reads or prints the whole file. It refuses a name shaped like a secret
   (`*_PASS`, `*_PW`, `*_KEY` and `*_TOKEN` included) and a URL value with credentials in it. Credentials
-  are read only by your own helper, or by your app's own config when the skill boots the app.
+  are read only by your own helper, or by an app's own config when the skill boots the app or opens a
+  read-only connection to a second app.
 - **`Cleanup:` names an action of the app,** never a script that clears data. The skill deletes its
   test rows one at a time, by id.
 - **`Upstream restore:` is not a permission.** The skill writes directly to the upstream system only
