@@ -8,6 +8,8 @@
 # Until the operator answers yes to the Start? dialog, a call that starts the app, runs a script or sends a change is
 # blocked, except the declared read-back script. With or without a yes, a call that holds a form of FORMS is blocked.
 # The list is complete by decision: the skill's rules cover each other way to wipe data, so do not add patterns for it here.
+# A plain read is always free. When a yes has ended, a change asks instead, so that the run can clean up. After a yes to
+# Is the test run over?, the hooks are off until the next Start?.
 #
 # Usage: shakedown-guard.sh   < hook input JSON
 # Exit 0: no output lets the call through, and a permissionDecision of deny or ask comes as JSON.
@@ -31,14 +33,13 @@ drop(?:database|collection)\s*\(
 (?<![\w-])dropdb(?![\w-])
 \bdocker\b[^;&|\n]*?\bcompose\b[^;&|\n]*?\bdown\b[^;&|\n]*?[\s"']-(?:[a-z]*v[a-z]*|-volumes)\b
 (?<![\w.-])(?:npm|npx|yarn|pnpm|make|rake|prisma|knex|sequelize)(?!\w)[^;&|\n]*?(?<![a-z0-9])(?:migrate|seed|reset)(?![a-z0-9])
-(?<![\w.-])(?:jest|vitest|mocha|pytest)(?![\w.-])
 \b(?:from|import|require(?:_once|_relative)?)\s*["'`](?:[^"'`\n]*/)?(?<!@playwright/)FOLDER(?:/[^"'`\n]*)?["'`]
 \b(?:import|require(?:_once|_relative|\.resolve)?)\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\)|\()*?["'`/](?<!@playwright/)FOLDER["'`/]
 \bfrom\s+\.*(?:\w+\.)*FOLDER(?:\.\w+)*\s+import\b
 \bimport\s+\(?\s*(?:[\w.]+(?:\s+as\s+\w+)?\s*,\s*)*(?:\w+\.)*FOLDER(?:\.\w+)*(?=\s+as\b|\s*(?:[\n"';)]|,(?!\s*[{*])|\z))
 (?:\bsource|(?<!\S)\.)\s+["']?(?:[^\s;&|"']*/)?FOLDER/
 EOF
-FORMS="${FORMS//FOLDER/(?:test|tests|__tests__|fixtures|seeds)}"
+FORMS="${FORMS//FOLDER/@?(?:test|tests|__tests__|fixtures|seeds|jest-setup)}"
 
 # The plain reads, one command on each line. Their text can hold a form of CHANGES, or name a script that they do not
 # run, and they stay free. A space separates two words, and ARG is a word that is not an option. An
@@ -78,9 +79,13 @@ EOF
 
 # Blocked before the yes, unless the command is a plain read or the declared read-back script.
 IFS= read -r -d '' CHANGES <<'EOF'
-(?:\A|[\n;&|(`])\s*(?:(?:\w+=\S*|env|sudo|time|timeout\s+\S+|nohup|exec|command|xargs|do|then|else|if|while|until|!|\{)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
+(?:\A|[\n;&|(`])\s*(?:(?:\w+=\S*|env|sudo|time|timeout\s+\S+|nohup|exec|command|xargs|do|then|else|if|while|until|!|\{)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|(?:\S*/)?(?:jest|vitest|mocha|pytest)(?=\s|;|\z)|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
 \bcurl\b[^\n]*?\s["']?(?:-[A-Za-z]*[XdFT]|--(?:request|data|json|form|upload-file))
 EOF
+
+# The operator is asked about a command that discards uncommitted work, and about a bulk write.
+DISCARDS='(?:\A|[\n;&|(])\s*git(?:\s+-C\s+\S+|\s+--no-pager)*\s+(?:(?:checkout|switch)\s+(?:[^;&|\n]*\s)?(?:--\s|\.(?:[\s;&|]|\z)|-f\b|--force|--discard-changes)|restore\s+(?!--staged|-S\b)|reset\s[^;&|\n]*--hard|clean\s[^;&|\n]*-[a-z]*f)'
+BULK='\.(?:deleteMany|updateMany)\s*\('
 
 IN="$(cat)"
 j() { jq -r "$1" <<<"$IN"; }
@@ -94,6 +99,10 @@ jq -e '(.session_id | type == "string" and test("\\A[A-Za-z0-9_-]+\\z")) and
 STATE="${TMPDIR:-/tmp}/second-shift-shakedown-$(j .session_id)-${CLAUDE_PID:-}"
 forget() { rm -f "$STATE" || exit 2; }
 record() { printf '%s\n' "$1" > "$STATE" || exit 2; }
+state() { [ ! -f "$STATE" ] || cat "$STATE" || exit 2; }
+halt() { # ends a yes. After a part of the run, the cleanup stays possible.
+  case "$(state)" in yes|stopped|unreadable) record stopped ;; *) forget ;; esac
+}
 
 case "$(j .hook_event_name)" in
   UserPromptExpansion)
@@ -106,12 +115,13 @@ case "$(j .hook_event_name)" in
       | (.tool_response | if type == "object" then . else {} end) as $r
       | if ($r.answers | type) != "object" then (if $q | index("Start?") then "unreadable" else "none" end)
         elif any($r.answers[]; tostring | test("\\A\\s*stop\\s*\\z"; "i")) then "stop"
+        elif $r.afkTimeoutMs == null and ($r.answers["Is the test run over?"] // "" | tostring | test("\\A\\s*yes\\s*\\z"; "i")) then "over"
         elif $q != ["Start?"] then "none"
         elif $r.afkTimeoutMs == null and ($r.answers["Start?"] // "" | tostring | test("\\A\\s*(?:yes|skip\\s+\\d+(?:(?:\\s|,|and)+\\d+)*)\\s*\\z"; "i")) then "yes"
         else "stop" end')" || exit 2
     case "$got" in
-      stop) forget ;;
-      yes|unreadable) record "$got" ;;
+      stop) [ "$(state)" = over ] || halt ;;
+      yes|unreadable|over) record "$got" ;;
     esac
     exit 0 ;;
 esac
@@ -122,13 +132,12 @@ say() { # say <deny|ask> <reason>
   exit 0
 }
 hold() { # blocks the call until the yes
-  local approved=""
-  [ ! -f "$STATE" ] || approved="$(cat "$STATE")" || exit 2
-  case "$approved" in
-    yes) exit 0 ;;
+  case "$(state)" in
+    yes) return ;;
+    stopped) say ask "The test run was stopped. Allow this only when it cleans up after the run." ;;
     unreadable) say ask "The hook could not read the answer to Start?, so it asks about each change." ;;
   esac
-  say deny "The operator has not answered yes to the test plan. Show the plan and ask Start? first."
+  say deny "The operator has not answered yes to the test plan. Show the plan and ask Start? first. For other work after the test run, ask Is the test run over?"
 }
 
 CWD="$(j '.cwd // ""')"
@@ -170,14 +179,18 @@ scripts() { # scripts <text>: the script files that the text names, one on each 
   done <<<"$words"
 }
 
-check() { # check <text> <read|run>: blocks the call when the text holds a form, or a script file that it runs does
+check() { # check <text>: blocks the call when the text holds a form, or a script file that it runs does
   local files="" f above hit
-  [ "$2" = read ] || files="$(scripts "$1")" || exit 2
+  files="$(scripts "$1")" || exit 2
   # A folder above the checkout can have the name of a form, such as ~/test/app.
   above="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)"; above="${above%/*}"
   hit="$({
       printf '%s' "$1"
-      while IFS= read -r f; do [ -z "$f" ] || { printf '\n;\n'; cat "$f"; }; done <<<"$files"
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        [[ "$f" == "${SCRATCH:-/dev/null}"/* || "$f" != *.spec.* && "$f" != *.test.* ]] || continue
+        printf '\n;\n'; cat "$f"
+      done <<<"$files"
     } | jq -Rrs --arg forms "$FORMS" --arg above "$above" '
       (if $above == "" then . else split($above + "/") | join("/") end | split("\\\n") | join(" ") | ascii_downcase) as $text
       | [first($forms | split("\n")[] | select(. != "") as $f | $text | match($f).string)][0] // ""
@@ -216,21 +229,24 @@ read_back() { # read_back <command>: true when its only script is the read-back 
   [ "$(READS="${READS/cd|which/which}$run ${script//./\\.}(?: [^\x01]*)*" kind "$rest")" = read ]
 }
 
+asks() { # asks <text> <pattern>
+  jq -Rse --arg p "$2" 'test($p)' >/dev/null <<<"$1"
+  case $? in 0) return 0 ;; 1) return 1 ;; *) exit 2 ;; esac
+}
+
 TOOL="$(j .tool_name)"
+case "$(state) $TOOL" in "over AskUserQuestion"|"over Skill") ;; over*) exit 0 ;; esac
 case "$TOOL" in
   Read|Glob|Grep|LS|WebFetch|WebSearch|ToolSearch|TodoWrite|TaskCreate|TaskUpdate|TaskList|TaskGet|TaskOutput|BashOutput|ListMcpResourcesTool|ReadMcpResourceTool) ;;
   AskUserQuestion)
     case "$(j '[.tool_input.questions[]?.question] | if index("Start?") then length else 0 end')" in
       0) ;;
-      1) forget ;;
+      1) halt ;;
       *) say deny "Ask Start? alone. The dialog that starts the run has one question." ;;
     esac ;;
-  Agent|Task|Workflow) say deny "A test run starts no subagent, because the hooks may not see what it does." ;;
+  Agent|Task|Workflow) say ask "A subagent starts during a test run, and the hooks may not see what it does." ;;
   Skill)
-    case "$(j '.tool_input.skill // ""')" in
-      shakedown|*:shakedown) forget ;;
-      *) say ask "Another skill loads during a test run." ;;
-    esac ;;
+    case "$(j '.tool_input.skill // ""')" in shakedown|*:shakedown) forget ;; esac ;;
   Edit|MultiEdit|Write|NotebookEdit)
     path="$(j '.tool_input | .file_path // .notebook_path // ""')"
     case "$path" in
@@ -241,14 +257,22 @@ case "$TOOL" in
   Bash|Monitor|PowerShell)
     command="$(j '.tool_input.command // ""')"
     kind="$(kind "$command")" || exit 2
-    if [ "$kind" = read ]; then check "$command" read; exit 0; fi
-    check "$command" run
-    [ "$kind" != change ] || read_back "$command" || hold ;;
+    [ "$kind" != read ] || exit 0
+    check "$command"
+    if [ "$kind" = change ]; then
+      read_back "$command" || hold
+      bulk="$command"
+      while IFS= read -r f; do
+        case "$f" in "${SCRATCH:-/dev/null}"/*) bulk="$bulk"$'\n'"$(cat "$f")" ;; esac
+      done < <(scripts "$command")
+      ! asks "$bulk" "$BULK" || say ask "This command, or a script of the run that it names, changes or deletes many records at once. The run works on one record at a time, by id."
+    fi
+    ! asks "$command" "$DISCARDS" || say ask "This discards uncommitted work, the operator's own edits included. To undo a temporary edit, use git apply -R with its patch." ;;
   mcp__*)
     case "$TOOL" in
       *[Bb]rowser*|*[Cc]hrome*|*playwright*|*puppeteer*|*evaluate*|*script*)
         text="$(j '[.tool_input | .. | strings] | join("\n;\n")')" || exit 2
-        check "$text" run ;;
+        check "$text" ;;
     esac
     name="${TOOL##*__}"
     [[ "$name" =~ ^(get|read|list|search)(_|[A-Z]) ]] && exit 0

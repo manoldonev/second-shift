@@ -55,13 +55,14 @@ answer() { # answer <AskUserQuestionOutput fields> [<question>]: what the dialog
 }
 ask_start() { tool AskUserQuestion '{"questions":[{"question":"Start?","header":"Test plan","options":[{"label":"yes","description":"d"},{"label":"stop","description":"d"}],"multiSelect":false}]}'; }
 yes_() { ask_start >/dev/null; answer '{"answers":{"Start?":"yes"}}' >/dev/null; }
-NOT_YET='has not answered yes'; WIPE='No approval permits it'
+fresh() { tool Skill '{"skill":"review-toolkit:shakedown"}' >/dev/null; }
+NOT_YET='has not answered yes'; STOPPED='was stopped'; WIPE='No approval permits it'
 START='npm run start:dev'
 echo 'await app.get(Bookings).archive(id)' > "$SCR/run.mjs"
 
 echo "== the same changes: blocked before the yes, free after it =="
 CHANGES=("$START" "node $SCR/run.mjs" './boot.sh' "$SCR/boot.py" 'FOO=1 yarn dev' 'docker compose up -d' "bash -c 'git status'" 'git status && node x.js' 'ls | xargs node' 'timeout 120 node x.js' 'for f in a b; do python3 $f; done' 'if true; then A=1 npm start; fi' 'env A=1 node x.js'
-  'curl -X POST http://localhost:3000/api/bookings' "curl -sd '{}' http://localhost:3000/api" 'curl -sSXDELETE localhost:3000/api/1' 'psql -c "select 1"' 'rm -rf src')
+  'curl -X POST http://localhost:3000/api/bookings' "curl -sd '{}' http://localhost:3000/api" 'curl -sSXDELETE localhost:3000/api/1' 'psql -c "select 1"' 'rm -rf src' 'jest src' 'cd api && node_modules/.bin/vitest run')
 for c in "${CHANGES[@]}"; do sh_want deny "$c" "$NOT_YET"; done
 want deny "a browser script" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')" "$NOT_YET"
 BATCH='{"actions":[{"name":"navigate","input":{"url":"http://localhost"}},{"name":"javascript_tool","input":{"text":"fetch(1)"}}]}'
@@ -72,7 +73,7 @@ for c in "${CHANGES[@]}" 'frobnicate --list'; do sh_want allow "$c"; done
 want yes "the state file after the changes" "$(cat "$TMPDIR"/second-shift-shakedown-*)"
 want allow "a script in a browser batch after the yes" "$(tool mcp__claude-in-chrome__browser_batch "$BATCH")"
 want allow "a browser script after the yes" "$(tool mcp__claude-in-chrome__javascript_tool '{"text":"fetch(1)"}')"
-answer '{"answers":{"Start?":"stop"}}' >/dev/null
+fresh
 
 echo "== before the yes: the commands that preflight uses are free =="
 for c in 'gh pr view 7 --json number,url' 'gh pr list --state open --limit 1000 --json url --jq ".[] | select(.x) | .url"' "gh api --paginate repos/o/r/pulls/7/files --jq '.[] | .filename, (.previous_filename // empty)'" \
@@ -93,7 +94,7 @@ for c in 'frobnicate --list' 'for n in A B; do printf "%s=" $n; grep -E "^$n=" .
 done
 for c in 'echo "$a"; node x.js; echo "b"' 'echo "$(node x.js)"' "echo 'a'; node x.js; echo 'b'" "tmux new-session -d 'cd app && npm run start:dev'" "ssh box 'cd app && node x.js'" 'grep "$(node x.js)" a' "grep 'a' b; node x.js 'c'" \
   'SHA="$(git rev-parse HEAD)"; node run.mjs "$SHA"' 'cd "$(git rev-parse --show-toplevel)" && node scripts/x.js "a"'; do sh_want deny "$c" "$NOT_YET"; done
-for c in 'rg -n "modal|screen" --type ts src' 'tmux capture-pane -p -t server | tail -50'; do sh_want allow "$c"; done
+for c in 'rg -n "modal|screen" --type ts src' 'rg "jest|vitest" src' 'tmux capture-pane -p -t server | tail -50'; do sh_want allow "$c"; done
 want allow "a tool that the hook does not know" "$(tool mcp__x__frobnicate '{}')"
 want allow "a browser page" "$(tool mcp__claude-in-chrome__navigate '{"url":"http://localhost:3000","tabId":1}')"
 want allow "a browser batch" "$(tool mcp__claude-in-chrome__browser_batch '{"actions":[{"name":"navigate","input":{"url":"http://localhost:3000"}}]}')"
@@ -125,8 +126,9 @@ done
 want deny "two questions in the Start? dialog" "$(tool AskUserQuestion '{"questions":[{"question":"Start?"},{"question":"Which?"}]}')" 'one question'
 
 echo "== a yes ends with the run =="
-yes_; ask_start >/dev/null; want deny "a later Start? that the operator closes" "$(bash_ "$START")" "$NOT_YET"
-yes_; answer '{"answers":{"Go on?":"stop"}}' 'Go on?' >/dev/null; want deny "a stop to a later question" "$(bash_ "$START")" "$NOT_YET"
+yes_; ask_start >/dev/null; want ask "a later Start? that the operator closes" "$(bash_ "$START")" "$STOPPED"
+yes_; answer '{"answers":{"Go on?":"stop"}}' 'Go on?' >/dev/null; want ask "a stop to a later question" "$(bash_ "$START")" "$STOPPED"
+sh_want deny 'dropdb app' "$WIPE"
 yes_; call "$EXPAND" UserPromptExpansion '{"expansion_type":"slash_command","command_name":"other"}' >/dev/null; want allow "another command" "$(bash_ "$START")"
 call "$EXPAND" UserPromptExpansion '{"expansion_type":"slash_command","command_name":"review-toolkit:shakedown","command_args":"8"}' >/dev/null
 want deny "the operator starts a new run" "$(bash_ "$START")" "$NOT_YET"
@@ -180,10 +182,7 @@ rake db:reset
 prisma db seed
 ./node_modules/.bin/knex migrate:latest
 sequelize db:seed:all
-npx jest src
-yarn vitest run
-./node_modules/.bin/mocha
-python3 -m pytest
+import { initOrg } from '@jest-setup/org'
 import { db } from '../test/helpers'
 import '../../tests/setup.js'
 const a = require("./__tests__/a")
@@ -196,6 +195,8 @@ import tests.factories, os
 from app import users, fixtures
 require_relative('../test/helper')
 EOF
+echo 'db.dropDatabase()' > "$SCR/a.spec.mjs"; sh_want deny "node $SCR/a.spec.mjs" "$WIPE"; sh_want deny "cd $SCR && node a.spec.mjs" "$WIPE"
+cp "$SCR/a.spec.mjs" "$REPO/src/"; sh_want allow "git add src/a.spec.mjs"
 printf 'DELETE\nFROM users;\n' > "$SCR/wipe.sql"; printf 'echo\ndropdb app\n' > "$SCR/wipe"; mkdir "$SCR/a b"; cp "$SCR/wipe" "$SCR/a b/wipe.sh"; cp "$SCR/wipe" "$REPO/src/wipe.sh"
 mkdir "$SCR/old"; echo 'users.deleteMany({})' | tee "$SCR/clear.js" > "$SCR/old/index.js"
 printf 'import (\n\t"fmt" // prints (a lot)\n\t"example.com/app/test/fixtures"\n)\n' > "$SCR/run.go"
@@ -205,8 +206,8 @@ for c in "psql -f $SCR/wipe.sql" "psql -f$SCR/wipe.sql" "psql < $SCR/wipe.sql" "
   "node $SCR/clear" 'cd ~/scratch && node -r dotenv/config ./clear' "npx tsx '$SCR/clear'" "node $SCR/old" "go run $SCR/run.go" "node $SCR/load.js" "psql <<'X'
 truncate
 table users
-X" 'npx \
-  jest'; do
+X" 'dropdb \
+  app'; do
   sh_want deny "$c" "$WIPE"
 done
 
@@ -227,11 +228,29 @@ process.env.RUN_MIGRATIONS = 'false'
 fetch('/api/logos', { body: 'QA ABC-12 logo test' })
 EOF
 echo 'the route calls deleteMany() now' | tee "$SCR/report.md" > "$SCR/app.db"
-for c in "gh pr comment 7 --body-file $SCR/report.md" "sqlite3 $SCR/app.db 'select 1'" "cat $SCR/wipe.sql" 'docker compose down' 'npm run build && node reset.js' 'npm test' 'cat jest.config.js' \
+for c in "gh pr comment 7 --body-file $SCR/report.md" "sqlite3 $SCR/app.db 'select 1'" "cat $SCR/wipe.sql" 'docker compose down' 'npm run build && node reset.js' 'npm test' 'npx jest src' 'git add src/a.spec.js' 'grep -rn "deleteMany()" src' \
   "node -e \"require('$SCR/clear').list()\"" "node --input-type=module -e \"import a from '$SCR/clear'\""; do sh_want allow "$c"; done
 APP="$T/test/app"; mkdir -p "$APP/src"; git init -q "$APP"; echo "import { A } from '$APP/src/a'" > "$SCR/t.mjs"
 REPO="$APP"; sh_want allow "node $SCR/t.mjs"
 echo "import { A } from '$APP/test/a'" > "$SCR/t.mjs"; sh_want deny "node $SCR/t.mjs" "$WIPE"
+
+echo "== a bulk write and a discard of uncommitted work: the operator is asked =="
+REPO="$T/repo"; yes_; echo 'users.deleteMany({ _id: { $in: ids } })' > "$SCR/bulk.mjs"; echo 'users.deleteMany({ a })' > "$REPO/src/app.js"
+for c in "node $SCR/bulk.mjs" 'node -e "users.updateMany(filter, x)"'; do sh_want ask "$c" 'many records'; done
+for c in 'node src/app.js' 'node -e "users.deleteOne({ _id })"'; do sh_want allow "$c"; done
+for c in 'git checkout -- src/a.ts' 'git -C /x checkout .' 'git status; git checkout -f main' 'git restore src/a.ts' 'git reset --hard origin/main' 'git clean -fd'; do sh_want ask "$c" 'uncommitted work'; done
+for c in 'git checkout main' 'git checkout -b a-f' 'git restore --staged a.ts' 'git restore -S a.ts' 'git reset HEAD~1' 'git clean -n' 'git commit -m "chore: restore a.ts"' 'git apply -R a.patch'; do sh_want allow "$c"; done
+fresh; sh_want deny 'node x.js; git checkout -- a.ts' "$NOT_YET"
+
+echo "== the hooks are off after the operator says that the run is over, until the next Start? =="
+OVER='Is the test run over?'
+yes_; answer "$(jq -cn --arg q "$OVER" '{answers:{($q):"no"}}')" "$OVER" >/dev/null; sh_want deny 'dropdb app' "$WIPE"
+answer "$(jq -cn --arg q "$OVER" '{answers:{($q):"yes"},afkTimeoutMs:60000}')" "$OVER" >/dev/null; sh_want deny 'dropdb app' "$WIPE"
+answer "$(jq -cn --arg q "$OVER" '{answers:{($q):"yes"}}')" "$OVER" >/dev/null
+for c in "$START" 'npm run db:migrate' 'git checkout -- a.ts'; do sh_want allow "$c"; done
+want allow "an edit after the run" "$(tool Edit "$(jq -cn --arg p "$REPO/src/a.ts" '{file_path:$p}')")"
+answer '{"answers":{"What now?":"Stop"}}' 'What now?' >/dev/null; sh_want allow "$START"
+ask_start >/dev/null; sh_want deny "$START" "$NOT_YET"
 
 echo "== edits, subagents and other skills =="
 for m in stop yes; do
@@ -239,8 +258,8 @@ for m in stop yes; do
   want allow "$m: a scratch file" "$(tool Write "$(jq -cn --arg p "$SCR/new/a.mjs" '{file_path:$p,content:"x"}')")"
   want ask "$m: a project file" "$(tool Edit "$(jq -cn --arg p "$REPO/src/a.ts" '{file_path:$p}')")"
   want ask "$m: a path that leaves the scratch folder" "$(tool Write "$(jq -cn --arg p "$SCR/../repo/a.ts" '{file_path:$p}')")"
-  want deny "$m: a subagent" "$(tool Agent '{"prompt":"p","description":"d"}')" 'subagent'
-  want ask "$m: another skill" "$(tool Skill '{"skill":"run"}')"
+  want ask "$m: a subagent" "$(tool Agent '{"prompt":"p","description":"d"}')" 'subagent'
+  want allow "$m: another skill" "$(tool Skill '{"skill":"run"}')"
 done
 
 echo "== an answer that the hook cannot read: it asks about each change, and a wipe stays blocked =="
