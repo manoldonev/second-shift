@@ -15,7 +15,7 @@ second-shift reads no credentials of its own. `gh`, git and MCP servers use thei
 
 Hooks enforce two parts of these rules. They start with the skill, and stay on until the session ends or you type `/clear`.
 
-- **Your yes comes first.** Before you answer yes to the test plan, the hooks block a call that starts the app, runs a script or sends a change with `curl`. They do not stop other changes, such as a click in the browser or `git push`. Your own Claude Code permissions decide about those.
+- **Your yes comes first.** Before you answer yes to the test plan, the hooks block a call that starts the app, runs a script or sends a change with `curl`. One script is free: the read-back command that your `qa-context.md` declares, when the PR does not change it. They do not stop other changes, such as a click in the browser or `git push`. Your own Claude Code permissions decide about those.
 - **A fixed list of wipes.** With or without your yes, the hooks block these forms. They look in a command, in the script file that it names and in a script sent to the browser. Harmless text that holds a form is blocked too.
   - SQL: `DROP TABLE`, `DROP DATABASE`, `DROP SCHEMA`, `TRUNCATE TABLE`, and `DELETE FROM` or `UPDATE … SET` with no `WHERE`.
   - Calls: `dropDatabase(`, `dropCollection(`, `.drop()`, `.truncate(`, `deleteMany()`, and `delete`, `deleteMany`, `remove`, `update` or `updateMany` with `{}` as the first argument.

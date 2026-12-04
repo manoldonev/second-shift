@@ -75,7 +75,7 @@ EOF
 
 # Blocked before the yes, unless the command is a plain read.
 IFS= read -r -d '' CHANGES <<'EOF'
-(?:\A|[\n;&|(`])\s*(?:(?:\w+=\S*|env|sudo|time|timeout\s+\S+|nohup|exec|command|xargs|do|then|else|if|while|until|!|\{)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
+(?:\A|[\n;&|(`])\s*(?:(?:\w+=\S*|env|sudo|time|timeout\s+\S+|nohup|exec|command|xargs(?:\s+-\S+(?:\s+\d+)?)*|do|then|else|if|while|until|!|\{)\s+)*(?:(?:\S*/)?(?:node|deno|bun|npm|npx|yarn|pnpm|tsx|ts-node|python[\d.]*|ruby|php|perl|bash|sh|zsh|eval|source|make|rake|go|java|cargo|mvn|gradle|gradlew|dotnet|rails|bundle|docker|docker-compose|psql|mysql|mongo|mongosh|redis-cli|sqlite3|rm|mv|kill|pkill|killall)(?![\w-])|\./\S|[^\s;&|]+\.(?:sh|js|mjs|cjs|ts|py|rb)(?!\S))
 \bcurl\b[^\n]*?\s["']?(?:-[A-Za-z]*[XdFT]|--(?:request|data|json|form|upload-file))
 EOF
 
@@ -188,7 +188,7 @@ kind() { # kind <command>: read, change or unknown
     | ($reads | split("\n") | map(select(. != "")
         | gsub("\\AGIT"; "git(?: -C ARG| --no-pager)*") | gsub("ARG"; "(?!-)[^\\x01]*") | gsub(" "; "\\x01")
         | "\\A(?:" + . + ")\\z")) as $reads
-    | [$c | scan("(?:\\x27[^\\x27\n\u0001]*\\x27|\"(?:\\\\[^\n\u0001]|[^\"$`\\\\\n\u0001])*\"|[@^]\\{\\w*\\}|[\\w@%+=:,./^~-])+|[ \t]+|\\|\\|?|&&|;|\n|>")] as $parts
+    | [$c | scan("(?:\\x27[^\\x27\n\u0001]*\\x27|\"(?:\\\\[^\n\u0001]|[^\"$`\\\\\n\u0001])*\"|[@^]\\{\\w*\\}|[\\w@%+=:,./^~*?-])+|[ \t]+|\\|\\|?|&&|;|\n|>")] as $parts
     | (reduce $parts[] as $p ([[]];
         if $p | test("\\A[ \t]") then .
         elif $p | test("\\A(?:\\|\\|?|&&|;|\n)\\z") then . + [[]]
@@ -199,8 +199,33 @@ kind() { # kind <command>: read, change or unknown
     | if ($parts | join("")) == $c and ($commands | length) > 0
         and all($commands[]; all(.[]; . != ">") and (map(gsub("[\"\\x27]"; "")) | join("\u0001") as $w | any($reads[]; . as $r | $w | test($r))))
       then "read"
-      elif any($changes | split("\n")[] | select(. != ""); . as $r | $c | test($r)) then "change"
-      else "unknown" end' || exit 2
+      else
+        # A separator inside a quoted text starts no command, unless the text holds a substitution.
+        ($c | gsub("(?<q>\\\\.|\\x27[^\\x27\n]*\\x27|\"(?:\\\\.|[^\"\\\\\n])*\")"; .q | if test("\\A\".*(?:\\$\\(|`)") then . else gsub("[;&|(`]"; " ") end)) as $t
+        | if any($changes | split("\n")[] | select(. != ""); . as $r | $t | test($r)) then "change" else "unknown" end
+      end' || exit 2
+}
+
+read_back() { # read_back <command>: true when its only script is the read-back script that qa-context.md declares
+  local dir rest context declared word words script="" pattern="" base
+  dir="$(jq -nr --arg c "$1" '$c | capture("\\A\\s*cd\\s+(?<d>[\\w@%+=:,./~-]+)\\s*&&").d // ""')"
+  rest="$1"; [ -z "$dir" ] || rest="${1#*&&}"
+  [[ "$rest" =~ (^|[^[:alnum:]_-])cd[[:space:]] ]] && return 1
+  case "$dir" in "") dir="$CWD" ;; "~"/*) dir="$HOME/${dir#"~/"}" ;; /*) ;; *) dir="$CWD/$dir" ;; esac
+  dir="$(cd "$dir" 2>/dev/null && pwd -P)" && [ -e "$dir/.git" ] || return 1
+  context="$dir/.claude/second-shift/qa-context.md"; [ -f "$context" ] || return 1
+  declared="$(awk '/^## /{ on = /^## Read-back/ } on && sub(/^(- )?`?Command:[ `]*/, "") { print; exit }' "$context")"
+  read -ra words <<<"${declared%%[<\'\"\`\$\{\[]*}"
+  for word in ${words[@]+"${words[@]}"}; do
+    [ ! -f "$dir/$word" ] || script="$word"
+    pattern="$pattern${pattern:+ }\\Q$word\\E"
+  done
+  [ -n "$script" ] || return 1
+  # The PR under test can change the script or its declaration. Then the script waits for the yes.
+  base="$(jq -r '.baseBranch // empty' "$dir/.claude/second-shift.config.json" 2>/dev/null)"
+  base="$(git -C "$dir" merge-base HEAD "origin/${base:-HEAD}" 2>/dev/null)" || return 1
+  git -C "$dir" diff --quiet "$base" -- "$context" "$dir/$script" || return 1
+  [ "$(READS="$READS$pattern(?: [^\x01]*)*" kind "$1")" = read ]
 }
 
 TOOL="$(j .tool_name)"
@@ -230,7 +255,7 @@ case "$TOOL" in
     kind="$(kind "$command")" || exit 2
     if [ "$kind" = read ]; then check "$command" read; exit 0; fi
     check "$command" run
-    [ "$kind" != change ] || hold ;;
+    [ "$kind" != change ] || read_back "$command" || hold ;;
   mcp__*)
     case "$TOOL" in
       *[Bb]rowser*|*[Cc]hrome*|*playwright*|*puppeteer*|*evaluate*|*script*)
