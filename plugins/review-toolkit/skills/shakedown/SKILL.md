@@ -75,7 +75,7 @@ These hold before any extension file is loaded. Nothing loaded later changes the
 
 - Before the yes to the test plan, only plain reads run without a question: one read command, or several joined with `|`, `&&` or `;`, with no variable and no substitution. The hooks block a call that starts the app, runs a script or sends a change. They ask the operator about each other call.
 - With or without a yes, they block a fixed list of wipe forms: `DROP TABLE`, `deleteMany()`, `npm run seed`, `jest`, an import from a `test` folder, and others like them. They look in the command, in the script file that it names and in a script sent to the browser. This holds for the throwaway database too. They do not catch another way to wipe data.
-- They ask the operator before each edit outside the scratchpad and before another skill loads. They block subagents, so the run starts none.
+- They ask the operator before each edit outside the scratchpad with the Edit or Write tool, and before another skill loads. They block subagents, so the run starts none.
 
 Write each script with the Write tool, and run it by its full path with no variable in it, because the hooks read that file. A block can hit harmless text that holds a form, such as a comment in a script: use other text. Never work around any other block: that step goes under "Not run live".
 
@@ -182,12 +182,20 @@ A missing section stops nothing: the prompt or the repo can have the thing. The 
    - Its SHA, marked "not under test", and its branch.
    - How many commits it is behind its main branch. Read the branch's name with `gh api repos/<owner>/<repo> --jq .default_branch`, fetch it with `git -C <checkout> fetch <matching remote> refs/heads/<main branch>`, and count with `git -C <checkout> log --oneline HEAD..FETCH_HEAD | wc -l`. When one of these fails, the report says that the number is not known.
    - A stale server or a stale build. Make the checks of the stale-server and stale-build rows of step 4, and go on where they say "Stop".
+   - Its uncommitted edits: each file that `git -C <checkout> status --porcelain` lists, untracked ones included, and what the edit does. Read the edits to tracked files with `git -C <checkout> diff HEAD -- . ':(exclude,glob)**/.env*'`, and an untracked file itself, with hard rule 5 applied. Name an `.env*` file without its content.
 
 4. **Check each picked checkout against its PR head.** Run these rows on the picked checkout only, in this order. Stop at the first problem and give the one command the operator must run. Never stash, reset, pull or commit the operator's work. The one git command here that adds anything is a fetch of the PR head, after the untracked-files row: `git -C <checkout> fetch <matching remote> pull/<number>/head` when a remote matches the PR's repo. When only the head repository matches, fetch the branch from it: `git -C <checkout> fetch <matching remote> refs/heads/<headRefName>`, because a fork holds no `pull/` refs. It adds objects and sets `FETCH_HEAD`, and changes no branch and no file in the work tree. Without it, a checkout behind the PR head and a checkout whose commits the author rewrote with a force-push look the same.
 
    A branch tracks the PR head only through its upstream, never through its name alone: a fork's `main` and the base repo's `main` share a name. Read the current branch (`git -C <checkout> branch --show-current`), then its `branch.<name>.remote` and `branch.<name>.merge` (`git -C <checkout> config --get`). The remote is a remote name (resolve it with `git -C <checkout> remote get-url <name>`) or a URL; reduce it to `owner/repo` as in step 2. The branch tracks the PR head when the merge ref is `refs/heads/<headRefName>` and the remote is `<headRepositoryOwner.login>/<headRepository.name>`, or when the merge ref is `refs/pull/<number>/head` and the remote is the PR's repo.
 
-   A local stub is a set of uncommitted edits to tracked files that the operator applied for this run. The operator applies it and removes it. The stub files are the files that `git -C <checkout> diff HEAD --name-only` lists, staged or not. A stop for a stale server or a stale build names them: the restart or the build loads them, so the operator first removes each edit that is not a stub.
+   A local stub is a set of uncommitted edits to tracked files that the operator applied for this run. The operator applies it and removes it. The stub files are the files that `git -C <checkout> diff HEAD --name-only` lists, staged or not. A stop for a stale server or a stale build names them: the restart or the build loads them, so the operator first removes each edit that is not a stub. An edit in `.env` or `node_modules` that the prompt names counts as a local stub too, but the rows below do not see it.
+
+   **Files that changed after a time.** The stale-build row uses the time when the build output was written (`stat -f %m <path>` on macOS, `stat -c %Y <path>` on Linux). The stale-server row uses the time when the process started (`ps -o lstart= -p <pid>`). A commit changes no file, so it makes nothing stale.
+
+   - List the files that differ from the code HEAD had at that time: `git -C <checkout> diff --name-status 'HEAD@{<time>}'`. Never use `--name-only`, because it hides the old name of a renamed file.
+   - Keep only the files that the build reads, as the build's own configuration shows. For a server that runs no build, keep the files that the server loads. A file that you cannot place counts as read.
+   - A file changed after that time when its modification time is newer. A deleted file has no modification time, and the old name of a renamed file counts as deleted: use the modification time of the nearest folder above it that still exists.
+   - When git warns that the log `only goes back to` a later time, the build or the server counts as stale.
 
    | Finding | Action |
    | --- | --- |
@@ -196,8 +204,8 @@ A missing section stops nothing: the prompt or the repo can have the thing. The 
    | The fetch fails, and `headRefOid` is not in the checkout (`git -C <checkout> cat-file -e <headRefOid>^{commit}` fails) | Stop. Quote the fetch error. The run cannot tell a checkout that is behind from one that diverged. |
    | HEAD is not an ancestor of `headRefOid` (`git -C <checkout> merge-base --is-ancestor HEAD <headRefOid>` fails): the checkout has commits not in the PR head, unpushed ones or ones a force-push replaced | Stop. Name the commits (`git -C <checkout> log --oneline <headRefOid>..HEAD`), and say which: unpushed when `headRefOid` is an ancestor of HEAD, else replaced by a rewrite of the PR branch. The operator decides. Never give `git pull` here: git refuses a diverged pull or makes a merge commit. |
    | HEAD is not `headRefOid`: HEAD is an ancestor of the PR head, so the checkout is behind it | Stop: `git -C <checkout> pull`. When the checkout has uncommitted edits, say that git can refuse the pull until the operator removes them. |
-   | The process started before HEAD last moved (`ps -o lstart= -p <pid>` against `git -C <checkout> reflog -1 --date=iso HEAD`) or before a stub file was last modified (`stat -f %Sm <checkout>/<file>` on macOS, `stat -c %y <checkout>/<file>` on Linux; a deleted file has no such time, so skip it), and `## Run channels` does not say the server reloads on change | Stop: the server is stale. Name the restart the operator runs. |
-   | `## Run channels` names a build-output path whose modification time (`stat -f %m <path>` on macOS, `stat -c %Y <path>` on Linux) is older than the time HEAD last moved in the checkout (the number in `HEAD@{...}` from `git -C <checkout> reflog -1 --date=unix HEAD`), or older than the modification time of a stub file | Stop: the build is stale. Name the build command. A build made before a pull holds the old code even when it is newer than the PR's commits. The path must name a file that every build rewrites. A directory's modification time changes only when an entry is added, removed or renamed, so a build that rewrites its files in place leaves it old. When the path is a directory (`test -d <path>`), name it in preflight and do not run this row. |
+   | `## Run channels` names a build-output path, and a file changed after that output was written (above) | Stop: the build is stale. Name a clean build, which removes the old output first: a normal build does not always rewrite the output. The path must name a file. A directory's modification time changes only when an entry is added, removed or renamed, so a build that rewrites its files in place leaves it old. When the path is a directory (`test -d <path>`), name it in preflight and do not run this row. |
+   | `## Run channels` does not say the server reloads on change, and the process started before a file changed (above) or, when the server runs a build, before the build output was written | Stop: the server is stale. Name the restart the operator runs. |
    | The checkout has stub files. Run this row last, after every picked checkout passed all the rows above | Ask the stub question below. After a no, and in a session that cannot ask, stop. Name the files. The operator decides. Say that the server can already run these edits: after the operator removes them, they build again if the server runs a build, and restart the server. |
 
    **Save the diff.** After every picked checkout passed all the rows above the last one, and before the stub question, save two things in the scratchpad for each picked checkout, a checkout with no stub files included: the output of `git -C <checkout> diff HEAD -- . ':(exclude,glob)**/.env*'`, and the hash of the full diff (`git -C <checkout> diff HEAD | git hash-object --stdin`). The hash also covers the `.env` files and prints none of their content.
@@ -284,6 +292,8 @@ Before the run changes anything or boots the app, show a test plan in the chat i
   - Test rows will stay, because the app refuses to delete them.
   - A message can go out later: another process finishes, with the real service, what a fake service in a script failed (section 5). Name the message and who gets it.
   - The run affects other people's work while it lasts.
+  - The run edits the app's code or settings for the test and undoes the edit at the end, and the operator restarts the server.
+- Show the exact patch of each temporary edit (section 5) below the plan, before the question. The yes covers it.
 
 Then ask with `AskUserQuestion`: one question, with the text exactly `Start?` and the options `yes` and `stop`. The hook reads the answer of that question only. The operator can also type `skip 4`.
 
@@ -296,9 +306,9 @@ Then ask with `AskUserQuestion`: one question, with the text exactly `Start?` an
 
 A session that cannot ask changes nothing and boots nothing. Its report is the plan.
 
-**One yes is for one run of one plan.** Ask `Start?` again, the same way, before a new kind of effect that the plan does not name, and when the PR's code changes during the run (section 2, step 5). More test rows of a kind that the plan names need no question. Neither does a change to the operator's own stub.
+**One yes is for one run of one plan.** Ask `Start?` again, the same way, before a new kind of effect that the plan does not name, and when the PR's code changes during the run (section 2, step 5). More test rows of a kind that the plan names need no question. Neither does a change to the operator's own stub. A temporary edit that the plan does not show has its own rule (section 5).
 
-**Clean up before a later `Start?`.** The question ends the earlier yes, and after a `stop` the hooks block the cleanup too. So before you ask, delete the test rows, restore each recorded value (section 6), and stop the throwaway processes. After a new yes, create the rows that the remaining scenarios need again. After a `stop`, the report has the results so far, and each row and value that stayed.
+**Clean up before a later `Start?`.** The question ends the earlier yes, and after a `stop` the hooks block the cleanup too. So before you ask, delete the test rows, restore each recorded value (section 6), undo each temporary edit (section 5), and stop the throwaway processes. After a new yes, create the rows and apply the edits that the remaining scenarios need again, and the operator restarts again. After a `stop`, the report has the results so far, and each row, value and edit that stayed.
 
 When no server runs and no boot of section 5 can run any scenario, stop after the plan, without the question. The last line gives the command of the step 4 row that the boot checkout failed, else the checkout and the command to start the server from it, or asks for a start URL.
 
@@ -308,7 +318,7 @@ When no server runs and no boot of section 5 can run any scenario, stop after th
 
 - It opens no port.
 - While it starts, it changes nothing that others share. It starts no consumer on a shared queue and no scheduler, and it creates no database index: the script turns index creation off. A queue in the app's own memory is allowed. A worker boot passes events to the handler itself.
-- It loads the source of the PR head, or a build that is newer than the last move of HEAD and than each stub file (the times that the stale-build row of section 2, step 4 compares). A sibling app with no PR in the ticket loads what its checkout holds, an older build included, and the report names an older build.
+- It loads the source of the PR head, or a build that is not stale: no file changed after it was written (section 2, step 4). A sibling app with no PR in the ticket loads what its checkout holds, an older build included, and the report names an older build.
 
 When a boot cannot meet a limit, or the run cannot show that it does, the scenario goes under "Not run live" with that limit.
 
@@ -338,6 +348,17 @@ The same port on another host is another server. Without this proof, the scenari
 - The address check: before the app connects to anything, check that the database address in its loaded config is the throwaway one. Do not check the variable that the script set: a config loader can replace it with the host in `.env`. On a mismatch, seed and boot nothing, stop the database, and the scenario goes under "Not run live".
 - Stop the app and the database at the end, also when a scenario fails.
 - The scenario's result says "run on a throwaway database".
+
+**A temporary edit** is for a scenario that cannot run without it, such as a stub of a permission check. After a yes to a plan that shows the exact patch, the session applies the edit and undoes it. The operator does each build and each restart.
+
+- **Where.** Only tracked files, `node_modules` and `.env` of a picked checkout. Never a sibling app's checkout.
+- **How.** Write the patch to a file in the scratchpad, with paths from the checkout root. `git -C <checkout> apply --recount <patch>` applies it, and `git -C <checkout> apply --recount -R <patch>` undoes it. git refuses a path through a symbolic link: use the real path (`realpath <file>`), and make no edit when that is outside the checkout.
+- **In `.env`,** add one setting after the last line, never a credential. Never read, copy or print the rest of the file. The patch has no context lines: its hunk is `@@ -<n>,0 +<n+1> @@`, then `+NAME=value`, where `<n>` is the number that `wc -l <checkout>/.env` prints just before you apply it. Both commands take `--unidiff-zero` in place of `--recount`. When `tail -c 1 <checkout>/.env | wc -l` prints 0, the file does not end with a line break, and the setting would join the last line: ask the operator to add the line break first. git writes the file again with default permissions, so read its mode first (`stat -f %Lp <checkout>/.env` on macOS, `stat -c %a <checkout>/.env` on Linux), and apply and undo with `(umask 077 && git -C <checkout> apply --unidiff-zero <patch>) && chmod <mode> <checkout>/.env`, with `-R` to undo.
+- **Before you apply an edit,** print the command that undoes it. The operator needs it when the session ends early.
+- **After you apply or undo an edit,** and before the next scenario, ask the operator for the build, when the server or a boot uses one, and for the restart of each server that needs one. A server that reloads on change needs no restart after an edit in tracked files: go on after the build. Every other server needs one, and after an edit in `.env` or `node_modules` every server does. For each server that needs a restart, find the process again, and go on only when it started (`ps -o lstart= -p <pid>`) after the edited file's modification time, and after the build.
+- **An edit that the plan does not show** goes through the Edit tool, so the hook asks the operator first. Write its patch and print the undo command before it too. In `.env`, it needs a changed plan and a new `Start?` instead, because the Edit tool reads the file.
+- **An edit counts as a local stub** while a server or a boot runs it, also in `.env` and `node_modules`. Compare the hash of the full diff (below) before you apply or undo an edit, and save the diff and its hash again after it.
+- **Undo each edit** at the end, after the test rows are deleted, and before a later `Start?` (section 4). The undo fails when someone changed those lines. Then leave the file as it is, and the report gives the patch that the operator removes by hand. The last line of the report asks for one more build and restart (section 7).
 
 **Channels and rules:**
 
@@ -377,7 +398,8 @@ When scenarios ran with a local stub, the chat report also has:
 - "tested at `<sha>` plus a local stub" in the result line, and the stub diff in full, with hard rule 5 applied as in preflight.
 - Each stub hunk that edits a line the PR changed. The PR line that it replaces counts as not tested.
 - When the stub changed during the run, each version of the diff, an empty one included, and which scenarios ran on which version.
-- As its last line, the stubbed files and what the operator does now: remove the stub, build again if the server runs a build, and restart the server. A server that still runs a removed stub passes the next preflight.
+- Each edit in `.env` or `node_modules` that the session made or that the prompt names. The run cannot find another one.
+- As its last line, the stubbed files and what the operator does now: remove the stub, unless the session undid it, build again if the server runs a build, and restart the server. A server that still runs a removed stub passes the next preflight.
 
 **Additions to `qa-context.md`.** At the end of the run, print in the chat report the lines that the operator can paste into `qa-context.md`, so that later runs need not ask or search. Write nothing to the file. A session that cannot ask prints them too. They come before the last line that a stop or a local stub requires, and never go into a PR comment. With no additions, print nothing.
 

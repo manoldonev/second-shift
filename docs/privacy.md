@@ -22,7 +22,9 @@ Hooks enforce two parts of these rules. They start with the skill, and stay on u
   - Commands: `dropdb`, `docker compose down -v`, and `npm`, `npx`, `yarn`, `pnpm`, `make`, `rake`, `prisma`, `knex` or `sequelize` with the word `migrate`, `seed` or `reset`.
   - Test code: `jest`, `vitest`, `mocha`, `pytest`, and an import from a folder named `test`, `tests`, `__tests__`, `fixtures` or `seeds`.
 
-The hooks also ask you before an edit outside the session's scratch folder and before another skill loads, and they block subagents.
+The hooks also ask you before the edit tool changes a file outside the session's scratch folder and before another skill loads, and they block subagents.
+
+After your yes to a test plan that shows the exact patch, the skill can change tracked files, files in `node_modules` and one setting in `.env` of a checkout under test, and undoes the edit at the end. It uses a command for this, so the hooks do not ask about these edits.
 
 The hooks do not catch another way to wipe data. They also do not catch:
 
