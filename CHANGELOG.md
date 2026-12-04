@@ -4,6 +4,50 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.8.0
+
+### `review-toolkit` 12.7.0 → 12.8.0
+
+- **fix(review-toolkit): shakedown no longer asks about harmless commands before the test plan** (#1442)
+  before the yes to the test plan, shakedown's hooks no longer ask
+  about each command that they do not know. Scripts, app starts and curl changes
+  stay blocked until the yes, and the listed wipes stay blocked always. The block
+  now also covers a script after `timeout` or in a shell loop, and a script in a
+  browser batch.
+  Migration: none.
+- **feat(review-toolkit): shakedown reads test data before the plan, and reports customer impact first** (#1444)
+  shakedown can run the read-back command of `qa-context.md` before the
+  yes to the test plan, when the script is the same on the base branch. Its hooks
+  no longer block a read whose quoted text looks like a command. A finding that
+  reaches a customer, such as a wrong amount, is traced during the run and comes
+  first in the report. The report also says when the run created more test rows
+  than the plan said.
+  Migration: none.
+  each shakedown finding names the ticket that covers it already, or
+  the tracker searches that found none.
+  Migration: none.
+  the read-back command of `qa-context.md` can run before the yes to the
+  test plan when it starts with `node`, `python`, `ruby`, `bash` or `sh` and a
+  script of the repo.
+  Migration: none.
+- **feat(review-toolkit): shakedown's hooks end with the test run, and stop blocking harmless work** (#1445)
+  at the end of a test run, shakedown asks whether the run is over, and a yes
+  turns its hooks off for other work in the session. After a stop, cleanup commands ask
+  instead of being blocked. Test runners, plain reads and commits of test files are no
+  longer taken for a data wipe. New questions come before a bulk delete or update, and
+  before a git command that discards uncommitted work.
+  Migration: none.
+
+### `second-shift` 14.3.0 → 14.4.0
+
+- **feat(review-toolkit): shakedown's hooks end with the test run, and stop blocking harmless work** (#1445)
+  at the end of a test run, shakedown asks whether the run is over, and a yes
+  turns its hooks off for other work in the session. After a stop, cleanup commands ask
+  instead of being blocked. Test runners, plain reads and commits of test files are no
+  longer taken for a data wipe. New questions come before a bulk delete or update, and
+  before a git command that discards uncommitted work.
+  Migration: none.
+
 ## v19.7.0
 
 ### `review-toolkit` 12.6.0 → 12.7.0
