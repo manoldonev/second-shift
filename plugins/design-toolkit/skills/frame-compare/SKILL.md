@@ -116,7 +116,9 @@ Work frame by frame. For each node, read three sides.
 
 Each compared node gets a pair: the frame and the rendered element. Write both to the session scratchpad, as `<node id>-frame.png` and `<node id>-page.png`.
 
-The browser and the Figma tools return images to you, not files. So capture the screen region with `screencapture -R <x>,<y>,<w>,<h> <file>`, and crop with `sips` when needed. Compute the page region from the element's box, the window's screen position and the device pixel ratio.
+The browser and the Figma tools return images to you, not files. So capture the screen region with `screencapture -R <x>,<y>,<w>,<h> <file>`, and crop with `sips` when needed.
+
+`screencapture -R` takes screen points, not pixels. At 100% page zoom a CSS pixel is one point, so the page region is the viewport's screen origin plus the element's box, all in points. Read them in one page script: the origin is `screenX + (outerWidth - innerWidth)` and `screenY + (outerHeight - innerHeight)`, which steps past the tab strip and the toolbar; the box is `getBoundingClientRect()`. When the page zoom is not 100%, reset it before the capture. The captured file is in pixels, `devicePixelRatio` times the points on a Retina display, so multiply by `devicePixelRatio` only for a `sips` crop of that file.
 
 For the frame side, put the frame on screen first: open the frame URL in a Claude in Chrome tab of the same browser, where Figma's web app shows the node selected, and press Shift+2 to zoom to the selection. Then capture the canvas region the same way and crop it to the node. Viewing the file in the web app spends no Figma tool call. When the tab cannot open the file (not signed in, no access), the frame side falls back to the chat as below.
 
