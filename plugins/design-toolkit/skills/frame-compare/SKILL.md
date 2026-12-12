@@ -94,7 +94,7 @@ Work frame by frame. For each node, read three sides.
 
 **The page.** Read computed styles with page JavaScript through Claude in Chrome (`getComputedStyle`, `getBoundingClientRect`). When the page sits in shadow roots, walk through each `shadowRoot`. The browser's network tool does not see requests inside them; `performance.getEntriesByType('resource')` does.
 
-- **Width.** Read at the window's current width. Label each node with that width and the frame's width. Other widths are not part of this skill.
+- **Width.** Read the page at the frame's width: the width of the top-level frame that holds the node, the screen the designer drew. Resize the window to it with Claude in Chrome's `resize_window`, then read `window.innerWidth`. A full-screen window ignores the resize. When the inner width still differs from the frame's, compare only the values that do not depend on the width (color, type, radius, border, the component used), and list each size, position, gap and wrap as `not compared: window <w> px, frame <f> px`. Label each node with both widths. Other widths are not part of this skill.
 - **State.** You may click to navigate and type into fields to reach a frame's state. Never submit, save or send. A state that needs a stored record is compared from code, labeled code-only.
 - **A display that does not paint.** When a capture times out, the screen is locked or asleep: JavaScript still runs, but transitions stop, so a value read after a state change is the start value. Stop reading state-dependent values, wake the display (`caffeinate -u`), and read them again.
 
@@ -116,7 +116,9 @@ Work frame by frame. For each node, read three sides.
 
 Each compared node gets a pair: the frame and the rendered element. Write both to the session scratchpad, as `<node id>-frame.png` and `<node id>-page.png`.
 
-The browser and the Figma tools return images to you, not files. So capture the screen region with `screencapture -R <x>,<y>,<w>,<h> <file>`, and crop with `sips` when needed. Compute the page region from the element's box, the window's screen position and the device pixel ratio. Capture the frame side the same way where the frame is on screen.
+The browser and the Figma tools return images to you, not files. So capture the screen region with `screencapture -R <x>,<y>,<w>,<h> <file>`, and crop with `sips` when needed. Compute the page region from the element's box, the window's screen position and the device pixel ratio.
+
+For the frame side, put the frame on screen first: open the frame URL in a Claude in Chrome tab of the same browser, where Figma's web app shows the node selected, and press Shift+2 to zoom to the selection. Then capture the canvas region the same way and crop it to the node. Viewing the file in the web app spends no Figma tool call. When the tab cannot open the file (not signed in, no access), the frame side falls back to the chat as below.
 
 `sips --cropOffset 0 0` is read as "no offset" and crops from the center, with no error. Open every crop and check that it shows the node before you write it down.
 
