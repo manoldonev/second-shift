@@ -220,6 +220,7 @@ pyramid, plus one tier that is honest about being outside CI.
 | Install topology | `tools/install-topology-selftest.sh` — every shipped suite re-run from a version-keyed install cache | Established |
 | Adversarial | Model-tier audit workflows — **operator-run, never CI** | This document |
 | Benchmark | `plugins/review-toolkit/evals/code-review-bench-eval/` — a reviewer scored on a public PR set with known bugs — **operator-run, never CI** | This document |
+| Replay | `plugins/review-toolkit/evals/review-replay-eval/` — today's lane review and blind arms replayed on past PRs, graded blind against defects found later — **operator-run, never CI**; its harness runs in CI on a synthetic fixture | Its README |
 
 ### The lane's scenario: `run*-selftest.sh`
 

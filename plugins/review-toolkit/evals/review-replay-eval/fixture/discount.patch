@@ -1,0 +1,22 @@
+--- a/src/cart.js
++++ b/src/cart.js
+@@ -1,5 +1,6 @@
+-function total(items) {
+-  return items.reduce((sum, it) => sum + it.price * it.qty, 0);
++function total(items, discount = 0) {
++  const gross = items.reduce((sum, it) => sum + it.price * it.qty, 0);
++  return gross - discount;
+ }
+ 
+ module.exports = { total };
+--- a/src/checkout.js
++++ b/src/checkout.js
+@@ -1,7 +1,7 @@
+ const { total } = require('./cart');
+ 
+ function charge(order) {
+-  return { amount: total(order.items), currency: order.currency };
++  return { amount: total(order.items, order.discount), currency: order.currency };
+ }
+ 
+ module.exports = { charge };
