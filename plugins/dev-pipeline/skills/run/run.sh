@@ -2471,7 +2471,6 @@ while :; do
     miss=""; after="$(remote_head)" || terminal env-remote-unreadable "cannot read origin/$BRANCH before the review; --resume"
     [ "$after" = "$HEAD_SHA" ] || { miss="the head moved during the checks ($HEAD_SHA -> $after). The checks run again on the new head before a review"; NEED_CHECKS=1; }
     if [ -z "$miss" ]; then
-      servers_check
       # the record at FIRST, where the review's own draft check reads it (the head's is in the worktree it reviews)
       [ -z "$SCRATCH" ] || record_at_first > "$SCRATCH/record-at-first.md" || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL for the review"
       LANE_DRAFT="$SCRATCH/verdict-draft-$RA.md"
@@ -2487,6 +2486,7 @@ while :; do
         blind_collect pass1 "$RA" "$PASS1_PID" || miss="$BLIND_WHY"; PASS1_PID=""
       fi
       if [ -z "$miss" ]; then
+        servers_check   # here, after pass 1, because the review session is what renders against the servers
         review_prompt "$PR" "$INPUT" "$STATE/pass1-verdict-$RA.md" "$REJECTED" > "$STATE/review-$RA.prompt"
         date +%s > "$STATE/review-$RA.start"
         spawn review "$REVIEW_MODEL" "$RA" "$(review_allowlist)" 300 "$STATE/review-$RA.prompt"; rrc=$?

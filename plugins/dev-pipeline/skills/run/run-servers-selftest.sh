@@ -152,8 +152,8 @@ p="$(base_port)"
 gone="for x in \$(lsof -nP -iTCP:$p -sTCP:LISTEN -t); do kill \$x; done; for i in \$(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:$p/ || exit 0; sleep 0.2; done; exit 1"
 FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")" "$gone")" fixture sv11 "- true" "$FRAMES"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(sv11) a server gone after the smoke stops the run"
-grep -q "smoke: RS-1 rendered" <<<"$OUT" && grep -q "nothing listens on port $p" <<<"$OUT" && [ ! -e "$FAKE_GH/prompt-2.txt" ] && ! ls "$FAKE_GH"/pass1-prompt-* >/dev/null 2>&1 \
-  && ok "(sv11) the check before the review refuses after a green smoke, with no review spawned" || bad "(sv11) $(grep 'terminal:\|smoke:' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
+grep -q "smoke: RS-1 rendered" <<<"$OUT" && grep -q "nothing listens on port $p" <<<"$OUT" && [ ! -e "$FAKE_GH/prompt-2.txt" ] \
+  && ok "(sv11) the check before the review refuses after a green smoke, with no review session spawned" || bad "(sv11) $(grep 'terminal:\|smoke:' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
 g="$(sed -n "s/.*server api: ready on port $p, process group \([0-9]*\).*/\1/p" <<<"$OUT" | head -n 1)"
 [ -n "$g" ] && grep -q "process group $g is gone or no longer the one this run started — nothing signalled" <<<"$OUT" && ! grep -q "stopped process group $g" <<<"$OUT" \
   && ok "(sv11) a started group that is gone is not signalled at the exit, so an id the OS reused is never hit" || bad "(sv11) group ${g:-none}: $(grep 'process group' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
@@ -216,8 +216,20 @@ grep -q "is not at the head" <<<"$OUT" && [ ! -e "$(SD)/smoke-1.1.log" ] && ! up
 p="$(base_port)"
 FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")" "[ -e $T/sv16/moved ] || { touch $T/sv16/moved; git checkout -q --detach HEAD~1; }")" fixture sv16 "- true" "$FRAMES"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-worktree-diverged "(sv16) a worktree off the head before the review"
-grep -q "smoke: RS-1 rendered" <<<"$OUT" && grep -q "is not at the head" <<<"$OUT" && [ ! -e "$FAKE_GH/prompt-2.txt" ] && ! ls "$FAKE_GH"/pass1-prompt-* >/dev/null 2>&1 \
-  && ok "(sv16) the check before the review refuses after a green smoke, with no review spawned" || bad "(sv16) $(grep 'terminal:\|smoke:' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
+grep -q "smoke: RS-1 rendered" <<<"$OUT" && grep -q "is not at the head" <<<"$OUT" && [ ! -e "$FAKE_GH/prompt-2.txt" ] \
+  && ok "(sv16) the check before the review refuses after a green smoke, with no review session spawned" || bad "(sv16) $(grep 'terminal:\|smoke:' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
+
+# (sv19) the started server loses its port while pass 1 runs: the check right before the review session ends the run
+#        env-not-ready, and no review session spawns
+p="$(base_port)"
+# shellcheck disable=SC2016  # the wrapper's own variables expand when it runs, not here
+printf '#!/usr/bin/env bash\ncase "$*" in *-pass1-*)\n  for x in $(lsof -nP -iTCP:%s -sTCP:LISTEN -t 2>/dev/null); do kill "$x"; done\n  for i in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:%s/ || break; sleep 0.2; done ;;\nesac\nexec %q "$@"\n' \
+  "$p" "$p" "$T/bin/claude" > "$T/bin/claude-drop"; chmod +x "$T/bin/claude-drop"
+FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture sv19 "- true" "$FRAMES"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_CLAUDE="$T/bin/claude-drop" run_case "$d"
+expect env-not-ready "(sv19) a server gone during pass 1 stops the run"
+grep -q "nothing listens on port $p" <<<"$OUT" && [ ! -e "$FAKE_GH/prompt-2.txt" ] \
+  && ok "(sv19) the check runs after pass 1, right before the review session, which never spawns" || bad "(sv19) $(grep 'terminal:\|server' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
