@@ -534,7 +534,8 @@ The script reads the sha from the report's line 2 and runs the same checks again
 after the offer still gets its moved-on line. Each finding whose site is inside the diff becomes an inline comment,
 and the review body leaves it out: an inline note goes, and an inline blocker keeps one pointer line. The posted
 review carries no run metadata: one `Reviewed by second-shift review-lead (v<release>).` line replaces the head lines,
-the join's lines are left out, and each finding keeps its dimension tag without `[blind]` or `[lane+blind]`.
+the join's visible lines are left out, and each finding keeps its dimension tag without `[blind]` or `[lane+blind]`.
+The post keeps the hidden machine line as its last line, without the other commenters' logins; it does not render.
 `<scratch dir>/report.md` and the terminal keep everything. Give
 everything it printed, as it printed it. On exit 0, the review is posted; its output names the review, the inline
 comments, and a PR that has moved on past the reviewed head. On any other exit, say `The report was not posted:` and the reason the script

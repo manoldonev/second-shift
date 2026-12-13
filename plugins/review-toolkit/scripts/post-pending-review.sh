@@ -15,7 +15,10 @@
 # inline comment on the right side: the defect and its continuation lines, without the id, the site and the
 # [blocker]/[note] tag, with its pillar tag. The body is the report without the inline findings and without its run
 # metadata: one `Reviewed by <the reviewed-by line's tool and release>.` line replaces the head lines, and the
-# `lane vs blind:`, `Joined review:` and machine lines and a `## Notes` heading they alone filled are left out. In
+# `lane vs blind:` and `Joined review:` lines and a `## Notes` heading the join's lines alone filled are left out. The
+# hidden `<!-- plain-vs-lane: ` line is kept as the body's last line, after one blank line, without the other
+# commenters' logins (`other_comments.by_author`) and without @-mention backticks. It is left out, and the output says
+# so, when the body with it would pass 60,000 bytes or when the body ends inside an open code fence. In
 # the body and inline, [blind] and [lane+blind] are dropped and [Scope completeness] reads [Completeness]; a repo's own
 # tag is posted as written. The report file is not changed. An inline [blocker] keeps one line
 # `- [blocker] B<n> path:line — <first sentence>`, and when a note went inline `## Findings` ends with
@@ -172,7 +175,13 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
     else if (s ~ /[^ \t]/ || (nb > 0 && b[nb] ~ /[^ \t]/)) b[++nb] = unmention(s)
   }
   # the join and the head lines are run metadata: the post keeps the pillar tag and drops the pass tag
-  function joinline(s) { return s ~ /^(lane vs blind: |Joined review: |<!-- plain-vs-lane: )/ }
+  function joinline(s) { return s ~ /^(lane vs blind: |Joined review: )/ }
+  # verdict-join writes other_comments last and by_author last in it, so the line ends `,"by_author":{..}}} -->`
+  function nologins(s,   p, q) {
+    p = index(s, ",\"other_comments\":{"); if (!p) return s
+    q = index(substr(s, p), ",\"by_author\":"); if (!q) return s
+    return substr(s, 1, p + q - 2) "}} -->"
+  }
   function retag(t) {
     sub(/^\[(blind|lane\+blind)\] /, "", t)
     if (t ~ /^\[Scope completeness\] /) t = "[Completeness] " substr(t, 22)
@@ -227,6 +236,7 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
         if (fk[k] == "b") out("- [blocker] " fid[k] " " site[k] DASH sentence(defect(ft[k])))
         i = fe[k]; continue
       }
+      if (osec == "## Notes" && raw[i] ~ /^<!-- plain-vs-lane: /) { printf "%s\n", nologins(raw[i]) > (dir "/machine"); continue }
       if (osec == "## Notes" && joinline(raw[i])) continue
       if (osec == "## Summary" && raw[i] ~ /^Fix the \[blind\] (blockers|findings) in Findings\.$/) { s = raw[i]; sub(/\[blind\] /, "", s); out(s); continue }
       out(raw[i])
@@ -236,9 +246,17 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
     while (nb > 0 && b[nb] !~ /[^ \t]/) nb--
     for (k = 1; k <= nb; k++) print b[k] > (dir "/body")
     close(dir "/body")
-    print ni + 0, nf - ni
+    print ni + 0, nf - ni, infence + 0
   }' "$REPORT")" || die "the report could not be read"
-read -r NIN NBODY <<<"$counts"
+read -r NIN NBODY OPEN <<<"$counts"
+left=""
+if [ -s "$T/machine" ]; then
+  # GitHub refuses a review body over 65,536 characters; the margin covers JSON escaping and multibyte counts
+  if [ "$OPEN" = 1 ]; then left="the body ends inside an open code fence"
+  elif [ $(( $(LC_ALL=C wc -c < "$T/body") + 1 + $(LC_ALL=C wc -c < "$T/machine") )) -gt 60000 ]; then left="the body with it would pass 60,000 bytes"
+  else { echo; cat "$T/machine"; } >> "$T/body"
+  fi
+fi
 
 : > "$T/comments"
 while IFS=$'\t' read -r p n f; do
@@ -257,4 +275,5 @@ echo "posted pending review ${id:-?} on PR #$PR at $SHA${url:+: $url}"
 [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and this review sits on $SHA"
 echo "inline comments: $NIN; findings in the body only: $NBODY"
 [ "$inline" = 1 ] || echo "no inline comments: $why"
+[ -z "$left" ] || echo "the hidden plain-vs-lane line was left out: $left"
 echo "it is visible only to you until you submit it in the GitHub UI"

@@ -7,8 +7,9 @@
 # `## Findings` entry inside a hunk of base...sha is one right-side inline comment with its pillar tag and without its
 # id, site and tier tag; the body leaves an inline note out, keeps one pointer line for an inline blocker, keeps a
 # finding outside the diff in full, and counts the inline notes; the body opens with one attribution line, keeps every
-# section, the KB block and the finding ids, and posts no head, join or machine line, nor review-lead's own
-# `Joined review:` line; [blind] and [lane+blind] are dropped and [Scope completeness] posts as [Completeness]; the
+# section, the KB block and the finding ids, and posts no head or visible join line, nor review-lead's own
+# `Joined review:` line; the machine line posts last without the commenters' logins or @-mention backticks, and is
+# left out, with a line saying so, above 60,000 bytes or inside an open code fence; [blind] and [lane+blind] are dropped and [Scope completeness] posts as [Completeness]; the
 # report file is left as it was; @-mentions outside code are backticked; a sha that is a PR commit but not the head
 # posts with a moved-on line, one outside the PR posts nothing; an existing pending review blocks the post; a failed create is reported once, never through gh-bot.sh; no write besides the create; the head posts without
 # the capped commit list; --check runs the same refusals and the moved-on line and writes nothing.
@@ -108,10 +109,12 @@ setup head "$H1" "$BASE" "$H1"; run "$T/joined.md"; rc=$?
   && ok "(p2) the body's first line names review-lead and its release, no head line is posted, and commit_id is line 2's sha" || bad "(p2) $(body | sed -n 1,3p)"
 [ "$(body | grep -E '^##+ ')" = "$(grep -E '^##+ ' "$T/joined.md")" ] \
   && grep -qxF -- '- kb/auth.md — the token is now scoped (change gap)' "$S/body.txt" \
-  && ! grep -qE '^(lane vs blind: |Joined review: |<!-- plain-vs-lane: )' "$S/body.txt" \
-  && [ "$(body | tail -1)" = '- kb/auth.md — the token is now scoped (change gap)' ] \
+  && ! grep -qE '^(lane vs blind: |Joined review: )' "$S/body.txt" \
+  && [ "$(body | tail -1)" = "$(grep '^<!-- plain-vs-lane: ' "$T/joined.md")" ] && [ "$(body | tail -2 | head -1)" = '' ] \
+  && [ "$(body | tail -3 | head -1)" = '- kb/auth.md — the token is now scoped (change gap)' ] \
+  && [ "$(grep -c 'plain-vs-lane' "$S/body.txt")" = 1 ] \
   && [ "$(grep -oE '^- \[(blocker|note)\] [BN][0-9]+' "$S/body.txt" | awk '{ print $3 }' | tr '\n' ' ')" = 'B1 B2 N1 N2 N4 ' ] \
-  && ok "(p3) the body keeps every section, the KB block last and the finding ids, and drops the lane vs blind line and the machine line" \
+  && ok "(p3) the body keeps every section, the KB block and the finding ids, drops the lane vs blind line, and ends with the machine line after one blank line" \
   || bad "(p3) $(body)"
 grep -qxF 'Ping `@jdoe` and `@acme/platform-team`; mail jdoe@example.com; `@not-a-mention` stays.' "$S/body.txt" \
   && grep -qxF '@fenced stays' "$S/body.txt" \
@@ -186,9 +189,10 @@ awk 'NR == 3 { print "reason: ticket-unreadable" } { print }' "$T/lead.md" > "$S
 bash "$PT/verdict-join.sh" "$S/report.md" '' --format report --why 'the blind review did not return' > "$S/joined.md"
 run "$S/joined.md"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(body | sed -n 1p)" = 'Reviewed by second-shift review-lead (v9).' ] \
-  && ! grep -qE '^(verdict|reviewed|reason|reviewed-by): |^Joined review: |^lane vs blind: |plain-vs-lane' "$S/body.txt" \
+  && ! grep -qE '^(verdict|reviewed|reason|reviewed-by): |^Joined review: |^lane vs blind: ' "$S/body.txt" \
+  && [ "$(body | tail -1)" = "$(grep '^<!-- plain-vs-lane: ' "$S/joined.md")" ] && grep -qF '"plain_returned":false' <<<"$(body | tail -1)" \
   && grep -qxF '## Notes' "$S/body.txt" && awk 'NR > 1 && $0 == "" && prev == "" { f = 1 } { prev = $0 } END { exit f }' "$S/body.txt" \
-  && ok "(p22) a report with a reason line and no blind review posts no reason, Joined review, lane vs blind or machine line" \
+  && ok "(p22) a report with a reason line and no blind review posts no reason, Joined review or lane vs blind line, and ends with its machine line" \
   || bad "(p22) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
 
 setup tags "$H1" "$BASE" "$H1"
@@ -225,6 +229,46 @@ run "$S/report.md"; rc=$?
   && grep -qF 'Joined review: the blind review did not run' "$S/report.md" \
   && ok "(p26) review-lead's own Joined review line for a blind review that did not run is left out of the post and kept in the report" \
   || bad "(p26) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
+
+setup logins "$H1" "$BASE" "$H1"
+printf '%s\n' 'verdict: needs-work' "reviewed: $H1" 'reviewed-by: second-shift review-lead' '' '## Summary' '' 'Not mergeable yet.' 'Fix every finding.' '' \
+  '## Findings' '' '- [blocker] B1 [Security] packages/@acme/ui/x.ts:3 — the token leaks' > "$S/lead.md"
+printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 packages/@acme/ui/x.ts:3 — the same leak' > "$S/plain.md"
+printf '%s\n' '{"at":"2026-01-02T03:04:05Z","total":3,"by_author":{"alice":1,"greptile-apps[bot]":2}}' > "$S/oc.json"
+bash "$PT/verdict-join.sh" "$S/lead.md" "$S/plain.md" --format report --plain-cost 0.3 --other-comments "$S/oc.json" > "$S/report.md"
+mline="$(grep '^<!-- plain-vs-lane: ' "$S/report.md")"
+run "$S/report.md"; rc=$?
+posted="$(body | tail -1)"
+[ "$rc" -eq 0 ] && grep -qF '"by_author":{"alice":1,"greptile-apps[bot]":2}' <<<"$mline" && grep -qF '"path":"packages/@acme/ui/x.ts"' <<<"$mline" \
+  && [ "$posted" = "${mline/,\"by_author\":\{\"alice\":1,\"greptile-apps\[bot\]\":2\}/}" ] && [ "$posted" != "$mline" ] \
+  && [ "$(sed -E 's/^<!-- plain-vs-lane: (.*) -->$/\1/' <<<"$posted" | jq -c .other_comments)" = '{"at":"2026-01-02T03:04:05Z","total":3}' ] \
+  && [ "$(body | tail -2 | head -1)" = '' ] && ! grep -q '^## Notes' "$S/body.txt" && ! grep -qE '^(lane vs blind|Joined review): ' "$S/body.txt" \
+  && ! grep -qE 'alice|greptile' "$S/body.txt" && ! grep -q 'left out' "$S/out" \
+  && ok "(p27) the machine line posts last, after one blank line, without the commenters' logins and with its @-scoped path as written, and no Notes heading returns" \
+  || bad "(p27) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
+
+setup oversize "$H1" "$BASE" "$H1"
+{ printf '%s\n' 'verdict: needs-work' "reviewed: $H1" 'reviewed-by: second-shift review-lead' '' '## Summary' '' 'Not mergeable yet.' 'Fix every finding.' '' \
+    '## Findings' '' '- [blocker] B1 [Security] src/b.ts:3 — the token leaks'
+  awk 'BEGIN { for (i = 0; i < 790; i++) { s = "  "; for (j = 0; j < 6; j++) s = s "padding "; print s "padding padding padding." } }'; } > "$S/lead.md"
+bash "$PT/verdict-join.sh" "$S/lead.md" "$T/plain.md" --format report > "$S/report.md"
+run "$S/report.md"; rc=$?
+blen="$(LC_ALL=C wc -c < "$S/body.txt")"; mlen="$(grep '^<!-- plain-vs-lane: ' "$S/report.md" | LC_ALL=C wc -c)"
+[ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && [ "$blen" -le 60000 ] && [ $((blen + 1 + mlen)) -gt 60000 ] && ! grep -q 'plain-vs-lane' "$S/body.txt" \
+  && grep -qxF 'the hidden plain-vs-lane line was left out: the body with it would pass 60,000 bytes' "$S/out" \
+  && grep -qF -- '- [blocker] B1 [Security] src/b.ts:3 — the token leaks' "$S/body.txt" \
+  && ok "(p28) a body that would pass 60,000 bytes with the machine line posts every finding without it, and says the line was left out" \
+  || bad "(p28) rc=$rc body=$blen line=$mlen out=$(cat "$S/out") err=$(cat "$S/err")"
+
+setup openfence "$H1" "$BASE" "$H1"
+printf '%s\n' 'verdict: needs-work' "reviewed: $H1" 'reviewed-by: second-shift review-lead' '' '## Summary' '' 'Not mergeable yet.' 'Fix every finding.' '' \
+  '## Findings' '' '- [blocker] B1 [Security] src/b.ts:3 — the token leaks' '  Fix: redact it, as in' "  ${FENCE}ts" '  redact(token)' > "$S/lead.md"
+bash "$PT/verdict-join.sh" "$S/lead.md" "$T/plain.md" --format report > "$S/report.md"
+run "$S/report.md"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && ! grep -q 'plain-vs-lane' "$S/body.txt" \
+  && grep -qxF 'the hidden plain-vs-lane line was left out: the body ends inside an open code fence' "$S/out" \
+  && ok "(p29) a body that ends inside an open code fence posts without the machine line, and says the line was left out" \
+  || bad "(p29) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") body=$(body | tr '\n' '|')"
 
 setup nobase "$H1" 1111111111111111111111111111111111111111 "$H1"; run "$T/joined.md"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && jq -e 'has("comments") | not' "$S/payload.json" >/dev/null \
