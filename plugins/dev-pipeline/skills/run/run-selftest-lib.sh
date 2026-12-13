@@ -102,10 +102,7 @@ case "$sub" in
                  for a in "$@"; do case "$a" in id=*) echo "${FAKE_GH_AS:-operator} ${a#id=}" >> "$S/minimized" ;; esac; done; echo '{}' ;;
   # users/<login> is bot-commit.sh's `--jq .id` lookup: a numeric id, as real gh prints it. The '{}' default once
   # passed for an id, which bot-commit.sh now refuses.
-  # inline review comments and reviews: one array each, [] when the case writes none, as GitHub lists them
   api*)         case "$path" in
-                  *pulls/*/comments*) [ -f "$S/inline-unreadable" ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }; cat "$S/inline-comments.json" 2>/dev/null || echo '[]' ;;
-                  *pulls/*/reviews*) cat "$S/reviews.json" 2>/dev/null || echo '[]' ;;
                   *comments*) cat "$S/comments.json" ;; *pulls*) echo '{"body":"built-by: fake"}' ;; users/*) echo 4242 ;; *) echo '{}' ;; esac ;;
   *) echo "fake gh: unhandled $sub $*" >&2; exit 1 ;;
 esac
@@ -162,7 +159,8 @@ if [ -n "${PLAIN_SESSION:-}" ]; then
     plain-crash)         rm -f "$S/plain-running"; printf '{"subtype":"error_during_execution","total_cost_usd":0.5}\n'; exit 1 ;;
   esac
   rm -f "$S/plain-running"
-  jq -n --arg r "$r" '{subtype:"success",result:$r,total_cost_usd:0.5,num_turns:2}'; exit 0
+  jq -n --arg r "$r" '{subtype:"success",result:$r,total_cost_usd:0.5,num_turns:2,usage:{input_tokens:1,output_tokens:2,cache_read_input_tokens:3,cache_creation_input_tokens:4},
+    modelUsage:{"claude-sonnet-5-5":{costUSD:0.5}}}'; exit 0
 fi
 n=$(cat "$S/calls" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$S/calls"
 plan=$(sed -n "${n}p" "$FAKE_CLAUDE_PLAN"); prompt="$(cat)"; [ -n "$prompt" ] || prompt="${@: -1}"   # stdin is the contract; the argv fallback lets (q12) fail for the real reason against an argv-passing run.sh
@@ -343,7 +341,9 @@ case "$plan" in
     post "$(vbody approve "$(git rev-parse "origin/$branch")")" ;;
   review-detach)   git checkout -q --detach "origin/$branch"; post "$(vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
 esac
-printf '{"subtype":"success","total_cost_usd":%s,"num_turns":3,"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"ls /"}}]}\n' "$cost"
+# usage and modelUsage as `claude -p --output-format json` writes them: the Agent SDK's SDKResultMessage type,
+# https://docs.claude.com/en/docs/agent-sdk/typescript
+printf '{"subtype":"success","total_cost_usd":%s,"num_turns":3,"usage":{"input_tokens":11,"output_tokens":22,"cache_read_input_tokens":33,"cache_creation_input_tokens":44},"modelUsage":{"claude-opus-5-5":{"costUSD":%s}},"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"ls /"}}]}\n' "$cost" "$cost"
 EOF
 cat > "$T/bin/watch-fake" <<'EOF'
 #!/usr/bin/env bash

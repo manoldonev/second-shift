@@ -8,7 +8,7 @@
 # id, site and tier tag; the body leaves an inline note out, keeps one pointer line for an inline blocker, keeps a
 # finding outside the diff in full, and counts the inline notes; the body opens with one attribution line, keeps every
 # section, the KB block and the finding ids, and posts no head or visible join line, nor review-lead's own
-# `Joined review:` line; the machine line posts last without the commenters' logins or @-mention backticks, and is
+# `Joined review:` line; the machine line posts last with no path or line in its f rows and no @-mention backticks, and is
 # left out, with a line saying so, above 60,000 bytes or inside an open code fence; [blind] and [lane+blind] are dropped and [Scope completeness] posts as [Completeness]; the
 # report file is left as it was; @-mentions outside code are backticked; a sha that is a PR commit but not the head
 # posts with a moved-on line, one outside the PR posts nothing; an existing pending review blocks the post; a failed create is reported once, never through gh-bot.sh; no write besides the create; the head posts without
@@ -96,6 +96,9 @@ check() { PATH="$T/bin:$PATH" FAKE_GH="$S" bash "$TOOL" --check --repo o/r --wor
 writes() { grep -cE -- '--method|-X ' "$S/calls" 2>/dev/null; }
 creates() { grep -c '^api --method POST repos/o/r/pulls/7/reviews ' "$S/calls" 2>/dev/null; }
 body() { cat "$S/body.txt"; }
+mjson() { sed -n 's/^<!-- plain-vs-lane: \(.*\) -->$/\1/p'; }
+# the report's machine line as the post must carry it: every key and row field but each row's path and line
+sited() { grep '^<!-- plain-vs-lane: ' "$1" | mjson | jq -cS '.f |= map(del(.path, .line))'; }
 section() { awk -v h="$1" '$0 == h { on = 1; next } /^## / { on = 0 } on' "$2"; }
 
 echo "== post-pending-review.sh =="
@@ -110,7 +113,7 @@ setup head "$H1" "$BASE" "$H1"; run "$T/joined.md"; rc=$?
 [ "$(body | grep -E '^##+ ')" = "$(grep -E '^##+ ' "$T/joined.md")" ] \
   && grep -qxF -- '- kb/auth.md — the token is now scoped (change gap)' "$S/body.txt" \
   && ! grep -qE '^(lane vs blind: |Joined review: )' "$S/body.txt" \
-  && [ "$(body | tail -1)" = "$(grep '^<!-- plain-vs-lane: ' "$T/joined.md")" ] && [ "$(body | tail -2 | head -1)" = '' ] \
+  && [ "$(body | tail -1 | mjson | jq -cS .)" = "$(sited "$T/joined.md")" ] && [ "$(body | tail -2 | head -1)" = '' ] \
   && [ "$(body | tail -3 | head -1)" = '- kb/auth.md — the token is now scoped (change gap)' ] \
   && [ "$(grep -c 'plain-vs-lane' "$S/body.txt")" = 1 ] \
   && [ "$(grep -oE '^- \[(blocker|note)\] [BN][0-9]+' "$S/body.txt" | awk '{ print $3 }' | tr '\n' ' ')" = 'B1 B2 N1 N2 N4 ' ] \
@@ -190,7 +193,7 @@ bash "$PT/verdict-join.sh" "$S/report.md" '' --format report --why 'the blind re
 run "$S/joined.md"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(body | sed -n 1p)" = 'Reviewed by second-shift review-lead (v9).' ] \
   && ! grep -qE '^(verdict|reviewed|reason|reviewed-by): |^Joined review: |^lane vs blind: ' "$S/body.txt" \
-  && [ "$(body | tail -1)" = "$(grep '^<!-- plain-vs-lane: ' "$S/joined.md")" ] && grep -qF '"plain_returned":false' <<<"$(body | tail -1)" \
+  && [ "$(body | tail -1 | mjson | jq -cS .)" = "$(sited "$S/joined.md")" ] && grep -qF '"vd":{"lead":"needs-work","blind":null}' <<<"$(body | tail -1)" \
   && grep -qxF '## Notes' "$S/body.txt" && awk 'NR > 1 && $0 == "" && prev == "" { f = 1 } { prev = $0 } END { exit f }' "$S/body.txt" \
   && ok "(p22) a report with a reason line and no blind review posts no reason, Joined review or lane vs blind line, and ends with its machine line" \
   || bad "(p22) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
@@ -234,18 +237,19 @@ setup logins "$H1" "$BASE" "$H1"
 printf '%s\n' 'verdict: needs-work' "reviewed: $H1" 'reviewed-by: second-shift review-lead' '' '## Summary' '' 'Not mergeable yet.' 'Fix every finding.' '' \
   '## Findings' '' '- [blocker] B1 [Security] packages/@acme/ui/x.ts:3 — the token leaks' > "$S/lead.md"
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 packages/@acme/ui/x.ts:3 — the same leak' > "$S/plain.md"
-printf '%s\n' '{"at":"2026-01-02T03:04:05Z","total":3,"by_author":{"alice":1,"greptile-apps[bot]":2}}' > "$S/oc.json"
-bash "$PT/verdict-join.sh" "$S/lead.md" "$S/plain.md" --format report --plain-cost 0.3 --other-comments "$S/oc.json" > "$S/report.md"
+bash "$PT/verdict-join.sh" "$S/lead.md" "$S/plain.md" --format report --plain-cost 0.3 > "$S/report.md"
+cp "$S/report.md" "$S/report.before"
 mline="$(grep '^<!-- plain-vs-lane: ' "$S/report.md")"
 run "$S/report.md"; rc=$?
 posted="$(body | tail -1)"
-[ "$rc" -eq 0 ] && grep -qF '"by_author":{"alice":1,"greptile-apps[bot]":2}' <<<"$mline" && grep -qF '"path":"packages/@acme/ui/x.ts"' <<<"$mline" \
-  && [ "$posted" = "${mline/,\"by_author\":\{\"alice\":1,\"greptile-apps\[bot\]\":2\}/}" ] && [ "$posted" != "$mline" ] \
-  && [ "$(sed -E 's/^<!-- plain-vs-lane: (.*) -->$/\1/' <<<"$posted" | jq -c .other_comments)" = '{"at":"2026-01-02T03:04:05Z","total":3}' ] \
+[ "$rc" -eq 0 ] && grep -qF '"path":"packages/@acme/ui/x.ts","line":3' <<<"$mline" && [[ "$posted" == '<!-- plain-vs-lane: {'*'} -->' ]] \
+  && ! grep -qE '"path"|"line"|@acme' <<<"$posted" && [ "$(mjson <<<"$posted" | jq -cS .)" = "$(sited "$S/report.md")" ] \
+  && [ "$(mjson <<<"$posted" | jq -c '[.f[] | keys]')" = '[["category","class","distance","fate","id","pair","src"],["category","class","distance","fate","id","pair","src"]]' ] \
+  && cmp -s "$S/report.md" "$S/report.before" \
   && [ "$(body | tail -2 | head -1)" = '' ] && ! grep -q '^## Notes' "$S/body.txt" && ! grep -qE '^(lane vs blind|Joined review): ' "$S/body.txt" \
-  && ! grep -qE 'alice|greptile' "$S/body.txt" && ! grep -q 'left out' "$S/out" \
-  && ok "(p27) the machine line posts last, after one blank line, without the commenters' logins and with its @-scoped path as written, and no Notes heading returns" \
-  || bad "(p27) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
+  && ! grep -q 'left out' "$S/out" \
+  && ok "(p27) the machine line posts last, after one blank line, its f rows without path and line and every other key and row field as the report has it; the report keeps the full line" \
+  || bad "(p27) rc=$rc err=$(cat "$S/err") posted=$posted report=$mline"
 
 setup oversize "$H1" "$BASE" "$H1"
 { printf '%s\n' 'verdict: needs-work' "reviewed: $H1" 'reviewed-by: second-shift review-lead' '' '## Summary' '' 'Not mergeable yet.' 'Fix every finding.' '' \

@@ -6,7 +6,7 @@
 # less the plans dir and the ticket less every line naming the record, Read/Grep/Glob only, and a deny on the
 # reviewed checkout and every --deny-read path; with no ticket the prompt says so; a final message carrying a verdict
 # is the draft; no verdict, or a session past --timeout, is exit 1 with the reason in <out>/why; a flag with no value
-# is usage, never a hang; --prompt names the prompt file, plain-review.md without it, and an unreadable one is exit 2;
+# is usage, never a hang; <out>/status is ok or the token of the step that failed; --prompt names the prompt file, plain-review.md without it, and an unreadable one is exit 2;
 # an --out inside the worktree or a --deny-read path is exit 2, since the deny would cover the session's own tree;
 # the session is always denied the Atlassian write tools and each transcript dir, and its tree holds none
 # of the PR's Claude config; with no --out, `run` uses `out-dir <head>`, cleared of an earlier run's files.
@@ -102,11 +102,20 @@ case "$W1" in ''|*[!0-9]*) W1=-1 ;; esac; case "$W4" in ''|*[!0-9]*) W4=-1 ;; es
 [ "$W1" -ge 0 ] && [ "$W4" -ge 2 ] && [ ! -e "$T/o6/wall" ] \
   && ok "(p17) <out>/wall holds the session's whole seconds once it ends, and is absent when no session ran" || bad "(p17) o1=$W1 o4=$W4 o6=$(cat "$T/o6/wall" 2>/dev/null)"
 
+FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/s1" --plans-dir docs/plans --ticket "$T/no-such-ticket.md" >/dev/null 2>&1
+FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base no-such-base --head "$HEAD_SHA" --out "$T/s2" --plans-dir docs/plans >/dev/null 2>&1
+FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head 0000000000000000000000000000000000000000 --out "$T/s3" --plans-dir docs/plans >/dev/null 2>&1
+st() { cat "$T/$1/status" 2>/dev/null || echo '(none)'; }
+[ "$(st o1)" = ok ] && [ "$(st o3)" = no-verdict ] && [ "$(st o4)" = timeout ] && [ "$(st s1)" = ticket ] && [ "$(st s2)" = diff ] && [ "$(st s3)" = tree ] \
+  && [ "$(st o6)" = '(none)' ] \
+  && ok "(p30) <out>/status is ok on a draft and names the failed step: no-verdict, timeout, ticket, diff, tree; a usage exit writes none" \
+  || bad "(p30) o1=$(st o1) o3=$(st o3) o4=$(st o4) s1=$(st s1) s2=$(st s2) s3=$(st s3) o6=$(st o6)"
+
 mkdir -p "$T/tmp"; D="$(TMPDIR="$T/tmp" bash "$TOOL" out-dir "$HEAD_SHA")"
-mkdir -p "$D/scratch"; echo stale > "$D/why"; echo 'verdict: approve' > "$D/verdict.md"; echo stale > "$D/scratch/old"
+mkdir -p "$D/scratch"; echo stale > "$D/why"; echo 'verdict: approve' > "$D/verdict.md"; echo stale > "$D/scratch/old"; echo ok > "$D/status"
 TMPDIR="$T/tmp" FAKE_MODE=none bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --plans-dir docs/plans >/dev/null 2>&1; RC=$?
 [ "$D" = "$T/tmp/plain-review-$HEAD_SHA" ] && [ "$RC" -eq 1 ] && [ "$(cat "$D/why")" = "the blind review returned no verdict" ] \
-  && [ ! -s "$D/verdict.md" ] && [ ! -e "$D/scratch/old" ] \
+  && [ ! -s "$D/verdict.md" ] && [ ! -e "$D/scratch/old" ] && [ "$(cat "$D/status")" = no-verdict ] \
   && ok "(p21) with no --out, run uses out-dir <head>, after clearing what an earlier run left there" || bad "(p21) D=$D rc=$RC why=$(cat "$D/why" 2>/dev/null)"
 bash "$TOOL" out-dir 'not-a-sha' >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 2 ] && ok "(p22) out-dir refuses anything but a hex sha: exit 2" || bad "(p22) rc=$RC"

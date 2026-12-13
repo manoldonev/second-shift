@@ -44,6 +44,7 @@ Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a 
 | D-28 | Where rel gets each release | dev-pipeline's from the join's own plugin release file. review-toolkit's from rel_review_toolkit, which review-lead reads from its own release file, as its posted review line already does (review-lead/SKILL.md:722). Lane callers pass null. | user-answered | intent |
 | D-29 | mode per caller | review-lead self-reports interactive or headless and lists mode in self. run.sh writes headless. /dev-pipeline:review writes interactive. | user-answered | intent |
 | D-30 | AC-9's /dev-pipeline:review half | Exempt from a test. It is skill prose, and no suite runs that join block. The run.sh half is tested. | user-answered | intent |
+| D-31 | When a named envelope counts | An envelope counts only when its file exists. A session whose named envelope file is missing takes usd from its `--*-cost` flag, and with no flags its usage is null. run.sh names plain-<n>.json in every round, and that file is missing when the plain session never launched. Added in build: D-24 says only "named", and a literal reading writes an object of nulls for a session that never ran. | user-delegated | intent |
 
 Options weighed:
 
@@ -72,6 +73,7 @@ Options weighed:
 - D-28: (a) the caller passes its release — records what ran; (b) the join resolves the sibling — No new mechanism: may name a review-toolkit that did not run. Operator chose (a).
 - D-29: (a) self-reported by review-lead — only its session knows; (b) always interactive — headless runs mislabeled. Operator chose (a).
 - D-30: (a) exempt the SKILL half — a test would be a prose-presence guard; (b) test it — a new kind of suite. Operator chose (a).
+- D-31: (a) an envelope counts when its file exists — a session that never launched has null usage; (b) any named path counts — a session that never launched has usage with every field null. the build chose (a) because null means not measured.
 
 ## Open Regions
 

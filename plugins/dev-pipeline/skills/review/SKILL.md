@@ -22,7 +22,8 @@ review.
 
 ## Checklist
 
-1. Run `gh pr view <pr> --json number,headRefName,headRefOid,url`. Then take only the references
+1. Record when the review started, for the join: `date +%s > <your scratch dir>/t0`.
+   Run `gh pr view <pr> --json number,headRefName,headRefOid,url`. Then take only the references
    from the body, not its prose. The filter prints the tokens alone, never the line around them:
    `gh pr view <pr> --json body --jq '.body | split("\n")[] | (capture("^\\s*(?<l>(closes|fixes|resolves)\\s+(#\\d+|\\[[A-Za-z][A-Za-z0-9]*-\\d+\\]))\\s*$"; "i").l), (capture("^(?<l>Record baseline: [0-9a-f]{7,40})\\s*$").l), scan("[^\\s()<>\\[\\]]*decisions\\.md")'`.
    The tokens name the ticket (`Closes #N`), the `Record baseline:` and the decision record
@@ -38,16 +39,6 @@ review.
    The filter is not a read of the build's account. Read no other part of the body before step 8.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
    sha, and you name it.
-
-   **Count the other reviewers' comments.** Record how many comments other reviewers had on the PR
-   when your review started:
-
-   ```bash
-   bash <this skill's base directory>/../../tools/other-comments.sh <pr> "$(date -u +%Y-%m-%dT%H:%M:%SZ)" <your scratch dir>/other-comments.json
-   ```
-
-   It prints nothing. Never open that file: only the join block reads it. When a read fails, it
-   writes no file, and the joined verdict records the count as null. Go on with the review.
 
    **Find the last reviewed head.** Use the `gh` that step 8 posts through: the path that
    `gh-bot.sh --path` prints when its `--status` is `ok`, and plain `gh` otherwise.
@@ -320,15 +311,21 @@ review.
    ```bash
    O="$(bash <this skill's base directory>/../../tools/plain-review.sh out-dir <headRefOid>)" || exit 1
    P=""; [ -s "$O/verdict.md" ] && P="$O/verdict.md"
+   jq -n --arg head <headRefOid> --arg base "$(git rev-parse "origin/<base>")" --arg wt "$(git rev-parse --show-toplevel)" \
+     --arg t0 "$(cat <your scratch dir>/t0 2>/dev/null)" --arg model "<model>" --arg ts <tracker> --arg be "$O/result.json" \
+     --arg bs "$(cat "$O/status" 2>/dev/null)" --arg p1 <this skill's base directory>/SKILL.md --arg p2 <this skill's base directory>/../run/plain-review.md \
+     '{head: $head, base: $base, worktree: $wt, t0: (($t0 | tonumber?) // null), tr: null, mode: "interactive", lead_model: $model,
+       ticket_source: $ts, record: true, blind_envelope: $be, lead_envelope: null, rel_review_toolkit: null, prompts: [$p1, $p2],
+       blind_status: $bs, self: ["lead_model"]}' > <your scratch dir>/telemetry.json || exit 1
    bash <this skill's base directory>/../../tools/verdict-join.sh <your draft> "$P" \
      --why "$(cat "$O/why" 2>/dev/null || echo 'the blind review did not return')" \
-     --ticket "$(cat "$O/ticket" 2>/dev/null || echo false)" \
-     --other-comments <your scratch dir>/other-comments.json \
+     --telemetry <your scratch dir>/telemetry.json \
      --plain-cost "$(jq -r '.total_cost_usd | numbers' "$O/result.json" 2>/dev/null)" \
      --plain-wall "$(cat "$O/wall" 2>/dev/null)" > <joined draft>
    ```
 
-   Run the block as one Bash call, with every placeholder replaced by the literal value. In a
+   Run the block as one Bash call, with every placeholder replaced by the literal value: `<model>`
+   is the model id this session runs on, and `<tracker>` is `github` or `jira`. In a
    later review, add `--changed <your scratch dir>/changed-lines.txt` to the `verdict-join.sh`
    line. Then the join leaves out a plain finding on an unchanged line.
 
