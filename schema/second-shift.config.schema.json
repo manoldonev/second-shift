@@ -234,7 +234,7 @@
                 "properties": {
                   "name": { "type": "string", "minLength": 1, "description": "Unique among the servers. Names the server's log, <state>/server-<name>.log." },
                   "start": { "type": "string", "description": "Start command, run in the ticket worktree, so its relative paths resolve against the worktree, not the main checkout; reach a sibling checkout through $(git rev-parse --path-format=absolute --git-common-dir)/../../<sibling>. Takes {port}, and {envFile} when envFile is set. The run shell-quotes the {envFile} path itself, so write {envFile} bare, never inside quotes. It prepares any sibling checkout itself; what it leaves on disk is the consumer's to clean up." },
-                  "port": { "type": "integer", "minimum": 1, "description": "One fixed port, up to 65535, substituted for {port}. A port another process holds ends the run as env-not-ready before the server starts; no other port is tried." },
+                  "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "One fixed port, substituted for {port}. A port another process holds ends the run as env-not-ready before the server starts; no other port is tried." },
                   "readyUrl": { "type": "string", "description": "URL with {port}, curl-polled until it answers 2xx or 3xx." },
                   "envFile": { "type": "string", "description": "Optional env file, relative to the main checkout, substituted for {envFile}. Missing before the claim: copied from envTemplate, else the run ends env-not-ready. An existing file is never overwritten." },
                   "envTemplate": { "type": "string", "description": "Optional template for envFile, relative to the main checkout. Needs envFile." }
