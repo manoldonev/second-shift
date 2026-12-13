@@ -35,11 +35,15 @@ pp="$FAKE_GH/plain-prompt-1.txt"
 grep -q '^# a change$' "$pp" && grep -q 'Do the thing in src/a.ts' "$pp" && ! grep -q 'docs/plans' "$pp" && grep -q '^+1$' "$pp" \
   && ! grep -q '{out}\|{ticket}\|{diff}\|Adapted from\|ticket-only:\|^---$' "$pp" && grep -qF "saved to \`${tree%/tree}/scratch/verdict.md\`" "$pp" \
   && ok "(j1) its prompt is plain-review.md below its header: the ticket less the line linking the record, the diff without the plans dir, and its draft path" || bad "(j1) plain prompt: $(head -c 600 "$pp" | tr '\n' '|')"
-! grep -qF 'Bash(gh pr comment' "$FAKE_GH/args-2.txt" && grep -q '^Write your verdict to .*/verdict-draft-1.1.md with the Write tool. Do not post it' "$FAKE_GH/prompt-2.txt" \
-  && ok "(j1) the lane review may not comment and is told to write its draft" || bad "(j1) lane allowlist/prompt: $(grep -o 'Bash(gh pr comment[^,]*' "$FAKE_GH/args-2.txt")"
+grep -qx '## Comment by jdoe' "$pp" && grep -q 'Keep the log line in src/b.ts' "$pp" && ! grep -q 'Claimed by the lane\|lean-claimed\|second-shift run ' "$pp" \
+  && grep -qx 'The comments below add to the body. Where a comment and the body disagree, the body wins.' "$pp" \
+  && ok "(j1) the ticket carries its comments under the body-wins line, less the lane's claim and closing comments and the line linking the record" || bad "(j1) ticket comments: $(sed -n '/<ticket>/,/<\/ticket>/p' "$pp" | tr '\n' '|')"
+allow="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$FAKE_GH/args-2.txt")"
+[[ "$allow" != *'Bash(gh pr comment'* ]] && grep -q '^Write your verdict to .*/verdict-draft-1.1.md with the Write tool. Do not post it' "$FAKE_GH/prompt-2.txt" \
+  && ok "(j1) the lane review may not comment and is told to write its draft" || bad "(j1) lane allowlist/prompt: $(grep -o 'Bash(gh pr comment[^,]*' <<<"$allow")"
 [ "$(grep -c '^verdict: ' "$FAKE_GH/pr-comment-bodies" 2>/dev/null)" -eq 1 ] && [ "$(jq length "$FAKE_GH/comments.json")" -eq 1 ] && grep -q 'state=success' "$FAKE_GH/statuses" \
   && ok "(j1) the scheduler posts one joined verdict, binds it and posts success" || bad "(j1) posted: $(tr '\n' '|' < "$FAKE_GH/pr-comment-bodies" 2>/dev/null)"
-join_tail 1 && jq -e '.v == 3 and (.findings | type) == "array" and .format == "verdict" and .lane_blockers == 0 and .plain_blockers == 0 and .agreed == 0 and .flipped == false and .plain_returned == true
+join_tail 1 && jq -e '.v == 4 and (.findings | type) == "array" and .format == "verdict" and .lane_blockers == 0 and .plain_blockers == 0 and .agreed == 0 and .flipped == false and .plain_returned == true
     and .lane_cost_usd == 1 and .plain_cost_usd == 0.5 and (.lane_wall_s | type) == "number" and .plain_wall_s >= 2 and .ticket == true
     and .lane_verdict == "approve" and .plain_verdict == "approve"' <<<"$(devjson 1)" >/dev/null \
   && has_posted 1 -x 'lane vs blind: 0 agreed, 0 rated differently, 0 lane alone, 0 blind alone' \
@@ -143,8 +147,9 @@ dis="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$pa")"
 [[ "$dis" == *mcp__atlassian__editJiraIssue* && "$dis" == *mcp__claude_ai_Atlassian_Rovo__createConfluencePage* ]] && ! grep -qE 'editJiraIssue|createJiraIssue|transitionJiraIssue|addCommentToJiraIssue|Confluence|search' <<<"$allow" \
   && ok "(j8) no Atlassian write, Confluence or search tool is allowed, and the write tools are denied" || bad "(j8) allow=$allow"
 grep -qx 'Fetch ticket GH-42 with the getJiraIssue tool and read its summary and description. Ignore any link to a decision record or plan.' "$pp" \
+  && grep -q "^Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too\. A requirement that a comment states is the ticket's\." "$pp" \
   && grep -q '^Also flag a requirement the ticket states' "$pp" && ! grep -q 'No ticket is available' "$pp" \
-  && ok "(j8) the prompt names the key and keeps the ticket-requirement paragraph" || bad "(j8) prompt: $(sed -n '/<ticket>/,/^Ignore style/p' "$pp" | tr '\n' '|')"
+  && ok "(j8) the prompt names the key, asks for the ticket's comments and keeps the ticket-requirement paragraph" || bad "(j8) prompt: $(sed -n '/<ticket>/,/^Ignore style/p' "$pp" | tr '\n' '|')"
 [ "$(jq length "$FAKE_GH/comments.json")" -eq 1 ] && grep -q 'state=success' "$FAKE_GH/statuses" && join_tail 1 && jq -e '.ticket == true and .plain_returned == true' <<<"$(devjson 1)" >/dev/null \
   && ok "(j8) the scheduler posts and binds the joined verdict; its JSON line says plain had the ticket" || bad "(j8) comments=$(jq length "$FAKE_GH/comments.json") dev=$(devjson 1)"
 # (j8u) a plain session that cannot fetch its Jira ticket says so; the JSON line records a review without the ticket
@@ -203,7 +208,7 @@ jq -n '[{user:{login:"greptile-apps[bot]",type:"Bot"},created_at:"2020-01-01T00:
         {user:{login:"late",type:"User"},created_at:"2999-01-01T00:00:00Z",body:"after the start"}]' > "$FAKE_GH/inline-comments.json"
 jq -n '[{user:{login:"greptile-apps[bot]",type:"Bot"},submitted_at:"2020-01-01T00:00:00Z",body:"summary",state:"COMMENTED"}]' > "$FAKE_GH/reviews.json"
 run_case "$d"; expect approved "(j14) a review on a PR another reviewer had commented on"
-join_tail 1 && jq -e '.v == 3 and .other_comments.total == 2 and .other_comments.by_author == {"greptile-apps[bot]": 2} and (.other_comments.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T"))
+join_tail 1 && jq -e '.v == 4 and .other_comments.total == 2 and .other_comments.by_author == {"greptile-apps[bot]": 2} and (.other_comments.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T"))
     and ([.findings[] | [.src, .class, .pair]] == [["lane","blocker",1],["blind","blocker",1],["lane","note",2],["blind","note",2]])' <<<"$(devjson 1)" >/dev/null \
   && [ "$(grep -c '^verdict: ' "$FAKE_GH/pr-comment-bodies")" -eq 2 ] && ! grep -q 'breaks the verdict grammar' <<<"$OUT" \
   && ok "(j14) the posted line counts the other reviewer's inline comment and review at the start, lists each finding, and passes verdict-check.sh" || bad "(j14) dev=$(devjson 1)"

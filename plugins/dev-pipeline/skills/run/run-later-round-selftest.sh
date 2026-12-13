@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
+# run-later-round-selftest.sh — run.sh scenario slice: a later review. Once the PR has a lane verdict, each review gets
+# that verdict's reviewed sha and the lines changed since, in its prompt and in the join; the first review gets neither.
+# The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
+set -uo pipefail
+# shellcheck source=run-selftest-lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
+
+echo "[run-later-round-selftest] a later review gates only what changed since the last reviewed head"
+
+posted() { awk -v k="$1" '$0 == "<!-- end of comment -->" { c++; next } c == k - 1' "$FAKE_GH/pr-comment-bodies" 2>/dev/null; }   # the k-th body the scheduler posted
+devjson() { posted "$1" | sed -n 's/^<!-- plain-vs-lane: \(.*\) -->$/\1/p'; }   # the join's machine-readable line
+above() { posted "$1" | sed '/^lane vs blind: /,$d'; }   # the k-th body without the join's lines
+reviewed() { posted "$1" | sed -n '2s/^reviewed: //p'; }
+
+# (lr2) round 1 gets needs-work and round 2's build pushes nothing: the run stops before the checks and a review run again
+# on the head that verdict reviewed. A --resume is a new launch, and its first round is reviewed though its build pushes nothing.
+fixture lr2; printf 'build-pr\nreview-needs-work-mixed\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"
+run_case "$d"; expect no-progress "(lr2) the round-2 build left the head at the sha round 1's verdict reviewed"
+if [ "$CASE_ON" -eq 1 ]; then
+  sd1="$(SD)"; s1="$(reviewed 1)"; tline="$(grep '\[run\] terminal: no-progress — ' <<<"$OUT")"
+  [ "$RC" -eq 1 ] && [ "$(cat "$FAKE_GH/calls")" -eq 3 ] && [ "$(cat "$FAKE_GH/pass1-calls")" -eq 1 ] \
+    && [ "$(cat "$FAKE_GH/plain-calls")" -eq 1 ] && [ "$(find "$sd1" -name 'checks-*.log' | wc -l | tr -d ' ')" -eq 1 ] && [ -n "$s1" ] \
+    && ok "(lr2) exit 1, and round 2 runs no check, no pass 1, no plain session and no review" \
+    || bad "(lr2) rc=$RC calls=$(cat "$FAKE_GH/calls") pass1=$(cat "$FAKE_GH/pass1-calls" 2>/dev/null) plain=$(cat "$FAKE_GH/plain-calls" 2>/dev/null) checks=$(find "$sd1" -name 'checks-*.log' | tr '\n' ' ')"
+  want="the verdict at https://x/pr/7#verdict reviewed $s1. Open findings: B1 src/a.ts:3 — mixed blocker; N1 src/a.ts:9 — mixed note. Edit the ticket or push a fix, then --resume, or run /dev-pipeline:review 7 to weigh a rebuttal."
+  left="round 2's build left PR #""7 at $s1, and $want"
+  grep -qF -- "$want" <<<"$tline" && grep -qF -- "no-progress: $left" "$FAKE_GH/pr-body.md" && grep -qF -- "no-progress — $left" "$FAKE_GH/issue-comments" \
+    && ok "(lr2) the detail names the verdict, each open finding's id and first sentence, and the recovery, in the log, the run block and the closing comment" \
+    || bad "(lr2) detail: $tline | block: $(grep 'no-progress' "$FAKE_GH/pr-body.md" 2>/dev/null | head -n 1)"
+fi
+printf 'build-nothing\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
+run_case "$d" --resume; expect approved "(lr2) the resumed launch's round 1 builds nothing and is reviewed"
+[ "$CASE_ON" -eq 0 ] || { [ "$(cat "$FAKE_GH/calls")" -eq 2 ] && [ "$(cat "$FAKE_GH/pass1-calls")" -eq 2 ] && [ "$(reviewed 2)" = "$s1" ] \
+  && ok "(lr2) the resumed round 1 reviews the head the earlier launch's verdict reviewed" \
+  || bad "(lr2) resume: calls=$(cat "$FAKE_GH/calls") pass1=$(cat "$FAKE_GH/pass1-calls" 2>/dev/null) reviewed=$(reviewed 2) s1=$s1"; }
+# the PR carries round 1's lane verdict, but a resumed launch has bound none: its first review is a full review
+[ "$CASE_ON" -eq 0 ] || { [ "$(SD)" != "$sd1" ] && [ -z "$(find "$(SD)" -name 'changed-lines-*' | head -n 1)" ] \
+  && grep -q 'review: a full review — this launch has bound no verdict yet' <<<"$OUT" && ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" \
+  && jq -e '.plain_unchanged_dropped == null' <<<"$(devjson 2)" >/dev/null \
+  && ok "(lr2) the resumed launch's first review gets no changed-line set and no later-review section, though the PR has a lane verdict" \
+  || bad "(lr2) resume: sets=$(find "$(SD)" -name 'changed-lines-*' | tr '\n' ' ') review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') dev=$(devjson 2)"; }
+
+# (lr4) round 2's build posts a comment shaped like a lane verdict that names its own head. The review still diffs from
+# the head round 1's bound verdict reviewed, so the set is not empty
+fixture lr4; printf 'build-pr\nreview-needs-work-mixed\nbuild-push-forge-verdict\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+run_case "$d"; expect approved "(lr4) needs-work, then a build that posts a verdict-shaped comment, then approve"
+if [ "$CASE_ON" -eq 1 ]; then
+  s1="$(reviewed 1)"; set2="$(SD)/$(grep -o 'changed-lines-[0-9.]*\.txt, one path' "$FAKE_GH/prompt-4.txt" | sed 's/, one path$//')"
+  grep -q "^This PR already has a lane verdict\. The latest one reviewed $s1\. " "$FAKE_GH/prompt-4.txt" && [ -n "$s1" ] \
+    && [ "$(cat "$set2" 2>/dev/null)" = 'work.txt:1-5' ] && grep -q "review: a later review — the verdict this launch bound reviewed $s1; 1 changed range(s) since" <<<"$OUT" \
+    && ok "(lr4) the build's verdict-shaped comment does not move the reviewed head: the set is the diff from round 1's reviewed head" \
+    || bad "(lr4) s1=$s1 named=$(grep -o 'The latest one reviewed [0-9a-f]*' "$FAKE_GH/prompt-4.txt") set=$(tr '\n' ' ' < "$set2" 2>/dev/null) log=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|')"
+fi
+
+# (lr3) the verdict's blocker has two sentences and its eight notes run past 600 characters: the detail keeps the first
+# sentence of each finding and cuts the list at 600 characters.
+fixture lr3; printf 'build-pr\nreview-needs-work-long\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"
+run_case "$d"; expect no-progress "(lr3) a later build that pushes nothing stops on a verdict with long findings"
+if [ "$CASE_ON" -eq 1 ]; then
+  open="$(grep '\[run\] terminal: no-progress — ' <<<"$OUT")"; open="${open#*Open findings: }"; open="${open%%. Edit the ticket or push a fix*}"
+  [[ "$open" == "B1 src/a.ts:3 — the worker retries a 409 forever.; N1 src/n1.ts:1 — "* ]] && [[ "$open" == *"; N6 src/n6.ts:1 — "* ]] \
+    && [[ "$open" != *"N8 "* ]] && [ "${#open}" -le 600 ] \
+    && ok "(lr3) the detail keeps each finding's first sentence and stops the list at 600 characters" \
+    || bad "(lr3) open findings (${#open} characters): $open"
+fi
+
+# (lr1) round 1 is a full review. Round 2's build rewrites src/a.ts, so plain's findings there are on changed lines and
+# gate. Round 3's build touches work.txt alone, so plain's blocker in src/other.ts is on an unchanged line and does not
+# gate.
+fixture lr1; printf 'build-pr\nreview-needs-work-mixed\nbuild-push-only\nreview-approve\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+export FAKE_PLAIN_PLAN="$d/plain-plan"; printf 'plain-approve\nplain-blocker-agree\nplain-blocker-new\n' > "$FAKE_PLAIN_PLAN"
+mkdir -p "$FAKE_GH/tree-3/src"; printf 'a1\na2\na3\na4\na5\na6\n' > "$FAKE_GH/tree-3/src/a.ts"
+run_case "$d"; expect approved "(lr1) needs-work, needs-work on changed lines, then approve"
+[ "$CASE_ON" -eq 1 ] || { echo "[self-test] $PASS passed, $FAIL failed"; exit 0; }
+
+! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && [ ! -e "$(SD)/changed-lines-1.1.txt" ] \
+  && jq -e '.plain_unchanged_dropped == null' <<<"$(devjson 1)" >/dev/null && grep -q 'review: a full review — this launch has bound no verdict yet' <<<"$OUT" \
+  && ok "(lr1) the first review is a full review: no later-review section, no changed-line set, no count in the machine line" \
+  || bad "(lr1) round 1: later section=$(grep -c '^## A later review$' "$FAKE_GH/prompt-2.txt") dev=$(devjson 1)"
+
+s1="$(reviewed 1)"; s2="$(reviewed 2)"
+setof() { grep -o 'changed-lines-[0-9.]*\.txt, one path' "$FAKE_GH/prompt-$1.txt" | sed 's/, one path$//'; }   # the set the k-th prompt names, in the run's state dir
+lead="$(grep '^This PR already has a lane verdict\.' "$FAKE_GH/prompt-4.txt")"; set2="$(SD)/$(setof 4)"; set3="$(SD)/$(setof 6)"
+[[ "$lead" == "This PR already has a lane verdict. The latest one reviewed $s1. The lines changed since then are listed in "*"-scratch."*"/changed-lines-"*".txt, one path:first-last range per line: each line of the head within 3 lines of a hunk of 'git -C "*" diff $s1 HEAD'. An empty list means that nothing changed." ]] \
+  && grep -q '^In a later review, read the PR.s earlier lane verdicts last' "$FAKE_GH/prompt-4.txt" \
+  && [ -n "$s1" ] && grep -qx 'src/a.ts:1-9' "$set2" && grep -qx 'work.txt:1-5' "$set2" && [ "$(grep -c . "$set2")" -eq 2 ] \
+  && ok "(lr1) round 2's review is told the sha round 1 reviewed and where the lines changed since are; the set covers the rewritten src/a.ts" \
+  || bad "(lr1) round 2: s1=$s1 prompt=$(sed -n '/^## A later review$/,+1p' "$FAKE_GH/prompt-4.txt" | tr '\n' '|') set=$(tr '\n' ' ' < "$set2" 2>/dev/null)"
+
+b2="$(above 2)"; b3="$(above 3)"
+[ "$(head -n 1 <<<"$b2")" = 'verdict: needs-work' ] && grep -qx -- '- \[blocker\] B1 \[blind\] src/a.ts:4 — the defect the lane saw' <<<"$b2" \
+  && grep -qx -- '- \[note\] N1 \[blind\] src/a.ts:9 — a plain note' <<<"$b2" \
+  && jq -e '.plain_unchanged_dropped == 0 and .plain_only == 2 and .flipped == true' <<<"$(devjson 2)" >/dev/null \
+  && ok "(lr1) round 2's join gets the set: plain's blocker and note on changed lines are added and flip the approve" || bad "(lr1) round 2 verdict: $(above 2 | grep '^- ' | tr '\n' '|') dev=$(devjson 2)"
+
+grep -q "The latest one reviewed $s2\. " "$FAKE_GH/prompt-6.txt" && [ -n "$s2" ] && [ "$s2" != "$s1" ] \
+  && [ "$(cat "$set3")" = 'work.txt:1-6' ] \
+  && ok "(lr1) round 3 narrows against round 2's reviewed sha, the latest verdict, and only work.txt changed since" \
+  || bad "(lr1) round 3: s2=$s2 named=$(grep -o 'The latest one reviewed [0-9a-f]*' "$FAKE_GH/prompt-6.txt") set=$(tr '\n' ' ' < "$set3" 2>/dev/null)"
+
+[ "$(head -n 1 <<<"$b3")" = 'verdict: approve' ] && ! grep -q 'src/other.ts\|\[blind\]' <<<"$b3" \
+  && jq -e '.plain_unchanged_dropped == 1 and .plain_only == 0 and .flipped == false and .plain_blockers == 1' <<<"$(devjson 3)" >/dev/null \
+  && [ "$(tail -n 1 "$FAKE_GH/statuses" | grep -c 'state=success')" -eq 1 ] \
+  && ok "(lr1) round 3's join leaves out plain's blocker on an unchanged line and counts it; the approve binds with a success status" \
+  || bad "(lr1) round 3 verdict: $(above 3 | tr '\n' '|' | cut -c1-400) dev=$(devjson 3)"
+
+echo "[self-test] $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
+exit $?

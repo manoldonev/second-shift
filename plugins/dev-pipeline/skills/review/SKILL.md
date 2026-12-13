@@ -33,7 +33,7 @@ review.
    operator in one line that the PR is not a lane PR, and end the turn. Do nothing else.
    **Read the ticket yourself.** Under github, run `gh issue view <N> --json title,body,comments`.
    Under jira, use the `getJiraIssue` MCP tool, under whichever Atlassian namespace this session
-   exposes. If you cannot read the ticket, you cannot review the PR: post `verdict: needs-work`
+   exposes, with the `fields` summary, description and comment, so that it returns the comments too. If you cannot read the ticket, you cannot review the PR: post `verdict: needs-work`
    with line 3 `reason: ticket-unreadable`.
    The filter is not a read of the build's account. Read no other part of the body before step 8.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
@@ -49,12 +49,28 @@ review.
    It prints nothing. Never open that file: only the join block reads it. When a read fails, it
    writes no file, and the joined verdict records the count as null. Go on with the review.
 
+   **Find the last reviewed head.** Use the `gh` that step 8 posts through: the path that
+   `gh-bot.sh --path` prints when its `--status` is `ok`, and plain `gh` otherwise.
+
+   ```bash
+   GH=<that gh> GH_READ=gh bash <this skill's base directory>/../../tools/changed-lines.sh -C "$(git rev-parse --show-toplevel)" <pr> <headRefOid> <your scratch dir>/changed-lines.txt
+   ```
+
+   ([the script](../../tools/changed-lines.sh)). Exit 0 prints `reviewed: <sha>`: the PR already
+   has a lane verdict, and this is a **later review**. The file then lists the lines changed since
+   that sha, one `path:first-last` range per line. Exit 3 is a **first review**, a full review as
+   before: the PR has no earlier lane verdict, or its comments or the sha cannot be read. Exit 3
+   writes no file. The script prints no finding of an earlier verdict. Do not read an earlier
+   verdict yourself before step 8.
+
    **Start pass 1 and the plain review.** Each is a record-blind session that `run.sh` also runs:
    one headless session with Read, Grep and Glob only, in a copy of the head with no `.git` and no
    plans directory, given the diff and the ticket. Pass 1 reviews the ticket, the diff and the code
    with the pass-1 prompt. The plain review is the second, plain reviewer whose draft step 8 joins.
-   Under github, write the ticket you read in step 1 to a file, as `# <title>`, a blank line, then
-   the body, and pass it as `--ticket <file>`. Under jira, pass `--jira-key <KEY>` instead: each
+   Under github, write the ticket to a file with `gh issue view <N> --json title,body,comments |
+   bash <this skill's base directory>/../../tools/plain-review.sh ticket-text github > <file>`, and
+   pass it as `--ticket <file>`. It holds the title, the body and the comments, less the lane's own
+   comments. Under jira, pass `--jira-key <KEY>` instead: each
    session may then read that issue with `getJiraIssue`, look up its cloudId with
    `getAccessibleAtlassianResources`, and call nothing else. Then run each of these two blocks with
    `run_in_background`, never in the foreground. Pass 1:
@@ -97,7 +113,7 @@ review.
    findings of step 3. The diff is `origin/<base>...HEAD`, where `<base>` is the PR's base branch.
 
    <!-- LOCKSTEP-BEGIN review-record-grounds -->
-   The findings of pass 1 are this review's pass-1 findings, with the tags pass 1 gave them. When there is a record, pass 2 reads it at its first commit and at the head, and scores every row. A record row never removes, dismisses or downgrades a pass-1 finding. When a row decided the behavior that a finding shows breaking an existing caller, existing data or the ticket, the finding keeps its severity and names the row. A finding that shows existing data or an existing caller breaking under the change is not a finding when a record row names that exact case, accepts it, and names who decided. A row names who decided when its provenance is `user-answered`, or `ticket-sourced` with its comment URL. A `user-delegated` or `codebase-derived` row never accepts a break. The Evidence cell of the accepting row quotes the acceptance. Only three record grounds take a pass-1 finding out of `## Findings`: the accepted break above, the test intent's exemption of an acceptance criterion from a test, and an over-engineering `[note]` on a mechanism that a row prescribes when the row names who decided, as above. An exemption gets one line in `## Notes` that quotes it. A prescribed mechanism gets one line in `## Notes` that starts with its file:line and quotes the row. A dismissed or suppressed finding is never listed.
+   The findings of pass 1 are this review's pass-1 findings, with the tags pass 1 gave them. When there is a record, pass 2 reads it at its first commit and at the head, and scores every row. A record row never removes, dismisses or downgrades a pass-1 finding. When a row decided the behavior that a finding shows breaking an existing caller, existing data or the ticket, the finding keeps its severity and names the row. A finding that shows existing data or an existing caller breaking under the change is not a finding when a record row names that exact case, accepts it, and names who decided. A row names who decided when its provenance is `user-answered`, or `ticket-sourced` with its comment URL. A `user-delegated` or `codebase-derived` row never accepts a break. The Evidence cell of the accepting row quotes the acceptance. Only three record grounds take a pass-1 finding out of `## Findings`: the accepted break above, the test intent's exemption of an acceptance criterion from a test, and an over-engineering `[note]` on a mechanism that a row prescribes when the row names who decided, as above. In a later review, two more grounds apply: a new pass-1 `[note]` on a line unchanged since the last reviewed head becomes a later-round note in `## Notes`, and a pass-1 finding that an earlier verdict accepted leaves unless its code changed since that verdict. A pass-1 finding that is still an open finding of the latest verdict is not new, and it stays in `## Findings`. Apply these two grounds only after you read the earlier verdicts. An exemption gets one line in `## Notes` that quotes it. A prescribed mechanism gets one line in `## Notes` that starts with its file:line and quotes the row. A dismissed or suppressed finding is never listed.
    <!-- LOCKSTEP-END review-record-grounds -->
 
    The first commit is the commit that
@@ -139,6 +155,20 @@ review.
      You load these files from the head, so the PR is reviewed against the policy it edits.
      Trace each one to an acceptance criterion or a record row. An untraced one is a `[blocker]`
      that requires the citation. The edit itself is never the blocker.
+   - Every path that the PR's own diff deletes or renames away, still named at the head. This
+     item reads its own range, not `$FIRST..HEAD`. Run `git fetch origin <base>`, then list the
+     paths with `git --no-replace-objects -c core.quotePath=false diff --no-renames --diff-filter=D --name-only origin/<base>...HEAD -- . ':(exclude)<plansDir>'`.
+     A rename's old path is listed as a deletion. For each path, run
+     `git -c core.quotePath=false grep -n -I -F -e <path> HEAD -- . ':(exclude)<plansDir>'`.
+     A hit needs a path boundary on both sides. Path characters are `[A-Za-z0-9._/-]`. A `./`
+     right before the path is also a boundary when the `./` starts the line or follows a
+     non-path character. A `.` right after the path is also a boundary when the line ends or
+     whitespace follows. So `src/foo.tsx`, `plugins/x/lib/a.sh` and `../lib/a.sh` are not hits
+     for a deleted `src/foo.ts` or `lib/a.sh`, and `run: ./src/foo.ts` and `see src/foo.ts.`
+     are. Do not match the basename alone, and do not grep a removed directory as a directory.
+   <!-- LOCKSTEP-BEGIN deleted-path-hits -->
+   - Open each hit of a path that the PR deletes or renames. A reference that still expects the old path is a `[blocker]` at that file:line. A hit that is history or prose is not a finding. A reference to the path in another repo, such as a consumer's file or a URL, is not a finding. The deleted path is in the diff, so this rule permits the read of the hit's file and a finding at a line that the diff does not touch.
+   <!-- LOCKSTEP-END deleted-path-hits -->
 
    Then run the AC coverage check of the plan, as the scheduler does after its checks. Write the
    record at `FIRST` to a file (`git --no-replace-objects show $FIRST:<record> > <file>`). Then run
@@ -205,6 +235,23 @@ review.
    changes a score or a finding, say so in the verdict's `## Notes`:
    `revised after reading the build's account: <what changed>`.
 
+   **A later review.** When step 2 printed `reviewed: <sha>`, the lines changed since that sha
+   are in `<your scratch dir>/changed-lines.txt`: each line of the head within 3 lines of a hunk of
+   `git diff <sha> HEAD`. An empty file means that nothing changed. Then:
+
+   <!-- LOCKSTEP-BEGIN review-later-round -->
+   In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the bot or the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
+   - Check each finding of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Raise again a finding that is neither fixed nor validly rebutted. It gates, on a changed or an unchanged line.
+   - A finding that offered `accept the gap, or add <unit>`, in its `Fix:` line or in its text, is validly rebutted by a build reply that leaves that choice to the requester, with the choice in the PR body's `## Before you merge` section.
+   - Do not raise again a finding that an earlier verdict accepted, unless the code it points at changed since that verdict. A verdict accepted a finding when it agreed with the build's rebuttal or turned the finding into a ticket edit.
+   - A new `[note]` on a line unchanged since the last reviewed head is not a finding, from pass 1 or from you. Write it in `## Notes` as a later-round note, in the form the verdict grammar gives. It does not gate.
+   - Check each later-round note of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Write each other one again as a later-round note, so that the human who merges still sees it. It does not gate.
+   - Copy every resolved line of the latest lane verdict, so that the list holds every finding the PR had that is now resolved. While a finding is open again in `## Findings`, leave out its resolved line. Write a new one when it is resolved again.
+   - A new `[blocker]` gates on any line, from pass 1 or from you. This covers a row-reach blocker at an untouched caller, an untraced test-expectation change and a design-fidelity finding.
+   - Score every record row in full, as in a first review.
+   - The join adds a blind finding only when its file:line is on a changed line, or when it names no file:line.
+   <!-- LOCKSTEP-END review-later-round -->
+
    **Post ONE PR comment.** Post it through [`gh-bot.sh`](../../tools/gh-bot.sh) when its
    `--status` is `ok`, and through plain `gh` otherwise. Pass the body with `--body-file`. The body
    follows this grammar exactly. The review prompt of `run.sh` states the same grammar.
@@ -214,19 +261,20 @@ review.
    <!-- LOCKSTEP-BEGIN verdict-grammar -->
    The verdict comment has these parts, in this order and nothing else:
    - Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <the full sha of the head you reviewed>`. An optional line 3 is exactly `reason: render-unavailable`, `reason: ticket-unreadable` or `reason: seat-unavailable`. When you were given a `reviewed-by:` line, it comes next, exactly as given.
-   - `## Summary`, right after those lines. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a needs-work. Then name each row scored `departed`, `violated` or `undeterminable`, with its score. Then write each action the human must take, one per line, or `Nothing to do.` Write no table. Use at most eight lines.
+   - `## Summary`, right after those lines. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a needs-work. Then name each row scored `departed`, `violated` or `undeterminable`, with its score. Then write each action the human must take, one per line, or `Nothing to do.` When `## Notes` holds later-round notes, one action line gives their count and asks the human to read them before the merge. Write no table. Use at most eight lines.
    - `## Decision record rows`, then a table headed `| Row | Score | Evidence |` and its `| --- | --- | --- |` line, with one row for every `D-n` row of the record at its first commit and at the head: a row the build deleted and a row it added are both scored. The Row cell's first token is the row's `D-n` id, and the Score cell's first word is one of `honored`, `violated`, `departed`, `undeterminable`. The section holds the table and blank lines only: per-row detail goes in the Evidence cell, anything else in `## Notes`. Other row kinds, such as `RS-n`, are not scored in this table.
    - Fold the rows table. Put the line `<details><summary><N> rows: <k> honored, <k> departed, <k> violated, <k> undeterminable</summary>` and a blank line before the table, and the line `</details>` after it. N is the number of rows in the table, and each k is the number of rows with that score. Keep the scores in that order and leave out a score with no rows. Always write `rows`. Never write `<details open>`. A verdict that folds the table has a `## Summary`, so every row that is not honored stays visible. A table without the fold also passes.
-   - `## Findings`, which runs to the next `## ` heading. Each finding starts with `- [blocker] B<n> ` or `- [note] N<n> `, and its continuation lines are indented two or more spaces. Dismissed and suppressed findings are not listed. Each finding id appears once in the verdict. A section with no findings holds the single line `None.`.
+   - `## Findings`, which runs to the next `## ` heading. Each finding starts with `- [blocker] B<n> ` or `- [note] N<n> `, and its continuation lines are indented two or more spaces. Dismissed and suppressed findings are not listed. Each finding id appears once in the verdict. A section with no findings holds the single line `None.`. When `## Notes` holds resolved lines, it holds exactly `None open. <n> resolved, listed in ## Notes.` instead, where n is the number of resolved lines. The fold's summary repeats that count: the rule to state each fact once does not apply to it.
    - After its id and one space, a finding names its file:line and its defect: `- [blocker] B1 path:line — <defect>`. Its first continuation line is `Scenario: <input or state> → <wrong outcome>`. A finding that a dispatched reviewer raised names that reviewer in brackets before its file:line: `- [blocker] B1 [Reviewer] path:line — <defect>`. A finding you raise from a rule (a violated or undeterminable row, an untraced test-expectation change) names its rule, and its file:line only where it has one. No finding carries a confidence number.
-   - `## Notes` (optional): free prose for the human, such as process notes or `revised after reading the build's account: <what changed>`. It also holds one line for each thing the review must show that is not a finding: a stale or wrong PR title or description, a break that only the ticket text accepts, and a test-intent exemption. Nothing in it counts toward the verdict.
+   - `## Notes` (optional): free prose for the human, such as process notes or `revised after reading the build's account: <what changed>`. It also holds one line for each thing the review must show that is not a finding: a stale or wrong PR title or description, a break that only the ticket text accepts, and a test-intent exemption. In a later review, it also holds one later-round note for each new `[note]` on a line unchanged since the last reviewed head, in the form `- later-round note: <file:line> — <defect>`. Nothing in it counts toward the verdict.
+   - In a later review, `## Notes` also holds the resolved fold, after the prose notes and before the knowledge-base block. The fold is the line `<details><summary><n> resolved</summary>`, a blank line, one resolved line for each resolved finding, then the line `</details>`. n is the number of resolved lines. A resolved line is exactly `- resolved: <file:line> — <defect> — <how>`. `<how>` is `fixed`, `rebuttal accepted: <why>` or `ticket edited`. For a finding that had no file:line, the slot holds the rule or row id the finding named. The line carries no finding id and no sha. A verdict with no resolved line has no fold. A verdict with a resolved line always has the fold. The fold has no `###` heading, and the style rules on `###` sub-headings and on leaving out a topic do not apply to it. A resolved line is not a finding, does not gate and needs no Summary action line.
    - `## Summary` and `## Notes` carry no over-engineering observation that `## Findings` does not list as a finding. Write each relevant one as a `[note]` in `## Findings`, and leave out the rest. The `lane vs blind:` line is exempt.
 
    `Ready to merge?` is never written anywhere in the body.
 
    Every finding is relevant: something in the diff that a distinguished engineer who knew of it would definitely address before merge. A `[blocker]` and a `[note]` both make the verdict `needs-work`. The tag names the kind of problem. The PR title and description are not the diff: a stale or wrong one is never a finding and never makes a verdict `needs-work`.
 
-   `verdict: approve` means mergeable as-is: every record row is scored, none is `violated` or `undeterminable`, and there is no finding and no `reason:` line. `verdict: needs-work` carries at least one finding, `[blocker]` or `[note]`, a `violated` or `undeterminable` row, or a `reason:` line; under that line the rows need not be scored, and the findings may be `None.`.
+   `verdict: approve` means mergeable as-is: every record row is scored, none is `violated` or `undeterminable`, and there is no finding and no `reason:` line. `verdict: needs-work` carries at least one finding, `[blocker]` or `[note]`, a `violated` or `undeterminable` row, or a `reason:` line; under that line the rows need not be scored, and the findings may be `None.` or the `None open.` line.
    <!-- LOCKSTEP-END verdict-grammar -->
 
    <!-- LOCKSTEP-BEGIN kb-contributions -->
@@ -252,15 +300,17 @@ review.
    - Put blockers first and notes after them.
    - Give the defect in the first sentence of each finding.
    - Put the evidence on continuation lines. Indent them two spaces.
-   - End each finding, a note too, with the continuation line `Fix: <one instruction>`.
+   - End each finding, a note too, with the continuation line `Fix: <one instruction>`. It states the outcome to restore and never prescribes a new unit of mechanism.
+   - A unit of mechanism is a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control.
+   - When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.` A unit that the ticket or a record row requires is not new mechanism: the line names it and cites that requirement.
    - Write a note in at most four lines, its Fix line included.
    In `## Notes`:
-   - Use one `###` sub-heading for each topic. Write at most six sentences under it.
+   - Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the resolved lines and the two lines of their fold.
    - Write an inventory, such as the mutation run, as a list.
    - Put the knowledge-base block last.
    - Do not write a sub-heading that has nothing under it.
    - Leave out a topic that changed no score or finding.
-   - Keep `## Notes` under 150 words, not counting the knowledge-base block.
+   - Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the resolved lines and the two lines of their fold.
    A limit never removes a row, a finding or a knowledge-base proposal. If they do not fit, shorten the wording.
    <!-- LOCKSTEP-END verdict-style -->
 
@@ -278,7 +328,9 @@ review.
      --plain-wall "$(cat "$O/wall" 2>/dev/null)" > <joined draft>
    ```
 
-   Run the block as one Bash call, with every placeholder replaced by the literal value.
+   Run the block as one Bash call, with every placeholder replaced by the literal value. In a
+   later review, add `--changed <your scratch dir>/changed-lines.txt` to the `verdict-join.sh`
+   line. Then the join leaves out a plain finding on an unchanged line.
 
    The joined draft is the body you check and post, unchanged. The script merges plain's findings
    by `run.sh`'s rules, makes a plain-only finding turn an approve into a needs-work, and ends the
@@ -297,12 +349,13 @@ review.
    the merge. Never edit it.
    Whoever edits a posted verdict in place later re-checks it with `GH=<that gh> bash <this skill's base directory>/../../tools/post-review-status.sh --recheck <comment id> <pr> <sha> <record at the head> <record at FIRST> <the comment's URL>`, which posts the status the edited comment implies, or `error` when it breaks a rule.
 
-   Then collapse the earlier verdicts of the PR as outdated. Use the same `gh` that you posted
-   through:
+   Then collapse the earlier verdicts and build replies of the PR as outdated. Use the same `gh`
+   that you posted through:
    `GH=<that gh> bash <this skill's base directory>/../../tools/minimize-verdicts.sh <pr> <comment id>`
    ([the script](../../tools/minimize-verdicts.sh)). The id is the number after `#issuecomment-`
-   in the URL that your post printed. The script minimizes only lane-authored `verdict:` comments
-   posted before yours. It never minimizes a notice or a comment by anyone else. If it fails, say
+   in the URL that your post printed. The script minimizes only lane-authored comments posted
+   before yours whose first line is a `verdict:` line or exactly `build: reply`. It never
+   minimizes a notice or a comment by anyone else. If it fails, say
    so in your session output, not in a PR comment, and continue. Never retry it as yourself in
    the place of the bot.
 

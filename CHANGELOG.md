@@ -4,6 +4,470 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.8.0
+
+### `review-toolkit` 12.7.0 → 12.8.0
+
+- **fix(review-toolkit): shakedown no longer asks about harmless commands before the test plan** (#1442)
+  before the yes to the test plan, shakedown's hooks no longer ask
+  about each command that they do not know. Scripts, app starts and curl changes
+  stay blocked until the yes, and the listed wipes stay blocked always. The block
+  now also covers a script after `timeout` or in a shell loop, and a script in a
+  browser batch.
+  Migration: none.
+- **feat(review-toolkit): shakedown reads test data before the plan, and reports customer impact first** (#1444)
+  shakedown can run the read-back command of `qa-context.md` before the
+  yes to the test plan, when the script is the same on the base branch. Its hooks
+  no longer block a read whose quoted text looks like a command. A finding that
+  reaches a customer, such as a wrong amount, is traced during the run and comes
+  first in the report. The report also says when the run created more test rows
+  than the plan said.
+  Migration: none.
+  each shakedown finding names the ticket that covers it already, or
+  the tracker searches that found none.
+  Migration: none.
+  the read-back command of `qa-context.md` can run before the yes to the
+  test plan when it starts with `node`, `python`, `ruby`, `bash` or `sh` and a
+  script of the repo.
+  Migration: none.
+- **feat(review-toolkit): shakedown's hooks end with the test run, and stop blocking harmless work** (#1445)
+  at the end of a test run, shakedown asks whether the run is over, and a yes
+  turns its hooks off for other work in the session. After a stop, cleanup commands ask
+  instead of being blocked. Test runners, plain reads and commits of test files are no
+  longer taken for a data wipe. New questions come before a bulk delete or update, and
+  before a git command that discards uncommitted work.
+  Migration: none.
+
+### `second-shift` 14.3.0 → 14.4.0
+
+- **feat(review-toolkit): shakedown's hooks end with the test run, and stop blocking harmless work** (#1445)
+  at the end of a test run, shakedown asks whether the run is over, and a yes
+  turns its hooks off for other work in the session. After a stop, cleanup commands ask
+  instead of being blocked. Test runners, plain reads and commits of test files are no
+  longer taken for a data wipe. New questions come before a bulk delete or update, and
+  before a git command that discards uncommitted work.
+  Migration: none.
+
+## v19.7.0
+
+### `review-toolkit` 12.6.0 → 12.7.0
+
+- **fix(review-toolkit): shakedown keeps the yes to Start?** (#1439)
+  shakedown runs the changes of the test plan after you answer yes
+  to `Start?`. Before, its hooks blocked each change even after the yes.
+  Migration: none.
+- **feat(review-toolkit): shakedown accepts a fresh build after a commit, and applies temporary edits** (#1440)
+  `/review-toolkit:shakedown` no longer calls a build or a server stale
+  after a commit that changed no file. After your yes to the exact patch, it can
+  apply a temporary edit to the code, node_modules or .env, and undo it at the end.
+  You do the builds and the restarts. Migration: none.
+
+## v19.6.0
+
+### `intake-toolkit` 8.11.0 → 8.12.0
+
+- **feat(intake-toolkit): intake asks about the ticket's architecture and what a retry gets after each failure** (#1431)
+  intake asks about four kinds of architecture that a ticket states
+  (what starts the work, sync or async, which process runs it, one route that
+  does two jobs), even when an ADR or the ticket says it is decided. The
+  contract row of a route that calls an external system or takes a claim or
+  lease states what a retry gets after each failure, and intake asks about a
+  status that invites a retry which is then refused.
+  Migration: none.
+
+### `review-toolkit` 12.5.0 → 12.6.0
+
+- **feat(review-toolkit): shakedown runs on a checkout with a confirmed local stub** (#1420)
+  /review-toolkit:shakedown shows the uncommitted edits of a checkout
+  under test and asks once whether they are a local stub for the run. After a
+  yes the run goes on, and the report and the PR comment name the stub. An
+  untracked file still stops the run, and so does a session that cannot ask.
+  Migration: none.
+- **feat(review-toolkit): shakedown reaches a state that depends on time through the app's own code** (#1421)
+  /review-toolkit:shakedown can test a state that depends on time,
+  such as an expired lease, when qa-context.md declares an in-process boot.
+  Its report lists each leftover test row with its id.
+  Migration: none.
+- **feat(review-toolkit): shakedown takes what it needs from the prompt, qa-context.md, then the repo** (#1424)
+  /review-toolkit:shakedown no longer needs qa-context.md to boot the
+  app in process, read stored records back, or run when no server is up. It
+  takes free text in the prompt, and it runs old-record scenarios on a throwaway
+  database when the repo's tests already use one. A boot that qa-context.md
+  declares must now start no consumer on a shared queue and no scheduler, and
+  create no database index.
+  Migration: none.
+  shakedown finds the code that serves a typed start URL, and checks
+  that an in-process boot uses the running server's database before it writes.
+  Migration: none.
+  shakedown checks the checkout behind a local proxy, tells the app
+  from another program on its port, and reports no false defect for an index
+  that the PR adds and the database does not have yet.
+  Migration: none.
+  shakedown tests a backend that it can reach only through a frontend's
+  dev server, and no longer tests another program that holds the port of a typed
+  local start URL.
+  Migration: none.
+- **feat(review-toolkit): shakedown shows a plain-language test plan and waits for approval** (#1432)
+  /review-toolkit:shakedown shows a test plan in plain language and
+  waits for your yes before it changes anything. Hooks hold back changes until
+  then, and block a fixed list of commands and scripts that wipe data.
+  Migration: `Cleanup:` in qa-context.md names an app action that deletes one
+  row, not a script. `Upstream restore:` and the operator's prompt no longer
+  permit direct writes to another system; the yes to the plan does.
+- **feat(review-toolkit): shakedown tests a PR together with another repo's app** (#1433)
+  /review-toolkit:shakedown can test a PR whose caller or callee is
+  another repo's app. It can replace a service with a fake, read a second app's
+  database and stored files, and it names the branch and the age of each
+  sibling app. A PR that only mentions the ticket no longer counts as its PR.
+  Migration: none.
+- **feat(review-toolkit): shakedown uses one test organization and messages only allowed recipients** (#1434)
+  /review-toolkit:shakedown reads and writes the data of one test
+  organization, and sends messages only to addresses that you allow. Declare
+  both on the `Organization:` and `Recipients:` lines under `## Test data` in
+  qa-context.md, or type them in the prompt. Otherwise the run asks once.
+  Migration: none.
+- **feat(review-toolkit,second-shift): qa-context.md gets a lint and a guided setup** (#1435)
+  the section lint checks the headings of qa-context.md, and
+  /second-shift:doctor warns about old, empty or unknown headings in the context
+  files. Ask /second-shift:onboard for qa-context.md to build or complete that
+  file. /review-toolkit:shakedown ends its report with lines to paste into it.
+  Migration: none. A heading in qa-context.md that is not one of the six sections
+  now fails the lint's --preflight; rename it or list it in .known-sections.
+
+### `second-shift` 14.2.0 → 14.3.0
+
+- **feat(review-toolkit): shakedown shows a plain-language test plan and waits for approval** (#1432)
+  /review-toolkit:shakedown shows a test plan in plain language and
+  waits for your yes before it changes anything. Hooks hold back changes until
+  then, and block a fixed list of commands and scripts that wipe data.
+  Migration: `Cleanup:` in qa-context.md names an app action that deletes one
+  row, not a script. `Upstream restore:` and the operator's prompt no longer
+  permit direct writes to another system; the yes to the plan does.
+- **feat(review-toolkit,second-shift): qa-context.md gets a lint and a guided setup** (#1435)
+  the section lint checks the headings of qa-context.md, and
+  /second-shift:doctor warns about old, empty or unknown headings in the context
+  files. Ask /second-shift:onboard for qa-context.md to build or complete that
+  file. /review-toolkit:shakedown ends its report with lines to paste into it.
+  Migration: none. A heading in qa-context.md that is not one of the six sections
+  now fails the lint's --preflight; rename it or list it in .known-sections.
+
+## v19.5.0
+
+### `dev-pipeline` 19.3.0 → 19.3.1
+
+- **fix(dev-pipeline): the CI word leaves out the run's own review status** (#1416)
+  the run report's CI word no longer counts the run's own
+  second-shift/review status. A needs-work run no longer reads CI red, and
+  an approved run with no other check reads CI none, not CI green.
+  Migration: none.
+
+### `review-toolkit` 12.4.0 → 12.5.0
+
+- **feat(review-toolkit,second-shift): ship the shakedown skill for manual QA of a PR against a running stack** (#1414)
+  review-toolkit ships /review-toolkit:shakedown, manual QA of a
+  PR against the stack you run. It checks that each running server
+  serves the PR head, builds and runs a scenario list, reads results
+  back from the source of truth, and reports in the chat. Product
+  targets, helpers and test data come from the new optional extension
+  file .claude/second-shift/qa-context.md, which doctor now accepts.
+  Migration: none.
+  the shakedown preflight no longer stops on a container-served
+  backend or on a second checkout, detects a checkout behind the PR head,
+  and cleans quoted or CRLF `.env` values.
+  Migration: none.
+  /review-toolkit:shakedown no longer reads DB_PASS, JWT_KEY or
+  a DATABASE_URL with credentials, finds a fork checkout through its
+  upstream remote, and gives git pull only to a checkout that is behind.
+  Migration: none.
+  /review-toolkit:shakedown tests a checkout detached at the PR
+  head instead of stopping it, and reads the same .env value the app loads.
+  Migration: none.
+  the shakedown skill no longer accepts a checkout on a same-named
+  base branch as the PR branch, and asks which backend .env to read when two
+  checkouts declare a backend target.
+  Migration: none.
+
+### `second-shift` 14.1.0 → 14.2.0
+
+- **feat(review-toolkit,second-shift): ship the shakedown skill for manual QA of a PR against a running stack** (#1414)
+  review-toolkit ships /review-toolkit:shakedown, manual QA of a
+  PR against the stack you run. It checks that each running server
+  serves the PR head, builds and runs a scenario list, reads results
+  back from the source of truth, and reports in the chat. Product
+  targets, helpers and test data come from the new optional extension
+  file .claude/second-shift/qa-context.md, which doctor now accepts.
+  Migration: none.
+  the shakedown preflight no longer stops on a container-served
+  backend or on a second checkout, detects a checkout behind the PR head,
+  and cleans quoted or CRLF `.env` values.
+  Migration: none.
+  /review-toolkit:shakedown no longer reads DB_PASS, JWT_KEY or
+  a DATABASE_URL with credentials, finds a fork checkout through its
+  upstream remote, and gives git pull only to a checkout that is behind.
+  Migration: none.
+  /review-toolkit:shakedown tests a checkout detached at the PR
+  head instead of stopping it, and reads the same .env value the app loads.
+  Migration: none.
+  the shakedown skill no longer accepts a checkout on a same-named
+  base branch as the PR branch, and asks which backend .env to read when two
+  checkouts declare a backend target.
+  Migration: none.
+
+## v19.4.0
+
+### `dev-pipeline` 19.2.0 → 19.3.0
+
+- **feat(intake-toolkit,dev-pipeline): lint the Options weighed list and the record at every pushed head** (#1406)
+  intake receipts move to v6, and from v6 the lint checks the
+  Options weighed list. The scheduler lints the record at every pushed head
+  before the checks; a violation goes back to the build on the checks-red
+  counter, and a resume refuses before the claim when the lint cannot run.
+  Migration: a committed record that fails the current lint now goes red at
+  the head until the build fixes it; receipts below v6 skip the bullet check.
+  a resumed run whose tip record lowered its receipt version is
+  refused before the claim when the lint cannot check the first commit's
+  version, and the build writes a bullet for a changed row that had none.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit): the build sizes its own mechanism choices and a review Fix line offers "accept the gap"** (#1407)
+  a build-time choice now takes the smallest mechanism that
+  delivers the outcome; a build row that adds a unit of mechanism lists
+  its options with "No new mechanism" at path:line, and the PR body's
+  decisions table marks it "Added in build:" or "Changed in build:".
+  Review Fix lines (lane, manual review, review-lead and the blind
+  review) state the outcome and offer "accept the gap, or add <unit> —
+  the requester chooses" instead of prescribing new mechanism; the
+  build may answer with a reply plus a Before-you-merge line, which the
+  next review accepts. The plain-review.sh default prompt changed: pass
+  the old file with --prompt to compare with earlier scores.
+  Migration: none.
+  a blind-review finding that offers "accept the gap" can be
+  answered with a reply and a "## Before you merge" line, the same as a
+  lane finding's Fix: line.
+  Migration: none.
+  a review Fix line offers "accept the gap" only for a unit no
+  requirement names; a unit the ticket or a record row requires is named
+  with that requirement. A build-time options bullet ends with "the build
+  chose" or "the operator chose".
+  Migration: none.
+- **feat(dev-pipeline): the scheduler writes the changed-row table, and a lane review diffs from the verdict its launch bound** (#1409)
+  the PR body's '## Decisions made for you' table is written by
+  the scheduler inside the run block, from the record diff, instead of by
+  the build. A lane review takes its prior reviewed head from the verdict
+  its own launch bound, never from PR comments, so the first review of a
+  resumed launch is a full review. changed-lines.sh gains an optional
+  --reviewed <sha> flag; the manual /dev-pipeline:review is unchanged.
+  Migration: none.
+  a PR built through /dev-pipeline:build --handoff still gets
+  its "## Decisions made for you" table, written by the build.
+  Migration: none.
+  a lane run on a PR whose build wrote its own
+  "## Decisions made for you" table replaces it with the derived one,
+  instead of leaving two tables in the body.
+  Migration: none.
+  a PR built through /dev-pipeline:build --handoff has no
+  "## Decisions made for you" table; the build no longer writes one.
+  A lane resume of that PR writes the derived table.
+  Migration: none.
+- **fix(dev-pipeline): the build is granted only the bot wrapper's reply, and no session may edit or delete the last comment** (#1410)
+  with the bot on, a lane build can no longer run any bot
+  wrapper command other than the review reply, and no lane session can
+  edit or delete the last PR comment (the verdict) with
+  `gh pr comment --edit-last` or `--delete-last`.
+  Migration: none.
+- **feat(dev-pipeline): pass 2 is given the deleted or renamed paths that the head still names** (#1411)
+  the lane review now sees each path that a PR deletes or renames
+  and that another tracked file still names, and treats a live reference as a
+  blocker. A run whose fetch of the base or whose grep fails stops before the
+  review instead of reviewing without the list.
+  Migration: none.
+- **fix(dev-pipeline): the review sessions read the ticket's comments** (#1412)
+  the build, the review and both blind review sessions now read the ticket's comments, under jira and under github.
+  under jira, the build, review and blind review sessions read
+  the ticket's comments through getJiraIssue; under github, the blind
+  sessions no longer see an earlier run's closing comment.
+  Migration: none.
+  the blind review sessions of /dev-pipeline:review and review-lead now read the ticket's
+  comments under github too, and where a comment and the ticket body disagree, the body wins. Intake
+  writes an operator's departure from a comment into the ticket body.
+  Migration: none.
+  a pause answer or build-time row that departs from a ticket comment now amends the
+  ticket body, so the blind review passes do not block on the comment.
+  Migration: none.
+
+### `intake-toolkit` 8.10.0 → 8.11.0
+
+- **feat(intake-toolkit): intake shows the option that adds no new mechanism** (#1402)
+  intake and plan-interview ask about every new unit of mechanism
+  (a cache, timeout, flag, config key, control and the like) and show a
+  "No new mechanism" option that names what the repo already has; placement
+  of a new file is asked unless two examples or a convention settle it.
+  Migration: none.
+- **feat(intake-toolkit,dev-pipeline): lint the Options weighed list and the record at every pushed head** (#1406)
+  intake receipts move to v6, and from v6 the lint checks the
+  Options weighed list. The scheduler lints the record at every pushed head
+  before the checks; a violation goes back to the build on the checks-red
+  counter, and a resume refuses before the claim when the lint cannot run.
+  Migration: a committed record that fails the current lint now goes red at
+  the head until the build fixes it; receipts below v6 skip the bullet check.
+  a resumed run whose tip record lowered its receipt version is
+  refused before the claim when the lint cannot check the first commit's
+  version, and the build writes a bullet for a changed row that had none.
+  Migration: none.
+- **fix(dev-pipeline): the review sessions read the ticket's comments** (#1412)
+  the build, the review and both blind review sessions now read the ticket's comments, under jira and under github.
+  under jira, the build, review and blind review sessions read
+  the ticket's comments through getJiraIssue; under github, the blind
+  sessions no longer see an earlier run's closing comment.
+  Migration: none.
+  the blind review sessions of /dev-pipeline:review and review-lead now read the ticket's
+  comments under github too, and where a comment and the ticket body disagree, the body wins. Intake
+  writes an operator's departure from a comment into the ticket body.
+  Migration: none.
+  a pause answer or build-time row that departs from a ticket comment now amends the
+  ticket body, so the blind review passes do not block on the comment.
+  Migration: none.
+
+### `review-toolkit` 12.3.0 → 12.4.0
+
+- **feat(dev-pipeline,review-toolkit): the build sizes its own mechanism choices and a review Fix line offers "accept the gap"** (#1407)
+  a build-time choice now takes the smallest mechanism that
+  delivers the outcome; a build row that adds a unit of mechanism lists
+  its options with "No new mechanism" at path:line, and the PR body's
+  decisions table marks it "Added in build:" or "Changed in build:".
+  Review Fix lines (lane, manual review, review-lead and the blind
+  review) state the outcome and offer "accept the gap, or add <unit> —
+  the requester chooses" instead of prescribing new mechanism; the
+  build may answer with a reply plus a Before-you-merge line, which the
+  next review accepts. The plain-review.sh default prompt changed: pass
+  the old file with --prompt to compare with earlier scores.
+  Migration: none.
+  a blind-review finding that offers "accept the gap" can be
+  answered with a reply and a "## Before you merge" line, the same as a
+  lane finding's Fix: line.
+  Migration: none.
+  a review Fix line offers "accept the gap" only for a unit no
+  requirement names; a unit the ticket or a record row requires is named
+  with that requirement. A build-time options bullet ends with "the build
+  chose" or "the operator chose".
+  Migration: none.
+- **fix(dev-pipeline): the review sessions read the ticket's comments** (#1412)
+  the build, the review and both blind review sessions now read the ticket's comments, under jira and under github.
+  under jira, the build, review and blind review sessions read
+  the ticket's comments through getJiraIssue; under github, the blind
+  sessions no longer see an earlier run's closing comment.
+  Migration: none.
+  the blind review sessions of /dev-pipeline:review and review-lead now read the ticket's
+  comments under github too, and where a comment and the ticket body disagree, the body wins. Intake
+  writes an operator's departure from a comment into the ticket body.
+  Migration: none.
+  a pause answer or build-time row that departs from a ticket comment now amends the
+  ticket body, so the blind review passes do not block on the comment.
+  Migration: none.
+
+## v19.3.0
+
+### `dev-pipeline` 19.1.0 → 19.2.0
+
+- **feat(dev-pipeline): a later review verdict lists the findings it saw resolved** (#1380)
+  the final lane verdict now lists every finding the earlier
+  review rounds raised that is resolved, in a folded `<n> resolved` list in
+  `## Notes`, and an empty `## Findings` reads `None open. <n> resolved` in
+  place of a bare `None.`.
+  Migration: none.
+  a later review lists a later-round note as resolved when the
+  build fixed it, rebutted it with a rebuttal the review accepts, or
+  turned it into a ticket edit, the same as a finding.
+  Migration: none.
+- **feat(dev-pipeline): stop a run on an unchanged head, and amend the ticket on a build-time departure** (#1384)
+  a later round whose build pushes nothing now stops with
+  `terminal: no-progress` (rc 1) instead of paying for a review of the same
+  head; the detail line lists the open findings and the recovery. The
+  interactive build amends the ticket when the operator steers a departure
+  from it, and the build-paused detail asks the operator to do so.
+  Migration: a wrapper that routes on rc 1 needs no change; one that lists
+  slugs adds `no-progress`.
+- **fix(dev-pipeline): a lane build's index-only exec bit no longer stops the run** (#1386)
+  a lane build that sets a script's exec bit only in git's index no
+  longer ends the run as build-inflight; the scheduler sets the committed bit
+  on disk and the run goes on to the review.
+  Migration: none.
+
+### `review-toolkit` 12.2.0 → 12.3.0
+
+- **feat(dev-pipeline): a later review verdict lists the findings it saw resolved** (#1380)
+  the final lane verdict now lists every finding the earlier
+  review rounds raised that is resolved, in a folded `<n> resolved` list in
+  `## Notes`, and an empty `## Findings` reads `None open. <n> resolved` in
+  place of a bare `None.`.
+  Migration: none.
+  a later review lists a later-round note as resolved when the
+  build fixed it, rebutted it with a rebuttal the review accepts, or
+  turned it into a ticket edit, the same as a finding.
+  Migration: none.
+
+## v19.2.0
+
+### `dev-pipeline` 19.0.0 → 19.1.0
+
+- **feat(dev-pipeline): build replies are minimized with the earlier verdicts** (#1377)
+  once a verdict binds, the build's earlier reply comments are
+  collapsed as outdated with the earlier verdicts, so an approved PR shows
+  no stale rebuttals. Later build rounds mark each reply `build: reply`,
+  post it through the bot when it is on, and copy each request to the
+  operator into `## Before you merge`.
+  Migration: none. Replies posted before this release carry no marker and
+  stay expanded.
+- **feat(dev-pipeline): a later review gates only what changed since the last reviewed head** (#1376)
+  a review of a PR that already has a lane verdict gates only
+  new findings on lines changed since that verdict's head, a new blocker,
+  and an open finding of that verdict. A new note on unchanged code goes
+  to ## Notes as a later-round note for the merger and does not gate.
+  The join's machine line is now version 4, with plain_unchanged_dropped.
+  Migration: none.
+
+### `review-toolkit` 12.1.0 → 12.2.0
+
+- **feat(dev-pipeline): a later review gates only what changed since the last reviewed head** (#1376)
+  a review of a PR that already has a lane verdict gates only
+  new findings on lines changed since that verdict's head, a new blocker,
+  and an open finding of that verdict. A new note on unchanged code goes
+  to ## Notes as a later-round note for the merger and does not gate.
+  The join's machine line is now version 4, with plain_unchanged_dropped.
+  Migration: none.
+
+## v19.1.0
+
+### `design-toolkit` 9.0.0 → 9.1.0
+
+- **feat(intake-toolkit): decision questions carry each option's cost, graded by an eval** (#1368)
+  interview decision questions now state why they are asked, each
+  option's consequence and a recommendation, and an interview turn may ask
+  every decision that does not wait on another answer. intake-toolkit ships an
+  operator-run decision-questions eval for claude plugin eval.
+  Migration: none.
+  none
+  (the rule changes ship with this PR's own entry)
+  none
+  (the rule changes ship with this PR's own entry)
+
+### `intake-toolkit` 8.9.0 → 8.10.0
+
+- **fix(intake-toolkit): intake amends the ticket body for a departure the operator chose** (#1364)
+  intake now rewrites the ticket text that an operator-chosen
+  departure departs from, so the lane review grades the chosen behavior
+  instead of blocking on the original text every round.
+  Migration: none.
+- **feat(intake-toolkit): decision questions carry each option's cost, graded by an eval** (#1368)
+  interview decision questions now state why they are asked, each
+  option's consequence and a recommendation, and an interview turn may ask
+  every decision that does not wait on another answer. intake-toolkit ships an
+  operator-run decision-questions eval for claude plugin eval.
+  Migration: none.
+  none
+  (the rule changes ship with this PR's own entry)
+  none
+  (the rule changes ship with this PR's own entry)
+
 ## v19.0.0
 
 ### `dev-pipeline` 18.0.0 → 19.0.0

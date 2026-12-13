@@ -18,6 +18,9 @@ fixture t2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 # no bot configured, RUN_GH unset: the plain-gh swap must be taken (the fake sits on PATH as `gh`)
 OUT="$( cd "$d/main" && PATH="$T/bin:$PATH" env -u RUN_GH bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect approved "(t2) a consumer with no bot configured can run (plain gh claim swap)"
+dis=$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/args-1.txt")
+[[ ",$dis," == *',Bash(gh pr comment *--edit-last*),'* && ",$dis," == *',Bash(gh pr comment *--delete-last*),'* ]] \
+  && ok "(t2) with no bot the build is denied gh pr comment --edit-last and --delete-last" || bad "(t2) build --disallowedTools: $dis"
 fixture t3; : > "$FAKE_GH/state"; cat > "$T/bin/gh-dead" <<EOF
 #!/usr/bin/env bash
 if [ "\$1 \$2" = "issue view" ] && [[ "\$*" == *state* ]]; then exit 1; fi; exec "$T/bin/gh" "\$@"
@@ -95,6 +98,12 @@ granted() { # granted <command> [<allowlist>, default $bal]: a 'Bash(x)' rule ma
     esac; done
   done; return 1; }
 [ -n "$bcall" ] && granted "$bcall" && granted "bash $bcall" && ok "(v1) the prompt's bot-commit call and its bash form are both granted" || bad "(v1) bot-commit call '${bcall:-none}' not granted, bare or through bash"
+w="$T/bin/gh"; dis=$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/args-1.txt")
+granted "$w pr comment 12 --body-file f.md" && ok "(v1) the build is granted the wrapper's reply, pr comment --body-file" || bad "(v1) wrapper reply not granted: $bal"
+miss=""; for c in "$w api -X DELETE x" "$w pr merge 12" "$w issue edit 3 --add-label x"; do granted "$c" && miss="$miss [$c]"; done
+[ -z "$miss" ] && ok "(v1) the build is granted no other wrapper subcommand" || bad "(v1) wrapper granted:$miss"
+miss=""; for r in gh "$w"; do for f in edit-last delete-last; do [[ ",$dis," == *",Bash($r pr comment *--$f*),"* ]] || miss="$miss [$r --$f]"; done; done
+[ -z "$miss" ] && ok "(v1) the build is denied pr comment --edit-last and --delete-last through plain gh and the wrapper" || bad "(v1) deny rules missing:$miss · $dis"
 [ "$(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)" = 'second-shift-bot[bot]' ] && ok "(v1) [E3] the record commit carries the bot's identity" || bad "(v1) [E3] record commit author: $(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)"
 # every command of a piped or chained check is granted (each is checked on its own), a later one by its own text only,
 # never one led by rm; the build may run its worktree's scripts, the review jq but not shasum
@@ -118,8 +127,8 @@ FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/",
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
 OUT="$( cd "$d/main" && bash "$RUN" GH-42 --build-model opus 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect approved "(v2) jira key"
-grep -q 'Fetch it with the getJiraIssue MCP tool' "$FAKE_GH/prompt-1.txt" && ! grep -q 'gh issue view GH-42' "$FAKE_GH/prompt-1.txt" \
-  && ok "(v2) #1048 D-5 D-19: under jira the build prompt names getJiraIssue as the ticket fetch" || bad "(v2) #1048 jira fetch: $(grep -i 'fetch' "$FAKE_GH/prompt-1.txt" | head -n 2 | tr '\n' '|')"
+grep -q 'Fetch it with the getJiraIssue MCP tool' "$FAKE_GH/prompt-1.txt" && grep -q 'Pass it the fields summary, description and comment' "$FAKE_GH/prompt-1.txt" && grep -q 'Read it with the getJiraIssue MCP tool.*Pass it the fields summary, description and comment' "$FAKE_GH/prompt-2.txt" && ! grep -q 'gh issue view GH-42' "$FAKE_GH/prompt-1.txt" \
+  && ok "(v2) #1048 D-5 D-19: under jira the build and review prompts name getJiraIssue as the ticket fetch, comments included" || bad "(v2) #1048 jira fetch: $(grep -i 'fetch' "$FAKE_GH/prompt-1.txt" | head -n 2 | tr '\n' '|')"
 git -C "$d/origin.git" rev-parse -q --verify refs/heads/jdoe/gh-42 >/dev/null && ok "(v2) the jira key is lowercased in the branch name, as the adapter documents" || bad "(v2) branches: $(git -C "$d/origin.git" branch --list | tr '\n' ' ')"
 fixture v3; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
 jq '. + [{body:"<!-- run_id: x -->\n<!-- stage: lean-claimed -->",user:{login:"stranger",type:"User"},created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"}]' "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"
@@ -181,12 +190,14 @@ hook_says() { # hook_says <tool> <file_path-or-command>: what the build's hook c
   || bad "(zh) build hook on chmod +x: $(hook_says Bash "chmod +x $wt/scripts/new-selftest.sh")"
 
 # (zj) a build that makes a new script executable on disk commits 100755 and reaches the review with a clean tree;
-#      the same bit set only in the index leaves a mode-only difference, which stays in-flight work
+#      the same bit set only in the index is set on disk by the scheduler, so the run goes on to the review
 fixture zj; printf 'build-pr-chmod\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(zj) chmod +x on disk, then git add and commit"
 [ "$(git -C "$d/origin.git" ls-tree second-shift/42 -- new-selftest.sh | cut -d' ' -f1)" = 100755 ] && [ -z "$(git -C "$d/wt/42" status --porcelain 2>/dev/null)" ] \
   && ok "(zj) the branch carries new-selftest.sh as 100755 and the worktree is clean" \
   || bad "(zj) branch entry: $(git -C "$d/origin.git" ls-tree second-shift/42 -- new-selftest.sh) · status: $(git -C "$d/wt/42" status --porcelain 2>&1 | tr '\n' '|')"
-fixture zk; printf 'build-pr-update-index\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-inflight "(zk) git update-index --chmod=+x alone leaves a mode-only difference in flight"
+fixture zk; printf 'build-pr-update-index\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(zk) git update-index --chmod=+x alone: the scheduler sets the committed bit on disk"
+grep -qF 'build: new-selftest.sh is 100755 in its commit but not executable on disk; set the bit, content unchanged' <<<"$OUT" \
+  && ok "(zk) the log names the file whose exec bit the scheduler set" || bad "(zk) no exec-bit line in the log"
 
 # (zi) #1080: a plansDir under .claude/ — the build's hook is given the record and the plan, so the build can write the plan
 #      the plan coverage requires and edit the record's rows there; any other file in that dir is still denied

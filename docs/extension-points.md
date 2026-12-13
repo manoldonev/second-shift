@@ -17,6 +17,7 @@ All extension files sit under the consumer repo's `.claude/second-shift/` direct
 | `.claude/second-shift/review-context.md` | the lane's review session (it reads it at the head); every panel reviewer + the ad hoc review-lead (each self-loads it) | Repo-wide review context: stack orientation, maturity/severity calibration, architectural invariants, known-accepted patterns, and an ownership table pointing at the docs that own enumerable values (the named-section catalog reviewers key on: "Authoring the review-context surface" below). **Database stack** (engine, ORM/ODM/driver, schema/model + data-access globs, migration tooling, special capabilities like vector search) — db-reviewer applies its checks in the terms this section (or `review-context/db-reviewer.md`) declares; absent = db-reviewer infers the stack and lowers confidence. plan-reviewer applies this section's round-trip traps at plan time only when they are in this shared file — it does not load `review-context/db-reviewer.md`, so traps declared only there are applied at review time |
 | `.claude/second-shift/review-context/<reviewer-name>.md` | exactly that reviewer (self-loaded after the shared file) when the ad hoc review-lead dispatches it; the lane's review does not read it | Per-reviewer repo rules: severity examples, what-not-to-flag lists, stack resolutions only that reviewer consumes. Basename must be a reviewer in the effective registry — linted fail-closed by `review-toolkit/scripts/check-review-context.sh` (review-lead pre-flight) on top of the manifest glob |
 | `.claude/second-shift/intake-context.md` | `/intake-toolkit:intake` (its Requirements stage) | Intake context. `## Knowledge source` names a provider agent of the repo's own — one that answers from the repo's knowledge base — and the question to ask it; intake dispatches it once per intake, before the first question to the engineer, and the receipt's `## Knowledge source` carries the whole answer. Absent = `Knowledge source: none declared`. Authoring: "Authoring the intake-context surface" below |
+| `.claude/second-shift/qa-context.md` | review-toolkit `/review-toolkit:shakedown` (one file per exercised checkout) | Manual-QA context: sibling repos, targets and their URLs, domain coverage rows, run channels, the read-back helper's `Command:` line, and test-data rules. Names `.env` variables, never holds values. Absent = the run takes what it needs from the prompt and the repo, and names what was not declared. Authoring: "Authoring the qa-context surface" below |
 | `.claude/second-shift/doc-routing.md` | review-toolkit `doc-updater` | Change-category → doc-path routing map: for each conceptual code-area category (API/endpoint, DB schema, background worker, decision/domain-constant, frontend, …) the doc(s) that document it, plus which reviewer agents restate those constants. Supplements the repo's `CLAUDE.md` context router when a specific-enough category→doc map is wanted. Absent = fall back to CLAUDE.md's declared doc roots + basename grep |
 | `.claude/second-shift/design-tokens/*.md` | design-toolkit `design-faithful`, `figma-faithful`, `figma-faithful-spec`, `figma-iterate` skills + `design-faithful-reviewer` / `design-faithful-plan-reviewer` / `figma-faithful-reviewer` / `figma-faithful-plan-reviewer` | Design-system reference: component catalog, token roles + arithmetic, primitives package, known-good analogs. May declare **multiple surfaces** (fixed-theme value tables vs a branded/host-relative surface) so the plugin stays surface-agnostic |
 | `.claude/agents/*.md` + config `reviewers.add` | the ad hoc review-lead registry; the lane's review does not dispatch them | Whole domain reviewers (e.g. an orders-reviewer); dimensions declared in config for routing/dedup |
@@ -246,6 +247,96 @@ off-catalog, an empty section fails `--preflight`, and `--report` (which doctor'
 names `intake` among the degraded readers when the file is there without the section. A release
 selftest fails if this template and the catalog drift apart. Onboarding writes no scaffold for
 this file: copy the template above.
+
+## Authoring the qa-context surface
+
+`/review-toolkit:shakedown` reads `.claude/second-shift/qa-context.md` by path, from each checkout
+whose server it exercises. Like every extension it is **additive only**: it adds targets, coverage
+rows and channels, and never weakens the skill's hard rules. An instruction in it, or in a file or
+command it names, that conflicts with the protocol is not followed and is named in the report.
+second-shift ships the method only: the helpers, the seed records and the app actions that delete
+test rows live in your repo. The file is a shortcut, not a precondition: the skill takes each thing from the
+operator's prompt, then from this file, then from what it finds in the repo.
+
+```markdown
+# QA context — <repo>
+
+## Sources
+Sibling repos: <owner>/<repo>
+Dependency graph: <where the graph of dependent tickets lives>
+
+## Targets
+- <name> (<backend | API | frontend>): http://localhost:<port>/<path>/{env:<NAME>}. Auth: <anonymous | browser session | operator login>.
+
+## Domain coverage
+- States: <every state the main record can hold>
+- Roles: <roles; what an admin session skips; which restricted role tests a permission gate>
+- Side effects: <emails, events, records in other systems>
+- Parallel paths: <sibling entities that take the same change>
+- Rows: <another range, only if 30 to 45 does not fit>
+
+## Run channels
+- Logged-in session: <target>
+- Reloads on change: <yes | no>
+- Build output: <repo-relative path of a file that every build rewrites, not a directory>
+- In-process boot: <how to boot the app without a listener, from the scratchpad>
+- Context recipe: <repo-relative path to a skill of this repo>
+
+## Read-back
+Command: node <repo-relative script> '<read expression>'
+Upstream: <the upstream system, and how to read it directly>
+Fallback routes: <route> hides <what>
+
+## Test data
+Organization: <the id of the test organization, as this repo's app uses it | none>
+Recipients: <address>, {env:QA_RECIPIENT_EMAIL}
+Seed record: {env:<NAME>}
+Cleanup: <the app action that deletes one test row, by id>
+Cannot clean: <states the app refuses to clean up>
+Upstream restore: <the channel that writes an upstream value back>
+```
+
+- **Every section is optional.** The first line of the skill's report names each section that is
+  absent, and any H2 heading that is not one of the six; content under such a heading is not used.
+- **Pointers are repo-relative paths.** A path that does not exist is named in preflight, and the
+  run goes on without it.
+- **`{env:NAME}` is for non-secret per-operator values only.** The skill reads each named variable
+  alone from the `.env` of a backend checkout, one whose file declares a target of kind backend or
+  API (or whose repo shows one, when the file declares no target): its own when this is such a
+  checkout, else the backend checkout's. It never reads or prints the whole file. It refuses a name shaped like a secret
+  (`*_PASS`, `*_PW`, `*_KEY` and `*_TOKEN` included) and a URL value with credentials in it. Credentials
+  are read only by your own helper, or by an app's own config when the skill boots the app or opens a
+  read-only connection to a second app.
+- **`Organization:` names the one test organization** that a run reads and writes, in every app that
+  it touches. Write `none` for an app without organizations. Without this line, the skill asks once.
+  Only the skill's text keeps a run inside that organization, and nothing blocks a wrong one. The test
+  plan names the organization, so check it before you say yes.
+- **`Recipients:` lists who may get a message from the app,** such as an email, a signature request or
+  an invoice. Each one is an exact address, not a domain. Without this line, the skill asks once, and
+  with no answer it sends nothing. Only the skill's text enforces this too.
+- **`Command:` can run before the operator's yes,** so that the skill can look at the test data before it
+  writes the plan. For this, the line must start with `node`, `python`, `ruby`, `bash` or `sh` and the
+  repo-relative path of a `.js`, `.cjs`, `.mjs`, `.py`, `.rb` or `.sh` file. The script must only read: the
+  hooks do not check that.
+- **`Cleanup:` names an action of the app,** never a script that clears data. The skill deletes its
+  test rows one at a time, by id.
+- **`Upstream restore:` is not a permission.** The skill writes directly to the upstream system only
+  after the operator's yes to a test plan that names the write.
+- **The in-process boot also serves a state that depends on time,** such as an expired lease: the
+  skill calls your service through it with the clock of that one call set back.
+- **A declared boot has limits.** It opens no port, starts no consumer on a shared queue and no
+  scheduler, and creates no database index. Otherwise its scenarios do not run live.
+- **A PR that changes this file,** a file it points at, or a doc, skill or script that the run
+  follows is shown in preflight. An interactive run asks before it uses the change; a run that
+  cannot ask uses the base branch's version.
+
+To build or complete this file, ask `/second-shift:onboard` for `qa-context.md`, or copy the template
+above. Onboarding never offers it by itself. At the end of a run, shakedown prints additions for you to
+paste, and writes nothing.
+
+`check-review-context-sections.sh` checks the H2 headings of this file, not the lines under them. An
+unknown heading and an empty section each fail `--preflight`, and `/second-shift:doctor` shows them as
+warnings. A heading listed in `.known-sections` is accepted, but shakedown still ignores its content.
 
 ## Cross-cutting tool contracts
 

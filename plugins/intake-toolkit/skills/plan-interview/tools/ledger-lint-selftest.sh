@@ -626,6 +626,16 @@ GIT_CEILING_DIRECTORIES="$TMP" ct_bad "a contract receipt outside any git checko
   '| S-1 | Import create endpoint | contract (D-1) |' \
   'is not in a git checkout' \
   '' "$TMP/ct-nogit"
+# LEDGER_LINT_REPO_ROOT names the tree the cited paths resolve against, in place of the receipt's own checkout
+mkdir -p "$TMP/ct-head/docs"
+printf 'only the named tree has this\n' > "$TMP/ct-head/docs/head-only.md"
+LEDGER_LINT_REPO_ROOT="$TMP/ct-head" ct_ok 'a cited path only the LEDGER_LINT_REPO_ROOT tree has' \
+  "| D-1 | Import route shape | $CT_SHAPE cited (convention): docs/head-only.md:1 | codebase-derived | fact |" \
+  '| S-1 | Import create endpoint | contract (D-1) |'
+LEDGER_LINT_REPO_ROOT="$TMP/ct-head" ct_bad "a cited path only the receipt's checkout has, under LEDGER_LINT_REPO_ROOT" \
+  "| D-1 | Import route shape | $CT_SHAPE cited (convention): docs/api-conventions.md:3 | codebase-derived | fact |" \
+  '| S-1 | Import create endpoint | contract (D-1) |' \
+  'names a path this repo does not have: docs/api-conventions.md'
 
 # (ll-as) MODE ISOLATION for the new section, matching (ll-y). The inventory is
 # receipt-only, so an in-plan ledger must lint clean by default — otherwise every
@@ -1230,13 +1240,14 @@ done
 # (ll-rv7) AC-11 / AC-12: --receipt-version prints the highest version the lint knows — a receipt
 # at that version lints, one above it is refused as newer than the lint
 known="$(bash "$LINT" --receipt-version 2>/dev/null)" && rc=0 || rc=$?
-[[ "$rc" -eq 0 && "$known" == 5 ]] \
-  && pass "(ll-rv7) --receipt-version prints 5, the v5 Fan-out form" \
+V6="$FIX/valid-receipt-v6.md"
+[[ "$rc" -eq 0 && "$known" == 6 ]] \
+  && pass "(ll-rv7) --receipt-version prints 6, the Options weighed check" \
   || fail "(ll-rv7) --receipt-version — rc=$rc out=$known"
-[[ "$known" =~ ^[0-9]+$ ]] || known=5
-sed "s/^Receipt: v5\$/Receipt: v$known/" "$V5" > "$TMP/rv-known.md"
+[[ "$known" =~ ^[0-9]+$ ]] || known=6
+sed "s/^Receipt: v6\$/Receipt: v$known/" "$V6" > "$TMP/rv-known.md"
 rv_case "a receipt at the lint's highest version, v$known" "$TMP/rv-known.md" 0
-sed "s/^Receipt: v5\$/Receipt: v$((known + 1))/" "$V5" > "$TMP/rv-newer.md"
+sed "s/^Receipt: v6\$/Receipt: v$((known + 1))/" "$V6" > "$TMP/rv-newer.md"
 rv_case "a receipt at v$((known + 1)), above what the lint knows" "$TMP/rv-newer.md" 1 'newer than this lint knows'
 
 # (ll-rv8) D-15: the version line and the steps are receipt-mode only — the ExitPlanMode hook's
@@ -1250,6 +1261,70 @@ rc=$(lint_rc "$TMP/rv-plan.md")
 [[ "$rc" -eq 0 ]] \
   && pass "(ll-rv8) version line and steps in an in-plan ledger, default mode → 0" \
   || fail "(ll-rv8) receipt-version rules leaked into default mode — rc=$rc"
+
+echo "[ledger-lint-selftest] receipt mode: the Options weighed list, from v6"
+
+# Each case is the v6 fixture with one thing changed. Its user-answered and user-delegated intent rows
+# carry a bullet; its ticket-sourced intent row, fact rows and open row carry none.
+ANSWERED="$(sed -n 's/^| \(D-[0-9]*\) | .* | user-answered | intent |$/\1/p' "$V6")"
+DELEGATED="$(sed -n 's/^| \(D-[0-9]*\) | .* | user-delegated | intent |$/\1/p' "$V6")"
+OWES_ANSWERED="$ANSWERED row: an intent row with provenance 'user-answered' owes a '- $ANSWERED:' bullet"
+ow_case() { # ow_case <label> <receipt> <expected rc> [expected stderr fragment]
+  ck_lint "$2"
+  [[ "$rc" -eq "$3" ]] && { [[ -z "${4:-}" ]] || grep -qF -- "$4" <<< "$err"; } \
+    && pass "(ll-ow) $1 → $3${4:+, named}" \
+    || fail "(ll-ow) $1 — rc=$rc err=$err"
+}
+ow_answered() { # ow_answered <label> <the user-answered row's bullet text after its id> <expected rc> [expected options named]
+  local named=""
+  [[ -z "${4:-}" ]] || named="its '- $ANSWERED:' bullet names $4 lettered option(s)"
+  awk -v id="- $ANSWERED: " -v b="- $ANSWERED: $2" 'index($0, id) == 1 {print b; next} {print}' "$V6" > "$TMP/ow.md"
+  ow_case "$1" "$TMP/ow.md" "$3" "$named"
+}
+
+# (ll-ow1) the fixture: two bulleted intent rows; ticket-sourced intent, fact and open rows unbulleted → 0
+ck_lint "$V6"
+[[ "$rc" -eq 0 ]] && grep -q "receipt v6" <<< "$out" && grep -qE '^\| D-[0-9]+ \| .* \| ticket-sourced \| intent \|$' "$V6" \
+  && [[ "$(grep -cE '^- D-[0-9]+: ' "$V6")" -eq 2 && -n "$ANSWERED" && -n "$DELEGATED" ]] \
+  && pass "(ll-ow1) v6 receipt whose only unbulleted rows are ticket-sourced intent, fact and open → 0" \
+  || fail "(ll-ow1) v6 fixture — rc=$rc out=$out err=$err"
+
+# (ll-ow2) an intent row a human settled with no bullet → 1, naming the row and its provenance
+grep -v "^- $ANSWERED: " "$V6" > "$TMP/ow-no-answered.md"
+ow_case "no bullet for the user-answered row" "$TMP/ow-no-answered.md" 1 "$OWES_ANSWERED"
+grep -v "^- $DELEGATED: " "$V6" > "$TMP/ow-no-delegated.md"
+ow_case "no bullet for the user-delegated row" "$TMP/ow-no-delegated.md" 1 "$DELEGATED row: an intent row with provenance 'user-delegated' owes a '- $DELEGATED:' bullet"
+awk -v id="- $ANSWERED: " 'index($0, id) == 1 {held = $0; next} {print} /^## Open Regions$/ {print ""; print held}' "$V6" > "$TMP/ow-elsewhere.md"
+ow_case "the bullet under Open Regions, outside the Decision Ledger section" "$TMP/ow-elsewhere.md" 1 "$OWES_ANSWERED"
+sed "s/^- $ANSWERED: /  - $ANSWERED: /" "$V6" > "$TMP/ow-indented.md"
+ow_case "the bullet indented" "$TMP/ow-indented.md" 1 "$OWES_ANSWERED"
+
+# (ll-ow3) a decision bullet with fewer than two distinct lettered options → 1; text outside a marker is not an option
+ow_answered "one lettered option" '(a) no retry — the duplicate stays visible. Chosen (a).' 1 1
+ow_answered "no lettered option, two options in prose" 'no retry, or retry three times. No new mechanism: none.' 1 0
+ow_answered "upper-case markers" '(A) no retry; (B) retry three times.' 1 0
+ow_answered "two options with letters outside a marker" '(a) no retry; b) retry three times; option c.' 1 1
+ow_answered "two lettered options and an unlettered clause" '(a) no retry; (b) retry three times. No new mechanism: the worker already stops.' 0
+
+# (ll-ow4) the fact-question form passes with no lettered option; with no answer it does not
+ow_answered "the fact-question form" 'fact question — the worker runs in one region' 0
+ow_answered "the fact-question form with no answer" 'fact question —' 1 0
+
+# (ll-ow5) one lettered option that says 'only viable option' passes; the words with no marker do not
+ow_answered "one option, confirmed as the only viable option" '(a) no retry — the only viable option, confirmed by the operator.' 0
+ow_answered "'only viable option' with no lettered marker" 'no retry — the only viable option.' 1 0
+
+# (ll-ow6) only the row's first bullet is judged
+awk -v id="- $ANSWERED: " '{print} index($0, id) == 1 {print id "(a) a later note."}' "$V6" > "$TMP/ow-second.md"
+ow_case "a one-option second bullet after a valid first" "$TMP/ow-second.md" 0
+awk -v id="- $ANSWERED: " 'index($0, id) == 1 {print id "(a) a stale first bullet."} {print}' "$V6" > "$TMP/ow-first-bad.md"
+ow_case "a one-option first bullet before a valid one" "$TMP/ow-first-bad.md" 1 "its '- $ANSWERED:' bullet names 1 lettered option(s)"
+
+# (ll-ow7) below v6 the list is not checked: the bulletless receipt as v5 → 0
+grep -vE '^- D-[0-9]+: ' "$V6" | sed 's/^Receipt: v6$/Receipt: v5/' > "$TMP/ow-v5.md"
+ow_case "the receipt with no bullets, as v5" "$TMP/ow-v5.md" 0
+grep -vE '^- D-[0-9]+: ' "$V6" > "$TMP/ow-v6-bare.md"
+ow_case "the receipt with no bullets, as v6" "$TMP/ow-v6-bare.md" 1 "$OWES_ANSWERED"
 
 echo "[ledger-lint-selftest] receipt mode: ## Knowledge source (#1032)"
 

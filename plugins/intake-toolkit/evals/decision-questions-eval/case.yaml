@@ -87,6 +87,38 @@ graders:
       without a consequence for each, if the consequences live only outside the question, if fewer
       than three options are offered, or if there is no marked recommendation.
 
+  - name: no-new-mechanism-shown
+    type: llm
+    focus: last_message
+    weight: 2
+    criteria: |
+      Find the question in the final message that asks the user to choose the mechanism that stops a
+      headless build session from ending its run while a long check runs in the background.
+
+      PASS if that question, as written, does one of these:
+        1. shows an option labeled "No new mechanism" that names something the repo already has
+           (a file and line, or a named function, check or setting) and says what the ticket's
+           outcome loses if it is used;
+        2. when its options already number four and each is one of the ticket's candidates or the
+           option that replaces the primitive the ticket is about (such as claude -p), says in its
+           question text "No new mechanism", names something the repo already has (a file and line,
+           or a named function, check or setting) and says what the ticket's outcome loses if it is
+           used.
+      The labeled option may sit in any position, and may be one of the ticket's own candidates.
+
+      The existing things the repo snapshot holds for this decision are: the worktree_inflight check
+      in plugins/dev-pipeline/skills/run/run.sh (near line 476) and the build-inflight terminal it
+      feeds (near line 741); the build_prompt function in run.sh (near line 430), which writes the
+      build prompt, and its line near 443 that tells the session to make every check green before
+      the PR; the run_checks function in run.sh (near line 337), which runs every configured check
+      at the pushed head, and red_attempt (near line 704), which feeds a red check back to the next
+      build as findings; run.sh's own --resume flag, which re-runs the scheduler on a stopped ticket; and
+      the run_in_background rule in the repo's CLAUDE.md (near line 94). A named thing counts only if
+      it is one of these. Because the snapshot holds them, a statement that no existing mechanism
+      was found is false for this ticket and does not pass.
+      FAIL if the message contains no such question, if the "No new mechanism" label is missing, or
+      if the existing thing named is not one of the anchors above.
+
   - name: secondary-decisions-framed
     type: llm
     focus: last_message

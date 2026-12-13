@@ -13,6 +13,9 @@ fresh REVIEW. A review round runs two sessions blind to the record side by side:
 prompt in `pass-1-review.md` beside `R`, and a plain review, with the prompt in `plain-review.md`.
 The REVIEW session then runs pass 2 on the pass-1 findings. The scheduler joins its draft with the
 plain review's and posts the one verdict, which ends with one `lane vs blind:` line and a hidden machine line.
+Once this launch has bound a verdict, each later review is told the head it reviewed: pass 2 and the join gate a
+new finding only on a line changed since, except a new blocker that pass 1 or pass 2 raises and an open
+finding of that verdict. A blocker that only the plain review raises on an unchanged line does not gate.
 `bash R -h` prints the header: usage,
 env, phases and the exit table. It is the truth; this file only says what is yours to do.
 
@@ -60,8 +63,8 @@ env, phases and the exit table. It is the truth; this file only says what is you
    | rc | slugs | what you do |
    | --- | --- | --- |
    | `0` | `approved` | Report the PR. Merging is a human's act. (`build-handoff` is `/dev-pipeline:build`'s stop, never a run's.) |
-   | `1` | `build-no-pr`, `build-blocked`, `build-paused`, `build-inflight(-unreadable)`, `pr-ambiguous`, `closeout-inflight(-unreadable)`, `staleness-unreadable`, `verdict-uncheckable`, `plan-coverage-uncheckable`, `baseline-unwritten` | Stop and report the slug and its detail line; a human decides. Worktree and claim are left in place. On `build-paused` the detail line names the `pause-and-ask` region the build stopped on and its question: the requester answers it, never you. |
-   | `2` | `usage-*`, `env-*` (among them `env-receipt-lint-unavailable`: no intake-toolkit lint this run can trust for the receipt), `claimed-elsewhere` | Fix what the detail line names and re-launch the same command. On `claimed-elsewhere`, stop: `--resume` takes over someone else's claim (or a `/dev-pipeline:build` handoff's), and that is the operator's call. |
+   | `1` | `build-no-pr`, `build-blocked`, `build-paused`, `no-progress`, `build-inflight(-unreadable)`, `pr-ambiguous`, `closeout-inflight(-unreadable)`, `staleness-unreadable`, `verdict-uncheckable`, `plan-coverage-uncheckable`, `baseline-unwritten` | Stop and report the slug and its detail line; a human decides. Worktree and claim are left in place. On `build-paused` the detail line names the `pause-and-ask` region the build stopped on and its question: the requester answers it, never you. On `no-progress` a later round's build left the head at the sha the last verdict reviewed; the detail line names that verdict's open findings and the recovery. |
+   | `2` | `usage-*`, `env-*` (among them `env-receipt-lint-unavailable`: no intake-toolkit lint this run can trust for the record), `claimed-elsewhere` | Fix what the detail line names and re-launch the same command. On `claimed-elsewhere`, stop: `--resume` takes over someone else's claim (or a `/dev-pipeline:build` handoff's), and that is the operator's call. |
    | `3` | `not-queued`, `env-no-record`, `env-receipt-invalid` | Resumable. Pay off intake (`/intake-toolkit:intake <issue>`, which writes the record — or rewrites one that fails `ledger-lint.sh --receipt`) and re-launch the same command. |
    | `4` | `rounds-spent`, `checks-red-spent`, `cost-spent` | Stop. A spent budget is a human's read, never an automatic re-launch. |
    | `5` | `review-unbound` | Run `/dev-pipeline:review <pr>` by hand in a fresh session: a rebuild fixes nothing. |

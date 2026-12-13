@@ -107,7 +107,7 @@ The Scope Completeness Gate (see Synthesis Rules) is the one exception — its F
    Fetch anyway, and diff against the **remote** ref rather than a local `<base>`: three-dot fixes the ahead-base direction, but a *stale local* base can still sit behind the real merge-base. Do NOT use bare `git diff --stat` — it includes uncommitted working-tree edits, which pollute the review when the working directory has unrelated work in progress.
 2. Classify change size for depth routing (see below)
 3. Read 2-3 existing files in the same directory to understand current patterns
-4. Check for plan/spec awareness (see below) and for an issue number in the invocation (used to dispatch scope-completeness-reviewer)
+4. Find the committed decision record (see "The committed decision record" below), check for plan/spec awareness (see below) and for an issue number in the invocation (used to dispatch scope-completeness-reviewer)
 5. Determine which reviewers to spawn based on change size + file routing
 6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions, plus security whenever its conditional did not fire
 7. Run the fan-out by invoking `code-review.mjs` via the `Workflow` tool with the selected `reviewers` (the script issues them in parallel via `agent()`) — do NOT run them sequentially. **When step 5 selected nothing, skip this step and step 8 entirely**: the script rejects an empty `reviewers[]`, and the round is the lead pass plus synthesis
@@ -162,6 +162,24 @@ completeness `[blocker]`, and scope creep that nothing needs is an over-engineer
 record informs the findings only: the report never scores its rows and never has a `## Decision record rows` section.
 
 > **Note:** This section covers a written plan/spec file. GitHub-issue scope completeness is a separate, stricter check enforced by `scope-completeness-reviewer` (see Reviewer Routing). The two are complementary — a plan can drift from an issue, and either drift is a problem.
+
+### The committed decision record
+
+A PR carries a committed decision record only when its diff adds one. List the files the diff adds:
+
+```bash
+git diff --name-only --diff-filter=A origin/<base>...HEAD
+```
+
+Keep the paths that match `<plansDir>/*-decisions.md`. `<plansDir>` is the config's `paths.plansDir`, default
+`docs/plans`. A record the diff modifies, renames or deletes does not count. One match is the record. With two or
+more, the record is the one whose name carries the referenced ticket's number. With no match, or no match by number,
+the PR has no record. Every "committed decision record" in this skill means this file.
+
+**No record, no paperwork.** On a PR with no record, no finding, Summary line or Notes line asks for second-shift
+paperwork: a decision record, a record row, a deferral form or a `Post-merge checks` heading. With a referenced
+ticket, completeness is still checked, and Step 4 says how its blocker reads. With no ticket referenced, the report
+says nothing about completeness. A PR with a record keeps every rule below as written.
 
 ## Knowledge-base contributions
 
@@ -323,8 +341,9 @@ would be indistinguishable from a fully dark panel), so **do not invoke the Work
 the selected set is empty. Run the lead pass and synthesize over its findings alone.
 
 This is not a degraded round and never a coverage gap: nothing was selected, so nothing went
-dark (Step 4c). It needs no line of its own: no security surface and no issue reference are each
-already an entry on the `Not reviewed:` line, so the reduced fan-out is visible rather than inferred.
+dark (Step 4c). It needs no line of its own: no security surface is already an entry on the
+`Not reviewed:` line, and so is no issue reference on a PR with a committed record (Step 4), so the
+reduced fan-out is visible rather than inferred.
 
 ### Special handling: `scope-completeness-reviewer`
 
@@ -365,17 +384,26 @@ alone.
 
 **When it runs.** Do not start it when Routing has already voided the round (the design-fidelity reviewer of an armed spec cannot be
 dispatched, Step 4b-void case 2): say in the void report that the blind review did not run. Otherwise it always runs.
-Run this check first. If it fails, skip the plain review and end the report with `## Notes` and one line naming
-the error it printed:
+Run this check first. If it fails, skip the plain review and end the report with `## Notes` and the one line
+`Joined review: the blind review did not run, <the error it printed>.` It is run metadata, so the posted review
+leaves it out, as it does the join's own `Joined review:` line:
 
 ```bash
 bash "<skill dir>/../../scripts/plain-review-tools.sh"
 ```
 
-**Start it (Process step 6).** When a GitHub issue number was given, write its title and body to
-`<scratch dir>/plain-ticket.md`
-(`gh issue view <N> --json title,body --jq '"# " + .title, "", (.body // "")' > "<scratch dir>/plain-ticket.md"`)
-and pass `--ticket "<scratch dir>/plain-ticket.md"`. When a Jira key was given, pass `--jira-key <KEY>`: the
+**Start it (Process step 6).** When a GitHub issue number was given, write its title, body and comments to
+`<scratch dir>/plain-ticket.md`, less the lane's own comments, and pass `--ticket "<scratch dir>/plain-ticket.md"`.
+An installed dev-pipeline that cannot render the comments gets the title and body only:
+
+```bash
+PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" && \
+gh issue view <N> --json title,body,comments > "<scratch dir>/plain-issue.json" && \
+{ bash "$PT/plain-review.sh" ticket-text github < "<scratch dir>/plain-issue.json" 2>/dev/null \
+  || jq -r '"# " + .title, "", (.body // "")' "<scratch dir>/plain-issue.json"; } > "<scratch dir>/plain-ticket.md"
+```
+
+When a Jira key was given, pass `--jira-key <KEY>`: the
 session may then read that issue with `getJiraIssue`, look up its cloudId with `getAccessibleAtlassianResources`, and
 call nothing else. With neither, the plain review reviews the diff alone. Pass `--record <name>` when a decision
 record was found in Process step 4, so a ticket line naming it is dropped. Run this with `run_in_background`, never in the foreground:
@@ -504,7 +532,10 @@ bash "<skill dir>/../../scripts/post-pending-review.sh" --worktree "$(git rev-pa
 
 The script reads the sha from the report's line 2 and runs the same checks again just before it posts, so a push
 after the offer still gets its moved-on line. Each finding whose site is inside the diff becomes an inline comment,
-and the review body leaves it out: an inline note goes, and an inline blocker keeps one pointer line. Give
+and the review body leaves it out: an inline note goes, and an inline blocker keeps one pointer line. The posted
+review carries no run metadata: one `Reviewed by second-shift review-lead (v<release>).` line replaces the head lines,
+the join's lines are left out, and each finding keeps its dimension tag without `[blind]` or `[lane+blind]`.
+`<scratch dir>/report.md` and the terminal keep everything. Give
 everything it printed, as it printed it. On exit 0, the review is posted; its output names the review, the inline
 comments, and a PR that has moved on past the reviewed head. On any other exit, say `The report was not posted:` and the reason the script
 printed. Never run it again, and never post the report another way: not through `gh-bot.sh`, not as an issue
@@ -553,7 +584,7 @@ The report carries no confidence number.
 
 ### Step 2b: Fidelity seat summary lines
 
-When `design-faithful-reviewer` or `figma-faithful-reviewer` ran, carry its `summary` into `## Notes` as one line per seat holding, verbatim and compacted, the source-absent line (`Installed source not present; library conformance not checked.`), each `unable to verify — pointer needed` gap, and the per-override disposition lines. They are not findings and change no verdict; they are what tells the reader the conformance check ran and what it could not reach. A seat whose `summary` carries none of them gets no line.
+When `design-faithful-reviewer` or `figma-faithful-reviewer` ran, carry its `summary` into `## Notes` as one line that starts `design fidelity: ` and names no reviewer or seat, holding, verbatim and compacted, the source-absent line (`Installed source not present; library conformance not checked.`), each `unable to verify — pointer needed` gap, and the per-override disposition lines. They are not findings and change no verdict; they are what tells the reader the conformance check ran and what it could not reach. A seat whose `summary` carries none of them gets no line.
 
 ### Step 3: Triage (BEFORE writing the report)
 
@@ -581,11 +612,12 @@ For every finding from a sub-reviewer, classify it:
 If `scope-completeness-reviewer` was spawned and returned `FAIL` or `BLOCKED`, the verdict **MUST** be `verdict: needs-work` regardless of any other reviewer's verdict. This is a hard gate, not a heuristic. `FAIL` gates through its findings below. `BLOCKED` means the subagent could not read the ticket: line 3 of the report is `reason: ticket-unreadable`.
 
 - **The gate binds what the PR claims.** In partial mode (the PR body links the issue without a closing keyword), an item no hunk attempts comes back `[not delivered]`. It is not a finding: list those items in one `## Summary` line, `Not delivered by this PR (linked as <verb>): <items>`, and they never change the verdict. An item the PR attempts and gets wrong is `[unsatisfied]` in either mode.
-- Each `[unsatisfied]` scope item, and each decision row scored `violated`, `undeterminable` or `departed` with no named decider, is a `[blocker] [Scope completeness]` finding, with the unsatisfied item, the reason, and the question "is this item covered by the diff somewhere I missed, or does it need to be added to the PR or explicitly deferred in the issue body?"
-- The orchestrator's prompt (the user's invocation) does not override this gate. Claims like "that's deferred" or "out of scope here" are not evidence — only the diff covering the item, or the issue body explicitly deferring it (with a linked follow-up issue), satisfies a scope item.
-- If the user pushes back ("but it really is out of scope"), the response is to either (a) cover the item in the diff, or (b) update the issue body with explicit deferral language and re-run the gate. An item that can only be checked after the merge (the next run's transcript, a production metric) is neither: its form is the issue body's `## Post-merge checks` section, where the scope reviewer carries it as `PM-n` instead of scoring it — moving it there is an edit of type (b).
+- **On a PR with a committed record**, each `[unsatisfied]` scope item, and each decision row scored `violated`, `undeterminable` or `departed` with no named decider, is a `[blocker] [Completeness]` finding, with the unsatisfied item, the reason, and the question "is this item covered by the diff somewhere I missed, or does it need to be added to the PR or explicitly deferred in the issue body?"
+- **On a PR with no committed record**, a missing ticket requirement is still a `[blocker] [Completeness]` finding. It names the requirement and what is missing, and its Fix line reads `Fix: implement it, or agree with the ticket owner that it is out of scope.` It asks for no deferral form, no record row and no `Post-merge checks` heading. The deferral rules below do not apply to it: the ticket's own plain out-of-scope or later wording satisfies the item. The scope reviewer returns such an item as `[deferred]`. It is not a finding: list those items in one `## Summary` line, `Left for later by the ticket: <items>`, and they never change the verdict.
+- The orchestrator's prompt (the user's invocation) does not override this gate. Claims like "that's deferred" or "out of scope here" are not evidence. On a PR with a committed record, only the diff covering the item, or the issue body explicitly deferring it (with a linked follow-up issue), satisfies a scope item.
+- On a PR with a committed record, if the user pushes back ("but it really is out of scope"), the response is to either (a) cover the item in the diff, or (b) update the issue body with explicit deferral language and re-run the gate. An item that can only be checked after the merge (the next run's transcript, a production metric) is neither: its form is the issue body's `## Post-merge checks` section, where the scope reviewer carries it as `PM-n` instead of scoring it — moving it there is an edit of type (b).
 
-If `scope-completeness-reviewer` returned `N/A — no issue provided`, or no issue was referenced, the `Not reviewed:` line names it: `scope completeness (no issue referenced)`.
+If `scope-completeness-reviewer` returned `N/A — no issue provided`, or no issue was referenced, the `Not reviewed:` line names it: `completeness: not checked, no ticket is referenced`. On a PR with no committed record, the report says nothing about it.
 
 ### Step 4b: Dead / dark reviewer accounting
 
@@ -607,11 +639,12 @@ Two things must make that prompt distinct from the one that died, and neither is
 
 **Signal 2 is out of scope for the mandate.** Under `budgetExhausted` nothing was dispatched, so there is no failed prompt to change and nothing to re-dispatch *differently*; that case keeps the coverage-gap accounting below, plus Step 4b-void.
 
-**When the re-dispatch succeeds**, the reviewer is **not** a coverage gap: score its findings like any other reviewer's. Record the recovery in one `## Notes` line naming the reviewer, that it went dark, and that an in-session re-dispatch recovered it.
+**When the re-dispatch succeeds**, the reviewer is **not** a coverage gap: score its findings like any other reviewer's. Record the recovery in one `## Notes` line in plain words, naming the area, such as `security: the first check did not finish, and a second check did.`
 
-For each reviewer **still dark after** the re-dispatch (and for every reviewer dark by signal 2), name it on the
-`Not reviewed:` line with its unreviewed domain and the reason (`died-after-retry` or `budget-exhausted`) — and, for
-signal 1, that the in-session re-dispatch also came back dark. Never omit it, and never count it as clean.
+For each reviewer **still dark after** the re-dispatch (and for every reviewer dark by signal 2), name its unreviewed
+domain on the `Not reviewed:` line, with the reason in plain words: `security: not checked, the check did not finish`
+for `died-after-retry` (the re-dispatch included), `security: not checked, the review ran out of budget` for
+`budget-exhausted`. Never omit it, and never count it as clean.
 
 **What a still-dark reviewer costs depends on which one it is.** A domain that survived two prompt-distinct attempts is genuinely unreviewed, but the consequence is not uniform — for most reviewers the lead pass or a sibling still covered something, and for a few it did not. The set is fixed here, not consumer-configurable:
 
@@ -650,9 +683,9 @@ This deliberately overrides the "Always give a clear verdict" rule under Rules, 
 
 A reviewer that was **never selected** is a different case from a dark reviewer: nothing failed, the trigger simply did not fire, so it is **not** a coverage gap. Any other reviewer that was not selected gets no `Not reviewed:` entry. Three not-selected cases still must not be invisible, because in each one a whole dimension is silently absent while the round looks green. Each is one entry on the `Not reviewed:` line:
 
-- **Unmatched web-component surface.** No changed path matched `$WEB_COMPONENT_GLOBS`, so neither `a11y-reviewer` nor the design-fidelity dimension was routed. The entry **includes the resolved globs** so a mis-scoped config is diagnosable from the line itself — e.g. "a11y + design-fidelity (no changed path matched `reviewers.webComponentGlobs` `**/*.{tsx,jsx,vue,svelte,css,scss,less}`)". When the key is an explicit `[]`, the entry reads "a11y + design-fidelity (`reviewers.webComponentGlobs` is `[]`: no web-component surface)" instead of printing an empty list. A genuinely non-FE diff is the overwhelmingly common case; escalating it would make every backend PR noisy.
-- **Security conditional did not fire.** No auth / tenancy / session / upload / query-construction surface in the diff and no `review-context/security-reviewer.md` in the repo, so `security-reviewer` was not selected. The entry names what carried the dimension instead — e.g. "security-reviewer (no security surface; the lead pass covered it)". Never silent: the reader has to be able to tell "no security surface" from "nobody looked".
-- **Design-toolkit not installed.** A changed path *did* match and the provider map selected a fidelity reviewer — by any row, **the no-provider default included** — but the design-toolkit agent type is not available to dispatch (Routing detected this pre-dispatch). The entry: "design-fidelity (design-toolkit not installed)". `a11y-reviewer` is unaffected and still spawns. The trigger is selection, not a declared `design.provider`: on the default row no provider is declared and the dimension is still selected, so a provider-keyed condition would make this entry unreachable for the commonest consumer.
+- **Unmatched web-component surface.** No changed path matched `$WEB_COMPONENT_GLOBS`, so neither `a11y-reviewer` nor the design-fidelity dimension was routed. The entry **includes the resolved globs** so a mis-scoped config is diagnosable from the line itself — e.g. "accessibility and design fidelity: not checked, no changed file matched `reviewers.webComponentGlobs` `**/*.{tsx,jsx,vue,svelte,css,scss,less}`". When the key is an explicit `[]`, the entry reads "accessibility and design fidelity: not checked, `reviewers.webComponentGlobs` is `[]`, so the repo declares no web components" instead of printing an empty list. A genuinely non-FE diff is the overwhelmingly common case; escalating it would make every backend PR noisy.
+- **Security conditional did not fire.** No auth / tenancy / session / upload / query-construction surface in the diff and no `review-context/security-reviewer.md` in the repo, so `security-reviewer` was not selected. The entry names what carried the dimension instead — e.g. "security: no security-sensitive code changed, checked with the other dimensions". Never silent: the reader has to be able to tell "no security surface" from "nobody looked".
+- **Design-toolkit not installed.** A changed path *did* match and the provider map selected a fidelity reviewer — by any row, **the no-provider default included** — but the design-toolkit agent type is not available to dispatch (Routing detected this pre-dispatch). The entry: "design fidelity: not checked, design-toolkit is not installed". `a11y-reviewer` is unaffected and still spawns. The trigger is selection, not a declared `design.provider`: on the default row no provider is declared and the dimension is still selected, so a provider-keyed condition would make this entry unreachable for the commonest consumer.
 
 All three are **visible, never a finding, and never silent** — and none changes the verdict.
 
@@ -667,7 +700,7 @@ Check for combinations like:
 - Schema change with no corresponding DTO update or vice versa
 - Public-facing change with no input validation AND no test coverage
 
-**Scope limit:** Max 2 cross-cutting findings per review. These must be concrete and evidence-based — not speculative. Tag them `[Cross-cutting]` in `## Findings`, a `[blocker]` or a `[note]` by the tag rule.
+**Scope limit:** Max 2 cross-cutting findings per review. These must be concrete and evidence-based — not speculative. Tag each with the dimension it mostly belongs to (Report format) in `## Findings`, a `[blocker]` or a `[note]` by the tag rule.
 
 ### Step 6: Plan/Spec Compliance (if plan provided)
 
@@ -676,7 +709,8 @@ Apply **Plan/Spec Awareness** above — the three checks (missing requirements, 
 ### Report format
 
 The report is the lane's verdict format without the record rows. The terminal shows it whole, and the posted
-review is the same text without the findings posted inline ("Posting the report"). There is no second report.
+review is the same text without its run metadata and without the findings posted inline ("Posting the report").
+There is no second report.
 `verdict-check.sh` in its no-record mode checks it ("Check the format").
 
 The report has these parts, in this order and nothing else:
@@ -691,21 +725,34 @@ The report has these parts, in this order and nothing else:
   `## ` through unchanged.
 - `## Summary`. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a
   needs-work. Then, when the gate ran in partial mode, the one `Not delivered by this PR (linked as <verb>): <items>`
-  line (Step 4). Then the one `Not reviewed: <entries>` line, separated by `; `: each reviewer still dark (Step 4b),
-  each of the three not-selected cases (Step 4c), and a missing issue reference (Step 4). Leave the line out when
-  everything ran. Then each action the human must take, one per line, or `Nothing to do.` Write no table. Use at
-  most eight lines.
+  line (Step 4). Then, when the scope reviewer returned `[deferred]` items, the one
+  `Left for later by the ticket: <items>` line (Step 4). Then the one `Not reviewed: <entries>` line, separated by `; `: each reviewer still dark (Step 4b),
+  each of the three not-selected cases (Step 4c), and a missing issue reference on a PR with a committed record
+  (Step 4); a PR with no committed record gets no completeness entry. Write each entry as the
+  area and the reason in plain words, such as `security: not checked, the check did not finish`. Leave the line out
+  when everything ran. When the report has a `reason:` line, write one line that gives the reason in plain words,
+  such as `The linked ticket could not be read, so completeness was not checked.` Then each action the human must
+  take, one per line, or `Nothing to do.` Write no table. Use at most eight lines.
 - `## Findings`. Each finding starts with `- [blocker] B<n> ` or `- [note] N<n> `, and its continuation lines are
-  indented two or more spaces. After its id, a finding names its reviewer in brackets, its file:line and its defect:
-  `- [blocker] B1 [Security] path:line — <defect>`. Its first continuation line is
-  `Scenario: <input or state> → <wrong outcome>`. A finding with no file:line names its reviewer and its defect.
+  indented two or more spaces. After its id, a finding names its dimension in brackets, its file:line and its defect:
+  `- [blocker] B1 [Security] path:line — <defect>`. The dimension is one of Security, Performance, Maintainability,
+  Complexity, Test Coverage, Database, Pipeline, Accessibility, Test mutation, Design fidelity or Completeness, or
+  the dimension a repo-local reviewer declares; it never names a reviewer, a seat or a pass. Its first continuation
+  line is `Scenario: <input or state> → <wrong outcome>`. A finding with no file:line names its dimension and its
+  defect.
   Dismissed, suppressed, pre-existing and aspirational findings are not listed. Each finding id appears once. A
   section with no findings holds the single line `None.`.
-- `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, a fidelity seat's
+- `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, the design fidelity
   summary), what changed a finding, and the knowledge-base block last. The join adds its lines after them.
 
 `Ready to merge?` is never written anywhere in the report. There is no Strengths, Suggestions, Plan Compliance,
 Data provenance, Pre-existing gaps, Suppressed or Verdicts section, and no `## Decision record rows`.
+
+**Each line stands on its own.** A finding, a Summary line and a Notes line that you write names no reviewer, seat or
+pass, no record row, no `D-n` and no `OR-n`. A `Fix:` line that cites the requirement for a unit quotes its words,
+not its id. A finding states what breaks, where, and for which input. This binds
+your own lines only: the join's `[blind]` findings keep the wording the blind review gave them, and a
+`Joined review:` line is run metadata the posted review leaves out.
 
 `verdict: approve` means mergeable as it is: there is no finding and no `reason:` line. `verdict: needs-work`
 carries at least one finding, `[blocker]` or `[note]`, or a `reason:` line; under that line the findings may be
@@ -713,7 +760,7 @@ carries at least one finding, `[blocker]` or `[note]`, or a `reason:` line; unde
 (`lead-pass-checklist.md`, "Data provenance") are findings.
 
 The rows-table lines of the style block below do not apply to this report: it has no rows table. The two blocks are
-the lane's own, kept word for word.
+the lane's own, kept word for word. In a `Fix:` line, "the requester" means the PR author.
 
 <!-- LOCKSTEP-BEGIN verdict-style -->
 Write the verdict for the human who decides the merge.
@@ -734,15 +781,17 @@ In `## Findings`:
 - Put blockers first and notes after them.
 - Give the defect in the first sentence of each finding.
 - Put the evidence on continuation lines. Indent them two spaces.
-- End each finding, a note too, with the continuation line `Fix: <one instruction>`.
+- End each finding, a note too, with the continuation line `Fix: <one instruction>`. It states the outcome to restore and never prescribes a new unit of mechanism.
+- A unit of mechanism is a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control.
+- When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.` A unit that the ticket or a record row requires is not new mechanism: the line names it and cites that requirement.
 - Write a note in at most four lines, its Fix line included.
 In `## Notes`:
-- Use one `###` sub-heading for each topic. Write at most six sentences under it.
+- Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the resolved lines and the two lines of their fold.
 - Write an inventory, such as the mutation run, as a list.
 - Put the knowledge-base block last.
 - Do not write a sub-heading that has nothing under it.
 - Leave out a topic that changed no score or finding.
-- Keep `## Notes` under 150 words, not counting the knowledge-base block.
+- Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the resolved lines and the two lines of their fold.
 A limit never removes a row, a finding or a knowledge-base proposal. If they do not fit, shorten the wording.
 <!-- LOCKSTEP-END verdict-style -->
 
@@ -780,7 +829,7 @@ This reduces token waste and prevents redundant findings across review iteration
 
 - If reviewers disagree, decide, and write the finding you stand behind
 - Always give a clear verdict. If no finding survives, write `verdict: approve`, `Mergeable as it is.` and `Nothing to do.` — don't pad the report
-- Never invent findings that no reviewer reported (cross-cutting self-check is the one exception — tag these clearly)
+- Never invent findings that no reviewer reported (cross-cutting self-check is the one exception — tag each with its dimension, Step 5)
 - Repo-local domain reviewer findings about domain correctness take precedence over complexity reviewer suggestions to simplify domain logic
 - Pipeline reviewer findings about contract integrity take precedence over performance suggestions to change worker data flow
 - **Confidence is king** — a finding at confidence 95 from one reviewer outweighs three findings at confidence 80 from others. Prioritize by confidence × severity, not by count

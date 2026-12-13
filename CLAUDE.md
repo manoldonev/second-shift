@@ -1,6 +1,6 @@
 # second-shift — repo conventions
 
-This repo IS the second-shift marketplace. It consumes itself as a smoke test.
+This repo is the second-shift marketplace. It consumes itself as a smoke test.
 
 ## The guiding light: no silent decisions
 
@@ -10,13 +10,13 @@ codebase, an explicit deferral, or the agent under your standing delegation — 
 the record is written down, never buried. Ask, build and review all serve that one
 idea; we hold that the asking is the make-or-break step."*
 
-**Only the operator queues or launches the lane in this repo.** A session never applies
+Only the operator queues or launches the lane in this repo. A session never applies
 `ready-for-dev` (intake slices use the no-queue-label form) and never runs `run.sh` or
 `/dev-pipeline:run` on a ticket the operator has not queued; on the scheduler's exit 3 it stops.
 
 ## Never edit release artifacts in a feature PR
 
-**Versions and the changelog are DERIVED at release time. Do not write them.**
+Versions and the changelog are derived at release time. Do not write them.
 
 | File | Who writes it |
 | --- | --- |
@@ -25,13 +25,10 @@ idea; we hold that the asking is the make-or-break step."*
 | `CHANGELOG.md` | `scripts/derive-release.sh`, on the release PR |
 | `.claude-plugin/marketplace.json` → `metadata.version` | `scripts/derive-release.sh`, on the release PR |
 
-A feature PR that touches any of them is rejected by CI (`scripts/check-frozen-files.sh`).
-This applies to **every** contributor, human or agent — including `/dev-pipeline:run`. A
-pipeline run must not bump a version or append a changelog entry "to follow repo
-convention": that convention was retired in #119, and doing it now turns the PR red.
-
-Other plugin manifest fields (description, etc.) are freely editable — only `version` is
-frozen.
+CI rejects a feature PR that touches any of them (`scripts/check-frozen-files.sh`). This binds
+every contributor, a pipeline run included: never bump a version or append a changelog entry "to
+follow repo convention". In a plugin manifest only `version` is frozen; the other fields are
+freely editable.
 
 ## Every `plugins/**` PR needs a `Changelog:` trailer
 
@@ -52,7 +49,7 @@ trailer in any commit of the branch survives the squash.
 
 ## Commit verbs decide the version bump
 
-Bump level is derived from the conventional type — the verb is load-bearing, not cosmetic:
+The bump level is derived from the conventional type:
 
 | Commit | Bump |
 | --- | --- |
@@ -60,25 +57,26 @@ Bump level is derived from the conventional type — the verb is load-bearing, n
 | `feat:` | minor |
 | everything else (`fix:`, `docs:`, `test:`, `chore:`, `refactor:`) | patch |
 
-**Use the honest verb.** The "AI-infrastructure changes take `chore(scope):`" rule belongs
-to *product* repos where AI tooling is incidental. Here the AI tooling IS the product, so a
-new capability is `feat:` — typing it `chore:` silently downgrades a minor release to a
-patch.
+Use the honest verb. Here the AI tooling is the product, so a new capability is `feat:`; typing
+it `chore:` silently downgrades a minor release to a patch. The "AI-infrastructure changes take
+`chore(scope):`" rule belongs to product repos, where AI tooling is incidental.
 
-**The verb goes on the PR title.** Merges are squash-merges, so `derive-release.sh` reads the PR
+The verb goes on the PR title. Merges are squash-merges, so `derive-release.sh` reads the PR
 title as the commit subject: a verb that sits only on a branch commit is lost, and a verbless
 title derives a patch. A `BREAKING CHANGE:` line in the body still derives a major.
 
-**A breaking PR title scopes every plugin it breaks.** The scope is comma-split, and each name
+A breaking PR title scopes every plugin it breaks. The scope is comma-split, and each name
 must equal a `plugins/` directory: `feat(dev-pipeline,review-toolkit)!:`. A touched plugin the
 scope does not name takes its type's level without the `!`. A breaking commit whose scope names
 no touched plugin majors every plugin it touches.
 
-## A session-launch fix lands in the scheduler
+## A `run.sh` change lands with a selftest case
+
+A behavior change to `plugins/dev-pipeline/skills/run/run.sh` lands with a `run*-selftest.sh` case
+that fails without it.
 
 When a spawned session cannot run as launched (a prompt it cannot answer, a missing grant, a wrong
-flag), the fix lands in `plugins/dev-pipeline/skills/run/run.sh`, with a `run*-selftest.sh` case
-that fails without it — never only in a wrapper or a one-off launch.
+flag), the fix lands in `run.sh` under that same rule, never only in a wrapper or a one-off launch.
 
 ## Comments: default to none
 
@@ -97,6 +95,15 @@ not ticket ids: they name a row of a table or a case that lives in the tree, so 
 follow them. `scripts/check-no-archeology.sh` enforces the rule on scripts, workflow files and
 top-level docs; `scripts/no-archeology-baseline.tsv` holds what is still to sweep.
 
+## Surgical changes
+
+Every changed line traces to the request. Match the style around it, even where you would write
+it differently.
+
+- Do not improve, reformat or refactor adjacent code, comments or prose the task does not need.
+- Remove what your own change orphaned: imports, variables, functions, a selftest case. Dead code
+  that was already there is named in the report or filed, never deleted.
+
 ## Verification
 
 ```bash
@@ -105,13 +112,13 @@ find . -name '*.json' -type f -print0 | xargs -0 -n1 jq empty
 SKIP_STRESS=1 bash tools/run-selftests.sh --full --exclude tools/install-topology-selftest.sh
 ```
 
-**The third line takes minutes.** A lane BUILD (`run.sh`) runs it in the foreground: it runs with
-background tasks off and its Bash timeouts raised to just inside its bound. **In an interactive
-session a foreground `Bash` call is reaped at 2 minutes** whatever its `timeout`, so run it as
+The third line takes minutes. A lane build (`run.sh`) runs it in the foreground, with background
+tasks off and its Bash timeouts raised to just inside its bound. In an interactive session a
+foreground `Bash` call is reaped at 2 minutes whatever its `timeout`, so run it as
 `nohup <cmd> > <log> 2>&1` under `run_in_background` (a bare `&` is reaped too).
 
-**In an interactive session the sweep gates nothing.** CI runs it on every PR, so commit, push,
-open the PR and report without waiting for it; a sweep still running is a line in the report, with its
+In an interactive session the sweep gates nothing. CI runs it on every PR, so commit, push, open
+the PR and report without waiting for it; a sweep still running is a line in the report, with its
 log path. Never poll for it: a backgrounded command re-invokes the session when it exits.
 
 The recipe excludes `tools/install-topology-selftest.sh` (run it directly when your
@@ -119,37 +126,35 @@ change is about how plugins are installed), and a killed sweep leaves `mktemp` l
 the next run. The runner, the exclusion, concurrency and the scrub recipe:
 [`docs/testing.md`](docs/testing.md#how-the-sweep-runs).
 
-Every checked-in script is **exercised by some selftest**; CI discovers suites by glob, so a new
+Every checked-in script is exercised by some selftest. CI discovers suites by glob, so a new
 selftest needs no registration. CI is model-free by design (no API-billed calls).
 
-Every shipped agent is **named by a dispatcher** (a skill, workflow or hook) and every schema config key
-**read outside the lints, tests and docs**; `scripts/check-dispatchers-and-readers.sh` enforces it and
-holds its exceptions, each with a reason.
+Every shipped agent is named by a dispatcher (a skill, workflow or hook) and every schema config
+key is read outside the lints, tests and docs. `scripts/check-dispatchers-and-readers.sh` enforces
+it and holds its exceptions, each with a reason.
 
-The rule is coverage, not naming. Several scripts are covered under a differently-named suite —
-`claim-issue.sh` by `claim-selftest.sh`, `check-frozen-files.sh` and `check-configversion-migration-doc.sh` by
-`derive-release-selftest.sh`. Do not "fix" those by adding a same-named suite.
+The script rule is coverage, not naming. Several scripts are covered under a differently-named
+suite: `claim-issue.sh` by `claim-selftest.sh`, `check-frozen-files.sh` and
+`check-configversion-migration-doc.sh` by `derive-release-selftest.sh`. Do not "fix" those by
+adding a same-named suite.
 
-Genuine exceptions, one kind:
-
-- **By design, no independent contract:** `plugins/review-toolkit/workflows/runtime-shim-lib.mjs`
-  (the meta-strip + injected-fake mechanics, named so it does **not** match the discovery glob —
-  `runtime-shim-selftest.mjs` drives it on every run), `_effective-registry.sh`,
-  `install-gh-bot.sh`, and the eval runners.
+The exceptions, which by design have no independent contract:
+`plugins/review-toolkit/workflows/runtime-shim-lib.mjs` (named so it does not match the discovery
+glob; `runtime-shim-selftest.mjs` drives it on every run), `_effective-registry.sh`,
+`install-gh-bot.sh`, and the eval runners.
 
 ### Adding or changing a test
 
 The tier map (where a new guard goes), the scenario-first rule, the no-prose-presence-guards and
-no-mirror-harnesses rules and the mjs-seam grep exception live in the `writing-tests` skill — it loads when you touch a test. Full contract:
-[`docs/testing.md`](docs/testing.md).
+no-mirror-harnesses rules and the mjs-seam grep exception live in the `writing-tests` skill, which
+loads when you touch a test. Full contract, with the runtime shim and the operator-run adversarial
+recipe: [`docs/testing.md`](docs/testing.md).
 
-**One thing in there binds ordinary PRs, not just test authorship:** a behavior change to
-`run.sh` lands with a `run*-selftest.sh` case that fails without it.
+## Other references
 
-Testing: [`docs/testing.md`](docs/testing.md) — the tier map, the runtime shim, and the operator-run adversarial recipe.
-
-Release process: [`docs/releasing.md`](docs/releasing.md) — the checklist of record.
-
-Consumer evaluation: [`docs/consumer-eval.md`](docs/consumer-eval.md) — releases record no replay; evaluation is the operator's read of consumer runs' records and verdicts, plus the pinned-base recipe a one-off replay uses.
-
-Enforcement principles: [`docs/pipeline-manifesto.md`](docs/pipeline-manifesto.md) — P1–P10, the trust boundary, and the T0 note. A judgment aid, not a gate.
+- Release process: [`docs/releasing.md`](docs/releasing.md), the checklist of record.
+- Consumer evaluation: [`docs/consumer-eval.md`](docs/consumer-eval.md). Releases record no
+  replay; evaluation is the operator's read of consumer runs' records and verdicts, plus the
+  pinned-base recipe a one-off replay uses.
+- Enforcement principles: [`docs/pipeline-manifesto.md`](docs/pipeline-manifesto.md), P1–P10, the
+  trust boundary and the T0 note. A judgment aid, not a gate.
