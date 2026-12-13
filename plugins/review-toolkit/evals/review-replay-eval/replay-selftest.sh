@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # each check's condition is single-quoted for eval
+# replay-selftest.sh — the replay kit end to end on the synthetic fixture, with a fake claude: the cases check, the
+# lane arm through run.sh's own functions and join, the plain and blind arms through plain-review.sh, the blind
+# grading, the scoring and the calibration. Model-free, like the rest of CI.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FX="$HERE/fixture"
+PASS=0 FAIL=0
+ok()  { PASS=$((PASS+1)); echo "  ok   $*"; }
+bad() { FAIL=$((FAIL+1)); echo "  FAIL $*"; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+T="$(mktemp -d "${TMPDIR:-/tmp}/replay-selftest.XXXXXX")"
+T="$(cd "$T" && pwd -P)"
+trap 'rm -rf "$T"' EXIT
+export FAKE_LOG="$T/fake.log" REPLAY_CLAUDE="$FX/fake-claude.sh" REVIEWER_MODEL=fake-reviewer JUDGE_MODEL=fake-judge
+unset REPLAY_SETTING_SOURCES REPLAY_EFFORT
+
+# the store, shallow as a fetched one is: the base, one branch per case, and a refs/keep/<sha> for each commit a case names
+g() { git -C "$T/src" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+mkdir -p "$T/src" && cp -R "$FX/base/." "$T/src/"
+git init -q -b main "$T/src" && g commit -q --allow-empty -m root && g add -A && g commit -q -m base
+base="$(g rev-parse HEAD)"
+g checkout -q -b replay/discount
+mkdir -p "$T/src/docs/plans" && cp "$FX/record.md" "$T/src/docs/plans/shop-7-decisions.md"
+g add -A && g commit -q -m "docs: the decision record"
+g apply "$FX/discount.patch" && g commit -q -am "feat: a flat discount"
+discount="$(g rev-parse HEAD)"
+g checkout -q -b replay/rename main && g apply "$FX/rename.patch" && g commit -q -am "refactor: rename"
+rename="$(g rev-parse HEAD)"
+git init -q --bare "$T/store.git"
+git -C "$T/store.git" fetch -q --depth 3 --no-tags "file://$T/src" "$base" "$discount" "$rename"
+for s in "$base" "$discount" "$rename"; do git -C "$T/store.git" update-ref "refs/keep/$s" "$s"; done
+cp -R "$FX/cases" "$T/cases"
+for f in "$T"/cases/*/case.json; do
+  sed -i.bak -e "s/@BASE@/$base/" -e "s/@DISCOUNT@/$discount/" -e "s/@RENAME@/$rename/" "$f" && rm "$f.bak"
+done
+PY=(python3 -I "$HERE/replay.py")
+
+echo "cases"
+echo "models"
+check "a run with no REVIEWER_MODEL is refused" '! env -u REVIEWER_MODEL "${PY[@]}" run "$T/cases" "$T/nomodel" --runs 1 2>/dev/null'
+check "a grade with no JUDGE_MODEL is refused" '! env -u JUDGE_MODEL "${PY[@]}" grade "$T/cases" "$T/nomodel" 2>/dev/null'
+check "the fixture cases pass the check" '"${PY[@]}" check "$T/cases" >/dev/null'
+mkdir -p "$T/badcases/nokey" && jq '.items = [] | .id = "nokey"' "$T/cases/discount/case.json" > "$T/badcases/nokey/case.json"
+cp "$T/cases/discount/ticket.md" "$T/badcases/nokey/"
+check "a case with no key that is not a control fails the check" '! "${PY[@]}" check "$T/badcases" >/dev/null'
+
+echo "run"
+"${PY[@]}" run "$T/cases" "$T/out" --runs 1 --jobs 2 > "$T/run.log" 2>&1; rc=$?
+check "the batch exits 0" "[ $rc -eq 0 ]"
+for r in discount-lane-1 discount-plain-1 discount-blind-1 rename-lane-1 rename-plain-1 rename-blind-1; do
+  check "$r returned a verdict" '[ "$(jq -r .status "$T/out/runs/$r.json")" = ok ]'
+done
+check "the lane arm posted the joined verdict, blind blocker matched to the lane's" \
+  'jq -r .text "$T/out/runs/discount-lane-1.json" | grep -q "^- \[blocker\] B1 \[lane+blind\]"'
+check "the lane arm's join added the plain review's control blocker" \
+  'jq -r .text "$T/out/runs/rename-lane-1.json" | grep -q "^verdict: needs-work"'
+check "the lane arm ran pass 1, plain and the review session" \
+  '[ "$(jq -r ".sessions | length" "$T/out/runs/discount-lane-1.json")" -eq 3 ]'
+check "each run records the model and the CLI version" \
+  '[ "$(jq -r "[.models[0], .cli] | join(\" \")" "$T/out/runs/discount-plain-1.json")" = "fake-model-1 0.0.0 (fake)" ]'
+check "every session ran with project settings only and no MCP" \
+  '[ -s "$FAKE_LOG" ] && ! grep -v -- "--setting-sources project " "$FAKE_LOG" | grep -q . && ! grep -v -- "--strict-mcp-config" "$FAKE_LOG" | grep -q .'
+check "no session read user settings" '! grep -q "user,project" "$FAKE_LOG"'
+
+echo "grade and score"
+"${PY[@]}" grade "$T/cases" "$T/out" > "$T/grade.log" 2>&1; grc=$?
+check "grading exits 0 with every verdict graded against the key" "[ $grc -eq 0 ]"
+check "the reviewer and judge models reach the sessions" 'grep -q -- "--model fake-reviewer" "$FAKE_LOG" && grep -q -- "--model fake-judge" "$FAKE_LOG"'
+check "the grader saw no record rows and no arm name" \
+  '! grep -qE "^\| D-1|lane vs blind|plain-vs-lane|reviewed-by:" "$T/out/grades/discount/verdicts-blind.md"'
+"${PY[@]}" score "$T/cases" "$T/out" > "$T/score.log" 2>&1
+s="$T/out/score.json"
+check "K1 is a blocker hit in every arm" \
+  '[ "$(jq -r "[.lane, .plain, .blind | .items[\"discount:K1\"][\"blocker-hit\"]] | join(\",\")" "$s")" = "1,1,1" ]'
+check "a weight-3 blocker hit scores 3" 'jq -e ".blind.spread == [3, 3]" "$s" >/dev/null'
+check "a blocker on the control counts against plain and the lane, not blind" \
+  '[ "$(jq -r "[.lane, .plain, .blind | .against.control] | join(\",\")" "$s")" = "1,1,0" ]'
+
+echo "calibrate"
+"${PY[@]}" calibrate "$T/cases" "$T/out/grades/discount" "$T/cal" > "$T/cal.log" 2>&1
+check "a regrade of stored grades by the same grader agrees on every item" \
+  '[ "$(jq -r "[.items, .exact] | join(\",\")" "$T/cal/calibration.json")" = "3,3" ]'
+
+echo "run.sh drift"
+check "run.sh still defines what the lane arm calls" '"${PY[@]}" run-functions "$T/f.sh" && bash -n "$T/f.sh" && bash -n "$T/f.sh.flags"'
+
+if [ "$FAIL" -ne 0 ]; then
+  echo "--- logs"; tail -n 40 "$T/run.log" "$T/grade.log" "$T/score.log" "$T/cal.log" 2>/dev/null
+  for f in "$T"/out/runs/*/lane.log; do echo "== $f"; tail -n 20 "$f"; done
+fi
+echo "replay-selftest: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

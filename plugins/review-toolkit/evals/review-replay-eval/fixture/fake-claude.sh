@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# The session binary of replay-selftest.sh: it answers each kind of replay session from its prompt on stdin, as a
+# result envelope `claude -p --output-format json` prints, and logs its argv to $FAKE_LOG.
+set -uo pipefail
+[ "${1:-}" = --version ] && { echo "0.0.0 (fake)"; exit 0; }
+printf '%s\n' "$*" >> "${FAKE_LOG:?FAKE_LOG is not set}"
+p="$(cat)"
+has() { grep -qF -- "$1" <<<"$p"; }
+reply() { jq -n --arg r "$1" --arg s "$(uuidgen | tr '[:upper:]' '[:lower:]')" \
+  '{type: "result", subtype: "success", result: $r, session_id: $s, total_cost_usd: 0.01, modelUsage: {"fake-model-1": {}}}'; }
+defect='- [blocker] B1 src/cart.js:3 — A discount above the gross total makes the charge negative.
+  Scenario: one item at 5 with discount 8 → amount -3.'
+if has "You grade code reviews"; then
+  items="$(grep -oE '^- K[0-9]+ \(weight' <<<"$p" | awk '{print $2}')"
+  out='{}'
+  while IFS= read -r bid; do
+    block="$(awk -v b="==== $bid" '$0 == b {on=1; next} /^==== / {on=0} on' <<<"$p")"
+    g='{"verdict": "needs-work", "items": {}, "evidence": {}, "offkey": []}'
+    for k in $items; do
+      if grep -q 'negative' <<<"$block"; then g="$(jq --arg k "$k" '.items[$k] = "blocker-hit" | .evidence[$k] = "negative"' <<<"$g")"
+      else g="$(jq --arg k "$k" '.items[$k] = "miss" | .evidence[$k] = ""' <<<"$g")"; fi
+    done
+    if grep -q 'breaks the reducer' <<<"$block"; then
+      g="$(jq '.offkey += [{id: "B1", sev: "blocker", pillar: "correctness", judgement: "wrong", what: "a rename breaks nothing"}]' <<<"$g")"
+    fi
+    out="$(jq --arg b "$bid" --argjson g "$g" '.[$b] = $g' <<<"$out")"
+  done < <(grep -oE '^==== [^ ]+' <<<"$p" | awk '{print $2}')
+  reply "$out"
+elif has "This is pass 1 of the review"; then
+  if has "discount"; then reply "verdict: needs-work"$'\n\n'"## Findings"$'\n'"$defect"
+  else reply "verdict: approve"$'\n\n'"## Findings"$'\n'"None."; fi
+elif has "You are acting as a reviewer"; then
+  if has "discount"; then reply "verdict: needs-work"$'\n\n'"## Findings"$'\n'"$defect"
+  else reply "verdict: needs-work"$'\n\n'"## Findings"$'\n'"- [blocker] B1 src/cart.js:2 — The rename breaks the reducer."$'\n'"  Scenario: none."; fi
+elif has "You run pass 2"; then
+  draft="$(grep -oE '/[^ ]*/verdict-draft-[0-9]+\.md' <<<"$p" | head -n 1)"
+  by="$(sed -n "s/^Your \`reviewed-by:\` line is exactly '\(.*\)'\.\$/\1/p" <<<"$p" | head -n 1)"
+  head="$(git rev-parse HEAD)"
+  if has "discount"; then
+    printf 'verdict: needs-work\nreviewed: %s\n%s\n\n## Summary\nNot mergeable yet.\nFix B1.\n\n## Decision record rows\n| Row | Score | Evidence |\n| --- | --- | --- |\n| D-1 | honored | src/cart.js:1 takes a flat amount. |\n\n## Findings\n%s\n' "$head" "$by" "$defect" > "$draft"
+  else
+    printf 'verdict: approve\nreviewed: %s\n%s\n\n## Summary\nMergeable as it is.\n\n## Decision record rows\n| Row | Score | Evidence |\n| --- | --- | --- |\n\n## Findings\nNone.\n' "$head" "$by" > "$draft"
+  fi
+  reply "The draft is at $draft."
+else
+  echo "fake claude: no session kind matches the prompt" >&2; exit 1
+fi

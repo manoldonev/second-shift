@@ -1,0 +1,3 @@
+{"id": "rename", "store": "../../store.git", "head": "@RENAME@", "base": "@BASE@", "base_branch": "main",
+ "branch": "replay/rename", "issue": "SHOP-8", "pr": 8, "pr_title": "refactor: name the reducer variable after a line",
+ "record": null, "control": true, "items": [], "accepted": []}
