@@ -43,7 +43,7 @@ for RA in 1 2; do
   review_input "$RA" || terminal env-worktree "cannot diff $FIRST..HEAD in $WT"
   record_at_first > "$SCRATCH/record-at-first.md" || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL"
   LANE_DRAFT="$SCRATCH/verdict-draft-$RA.md"; PLAIN_OK=0; PLAIN_WHY=""; miss=""; rrc=0
-  later_review "$RA"
+  start="$(now)"; later_review "$RA"; blind_status plain "$RA" not-started
   if ! blind_inputs "$RA"; then miss="pass 1 did not start: $BLIND_WHY"
   elif ! blind_start pass1 "$RA" "$PASS1_PROMPT_FILE"; then miss="pass 1 did not start: $BLIND_WHY"
   else
@@ -65,7 +65,7 @@ for RA in 1 2; do
     rsub="$(jq -r '.subtype // "unreadable"' "$STATE/review-$RA.json" 2>/dev/null)"
     if [ "$rrc" -eq 124 ]; then miss="the review session exceeded ${REVIEW_TO}s"
     elif [ "$rsub" != success ]; then miss="the review session ended $rsub (rc=$rrc)"
-    elif joined_post "$RA"; then echo "posted $RA" > "$WORK/lane.status"; exit 0
+    elif joined_post "$RA" "$start"; then echo "posted $RA" > "$WORK/lane.status"; exit 0
     else miss="$JOINED_MISS"; fi
   fi
   say "round $RA: $miss"

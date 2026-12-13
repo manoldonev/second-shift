@@ -37,6 +37,7 @@ CLASSES = ("blocker-hit", "note-hit", "miss")
 ADVISORY = ("test-quality", "maintainability/convention")
 FUNC_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\) \{")
 RUN_VARS = ("TEST_PATH_ERE",)
+INIT_RE = re.compile(r'^[A-Z][A-Z0-9_]*=(""|[0-9]+)(; [A-Z][A-Z0-9_]*=(""|[0-9]+))*$')
 RUN_NEEDS = ("review_input", "review_prompt", "review_allowlist", "inner_ms", "blind_inputs", "blind_start",
              "blind_collect", "later_review", "joined_post", "spawn", "record_at_first")
 FLAGS_FROM, FLAGS_TO = 'DISALLOWED="AskUserQuestion', "SPAWN_COMMON=("
@@ -106,9 +107,10 @@ def bash_parses(chunk: str) -> bool:
 
 def run_functions(text: str) -> tuple[str, str]:
     """Every function run.sh defines with the globals they read, and its session-flags block, as text: run.sh runs
-    its launch at the top level and has no source guard, so it is read, never sourced."""
+    its launch at the top level and has no source guard, so it is read, never sourced. Its top-level literal
+    initializers come along, so a global the functions read under set -u is never unbound."""
     lines = text.split("\n")
-    out, names = [], set()
+    out, names = [l for l in lines if INIT_RE.match(l)], set()
     for v in RUN_VARS:
         i = next((k for k, l in enumerate(lines) if l.startswith(f"{v}=")), None)
         if i is None:

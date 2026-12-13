@@ -55,18 +55,18 @@ for r in discount-lane-1 discount-plain-1 discount-blind-1 rename-lane-1 rename-
   check "$r returned a verdict" '[ "$(jq -r .status "$T/out/runs/$r.json")" = ok ]'
 done
 check "the lane arm posted the joined verdict, blind blocker matched to the lane's" \
-  'jq -r .text "$T/out/runs/discount-lane-1.json" | grep -q "^- \[blocker\] B1 \[lane+blind\]"'
+  'jq -e ".text | test(\"(?m)^- \\\\[blocker\\\\] B1 \\\\[lane\\\\+blind\\\\]\")" "$T/out/runs/discount-lane-1.json" >/dev/null'
 check "the lane arm's join added the plain review's control blocker" \
-  'jq -r .text "$T/out/runs/rename-lane-1.json" | grep -q "^verdict: needs-work"'
+  'jq -e ".text | test(\"(?m)^verdict: needs-work\")" "$T/out/runs/rename-lane-1.json" >/dev/null'
 check "the lane arm ran pass 1, plain and the review session" \
   '[ "$(jq -r ".sessions | length" "$T/out/runs/discount-lane-1.json")" -eq 3 ]'
 check "each run records the model and the CLI version" \
   '[ "$(jq -r "[.models[0], .cli] | join(\" \")" "$T/out/runs/discount-plain-1.json")" = "fake-model-1 0.0.0 (fake)" ]'
 check "every session ran with project settings only and no MCP" \
-  '[ -s "$FAKE_LOG" ] && ! grep -v -- "--setting-sources project " "$FAKE_LOG" | grep -q . && ! grep -v -- "--strict-mcp-config" "$FAKE_LOG" | grep -q .'
+  '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--setting-sources project " "$FAKE_LOG")" ] && [ -z "$(grep -v -- "--strict-mcp-config" "$FAKE_LOG")" ]'
 check "no session read user settings" '! grep -q "user,project" "$FAKE_LOG"'
 check "every session runs at the user effortLevel, the one user setting kept" \
-  '! grep -v -- "--effort high" "$FAKE_LOG" | grep -q . && [ "$(jq -r .effort "$T/out/runs/discount-lane-1.json")" = high ]'
+  '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--effort high" "$FAKE_LOG")" ] && [ "$(jq -r .effort "$T/out/runs/discount-lane-1.json")" = high ]'
 check "no other user setting reaches a session" '! grep -q "user-model" "$FAKE_LOG"'
 
 echo "grade and score"
@@ -74,7 +74,7 @@ echo "grade and score"
 check "grading exits 0 with every verdict graded against the key" "[ $grc -eq 0 ]"
 check "the reviewer and judge models reach the sessions" 'grep -q -- "--model fake-reviewer" "$FAKE_LOG" && grep -q -- "--model fake-judge" "$FAKE_LOG"'
 check "the grader saw no record rows and no arm name" \
-  '! grep -qE "^\| D-1|lane vs blind|plain-vs-lane|reviewed-by:" "$T/out/grades/discount/verdicts-blind.md"'
+  '! grep -qE "takes a flat amount|lane vs blind|plain-vs-lane|reviewed-by:" "$T/out/grades/discount/verdicts-blind.md"'
 "${PY[@]}" score "$T/cases" "$T/out" > "$T/score.log" 2>&1
 s="$T/out/score.json"
 check "K1 is a blocker hit in every arm" \
