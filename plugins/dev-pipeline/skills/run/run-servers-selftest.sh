@@ -26,12 +26,14 @@ group_live() { ps -A -o pgid= -o stat= 2>/dev/null | awk -v g="$1" '$1 == g && $
 wait_gone() { local i; for i in $(seq 1 75); do group_live "$1" || return 0; sleep 0.2; done; return 1; }
 base_port() { echo $(( 20000 + RANDOM % 30000 )); }
 REC() { printf '%s' "$d/main/.claude/pipeline-state/run-42/servers"; }
-wait_record() { # wait_record <log>: the pgid run.sh recorded for its server, once the run reached its first round; empty after 30 s
+wait_record() { # wait_record <log>: the pgid run.sh recorded for its server, once the run reached its first round; empty after 180 s
+  # a loaded CI runner takes well over 30 s from launch to round 1; on a miss the log's tail says where the run was
   local i; RP=""
-  for i in $(seq 1 60); do
+  for i in $(seq 1 360); do
     grep -q 'round 1 of' "$1" 2>/dev/null && [ -s "$(REC)" ] && { RP="$(cut -f1 "$(REC)" | head -n 1)"; return 0; }
     sleep 0.5
   done
+  tail -n 5 "$1" 2>/dev/null | sed 's/^/       /'
   return 1
 }
 
@@ -98,7 +100,7 @@ printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"
 if wait_record "$d/sv6.log"; then
   kill -TERM "$rp"; wait "$rp"; xrc=$?
   [ "$xrc" -eq 143 ] && wait_gone "$RP" && [ ! -e "$(REC)" ] && ok "(sv6) TERM stops the server's process group and drops the record" || bad "(sv6) rc=$xrc, group $RP $(group_live "$RP" && echo alive)"
-else bad "(sv6) the run recorded no server group within 30 s"; kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; fi
+else bad "(sv6) the run recorded no server group within 180 s"; kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; fi
 session_sleep_reap
 kill -0 "$fl" 2>/dev/null && up "$((p + 1))" && ok "(sv6) the listener outside the group stays up" || bad "(sv6) the foreign listener on $((p + 1)) is gone"
 kill "$fl" 2>/dev/null; wait "$fl" 2>/dev/null
@@ -110,7 +112,7 @@ for c in sv7 sv8; do
   FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture "$c" "- true" "$FRAMES"
   printf 'build-sleep\nbuild-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$d/tmp"
   ( cd "$d/main" && TMPDIR="$d/tmp" exec bash "$RUN" 42 > "$d/$c-1.log" 2>&1 ) & rp=$!
-  if ! wait_record "$d/$c-1.log"; then bad "($c) the first launch recorded no server group within 30 s"; kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; session_sleep_reap; continue; fi
+  if ! wait_record "$d/$c-1.log"; then bad "($c) the first launch recorded no server group within 180 s"; kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; session_sleep_reap; continue; fi
   for i in $(seq 1 60); do session_sleep_alive && break; sleep 0.5; done   # the build session holds call 1 of the plan
   kill -KILL "$rp"; wait "$rp" 2>/dev/null; session_sleep_reap; old="$RP"
   group_live "$old" && ok "($c) a killed run leaves its server's group running" || bad "($c) the group $old died with the run"
