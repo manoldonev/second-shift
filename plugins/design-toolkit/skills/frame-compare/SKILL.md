@@ -58,6 +58,8 @@ Report "not reviewed" in three cases only, and then compare nothing:
 
 ## 2. Frame inventory
 
+For a PR input, find its ticket first: the PR's closing references (`gh pr view <pr> --json closingIssuesReferences`), else a ticket key in the PR's title, body or branch name. With no ticket found, read the other sources and say in the report that no ticket was found.
+
 Collect every Figma frame link from these sources:
 
 1. The ticket and its comments.
@@ -72,6 +74,8 @@ A frame's empty state and its filled state are often separate frames. Initial va
 ## 3. The head check
 
 Follow shakedown's preflight steps 1 to 4 and 6 by name: "Resolve the PR", "Map listeners to checkouts", "Pick one checkout or one target for each PR's repo", "Check each picked checkout against its PR head", and step 6, the look in the repo. Step 5 is only this: record the SHA tested, and read it again before the report. This skill has no `Start?` plan. It boots nothing.
+
+When the second read differs from the first, the head moved during the run, and no one can tell when. Keep no page-side result of the run: label each node code-only, report both SHAs, and give the command that puts the checkout back on the PR head.
 
 Then confirm that the server's code is the PR head, for example by fetching a file the PR changed and finding a line the PR added. A dev server that serves files from disk can be at the head although it started before the checkout, so its start time proves nothing. The method is your judgment.
 
@@ -104,7 +108,7 @@ Work frame by frame. For each node, read three sides.
 | --- | --- |
 | match | the three sides agree |
 | difference | the code or the page differs from the frame. Name the token or the component |
-| accepted | a difference the designer or the operator accepted, stated in the decision record or a PR comment. Cite where |
+| accepted | a difference the designer or the operator accepted, stated in the decision record or a PR comment, or a choice the PR body states. Cite where |
 | question for the designer | the frame is inconsistent with itself, or the code disables a control that the frame draws enabled |
 | estimate | a value read from a screenshot, not from the Figma data. Mark it. An estimate is never raised as a difference on its own |
 | not compared: data | copy or rows that come from the test data, not the frame's data |
