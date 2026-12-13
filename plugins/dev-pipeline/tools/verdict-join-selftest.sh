@@ -147,6 +147,12 @@ OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain-two.md" --format report)"
 ! grep -q '\[blind\]' <<<"$OUT" && jq -e '[.f[] | select(.src == "blind") | [.id, .fate, .pair, .distance]] == [["B1", "paired", 1, 1], ["B2", "absorbed", 1, 1]]' <<<"$(devjs "$OUT")" >/dev/null \
   && ok "(r19) two plain blockers at one lane blocker are one agreed pair: the first is paired, the second absorbed, each with its distance" || bad "(r19) $(devjs "$OUT")"
 
+printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/a.ts:10 — injection' '- [note] N1 src/a.ts:11 — the quote is not escaped' \
+  '- [note] N2 src/b.ts:5 — slow' '- [note] N3 src/b.ts:7 — slow again' > "$T/plain-taken.md"
+OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain-taken.md" --format report)"
+jq -e '[.f[] | select(.src == "blind") | [.id, .fate, .pair, .distance]] == [["B1", "paired", 1, 0], ["N2", "paired", 2, 0], ["N1", "paired", 1, 1], ["N3", "paired", 2, 2]]' <<<"$(devjs "$OUT")" >/dev/null \
+  && ok "(r19b) a blind note paired with a lane finding another blind finding took carries that finding's pair and its distance" || bad "(r19b) $(devjs "$OUT" | jq -c .f)"
+
 V5KEYS='["base","blind","blind_status","ctx","cut","f","h","head","lead","m","mode","rel","self","t0","tj","tool","tr","v","vd"]'
 v5ok() { jq -e --argjson k "$V5KEYS" '.v == 5 and keys == $k and (.f | type) == "array" and (.f | all(keys == ["category","class","distance","fate","id","line","pair","path","src"]))' <<<"$1" >/dev/null 2>&1; }
 printf '%s\n' 'verdict: needs-work' 'reviewed: abc' '' '## Findings' '' '- [blocker] B1 src/a.ts:10 — injection' '  Scenario: a quote → the query breaks' \

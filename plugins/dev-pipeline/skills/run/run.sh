@@ -1895,9 +1895,9 @@ joined_post() { # joined_post <attempt>: joins the lane draft with the plain one
   cp "$LANE_DRAFT" "$STATE/lane-verdict-$1.md" 2>/dev/null
   jq -n --arg head "$HEAD_SHA" --arg base "$(git -C "$WT" rev-parse "origin/$BASE_NAME" 2>/dev/null)" --arg wt "$WT" --arg t0 "$(cat "$STATE/review-$1.start" 2>/dev/null)" \
     --arg ts "$TRACKER" --arg be "$STATE/plain-$1.json" --arg le "$STATE/review-$1.json" --arg bs "$(cat "$STATE/plain-$1.status" 2>/dev/null)" \
-    --arg p1 "$SKILL_DIR/run.sh" --arg p2 "$PLAIN_PROMPT_FILE" \
+    --arg p1 "$SKILL_DIR/run.sh" --arg p2 "$PLAIN_PROMPT_FILE" --arg p3 "$PASS1_PROMPT_FILE" \
     '{head: $head, base: $base, worktree: $wt, t0: (($t0 | tonumber?) // null), tr: null, mode: "headless", ticket_source: $ts, record: true,
-      blind_envelope: $be, lead_envelope: $le, rel_review_toolkit: null, prompts: [$p1, $p2], blind_status: $bs, self: []}' > "$t" \
+      blind_envelope: $be, lead_envelope: $le, rel_review_toolkit: null, prompts: [$p1, $p2, $p3], blind_status: $bs, self: []}' > "$t" \
     || { JOINED_MISS="the join's telemetry file could not be written"; return 1; }
   join_verdicts "$LANE_DRAFT" "$p" "${PLAIN_WHY:-the blind review did not return}" --telemetry "$t" ${chg[@]+"${chg[@]}"} \
     --lane-wall "$(session_wall "$STATE/review-$1.start" "$STATE/review-$1.end")" --plain-wall "$(session_wall "$STATE/plain-$1.start" "$STATE/plain-$1.end")" \

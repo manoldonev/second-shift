@@ -50,6 +50,8 @@ join_tail 1 && jq -e '.v == 5 and .tool == "verdict" and .f == [] and .vd == {le
     and .ctx.ticket_source == "github" and .ctx.record == true and .ctx.files >= 1 and .rel.review_toolkit == null and .self == []' <<<"$(devjson 1)" >/dev/null \
   && has_posted 1 -x 'lane vs blind: 0 agreed, 0 rated differently, 0 lane alone, 0 blind alone' \
   && ok "(j1) the verdict ends with one lane vs blind line and the v5 line: mode headless, both verdicts, the lane session's usage from review-<n>.json, the blind's from its envelope, status ok" || bad "(j1) join lines: $(devjson 1) $(posted 1 | tail -n 4 | tr '\n' '|')"
+[ "$(devjson 1 | jq -r .h)" = "$(cat "$SCRIPT_DIR/run.sh" "$SCRIPT_DIR/plain-review.md" "$SCRIPT_DIR/pass-1-review.md" | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -d' ' -f1)" ] \
+  && ok "(j1) h hashes the lane's prompts: run.sh, plain-review.md and pass-1-review.md" || bad "(j1) h=$(devjson 1 | jq -r .h)"
 grep -q '^cost_usd: 2.75$' "$FAKE_GH/issue-comments" && ok "(j1) the run's cost counts the plain session and pass 1" || bad "(j1) cost: $(grep -o 'cost_usd: [0-9.]*' "$FAKE_GH/issue-comments")"
 
 # (j2) a blocker only plain raised turns the lane's approve into a needs-work, which the next build reads

@@ -227,10 +227,13 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
   function bent(i, pr, ds) { fent("blind", plab[i], pcl[i], plc[i], pr, ds, "", fate(i)) }
   function flist(   r, x, j, i, k, pr, s) {
     if (pf == "") for (j = 1; j <= nl; j++) lent(j, 0, -1)
+    for (r = 1; r <= nr; r++) { x = so[r]; if (rj[x] && ri[x]) { rpr[x] = ++npair; lpair[rj[x]] = npair } }
     for (r = 1; r <= nr; r++) {
-      x = so[r]; j = rj[x]; i = ri[x]; pr = (j && i) ? ++npair : 0
+      x = so[r]; j = rj[x]; i = ri[x]; pr = rpr[x] + 0
       if (j) lent(j, pr, pr ? dist(lloc[j], plc[i]) : -1)
       if (i && i <= np && pmatch[i]) { for (k = 1; k <= np; k++) if (pmatch[k] == pmatch[i]) bent(k, pr, pr ? dist(lloc[j], plc[k]) : -1) }
+      # a note near a lane finding that another blind finding took still shares the pair of that lane finding
+      else if (i && !pr && i > np && qlead[i - np]) { j = qlead[i - np]; bent(i, lpair[j], dist(lloc[j], plc[i])) }
       else if (i) bent(i, pr, pr ? dist(lloc[j], plc[i]) : -1)
     }
     if (pf != "") for (j = 1; j <= nl; j++) if (!luse[j] && lcls[j] == "d") lent(j, 0, -1)
@@ -301,7 +304,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
     for (k = 1; k <= np; k++) if (!pmatch[k]) { if (!onchanged(ploc[k])) continue; nadd++; newid[k] = "B" (maxb + nadd) }
     for (k = 1; k <= nq; k++) {
       for (j = 1; j <= nl; j++) if (near(qloc[k], lloc[j])) break
-      if (j <= nl) { qfate[k] = "paired"; continue }
+      if (j <= nl) { qfate[k] = "paired"; qlead[k] = j; continue }
       for (j = 1; j <= ns; j++) if (near(qloc[k], nsite[j])) break
       if (j <= ns) qfate[k] = "dropped-notes"
       else if (!onchanged(qloc[k])) qfate[k] = "dropped-unchanged"
