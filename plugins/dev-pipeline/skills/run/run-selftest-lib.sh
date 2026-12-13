@@ -86,7 +86,9 @@ case "$sub" in
                  done ;;
   "pr ready")    [ -f "$S/ready-fail" ] && { cat "$S/ready-fail" >&2; exit 1; }   # one line per flip, in order: who, which way
                  case "$*" in *--undo*) touch "$S/draft"; w=undo ;; *) rm -f "$S/draft"; w=ready ;; esac; echo "${FAKE_GH_AS:-operator} $w" >> "$S/ready-calls" ;;
-  "pr view")     case "$*" in *body*) jq -n --rawfile b "$S/pr-created-body.txt" --arg t "$(cat "$S/pr-created-title.txt" 2>/dev/null || echo 'fix: a change')" --argjson d "$([ -f "$S/draft" ] && echo true || echo false)" '{body:$b, title:$t, isDraft:$d}' ;; *) echo "https://x/pr/7" ;; esac ;;
+  # a url read that fails exits 1, as https://cli.github.com/manual/gh_help_exit-codes gives for any failed command
+  "pr view")     case "$*" in *body*) jq -n --rawfile b "$S/pr-created-body.txt" --arg t "$(cat "$S/pr-created-title.txt" 2>/dev/null || echo 'fix: a change')" --argjson d "$([ -f "$S/draft" ] && echo true || echo false)" '{body:$b, title:$t, isDraft:$d}' ;;
+                   *) [ -f "$S/pr-url-fail" ] && { cat "$S/pr-url-fail" >&2; exit 1; }; echo "https://x/pr/7" ;; esac ;;
   "repo view")   echo "o/r" ;;
   "api -X")      # PATCH repos/o/r/pulls/7 -F body=@<file> | POST .../labels --input - | DELETE .../labels/<name>
                  verb="$1"; p="$2"

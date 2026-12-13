@@ -13,7 +13,7 @@ fresh REVIEW. A review round runs two sessions blind to the record side by side:
 prompt in `pass-1-review.md` beside `R`, and a plain review, with the prompt in `plain-review.md`.
 The REVIEW session then runs pass 2 on the pass-1 findings. The scheduler joins its draft with the
 plain review's and posts the one verdict, which ends with one `lane vs blind:` line and a hidden machine line.
-Once this launch has bound a verdict, each later review is told the head it reviewed: pass 2 and the join gate a
+Once this launch has bound a verdict, or an earlier launch read one on the PR, each later review is told the head it reviewed: pass 2 and the join gate a
 new finding only on a line changed since, except a new blocker that pass 1 or pass 2 raises and an open
 finding of that verdict. From round 3 of a launch, a new judgment finding in a `.md` file that cites or
 names a changed line does not gate either: the verdict lists it as a later-round note that names the fix line and the round.

@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # changed-lines.sh — the head the last lane review read, and the lines changed since then. Both review paths run it
-# before a review: run.sh, and the manual /dev-pipeline:review. A review that gets a set is a later review: pass 2 and
-# verdict-join.sh gate a new finding only on a changed line.
+# before a review: run.sh, and the manual /dev-pipeline:review. A review that gets a set is a later review: a new blocker
+# gates on any line, and only a new note, or a plain-review finding verdict-join.sh would add, on an unchanged line does
+# not gate.
 #
 # Usage:
 #   GH=<the gh the verdict is posted through> [GH_READ=<the gh that reads>] \
 #     changed-lines.sh [--repo <owner/name>] [--reviewed <40-hex sha>] -C <worktree> <pr> <head-sha> <out-file>
 #
-# --reviewed names the last reviewed head, and no PR comment is read: run.sh passes the verdict its launch bound,
-# because the build can post a comment shaped like a verdict. A value that is not a 40-hex sha is usage.
+# --reviewed names the last reviewed head, and no PR comment is read: run.sh passes the verdict its launch bound, else
+# the one an earlier launch's verdict.tsv holds, because the build can post a comment shaped like a verdict. A value
+# that is not a 40-hex sha is usage.
 #
 # Without --reviewed, the last reviewed head is line 2 of the latest lane verdict on the PR: a comment by a Bot or by the account $GH
 # writes as, never edited, whose line 1 is `verdict: approve` or `verdict: needs-work` and whose line 2 is
