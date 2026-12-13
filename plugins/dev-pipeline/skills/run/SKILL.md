@@ -15,7 +15,9 @@ The REVIEW session then runs pass 2 on the pass-1 findings. The scheduler joins 
 plain review's and posts the one verdict, which ends with one `lane vs blind:` line and a hidden machine line.
 Once this launch has bound a verdict, each later review is told the head it reviewed: pass 2 and the join gate a
 new finding only on a line changed since, except a new blocker that pass 1 or pass 2 raises and an open
-finding of that verdict. A blocker that only the plain review raises on an unchanged line does not gate.
+finding of that verdict. From round 3 of a launch, a new judgment finding in a `.md` file that cites or
+names a changed line does not gate either: the verdict lists it as a later-round note that names the fix line and the round.
+A blocker that only the plain review raises on an unchanged line does not gate.
 `bash R -h` prints the header: usage,
 env, phases and the exit table. It is the truth; this file only says what is yours to do.
 
