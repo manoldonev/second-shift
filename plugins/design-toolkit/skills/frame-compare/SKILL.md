@@ -64,7 +64,7 @@ Collect every Figma frame link from these sources:
 
 1. The ticket and its comments.
 2. The PR body.
-3. The decision record, when the PR has one, its `## Design frames` rows included. Read the plans directory from the checkout's config file: `jq -r '.paths.plansDir // "docs/plans"' <checkout root>/.claude/second-shift.config.json`, and `docs/plans` when the file does not exist. The record is the file that matches `<plansDir>/*-<key>-decisions.md`, matched by the ticket key alone. When two or more match, use the one in the PR's file list; when none of them is there, name them in the report and use none.
+3. The decision record, when the PR has one, its `## Design frames` rows included. Read it at the PR head, as section 3 says, because the record often exists only on the PR's branch. Read the plans directory from the config file at the head: `git -C <checkout> show <headRefOid>:.claude/second-shift.config.json | jq -r '.paths.plansDir // "docs/plans"'`, and `docs/plans` when the head has no such file. The record is the file that matches `<plansDir>/*-<key>-decisions.md` in `git -C <checkout> ls-tree -r --name-only <headRefOid> -- <plansDir>`, matched by the ticket key alone. When two or more match, use the one in the PR's file list; when none of them is there, name them in the report and use none.
 4. The frame URLs typed in the invocation.
 
 One entry per file key and node id. Name the source of each. With no frame link at all, report `no frame links found` and compare nothing.
@@ -74,6 +74,8 @@ A frame's empty state and its filled state are often separate frames. Initial va
 ## 3. The head check
 
 Run the PR preflight's steps 1 to 5. Then record the SHA tested, and read it again before the report. This skill has no `Start?` plan. It boots nothing.
+
+**The code is read at the PR head.** Every read of the code, the config file and the decision record comes from `headRefOid` of the preflight's step 1, never from the working tree. Code-only mode included: there the checkout may be on another branch, or no checkout was picked at all. Use a checkout of the PR's repo, the picked one when there is one. When `git -C <checkout> cat-file -e <headRefOid>^{commit}` fails, fetch it from the remote that the preflight's step 2 matched: `git -C <checkout> fetch <remote> <headRefOid>`, or `pull/<number>/head` on GitHub. Then read with `git -C <checkout> show <headRefOid>:<path>`, `git -C <checkout> grep <pattern> <headRefOid>` and `git -C <checkout> ls-tree -r --name-only <headRefOid>`. When the head cannot be fetched, quote the error, compare nothing from code, and label each node `not compared: PR head not available`. Installed library builds under `node_modules` are read from disk; when the installed version differs from the one the lockfile names at the head, read the library's source at the head's version tag, and say so.
 
 When the second read differs from the first, the head moved during the run, and no one can tell when. Keep no page-side result of the run: label each node code-only, report both SHAs, and give the command that puts the checkout back on the PR head.
 
@@ -95,7 +97,7 @@ Work frame by frame. For each node, read three sides.
 
 **The expected component and token.** Map each frame component through the catalog and each frame value through the token tables. A name with no entry is `cannot map: <name>`.
 
-**The code.** Find the component and the token the PR head's code uses for the node. When the code relies on a library default, read the default from the installed build; when nothing is installed, from the library's source at the version tag. Say which.
+**The code.** Find the component and the token the PR head's code uses for the node, read at `headRefOid` (section 3). When the code relies on a library default, read the default from the installed build; when nothing is installed, from the library's source at the version tag. Say which.
 
 **The page.** Read computed styles with page JavaScript through Claude in Chrome (`getComputedStyle`, `getBoundingClientRect`). When the page sits in shadow roots, walk through each `shadowRoot`. The browser's network tool does not see requests inside them; `performance.getEntriesByType('resource')` does.
 
