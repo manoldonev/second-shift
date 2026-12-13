@@ -327,7 +327,7 @@ case "$plan" in
     f=$'- [blocker] B1 src/a.ts:3 — the worker retries a 409 forever. It never exits under load.\n  Scenario: a 409 → the worker never exits\n  Fix: stop after three tries'
     for i in 1 2 3 4 5 6 7 8; do f="$f"$'\n'"- [note] N$i src/n$i.ts:1 — a note whose one sentence runs on long enough that eight of them pass the cap"; done
     post "$(FINDINGS="$f" vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
-  review-render-unavailable|review-ticket-unreadable|review-seat-unavailable) sha=$(git rev-parse "origin/$branch")
+  review-render-unavailable|review-ticket-unreadable|review-seat-unavailable|review-frames-unlocatable) sha=$(git rev-parse "origin/$branch")
     post "$(printf 'verdict: needs-work\nreviewed: %s\nreason: %s\n\n## Decision record rows\n\n| Row | Score | Evidence |\n| --- | --- | --- |\n\n## Findings\n\nNone.' "$sha" "${plan#review-}")" ;;
   review-two-verdicts) # both bind; the LAST posted wins: $FAKE_ORDER = needs-work,approve or approve,needs-work. The first is
     # a comment the session posts itself, the last its draft, which the scheduler posts after it

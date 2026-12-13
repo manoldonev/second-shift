@@ -74,12 +74,26 @@ grep -qx 'This ticket has design frames. Follow the figma-faithful sequence:' "$
   && ok "provider figma: the build prompt names the figma-faithful sequence and no other" || bad "provider figma: build sequence: $(grep -n 'faithful' "$FAKE_GH/prompt-1.txt" | cut -c1-160 | tr '\n' '|')"
 grep -q ',mcp__figma,mcp__plugin_figma_figma' "$FAKE_GH/args-1.txt" && grep -q ',mcp__figma,mcp__plugin_figma_figma' "$FAKE_GH/args-2.txt" && ! grep -q 'DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" \
   && ok "provider figma: both sessions are granted both Figma server names and not DesignSync" || bad "provider figma: grants: $(grep -ho 'mcp__[a-z_]*figma[a-z_]*\|DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" | tr '\n' ' ')"
+FC_URL="A row's frame cell holds the screen's figma.com node URL, or a bare node id. Open a URL with the Figma tools, by the Figma MCP server's URL rule. A branch URL's file is its branch."
+FC_BARE="A bare id is a node of the one design file that the ticket or its comments link. The design files are the distinct file keys of figma.com/design/, /file/ and /proto/ links: node ids do not count, /board/, /make/ and /slides/ links are ignored, and a branch link is its own file."
+FC_BUILD="With no such file, or more than one, skip only the rows you cannot resolve. Still compare every other row, and name the unresolved rows in the PR body."
+FC_REVIEW="With no such file, or more than one, or a frame you cannot open (no access, a deleted node, or no Figma server), you cannot approve: post 'verdict: needs-work' with line 3 'reason: frames-unlocatable'."
+frames_cell_rule_present() { # frames_cell_rule_present <label>: both prompts carry the frame-cell rule, the build its skip rule, the review its stop
+  grep -qF "$FC_URL" "$FAKE_GH/prompt-1.txt" && grep -qF "$FC_BARE" "$FAKE_GH/prompt-1.txt" && grep -qF "$FC_BUILD" "$FAKE_GH/prompt-1.txt" && ! grep -qF "$FC_REVIEW" "$FAKE_GH/prompt-1.txt" \
+    && grep -qF "$FC_URL" "$FAKE_GH/prompt-2.txt" && grep -qF "$FC_BARE" "$FAKE_GH/prompt-2.txt" && grep -qF "$FC_REVIEW" "$FAKE_GH/prompt-2.txt" && ! grep -qF "$FC_BUILD" "$FAKE_GH/prompt-2.txt" \
+    && ok "$1: the build and the review open a frame cell by its URL or the ticket's one design file; the build skips and names what it cannot resolve, the review stops on frames-unlocatable" \
+    || bad "$1: frame-cell rule: $(grep -c 'frame cell' "$FAKE_GH/prompt-1.txt") build, $(grep -c 'frame cell' "$FAKE_GH/prompt-2.txt") review line(s)"
+}
+frames_cell_rule_present "provider figma"
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"claude-design\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture rkc "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | detail | ok |\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "provider claude-design: frames ticket"
 grep -qx 'This ticket has design frames. Follow the design-faithful sequence:' "$FAKE_GH/prompt-1.txt" && grep -q 'three rounds per screen' "$FAKE_GH/prompt-1.txt" && ! grep -q 'figma' "$FAKE_GH/prompt-1.txt" \
   && ok "provider claude-design: the build prompt names the design-faithful sequence and nothing of figma" || bad "provider claude-design: build sequence: $(grep -n 'faithful\|figma' "$FAKE_GH/prompt-1.txt" | cut -c1-160 | tr '\n' '|')"
 grep -q ',DesignSync' "$FAKE_GH/args-1.txt" && grep -q ',DesignSync' "$FAKE_GH/args-2.txt" && ! grep -q 'mcp__figma\|mcp__plugin_figma' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" \
   && ok "provider claude-design: both sessions are granted DesignSync and no Figma server" || bad "provider claude-design: grants: $(grep -ho 'mcp__[a-z_]*figma[a-z_]*\|DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" | tr '\n' ' ')"
+leak=""; for s in "$FC_URL" "$FC_BARE" "$FC_BUILD" "$FC_REVIEW"; do grep -qF "$s" "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" && leak="$leak [${s:0:40}]"; done
+[ -z "$leak" ] && grep -qF 'with the Agent tool: design-toolkit:design-faithful-reviewer.' "$FAKE_GH/prompt-2.txt" \
+  && ok "provider claude-design: neither the build nor the review prompt carries the figma frame-cell rule or the frames-unlocatable stop" || bad "provider claude-design: leaked into a prompt:$leak"
 fixture rkn "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-smoke-unconfigured "no provider: frames ticket"
 grep -qx 'This ticket has design frames. Follow the figma-faithful sequence:' "$FAKE_GH/prompt-1.txt" && grep -q ',mcp__figma,mcp__plugin_figma_figma' "$FAKE_GH/args-1.txt" && ! grep -q 'DesignSync' "$FAKE_GH/args-1.txt" \
@@ -89,6 +103,7 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect
 grep -qx 'This ticket has design frames. Follow the figma-faithful sequence:' "$FAKE_GH/prompt-1.txt" && grep -qF 'with the Agent tool: design-toolkit:figma-faithful-reviewer.' "$FAKE_GH/prompt-2.txt" \
   && grep -q ',mcp__figma,mcp__plugin_figma_figma' "$FAKE_GH/args-1.txt" && grep -q ',mcp__figma,mcp__plugin_figma_figma' "$FAKE_GH/args-2.txt" && ! grep -q 'DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" \
   && ok "no provider: the review dispatches figma-faithful-reviewer, the family the build and both grants follow" || bad "no provider: build and review disagree: $(grep -ho 'Follow the [a-z-]* sequence\|Agent tool: design-toolkit:[a-z-]*' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
+frames_cell_rule_present "no provider"
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture rkf "- true" $'\n## Design frames\n\nHandoff: https://claude.ai/design/p/abc123\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "provider figma, claude.ai/design handoff URL"
 grep -qx 'This ticket has design frames. Follow the figma-faithful sequence:' "$FAKE_GH/prompt-1.txt" && grep -qF 'with the Agent tool: design-toolkit:figma-faithful-reviewer.' "$FAKE_GH/prompt-2.txt" \

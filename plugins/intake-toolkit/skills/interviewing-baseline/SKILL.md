@@ -295,12 +295,14 @@ it is chosen here, at intake: a data-test id or a copy string taken from the fra
 ```
 | RS | route | state | frame | must-show |
 | --- | --- | --- | --- | --- |
-| RS-1 | /imports | empty | 815:2201 | Nothing imported yet |
+| RS-1 | /imports | empty | https://www.figma.com/design/AbC123/Imports?node-id=815-2201 | Nothing imported yet |
 | RS-2 | /imports | loaded | 815:2240 | data-test=import-row |
 ```
 
 Every cell is filled, and no cell carries a pipe, escaped or not — the scheduler splits the row on
-every `|`. A ticket on a provider repo that renders nothing disarms instead, with its
+every `|`. Under `figma` or no provider, the `frame` cell holds the screen's own figma.com node URL
+("Copy link to selection"), never a section link, or a bare node id. A bare id is a node of the one
+design file that the ticket or its comments link. A ticket on a provider repo that renders nothing disarms instead, with its
 reason — a disarm is a decision, and an undocumented one is indistinguishable from an omission:
 
 ```
