@@ -43,6 +43,9 @@ expect_red() {
 sed 's/mcp__claude_ai_Atlassian_Rovo__getJiraIssue, //' "$REAL_AGENT" > "$TMP/agents/scope-completeness-reviewer.md"
 expect_red "an agent missing the Rovo namespace grant" \
     "MISSING-NAMESPACE: scope-completeness-reviewer 'tools:' does not grant mcp__claude_ai_Atlassian_Rovo__getJiraIssue"
+sed 's/mcp__claude_ai_Atlassian__getJiraIssue, //' "$REAL_AGENT" > "$TMP/agents/scope-completeness-reviewer.md"
+expect_red "an agent missing the claude.ai Atlassian connector grant" \
+    "MISSING-NAMESPACE: scope-completeness-reviewer 'tools:' does not grant mcp__claude_ai_Atlassian__getJiraIssue"
 
 # 3) Red when the ToolSearch discovery step is removed.
 sed 's/ToolSearch//g' "$REAL_AGENT" > "$TMP/agents/scope-completeness-reviewer.md"
@@ -54,6 +57,9 @@ cp "$REAL_AGENT" "$TMP/agents/scope-completeness-reviewer.md"
 sed 's/mcp__claude_ai_Atlassian_Rovo__getJiraIssue,//' "$REAL_CR" > "$TMP/workflows/code-review.mjs"
 expect_red "code-review.mjs missing a namespace in ATLASSIAN_MCP_TOOLSEARCH" \
     "MISSING-NAMESPACE: code-review.mjs ATLASSIAN_MCP_TOOLSEARCH does not select mcp__claude_ai_Atlassian_Rovo__getJiraIssue"
+sed 's/mcp__claude_ai_Atlassian__getJiraIssue,//' "$REAL_CR" > "$TMP/workflows/code-review.mjs"
+expect_red "code-review.mjs missing the claude.ai Atlassian connector in ATLASSIAN_MCP_TOOLSEARCH" \
+    "MISSING-NAMESPACE: code-review.mjs ATLASSIAN_MCP_TOOLSEARCH does not select mcp__claude_ai_Atlassian__getJiraIssue"
 
 # 5) Red when the plugin ships no workflows/code-review.mjs: the file lives in this
 # plugin, so its absence is a broken install, not a standalone adoption to skip.

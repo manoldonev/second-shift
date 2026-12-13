@@ -440,7 +440,7 @@ ATLASSIAN_WRITES="$(bash "$TOOLS/plain-review.sh" atlassian-writes)" || terminal
 # the verdict is the last comment of $GH's identity; literal gh too, which the build holds as Bash(gh pr comment*)
 DISALLOWED="$DISALLOWED,Bash(gh pr comment *--edit-last*),Bash(gh pr comment *--delete-last*)"
 [ "$GH" = gh ] || DISALLOWED="$DISALLOWED,Bash($GH pr comment *--edit-last*),Bash($GH pr comment *--delete-last*)"
-MCP_ALLOW=""; [ "$TRACKER" = jira ] && MCP_ALLOW=",mcp__atlassian,mcp__plugin_atlassian_atlassian,mcp__claude_ai_Atlassian_Rovo"
+MCP_ALLOW=""; [ "$TRACKER" = jira ] && MCP_ALLOW=",mcp__atlassian,mcp__plugin_atlassian_atlassian,mcp__claude_ai_Atlassian_Rovo,mcp__claude_ai_Atlassian"
 # No session gets a directory grant for the config's directory: by default it is the main checkout's .claude/, which
 # holds the config, this run's $STATE and every other ticket's receipt. No directory grant is all that is: it does not
 # make those files unreachable to a session. A session reads the config from a copy in its scratch dir (spawn).
@@ -1556,7 +1556,7 @@ STYLE
 }
 # one rule for the build's sequence, both allowlists and the review's design-fidelity reviewer: the config alone, unset is figma
 design_family() { [ "$DESIGN_PROVIDER" = claude-design ] && printf claude-design || printf figma; }
-design_grants() { [ "$(design_family)" = claude-design ] && printf ',DesignSync' || printf ',mcp__figma,mcp__plugin_figma_figma'; }
+design_grants() { [ "$(design_family)" = claude-design ] && printf ',DesignSync' || printf ',mcp__figma,mcp__plugin_figma_figma,mcp__claude_ai_Figma'; }
 design_reviewer() { [ "$(design_family)" = claude-design ] && printf design-faithful-reviewer || printf figma-faithful-reviewer; }
 FRAMES_CELL_RULE="A row's frame cell holds the screen's figma.com node URL, or a bare node id. Open a URL with the Figma tools, by the Figma MCP server's URL rule. A branch URL's file is its branch. A bare id is a node of the one design file that the ticket or its comments link. The design files are the distinct file keys of figma.com/design/, /file/ and /proto/ links: node ids do not count, /board/, /make/ and /slides/ links are ignored, and a branch link is its own file."
 build_allowlist() { # row F3: derived from what the record and config name

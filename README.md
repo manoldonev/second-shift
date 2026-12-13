@@ -34,7 +34,7 @@ To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignore
 - [ ] `gh auth status` is green, with write access to the repo
 - [ ] `git`, `jq`, `bash` and `node` on your `PATH` (the review and intake workflows run under node; your stack does not have to be JS)
 - [ ] A GitHub repo with Issues turned on, or a JIRA project with the Atlassian MCP connected in Claude Code ([the JIRA tracker README](plugins/dev-pipeline/tools/tracker/jira/README.md))
-- [ ] If screens come from Figma: the Figma plugin, or a Figma MCP server named `figma`; a run's sessions see no other name. You also need a Dev or Full Figma seat, on a paid plan that owns the file: other seats get 6 MCP calls a month, too few to build one frame ([Figma's limits](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/))
+- [ ] If screens come from Figma: the Figma plugin, a Figma MCP server named `figma`, or the claude.ai Figma connector; a run's sessions see no other name. The connector loads only under a claude.ai subscription login, never under an API key or a `claude setup-token` token. You also need a Dev or Full Figma seat, on a paid plan that owns the file: other seats get 6 MCP calls a month, too few to build one frame ([Figma's limits](https://developers.figma.com/docs/figma-mcp-server/rate-limits-access/))
 - [ ] You know the repo's real install, lint, typecheck and test commands. Setup detects them for JS package managers and Makefiles; on any other stack you type them in.
 
 ### 2. Install
