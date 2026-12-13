@@ -73,8 +73,15 @@ If the extension file is absent, discover these conservatively from the FE app a
 Never accept a section / "DEV-READY" link — it is too big to screenshot and returns sparse
 placeholder text. Call `get_metadata` first (structure only, cheap), then `get_design_context`
 + `get_screenshot` on the **specific screen or element** node. If given a section link, read
-the metadata, name-match the target child, and pull it individually. Prefer asking the user
-for a per-screen "Copy link to selection" URL.
+the metadata, name-match the target child, and pull it individually.
+
+Take the frame from the record's `## Design frames` row first. Its `frame` cell holds the
+screen's figma.com node URL, or a bare node id. Open a URL as it is, by the Figma MCP server's
+URL rule. A branch URL's file is its branch. A bare id is a node of the one design file that the
+ticket or its comments link: the distinct file keys of `figma.com/design/`, `/file/` and
+`/proto/` links, where node ids do not count, `/board/`, `/make/` and `/slides/` links are
+ignored, and a branch link is its own file. Only when no row gives a frame you can open, ask the
+user for a per-screen "Copy link to selection" URL.
 
 Also read the node's **parent** frame metadata, not just the node — the gaps between this node
 and its siblings, and where it sits in the child order, live in the parent's auto-layout, not
