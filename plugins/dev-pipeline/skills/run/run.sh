@@ -1602,14 +1602,17 @@ blind_inputs() { # blind_inputs <attempt>: the ticket and the diff both blind se
   if plain_ticket "$STATE/plain-ticket-$1.md"; then PLAIN_TICKET=true; else say "blind sessions: no ticket body to hand them — they review the diff alone"; fi
   git -C "$WT" diff "origin/$BASE_NAME...$HEAD_SHA" -- . ":(exclude)$PLANS_DIR" > "$STATE/plain-diff-$1.diff" 2>/dev/null || { BLIND_WHY="the diff could not be read for the blind sessions"; return 1; }
 }
+blind_status() { # blind_status <plain|pass1> <attempt> <token>: the token set plain-review.sh run writes to <out>/status
+  printf '%s\n' "$3" > "$STATE/$1-$2.status"
+}
 blind_start() { # blind_start <plain|pass1> <attempt> <prompt file>: the session in the background, its subshell in BLIND_PID; 1 with BLIND_WHY
   local k="$1" n r="$PLAIN_ROOT/$1-$2" sid a args=()
   n="$(blind_name "$k")"; BLIND_PID=""
-  plain_tree "$r/tree" && mkdir -p "$r/scratch" || { BLIND_WHY="$n's tree could not be written"; return 1; }
+  plain_tree "$r/tree" && mkdir -p "$r/scratch" || { BLIND_WHY="$n's tree could not be written"; blind_status "$k" "$2" tree; return 1; }
   bash "$TOOLS/plain-review.sh" prompt "$r/scratch/verdict.md" "$STATE/plain-ticket-$2.md" "$STATE/plain-diff-$2.diff" "$PLAIN_TICKET" "$3" > "$STATE/$k-$2.prompt" \
-    || { BLIND_WHY="$n's prompt could not be written"; return 1; }
-  sid="$(new_uuid)" || { BLIND_WHY="no session id for $n"; return 1; }
-  plain_args "$r/tree" "$r/scratch" > "$STATE/$k-$2.args" || { BLIND_WHY="$n's flags could not be written"; return 1; }
+    || { BLIND_WHY="$n's prompt could not be written"; blind_status "$k" "$2" prompt; return 1; }
+  sid="$(new_uuid)" || { BLIND_WHY="no session id for $n"; blind_status "$k" "$2" setup; return 1; }
+  plain_args "$r/tree" "$r/scratch" > "$STATE/$k-$2.args" || { BLIND_WHY="$n's flags could not be written"; blind_status "$k" "$2" setup; return 1; }
   while IFS= read -r a; do args+=("$a"); done < "$STATE/$k-$2.args"
   say "session: $k $2 $sid ~/.claude*/projects/*/$sid.jsonl"
   date +%s > "$STATE/$k-$2.start"
@@ -1626,16 +1629,11 @@ blind_collect() { # blind_collect <plain|pass1> <attempt> <pid>: waits for the s
   local rc n d="$STATE/$1-verdict-$2.md"; n="$(blind_name "$1")"; BLIND_WHY=""
   wait "$3"; rc=$?
   add_cost "$STATE/$1-$2.json"
-  [ "$rc" -ne 124 ] || { BLIND_WHY="$n ran past ${REVIEW_TO}s"; return 1; }
-  plain_draft "$STATE/$1-$2.json" "$d" || { BLIND_WHY="$n returned no verdict"; return 1; }
+  [ "$rc" -ne 124 ] || { BLIND_WHY="$n ran past ${REVIEW_TO}s"; blind_status "$1" "$2" timeout; return 1; }
+  plain_draft "$STATE/$1-$2.json" "$d" || { BLIND_WHY="$n returned no verdict"; blind_status "$1" "$2" no-verdict; return 1; }
   # pass 1's findings are what the review session is given: a draft without the section hands it nothing to read
   [ "$1" != pass1 ] || grep -qE '^## Findings[[:space:]]*$' "$d" || { BLIND_WHY="pass 1 returned no findings block"; return 1; }
-}
-other_comments() { # other_comments <attempt> <start-iso>: the other reviewers' comments on the PR at the review's start, read as the operator; no file when a read fails
-  local repo err
-  repo="$(repo_slug)" || { say "other comments: not counted — the repo slug could not be read"; return 0; }
-  err="$(GH="$GH_READ" bash "$TOOLS/other-comments.sh" --repo "$repo" -C "$MAIN_ROOT" "$PR" "$2" "$STATE/other-comments-$1.json" 2>&1 >/dev/null)" \
-    || say "other comments: not counted — $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-200)"
+  blind_status "$1" "$2" ok
 }
 later_review() { # later_review <attempt>: the head the verdict this launch bound reviewed in PRIOR_SHA, and the lines changed since in
   # CHANGED_SET (the join's copy) and CHANGED_SEEN (the review session's copy, in its scratch); all empty for a full review.
@@ -1889,15 +1887,20 @@ verdict_check() { # verdict_check <attempt> -> verdict-check.sh's exit: 0 backed
   cp "$STATE/verdict-body.md" "$STATE/verdict-body-$1.md" || return 2
   bash "$TOOLS/verdict-check.sh" "$STATE/verdict-body-$1.md" "$hr" "$fr" > "$STATE/verdict-check-$1.txt" 2>&1
 }
-joined_post() { # joined_post <attempt>: joins the lane draft with the plain one, checks the result and posts it once; 1 a miss, in JOINED_MISS
-  local j="$STATE/joined-verdict-$1.md" p="" err chg=()
+joined_post() { # joined_post <attempt> <round start, ISO>: joins the lane draft with the plain one, checks the result and posts it once; 1 a miss, in JOINED_MISS
+  local j="$STATE/joined-verdict-$1.md" t="$STATE/telemetry-$1.json" p="" err chg=()
   [ -s "$LANE_DRAFT" ] || { JOINED_MISS="the review session wrote no verdict draft to $LANE_DRAFT"; return 1; }
   [ "$PLAIN_OK" -eq 1 ] && p="$STATE/plain-verdict-$1.md"
   [ -z "$CHANGED_SET" ] || chg=(--changed "$CHANGED_SET")
   cp "$LANE_DRAFT" "$STATE/lane-verdict-$1.md" 2>/dev/null
-  join_verdicts "$LANE_DRAFT" "$p" "${PLAIN_WHY:-the blind review did not return}" --ticket "$PLAIN_TICKET" --other-comments "$STATE/other-comments-$1.json" ${chg[@]+"${chg[@]}"} \
-    --lane-cost "$(jq -r '.total_cost_usd | numbers' "$STATE/review-$1.json" 2>/dev/null)" --lane-wall "$(session_wall "$STATE/review-$1.start" "$STATE/review-$1.end")" \
-    --plain-cost "$(jq -r '.total_cost_usd | numbers' "$STATE/plain-$1.json" 2>/dev/null)" --plain-wall "$(session_wall "$STATE/plain-$1.start" "$STATE/plain-$1.end")" \
+  jq -n --arg head "$HEAD_SHA" --arg base "$(git -C "$WT" rev-parse "origin/$BASE_NAME" 2>/dev/null)" --arg wt "$WT" --arg t0 "$2" \
+    --arg ts "$TRACKER" --arg be "$STATE/plain-$1.json" --arg le "$STATE/review-$1.json" --arg bs "$(cat "$STATE/plain-$1.status" 2>/dev/null)" \
+    --arg p1 "$SKILL_DIR/run.sh" --arg p2 "$PLAIN_PROMPT_FILE" --arg p3 "$PASS1_PROMPT_FILE" \
+    '{head: $head, base: $base, worktree: $wt, t0: (($t0 | fromdateiso8601?) // null), tr: null, mode: "headless", ticket_source: $ts, record: true,
+      blind_envelope: $be, lead_envelope: $le, rel_review_toolkit: null, prompts: [$p1, $p2, $p3], blind_status: $bs, self: []}' > "$t" \
+    || { JOINED_MISS="the join's telemetry file could not be written"; return 1; }
+  join_verdicts "$LANE_DRAFT" "$p" "${PLAIN_WHY:-the blind review did not return}" --telemetry "$t" ${chg[@]+"${chg[@]}"} \
+    --lane-wall "$(session_wall "$STATE/review-$1.start" "$STATE/review-$1.end")" --plain-wall "$(session_wall "$STATE/plain-$1.start" "$STATE/plain-$1.end")" \
     > "$j" || { JOINED_MISS="the lane and plain drafts could not be joined"; return 1; }
   cp "$j" "$STATE/verdict-body.md" || { JOINED_MISS="the joined verdict could not be staged for its check"; return 1; }
   verdict_check "$1"; case $? in
@@ -2482,7 +2485,7 @@ while :; do
       [ -z "$SCRATCH" ] || record_at_first > "$SCRATCH/record-at-first.md" || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL for the review"
       LANE_DRAFT="$SCRATCH/verdict-draft-$RA.md"
       PLAIN_OK=0; PLAIN_WHY=""
-      start="$(now)"; other_comments "$RA" "$start"; later_review "$RA"
+      start="$(now)"; later_review "$RA"; blind_status plain "$RA" not-started
       # pass 1 and the plain session run side by side; the review session starts only on pass 1's findings. A pass 1
       # that leaves none is a review miss: the plain session is still collected and priced, and its draft unused
       if ! blind_inputs "$RA"; then miss="pass 1 did not start: $BLIND_WHY"
@@ -2512,7 +2515,7 @@ while :; do
       rsub="$(jq -r '.subtype // "unreadable"' "$STATE/review-$RA.json" 2>/dev/null)"
       if [ "$rrc" -eq 124 ]; then miss="the review session exceeded ${REVIEW_TO}s"
       elif [ "$rsub" != success ]; then miss="the review session ended $rsub (rc=$rrc)"
-      elif ! joined_post "$RA"; then miss="$JOINED_MISS"
+      elif ! joined_post "$RA" "$start"; then miss="$JOINED_MISS"
       else
         end="$(now)"
         VERDICT="$(verdict "$start" "$end")"; vrc=$?

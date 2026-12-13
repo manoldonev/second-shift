@@ -38,7 +38,7 @@ run_case "$d" --resume; expect approved "(lr2) the resumed launch's round 1 buil
 # the PR carries round 1's lane verdict, but a resumed launch has bound none: its first review is a full review
 [ "$CASE_ON" -eq 0 ] || { [ "$(SD)" != "$sd1" ] && [ -z "$(find "$(SD)" -name 'changed-lines-*' | head -n 1)" ] \
   && grep -q 'review: a full review — this launch has bound no verdict yet' <<<"$OUT" && ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" \
-  && jq -e '.plain_unchanged_dropped == null' <<<"$(devjson 2)" >/dev/null \
+  && jq -e '.v == 5 and ([.f[] | select(.fate == "dropped-unchanged")] | length) == 0' <<<"$(devjson 2)" >/dev/null \
   && ok "(lr2) the resumed launch's first review gets no changed-line set and no later-review section, though the PR has a lane verdict" \
   || bad "(lr2) resume: sets=$(find "$(SD)" -name 'changed-lines-*' | tr '\n' ' ') review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') dev=$(devjson 2)"; }
 
@@ -87,8 +87,8 @@ run_case "$d"; expect approved "(lr1) needs-work, needs-work on changed lines, t
 [ "$CASE_ON" -eq 1 ] || { echo "[self-test] $PASS passed, $FAIL failed"; exit 0; }
 
 ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && [ ! -e "$(SD)/changed-lines-1.1.txt" ] \
-  && jq -e '.plain_unchanged_dropped == null' <<<"$(devjson 1)" >/dev/null && grep -q 'review: a full review — this launch has bound no verdict yet' <<<"$OUT" \
-  && ok "(lr1) the first review is a full review: no later-review section, no changed-line set, no count in the machine line" \
+  && jq -e '.v == 5 and ([.f[] | select(.fate == "dropped-unchanged")] | length) == 0' <<<"$(devjson 1)" >/dev/null && grep -q 'review: a full review — this launch has bound no verdict yet' <<<"$OUT" \
+  && ok "(lr1) the first review is a full review: no later-review section, no changed-line set, no row dropped as unchanged in the machine line" \
   || bad "(lr1) round 1: later section=$(grep -c '^## A later review$' "$FAKE_GH/prompt-2.txt") dev=$(devjson 1)"
 
 s1="$(reviewed 1)"; s2="$(reviewed 2)"
@@ -103,7 +103,7 @@ lead="$(grep '^This PR already has a lane verdict\.' "$FAKE_GH/prompt-4.txt")"; 
 b2="$(above 2)"; b3="$(above 3)"
 [ "$(head -n 1 <<<"$b2")" = 'verdict: needs-work' ] && grep -qx -- '- \[blocker\] B1 \[blind\] src/a.ts:4 — the defect the lane saw' <<<"$b2" \
   && grep -qx -- '- \[note\] N1 \[blind\] src/a.ts:9 — a plain note' <<<"$b2" \
-  && jq -e '.plain_unchanged_dropped == 0 and .plain_only == 2 and .flipped == true' <<<"$(devjson 2)" >/dev/null \
+  && jq -e '.vd.lead == "approve" and [.f[] | select(.src == "blind") | .fate] == ["B1","N1"]' <<<"$(devjson 2)" >/dev/null \
   && ok "(lr1) round 2's join gets the set: plain's blocker and note on changed lines are added and flip the approve" || bad "(lr1) round 2 verdict: $(above 2 | grep '^- ' | tr '\n' '|') dev=$(devjson 2)"
 
 grep -q "The latest one reviewed $s2\. " "$FAKE_GH/prompt-6.txt" && [ -n "$s2" ] && [ "$s2" != "$s1" ] \
@@ -120,9 +120,9 @@ demote='^This is round [0-9]* of this launch\. From round 3, a new judgment find
   || bad "(lr1) demotion block: round3=$(grep -c "$demote" "$FAKE_GH/prompt-6.txt") round1=$(grep -c "$demote" "$FAKE_GH/prompt-2.txt") round2=$(grep -c "$demote" "$FAKE_GH/prompt-4.txt")"
 
 [ "$(head -n 1 <<<"$b3")" = 'verdict: approve' ] && ! grep -q 'src/other.ts\|\[blind\]' <<<"$b3" \
-  && jq -e '.plain_unchanged_dropped == 1 and .plain_only == 0 and .flipped == false and .plain_blockers == 1' <<<"$(devjson 3)" >/dev/null \
+  && jq -e '[.f[] | select(.src == "blind") | [.class, .fate]] == [["b","dropped-unchanged"]]' <<<"$(devjson 3)" >/dev/null \
   && [ "$(tail -n 1 "$FAKE_GH/statuses" | grep -c 'state=success')" -eq 1 ] \
-  && ok "(lr1) round 3's join leaves out plain's blocker on an unchanged line and counts it; the approve binds with a success status" \
+  && ok "(lr1) round 3's join leaves out plain's blocker on an unchanged line, its fate dropped-unchanged; the approve binds with a success status" \
   || bad "(lr1) round 3 verdict: $(above 3 | tr '\n' '|' | cut -c1-400) dev=$(devjson 3)"
 
 echo "[self-test] $PASS passed, $FAIL failed"
