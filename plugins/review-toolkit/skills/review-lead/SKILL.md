@@ -341,8 +341,9 @@ would be indistinguishable from a fully dark panel), so **do not invoke the Work
 the selected set is empty. Run the lead pass and synthesize over its findings alone.
 
 This is not a degraded round and never a coverage gap: nothing was selected, so nothing went
-dark (Step 4c). It needs no line of its own: no security surface and no issue reference are each
-already an entry on the `Not reviewed:` line, so the reduced fan-out is visible rather than inferred.
+dark (Step 4c). It needs no line of its own: no security surface is already an entry on the
+`Not reviewed:` line, and so is no issue reference on a PR with a committed record (Step 4), so the
+reduced fan-out is visible rather than inferred.
 
 ### Special handling: `scope-completeness-reviewer`
 
@@ -724,7 +725,8 @@ The report has these parts, in this order and nothing else:
 - `## Summary`. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a
   needs-work. Then, when the gate ran in partial mode, the one `Not delivered by this PR (linked as <verb>): <items>`
   line (Step 4). Then the one `Not reviewed: <entries>` line, separated by `; `: each reviewer still dark (Step 4b),
-  each of the three not-selected cases (Step 4c), and a missing issue reference (Step 4). Write each entry as the
+  each of the three not-selected cases (Step 4c), and a missing issue reference on a PR with a committed record
+  (Step 4); a PR with no committed record gets no completeness entry. Write each entry as the
   area and the reason in plain words, such as `security: not checked, the check did not finish`. Leave the line out
   when everything ran. When the report has a `reason:` line, write one line that gives the reason in plain words,
   such as `The linked ticket could not be read, so completeness was not checked.` Then each action the human must
@@ -823,7 +825,7 @@ This reduces token waste and prevents redundant findings across review iteration
 
 - If reviewers disagree, decide, and write the finding you stand behind
 - Always give a clear verdict. If no finding survives, write `verdict: approve`, `Mergeable as it is.` and `Nothing to do.` — don't pad the report
-- Never invent findings that no reviewer reported (cross-cutting self-check is the one exception — tag these clearly)
+- Never invent findings that no reviewer reported (cross-cutting self-check is the one exception — tag each with its dimension, Step 5)
 - Repo-local domain reviewer findings about domain correctness take precedence over complexity reviewer suggestions to simplify domain logic
 - Pipeline reviewer findings about contract integrity take precedence over performance suggestions to change worker data flow
 - **Confidence is king** — a finding at confidence 95 from one reviewer outweighs three findings at confidence 80 from others. Prioritize by confidence × severity, not by count

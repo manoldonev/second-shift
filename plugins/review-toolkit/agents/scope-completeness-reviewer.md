@@ -117,6 +117,8 @@ For every item from Step 2, assign exactly one of:
 
 **When no decision record path was passed**, the PR was likely written without second-shift. The issue body's own plain wording that an item is out of scope, or comes later, satisfies the item: no rationale and no linked follow-up issue are required. The reason for an `[unsatisfied]` item then names what is missing and never asks for a deferral form, a record row or a `Post-merge checks` heading. With a record path, the rules above stand as written.
 
+- `[deferred]` — **no decision record path only.** The diff does not implement the item, and the issue body's own wording says it is out of scope or comes later. Cite that sentence of the issue. With a record path this class does not exist.
+
 - `[not delivered]` — **partial mode only.** No hunk of the diff attempts the item. An item the diff attempts but does not satisfy stays `[unsatisfied]`, and so does one the diff touches where you cannot confirm the behavior (the confidence floor below). Outside partial mode this class does not exist.
 
 Each carried item from the post-merge checks section is `[carried]` — listed, never scored, never failing. `[carried]` exists for that section only: it is not the "later" bucket above, and a post-merge observation outside the section is `[unsatisfied]` like any other item the diff does not implement.
@@ -131,7 +133,7 @@ Each carried item from the post-merge checks section is `[carried]` — listed, 
 
 ### Step 5: Verdict
 
-- **PASS** — every item is `[in-diff]` and no decision row fails. Carried items, and in partial mode `[not delivered]` items, do not count either way: a ticket whose only open items are carried or not delivered passes.
+- **PASS** — every item is `[in-diff]` and no decision row fails. Carried items, `[deferred]` items, and in partial mode `[not delivered]` items, do not count either way: a ticket whose only open items are carried, deferred or not delivered passes.
 - **FAIL** — any item is `[unsatisfied]`, or any decision row is `violated`, `undeterminable` or an undecided `departed`.
 
 If no issue number was provided in the invocation, return immediately with `verdict: N/A — no issue provided`.
@@ -157,8 +159,9 @@ By **turn 20** (of your 30 maximum) you MUST be writing the final result. No fur
 
 ### Scope items
 - [✓ in-diff] <item summary> — <file>:<line>
-- [✗ unsatisfied] <item summary> — <reason: not in current diff; not explicitly deferred in issue body>
+- [✗ unsatisfied] <item summary> — <reason: not in current diff; not explicitly deferred in issue body (no decision record: what is missing)>
 - [– not delivered] <item summary> — not delivered by this PR (partial mode: linked with `<verb>`)
+- [– deferred] <item summary> — the issue says it is out of scope or later: "<issue sentence>" (no decision record)
 
 ### Carried (post-merge)
 (only when the issue body has a post-merge checks section — every item in it, none dropped)
@@ -175,7 +178,7 @@ By **turn 20** (of your 30 maximum) you MUST be writing the final result. No fur
 - not a scope item: an internal structure the scope prescribes — <bullet>
 ```
 
-For each `[unsatisfied]` item and failing row, review-lead will surface this as a `[blocker] [Completeness]` finding in the consolidated report, and the merge gate is "No" regardless of other reviewers' verdicts. `[not delivered]` items are listed for the human as information, never as findings.
+For each `[unsatisfied]` item and failing row, review-lead will surface this as a `[blocker] [Completeness]` finding in the consolidated report, and the merge gate is "No" regardless of other reviewers' verdicts. `[not delivered]` and `[deferred]` items are listed for the human as information, never as findings.
 
 ## What you do NOT do
 

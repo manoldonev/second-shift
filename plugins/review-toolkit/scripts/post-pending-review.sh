@@ -147,7 +147,7 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
     return out
   }
   function fence(s) { return s ~ /^ ? ? ?(```|~~~)/ }
-  # tag(t) is the reviewer tag an inline comment keeps; defect(t) is the text without the tags and the site
+  # tag(t) is the pillar tag an inline comment keeps, after retag; defect(t) is the text without the tags and the site
   function tag(t) {
     t = retag(t)
     return match(t, /^\[[A-Za-z0-9 _.\/-]+\] /) ? substr(t, 1, RLENGTH - 1) : ""
