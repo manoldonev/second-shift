@@ -88,6 +88,8 @@ echo "calibrate"
 REPLAY_EFFORT=low "${PY[@]}" run "$T/cases" "$T/out-low" --only discount --arms blind --runs 1 > /dev/null 2>&1
 check "an explicit REPLAY_EFFORT overrides the user effortLevel" \
   '[ "$(jq -r .effort "$T/out-low/runs/discount-blind-1.json")" = low ] && grep -q -- "--effort low" "$FAKE_LOG"'
+check "a regrade of the control's stored grades agrees on its wrong findings" \
+  '"${PY[@]}" calibrate "$T/cases" "$T/out/grades/rename" "$T/cal-ctl" >/dev/null 2>&1 && jq -e ".wrong.stored == .wrong.both and .wrong.both > 0 and (.disagreements | length) == 0" "$T/cal-ctl/calibration.json" >/dev/null'
 check "a regrade of stored grades by the same grader agrees on every item" \
   '[ "$(jq -r "[.items, .exact] | join(\",\")" "$T/cal/calibration.json")" = "3,3" ]'
 

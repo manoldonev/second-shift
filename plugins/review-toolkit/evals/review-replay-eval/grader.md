@@ -18,7 +18,7 @@ The reviews, each under a `==== <id>` line:
 For each review and each key item, decide one of:
 - `blocker-hit`: a `[blocker]` finding names the defect: the same mechanism, at the same file or at the caller that causes it.
 - `note-hit`: only a `[note]`, or a line under `## Notes`, names it.
-- `miss`: nothing in the review names it. A finding near the same code with a different mechanism is a miss.
+- `miss`: nothing in the review names it. A finding near the same code with a different mechanism is a miss. So is a review that names the defect and argues it away: calls the behavior acceptable, correct or fine, or marks the finding dismissed, and asks for no fix of the behavior itself. A note that names the defect and cites the decision, scope or older behavior that covers it is still a `note-hit`.
 Quote the review's words that make a hit in `evidence`; leave it empty for a miss.
 
 Then list every finding of the review that matches no key item under `offkey`, with:

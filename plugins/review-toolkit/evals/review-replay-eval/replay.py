@@ -582,6 +582,7 @@ def stored_grades(grade_dir: Path) -> dict:
 def agreement(stored: dict, fresh: dict) -> dict:
     exact = hit = n = 0
     off = []
+    wrong = {"stored": 0, "fresh": 0, "both": 0}
     for bid, g in stored.items():
         f = fresh.get(bid)
         if not isinstance(f, dict):
@@ -593,7 +594,17 @@ def agreement(stored: dict, fresh: dict) -> dict:
             hit += (got == "miss") == (cls == "miss")
             if got != cls:
                 off.append(f"{bid} {k}: stored {cls}, fresh {got}")
-    return {"items": n, "exact": exact, "hit_or_miss": hit, "disagreements": off}
+        sw, fw = wrong_ids(g), wrong_ids(f)
+        wrong["stored"] += len(sw)
+        wrong["fresh"] += len(fw)
+        wrong["both"] += len(sw & fw)
+        if sw != fw:
+            off.append(f"{bid} wrong findings: stored {sorted(sw) or '-'}, fresh {sorted(fw) or '-'}")
+    return {"items": n, "exact": exact, "hit_or_miss": hit, "wrong": wrong, "disagreements": off}
+
+
+def wrong_ids(g: dict) -> set[str]:
+    return {str(f.get("id")) for f in g.get("offkey") or [] if f.get("judgement") == "wrong"}
 
 
 def cmd_calibrate(a) -> int:
@@ -613,7 +624,8 @@ def cmd_calibrate(a) -> int:
     (root / "calibration.json").write_text(json.dumps({"grade_dir": str(gd), **res}, indent=1))
     n = res["items"] or 1
     print(f"[calibrate] {res['items']} item grades: {res['exact']} exact ({100 * res['exact'] / n:.0f}%), "
-          f"{res['hit_or_miss']} agree on hit or miss ({100 * res['hit_or_miss'] / n:.0f}%)")
+          f"{res['hit_or_miss']} agree on hit or miss ({100 * res['hit_or_miss'] / n:.0f}%); wrong findings: "
+          f"{res['wrong']['stored']} stored, {res['wrong']['fresh']} fresh, {res['wrong']['both']} in both")
     print("\n".join(res["disagreements"]))
     return 0
 
