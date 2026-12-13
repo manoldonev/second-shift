@@ -100,6 +100,14 @@ grep -q "The latest one reviewed $s2\. " "$FAKE_GH/prompt-6.txt" && [ -n "$s2" ]
   && ok "(lr1) round 3 narrows against round 2's reviewed sha, the latest verdict, and only work.txt changed since" \
   || bad "(lr1) round 3: s2=$s2 named=$(grep -o 'The latest one reviewed [0-9a-f]*' "$FAKE_GH/prompt-6.txt") set=$(tr '\n' ' ' < "$set3" 2>/dev/null)"
 
+demote='^This is round [0-9]* of this launch\. From round 3, a new judgment finding'
+[ "$(grep -c "$demote" "$FAKE_GH/prompt-6.txt")" -eq 1 ] && grep -q '^This is round 3 of this launch\. ' "$FAKE_GH/prompt-6.txt" \
+  && grep -qF "(a finding on fix line <path:line>, demoted in round 3)" "$FAKE_GH/prompt-6.txt" \
+  && [ "$(sed -n '/^This is round 3 of this launch\. /,$p' "$FAKE_GH/prompt-6.txt" | grep -c '^In a later review, read the PR.s earlier lane verdicts last')" -eq 0 ] \
+  && ! grep -q "$demote" "$FAKE_GH/prompt-2.txt" && ! grep -q "$demote" "$FAKE_GH/prompt-4.txt" \
+  && ok "(lr1) round 3's review prompt carries the fix-line demotion block after the later-review rules, with round 3 in its note form; rounds 1 and 2 do not" \
+  || bad "(lr1) demotion block: round3=$(grep -c "$demote" "$FAKE_GH/prompt-6.txt") round1=$(grep -c "$demote" "$FAKE_GH/prompt-2.txt") round2=$(grep -c "$demote" "$FAKE_GH/prompt-4.txt")"
+
 [ "$(head -n 1 <<<"$b3")" = 'verdict: approve' ] && ! grep -q 'src/other.ts\|\[blind\]' <<<"$b3" \
   && jq -e '.plain_unchanged_dropped == 1 and .plain_only == 0 and .flipped == false and .plain_blockers == 1' <<<"$(devjson 3)" >/dev/null \
   && [ "$(tail -n 1 "$FAKE_GH/statuses" | grep -c 'state=success')" -eq 1 ] \

@@ -279,10 +279,10 @@ check1 nr-notes-149 "$(lead approve $'Mergeable as it is.\nNothing to do.' 'None
 passes "(l2) a no-record Notes section of 149 words passes"
 check1 nr-notes-150 "$(lead approve $'Mergeable as it is.\nNothing to do.' 'None.' "$(printf '\n## Notes\n\n%s word' "$N149")")"
 fails_with "(l2) a no-record Notes section of 150 words" "Notes of 150 words or more: 150 words"
-LATER="$(printf -- '- later-round note: src/old.ts:%s — %s\n' 12 "$(words 30)" 40 "$(words 30)")"
-LSUM=$'Mergeable as it is.\nD-2 departed: the build deleted it.\nRead the 2 later-round notes in ## Notes.'
+LATER="$(printf -- '- later-round note: src/old.ts:%s — %s\n' 12 "$(words 30)" 40 "$(words 30)")"$'\n'"- later-round note: docs/guide.md:9 — $(words 30)(a finding on fix line docs/guide.md:7, demoted in round 3)"
+LSUM=$'Mergeable as it is.\nD-2 departed: the build deleted it.\nRead the 3 later-round notes in ## Notes.'
 check notes-later "$(summ approve "$LSUM" "$HEAD_ROWS" 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"$LATER"
-passes "(l2) an approve whose Notes pass 150 words only through later-round notes passes: those lines are not counted"
+passes "(l2) an approve whose Notes pass 150 words only through later-round notes, a demoted fix-line note included, passes: those lines are not counted"
 check notes-later-prose "$(summ approve "$LSUM" "$HEAD_ROWS" 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"${LATER//- later-round note: /}"
 fails_with "(l2) the same notes written as prose are counted" "Notes of 150 words or more"
 
