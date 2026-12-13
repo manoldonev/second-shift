@@ -10,12 +10,14 @@
 # Env: REPLAY_CLAUDE_SHIM (the session binary), GH_LOCAL_DIR (the local gh's state), REPLAY_REVIEW_TIMEOUT (default 3600).
 # Writes <work-dir>/state/*, run.sh's own files, and <work-dir>/lane.status: posted · or `miss: <why>`.
 set -uo pipefail
-FUNCS="$1" WT="$2" WORK="$3" ISSUE="$4" PR="$5" BASE_NAME="$6" RECORD_REL="$7" PLANS_DIR="$8" REVIEW_MODEL="$9"
+FUNCS="$1"
+# shellcheck source=/dev/null
+. "$FUNCS" || exit 2
+# after the source: it carries run.sh's top-level initializers, ISSUE="" and PR="" among them
+WT="$2" WORK="$3" ISSUE="$4" PR="$5" BASE_NAME="$6" RECORD_REL="$7" PLANS_DIR="$8" REVIEW_MODEL="$9"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../../.." && pwd)"
 TOOLS="$REPO/plugins/dev-pipeline/tools"; SKILL_DIR="$REPO/plugins/dev-pipeline/skills/run"
-# shellcheck source=/dev/null
-. "$FUNCS" || exit 2
 say() { echo "[lane] $*" >&2; }
 terminal() { echo "[lane] terminal: $1 — $2" >&2; echo "miss: $1 — $2" > "$WORK/lane.status"; exit 2; }
 
