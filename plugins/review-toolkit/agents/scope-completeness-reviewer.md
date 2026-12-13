@@ -175,7 +175,7 @@ By **turn 20** (of your 30 maximum) you MUST be writing the final result. No fur
 - not a scope item: an internal structure the scope prescribes — <bullet>
 ```
 
-For each `[unsatisfied]` item and failing row, review-lead will surface this as a `Critical [Scope completeness]` finding in the consolidated report, and the merge gate is "No" regardless of other reviewers' verdicts. `[not delivered]` items are listed for the human as information, never as findings.
+For each `[unsatisfied]` item and failing row, review-lead will surface this as a `[blocker] [Completeness]` finding in the consolidated report, and the merge gate is "No" regardless of other reviewers' verdicts. `[not delivered]` items are listed for the human as information, never as findings.
 
 ## What you do NOT do
 
