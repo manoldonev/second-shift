@@ -38,7 +38,9 @@ per case:
 
 - `claude-shim.sh` runs every session with `--setting-sources project` (`REPLAY_SETTING_SOURCES` overrides it) and
   no MCP server. Under user settings a session takes the operator's effort level, model and plugins, and a tracker
-  connector can read today's ticket. `REPLAY_EFFORT` passes `--effort`.
+  connector can read today's ticket. The one user setting kept is `effortLevel`, the effort the lane runs at: the kit
+  reads it and passes it as `--effort` to every session, grader included, and records it per run. `REPLAY_EFFORT`
+  overrides it. Compare only runs made at the same effort.
 - The lane's `gh` is `./gh`, which answers from local files. The checkout's origin is a bare repo holding only the
   branch and the base.
 - After the run, each session's transcript is scanned for web tools, MCP tools, `gh api`, `curl`, `wget` and

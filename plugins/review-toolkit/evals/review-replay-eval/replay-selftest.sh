@@ -15,6 +15,8 @@ T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export FAKE_LOG="$T/fake.log" REPLAY_CLAUDE="$FX/fake-claude.sh" REVIEWER_MODEL=fake-reviewer JUDGE_MODEL=fake-judge
 unset REPLAY_SETTING_SOURCES REPLAY_EFFORT
+export CLAUDE_CONFIG_DIR="$T/config"
+mkdir -p "$CLAUDE_CONFIG_DIR" && printf '{"effortLevel": "high", "model": "user-model"}\n' > "$CLAUDE_CONFIG_DIR/settings.json"
 
 # the store, shallow as a fetched one is: the base, one branch per case, and a refs/keep/<sha> for each commit a case names
 g() { git -C "$T/src" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
@@ -63,6 +65,9 @@ check "each run records the model and the CLI version" \
 check "every session ran with project settings only and no MCP" \
   '[ -s "$FAKE_LOG" ] && ! grep -v -- "--setting-sources project " "$FAKE_LOG" | grep -q . && ! grep -v -- "--strict-mcp-config" "$FAKE_LOG" | grep -q .'
 check "no session read user settings" '! grep -q "user,project" "$FAKE_LOG"'
+check "every session runs at the user effortLevel, the one user setting kept" \
+  '! grep -v -- "--effort high" "$FAKE_LOG" | grep -q . && [ "$(jq -r .effort "$T/out/runs/discount-lane-1.json")" = high ]'
+check "no other user setting reaches a session" '! grep -q "user-model" "$FAKE_LOG"'
 
 echo "grade and score"
 "${PY[@]}" grade "$T/cases" "$T/out" > "$T/grade.log" 2>&1; grc=$?
@@ -80,6 +85,9 @@ check "a blocker on the control counts against plain and the lane, not blind" \
 
 echo "calibrate"
 "${PY[@]}" calibrate "$T/cases" "$T/out/grades/discount" "$T/cal" > "$T/cal.log" 2>&1
+REPLAY_EFFORT=low "${PY[@]}" run "$T/cases" "$T/out-low" --only discount --arms blind --runs 1 > /dev/null 2>&1
+check "an explicit REPLAY_EFFORT overrides the user effortLevel" \
+  '[ "$(jq -r .effort "$T/out-low/runs/discount-blind-1.json")" = low ] && grep -q -- "--effort low" "$FAKE_LOG"'
 check "a regrade of stored grades by the same grader agrees on every item" \
   '[ "$(jq -r "[.items, .exact] | join(\",\")" "$T/cal/calibration.json")" = "3,3" ]'
 

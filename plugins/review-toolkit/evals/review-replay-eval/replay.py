@@ -310,6 +310,20 @@ def review_one(c: dict, arm: str, k: int, root: Path, funcs: Path, bindir: Path,
     return rec
 
 
+def lane_effort() -> None:
+    """Sessions load project settings only, so the effort the lane runs at, the operator's user effortLevel, would be
+    lost: it is read here, once, and passed on as $REPLAY_EFFORT, which an explicit value overrides."""
+    if os.environ.get("REPLAY_EFFORT"):
+        return
+    cfg = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "settings.json"
+    try:
+        level = json.loads(cfg.read_text()).get("effortLevel")
+    except (OSError, ValueError, AttributeError):
+        level = None
+    if level:
+        os.environ["REPLAY_EFFORT"] = str(level)
+
+
 def model_env(name: str) -> str:
     m = os.environ.get(name, "")
     if not m:
@@ -336,6 +350,7 @@ def cmd_run(a) -> int:
         print("\n".join(bad), file=sys.stderr)
         return 2
     a.model = model_env("REVIEWER_MODEL")
+    lane_effort()
     arms = a.arms.split(",")
     for arm in arms:
         if arm != "lane":
@@ -423,6 +438,7 @@ def grade_problems(c: dict, grades: dict, ids: list[str]) -> list[str]:
 def cmd_grade(a) -> int:
     cases = {c["id"]: c for c in load_cases(Path(a.cases))}
     model = model_env("JUDGE_MODEL")
+    lane_effort()
     root = Path(a.out).resolve()
     bindir = install_gh(root / "bin")
     recs = [json.loads(f.read_text()) for f in sorted((root / "runs").glob("*.json"))]
@@ -583,6 +599,7 @@ def agreement(stored: dict, fresh: dict) -> dict:
 def cmd_calibrate(a) -> int:
     cases = {c["id"]: c for c in load_cases(Path(a.cases))}
     model = model_env("JUDGE_MODEL")
+    lane_effort()
     gd, root = Path(a.grade_dir), Path(a.out).resolve()
     mapping = json.loads((gd / "mapping.json").read_text())
     blocks, stored = stored_blocks(gd), stored_grades(gd)
