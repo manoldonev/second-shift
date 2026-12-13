@@ -27,8 +27,9 @@ absent, resolve components conservatively from the FE app's component library an
 ## Figma capability
 
 Same as figma-faithful: this skill reads the design via the **figma design provider** (config
-`design.provider: "figma"`). Tolerate **both** `mcp__figma__*` and `mcp__plugin_figma_figma__*`
-namespaces; this skill also uses `get_code_connect_map` (step 4). If neither namespace is reachable
+`design.provider: "figma"`). Use the Figma tools under whatever server prefix this session exposes
+(`mcp__figma__*`, `mcp__plugin_figma_figma__*`, `mcp__claude_ai_Figma__*` or another); this skill
+also uses `get_code_connect_map` (step 4). If no Figma tool is reachable under any prefix
 the capability is not enabled — say so and stop; do not transcribe from a static image alone. (See
 figma-faithful's "Figma capability" section — not restated.)
 
