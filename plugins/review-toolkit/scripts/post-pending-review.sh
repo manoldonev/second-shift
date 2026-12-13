@@ -16,8 +16,8 @@
 # [blocker]/[note] tag, with its pillar tag. The body is the report without the inline findings and without its run
 # metadata: one `Reviewed by <the reviewed-by line's tool and release>.` line replaces the head lines, and the
 # `lane vs blind:` and `Joined review:` lines and a `## Notes` heading the join's lines alone filled are left out. The
-# hidden `<!-- plain-vs-lane: ` line is kept as the body's last line, after one blank line, without the other
-# commenters' logins (`other_comments.by_author`) and without @-mention backticks. It is left out, and the output says
+# hidden `<!-- plain-vs-lane: ` line is kept as the body's last line, after one blank line, with no path and no line
+# in its `f` rows, every other byte as the report has it, and without @-mention backticks. It is left out, and the output says
 # so, when the body with it would pass 60,000 bytes or when the body ends inside an open code fence. In
 # the body and inline, [blind] and [lane+blind] are dropped and [Scope completeness] reads [Completeness]; a repo's own
 # tag is posted as written. The report file is not changed. An inline [blocker] keeps one line
@@ -176,12 +176,8 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
   }
   # the join and the head lines are run metadata: the post keeps the pillar tag and drops the pass tag
   function joinline(s) { return s ~ /^(lane vs blind: |Joined review: )/ }
-  # verdict-join writes other_comments last and by_author last in it, so the line ends `,"by_author":{..}}} -->`
-  function nologins(s,   p, q) {
-    p = index(s, ",\"other_comments\":{"); if (!p) return s
-    q = index(substr(s, p), ",\"by_author\":"); if (!q) return s
-    return substr(s, 1, p + q - 2) "}} -->"
-  }
+  # verdict-join writes the site of each row as `,"path":<null or a quote-free path>,"line":<null or digits>`
+  function compact(s) { gsub(/,"path":(null|"[^"]*"),"line":(null|[0-9]+)/, "", s); return s }
   function retag(t) {
     sub(/^\[(blind|lane\+blind)\] /, "", t)
     if (t ~ /^\[Scope completeness\] /) t = "[Completeness] " substr(t, 22)
@@ -236,7 +232,7 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
         if (fk[k] == "b") out("- [blocker] " fid[k] " " site[k] DASH sentence(defect(ft[k])))
         i = fe[k]; continue
       }
-      if (osec == "## Notes" && raw[i] ~ /^<!-- plain-vs-lane: /) { printf "%s\n", nologins(raw[i]) > (dir "/machine"); continue }
+      if (osec == "## Notes" && raw[i] ~ /^<!-- plain-vs-lane: /) { printf "%s\n", compact(raw[i]) > (dir "/machine"); continue }
       if (osec == "## Notes" && joinline(raw[i])) continue
       if (osec == "## Summary" && raw[i] ~ /^Fix the \[blind\] (blockers|findings) in Findings\.$/) { s = raw[i]; sub(/\[blind\] /, "", s); out(s); continue }
       out(raw[i])

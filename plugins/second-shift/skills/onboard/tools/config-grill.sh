@@ -224,8 +224,13 @@ if [[ -n "$DESIGN_PROVIDER" && -z "$DESIGN_LR" ]]; then
   else
     add_finding "T4.design-liverender" "design.liveRender" \
       "design.provider is \"$DESIGN_PROVIDER\" but design.liveRender is absent — the design axis is on with no render harness behind it." \
-      "Add design.liveRender { command, smokeCommand, readyProbe? } pointing at the repo's render and smoke scripts. Without it a ticket whose record declares design frames stops the run: after every build /dev-pipeline:run renders each declared route and checks it shows its must-show value, and there is nothing here to render with (docs/live-render.md)."
+      "Add design.liveRender { command, smokeCommand, readyProbe?, servers? } pointing at the repo's render and smoke scripts, with a servers entry for each service the render needs that the harness does not boot. Without it a ticket whose record declares design frames stops the run: after every build /dev-pipeline:run renders each declared route and checks it shows its must-show value, and there is nothing here to render with (docs/live-render.md)."
   fi
+fi
+# A readyProbe with no servers: a note, not a finding, since an operator-run service is a valid setup.
+if jq -e '(.design | type) == "object" and (.design.liveRender | type) == "object" and (.design.liveRender.readyProbe != null) and (((.design.liveRender.servers // []) | length) == 0)' "$CONFIG" >/dev/null 2>&1; then
+  add_noteval "T4.readyprobe-without-servers" "design.liveRender.readyProbe" \
+    "readyProbe is set and design.liveRender.servers is not — /dev-pipeline:run probes that service but never starts it, so the operator starts it before each run; to have the run start it, add it under design.liveRender.servers (docs/live-render.md)"
 fi
 
 # --- trigger 5: a declared command that contradicts repo reality --------------------

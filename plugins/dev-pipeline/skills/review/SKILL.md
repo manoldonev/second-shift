@@ -22,7 +22,8 @@ review.
 
 ## Checklist
 
-1. Run `gh pr view <pr> --json number,headRefName,headRefOid,url`. Then take only the references
+1. Record when the review started, for the join: `date +%s > <your scratch dir>/t0`.
+   Run `gh pr view <pr> --json number,headRefName,headRefOid,url`. Then take only the references
    from the body, not its prose. The filter prints the tokens alone, never the line around them:
    `gh pr view <pr> --json body --jq '.body | split("\n")[] | (capture("^\\s*(?<l>(closes|fixes|resolves)\\s+(#\\d+|\\[[A-Za-z][A-Za-z0-9]*-\\d+\\]))\\s*$"; "i").l), (capture("^(?<l>Record baseline: [0-9a-f]{7,40})\\s*$").l), scan("[^\\s()<>\\[\\]]*decisions\\.md")'`.
    The tokens name the ticket (`Closes #N`), the `Record baseline:` and the decision record
@@ -38,16 +39,6 @@ review.
    The filter is not a read of the build's account. Read no other part of the body before step 8.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
    sha, and you name it.
-
-   **Count the other reviewers' comments.** Record how many comments other reviewers had on the PR
-   when your review started:
-
-   ```bash
-   bash <this skill's base directory>/../../tools/other-comments.sh <pr> "$(date -u +%Y-%m-%dT%H:%M:%SZ)" <your scratch dir>/other-comments.json
-   ```
-
-   It prints nothing. Never open that file: only the join block reads it. When a read fails, it
-   writes no file, and the joined verdict records the count as null. Go on with the review.
 
    **Find the last reviewed head.** Use the `gh` that step 8 posts through: the path that
    `gh-bot.sh --path` prints when its `--status` is `ok`, and plain `gh` otherwise.
@@ -219,7 +210,7 @@ review.
    The row can name a file that the diff does not touch. That fact scores the row. It does not
    bound the risk.
 7. **Design frames.** The `## Design frames` (or `## Design`) section of the record can have
-   `| RS-n |` rows. Then do two things.
+   `| RS-n |` rows. Then do these things.
    - Dispatch one design-fidelity reviewer with the Agent tool. The config's `design.provider`
      picks it, by the rule that picked the build's design sequence and its design grants:
      `claude-design` picks `design-toolkit:design-faithful-reviewer`, and `figma` or no provider
@@ -229,6 +220,14 @@ review.
    - Render every screen at the head with the repo's render command
      (`design.liveRender.command`). Compare each screen with its frame. If you cannot render, you
      cannot approve: post `verdict: needs-work` with line 3 `reason: render-unavailable`.
+   - Under `figma` or no provider, a row's `frame` cell holds the screen's figma.com node URL, or
+     a bare node id. Open a URL with the Figma tools, by the Figma MCP server's URL rule. A branch
+     URL's file is its branch. A bare id is a node of the one design file that the ticket or its
+     comments link. The design files are the distinct file keys of `figma.com/design/`, `/file/`
+     and `/proto/` links: node ids do not count, `/board/`, `/make/` and `/slides/` links are
+     ignored, and a branch link is its own file. With no such file, or more than one, or a frame
+     you cannot open (no access, a deleted node, or no Figma server), you cannot approve: post
+     `verdict: needs-work` with line 3 `reason: frames-unlocatable`.
 8. **Read the build's own account last, after pass 2.** Only then read the PR description and the
    build's PR comments. Use them to reconcile the departures and rebuttals they state.
    Measurements show that an author's framing lowers what a reviewer finds. If that reading
@@ -260,7 +259,7 @@ review.
 
    <!-- LOCKSTEP-BEGIN verdict-grammar -->
    The verdict comment has these parts, in this order and nothing else:
-   - Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <the full sha of the head you reviewed>`. An optional line 3 is exactly `reason: render-unavailable`, `reason: ticket-unreadable` or `reason: seat-unavailable`. When you were given a `reviewed-by:` line, it comes next, exactly as given.
+   - Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <the full sha of the head you reviewed>`. An optional line 3 is exactly `reason: render-unavailable`, `reason: ticket-unreadable`, `reason: seat-unavailable` or `reason: frames-unlocatable`. When you were given a `reviewed-by:` line, it comes next, exactly as given.
    - `## Summary`, right after those lines. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a needs-work. Then name each row scored `departed`, `violated` or `undeterminable`, with its score. Then write each action the human must take, one per line, or `Nothing to do.` When `## Notes` holds later-round notes, one action line gives their count and asks the human to read them before the merge. Write no table. Use at most eight lines.
    - `## Decision record rows`, then a table headed `| Row | Score | Evidence |` and its `| --- | --- | --- |` line, with one row for every `D-n` row of the record at its first commit and at the head: a row the build deleted and a row it added are both scored. The Row cell's first token is the row's `D-n` id, and the Score cell's first word is one of `honored`, `violated`, `departed`, `undeterminable`. The section holds the table and blank lines only: per-row detail goes in the Evidence cell, anything else in `## Notes`. Other row kinds, such as `RS-n`, are not scored in this table.
    - Fold the rows table. Put the line `<details><summary><N> rows: <k> honored, <k> departed, <k> violated, <k> undeterminable</summary>` and a blank line before the table, and the line `</details>` after it. N is the number of rows in the table, and each k is the number of rows with that score. Keep the scores in that order and leave out a score with no rows. Always write `rows`. Never write `<details open>`. A verdict that folds the table has a `## Summary`, so every row that is not honored stays visible. A table without the fold also passes.
@@ -320,15 +319,22 @@ review.
    ```bash
    O="$(bash <this skill's base directory>/../../tools/plain-review.sh out-dir <headRefOid>)" || exit 1
    P=""; [ -s "$O/verdict.md" ] && P="$O/verdict.md"
+   jq -n --arg head <headRefOid> --arg base "$(git rev-parse "origin/<base>")" --arg wt "$(git rev-parse --show-toplevel)" \
+     --arg t0 "$(cat <your scratch dir>/t0 2>/dev/null)" --arg model "<model>" --arg ts <tracker> --arg be "$O/result.json" \
+     --arg bs "$(cat "$O/status" 2>/dev/null)" --arg p1 <this skill's base directory>/SKILL.md --arg p2 <this skill's base directory>/../run/plain-review.md \
+     --arg p3 <this skill's base directory>/../run/pass-1-review.md \
+     '{head: $head, base: $base, worktree: $wt, t0: (($t0 | tonumber?) // null), tr: null, mode: "interactive", lead_model: $model,
+       ticket_source: $ts, record: true, blind_envelope: $be, lead_envelope: null, rel_review_toolkit: null, prompts: [$p1, $p2, $p3],
+       blind_status: $bs, self: ["lead_model", "ticket_source"]}' > <your scratch dir>/telemetry.json || exit 1
    bash <this skill's base directory>/../../tools/verdict-join.sh <your draft> "$P" \
      --why "$(cat "$O/why" 2>/dev/null || echo 'the blind review did not return')" \
-     --ticket "$(cat "$O/ticket" 2>/dev/null || echo false)" \
-     --other-comments <your scratch dir>/other-comments.json \
+     --telemetry <your scratch dir>/telemetry.json \
      --plain-cost "$(jq -r '.total_cost_usd | numbers' "$O/result.json" 2>/dev/null)" \
      --plain-wall "$(cat "$O/wall" 2>/dev/null)" > <joined draft>
    ```
 
-   Run the block as one Bash call, with every placeholder replaced by the literal value. In a
+   Run the block as one Bash call, with every placeholder replaced by the literal value: `<model>`
+   is the model id this session runs on, and `<tracker>` is `github` or `jira`. In a
    later review, add `--changed <your scratch dir>/changed-lines.txt` to the `verdict-join.sh`
    line. Then the join leaves out a plain finding on an unchanged line.
 

@@ -180,9 +180,11 @@ The interview resolved 2 gaps."
   and list only what the configured lanes would miss — the selftest the ticket touches, a script its
   ACs name — one command per line; or the empty form.
 - **Design frames** — on a `design.provider` repo, walk the handoff with the operator: one row per
-  screen and state the ticket renders, with the frame id, and agree each row's `must-show` now (the
+  screen and state the ticket renders, with the frame, and agree each row's `must-show` now (the
   element that proves the right state rendered — the empty-state copy on an empty row, not the page
-  title every state shares). A ticket that renders nothing disarms with `Design: none — <reason>`.
+  title every state shares). Under `figma` or no provider, write each row's `frame` cell as that
+  screen's own figma.com node URL ("Copy link to selection"), never a section link. A ticket that
+  renders nothing disarms with `Design: none — <reason>`.
 - **Fan-out** — the `Lenses:` line, the tally, the tagged pool and the snapshot indented four
   spaces (`interviewing-baseline`, "Fan-out"), or exactly one skipped or failed line. The skip form
   is the operator's: `Fan-out: skipped — by the operator, during the run: <reason>`. Each row that

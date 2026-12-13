@@ -842,6 +842,17 @@ SECOND_SHIFT_CONFIG="$TMP/config-design.json" ck_lint "$TMP/df-esc.md"
   && pass "(ll-df7b) an RS row with an escaped pipe → 1, named" \
   || fail "(ll-df7b) escaped pipe — rc=$rc err=$err"
 
+# (ll-df7c) a figma.com node URL in the frame cell, a branch URL with more query parameters, and a bare id → 0
+df_with '## Design frames' '| RS | route | state | frame | must-show |
+| --- | --- | --- | --- | --- |
+| RS-1 | /imports | empty | https://www.figma.com/design/AbC123/Imports?node-id=815-2201 | Nothing imported yet |
+| RS-2 | /imports | loaded | https://www.figma.com/design/AbC123/branch/XyZ789/Imports?node-id=815-2240&t=k2&m=dev | data-test=import-row |
+| RS-3 | /imports | error | 815:2260 | Import failed |' > "$TMP/df-url.md"
+SECOND_SHIFT_CONFIG="$TMP/config-design.json" ck_lint "$TMP/df-url.md"
+[[ "$rc" -eq 0 ]] && grep -q "3 design frame(s)" <<< "$out" \
+  && pass "(ll-df7c) frame cells holding a node URL, a branch URL and a bare id → 0" \
+  || fail "(ll-df7c) URL frame cells — rc=$rc out=$out err=$err"
+
 # (ll-df8) '## Design' is the section too, as the gate accepted it (AC-3); '## Design notes' is not
 df_with '### design' '| RS-1 | /imports | empty | 815:2201 | Nothing imported yet |' > "$TMP/df-short.md"
 SECOND_SHIFT_CONFIG="$TMP/config-design.json" ck_lint "$TMP/df-short.md"

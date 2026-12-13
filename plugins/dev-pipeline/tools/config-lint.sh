@@ -327,13 +327,27 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
       + (.liveRender | group("design.liveRender";
           err(has("tolerancePx"); "design.liveRender.tolerancePx was removed in configVersion 3 — the pixel-tolerance compare is replaced by the route smoke /dev-pipeline:run runs after every build; set design.liveRender.smokeCommand " + $v3doc)
           + err(has("cwd"); "design.liveRender.cwd was removed in configVersion 3 — the render command runs in the ticket worktree; put any cd into the command itself; if it named another repo, move design into that repo config " + $v3doc)
-          + err(((keys) - ["command","readyProbe","smokeCommand","tolerancePx","cwd"]) != []; "design.liveRender: unknown keys")
+          + err(((keys) - ["command","readyProbe","smokeCommand","servers","tolerancePx","cwd"]) != []; "design.liveRender: unknown keys")
           + err((.command // "") == ""; "design.liveRender.command: required")
           + err((.command != null) and ((.command | type) != "string"); "design.liveRender.command: must be string")
           + err(((.command | type) == "string") and (.command != "") and (.command | contains("{out}") | not); "design.liveRender.command: must take the screenshot path as {out}")
           + err((.smokeCommand != null) and ((.smokeCommand | type) != "string"); "design.liveRender.smokeCommand: must be string")
           + ([("{route}","{mustShow}") as $ph | select((.smokeCommand | type) == "string" and (.smokeCommand | contains($ph) | not)) | "design.liveRender.smokeCommand: must take " + $ph])
           + err((.readyProbe != null) and ((.readyProbe | type) != "string"); "design.liveRender.readyProbe: must be string")
+          + ((.servers // []) | if type != "array" then ["design.liveRender.servers: must be array"] else
+              ([.[] | objects | .name | strings] | group_by(.) | map(select(length > 1) | .[0])) as $dups
+              | err($dups != []; "design.liveRender.servers: duplicate name " + ($dups | join(", ")))
+              + (to_entries | map(.key as $i | .value | ("design.liveRender.servers[" + ($i|tostring) + "]") as $p |
+                  if type != "object" then [$p + ": must be an object {name, start, port, readyUrl, envFile?, envTemplate?}"] else
+                  err(((keys) - ["name","start","port","readyUrl","envFile","envTemplate"]) != []; $p + ": unknown keys")
+                  + ([("name","start","readyUrl") as $k | select((.[$k] | type) != "string" or .[$k] == "") | $p + "." + $k + ": required, a non-empty string"])
+                  + ([("envFile","envTemplate") as $k | select(has($k) and .[$k] != null and (.[$k] | type) != "string") | $p + "." + $k + ": must be string"])
+                  + err(((.port | type) != "number") or (.port != (.port | floor)) or (.port < 1) or (.port > 65535); $p + ".port: required, one port, an integer from 1 to 65535")
+                  + ([("start","readyUrl") as $k | select((.[$k] | type) == "string" and .[$k] != "" and (.[$k] | contains("{port}") | not)) | $p + "." + $k + ": must take {port}"])
+                  + err((.envTemplate != null) and (.envFile == null); $p + ".envTemplate: needs envFile")
+                  + err(((.start | type) == "string") and (.start | contains("{envFile}")) and (.envFile == null); $p + ".start: takes {envFile}, which needs envFile")
+                  end) | add // [])
+            end)
         ))
     ))
 

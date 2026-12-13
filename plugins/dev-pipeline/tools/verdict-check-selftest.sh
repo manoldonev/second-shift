@@ -3,7 +3,7 @@
 #
 # INVARIANTS GUARDED: a real PR's two verdicts as posted are rejected against its record at each
 # head and at its first commit (round 1 names "needs-work with no finding", round 2 "Findings not in
-# the grammar"); each rule passes and fails; a [note] gates like a [blocker]; a needs-work with any of the three line-3 reasons passes; a row the build
+# the grammar"); each rule passes and fails; a [note] gates like a [blocker]; a needs-work with any of the four line-3 reasons passes; a row the build
 # deleted or added is still owed a score; a folded rows table passes only under a summary that counts it and
 # beside a ## Summary, and a bare table still passes; a user-delegated edit of a row parked under a pause-and-ask
 # region passes only scored violated; every failed rule is printed, not only the first; a record
@@ -63,7 +63,7 @@ check nw-undet "$(body needs-work $'| D-1 a | undeterminable | x |\n| D-2 c | ho
 passes "(v3) a needs-work with an undeterminable row passes"
 check render "$(printf 'verdict: needs-work\nreviewed: %s\nreason: render-unavailable\n\n## Decision record rows\n\n| Row | Score | Evidence |\n| --- | --- | --- |\n\n## Findings\n\nNone.' "$SHA")"
 passes "(v4) a render-unavailable needs-work passes with no blocker and no row scored"
-for r in ticket-unreadable seat-unavailable; do
+for r in ticket-unreadable seat-unavailable frames-unlocatable; do
   check "reason-$r" "$(printf 'verdict: needs-work\nreviewed: %s\nreason: %s\n\n## Decision record rows\n\n| Row | Score | Evidence |\n| --- | --- | --- |\n\n## Findings\n\nNone.' "$SHA" "$r")"
   passes "(v4) a $r needs-work passes with no blocker and no row scored"
   check "approve-$r" "$(printf 'verdict: approve\nreviewed: %s\nreason: %s\n\n%s' "$SHA" "$r" "$(body approve "$HEAD_ROWS" 'None.' | sed 1,2d)")"
@@ -279,10 +279,10 @@ check1 nr-notes-149 "$(lead approve $'Mergeable as it is.\nNothing to do.' 'None
 passes "(l2) a no-record Notes section of 149 words passes"
 check1 nr-notes-150 "$(lead approve $'Mergeable as it is.\nNothing to do.' 'None.' "$(printf '\n## Notes\n\n%s word' "$N149")")"
 fails_with "(l2) a no-record Notes section of 150 words" "Notes of 150 words or more: 150 words"
-LATER="$(printf -- '- later-round note: src/old.ts:%s — %s\n' 12 "$(words 30)" 40 "$(words 30)")"
-LSUM=$'Mergeable as it is.\nD-2 departed: the build deleted it.\nRead the 2 later-round notes in ## Notes.'
+LATER="$(printf -- '- later-round note: src/old.ts:%s — %s\n' 12 "$(words 30)" 40 "$(words 30)")"$'\n'"- later-round note: docs/guide.md:9 — $(words 30)(a finding on fix line docs/guide.md:7, demoted in round 3)"
+LSUM=$'Mergeable as it is.\nD-2 departed: the build deleted it.\nRead the 3 later-round notes in ## Notes.'
 check notes-later "$(summ approve "$LSUM" "$HEAD_ROWS" 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"$LATER"
-passes "(l2) an approve whose Notes pass 150 words only through later-round notes passes: those lines are not counted"
+passes "(l2) an approve whose Notes pass 150 words only through later-round notes, a demoted fix-line note included, passes: those lines are not counted"
 check notes-later-prose "$(summ approve "$LSUM" "$HEAD_ROWS" 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"${LATER//- later-round note: /}"
 fails_with "(l2) the same notes written as prose are counted" "Notes of 150 words or more"
 

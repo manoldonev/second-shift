@@ -181,6 +181,16 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      page zoom) and exit non-zero when any text overflows or is clipped. Without it the smoke
      runs at 1× and every run notes `scaled smoke: not configured`. The
      operator may add `readyProbe`, and may drop `{state}` if the harness cannot drive one.
+     In the same question ask which servers the render needs that the harness does not boot
+     (a sibling backend, say). Each one the operator names becomes a `servers` entry: `name`,
+     `start` (takes `{port}`, and `{envFile}` when it reads one; it runs in the ticket
+     worktree, so it reaches a sibling checkout through the main checkout, as
+     docs/live-render.md shows, never through `../`), `port` (one fixed port, the one the
+     harness calls), `readyUrl` (takes `{port}`), and
+     optional `envFile` and `envTemplate`, both relative to the main checkout. On a ticket with
+     design frames `/dev-pipeline:run` starts each one before the first build and stops it at
+     every exit. A service left out of `servers` is the operator's to start; `readyProbe` only
+     probes it (docs/live-render.md).
      Undetected or declined → omit the `liveRender` key (a ticket whose record declares design
      frames then has nothing to render with; docs/live-render.md).
   4. reviewer deltas — **what they buy: `add` puts a reviewer that knows this repo's domain on

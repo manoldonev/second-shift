@@ -19,7 +19,7 @@ repo enables {{PLUGIN_LIST}}) — `/second-shift:doctor` verifies the install ag
 - Shell tools (`run.sh`, `config-lint.sh`, `gh-bot.sh`, `bot-commit.sh`, `claim-issue.sh`…) run only when `/dev-pipeline:run`, `/dev-pipeline:build`, the lane's sessions or a `/second-shift:*` command invokes them; run logs live in `.claude/pipeline-state/`.
 
 ### review-toolkit
-- Skills: `review-lead`, `mutation-review`, `reviewer-baseline`, `shakedown` (manual QA of a PR against the stack you run) — loaded only when invoked.
+- Skills: `review-lead`, `mutation-review`, `reviewer-baseline`, `shakedown` (manual QA of a PR against the stack you run), `pr-preflight` (the PR-head preflight that shakedown and frame-compare load) — loaded only when invoked.
 - Agents: the reviewer panel (scope-completeness, security, performance, maintainability, complexity, db, pipeline, a11y, test-coverage, unit-test-mutation, spec, plan reviewers, …) — dispatched only by review runs. The lane's review is one session that dispatches none of them, except a design-fidelity reviewer on a record with design frames; `/review-toolkit:review-lead` dispatches the panel when you run it yourself.
 - Hooks: two PreToolUse gates on `git commit` commands — reviewer-reference drift check and model-tier lockstep check. `shakedown` has hooks of its own. From its start until you answer yes to `Is the test run over?`, the session ends, or you type `/clear`, they check every tool call: they hold back changes until you approve the test plan, and they block a fixed list of commands and scripts that wipe data.
 
@@ -29,7 +29,7 @@ repo enables {{PLUGIN_LIST}}) — `/second-shift:doctor` verifies the install ag
 - Hook: a PreToolUse gate on ExitPlanMode (checks a Decision Ledger exists when a plan is submitted).
 
 ### design-toolkit (only present if this repo enabled it)
-- Skills: `design-faithful` / `design-faithful-spec`, `figma-faithful` / `figma-faithful-spec`, `figma-iterate`, and `library-conformance` (the shared library-conformance procedure the two design-fidelity reviewers load); seven design/figma reviewer + translation agents. The active provider is selected by this repo's config (`design.provider`: `figma` needs a Figma MCP connection; `claude-design` does not). No hooks.
+- Skills: `design-faithful` / `design-faithful-spec`, `figma-faithful` / `figma-faithful-spec`, `figma-iterate`, `frame-compare` (compares Figma frames with the code and the running page, interactive only), and `library-conformance` (the shared library-conformance procedure the two design-fidelity reviewers load); seven design/figma reviewer + translation agents. The active provider is selected by this repo's config (`design.provider`: `figma` needs a Figma MCP connection; `claude-design` does not). No hooks.
 
 ### audit-toolkit
 - Hooks: PostToolUse / PostToolUseFailure / SubagentStop / UserPromptExpansion → appends one JSONL line per tool call to the repo-local audit ledger (observability only; never blocks anything).

@@ -18,7 +18,17 @@ renders (or that it renders none) — see [Arming](#arming-per-ticket) below.
   "liveRender": {
     "command": "yarn render:verify --route {route} --state {state} --out {out}",  // required
     "smokeCommand": "yarn render:smoke --route {route} --must-show {mustShow} --text-scale {textScale}",   // required once a record declares frames; {textScale} optional
-    "readyProbe": "http://localhost:3000/system/status"                            // optional pre-check URL
+    "readyProbe": "http://localhost:3000/system/status",                           // optional pre-check URL
+    "servers": [                                                                   // optional: servers the run starts
+      {
+        "name": "api",
+        "start": "cd \"$(git rev-parse --path-format=absolute --git-common-dir)/../../api\" && ./start.sh --port {port} --env-file {envFile}",  // runs in the ticket worktree
+        "port": 3000,                                                              // one fixed port
+        "readyUrl": "http://localhost:{port}/system/status",
+        "envFile": "../api/.env",                                                  // optional, main-checkout-relative
+        "envTemplate": "../api/.env.example"                                       // optional, needs envFile
+      }
+    ]
   }
 }
 ```
@@ -72,7 +82,47 @@ Both:
 **`readyProbe`** — your harness's external prerequisite, typically a backend health endpoint. When
 set, the scheduler curls it (up to three tries) before rendering; a 2xx or 3xx is ready. Not ready
 ends the run as `env-not-ready` — start the service and re-launch with `--resume` — instead of
-spending a red attempt on an environment the branch cannot fix.
+spending a red attempt on an environment the branch cannot fix. With `readyProbe` and no `servers`,
+the operator starts that service; the onboard grill notes it.
+
+## Servers the run starts
+
+**`servers`** — the services your render needs that your harness does not boot, such as a sibling
+backend. On a ticket whose record has `RS-n` rows, `/dev-pipeline:run` starts each entry once per
+run, before the first build, and keeps it up through every build, smoke and review.
+
+- **Port.** Each entry takes one fixed `port`, the one your harness calls, and the run substitutes
+  it for `{port}` in `start` and `readyUrl`. When another process already holds that port, the run
+  ends as `env-not-ready` before it starts the server. No other port is tried, and that listener is
+  never reused and never killed.
+- **Env file.** `envFile` and `envTemplate` resolve against the main checkout. `{envFile}` in
+  `start` becomes that absolute path, shell-quoted. Before the claim, a missing `envFile` is copied
+  from `envTemplate`; with neither on disk the run ends `env-not-ready`. An existing file is never
+  overwritten. `/second-shift:doctor` warns about a missing `envFile` with no template to copy.
+- **Start.** `start` runs in the ticket worktree, as the leader of its own process group, so a
+  relative path in it resolves against the worktree, not the main checkout. The worktree sits at
+  `<parent>/<repo>-worktrees/<issue>`, so `../api` does not reach a sibling checkout. Reach it
+  through the main checkout, as the example does: `git rev-parse --path-format=absolute
+  --git-common-dir` prints `<main checkout>/.git`, and `/../..` from there is its parent. The
+  command prepares any sibling checkout itself: install, build, pick the ref. What it leaves on
+  disk is yours to clean up. Its output goes to `<state>/server-<name>.log`.
+- **Ready.** The run polls `readyUrl` until it answers 2xx or 3xx, within `run.laneTimeoutSeconds`.
+- **Ownership.** After the start, before the smoke and before each review, each server's port must
+  be held by the process group the run started. At the same two points the ticket worktree must be
+  at the PR head; a worktree off it ends the run as `env-worktree-diverged`.
+- **Failure.** A start command that exits early, a `readyUrl` not ready in time, or a listener on
+  the port outside the group ends the run as `env-not-ready` (exit 2, no round spent), naming the
+  server and its log. The servers already started are stopped first.
+- **Stop.** The run stops each group (TERM, then KILL after 10 s) at every exit, an interrupt
+  included. It records each group in `.claude/pipeline-state/run-<issue>/servers`. A killed run
+  leaves its servers up; the next launch for the ticket stops them after its claim, but only when
+  the group leader's start time and command still match the record.
+- **Prompts.** The build and review prompts name each server's base URL,
+  `http://localhost:<port>`, and its `readyUrl`.
+- **lsof.** The ownership check reads listeners with `lsof`. Without it the run refuses before the
+  claim as `env-lsof`.
+- **Interactive work.** A `--handoff` run (`/dev-pipeline:build`), `/dev-pipeline:review` and the
+  interactive skills start nothing: there the operator starts the servers.
 
 ## What the smoke does
 
@@ -113,7 +163,7 @@ screen and state, written at intake by `/intake-toolkit:intake`'s Receipt stage:
 
 | RS | route | state | frame | must-show |
 | --- | --- | --- | --- | --- |
-| RS-1 | /imports | empty | 815:2201 | Nothing imported yet |
+| RS-1 | /imports | empty | https://www.figma.com/design/AbC123/Imports?node-id=815-2201 | Nothing imported yet |
 | RS-2 | /imports | loaded | 815:2240 | data-test=import-row |
 ```
 
@@ -131,10 +181,19 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   then have a subagent critique the plan against the frames, render every screen with `command`,
   open the PNG, compare it with its frame and fix what differs. The build and the review are
   granted that provider's tools only: the Figma MCP servers, or DesignSync.
+- **The frame cell.** Under `figma` or no provider, both prompts state the rule: a `frame` cell
+  holds the screen's figma.com node URL, opened with the Figma tools by the Figma MCP server's URL
+  rule, and a branch URL's file is its branch. A bare node id is a node of the one design file
+  that the ticket or its comments link: the distinct file keys of `figma.com/design/`, `/file/`
+  and `/proto/` links. With no such file, or more than one, the build skips only the rows it
+  cannot resolve and names them in the PR body.
 - **Review.** The review session renders every screen at the PR head with `command` and compares
   it with its frame. If it cannot render, it cannot approve: it posts `verdict: needs-work` with a
   line `reason: render-unavailable`, and the scheduler stops the run as `env-not-ready` without
-  spending a round.
+  spending a round. Under `figma` or no provider, when no single design file resolves a bare id,
+  or a frame cannot be opened, it posts `reason: frames-unlocatable` instead. The scheduler stops
+  the same way and tells the operator to fix the ticket's link or the Figma access, then
+  `--resume`.
 
 ## Reference harness shape (Playwright, MIFE-in-shell)
 
@@ -142,8 +201,9 @@ A worked example: a Vite MIFE mounted in a platform admin shell, backed by a sib
 
 - **Playwright config** with two projects: a `setup` project (auth) and a `render` project
   (`dependencies: ['setup']`, consumes the storage state). `webServer` boots the FE dev server
-  with the local-API env override; the BE is probed, not booted (its lifecycle belongs to the
-  operator — a sibling-relative path breaks inside worktrees).
+  with the local-API env override; the BE is probed, not booted by the harness (a sibling-relative
+  path breaks inside worktrees). Configure it under `servers` to have the run start it, or start it
+  yourself.
 - **Hybrid auth** — the setup project refreshes a Playwright `storageState` file via the real
   signin flow (through the FE dev proxy, using an API `request.newContext()` — no browser page)
   **when credentials are present in env** (`E2E_USERNAME`/`E2E_PASSWORD`); otherwise it consumes

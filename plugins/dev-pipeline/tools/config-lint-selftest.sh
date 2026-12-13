@@ -239,6 +239,17 @@ done
 expect_violation invalid-liverender-placeholders.json "design.liveRender.command: must take the screenshot path as {out}"
 expect_violation invalid-liverender-placeholders.json "design.liveRender.smokeCommand: must take {route}"
 expect_violation invalid-liverender-placeholders.json "design.liveRender.smokeCommand: must take {mustShow}"
+expect_violation invalid-liverender-servers.json "design.liveRender.servers[0].start: must take {port}"
+expect_violation invalid-liverender-servers.json "design.liveRender.servers[0].readyUrl: must take {port}"
+expect_violation invalid-liverender-servers.json "design.liveRender.servers[0].port: required, one port, an integer from 1 to 65535"
+expect_violation invalid-liverender-servers.json "design.liveRender.servers[0].envTemplate: needs envFile"
+expect_violation invalid-liverender-servers.json "design.liveRender.servers: duplicate name api"
+expect_violation invalid-liverender-servers.json "design.liveRender.servers[1].port: required, one port, an integer from 1 to 65535"
+expect_violation invalid-liverender-servers.json "design.liveRender.servers[1]: unknown keys"
+expect_no_violation invalid-liverender-servers.json "design.liveRender.servers[2].port"
+expect_violation invalid-liverender-servers.json "design.liveRender.servers[1].start: takes {envFile}, which needs envFile"
+expect_violation invalid-liverender-servers.json "design.liveRender.servers[2].name: required, a non-empty string"
+expect_no_violation invalid-liverender-servers.json "design.liveRender: unknown keys"
 
 # --- a setup lane with no command is refused by the scheduler's preflight; lint must refuse it too.
 expect_violation invalid-lane-no-commands.json      "commands.host.lanes[0].commands: required"
