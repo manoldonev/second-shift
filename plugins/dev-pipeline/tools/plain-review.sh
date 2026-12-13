@@ -23,7 +23,8 @@
 #     An <out> inside the worktree or a --deny-read path is exit 2: the session could not read its own tree there.
 #     Clears what an earlier run left in <out>, then writes <out>/verdict.md, <out>/ticket (true|false),
 #     <out>/result.json, <out>/start and <out>/end (epoch seconds), <out>/wall (whole seconds, only once the session
-#     has ended), and <out>/why on a failure. Exit 0 a draft · 1 no draft (<out>/why says why) · 2 usage.
+#     has ended), <out>/why on a failure, and <out>/status: ok on a draft, else tree, ticket, diff, prompt, timeout or
+#     no-verdict, the step that failed. Exit 0 a draft · 1 no draft (<out>/why says why) · 2 usage, with no status.
 # Env: PLAIN_CLAUDE (default claude) is the session binary for `run`.
 set -uo pipefail
 # the tree and the diff are the objects as pushed, whatever replace ref the checkout carries
@@ -32,7 +33,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
 JIRA_READ="mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue,mcp__claude_ai_Atlassian__getJiraIssue"
 JIRA_READ="$JIRA_READ,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian__getAccessibleAtlassianResources"
-usage() { sed -n '7,26p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 atlassian_writes() {
   local t n
@@ -139,7 +140,7 @@ run() {
   case "$jira" in ''|[A-Za-z]*-[0-9]*) : ;; *) usage ;; esac
   [ -n "$plans" ] || plans="$(jq -r '.paths.plansDir // empty' "${SECOND_SHIFT_CONFIG:-$wt/.claude/second-shift.config.json}" 2>/dev/null)"
   plans="${plans:-docs/plans}"
-  why() { printf '%s\n' "$1" > "$out/why"; return 1; }
+  why() { printf '%s\n' "$1" > "$out/status"; printf '%s\n' "$2" > "$out/why"; return 1; }
   mkdir -p "$out/scratch" || { echo "plain-review: cannot create $out" >&2; return 2; }
   out="$(physical "$out")"
   local dis ms a flags=() reads=()
@@ -147,16 +148,16 @@ run() {
   for d in "${reads[@]}"; do
     case "$out/" in "${d%/}/"*) echo "plain-review: the out dir $out is inside the denied path $d, so the session could not read its own tree" >&2; return 2 ;; esac
   done
-  rm -rf "$out/tree" "$out/scratch"/* && rm -f "$out"/{why,verdict.md,ticket,ticket.md,diff.diff,prompt.md,result.json,session.err,start,end,wall} \
+  rm -rf "$out/tree" "$out/scratch"/* && rm -f "$out"/{why,status,verdict.md,ticket,ticket.md,diff.diff,prompt.md,result.json,session.err,start,end,wall} \
     || { echo "plain-review: cannot clear $out" >&2; return 2; }
-  tree "$wt" "$head" "$plans" "$out/tree" || { why "the blind review's tree could not be written"; return; }
+  tree "$wt" "$head" "$plans" "$out/tree" || { why tree "the blind review's tree could not be written"; return; }
   local has=true tracker=github
-  if [ -n "$ticket" ]; then strip "$plans" "$record" < "$ticket" > "$out/ticket.md" || { why "the ticket could not be read for the blind review"; return; }
+  if [ -n "$ticket" ]; then strip "$plans" "$record" < "$ticket" > "$out/ticket.md" || { why ticket "the ticket could not be read for the blind review"; return; }
   elif [ -n "$jira" ]; then tracker=jira; ticket_text jira "$jira" > "$out/ticket.md"
   else has=false; ticket_text none > "$out/ticket.md"; fi
   echo "$has" > "$out/ticket"
-  git -C "$wt" diff "$base...$head" -- . ":(exclude)$plans" > "$out/diff.diff" 2>/dev/null || { why "the diff could not be read for the blind review"; return; }
-  prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why "the blind review's prompt could not be written"; return; }
+  git -C "$wt" diff "$base...$head" -- . ":(exclude)$plans" > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
+  prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why prompt "the blind review's prompt could not be written"; return; }
   dis="$(deny "AskUserQuestion,EnterWorktree,ExitWorktree" "${reads[@]}")"
   ms=$((secs - 300)); [ "$ms" -ge 120 ] || ms=120; ms=$((ms * 1000)); [ "$ms" -le 2147483647 ] || ms=2147483647
   while IFS= read -r a; do flags+=("$a"); done < <(args "$out/tree" "$out/scratch" "$dis" "$ms" "$tracker")
@@ -167,11 +168,12 @@ run() {
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$t" -ge "$secs" ]; then kill -TERM "$pid" 2>/dev/null; sleep 2; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-      ended; why "the blind review ran past ${secs}s"; return; fi
+      ended; why timeout "the blind review ran past ${secs}s"; return; fi
     sleep 1; t=$((t + 1))
   done
   wait "$pid"; ended
-  draft "$out/result.json" "$out/verdict.md" || { why "the blind review returned no verdict"; return; }
+  draft "$out/result.json" "$out/verdict.md" || { why no-verdict "the blind review returned no verdict"; return; }
+  echo ok > "$out/status"
 }
 
 [ $# -ge 1 ] || usage

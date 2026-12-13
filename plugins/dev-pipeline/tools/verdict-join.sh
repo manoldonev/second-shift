@@ -4,10 +4,11 @@
 # Usage:
 #   verdict-join.sh <lane-draft> <plain-draft or ''> [--why <why plain is missing>] [--format verdict|report]
 #                   [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false]
-#                   [--other-comments <other-comments.sh output>] [--changed <changed-lines.sh set>]
+#                   [--changed <changed-lines.sh set>] [--telemetry <file>]
 #
 # --format report joins a review-lead report. The report is in the lane verdict grammar, so it is joined by the same
-# rules; the format changes only the machine line's "format" and the wording of the Notes line when plain is missing.
+# rules; the format changes only the machine line's "tool", its rows' category and the wording of the Notes line when
+# plain is missing. --ticket is accepted and read by nothing.
 #
 # Every finding gates, so the body takes plain's blockers and notes. A plain blocker at the file of a lane blocker,
 # within 3 lines of it, is that blocker, tagged [lane+blind]. Any other is added after the lane's blockers as [blind],
@@ -30,30 +31,41 @@
 #
 # The body ends under `## Notes` with one visible line, `lane vs blind: <a> agreed, <d> rated differently, <l> lane
 # alone, <p> blind alone` (plus `; blind flipped the verdict`), or `lane vs blind: the blind review did not return`,
-# then one hidden `<!-- plain-vs-lane: {json} -->` line for scripts that aggregate across PRs. The counts pair every
-# finding of both reviews, notes and dismissals included, one to one, by the same site rule (nearest first, then the
-# same severity); the comment names the plain review "blind". The JSON's `lane_only` counts blockers only,
-# `plain_only` the blind blockers and notes the join added, and `plain_notes_dropped` the blind notes it left out at a
-# lane Notes site, `plain_unchanged_dropped` the blind findings it left out on unchanged lines (null without
-# --changed); `m_<lane>_<plain>` count pairs by class (b blocker, n note, d dismissed, 0 absent). Its `findings`
-# lists one entry per finding of each review, disagreements first, capped at 150 with `findings_omitted` counting the
-# rest; findings the join matched share a `pair` number. Cost and wall time are in the JSON alone, a lane passed none
-# is null. Its `other_comments` is the --other-comments file when that file has the tool's shape, else null. A plain
-# `ticket-unavailable` note, with or without a site before it, means plain reviewed the diff alone; it is in no count
-# and no entry. Sites are a proxy: two findings at one site are paired whatever they say.
+# then one hidden `<!-- plain-vs-lane: {json} -->` line (v 5) for scripts that aggregate across PRs. The counts pair
+# every finding of both reviews, notes and dismissals included, one to one, by the same site rule (nearest first, then
+# the same severity); the comment names the plain review "blind". A plain `ticket-unavailable` note, with or without a
+# site before it, means plain reviewed the diff alone; it is in no count and no row. Sites are a proxy: two findings
+# at one site are paired whatever they say.
 #
-# Exit: 0 the joined verdict on stdout · 2 usage, or the lane draft or the --changed set cannot be read.
+# --telemetry is one JSON object of the caller's facts: head, base, worktree, t0, tr, mode, lead_model, ticket_source,
+# record, blind_envelope and lead_envelope (the paths of the `claude -p` JSON results), rel_review_toolkit, prompts
+# (the caller's prompt files), blind_status and self (the keys the session reports itself). A key it lacks is null.
+# The line holds no text: a value that is not the enum, number, sha or release its key takes is null. Its keys:
+#   v 5 · tool (--format) · rel (this plugin's release file, and rel_review_toolkit) · h (sha256 over the prompt files)
+#   · head, base, t0, tr · tj (the join's epoch) · mode · ctx (ticket_source, record, and files, added, deleted from
+#   `git diff --numstat base...head` in the worktree) · m (the lead and blind model ids) · vd (both verdicts before
+#   the join) · lead and blind usage: usd, in, out, cr, cw and turns from the envelope, or usd from --*-cost when no
+#   envelope file exists, and s from --*-wall; null when nothing about the session was measured · blind_status · f · cut
+#   · self.
+# `f` holds one row per finding of each review, disagreements first, at most 150, with `cut` counting the rest: src
+# (lead or blind), id, class (b, n or d), category (a report's dimension tag, lowercase with hyphens, `other` for a
+# repo's own tag), path, line, pair (findings the join matched share it), distance (the lines between the pair) and
+# a blind row's fate: its posted id, else absorbed (a blind blocker merged into a lane blocker another already
+# matched), else paired, else dropped-notes, else dropped-unchanged.
+#
+# Exit: 0 the joined verdict on stdout · 2 usage, or the lane draft, the --changed set or the --telemetry file cannot
+# be read.
 set -uo pipefail
-usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--other-comments <file>] [--changed <file>]" >&2; exit 2; }
+usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--changed <file>] [--telemetry <file>]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 lane="$1" plain="$2"; shift 2
-why="the blind review did not return" fmt=verdict lc="" pc="" lw="" pw="" ticket=true ocf="" chf="" chg=0
+why="the blind review did not return" fmt=verdict lc="" pc="" lw="" pw="" chf="" chg=0 tf="" tel=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --why) why="${2-}"; shift 2 ;;
-    --other-comments) ocf="${2-}"; shift 2 ;;
     --changed) chf="${2-}"; chg=1; shift 2 ;;
-    --ticket) ticket="${2-}"; shift 2; case "$ticket" in true|false) : ;; *) usage ;; esac ;;
+    --telemetry) tf="${2-}"; tel=1; shift 2 ;;
+    --ticket) case "${2-}" in true|false) : ;; *) usage ;; esac; shift 2 ;;
     --format) fmt="${2-}"; case "$fmt" in verdict|report) : ;; *) usage ;; esac; shift 2 ;;
     --lane-cost) lc="${2-}"; shift 2 ;;
     --plain-cost) pc="${2-}"; shift 2 ;;
@@ -66,13 +78,59 @@ done
 [ "$chg" -eq 0 ] || { [ -f "$chf" ] && [ -r "$chf" ]; } || { echo "verdict-join: cannot read the changed-line set $chf" >&2; exit 2; }
 [ -z "$plain" ] || [ -r "$plain" ] || plain=""
 num() { case "$1" in ''|*[!0-9.]*|.*) printf 'null' ;; *) printf '%s' "$1" ;; esac; }
-OC=""
-[ -z "$ocf" ] || [ ! -r "$ocf" ] || OC="$(jq -sc 'if length == 1 and (.[0] | type == "object" and (.at | type) == "string" and (.total | type) == "number" and (.by_author | type) == "object")
-    then .[0] | {at, total, by_author} else null end' "$ocf" 2>/dev/null | sed 's/</\\u003c/g; s/>/\\u003e/g')" || OC=""
-export OC="${OC:-null}"
+TEL='{}'
+if [ "$tel" -eq 1 ]; then
+  { [ -f "$tf" ] && [ -r "$tf" ] && TEL="$(jq -sc 'if length == 1 and (.[0] | type) == "object" then .[0] else error("not one object") end' "$tf" 2>/dev/null)"; } \
+    || { echo "verdict-join: cannot read the telemetry file $tf as one JSON object" >&2; exit 2; }
+fi
+tget() { jq -r --arg k "$1" '.[$k] | strings' <<<"$TEL"; }
+# a session's model and usage from its `claude -p --output-format json` result, or null
+envelope() {
+  local o=""
+  [ -n "$1" ] && [ -f "$1" ] && [ -r "$1" ] && o="$(jq -sc 'def n: if type == "number" then . else null end;
+    if length == 1 and (.[0] | type) == "object" then .[0] | {model: ([(.modelUsage // {}) | to_entries[]] | max_by(.value.costUSD // 0) | .key?),
+      usd: (.total_cost_usd | n), in: (.usage.input_tokens | n), out: (.usage.output_tokens | n),
+      cr: (.usage.cache_read_input_tokens | n), cw: (.usage.cache_creation_input_tokens | n), turns: (.num_turns | n)} else null end' "$1" 2>/dev/null)"
+  printf '%s' "${o:-null}"
+}
+hash256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -d' ' -f1; }
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+th="$(tget head)" tb="$(tget base)" tw="$(tget worktree)" be="$(tget blind_envelope)" le="$(tget lead_envelope)"
+NOCTX='{"files":null,"added":null,"deleted":null}' CTX=""
+if [[ "$th" =~ ^[0-9a-f]{7,40}$ && "$tb" =~ ^[0-9a-f]{7,40}$ ]] && [ -d "$tw" ]; then
+  CTX="$(git -C "$tw" diff --numstat "$tb...$th" 2>/dev/null \
+    | awk '{ f++; if ($1 ~ /^[0-9]+$/) a += $1; if ($2 ~ /^[0-9]+$/) d += $2 } END { printf "{\"files\":%d,\"added\":%d,\"deleted\":%d}", f, a, d }')" || CTX=""
+fi
+H="" prompts=() p="" all=1
+while IFS= read -r p; do prompts+=("$p"); done < <(jq -r '.prompts | if type == "array" then .[] | strings else empty end' <<<"$TEL")
+for p in ${prompts[@]+"${prompts[@]}"}; do [ -f "$p" ] && [ -r "$p" ] || all=0; done
+[ "${#prompts[@]}" -eq 0 ] || [ "$all" -eq 0 ] || H="$(cat "${prompts[@]}" | hash256)"
+[[ "$H" =~ ^[0-9a-f]{64}$ ]] || H=""
+J=()
+while IFS= read -r p; do J+=("$p"); done < <(jq -rcn --argjson t "$TEL" --argjson ctx "${CTX:-$NOCTX}" --argjson be "$(envelope "$be")" --argjson le "$(envelope "$le")" \
+  --arg rd "$(sed -n '1{s/\r$//;p;}' "$HERE/../.claude-plugin/release" 2>/dev/null)" --arg h "$H" --argjson tj "$(date +%s)" \
+  --argjson lc "$(num "$lc")" --argjson pc "$(num "$pc")" --argjson lw "$(num "$lw")" --argjson pw "$(num "$pw")" \
+  --argjson ln "$([ -f "$le" ] && echo true || echo false)" --argjson bn "$([ -f "$be" ] && echo true || echo false)" '
+  def sha: if type == "string" and test("^[0-9a-f]{7,40}$") then . else null end;
+  def int: if type == "number" then . else null end;
+  def rel: if type == "string" and test("^[0-9A-Za-z.+-]+$") then . else null end;
+  def model: if type == "string" and test("^[A-Za-z0-9._:\\[\\]-]+$") then . else null end;
+  def one($s): . as $v | if type == "string" and any($s[]; . == $v) then $v else null end;
+  def use($e; $named; $c; $w): if ($named | not) and $c == null and $w == null then null
+    else {usd: (if $named then $e.usd else $c end), in: $e.in, out: $e.out, cr: $e.cr, cw: $e.cw, turns: $e.turns, s: $w} end;
+  {rel: {dev_pipeline: ($rd | rel), review_toolkit: ($t.rel_review_toolkit | rel)}, h: (if $h == "" then null else $h end),
+   head: ($t.head | sha), base: ($t.base | sha), t0: ($t.t0 | int), tr: ($t.tr | int), tj: $tj, mode: ($t.mode | one(["interactive", "headless"])),
+   ctx: ({ticket_source: ($t.ticket_source | one(["github", "jira", "none"])), record: ($t.record | if type == "boolean" then . else null end)} + $ctx),
+   m: {lead: (($le.model // $t.lead_model) | model), blind: ($be.model | model)}},
+  {lead: use($le; $ln; $lc; $lw), blind: use($be; $bn; $pc; $pw),
+   blind_status: ($t.blind_status | one(["ok", "tree", "ticket", "diff", "prompt", "timeout", "no-verdict", "setup", "not-started"]))},
+  {self: ($t.self | if type == "array" then [.[] | strings | select(test("^[a-z_]+$"))] else null end)}
+  | tojson | .[1:-1]')
+[ "${#J[@]}" -eq 3 ] || { echo "verdict-join: the telemetry could not be computed" >&2; exit 2; }
+export J1="${J[0]}" J2="${J[1]}" J3="${J[2]}"
 
 # shellcheck disable=SC2016  # an awk program, not shell
-awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v ticket="$ticket" -v fmt="$fmt" -v lc="$(num "$lc")" -v pc="$(num "$pc")" -v lw="$(num "$lw")" -v pw="$(num "$pw")" '
+awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
   # LOCKSTEP-BEGIN verdict-join-loc
   # the first path:line in s: an extensionless path (Makefile:12) counts; a URL host:port, a bare id (B1:2) or a time does not.
   # A segment may hold a balanced [..], [[..]] or (..) group without a slash (app/[id]/page.tsx), so [x](a.ts:1) yields a.ts:1
@@ -115,9 +173,18 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v ticket="$ticket" 
     return c
   }
   function postedas(i) { if (i <= np) return pmatch[i] ? "" : newid[i]; return qnewid[i - np] }
-  function addl(c, lab, t) { nl++; lcls[nl] = c; llab[nl] = lab; lloc[nl] = loc(t); lfull[nl] = t; cur = nl; return nl }
+  function fate(i,   p) {
+    p = postedas(i); if (p != "") return p
+    if (i <= np) return pmatch[i] ? (pabs[i] ? "absorbed" : "paired") : "dropped-unchanged"
+    return qfate[i - np]
+  }
+  function dim(t,   d) {
+    if (fmt != "report" || !match(t, /^\[[A-Za-z0-9 _.\/-]+\] /)) return ""
+    d = tolower(substr(t, 2, RLENGTH - 3)); gsub(/ /, "-", d)
+    return index(" " DIMS " ", " " d " ") ? d : "other"
+  }
+  function addl(c, lab, t) { nl++; lcls[nl] = c; llab[nl] = lab; lloc[nl] = loc(t); lcat[nl] = dim(t); return nl }
   function dismissed(t,   p) { p = index(t, DASH); return t ~ /^(Dismissed|Suppressed)\./ || (p && substr(t, p + DL) ~ /^(Dismissed|Suppressed)\./) }
-  function word(c) { return c == "b" ? "blocker" : c == "n" ? "note" : "dismissed" }
   function row(j, i,   k) {
     k = (j ? lcls[j] : "0") "_" (i ? pcl[i] : "0"); m[k]++
     nr++; rj[nr] = j; ri[nr] = i; rkey[nr] = rk[k] * 1000000 + j * 1000 + i
@@ -129,7 +196,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v ticket="$ticket" 
     pt = np + nq
     for (b = 1; b <= nb; b++) if (bagreed[b]) {
       i = 0
-      for (k = 1; k <= np; k++) if (pmatch[k] == b) { puse[k] = 1; if (!i) i = k; else merged++ }
+      for (k = 1; k <= np; k++) if (pmatch[k] == b) { puse[k] = 1; if (!i) i = k; else pabs[k] = 1 }
       luse[lj[b]] = 1; row(lj[b], i)
     }
     for (k = 1; k <= np; k++) if (pmatch[k]) puse[k] = 1
@@ -143,49 +210,50 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v ticket="$ticket" 
       if (!bj) break
       luse[bj] = 1; puse[bi] = 1; row(bj, bi)
     }
-    for (j = 1; j <= nl; j++) if (!luse[j]) { if (lcls[j] == "d") m["d_0"]++; else row(j, 0) }
+    for (j = 1; j <= nl; j++) if (!luse[j] && lcls[j] != "d") row(j, 0)
     for (i = 1; i <= pt; i++) if (!puse[i]) row(0, i)
     for (j = 1; j <= nr; j++) so[j] = j
     for (j = 2; j <= nr; j++) for (i = j; i > 1 && rkey[so[i - 1]] > rkey[so[i]]; i--) { k = so[i]; so[i] = so[i - 1]; so[i - 1] = k }
   }
-  function mv(k) { return pf == "" ? "null" : m[k] + 0 }
-  # loc() keeps only JSON-safe characters, and an id is [BNH]<n>, "?" or empty, so no value here needs escaping
+  # loc() keeps only JSON-safe characters, an id is [BNH]<n>, "?" or empty, and a category or fate is a fixed word or
+  # an id, so no value here needs escaping
   function q(s) { return s == "" || s == "?" ? "null" : "\"" s "\"" }
-  function fent(src, id, c, l, pr, pa,   p) {
+  function fent(src, id, c, l, pr, ds, cat, fa,   p) {
     p = l; sub(/:[0-9]+$/, "", p)
-    nfl++; fl[nfl] = "{\"src\":\"" src "\",\"id\":" q(id) ",\"class\":\"" word(c) "\",\"path\":" q(p) ",\"line\":" (l == "" ? "null" : lineof(l)) ",\"pair\":" (pr ? pr : "null") (pa == "" ? "" : ",\"posted_as\":\"" pa "\"") "}"
+    nfl++; fl[nfl] = "{\"src\":\"" src "\",\"id\":" q(id) ",\"class\":\"" c "\",\"category\":" q(cat) ",\"path\":" q(p) ",\"line\":" (l == "" ? "null" : lineof(l)) \
+      ",\"pair\":" (pr ? pr : "null") ",\"distance\":" (ds < 0 ? "null" : ds) ",\"fate\":" q(fa) "}"
   }
-  function lent(j, pr) { fent("lane", llab[j], lcls[j], lloc[j], pr, "") }
-  function bent(i, pr) { fent("blind", plab[i], pcl[i], plc[i], pr, postedas(i)) }
+  function lent(j, pr, ds) { fent("lead", llab[j], lcls[j], lloc[j], pr, ds, lcat[j], "") }
+  function bent(i, pr, ds) { fent("blind", plab[i], pcl[i], plc[i], pr, ds, "", fate(i)) }
   function flist(   r, x, j, i, k, pr, s) {
-    if (pf == "") for (j = 1; j <= nl; j++) lent(j, 0)
+    if (pf == "") for (j = 1; j <= nl; j++) lent(j, 0, -1)
+    for (r = 1; r <= nr; r++) { x = so[r]; if (rj[x] && ri[x]) { rpr[x] = ++npair; lpair[rj[x]] = npair } }
     for (r = 1; r <= nr; r++) {
-      x = so[r]; j = rj[x]; i = ri[x]; pr = (j && i) ? ++npair : 0
-      if (j) lent(j, pr)
-      if (i && i <= np && pmatch[i]) { for (k = 1; k <= np; k++) if (pmatch[k] == pmatch[i]) bent(k, pr) }
-      else if (i) bent(i, pr)
+      x = so[r]; j = rj[x]; i = ri[x]; pr = rpr[x] + 0
+      if (j) lent(j, pr, pr ? dist(lloc[j], plc[i]) : -1)
+      if (i && i <= np && pmatch[i]) { for (k = 1; k <= np; k++) if (pmatch[k] == pmatch[i]) bent(k, pr, pr ? dist(lloc[j], plc[k]) : -1) }
+      # a note near a lane finding that another blind finding took still shares the pair of that lane finding
+      else if (i && !pr && i > np && qlead[i - np]) { j = qlead[i - np]; bent(i, lpair[j], dist(lloc[j], plc[i])) }
+      else if (i) bent(i, pr, pr ? dist(lloc[j], plc[i]) : -1)
     }
-    if (pf != "") for (j = 1; j <= nl; j++) if (!luse[j] && lcls[j] == "d") lent(j, 0)
+    if (pf != "") for (j = 1; j <= nl; j++) if (!luse[j] && lcls[j] == "d") lent(j, 0, -1)
     for (k = 1; k <= nfl && k <= 150; k++) s = s (k > 1 ? "," : "") fl[k]
     return s
   }
-  function machine(   j, a, dd, la, pa, lv, rv, lnotes, ldis, cites, fs) {
+  function machine(   a, dd, la, pa, lv, rv, fs) {
     if (pf != "") pair2()
     fs = flist()
-    for (j = 1; j <= nl; j++) { if (lcls[j] == "n") lnotes++; if (lcls[j] == "d") ldis++; if (tolower(lfull[j]) ~ /(plain|blind) review/) cites++ }
     a = m["b_b"] + m["n_n"]; dd = m["n_b"] + m["d_b"] + m["b_n"] + m["d_n"]; la = m["b_0"] + m["n_0"]; pa = m["0_b"] + m["0_n"]
     print ""
     if (pf == "") print "lane vs blind: the blind review did not return"
     else print "lane vs blind: " a + 0 " agreed, " dd + 0 " rated differently, " la + 0 " lane alone, " pa + 0 " blind alone" (flip ? "; blind flipped the verdict" : "")
     rv = substr(line[1], 10); lv = rv ~ /^(approve|needs-work)$/ ? rv : ""
-    printf "<!-- plain-vs-lane: {\"lane_blockers\":%d,\"plain_blockers\":%d,\"agreed\":%d,\"lane_only\":%d,\"plain_only\":%d,\"plain_notes_dropped\":%d,\"plain_unchanged_dropped\":%s,\"flipped\":%s,\"plain_returned\":%s,\"lane_cost_usd\":%s,\"plain_cost_usd\":%s,\"lane_wall_s\":%s,\"plain_wall_s\":%s,\"ticket\":%s", nb, np, na, nb - na, nadd + naddn, ndrop, (chg ? nunch + 0 : "null"), (flip ? "true" : "false"), (pf == "" ? "false" : "true"), lc, pc, lw, pw, (ticket == "true" ? "true" : "false")
-    printf ",\"v\":4,\"format\":\"%s\",\"lane_verdict\":%s,\"plain_verdict\":%s,\"lane_notes\":%d,\"lane_dismissed\":%d,\"lane_cites_plain\":%d,\"plain_merged\":%s", fmt, (lv == "" ? "null" : "\"" lv "\""), (pv == "" ? "null" : "\"" pv "\""), lnotes, ldis, cites, (pf == "" ? "null" : merged + 0)
-    printf ",\"m_b_b\":%s,\"m_b_n\":%s,\"m_b_0\":%s,\"m_n_b\":%s,\"m_n_n\":%s,\"m_n_0\":%s,\"m_d_b\":%s,\"m_d_n\":%s,\"m_d_0\":%s,\"m_0_b\":%s,\"m_0_n\":%s", mv("b_b"), mv("b_n"), mv("b_0"), mv("n_b"), mv("n_n"), mv("n_0"), mv("d_b"), mv("d_n"), mv("d_0"), mv("0_b"), mv("0_n")
-    printf ",\"findings\":[%s],\"findings_omitted\":%d,\"other_comments\":%s} -->\n", fs, (nfl > 150 ? nfl - 150 : 0), ENVIRON["OC"]
+    printf "<!-- plain-vs-lane: {\"v\":5,\"tool\":\"%s\",%s,\"vd\":{\"lead\":%s,\"blind\":%s},%s,\"f\":[%s],\"cut\":%d,%s} -->\n", fmt, ENVIRON["J1"], q(lv), q(pv), ENVIRON["J2"], fs, (nfl > 150 ? nfl - 150 : 0), ENVIRON["J3"]
   }
   function alone() { print ""; print "Joined review: " why ", so this " (fmt == "report" ? "report is review-lead alone." : "verdict is the lane review alone.") }
   BEGIN {
     DASH = " — "; DL = length(DASH)
+    DIMS = "security performance maintainability complexity test-coverage database pipeline accessibility test-mutation design-fidelity completeness"
     if (chg) while ((getline l < cf) > 0) {
       sub(/\r$/, "", l)
       if (!match(l, /:[0-9]+-[0-9]+$/)) continue
@@ -196,7 +264,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v ticket="$ticket" 
       if (pv == "" && match(l, /^verdict: (approve|needs-work)[ \t]*$/)) { pv = substr(l, 10); sub(/[ \t]+$/, "", pv) }
       if (l ~ /^## /) { psec = l; inb = 0; continue }
       if (psec !~ /^## Findings[ \t]*$/) continue
-      if (l ~ /^- \[note\] ([BNH][0-9]+ )?([^ ]+ — )?ticket-unavailable([^A-Za-z0-9_-]|$)/) { ticket = "false"; inb = 0; continue }
+      if (l ~ /^- \[note\] ([BNH][0-9]+ )?([^ ]+ — )?ticket-unavailable([^A-Za-z0-9_-]|$)/) { inb = 0; continue }
       if (l ~ /^- \[note\] /) {
         nq++; t = l; sub(/^- \[note\] /, "", t); qid[nq] = "?"
         if (match(t, /^[BNH][0-9]+ /)) { qid[nq] = substr(t, 1, RLENGTH - 1); t = substr(t, RLENGTH + 1) }
@@ -218,8 +286,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v ticket="$ticket" 
     }
   }
   { sub(/\r$/, ""); line[++n] = $0
-    if ($0 ~ /^## /) { sec = $0; sub(/[ \t]+$/, "", sec); cur = 0 }
-    else if (cur && $0 ~ /^[ \t]+[^ \t]/) lfull[cur] = lfull[cur] " " $0
+    if ($0 ~ /^## /) { sec = $0; sub(/[ \t]+$/, "", sec) }
     else if (sec == "## Findings" && match($0, /^- \[blocker\] B[0-9]+ /)) {
       r = RLENGTH; nb++; bline[nb] = n; bid[nb] = substr($0, 13, r - 13)
       id = substr($0, 14, r - 14) + 0; if (id > maxb) maxb = id
@@ -230,18 +297,17 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v ticket="$ticket" 
       if (lab ~ /^N/ && substr(lab, 2) + 0 > maxn) maxn = substr(lab, 2) + 0
       addl(dismissed(t) ? "d" : "n", lab, t)
     }
-    else if (sec == "## Notes" && match($0, /^(- )?[^ \t]+/) && (nsl = loc(substr($0, RSTART, RLENGTH))) != "" && (index(substr($0, RLENGTH + 1), "\"") || index(substr($0, RLENGTH + 1), "“"))) { cur = 0; ns++; nsite[ns] = nsl }
-    else cur = 0
+    else if (sec == "## Notes" && match($0, /^(- )?[^ \t]+/) && (nsl = loc(substr($0, RSTART, RLENGTH))) != "" && (index(substr($0, RLENGTH + 1), "\"") || index(substr($0, RLENGTH + 1), "“"))) { ns++; nsite[ns] = nsl }
   }
   END {
-    for (k = 1; k <= np; k++) for (b = 1; b <= nb; b++) if (near(ploc[k], bloc[b])) { pmatch[k] = b; agreed[bline[b]] = 1; if (!bagreed[b]) na++; bagreed[b] = 1; break }
-    for (k = 1; k <= np; k++) if (!pmatch[k]) { if (!onchanged(ploc[k])) { nunch++; continue }; nadd++; newid[k] = "B" (maxb + nadd) }
+    for (k = 1; k <= np; k++) for (b = 1; b <= nb; b++) if (near(ploc[k], bloc[b])) { pmatch[k] = b; agreed[bline[b]] = 1; bagreed[b] = 1; break }
+    for (k = 1; k <= np; k++) if (!pmatch[k]) { if (!onchanged(ploc[k])) continue; nadd++; newid[k] = "B" (maxb + nadd) }
     for (k = 1; k <= nq; k++) {
       for (j = 1; j <= nl; j++) if (near(qloc[k], lloc[j])) break
-      if (j <= nl) continue
+      if (j <= nl) { qfate[k] = "paired"; qlead[k] = j; continue }
       for (j = 1; j <= ns; j++) if (near(qloc[k], nsite[j])) break
-      if (j <= ns) ndrop++
-      else if (!onchanged(qloc[k])) nunch++
+      if (j <= ns) qfate[k] = "dropped-notes"
+      else if (!onchanged(qloc[k])) qfate[k] = "dropped-unchanged"
       else { naddn++; qnewid[k] = "N" (maxn + naddn) }
     }
     flip = nadd + naddn > 0 && line[1] == "verdict: approve"

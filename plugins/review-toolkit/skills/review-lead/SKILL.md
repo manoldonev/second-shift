@@ -105,6 +105,8 @@ The Scope Completeness Gate (see Synthesis Rules) is the one exception — its F
    **Use three dots (`origin/<base>...HEAD`), not two.** Three-dot diffs from `merge-base(origin/<base>, HEAD)` — the point this branch was actually cut from — so the diff contains only the branch's own changes. Two-dot compares the two tips, so every commit merged into the base *after* the branch point shows up as a **deletion**, and reviewers report the branch as reverting work it never touched. Fetching first makes this strictly worse: a freshly-fetched `origin/<base>` is as far ahead as it gets. (Observed: two confidently-argued false BLOCKERs on a PR whose base had moved a few merges. `git log <base>..HEAD` can still show the right commit count while the two-dot *diff* is inflated — so a plausible-looking commit list is not evidence the diff is clean.)
 
    Fetch anyway, and diff against the **remote** ref rather than a local `<base>`: three-dot fixes the ahead-base direction, but a *stale local* base can still sit behind the real merge-base. Do NOT use bare `git diff --stat` — it includes uncommitted working-tree edits, which pollute the review when the working directory has unrelated work in progress.
+
+   Then record when the review started, for the join (`<scratch dir>` as "The plain review" defines it): `date +%s > "<scratch dir>/t0"`.
 2. Classify change size for depth routing (see below)
 3. Read 2-3 existing files in the same directory to understand current patterns
 4. Find the committed decision record (see "The committed decision record" below), check for plan/spec awareness (see below) and for an issue number in the invocation (used to dispatch scope-completeness-reviewer)
@@ -417,26 +419,29 @@ bash "$PT/plain-review.sh" run --worktree "$(git rev-parse --show-toplevel)" --b
 
 With no `--out`, the run writes to `out-dir <head sha>` and first clears what an earlier run left there.
 
-**Count the other reviewers' comments (Process step 6).** When the branch has a PR, record how many comments other
-reviewers had on it when your review started. `gh pr view --json number --jq .number` prints its number. When it
-prints none, skip this. Otherwise run:
-
-```bash
-PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" && [ -f "$PT/other-comments.sh" ] && \
-bash "$PT/other-comments.sh" <pr number> "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "<scratch dir>/other-comments.json"
-```
-
-It prints nothing, and it is skipped when the installed dev-pipeline has no such tool. Never open that file: only
-the join block reads it. When a read fails, it writes no file, and the joined report records the count as null.
-
-**Join it (Process step 17).** Wait for the background run to finish. Never end the turn before it does. Write your
-synthesized report to `<scratch dir>/lead-report.md` exactly as you would give it. Then:
+**Join it (Process step 17).** Write your synthesized report to `<scratch dir>/lead-report.md` exactly as you would
+give it, and record when you finished it: `date +%s > "<scratch dir>/tr"`. Then wait for the background run to
+finish. Never end the turn before it does. Then run the block below. In it, `<base>` is the base of Process step 1,
+`<mode>` is `headless` when the session runs headless and `interactive` otherwise, `<model>` is the model id this
+session runs on, `<source>` is `github` for a GitHub issue number, `jira` for a Jira key and `none` for neither, and
+`<record>` is `true` when Process step 4 found a decision record and `false` otherwise:
 
 ```bash
 PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" || exit 1
 O="$(bash "$PT/plain-review.sh" out-dir <head sha>)" || exit 1
 P=""; [ -s "$O/verdict.md" ] && P="$O/verdict.md"
-set --; grep -q '^usage().*--other-comments' "$PT/verdict-join.sh" && set -- --other-comments "<scratch dir>/other-comments.json"
+set --
+if grep -q '^usage().*--telemetry' "$PT/verdict-join.sh"; then
+  jq -n --arg head <head sha> --arg base "$(git rev-parse "origin/<base>")" --arg wt "$(git rev-parse --show-toplevel)" \
+    --arg t0 "$(cat "<scratch dir>/t0" 2>/dev/null)" --arg tr "$(cat "<scratch dir>/tr" 2>/dev/null)" --arg mode <mode> \
+    --arg model "<model>" --arg ts <source> --argjson record <record> --arg be "$O/result.json" --arg bs "$(cat "$O/status" 2>/dev/null)" \
+    --arg rel "$(cat "<skill dir>/../../.claude-plugin/release" 2>/dev/null)" --args \
+    '{head: $head, base: $base, worktree: $wt, t0: (($t0 | tonumber?) // null), tr: (($tr | tonumber?) // null), mode: $mode,
+      lead_model: $model, ticket_source: $ts, record: $record, blind_envelope: $be, lead_envelope: null, rel_review_toolkit: $rel,
+      prompts: $ARGS.positional, blind_status: $bs, self: ["lead_model", "ticket_source", "record", "mode"]}' \
+    "<skill dir>/SKILL.md" "<skill dir>"/../../agents/*.md "<skill dir>/../../workflows/code-review.mjs" "$PT/../skills/run/plain-review.md" \
+    > "<scratch dir>/telemetry.json" && set -- --telemetry "<scratch dir>/telemetry.json"
+fi
 bash "$PT/verdict-join.sh" "<scratch dir>/lead-report.md" "$P" --format report \
   --why "$(cat "$O/why" 2>/dev/null || echo 'the blind review did not return')" \
   --ticket "$(cat "$O/ticket" 2>/dev/null || echo false)" \
@@ -444,8 +449,8 @@ bash "$PT/verdict-join.sh" "<scratch dir>/lead-report.md" "$P" --format report \
   --plain-wall "$(cat "$O/wall" 2>/dev/null)" "$@" > "<scratch dir>/report.md" && cat "<scratch dir>/report.md"
 ```
 
-The `set --` line passes the count only when the installed `verdict-join.sh` names `--other-comments` in its usage
-line: an older one exits on a flag it does not know.
+The `if` passes `--telemetry` only when the installed `verdict-join.sh` names it in its usage line: an older one
+exits on a flag it does not know, so with it the join runs as before, without the file.
 
 `<scratch dir>/report.md` holds the joined report for "Check the format" and "Posting the report". The script joins
 it by the lane's rules: it tags an agreed blocker `[lane+blind]`, adds each plain-only blocker and note as a `[blind]`
@@ -535,7 +540,7 @@ after the offer still gets its moved-on line. Each finding whose site is inside 
 and the review body leaves it out: an inline note goes, and an inline blocker keeps one pointer line. The posted
 review carries no run metadata: one `Reviewed by second-shift review-lead (v<release>).` line replaces the head lines,
 the join's visible lines are left out, and each finding keeps its dimension tag without `[blind]` or `[lane+blind]`.
-The post keeps the hidden machine line as its last line, without the other commenters' logins; it does not render.
+The post keeps the hidden machine line as its last line, with no finding's path or line in it; it does not render.
 `<scratch dir>/report.md` and the terminal keep everything. Give
 everything it printed, as it printed it. On exit 0, the review is posted; its output names the review, the inline
 comments, and a PR that has moved on past the reviewed head. On any other exit, say `The report was not posted:` and the reason the script
