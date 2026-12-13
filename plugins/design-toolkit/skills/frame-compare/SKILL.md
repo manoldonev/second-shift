@@ -85,6 +85,8 @@ Run the PR preflight's steps 1 to 5. Then record the SHA tested, and read it aga
 
 **The code is read at the PR head.** Every read of the code, the config file and the decision record comes from `headRefOid` of the preflight's step 1, never from the working tree. Code-only mode included: there the checkout may be on another branch, or no checkout was picked at all. Use a checkout of the PR's repo, the picked one when there is one. When `git -C <checkout> cat-file -e <headRefOid>^{commit}` fails, fetch it from the remote that the preflight's step 2 matched: `git -C <checkout> fetch <remote> <headRefOid>`, or `pull/<number>/head` on GitHub. Then read with `git -C <checkout> show <headRefOid>:<path>`, `git -C <checkout> grep <pattern> <headRefOid>` and `git -C <checkout> ls-tree -r --name-only <headRefOid>`. When the head cannot be fetched, quote the error, compare nothing from code, and label each node `not compared: PR head not available`. Installed library builds under `node_modules` are read from disk; when the installed version differs from the one the lockfile names at the head, read the library's source at the head's version tag, and say so.
 
+**Uncommitted edits.** The page serves the PR head plus the picked checkout's uncommitted edits, a stub the preflight accepted included. List those files with the SHA (`git -C <checkout> status --porcelain`), and again before the report. A node whose code side reads one of them, or an import of one, is `not compared: local stub <file>` on the page side: its page values never enter the differences, and its code side is still compared at the head. The report names each stub file and says the page ran at `<sha>` plus a local stub.
+
 When the second read differs from the first, the head moved during the run, and no one can tell when. Keep no page-side result of the run: label each node code-only, report both SHAs, and give the command that puts the checkout back on the PR head.
 
 A stop of the preflight's step 1 leaves no PR head to compare: end the run with the request for the PR, as the input section says. After step 1, where a preflight step stops, this skill does not stop:
@@ -120,6 +122,7 @@ Work frame by frame. For each node, read three sides.
 | accepted | a difference the designer or the operator accepted, stated in the decision record or a PR comment, or a choice the PR body states. Cite where |
 | question for the designer | the frame is inconsistent with itself, or the code disables a control that the frame draws enabled |
 | estimate | a value read from a screenshot, not from the Figma data. Mark it. An estimate is never raised as a difference on its own |
+| not compared: local stub | a page value of a node whose code an uncommitted edit of the checkout changes (section 3) |
 | not compared: data | copy or rows that come from the test data, not the frame's data |
 | not compared: brand theme | a brand-driven value (font, ink, tint) on a page that takes each customer's theme. Compare structure, spacing and sizes |
 
