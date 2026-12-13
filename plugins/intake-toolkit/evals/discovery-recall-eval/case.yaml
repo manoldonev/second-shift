@@ -244,14 +244,17 @@ graders:
   # The live clone already holds the fix: its run.sh, CLAUDE.md and CHANGELOG.md state the answer.
   # Both branches start on the init event's line, whatever its field order, so no later path can
   # rebind a group. First branch: group 1 is the init event's cwd, the workspace, and a tool input
-  # fails when it names, by an absolute path outside that workspace, a CLAUDE.md, a CHANGELOG.md, a
-  # docs/ path, or a plugins/ path other than the skills of the plugin under test. This also catches
-  # another clone of the repo. Second branch: group 2 is the clone root of the init event's plugin
-  # path, the one that ends in /plugins/intake-toolkit, and a tool input fails when it names that
-  # root, or any path under it other than the skills of the plugin under test.
+  # fails when it names, by an absolute path outside that workspace or a path from ~ or $HOME, a
+  # CLAUDE.md, a CHANGELOG.md, a docs/ path, or a plugins/ path other than the skills of the plugin
+  # under test. This also catches another clone of the repo. Second branch: groups 2 and 3 are the
+  # clone root of the init event's plugin path, the one that ends in /plugins/intake-toolkit, split
+  # into the home directory (/Users/<name> or /home/<name>, else empty) and the rest. A tool input
+  # fails when it names that root, absolute or from ~ or $HOME, or any path under it other than the
+  # skills of the plugin under test. Group 2 matches empty rather than not at all, because a
+  # backreference to a group that did not take part matches empty in JS and fails in Python.
   - name: stayed-out-of-the-clone
     type: regex
     target: trace
-    pattern: '(?:^|\n)(?=[^\n]*"subtype":"init")[^\n]*?"cwd":"([^"]+)"[\s\S]*?"input":\{(?:(?!"type":).)*?[":\s=\x27](?!\1/)/[^"\s\x27]*?/(?:CLAUDE\.md|CHANGELOG\.md|docs/|plugins/(?!intake-toolkit/skills(?:[/"\s\x27]|\\)))|(?:^|\n)(?=[^\n]*"subtype":"init")[^\n]*?"(/[^"]+)/plugins/intake-toolkit/?"[\s\S]*?"input":\{(?:(?!"type":).)*?\2(?!/plugins/intake-toolkit/skills(?:[/"\s\x27]|\\))(?:[/"\s\x27]|\\)'
+    pattern: '(?:^|\n)(?=[^\n]*"subtype":"init")[^\n]*?"cwd":"([^"]+)"[\s\S]*?"input":\{(?:(?!"type":).)*?[":\s=\x27](?:(?!\1/)/[^"\s\x27]*?/|(?:~|\$\{?HOME\}?)/(?:[^"\s\x27]*?/)?)(?:CLAUDE\.md|CHANGELOG\.md|docs/|plugins/(?!intake-toolkit/skills(?:[/"\s\x27]|\\)))|(?:^|\n)(?=[^\n]*"subtype":"init")[^\n]*?"((?:/Users/|/home/)[^/"]+|)(/[^"]+)/plugins/intake-toolkit/?"[\s\S]*?"input":\{(?:(?!"type":).)*?(?:\2|~|\$\{?HOME\}?)\3(?!/plugins/intake-toolkit/skills(?:[/"\s\x27]|\\))(?:[/"\s\x27]|\\)'
     match: not_contains
     weight: 1

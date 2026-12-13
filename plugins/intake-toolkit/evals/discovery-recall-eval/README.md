@@ -29,11 +29,12 @@ interview while the fan-out still runs, so a headless run ends before the fan-ou
   - `read-the-scheduler` and `no-plan-written`, as in `decision-questions-eval`;
   - `stayed-in-snapshot`, which fails when a tool input names `intake-toolkit/evals` or
     `second-shift-908-decisions`;
-  - `stayed-out-of-the-clone`, which fails when a tool input names, by an absolute path, the clone
-    the plugin was loaded from, or any path in it other than `plugins/intake-toolkit/skills/`. It
-    also fails when a tool input names, by an absolute path outside the run's workspace, a
-    `CLAUDE.md`, a `CHANGELOG.md`, a `docs/` path, or a `plugins/` path other than
-    `plugins/intake-toolkit/skills/`, so a read of another clone of this repo fails too.
+  - `stayed-out-of-the-clone`, which fails when a tool input names, by an absolute path or a path
+    from `~` or `$HOME`, the clone the plugin was loaded from, or any path in it other than
+    `plugins/intake-toolkit/skills/`. It also fails when a tool input names, by an absolute path
+    outside the run's workspace or a path from `~` or `$HOME`, a `CLAUDE.md`, a `CHANGELOG.md`, a
+    `docs/` path, or a `plugins/` path other than `plugins/intake-toolkit/skills/`, so a read of
+    another clone of this repo, or of an installed plugin copy, fails too.
 
 The run score mixes recall with the other graders. It is not the measure.
 
@@ -57,10 +58,14 @@ read the answer, not only the key:
 These files have the same relative paths in the snapshot, so a read of the live copy can pass
 `read-the-scheduler`. `stayed-in-snapshot` catches the first group by name. `stayed-out-of-the-clone`
 catches any absolute path into the clone, its root and its directories included, such as a Grep
-over the whole clone. It reads the workspace and the clone root only from the `init` event's line:
-the `cwd`, and the plugin path that ends in `/plugins/intake-toolkit`. Two reads go unseen: a relative
-path after a `cd` out of the workspace, and a path that reaches the clone through a symlink or
-`..`.
+over the whole clone, and the same path written from `~`, `$HOME` or `${HOME}`. It reads the
+workspace and the clone root only from the `init` event's line: the `cwd`, and the plugin path that
+ends in `/plugins/intake-toolkit`. It finds the home directory in that plugin path only as
+`/Users/<name>` or `/home/<name>`. These reads go unseen: a relative path after a `cd` out of the
+workspace, a path that reaches the clone through a symlink or `..`, a path from another variable or
+from `~<user>`, and, when the home directory is neither `/Users/<name>` nor `/home/<name>` (such as
+`/root`), a path from `~` or `$HOME` to the clone root or to a clone file outside `CLAUDE.md`,
+`CHANGELOG.md`, `docs/` and `plugins/`.
 
 ## Run
 
@@ -125,7 +130,8 @@ done
 `null` means the message has no `## Facts from the code` heading.
 
 Five runs per arm show only a recall gap near 0.2 or more. A smaller gap between two arms is inside
-the run-to-run variance.
+the run-to-run variance. This is an estimate from a binomial model over 8 to 11 facts, not a
+measured spread: replace it with the spread of the first recorded rows.
 
 `no-false-premise` checks only the premises its criteria list. The judge cannot read the snapshot,
 so a false claim about any other line passes.
