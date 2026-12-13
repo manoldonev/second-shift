@@ -177,6 +177,20 @@ else
   grep -qx ready-for-dev "$FAKE_GH/labels" && ! grep -qx in-progress "$FAKE_GH/labels" && ok "(sv14) refused before the claim" || bad "(sv14) labels: $(tr '\n' ' ' < "$FAKE_GH/labels")"
 fi
 
+# (sv15) a check moves the worktree off the head: the run ends env-worktree-diverged before the smoke uses the server
+p="$(base_port)"
+FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture sv15 "- git checkout -q --detach HEAD~1" "$FRAMES"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-worktree-diverged "(sv15) a worktree off the head before the smoke"
+grep -q "is not at the head" <<<"$OUT" && [ ! -e "$(SD)/smoke-1.1.log" ] && ! up "$p" \
+  && ok "(sv15) refused before any smoke, and the server is stopped" || bad "(sv15) $(grep 'terminal:\|smoke:' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
+
+# (sv16) the smoke moves the worktree off the head: the run ends env-worktree-diverged before any review session
+p="$(base_port)"
+FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")" "[ -e $T/sv16/moved ] || { touch $T/sv16/moved; git checkout -q --detach HEAD~1; }")" fixture sv16 "- true" "$FRAMES"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-worktree-diverged "(sv16) a worktree off the head before the review"
+grep -q "smoke: RS-1 rendered" <<<"$OUT" && grep -q "is not at the head" <<<"$OUT" && [ ! -e "$FAKE_GH/prompt-2.txt" ] && ! ls "$FAKE_GH"/pass1-prompt-* >/dev/null 2>&1 \
+  && ok "(sv16) the check before the review refuses after a green smoke, with no review spawned" || bad "(sv16) $(grep 'terminal:\|smoke:' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
+
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
 exit $?

@@ -264,6 +264,14 @@ mkdir -p "$TMP/servers-env-template/api"; echo "PORT=3000" > "$TMP/servers-env-t
 scenario servers-env-template plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "summary:" lock-v1.json config-servers-env.json
 if grep -qF 'design.liveRender.servers' <<< "$LAST_OUT"; then check "an envTemplate on disk adds no env-file WARN" 1
 else check "an envTemplate on disk adds no env-file WARN" 0; fi
+# Run from a linked worktree, doctor reads the envFile in the main checkout, where run.sh reads it.
+git init -q "$TMP/servers-env-main"
+git -C "$TMP/servers-env-main" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
+git -C "$TMP/servers-env-main" worktree add -q "$TMP/servers-env-linked" 2>/dev/null
+mkdir -p "$TMP/servers-env-main/api"; echo "PORT=3000" > "$TMP/servers-env-main/api/.env"
+scenario servers-env-linked plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "summary:" lock-v1.json config-servers-env.json
+if grep -qF 'design.liveRender.servers' <<< "$LAST_OUT"; then check "from a linked worktree, the main checkout's envFile adds no env-file WARN" 1
+else check "from a linked worktree, the main checkout's envFile adds no env-file WARN" 0; fi
 
 # --- consumer CI from the retired verdict-record lane ---------------------------------------
 # An installed evidence workflow / delta guard reads a record the lane no longer writes: one FAIL

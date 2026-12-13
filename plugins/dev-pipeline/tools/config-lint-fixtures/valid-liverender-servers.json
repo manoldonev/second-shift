@@ -18,7 +18,7 @@
       "servers": [
         {
           "name": "api",
-          "start": "../api/start.sh --port {port} --env-file {envFile}",
+          "start": "cd \"$(git rev-parse --path-format=absolute --git-common-dir)/../../api\" && ./start.sh --port {port} --env-file {envFile}",
           "ports": "3000",
           "readyUrl": "http://localhost:{port}/system/status",
           "envFile": "../api/.env",

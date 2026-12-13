@@ -246,6 +246,7 @@ expect_violation invalid-liverender-servers.json "design.liveRender.servers[0].e
 expect_violation invalid-liverender-servers.json "design.liveRender.servers: duplicate name api"
 expect_violation invalid-liverender-servers.json "design.liveRender.servers[1].ports: the range N-M must have N <= M"
 expect_violation invalid-liverender-servers.json "design.liveRender.servers[1]: unknown keys"
+expect_violation invalid-liverender-servers.json "design.liveRender.servers[1].start: takes {envFile}, which needs envFile"
 expect_violation invalid-liverender-servers.json "design.liveRender.servers[2].name: required, a non-empty string"
 expect_no_violation invalid-liverender-servers.json "design.liveRender: unknown keys"
 

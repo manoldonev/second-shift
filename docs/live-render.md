@@ -22,7 +22,7 @@ renders (or that it renders none) — see [Arming](#arming-per-ticket) below.
     "servers": [                                                                   // optional: servers the run starts
       {
         "name": "api",
-        "start": "../api/start.sh --port {port} --env-file {envFile}",
+        "start": "cd \"$(git rev-parse --path-format=absolute --git-common-dir)/../../api\" && ./start.sh --port {port} --env-file {envFile}",  // runs in the ticket worktree
         "ports": "3000",                                                           // one port N, or a range N-M
         "readyUrl": "http://localhost:{port}/system/status",
         "envFile": "../api/.env",                                                  // optional, main-checkout-relative
@@ -98,12 +98,17 @@ run, before the first build, and keeps it up through every build, smoke and revi
   `start` becomes that absolute path, shell-quoted. Before the claim, a missing `envFile` is copied
   from `envTemplate`; with neither on disk the run ends `env-not-ready`. An existing file is never
   overwritten. `/second-shift:doctor` warns about a missing `envFile` with no template to copy.
-- **Start.** `start` runs in the ticket worktree, as the leader of its own process group. It
-  prepares any sibling checkout itself: install, build, pick the ref. What it leaves on disk is
-  yours to clean up. Its output goes to `<state>/server-<name>.log`.
+- **Start.** `start` runs in the ticket worktree, as the leader of its own process group, so a
+  relative path in it resolves against the worktree, not the main checkout. The worktree sits at
+  `<parent>/<repo>-worktrees/<issue>`, so `../api` does not reach a sibling checkout. Reach it
+  through the main checkout, as the example does: `git rev-parse --path-format=absolute
+  --git-common-dir` prints `<main checkout>/.git`, and `/../..` from there is its parent. The
+  command prepares any sibling checkout itself: install, build, pick the ref. What it leaves on
+  disk is yours to clean up. Its output goes to `<state>/server-<name>.log`.
 - **Ready.** The run polls `readyUrl` until it answers 2xx or 3xx, within `run.laneTimeoutSeconds`.
 - **Ownership.** After the start, before the smoke and before each review, each server's port must
-  be held by the process group the run started.
+  be held by the process group the run started. At the same two points the ticket worktree must be
+  at the PR head; a worktree off it ends the run as `env-worktree-diverged`.
 - **Failure.** A start command that exits early, a `readyUrl` not ready in time, no free port, or a
   listener outside the group ends the run as `env-not-ready` (exit 2, no round spent), naming the
   server and its log. The servers already started are stopped first.

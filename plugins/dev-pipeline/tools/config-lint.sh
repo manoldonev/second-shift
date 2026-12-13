@@ -346,6 +346,7 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
                   + err(((.ports | type) == "string") and (.ports | test("^[0-9]+-[0-9]+$")) and ((.ports | split("-") | map(tonumber)) as $r | $r[0] > $r[1]); $p + ".ports: the range N-M must have N <= M")
                   + ([("start","readyUrl") as $k | select((.[$k] | type) == "string" and .[$k] != "" and (.[$k] | contains("{port}") | not)) | $p + "." + $k + ": must take {port}"])
                   + err((.envTemplate != null) and (.envFile == null); $p + ".envTemplate: needs envFile")
+                  + err(((.start | type) == "string") and (.start | contains("{envFile}")) and (.envFile == null); $p + ".start: takes {envFile}, which needs envFile")
                   end) | add // [])
             end)
         ))

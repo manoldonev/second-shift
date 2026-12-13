@@ -1161,8 +1161,10 @@ servers_start() { # each server on the first free port of its range, ready withi
     say "server $n: ready on port $port, process group $pid"
   done <<<"$SERVERS"
 }
-servers_check() { # before the smoke and each review: each started server's port is still held by its group
+servers_check() { # before the smoke and each review: the worktree is at the head, and each started server's port is still held by its group
   local g port n log
+  [ -n "$SERVER_PORTS" ] || return 0
+  [ "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" = "$HEAD_SHA" ] || terminal env-worktree-diverged "$WT is not at the head $HEAD_SHA, which the started servers must render"
   while IFS=$'\t' read -r g port n log; do
     [ -n "$g" ] || continue
     server_held "$g" "$port" || terminal env-not-ready "server $n: $HELD_WHY — its log is $log"

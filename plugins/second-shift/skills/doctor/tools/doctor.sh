@@ -513,11 +513,17 @@ else
     bad "config: paths.pipelineStateDir was removed — the intake receipt and the run logs always live in .claude/pipeline-state. Fix: delete it (docs/migrations/v2-to-v3.md)"
   fi
   # --- 7.2 the servers' env files on this machine ------------------------------------
-  # A WARN: only a ticket with design frames starts the servers, and the run copies a missing envFile from its envTemplate
+  # A WARN: only a ticket with design frames starts the servers, and the run copies a missing envFile from its envTemplate.
+  # Both paths resolve against the main checkout, as run.sh resolves them, also when doctor runs in a linked worktree
+  MAIN_ROOT="$ROOT"
+  if common="$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null)"; then
+    case "$common" in /*) : ;; *) common="$ROOT/$common" ;; esac
+    MAIN_ROOT="$(cd "$common/.." 2>/dev/null && pwd)" || MAIN_ROOT="$ROOT"
+  fi
   while IFS=$'\t' read -r sname ef et; do
-    [[ -n "$ef" && ! -f "$ROOT/$ef" ]] || continue
-    [[ -n "$et" && -f "$ROOT/$et" ]] && continue
-    warn "config: design.liveRender.servers \"$sname\": its envFile $ef is missing on this machine, and there is no envTemplate${et:+ at $et} to copy — /dev-pipeline:run refuses a ticket with design frames as env-not-ready until it exists. Fix: create $ROOT/$ef"
+    [[ -n "$ef" && ! -f "$MAIN_ROOT/$ef" ]] || continue
+    [[ -n "$et" && -f "$MAIN_ROOT/$et" ]] && continue
+    warn "config: design.liveRender.servers \"$sname\": its envFile $ef is missing on this machine, and there is no envTemplate${et:+ at $et} to copy — /dev-pipeline:run refuses a ticket with design frames as env-not-ready until it exists. Fix: create $MAIN_ROOT/$ef"
   done < <(jq -r '.design.liveRender.servers[]? | objects | [(.name // "" | tostring), (.envFile // "" | tostring), (.envTemplate // "" | tostring)] | @tsv' "$CONF" 2>/dev/null)
 
   DP_PATH="$(jq -r --arg id "dev-pipeline@$MKT" --arg root "$ROOT" \

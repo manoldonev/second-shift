@@ -233,7 +233,7 @@
                 "required": ["name", "start", "ports", "readyUrl"],
                 "properties": {
                   "name": { "type": "string", "minLength": 1, "description": "Unique among the servers. Names the server's log, <state>/server-<name>.log." },
-                  "start": { "type": "string", "description": "Start command, run in the ticket worktree. Takes {port}, and {envFile} when envFile is set. The run shell-quotes the {envFile} path itself, so write {envFile} bare, never inside quotes. It prepares any sibling checkout itself; what it leaves on disk is the consumer's to clean up." },
+                  "start": { "type": "string", "description": "Start command, run in the ticket worktree, so its relative paths resolve against the worktree, not the main checkout; reach a sibling checkout through $(git rev-parse --path-format=absolute --git-common-dir)/../../<sibling>. Takes {port}, and {envFile} when envFile is set. The run shell-quotes the {envFile} path itself, so write {envFile} bare, never inside quotes. It prepares any sibling checkout itself; what it leaves on disk is the consumer's to clean up." },
                   "ports": { "type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "description": "One port N, or a range N-M. The run picks the first port with no listener." },
                   "readyUrl": { "type": "string", "description": "URL with {port}, curl-polled until it answers 2xx or 3xx." },
                   "envFile": { "type": "string", "description": "Optional env file, relative to the main checkout, substituted for {envFile}. Missing before the claim: copied from envTemplate, else the run ends env-not-ready. An existing file is never overwritten." },

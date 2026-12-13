@@ -24,7 +24,7 @@
         },
         {
           "name": "api",
-          "start": "yarn dev --port {port}",
+          "start": "yarn dev --port {port} --env-file {envFile}",
           "ports": "5175-5173",
           "readyUrl": "http://localhost:{port}/",
           "port": 5173
