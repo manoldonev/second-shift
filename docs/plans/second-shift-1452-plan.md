@@ -8,7 +8,8 @@ Every AC is exempt: the change is skill prose, and PM-1 measures it after the me
 
 ## 2. Shakedown
 
-- [ ] 2.1 Add the served-module head check beside the stale-server row (plugins/review-toolkit/skills/shakedown/SKILL.md)
+- [ ] 2.1 Add the served-module head check beside the stale-server row (plugins/review-toolkit/skills/pr-preflight/SKILL.md)
+- [ ] 2.2 Move shakedown's preflight steps into a shared `pr-preflight` skill that shakedown and frame-compare load by name (plugins/review-toolkit/skills/pr-preflight/SKILL.md, plugins/review-toolkit/skills/shakedown/SKILL.md, plugins/design-toolkit/skills/frame-compare/SKILL.md)
 
 ## 3. Docs that name readers
 
