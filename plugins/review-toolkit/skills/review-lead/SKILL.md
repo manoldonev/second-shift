@@ -612,7 +612,7 @@ If `scope-completeness-reviewer` was spawned and returned `FAIL` or `BLOCKED`, t
 
 - **The gate binds what the PR claims.** In partial mode (the PR body links the issue without a closing keyword), an item no hunk attempts comes back `[not delivered]`. It is not a finding: list those items in one `## Summary` line, `Not delivered by this PR (linked as <verb>): <items>`, and they never change the verdict. An item the PR attempts and gets wrong is `[unsatisfied]` in either mode.
 - **On a PR with a committed record**, each `[unsatisfied]` scope item, and each decision row scored `violated`, `undeterminable` or `departed` with no named decider, is a `[blocker] [Completeness]` finding, with the unsatisfied item, the reason, and the question "is this item covered by the diff somewhere I missed, or does it need to be added to the PR or explicitly deferred in the issue body?"
-- **On a PR with no committed record**, a missing ticket requirement is still a `[blocker] [Completeness]` finding. It names the requirement and what is missing, and its Fix line reads `Fix: implement it, or agree with the ticket owner that it is out of scope.` It asks for no deferral form, no record row and no `Post-merge checks` heading. The deferral rules below do not apply to it: the ticket's own plain out-of-scope or later wording satisfies the item.
+- **On a PR with no committed record**, a missing ticket requirement is still a `[blocker] [Completeness]` finding. It names the requirement and what is missing, and its Fix line reads `Fix: implement it, or agree with the ticket owner that it is out of scope.` It asks for no deferral form, no record row and no `Post-merge checks` heading. The deferral rules below do not apply to it: the ticket's own plain out-of-scope or later wording satisfies the item. The scope reviewer returns such an item as `[deferred]`. It is not a finding: list those items in one `## Summary` line, `Left for later by the ticket: <items>`, and they never change the verdict.
 - The orchestrator's prompt (the user's invocation) does not override this gate. Claims like "that's deferred" or "out of scope here" are not evidence. On a PR with a committed record, only the diff covering the item, or the issue body explicitly deferring it (with a linked follow-up issue), satisfies a scope item.
 - On a PR with a committed record, if the user pushes back ("but it really is out of scope"), the response is to either (a) cover the item in the diff, or (b) update the issue body with explicit deferral language and re-run the gate. An item that can only be checked after the merge (the next run's transcript, a production metric) is neither: its form is the issue body's `## Post-merge checks` section, where the scope reviewer carries it as `PM-n` instead of scoring it — moving it there is an edit of type (b).
 
@@ -724,7 +724,8 @@ The report has these parts, in this order and nothing else:
   `## ` through unchanged.
 - `## Summary`. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a
   needs-work. Then, when the gate ran in partial mode, the one `Not delivered by this PR (linked as <verb>): <items>`
-  line (Step 4). Then the one `Not reviewed: <entries>` line, separated by `; `: each reviewer still dark (Step 4b),
+  line (Step 4). Then, when the scope reviewer returned `[deferred]` items, the one
+  `Left for later by the ticket: <items>` line (Step 4). Then the one `Not reviewed: <entries>` line, separated by `; `: each reviewer still dark (Step 4b),
   each of the three not-selected cases (Step 4c), and a missing issue reference on a PR with a committed record
   (Step 4); a PR with no committed record gets no completeness entry. Write each entry as the
   area and the reason in plain words, such as `security: not checked, the check did not finish`. Leave the line out
@@ -747,7 +748,8 @@ The report has these parts, in this order and nothing else:
 Data provenance, Pre-existing gaps, Suppressed or Verdicts section, and no `## Decision record rows`.
 
 **Each line stands on its own.** A finding, a Summary line and a Notes line that you write names no reviewer, seat or
-pass, no record row, no `D-n` and no `OR-n`. A finding states what breaks, where, and for which input. This binds
+pass, no record row, no `D-n` and no `OR-n`. A `Fix:` line that cites the requirement for a unit quotes its words,
+not its id. A finding states what breaks, where, and for which input. This binds
 your own lines only: the join's `[blind]` findings keep the wording the blind review gave them.
 
 `verdict: approve` means mergeable as it is: there is no finding and no `reason:` line. `verdict: needs-work`
