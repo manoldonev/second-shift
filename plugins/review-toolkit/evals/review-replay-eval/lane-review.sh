@@ -30,7 +30,7 @@ CONFIG="$WT/.claude/second-shift.config.json"; CONFIG_JSON="$(cat "$CONFIG" 2>/d
 CLAUDE="${REPLAY_CLAUDE_SHIM:?REPLAY_CLAUDE_SHIM is not set}"
 REVIEW_TO="${REPLAY_REVIEW_TIMEOUT:-3600}"; REVIEW_BASH_MS="$(inner_ms "$REVIEW_TO" 120)"
 PASS1_PROMPT_FILE="$SKILL_DIR/pass-1-review.md"; PLAIN_PROMPT_FILE="$SKILL_DIR/plain-review.md"
-RUN_NAME="second-shift run replay-$ISSUE"; REVIEWED_BY="reviewed-by: $RUN_NAME"
+RUN_ID="replay-$ISSUE"; RUN_NAME="second-shift run $RUN_ID"; REVIEWED_BY="reviewed-by: $RUN_NAME"
 WATCH_UNSET=(); COST=0; UNPRICED=""; CHILD=""; CHILD_GROUP=0; BOUND_SHA=""; REJECTED=""; RECORD_SOURCE=committed
 PLAIN_PID=""; PASS1_PID=""
 # shellcheck source=/dev/null
