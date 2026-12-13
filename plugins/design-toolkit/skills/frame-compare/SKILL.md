@@ -79,8 +79,9 @@ When the second read differs from the first, the head moved during the run, and 
 
 Without review-toolkit, confirm that the server serves the checkout as it is on disk: the PR head plus its uncommitted edits, for example by fetching a file the PR changed and finding a line the PR added. A dev server that serves files from disk can be at the head although it started before the checkout, so its start time proves nothing. The method is your judgment.
 
-Where a preflight step stops, this skill does not stop:
+A stop of the preflight's step 1 leaves no PR head to compare: end the run with the request for the PR, as the input section says. After step 1, where a preflight step stops, this skill does not stop:
 
+- **The target maps to no checkout:** the preflight's step 3 marks its SHA as not verified, so no page read can show the PR head. Report the target as `SHA not verified`, with the checkout and the command that serve the PR head locally. Then compare from code, labeled code-only.
 - **The app fails a check:** report why the app cannot be used and the one command that fixes it. Then compare from code, labeled code-only.
 - **No app runs:** report the checkout and the command that starts the app, then compare from code, labeled code-only. Do not run the render command.
 
@@ -135,18 +136,19 @@ When no file can be written, show the pair in the chat and say so in the report.
 In the chat. Post nothing anywhere, and write no file outside the scratchpad.
 
 1. **Readiness:** one line per item of section 1, the seat included.
-2. **Head:** the SHA tested and how the session confirmed that the server serves it. For code-only, why, and the command that fixes the app.
-3. **Nodes:**
+2. **Preflight:** every item the PR preflight says to name in preflight, for example the listeners it left out, each URL that does not count or does not answer, a partial file list, each value found in the repo with its file, each missing pointer path, each absent or refused variable, a served-code check it could not make, and each changed `qa-context.md`, pointed file, doc, skill or script with the version used, the change it did not use included. Without review-toolkit, say so here.
+3. **Head:** for each picked checkout or target, the SHA tested and how the session confirmed that the server serves it, or `SHA not verified` for a target that maps to no checkout. For code-only, why, and the command that fixes the app. What the preflight puts under "Not run live" or the run conditions goes here, and each node it affects is code-only in the node table.
+4. **Nodes:**
 
    | Node | Widths (window / frame) | Result | Frame crop | Page crop |
    | --- | --- | --- | --- | --- |
 
    Every node of the inventory has a row: compared, code-only, or `not compared: <why>`.
-4. **Differences:**
+5. **Differences:**
 
    | Node | Property | Frame | Code | Page | Token or component | Result |
    | --- | --- | --- | --- | --- | --- | --- |
 
    One row for each difference, accepted difference, question and estimate.
-5. **Cannot map:** each `cannot map: <name>`.
-6. **Counts:** nodes compared, code-only, not compared, matches, differences, accepted, questions, cannot map.
+6. **Cannot map:** each `cannot map: <name>`.
+7. **Counts:** nodes compared, code-only, not compared, matches, differences, accepted, questions, cannot map.

@@ -9,7 +9,7 @@ This preflight is read-only. A caller loads it by name with the Skill tool: revi
 
 The caller owns three things this file names:
 
-- **A stop.** Each stop below ends with the one command the operator must run. The caller says what follows: shakedown ends the run there, frame-compare compares from code.
+- **A stop.** Each stop below ends with the one command the operator must run. The caller says what follows: shakedown ends the run there. frame-compare ends the run with the request for the PR at a stop of step 1, where no PR head is resolved, and compares from code at a later stop.
 - **The report.** "Name in preflight" means the preflight part of the caller's report. "Not run live", "What I won't test" and the run conditions are lists of that report.
 - **Shakedown's terms.** Its test plan and its boots are cited as shakedown's. A caller that has no test plan and boots nothing skips what is said of them and of the boot checkout.
 
