@@ -1,0 +1,36 @@
+{
+  "configVersion": 3,
+  "tracker": {
+    "type": "github",
+    "branchPrefix": "claude/app-"
+  },
+  "commands": {
+    "app": {
+      "lint": "yarn lint",
+      "test": "yarn test"
+    }
+  },
+  "design": {
+    "provider": "figma",
+    "liveRender": {
+      "command": "yarn render:verify --route {route} --state {state} --out {out}",
+      "smokeCommand": "yarn render:smoke --route {route} --must-show {mustShow}",
+      "servers": [
+        {
+          "name": "api",
+          "start": "cd \"$(git rev-parse --path-format=absolute --git-common-dir)/../../api\" && ./start.sh --port {port} --env-file {envFile}",
+          "port": 3000,
+          "readyUrl": "http://localhost:{port}/system/status",
+          "envFile": "../api/.env",
+          "envTemplate": "../api/.env.example"
+        },
+        {
+          "name": "web",
+          "start": "yarn dev --port {port} --strictPort",
+          "port": 5173,
+          "readyUrl": "http://localhost:{port}/"
+        }
+      ]
+    }
+  }
+}

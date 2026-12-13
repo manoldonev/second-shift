@@ -1,0 +1,14 @@
+{
+  "configVersion": 3,
+  "tracker": { "type": "jira" },
+  "commands": { "app": { "lint": "yarn lint", "test": "yarn test" } },
+  "design": {
+    "provider": "figma",
+    "liveRender": {
+      "command": "yarn render --route {route} --out {out}",
+      "servers": [
+        { "name": "api", "start": "node dist/main --port {port}", "port": 3000, "readyUrl": "http://localhost:{port}/", "envFile": "api/.env", "envTemplate": "api/.env.example" }
+      ]
+    }
+  }
+}

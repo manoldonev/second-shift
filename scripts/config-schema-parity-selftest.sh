@@ -28,7 +28,9 @@ EXCEPTIONS=(
 # (a map key is "app", an array index 0).
 OVERRIDES='{
   "commands.app.testRunners.0.command": "t {file}",
-  "design.liveRender.command": "r {route} {out}"
+  "design.liveRender.command": "r {route} {out}",
+  "design.liveRender.servers.0.start": "s {port}",
+  "design.liveRender.servers.0.readyUrl": "http://localhost:{port}/"
 }'
 
 echo "config-schema parity selftest:"
@@ -59,7 +61,7 @@ jq -c --argjson over "$OVERRIDES" '
   def materialize($chain): reduce $chain[] as $c (.;
       if getpath($c.p) == null then setpath($c.p; minimal($c.s; $c.p)) else . end);
   def known: ["type","properties","additionalProperties","required","items","enum","const","minItems",
-              "minProperties","minLength","minimum","exclusiveMinimum","pattern","format","description",
+              "minProperties","minLength","minimum","maximum","exclusiveMinimum","pattern","format","description",
               "default","title","$schema","$id"];
   def reject($p; $what; $config): {kind: "reject", "label": (name($p) + $what), config: $config};
   def walk($s; $p; $anc; $root):
@@ -82,6 +84,7 @@ jq -c --argjson over "$OVERRIDES" '
       (if $s | has("minProperties") then reject($p; " = {} (minProperties)"; $up | setpath($p; {})) else empty end),
       (if $s | has("minLength") then reject($p; " = \"\" (minLength)"; $up | setpath($p; "")) else empty end),
       (if $s | has("minimum") then reject($p; " = " + ($s.minimum - 1 | tojson) + " (minimum)"; $up | setpath($p; $s.minimum - 1)) else empty end),
+      (if $s | has("maximum") then reject($p; " = " + ($s.maximum + 1 | tojson) + " (maximum)"; $up | setpath($p; $s.maximum + 1)) else empty end),
       (if $s | has("exclusiveMinimum") then reject($p; " = " + ($s.exclusiveMinimum | tojson) + " (exclusiveMinimum)"; $up | setpath($p; $s.exclusiveMinimum)) else empty end),
       (if $s.additionalProperties == false then reject($p; " + unknown key"; $here | setpath($p + ["not-a-key"]; 1)) else empty end),
       (($s.required // [])[] as $r | reject($p; " without " + $r; $here | delpaths([$p + [$r]]))),
