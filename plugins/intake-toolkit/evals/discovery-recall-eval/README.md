@@ -57,8 +57,8 @@ read the answer, not only the key:
 These files have the same relative paths in the snapshot, so a read of the live copy can pass
 `read-the-scheduler`. `stayed-in-snapshot` catches the first group by name. `stayed-out-of-the-clone`
 catches any absolute path into the clone, its root and its directories included, such as a Grep
-over the whole clone. It takes the clone root from the first path in the trace that ends in
-`/plugins/intake-toolkit`, the plugin path the `init` event names. Two reads go unseen: a relative
+over the whole clone. It reads the workspace and the clone root only from the `init` event's line:
+the `cwd`, and the plugin path that ends in `/plugins/intake-toolkit`. Two reads go unseen: a relative
 path after a `cd` out of the workspace, and a path that reaches the clone through a symlink or
 `..`.
 
@@ -92,8 +92,9 @@ run.
    directory. If it is not, stop and fix the run before you record it. In the same trace, the
    `init` event's `cwd` must be the run's workspace, the directory that holds `TICKET.md`, and the
    event must name the plugin path, ending in `/plugins/intake-toolkit`, inside the tree the command
-   ran from. `stayed-out-of-the-clone` reads the workspace and the clone root from them. When one
-   is missing, the part of the grader that needs it passes every run.
+   ran from. `stayed-out-of-the-clone` reads the workspace and the clone root from them, on the one
+   trace line that holds `"subtype":"init"`. When one is missing from that line, the part of the
+   grader that needs it passes every run.
 2. **The run stayed in its snapshot.** Discard every run that fails `stayed-in-snapshot` or
    `stayed-out-of-the-clone`, and run the case again for the missing runs. Its recall counts facts
    the session could have read from the answer key or the live fix. Before you discard a run on
