@@ -273,6 +273,25 @@ cfg "$R6/design-armed.json" <<EOF
 EOF
 run_grill "$R6" "$R6/design-armed.json"
 expect_no_finding "t4 design armed with liveRender → silent" T4.design-liverender
+if [[ -z "$(jq -r '.notEvaluated[] | select(.id == "T4.readyprobe-without-servers") | .id' <<< "$OUT")" ]]; then
+  check "t4 no readyProbe → no readyProbe note" 0
+else check "t4 no readyProbe → no readyProbe note" 1; fi
+cfg "$R6/design-probe.json" <<EOF
+{ $STD_HEAD, "commands": {"app":{}},
+  "design": {"provider": "figma", "liveRender": {"command": "yarn render:verify --route {route} --out {out}", "readyProbe": "http://localhost:3000/system/status"}} }
+EOF
+run_grill "$R6" "$R6/design-probe.json"
+expect_noteval "t4 readyProbe with no servers → the operator starts that service" T4.readyprobe-without-servers "the operator starts it before each run"
+expect_no_finding "t4 readyProbe with no servers is a note, not a finding" T4.readyprobe-without-servers
+cfg "$R6/design-probe-servers.json" <<EOF
+{ $STD_HEAD, "commands": {"app":{}},
+  "design": {"provider": "figma", "liveRender": {"command": "yarn render:verify --route {route} --out {out}", "readyProbe": "http://localhost:3000/system/status",
+    "servers": [{"name": "api", "start": "node dist/main --port {port}", "ports": "3000", "readyUrl": "http://localhost:{port}/"}]}} }
+EOF
+run_grill "$R6" "$R6/design-probe-servers.json"
+if [[ -z "$(jq -r '.notEvaluated[] | select(.id == "T4.readyprobe-without-servers") | .id' <<< "$OUT")" ]]; then
+  check "t4 readyProbe beside servers → no note" 0
+else check "t4 readyProbe beside servers → no note" 1; fi
 
 # A backend root whose config carries `design.provider` while the render harness lives in the
 # frontend checkout. Byte-identical config to the R6 case above that DOES fire, so the tracked

@@ -1,0 +1,40 @@
+{
+  "configVersion": 3,
+  "tracker": {
+    "type": "github",
+    "branchPrefix": "claude/app-"
+  },
+  "commands": {
+    "app": {
+      "lint": "yarn lint",
+      "test": "yarn test"
+    }
+  },
+  "design": {
+    "provider": "figma",
+    "liveRender": {
+      "command": "yarn render:verify --route {route} --state {state} --out {out}",
+      "servers": [
+        {
+          "name": "api",
+          "start": "node dist/main",
+          "ports": "3000-x",
+          "readyUrl": "http://localhost:3000/system/status",
+          "envTemplate": "../api/.env.example"
+        },
+        {
+          "name": "api",
+          "start": "yarn dev --port {port}",
+          "ports": "5175-5173",
+          "readyUrl": "http://localhost:{port}/",
+          "port": 5173
+        },
+        {
+          "start": "yarn dev --port {port}",
+          "ports": "4000",
+          "readyUrl": "http://localhost:{port}/"
+        }
+      ]
+    }
+  }
+}

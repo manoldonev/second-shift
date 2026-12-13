@@ -29,6 +29,7 @@ CHECKS=(
   "skills/run/run.sh|.testSupport[]?|commands.<id>.testSupport helper files on the record tree"
   "skills/run/run.sh|design.liveRender|design live-render command"
   "skills/run/run.sh|design.liveRender.smokeCommand|route smoke"
+  "skills/run/run.sh|design.liveRender.servers|the servers a render needs"
   "skills/run/run.sh|run.maxRounds|round cap"
   "skills/run/run.sh|run.checksRedMax|checks-red cap"
   "skills/run/run.sh|run.buildTimeoutSeconds|build session timeout"

@@ -255,6 +255,16 @@ scenario "removed-key: reviewers.default" plugin-list-green.json settings-green.
 scenario "removed-key: paths.pipelineStateDir" plugin-list-green.json settings-green.json marketplace-list-pinned.json 1 \
   "config: paths.pipelineStateDir was removed — the intake receipt and the run logs always live in .claude/pipeline-state. Fix: delete it (docs/migrations/v2-to-v3.md)" lock-v1.json config-pipeline-state-dir.json
 
+# --- a server's env file ---------------------------------------------------------------------
+# A missing envFile with no envTemplate on disk is a WARN that keeps the exit code; with the template present, the run
+# copies it, so doctor says nothing.
+scenario servers-env-missing plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 \
+  "WARN  config: design.liveRender.servers \"api\": its envFile api/.env is missing on this machine, and there is no envTemplate at api/.env.example to copy" lock-v1.json config-servers-env.json
+mkdir -p "$TMP/servers-env-template/api"; echo "PORT=3000" > "$TMP/servers-env-template/api/.env.example"
+scenario servers-env-template plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "summary:" lock-v1.json config-servers-env.json
+if grep -qF 'design.liveRender.servers' <<< "$LAST_OUT"; then check "an envTemplate on disk adds no env-file WARN" 1
+else check "an envTemplate on disk adds no env-file WARN" 0; fi
+
 # --- consumer CI from the retired verdict-record lane ---------------------------------------
 # An installed evidence workflow / delta guard reads a record the lane no longer writes: one FAIL
 # for the set, naming every file. The unclaim pair is current and must stay silent.

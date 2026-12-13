@@ -18,7 +18,17 @@ renders (or that it renders none) — see [Arming](#arming-per-ticket) below.
   "liveRender": {
     "command": "yarn render:verify --route {route} --state {state} --out {out}",  // required
     "smokeCommand": "yarn render:smoke --route {route} --must-show {mustShow} --text-scale {textScale}",   // required once a record declares frames; {textScale} optional
-    "readyProbe": "http://localhost:3000/system/status"                            // optional pre-check URL
+    "readyProbe": "http://localhost:3000/system/status",                           // optional pre-check URL
+    "servers": [                                                                   // optional: servers the run starts
+      {
+        "name": "api",
+        "start": "../api/start.sh --port {port} --env-file {envFile}",
+        "ports": "3000",                                                           // one port N, or a range N-M
+        "readyUrl": "http://localhost:{port}/system/status",
+        "envFile": "../api/.env",                                                  // optional, main-checkout-relative
+        "envTemplate": "../api/.env.example"                                       // optional, needs envFile
+      }
+    ]
   }
 }
 ```
@@ -72,7 +82,41 @@ Both:
 **`readyProbe`** — your harness's external prerequisite, typically a backend health endpoint. When
 set, the scheduler curls it (up to three tries) before rendering; a 2xx or 3xx is ready. Not ready
 ends the run as `env-not-ready` — start the service and re-launch with `--resume` — instead of
-spending a red attempt on an environment the branch cannot fix.
+spending a red attempt on an environment the branch cannot fix. With `readyProbe` and no `servers`,
+the operator starts that service; the onboard grill notes it.
+
+## Servers the run starts
+
+**`servers`** — the services your render needs that your harness does not boot, such as a sibling
+backend. On a ticket whose record has `RS-n` rows, `/dev-pipeline:run` starts each entry once per
+run, before the first build, and keeps it up through every build, smoke and review.
+
+- **Port.** The run picks the first port in `ports` that nothing listens on, and substitutes it for
+  `{port}` in `start` and `readyUrl`. Where your harness calls a fixed port, configure that one
+  port: `"ports": "3000"`. A port someone else holds is never reused and never killed.
+- **Env file.** `envFile` and `envTemplate` resolve against the main checkout. `{envFile}` in
+  `start` becomes that absolute path, shell-quoted. Before the claim, a missing `envFile` is copied
+  from `envTemplate`; with neither on disk the run ends `env-not-ready`. An existing file is never
+  overwritten. `/second-shift:doctor` warns about a missing `envFile` with no template to copy.
+- **Start.** `start` runs in the ticket worktree, as the leader of its own process group. It
+  prepares any sibling checkout itself: install, build, pick the ref. What it leaves on disk is
+  yours to clean up. Its output goes to `<state>/server-<name>.log`.
+- **Ready.** The run polls `readyUrl` until it answers 2xx or 3xx, within `run.laneTimeoutSeconds`.
+- **Ownership.** After the start, before the smoke and before each review, each server's port must
+  be held by the process group the run started.
+- **Failure.** A start command that exits early, a `readyUrl` not ready in time, no free port, or a
+  listener outside the group ends the run as `env-not-ready` (exit 2, no round spent), naming the
+  server and its log. The servers already started are stopped first.
+- **Stop.** The run stops each group (TERM, then KILL after 10 s) at every exit, an interrupt
+  included. It records each group in `.claude/pipeline-state/run-<issue>/servers`. A killed run
+  leaves its servers up; the next launch for the ticket stops them after its claim, but only when
+  the group leader's start time and command still match the record.
+- **Prompts.** The build and review prompts name each server's base URL,
+  `http://localhost:<port>`, and its `readyUrl`.
+- **lsof.** The ownership check reads listeners with `lsof`. Without it the run refuses before the
+  claim as `env-lsof`.
+- **Interactive work.** A `--handoff` run (`/dev-pipeline:build`), `/dev-pipeline:review` and the
+  interactive skills start nothing: there the operator starts the servers.
 
 ## What the smoke does
 
@@ -142,8 +186,9 @@ A worked example: a Vite MIFE mounted in a platform admin shell, backed by a sib
 
 - **Playwright config** with two projects: a `setup` project (auth) and a `render` project
   (`dependencies: ['setup']`, consumes the storage state). `webServer` boots the FE dev server
-  with the local-API env override; the BE is probed, not booted (its lifecycle belongs to the
-  operator — a sibling-relative path breaks inside worktrees).
+  with the local-API env override; the BE is probed, not booted by the harness (a sibling-relative
+  path breaks inside worktrees). Configure it under `servers` to have the run start it, or start it
+  yourself.
 - **Hybrid auth** — the setup project refreshes a Playwright `storageState` file via the real
   signin flow (through the FE dev proxy, using an API `request.newContext()` — no browser page)
   **when credentials are present in env** (`E2E_USERNAME`/`E2E_PASSWORD`); otherwise it consumes

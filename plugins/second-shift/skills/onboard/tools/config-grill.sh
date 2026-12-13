@@ -227,6 +227,11 @@ if [[ -n "$DESIGN_PROVIDER" && -z "$DESIGN_LR" ]]; then
       "Add design.liveRender { command, smokeCommand, readyProbe? } pointing at the repo's render and smoke scripts. Without it a ticket whose record declares design frames stops the run: after every build /dev-pipeline:run renders each declared route and checks it shows its must-show value, and there is nothing here to render with (docs/live-render.md)."
   fi
 fi
+# A readyProbe with no servers: a note, not a finding, since an operator-run service is a valid setup.
+if jq -e '(.design | type) == "object" and (.design.liveRender | type) == "object" and (.design.liveRender.readyProbe != null) and (((.design.liveRender.servers // []) | length) == 0)' "$CONFIG" >/dev/null 2>&1; then
+  add_noteval "T4.readyprobe-without-servers" "design.liveRender.readyProbe" \
+    "readyProbe is set and design.liveRender.servers is not — /dev-pipeline:run probes that service but never starts it, so the operator starts it before each run; to have the run start it, add it under design.liveRender.servers (docs/live-render.md)"
+fi
 
 # --- trigger 5: a declared command that contradicts repo reality --------------------
 # EVERY configured command is inspected: a command that never exits hangs the verify lane,

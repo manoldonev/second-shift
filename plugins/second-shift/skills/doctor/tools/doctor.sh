@@ -512,6 +512,13 @@ else
   if jq -e '(.paths | type) == "object" and (.paths | has("pipelineStateDir"))' "$CONF" >/dev/null 2>&1; then
     bad "config: paths.pipelineStateDir was removed — the intake receipt and the run logs always live in .claude/pipeline-state. Fix: delete it (docs/migrations/v2-to-v3.md)"
   fi
+  # --- 7.2 the servers' env files on this machine ------------------------------------
+  # A WARN: only a ticket with design frames starts the servers, and the run copies a missing envFile from its envTemplate
+  while IFS=$'\t' read -r sname ef et; do
+    [[ -n "$ef" && ! -f "$ROOT/$ef" ]] || continue
+    [[ -n "$et" && -f "$ROOT/$et" ]] && continue
+    warn "config: design.liveRender.servers \"$sname\": its envFile $ef is missing on this machine, and there is no envTemplate${et:+ at $et} to copy — /dev-pipeline:run refuses a ticket with design frames as env-not-ready until it exists. Fix: create $ROOT/$ef"
+  done < <(jq -r '.design.liveRender.servers[]? | objects | [(.name // "" | tostring), (.envFile // "" | tostring), (.envTemplate // "" | tostring)] | @tsv' "$CONF" 2>/dev/null)
 
   DP_PATH="$(jq -r --arg id "dev-pipeline@$MKT" --arg root "$ROOT" \
     "$RESOLVE_RECORD | .installPath // empty" <<< "$PLUGLIST")"

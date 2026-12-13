@@ -28,7 +28,10 @@ EXCEPTIONS=(
 # (a map key is "app", an array index 0).
 OVERRIDES='{
   "commands.app.testRunners.0.command": "t {file}",
-  "design.liveRender.command": "r {route} {out}"
+  "design.liveRender.command": "r {route} {out}",
+  "design.liveRender.servers.0.start": "s {port}",
+  "design.liveRender.servers.0.ports": "3000",
+  "design.liveRender.servers.0.readyUrl": "http://localhost:{port}/"
 }'
 
 echo "config-schema parity selftest:"

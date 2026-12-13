@@ -35,9 +35,11 @@
 #   0 parse      (reads argv only; a usage error exits 2 with nothing written)
 #   1 environment(every config read fails closed under a named slug; nothing written)
 #   2 detach     (re-exec under setsid; the log's last line carries the run's exit code, a forwarded signal's too)
-#   3 preflight  (read-only, fixed order: record, lanes, design, receipt lint, ticket open, model)
+#   3 preflight  (read-only, fixed order: record, lanes, design, receipt lint, ticket open, model, the servers' env files;
+#                 the one write is a missing env file copied from its envTemplate)
 #   4 claim      (the first write: the label swap and the claim marker, or a re-entry)
-#   5 baseline   (worktree on the branch; the record is the branch's first commit, pushed)
+#   5 baseline   (worktree on the branch; the record is the branch's first commit, pushed; on a ticket with design frames,
+#                 the design.liveRender.servers started, each its own process group, stopped at every exit)
 #   6 rounds     (premise; worktree at the pushed head; BUILD; its stop on a pause-and-ask region; in-flight check; one PR;
 #                 conventions; record lint at the head; checks from the first commit; the plan's AC coverage
 #                 (tools/plan-coverage.sh: the record at the first commit, the plan at the head, and
@@ -149,6 +151,7 @@ export GIT_NO_REPLACE_OBJECTS=1
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 COST=0; UNPRICED=""; ROUND=0; ATTEMPT=0; CHECKS_RED=0; CLAIMED=0; PR=""; PR_URL=""; PR_DRAFT=""; HEAD_SHA=""; VERDICT=""; CI=""; FIRST=""; CHILD=""; TRACKER=""
 PRIOR_SHA=""; CHANGED_SET=""; CHANGED_SEEN=""
+SERVER_PGIDS=""   # the process group of each server this run started, stopped at every exit
 BOUND_SHA=""; BOUND_URL=""; BOUND_VERDICT=""   # the latest verdict this launch bound; empty through its first round
 # A tracker comment is public: no local path leaves this machine through one. The worktree becomes
 # <worktree>, a path in the checkout becomes repo-relative, the home directory becomes ~, and any
@@ -161,6 +164,7 @@ public_text() { # public_text <text>
   printf '%s' "$t" | sed -E 's#/(Users|home)/[^/[:space:]]+#~#g'
 }
 terminal() { # terminal <slug> <detail> — rows B1, B21, B22, K9: the run block on the PR whenever one exists, one closing comment when the run claimed
+  [ -z "$SERVER_PGIDS" ] || servers_stop
   say "terminal: $1 — $2"; echo "terminal: $1"
   if [ -n "$PR" ] && [ "${BLOCK_DONE:-0}" -eq 0 ]; then BLOCK_DONE=1; write_run_block "$1"; fi
   if [ "$CLAIMED" -eq 1 ] && [ "$TRACKER" = github ]; then
@@ -248,6 +252,7 @@ RUNTIME_DATA="$(cfg '.paths.runtimeData[]?')"   # one pathspec per line; unset =
 BASE_CFG="$(cfg .baseBranch)"   # the branch the lane forks from and targets; unset = the remote default (resolved in preflight)
 RENDER_CMD="$(cfg .design.liveRender.command)"; SMOKE_CMD="$(cfg .design.liveRender.smokeCommand)"       # C24 C25
 READY_URL="$(cfg .design.liveRender.readyProbe)"; DESIGN_PROVIDER="$(cfg .design.provider)"              # C26 C23
+SERVERS="$([ -n "$CONFIG" ] && jq -c '.design.liveRender.servers[]? | objects' <<<"$CONFIG_JSON" 2>/dev/null)"   # one entry a line
 L_QUEUE="$(cfg .tracker.labels.queue)"; L_QUEUE="${L_QUEUE:-ready-for-dev}"                              # C8
 L_CLAIMED="$(cfg .tracker.labels.claimed)"; L_CLAIMED="${L_CLAIMED:-in-progress}"                        # C9
 if [ -n "$CONFIG" ] && [ "$(jq -r '.tracker.labels.blockers | type' <<<"$CONFIG_JSON" 2>/dev/null)" = array ]; then L_BLOCKERS="$(jq -r '.tracker.labels.blockers | join("\n")' <<<"$CONFIG_JSON")"   # C10: [] means none
@@ -351,9 +356,9 @@ reap() {
   if [ "$CHILD_GROUP" -eq 1 ]; then kill -TERM -- "-$CHILD" 2>/dev/null; sleep 0.2; kill -KILL -- "-$CHILD" 2>/dev/null; fi
   pkill -TERM -P "$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null
 }
-trap 'reap; scratch_close; say "hung up; claim left in place"; exit 129' HUP
-trap 'reap; scratch_close; say "interrupted; claim left in place"; exit 130' INT
-trap 'reap; scratch_close; say "terminated; claim left in place"; exit 143' TERM
+trap 'reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "hung up; claim left in place"; exit 129' HUP
+trap 'reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "interrupted; claim left in place"; exit 130' INT
+trap 'reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "terminated; claim left in place"; exit 143' TERM
 bounded() { # bounded <secs> <logfile> <cmd...> — a bash watchdog (macOS ships no `timeout`); TERM, then KILL after 10s: the cap is a bound
   local secs="$1" log="$2"; shift 2
   ( cd "${BOUNDED_CWD:-$WT}" && exec "$@" ) > "$log" 2>"$log.err" < "${BOUNDED_STDIN:-/dev/null}" & CHILD=$!; CHILD_GROUP=0
@@ -1061,6 +1066,102 @@ EOF
 }
 smoke_red() { echo "RED: $*" >> "$SMOKE_LOG"; say "smoke: $*"; SMOKE_RC=1; }
 
+# -- the servers a render needs (design.liveRender.servers): started once per run, each the leader of its own process
+# group, and stopped at every exit. $STATE is per launch, so the groups are recorded per ticket, where the next launch
+# finds what a killed one left running --
+SERVERS_MARK="$LOG_DIR/run-$ISSUE/servers"   # one '<pgid>\t<leader start time>\t<leader command>' line per running server
+SERVER_LINES=""; SERVER_PORTS=""; SERVER_WHY=""; HELD_WHY=""
+servers_wanted() { [ -n "$SERVERS" ] && [ "$HANDOFF" -eq 0 ] && [ -n "$(frames_rows)" ]; }
+server_field() { jq -r "$2"' // "" | tostring' <<<"$1"; }   # server_field <entry> <.key>
+servers_env_ready() { # before the claim: each envFile exists, copied from its envTemplate when it does not; 1 with SERVER_WHY
+  local s n ef et
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    n="$(server_field "$s" .name)"; ef="$(server_field "$s" .envFile)"; et="$(server_field "$s" .envTemplate)"
+    [ -n "$ef" ] && [ ! -f "$MAIN_ROOT/$ef" ] || continue
+    if [ -z "$et" ] || [ ! -f "$MAIN_ROOT/$et" ]; then SERVER_WHY="server $n: its envFile $MAIN_ROOT/$ef is missing, and there is no envTemplate${et:+ at $MAIN_ROOT/$et} to copy"; return 1; fi
+    cp "$MAIN_ROOT/$et" "$MAIN_ROOT/$ef" || { SERVER_WHY="server $n: its envTemplate $MAIN_ROOT/$et could not be copied to $MAIN_ROOT/$ef"; return 1; }
+    say "server $n: copied its envTemplate $MAIN_ROOT/$et to the missing envFile $MAIN_ROOT/$ef"
+  done <<<"$SERVERS"
+}
+port_listeners() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | sort -u; }
+group_alive() { ps -A -o pgid= -o stat= 2>/dev/null | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }'; }   # a zombie leader is no live server
+leader_id() { # leader_id <pgid> -> '<start time>\t<command>' of the group's leader, as ps shows them; 1 when it is gone
+  local st; st="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//')"; [ -n "$st" ] || return 1
+  printf '%s\t%s' "$st" "$(LC_ALL=C ps -ww -o command= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//')"
+}
+server_held() { # server_held <pgid> <port>: 0 when something listens on the port and every listener is in the group; 1 with HELD_WHY
+  local pids p foreign=""
+  pids="$(port_listeners "$2")"
+  [ -n "$pids" ] || { HELD_WHY="nothing listens on port $2"; return 1; }
+  for p in $pids; do [ "$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' ')" = "$1" ] || foreign="$foreign${foreign:+ }$p"; done
+  [ -z "$foreign" ] || { HELD_WHY="port $2 is held by pid $foreign, outside the process group $1 this run started; that listener is neither reused nor killed"; return 1; }
+}
+group_stop() { # group_stop <pgid>: TERM the group, KILL it after 10 s
+  local end
+  kill -TERM -- "-$1" 2>/dev/null
+  end=$((SECONDS + 10)); while group_alive "$1" && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
+  ! group_alive "$1" || kill -KILL -- "-$1" 2>/dev/null
+  wait "$1" 2>/dev/null   # a leader this run started is its child; a recorded one is not
+  return 0
+}
+servers_stop() {
+  local g; for g in $SERVER_PGIDS; do group_stop "$g"; say "server: stopped process group $g"; done
+  SERVER_PGIDS=""; rm -f "$SERVERS_MARK"
+}
+servers_stale_stop() { # after the claim: a group an earlier launch recorded is signalled only when its leader is the one recorded
+  local g st cmd now
+  [ -f "$SERVERS_MARK" ] || return 0
+  while IFS=$'\t' read -r g st cmd; do
+    case "$g" in ''|*[!0-9]*) continue ;; esac
+    [ "$g" -gt 1 ] || continue
+    if ! group_alive "$g"; then say "server: the recorded process group $g is gone"; continue; fi
+    now="$(leader_id "$g")"
+    if [ "$now" = "$st"$'\t'"$cmd" ]; then group_stop "$g"; say "server: stopped process group $g, which an earlier launch for $ISSUE started"
+    else say "server: the recorded process group $g has another leader now ('${now:-none}', recorded '$st' '$cmd') — record dropped, nothing signalled"; fi
+  done < "$SERVERS_MARK"
+  rm -f "$SERVERS_MARK"
+}
+servers_start() { # each server on the first free port of its range, ready within run.laneTimeoutSeconds and holding its port;
+  # any failure ends the run env-not-ready, and terminal stops what started
+  local s n start ports ready ef log lo hi p port pid end code crc reading stat
+  while IFS= read -r s; do
+    [ -n "$s" ] || continue
+    n="$(server_field "$s" .name)"; start="$(server_field "$s" .start)"; ports="$(server_field "$s" .ports)"; ready="$(server_field "$s" .readyUrl)"; ef="$(server_field "$s" .envFile)"
+    log="$STATE/server-$(printf '%s' "$n" | tr -c 'A-Za-z0-9._-' '-').log"
+    [[ "$ports" =~ ^([0-9]+)(-([0-9]+))?$ ]] || terminal env-not-ready "server $n: its ports '$ports' is not N or N-M"
+    lo="$((10#${BASH_REMATCH[1]}))"; hi="$((10#${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}))"; port=""
+    for ((p = lo; p <= hi; p++)); do [ -n "$(port_listeners "$p")" ] || { port="$p"; break; }; done
+    [ -n "$port" ] || terminal env-not-ready "server $n: no free port in $ports — a listener there is neither reused nor killed"
+    start="$(subst "$start" '{port}' "$port")"; [ -z "$ef" ] || start="$(subst "$start" '{envFile}' "$(shquote "$MAIN_ROOT/$ef")")"
+    ready="$(subst "$ready" '{port}' "$port")"
+    say "server $n: starting on port $port (log: $log)"
+    ( cd "$WT" && exec env "${SCRUB_ENV[@]}" perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- bash -c "$start" ) > "$log" 2>&1 < /dev/null & pid=$!
+    SERVER_PGIDS="$SERVER_PGIDS${SERVER_PGIDS:+ }$pid"
+    end=$((SECONDS + LANE_TO)); reading="no reading yet"
+    while :; do
+      stat="$(ps -o stat= -p "$pid" 2>/dev/null)"; stat="${stat// /}"
+      case "$stat" in ''|Z*) terminal env-not-ready "server $n: its start command exited before $ready was ready — its log is $log" ;; esac
+      code="$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$ready" 2>/dev/null)"; crc=$?
+      case "$crc:$code" in 0:2??|0:3??) break ;; 0:*) reading="HTTP $code" ;; *) reading="curl exit $crc" ;; esac
+      [ "$SECONDS" -lt "$end" ] || terminal env-not-ready "server $n: $ready was not ready within ${LANE_TO}s (run.laneTimeoutSeconds; last reading: $reading) — its log is $log"
+      sleep 0.5
+    done
+    server_held "$pid" "$port" || terminal env-not-ready "server $n: $HELD_WHY — its log is $log"
+    printf '%s\t%s\n' "$pid" "$(leader_id "$pid")" >> "$SERVERS_MARK" || terminal env-state-dir "cannot write $SERVERS_MARK"
+    SERVER_LINES="$SERVER_LINES- $n: base URL http://localhost:$port; ready URL $ready"$'\n'
+    SERVER_PORTS="$SERVER_PORTS$pid"$'\t'"$port"$'\t'"$n"$'\t'"$log"$'\n'
+    say "server $n: ready on port $port, process group $pid"
+  done <<<"$SERVERS"
+}
+servers_check() { # before the smoke and each review: each started server's port is still held by its group
+  local g port n log
+  while IFS=$'\t' read -r g port n log; do
+    [ -n "$g" ] || continue
+    server_held "$g" "$port" || terminal env-not-ready "server $n: $HELD_WHY — its log is $log"
+  done <<<"$SERVER_PORTS"
+}
+
 # -- the review input (rows I9-I11) --
 TEST_PATH_ERE='(\.spec\.|\.test\.|_test\.|_spec\.|(^|/)(tests?|__tests__)/|(^|/)test_[^/]*\.py$|(^|/)conftest\.py$|-selftest\.)'   # a test path, on any stack; -selftest. is this repo's own
 # every name-list read takes core.quotePath=false: a default-quoted "caf\303\251.spec.ts" matches no pattern, glob or pathspec
@@ -1261,6 +1362,7 @@ REPLY
     echo "3. Before you write UI code, tell a subagent to compare that plan with the frames. The subagent lists what the plan gets wrong. Then fix the plan."
     echo "4. Render every screen with the repo's render command. Open the PNG and compare it with its frame. Fix each difference. Do up to three rounds per screen."
     echo "A screen that shows an error page, a login page or a spinner is not done."
+    [ -z "$SERVER_LINES" ] || { echo "The scheduler started these servers for the render. They run until the run ends:"; printf '%s' "$SERVER_LINES"; }
   fi
   # the scheduler's pass at the pushed head is the authority: the build runs what covers its change, not the whole list again
   echo; echo "While iterating, rerun only the test file or suite your change touches."
@@ -1282,6 +1384,7 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> [<the 
   echo "Do not run the repo's test suites or checks: the scheduler ran them at this head before spawning you, and CI runs them on the PR. Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables, no ; or && chains, no | pipes, no \$( ) substitution, no nohup or trailing &. Write files only with the Write tool, never through a shell (no python, heredoc or > redirect)."
   echo "Read an issue or PR comment with gh issue view or gh pr view --json comments, never gh api."
   echo "If the ticket has design frames, render every screen at the head with the repo's render command. Compare each screen with its frame. If you cannot render, you cannot approve: post 'verdict: needs-work' with line 3 'reason: render-unavailable'."
+  [ -z "$SERVER_LINES" ] || { echo "The scheduler started these servers for the render. They run until the run ends:"; printf '%s' "$SERVER_LINES"; }
   echo; echo "## Pass 1 findings"
   echo "Pass 1 ran in a copy of the head with no .git and no plans directory. It read the ticket, the diff and the code alone. Its output, as it returned it:"
   echo "<pass-1>"; cat "$3"; echo "</pass-1>"
@@ -2060,6 +2163,10 @@ say "models: build ${BUILD_MODEL:-the calling session} ($bb), review $REVIEW_MOD
 if [ "$HANDOFF" -eq 1 ] && [ -z "$(checks_list all)" ] && ! allow_unverified; then
   terminal env-no-checks "no check is configured under commands.* and none under '## Checks' — a run would refuse this as not green, so a handoff will not hand it over (declare allowUnverified to accept it)"
 fi
+if servers_wanted; then
+  command -v lsof >/dev/null 2>&1 || terminal env-lsof "design.liveRender.servers needs lsof to read which process holds each server's port; install it, then re-launch"
+  servers_env_ready || terminal env-not-ready "$SERVER_WHY — create it, or configure an envTemplate, then re-launch"
+fi
 
 # ============================ 4. claim (rows D1-D12, D14-D16, K1-K4, K10) ============================
 if [ "$TRACKER" != github ]; then say "claim: $TRACKER tracker — operator-attested, nothing written"
@@ -2135,6 +2242,7 @@ if [ -n "$SMOKE_CMD" ] && [ -n "$(frames_rows)" ]; then
     *) RUN_NOTES="${RUN_NOTES}scaled smoke: not configured (smokeCommand takes no {textScale})"$'\n'; say "scaled smoke: not configured (smokeCommand takes no {textScale})" ;;
   esac
 fi
+if servers_wanted; then servers_stale_stop; servers_start; fi
 
 # ============================ 6. rounds (rows B7-B9, B14-B16, E13, F1, F14, G1, G9, H12, I6, I12, I15, J8, J10, J12, J13, K12) ============================
 red_attempt() { # a red check, smoke or convention spends the checks-red counter, never a round; its log goes to the next build beside the review's findings
@@ -2323,6 +2431,7 @@ while :; do
       else # the record carries no Test intent, or the ticket no AC block: the coverage's own not-applicable reason
         why="${PLAN_NOTES%$'\n'}"; FWC_NOTES="fails without the change: not-applicable — ${why#plan coverage: not-applicable — }"$'\n'; say "${FWC_NOTES%$'\n'}"
       fi
+      servers_check
       route_smoke "$RA"; src=$?
       [ "$src" -ne 2 ] || terminal env-smoke-unconfigured "the record declares design frames but design.liveRender.command/smokeCommand is not configured"
       [ "$src" -ne 3 ] || terminal env-not-ready "readyProbe $READY_URL is not ready after 3 tries (last reading: $READY_READING) — start the service and --resume"
@@ -2337,6 +2446,7 @@ while :; do
     miss=""; after="$(remote_head)" || terminal env-remote-unreadable "cannot read origin/$BRANCH before the review; --resume"
     [ "$after" = "$HEAD_SHA" ] || { miss="the head moved during the checks ($HEAD_SHA -> $after). The checks run again on the new head before a review"; NEED_CHECKS=1; }
     if [ -z "$miss" ]; then
+      servers_check
       # the record at FIRST, where the review's own draft check reads it (the head's is in the worktree it reviews)
       [ -z "$SCRATCH" ] || record_at_first > "$SCRATCH/record-at-first.md" || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL for the review"
       LANE_DRAFT="$SCRATCH/verdict-draft-$RA.md"
@@ -2417,6 +2527,7 @@ while :; do
 done
 
 # ============================ 7. close-out (rows E19, E20) ============================
+[ -z "$SERVER_PGIDS" ] || servers_stop   # before the worktree they run in is removed
 worktree_inflight closeout; ifrc=$?
 case "$ifrc" in
   0) runtime_data_held; rdrc=$?
