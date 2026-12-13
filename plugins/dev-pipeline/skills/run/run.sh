@@ -1887,16 +1887,16 @@ verdict_check() { # verdict_check <attempt> -> verdict-check.sh's exit: 0 backed
   cp "$STATE/verdict-body.md" "$STATE/verdict-body-$1.md" || return 2
   bash "$TOOLS/verdict-check.sh" "$STATE/verdict-body-$1.md" "$hr" "$fr" > "$STATE/verdict-check-$1.txt" 2>&1
 }
-joined_post() { # joined_post <attempt>: joins the lane draft with the plain one, checks the result and posts it once; 1 a miss, in JOINED_MISS
+joined_post() { # joined_post <attempt> <round start, ISO>: joins the lane draft with the plain one, checks the result and posts it once; 1 a miss, in JOINED_MISS
   local j="$STATE/joined-verdict-$1.md" t="$STATE/telemetry-$1.json" p="" err chg=()
   [ -s "$LANE_DRAFT" ] || { JOINED_MISS="the review session wrote no verdict draft to $LANE_DRAFT"; return 1; }
   [ "$PLAIN_OK" -eq 1 ] && p="$STATE/plain-verdict-$1.md"
   [ -z "$CHANGED_SET" ] || chg=(--changed "$CHANGED_SET")
   cp "$LANE_DRAFT" "$STATE/lane-verdict-$1.md" 2>/dev/null
-  jq -n --arg head "$HEAD_SHA" --arg base "$(git -C "$WT" rev-parse "origin/$BASE_NAME" 2>/dev/null)" --arg wt "$WT" --arg t0 "$(cat "$STATE/review-$1.start" 2>/dev/null)" \
+  jq -n --arg head "$HEAD_SHA" --arg base "$(git -C "$WT" rev-parse "origin/$BASE_NAME" 2>/dev/null)" --arg wt "$WT" --arg t0 "$2" \
     --arg ts "$TRACKER" --arg be "$STATE/plain-$1.json" --arg le "$STATE/review-$1.json" --arg bs "$(cat "$STATE/plain-$1.status" 2>/dev/null)" \
     --arg p1 "$SKILL_DIR/run.sh" --arg p2 "$PLAIN_PROMPT_FILE" --arg p3 "$PASS1_PROMPT_FILE" \
-    '{head: $head, base: $base, worktree: $wt, t0: (($t0 | tonumber?) // null), tr: null, mode: "headless", ticket_source: $ts, record: true,
+    '{head: $head, base: $base, worktree: $wt, t0: (($t0 | fromdateiso8601?) // null), tr: null, mode: "headless", ticket_source: $ts, record: true,
       blind_envelope: $be, lead_envelope: $le, rel_review_toolkit: null, prompts: [$p1, $p2, $p3], blind_status: $bs, self: []}' > "$t" \
     || { JOINED_MISS="the join's telemetry file could not be written"; return 1; }
   join_verdicts "$LANE_DRAFT" "$p" "${PLAIN_WHY:-the blind review did not return}" --telemetry "$t" ${chg[@]+"${chg[@]}"} \
@@ -2515,7 +2515,7 @@ while :; do
       rsub="$(jq -r '.subtype // "unreadable"' "$STATE/review-$RA.json" 2>/dev/null)"
       if [ "$rrc" -eq 124 ]; then miss="the review session exceeded ${REVIEW_TO}s"
       elif [ "$rsub" != success ]; then miss="the review session ended $rsub (rc=$rrc)"
-      elif ! joined_post "$RA"; then miss="$JOINED_MISS"
+      elif ! joined_post "$RA" "$start"; then miss="$JOINED_MISS"
       else
         end="$(now)"
         VERDICT="$(verdict "$start" "$end")"; vrc=$?

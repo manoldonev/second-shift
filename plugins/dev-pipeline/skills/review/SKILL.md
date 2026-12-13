@@ -314,8 +314,9 @@ review.
    jq -n --arg head <headRefOid> --arg base "$(git rev-parse "origin/<base>")" --arg wt "$(git rev-parse --show-toplevel)" \
      --arg t0 "$(cat <your scratch dir>/t0 2>/dev/null)" --arg model "<model>" --arg ts <tracker> --arg be "$O/result.json" \
      --arg bs "$(cat "$O/status" 2>/dev/null)" --arg p1 <this skill's base directory>/SKILL.md --arg p2 <this skill's base directory>/../run/plain-review.md \
+     --arg p3 <this skill's base directory>/../run/pass-1-review.md \
      '{head: $head, base: $base, worktree: $wt, t0: (($t0 | tonumber?) // null), tr: null, mode: "interactive", lead_model: $model,
-       ticket_source: $ts, record: true, blind_envelope: $be, lead_envelope: null, rel_review_toolkit: null, prompts: [$p1, $p2],
+       ticket_source: $ts, record: true, blind_envelope: $be, lead_envelope: null, rel_review_toolkit: null, prompts: [$p1, $p2, $p3],
        blind_status: $bs, self: ["lead_model", "ticket_source"]}' > <your scratch dir>/telemetry.json || exit 1
    bash <this skill's base directory>/../../tools/verdict-join.sh <your draft> "$P" \
      --why "$(cat "$O/why" 2>/dev/null || echo 'the blind review did not return')" \

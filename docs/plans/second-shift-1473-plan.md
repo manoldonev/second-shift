@@ -12,7 +12,7 @@
 
 ## 3. The lane writes v5
 
-- [ ] 3.1 Rewrite the joined-review cases to v5: mode headless, the lane session's usage from review-<n>.json, blind_status ok, no-verdict and setup in the posted line, and not-started in the state file; drop the other-comments cases (plugins/dev-pipeline/skills/run/run-joined-selftest.sh) [AC-7] [AC-9]
+- [ ] 3.1 Rewrite the joined-review cases to v5: mode headless, the lane session's usage from review-<n>.json, blind_status ok, no-verdict and setup in the posted line, not-started in the state file, and t0 at the round's start; drop the other-comments cases (plugins/dev-pipeline/skills/run/run-joined-selftest.sh) [AC-7] [AC-9]
 - [ ] 3.2 run.sh writes the plain session's status token, passes --telemetry from joined_post and removes other_comments(); the fake envelope carries usage and modelUsage, the fake gh drops the other-comments reads, and the later-round suite reads v5 keys (plugins/dev-pipeline/skills/run/run.sh, plugins/dev-pipeline/skills/run/run-selftest-lib.sh, plugins/dev-pipeline/skills/run/run-later-round-selftest.sh)
 
 ## 4. The compact line on a review-lead post

@@ -222,6 +222,12 @@ PATH="$d/bin:$PATH" run_case "$d"; expect approved "(j15) pass 1 gets no session
 [ "$(cat "$(SD)/plain-1.1.status" 2>/dev/null)" = not-started ] && grep -q 'pass 1 did not start' <<<"$OUT" \
   && join_tail 1 && jq -e '.blind_status == "ok"' <<<"$(devjson 1)" >/dev/null \
   && ok "(j15) a plain session that never launched is not-started, and the re-spawned round's line says ok" || bad "(j15) status=$(cat "$(SD)/plain-1.1.status" 2>/dev/null) dev=$(devjson 1)"
+# (j16) t0 is the round's start, not the review session's: a pass 1 that takes 2s leaves t0 at or before pass 1's own start
+fixture j16; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_PLAIN_PLAN"; printf 'pass1-wait\n' > "$d/pass1-plan"
+FAKE_PASS1_PLAN="$d/pass1-plan" run_case "$d"; expect approved "(j16) a slow pass 1"
+p1s="$(cat "$(SD)/pass1-1.1.start" 2>/dev/null)"; rvs="$(cat "$(SD)/review-1.1.start" 2>/dev/null)"
+[ -n "$p1s" ] && [ $((rvs - p1s)) -ge 2 ] && jq -e --argjson p "$p1s" '.t0 <= $p' <<<"$(devjson 1)" >/dev/null \
+  && ok "(j16) the line's t0 is taken at the round's start, before pass 1 ran" || bad "(j16) t0=$(devjson 1 | jq -r .t0) pass1-start=$p1s review-start=$rvs"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

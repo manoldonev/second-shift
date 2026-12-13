@@ -130,6 +130,7 @@ if [ -n "${PASS1_SESSION:-}" ]; then
     pass1-no-findings) r=$'verdict: approve' ;;
     pass1-silent)      r="I read the diff and have nothing to say." ;;
     pass1-slow)        sleep 30; r=$'verdict: approve\n## Findings\nNone.' ;;
+    pass1-wait)        sleep 2; r=$'verdict: approve\n## Findings\nNone.' ;;
   esac
   date +%s > "$S/pass1-returned-$k"
   jq -n --arg r "$r" '{subtype:"success",result:$r,total_cost_usd:0.25,num_turns:2}'; exit 0
