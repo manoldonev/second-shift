@@ -4,10 +4,12 @@
 #
 # INVARIANTS GUARDED: one create-review call with no event, commit_id the report's line-2 sha; a report that fails
 # verdict-check.sh, or a checker that cannot run, is refused with no gh call, in the post and in --check; each
-# `## Findings` entry inside a hunk of base...sha is one right-side inline comment with its reviewer tag and without its
+# `## Findings` entry inside a hunk of base...sha is one right-side inline comment with its pillar tag and without its
 # id, site and tier tag; the body leaves an inline note out, keeps one pointer line for an inline blocker, keeps a
-# finding outside the diff in full, and counts the inline notes; the body keeps the head lines, every section, the KB
-# block, the lane vs blind line and the machine line; @-mentions outside code are backticked; a sha that is a PR commit
+# finding outside the diff in full, and counts the inline notes; the body opens with one attribution line, keeps every
+# section, the KB block and the finding ids, and posts no head, join or machine line; [blind] and [lane+blind] are
+# dropped and [Scope completeness] posts as [Completeness]; the report file is left as it was; @-mentions outside code
+# are backticked; a sha that is a PR commit
 # but not the head posts with a moved-on line, one outside the PR posts nothing; an existing pending review blocks the
 # post; a failed create is reported once, never through gh-bot.sh; no write besides the create; the head posts without
 # the capped commit list; --check runs the same refusals and the moved-on line and writes nothing.
@@ -80,6 +82,7 @@ PT="$(bash "$HERE/plain-review-tools.sh")" || { echo "post-pending-review-selfte
 bash "$PT/verdict-join.sh" "$T/lead.md" "$T/plain.md" --format report --lane-cost 1.2 --plain-cost 0.3 --lane-wall 100 --plain-wall 40 > "$T/joined.md"
 grep -q '^lane vs blind: ' "$T/joined.md" && grep -q '^- \[blocker\] B2 \[blind\] src/a.ts:35' "$T/joined.md" && bash "$PT/verdict-check.sh" "$T/joined.md" >/dev/null \
   || { echo "post-pending-review-selftest: the join did not produce a checked report with a [blind] blocker"; exit 1; }
+cp "$T/joined.md" "$T/joined.before"
 
 # setup <name> <head> <base> <commit>... — one PR state
 setup() { S="$T/$1"; mkdir -p "$S"; echo "$2" > "$S/head"; echo "$3" > "$S/base"; shift 3; printf '%s\n' "$@" > "$S/commits"; }
@@ -101,13 +104,15 @@ setup head "$H1" "$BASE" "$H1"; run "$T/joined.md"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && jq -e --arg s "$H1" '(has("event") | not) and .commit_id == $s' "$S/payload.json" >/dev/null \
   && ok "(p1) a report on the PR head makes one create-review call, with no event and the reviewed sha as commit_id" \
   || bad "(p1) rc=$rc creates=$(creates) err=$(cat "$S/err") payload=$(cat "$S/payload.json" 2>/dev/null)"
-[ "$(body | sed -n 1,3p)" = "$(sed -n 1,3p "$T/joined.md")" ] && [ "$(jq -r .commit_id "$S/payload.json")" = "$(body | sed -n '2s/^reviewed: //p')" ] \
-  && ok "(p2) the body's verdict, reviewed and reviewed-by lines are the report's, and commit_id is line 2's sha" || bad "(p2) $(body | sed -n 1,3p)"
+[ "$(body | sed -n 1p)" = 'Reviewed by second-shift review-lead (v9).' ] && ! grep -qE '^(verdict|reviewed|reason|reviewed-by): ' "$S/body.txt" \
+  && [ "$(jq -r .commit_id "$S/payload.json")" = "$H1" ] \
+  && ok "(p2) the body's first line names review-lead and its release, no head line is posted, and commit_id is line 2's sha" || bad "(p2) $(body | sed -n 1,3p)"
 [ "$(body | grep -E '^##+ ')" = "$(grep -E '^##+ ' "$T/joined.md")" ] \
   && grep -qxF -- '- kb/auth.md — the token is now scoped (change gap)' "$S/body.txt" \
-  && [ "$(body | grep '^lane vs blind: ')" = "$(grep '^lane vs blind: ' "$T/joined.md")" ] \
-  && [ "$(body | tail -1)" = "$(grep '^<!-- plain-vs-lane: ' "$T/joined.md")" ] \
-  && ok "(p3) the body keeps every section, the KB block, the lane vs blind line and the machine line, last and byte for byte" \
+  && ! grep -qE '^(lane vs blind: |Joined review: |<!-- plain-vs-lane: )' "$S/body.txt" \
+  && [ "$(body | tail -1)" = '- kb/auth.md — the token is now scoped (change gap)' ] \
+  && [ "$(grep -oE '^- \[(blocker|note)\] [BN][0-9]+' "$S/body.txt" | awk '{ print $3 }' | tr '\n' ' ')" = 'B1 B2 N1 N2 N4 ' ] \
+  && ok "(p3) the body keeps every section, the KB block last and the finding ids, and drops the lane vs blind line and the machine line" \
   || bad "(p3) $(body)"
 grep -qxF 'Ping `@jdoe` and `@acme/platform-team`; mail jdoe@example.com; `@not-a-mention` stays.' "$S/body.txt" \
   && grep -qxF '@fenced stays' "$S/body.txt" \
@@ -116,13 +121,13 @@ grep -qxF 'Ping `@jdoe` and `@acme/platform-team`; mail jdoe@example.com; `@not-
   || bad "(p4) $(body | sed -n 5,12p) comments=$(jq -c .comments "$S/payload.json")"
 jq -e '[.comments[] | [.path, .line, .side]] == [["src/a.ts", 20, "RIGHT"], ["src/a.ts", 35, "RIGHT"], ["src/a.ts", 36, "RIGHT"]]' "$S/payload.json" >/dev/null \
   && jq -e '.comments[0].body == "[Security] Token leaks to `@jdoe` in the log. The logger prints the whole request.\nScenario: a failed login → the token is in the log\nFix: redact it"
-    and .comments[1].body == "[Blind review] off by one\nScenario: n = 0 → crash" and .comments[2].body == "[Test Coverage] no test for the new branch\nFix: add a test"' "$S/payload.json" >/dev/null \
+    and .comments[1].body == "off by one\nScenario: n = 0 → crash" and .comments[2].body == "[Test Coverage] no test for the new branch\nFix: add a test"' "$S/payload.json" >/dev/null \
   && grep -qxF 'inline comments: 3; findings in the body only: 3' "$S/out" \
-  && ok "(p5) each in-hunk finding is one right-side inline comment at its first site, with its reviewer tag and without its id, site and tier tag" \
+  && ok "(p5) each in-hunk finding is one right-side inline comment at its first site, with its pillar tag and without its id, site and tier tag" \
   || bad "(p5) comments=$(jq -c .comments "$S/payload.json") out=$(cat "$S/out")"
 WANT="$(printf '%s\n' '' '- [blocker] B1 src/a.ts:20 — Token leaks to `@jdoe` in the log.' '- [blocker] B2 src/a.ts:35 — off by one' \
   '- [note] N1 [Performance] src/b.ts:5 — slow' '  Fix: cache it' '- [note] N2 [Maintainability] naming is unclear' '  Fix: rename it' \
-  '' '- [note] N4 [blind] src/d.ts:1 — style' '' '1 note is an inline comment.' '')"
+  '' '- [note] N4 src/d.ts:1 — style' '' '1 note is an inline comment.' '')"
 GOT="$(section '## Findings' "$S/body.txt")"
 [ "$GOT" = "$WANT" ] && ! grep -q 'no test for the new branch\|Scenario: a failed login\|Scenario: n = 0' "$S/body.txt" \
   && ok "(p19) the body leaves the inline note out, keeps one pointer line per inline blocker, keeps each finding outside the diff in full, and counts the inline note" \
@@ -173,9 +178,44 @@ GH="$T/bin/gh-bot.sh" run "$T/joined.md"; rc=$?
   || bad "(p9) rc=$rc creates=$(creates) err=$(cat "$S/err") bot=$(cat "$S/bot-calls" 2>/dev/null)"
 
 setup nojoin "$H1" "$BASE" "$H1"; run "$T/lead.md"; rc=$?
-[ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && [ "$(body | sed -n 1,3p)" = "$(sed -n 1,3p "$T/lead.md")" ] \
+[ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && [ "$(body | sed -n 1p)" = 'Reviewed by second-shift review-lead (v9).' ] \
   && ! grep -q 'plain-vs-lane\|lane vs blind' "$S/body.txt" && [ "$(jq -r .commit_id "$S/payload.json")" = "$H1" ] \
-  && ok "(p10) a report with no join lines is posted the same way, with its head lines" || bad "(p10) rc=$rc err=$(cat "$S/err")"
+  && ok "(p10) a report with no join lines is posted the same way, under the attribution line" || bad "(p10) rc=$rc err=$(cat "$S/err")"
+
+setup reason "$H1" "$BASE" "$H1"
+awk 'NR == 3 { print "reason: ticket-unreadable" } { print }' "$T/lead.md" > "$S/report.md"
+bash "$PT/verdict-join.sh" "$S/report.md" '' --format report --why 'the blind review did not return' > "$S/joined.md"
+run "$S/joined.md"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(body | sed -n 1p)" = 'Reviewed by second-shift review-lead (v9).' ] \
+  && ! grep -qE '^(verdict|reviewed|reason|reviewed-by): |^Joined review: |^lane vs blind: |plain-vs-lane' "$S/body.txt" \
+  && grep -qxF '## Notes' "$S/body.txt" && awk 'NR > 1 && $0 == "" && prev == "" { f = 1 } { prev = $0 } END { exit f }' "$S/body.txt" \
+  && ok "(p22) a report with a reason line and no blind review posts no reason, Joined review, lane vs blind or machine line" \
+  || bad "(p22) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
+
+setup tags "$H1" "$BASE" "$H1"
+sed 's/^- \[note\] N2 \[Maintainability\] /- [note] N2 [Scope completeness] /; s/^- \[note\] N3 \[Test Coverage\] /- [note] N3 [Scope completeness] /' "$T/joined.md" > "$S/report.md"
+run "$S/report.md"; rc=$?
+[ "$rc" -eq 0 ] && grep -qxF -- '- [note] N2 [Completeness] naming is unclear' "$S/body.txt" && grep -qxF -- '- [note] N4 src/d.ts:1 — style' "$S/body.txt" \
+  && ! grep -qF '[blind]' "$S/body.txt" && ! grep -qF '[lane+blind]' "$S/body.txt" && ! grep -qF '[Scope completeness]' "$S/body.txt" \
+  && jq -e '[.comments[] | .body | split("\n")[0]] == ["[Security] Token leaks to `@jdoe` in the log. The logger prints the whole request.", "off by one", "[Completeness] no test for the new branch"]' "$S/payload.json" >/dev/null \
+  && ok "(p23) [lane+blind] [Security], [blind] and [Scope completeness] post as [Security], no tag and [Completeness], in the body and inline" \
+  || bad "(p23) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|') comments=$(jq -c .comments "$S/payload.json" 2>/dev/null)"
+setup flip "$H1" "$BASE" "$H1"
+printf '%s\n' 'verdict: approve' "reviewed: $H1" 'reviewed-by: second-shift review-lead' '' '## Summary' '' 'Mergeable as it is.' 'Nothing to do.' '' \
+  '## Findings' '' 'None.' > "$S/lead.md"
+bash "$PT/verdict-join.sh" "$S/lead.md" "$T/plain.md" --format report > "$S/report.md"
+cp "$S/report.md" "$S/report.before"
+run "$S/report.md"; rc=$?
+[ "$rc" -eq 0 ] && grep -qxF 'Fix the [blind] findings in Findings.' "$S/report.md" \
+  && [ "$(body | sed -n 1p)" = 'Reviewed by second-shift review-lead.' ] && grep -qxF 'Fix the findings in Findings.' "$S/body.txt" \
+  && ! grep -qF '[blind]' "$S/body.txt" && ! grep -q '^## Notes' "$S/body.txt" && [ "$(body | tail -1)" != '' ] \
+  && ok "(p24) a blind-flipped report posts its Summary action without the [blind] tag, and drops the Notes heading the join lines alone filled" \
+  || bad "(p24) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
+cmp -s "$S/report.md" "$S/report.before" && [ "$(sed -n 3p "$S/report.md")" = 'reviewed-by: second-shift review-lead' ] \
+  && grep -q '^lane vs blind: ' "$S/report.md" && grep -q '^<!-- plain-vs-lane: ' "$S/report.md" \
+  && cmp -s "$T/joined.md" "$T/joined.before" \
+  && ok "(p25) the report file keeps its head lines, the lane vs blind line and the machine line after a post" \
+  || bad "(p25) the report changed: $(diff "$S/report.before" "$S/report.md" | head -5)"
 
 setup nobase "$H1" 1111111111111111111111111111111111111111 "$H1"; run "$T/joined.md"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && jq -e 'has("comments") | not' "$S/payload.json" >/dev/null \

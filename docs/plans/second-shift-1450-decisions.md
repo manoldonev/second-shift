@@ -36,6 +36,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-18 | A report that carries a `reason:` line | Review-lead writes one plain-words Summary line for the reason, for example "The linked ticket could not be read, so completeness was not checked." The terminal and the post carry the same line. | user-answered | intent |
 | D-19 | The tag a finding names | A finding names its dimension, not its reviewer: Security, Performance, Maintainability, Complexity, Test coverage, Database, Pipeline, Accessibility, Test mutation, Design fidelity or Completeness. SKILL.md's Report format changes to say so. OR-1 covers repo-local reviewers. | user-answered | intent |
 | D-20 | A `## Notes` heading left empty in the post | The post drops a `## Notes` heading that has nothing under it once the join lines are cut. cited (convention): plugins/review-toolkit/skills/review-lead/SKILL.md:753 | codebase-derived | fact |
+| D-21 | The join's `Fix the [blind] … in Findings.` Summary line in the post | The post writes it as `Fix the blockers in Findings.` or `Fix the findings in Findings.`. The report keeps the line as the join wrote it. Added in build: D-3 drops the `[blind]` tag from the posted findings, so a Summary line that names the tag points at nothing; the change sits in the existing body rewrite and adds no unit of mechanism. | user-delegated | intent |
 
 Options weighed:
 
@@ -54,6 +55,7 @@ Options weighed:
 - D-17: (a) relax the rule on no-record PRs — the ticket's plain wording counts; (b) keep the rule — the second-shift form still decides the verdict. The operator chose (a).
 - D-18: (a) a plain Summary line per reason — a SKILL.md wording change; (b) post it as is — a needs-work with no stated reason can reach the colleague. The operator chose (a).
 - D-19: (a) name the dimension — a SKILL.md wording change, matching line 299; (b) leave it — seat-named tags may post. The operator chose (a).
+- D-21: (a) drop `[blind] ` from the line in the post — the action stays and names no pass; (b) post it as written — the line names a tag the post no longer shows; (c) drop the line — the Summary loses the one action the join added. No new mechanism: (a) is one more case in the body rewrite at plugins/review-toolkit/scripts/post-pending-review.sh:231. The build chose (a) because it keeps the action and removes the pass name.
 
 ## Open Regions
 
