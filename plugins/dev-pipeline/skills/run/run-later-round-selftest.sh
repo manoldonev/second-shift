@@ -66,6 +66,17 @@ if [ "$CASE_ON" -eq 1 ]; then
     || bad "(lr3) open findings (${#open} characters): $open"
 fi
 
+# (lr5) round 2's first build turns the check red and its retry is the launch's third attempt: the round-2 review runs as
+# attempt 2.3, a later review below round 3
+fixture lr5 "- ! grep -qx 3 work.txt || grep -qx 4 work.txt"; printf 'build-pr\nreview-needs-work-mixed\nbuild-push-only\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+run_case "$d"; expect approved "(lr5) needs-work, a red retry in round 2, then approve"
+if [ "$CASE_ON" -eq 1 ]; then
+  [ -e "$(SD)/review-2.3.prompt" ] && grep -q '^## A later review$' "$FAKE_GH/prompt-5.txt" \
+    && ! grep -q '^This is round [0-9]* of this launch\. From round 3, a new judgment finding' "$FAKE_GH/prompt-5.txt" \
+    && ok "(lr5) a round-2 later review on the third attempt carries no fix-line demotion block" \
+    || bad "(lr5) review prompts: $(find "$(SD)" -name 'review-*.prompt' | tr '\n' ' ') demotion=$(grep -c 'From round 3, a new judgment finding' "$FAKE_GH/prompt-5.txt")"
+fi
+
 # (lr1) round 1 is a full review. Round 2's build rewrites src/a.ts, so plain's findings there are on changed lines and
 # gate. Round 3's build touches work.txt alone, so plain's blocker in src/other.ts is on an unchanged line and does not
 # gate.
