@@ -14,7 +14,7 @@
 # Each `## Findings` entry whose first path:line is inside a hunk of `<PR base>...<sha>`, diffed in --worktree, is one
 # inline comment on the right side: the defect and its continuation lines, without the id, the site and the
 # [blocker]/[note] tag, with its pillar tag. The body is the report without the inline findings and without its run
-# metadata: one `Reviewed by <the reviewed-by line's tool and release>.` line replaces the head lines, and the join's
+# metadata: one `Reviewed by <the reviewed-by line's tool and release>.` line replaces the head lines, and the
 # `lane vs blind:`, `Joined review:` and machine lines and a `## Notes` heading they alone filled are left out. In
 # the body and inline, [blind] and [lane+blind] are dropped and [Scope completeness] reads [Completeness]; a repo's own
 # tag is posted as written. The report file is not changed. An inline [blocker] keeps one line

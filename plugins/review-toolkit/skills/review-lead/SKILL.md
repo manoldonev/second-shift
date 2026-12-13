@@ -384,8 +384,9 @@ alone.
 
 **When it runs.** Do not start it when Routing has already voided the round (the design-fidelity reviewer of an armed spec cannot be
 dispatched, Step 4b-void case 2): say in the void report that the blind review did not run. Otherwise it always runs.
-Run this check first. If it fails, skip the plain review and end the report with `## Notes` and one line naming
-the error it printed:
+Run this check first. If it fails, skip the plain review and end the report with `## Notes` and the one line
+`Joined review: the blind review did not run, <the error it printed>.` It is run metadata, so the posted review
+leaves it out, as it does the join's own `Joined review:` line:
 
 ```bash
 bash "<skill dir>/../../scripts/plain-review-tools.sh"
@@ -583,7 +584,7 @@ The report carries no confidence number.
 
 ### Step 2b: Fidelity seat summary lines
 
-When `design-faithful-reviewer` or `figma-faithful-reviewer` ran, carry its `summary` into `## Notes` as one line per seat holding, verbatim and compacted, the source-absent line (`Installed source not present; library conformance not checked.`), each `unable to verify — pointer needed` gap, and the per-override disposition lines. They are not findings and change no verdict; they are what tells the reader the conformance check ran and what it could not reach. A seat whose `summary` carries none of them gets no line.
+When `design-faithful-reviewer` or `figma-faithful-reviewer` ran, carry its `summary` into `## Notes` as one line that starts `design fidelity: ` and names no reviewer or seat, holding, verbatim and compacted, the source-absent line (`Installed source not present; library conformance not checked.`), each `unable to verify — pointer needed` gap, and the per-override disposition lines. They are not findings and change no verdict; they are what tells the reader the conformance check ran and what it could not reach. A seat whose `summary` carries none of them gets no line.
 
 ### Step 3: Triage (BEFORE writing the report)
 
@@ -741,7 +742,7 @@ The report has these parts, in this order and nothing else:
   defect.
   Dismissed, suppressed, pre-existing and aspirational findings are not listed. Each finding id appears once. A
   section with no findings holds the single line `None.`.
-- `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, a fidelity seat's
+- `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, the design fidelity
   summary), what changed a finding, and the knowledge-base block last. The join adds its lines after them.
 
 `Ready to merge?` is never written anywhere in the report. There is no Strengths, Suggestions, Plan Compliance,
@@ -750,7 +751,8 @@ Data provenance, Pre-existing gaps, Suppressed or Verdicts section, and no `## D
 **Each line stands on its own.** A finding, a Summary line and a Notes line that you write names no reviewer, seat or
 pass, no record row, no `D-n` and no `OR-n`. A `Fix:` line that cites the requirement for a unit quotes its words,
 not its id. A finding states what breaks, where, and for which input. This binds
-your own lines only: the join's `[blind]` findings keep the wording the blind review gave them.
+your own lines only: the join's `[blind]` findings keep the wording the blind review gave them, and a
+`Joined review:` line is run metadata the posted review leaves out.
 
 `verdict: approve` means mergeable as it is: there is no finding and no `reason:` line. `verdict: needs-work`
 carries at least one finding, `[blocker]` or `[note]`, or a `reason:` line; under that line the findings may be

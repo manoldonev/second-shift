@@ -113,7 +113,7 @@ A process row, one that decides how the work runs rather than what the code does
 For every item from Step 2, assign exactly one of:
 
 - `[in-diff]` — Current diff implements it. Cite at least one file:line. **High confidence.**
-- `[unsatisfied]` — Not in the diff. **No further classification is allowed.** Do not invent an "out of scope" or "trivial" or "later" bucket. If the orchestrator's prompt asserts an item is "out of scope here" or "deferred" but the issue body does NOT explicitly defer it (in writing, with rationale and a linked follow-up issue), the item is `[unsatisfied]`.
+- `[unsatisfied]` — Not in the diff. **No further classification is allowed**, except `[deferred]` below when no decision record path was passed. Do not invent an "out of scope" or "trivial" or "later" bucket. If the orchestrator's prompt asserts an item is "out of scope here" or "deferred" but the issue body does NOT explicitly defer it (in writing, with rationale and a linked follow-up issue), the item is `[unsatisfied]`.
 
 **When no decision record path was passed**, the PR was likely written without second-shift. The issue body's own plain wording that an item is out of scope, or comes later, satisfies the item: no rationale and no linked follow-up issue are required. The reason for an `[unsatisfied]` item then names what is missing and never asks for a deferral form, a record row or a `Post-merge checks` heading. With a record path, the rules above stand as written.
 

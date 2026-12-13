@@ -7,11 +7,10 @@
 # `## Findings` entry inside a hunk of base...sha is one right-side inline comment with its pillar tag and without its
 # id, site and tier tag; the body leaves an inline note out, keeps one pointer line for an inline blocker, keeps a
 # finding outside the diff in full, and counts the inline notes; the body opens with one attribution line, keeps every
-# section, the KB block and the finding ids, and posts no head, join or machine line; [blind] and [lane+blind] are
-# dropped and [Scope completeness] posts as [Completeness]; the report file is left as it was; @-mentions outside code
-# are backticked; a sha that is a PR commit
-# but not the head posts with a moved-on line, one outside the PR posts nothing; an existing pending review blocks the
-# post; a failed create is reported once, never through gh-bot.sh; no write besides the create; the head posts without
+# section, the KB block and the finding ids, and posts no head, join or machine line, nor review-lead's own
+# `Joined review:` line; [blind] and [lane+blind] are dropped and [Scope completeness] posts as [Completeness]; the
+# report file is left as it was; @-mentions outside code are backticked; a sha that is a PR commit but not the head
+# posts with a moved-on line, one outside the PR posts nothing; an existing pending review blocks the post; a failed create is reported once, never through gh-bot.sh; no write besides the create; the head posts without
 # the capped commit list; --check runs the same refusals and the moved-on line and writes nothing.
 # The joined report comes from the real verdict-join.sh, and the checker is the real verdict-check.sh, each resolved the
 # way review-lead resolves them.
@@ -216,6 +215,16 @@ cmp -s "$S/report.md" "$S/report.before" && [ "$(sed -n 3p "$S/report.md")" = 'r
   && cmp -s "$T/joined.md" "$T/joined.before" \
   && ok "(p25) the report file keeps its head lines, the lane vs blind line and the machine line after a post" \
   || bad "(p25) the report changed: $(diff "$S/report.before" "$S/report.md" | head -5)"
+
+setup preflight "$H1" "$BASE" "$H1"
+{ sed '/^## Notes$/,$d' "$T/lead.md"; printf '%s\n' '## Notes' '' 'design fidelity: Installed source not present; library conformance not checked.' \
+  'Joined review: the blind review did not run, plain-review-tools: the dev-pipeline plugin is not installed.'; } > "$S/report.md"
+run "$S/report.md"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && ! grep -qF 'Joined review:' "$S/body.txt" && ! grep -qF 'plain-review-tools' "$S/body.txt" \
+  && grep -qxF 'design fidelity: Installed source not present; library conformance not checked.' "$S/body.txt" \
+  && grep -qF 'Joined review: the blind review did not run' "$S/report.md" \
+  && ok "(p26) review-lead's own Joined review line for a blind review that did not run is left out of the post and kept in the report" \
+  || bad "(p26) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
 
 setup nobase "$H1" 1111111111111111111111111111111111111111 "$H1"; run "$T/joined.md"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && jq -e 'has("comments") | not' "$S/payload.json" >/dev/null \
