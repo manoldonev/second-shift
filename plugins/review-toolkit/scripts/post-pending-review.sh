@@ -13,12 +13,15 @@
 #
 # Each `## Findings` entry whose first path:line is inside a hunk of `<PR base>...<sha>`, diffed in --worktree, is one
 # inline comment on the right side: the defect and its continuation lines, without the id, the site and the
-# [blocker]/[note] tag, with its reviewer tag kept and [blind] shown as [Blind review]. The body is the report without
-# the inline findings. An inline [blocker] keeps one line `- [blocker] B<n> path:line — <first sentence>`, and when a
-# note went inline `## Findings` ends with `<k> notes are inline comments.` A finding not posted inline stays in full.
-# The machine line is kept byte for byte. When the base commit cannot be fetched, the review has no inline comments,
-# the body is the whole report, and the output says why. An @-mention outside code is wrapped in backticks, so no one
-# is notified.
+# [blocker]/[note] tag, with its pillar tag. The body is the report without the inline findings and without its run
+# metadata: one `Reviewed by <the reviewed-by line's tool and release>.` line replaces the head lines, and the
+# `lane vs blind:`, `Joined review:` and machine lines and a `## Notes` heading they alone filled are left out. In
+# the body and inline, [blind] and [lane+blind] are dropped and [Scope completeness] reads [Completeness]; a repo's own
+# tag is posted as written. The report file is not changed. An inline [blocker] keeps one line
+# `- [blocker] B<n> path:line — <first sentence>`, and when a note went inline `## Findings` ends with
+# `<k> notes are inline comments.` A finding not posted inline stays in full. When the base commit cannot be fetched,
+# the review has no inline comments, the body is the whole report less its run metadata, and the output says why. An
+# @-mention outside code is wrapped in backticks, so no one is notified.
 #
 # Writes: the one review creation, through plain gh. A failed create is reported and never retried.
 # Exit: 0 posted, or --check found it postable · 1 refused or failed, the reason on stderr · 2 usage, or the report
@@ -44,7 +47,7 @@ l3="$(sed -n '3{s/\r$//;p;}' "$REPORT")"; l4="$(sed -n '4{s/\r$//;p;}' "$REPORT"
 case "$l1" in "verdict: approve"|"verdict: needs-work") : ;; *) echo "post-pending-review: line 1 of $REPORT is not its verdict line" >&2; exit 2 ;; esac
 SHA="${l2#reviewed: }"
 [ "$l2" != "$SHA" ] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "post-pending-review: line 2 of $REPORT is not 'reviewed: <full sha>'" >&2; exit 2; }
-case "$l3" in reason:*) by="$l4" ;; *) by="$l3" ;; esac
+case "$l3" in reason:*) by="$l4" HL=4 ;; *) by="$l3" HL=3 ;; esac
 case "$by" in "reviewed-by: second-shift review-lead"*) : ;; *) echo "post-pending-review: $REPORT has no 'reviewed-by: second-shift review-lead' line on line 3, or on line 4 after a reason line" >&2; exit 2 ;; esac
 die() { echo "post-pending-review: $*" >&2; exit 1; }
 
@@ -104,7 +107,7 @@ fi
     if (c > 0) print p "\t" s "\t" s + c - 1 }' "$T/diff" > "$T/hunks"
 
 # shellcheck disable=SC2016  # an awk program, not shell
-counts="$(awk -v dir="$T" -v inline="$inline" '
+counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by ${by#reviewed-by: }." '
   # LOCKSTEP-BEGIN verdict-join-loc
   # the first path:line in s: an extensionless path (Makefile:12) counts; a URL host:port, a bare id (B1:2) or a time does not.
   # A segment may hold a balanced [..], [[..]] or (..) group without a slash (app/[id]/page.tsx), so [x](a.ts:1) yields a.ts:1
@@ -144,10 +147,9 @@ counts="$(awk -v dir="$T" -v inline="$inline" '
     return out
   }
   function fence(s) { return s ~ /^ ? ? ?(```|~~~)/ }
-  # tag(t) is the reviewer tag an inline comment keeps; defect(t) is the text without the tags and the site
+  # tag(t) is the pillar tag an inline comment keeps, after retag; defect(t) is the text without the tags and the site
   function tag(t) {
-    if (t ~ /^\[blind\] /) return "[Blind review]"
-    sub(/^\[lane\+blind\] /, "", t)
+    t = retag(t)
     return match(t, /^\[[A-Za-z0-9 _.\/-]+\] /) ? substr(t, 1, RLENGTH - 1) : ""
   }
   function defect(t,   l, p, d) {
@@ -164,7 +166,26 @@ counts="$(awk -v dir="$T" -v inline="$inline" '
     return t
   }
   function inhunk(p, n,   k) { for (k = 1; k <= nh; k++) if (hp[k] == p && hs[k] <= n && n <= he[k]) return 1; return 0 }
-  function out(s) { if (s ~ /^<!-- plain-vs-lane: /) b[++nb] = s; else if (fence(s)) { b[++nb] = s; infence = !infence } else b[++nb] = infence ? s : unmention(s) }
+  function out(s) {
+    if (fence(s)) { b[++nb] = s; infence = !infence }
+    else if (infence) b[++nb] = s
+    else if (s ~ /[^ \t]/ || (nb > 0 && b[nb] ~ /[^ \t]/)) b[++nb] = unmention(s)
+  }
+  # the join and the head lines are run metadata: the post keeps the pillar tag and drops the pass tag
+  function joinline(s) { return s ~ /^(lane vs blind: |Joined review: |<!-- plain-vs-lane: )/ }
+  function retag(t) {
+    sub(/^\[(blind|lane\+blind)\] /, "", t)
+    if (t ~ /^\[Scope completeness\] /) t = "[Completeness] " substr(t, 22)
+    return t
+  }
+  function dropnotes(   k, j, i) {
+    for (k = 1; k <= nb; k++) if (b[k] ~ /^## Notes[ \t]*$/) break
+    if (k > nb) return
+    for (j = k + 1; j <= nb && b[j] !~ /[^ \t]/; j++) ;
+    if (j <= nb && b[j] !~ /^## /) return
+    for (i = j; i <= nb; i++) b[k + i - j] = b[i]
+    nb -= j - k
+  }
   function countline() {
     if (!ninote) return
     while (nb > 0 && b[nb] !~ /[^ \t]/) nb--
@@ -177,7 +198,7 @@ counts="$(awk -v dir="$T" -v inline="$inline" '
   { sub(/\r$/, ""); raw[++n] = $0
     if ($0 ~ /^## /) { sec = $0; sub(/[ \t]+$/, "", sec); cur = 0; if (fstart && !fend) fend = n; if (sec == "## Findings") fstart = n; next }
     if (sec == "## Findings" && match($0, /^- \[(blocker|note)\] [BN][0-9]+ /)) {
-      nf++; first[n] = nf; fe[nf] = n; fk[nf] = substr($0, 4, 1); fid[nf] = substr($0, 1, RLENGTH - 1); sub(/^.* /, "", fid[nf])
+      nf++; first[n] = nf; fe[nf] = n; fk[nf] = substr($0, 4, 1); fpre[nf] = substr($0, 1, RLENGTH); fid[nf] = substr($0, 1, RLENGTH - 1); sub(/^.* /, "", fid[nf])
       ft[nf] = substr($0, RLENGTH + 1); fc[nf] = ""; cur = nf; next
     }
     if (sec == "## Findings" && cur && $0 ~ /^[ \t]+[^ \t]/) { c = $0; sub(/^[ \t]+/, "", c); fc[cur] = fc[cur] "\n" c; fe[cur] = n; next }
@@ -197,14 +218,21 @@ counts="$(awk -v dir="$T" -v inline="$inline" '
     }
     close(dir "/index")
     for (i = 1; i <= n; i++) {
+      if (i <= hl) { if (i == 1) out(attr); continue }
+      if (raw[i] ~ /^## /) { osec = raw[i]; sub(/[ \t]+$/, "", osec) }
       if (i == fend) countline()
-      if ((i in first) && isin[k = first[i]]) {
+      if (i in first) {
+        k = first[i]
+        if (!isin[k]) { out(fpre[k] retag(ft[k])); continue }
         if (fk[k] == "b") out("- [blocker] " fid[k] " " site[k] DASH sentence(defect(ft[k])))
         i = fe[k]; continue
       }
+      if (osec == "## Notes" && joinline(raw[i])) continue
+      if (osec == "## Summary" && raw[i] ~ /^Fix the \[blind\] (blockers|findings) in Findings\.$/) { s = raw[i]; sub(/\[blind\] /, "", s); out(s); continue }
       out(raw[i])
     }
     if (!fend) countline()
+    dropnotes()
     while (nb > 0 && b[nb] !~ /[^ \t]/) nb--
     for (k = 1; k <= nb; k++) print b[k] > (dir "/body")
     close(dir "/body")
