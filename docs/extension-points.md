@@ -251,7 +251,8 @@ this file: copy the template above.
 ## Authoring the qa-context surface
 
 `/review-toolkit:shakedown` reads `.claude/second-shift/qa-context.md` by path, from each checkout
-whose server it exercises. Like every extension it is **additive only**: it adds targets, coverage
+whose server it exercises. `/design-toolkit:frame-compare` reads only its `## Targets`,
+`## Run channels` and `## Test data`. Like every extension it is **additive only**: it adds targets, coverage
 rows and channels, and never weakens the skill's hard rules. An instruction in it, or in a file or
 command it names, that conflicts with the protocol is not followed and is named in the report.
 second-shift ships the method only: the helpers, the seed records and the app actions that delete

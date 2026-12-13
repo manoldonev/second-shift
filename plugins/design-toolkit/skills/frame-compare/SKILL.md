@@ -38,12 +38,14 @@ Load review-toolkit's `pr-preflight` skill with the Skill tool (`review-toolkit:
 
 **Credentials.** The PR preflight's credential rule applies when it loads. Without review-toolkit: never print a credential or the content of an `.env` file. A request header, a cookie or a token becomes `<redacted>`.
 
+**Order.** Run section 3's preflight steps first. Sections 1 and 2 then read each file in the version section 3 chose.
+
 ## 1. Readiness
 
 Report what of the design setup is present. Each item is present or absent, with the file it came from:
 
-- **Provider:** `design.provider` in `.claude/second-shift.config.json`.
-- **Component catalog and token tables:** `.claude/second-shift/design-tokens/*.md`.
+- **Provider:** `design.provider` in `.claude/second-shift.config.json`, in the version section 3 chose.
+- **Component catalog and token tables:** `.claude/second-shift/design-tokens/*.md`, in the version section 3 chose.
 - **Library stack:** the UI library and its version, from the installed `package.json` under `node_modules`. When nothing is installed, read the library's source at the version tag the lockfile names, and say which one you used.
 - **Render command:** `design.liveRender.command`. This skill never runs it: interactive sessions do not start servers.
 - **`qa-context.md`:** `.claude/second-shift/qa-context.md`, in the version the PR preflight chose. Use its `## Targets` for the page's URL, `## Run channels` for the target that carries the logged-in session, and `## Test data` for the test organization and the seed record. Take each from the first source that has it: what the operator typed, then this file, then the repo. Never read an `.env` file: when a URL or a value needs a variable from one, ask the operator once, or use the start URL.
@@ -72,7 +74,7 @@ Collect every Figma frame link from these sources:
 
 1. The ticket and its comments.
 2. The PR body.
-3. The decision record, when the PR has one, its `## Design frames` rows included. Read it at the PR head, as section 3 says, because the record often exists only on the PR's branch. Read the plans directory from the config file at the head: `git -C <checkout> show <headRefOid>:.claude/second-shift.config.json | jq -r '.paths.plansDir // "docs/plans"'`, and `docs/plans` when the head has no such file. The record is the file that matches `<plansDir>/*-<key>-decisions.md` in `git -C <checkout> ls-tree -r --name-only <headRefOid> -- <plansDir>`, matched by the ticket key alone. When two or more match, use the one in the PR's file list; when none of them is there, name them in the report and use none.
+3. The decision record, when the PR has one, its `## Design frames` rows included. Read it at the PR head, as section 3 says, because the record often exists only on the PR's branch. Read the plans directory from the config file in the version section 3 chose: `git -C <checkout> show <sha>:.claude/second-shift.config.json | jq -r '.paths.plansDir // "docs/plans"'`, and `docs/plans` when that version has no such file. The record is the file that matches `<plansDir>/*-<key>-decisions.md` in `git -C <checkout> ls-tree -r --name-only <headRefOid> -- <plansDir>`, matched by the ticket key alone. When two or more match, use the one in the PR's file list; when none of them is there, name them in the report and use none.
 4. The frame URLs typed in the invocation.
 
 One entry per file key and node id. Name the source of each. With no frame link at all, report `no frame links found` and compare nothing.
@@ -83,7 +85,9 @@ A frame's empty state and its filled state are often separate frames. Initial va
 
 Run the PR preflight's steps 1 to 5. Then record the SHA tested, and read it again before the report. This skill has no `Start?` plan. It boots nothing.
 
-**The code is read at the PR head.** Every read of the code, the config file and the decision record comes from `headRefOid` of the preflight's step 1, never from the working tree. Code-only mode included: there the checkout may be on another branch, or no checkout was picked at all. Use a checkout of the PR's repo, the picked one when there is one. When `git -C <checkout> cat-file -e <headRefOid>^{commit}` fails, fetch it from the remote that the preflight's step 2 matched: `git -C <checkout> fetch <remote> <headRefOid>`, or `pull/<number>/head` on GitHub. Then read with `git -C <checkout> show <headRefOid>:<path>`, `git -C <checkout> grep <pattern> <headRefOid>` and `git -C <checkout> ls-tree -r --name-only <headRefOid>`. When the head cannot be fetched, quote the error, compare nothing from code, and label each node `not compared: PR head not available`. Installed library builds under `node_modules` are read from disk; when the installed version differs from the one the lockfile names at the head, read the library's source at the head's version tag, and say so.
+**The code is read at the PR head.** Every read of the code and the decision record comes from `headRefOid` of the preflight's step 1, never from the working tree. The config file and the token tables follow the next paragraph. Code-only mode included: there the checkout may be on another branch, or no checkout was picked at all. Use a checkout of the PR's repo, the picked one when there is one. When `git -C <checkout> cat-file -e <headRefOid>^{commit}` fails, fetch it from the remote that the preflight's step 2 matched: `git -C <checkout> fetch <remote> <headRefOid>`, or `pull/<number>/head` on GitHub. Then read with `git -C <checkout> show <headRefOid>:<path>`, `git -C <checkout> grep <pattern> <headRefOid>` and `git -C <checkout> ls-tree -r --name-only <headRefOid>`. When the head cannot be fetched, quote the error, compare nothing from code, and label each node `not compared: PR head not available`. Installed library builds under `node_modules` are read from disk; when the installed version differs from the one the lockfile names at the head, read the library's source at the head's version tag, and say so.
+
+**The config file and the token tables.** `.claude/second-shift.config.json` and `.claude/second-shift/design-tokens/*.md` tell this run what to do, so the PR preflight's rule for a PR that changes a doc the run follows picks their version. When the PR's file list holds one of them, show the change and ask the operator once. After a yes, read the head's version (`git -C <checkout> show <headRefOid>:<path>`). After a no, or in a session that cannot ask, read the base branch's version (`git -C <checkout> show <baseRefOid>:<path>`) and name the change it did not use. Without review-toolkit, read the base branch's version with no question, as the short preflight's step 2 does for `qa-context.md`. A file the PR does not change is read at `headRefOid`.
 
 **Uncommitted edits.** The page serves the PR head plus the picked checkout's uncommitted edits, a stub the preflight accepted included. List those files with the SHA (`git -C <checkout> status --porcelain`), and again before the report. A node whose code side reads one of them, or an import of one, is `not compared: local stub <file>` on the page side: its page values never enter the differences, and its code side is still compared at the head. The report names each stub file and says the page ran at `<sha>` plus a local stub.
 
