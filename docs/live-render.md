@@ -163,7 +163,7 @@ screen and state, written at intake by `/intake-toolkit:intake`'s Receipt stage:
 
 | RS | route | state | frame | must-show |
 | --- | --- | --- | --- | --- |
-| RS-1 | /imports | empty | 815:2201 | Nothing imported yet |
+| RS-1 | /imports | empty | https://www.figma.com/design/AbC123/Imports?node-id=815-2201 | Nothing imported yet |
 | RS-2 | /imports | loaded | 815:2240 | data-test=import-row |
 ```
 
@@ -181,10 +181,19 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   then have a subagent critique the plan against the frames, render every screen with `command`,
   open the PNG, compare it with its frame and fix what differs. The build and the review are
   granted that provider's tools only: the Figma MCP servers, or DesignSync.
+- **The frame cell.** Under `figma` or no provider, both prompts state the rule: a `frame` cell
+  holds the screen's figma.com node URL, opened with the Figma tools by the Figma MCP server's URL
+  rule, and a branch URL's file is its branch. A bare node id is a node of the one design file
+  that the ticket or its comments link: the distinct file keys of `figma.com/design/`, `/file/`
+  and `/proto/` links. With no such file, or more than one, the build skips only the rows it
+  cannot resolve and names them in the PR body.
 - **Review.** The review session renders every screen at the PR head with `command` and compares
   it with its frame. If it cannot render, it cannot approve: it posts `verdict: needs-work` with a
   line `reason: render-unavailable`, and the scheduler stops the run as `env-not-ready` without
-  spending a round.
+  spending a round. Under `figma` or no provider, when no single design file resolves a bare id,
+  or a frame cannot be opened, it posts `reason: frames-unlocatable` instead. The scheduler stops
+  the same way and tells the operator to fix the ticket's link or the Figma access, then
+  `--resume`.
 
 ## Reference harness shape (Playwright, MIFE-in-shell)
 

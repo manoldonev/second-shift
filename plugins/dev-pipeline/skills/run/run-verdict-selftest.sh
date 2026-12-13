@@ -43,13 +43,15 @@ expect approved "(cs5) [D-5] a failed status post leaves the terminal unchanged"
 grep -q "^status: NOT posted (second-shift/review=success on $(git -C "$d/origin.git" rev-parse second-shift/42)) — gh: Validation Failed (HTTP 422)$" "$FAKE_GH/pr-body.md" && ok "(cs5) [D-5] the failed post is reported in the run block" || bad "(cs5) run block: $(grep status "$FAKE_GH/pr-body.md")"
 fixture cs6; printf 'build-pr\nreview-render-unavailable\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(cs6) render-unavailable"
 grep -q 'state=failure' "$FAKE_GH/statuses" 2>/dev/null && ok "(cs6) [D-3] a render-unavailable needs-work posts failure" || bad "(cs6) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
-# (er) a review that cannot read the ticket or dispatch its design-fidelity reviewer stops the run like one that cannot
+# (er) a review that cannot read the ticket, dispatch its design-fidelity reviewer or open its frames stops the run like one that cannot
 # render: env-not-ready, no round spent, no BUILD spawned
-for r in ticket-unreadable seat-unavailable; do
+for r in ticket-unreadable seat-unavailable frames-unlocatable; do
   fixture "er-$r"; printf 'build-pr\nreview-%s\nbuild-push-only\nreview-approve\n' "$r" > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(er) verdict: needs-work with reason: $r"
   [ ! -f "$FAKE_GH/prompt-3.txt" ] && grep -q "(reason: $r)" <<<"$OUT" && grep -q 'state=failure' "$FAKE_GH/statuses" 2>/dev/null \
     && ok "(er) $r: no second BUILD, the terminal names the reason, the needs-work posts failure" || bad "(er) $r: prompt-3 $([ -f "$FAKE_GH/prompt-3.txt" ] && echo spawned || echo absent), terminal: $(grep '^terminal' <<<"$OUT")"
 done
+grep -qF 'no single design file for a bare node id, or a frame that cannot be opened' <<<"$OUT" && grep -qF "add the design file's link to the ticket or a comment, or fix the Figma access, then --resume" <<<"$OUT" \
+  && ok "(er) frames-unlocatable: the stop message names both causes and sends the operator to the ticket's link or the access, then --resume" || bad "(er) frames-unlocatable message: $(grep 'frames-unlocatable' <<<"$OUT" | tail -n 1)"
 # through the bot when one is configured; a bot the App denies statuses is named, never retried as the operator
 printf '#!/usr/bin/env bash\nFAKE_GH_AS=bot exec %s "$@"\n' "$T/bin/gh" > "$T/bin/gh-asbot"; chmod +x "$T/bin/gh-asbot"
 cs_bot() { OUT="$( cd "$d/main" && PATH="$T/bin:$PATH" FAKE_BOT="$T/bin/gh-asbot" env -u RUN_GH bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"; }

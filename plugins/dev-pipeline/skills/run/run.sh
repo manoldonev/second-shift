@@ -1381,7 +1381,7 @@ REPLY
       echo "2. Write the translation plan: each component with the reason you chose it, and the dimensions of each sized node."
     else
       echo; echo "This ticket has design frames. Follow the figma-faithful sequence:"
-      echo "1. Read every frame id in the '## Design frames' section first."
+      echo "1. Read every frame in the '## Design frames' section first. $FRAMES_CELL_RULE With no such file, or more than one, skip only the rows you cannot resolve. Still compare every other row, and name the unresolved rows in the PR body."
       echo "2. Write the token and component plan."
     fi
     echo "3. Before you write UI code, tell a subagent to compare that plan with the frames. The subagent lists what the plan gets wrong. Then fix the plan."
@@ -1409,6 +1409,9 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> [<the 
   echo "Do not run the repo's test suites or checks: the scheduler ran them at this head before spawning you, and CI runs them on the PR. Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables, no ; or && chains, no | pipes, no \$( ) substitution, no nohup or trailing &. Write files only with the Write tool, never through a shell (no python, heredoc or > redirect)."
   echo "Read an issue or PR comment with gh issue view or gh pr view --json comments, never gh api."
   echo "If the ticket has design frames, render every screen at the head with the repo's render command. Compare each screen with its frame. If you cannot render, you cannot approve: post 'verdict: needs-work' with line 3 'reason: render-unavailable'."
+  if [ -n "$(frames_rows)" ] && [ "$(design_family)" = figma ]; then
+    echo "$FRAMES_CELL_RULE With no such file, or more than one, or a frame you cannot open (no access, a deleted node, or no Figma server), you cannot approve: post 'verdict: needs-work' with line 3 'reason: frames-unlocatable'."
+  fi
   [ -z "$SERVER_LINES" ] || { echo "The scheduler started these servers for the render. They run until the run ends:"; printf '%s' "$SERVER_LINES"; }
   echo; echo "## Pass 1 findings"
   echo "Pass 1 ran in a copy of the head with no .git and no plans directory. It read the ticket, the diff and the code alone. Its output, as it returned it:"
@@ -1486,7 +1489,7 @@ LATER
   grep -v 'LOCKSTEP-' <<'GRAMMAR'
 # LOCKSTEP-BEGIN verdict-grammar
 The verdict comment has these parts, in this order and nothing else:
-- Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <the full sha of the head you reviewed>`. An optional line 3 is exactly `reason: render-unavailable`, `reason: ticket-unreadable` or `reason: seat-unavailable`. When you were given a `reviewed-by:` line, it comes next, exactly as given.
+- Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <the full sha of the head you reviewed>`. An optional line 3 is exactly `reason: render-unavailable`, `reason: ticket-unreadable`, `reason: seat-unavailable` or `reason: frames-unlocatable`. When you were given a `reviewed-by:` line, it comes next, exactly as given.
 - `## Summary`, right after those lines. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a needs-work. Then name each row scored `departed`, `violated` or `undeterminable`, with its score. Then write each action the human must take, one per line, or `Nothing to do.` When `## Notes` holds later-round notes, one action line gives their count and asks the human to read them before the merge. Write no table. Use at most eight lines.
 - `## Decision record rows`, then a table headed `| Row | Score | Evidence |` and its `| --- | --- | --- |` line, with one row for every `D-n` row of the record at its first commit and at the head: a row the build deleted and a row it added are both scored. The Row cell's first token is the row's `D-n` id, and the Score cell's first word is one of `honored`, `violated`, `departed`, `undeterminable`. The section holds the table and blank lines only: per-row detail goes in the Evidence cell, anything else in `## Notes`. Other row kinds, such as `RS-n`, are not scored in this table.
 - Fold the rows table. Put the line `<details><summary><N> rows: <k> honored, <k> departed, <k> violated, <k> undeterminable</summary>` and a blank line before the table, and the line `</details>` after it. N is the number of rows in the table, and each k is the number of rows with that score. Keep the scores in that order and leave out a score with no rows. Always write `rows`. Never write `<details open>`. A verdict that folds the table has a `## Summary`, so every row that is not honored stays visible. A table without the fold also passes.
@@ -1555,6 +1558,7 @@ STYLE
 design_family() { [ "$DESIGN_PROVIDER" = claude-design ] && printf claude-design || printf figma; }
 design_grants() { [ "$(design_family)" = claude-design ] && printf ',DesignSync' || printf ',mcp__figma,mcp__plugin_figma_figma'; }
 design_reviewer() { [ "$(design_family)" = claude-design ] && printf design-faithful-reviewer || printf figma-faithful-reviewer; }
+FRAMES_CELL_RULE="A row's frame cell holds the screen's figma.com node URL, or a bare node id. Open a URL with the Figma tools, by the Figma MCP server's URL rule. A branch URL's file is its branch. A bare id is a node of the one design file that the ticket or its comments link. The design files are the distinct file keys of figma.com/design/, /file/ and /proto/ links: node ids do not count, /board/, /make/ and /slides/ links are ignored, and a branch link is its own file."
 build_allowlist() { # row F3: derived from what the record and config name
   # bash $WT/*: a build runs the scripts it writes in its worktree, which the checks already execute.
   # Grep and Glob are its lookups, never a Bash grep, ls, wc or head; a later round may edit the PR body
@@ -2546,12 +2550,13 @@ while :; do
   review_status
   minimize_earlier_verdicts
   [ "$VERDICT" = approve ] && break
-  # row H13: a review that could not render, read the ticket or dispatch its seat is the environment's failure, not the
+  # row H13: a review that could not render, read the ticket, dispatch its seat or open its frames is the environment's failure, not the
   # build's — no round is spent. The grammar puts the reason on line 3; the same words in ## Notes are prose
   case "$(awk '{ sub(/\r$/, "") } NR == 3 { print; exit }' "$STATE/verdict-body.md")" in
     "reason: render-unavailable") terminal env-not-ready "the review could not render the design frames at $HEAD_SHA (reason: render-unavailable) — fix the render environment and re-launch" ;;
     "reason: ticket-unreadable") terminal env-not-ready "the review could not read ticket $ISSUE at $HEAD_SHA (reason: ticket-unreadable) — fix the tracker access and re-launch" ;;
     "reason: seat-unavailable") terminal env-not-ready "the review could not dispatch its design-fidelity reviewer at $HEAD_SHA (reason: seat-unavailable) — install or enable design-toolkit and re-launch" ;;
+    "reason: frames-unlocatable") terminal env-not-ready "the review could not open the design frames at $HEAD_SHA (reason: frames-unlocatable): no single design file for a bare node id, or a frame that cannot be opened (no access, a deleted node, or no Figma server) — add the design file's link to the ticket or a comment, or fix the Figma access, then --resume" ;;
   esac
   awk '/^lane vs blind: / { exit } { print }' "$STATE/verdict-body.md" > "$STATE/verdict-findings.md" && FINDINGS="$STATE/verdict-findings.md" || FINDINGS="$STATE/verdict-body.md"
   RED_LOG=""; NEED_BUILD=1

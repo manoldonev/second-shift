@@ -219,7 +219,7 @@ review.
    The row can name a file that the diff does not touch. That fact scores the row. It does not
    bound the risk.
 7. **Design frames.** The `## Design frames` (or `## Design`) section of the record can have
-   `| RS-n |` rows. Then do two things.
+   `| RS-n |` rows. Then do these things.
    - Dispatch one design-fidelity reviewer with the Agent tool. The config's `design.provider`
      picks it, by the rule that picked the build's design sequence and its design grants:
      `claude-design` picks `design-toolkit:design-faithful-reviewer`, and `figma` or no provider
@@ -229,6 +229,14 @@ review.
    - Render every screen at the head with the repo's render command
      (`design.liveRender.command`). Compare each screen with its frame. If you cannot render, you
      cannot approve: post `verdict: needs-work` with line 3 `reason: render-unavailable`.
+   - Under `figma` or no provider, a row's `frame` cell holds the screen's figma.com node URL, or
+     a bare node id. Open a URL with the Figma tools, by the Figma MCP server's URL rule. A branch
+     URL's file is its branch. A bare id is a node of the one design file that the ticket or its
+     comments link. The design files are the distinct file keys of `figma.com/design/`, `/file/`
+     and `/proto/` links: node ids do not count, `/board/`, `/make/` and `/slides/` links are
+     ignored, and a branch link is its own file. With no such file, or more than one, or a frame
+     you cannot open (no access, a deleted node, or no Figma server), you cannot approve: post
+     `verdict: needs-work` with line 3 `reason: frames-unlocatable`.
 8. **Read the build's own account last, after pass 2.** Only then read the PR description and the
    build's PR comments. Use them to reconcile the departures and rebuttals they state.
    Measurements show that an author's framing lowers what a reviewer finds. If that reading
@@ -260,7 +268,7 @@ review.
 
    <!-- LOCKSTEP-BEGIN verdict-grammar -->
    The verdict comment has these parts, in this order and nothing else:
-   - Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <the full sha of the head you reviewed>`. An optional line 3 is exactly `reason: render-unavailable`, `reason: ticket-unreadable` or `reason: seat-unavailable`. When you were given a `reviewed-by:` line, it comes next, exactly as given.
+   - Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <the full sha of the head you reviewed>`. An optional line 3 is exactly `reason: render-unavailable`, `reason: ticket-unreadable`, `reason: seat-unavailable` or `reason: frames-unlocatable`. When you were given a `reviewed-by:` line, it comes next, exactly as given.
    - `## Summary`, right after those lines. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a needs-work. Then name each row scored `departed`, `violated` or `undeterminable`, with its score. Then write each action the human must take, one per line, or `Nothing to do.` When `## Notes` holds later-round notes, one action line gives their count and asks the human to read them before the merge. Write no table. Use at most eight lines.
    - `## Decision record rows`, then a table headed `| Row | Score | Evidence |` and its `| --- | --- | --- |` line, with one row for every `D-n` row of the record at its first commit and at the head: a row the build deleted and a row it added are both scored. The Row cell's first token is the row's `D-n` id, and the Score cell's first word is one of `honored`, `violated`, `departed`, `undeterminable`. The section holds the table and blank lines only: per-row detail goes in the Evidence cell, anything else in `## Notes`. Other row kinds, such as `RS-n`, are not scored in this table.
    - Fold the rows table. Put the line `<details><summary><N> rows: <k> honored, <k> departed, <k> violated, <k> undeterminable</summary>` and a blank line before the table, and the line `</details>` after it. N is the number of rows in the table, and each k is the number of rows with that score. Keep the scores in that order and leave out a score with no rows. Always write `rows`. Never write `<details open>`. A verdict that folds the table has a `## Summary`, so every row that is not honored stays visible. A table without the fold also passes.
