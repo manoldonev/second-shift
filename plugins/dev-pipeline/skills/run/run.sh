@@ -152,6 +152,7 @@ RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 COST=0; UNPRICED=""; ROUND=0; ATTEMPT=0; CHECKS_RED=0; CLAIMED=0; PR=""; PR_URL=""; PR_DRAFT=""; HEAD_SHA=""; VERDICT=""; CI=""; FIRST=""; CHILD=""; TRACKER=""
 PRIOR_SHA=""; CHANGED_SET=""; CHANGED_SEEN=""
 SERVER_PGIDS=""   # the process group of each server this run started, stopped at every exit
+SERVER_STARTS=""  # one '<pgid>\t<leader start time>' line per started group, read when its leader was spawned
 BOUND_SHA=""; BOUND_URL=""; BOUND_VERDICT=""   # the latest verdict this launch bound; empty through its first round
 # A tracker comment is public: no local path leaves this machine through one. The worktree becomes
 # <worktree>, a path in the checkout becomes repo-relative, the home directory becomes ~, and any
@@ -1105,9 +1106,23 @@ group_stop() { # group_stop <pgid>: TERM the group, KILL it after 10 s
   wait "$1" 2>/dev/null   # a leader this run started is its child; a recorded one is not
   return 0
 }
+started_group_ours() { # started_group_ours <pgid>: the group this run started, not one that took its id after it was gone
+  # the OS reuses no pid while a group by that id lives, so a live group with its leader gone is the started one; a
+  # leader present must carry the start time read when it was spawned, which an exec keeps
+  local st want
+  group_alive "$1" || return 1
+  st="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//')"
+  [ -n "$st" ] || return 0
+  want="$(awk -F'\t' -v g="$1" '$1 == g { print $2; exit }' <<<"$SERVER_STARTS")"
+  [ -n "$want" ] && [ "$st" = "$want" ]
+}
 servers_stop() {
-  local g; for g in $SERVER_PGIDS; do group_stop "$g"; say "server: stopped process group $g"; done
-  SERVER_PGIDS=""; rm -f "$SERVERS_MARK"
+  local g
+  for g in $SERVER_PGIDS; do
+    if started_group_ours "$g"; then group_stop "$g"; say "server: stopped process group $g"
+    else say "server: process group $g is gone or no longer the one this run started — nothing signalled"; fi
+  done
+  SERVER_PGIDS=""; SERVER_STARTS=""; rm -f "$SERVERS_MARK"
 }
 servers_stale_stop() { # after the claim: a group an earlier launch recorded is signalled only when its leader is the one recorded
   local g st cmd now
@@ -1135,6 +1150,7 @@ servers_start() { # each server on its one fixed port, ready within run.laneTime
     [ -n "$s" ] || continue
     n="$(server_field "$s" .name)"; start="$(server_field "$s" .start)"; port="$(server_field "$s" .port)"; ready="$(server_field "$s" .readyUrl)"; ef="$(server_field "$s" .envFile)"
     log="$STATE/server-$(printf '%s' "$n" | tr -c 'A-Za-z0-9._-' '-').log"
+    [[ "$port" =~ ^([0-9]+)\.0*$ ]] && port="${BASH_REMATCH[1]}"   # jq -r prints a config 3000.0 as written; config-lint accepts it
     [[ "$port" =~ ^[0-9]+$ ]] || terminal env-not-ready "server $n: its port '$port' is not one port number"
     held="$(port_listeners "$port" | tr '\n' ' ')"
     [ -z "$held" ] || terminal env-not-ready "server $n: port $port is held by pid ${held% }, which this run did not start; no other port is tried, and that listener is neither reused nor killed"
@@ -1143,6 +1159,7 @@ servers_start() { # each server on its one fixed port, ready within run.laneTime
     say "server $n: starting on port $port (log: $log)"
     ( cd "$WT" && exec env "${SCRUB_ENV[@]}" perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- bash -c "$start" ) > "$log" 2>&1 < /dev/null & pid=$!
     SERVER_PGIDS="$SERVER_PGIDS${SERVER_PGIDS:+ }$pid"
+    SERVER_STARTS="$SERVER_STARTS$pid"$'\t'"$(LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null | sed 's/^ *//; s/ *$//')"$'\n'
     end=$((SECONDS + LANE_TO)); reading="no reading yet"
     while :; do
       stat="$(ps -o stat= -p "$pid" 2>/dev/null)"; stat="${stat// /}"

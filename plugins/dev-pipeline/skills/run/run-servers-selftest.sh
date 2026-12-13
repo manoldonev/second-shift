@@ -152,6 +152,27 @@ FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")" "$gone")" fixture sv11 "-
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(sv11) a server gone after the smoke stops the run"
 grep -q "smoke: RS-1 rendered" <<<"$OUT" && grep -q "nothing listens on port $p" <<<"$OUT" && [ ! -e "$FAKE_GH/prompt-2.txt" ] && ! ls "$FAKE_GH"/pass1-prompt-* >/dev/null 2>&1 \
   && ok "(sv11) the check before the review refuses after a green smoke, with no review spawned" || bad "(sv11) $(grep 'terminal:\|smoke:' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
+g="$(sed -n "s/.*server api: ready on port $p, process group \([0-9]*\).*/\1/p" <<<"$OUT" | head -n 1)"
+[ -n "$g" ] && grep -q "process group $g is gone or no longer the one this run started — nothing signalled" <<<"$OUT" && ! grep -q "stopped process group $g" <<<"$OUT" \
+  && ok "(sv11) a started group that is gone is not signalled at the exit, so an id the OS reused is never hit" || bad "(sv11) group ${g:-none}: $(grep 'process group' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
+
+# (sv17) the server's leader dies while a member of its group keeps running: the exit still stops that member
+p="$(base_port)"
+gone="for x in \$(lsof -nP -iTCP:$p -sTCP:LISTEN -t); do kill \$x; done; for i in \$(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:$p/ || exit 0; sleep 0.2; done; exit 1"
+FIXTURE_CONFIG="$(srv_config "$(srv api "sleep 300 & echo \$! > $T/sv17/member; $STUB" "$p")" "$gone")" fixture sv17 "- true" "$FRAMES"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(sv17) a server whose leader is gone stops the run"
+mp="$(cat "$T/sv17/member" 2>/dev/null)"
+[ -n "$mp" ] && for i in $(seq 1 50); do kill -0 "$mp" 2>/dev/null || break; sleep 0.2; done
+[ -n "$mp" ] && ! kill -0 "$mp" 2>/dev/null && grep -q "server: stopped process group" <<<"$OUT" \
+  && ok "(sv17) the group's surviving member is stopped, its id still the started group's" || bad "(sv17) member ${mp:-none} $([ -n "$mp" ] && kill -0 "$mp" 2>/dev/null && echo is still alive)"
+[ -z "$mp" ] || kill -KILL "$mp" 2>/dev/null
+
+# (sv18) a port written 3000.0, which config-lint accepts, is read as the integer port
+p="$(base_port)"
+FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p.0")")" fixture sv18 "- true" "$FRAMES"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(sv18) a port with a zero fraction starts its server"
+grep -q "server api: ready on port $p, process group" <<<"$OUT" && grep -qxF -- "- api: base URL http://localhost:$p; ready URL http://127.0.0.1:$p/" "$FAKE_GH/prompt-1.txt" \
+  && ok "(sv18) the server starts on the integer port, and the prompt names it" || bad "(sv18) $(grep 'server api\|terminal:' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
 
 # (sv12) a start command that exits before it is ready ends the run env-not-ready
 p="$(base_port)"
