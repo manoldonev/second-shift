@@ -39,7 +39,7 @@
 #   4 claim      (the first write: the label swap and the claim marker, or a re-entry)
 #   5 baseline   (worktree on the branch; the record is the branch's first commit, pushed)
 #   6 rounds     (premise; worktree at the pushed head; BUILD; its stop on a pause-and-ask region; in-flight check; one PR;
-#                 conventions; checks from the first commit; the plan's AC coverage
+#                 conventions; record lint at the head; checks from the first commit; the plan's AC coverage
 #                 (tools/plan-coverage.sh: the record at the first commit, the plan at the head, and
 #                 the record at the head for an AC added under a recorded departure);
 #                 fails without the change (the head's tagged test files on the record commit's
@@ -50,7 +50,7 @@
 #                 REVIEW, re-spawned once when dark or when its pass 1 leaves no findings: pass 1 and a
 #                 plain session, each blind to the record (tools/plain-review.sh), then pass 2 in a fresh
 #                 session given the pass-1 findings; the pass-2 and plain drafts joined by tools/verdict-join.sh
-#                 into one verdict the scheduler checks and posts; once the PR has a lane verdict, pass 2 and
+#                 into one verdict the scheduler checks and posts; once this launch has bound a verdict, pass 2 and
 #                 the join get the head it reviewed and the lines changed since (tools/changed-lines.sh); verdict bound to the
 #                 review window, unedited, naming the current head, its body backing its own
 #                 verdict line (tools/verdict-check.sh); the bound verdict posted as the
@@ -81,8 +81,8 @@
 #         the PR body's 'Record baseline:' line could not be moved to the new record commit)
 #       2 usage-* (the argv), env-* (the environment; most fire before anything is spawned, but
 #         env-not-ready, env-worktree*, env-remote-unreadable, env-tracker-unreadable, env-shallow-history,
-#         env-smoke-unconfigured and env-state-dir can fire after a paid session; env-receipt-lint-unavailable: no
-#         trusted lint for the receipt), claimed-elsewhere
+#         env-smoke-unconfigured, env-state-dir and env-receipt-lint-unavailable can fire after a paid session;
+#         env-receipt-lint-unavailable: no trusted lint for the record), claimed-elsewhere
 #       3 RESUMABLE — not-queued, env-no-record, env-receipt-invalid: pay off intake and re-launch the same command
 #       4 budget spent — rounds-spent, checks-red-spent, cost-spent
 #       5 review-unbound — no verdict usable against the current head, after one re-spawn (a verdict
@@ -431,6 +431,9 @@ cmd_grants() { # cmd_grants <command> [xargs]: one ',Bash(...)' rule per command
 DISALLOWED="AskUserQuestion,EnterWorktree,ExitWorktree"
 ATLASSIAN_WRITES="$(bash "$TOOLS/plain-review.sh" atlassian-writes)" || terminal env-session-flags "cannot read the Atlassian write tools from $TOOLS/plain-review.sh"
 [ "$TRACKER_WRITES" = true ] || DISALLOWED="$DISALLOWED$ATLASSIAN_WRITES"
+# the verdict is the last comment of $GH's identity; literal gh too, which the build holds as Bash(gh pr comment*)
+DISALLOWED="$DISALLOWED,Bash(gh pr comment *--edit-last*),Bash(gh pr comment *--delete-last*)"
+[ "$GH" = gh ] || DISALLOWED="$DISALLOWED,Bash($GH pr comment *--edit-last*),Bash($GH pr comment *--delete-last*)"
 MCP_ALLOW=""; [ "$TRACKER" = jira ] && MCP_ALLOW=",mcp__atlassian,mcp__plugin_atlassian_atlassian,mcp__claude_ai_Atlassian_Rovo"
 # No session gets a directory grant for the config's directory: by default it is the main checkout's .claude/, which
 # holds the config, this run's $STATE and every other ticket's receipt. No directory grant is all that is: it does not
@@ -477,9 +480,9 @@ remote_head() { local out; out="$(git -C "$WT" ls-remote origin "refs/heads/$BRA
 # The record commit is walked over the parents each commit was pushed with: a shallow file or info/grafts in the checkout
 # rewrites the parents a walk sees. An empty GIT_SHALLOW_FILE is git's own "no shallow file" (fetch-pack passes it).
 # 2 when a parent is not local (a shallow clone), 1 when no commit adds the record.
-record_first_commit() {
+record_first_commit() { # record_first_commit [<repo> <rev>] — the worktree's HEAD when none is given
   local adds
-  adds="$(GIT_SHALLOW_FILE='' GIT_GRAFT_FILE=/dev/null git -C "$WT" log --format=%H --diff-filter=A -- "$RECORD_REL" 2>/dev/null)" || return 2
+  adds="$(GIT_SHALLOW_FILE='' GIT_GRAFT_FILE=/dev/null git -C "${1:-$WT}" log --format=%H --diff-filter=A "${2:-HEAD}" -- "$RECORD_REL" 2>/dev/null)" || return 2
   adds="$(tail -n 1 <<<"$adds")"; [ -n "$adds" ] || return 1
   printf '%s\n' "$adds"
 }
@@ -508,7 +511,7 @@ pause_detail() { # pause_detail <the build's pause file> -> the terminal's detai
   region=""; [ -z "$or" ] || region="$(pause_regions | grep -m 1 -- "^$or — ")"
   ask="$(sed '1d' "$1" 2>/dev/null | tr '\n' ' ' | sed 's/^ *//; s/  */ /g; s/ *$//' | cut -c1-400)"
   if [ -n "$region" ]; then
-    echo "the build stopped on $region. The record marks that region pause-and-ask, so only the requester decides it. The build's question: ${ask:-(none written)} — write the answer into the row that cites $or in $RECORD_REL on $BRANCH, with provenance user-answered. When the answer departs from the ticket text, also rewrite that text in the ticket body in place: keep its id and its position, and change nothing else. Then push, and --resume. Worktree and claim left in place"
+    echo "the build stopped on $region. The record marks that region pause-and-ask, so only the requester decides it. The build's question: ${ask:-(none written)} — write the answer into the row that cites $or in $RECORD_REL on $BRANCH, with provenance user-answered. When the answer departs from the ticket text, also rewrite that text in the ticket body in place: keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. Then push, and --resume. Worktree and claim left in place"
   else
     echo "the build stopped and wrote $PAUSE_FILE, but its first line names no pause-and-ask region of the record ('$(head -n 1 "$1" 2>/dev/null | cut -c1-80)'). What it wrote: ${ask:-(nothing)} — a human decides what happens next. Worktree and claim left in place"
   fi
@@ -549,8 +552,8 @@ resolve_intake_lint() {
   INTAKE_LINT="$root/skills/plan-interview/tools/ledger-lint.sh"
   [ -f "$INTAKE_LINT" ] || { LINT_WHY="$from names $root, which has no skills/plan-interview/tools/ledger-lint.sh"; return 1; }
 }
-receipt_version() { # the highest `Receipt: v<N>` line in the receipt; none is v1 (the lint itself refuses two, or a misplaced one)
-  local v; v="$(sed -n 's/^[Rr][Ee][Cc][Ee][Ii][Pp][Tt]:[[:space:]]*v\([0-9][0-9]*\).*$/\1/p' "$RECORD" | sort -n | tail -n 1)"
+receipt_version() { # receipt_version < record -> its highest `Receipt: v<N>` line; none is v1 (the lint itself refuses two, or a misplaced one)
+  local v; v="$(sed -n 's/^[Rr][Ee][Cc][Ee][Ii][Pp][Tt]:[[:space:]]*v\([0-9][0-9]*\).*$/\1/p' | sort -n | tail -n 1)"
   printf '%s' "$((10#${v:-1}))"
 }
 # what the record's readers key on, all of them line-anchored: each line's text and whether it is indented. Cell padding, table
@@ -1083,8 +1086,61 @@ policy_edited() { # policy_edited <name-status> -> each row that adds, edits, de
         || f ~ /^\.claude\/settings(\.local)?\.json$/ || f ~ /(^|\/)CLAUDE(\.local)?\.md$/ }
     policy($2) || ($3 != "" && policy($3)) { print; k++ } END { if (!k) print "(none)" }' <<<"$1"
 }
+path_refs() { # path_refs <attempt>: each path the PR's own diff deletes or renames away, with the lines at the head that still name it; 1 with REFS_WHY
+  # -z: a path holding a quote or a tab is read raw. --no-renames lists a rename's old path as a deletion under any diff.renames
+  local list="$STATE/path-refs-$1.list" pats="$STATE/path-refs-$1.pats" files="$STATE/path-refs-$1.files" hits="$STATE/path-refs-$1.hits" p f rc
+  git -C "$WT" -c core.quotePath=false diff -z --no-renames --diff-filter=D --name-only "origin/$BASE_NAME...HEAD" -- . ":(exclude)$PLANS_DIR" > "$list" 2>/dev/null \
+    || { REFS_WHY="git diff could not list the paths that origin/$BASE_NAME...HEAD deletes in $WT"; return 1; }
+  # one pattern a line: a path holding a newline can never be named on one line, so it is dropped here
+  while IFS= read -r -d '' p; do [[ "$p" == *$'\n'* ]] || printf '%s\n' "$p"; done < "$list" > "$pats"
+  : > "$files"; : > "$hits"
+  if [ -s "$pats" ]; then
+    # one grep for every path; exit 1 is no match, anything above it is a grep that did not run, never an empty section
+    git -C "$WT" -c core.quotePath=false grep -l -z -I -F --no-color -f "$pats" HEAD -- . ":(exclude)$PLANS_DIR" > "$files" 2>/dev/null; rc=$?
+    [ "$rc" -le 1 ] || { REFS_WHY="git grep for the deleted paths at HEAD failed in $WT (exit $rc)"; return 1; }
+  fi
+  while IFS= read -r -d '' f; do
+    f="${f#HEAD:}"
+    # git grep -F finds the candidate files; the boundary is checked around each occurrence, so no PCRE is needed
+    git -C "$WT" cat-file blob "HEAD:$f" 2>/dev/null | F="$f" awk '
+      function pathc(c) { return c != "" && index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/-", c) > 0 }
+      NR == FNR { p[++np] = $0; next }
+      { line = $0; len = length(line)
+        for (j = 1; j <= np; j++) {
+          if (!index(line, p[j])) continue
+          n = length(p[j]); off = 0; rest = line
+          while ((i = index(rest, p[j])) > 0) {
+            s = off + i; e = s + n - 1
+            lb = (s == 1 || !pathc(substr(line, s - 1, 1)) || (s >= 3 && substr(line, s - 2, 2) == "./" && (s == 3 || !pathc(substr(line, s - 3, 1)))))
+            rb = (e == len || !pathc(substr(line, e + 1, 1)) || (substr(line, e + 1, 1) == "." && (e + 1 == len || substr(line, e + 2, 1) ~ /[[:space:]]/)))
+            if (lb && rb) { print j "\t" ENVIRON["F"] ":" FNR ":" substr(line, 1, 200); break }
+            off = s; rest = substr(line, s + 1) } } }' "$pats" - >> "$hits" \
+      || { REFS_WHY="git grep for the deleted paths at HEAD found $f, and it could not be read in $WT"; return 1; }
+  done < "$files"
+  awk -F'\t' '
+    NR == FNR { p[++np] = $0; next }
+    { j = $1; sub(/^[0-9]+\t/, ""); h[j, ++c[j]] = $0 }
+    END {
+      for (j = 1; j <= np; j++) {
+        if (!c[j]) continue
+        if (listed >= 200) { unlisted += c[j]; mpaths++; cut = 1; continue }
+        print p[j]; any = 1
+        k = c[j] < 20 ? c[j] : 20
+        if (k > 200 - listed) { k = 200 - listed; cut = 1 }
+        for (i = 1; i <= k; i++) print "  " h[j, i]
+        listed += k
+        if (c[j] > k) { unlisted += c[j] - k; mpaths++; if (k >= 20) printf "  (… %d more)\n", c[j] - k }
+      }
+      if (!any) print "(none)"
+      if (cut) printf "(… %d more hits in %d paths)\n", unlisted, mpaths
+    }' "$pats" "$hits"
+  rm -f "$list" "$pats" "$files" "$hits"
+}
 review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt>.md; 1 when a diff cannot be read (the caller refuses)
-  local out="$STATE/review-input-$1.md" ns full names lanes
+  local out="$STATE/review-input-$1.md" ns full names lanes refs="$STATE/path-refs-$1.md"
+  # the base moves under a merge from it; a stale origin/<base> would list the base's own deletions as the PR's
+  git -C "$WT" fetch -q origin "$BASE_NAME" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BASE_NAME before the review input; --resume"
+  path_refs "$1" > "$refs" || terminal env-worktree "$REFS_WHY — an empty section is never written for a grep that did not run"
   ns="$(git -C "$WT" -c core.quotePath=false diff --name-status "$FIRST"..HEAD 2>/dev/null)" || return 1
   full="$(git -C "$WT" diff "$FIRST"..HEAD 2>/dev/null)" || return 1
   names="$(git -C "$WT" -c core.quotePath=false diff --name-only "$FIRST"..HEAD 2>/dev/null)" || return 1
@@ -1092,6 +1148,8 @@ review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt
     # stack-neutral and advisory: on a non-JS repo an empty section must not read as clean evidence
     echo "### Deleted or renamed test files"
     TEST_PATH_ERE="$TEST_PATH_ERE" awk -F'\t' '$1 ~ /^[DR]/ && $2 ~ ENVIRON["TEST_PATH_ERE"] { print; n++ } END { if (!n) print "(none)" }' <<<"$ns"; echo
+    echo "### Deleted or renamed paths still named at the head"
+    cat "$refs"; echo
     echo "### Existing test or snapshot expectations changed (removed lines)"
     expectations_changed "$ns"; echo
     echo "### Added skips / forced-green lines"
@@ -1113,7 +1171,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   echo "Implement ticket $ISSUE of this repository. Fetch the ticket text yourself from the tracker (${TRACKER})."
   # the fetch is named, so the build's first command is never composed
   if [ "$TRACKER" = github ]; then echo "Fetch it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
-  else echo "Fetch it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes."; fi
+  else echo "Fetch it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too."; fi
   echo "Do not merge. Do not delete, skip or weaken a test to make a check pass. If a test is wrong, say so in the PR."
   if [ -n "$SCRATCH" ]; then
     echo "Your scratch directory is $SCRATCH. It is already added to this session. Put all logs, probes, and PR or comment bodies in it. Never put them in the worktree or in /tmp. Put scratch files there; the scheduler removes it at the end of the run. A probe that you never committed is not a test that the PR deletes."
@@ -1141,14 +1199,13 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "2. The repo's pull request template, when it has one. Keep its headings and their order. Fill its sections with what changes for the users of this code and why, and with the changes. Do not add a '## What this changes' heading of your own. When the repo has no template, write '## What this changes' and then '## Changes'. What this changes has at most 80 words. It says what changes for the users of this code, and why. It does not describe the implementation. Give the changes grouped by area, in at most 8 bullets, with at most 20 words in each bullet. Do not repeat a decision or a default that another section states. When you cite a record row or an acceptance criterion, put its id in parentheses after the sentence that states it. Do not write a list of ids without the facts they stand for."
     echo "3. '## Before you merge', only when it has something to say. Leave the section out when there is nothing. It names each thing the reviewer must decide or do before the merge. For each record row with provenance deferred, name its open region. If the region's disposition is pause-and-ask, say what the build stopped on and what it asks. If it is reversible-default-and-flag, name the default you used. Include each deploy, migration or other PR that must land first."
     if [ "$TRACKER" = github ]; then echo "4. The line 'Closes #$ISSUE', so the ticket closes on merge. Put it where the template asks for linked issues. When it does not ask, or there is no template, put it here."; else echo "4. The template's '### Jira Items' heading, or your own here, and under it the line 'Closes [$ISSUE]'."; fi
-    echo "5. One collapsed fold that holds every pipeline section. Open it with the line '<details><summary>second-shift</summary>' and a blank line. Never write '<details open>'. Items 6 to 10 go inside the fold."
+    echo "5. One collapsed fold that holds every pipeline section. Open it with the line '<details><summary>second-shift</summary>' and a blank line. Never write '<details open>'. Items 6 to 9 go inside the fold."
     echo "6. '## Review focus': start with 'The build suggests:', then one to three bullets. Each bullet names a file or an area where a human check adds the most, and says why in one sentence. Examples: a security boundary, an assumption that no test covers, a choice that is easy to get wrong."
-    echo "7. '## Decisions made for you': first one line that counts the record rows by provenance, in plain words. Example: 'The record has 9 rows. The requester answered 5 at intake. The codebase settles 3. The build added 1.' Then a table '| Row | Decision | Provenance |'. Give one line to each row with provenance user-delegated, and to each row you added or edited after commit $FIRST. For an edited row, give the old resolution, the new resolution and the reason. Use at most 40 words in a Decision cell. If no row qualifies, write 'No row was decided for you.'"
-    echo "8. '## Checks': a table '| Check | Result |' with each check you ran. Then a line 'Skipped:' that names each skipped command and its reason. If you skipped nothing, write 'Skipped: none.' If you think a test is wrong, name it here and give the reason."
-    echo "9. A line 'Decision record:' with a link to $RECORD_REL that opens on GitHub, then the line 'Record baseline: $FIRST'."
-    echo "10. A blank line, the line '<!-- pipeline-cost-block -->', the line '<!-- /pipeline-cost-block -->', a blank line, and the line '</details>' that closes the fold. Write nothing between the two marker lines. The scheduler writes its run report there and its outcome into the fold's summary."
+    echo "7. '## Checks': a table '| Check | Result |' with each check you ran. Then a line 'Skipped:' that names each skipped command and its reason. If you skipped nothing, write 'Skipped: none.' If you think a test is wrong, name it here and give the reason."
+    echo "8. A line 'Decision record:' with a link to $RECORD_REL that opens on GitHub, then the line 'Record baseline: $FIRST'."
+    echo "9. A blank line, the line '<!-- pipeline-cost-block -->', the line '<!-- /pipeline-cost-block -->', a blank line, and the line '</details>' that closes the fold. Write nothing between the two marker lines. The scheduler writes its run report there$([ "$HANDOFF" -eq 1 ] || echo ", with the table of the record rows decided for you or changed since $FIRST,") and its outcome into the fold's summary."
   else
-    echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. Fix each record row the review scored violated or undeterminable, or edit that row as the record rules below allow. Then commit and push $BRANCH. If you added or edited a record row, add it to the '## Decisions made for you' table inside the PR body's second-shift fold. Keep every other line of the body, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'."
+    echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A finding that offers 'accept the gap, or add <unit>', in its Fix line or in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the line 'Accept the gap, or add <unit>: <the finding>' to the PR body's '## Before you merge' section. The next review accepts that reply as a rebuttal. When such a gap is the only open finding, push nothing: the run then stops no-progress, and the requester chooses. A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. Fix each record row the review scored violated or undeterminable, or edit that row as the record rules below allow. Then commit and push $BRANCH. When you edit the PR body, keep every other line of it, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'."
     # stated once here and once in build/SKILL.md step 5
     grep -v 'LOCKSTEP-' <<'REPLY'
 # LOCKSTEP-BEGIN build-reply
@@ -1159,7 +1216,7 @@ REPLY
     if [ "$BOT_OK" -eq 1 ]; then echo "Here the bot wrapper's status is ok: post each reply with '$GH pr comment <pr> --body-file <a file you wrote with Write>'."
     else echo "Here the bot is off: post each reply with 'gh pr comment <pr> --body-file <a file you wrote with Write>'."; fi
   fi
-  echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution and set the provenance to user-delegated. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
+  echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution, set the provenance to user-delegated and set the Kind cell to intent. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated and Kind intent, five cells like the other rows. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, write or replace its bullet. A delegated or build-time choice takes the smallest mechanism that delivers the outcome for the callers that exist. A unit of mechanism is one from this closed list: a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control. A row you add or edit, in any round, whose resolution adds such a unit gives each option its consequence in its bullet. One option is \"No new mechanism\", and it names the existing thing at path:line. The bullet ends with 'the build chose (x) because <reason>' on a user-delegated row, and with 'the operator chose (x) because <reason>' on a row whose steer picked an option. The row's own 'Added in build:' or 'Changed in build:' sentence names the unit. Such a row does not stop the run. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
   local asks; asks="$(pause_regions)"
   if [ -n "$asks" ]; then
     echo; echo "The record's '## Open Regions' table marks these regions pause-and-ask:"; echo "- ${asks//$'\n'/$'\n'- }"
@@ -1171,9 +1228,9 @@ REPLY
       if [ "$TRACKER" = jira ] && [ "$TRACKER_WRITES" = false ]; then
         echo "When the answer departs from the ticket text, make no ticket write: tracker.writes is false. Add the ticket edit as a request to the PR body's '## Before you merge' section."
       elif [ "$TRACKER" = jira ]; then
-        echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket's description in place, keep its id and its position, and change nothing else."
+        echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket's description in place, keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the description that names the comment's author and states the chosen behavior."
       else
-        echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket body in place, keep its id and its position, and change nothing else. Read the body with 'gh issue view $ISSUE --json body', and write it with 'gh issue edit $ISSUE --body-file <a file you wrote with Write>'."
+        echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket body in place, keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. Read the body with 'gh issue view $ISSUE --json body', and write it with 'gh issue edit $ISSUE --body-file <a file you wrote with Write>'."
       fi
     fi
   fi
@@ -1218,7 +1275,7 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> [<the 
   echo "You review PR #$1 of this repository at its current head. Your session is separate from the session that built it. Check out the PR head. The review has two passes. Pass 1 ran before you, in its own session, and its findings are below. You run pass 2."
   echo "Read ticket $ISSUE yourself from the tracker (${TRACKER}). Never read the PR body to find the ticket."
   if [ "$TRACKER" = github ]; then echo "Read it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
-  else echo "Read it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes."; fi
+  else echo "Read it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too."; fi
   echo "If you cannot read the ticket, you cannot review the PR: post 'verdict: needs-work' with line 3 'reason: ticket-unreadable'."
   echo "Read .claude/second-shift/review-context.md at the head when it exists. It is the repo's context for this review."
   echo "Your scratch directory is $SCRATCH (already added to this session). It is the only place for logs, probes, and your verdict and comment drafts. Never use the worktree or /tmp for them. Put scratch files there; the scheduler removes it at the end of the run."
@@ -1258,6 +1315,13 @@ REACH
   echo "Dispatch no other reviewer."
   echo "For every file under 'Existing test or snapshot expectations changed' in the scheduler input below, trace its removed expectation to an acceptance criterion of the ticket or a row of the decision record. An entry you cannot trace is a [blocker]. Name the file and the expectation. Require the build to cite the criterion or row that authorized the change."
   echo "For every file under 'Review policy edited' in the scheduler input below, trace the edit to an acceptance criterion of the ticket or a row of the decision record. You load these files from the head, so this PR is reviewed against the policy it edits. An entry you cannot trace is a [blocker]. Name the file. Require the build to cite the criterion or row that authorized the edit. The edit itself is never the blocker. The blocker is a merge that does not name who decided the edit."
+  echo "Under 'Deleted or renamed paths still named at the head', the scheduler input below lists each path that the PR's own diff deletes or renames away, and each line at the head that still names that path in full. Apply this rule to it:"
+  # stated once here and once in review/SKILL.md step 5
+  grep -v 'LOCKSTEP-' <<'HITS'
+# LOCKSTEP-BEGIN deleted-path-hits
+- Open each hit of a path that the PR deletes or renames. A reference that still expects the old path is a `[blocker]` at that file:line. A hit that is history or prose is not a finding. A reference to the path in another repo, such as a consumer's file or a URL, is not a finding. The deleted path is in the diff, so this rule permits the read of the hit's file and a finding at a line that the diff does not touch.
+# LOCKSTEP-END deleted-path-hits
+HITS
   echo; echo "## The build's account"
   echo "Read the build's own account last, after pass 2. Only then read the PR description and the build's PR comments. Use them to reconcile the departures and rebuttals they state. Measurements show that an author's framing lowers what a reviewer finds. If that reading changes a score or a finding, say so in the verdict's '## Notes' with a line 'revised after reading the build's account: <what changed>'."
   if [ -n "$PRIOR_SHA" ]; then
@@ -1268,6 +1332,7 @@ REACH
 # LOCKSTEP-BEGIN review-later-round
 In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the bot or the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
 - Check each finding of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Raise again a finding that is neither fixed nor validly rebutted. It gates, on a changed or an unchanged line.
+- A finding that offered `accept the gap, or add <unit>`, in its `Fix:` line or in its text, is validly rebutted by a build reply that leaves that choice to the requester, with the choice in the PR body's `## Before you merge` section.
 - Do not raise again a finding that an earlier verdict accepted, unless the code it points at changed since that verdict. A verdict accepted a finding when it agreed with the build's rebuttal or turned the finding into a ticket edit.
 - A new `[note]` on a line unchanged since the last reviewed head is not a finding, from pass 1 or from you. Write it in `## Notes` as a later-round note, in the form the verdict grammar gives. It does not gate.
 - Check each later-round note of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Write each other one again as a later-round note, so that the human who merges still sees it. It does not gate.
@@ -1330,7 +1395,9 @@ In `## Findings`:
 - Put blockers first and notes after them.
 - Give the defect in the first sentence of each finding.
 - Put the evidence on continuation lines. Indent them two spaces.
-- End each finding, a note too, with the continuation line `Fix: <one instruction>`.
+- End each finding, a note too, with the continuation line `Fix: <one instruction>`. It states the outcome to restore and never prescribes a new unit of mechanism.
+- A unit of mechanism is a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control.
+- When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.` A unit that the ticket or a record row requires is not new mechanism: the line names it and cites that requirement.
 - Write a note in at most four lines, its Fix line included.
 In `## Notes`:
 - Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the resolved lines and the two lines of their fold.
@@ -1347,7 +1414,7 @@ STYLE
     echo "The previous review's draft, joined with the blind review's, does not support its own verdict line. The scheduler rejected it before posting, so the PR carries no comment and no status for it, and spawned you in its place. Review the head yourself. Write a new draft in the grammar above. The rejected draft broke these rules:"
     sed 's/^/- /' "$4"
   fi
-  echo; echo "## Scheduler input (deleted or skipped tests, changed test or snapshot expectations, config edits, review-policy edits, the build's permission denials, and the untracked files archived after it)"; cat "$2"
+  echo; echo "## Scheduler input (deleted or skipped tests, deleted or renamed paths still named at the head, changed test or snapshot expectations, config edits, review-policy edits, the build's permission denials, and the untracked files archived after it)"; cat "$2"
 }
 # one rule for the build's sequence, both allowlists and the review's design-fidelity reviewer: the config alone, unset is figma
 design_family() { [ "$DESIGN_PROVIDER" = claude-design ] && printf claude-design || printf figma; }
@@ -1357,7 +1424,7 @@ build_allowlist() { # row F3: derived from what the record and config name
   # bash $WT/*: a build runs the scripts it writes in its worktree, which the checks already execute.
   # Grep and Glob are its lookups, never a Bash grep, ls, wc or head; a later round may edit the PR body
   local allow="Read,Grep,Glob,Edit,Write,Agent,Bash(git *),Bash(gh pr create*),Bash(gh pr view*),Bash(gh pr comment*),Bash(gh pr edit * --body-file *),Bash(gh issue view*),Bash(bash $WT/*)$MCP_ALLOW" c
-  [ "$BOT_OK" -eq 1 ] && allow="$allow,Bash($TOOLS/bot-commit.sh*),Bash(bash $TOOLS/bot-commit.sh*),Bash($GH *)"   # the bash form too: the scheduler calls it that way, and a build copies it
+  [ "$BOT_OK" -eq 1 ] && allow="$allow,Bash($TOOLS/bot-commit.sh*),Bash(bash $TOOLS/bot-commit.sh*),Bash($GH pr comment * --body-file *)"   # the bash form too: the scheduler calls it that way, and a build copies it
   [ -n "$(frames_rows)" ] && allow="$allow$(design_grants)"
   while IFS= read -r c; do [ -n "$c" ] && allow="$allow$(cmd_grants "$c" xargs)"; done <<EOF
 $(checks_list all)
@@ -1381,12 +1448,12 @@ plain_disallowed() { # plain_disallowed <lane scratch>
   bash "$TOOLS/plain-review.sh" deny "$DISALLOWED" "$MAIN_ROOT" "$wt" "$1"
 }
 plain_tree() { bash "$TOOLS/plain-review.sh" tree "$WT" "$HEAD_SHA" "$PLANS_DIR" "$1"; }
-plain_ticket() { # plain_ticket <out>: under github, the ticket's title and body, less every line that names the plans dir or the
+plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body and comments, less the lane's own comments and every line that names the plans dir or the
   # record; under jira, the instruction to fetch it, since this process reads no Jira ticket and the session can. A github
   # read that fails writes the no-ticket line instead and returns 1
   local j
   if [ "$TRACKER" = jira ]; then bash "$TOOLS/plain-review.sh" ticket-text jira "$ISSUE" > "$1"; return 0; fi
-  if j="$("$GH_READ" issue view "$ISSUE" --json title,body 2>/dev/null)" && jq -er '"# " + .title, "", (.body // "")' <<<"$j" > "$1.raw" 2>/dev/null; then
+  if j="$("$GH_READ" issue view "$ISSUE" --json title,body,comments 2>/dev/null)" && bash "$TOOLS/plain-review.sh" ticket-text github <<<"$j" > "$1.raw" 2>/dev/null; then
     bash "$TOOLS/plain-review.sh" strip "$PLANS_DIR" "${RECORD_REL##*/}" < "$1.raw" > "$1"
     return 0
   fi
@@ -1435,15 +1502,16 @@ other_comments() { # other_comments <attempt> <start-iso>: the other reviewers' 
   err="$(GH="$GH_READ" bash "$TOOLS/other-comments.sh" --repo "$repo" -C "$MAIN_ROOT" "$PR" "$2" "$STATE/other-comments-$1.json" 2>&1 >/dev/null)" \
     || say "other comments: not counted — $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-200)"
 }
-later_review() { # later_review <attempt>: the head the latest lane verdict reviewed in PRIOR_SHA, and the lines changed since in
-  # CHANGED_SET (the join's copy) and CHANGED_SEEN (the review session's copy, in its scratch); all empty for a full review
-  local repo out
+later_review() { # later_review <attempt>: the head the verdict this launch bound reviewed in PRIOR_SHA, and the lines changed since in
+  # CHANGED_SET (the join's copy) and CHANGED_SEEN (the review session's copy, in its scratch); all empty for a full review.
+  # Never read from the PR comments: the build can post a comment shaped like a verdict, and one naming the head empties the set
+  local out
   PRIOR_SHA=""; CHANGED_SET=""; CHANGED_SEEN=""
-  repo="$(repo_slug)" || { say "review: a full review — the repo slug could not be read"; return 0; }
-  if out="$(GH="$GH" GH_READ="$GH_READ" bash "$TOOLS/changed-lines.sh" --repo "$repo" -C "$WT" "$PR" "$HEAD_SHA" "$STATE/changed-lines-$1.txt" 2>/dev/null)"; then
+  [ -n "$BOUND_SHA" ] || { say "review: a full review — this launch has bound no verdict yet"; return 0; }
+  if out="$(bash "$TOOLS/changed-lines.sh" --reviewed "$BOUND_SHA" -C "$WT" "$PR" "$HEAD_SHA" "$STATE/changed-lines-$1.txt" 2>/dev/null)"; then
     PRIOR_SHA="${out#reviewed: }"; CHANGED_SET="$STATE/changed-lines-$1.txt"; CHANGED_SEEN="$CHANGED_SET"
     [ -z "$SCRATCH" ] || { cp "$CHANGED_SET" "$SCRATCH/changed-lines-$1.txt" && CHANGED_SEEN="$SCRATCH/changed-lines-$1.txt"; }
-    say "review: a later review — the latest lane verdict reviewed $PRIOR_SHA; $(grep -c . "$CHANGED_SET") changed range(s) since"
+    say "review: a later review — the verdict this launch bound reviewed $PRIOR_SHA; $(grep -c . "$CHANGED_SET") changed range(s) since"
   else say "review: a full review — ${out#full review: }"; fi
 }
 join_verdicts() { # join_verdicts <lane draft> <plain draft or ''> <why plain is missing> [verdict-join.sh flags]: the joined verdict on stdout
@@ -1539,6 +1607,28 @@ sync_to_remote() { # after a collected build: the worktree at the pushed head, w
   HEAD_SHA="$(git -C "$WT" rev-parse --verify "refs/remotes/origin/$BRANCH" 2>/dev/null)" || terminal env-remote-unreadable "origin/$BRANCH does not resolve after the fetch"
   [ "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" = "$HEAD_SHA" ] || terminal env-worktree-diverged "$WT is not at origin/$BRANCH ($HEAD_SHA) after the fast-forward"
 }
+head_record_lint() { # head_record_lint <attempt> -> 0 clean, 1 red (the log is the next build's findings); a lint that gives no verdict is terminal
+  # a head with no record is the verdict check's (verdict-uncheckable). The lint refuses a process substitution, so the
+  # record is a file in $STATE
+  git -C "$WT" cat-file -e "$HEAD_SHA:$RECORD_REL" 2>/dev/null || return 0
+  local rec="$STATE/head-record-$1.md" log="$STATE/record-lint-$1.log" out rc first first_v head_v
+  record_at_head > "$rec" || terminal env-worktree "cannot read the record at $HEAD_SHA:$RECORD_REL"
+  # the lint gates its checks on the version the record declares, so a head that lowers it would switch them off
+  first="$(record_at_first)" || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL"
+  first_v="$(receipt_version <<<"$first")"; head_v="$(receipt_version < "$rec")"
+  if [ "$head_v" -lt "$first_v" ]; then
+    printf 'The record at the pushed head (%s, %s) declares receipt v%s, below the v%s it carries at %s. Restore its Receipt: v%s line in %s.\n' "$HEAD_SHA" "$RECORD_REL" "$head_v" "$first_v" "$FIRST" "$first_v" "$RECORD_REL" > "$log"
+    say "record lint: the record at $HEAD_SHA lowers its receipt version from v$first_v to v$head_v ($log)"; return 1
+  fi
+  # the copy sits under the main checkout, so its contract citations resolve against the worktree, which is at the head
+  out="$(LEDGER_LINT_REPO_ROOT="$WT" bash "$INTAKE_LINT" --receipt "$rec" 2>&1)"; rc=$?
+  case "$rc" in
+    0) say "record lint: the record at $HEAD_SHA lints clean"; return 0 ;;
+    1) printf 'The record at the pushed head (%s, %s) fails ledger-lint.sh --receipt. Fix these in %s:\n%s\n' "$HEAD_SHA" "$RECORD_REL" "$RECORD_REL" "$out" > "$log"
+       say "record lint: the record at $HEAD_SHA fails ledger-lint.sh --receipt ($log)"; return 1 ;;
+    *) terminal env-receipt-lint-unavailable "$INTAKE_LINT --receipt exited $rc on the record at $HEAD_SHA, which is no verdict on it: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)" ;;
+  esac
+}
 premise_holds() { # rows J2, J4-J8: re-asked before every build spawn; a predicate that cannot be evaluated is not one that passed
   local st base_now overlap
   st="$(issue_state)"; [ -n "$st" ] || terminal staleness-unreadable "could not read #$ISSUE from the tracker mid-run"
@@ -1628,6 +1718,7 @@ pr_conventions() { # pr_conventions <pr> <attempt> -> 0, 1 unmet (reasons in $ST
 }
 ci_status() { # one word for the report, never waited on (row G11)
   local out; out="$("$GH_READ" pr checks "$PR" --json name,state 2>/dev/null)" || { echo unavailable; return; }
+  out="$(printf '%s' "$out" | jq -c --arg c "$STATUS_CONTEXT" 'map(select(.name != $c))' 2>/dev/null)"   # our own status is the verdict, not CI
   [ "$(printf '%s' "$out" | jq 'length')" -gt 0 ] || { echo none; return; }
   printf '%s' "$out" | jq -e 'any(.[]; .state=="FAILURE" or .state=="ERROR")' >/dev/null && { echo red; return; }
   printf '%s' "$out" | jq -e 'all(.[]; .state=="SUCCESS" or .state=="NEUTRAL" or .state=="SKIPPED")' >/dev/null && { echo green; return; }
@@ -1739,7 +1830,70 @@ run_summary() { # <terminal slug>
     /^verdicts: earlier ones NOT all minimized/ { printf " · verdicts NOT all minimized" }
     /^pr: NOT turned into a draft/ { printf " · NOT a draft" }'
 }
+# the changed-row table, derived from the record at FIRST and at the branch's pushed head, fetched now: $HEAD_SHA is the
+# last checked head, and a run can end after a build pushed past it.
+# Read through $MAIN_ROOT, because the approved close-out removes $WT before the run block is written
+decisions_made() {
+  local first="$STATE/decisions-first.md" head="$STATE/decisions-head.md" tip
+  echo "## Decisions made for you"; echo
+  if [ -z "$FIRST" ]; then echo "Not derived — this run read no record baseline."; echo; return 0; fi
+  if ! git -C "$MAIN_ROOT" fetch -q origin "$BRANCH" 2>/dev/null || ! tip="$(git -C "$MAIN_ROOT" rev-parse --verify -q "refs/remotes/origin/$BRANCH^{commit}" 2>/dev/null)"; then
+    echo "Not derived — the pushed head of $BRANCH cannot be fetched."; echo; return 0
+  fi
+  if ! git -C "$MAIN_ROOT" show "$FIRST:$RECORD_REL" > "$first" 2>/dev/null; then echo "Not derived — the record at $FIRST:$RECORD_REL cannot be read."; echo; return 0; fi
+  if ! git -C "$MAIN_ROOT" show "$tip:$RECORD_REL" > "$head" 2>/dev/null; then echo "Not derived — the record at $tip:$RECORD_REL cannot be read."; echo; return 0; fi
+  # a row is an unindented `| D-n |` line, keyed by id; its cells split on unescaped pipes, and an escaped pipe stays
+  # escaped in the copy. Edited = the line differs with all whitespace removed, so a re-padded table lists nothing
+  awk '
+    function row(line, side,    i, ch, cell, n, id, key, k) {
+      sub(/\r$/, "", line); n = 0; cell = ""; for (k in C) delete C[k]
+      for (i = 2; i <= length(line); i++) {
+        ch = substr(line, i, 1)
+        if (ch == "\\" && substr(line, i + 1, 1) == "|") { cell = cell "\\|"; i++; continue }
+        if (ch == "|") { C[++n] = trim(cell); cell = ""; continue }
+        cell = cell ch
+      }
+      if (trim(cell) != "") C[++n] = trim(cell)
+      id = C[1]; key = side SUBSEP id
+      if (key in Q) return
+      Q[key] = C[2]; R[key] = C[3]; P[key] = C[4]; gsub(/[ \t]/, "", line); N[key] = line
+      if (side == "f") F[++nf] = id; else H[++nh] = id
+    }
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function stop(s) { return (s ~ /[.?!]$/) ? s : s "." }
+    { side = (FILENAME == ARGV[1]) ? "f" : "h" }
+    /^\|[ \t]*D-[0-9]+[ \t]*\|/ { row($0, side) }
+    END {
+      split("user-answered ticket-sourced codebase-derived user-delegated deferred", order, " ")
+      words["user-answered"] = "The requester answered %d."; words["ticket-sourced"] = "A ticket comment settles %d."
+      words["codebase-derived"] = "The codebase settles %d."; words["user-delegated"] = "The agent decided %d for you (user-delegated)."
+      words["deferred"] = "The record defers %d."
+      for (i = 1; i <= nh; i++) cnt[P["h" SUBSEP H[i]]]++
+      line = sprintf("The record has %d rows at the head.", nh)
+      for (i = 1; i <= 5; i++) if (order[i] in cnt) { line = line " " sprintf(words[order[i]], cnt[order[i]]); done[order[i]] = 1 }
+      for (p in cnt) if (!(p in done)) line = line " " sprintf("Provenance %s: %d.", (p == "" ? "(none)" : p), cnt[p])
+      print line; print ""
+      n = 0
+      for (i = 1; i <= nh; i++) {
+        id = H[i]; h = "h" SUBSEP id; f = "f" SUBSEP id
+        if (!(f in Q)) d = "Added. " stop(Q[h]) " " R[h]
+        else if (N[f] != N[h]) d = "Edited. " stop(Q[h]) " Was: " stop(R[f]) " Now: " R[h]
+        else if (P[h] == "user-delegated") d = stop(Q[h]) " " R[h]
+        else continue
+        T[++n] = "| " id " | " d " | " P[h] " |"
+      }
+      for (i = 1; i <= nf; i++) {
+        id = F[i]; f = "f" SUBSEP id
+        if (!(("h" SUBSEP id) in Q)) T[++n] = "| " id " | Deleted. " stop(Q[f]) " Was: " R[f] " | deleted (was " P[f] ") |"
+      }
+      if (!n) { print "No row was decided for you."; exit }
+      print "| Row | Decision | Provenance |"; print "| --- | --- | --- |"
+      for (i = 1; i <= n; i++) print T[i]
+    }' "$first" "$head"
+  echo
+}
 run_report() { # <terminal slug>: the block's content, between its markers
+  decisions_made
   echo "## second-shift run"; echo
   local head="${HEAD_SHA:0:7}"
   echo "Outcome: $1 after $ROUND round(s). Verdict: ${VERDICT:-none}. Reviewed head: ${head:-none}. CI: $CI. Cost: \$$(usd "$COST")${UNPRICED:+ + unpriced}."; echo
@@ -1771,7 +1925,7 @@ write_run_block() { # <terminal slug>; a body that cannot be read is never repla
   # the earlier block is replaced where it stands: ours ends at the closing marker, the old lane's at its `Cache-hit rate:`
   # line. CR-stripped first: a body round-tripped through the GitHub API carries CRLF, and `$0 == m` never matches then.
   # The innermost <details> still open above the marker is the build's fold: its summary is rewritten, and every other
-  # line it wrote is kept. With no such fold the block wraps itself, inside its markers, so a re-run finds it the same way.
+  # line it wrote is kept, but for its own changed-row table. With no such fold the block wraps itself, inside its markers, so a re-run finds it the same way.
   # With no marker the block is appended, wrapped.
   printf '%s\n' "$body" | tr -d '\r' | awk -v sum="$(run_summary "$1")" -v rep="$STATE/run-report.md" '
     function report(wrap,    l) {
@@ -1799,7 +1953,15 @@ write_run_block() { # <terminal slug>; a body that cannot be read is never repla
         else if (f < b - 1 && L[f + 1] ~ /^[ \t]*<summary>.*<\/summary>[ \t]*$/) L[f + 1] = "<summary>" sum "</summary>"
         else sub(/<details[^>]*>/, "&<summary>" t "</summary>", L[f])
       }
-      for (i = 1; i < b; i++) print L[i]
+      # a build-written "## Decisions made for you" above the markers (a handoff build resumed by the lane, or a lane build
+      # under the old prompt) is dropped, so the derived one is the only one. It ends at a heading, an HTML line, or text
+      # after its table
+      for (i = 1; i < b; i++) {
+        if (L[i] ~ /^##[ \t]+Decisions made for you[ \t]*$/) { x = 1; tb = 0; X[i] = 1; continue }
+        if (x && (L[i] ~ /^#+[ \t]/ || L[i] ~ /^[ \t]*</ || (tb && L[i] !~ /^[ \t]*(\||$)/))) x = 0
+        if (x) { X[i] = 1; if (L[i] ~ /^[ \t]*\|/) tb = 1 }
+      }
+      for (i = 1; i < b; i++) if (!(i in X)) print L[i]
       report(d == 0)
       if (!e) { print "<!-- an earlier cost block had no terminator; text below it was not preserved -->"; exit }
       for (i = e + 1; i <= n; i++) print L[i]
@@ -1845,17 +2007,26 @@ bad_lane="$(lanes_malformed)"; [ -z "$bad_lane" ] || terminal env-config-lanes "
 if [ "$RECORD_SOURCE" = receipt ] && ! design_declared; then
   terminal env-design-undeclared "design.provider is configured but the record's design section ('## Design frames' or '## Design') neither carries RS rows nor a 'Design: none — <reason>' line — a UI ticket cannot skip the render silently"
 fi
-# a receipt from disk is linted before the claim; a committed record was linted when it was a receipt and is not
-# re-linted. The lint's rc 1 is the receipt's fault (resumable); anything else, or a lint that knows fewer receipt
-# versions than the receipt carries, is a lint this run cannot trust
-if [ "$RECORD_SOURCE" = receipt ]; then
-  resolve_intake_lint || terminal env-receipt-lint-unavailable "cannot lint the receipt: $LINT_WHY — install or enable intake-toolkit (or set SECOND_SHIFT_INTAKE_TOOLKIT_ROOT), then re-launch"
-  receipt_v="$(receipt_version)"
-  lint_knows="$(bash "$INTAKE_LINT" --receipt-version 2>/dev/null)"; lint_rc=$?
-  if [ "$lint_rc" -ne 0 ] || ! [[ "$lint_knows" =~ ^[0-9]+$ ]]; then
-    terminal env-receipt-lint-unavailable "$INTAKE_LINT --receipt-version exited $lint_rc printing '$(printf '%s' "$lint_knows" | tr '\n' ' ' | cut -c1-100)' — an intake-toolkit that predates receipt versions; update it, then re-launch"
+# the lint is resolved and its versions checked on both record paths before the claim, because every reviewed head is
+# linted with it (head_record_lint); the version is the committed record's when there is one, the higher of its tip's
+# and its first commit's, since head_record_lint holds every head to the first commit's. Only a receipt from disk
+# is linted here. Its rc 1 is the receipt's fault (resumable); any other rc, or a lint that knows fewer receipt versions
+# than the record carries, is a lint this run cannot trust
+resolve_intake_lint || terminal env-receipt-lint-unavailable "cannot lint the receipt: $LINT_WHY — install or enable intake-toolkit (or set SECOND_SHIFT_INTAKE_TOOLKIT_ROOT), then re-launch"
+if [ "$RECORD_SOURCE" = committed ]; then
+  receipt_v="$(record_at_pushed_tip | receipt_version)"
+  # a shallow history finds no first commit here; phase 5 refuses it (env-shallow-history) before any build
+  if pushed_first="$(record_first_commit "$MAIN_ROOT" "$PUSHED_TIP")"; then
+    first_v="$(git -C "$MAIN_ROOT" show "$pushed_first:$RECORD_REL" 2>/dev/null | receipt_version)"
+    [ "$first_v" -le "$receipt_v" ] || receipt_v="$first_v"
   fi
-  [ "$lint_knows" -ge "$receipt_v" ] || terminal env-receipt-lint-unavailable "the receipt is v$receipt_v but $INTAKE_LINT knows receipts up to v$lint_knows — it cannot check the sections a v$receipt_v receipt carries; update intake-toolkit, then re-launch"
+else receipt_v="$(receipt_version < "$RECORD")"; fi
+lint_knows="$(bash "$INTAKE_LINT" --receipt-version 2>/dev/null)"; lint_rc=$?
+if [ "$lint_rc" -ne 0 ] || ! [[ "$lint_knows" =~ ^[0-9]+$ ]]; then
+  terminal env-receipt-lint-unavailable "$INTAKE_LINT --receipt-version exited $lint_rc printing '$(printf '%s' "$lint_knows" | tr '\n' ' ' | cut -c1-100)' — an intake-toolkit that predates receipt versions; update it, then re-launch"
+fi
+[ "$lint_knows" -ge "$receipt_v" ] || terminal env-receipt-lint-unavailable "the receipt is v$receipt_v but $INTAKE_LINT knows receipts up to v$lint_knows — it cannot check the sections a v$receipt_v receipt carries; update intake-toolkit, then re-launch"
+if [ "$RECORD_SOURCE" = receipt ]; then
   lint_err="$(bash "$INTAKE_LINT" --receipt "$RECORD" 2>&1 >/dev/null)"; lint_rc=$?
   case "$lint_rc" in
     0) say "receipt: v$receipt_v, lints clean ($INTAKE_LINT)" ;;
@@ -2137,6 +2308,7 @@ while :; do
     RA="$A"; [ "$review_tries" -eq 0 ] || RA="$A-retry$review_tries"
     if [ "$NEED_CHECKS" -eq 1 ]; then
       sync_to_remote
+      head_record_lint "$RA" || { red_attempt "record lint" "$STATE/record-lint-$RA.log"; continue; }
       CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$FIRST" HEAD 2>/dev/null)" || terminal env-worktree "cannot diff $FIRST..HEAD in $WT — a diff that cannot be read must not skip every when-scoped lane"
       run_checks "$RA" || { red_attempt checks "$STATE/checks-$RA.log"; continue; }
       plan_coverage "$RA"; pcrc=$?   # after the checks, before the smoke; not-applicable goes on

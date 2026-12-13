@@ -11,6 +11,36 @@ second-shift is a set of Claude Code plugins that run on your machine, inside yo
 
 second-shift reads no credentials of its own. `gh`, git and MCP servers use their own logins. When doctor prints your config for a bug report, it masks the value of every key named like a secret.
 
+`/review-toolkit:shakedown` itself reads only the `.env` variables that your `.claude/second-shift/qa-context.md` names, one at a time, from your backend checkout; it refuses a name shaped like a secret or a URL value with credentials in it, and never reads or prints the whole file. It can also boot your app from a script. Then your app's own config loads its credentials, and the skill can read stored records through the app's database connection. When the test involves a second app, a script can load that app's credentials through that app's own config, without a boot. The script then reads that app's database and stored files, and changes nothing there. Those records and files enter your Claude session, with the fields named like a secret redacted. Its hard rules are instructions to the model: it starts no listening server except a throwaway database and your app on it, on loopback only, stops no server of yours, writes nothing directly to the app's database, and prints no credential.
+
+Hooks enforce two parts of these rules. They guard against an honest mistake, yours or the model's, not against a hostile pull request, prompt or model. They start with the skill, and stay on until you answer yes to `Is the test run over?`, the session ends, or you type `/clear`.
+
+- **Your yes comes first.** Before you answer yes to the test plan, the hooks block a call that starts the app, runs a script or sends a change with `curl`. One script is free: the read-back script that your `qa-context.md` declares. The hooks do not check that it only reads. They do not stop other changes, such as a click in the browser or `git push`. Your own Claude Code permissions decide about those.
+- **A fixed list of wipes.** With or without your yes, the hooks block these forms. They look in a command, in the script file that it names and in a script sent to the browser. Harmless text that holds a form is blocked too, except in a plain read. A `*.spec.*` or `*.test.*` file is not searched, unless it is in the scratch folder.
+  - SQL: `DROP TABLE`, `DROP DATABASE`, `DROP SCHEMA`, `TRUNCATE TABLE`, and `DELETE FROM` or `UPDATE … SET` with no `WHERE`.
+  - Calls: `dropDatabase(`, `dropCollection(`, `.drop()`, `.truncate(`, `deleteMany()`, and `delete`, `deleteMany`, `remove`, `update` or `updateMany` with `{}` as the first argument.
+  - Commands: `dropdb`, `docker compose down -v`, and `npm`, `npx`, `yarn`, `pnpm`, `make`, `rake`, `prisma`, `knex` or `sequelize` with the word `migrate`, `seed` or `reset`.
+  - Test code: an import from a folder named `test`, `tests`, `__tests__`, `fixtures`, `seeds` or `jest-setup`.
+
+The hooks also ask you before the edit tool changes a file outside the session's scratch folder, before `deleteMany` or `updateMany` with any filter, before `git checkout --`, `git checkout .`, `git restore`, `git reset --hard` and `git clean -f`, and before a subagent starts.
+
+After your yes to a test plan that shows the exact patch, the skill can change tracked files, files in `node_modules` and one setting in `.env` of a checkout under test, and undoes the edit at the end. It uses a command for this, so the hooks do not ask about these edits.
+
+The hooks do not catch another way to wipe data. They also do not catch:
+
+- what `npm run <name>` or `make <target>` runs
+- a wipe inside your app's own code, or in a file that a script loads
+- a script whose path holds a variable, or a script that the same command writes
+- a script that the command names only by its package or module, such as `go run .` or `python -m <name>`, or that `package.json` names for `node .`
+- a wipe through a tool that is not a command or a browser, such as a database MCP server
+- a file that a command changes, instead of the edit tool, after your yes
+- anything after a `/resume`, until the skill starts again
+- a change that an old yes allows, until the skill asks `Start?` again. This can happen after a `/resume` to another session and back in the same Claude Code process. In Claude Code before 2.1.214, it can happen after any resume.
+
+No hook keeps a run inside your test organization, and no hook checks who gets a message. Only the skill's text holds these two rules. The test plan names the organization and each address, so check them before you say yes.
+
+A hook that fails or runs out of time blocks the action. Claude Code before 2.1.295 ignores the setting for this, so there a hook that runs out of time lets the action through.
+
 ## Retention
 
 The author keeps nothing, because nothing reaches the author. Files in your repository and on your machine stay until you delete them. What GitHub, JIRA or Figma keep follows their own policies.

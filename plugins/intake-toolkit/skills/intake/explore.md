@@ -84,10 +84,11 @@ minutes and returns the failed form.
 While it runs, read the ticket (or the parent and its slices), the affected code, the repo's ADRs
 and decision docs (wherever CLAUDE.md routes), Split's map when Split ran, and the brief when Split
 wrote one (`.claude/pipeline-state/<issue>-brief.md`). Every question the codebase answers is
-answered here and recorded `codebase-derived` — never asked. Answer it **by running something**
-wherever something can be run (a grep count, `ls`, `git cat-file`, a tool's `--help`) and keep the
-command and its decisive output: a `file:line` you read is a pointer, not verification
-(`interviewing-baseline`, "Evidence").
+answered here and recorded `codebase-derived` — never asked. The one exception is a choice of
+architecture that the ticket states: ask it (`interview.md`, "The ticket's architecture"). Answer
+every other question **by running something** wherever something can be run (a grep count, `ls`,
+`git cat-file`, a tool's `--help`) and keep the command and its decisive output: a `file:line` you
+read is a pointer, not verification (`interviewing-baseline`, "Evidence").
 
 ## 4. Snapshot, then the interview, then the pool
 

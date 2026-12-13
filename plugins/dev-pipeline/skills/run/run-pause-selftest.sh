@@ -19,8 +19,8 @@ fixture pa; park_d2; printf 'build-pause\nreview-approve\n' > "$FAKE_CLAUDE_PLAN
 [ "$RC" -eq 1 ] && [ "$(cat "$FAKE_GH/calls")" -eq 1 ] && ok "[pause] exit 1, and no review is spawned" || bad "[pause] rc=$RC calls=$(cat "$FAKE_GH/calls")"
 grep -qF "terminal: build-paused — the build stopped on OR-1 — Ordering of the backfill." <<<"$OUT" && grep -qF "The build's question: Oldest first, or newest first? —" <<<"$OUT" && ! grep -qF 'OR-2' <<<"$OUT" \
   && ok "[pause] the detail names the region and carries the build's question" || bad "[pause] detail: $(grep 'terminal: ' <<<"$OUT" | head -n 1)"
-grep -qF "with provenance user-answered. When the answer departs from the ticket text, also rewrite that text in the ticket body in place: keep its id and its position, and change nothing else. Then push, and --resume." <<<"$OUT" \
-  && ok "[pause] the detail tells the operator to amend the ticket when the answer departs from it" || bad "[pause] detail: $(grep 'terminal: ' <<<"$OUT" | head -n 1)"
+grep -qF "with provenance user-answered. When the answer departs from the ticket text, also rewrite that text in the ticket body in place: keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. Then push, and --resume." <<<"$OUT" \
+  && ok "[pause] the detail tells the operator to amend the ticket when the answer departs from it, a comment's text by a body sentence" || bad "[pause] detail: $(grep 'terminal: ' <<<"$OUT" | head -n 1)"
 grep -qF 'build-paused — the build stopped on OR-1' "$FAKE_GH/issue-comments" 2>/dev/null && ok "[pause] the closing comment on the ticket names the region" || bad "[pause] closing comment: $(tail -n 2 "$FAKE_GH/issue-comments" 2>/dev/null)"
 [ -d "$d/wt" ] && grep -qx half "$(find "$d/wt" -name work.txt | head -n 1)" && ok "[pause] the worktree and its uncommitted work are left in place" || bad "[pause] worktree: $(ls "$d/wt" 2>/dev/null)"
 fixture pa2; park_d2; printf 'build-pr\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[pause] a build that never needed the parked decision goes on to an approve"
@@ -46,7 +46,8 @@ FIXTURE_CONFIG='{"tracker":{"type":"github","writes":false,"branchPrefix":"secon
 printf 'ready-for-dev\n' > "$FAKE_GH/labels"; run_case "$d" --handoff; expect build-handoff "[pause] a github handoff with writes false"
 hp="$(sed -n 's/^prompt: //p' <<<"$OUT")"
 [ "$CASE_ON" -eq 0 ] || { [ -n "$hp" ] && grep -qF "write it with 'gh issue edit 42 --body-file" "$hp" && ! grep -qF 'make no ticket write' "$hp" \
-  && ok "[pause] ...its pause answer still amends the ticket with gh issue edit" || bad "[pause] github handoff: $(grep -F 'departs from the ticket text' "$hp" 2>/dev/null | tail -n 1)"; }
+  && grep -qF "When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author" "$hp" \
+  && ok "[pause] ...its pause answer still amends the ticket with gh issue edit, a comment's text by a body sentence" || bad "[pause] github handoff: $(grep -F 'departs from the ticket text' "$hp" 2>/dev/null | tail -n 1)"; }
 FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/","keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture pa9; park_d2
 mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
 [ "$CASE_ON" -eq 0 ] || { OUT="$( cd "$d/main" && bash "$RUN" GH-42 --handoff 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"; }

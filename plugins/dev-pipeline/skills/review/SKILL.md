@@ -33,7 +33,7 @@ review.
    operator in one line that the PR is not a lane PR, and end the turn. Do nothing else.
    **Read the ticket yourself.** Under github, run `gh issue view <N> --json title,body,comments`.
    Under jira, use the `getJiraIssue` MCP tool, under whichever Atlassian namespace this session
-   exposes. If you cannot read the ticket, you cannot review the PR: post `verdict: needs-work`
+   exposes, with the `fields` summary, description and comment, so that it returns the comments too. If you cannot read the ticket, you cannot review the PR: post `verdict: needs-work`
    with line 3 `reason: ticket-unreadable`.
    The filter is not a read of the build's account. Read no other part of the body before step 8.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
@@ -67,8 +67,10 @@ review.
    one headless session with Read, Grep and Glob only, in a copy of the head with no `.git` and no
    plans directory, given the diff and the ticket. Pass 1 reviews the ticket, the diff and the code
    with the pass-1 prompt. The plain review is the second, plain reviewer whose draft step 8 joins.
-   Under github, write the ticket you read in step 1 to a file, as `# <title>`, a blank line, then
-   the body, and pass it as `--ticket <file>`. Under jira, pass `--jira-key <KEY>` instead: each
+   Under github, write the ticket to a file with `gh issue view <N> --json title,body,comments |
+   bash <this skill's base directory>/../../tools/plain-review.sh ticket-text github > <file>`, and
+   pass it as `--ticket <file>`. It holds the title, the body and the comments, less the lane's own
+   comments. Under jira, pass `--jira-key <KEY>` instead: each
    session may then read that issue with `getJiraIssue`, look up its cloudId with
    `getAccessibleAtlassianResources`, and call nothing else. Then run each of these two blocks with
    `run_in_background`, never in the foreground. Pass 1:
@@ -153,6 +155,20 @@ review.
      You load these files from the head, so the PR is reviewed against the policy it edits.
      Trace each one to an acceptance criterion or a record row. An untraced one is a `[blocker]`
      that requires the citation. The edit itself is never the blocker.
+   - Every path that the PR's own diff deletes or renames away, still named at the head. This
+     item reads its own range, not `$FIRST..HEAD`. Run `git fetch origin <base>`, then list the
+     paths with `git --no-replace-objects -c core.quotePath=false diff --no-renames --diff-filter=D --name-only origin/<base>...HEAD -- . ':(exclude)<plansDir>'`.
+     A rename's old path is listed as a deletion. For each path, run
+     `git -c core.quotePath=false grep -n -I -F -e <path> HEAD -- . ':(exclude)<plansDir>'`.
+     A hit needs a path boundary on both sides. Path characters are `[A-Za-z0-9._/-]`. A `./`
+     right before the path is also a boundary when the `./` starts the line or follows a
+     non-path character. A `.` right after the path is also a boundary when the line ends or
+     whitespace follows. So `src/foo.tsx`, `plugins/x/lib/a.sh` and `../lib/a.sh` are not hits
+     for a deleted `src/foo.ts` or `lib/a.sh`, and `run: ./src/foo.ts` and `see src/foo.ts.`
+     are. Do not match the basename alone, and do not grep a removed directory as a directory.
+   <!-- LOCKSTEP-BEGIN deleted-path-hits -->
+   - Open each hit of a path that the PR deletes or renames. A reference that still expects the old path is a `[blocker]` at that file:line. A hit that is history or prose is not a finding. A reference to the path in another repo, such as a consumer's file or a URL, is not a finding. The deleted path is in the diff, so this rule permits the read of the hit's file and a finding at a line that the diff does not touch.
+   <!-- LOCKSTEP-END deleted-path-hits -->
 
    Then run the AC coverage check of the plan, as the scheduler does after its checks. Write the
    record at `FIRST` to a file (`git --no-replace-objects show $FIRST:<record> > <file>`). Then run
@@ -226,6 +242,7 @@ review.
    <!-- LOCKSTEP-BEGIN review-later-round -->
    In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the bot or the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
    - Check each finding of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Raise again a finding that is neither fixed nor validly rebutted. It gates, on a changed or an unchanged line.
+   - A finding that offered `accept the gap, or add <unit>`, in its `Fix:` line or in its text, is validly rebutted by a build reply that leaves that choice to the requester, with the choice in the PR body's `## Before you merge` section.
    - Do not raise again a finding that an earlier verdict accepted, unless the code it points at changed since that verdict. A verdict accepted a finding when it agreed with the build's rebuttal or turned the finding into a ticket edit.
    - A new `[note]` on a line unchanged since the last reviewed head is not a finding, from pass 1 or from you. Write it in `## Notes` as a later-round note, in the form the verdict grammar gives. It does not gate.
    - Check each later-round note of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Write each other one again as a later-round note, so that the human who merges still sees it. It does not gate.
@@ -283,7 +300,9 @@ review.
    - Put blockers first and notes after them.
    - Give the defect in the first sentence of each finding.
    - Put the evidence on continuation lines. Indent them two spaces.
-   - End each finding, a note too, with the continuation line `Fix: <one instruction>`.
+   - End each finding, a note too, with the continuation line `Fix: <one instruction>`. It states the outcome to restore and never prescribes a new unit of mechanism.
+   - A unit of mechanism is a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control.
+   - When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.` A unit that the ticket or a record row requires is not new mechanism: the line names it and cites that requirement.
    - Write a note in at most four lines, its Fix line included.
    In `## Notes`:
    - Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the resolved lines and the two lines of their fold.

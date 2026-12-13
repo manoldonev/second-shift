@@ -34,6 +34,29 @@ specific to an intake ticket.
   every slice (the brief's guardrails and quarantine tags), and the seam items the pool raised for
   this slice.
 
+## The ticket's architecture
+
+A requirement is behavior that a user sees. How the work is built is a choice, even when the ticket
+states it as decided. Four kinds of choice always enter the register when the ticket states one, in
+any part of its text:
+
+- **what starts the work**: for example, a form save starts a hand-off to another system;
+- **sync or async**: the caller waits for the work, or the work runs later;
+- **which process runs it**: for example, the API process or a worker;
+- **one route that does two jobs**: for example, it saves a form and runs a workflow.
+
+Ask each one as a decision question. At least one option is a shape that the ticket did not choose,
+even a weak one. So the form that confirms a single viable option does not apply here.
+
+Nothing written skips the question: not the ticket's own "decided by", an ADR, an existing pattern
+in the repo, the parent ticket's text, the knowledge source or a `confirmed` quarantine tag. The
+question text names each of these that exists, and it can ground your recommendation. The answer is
+an `intent` row. A stated choice of these kinds is never a `fact` row and never only a sentence of
+the Summary.
+
+An answer that the operator already gave to an intake question counts as asked: in this session, in
+the parent's intake, in an earlier slice or in a ticket comment. Keep it and do not ask again.
+
 ## The knowledge source
 
 The provider's answer is evidence, read beside the code, never in place of it
@@ -54,7 +77,7 @@ The provider's answer is evidence, read beside the code, never in place of it
 
 A pool item can contradict an answer the operator already gave, `user-answered` or
 `user-delegated`. Show the item beside the earlier answer and ask that one question once more. The
-second answer stands. This is the one exception to "never re-ask" (`interviewing-baseline`, rules 5
+second answer stands. This is an exception to "never re-ask" (`interviewing-baseline`, rules 5
 and 6).
 
 Tag the item `already-had`. When the second answer changes the row, its disposition reads
@@ -118,5 +141,7 @@ The Interview does not close until the pool is read, or the run has ended in its
 form. It is done when the register is empty **and** every surface is accounted for — each
 material decision carrying a non-`assumed` provenance, each surface decided by a row or out of
 scope with a reason. A surface that other code calls or parses is a `contract`: its row states the
-inputs, the outputs and the errors (`interviewing-baseline`, "The Surface Inventory"). Trivial work exits at once with both explicit empty forms. Nothing is written
-to disk here: the Receipt writes the record.
+inputs, the outputs and the errors (`interviewing-baseline`, "The Surface Inventory"). A route
+that owes retry answers is a `contract` too, even when its only caller ships in the same ticket
+(`interviewing-baseline`, "Retry answers"). Trivial work exits at once with both explicit empty
+forms. Nothing is written to disk here: the Receipt writes the record.

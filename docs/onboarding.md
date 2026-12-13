@@ -158,8 +158,8 @@ running without context.
 ## Verify
 
 `/second-shift:doctor` checks the installed plugins against the lockfile, the settings pin, the
-config, and extension file names under `.claude/second-shift/`. Every FAIL prints its fix, and the
-exit code is the FAIL count. Run it after cloning, after upgrades, and whenever the toolkit seems
+config, and extension file names under `.claude/second-shift/`. It warns about headings in the context
+files there that their readers miss. Every FAIL prints its fix, and the exit code is the FAIL count. Run it after cloning, after upgrades, and whenever the toolkit seems
 missing.
 
 Rolling out to the rest of the team, upgrades and rollback: [`team-rollout.md`](team-rollout.md).
@@ -241,7 +241,7 @@ Point the marketplace at a release tag so the catalog cannot drift:
 {
   "extraKnownMarketplaces": {
     "second-shift": {
-      "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "v19.3.0" }
+      "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "v19.8.0" }
     }
   }
 }

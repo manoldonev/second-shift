@@ -13,7 +13,7 @@ This skill defines the shared protocol that ALL interviewing/elicitation skills 
 
 Rules for every interviewing turn, regardless of which skill is running:
 
-1. **Explore first.** If a question can be answered by reading the codebase, the repo's docs, or ADRs (Grep/Glob/Read, or the impact map `/intake`'s Split stage made when it ran), answer it yourself instead of asking. Asking the user a codebase-answerable question is a protocol violation.
+1. **Explore first.** If a question can be answered by reading the codebase, the repo's docs, or ADRs (Grep/Glob/Read, or the impact map `/intake`'s Split stage made when it ran), answer it yourself instead of asking. Asking the user a codebase-answerable question is a protocol violation. The one exception is `/intake`'s: a choice of architecture that the ticket states is asked, even when the code or an ADR answers it (`interview.md`, "The ticket's architecture").
 2. **Ask every decision that is ready, each as its own question.** A turn may carry every decision that does not depend on an unanswered one. Each decision is its own question with its own answer. A decision whose options depend on another answer waits for that answer. When a turn holds more questions than one `AskUserQuestion` call takes, use more than one call.
 3. **A decision question gives the user what they need to decide.** A *decision question* asks the user to choose between ways of doing the work. Scope and ownership questions are decision questions. A *fact question* asks for a fact about the system or the team, not for a choice. A decision question carries, in this order:
 
@@ -28,8 +28,8 @@ Rules for every interviewing turn, regardless of which skill is running:
 
    A fact question stays short and carries no consequences. It may offer labeled answers, as `/intake`'s Requirements stage asks for reporter-owned facts. "Ask plain" applies to fact questions only. (Reporter-owned facts — environment, frequency, business intent — are rarely groundable; design decisions almost always are.)
 4. **In `AskUserQuestion`, each part of a decision question has its place.** The reason goes in the question text. Each option's consequence goes in that option's `description`, and no option has an empty description. The recommended option is first, with `(Recommended)` in its label. With no recommendation, no option carries that label, and the question text says which fact is missing. The text above the dialog is at most one sentence, because the dialog hides the text above it. A decision question in plain text carries the same four parts in the same order.
-5. **Never re-ask.** A question answered earlier in the session — or already resolved in the artifact under discussion — is settled. If the user declines to answer, record it (`TBD` in a ticket draft; `deferred` in a Decision Ledger) and move on. The one exception: a fan-out pool item that contradicts the answer is shown beside it, and the question is asked once more. The second answer stands (`/intake`'s `interview.md`, "A late finding").
-6. **"Your call" is a valid answer.** When the user delegates a decision, record the recommendation as the resolution with provenance `user-delegated` — do not re-open it later. When the question had no recommendation, choose the option that is cheapest to reverse, record it as `user-delegated`, and name the missing fact in the Resolution. When no option is cheap to reverse, record the decision as `deferred`, with the missing fact, its owner and when it must be resolved. The exception of rule 5 covers a delegated answer too.
+5. **Never re-ask.** A question answered earlier in the session — or already resolved in the artifact under discussion — is settled. If the user declines to answer, record it (`TBD` in a ticket draft; `deferred` in a Decision Ledger) and move on. Two exceptions, both in `/intake`'s `interview.md`. A fan-out pool item that contradicts the answer is shown beside it, and the question is asked once more. The second answer stands ("A late finding"). A choice of architecture that the ticket states is asked, because the ticket's text does not settle it ("The ticket's architecture").
+6. **"Your call" is a valid answer.** When the user delegates a decision, record the recommendation as the resolution with provenance `user-delegated` — do not re-open it later. When the question had no recommendation, choose the option that is cheapest to reverse, record it as `user-delegated`, and name the missing fact in the Resolution. When no option is cheap to reverse, record the decision as `deferred`, with the missing fact, its owner and when it must be resolved. The late-finding exception of rule 5 covers a delegated answer too.
 7. **Disambiguate domain nouns before drafting.** A noun with >1 plausible schema referent (`git grep` over the repo's data-schema definitions, plus adjacent service interfaces) is forced to a choice by question — never picked by word-similarity.
 8. **No draft-first (P8).** Never present a finished artifact ahead of the decisions it encodes. Nobody holds a complete picture of what they want until something concrete pushes back, and a full draft pushes back on everything at once: the human is reduced to correcting a fait accompli, and the decisions they would have made differently arrive as edits instead of choices. So: **the agent proposes per decision, the human disposes per decision**, and the artifact is *assembled from ledger rows* once they exist. A draft is legitimate as the residue of decided rows — never as the opening move, and never as a way to "give them something to react to."
 
@@ -75,6 +75,8 @@ The ledger records every decision an interview makes, and who made it. It is a m
   `- D-n: (a) <option> — <its consequence as shown>; (b) <option> — <its consequence as shown>. <the decider that the Provenance cell names> chose (a) because <reason>.`
 
   Give every option that was shown, each with its letter, and name the chosen option by its letter. On a row whose options add a unit of mechanism, the bullet labels the "No new mechanism" option and says what it loses. When that path was not shown as an option, one unlettered clause follows the lettered options: `No new mechanism: in the question text — loses <x>` or `No new mechanism: none found — search <cmd>`. A fact row gets no bullet. The list does not bind the build: only the rows do.
+
+  From receipt v6 the lint enforces the list. Every `intent` row with provenance `user-answered` or `user-delegated` needs a `- D-n:` bullet at the start of a line, inside the Decision Ledger section. The row's first bullet names at least two lettered options. Only a lowercase `(a)`, `(b)` marker counts as an option. Two other forms pass. A user's answer to a fact question is `- D-n: fact question — <answer>`. A confirmed single option has one lettered option and the words `only viable option`. A `ticket-sourced` row needs no bullet, because the comment it cites shows the options.
 - **Precedence when sources disagree:** a row hydrated from a pre-flight `.claude/pipeline-state/{issue}-ledger.md` wins over a ticket comment covering the same decision. Two comments that conflict, or one that is ambiguous, resolve to `deferred` naming the conflict in the Resolution cell — never to a `ticket-sourced` row that picks a side. The issue's own text ranks above its parent ticket's text. Where they conflict, recommend the issue's text and ask the operator, quoting the parent's sentence; never settle it with a `ticket-sourced` row.
 - **Explicit empty form** for trivial work — the section must still exist, containing exactly this line instead of a table:
 
@@ -240,6 +242,24 @@ No user-visible surface — this change renders nothing a user reads.
 
 The empty form is wrong when the change adds an interface that other code calls or parses: list
 that interface as a `contract` row. The lint cannot see this misuse, so the marking is yours.
+
+**Retry answers.** An HTTP route that the change adds or changes, and that calls an external system
+or takes a claim or lease, owes retry answers. It is a `contract` surface even when its only caller
+ships in the same change. A worker, an event handler or a command-line tool does not owe them. The
+`Errors:` sentence of the route's row then states three things for each failure:
+
+- the status code;
+- the stored state that the failure leaves;
+- what the same request gets when it is sent again, inside and outside each claim or lease.
+
+The failures are a validation error, a refusal (4xx), an auth error (401 or 403), a 5xx or no answer
+from the external system, a crash after the claim, and a concurrent request. A repeat after a success
+is listed the same way: it runs again, or it is refused. When the answer depends on which external
+call failed, state one answer per call. `Errors:` may run over several sentences:
+
+```
+Errors: 422 on a missing address. Nothing is stored. The same request gets 422 again. 409 on a concurrent request. The first request's claim stays. The same request gets 409 inside the 5-minute lease. After the lease it runs again when no result is stored. …
+```
 
 ### Checks
 
@@ -460,7 +480,7 @@ A receipt names its version once, on a line of its own before its first `##` hea
 ```
 # Decision record — #1039 <title>
 
-Receipt: v5
+Receipt: v6
 
 ## Summary
 ```
@@ -480,12 +500,14 @@ version instead of failing every receipt written before it:
 | Knowledge source | v3 |
 | Test intent | v4 |
 | Fan-out (v5 form) | v5 |
+| Options weighed | v6 |
 <!-- LOCKSTEP-END receipt-versions -->
 
 The lint (`ledger-lint.sh`) holds the same table and is what enforces it.
 `ledger-lint.sh --receipt-version` prints the highest version it knows. The scheduler
 lints a receipt before it claims the ticket, with the intake-toolkit the repo has enabled, and
 refuses (`env-receipt-lint-unavailable`) when that lint knows fewer versions than the receipt.
+It lints the record at every pushed head before a review too, and a violation goes back to the build.
 Write the highest version, so every section it mandates is there.
 
 A receipt also uses each section title once: every reader takes the first copy of a title, so a
@@ -568,12 +590,13 @@ does. The holds and unchecked forms are additive inside v4: no receipt version n
 ### Departures
 
 A row that departs from the ticket at intake (the operator chose a behavior that differs from the
-ticket's `AC-n`, or from other text in its body such as a Scope bullet) ends its Resolution cell
+ticket's `AC-n`, from other text in its body such as a Scope bullet, or from a requirement that one
+of its comments states) ends its Resolution cell
 with one sentence that states the ticket's original text and how the row differs. The sentence
 starts `Departs from AC-n:`, or `Departs from the ticket's <part>:` for text outside the AC block.
 The Receipt adds that sentence when the row lacks it. Before it writes the receipt, and again for
 each such row a later step adds, it amends the ticket body to state the chosen behavior
-("3. Amend the ticket" in `intake/receipt.md`). The
+("3. Amend the ticket" in `intake/receipt.md`), and the body wins where a comment disagrees. The
 review's first pass grades the diff against the ticket alone, and no record row clears its finding.
 
 A decision the receipt never covered will sometimes surface during BUILD. That is normal
@@ -581,7 +604,7 @@ operation (P9), not a failure — what must not happen is the run quietly making
 record is the one place it is written: BUILD edits the row in place (a gap it covers nowhere gets
 a new row). It writes the new resolution and sets the provenance to the decider. It ends the cell
 with one sentence that starts `Changed in build:` (an edited row) or `Added in build:` (a new row)
-and gives the reason. It commits the edit with the code. The review diffs the record at its first commit against the head and
+and gives the reason. It writes a `- D-n:` bullet naming the options it weighed for each row it adds, and writes or replaces the bullet of each row it changes. It commits the edit with the code. The review diffs the record at its first commit against the head and
 scores every edited row `departed`, naming the decider from its provenance; a row the code leaves
 without an edit is `honored` or `violated`.
 
@@ -597,7 +620,7 @@ Each interviewing surface keeps its own purpose; what unifies them is the ledger
 | `/intake` Requirements stage | requirements from a reporter; the one spec-reviewer pass; the knowledge source's answer | requirement-level rows, held in memory for the Interview; the answer, for the receipt's `## Knowledge source` |
 | `/intake` Split stage | escalation-point choices on a decomposition | in the session → `user-answered`; in a ticket comment → `ticket-sourced`; open → `deferred` |
 | `/intake` Interview stage | the engineer's load-bearing design decisions | primary author of the receipt's ledger |
-| `/intake` Receipt stage | post-merge checks, duplicates, probe guess-points, the finished record's gaps against the ticket's criteria | the only writer of the receipt |
+| `/intake` Receipt stage | post-merge checks, duplicates, probe guess-points, the finished record's gaps against the ticket's criteria, clashes between a status and its retry | the only writer of the receipt |
 | `plan-interview` | the engineer's design decisions for a plan | the in-plan ledger; never a receipt |
 | `grill-me` | challenges to an existing plan/design | resolutions recorded back into the ledger as `user-answered` |
 | `design-toolkit:design-faithful-spec`, `design-toolkit:figma-faithful-spec` | ambiguous states/transitions in a handoff (`/intake`'s Requirements on a handoff input) | Open Questions double as `deferred` rows |

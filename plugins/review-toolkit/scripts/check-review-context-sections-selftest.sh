@@ -215,6 +215,20 @@ if [ -f "$DOCS" ]; then
         echo "    --- template ---"; printf '%s\n' "$itmpl" | sed 's/^/      /'
         echo "    --- catalog ----"; printf '%s\n' "$icatalog" | sed 's/^/      /'
     fi
+    qtmpl="$(awk '
+        /^## Authoring the qa-context surface/ {inSec=1}
+        inSec && /^```/ {fence=!fence; next}
+        inSec && fence && /^## / {h=$0; sub(/^## /,"",h); print h}
+        inSec && !fence && /^## / && !/Authoring the qa-context surface/ {exit}
+    ' "$DOCS" | sort -u)"
+    qcatalog="$(catalog_active_of qa-context.md)"
+    if [ "$qtmpl" = "$qcatalog" ] && [ -n "$qtmpl" ]; then
+        ok "catalog qa-context.md names == extension-points.md qa-context template H2s (lockstep)"
+    else
+        bad "lockstep drift between the catalog's qa-context.md rows and the docs template"
+        echo "    --- template ---"; printf '%s\n' "$qtmpl" | sed 's/^/      /'
+        echo "    --- catalog ----"; printf '%s\n' "$qcatalog" | sed 's/^/      /'
+    fi
     # every alias target must be an active catalog name
     bad_alias=0
     while IFS='|' read -r _ _ st; do
@@ -418,6 +432,64 @@ if [ -z "${SECOND_SHIFT_SELFTEST_FABRICATED_TREE:-}" ]; then
     else
         bad "monorepo markers + absent docs must hard-FAIL, not skip (rc=$FAB_RC, skip lines: $(printf '%s\n' "$FAB_OUT" | grep -c '^SKIP: '))"
     fi
+fi
+
+# ---- (15) qa-context.md: only its own sections, and every one of them optional ------------
+qc() {  # qc <root> <qa-context body>
+    mkdir -p "$1/.claude/second-shift"; printf '%s\n' "$2" > "$1/.claude/second-shift/qa-context.md"
+}
+qc "$TMP/q1" '# QA context — Repo
+
+## Sources
+Sibling repos: acme/web
+
+## Test Data
+Organization: northwind-test
+
+## Targets
+
+## Read-back
+TODO: name the helper'
+QA=".claude/second-shift/qa-context.md"
+RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/q1" 2>&1)" || RC=$?
+if [ "$RC" -eq 1 ] && [ "$(grep -c "^UNKNOWN-SECTION: \"## Test Data\" in $QA" <<<"$OUT")" -eq 1 ] \
+   && [ "$(grep -c "^EMPTY-SECTION: \"## Targets\" in $QA" <<<"$OUT")" -eq 1 ] \
+   && [ "$(grep -c "^EMPTY-SECTION: \"## Read-back\" in $QA" <<<"$OUT")" -eq 1 ] \
+   && [ "$(grep -c -- '-SECTION: ' <<<"$OUT")" -eq 3 ] && ! grep -q 'preflight OK' <<<"$OUT"; then
+    ok "qa-context.md: --preflight exits 1 with one line for each unknown heading and each empty section"
+else
+    bad "qa-context.md: expected exit 1 and three named findings (rc=$RC): $OUT"
+fi
+RC=0; OUT="$(bash "$CHECK" "$TMP/q1" 2>&1)" || RC=$?
+if [ "$RC" -eq 0 ] && grep -q "WARN — UNKNOWN-SECTION: \"## Test Data\" in $QA" <<<"$OUT" \
+   && grep -q "WARN — EMPTY-SECTION: \"## Targets\" in $QA" <<<"$OUT"; then
+    ok "qa-context.md: without --preflight the same findings are warnings, exit 0"
+else
+    bad "qa-context.md: expected the findings as warnings and exit 0 (rc=$RC): $OUT"
+fi
+
+qc "$TMP/q2" '# QA context — Repo
+
+## Sources
+Sibling repos: acme/web'
+RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/q2" 2>&1)" || RC=$?
+REP="$(bash "$CHECK" --report "$TMP/q2" 2>&1)" || RC=$?
+if [ "$RC" -eq 0 ] && grep -q 'preflight OK' <<<"$OUT" && ! grep -qE 'SECTION:|OFF-CATALOG|shakedown|degraded' <<<"$OUT$REP"; then
+    ok "qa-context.md: an absent section is no finding and degrades no reader"
+else
+    bad "qa-context.md: a file with one filled section should be clean (rc=$RC): $OUT $REP"
+fi
+
+qc "$TMP/q3" '# QA context — Repo
+
+## Team notes
+Kept by the platform team.'
+printf 'Team notes\n' > "$TMP/q3/.claude/second-shift/.known-sections"
+RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/q3" 2>&1)" || RC=$?
+if [ "$RC" -eq 0 ] && ! grep -q 'UNKNOWN-SECTION' <<<"$OUT"; then
+    ok "qa-context.md: .known-sections accepts an extra heading"
+else
+    bad "qa-context.md: a heading in .known-sections should be accepted (rc=$RC): $OUT"
 fi
 
 echo ""

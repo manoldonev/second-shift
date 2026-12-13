@@ -20,7 +20,7 @@ This path does not do the steps that the scheduler does after its build:
   this check did not run on this path.
 - It does not run the route smoke, the PR-convention check or the in-flight check.
 - It does not apply the round and cost caps.
-- It does not write the run block on the PR.
+- It does not write the run block on the PR, so the PR has no `## Decisions made for you` table.
 - Under jira `writes: false`, it does not remove the Atlassian write tools.
 
 ## Checklist
@@ -46,15 +46,22 @@ This path does not do the steps that the scheduler does after its build:
    harness resets the working directory between calls, so a call without the `cd` runs in the main
    checkout. The operator can steer the build. A steer that changes the decision of a record row is
    written into that row. Write
-   the new resolution, set the provenance to `user-answered`, and end the cell with
-   `Changed in build: <reason>`. A steer that makes a material decision no row covers becomes a
-   new row, provenance `user-answered`, that ends with `Added in build: <reason>`. Commit either
-   edit with the code. Never leave it in chat.
+   the new resolution, set the provenance to `user-answered` and the Kind cell to `intent`, and end
+   the cell with `Changed in build: <reason>`. A steer that makes a material decision no row covers
+   becomes a new five-cell row, provenance `user-answered` and Kind `intent`, that ends with
+   `Added in build: <reason>`. A steer that hands the choice to you ("your call") sets the
+   provenance to `user-delegated` instead; a steer that picks an option stays `user-answered`. The
+   prompt's size rule then applies to the row. Under the
+   ledger's `Options weighed:` list, write a `- D-n:` bullet naming the options weighed for each
+   row you add, and write or replace the bullet of each row you change. Commit either edit with the code.
+   Never leave it in chat.
    When such a row departs from the ticket text, put `Departs from AC-n: <original text>.` or
    `Departs from the ticket's <part>: <original text>.` before its closing `Changed in build:` or
    `Added in build:` sentence. Then amend the ticket in this session, as the intake Receipt does:
    rewrite the departed text in place so that it states the chosen behavior, keep its id and its
-   position, and change nothing else. On github: `gh issue view <issue> --json body`, edit,
+   position, and change nothing else. When the departed text is a comment's, never edit the
+   comment: add one sentence at the end of the body that names the comment's author and states the
+   chosen behavior. On github: `gh issue view <issue> --json body`, edit,
    `gh issue edit <issue> --body-file <file>`. Under jira, edit the description. Under jira
    `tracker.writes: false`, make no write: add the ticket edit as a request to the PR body's
    `## Before you merge` section. The same holds for an answer that the operator gives in this
@@ -70,7 +77,12 @@ This path does not do the steps that the scheduler does after its build:
    On `needs-work`, do these steps in this session. Fix each finding, `[blocker]` or `[note]`, or
    rebut it in a PR comment. A `- later-round note:` line in the verdict's `## Notes` is not a
    finding: it is for the human who merges, and fixing it is optional. Fix each record row scored `violated` or `undeterminable`, or edit the
-   row as step 3 allows. Push, then tell the operator to run a fresh review.
+   row as step 3 allows. A finding that offers `accept the gap, or add <unit>`, in its `Fix:` line or
+   in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the
+   line `Accept the gap, or add <unit>: <the finding>` to the PR body's `## Before you merge`
+   section. Push, then tell the operator to run a fresh review. When such a gap was the only open
+   finding, there is nothing to push: tell the operator to run the fresh review, which accepts
+   the reply as a rebuttal.
 
    <!-- LOCKSTEP-BEGIN build-reply -->
    Each reply to the review is a PR comment. Its first line is exactly `build: reply`, alone on
