@@ -3,7 +3,7 @@
 ## 1. Tests
 
 - [ ] 1.1 (lr2): the resumed launch's first review gets a changed-line set, the later-review block, the seeded log line and the join's `--changed` (plugins/dev-pipeline/skills/run/run-later-round-selftest.sh) [AC-1]
-- [ ] 1.2 (lr6): newer run dirs with an empty `verdict.tsv`, a verdict on another PR, a `reason:` line or an unreadable sha are skipped for the next older launch (plugins/dev-pipeline/skills/run/run-later-round-selftest.sh) [AC-2]
+- [ ] 1.2 (lr6): newer run dirs with an empty `verdict.tsv`, a verdict on another PR, a `reason:` line, an unreadable sha, a line 1 that is no verdict line or an abbreviated line-2 sha are skipped for the next older launch, and an older usable launch loses to the newest usable one (plugins/dev-pipeline/skills/run/run-later-round-selftest.sh) [AC-2]
 - [ ] 1.3 (lr7): an empty PR URL, then emptied `verdict.tsv` files with lane verdicts still in the PR comments, give a full review with the reason in the log (plugins/dev-pipeline/skills/run/run-later-round-selftest.sh) [AC-2] [AC-3]
 - [ ] 1.4 (lr1), (lr2), (lr4): the later-review block names the head the last verdict a `run.sh` launch read reviewed (plugins/dev-pipeline/skills/run/run-later-round-selftest.sh) [AC-5]
 - [ ] 1.5 (lr2): a resumed launch whose first build pushes nothing is still reviewed (plugins/dev-pipeline/skills/run/run-later-round-selftest.sh) [AC-4]

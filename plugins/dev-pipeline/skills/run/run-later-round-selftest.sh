@@ -48,20 +48,25 @@ unset FAKE_PLAIN_PLAN
   && ok "(lr2) the resumed launch's first review gets the earlier launch's reviewed head, an empty changed-line set and the later-review section; the join drops plain's unchanged-line blocker" \
   || bad "(lr2) resume: sets=$(find "$(SD)" -name 'changed-lines-*' | tr '\n' ' ') review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') dev=$(devjson 2)"; }
 
-# (lr6) after the first launch reads round 1's verdict, five newer run dirs hold no usable one: an empty verdict.tsv, a
-# verdict on another PR, one whose line 3 is a reason: line, one that reviewed a sha the worktree does not hold, and a
-# handoff dir with no verdict.tsv. The resumed launch's first review takes its baseline from the first launch
+# (lr6) after the first launch reads round 1's verdict, seven newer run dirs hold no usable one: an empty verdict.tsv, a
+# verdict on another PR, one whose line 3 is a reason: line, one that reviewed a sha the worktree does not hold, a
+# handoff dir with no verdict.tsv, one whose line 1 is no verdict line, and one whose line 2 names an abbreviated sha.
+# An older launch holds a usable verdict on main's head. The resumed launch's first review takes its baseline from the
+# first launch, the newest usable one
 fixture lr6; printf 'build-pr\nreview-needs-work-mixed\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"
 run_case "$d"; expect no-progress "(lr6) the first launch stops after it reads round 1's verdict"
 if [ "$CASE_ON" -eq 1 ]; then
   s1="$(reviewed 1)"; runs="$d/main/.claude/pipeline-state/run-42"; base="$(git -C "$d/main" rev-parse main)"
   mv "$(SD)" "$runs/20000101T000000Z-1"
   tsv() { mkdir -p "$runs/$1"; printf 'needs-work\t%s\t%s\t9\n' "$(jq -rn --arg b "$3" '$b | @base64')" "$2" > "$runs/$1/verdict.tsv"; }   # tsv <run-id> <url> <body>, as verdict() writes it
+  tsv 19991231T235959Z-0 'https://x/pr/7#verdict' "$(printf 'verdict: needs-work\nreviewed: %s\n\n## Findings' "$base")"
   mkdir -p "$runs/20000101T000001Z-2"; : > "$runs/20000101T000001Z-2/verdict.tsv"
   tsv 20000101T000002Z-3 'https://x/pr/8#verdict' "$(printf 'verdict: needs-work\nreviewed: %s\n\n## Findings' "$base")"
   tsv 20000101T000003Z-4 'https://x/pr/7#verdict' "$(printf 'verdict: needs-work\nreviewed: %s\nreason: render-unavailable\n\n## Findings' "$base")"
   tsv 20000101T000004Z-5 'https://x/pr/7#verdict' "$(printf 'verdict: needs-work\nreviewed: %s\n\n## Findings' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"
   mkdir -p "$runs/20000101T000005Z-6"
+  tsv 20000101T000006Z-7 'https://x/pr/7#verdict' "$(printf 'verdict: maybe\nreviewed: %s\n\n## Findings' "$base")"
+  tsv 20000101T000007Z-8 'https://x/pr/7#verdict' "$(printf 'verdict: needs-work\nreviewed: %s\n\n## Findings' "${base:0:12}")"
 fi
 printf 'build-nothing\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
 run_case "$d" --resume; expect approved "(lr6) the resumed launch's round 1 builds nothing and is reviewed"
