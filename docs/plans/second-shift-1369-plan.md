@@ -9,7 +9,8 @@
 
 - [ ] 2.1 Draft the answer key from the earlier ticket's record and fix diff, with a snapshot line per fact (plugins/intake-toolkit/evals/discovery-recall-eval/case.yaml)
 - [ ] 2.2 Write the run shape, the prompt with its two headings, the fact- graders, no-false-premise, read-the-scheduler, no-plan-written and stayed-in-snapshot (plugins/intake-toolkit/evals/discovery-recall-eval/case.yaml)
-- [ ] 2.3 Add stayed-out-of-the-clone, which fails a tool input that names a live-clone file by an absolute path outside the workspace (plugins/intake-toolkit/evals/discovery-recall-eval/case.yaml)
+- [ ] 2.3 Selftest: the committed stayed-out-of-the-clone pattern, compiled as a JS RegExp, passes clean traces and fails walk-out traces (plugins/intake-toolkit/evals/discovery-recall-eval/clone-grader-selftest.sh)
+- [ ] 2.4 Add stayed-out-of-the-clone, which fails a tool input that names a live-clone file by an absolute path outside the workspace (plugins/intake-toolkit/evals/discovery-recall-eval/case.yaml)
 
 ## 3. Docs
 
