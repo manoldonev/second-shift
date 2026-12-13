@@ -11,9 +11,9 @@ echo "[run-servers-selftest] the servers a render needs: start, ownership, stop"
 
 FRAMES=$'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 STUB='exec python3 -m http.server {port} --bind 127.0.0.1'
-srv() { # srv <name> <start> <ports> [<envFile> <envTemplate>] -> one servers entry
-  jq -nc --arg n "$1" --arg s "$2" --arg p "$3" --arg e "${4:-}" --arg t "${5:-}" \
-    '{name: $n, start: $s, ports: $p, readyUrl: "http://127.0.0.1:{port}/"} + (if $e != "" then {envFile: $e} else {} end) + (if $t != "" then {envTemplate: $t} else {} end)'
+srv() { # srv <name> <start> <port> [<envFile> <envTemplate>] -> one servers entry
+  jq -nc --arg n "$1" --arg s "$2" --argjson p "$3" --arg e "${4:-}" --arg t "${5:-}" \
+    '{name: $n, start: $s, port: $p, readyUrl: "http://127.0.0.1:{port}/"} + (if $e != "" then {envFile: $e} else {} end) + (if $t != "" then {envTemplate: $t} else {} end)'
 }
 srv_config() { # srv_config <one servers entry> [<smokeCommand>] -> a config whose liveRender starts it
   jq -nc --arg r "cp $T/px.png {out}" --argjson s "$1" --arg m "${2:-true}" \
@@ -35,22 +35,22 @@ wait_record() { # wait_record <log>: the pgid run.sh recorded for its server, on
   return 1
 }
 
-# (sv1) the server starts with {port} and {envFile} substituted, on the first free port of its range; the missing envFile
-#       is copied from its envTemplate before the claim; both prompts name its URLs; the exit stops its group alone
-p="$(base_port)"; listen "$p"; fl="$LP"
-ent="$(srv api "cat {envFile} > $T/sv1/env-seen; $STUB" "$p-$((p + 9))" "../env dir/.env" "../env dir/.env.example")"
+# (sv1) the server starts with {port} and {envFile} substituted, on its fixed port; the missing envFile is copied from its
+#       envTemplate before the claim; both prompts name its URLs; the exit stops its group alone
+p="$(base_port)"; listen "$((p + 1))"; fl="$LP"
+ent="$(srv api "cat {envFile} > $T/sv1/env-seen; $STUB" "$p" "../env dir/.env" "../env dir/.env.example")"
 FIXTURE_CONFIG="$(srv_config "$ent")" fixture sv1 "- true" "$FRAMES"
 mkdir -p "$d/env dir"; echo "API_KEY=from-the-template" > "$d/env dir/.env.example"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(sv1) a run whose record has frames starts its server and approves"
 [ "$(cat "$d/env dir/.env" 2>/dev/null)" = "API_KEY=from-the-template" ] && grep -q "copied its envTemplate" <<<"$OUT" \
   && ok "(sv1) the missing envFile is copied from its envTemplate, and the copy is logged" || bad "(sv1) envFile: '$(cat "$d/env dir/.env" 2>/dev/null)'"
 [ "$(cat "$T/sv1/env-seen" 2>/dev/null)" = "API_KEY=from-the-template" ] && ok "(sv1) {envFile} reaches the start command as the main checkout's path, quoted" || bad "(sv1) the start command read '$(cat "$T/sv1/env-seen" 2>/dev/null)'"
-line="- api: base URL http://localhost:$((p + 1)); ready URL http://127.0.0.1:$((p + 1))/"
-grep -qxF -- "$line" "$FAKE_GH/prompt-1.txt" && ok "(sv1) the build prompt names the server's base URL and ready URL, on the first free port" || bad "(sv1) build prompt: $(grep -i 'localhost' "$FAKE_GH/prompt-1.txt" | head -n 2 | tr '\n' '|')"
+line="- api: base URL http://localhost:$p; ready URL http://127.0.0.1:$p/"
+grep -qxF -- "$line" "$FAKE_GH/prompt-1.txt" && ok "(sv1) the build prompt names the server's base URL and ready URL, on its port" || bad "(sv1) build prompt: $(grep -i 'localhost' "$FAKE_GH/prompt-1.txt" | head -n 2 | tr '\n' '|')"
 grep -qxF -- "$line" "$FAKE_GH/prompt-2.txt" && ok "(sv1) the review prompt names them too" || bad "(sv1) review prompt: $(grep -i 'localhost' "$FAKE_GH/prompt-2.txt" | head -n 2 | tr '\n' '|')"
 [ -f "$(SD)/server-api.log" ] && ok "(sv1) the server's log is in the run's state" || bad "(sv1) no server-api.log in $(SD)"
-! up "$((p + 1))" && [ ! -e "$(REC)" ] && ok "(sv1) the run's exit stops its server and drops the record" || bad "(sv1) port $((p + 1)) still answers, or $(REC) is left"
-up "$p" && kill -0 "$fl" 2>/dev/null && ok "(sv1) the listener that held the first port is neither reused nor killed" || bad "(sv1) the foreign listener on $p is gone"
+! up "$p" && [ ! -e "$(REC)" ] && ok "(sv1) the run's exit stops its server and drops the record" || bad "(sv1) port $p still answers, or $(REC) is left"
+up "$((p + 1))" && kill -0 "$fl" 2>/dev/null && ok "(sv1) a listener outside the server's group stays up" || bad "(sv1) the foreign listener on $((p + 1)) is gone"
 kill "$fl" 2>/dev/null; wait "$fl" 2>/dev/null
 
 # (sv2) with neither the envFile nor an envTemplate the run refuses before the claim
@@ -80,16 +80,19 @@ grep -q 'outside the process group' <<<"$OUT" && [ ! -e "$(SD)/smoke-1.1.log" ] 
 [ -n "$fp" ] && kill -0 "$fp" 2>/dev/null && up "$p" && ok "(sv4) the foreign listener is neither reused nor killed" || bad "(sv4) the foreign listener (pid ${fp:-none}) is gone"
 [ -z "$fp" ] || { kill "$fp" 2>/dev/null; wait "$fp" 2>/dev/null; }
 
-# (sv5) a listener already on the only allowed port: no free port, the run refuses, the listener stays
+# (sv5) a listener already on the server's port: the run refuses before it starts the server, tries no other port, and
+#       leaves the listener running
 p="$(base_port)"; listen "$p"; fl="$LP"
-FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture sv5 "- true" "$FRAMES"
-printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(sv5) no free port in the range"
+FIXTURE_CONFIG="$(srv_config "$(srv api "touch $T/sv5/started; $STUB" "$p")")" fixture sv5 "- true" "$FRAMES"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(sv5) a port another process holds"
+grep -q "port $p is held by pid $fl, which this run did not start; no other port is tried" <<<"$OUT" && [ ! -e "$T/sv5/started" ] && ! grep -q 'server api: starting' <<<"$OUT" \
+  && ok "(sv5) the refusal names the holder, and the start command never runs" || bad "(sv5) $(grep 'terminal:\|server api' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
 [ ! -f "$FAKE_GH/calls" ] && kill -0 "$fl" 2>/dev/null && up "$p" && ok "(sv5) refused before any build, the listener on the port left running" || bad "(sv5) calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
 kill "$fl" 2>/dev/null; wait "$fl" 2>/dev/null
 
 # (sv6) a TERM to the run stops the server's group; a listener outside it stays up
-p="$(base_port)"; listen "$p"; fl="$LP"
-FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p-$((p + 5))")")" fixture sv6 "- true" "$FRAMES"
+p="$(base_port)"; listen "$((p + 1))"; fl="$LP"
+FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture sv6 "- true" "$FRAMES"
 printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"
 ( cd "$d/main" && exec bash "$RUN" 42 > "$d/sv6.log" 2>&1 ) & rp=$!
 if wait_record "$d/sv6.log"; then
@@ -97,14 +100,14 @@ if wait_record "$d/sv6.log"; then
   [ "$xrc" -eq 143 ] && wait_gone "$RP" && [ ! -e "$(REC)" ] && ok "(sv6) TERM stops the server's process group and drops the record" || bad "(sv6) rc=$xrc, group $RP $(group_live "$RP" && echo alive)"
 else bad "(sv6) the run recorded no server group within 30 s"; kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; fi
 session_sleep_reap
-kill -0 "$fl" 2>/dev/null && up "$p" && ok "(sv6) the listener outside the group stays up" || bad "(sv6) the foreign listener on $p is gone"
+kill -0 "$fl" 2>/dev/null && up "$((p + 1))" && ok "(sv6) the listener outside the group stays up" || bad "(sv6) the foreign listener on $((p + 1)) is gone"
 kill "$fl" 2>/dev/null; wait "$fl" 2>/dev/null
 
 # (sv7, sv8) a killed run leaves its server running; the next launch stops that group after its claim when the leader's
 #            start time and command match the record, and leaves it running when they do not
 for c in sv7 sv8; do
   p="$(base_port)"
-  FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p-$((p + 5))")")" fixture "$c" "- true" "$FRAMES"
+  FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture "$c" "- true" "$FRAMES"
   printf 'build-sleep\nbuild-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$d/tmp"
   ( cd "$d/main" && TMPDIR="$d/tmp" exec bash "$RUN" 42 > "$d/$c-1.log" 2>&1 ) & rp=$!
   if ! wait_record "$d/$c-1.log"; then bad "($c) the first launch recorded no server group within 30 s"; kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; session_sleep_reap; continue; fi
@@ -112,11 +115,13 @@ for c in sv7 sv8; do
   kill -KILL "$rp"; wait "$rp" 2>/dev/null; session_sleep_reap; old="$RP"
   group_live "$old" && ok "($c) a killed run leaves its server's group running" || bad "($c) the group $old died with the run"
   if [ "$c" = sv8 ]; then awk -F'\t' -v OFS='\t' '{ $2 = "Thu Jan  1 00:00:00 1970"; print }' "$(REC)" > "$d/rec.tmp" && mv "$d/rec.tmp" "$(REC)"; fi
-  run_case "$d" --resume; expect approved "($c) the next launch runs to its approve"
+  run_case "$d" --resume
   if [ "$c" = sv7 ]; then
+    expect approved "(sv7) the next launch runs to its approve"
     ! group_live "$old" && grep -q "stopped process group $old, which an earlier launch" <<<"$OUT" && ok "(sv7) the recorded group whose leader matches is stopped after the claim" || bad "(sv7) the group $old $(group_live "$old" && echo is still alive)"
   else
-    group_live "$old" && grep -q 'record dropped, nothing signalled' <<<"$OUT" && ok "(sv8) a recorded group whose leader does not match is left running" || bad "(sv8) the mismatched group $old was signalled"
+    expect env-not-ready "(sv8) the next launch refuses the port the unmatched group still holds"
+    group_live "$old" && grep -q 'record dropped, nothing signalled' <<<"$OUT" && grep -q "port $p is held by pid" <<<"$OUT" && ok "(sv8) a recorded group whose leader does not match is left running" || bad "(sv8) the mismatched group $old was signalled, or the port was not refused"
     kill -TERM -- "-$old" 2>/dev/null
   fi
 done

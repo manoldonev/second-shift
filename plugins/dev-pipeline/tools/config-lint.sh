@@ -338,12 +338,11 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
               ([.[] | objects | .name | strings] | group_by(.) | map(select(length > 1) | .[0])) as $dups
               | err($dups != []; "design.liveRender.servers: duplicate name " + ($dups | join(", ")))
               + (to_entries | map(.key as $i | .value | ("design.liveRender.servers[" + ($i|tostring) + "]") as $p |
-                  if type != "object" then [$p + ": must be an object {name, start, ports, readyUrl, envFile?, envTemplate?}"] else
-                  err(((keys) - ["name","start","ports","readyUrl","envFile","envTemplate"]) != []; $p + ": unknown keys")
-                  + ([("name","start","ports","readyUrl") as $k | select((.[$k] | type) != "string" or .[$k] == "") | $p + "." + $k + ": required, a non-empty string"])
+                  if type != "object" then [$p + ": must be an object {name, start, port, readyUrl, envFile?, envTemplate?}"] else
+                  err(((keys) - ["name","start","port","readyUrl","envFile","envTemplate"]) != []; $p + ": unknown keys")
+                  + ([("name","start","readyUrl") as $k | select((.[$k] | type) != "string" or .[$k] == "") | $p + "." + $k + ": required, a non-empty string"])
                   + ([("envFile","envTemplate") as $k | select(has($k) and .[$k] != null and (.[$k] | type) != "string") | $p + "." + $k + ": must be string"])
-                  + err(((.ports | type) == "string") and (.ports != "") and (.ports | test("^[0-9]+(-[0-9]+)?$") | not); $p + ".ports: must be one port N or a range N-M")
-                  + err(((.ports | type) == "string") and (.ports | test("^[0-9]+-[0-9]+$")) and ((.ports | split("-") | map(tonumber)) as $r | $r[0] > $r[1]); $p + ".ports: the range N-M must have N <= M")
+                  + err(((.port | type) != "number") or (.port != (.port | floor)) or (.port < 1) or (.port > 65535); $p + ".port: required, one port, an integer from 1 to 65535")
                   + ([("start","readyUrl") as $k | select((.[$k] | type) == "string" and .[$k] != "" and (.[$k] | contains("{port}") | not)) | $p + "." + $k + ": must take {port}"])
                   + err((.envTemplate != null) and (.envFile == null); $p + ".envTemplate: needs envFile")
                   + err(((.start | type) == "string") and (.start | contains("{envFile}")) and (.envFile == null); $p + ".start: takes {envFile}, which needs envFile")

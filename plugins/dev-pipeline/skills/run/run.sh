@@ -1127,18 +1127,17 @@ servers_record() { # servers_record <pgid>: the ready servers' lines, then the s
   # leave the line the next launch matches
   { printf '%s' "$SERVER_RECS"; printf '%s\t%s\n' "$1" "$(leader_id "$1")"; } > "$SERVERS_MARK" || terminal env-state-dir "cannot write $SERVERS_MARK"
 }
-servers_start() { # each server on the first free port of its range, ready within run.laneTimeoutSeconds and holding its port;
+servers_start() { # each server on its one fixed port, ready within run.laneTimeoutSeconds and holding that port;
   # any failure ends the run env-not-ready, and terminal stops what started
-  local s n start ports ready ef log lo hi p port pid end code crc reading stat
+  local s n start port ready ef log held pid end code crc reading stat
   SERVER_RECS=""
   while IFS= read -r s; do
     [ -n "$s" ] || continue
-    n="$(server_field "$s" .name)"; start="$(server_field "$s" .start)"; ports="$(server_field "$s" .ports)"; ready="$(server_field "$s" .readyUrl)"; ef="$(server_field "$s" .envFile)"
+    n="$(server_field "$s" .name)"; start="$(server_field "$s" .start)"; port="$(server_field "$s" .port)"; ready="$(server_field "$s" .readyUrl)"; ef="$(server_field "$s" .envFile)"
     log="$STATE/server-$(printf '%s' "$n" | tr -c 'A-Za-z0-9._-' '-').log"
-    [[ "$ports" =~ ^([0-9]+)(-([0-9]+))?$ ]] || terminal env-not-ready "server $n: its ports '$ports' is not N or N-M"
-    lo="$((10#${BASH_REMATCH[1]}))"; hi="$((10#${BASH_REMATCH[3]:-${BASH_REMATCH[1]}}))"; port=""
-    for ((p = lo; p <= hi; p++)); do [ -n "$(port_listeners "$p")" ] || { port="$p"; break; }; done
-    [ -n "$port" ] || terminal env-not-ready "server $n: no free port in $ports — a listener there is neither reused nor killed"
+    [[ "$port" =~ ^[0-9]+$ ]] || terminal env-not-ready "server $n: its port '$port' is not one port number"
+    held="$(port_listeners "$port" | tr '\n' ' ')"
+    [ -z "$held" ] || terminal env-not-ready "server $n: port $port is held by pid ${held% }, which this run did not start; no other port is tried, and that listener is neither reused nor killed"
     start="$(subst "$start" '{port}' "$port")"; [ -z "$ef" ] || start="$(subst "$start" '{envFile}' "$(shquote "$MAIN_ROOT/$ef")")"
     ready="$(subst "$ready" '{port}' "$port")"
     say "server $n: starting on port $port (log: $log)"

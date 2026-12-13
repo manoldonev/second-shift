@@ -7,7 +7,7 @@
     "liveRender": {
       "command": "yarn render --route {route} --out {out}",
       "servers": [
-        { "name": "api", "start": "node dist/main --port {port}", "ports": "3000", "readyUrl": "http://localhost:{port}/", "envFile": "api/.env", "envTemplate": "api/.env.example" }
+        { "name": "api", "start": "node dist/main --port {port}", "port": 3000, "readyUrl": "http://localhost:{port}/", "envFile": "api/.env", "envTemplate": "api/.env.example" }
       ]
     }
   }

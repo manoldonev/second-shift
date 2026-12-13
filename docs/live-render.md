@@ -23,7 +23,7 @@ renders (or that it renders none) — see [Arming](#arming-per-ticket) below.
       {
         "name": "api",
         "start": "cd \"$(git rev-parse --path-format=absolute --git-common-dir)/../../api\" && ./start.sh --port {port} --env-file {envFile}",  // runs in the ticket worktree
-        "ports": "3000",                                                           // one port N, or a range N-M
+        "port": 3000,                                                              // one fixed port
         "readyUrl": "http://localhost:{port}/system/status",
         "envFile": "../api/.env",                                                  // optional, main-checkout-relative
         "envTemplate": "../api/.env.example"                                       // optional, needs envFile
@@ -91,9 +91,10 @@ the operator starts that service; the onboard grill notes it.
 backend. On a ticket whose record has `RS-n` rows, `/dev-pipeline:run` starts each entry once per
 run, before the first build, and keeps it up through every build, smoke and review.
 
-- **Port.** The run picks the first port in `ports` that nothing listens on, and substitutes it for
-  `{port}` in `start` and `readyUrl`. Where your harness calls a fixed port, configure that one
-  port: `"ports": "3000"`. A port someone else holds is never reused and never killed.
+- **Port.** Each entry takes one fixed `port`, the one your harness calls, and the run substitutes
+  it for `{port}` in `start` and `readyUrl`. When another process already holds that port, the run
+  ends as `env-not-ready` before it starts the server. No other port is tried, and that listener is
+  never reused and never killed.
 - **Env file.** `envFile` and `envTemplate` resolve against the main checkout. `{envFile}` in
   `start` becomes that absolute path, shell-quoted. Before the claim, a missing `envFile` is copied
   from `envTemplate`; with neither on disk the run ends `env-not-ready`. An existing file is never
@@ -109,8 +110,8 @@ run, before the first build, and keeps it up through every build, smoke and revi
 - **Ownership.** After the start, before the smoke and before each review, each server's port must
   be held by the process group the run started. At the same two points the ticket worktree must be
   at the PR head; a worktree off it ends the run as `env-worktree-diverged`.
-- **Failure.** A start command that exits early, a `readyUrl` not ready in time, no free port, or a
-  listener outside the group ends the run as `env-not-ready` (exit 2, no round spent), naming the
+- **Failure.** A start command that exits early, a `readyUrl` not ready in time, or a listener on
+  the port outside the group ends the run as `env-not-ready` (exit 2, no round spent), naming the
   server and its log. The servers already started are stopped first.
 - **Stop.** The run stops each group (TERM, then KILL after 10 s) at every exit, an interrupt
   included. It records each group in `.claude/pipeline-state/run-<issue>/servers`. A killed run

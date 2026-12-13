@@ -18,20 +18,20 @@
         {
           "name": "api",
           "start": "node dist/main",
-          "ports": "3000-x",
+          "port": "3000",
           "readyUrl": "http://localhost:3000/system/status",
           "envTemplate": "../api/.env.example"
         },
         {
           "name": "api",
           "start": "yarn dev --port {port} --env-file {envFile}",
-          "ports": "5175-5173",
+          "ports": "5173-5175",
           "readyUrl": "http://localhost:{port}/",
-          "port": 5173
+          "port": 70000
         },
         {
           "start": "yarn dev --port {port}",
-          "ports": "4000",
+          "port": 4000,
           "readyUrl": "http://localhost:{port}/"
         }
       ]

@@ -286,7 +286,7 @@ expect_no_finding "t4 readyProbe with no servers is a note, not a finding" T4.re
 cfg "$R6/design-probe-servers.json" <<EOF
 { $STD_HEAD, "commands": {"app":{}},
   "design": {"provider": "figma", "liveRender": {"command": "yarn render:verify --route {route} --out {out}", "readyProbe": "http://localhost:3000/system/status",
-    "servers": [{"name": "api", "start": "node dist/main --port {port}", "ports": "3000", "readyUrl": "http://localhost:{port}/"}]}} }
+    "servers": [{"name": "api", "start": "node dist/main --port {port}", "port": 3000, "readyUrl": "http://localhost:{port}/"}]}} }
 EOF
 run_grill "$R6" "$R6/design-probe-servers.json"
 if [[ -z "$(jq -r '.notEvaluated[] | select(.id == "T4.readyprobe-without-servers") | .id' <<< "$OUT")" ]]; then

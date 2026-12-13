@@ -185,8 +185,8 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      (a sibling backend, say). Each one the operator names becomes a `servers` entry: `name`,
      `start` (takes `{port}`, and `{envFile}` when it reads one; it runs in the ticket
      worktree, so it reaches a sibling checkout through the main checkout, as
-     docs/live-render.md shows, never through `../`), `ports` (`N` or `N-M`; a
-     harness that calls a fixed origin gets that one port), `readyUrl` (takes `{port}`), and
+     docs/live-render.md shows, never through `../`), `port` (one fixed port, the one the
+     harness calls), `readyUrl` (takes `{port}`), and
      optional `envFile` and `envTemplate`, both relative to the main checkout. On a ticket with
      design frames `/dev-pipeline:run` starts each one before the first build and stops it at
      every exit. A service left out of `servers` is the operator's to start; `readyProbe` only
