@@ -1122,9 +1122,15 @@ servers_stale_stop() { # after the claim: a group an earlier launch recorded is 
   done < "$SERVERS_MARK"
   rm -f "$SERVERS_MARK"
 }
+servers_record() { # servers_record <pgid>: the ready servers' lines, then the starting one's as its leader reads now
+  # rewritten on every poll: a start command that execs changes its leader's command, and a run killed mid-poll must
+  # leave the line the next launch matches
+  { printf '%s' "$SERVER_RECS"; printf '%s\t%s\n' "$1" "$(leader_id "$1")"; } > "$SERVERS_MARK" || terminal env-state-dir "cannot write $SERVERS_MARK"
+}
 servers_start() { # each server on the first free port of its range, ready within run.laneTimeoutSeconds and holding its port;
   # any failure ends the run env-not-ready, and terminal stops what started
   local s n start ports ready ef log lo hi p port pid end code crc reading stat
+  SERVER_RECS=""
   while IFS= read -r s; do
     [ -n "$s" ] || continue
     n="$(server_field "$s" .name)"; start="$(server_field "$s" .start)"; ports="$(server_field "$s" .ports)"; ready="$(server_field "$s" .readyUrl)"; ef="$(server_field "$s" .envFile)"
@@ -1142,13 +1148,14 @@ servers_start() { # each server on the first free port of its range, ready withi
     while :; do
       stat="$(ps -o stat= -p "$pid" 2>/dev/null)"; stat="${stat// /}"
       case "$stat" in ''|Z*) terminal env-not-ready "server $n: its start command exited before $ready was ready — its log is $log" ;; esac
+      servers_record "$pid"
       code="$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$ready" 2>/dev/null)"; crc=$?
       case "$crc:$code" in 0:2??|0:3??) break ;; 0:*) reading="HTTP $code" ;; *) reading="curl exit $crc" ;; esac
       [ "$SECONDS" -lt "$end" ] || terminal env-not-ready "server $n: $ready was not ready within ${LANE_TO}s (run.laneTimeoutSeconds; last reading: $reading) — its log is $log"
       sleep 0.5
     done
     server_held "$pid" "$port" || terminal env-not-ready "server $n: $HELD_WHY — its log is $log"
-    printf '%s\t%s\n' "$pid" "$(leader_id "$pid")" >> "$SERVERS_MARK" || terminal env-state-dir "cannot write $SERVERS_MARK"
+    servers_record "$pid"; SERVER_RECS="$(cat "$SERVERS_MARK")"$'\n'
     SERVER_LINES="$SERVER_LINES- $n: base URL http://localhost:$port; ready URL $ready"$'\n'
     SERVER_PORTS="$SERVER_PORTS$pid"$'\t'"$port"$'\t'"$n"$'\t'"$log"$'\n'
     say "server $n: ready on port $port, process group $pid"

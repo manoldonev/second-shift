@@ -15,9 +15,9 @@ srv() { # srv <name> <start> <ports> [<envFile> <envTemplate>] -> one servers en
   jq -nc --arg n "$1" --arg s "$2" --arg p "$3" --arg e "${4:-}" --arg t "${5:-}" \
     '{name: $n, start: $s, ports: $p, readyUrl: "http://127.0.0.1:{port}/"} + (if $e != "" then {envFile: $e} else {} end) + (if $t != "" then {envTemplate: $t} else {} end)'
 }
-srv_config() { # srv_config <one servers entry> -> a config whose liveRender starts it
-  jq -nc --arg r "cp $T/px.png {out}" --argjson s "$1" \
-    '{tracker: {type: "github", branchPrefix: "second-shift/"}, paths: {plansDir: "docs/plans"}, design: {provider: "figma", liveRender: {command: $r, smokeCommand: "true", servers: [$s]}}}'
+srv_config() { # srv_config <one servers entry> [<smokeCommand>] -> a config whose liveRender starts it
+  jq -nc --arg r "cp $T/px.png {out}" --argjson s "$1" --arg m "${2:-true}" \
+    '{tracker: {type: "github", branchPrefix: "second-shift/"}, paths: {plansDir: "docs/plans"}, design: {provider: "figma", liveRender: {command: $r, smokeCommand: $m, servers: [$s]}}}'
 }
 up() { curl -s -o /dev/null "http://127.0.0.1:$1/" 2>/dev/null; }
 wait_up() { local i; for i in $(seq 1 50); do up "$1" && return 0; sleep 0.2; done; return 1; }
@@ -126,6 +126,56 @@ p="$(base_port)"
 FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p" "../env/.env")")" fixture sv9 "- true" "$FRAMES"
 run_case "$d" --handoff; expect build-handoff "(sv9) a handoff with servers configured hands the build over"
 [ ! -e "$(REC)" ] && [ ! -f "$(SD)/server-api.log" ] && ! up "$p" && ok "(sv9) no server started and nothing recorded" || bad "(sv9) a handoff started a server"
+
+# (sv10) a run killed while its server is still coming up leaves a record; the next launch stops that group after its claim
+p="$(base_port)"
+FIXTURE_CONFIG="$(srv_config "$(srv api "[ -e $T/sv10/fast ] || { touch $T/sv10/fast; exec sleep 300; }; $STUB" "$p")")" fixture sv10 "- true" "$FRAMES"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$d/tmp"
+( cd "$d/main" && TMPDIR="$d/tmp" exec bash "$RUN" 42 > "$d/sv10-1.log" 2>&1 ) & rp=$!
+RP=""; for i in $(seq 1 60); do awk -F'\t' '$3 == "sleep 300" { f = 1 } END { exit !f }' "$(REC)" 2>/dev/null && { RP="$(cut -f1 "$(REC)" | head -n 1)"; break; }; sleep 0.5; done
+kill -KILL "$rp" 2>/dev/null; wait "$rp" 2>/dev/null
+if [ -n "$RP" ] && group_live "$RP"; then
+  ok "(sv10) a server still coming up is recorded, and a killed run leaves its group running"
+  run_case "$d" --resume; expect approved "(sv10) the next launch runs to its approve"
+  ! group_live "$RP" && grep -q "stopped process group $RP, which an earlier launch" <<<"$OUT" && ok "(sv10) the group recorded during its ready poll is stopped after the claim" || bad "(sv10) the group $RP $(group_live "$RP" && echo is still alive)"
+else bad "(sv10) no live group recorded during the ready poll within 30 s (record: $(cat "$(REC)" 2>/dev/null))"; [ -z "$RP" ] || kill -TERM -- "-$RP" 2>/dev/null; fi
+
+# (sv11) the started server loses its port after a green smoke: the run ends env-not-ready before any review session
+p="$(base_port)"
+gone="for x in \$(lsof -nP -iTCP:$p -sTCP:LISTEN -t); do kill \$x; done; for i in \$(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:$p/ || exit 0; sleep 0.2; done; exit 1"
+FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")" "$gone")" fixture sv11 "- true" "$FRAMES"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(sv11) a server gone after the smoke stops the run"
+grep -q "smoke: RS-1 rendered" <<<"$OUT" && grep -q "nothing listens on port $p" <<<"$OUT" && [ ! -e "$FAKE_GH/prompt-2.txt" ] && ! ls "$FAKE_GH"/pass1-prompt-* >/dev/null 2>&1 \
+  && ok "(sv11) the check before the review refuses after a green smoke, with no review spawned" || bad "(sv11) $(grep 'terminal:\|smoke:' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
+
+# (sv12) a start command that exits before it is ready ends the run env-not-ready
+p="$(base_port)"
+FIXTURE_CONFIG="$(srv_config "$(srv api "exit 3" "$p")")" fixture sv12 "- true" "$FRAMES"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(sv12) a start command that exits early"
+grep -q "server api: its start command exited before" <<<"$OUT" && [ ! -e "$(REC)" ] && [ ! -e "$FAKE_GH/prompt-1.txt" ] \
+  && ok "(sv12) the refusal names the server and its log, before any build" || bad "(sv12) $(grep 'terminal:' <<<"$OUT" | tail -n 1)"
+
+# (sv13) a server not ready within run.laneTimeoutSeconds ends the run env-not-ready, and its group is stopped
+p="$(base_port)"
+FIXTURE_CONFIG="$(srv_config "$(srv api "echo \$\$ > $T/sv13/leader; exec sleep 300" "$p")")" fixture sv13 "- true" "$FRAMES"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_LANE_TIMEOUT=2 run_case "$d"; expect env-not-ready "(sv13) a server never ready"
+lp="$(cat "$T/sv13/leader" 2>/dev/null)"
+grep -q "was not ready within 2s" <<<"$OUT" && [ -n "$lp" ] && wait_gone "$lp" && [ ! -e "$(REC)" ] \
+  && ok "(sv13) the refusal names the bound, and the started group is stopped" || bad "(sv13) leader ${lp:-none} $([ -n "$lp" ] && group_live "$lp" && echo is still alive); $(grep 'terminal:' <<<"$OUT" | tail -n 1)"
+[ -z "$lp" ] || kill -KILL -- "-$lp" 2>/dev/null
+
+# (sv14) servers that will start with no lsof on PATH are refused before the claim
+mkdir -p "$T/nolsof"; for b in /bin/* /usr/bin/*; do case "$(basename "$b")" in lsof) ;; *) ln -sf "$b" "$T/nolsof/$(basename "$b")" ;; esac; done
+for tool in git jq curl python3 perl; do tp="$(command -v "$tool")"; [ -n "$tp" ] && ln -sf "$tp" "$T/nolsof/$tool"; done
+ln -sf "$BASH" "$T/nolsof/bash"
+p="$(base_port)"
+FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture sv14 "- true" "$FRAMES"
+OUT="$( cd "$d/main" && PATH="$T/nolsof:$T/bin" "$BASH" "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
+if PATH="$T/nolsof:$T/bin" command -v lsof >/dev/null 2>&1; then ok "(sv14) (skipped: lsof still resolvable on the stripped PATH)"
+else
+  expect env-lsof "(sv14) servers with no lsof"
+  grep -qx ready-for-dev "$FAKE_GH/labels" && ! grep -qx in-progress "$FAKE_GH/labels" && ok "(sv14) refused before the claim" || bad "(sv14) labels: $(tr '\n' ' ' < "$FAKE_GH/labels")"
+fi
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
