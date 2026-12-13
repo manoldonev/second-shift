@@ -27,11 +27,12 @@ discipline below is the same for every surface, only the value _translation_ dif
 ## Figma capability
 
 This skill reads the design via the **figma design provider** (config `design.provider: "figma"`). The
-MCP is exposed under one of two tool namespaces depending on how it is installed — tolerate
-**both** `mcp__figma__*` and `mcp__plugin_figma_figma__*` (e.g. `get_metadata`,
-`get_design_context`, `get_variable_defs`, `get_screenshot`). If neither namespace is
-reachable, the capability is not enabled — do not guess values off a screenshot; say the
-capability is unavailable and stop.
+MCP's tool prefix depends on how it is installed: `mcp__figma__*`, `mcp__plugin_figma_figma__*`,
+`mcp__claude_ai_Figma__*` (the claude.ai connector) or another server name. Use the Figma tools by
+their bare names under whatever prefix this session exposes (e.g. `get_metadata`,
+`get_design_context`, `get_variable_defs`, `get_screenshot`; `ToolSearch` finds a deferred one).
+If no Figma tool is reachable under any prefix, the capability is not enabled — do not guess
+values off a screenshot; say the capability is unavailable and stop.
 
 ## Scope
 

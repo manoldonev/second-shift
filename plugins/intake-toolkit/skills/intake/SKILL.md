@@ -36,8 +36,9 @@ is a file another session reads, and no stage hands control to another skill and
 > default: a ticket is a GitHub issue number read with `gh issue view`. Under
 > `tracker.type: jira` it is a **JIRA key** read with the Atlassian MCP's `getJiraIssue`, never
 > `gh issue view`. Do not assume one MCP namespace: the tool is `mcp__atlassian__getJiraIssue`,
-> `mcp__plugin_atlassian_atlassian__getJiraIssue` or `mcp__claude_ai_Atlassian_Rovo__getJiraIssue`
-> depending on how the session registered it (`ToolSearch` to discover a deferred tool). Those three
+> `mcp__plugin_atlassian_atlassian__getJiraIssue`, `mcp__claude_ai_Atlassian__getJiraIssue` or
+> `mcp__claude_ai_Atlassian_Rovo__getJiraIssue`
+> depending on how the session registered it (`ToolSearch` to discover a deferred tool). Those four
 > are the common prefixes, not the only ones: a server registered under another key gets
 > `mcp__<key>__`. So find every Atlassian tool the stage files name by its bare name (`ToolSearch`
 > with `getJiraIssue`, for example), whatever its prefix. The

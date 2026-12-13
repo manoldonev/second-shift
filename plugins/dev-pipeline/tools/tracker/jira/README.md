@@ -11,7 +11,7 @@ posts on it and the review's verdict comment.
 > to a single outward-facing write — the PR — and avoids a redundant approval gate.
 > **What enforces it:** under `tracker.writes: false`, `/dev-pipeline:run` starts every BUILD
 > and REVIEW session without the Atlassian write tools (the scheduler's `--disallowedTools`
-> list, under all three namespaces below); the read tools stay. **Where it stops:** a
+> list, under all four namespaces below); the read tools stay. **Where it stops:** a
 > `/dev-pipeline:review` or `/dev-pipeline:build` the operator invokes directly is
 > operator-attended and keeps whatever tools that session has; the build skill tells the session
 > to make no Jira write.
@@ -28,8 +28,9 @@ operations are tabulated in [`../README.md`](../README.md#the-pipeline-dev-pipel
 The Atlassian MCP must be connected on the calling session — the ticket is fetched
 through it. **Do not assume the `mcp__atlassian__*` prefix:** the MCP's tool
 namespace depends on how the session registered the server — `mcp__atlassian__*`
-(top-level `mcpServers`), `mcp__plugin_atlassian_atlassian__*` (plugin-bundled), or
-`mcp__claude_ai_Atlassian_Rovo__*` (claude.ai Rovo). Call whichever `getJiraIssue` the
+(top-level `mcpServers`), `mcp__plugin_atlassian_atlassian__*` (plugin-bundled),
+`mcp__claude_ai_Atlassian__*` (the claude.ai connector), or `mcp__claude_ai_Atlassian_Rovo__*`
+(the claude.ai connector under its older name, Rovo). Call whichever `getJiraIssue` the
 session exposes (`ToolSearch` to discover it when it is a deferred tool). A missing MCP
 is a fetch-time prerequisite failure, surfaced by the intake surface.
 

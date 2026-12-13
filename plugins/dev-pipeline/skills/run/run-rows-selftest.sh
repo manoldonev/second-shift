@@ -74,11 +74,13 @@ grep -qx 'This ticket has design frames. Follow the figma-faithful sequence:' "$
   && ok "provider figma: the build prompt names the figma-faithful sequence and no other" || bad "provider figma: build sequence: $(grep -n 'faithful' "$FAKE_GH/prompt-1.txt" | cut -c1-160 | tr '\n' '|')"
 grep -q ',mcp__figma,mcp__plugin_figma_figma' "$FAKE_GH/args-1.txt" && grep -q ',mcp__figma,mcp__plugin_figma_figma' "$FAKE_GH/args-2.txt" && ! grep -q 'DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" \
   && ok "provider figma: both sessions are granted both Figma server names and not DesignSync" || bad "provider figma: grants: $(grep -ho 'mcp__[a-z_]*figma[a-z_]*\|DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" | tr '\n' ' ')"
+grep -qE ',mcp__claude_ai_Figma(,|$)' "$FAKE_GH/args-1.txt" && grep -qE ',mcp__claude_ai_Figma(,|$)' "$FAKE_GH/args-2.txt" \
+  && ok "provider figma: both sessions are granted the claude.ai Figma connector" || bad "provider figma: connector grant: $(grep -hoi 'mcp__[a-z_]*figma[a-z_]*' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" | tr '\n' ' ')"
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"claude-design\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture rkc "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | detail | ok |\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "provider claude-design: frames ticket"
 grep -qx 'This ticket has design frames. Follow the design-faithful sequence:' "$FAKE_GH/prompt-1.txt" && grep -q 'three rounds per screen' "$FAKE_GH/prompt-1.txt" && ! grep -q 'figma' "$FAKE_GH/prompt-1.txt" \
   && ok "provider claude-design: the build prompt names the design-faithful sequence and nothing of figma" || bad "provider claude-design: build sequence: $(grep -n 'faithful\|figma' "$FAKE_GH/prompt-1.txt" | cut -c1-160 | tr '\n' '|')"
-grep -q ',DesignSync' "$FAKE_GH/args-1.txt" && grep -q ',DesignSync' "$FAKE_GH/args-2.txt" && ! grep -q 'mcp__figma\|mcp__plugin_figma' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" \
+grep -q ',DesignSync' "$FAKE_GH/args-1.txt" && grep -q ',DesignSync' "$FAKE_GH/args-2.txt" && ! grep -q 'mcp__figma\|mcp__plugin_figma\|mcp__claude_ai_Figma' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" \
   && ok "provider claude-design: both sessions are granted DesignSync and no Figma server" || bad "provider claude-design: grants: $(grep -ho 'mcp__[a-z_]*figma[a-z_]*\|DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" | tr '\n' ' ')"
 fixture rkn "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-smoke-unconfigured "no provider: frames ticket"
@@ -88,7 +90,8 @@ FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shif
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "no provider: frames ticket reviewed"
 grep -qx 'This ticket has design frames. Follow the figma-faithful sequence:' "$FAKE_GH/prompt-1.txt" && grep -qF 'with the Agent tool: design-toolkit:figma-faithful-reviewer.' "$FAKE_GH/prompt-2.txt" \
   && grep -q ',mcp__figma,mcp__plugin_figma_figma' "$FAKE_GH/args-1.txt" && grep -q ',mcp__figma,mcp__plugin_figma_figma' "$FAKE_GH/args-2.txt" && ! grep -q 'DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" \
-  && ok "no provider: the review dispatches figma-faithful-reviewer, the family the build and both grants follow" || bad "no provider: build and review disagree: $(grep -ho 'Follow the [a-z-]* sequence\|Agent tool: design-toolkit:[a-z-]*' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
+  && grep -qE ',mcp__claude_ai_Figma(,|$)' "$FAKE_GH/args-1.txt" && grep -qE ',mcp__claude_ai_Figma(,|$)' "$FAKE_GH/args-2.txt" \
+  && ok "no provider: the review dispatches figma-faithful-reviewer, the family the build and both grants follow, the connector included" || bad "no provider: build and review disagree: $(grep -ho 'Follow the [a-z-]* sequence\|Agent tool: design-toolkit:[a-z-]*' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture rkf "- true" $'\n## Design frames\n\nHandoff: https://claude.ai/design/p/abc123\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "provider figma, claude.ai/design handoff URL"
 grep -qx 'This ticket has design frames. Follow the figma-faithful sequence:' "$FAKE_GH/prompt-1.txt" && grep -qF 'with the Agent tool: design-toolkit:figma-faithful-reviewer.' "$FAKE_GH/prompt-2.txt" \
@@ -97,7 +100,7 @@ grep -qx 'This ticket has design frames. Follow the figma-faithful sequence:' "$
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"claude-design\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture rkg "- true" $'\n## Design frames\n\nHandoff: https://www.figma.com/design/abc123/screen?node-id=1-2\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | detail | ok |\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "provider claude-design, figma.com handoff URL"
 grep -qx 'This ticket has design frames. Follow the design-faithful sequence:' "$FAKE_GH/prompt-1.txt" && grep -qF 'with the Agent tool: design-toolkit:design-faithful-reviewer.' "$FAKE_GH/prompt-2.txt" \
-  && grep -q ',DesignSync' "$FAKE_GH/args-2.txt" && ! grep -q 'mcp__figma\|mcp__plugin_figma' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" \
+  && grep -q ',DesignSync' "$FAKE_GH/args-2.txt" && ! grep -q 'mcp__figma\|mcp__plugin_figma\|mcp__claude_ai_Figma' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" \
   && ok "provider claude-design with a figma.com URL: build, grants and review all stay claude-design" || bad "provider claude-design, figma URL: $(grep -ho 'Follow the [a-z-]* sequence\|Agent tool: design-toolkit:[a-z-]*' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
 # F20: the review session reviews the diff itself — no Skill, no Workflow, no staging or review-context lint; Agent stays
 # for the design-fidelity reviewer, and the session runs in the foreground
@@ -157,7 +160,7 @@ scr="$(sed -n 's/^.* \[run\] scratch: \(.*\) (both sessions.*$/\1/p' <<<"$OUT")"
 [ -n "$scr" ] && [ ! -e "$scr" ] && grep -qx './probe-1.txt' <<<"$toc" \
   && ok "a blocked run's scratch dir is archived into \$STATE as evidence and removed" || bad "blocked run scratch '${scr:-none}'"
 fixture rk2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-! grep -q 'mcp__figma' "$FAKE_GH/args-1.txt" && ! grep -q 'figma-faithful' "$FAKE_GH/prompt-1.txt" && ok "[F7 F18] neither on a ticket without frames" || bad "[F7 F18] leaked onto a frames-less ticket"
+! grep -q 'mcp__figma\|mcp__claude_ai_Figma' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" && ! grep -q 'figma-faithful' "$FAKE_GH/prompt-1.txt" && ok "[F7 F18] neither on a ticket without frames" || bad "[F7 F18] leaked onto a frames-less ticket"
 
 # H9: two states rendering pixel-identical is red
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture rl "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n| RS-2 | a | empty | 1:3 | ok |\n'

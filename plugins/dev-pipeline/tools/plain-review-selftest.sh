@@ -59,9 +59,10 @@ ALW="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$T/args")"
 [ "$ALW" = "Read,Grep,Glob" ] && case ",$DIS," in *",Bash,"*",Read(/$R/**),Read(/$T/lane-scratch/**),"*) true ;; *) false ;; esac \
   && grep -qx -- '--strict-mcp-config' "$T/args" && grep -qx opus "$T/args" \
   && ok "(p4) Read/Grep/Glob only, no MCP, and reads of the checkout and each --deny-read path denied" || bad "(p4) allow=$ALW deny=$DIS"
-NW="$(printf '%s' "$DIS" | tr ',' '\n' | grep -c '^mcp__\(atlassian\|plugin_atlassian_atlassian\|claude_ai_Atlassian_Rovo\)__\(add\|create\|edit\|transition\|update\)')"
-case ",$DIS," in *",mcp__atlassian__createJiraIssue,"*",mcp__claude_ai_Atlassian_Rovo__addTeamworkGraphContext,"*) [ "$NW" -eq 42 ] ;; *) false ;; esac \
-  && ok "(p18) the 14 Atlassian write tools are denied under all 3 namespaces, under github too" || bad "(p18) $NW write tools denied"
+NW="$(printf '%s' "$DIS" | tr ',' '\n' | grep -c '^mcp__\(atlassian\|plugin_atlassian_atlassian\|claude_ai_Atlassian_Rovo\|claude_ai_Atlassian\)__\(add\|create\|edit\|transition\|update\)')"
+case ",$DIS," in *",mcp__atlassian__createJiraIssue,"*",mcp__claude_ai_Atlassian_Rovo__addTeamworkGraphContext,"*) [ "$NW" -eq 56 ] ;; *) false ;; esac \
+  && case ",$DIS," in *",mcp__claude_ai_Atlassian__createJiraIssue,"*",mcp__claude_ai_Atlassian__addTeamworkGraphContext,"*) true ;; *) false ;; esac \
+  && ok "(p18) the 14 Atlassian write tools are denied under all 4 namespaces, under github too" || bad "(p18) $NW write tools denied"
 case ",$DIS," in *",Read(/$T/home/.claude/projects/**),"*) true ;; *) false ;; esac \
   && case ",$DIS," in *",Read(/$T/home/.claude-work/projects/**),"*) true ;; *) false ;; esac \
   && case ",$DIS," in *",Read(/$T/cfg/projects/**),"*) true ;; *) false ;; esac \
@@ -84,7 +85,7 @@ DIS="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$T/args")"
 grep -q 'Fetch ticket ABC-12 with the getJiraIssue tool' "$T/prompt" && grep -q '^Also flag a requirement the ticket states' "$T/prompt" \
   && grep -q 'take it from the getAccessibleAtlassianResources tool' "$T/prompt" && grep -q "^Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too" "$T/prompt" \
   && ! grep -qx -- '--strict-mcp-config' "$T/args" && [ "$(cat "$T/o5/ticket")" = true ] \
-  && [ "$ALW" = "Read,Grep,Glob,mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources" ] \
+  && [ "$ALW" = "Read,Grep,Glob,mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue,mcp__claude_ai_Atlassian__getJiraIssue,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian__getAccessibleAtlassianResources" ] \
   && [[ "$DIS" != *getJiraIssue* && "$DIS" != *getAccessibleAtlassianResources* ]] \
   && ok "(p7) --jira-key: MCP loads, getJiraIssue and the cloudId lookup it needs are the tools added, none denied, and the prompt names the key and asks for the comments" || bad "(p7) allow=$ALW"
 bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o6" --ticket "$T/ticket.md" --jira-key ABC-12 >/dev/null 2>&1; RC=$?

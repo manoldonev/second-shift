@@ -73,8 +73,9 @@ not improvise. Point the caller at `figma-faithful` (via the pipeline) for the a
 ## Provider gate
 
 Same as figma-faithful: this skill reads the design via the **figma design provider** (config
-`design.provider: "figma"`). Tolerate **both** `mcp__figma__*` and `mcp__plugin_figma_figma__*`
-tool namespaces. If neither is reachable the capability is not enabled — say so and stop; do not
+`design.provider: "figma"`). Use the Figma tools under whatever server prefix this session exposes
+(`mcp__figma__*`, `mcp__plugin_figma_figma__*`, `mcp__claude_ai_Figma__*` or another). If no Figma
+tool is reachable under any prefix the capability is not enabled — say so and stop; do not
 guess values off a screenshot. (See figma-faithful's "Figma capability" section — not restated.)
 
 ## Fidelity protocol — figma-faithful by reference, two deltas

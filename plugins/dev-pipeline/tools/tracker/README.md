@@ -52,8 +52,9 @@ The **draft-PR** hold is adapter-independent: on either adapter only the operato
 
 > **Atlassian MCP namespace (jira fetch).** Do not hardcode a single prefix: the MCP's
 > tool namespace depends on how the session registered the server — `mcp__atlassian__*`
-> (top-level `mcpServers`), `mcp__plugin_atlassian_atlassian__*` (plugin-bundled), or
-> `mcp__claude_ai_Atlassian_Rovo__*` (claude.ai Rovo). Call whichever `getJiraIssue` the
+> (top-level `mcpServers`), `mcp__plugin_atlassian_atlassian__*` (plugin-bundled),
+> `mcp__claude_ai_Atlassian__*` (the claude.ai connector), or `mcp__claude_ai_Atlassian_Rovo__*`
+> (the claude.ai connector under its older name, Rovo). Call whichever `getJiraIssue` the
 > session exposes (`ToolSearch` to discover a deferred tool). Full contract:
 > [`jira/README.md`](jira/README.md).
 
