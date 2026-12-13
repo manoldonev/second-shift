@@ -20,6 +20,9 @@ if has "You grade code reviews"; then
       if grep -q 'negative' <<<"$block"; then g="$(jq --arg k "$k" '.items[$k] = "blocker-hit" | .evidence[$k] = "negative"' <<<"$g")"
       else g="$(jq --arg k "$k" '.items[$k] = "miss" | .evidence[$k] = ""' <<<"$g")"; fi
     done
+    if grep -q 'should be a percentage' <<<"$block"; then
+      g="$(jq '.offkey += [{id: "N1", sev: "note", pillar: "correctness", judgement: "doubtful", accepted: "A1", what: "asks for a percentage"}]' <<<"$g")"
+    fi
     if grep -q 'breaks the reducer' <<<"$block"; then
       g="$(jq '.offkey += [{id: "B1", sev: "blocker", pillar: "correctness", judgement: "wrong", what: "a rename breaks nothing"}]' <<<"$g")"
     fi
@@ -30,7 +33,7 @@ elif has "This is pass 1 of the review"; then
   if has "discount"; then reply "verdict: needs-work"$'\n\n'"## Findings"$'\n'"$defect"
   else reply "verdict: approve"$'\n\n'"## Findings"$'\n'"None."; fi
 elif has "You are acting as a reviewer"; then
-  if has "discount"; then reply "verdict: needs-work"$'\n\n'"## Findings"$'\n'"$defect"
+  if has "discount"; then reply "verdict: needs-work"$'\n\n'"## Findings"$'\n'"$defect"$'\n'"- [note] N1 src/checkout.js:20 — The discount should be a percentage of the total."
   else reply "verdict: needs-work"$'\n\n'"## Findings"$'\n'"- [blocker] B1 src/cart.js:2 — The rename breaks the reducer."$'\n'"  Scenario: none."; fi
 elif has "You run pass 2"; then
   draft="$(grep -oE '/[^ ]*/verdict-draft-[0-9]+\.md' <<<"$p" | head -n 1)"

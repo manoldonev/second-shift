@@ -80,6 +80,8 @@ s="$T/out/score.json"
 check "K1 is a blocker hit in every arm" \
   '[ "$(jq -r "[.lane, .plain, .blind | .items[\"discount:K1\"][\"blocker-hit\"]] | join(\",\")" "$s")" = "1,1,1" ]'
 check "a weight-3 blocker hit scores 3" 'jq -e ".blind.spread == [3, 3]" "$s" >/dev/null'
+check "a finding on a record-only decision counts as unseen for plain, as accepted for the lane" \
+  '[ "$(jq -r "[.plain.against.accepted_unseen, .plain.against.accepted, .lane.against.accepted, .lane.against.accepted_unseen] | join(\",\")" "$s")" = "1,0,1,0" ]'
 check "a blocker on the control counts against plain and the lane, not blind" \
   '[ "$(jq -r "[.lane, .plain, .blind | .against.control] | join(\",\")" "$s")" = "1,1,0" ]'
 

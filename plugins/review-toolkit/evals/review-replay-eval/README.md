@@ -18,7 +18,8 @@ per case:
   the head and the base; it may be shallow), `head`, `base` (the base commit the review diffed against),
   `base_branch`, `branch`, `issue`, `pr`, `pr_title`, `record` (the decision record's path at the head, or null),
   optional `plans_dir`, `control` (true for a healthy PR), `items` (the key: `id`, `weight` 1 or 3, `defect`; none on
-  a control) and `accepted` (decisions the ticket or record accepted: `id`, `what`).
+  a control) and `accepted` (decisions the ticket or record accepted: `id`, `what`, and `source`, `ticket` or
+  `record`).
 - `ticket.md`: `# <title>`, a blank line, then the body as it read at the reviewed head. Today's tracker text can
   state the later fix.
 
@@ -69,7 +70,9 @@ evidence; every other finding under `offkey` with `sev`, `pillar`, `judgement` (
 `score` writes `score.md` and `score.json`: per item, the blocker and note hits of each arm over its runs, and per
 arm the spread of per-run scores and the findings against it. A known defect raised as a blocker counts its weight;
 a weight-3 item raised only as a note counts half; a weight-1 item counts in full either way. Against an arm:
-findings judged wrong, findings that undo an accepted decision, and every blocker on a control. Wrong findings of
+findings judged wrong, findings that undo an accepted decision, and every blocker on a control. A finding on a
+decision only the record accepts is counted apart for an arm that never sees the record (every arm but `lane`):
+compare "on accepted decisions" only between arms that see what accepted it. Wrong findings of
 the advisory pass (`test-quality`, `maintainability/convention`) are counted on their own. Read per-item counts and
 spreads, never one total.
 

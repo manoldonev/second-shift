@@ -78,6 +78,9 @@ def case_problems(c: dict) -> list[str]:
     for it in items:
         if it.get("weight") not in (1, 3) or not it.get("id") or not it.get("defect"):
             out.append(f"{c.get('id')}: key item {it.get('id')} needs an id, a defect and weight 1 or 3")
+    for x in c.get("accepted", []):
+        if not x.get("id") or not x.get("what") or x.get("source") not in ("ticket", "record"):
+            out.append(f"{c.get('id')}: accepted decision {x.get('id')} needs an id, a what and a source, ticket or record")
     store = store_path(c)
     if not store.exists():
         out.append(f"{c.get('id')}: no store at {store}")
@@ -475,21 +478,26 @@ def item_score(weight: int, cls: str) -> float:
     return 0.0
 
 
-def against(c: dict, g: dict) -> dict:
+def against(c: dict, g: dict, sees_record: bool) -> dict:
     """The findings that count against a review: wrong ones, ones that undo an accepted decision, and on a control
-    every blocker. The advisory pass's wrong findings (test quality, maintainability) are counted on their own."""
-    wrong = accepted = control = advisory = 0
+    every blocker. The advisory pass's wrong findings (test quality, maintainability) are counted on their own, and so
+    are findings on a decision only the record accepts when the arm never sees the record."""
+    wrong = accepted = unseen = control = advisory = 0
+    source = {x["id"]: x.get("source") for x in c.get("accepted", [])}
     for f in g.get("offkey") or []:
         is_wrong = f.get("judgement") == "wrong"
         if f.get("accepted"):
-            accepted += 1
+            if source.get(f["accepted"]) == "record" and not sees_record:
+                unseen += 1
+            else:
+                accepted += 1
         elif c.get("control") and f.get("sev") == "blocker":
             control += 1
         elif is_wrong and f.get("pillar") in ADVISORY:
             advisory += 1
         elif is_wrong:
             wrong += 1
-    return {"wrong": wrong, "accepted": accepted, "control": control, "advisory_wrong": advisory}
+    return {"wrong": wrong, "accepted": accepted, "accepted_unseen": unseen, "control": control, "advisory_wrong": advisory}
 
 
 def tally(cases: dict, graded: list[tuple[dict, dict]]) -> dict:
@@ -498,7 +506,7 @@ def tally(cases: dict, graded: list[tuple[dict, dict]]) -> dict:
     arms: dict = {}
     for m, g in graded:
         c = cases[m["id"]]
-        a = arms.setdefault(m["arm"], {"runs": {}, "items": {}, "against": {"wrong": 0, "accepted": 0, "control": 0, "advisory_wrong": 0}})
+        a = arms.setdefault(m["arm"], {"runs": {}, "items": {}, "against": {"wrong": 0, "accepted": 0, "accepted_unseen": 0, "control": 0, "advisory_wrong": 0}})
         run = a["runs"].setdefault(m["run"], {"score": 0.0, "verdicts": 0})
         run["verdicts"] += 1
         for it in c.get("items", []):
@@ -506,7 +514,7 @@ def tally(cases: dict, graded: list[tuple[dict, dict]]) -> dict:
             row = a["items"].setdefault(f"{c['id']}:{it['id']}", {"weight": it["weight"], "blocker-hit": 0, "note-hit": 0, "miss": 0})
             row[cls] += 1
             run["score"] += item_score(it["weight"], cls)
-        for k, v in against(c, g).items():
+        for k, v in against(c, g, m["arm"] == "lane").items():
             a["against"][k] += v
     for a in arms.values():
         scores = [r["score"] for r in a["runs"].values()]
@@ -528,13 +536,13 @@ def report(cases: dict, arms: dict) -> str:
             runs = len(arms[n]["runs"])
             cells.append(f"{row['blocker-hit']}+{row['note-hit']} of {runs}" if row else "–")
         lines.append(f"| {k} | {w} | " + " | ".join(cells) + " |")
-    lines += ["", "| Arm | runs | score per run (min–max) | wrong | on accepted decisions | blockers on controls | advisory wrong |",
-              "| --- | --- | --- | --- | --- | --- | --- |"]
+    lines += ["", "| Arm | runs | score per run (min–max) | wrong | on accepted decisions | on record-only decisions it never saw | blockers on controls | advisory wrong |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for n in names:
         a = arms[n]
         s = a["spread"]
         lines.append(f"| {n} | {len(a['runs'])} | {s[0]:g}–{s[1]:g} | {a['against']['wrong']} | {a['against']['accepted']} | "
-                     f"{a['against']['control']} | {a['against']['advisory_wrong']} |")
+                     f"{a['against']['accepted_unseen']} | {a['against']['control']} | {a['against']['advisory_wrong']} |")
     return "\n".join(lines) + "\n"
 
 
