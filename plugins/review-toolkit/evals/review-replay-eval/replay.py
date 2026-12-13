@@ -348,6 +348,19 @@ def install_gh(bindir: Path) -> Path:
     return bindir
 
 
+def out_exposure(root: Path) -> str:
+    """What a session run under root would read from above it: the git status of an enclosing work tree, or an
+    instruction file in an ancestor."""
+    top = subprocess.run(["git", "-C", str(root), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if top.returncode == 0:
+        return f"it is inside the git work tree {top.stdout.strip()}"
+    for d in [root, *root.parents]:
+        for f in ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md"):
+            if (d / f).is_file():
+                return f"{d / f} is above it"
+    return ""
+
+
 def cmd_run(a) -> int:
     cases = load_cases(Path(a.cases), a.only)
     bad = [p for c in cases for p in case_problems(c)]
@@ -362,6 +375,11 @@ def cmd_run(a) -> int:
             arm_prompt(arm)
     root = Path(a.out).resolve()
     (root / "runs").mkdir(parents=True, exist_ok=True)
+    seen = out_exposure(root)
+    if seen:
+        print(f"[replay] {root}: {seen}. A session reads up from its cwd, as the lane's blind sessions under $TMPDIR "
+              "never do: use an out dir outside any repo, such as one under $TMPDIR", file=sys.stderr)
+        return 2
     funcs = write_functions(root / "run-functions.sh")
     bindir = install_gh(root / "bin")
     meta = {"cli": cli_version(), "reviewer_model": a.model, "arms": [arm_name(x) for x in arms],

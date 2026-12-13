@@ -58,6 +58,10 @@ replay.py score <cases> <out>
 Both models are the operator's to name, an alias or an id; the kit has no default and refuses a missing one. Each run
 records the models the CLI resolved.
 
+`<out>` must sit outside any git work tree and below no `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md`, as the lane's
+blind sessions under `$TMPDIR` do: a session reads its enclosing repo's git status and its ancestors' instruction
+files, so an out dir inside a notes repo hands the reviewer that repo's recent commits. `run` refuses one that does not.
+
 `run` writes `<out>/runs/<case>-<arm>-<run>.json` (verdict text, resolved models, CLI version, setting sources,
 cost, wall time, session ids, violations) and `<out>/batch-<time>.json`.
 

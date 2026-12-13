@@ -41,6 +41,11 @@ PY=(python3 -I "$HERE/replay.py")
 
 echo "cases"
 echo "models"
+git init -q "$T/repo"; mkdir -p "$T/up" && printf 'x\n' > "$T/up/CLAUDE.md"
+check "a run whose out dir is inside a git work tree is refused, before any session" \
+  '! "${PY[@]}" run "$T/cases" "$T/repo/out" --runs 1 2>"$T/refused.err" && grep -q "inside the git work tree" "$T/refused.err" && [ ! -e "$T/repo/out/runs/discount-plain-1.json" ]'
+check "a run whose out dir sits below a CLAUDE.md is refused" \
+  '! "${PY[@]}" run "$T/cases" "$T/up/out" --runs 1 2>"$T/refused.err" && grep -q "CLAUDE.md is above it" "$T/refused.err"'
 check "a run with no REVIEWER_MODEL is refused" '! env -u REVIEWER_MODEL "${PY[@]}" run "$T/cases" "$T/nomodel" --runs 1 2>/dev/null'
 check "a grade with no JUDGE_MODEL is refused" '! env -u JUDGE_MODEL "${PY[@]}" grade "$T/cases" "$T/nomodel" 2>/dev/null'
 check "the fixture cases pass the check" '"${PY[@]}" check "$T/cases" >/dev/null'
