@@ -29,7 +29,7 @@ Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a 
 | D-13 | Shape of `verdict.tsv` | One line, four tab-separated fields: the verdict, the body in base64, the comment URL, the comment id. `verdict()` writes it and truncates it on each call. Inputs: none — the walk only reads an existing file. Outputs: the stored body's reviewed sha and the comment URL. Errors: none — an empty file, a missing field or a body that fails a check skips that run dir. run: `awk -F'\t' '{print NF}' .claude/pipeline-state/run-1452/20261213T112957Z-93863/verdict.tsv` → 4 | codebase-derived | fact |
 | D-14 | Existing selftest assertions this changes | (lr2)'s resume rows (lines 38-43) flip. (lr1) and (lr4) grep the sentence that D-7 rewords (lines 51, 86, 98). run: `grep -n 'The latest one reviewed' plugins/dev-pipeline/skills/run/run-later-round-selftest.sh` → 51, 54, 86, 98, 101. From: F-23 | codebase-derived | fact |
 | D-15 | Fallback log line by case | No earlier run dir holds a `verdict.tsv`: today's line `review: a full review — this launch has bound no verdict yet`, so (lr1) stays green. Earlier dirs exist but none is usable, or `PR_URL` is empty: `review: a full review — no earlier launch read a usable verdict on PR #<n>`, plus the reason. Departs from the ticket's Sad paths: "`review: a full review — no earlier launch read a verdict on PR #<n>`" — the line says "a usable verdict" and applies only when earlier dirs exist. | user-answered | intent |
-| D-16 | Other comments the change makes false | Corrected. `changed-lines.sh:10` and the comment of `later_review()` at `run.sh:1505-1507` name the new baseline source: an earlier launch's `verdict.tsv` or this launch's bound verdict. Departs from the ticket's Scope: "The header of `plugins/dev-pipeline/tools/changed-lines.sh` states the current gating rule." — two more comments change. | user-answered | intent |
+| D-16 | Other comments the change makes false | Corrected. `changed-lines.sh:10`, the comment of `later_review()` and the stage-6 line of the `run.sh` header name the new baseline source: an earlier launch's `verdict.tsv` or this launch's bound verdict. Departs from the ticket's Scope: "The header of `plugins/dev-pipeline/tools/changed-lines.sh` states the current gating rule." — three more comments change. Changed in build: the `run.sh` header at line 55 also said that only a verdict this launch bound gives the later review, and the change makes that false. | user-delegated | intent |
 
 Options weighed:
 
@@ -45,7 +45,7 @@ Options weighed:
 - D-10: (a) holds — kept off the fails-without check, still tagged; (b) a behavior AC — no honest failing test exists. The operator chose (a).
 - D-11: (a) exempt — the review reads the header; (b) a behavior AC — a grep guard that docs/testing.md rules out. The operator chose (a).
 - D-15: (a) two lines by case — (lr1) unchanged, new reasons only where an earlier dir was rejected; (b) always the new reason line — one wording, (lr1:79) flips. The operator chose (a).
-- D-16: (a) correct both comments — traces to this change, two comment blocks; (b) leave them — two comments stay false after the merge. The operator chose (a).
+- D-16: (a) correct all three comments — traces to this change, three comment blocks; (b) correct only the two the intake named — the `run.sh` header stays false after the merge; (c) leave them — three comments stay false after the merge. The build chose (a) because the operator chose to correct the comments this change makes false, and the header is one of them.
 
 ## Open Regions
 

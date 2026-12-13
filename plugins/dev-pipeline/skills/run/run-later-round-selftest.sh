@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
-# run-later-round-selftest.sh — run.sh scenario slice: a later review. Once the PR has a lane verdict, each review gets
-# that verdict's reviewed sha and the lines changed since, in its prompt and in the join; the first review gets neither.
+# run-later-round-selftest.sh — run.sh scenario slice: a later review. Once a launch has read a lane verdict on the PR,
+# each review gets that verdict's reviewed sha and the lines changed since, in its prompt and in the join; the first
+# review of the first launch gets neither.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
@@ -31,16 +32,67 @@ if [ "$CASE_ON" -eq 1 ]; then
     || bad "(lr2) detail: $tline | block: $(grep 'no-progress' "$FAKE_GH/pr-body.md" 2>/dev/null | head -n 1)"
 fi
 printf 'build-nothing\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
+export FAKE_PLAIN_PLAN="$d/plain-plan"; printf 'plain-approve\nplain-blocker-new\n' > "$FAKE_PLAIN_PLAN"
 run_case "$d" --resume; expect approved "(lr2) the resumed launch's round 1 builds nothing and is reviewed"
+unset FAKE_PLAIN_PLAN
 [ "$CASE_ON" -eq 0 ] || { [ "$(cat "$FAKE_GH/calls")" -eq 2 ] && [ "$(cat "$FAKE_GH/pass1-calls")" -eq 2 ] && [ "$(reviewed 2)" = "$s1" ] \
   && ok "(lr2) the resumed round 1 reviews the head the earlier launch's verdict reviewed" \
   || bad "(lr2) resume: calls=$(cat "$FAKE_GH/calls") pass1=$(cat "$FAKE_GH/pass1-calls" 2>/dev/null) reviewed=$(reviewed 2) s1=$s1"; }
-# the PR carries round 1's lane verdict, but a resumed launch has bound none: its first review is a full review
-[ "$CASE_ON" -eq 0 ] || { [ "$(SD)" != "$sd1" ] && [ -z "$(find "$(SD)" -name 'changed-lines-*' | head -n 1)" ] \
-  && grep -q 'review: a full review — this launch has bound no verdict yet' <<<"$OUT" && ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" \
-  && jq -e '.v == 5 and ([.f[] | select(.fate == "dropped-unchanged")] | length) == 0' <<<"$(devjson 2)" >/dev/null \
-  && ok "(lr2) the resumed launch's first review gets no changed-line set and no later-review section, though the PR has a lane verdict" \
+# the earlier launch read round 1's lane verdict: the resumed launch's first review is a later review from the head that
+# verdict reviewed, nothing changed since, and the join drops plain's blocker on an unchanged line
+[ "$CASE_ON" -eq 0 ] || { set1="$(find "$(SD)" -name 'changed-lines-*' | head -n 1)"; [ "$(SD)" != "$sd1" ] && [ -f "$set1" ] && [ ! -s "$set1" ] \
+  && grep -qF "review: a later review — the verdict launch ${sd1##*/} read reviewed $s1; 0 changed range(s) since" <<<"$OUT" \
+  && grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && grep -qF "The last verdict that a run.sh launch read reviewed the head $s1. " "$FAKE_GH/prompt-2.txt" \
+  && [ "$(head -n 1 <<<"$(above 2)")" = 'verdict: approve' ] \
+  && jq -e '.v == 5 and [.f[] | select(.src == "blind") | [.class, .fate]] == [["b","dropped-unchanged"]]' <<<"$(devjson 2)" >/dev/null \
+  && ok "(lr2) the resumed launch's first review gets the earlier launch's reviewed head, an empty changed-line set and the later-review section; the join drops plain's unchanged-line blocker" \
   || bad "(lr2) resume: sets=$(find "$(SD)" -name 'changed-lines-*' | tr '\n' ' ') review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') dev=$(devjson 2)"; }
+
+# (lr6) after the first launch reads round 1's verdict, five newer run dirs hold no usable one: an empty verdict.tsv, a
+# verdict on another PR, one whose line 3 is a reason: line, one that reviewed a sha the worktree does not hold, and a
+# handoff dir with no verdict.tsv. The resumed launch's first review takes its baseline from the first launch
+fixture lr6; printf 'build-pr\nreview-needs-work-mixed\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"
+run_case "$d"; expect no-progress "(lr6) the first launch stops after it reads round 1's verdict"
+if [ "$CASE_ON" -eq 1 ]; then
+  s1="$(reviewed 1)"; runs="$d/main/.claude/pipeline-state/run-42"; base="$(git -C "$d/main" rev-parse main)"
+  mv "$(SD)" "$runs/20000101T000000Z-1"
+  tsv() { mkdir -p "$runs/$1"; printf 'needs-work\t%s\t%s\t9\n' "$(jq -rn --arg b "$3" '$b | @base64')" "$2" > "$runs/$1/verdict.tsv"; }   # tsv <run-id> <url> <body>, as verdict() writes it
+  mkdir -p "$runs/20000101T000001Z-2"; : > "$runs/20000101T000001Z-2/verdict.tsv"
+  tsv 20000101T000002Z-3 'https://x/pr/8#verdict' "$(printf 'verdict: needs-work\nreviewed: %s\n\n## Findings' "$base")"
+  tsv 20000101T000003Z-4 'https://x/pr/7#verdict' "$(printf 'verdict: needs-work\nreviewed: %s\nreason: render-unavailable\n\n## Findings' "$base")"
+  tsv 20000101T000004Z-5 'https://x/pr/7#verdict' "$(printf 'verdict: needs-work\nreviewed: %s\n\n## Findings' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)"
+  mkdir -p "$runs/20000101T000005Z-6"
+fi
+printf 'build-nothing\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
+run_case "$d" --resume; expect approved "(lr6) the resumed launch's round 1 builds nothing and is reviewed"
+[ "$CASE_ON" -eq 0 ] || { grep -qF "review: a later review — the verdict launch 20000101T000000Z-1 read reviewed $s1; 0 changed range(s) since" <<<"$OUT" \
+  && grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && [ -n "$(find "$(SD)" -name 'changed-lines-*' | head -n 1)" ] \
+  && ok "(lr6) the walk skips each newer run dir that holds no usable verdict and seeds the baseline from the newest one that does" \
+  || bad "(lr6) review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') s1=$s1"; }
+
+# (lr7) a resume that cannot read the PR's URL, then a resume after every earlier verdict.tsv is emptied while the PR's
+# comments still hold both lane verdicts: each first review is a full review, and the log names why
+fixture lr7; printf 'build-pr\nreview-needs-work-mixed\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"
+run_case "$d"; expect no-progress "(lr7) the first launch stops after it reads round 1's verdict"
+printf 'build-nothing\nreview-needs-work-mixed\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
+echo 'HTTP 502: Bad Gateway (https://api.github.com/graphql)' > "$FAKE_GH/pr-url-fail"
+run_case "$d" --resume; expect no-progress "(lr7) the resume with no PR URL reviews round 1 and stops on round 2"
+rm -f "$FAKE_GH/pr-url-fail"
+[ "$CASE_ON" -eq 0 ] || { grep -qF 'review: a full review — no earlier launch read a usable verdict on PR #''7: the PR URL could not be read' <<<"$OUT" \
+  && ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && [ -z "$(find "$(SD)" -name 'changed-lines-*' | head -n 1)" ] \
+  && ok "(lr7) with no PR URL the first review is a full review, and the log says the URL could not be read" \
+  || bad "(lr7) no URL: review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') sets=$(find "$(SD)" -name 'changed-lines-*' | tr '\n' ' ')"; }
+if [ "$CASE_ON" -eq 1 ]; then
+  nv="$(jq 'map(select(.body | startswith("verdict: "))) | length' "$FAKE_GH/comments.json")"
+  for f in "$d/main/.claude/pipeline-state/run-42"/*/verdict.tsv; do : > "$f"; done
+fi
+printf 'build-nothing\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
+run_case "$d" --resume; expect approved "(lr7) the resume after the verdict.tsv files are emptied is reviewed"
+[ "$CASE_ON" -eq 0 ] || { line="$(grep 'review: a full review — no earlier launch read a usable verdict on PR #''7: ' <<<"$OUT")"
+  [ "$nv" -eq 2 ] && [ "$(grep -o ': its verdict.tsv is empty' <<<"$line" | wc -l | tr -d ' ')" -eq 2 ] \
+  && ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && [ -z "$(find "$(SD)" -name 'changed-lines-*' | head -n 1)" ] \
+  && ok "(lr7) the PR's lane verdicts alone seed no baseline: a full review, and the log names each emptied verdict.tsv" \
+  || bad "(lr7) emptied: review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') verdicts before=$nv"; }
 
 # (lr4) round 2's build posts a comment shaped like a lane verdict that names its own head. The review still diffs from
 # the head round 1's bound verdict reviewed, so the set is not empty
@@ -48,10 +100,10 @@ fixture lr4; printf 'build-pr\nreview-needs-work-mixed\nbuild-push-forge-verdict
 run_case "$d"; expect approved "(lr4) needs-work, then a build that posts a verdict-shaped comment, then approve"
 if [ "$CASE_ON" -eq 1 ]; then
   s1="$(reviewed 1)"; set2="$(SD)/$(grep -o 'changed-lines-[0-9.]*\.txt, one path' "$FAKE_GH/prompt-4.txt" | sed 's/, one path$//')"
-  grep -q "^This PR already has a lane verdict\. The latest one reviewed $s1\. " "$FAKE_GH/prompt-4.txt" && [ -n "$s1" ] \
+  grep -q "^This PR already has a lane verdict\. The last verdict that a run\.sh launch read reviewed the head $s1\. " "$FAKE_GH/prompt-4.txt" && [ -n "$s1" ] \
     && [ "$(cat "$set2" 2>/dev/null)" = 'work.txt:1-5' ] && grep -q "review: a later review — the verdict this launch bound reviewed $s1; 1 changed range(s) since" <<<"$OUT" \
     && ok "(lr4) the build's verdict-shaped comment does not move the reviewed head: the set is the diff from round 1's reviewed head" \
-    || bad "(lr4) s1=$s1 named=$(grep -o 'The latest one reviewed [0-9a-f]*' "$FAKE_GH/prompt-4.txt") set=$(tr '\n' ' ' < "$set2" 2>/dev/null) log=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|')"
+    || bad "(lr4) s1=$s1 named=$(grep -o 'read reviewed the head [0-9a-f]*' "$FAKE_GH/prompt-4.txt") set=$(tr '\n' ' ' < "$set2" 2>/dev/null) log=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|')"
 fi
 
 # (lr3) the verdict's blocker has two sentences and its eight notes run past 600 characters: the detail keeps the first
@@ -94,7 +146,7 @@ run_case "$d"; expect approved "(lr1) needs-work, needs-work on changed lines, t
 s1="$(reviewed 1)"; s2="$(reviewed 2)"
 setof() { grep -o 'changed-lines-[0-9.]*\.txt, one path' "$FAKE_GH/prompt-$1.txt" | sed 's/, one path$//'; }   # the set the k-th prompt names, in the run's state dir
 lead="$(grep '^This PR already has a lane verdict\.' "$FAKE_GH/prompt-4.txt")"; set2="$(SD)/$(setof 4)"; set3="$(SD)/$(setof 6)"
-[[ "$lead" == "This PR already has a lane verdict. The latest one reviewed $s1. The lines changed since then are listed in "*"-scratch."*"/changed-lines-"*".txt, one path:first-last range per line: each line of the head within 3 lines of a hunk of 'git -C "*" diff $s1 HEAD'. An empty list means that nothing changed." ]] \
+[[ "$lead" == "This PR already has a lane verdict. The last verdict that a run.sh launch read reviewed the head $s1. The lines changed since then are listed in "*"-scratch."*"/changed-lines-"*".txt, one path:first-last range per line: each line of the head within 3 lines of a hunk of 'git -C "*" diff $s1 HEAD'. An empty list means that nothing changed." ]] \
   && grep -q '^In a later review, read the PR.s earlier lane verdicts last' "$FAKE_GH/prompt-4.txt" \
   && [ -n "$s1" ] && grep -qx 'src/a.ts:1-9' "$set2" && grep -qx 'work.txt:1-5' "$set2" && [ "$(grep -c . "$set2")" -eq 2 ] \
   && ok "(lr1) round 2's review is told the sha round 1 reviewed and where the lines changed since are; the set covers the rewritten src/a.ts" \
@@ -106,10 +158,10 @@ b2="$(above 2)"; b3="$(above 3)"
   && jq -e '.vd.lead == "approve" and [.f[] | select(.src == "blind") | .fate] == ["B1","N1"]' <<<"$(devjson 2)" >/dev/null \
   && ok "(lr1) round 2's join gets the set: plain's blocker and note on changed lines are added and flip the approve" || bad "(lr1) round 2 verdict: $(above 2 | grep '^- ' | tr '\n' '|') dev=$(devjson 2)"
 
-grep -q "The latest one reviewed $s2\. " "$FAKE_GH/prompt-6.txt" && [ -n "$s2" ] && [ "$s2" != "$s1" ] \
+grep -q "The last verdict that a run\.sh launch read reviewed the head $s2\. " "$FAKE_GH/prompt-6.txt" && [ -n "$s2" ] && [ "$s2" != "$s1" ] \
   && [ "$(cat "$set3")" = 'work.txt:1-6' ] \
   && ok "(lr1) round 3 narrows against round 2's reviewed sha, the latest verdict, and only work.txt changed since" \
-  || bad "(lr1) round 3: s2=$s2 named=$(grep -o 'The latest one reviewed [0-9a-f]*' "$FAKE_GH/prompt-6.txt") set=$(tr '\n' ' ' < "$set3" 2>/dev/null)"
+  || bad "(lr1) round 3: s2=$s2 named=$(grep -o 'read reviewed the head [0-9a-f]*' "$FAKE_GH/prompt-6.txt") set=$(tr '\n' ' ' < "$set3" 2>/dev/null)"
 
 demote='^This is round [0-9]* of this launch\. From round 3, a new judgment finding'
 [ "$(grep -c "$demote" "$FAKE_GH/prompt-6.txt")" -eq 1 ] && grep -q '^This is round 3 of this launch\. ' "$FAKE_GH/prompt-6.txt" \

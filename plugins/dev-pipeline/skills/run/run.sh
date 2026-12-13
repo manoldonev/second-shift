@@ -52,8 +52,9 @@
 #                 REVIEW, re-spawned once when dark or when its pass 1 leaves no findings: pass 1 and a
 #                 plain session, each blind to the record (tools/plain-review.sh), then pass 2 in a fresh
 #                 session given the pass-1 findings; the pass-2 and plain drafts joined by tools/verdict-join.sh
-#                 into one verdict the scheduler checks and posts; once this launch has bound a verdict, pass 2 and
-#                 the join get the head it reviewed and the lines changed since (tools/changed-lines.sh); verdict bound to the
+#                 into one verdict the scheduler checks and posts; once this launch has bound a verdict, or an earlier
+#                 launch read one on the PR, pass 2 and the join get the head it reviewed and the lines changed since
+#                 (tools/changed-lines.sh); verdict bound to the
 #                 review window, unedited, naming the current head, its body backing its own
 #                 verdict line (tools/verdict-check.sh); the bound verdict posted as the
 #                 `second-shift/review` commit status on that head)
@@ -1457,7 +1458,7 @@ HITS
   echo "Read the build's own account last, after pass 2. Only then read the PR description and the build's PR comments. Use them to reconcile the departures and rebuttals they state. Measurements show that an author's framing lowers what a reviewer finds. If that reading changes a score or a finding, say so in the verdict's '## Notes' with a line 'revised after reading the build's account: <what changed>'."
   if [ -n "$PRIOR_SHA" ]; then
     echo; echo "## A later review"
-    echo "This PR already has a lane verdict. The latest one reviewed $PRIOR_SHA. The lines changed since then are listed in $CHANGED_SEEN, one path:first-last range per line: each line of the head within 3 lines of a hunk of 'git -C $WT diff $PRIOR_SHA HEAD'. An empty list means that nothing changed."
+    echo "This PR already has a lane verdict. The last verdict that a run.sh launch read reviewed the head $PRIOR_SHA. The lines changed since then are listed in $CHANGED_SEEN, one path:first-last range per line: each line of the head within 3 lines of a hunk of 'git -C $WT diff $PRIOR_SHA HEAD'. An empty list means that nothing changed."
     # stated once here and once in review/SKILL.md step 8
     grep -v 'LOCKSTEP-' <<'LATER'
 # LOCKSTEP-BEGIN review-later-round
@@ -1639,16 +1640,46 @@ blind_collect() { # blind_collect <plain|pass1> <attempt> <pid>: waits for the s
   [ "$1" != pass1 ] || grep -qE '^## Findings[[:space:]]*$' "$d" || { BLIND_WHY="pass 1 returned no findings block"; return 1; }
   blind_status "$1" "$2" ok
 }
-later_review() { # later_review <attempt>: the head the verdict this launch bound reviewed in PRIOR_SHA, and the lines changed since in
-  # CHANGED_SET (the join's copy) and CHANGED_SEEN (the review session's copy, in its scratch); all empty for a full review.
+earlier_verdict() { # earlier_verdict: 0 with EARLIER_SHA, the head the verdict the newest earlier launch read on this PR reviewed,
+  # and EARLIER_RUN, that launch's run id; 1 with EARLIER_WHY. The body is read as that launch stored it, never fetched again:
+  # a minimize moves a comment's updated_at, not what the scheduler read
+  local dirs i dir run tsv url body sha l3 seen=0 why=""
+  EARLIER_SHA=""; EARLIER_RUN=""; EARLIER_WHY=""
+  dirs=("$LOG_DIR/run-$ISSUE"/*/)
+  for ((i = ${#dirs[@]} - 1; i >= 0; i--)); do
+    dir="${dirs[$i]%/}"; run="${dir##*/}"; tsv="$dir/verdict.tsv"
+    [ "$run" != "$RUN_ID" ] && [ -f "$tsv" ] || continue
+    seen=1; [ -n "$PR_URL" ] || continue
+    [ -s "$tsv" ] || { why="$why; $run: its verdict.tsv is empty"; continue; }
+    url="$(head -n 1 "$tsv" | cut -f3)"
+    [[ "$url" == "$PR_URL#"* ]] || { why="$why; $run: its verdict is at ${url:-no URL}, not on $PR_URL"; continue; }
+    body="$(head -n 1 "$tsv" | cut -f2 | base64 --decode 2>/dev/null | tr -d '\r')"
+    [[ "$(sed -n 1p <<<"$body")" =~ ^verdict:\ (approve|needs-work)$ ]] && [[ "$(sed -n 2p <<<"$body")" =~ ^reviewed:\ [0-9a-f]{40}$ ]] \
+      || { why="$why; $run: its stored body is not a lane verdict"; continue; }
+    sha="$(sed -n '2s/^reviewed: //p' <<<"$body")"; l3="$(sed -n 3p <<<"$body")"
+    [[ "$l3" != "reason: "* ]] || { why="$why; $run: its verdict did not finish ($l3)"; continue; }
+    git -C "$WT" cat-file -e "$sha^{commit}" 2>/dev/null || { why="$why; $run: its verdict reviewed $sha, which the worktree does not hold"; continue; }
+    EARLIER_SHA="$sha"; EARLIER_RUN="$run"; return 0
+  done
+  if [ "$seen" -eq 0 ]; then EARLIER_WHY="this launch has bound no verdict yet"
+  elif [ -z "$PR_URL" ]; then EARLIER_WHY="no earlier launch read a usable verdict on PR #$PR: the PR URL could not be read"
+  else EARLIER_WHY="no earlier launch read a usable verdict on PR #$PR: ${why#; }"; fi
+  return 1
+}
+later_review() { # later_review <attempt>: in PRIOR_SHA the head the last verdict a run.sh launch read reviewed — the verdict this
+  # launch bound, else the one in the newest earlier launch's verdict.tsv — and the lines changed since in CHANGED_SET (the
+  # join's copy) and CHANGED_SEEN (the review session's copy, in its scratch); all empty for a full review.
   # Never read from the PR comments: the build can post a comment shaped like a verdict, and one naming the head empties the set
-  local out
+  local out base="$BOUND_SHA" from="this launch bound"
   PRIOR_SHA=""; CHANGED_SET=""; CHANGED_SEEN=""
-  [ -n "$BOUND_SHA" ] || { say "review: a full review — this launch has bound no verdict yet"; return 0; }
-  if out="$(bash "$TOOLS/changed-lines.sh" --reviewed "$BOUND_SHA" -C "$WT" "$PR" "$HEAD_SHA" "$STATE/changed-lines-$1.txt" 2>/dev/null)"; then
+  if [ -z "$base" ]; then
+    earlier_verdict || { say "review: a full review — $EARLIER_WHY"; return 0; }
+    base="$EARLIER_SHA"; from="launch $EARLIER_RUN read"
+  fi
+  if out="$(bash "$TOOLS/changed-lines.sh" --reviewed "$base" -C "$WT" "$PR" "$HEAD_SHA" "$STATE/changed-lines-$1.txt" 2>/dev/null)"; then
     PRIOR_SHA="${out#reviewed: }"; CHANGED_SET="$STATE/changed-lines-$1.txt"; CHANGED_SEEN="$CHANGED_SET"
     [ -z "$SCRATCH" ] || { cp "$CHANGED_SET" "$SCRATCH/changed-lines-$1.txt" && CHANGED_SEEN="$SCRATCH/changed-lines-$1.txt"; }
-    say "review: a later review — the verdict this launch bound reviewed $PRIOR_SHA; $(grep -c . "$CHANGED_SET") changed range(s) since"
+    say "review: a later review — the verdict $from reviewed $PRIOR_SHA; $(grep -c . "$CHANGED_SET") changed range(s) since"
   else say "review: a full review — ${out#full review: }"; fi
 }
 join_verdicts() { # join_verdicts <lane draft> <plain draft or ''> <why plain is missing> [verdict-join.sh flags]: the joined verdict on stdout
