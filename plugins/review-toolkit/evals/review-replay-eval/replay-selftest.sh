@@ -90,6 +90,9 @@ check "an explicit REPLAY_EFFORT overrides the user effortLevel" \
   '[ "$(jq -r .effort "$T/out-low/runs/discount-blind-1.json")" = low ] && grep -q -- "--effort low" "$FAKE_LOG"'
 check "a regrade of the control's stored grades agrees on its wrong findings" \
   '"${PY[@]}" calibrate "$T/cases" "$T/out/grades/rename" "$T/cal-ctl" >/dev/null 2>&1 && jq -e ".wrong.stored == .wrong.both and .wrong.both > 0 and (.disagreements | length) == 0" "$T/cal-ctl/calibration.json" >/dev/null'
+mkdir -p "$T/nomap" && cp "$T/out/grades/discount/verdicts-blind.md" "$T/out/grades/discount/grades.json" "$T/nomap/"
+check "a grade dir with no mapping takes each verdict's case from its id" \
+  '"${PY[@]}" calibrate "$T/cases" "$T/nomap" "$T/cal-nomap" >/dev/null 2>&1 && jq -e ".items == 3" "$T/cal-nomap/calibration.json" >/dev/null'
 check "a regrade of stored grades by the same grader agrees on every item" \
   '[ "$(jq -r "[.items, .exact] | join(\",\")" "$T/cal/calibration.json")" = "3,3" ]'
 

@@ -79,6 +79,7 @@ spreads, never one total.
 JUDGE_MODEL=<m> replay.py calibrate <cases> <stored-grade-dir> <out>
 ```
 
-Regrades stored blind verdicts (the `==== <id>` blocks of the dir's `*.md`, with its `mapping.json`) and compares
+Regrades stored blind verdicts (the `==== <id>` blocks of the dir's `*.md`, with its `mapping.json`, or with none
+when each id is `<case>-<n>`) and compares
 each item grade with the stored `*grades.json`: exact agreement and hit-or-miss agreement, then the findings each
 side judged wrong, by finding id, with every disagreement listed.

@@ -612,8 +612,10 @@ def cmd_calibrate(a) -> int:
     model = model_env("JUDGE_MODEL")
     lane_effort()
     gd, root = Path(a.grade_dir), Path(a.out).resolve()
-    mapping = json.loads((gd / "mapping.json").read_text())
     blocks, stored = stored_blocks(gd), stored_grades(gd)
+    # a grade dir with no mapping names each verdict <case>-<n>
+    mapping = (json.loads((gd / "mapping.json").read_text()) if (gd / "mapping.json").exists()
+               else {bid: {"id": bid.rsplit("-", 1)[0]} for bid in blocks})
     bindir = install_gh(root / "bin")
     fresh = {}
     for cid, c in cases.items():
