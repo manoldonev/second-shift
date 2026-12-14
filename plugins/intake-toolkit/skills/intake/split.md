@@ -29,26 +29,25 @@ assemble the slices from them; never present the whole decomposition and invite 
 > **Bot writes (github).** `${CLAUDE_PLUGIN_ROOT}` is intake-toolkit here, not dev-pipeline, and
 > toolkits never hard-path into dev-pipeline's layout (`docs/namespaces.md` rule 3). Resolve
 > dev-pipeline's install path once, from the one record that loads at the repo's main checkout: the
-> local-scope record whose `projectPath` is the main checkout, else the project-scope record there,
-> else the user-scope record; within a level the newest `lastUpdated` wins. When that record has
-> `enabled: false`, nothing loads here: a disabled higher scope is an opt-out that shadows the lower
-> ones (`docs/team-rollout.md`, "Personal opt-out"), so the lookup does not fall through. `projectPath` is stored symlink-resolved, so the main checkout comes from `git rev-parse
+> enabled local-scope record whose `projectPath` is the main checkout, else the enabled project-scope
+> record there, else the enabled user-scope record; within a level the newest `lastUpdated` wins.
+> `projectPath` is stored symlink-resolved, so the main checkout comes from `git rev-parse
 > --path-format=absolute` (a `cd … && pwd` form keeps `/tmp` where the record holds `/private/tmp`),
 > and the match is exact (a prefix match picks a sibling checkout):
 >
 > ```bash
 > MAIN_ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
 > DEV_PIPELINE_ROOT=$(claude plugin list --json | jq -r --arg main "$MAIN_ROOT" \
->     '[.[] | select(.id == "dev-pipeline@second-shift")] as $records
+>     '[.[] | select(.id == "dev-pipeline@second-shift" and .enabled == true)] as $records
 >      | def newest(f): $records | map(select(f)) | sort_by(.lastUpdated // "") | last;
 >        (newest(.scope == "local" and .projectPath == $main)
 >         // newest(.scope == "project" and .projectPath == $main)
 >         // newest(.scope == "user"))
->      | select(.enabled != false) | .installPath // empty')
+>      | .installPath // empty')
 > ```
 >
-> An empty `DEV_PIPELINE_ROOT` means no dev-pipeline@second-shift record loads here (none matched,
-> or the one that wins is disabled): say so, naming `MAIN_ROOT`, and do not run `find` (with an empty path it searches the working directory).
+> An empty `DEV_PIPELINE_ROOT` means no dev-pipeline@second-shift record loads here: say so, naming
+> `MAIN_ROOT`, and do not run `find` (with an empty path it searches the working directory).
 > Otherwise find its bot wrapper by name under it (`find "$DEV_PIPELINE_ROOT" -name gh-bot.sh |
 > head -1`); an empty result means no `gh-bot.sh` under that path: say so, naming the path. In
 > either case make no bot write: print each `$GH_BOT_SH` write (those below, and the sizing label
