@@ -21,7 +21,7 @@ after the write ("Probe the record", "Check the retry answers").
 
 A written ticket never went through the Requirements interview's AC question. Scan its ACs for any
 that can only be observed after the merge — the next run's transcript, a production metric, a later
-deploy. The scope gate fails such an AC on every PR, since no diff satisfies it.
+deploy. The lane review fails such an AC on every PR, since no diff satisfies it.
 
 For each one, ask the operator whether it is a post-merge check (recommendation: yes, when nothing
 in the diff could show it). On a yes, the answer authorizes the tracker write: move the item out of
@@ -127,7 +127,7 @@ Sizing: <opus or sonnet — the weight you decided>
 </details>
 ```
 
-The readers are the operator who merges and the reviewer who scores the rows. Put their needs
+The readers are the operator who merges and the reviewer who reads the rows. Put their needs
 first. Write no decision counts in the Summary. A build edit can change the provenance of a row,
 and then the counts are false. The Summary never states a rule more broadly than its row does.
 In each legend, define only the values that the record uses. Put a blank line between two step lines. Without it, GitHub shows

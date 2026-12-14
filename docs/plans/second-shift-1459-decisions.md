@@ -50,6 +50,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-32 | The round-3 demotion of `.md` findings | It stays as it is: it covers findings from pass 1 and from the session, not blind findings. | user-answered | intent |
 | D-33 | A judged-out finding in the `lane vs blind` line | It is still counted, as the dropped findings are today: the join pairs every blind finding. run: `grep -n 'for (i = 1; i <= pt; i++) if (!puse\[i\]) row(0, i)' plugins/dev-pipeline/tools/verdict-join.sh` → 214 | codebase-derived | fact |
 | D-34 | The grammar's Notes item for a ticket-accepted break | It goes with AC-2's exemption: the Notes item "a break that only the ticket text accepts" has no source left. run: `grep -n 'a break that only the ticket text accepts' plugins/dev-pipeline/skills/run/run.sh plugins/dev-pipeline/skills/review/SKILL.md` → run.sh:1499, review/SKILL.md:268 | codebase-derived | fact |
+| D-35 | A head that deletes its decision record | The run still stops at `verdict-uncheckable`, as it does today. run.sh's verdict check refuses before the checker runs when the record is missing at the head. The suites run-verdict vc6 and run-block b5 keep their expectations. Added in build: record mode was the only thing that stopped a run whose build deleted the record, and D-17 removes it; without a check, such a head binds an approve. | user-delegated | intent |
 
 Options weighed:
 
@@ -81,6 +82,7 @@ Options weighed:
 - D-30: (a) after the dimension tag, stripped on posting — post-pending-review.sh joins the PR; (b) after the tag, posted — lands raw in the defect text; (c) before the tag — the posted review loses its pillar. The operator chose (a) because a colleague's PR shows no internal tags.
 - D-31: (a) today's grants; (b) widen the grants — a new grant for every consumer. The operator chose (a) because the scheduler already ran the checks.
 - D-32: (a) keep as it is; (b) extend to blind findings — one more join rule. The operator chose (a).
+- D-35: (a) keep the stop as a record-presence check in run.sh's verdict check — one git read, and the terminal and its suites stay; (b) No new mechanism: drop it with record mode, at run.sh's `verdict_check` — loses the stop, so a build that deletes its record binds an approve; (c) a rule in the review prompt — a session must notice the missing file. The build chose (a) because it keeps an existing guard at its existing exit.
 
 ## Open Regions
 

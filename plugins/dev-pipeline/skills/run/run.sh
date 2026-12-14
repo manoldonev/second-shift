@@ -69,8 +69,7 @@
 #     fails-without-the-change leg detaches only a tree with no tracked change, and goes back by an unforced
 #     checkout); the one history rewrite is rebase_onto_base's clean rebase onto a moved base, pushed under a lease;
 #   - the record's sections, the checks and the frames are read from its FIRST commit, never the head —
-#     two exceptions: the verdict check reads the record at the head too, so a row the build added is scored,
-#     and the plan's AC coverage reads it for an AC added under a recorded departure, and nothing else;
+#     one exception: the plan's AC coverage reads it for an AC added under a recorded departure, and nothing else;
 #   - every session is a fresh process with a wall-clock bound; every attempt keeps its own files;
 #   - a regex or record form is stated exactly, never paraphrased.
 #
@@ -79,7 +78,7 @@
 #         stopped on a pause-and-ask region of the record, which only the requester decides), no-progress (in a
 #         round after the first of a launch, the build left the head at the sha the latest bound verdict reviewed), pr-ambiguous,
 #         closeout-inflight(-unreadable), staleness-unreadable, verdict-uncheckable (the bound verdict's
-#         body could not be checked against the record), plan-coverage-uncheckable (the record's Test intent
+#         body could not be checked), plan-coverage-uncheckable (the record's Test intent
 #         at its first commit could not be read as an AC set), baseline-unwritten (a clean rebase was pushed but
 #         the PR body's 'Record baseline:' line could not be moved to the new record commit)
 #       2 usage-* (the argv), env-* (the environment; most fire before anything is spawned, but
@@ -1332,7 +1331,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "8. A line 'Decision record:' with a link to $RECORD_REL that opens on GitHub, then the line 'Record baseline: $FIRST'."
     echo "9. A blank line, the line '<!-- pipeline-cost-block -->', the line '<!-- /pipeline-cost-block -->', a blank line, and the line '</details>' that closes the fold. Write nothing between the two marker lines. The scheduler writes its run report there$([ "$HANDOFF" -eq 1 ] || echo ", with the table of the record rows decided for you or changed since $FIRST,") and its outcome into the fold's summary."
   else
-    echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A finding that offers 'accept the gap, or add <unit>', in its Fix line or in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the line 'Accept the gap, or add <unit>: <the finding>' to the PR body's '## Before you merge' section. The next review accepts that reply as a rebuttal. When such a gap is the only open finding, push nothing: the run then stops no-progress, and the requester chooses. A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. Fix each record row the review scored violated or undeterminable, or edit that row as the record rules below allow. Then commit and push $BRANCH. When you edit the PR body, keep every other line of it, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'."
+    echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A finding that offers 'accept the gap, or add <unit>', in its Fix line or in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the line 'Accept the gap, or add <unit>: <the finding>' to the PR body's '## Before you merge' section. The next review accepts that reply as a rebuttal. When such a gap is the only open finding, push nothing: the run then stops no-progress, and the requester chooses. A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. Then commit and push $BRANCH. When you edit the PR body, keep every other line of it, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'."
     # stated once here and once in build/SKILL.md step 5
     grep -v 'LOCKSTEP-' <<'REPLY'
 # LOCKSTEP-BEGIN build-reply
@@ -1399,8 +1398,8 @@ REPLY
   [ -n "$2" ] && { echo; echo "## Review findings"; cat "$2"; }
   [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. Reproduce it with its command, then fix the cause. If the check itself is wrong, say so in the PR."; cat "$3"; }
 }
-review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> [<the previous verdict's failed rules, on a re-spawn>]
-  echo "You review PR #$1 of this repository at its current head. Your session is separate from the session that built it. Check out the PR head. The review has two passes. Pass 1 ran before you, in its own session, and its findings are below. You run pass 2."
+review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind draft, or '' with PLAIN_WHY> [<the previous verdict's failed rules, on a re-spawn>]
+  echo "You review PR #$1 of this repository at its current head. Your session is separate from the session that built it. Check out the PR head. The review has two passes. Pass 1 and the blind review ran before you, each in its own session, and their findings are below. You run pass 2."
   echo "Read ticket $ISSUE yourself from the tracker (${TRACKER}). Never read the PR body to find the ticket."
   if [ "$TRACKER" = github ]; then echo "Read it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
   else echo "Read it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too."; fi
@@ -1417,30 +1416,35 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> [<the 
   echo; echo "## Pass 1 findings"
   echo "Pass 1 ran in a copy of the head with no .git and no plans directory. It read the ticket, the diff and the code alone. Its output, as it returned it:"
   echo "<pass-1>"; cat "$3"; echo "</pass-1>"
-  echo; echo "## Pass 2: the decision record"
+  echo; echo "## The blind review's findings"
+  if [ -n "$4" ]; then
+    echo "The blind review ran beside pass 1, in the same kind of copy, with the plain-review prompt. The scheduler joins its findings into your verdict after you write it. Its output, as it returned it:"
+    echo "<blind>"; cat "$4"; echo "</blind>"
+  else
+    echo "The blind review returned no findings: ${PLAIN_WHY:-it did not return}. Review on pass 1 alone. The scheduler adds a '## Notes' line that says why."
+  fi
+  echo; echo "## Pass 2: judge the findings, then read the decision record"
   echo "The PR's base branch is $BASE_NAME. The diff is origin/$BASE_NAME...HEAD, not the remote default branch. Read it with git -C $WT diff origin/$BASE_NAME...HEAD."
   # stated once here and once in review/SKILL.md step 4
   grep -v 'LOCKSTEP-' <<'GROUNDS'
 # LOCKSTEP-BEGIN review-record-grounds
-The findings of pass 1 are this review's pass-1 findings, with the tags pass 1 gave them. When there is a record, pass 2 reads it at its first commit and at the head, and scores every row. A record row never removes, dismisses or downgrades a pass-1 finding. When a row decided the behavior that a finding shows breaking an existing caller, existing data or the ticket, the finding keeps its severity and names the row. A finding that shows existing data or an existing caller breaking under the change is not a finding when a record row names that exact case, accepts it, and names who decided. A row names who decided when its provenance is `user-answered`, or `ticket-sourced` with its comment URL. A `user-delegated` or `codebase-derived` row never accepts a break. The Evidence cell of the accepting row quotes the acceptance. Only three record grounds take a pass-1 finding out of `## Findings`: the accepted break above, the test intent's exemption of an acceptance criterion from a test, and an over-engineering `[note]` on a mechanism that a row prescribes when the row names who decided, as above. In a later review, two more grounds apply: a new pass-1 `[note]` on a line unchanged since the last reviewed head becomes a later-round note in `## Notes`, and a pass-1 finding that an earlier verdict accepted leaves unless its code changed since that verdict. A pass-1 finding that is still an open finding of the latest verdict is not new, and it stays in `## Findings`. Apply these two grounds only after you read the earlier verdicts. An exemption gets one line in `## Notes` that quotes it. A prescribed mechanism gets one line in `## Notes` that starts with its file:line and quotes the row. A dismissed or suppressed finding is never listed.
+The findings of pass 1 and of the blind review are this review's starting findings, with the tags each gave them. Judge each one against the code before you read the record. It stays, with its severity, unless a read of the code or a command disproves it. A command is one this session may run: git, jq or a gh read. For each finding you drop, write `- dropped: <file:line> — <the finding> — <what disproved it>` in `## Notes`. A finding with no file:line takes its marked id in that slot: `blind <id>` or `pass-1 <id>`. A record row never removes, dismisses or downgrades a finding. When a row decided the behavior that a finding shows breaking an existing caller, existing data or the ticket, the finding keeps its severity and names the row. A break of existing data, an existing caller or a security boundary is a `[blocker]`, whatever the ticket or a row says. Three sources decide a behavior: the ticket text, a design frame, and a `user-answered` or `ticket-sourced` record row. A finding that only disputes a decided behavior, and breaks nothing above, leaves `## Findings`. Write `- decided: <file:line> — <the behavior> — <where it was decided>` in `## Notes` for it. A test intent's exemption of an acceptance criterion from a test, and a mechanism that one of the three sources prescribes, get a decided line too. Code that contradicts a `user-answered` or `ticket-sourced` row is a finding. A finding that asks for an item under the ticket's `## Post-merge checks` heading is no finding. When there is a record, pass 2 reads it at its first commit and at the head. For each row the build edited, added or deleted, write `- departed: D-n — <what changed> — decided by <who> (<provenance>)` in `## Notes`. No row gets a score. In a later review, two more grounds apply: a new `[note]` on a line unchanged since the last reviewed head becomes a later-round note in `## Notes`, and a finding that an earlier verdict accepted leaves unless its code changed since that verdict. A finding that is still an open finding of the latest verdict is not new, and it stays in `## Findings`. Apply these two grounds only after you read the earlier verdicts. A dismissed or suppressed finding is never listed.
 # LOCKSTEP-END review-record-grounds
 GROUNDS
-  echo "Read the decision record at $RECORD_REL twice. First read it as it stood at commit $FIRST (git show $FIRST:$RECORD_REL). Then read it as it stands at the head."
-  echo "Check every row of the record against the diff. The record's test intent can exempt an acceptance criterion from a test. Then the pass-1 finding that the criterion has no test leaves '## Findings', and '## Notes' gets one line that quotes the exemption."
-  echo "Score EVERY row of the record against the code. The scores are: honored, violated, departed, or undeterminable. A departed row was edited: name who decided, per its provenance. For an undeterminable row, say what you could not read. A violated or undeterminable row is a blocker. Do not approve when a row has either score."
-  # stated once here and once in review/SKILL.md step 6; tools/verdict-check.sh enforces it
+  echo "Read the decision record at $RECORD_REL twice, after you judge the findings. First read it as it stood at commit $FIRST (git show $FIRST:$RECORD_REL). Then read it as it stands at the head."
+  # stated once here and once in review/SKILL.md step 6
   grep -v 'LOCKSTEP-' <<'PAUSED'
 # LOCKSTEP-BEGIN review-pause-and-ask
-A row can cite a region that the record's `## Open Regions` table marks `pause-and-ask` at its first commit. Only the requester decides that row. If its provenance was `deferred` at the first commit and is `user-delegated` at the head, score it `violated`, never `departed`. The build decided a question that it had to stop on. The row is no longer `violated` for this reason once the head restores it to `deferred` or carries the requester's answer as `user-answered`.
+A row can cite a region that the record's `## Open Regions` table marks `pause-and-ask` at its first commit. Only the requester decides that row. If its provenance was `deferred` at the first commit and is `user-delegated` at the head, file a `[blocker]` that names the row: the build decided a question that it had to stop on. The blocker goes once the head restores the row to `deferred` or carries the requester's answer as `user-answered`.
 # LOCKSTEP-END review-pause-and-ask
 PAUSED
   # stated once here and once in review/SKILL.md step 6
   grep -v 'LOCKSTEP-' <<'REACH'
 # LOCKSTEP-BEGIN review-row-reach
-A row can say where or to what a rule applies. Score that row against every caller of the unit that holds the rule, in the repository at the head. The row is `honored` only when the review names each caller and shows that each one gets the rule. A caller that only passes an opt-in along is followed up to the callers that decide it. A caller that the row or the ticket itself names as outside the rule does not count. External and dynamic callers do not count. Any other caller left outside the rule scores the row `violated`. The review then files a `[blocker]` at that caller's file:line, with a concrete input that the caller prints or handles differently from the rule.
+A `user-answered` or `ticket-sourced` row can say where or to what a rule applies. Look at every caller of the unit that holds the rule, in the repository at the head. A caller that only passes an opt-in along is followed up to the callers that decide it. A caller that the row or the ticket itself names as outside the rule does not count. External and dynamic callers do not count. Any other caller left outside the rule is a `[blocker]` at that caller's file:line, with a concrete input that the caller prints or handles differently from the rule.
 # LOCKSTEP-END review-row-reach
 REACH
-  echo "A row can name a deferred, unmeasured or inherited cost, load or performance risk. Still score that row on whether the code matches it. The row is the operator's decision. A score never overrides it. Its risk is also required performance work: the review states the worst-case bound. A bound that breaks an existing caller or existing data is a [blocker] under the severity rule of pass 1. Any other bound is a [blocker] when it breaks what the row decided. A bound within the risk that the row accepts, when the row names who decided, is one line in '## Notes' that starts with its file:line and quotes the row. Otherwise it is a [note] when it is relevant, and one line in '## Notes' when it is not. The row permits the out-of-diff reads that check the bound. The row can name a file that the diff does not touch. That fact scores the row. It does not bound the risk."
+  echo "A row can name a deferred, unmeasured or inherited cost, load or performance risk. The row is the operator's decision. Its risk is also required performance work: the review states the worst-case bound. A bound that breaks an existing caller or existing data is a [blocker] under the severity rule of pass 1. A bound within the risk that a user-answered or ticket-sourced row accepts is one '- decided:' line in '## Notes' that quotes the row. Otherwise it is a [note] when it is relevant, and one line in '## Notes' when it is not. The row permits the out-of-diff reads that check the bound. The row can name a file that the diff does not touch. That fact does not bound the risk."
   if [ -n "$(frames_rows)" ]; then
     echo "The record has RS-n rows, so dispatch one design-fidelity reviewer with the Agent tool: design-toolkit:$(design_reviewer). The config's design.provider picks it, by the rule that picked the build's design sequence and both sessions' design grants: claude-design picks design-faithful-reviewer, and figma or no provider picks figma-faithful-reviewer. It is '${DESIGN_PROVIDER:-not set}' here. A handoff URL in the record does not change the pick. Give it the diff and the record. If you cannot dispatch it, or it returns no report, you cannot approve: post 'verdict: needs-work' with line 3 'reason: seat-unavailable'."
   fi
@@ -1455,7 +1459,7 @@ REACH
 # LOCKSTEP-END deleted-path-hits
 HITS
   echo; echo "## The build's account"
-  echo "Read the build's own account last, after pass 2. Only then read the PR description and the build's PR comments. Use them to reconcile the departures and rebuttals they state. Measurements show that an author's framing lowers what a reviewer finds. If that reading changes a score or a finding, say so in the verdict's '## Notes' with a line 'revised after reading the build's account: <what changed>'."
+  echo "Read the build's own account last, after pass 2. Only then read the PR description and the build's PR comments. Use them to reconcile the departures and rebuttals they state. Measurements show that an author's framing lowers what a reviewer finds. If that reading changes a finding, say so in the verdict's '## Notes' with a line 'revised after reading the build's account: <what changed>'."
   if [ -n "$PRIOR_SHA" ]; then
     echo; echo "## A later review"
     echo "This PR already has a lane verdict. The last verdict that a run.sh launch read reviewed the head $PRIOR_SHA. The lines changed since then are listed in $CHANGED_SEEN, one path:first-last range per line: each line of the head within 3 lines of a hunk of 'git -C $WT diff $PRIOR_SHA HEAD'. An empty list means that nothing changed."
@@ -1470,20 +1474,20 @@ In a later review, read the PR's earlier lane verdicts last, with the build's ac
 - Check each later-round note of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Write each other one again as a later-round note, so that the human who merges still sees it. It does not gate.
 - Copy every resolved line of the latest lane verdict, so that the list holds every finding the PR had that is now resolved. While a finding is open again in `## Findings`, leave out its resolved line. Write a new one when it is resolved again.
 - A new `[blocker]` gates on any line, from pass 1 or from you. This covers a row-reach blocker at an untouched caller, an untraced test-expectation change and a design-fidelity finding.
-- Score every record row in full, as in a first review.
-- The join adds a blind finding only when its file:line is on a changed line, or when it names no file:line.
+- Write a departed line for every row the build edited, added or deleted since the first commit, as in a first review.
+- The join adds a blind finding that no dropped or decided line names only when its file:line is on a changed line, or when it names no file:line.
 # LOCKSTEP-END review-later-round
 LATER
     if [ "$ROUND" -ge 3 ]; then
       # lane only: the manual review has no trusted round count
       echo "This is round $ROUND of this launch. From round 3, a new judgment finding, tagged [blocker] or [note], from pass 1 or from you, does not gate when both hold: its cited file is a .md file, and its cited line, or a file:line written in its text, is in $CHANGED_SEEN. It is not in '## Findings'. Write it in '## Notes' as '- later-round note: <file:line> — <defect> (a finding on fix line <path:line>, demoted in round $ROUND)'. <path:line> is the line of $CHANGED_SEEN that the finding cites or names."
       echo "A demoted note of an earlier lane verdict is carried forward under the later-round note rule above. A finding, from pass 1 or from you, that names the same defect as a demoted note of the latest lane verdict is that note raised again, not new: when it is neither fixed nor validly rebutted, write it again as that later-round note, with its original round number. It does not gate, on a changed or an unchanged line."
-      echo "This rule covers new findings only. A finding that names the same defect as a finding of the latest lane verdict is raised again, not new: when it is neither fixed nor validly rebutted, it gates, in any file. A different defect on the same lines is new. The rule never covers a rule-raised [blocker]: row-reach at an untouched caller, an untraced test-expectation change, design fidelity, a deleted-path hit, or an untraced review-policy edit. It never changes a row's score: a violated or undeterminable row gates. A new [blocker] in a file that is not a .md file gates. A new [blocker] in a .md file that neither cites nor names a line of $CHANGED_SEEN gates. A new [note] that this rule does not cover follows the later-round note rule above."
+      echo "This rule covers new findings only. A finding that names the same defect as a finding of the latest lane verdict is raised again, not new: when it is neither fixed nor validly rebutted, it gates, in any file. A different defect on the same lines is new. The rule never covers a rule-raised [blocker]: row-reach at an untouched caller, a pause-and-ask row the build decided, an untraced test-expectation change, design fidelity, a deleted-path hit, or an untraced review-policy edit. A new [blocker] in a file that is not a .md file gates. A new [blocker] in a .md file that neither cites nor names a line of $CHANGED_SEEN gates. A new [note] that this rule does not cover follows the later-round note rule above."
       echo "At this round, for the findings this rule covers and the demoted notes it carries forward, it overrides every sentence of this prompt that says otherwise: 'A new [blocker] gates on any line' and the rule that limits later-round notes to new [note]s on unchanged lines, above; the list of record grounds in pass 2, the two later-review grounds included; the verdict grammar's '## Notes' definition of a later-round note and 'A [blocker] and a [note] both make the verdict needs-work'; and pass 1's 'A note gates like a blocker'."
     fi
   fi
   echo; echo "Write your verdict to $LANE_DRAFT with the Write tool. Do not post it: the scheduler posts it on the PR. Wherever this prompt says to post a verdict, write it to that file instead. Its body follows the verdict grammar below exactly."
-  echo "Before you post, check your draft: run 'bash $TOOLS/verdict-check.sh <your draft in $SCRATCH> $WT/$RECORD_REL $SCRATCH/record-at-first.md' (the record at the head, then at $FIRST). It prints every rule the draft breaks. Fix the draft until it exits 0. The scheduler runs the same check on the comment you post. A comment that fails the check does not count: the scheduler posts no status and starts a new review."
+  echo "Before you post, check your draft: run 'bash $TOOLS/verdict-check.sh <your draft in $SCRATCH>'. It prints every rule the draft breaks. Fix the draft until it exits 0. The scheduler runs the same check on the comment you post. A comment that fails the check does not count: the scheduler posts no status and starts a new review."
   echo "Your \`reviewed-by:\` line is exactly '$REVIEWED_BY'."
   echo
   # the verdict grammar, stated once here and once in review/SKILL.md step 8; tools/verdict-check.sh enforces it
@@ -1491,12 +1495,11 @@ LATER
 # LOCKSTEP-BEGIN verdict-grammar
 The verdict comment has these parts, in this order and nothing else:
 - Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <the full sha of the head you reviewed>`. An optional line 3 is exactly `reason: render-unavailable`, `reason: ticket-unreadable`, `reason: seat-unavailable` or `reason: frames-unlocatable`. When you were given a `reviewed-by:` line, it comes next, exactly as given.
-- `## Summary`, right after those lines. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a needs-work. Then name each row scored `departed`, `violated` or `undeterminable`, with its score. Then write each action the human must take, one per line, or `Nothing to do.` When `## Notes` holds later-round notes, one action line gives their count and asks the human to read them before the merge. Write no table. Use at most eight lines.
-- `## Decision record rows`, then a table headed `| Row | Score | Evidence |` and its `| --- | --- | --- |` line, with one row for every `D-n` row of the record at its first commit and at the head: a row the build deleted and a row it added are both scored. The Row cell's first token is the row's `D-n` id, and the Score cell's first word is one of `honored`, `violated`, `departed`, `undeterminable`. The section holds the table and blank lines only: per-row detail goes in the Evidence cell, anything else in `## Notes`. Other row kinds, such as `RS-n`, are not scored in this table.
-- Fold the rows table. Put the line `<details><summary><N> rows: <k> honored, <k> departed, <k> violated, <k> undeterminable</summary>` and a blank line before the table, and the line `</details>` after it. N is the number of rows in the table, and each k is the number of rows with that score. Keep the scores in that order and leave out a score with no rows. Always write `rows`. Never write `<details open>`. A verdict that folds the table has a `## Summary`, so every row that is not honored stays visible. A table without the fold also passes.
+- `## Summary`, right after those lines. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a needs-work. Then write each action the human must take, one per line, or `Nothing to do.` When `## Notes` holds later-round notes, one action line gives their count and asks the human to read them before the merge. Write no table. Use at most eight lines.
+- The verdict has no section for the decision record's rows, and no rows table.
 - `## Findings`, which runs to the next `## ` heading. Each finding starts with `- [blocker] B<n> ` or `- [note] N<n> `, and its continuation lines are indented two or more spaces. Dismissed and suppressed findings are not listed. Each finding id appears once in the verdict. A section with no findings holds the single line `None.`. When `## Notes` holds resolved lines, it holds exactly `None open. <n> resolved, listed in ## Notes.` instead, where n is the number of resolved lines. The fold's summary repeats that count: the rule to state each fact once does not apply to it.
-- After its id and one space, a finding names its file:line and its defect: `- [blocker] B1 path:line — <defect>`. Its first continuation line is `Scenario: <input or state> → <wrong outcome>`. A finding that a dispatched reviewer raised names that reviewer in brackets before its file:line: `- [blocker] B1 [Reviewer] path:line — <defect>`. A finding you raise from a rule (a violated or undeterminable row, an untraced test-expectation change) names its rule, and its file:line only where it has one. No finding carries a confidence number.
-- `## Notes` (optional): free prose for the human, such as process notes or `revised after reading the build's account: <what changed>`. It also holds one line for each thing the review must show that is not a finding: a stale or wrong PR title or description, a break that only the ticket text accepts, and a test-intent exemption. In a later review, it also holds one later-round note for each new `[note]` on a line unchanged since the last reviewed head, in the form `- later-round note: <file:line> — <defect>`. Nothing in it counts toward the verdict.
+- After its id and one space, a finding names its file:line and its defect: `- [blocker] B1 path:line — <defect>`. Its first continuation line is `Scenario: <input or state> → <wrong outcome>`. A finding that a dispatched reviewer raised names that reviewer in brackets before its file:line: `- [blocker] B1 [Reviewer] path:line — <defect>`. A finding you raise from a rule (a pause-and-ask row the build decided, an untraced test-expectation change) names its rule, and its file:line only where it has one. No finding carries a confidence number.
+- `## Notes` (optional): free prose for the human, such as process notes or `revised after reading the build's account: <what changed>`. It also holds one line for each thing the review must show that is not a finding, such as a stale or wrong PR title or description. It holds the review's judgment lines, one per line: `- departed: D-n — <what changed> — decided by <who> (<provenance>)` for each record row the build edited, added or deleted; `- decided: <file:line> — <the behavior> — <where it was decided>` for each finding a decided behavior took out, and for each test-intent exemption; `- dropped: <file:line> — <the finding> — <what disproved it>` for each pass-1 or blind finding the review disproved. A finding with no file:line takes its marked id in that slot: `blind <id>` or `pass-1 <id>`. In a later review, it also holds one later-round note for each new `[note]` on a line unchanged since the last reviewed head, in the form `- later-round note: <file:line> — <defect>`. Nothing in it counts toward the verdict.
 - In a later review, `## Notes` also holds the resolved fold, after the prose notes and before the knowledge-base block. The fold is the line `<details><summary><n> resolved</summary>`, a blank line, one resolved line for each resolved finding, then the line `</details>`. n is the number of resolved lines. A resolved line is exactly `- resolved: <file:line> — <defect> — <how>`. `<how>` is `fixed`, `rebuttal accepted: <why>` or `ticket edited`. For a finding that had no file:line, the slot holds the rule or row id the finding named. The line carries no finding id and no sha. A verdict with no resolved line has no fold. A verdict with a resolved line always has the fold. The fold has no `###` heading, and the style rules on `###` sub-headings and on leaving out a topic do not apply to it. A resolved line is not a finding, does not gate and needs no Summary action line.
 - `## Summary` and `## Notes` carry no over-engineering observation that `## Findings` does not list as a finding. Write each relevant one as a `[note]` in `## Findings`, and leave out the rest. The `lane vs blind:` line is exempt.
 
@@ -1504,7 +1507,7 @@ The verdict comment has these parts, in this order and nothing else:
 
 Every finding is relevant: something in the diff that a distinguished engineer who knew of it would definitely address before merge. A `[blocker]` and a `[note]` both make the verdict `needs-work`. The tag names the kind of problem. The PR title and description are not the diff: a stale or wrong one is never a finding and never makes a verdict `needs-work`.
 
-`verdict: approve` means mergeable as-is: every record row is scored, none is `violated` or `undeterminable`, and there is no finding and no `reason:` line. `verdict: needs-work` carries at least one finding, `[blocker]` or `[note]`, a `violated` or `undeterminable` row, or a `reason:` line; under that line the rows need not be scored, and the findings may be `None.` or the `None open.` line.
+`verdict: approve` means mergeable as-is: there is no finding and no `reason:` line. `verdict: needs-work` carries at least one finding, `[blocker]` or `[note]`, or a `reason:` line; under that line the findings may be `None.` or the `None open.` line.
 # LOCKSTEP-END verdict-grammar
 GRAMMAR
   # stated once here and once in review/SKILL.md step 8
@@ -1522,14 +1525,6 @@ Write one instruction per sentence. Use the active voice.
 Do not use idioms, hedges or semicolon chains.
 Use the same word for the same thing every time.
 State each fact once. Do not repeat a fact from one section in another.
-In the rows table:
-- Keep each Evidence cell to one or two sentences.
-- Start the Evidence cell with the file:line or the test id. Then say what it shows.
-- Start the Evidence cell of a departed row with `Decided by <who> (<provenance>).` Then give the commit of the edit and the new resolution.
-- If the edit of a departed row names no decider, start its Evidence cell with `No decider named.`
-- Start the Evidence cell of a row that the build added with `Added by the build, <provenance>.`
-- Start the Evidence cell of a row that the build deleted with `Deleted by the build.` Then name who decided.
-- Put longer detail in `## Notes`.
 In `## Findings`:
 - Put blockers first and notes after them.
 - Give the defect in the first sentence of each finding.
@@ -1539,19 +1534,19 @@ In `## Findings`:
 - When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.` A unit that the ticket or a record row requires is not new mechanism: the line names it and cites that requirement.
 - Write a note in at most four lines, its Fix line included.
 In `## Notes`:
-- Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the resolved lines and the two lines of their fold.
+- Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the departed, decided, dropped and resolved lines and the two lines of the resolved fold.
 - Write an inventory, such as the mutation run, as a list.
 - Put the knowledge-base block last.
 - Do not write a sub-heading that has nothing under it.
-- Leave out a topic that changed no score or finding.
-- Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the resolved lines and the two lines of their fold.
-A limit never removes a row, a finding or a knowledge-base proposal. If they do not fit, shorten the wording.
+- Leave out a topic that changed no finding.
+- Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the departed, decided and dropped lines, the resolved lines and the two lines of their fold.
+A limit never removes a finding, a departed, decided or dropped line, or a knowledge-base proposal. If they do not fit, shorten the wording.
 # LOCKSTEP-END verdict-style
 STYLE
-  if [ -n "${4:-}" ]; then
+  if [ -n "${5:-}" ]; then
     echo; echo "## Your previous verdict did not bind"
     echo "The previous review's draft, joined with the blind review's, does not support its own verdict line. The scheduler rejected it before posting, so the PR carries no comment and no status for it, and spawned you in its place. Review the head yourself. Write a new draft in the grammar above. The rejected draft broke these rules:"
-    sed 's/^/- /' "$4"
+    sed 's/^/- /' "$5"
   fi
   echo; echo "## Scheduler input (deleted or skipped tests, deleted or renamed paths still named at the head, changed test or snapshot expectations, config edits, review-policy edits, the build's permission denials, and the untracked files archived after it)"; cat "$2"
 }
@@ -1581,7 +1576,7 @@ review_allowlist() { # row F20: Agent is for the design-fidelity reviewer alone
   printf '%s' "$allow"
 }
 # -- the blind sessions of a review round: pass 1 (pass-1-review.md beside this file), whose findings the review session
-# is given, and the plain review (plain-review.md), whose draft the scheduler joins with the review session's into one
+# is given, and the plain review (plain-review.md), whose draft the review session judges and the scheduler joins with its own into one
 # verdict and posts. Their parts are tools/plain-review.sh's alone; the review skills compose the same ones --
 plain_disallowed() { # plain_disallowed <lane scratch>
   local wt; wt="$(cd "$WT" 2>/dev/null && pwd -P)" || wt="$WT"
@@ -1914,13 +1909,12 @@ verdict() { # verdict <start-iso> <end-iso> -> prints approve|needs-work and sav
   cut -f1 "$STATE/verdict.tsv"
 }
 # -- the verdict check: a bound verdict counts only when its own body backs it, under the grammar the review
-# prompt states. The record is read at the head as well as at FIRST, so a row the build added or deleted is owed a score --
+# prompt states. A head that deleted its record has nothing the review read the departures from, so it is uncheckable --
 verdict_check() { # verdict_check <attempt> -> verdict-check.sh's exit: 0 backed · 1 breaks a rule (the rules in $STATE/verdict-check-<attempt>.txt) · 2 uncheckable
-  local hr="$STATE/record-head-$1.md" fr="$STATE/record-first.md"
-  record_at_first > "$fr" || rm -f "$fr"   # a record that cannot be read is a missing file: the checker refuses, never passes
-  git -C "$WT" show "$HEAD_SHA:$RECORD_REL" > "$hr" 2>/dev/null || rm -f "$hr"
+  git -C "$WT" cat-file -e "$HEAD_SHA:$RECORD_REL" 2>/dev/null \
+    || { echo "no decision record at $HEAD_SHA:$RECORD_REL" > "$STATE/verdict-check-$1.txt"; return 2; }
   cp "$STATE/verdict-body.md" "$STATE/verdict-body-$1.md" || return 2
-  bash "$TOOLS/verdict-check.sh" "$STATE/verdict-body-$1.md" "$hr" "$fr" > "$STATE/verdict-check-$1.txt" 2>&1
+  bash "$TOOLS/verdict-check.sh" "$STATE/verdict-body-$1.md" > "$STATE/verdict-check-$1.txt" 2>&1
 }
 joined_post() { # joined_post <attempt> <round start, ISO>: joins the lane draft with the plain one, checks the result and posts it once; 1 a miss, in JOINED_MISS
   local j="$STATE/joined-verdict-$1.md" t="$STATE/telemetry-$1.json" p="" err chg=()
@@ -1941,7 +1935,7 @@ joined_post() { # joined_post <attempt> <round start, ISO>: joins the lane draft
   verdict_check "$1"; case $? in
     0) : ;;
     1) JOINED_MISS="the joined verdict breaks the verdict grammar: $(paste -sd ';' "$STATE/verdict-check-$1.txt" | sed 's/;/; /g' | cut -c1-600)"; REJECTED="$STATE/verdict-check-$1.txt"; return 1 ;;
-    *) terminal verdict-uncheckable "the joined verdict could not be checked against the record ($(tr '\n' ' ' < "$STATE/verdict-check-$1.txt" | cut -c1-300)) — a check that cannot run is not one that passed; nothing posted" ;;
+    *) terminal verdict-uncheckable "the joined verdict could not be checked ($(tr '\n' ' ' < "$STATE/verdict-check-$1.txt" | cut -c1-300)) — a check that cannot run is not one that passed; nothing posted" ;;
   esac
   err="$("$GH" pr comment "$PR" --body-file "$j" 2>&1 >/dev/null)" || { JOINED_MISS="the joined verdict could not be posted on PR #$PR: $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-200)"; return 1; }
   say "verdict: the joined verdict is posted on PR #$PR"
@@ -2516,13 +2510,11 @@ while :; do
     miss=""; after="$(remote_head)" || terminal env-remote-unreadable "cannot read origin/$BRANCH before the review; --resume"
     [ "$after" = "$HEAD_SHA" ] || { miss="the head moved during the checks ($HEAD_SHA -> $after). The checks run again on the new head before a review"; NEED_CHECKS=1; }
     if [ -z "$miss" ]; then
-      # the record at FIRST, where the review's own draft check reads it (the head's is in the worktree it reviews)
-      [ -z "$SCRATCH" ] || record_at_first > "$SCRATCH/record-at-first.md" || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL for the review"
       LANE_DRAFT="$SCRATCH/verdict-draft-$RA.md"
-      PLAIN_OK=0; PLAIN_WHY=""
+      PLAIN_OK=0; PLAIN_WHY=""; blind=""
       start="$(now)"; later_review "$RA"; blind_status plain "$RA" not-started
-      # pass 1 and the plain session run side by side; the review session starts only on pass 1's findings. A pass 1
-      # that leaves none is a review miss: the plain session is still collected and priced, and its draft unused
+      # pass 1 and the plain session run side by side; the review session starts on both drafts, and on pass 1's alone when
+      # the plain one is missing. A pass 1 that leaves none is a review miss: the plain session is still collected and priced
       if ! blind_inputs "$RA"; then miss="pass 1 did not start: $BLIND_WHY"
       elif ! blind_start pass1 "$RA" "$PASS1_PROMPT_FILE"; then miss="pass 1 did not start: $BLIND_WHY"
       else
@@ -2530,16 +2522,16 @@ while :; do
         blind_start plain "$RA" "$PLAIN_PROMPT_FILE" && PLAIN_PID="$BLIND_PID" || { PLAIN_WHY="$BLIND_WHY"; say "plain review: not started — $PLAIN_WHY"; }
         blind_collect pass1 "$RA" "$PASS1_PID" || miss="$BLIND_WHY"; PASS1_PID=""
       fi
+      if [ -n "$PLAIN_PID" ]; then
+        if blind_collect plain "$RA" "$PLAIN_PID"; then PLAIN_OK=1; blind="$STATE/plain-verdict-$RA.md"; else PLAIN_WHY="$BLIND_WHY"; say "plain review: $PLAIN_WHY"; fi
+        PLAIN_PID=""
+      fi
       if [ -z "$miss" ]; then
         servers_check   # here, after pass 1, because the review session is what renders against the servers
-        review_prompt "$PR" "$INPUT" "$STATE/pass1-verdict-$RA.md" "$REJECTED" > "$STATE/review-$RA.prompt"
+        review_prompt "$PR" "$INPUT" "$STATE/pass1-verdict-$RA.md" "$blind" "$REJECTED" > "$STATE/review-$RA.prompt"
         date +%s > "$STATE/review-$RA.start"
         spawn review "$REVIEW_MODEL" "$RA" "$(review_allowlist)" 300 "$STATE/review-$RA.prompt"; rrc=$?
         date +%s > "$STATE/review-$RA.end"
-      fi
-      if [ -n "$PLAIN_PID" ]; then
-        if blind_collect plain "$RA" "$PLAIN_PID"; then PLAIN_OK=1; else PLAIN_WHY="$BLIND_WHY"; say "plain review: $PLAIN_WHY"; fi
-        PLAIN_PID=""
       fi
       end="$(now)"
     fi
@@ -2568,7 +2560,7 @@ while :; do
             VERDICT=""; REJECTED="$STATE/verdict-check-$RA.txt"
           elif [ "$vcrc" -ne 0 ]; then
             VERDICT=""
-            terminal verdict-uncheckable "the verdict at ${vurl:-(no URL)} could not be checked against the record ($(tr '\n' ' ' < "$STATE/verdict-check-$RA.txt" | cut -c1-300)) — a check that cannot run is not one that passed; no status posted"
+            terminal verdict-uncheckable "the verdict at ${vurl:-(no URL)} could not be checked ($(tr '\n' ' ' < "$STATE/verdict-check-$RA.txt" | cut -c1-300)) — a check that cannot run is not one that passed; no status posted"
           fi
         fi
       fi

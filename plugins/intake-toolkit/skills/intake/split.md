@@ -243,7 +243,7 @@ On a no, record what they decided and stop (Stops and restarts in `SKILL.md`).
 Every slice body is a focused, self-contained spec, not a copy of the parent, and carries:
 
 - the `Part of #<issue>` anchor (the restart search keys on it);
-- its acceptance criteria **verbatim**, `AC-n` IDs intact — the tracker body is the scope gate's
+- its acceptance criteria **verbatim**, `AC-n` IDs intact — the tracker body is the lane review's
   only channel;
 - its `PM-n` items verbatim under `## Post-merge checks`, never among the ACs;
 - with a brief: the reconciled quarantine table (all three tags) and the operator's guardrails;

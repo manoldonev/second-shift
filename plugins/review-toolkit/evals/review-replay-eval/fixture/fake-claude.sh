@@ -40,9 +40,9 @@ elif has "You run pass 2"; then
   by="$(sed -n "s/^Your \`reviewed-by:\` line is exactly '\(.*\)'\.\$/\1/p" <<<"$p" | head -n 1)"
   head="$(git rev-parse HEAD)"
   if has "discount"; then
-    printf 'verdict: needs-work\nreviewed: %s\n%s\n\n## Summary\nNot mergeable yet.\nFix B1.\n\n## Decision record rows\n| Row | Score | Evidence |\n| --- | --- | --- |\n| D-1 | honored | src/cart.js:1 takes a flat amount. |\n\n## Findings\n%s\n' "$head" "$by" "$defect" > "$draft"
+    printf 'verdict: needs-work\nreviewed: %s\n%s\n\n## Summary\nNot mergeable yet.\nFix B1.\n\n## Findings\n%s\n' "$head" "$by" "$defect" > "$draft"
   else
-    printf 'verdict: approve\nreviewed: %s\n%s\n\n## Summary\nMergeable as it is.\n\n## Decision record rows\n| Row | Score | Evidence |\n| --- | --- | --- |\n\n## Findings\nNone.\n' "$head" "$by" > "$draft"
+    printf 'verdict: approve\nreviewed: %s\n%s\n\n## Summary\nMergeable as it is.\n\n## Findings\nNone.\n' "$head" "$by" > "$draft"
   fi
   reply "The draft is at $draft."
 else

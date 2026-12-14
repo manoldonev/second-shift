@@ -35,7 +35,7 @@ grep -q 'AskUserQuestion' "$FAKE_GH/args-1.txt" && ! grep -q 'editJiraIssue' "$F
   && ok "(a) the review prompt runs no review-lead, declares no panel and stages no Workflow" || bad "(a) the review prompt still hands the review to review-lead or its panel"
 P1="$FAKE_GH/pass1-prompt-1.txt"
 grep -qF 'The diff is origin/main...HEAD, not the remote default branch.' "$FAKE_GH/prompt-2.txt" \
-  && grep -qxF "Review the diff for completeness. Check every acceptance criterion of the ticket against the diff. An acceptance criterion that the diff does not implement is a finding. An acceptance criterion with no test that proves it is a completeness finding, not a test-coverage problem, so it can be a \`[blocker]\`." "$P1" \
+  && grep -qxF "Review the diff for completeness. Check every acceptance criterion of the ticket against the diff. An acceptance criterion that the diff does not implement is a finding. An acceptance criterion with no test that proves it is a completeness finding, not a test-coverage problem, so it can be a \`[blocker]\`. An item under the ticket's \`## Post-merge checks\` heading is checked after the merge: it gets no finding." "$P1" \
   && grep -qF 'Review the diff for correctness. For each unit that the diff changes, read its callers and its consumers.' "$P1" && grep -qF 'When the change adds a rule over stored data, read the data that the rule meets.' "$P1" \
   && grep -qF 'Walk every path through the change' "$P1" && grep -qF 'Report each problem as a finding with its file:line and a concrete scenario' "$P1" \
   && grep -qF "A maintainability, test-coverage or repo-convention problem is a \`[note]\` only, never a \`[blocker]\`." "$P1" \
@@ -44,23 +44,23 @@ grep -qxF "Read it with exactly 'gh issue view 42 --json title,body,comments', a
   && ok "(a) the review reads the ticket itself, and an unreadable ticket is line 3 reason: ticket-unreadable" || bad "(a) the ticket read is missing from the review prompt"
 grep -q 'Its risk is also required performance work: the review states the worst-case bound\.' "$FAKE_GH/prompt-2.txt" \
   && grep -qF 'A bound that breaks an existing caller or existing data is a [blocker] under the severity rule of pass 1.' "$FAKE_GH/prompt-2.txt" \
-  && grep -qF "Any other bound is a [blocker] when it breaks what the row decided." "$FAKE_GH/prompt-2.txt" \
+  && grep -qF "A bound within the risk that a user-answered or ticket-sourced row accepts is one '- decided:' line in '## Notes' that quotes the row." "$FAKE_GH/prompt-2.txt" \
   && grep -qF "Otherwise it is a [note] when it is relevant, and one line in '## Notes' when it is not." "$FAKE_GH/prompt-2.txt" \
   && ! grep -q 'neither a dispatch nor a decline' "$FAKE_GH/prompt-2.txt" \
-  && ok "(a) a row's cost risk is a bound the session states: a break of a caller or data blocks, any other bound blocks when it breaks the row, else is a relevant note or a Notes line" || bad "(a) the record-named risk rule is missing, lets a row excuse a break, or still asks for a dispatch"
+  && ok "(a) a row's cost risk is a bound the session states: a break of a caller or data blocks, a bound an answered row accepts is a decided line, else a relevant note or a Notes line" || bad "(a) the record-named risk rule is missing, lets a row excuse a break, or still asks for a dispatch"
 P2="$FAKE_GH/prompt-2.txt"
 pline() { grep -nF -- "$1" "$P2" | head -n 1 | cut -d: -f1; }
-l_p1=$(pline '## Pass 1 findings'); l_p2=$(pline '## Pass 2: the decision record'); l_acct=$(pline "## The build's account")
+l_p1=$(pline '## Pass 1 findings'); l_p2=$(pline '## Pass 2: judge the findings, then read the decision record'); l_acct=$(pline "## The build's account")
 l_rec=$(pline 'docs/plans/main-42-decisions.md'); l_grounds=$(pline "A dismissed or suppressed finding is never listed.")
 l_last=$(pline "Read the build's own account last, after pass 2.")
 [ -n "$l_p1" ] && [ -n "$l_p2" ] && [ -n "$l_rec" ] && [ "$l_p1" -lt "$l_p2" ] && [ "$l_p2" -lt "$l_rec" ] \
   && ok "(a) the review prompt names the record path only after the pass-2 marker" || bad "(a) record path at line ${l_rec:-none}, pass 1 at ${l_p1:-none}, pass 2 at ${l_p2:-none}"
 p2_first=$(head -n 1 "$P2")
 [ -n "$p2_first" ] && ! grep -qi 'record' <<<"$p2_first" && ok "(a) the review prompt's first line names no decision record" || bad "(a) first line: $p2_first"
-grep -qF "A finding that shows existing data or an existing caller breaking under the change is a \`[blocker]\`. The ticket's scope list or parity with an older version never removes it or makes it a note." "$P1" \
+grep -qF "A finding that shows existing data, an existing caller or a security boundary breaking under the change is a \`[blocker]\`. The ticket's scope list, parity with an older version or the ticket's own acceptance of the break never removes it or makes it a note." "$P1" \
   && grep -qF "Every reported finding makes the verdict \`needs-work\`, a \`[note]\` the same as a \`[blocker]\`." "$P1" \
-  && grep -qF "A \`user-delegated\` or \`codebase-derived\` row never accepts a break. The Evidence cell of the accepting row quotes the acceptance." "$P2" \
-  && grep -qF 'A record row never removes, dismisses or downgrades a pass-1 finding.' "$P2" && ! grep -q 'user-delegated\|record row' "$P1" \
+  && grep -qF "A break of existing data, an existing caller or a security boundary is a \`[blocker]\`, whatever the ticket or a row says." "$P2" \
+  && grep -qF 'A record row never removes, dismisses or downgrades a finding.' "$P2" && ! grep -q 'user-delegated\|record row' "$P1" \
   && ok "(a) pass 1 carries the relevance and severity rules, and pass 2 the record-row half of the break rule and the two-pass rule" || bad "(a) the relevance, severity or two-pass rule is missing, or a record-row rule reached pass 1"
 l1() { grep -nF -- "$1" "$P1" | head -n 1 | cut -d: -f1; }
 l_corr=$(l1 'Quote any other prescribing decision in the finding.'); l_notes=$(l1 'End with the notes pass.')
@@ -151,8 +151,8 @@ fixture b3; printf 'build-pr\nreview-needs-work-mixed\nbuild-push-only\nreview-a
 run_case "$d"; expect approved "(b3) a mixed needs-work binds, fix, approve"
 grep -qF -- '- [blocker] B1 src/a.ts:3 — mixed blocker' "$FAKE_GH/prompt-3.txt" && grep -qxF -- '  Scenario: a 409 → the worker never exits' "$FAKE_GH/prompt-3.txt" && grep -qF -- '- [note] N1 src/a.ts:9 — mixed note' "$FAKE_GH/prompt-3.txt" \
   && ok "(b3) both finding lines, the blocker's scenario included, reach the round-2 build" || bad "(b3) a finding line is missing from prompt-3"
-grep -qF 'fix each finding, [blocker] or [note], or rebut it' "$FAKE_GH/prompt-3.txt" && grep -qF 'violated or undeterminable' "$FAKE_GH/prompt-3.txt" \
-  && ok "(b3) the build is ordered to fix or rebut every finding, a note included, and fix each bad row" || bad "(b3) the round-2 prompt does not order every finding addressed"
+grep -qF 'fix each finding, [blocker] or [note], or rebut it' "$FAKE_GH/prompt-3.txt" && ! grep -qF 'violated or undeterminable' "$FAKE_GH/prompt-3.txt" \
+  && ok "(b3) the build is ordered to fix or rebut every finding, a note included, and no scored row" || bad "(b3) the round-2 prompt does not order every finding addressed, or still names a scored row"
 ! grep -qF 'requires nothing' "$FAKE_GH/prompt-3.txt" && ok "(b3) no note is named optional" || bad "(b3) the round-2 prompt still frees the notes"
 grep -qF "Its first line is exactly \`build: reply\`, alone on that line." "$FAKE_GH/prompt-3.txt" \
   && grep -qxF "Here the bot is off: post each reply with 'gh pr comment <pr> --body-file <a file you wrote with Write>'." "$FAKE_GH/prompt-3.txt" \
