@@ -184,6 +184,8 @@ Cover each of these, or state why it does not apply. `## Domain coverage` adds r
 - **Parallel paths:** the same change on each sibling entity, on a copy, and in the other repo.
 - **New indexes:** confirm they exist, and with the database's query plan that the query they were added for uses them.
 
+**Find the blockers before you write the plan.** For each use, walk the happy path once with reads only, as far as it goes without a write: open the page, and let it load the price, the preview or the check that the app computes on its own. For each scenario, also find the state it needs, such as a record, a booking or an expired item, in the test organization. A scenario is blocked when the environment stops it: a setting, a policy or a limit, in the app or in an upstream system, or a state that does not exist. A blocker is not a result. Give each one an unblock (section 5, "A blocker is not a reason to skip").
+
 ## 4. Show the test plan and wait for a yes
 
 **Ask for the organization and the recipients first.** An interactive session asks once, in one dialog before the plan, for each of these that neither the prompt nor `qa-context.md` gives: the test organization, or that the app has no organizations, and the addresses that may get a message. Leave out the addresses when no scenario makes the app send a message. The answer counts as text that the operator typed in the prompt.
@@ -307,6 +309,7 @@ The same port on another host is another server. Without this proof, the scenari
 - **A state that no code path of the app writes** runs on the throwaway database. When the repo's tests use no in-memory database, the scenario goes under "Not run live".
 - **Read back from the source of truth, not from the route under test.** Use the `## Read-back` `Command:` with read expressions only. With no such command, or when it fails, read through the database connection of the in-process boot, with read operations only, after the same-database check. Read a second app's records and files through the read-only connection. When none of these can be used, read through another route, name that route, and state what it hides.
 - **Every refusal also checks that the stored record did not change,** its last-modified time included.
+- **A blocker is not a reason to skip.** When the environment stops a scenario (section 3, "Find the blockers"), first find an unblock that these rules allow: a test row through the app or in the upstream system (section 6), an upstream value that the run records, changes and restores (section 6), a temporary edit (above), or the throwaway database. When one exists, the plan names it and its effect on real data. When the blocker shows only during the run, change the plan and ask `Start?` again (section 4) before the next scenario. Never move the scenario to "Not run live" in its place. A scenario goes under "Not run live" only when no allowed unblock exists, or the operator refused it. Its entry names the blocker, and the unblock that was refused or why none applies. A blocker that a customer can meet, such as a setting that makes a feature impossible to use, is also a finding (section 7), whether or not the unblock ran.
 - A scenario that cannot run live is never skipped silently: name the spec that covers it, or report that nothing does.
 - Do not write "not verified" for something the access at hand can verify. Verify it.
 - **With a local stub:** a scenario whose expected result is the behavior the stub replaced goes under "Not run live", for example scope enforcement when the scopes are stubbed. Every other scenario runs and counts.
@@ -324,6 +327,8 @@ The same port on another host is another server. Without this proof, the scenari
 ## 7. Report
 
 In the chat: the `qa-context:` line first, then the result in one line, then tables in which every result cell carries evidence (codes, field names, observed values). A defect in this PR gets the exact repro, the expected result and the actual result. Do not fix it unless the request said to.
+
+The result line counts every scenario of the plan, those that did not run included: how many passed, how many failed, and how many did not run live. Never count only the scenarios that ran.
 
 When scenarios ran with a local stub, the chat report also has:
 
@@ -366,7 +371,7 @@ verified-by: second-shift shakedown (v<release>)
 
 Run against <checkout or target> at `<sha>` <plus a local stub, where it applies> (<SHA not verified | not under test>, where it applies), through <channels>, on <environment>. <With a stub in any checkout the run used: one sentence that names the stubbed files and what the stub bypassed.> <With a fake service: one sentence that names each replaced service.> <How stored values were read back.>
 
-**Result: <n> of <n> scenarios pass. <No defect found in this PR. | Defects: …>**
+**Result: <n> of <n> planned scenarios pass<, <n> not run live>. <No defect found in this PR. | Defects: …>**
 
 ### Reaches a customer
 <only with such a finding: what the customer sees or pays, the cause, the app that owns it, and the ticket, the searches that found none, or "tracker not searched">
