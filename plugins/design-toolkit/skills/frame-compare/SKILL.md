@@ -177,7 +177,7 @@ In the chat. Post nothing here: the crop comment of section 7 posts only after t
 
 1. **Readiness:** one line per item of section 1, the seat included.
 2. **Preflight:** every item the PR preflight says to name in preflight, for example the listeners it left out, each URL that does not count or does not answer, a partial file list, each value found in the repo with its file, each missing pointer path, each absent or refused variable, a served-code check it could not make, and each changed `qa-context.md`, pointed file, doc, skill or script with the version used, the change it did not use included. Without review-toolkit, say so here.
-3. **Head:** for each picked checkout or target, the SHA tested and how the session confirmed that the server serves it, or `SHA not verified` for a target that maps to no checkout. For code-only, why, and the command that fixes the app. What the preflight puts under "Not run live" or the run conditions goes here, and each node it affects is code-only in the node table.
+3. **Head:** the `headRefOid` of the preflight's step 1, at which the code was read (section 3), on every path, code-only included. Then, for each picked checkout or target, the SHA tested and how the session confirmed that the server serves it, or `SHA not verified` for a target that maps to no checkout. For code-only, why, and the command that fixes the app. What the preflight puts under "Not run live" or the run conditions goes here, and each node it affects is code-only in the node table.
 4. **Widths:** each class, its width and where the width came from (section 4), and whether the overlay ran or the page refused to be framed.
 5. **Nodes:**
 
@@ -215,7 +215,7 @@ A request to post in the free text does not replace the question.
 
 **The data check.** Both crops are screen captures, so anything drawn over the region is in the file. Open each crop you would attach, frame and page alike. Hold back a crop that shows a credential, a token, a real person's name or avatar, a notification banner, or a real person's or customer's data. A Figma collaborator's cursor label or comment pin is a real person's name. A placeholder name in a mock and the `## Test data` of `qa-context.md` are allowed. A held-back crop does not hold back the other side of its pair. The comment's text is not checked.
 
-**The head.** Just before the question, read the PR's head again: `gh pr view <PR URL> --json headRefOid`. The PR has moved when it differs from the last SHA the report names.
+**The head.** Just before the question, read the PR's head again: `gh pr view <PR URL> --json headRefOid`. The PR has moved when it differs from the `headRefOid` the code was read at (report item 3), never from a checkout's or a server's SHA.
 
 **The question.** Ask with `AskUserQuestion`: one question with the options `yes` and `no`. It names the PR, says that the comment is public at once, names each held-back crop with its reason, and, when the PR moved, says `The PR has moved to <sha> since this comparison.` Only an explicit yes posts. A no, or a dialog that closes without an answer, posts nothing.
 
@@ -239,7 +239,7 @@ Rows: <the Differences rows this pair backs, by property>
 ![<node id> <width> px[ <state> #<n>] frame](./<frame crop file name>) ![<node id> <width> px[ <state> #<n>] page](./<page crop file name>)
 ```
 
-- **The SHA line.** One `Compared at <sha>` sentence for each picked checkout or target, which names it, puts the SHA in backticks and adds `plus a local stub` where it applies. A target that maps to no checkout reads `<target>: SHA not verified`. When the head moved during the run, give both SHAs and say that no page side was kept. When the PR moved after the comparison, add `The PR has moved to <sha> since this comparison.` The line still names the SHA tested.
+- **The SHA line.** It opens with `Code compared at <sha>`, the `headRefOid` the code was read at, in backticks, on every path, code-only included. Then one `Compared at <sha>` sentence for each picked checkout or target, which names it, puts the SHA in backticks and adds `plus a local stub` where it applies. A target that maps to no checkout reads `<target>: SHA not verified`. When the head moved during the run, give both SHAs and say that no page side was kept. When the PR moved after the comparison, add `The PR has moved to <sha> since this comparison.` The line still names the SHA tested.
 - **The table.** Every row of report item 7, with its State column.
 - **The pair sections.** One section for each distinct crop pair of a crop row, in report order. Each pair is attached once, however many rows it backs.
 - **A missing side.** Attach the side that exists. In place of the missing side's image, write its reason: the reason the report gives for that side, or `held back: <reason>`.
