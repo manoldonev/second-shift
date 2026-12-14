@@ -38,7 +38,10 @@ EOF
 chmod +x "$T/awkdead/awk"; OUT="$( cd "$d/main" && PATH="$T/awkdead:$PATH" bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect env-worktree "[pause] regions that cannot be read refuse the build"; [ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && ok "[pause] ...exit 2, and no session is spawned" || bad "[pause] rc=$RC calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
 fixture pa4; park_d2; printf 'build-pr-decide-parked\nreview-approve-d2\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect review-unbound "[pause] an approve that scores the build's own decision of the parked row honored never binds"
-grep -qF "user-delegated row under a pause-and-ask region not scored violated: D-2 honored" <<<"$OUT" && [ ! -s "$FAKE_GH/statuses" ] && ok "[pause] ...the miss names the rule, and no status is posted" || bad "[pause] miss: $(grep 'verdict grammar' <<<"$OUT" | head -n 1)"
+PAUSE_MISS="pause-and-ask row not scored violated: D-2 honored"
+grep -qF "$PAUSE_MISS" <<<"$OUT" && [ ! -s "$FAKE_GH/statuses" ] && ok "[pause] ...the miss names the rule, and no status is posted" || bad "[pause] miss: $(grep 'verdict grammar' <<<"$OUT" | head -n 1)"
+fixture pa4d; park_d2; printf 'build-pr-delete-parked\nreview-approve-d2\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect review-unbound "[pause] an approve that scores the parked row the build deleted honored never binds"
+grep -qF "$PAUSE_MISS" <<<"$OUT" && [ ! -s "$FAKE_GH/statuses" ] && ok "[pause] ...the miss names the rule, and no status is posted" || bad "[pause] miss: $(grep 'verdict grammar' <<<"$OUT" | head -n 1)"
 
 # Under github, writes: false withholds only the Atlassian write tools, so a handoff build still amends the ticket with gh.
 # Under jira, writes: false withholds every ticket write, and the edit becomes a request in the PR body.

@@ -191,6 +191,25 @@ else
   bad "(h) subset-of violation NOT caught"
 fi
 
+# ---- (h2) subset-of: a one-token literal is a subset of one --------------------------------
+d=$(tree h2)
+sh_block "$d/wide.sh"   enum superset "VALUE='a|b|c'"
+sh_block "$d/narrow.sh" enum subset   "VALUE='c'"
+rc=$(run "$d")
+[[ "$rc" -eq 0 ]] \
+  && ok "(h2) subset-of reads a one-token literal as a subset of one" \
+  || { bad "(h2) a one-token subset was rejected (rc=$rc)"; out | sed 's/^/      /' >&2; }
+d=$(tree h3)
+sh_block "$d/wide.sh"   enum superset "VALUE='a|b|c'"
+sh_block "$d/narrow.sh" enum subset   "VALUE='INVENTED'"
+rc=$(run "$d")
+if [[ "$rc" -ne 0 ]] && grep -q 'INVENTED' "$TMP/out"; then
+  ok "(h2) a one-token subset absent from the superset goes RED (rc=$rc)"
+else
+  bad "(h2) a one-token subset violation NOT caught"
+  out | sed 's/^/      /' >&2
+fi
+
 # ---- (i) the relation is DIRECTIONAL -----------------------------------------------------
 # Swapping which side claims `superset` must red on the same two files that pass in (g).
 # Without this, a relation token that was read but never acted on would still pass (g).
@@ -373,6 +392,38 @@ else
   bad "(s) an untracked copy was skipped"
   out | sed 's/^/      /' >&2
 fi
+
+# ---- (t) the pause tokens verdict-check.sh reads are held to ledger-lint.sh's enums ------------
+# Copies of the two real files: green as they are, and red on the anchor when a token is renamed in either.
+# The baseline skill rides along as the other site of ledger-lint.sh's receipt-versions block.
+pause_tree() {
+  local d; d=$(tree "$1")
+  cp "$ROOT/plugins/intake-toolkit/skills/plan-interview/tools/ledger-lint.sh" "$d/ledger-lint.sh"
+  cp "$ROOT/plugins/intake-toolkit/skills/interviewing-baseline/SKILL.md" "$d/interviewing-baseline.md"
+  cp "$ROOT/plugins/dev-pipeline/tools/verdict-check.sh" "$d/verdict-check.sh"
+  printf '%s' "$d"
+}
+d=$(pause_tree t)
+rc=$(run "$d")
+if [[ "$rc" -eq 0 ]] && grep -q 'PASS: pause-provenance (subset-of)' "$TMP/out" && grep -q 'PASS: pause-disposition (subset-of)' "$TMP/out"; then
+  ok "(t) the pause tokens of verdict-check.sh are subsets of ledger-lint.sh's enums"
+else
+  bad "(t) the pause anchors are missing or red on the real files (rc=$rc)"
+  out | sed 's/^/      /' >&2
+fi
+for m in ledger-lint.sh:deferred:pause-provenance ledger-lint.sh:user-answered:pause-provenance ledger-lint.sh:pause-and-ask:pause-disposition \
+         verdict-check.sh:deferred:pause-provenance verdict-check.sh:user-answered:pause-provenance verdict-check.sh:pause-and-ask:pause-disposition; do
+  IFS=: read -r f tok anchor <<<"$m"
+  d=$(pause_tree "t-$f-$tok")
+  sed "s/$tok/$tok-renamed/g" "$d/$f" > "$d/$f.tmp" && mv "$d/$f.tmp" "$d/$f"
+  rc=$(run "$d")
+  if [[ "$rc" -ne 0 ]] && grep -q "FAIL: $anchor (subset-of)" "$TMP/out"; then
+    ok "(t) renaming $tok in $f reds $anchor (rc=$rc)"
+  else
+    bad "(t) renaming $tok in $f did not red $anchor (rc=$rc)"
+    out | sed 's/^/      /' >&2
+  fi
+done
 
 echo "[lockstep-selftest] summary: $PASS passed, $FAIL failed"
 exit $FAIL

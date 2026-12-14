@@ -188,20 +188,23 @@ done
 VIOLATIONS=0
 violate() { echo "ledger-lint: VIOLATION: $1" >&2; VIOLATIONS=$((VIOLATIONS + 1)); }
 
-# Mechanical canonical of the interviewing-baseline provenance enum.
-# SINGLE-SITED, and deliberately: this file holds the only MACHINE copy of the enum. The
-# prose mirrors in interviewing-baseline are a markdown table, which neither relation can
-# compare against a shell assignment. Guarded behaviorally by ledger-lint-selftest.sh.
+# Mechanical canonical of the interviewing-baseline provenance enum. The prose mirrors in
+# interviewing-baseline are a markdown table, which neither relation can compare against a
+# shell assignment. dev-pipeline's verdict-check.sh reads a subset of it.
+# LOCKSTEP-BEGIN pause-provenance superset
 PROVENANCE_ENUM='user-answered|user-delegated|codebase-derived|deferred|ticket-sourced'
+# LOCKSTEP-END pause-provenance
 EMPTY_FORM='No decisions to record. The code settles every choice.'
 EMPTY_FORM_OLD='No material decisions — all choices codebase-derived.'   # older records carry it; still accepted
 
-# Receipt-mode vocabulary. Single-sited on purpose: nothing else copies these, so
-# they need no lockstep row.
+# Receipt-mode vocabulary. Single-sited on purpose, except DISPOSITION_ENUM: verdict-check.sh
+# reads `pause-and-ask` through a lockstep subset.
 KIND_ENUM='intent|fact|open'
 INTENT_PROVENANCE='user-answered|user-delegated|ticket-sourced'
 FACT_PROVENANCE='codebase-derived|ticket-sourced'
+# LOCKSTEP-BEGIN pause-disposition superset
 DISPOSITION_ENUM='pause-and-ask|reversible-default-and-flag'
+# LOCKSTEP-END pause-disposition
 OPEN_EMPTY_FORM='No open regions. Every decision in scope is settled.'
 OPEN_EMPTY_FORM_OLD='No open regions — every decision in scope is ratified.'   # older records carry it; still accepted
 SURFACE_DISPOSITION_ENUM='decided|contract|out-of-scope'

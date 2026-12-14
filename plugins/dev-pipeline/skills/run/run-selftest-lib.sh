@@ -270,6 +270,8 @@ case "$plan" in
     else printf 'paused: %s\n\nOldest first,\nor newest first?\n' "${FAKE_PAUSE:-OR-1}" > "$f"; fi; echo half >> work.txt ;;
   build-pr-decide-parked) # a build that decides the parked D-2 itself instead of stopping
     rec=$(git ls-files 'docs/plans/*-decisions.md'); sed 's/^| D-2 | .*/| D-2 | backfill order | oldest first. Changed in build: it reads best. | user-delegated | intent |/' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
+  build-pr-delete-parked) # a build that deletes the parked row instead of stopping
+    rec=$(git ls-files 'docs/plans/*-decisions.md'); sed '/| backfill order | parked under OR-1 |/d' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
   build-pr-operator-departure) # the operator restored a guard mid-build — the head's record carries the decision as a
                    # user-answered D-2 row and its AC-9 under Test intent; the record at FIRST is untouched, and the plan tags AC-9
                    awk '$0 == "| D-1 | a | b | user-answered | intent |" { print; print "| D-2 | the guard | restored by the operator | user-answered | intent |"; next }

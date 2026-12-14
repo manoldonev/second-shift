@@ -43,8 +43,9 @@
 # has no finding, no violated or undeterminable score and no reason line; a needs-work has a finding,
 # a violated or undeterminable score, or a reason line. Every `D-n` row of either record version — only unindented lines `| D-n |` — is
 # scored, except under a reason line. A row that was `deferred` at the first commit, citing an `OR-n`
-# its Open Regions table marks `pause-and-ask`, and is `user-delegated` at the head is scored
-# `violated` when it is scored: only the requester decides it.
+# its Open Regions table marks `pause-and-ask`, and whose head provenance is neither `deferred` nor
+# `user-answered`, a row deleted at the head included, is scored `violated` when it is scored: only
+# the requester decides it.
 #
 # Exit: 0 the body passes · 1 it breaks a rule (stdout: one line per failure, every one of them, each
 # starting with the rule's stable name) · 2 usage, or a file cannot be read (nothing is evaluated).
@@ -56,19 +57,27 @@ for f in "$@"; do
 done
 norec=0 ids="" asked=""
 [ $# -eq 1 ] && norec=1
+# The first token is the provenance of a parked row; a head row with either token is not yet the build's decision.
+# LOCKSTEP-BEGIN pause-provenance subset
+pause_clears='deferred|user-answered'
+# LOCKSTEP-END pause-provenance
+# LOCKSTEP-BEGIN pause-disposition subset
+pause_disposition='pause-and-ask'
+# LOCKSTEP-END pause-disposition
 [ "$norec" = 1 ] || ids="$(cat "$2" "$3" | tr -d '\r' | sed -n -E 's/^\|[[:space:]]*(D-[0-9]+)[[:space:]]*\|.*/\1/p' | sort -u -t- -k2,2n | tr '\n' ' ')" \
   || { echo "verdict-check: cannot read the record files — nothing evaluated" >&2; exit 2; }
 # shellcheck disable=SC2016  # an awk program, not shell
-[ "$norec" = 1 ] || asked="$(awk '
+[ "$norec" = 1 ] || asked="$(awk -v clears="$pause_clears" -v disposition="$pause_disposition" '
   { sub(/\r$/, ""); s = $0; gsub(/\\\|/, "\001", s) }
   s !~ /^\|[ \t]*(D|OR)-[0-9]+[ \t]*\|/ { next }
   { n = split(s, c, "|"); for (i = 2; i <= n; i++) gsub(/^[ \t]+|[ \t]+$/, "", c[i]) }
-  at == "first" && c[2] ~ /^OR-/ { if (c[4] == "pause-and-ask") ask[c[2]] = 1; next }
-  at == "first" { if (c[5] == "deferred") cites[c[2]] = c[4]; next }
+  BEGIN { nc = split(clears, cl, "|"); parked = cl[1]; for (i = 1; i <= nc; i++) clear[cl[i]] = 1 }
+  at == "first" && c[2] ~ /^OR-/ { if (c[4] == disposition) ask[c[2]] = 1; next }
+  at == "first" { if (c[5] == parked) cites[c[2]] = c[4]; next }
   c[2] ~ /^D-/ { head[c[2]] = c[5] }
   END {
     for (id in cites) {
-      if (head[id] != "user-delegated") continue
+      if ((id in head) && (head[id] in clear)) continue
       r = cites[id]
       while (match(r, /OR-[0-9]+/)) { if (substr(r, RSTART, RLENGTH) in ask) { print id; break }; r = substr(r, RSTART + RLENGTH) }
     }
@@ -154,7 +163,7 @@ sec == 2 {
   split(trim(cell[2]), w, /[ \t]+/)
   if (!(w[1] in score)) { fail("score not in the grammar", id ": " cut(trim(cell[2]))); next }
   tcount[w[1]]++
-  if ((id in ask) && w[1] != "violated") fail("user-delegated row under a pause-and-ask region not scored violated", id " " w[1])
+  if ((id in ask) && w[1] != "violated") fail("pause-and-ask row not scored violated", id " " w[1])
   if (w[1] == "violated" || w[1] == "undeterminable") badrows = badrows (badrows == "" ? "" : ", ") id " " w[1]
   if (w[1] != "honored") { nn++; notable[nn] = id }
   next

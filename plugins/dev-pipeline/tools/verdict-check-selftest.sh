@@ -5,8 +5,9 @@
 # head and at its first commit (round 1 names "needs-work with no finding", round 2 "Findings not in
 # the grammar"); each rule passes and fails; a [note] gates like a [blocker]; a needs-work with any of the four line-3 reasons passes; a row the build
 # deleted or added is still owed a score; a folded rows table passes only under a summary that counts it and
-# beside a ## Summary, and a bare table still passes; a user-delegated edit of a row parked under a pause-and-ask
-# region passes only scored violated; every failed rule is printed, not only the first; a record
+# beside a ## Summary, and a bare table still passes; a row parked under a pause-and-ask region whose head provenance
+# is neither deferred nor user-answered, or that the head deletes, passes only scored violated, over every head state,
+# both verdicts and both scores; every failed rule is printed, not only the first; a record
 # that cannot be read is exit 2. With the verdict file alone, a review-lead verdict in the lane format passes and a
 # rows section, a review-lead section of the old report or an approve with a finding fails. In both modes a Summary
 # over 8 lines, Notes of 150 words, a note over 4 lines and the none contributions line fail, and each limit passes; later-round
@@ -213,19 +214,35 @@ check line2 "$(body approve "$HEAD_ROWS" 'None.' | sed "2s/.*/reviewed: ${SHA:0:
 fails_with "(f19) line 2 names a short sha" "line 2 is not a reviewed line"
 
 # ---- a row under a pause-and-ask region is the requester's alone ----
-ask_record() { # ask_record <D-2 provenance> <D-3 provenance>: D-2 cites the pause-and-ask OR-1, D-3 the reversible OR-2
-  printf '# record\n\n| ID | Decision | Resolution | Provenance | Kind |\n| --- | --- | --- | --- | --- |\n| D-1 | a | b | user-answered | intent |\n| D-2 | order (A \\| B) | parked under OR-1 | %s | open |\n| D-3 | window | parked under OR-2 | %s | open |\n\n## Open Regions\n\n| ID | Region | Disposition |\n| --- | --- | --- |\n| OR-1 | ordering | pause-and-ask |\n| OR-2 | retention | reversible-default-and-flag |\n' "$1" "$2"
+ask_record() { # ask_record <provenance of the row under the pause-and-ask OR-1, or deleted> <provenance of the row under the reversible OR-2>
+  printf '# record\n\n| ID | Decision | Resolution | Provenance | Kind |\n| --- | --- | --- | --- | --- |\n| D-1 | a | b | user-answered | intent |\n'
+  [ "$1" = deleted ] || printf '| D-2 | order (A \\| B) | parked under OR-1 | %s | open |\n' "$1"
+  printf '| D-3 | window | parked under OR-2 | %s | open |\n\n## Open Regions\n\n| ID | Region | Disposition |\n| --- | --- | --- |\n| OR-1 | ordering | pause-and-ask |\n| OR-2 | retention | reversible-default-and-flag |\n' "$2"
 }
 ask_record deferred deferred > "$T/ask-first.md"
-ask_record user-delegated user-delegated > "$T/ask-delegated.md"
-ask_record user-answered user-delegated > "$T/ask-answered.md"
-FIRSTREC="$T/ask-first.md" HEADREC="$T/ask-delegated.md" check ask-departed "$(body needs-work $'| D-1 | honored | x |\n| D-2 | departed | Decided by the build (user-delegated). |\n| D-3 | departed | y |' '- [blocker] B1 a thing')"
-fails_with "(pa1) a user-delegated edit under a pause-and-ask region scored departed is rejected" "user-delegated row under a pause-and-ask region not scored violated: D-2 departed"
-! has "D-3" && ok "(pa1) the same edit under a reversible-default region is not named" || bad "(pa1) out=$(tr '\n' '|' <<<"$OUT")"
-FIRSTREC="$T/ask-first.md" HEADREC="$T/ask-delegated.md" check ask-violated "$(body needs-work $'| D-1 | honored | x |\n| D-2 | violated | the build decided it |\n| D-3 | departed | y |' '- [blocker] B1 a thing')"
-passes "(pa2) the same edit scored violated passes"
-FIRSTREC="$T/ask-first.md" HEADREC="$T/ask-answered.md" check ask-answered "$(body needs-work $'| D-1 | honored | x |\n| D-2 | departed | Decided by the requester (user-answered). |\n| D-3 | departed | y |' '- [blocker] B1 a thing')"
-passes "(pa3) the requester's own answer under the region is a departure, not a violation"
+PAUSE_ROW="$(sed -n 's/^| \(D-[0-9]*\) | order .*/\1/p' "$T/ask-first.md")"
+PAUSE_RULE="pause-and-ask row not scored violated:"
+# every head state of the parked row × both verdicts × the row scored violated or departed; the row under OR-2 is
+# user-delegated at every head and scored departed, and is never named
+for prov in user-answered user-delegated codebase-derived deferred ticket-sourced deleted; do
+  ask_record "$prov" user-delegated > "$T/ask-head-$prov.md"
+  case "$prov" in deferred|user-answered) open=0 ;; *) open=1 ;; esac
+  [ "$prov" = deleted ] && state="deleted at the head" || state="$prov at the head"
+  for verdict in approve needs-work; do
+    [ "$verdict" = approve ] && finds='None.' || finds='- [blocker] B1 a thing'
+    for sc in violated departed; do
+      FIRSTREC="$T/ask-first.md" HEADREC="$T/ask-head-$prov.md" check "ask-$prov-$verdict-$sc" \
+        "$(body "$verdict" $'| D-1 | honored | x |\n| D-2 | '"$sc"$' | y |\n| D-3 | departed | z |' "$finds")"
+      want_line=""; [ "$open" = 1 ] && [ "$sc" = departed ] && want_line="$PAUSE_RULE $PAUSE_ROW departed"
+      want_rc=0; { [ -n "$want_line" ] || [ "$verdict $sc" = "approve violated" ]; } && want_rc=1
+      got_line="$(grep -F "$PAUSE_RULE" <<<"$OUT")"
+      [ -n "$want_line" ] && said="named" || said="silent"
+      [ -n "$PAUSE_ROW" ] && [ "$RC" -eq "$want_rc" ] && [ "$got_line" = "$want_line" ] \
+        && ok "(pa) the parked row $state, verdict $verdict scoring it $sc: exit $want_rc, pause rule $said" \
+        || bad "(pa) the parked row $state, verdict $verdict scoring it $sc: rc=$RC want $want_rc, pause line '$got_line' want '$want_line', out=$(tr '\n' '|' <<<"$OUT")"
+    done
+  done
+done
 
 # ---- the no-record mode: review-lead's report, the verdict file alone ----
 BYL='reviewed-by: second-shift review-lead (v9)'
