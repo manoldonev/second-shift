@@ -47,7 +47,7 @@ assemble the slices from them; never present the whole decomposition and invite 
 > ```
 >
 > An empty `DEV_PIPELINE_ROOT` means no dev-pipeline@second-shift record loads here: say so, naming
-> `MAIN_ROOT`, and do not run `find` (with an empty path it searches the working directory).
+> `MAIN_ROOT`, and do not run `find`.
 > Otherwise find its bot wrapper by name under it (`find "$DEV_PIPELINE_ROOT" -name gh-bot.sh |
 > head -1`); an empty result means no `gh-bot.sh` under that path: say so, naming the path. In
 > either case make no bot write: print each `$GH_BOT_SH` write (those below, and the sizing label
