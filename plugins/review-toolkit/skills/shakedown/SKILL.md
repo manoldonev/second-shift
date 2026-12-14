@@ -339,7 +339,7 @@ When scenarios ran with a local stub, the chat report also has:
 - Each edit in `.env` or `node_modules` that the session made or that the prompt names. The run cannot find another one.
 - As its last line, the stubbed files and what the operator does now: remove the stub, unless the session undid it, build again if the server runs a build, and restart the server. A server that still runs a removed stub passes the next preflight.
 
-Each finding states its origin, with the reason: this PR, older than this PR, or not established. A finding from this PR, or of an origin not established, goes in the result line's defects; mark the second "origin not established". A finding older than this PR goes under "Findings for later tickets". A finding that reaches a customer stays under "Reaches a customer", whatever its origin.
+Each finding states its origin, with the reason: this PR, older than this PR, or not established. A finding older than this PR, or one that the Roles check of section 3 calls a finding for later tickets, goes under "Findings for later tickets". Any other finding goes in the result line's defects; mark one of an origin not established "origin not established". A finding that reaches a customer stays under "Reaches a customer", whatever its origin.
 
 The chat report and the comment have "Not covered". One line names the categories of section 3 that do not apply, each with a short reason. Then one entry for each sub-check of a covered category that never became a scenario, with one reason. Each item of the plan's "What I won't test" appears here too. A planned scenario that did not run goes under "Not run live", not here.
 
