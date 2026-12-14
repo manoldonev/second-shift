@@ -28,7 +28,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-10 | Form of the ticket's acceptance criteria | The "Done when" bullets become an `## Acceptance Criteria` block, AC-1 to AC-4, with the same text. The implementability probe and the scope review read AC ids only under that heading. cited (convention): plugins/review-toolkit/agents/scope-completeness-reviewer.md:67. AC-2 drops the clause "except for the added Picked hosts block", because D-1 adds no hard rule. Departs from the ticket's "Done when" section. | user-answered | intent |
 | D-11 | Test intent for AC-1 to AC-4 | All four ACs are exempt. Each is checked from the diff and by the existing sweep. No new test can prove prose, and the repo forbids prose-presence tests. run: `grep -rln 'skills/shakedown/SKILL' scripts tools plugins --include='*.sh' --include='*.mjs' \| wc -l` → 0. | user-answered | intent |
 | D-12 | Wording of the migration line in the plan | The plan names each migration the PR adds in plain words, because the plan carries no code, file paths or route names. run: `git show main:plugins/review-toolkit/skills/shakedown/SKILL.md \| grep -c 'no code, file paths, route names'` → 1 | codebase-derived | fact |
-| D-13 | Order of the build | The build starts after the change that makes shakedown unblock a blocked scenario lands on main. That change edits the result line and the "Not run live" rule of the same file. run: `git log --oneline main..mdonev/shakedown-unblock-before-skip -- plugins/review-toolkit/skills/shakedown/SKILL.md \| wc -l` → 1 | codebase-derived | fact |
+| D-13 | Order of the build | The build runs on main before the unblock change lands, and the PR merges after it. The section 7 origin and "Not covered" paragraphs go after the local-stub list, just before "A finding that reaches a customer", because the unblock change inserts its paragraph directly after the first paragraph of section 7. run: `git merge-tree --write-tree HEAD origin/mdonev/shakedown-unblock-before-skip` → a tree id, no conflict. Departs from the ticket's order: build this after the change that makes shakedown unblock a blocked scenario lands. Changed in build: the operator queued the ticket while that change was still an open PR, and the edits merge with it cleanly. | user-delegated | intent |
 
 Options weighed:
 
@@ -43,6 +43,7 @@ Options weighed:
 - D-9: (a) back to 15 lines — the trimmed edits fit, keeps pressure against new text; (b) keep 20 — more room, less pressure. user-answered chose (a) because the larger amendments that needed the room were cut.
 - D-10: (a) add an AC block with the same text — the probe runs and the review scores each id; (b) keep "Done when" — no probe, positional scoring. user-answered chose (a).
 - D-11: (a) all four exempt — no new test, matches the no-prose-presence rule; (b) AC-4 holds on a test task — plan ceremony for a check CI runs anyway. user-answered chose (a).
+- D-13: (a) build now on main, place the section 7 paragraphs away from the unblock change's insertion, merge after it — the run finishes, and a merge-tree check shows no conflict; (b) stop until the unblock change lands — follows the ticket's order, and the queued run ends with no PR. the build chose (a) because the operator queued the run and the two changes merge with no conflict.
 
 ## Open Regions
 
