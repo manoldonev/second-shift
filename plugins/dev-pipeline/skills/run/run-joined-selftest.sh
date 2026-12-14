@@ -82,7 +82,7 @@ posted 1 > "$d/v1.md"
 
 # (j2d) the lane review drops the plain-only blocker with a dropped line: the approve stands and binds
 fixture j2d; printf 'build-pr\nreview-body\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-blocker-new\n' > "$FAKE_PLAIN_PLAN"
-FAKE_REVIEW_BODY=$'verdict: approve\nreviewed: HEAD\nreviewed-by: second-shift run\n\n## Summary\n\nMergeable as it is.\nNothing to do.\n\n## Findings\n\nNone.\n\n## Notes\n\n- dropped: src/other.ts:20 — a defect only plain saw — src/other.ts:18 returns early on an empty list' run_case "$d"
+FAKE_REVIEW_BODY=$'verdict: approve\nreviewed: HEAD\nreviewed-by: second-shift run\n\n## Summary\n\nMergeable as it is.\nNothing to do.\n\n## Findings\n\nNone.\n\n## Notes\n\n- dropped: src/other.ts:20 blind B1 — a defect only plain saw — src/other.ts:18 returns early on an empty list' run_case "$d"
 expect approved "(j2d) a plain-only blocker the lane review disproved"
 posted 1 > "$d/v1.md"
 [ "$(head -n 1 "$d/v1.md")" = "verdict: approve" ] && ! grep -q '\[blind\]' "$d/v1.md" && grep -q 'state=success' "$FAKE_GH/statuses" \

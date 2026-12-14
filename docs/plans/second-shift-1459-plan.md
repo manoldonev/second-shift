@@ -8,7 +8,7 @@
 
 ## 2. The join
 
-- [ ] 2.1 Test that a `- dropped:` or `- decided:` line keeps a blind finding out, by site or by `blind <id>`, that a blind blocker at a lane note tags it `[blind: blocker]`, and that the machine line is v6 (plugins/dev-pipeline/tools/verdict-join-selftest.sh)
+- [ ] 2.1 Test that a `- dropped:` or `- decided:` line keeps out only the blind finding it names as `blind <id>`, so an unjudged one beside a judged site still joins, that a blind blocker at a lane note tags it `[blind: blocker]`, and that the machine line is v6 (plugins/dev-pipeline/tools/verdict-join-selftest.sh)
 - [ ] 2.2 Read the session's judgments, tag the split site, drop the quoted-Notes rule, write v6 (plugins/dev-pipeline/tools/verdict-join.sh)
 
 ## 3. run.sh

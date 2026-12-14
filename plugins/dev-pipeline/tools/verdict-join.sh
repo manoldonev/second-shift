@@ -11,10 +11,11 @@
 # plain is missing. --ticket is accepted and read by nothing.
 #
 # The lane session judged the plain draft before it wrote its own: each plain finding it disproved has a
-# `- dropped: <site> — <the finding> — <what disproved it>` line in the lane's `## Notes`, and each it found decided by
-# the ticket, a design frame or a human-decided record row a `- decided: <site> — <the behavior> — <where>` line. A
-# plain finding within 3 lines of such a line's site, or named in its site slot as `blind <id>`, is not added: its fate
-# is judged-out or decided. That judgment wins over every pairing below.
+# `- dropped: <site> blind <id> — <the finding> — <what disproved it>` line in the lane's `## Notes`, and each it found
+# decided by the ticket, a design frame or a human-decided record row a `- decided: <site> blind <id> — <the behavior> —
+# <where>` line. A plain finding whose id such a line names as `blind <id>` before its first ` — ` is not added: its
+# fate is judged-out or decided. That judgment wins over every pairing below. A site alone names no plain finding, so
+# an unjudged plain finding beside a judged one still joins.
 #
 # Every other finding gates, so the body takes plain's blockers and notes. A plain blocker at the file of a lane
 # blocker, within 3 lines of it, is that blocker, tagged [lane+blind]. One within 3 lines of a lane note is that note,
@@ -184,8 +185,8 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
     return qfate[i - np]
   }
   function grp(k) { return pmatch[k] ? "b" pmatch[k] : ptag[k] ? "n" ptag[k] : "" }
-  function judged(s, id,   j) {
-    for (j = 1; j <= nj; j++) if ((jid[j] != "" && jid[j] == id) || (jsite[j] != "" && near(s, jsite[j]))) return jkind[j]
+  function judged(id,   j) {
+    for (j = 1; j <= nj; j++) if (jid[j] == id) return jkind[j]
     return ""
   }
   function dim(t,   d) {
@@ -313,15 +314,15 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
       addl(dismissed(t) ? "d" : "n", lab, t)
     }
     else if (sec == "## Notes" && match($0, /^- (dropped|decided): /)) {
-      nj++; jkind[nj] = $0 ~ /^- dropped/ ? "judged-out" : "decided"
+      jk = $0 ~ /^- dropped/ ? "judged-out" : "decided"
       t = substr($0, RLENGTH + 1); p = index(t, DASH); if (p) t = substr(t, 1, p - 1)
-      gsub(/^[ \t`]+|[ \t`]+$/, "", t)
-      if (t ~ /^blind [BNH][0-9]+$/) jid[nj] = substr(t, 7); else jsite[nj] = loc(t)
+      t = " " t " "
+      if (match(t, /[ (`[]blind [BNH][0-9]+[] )`,;.]/)) { nj++; jkind[nj] = jk; jid[nj] = substr(t, RSTART + 7, RLENGTH - 8) }
     }
   }
   END {
     for (k = 1; k <= np; k++) {
-      if ((pj[k] = judged(ploc[k], pid[k])) != "") continue
+      if ((pj[k] = judged(pid[k])) != "") continue
       for (b = 1; b <= nb; b++) if (near(ploc[k], bloc[b])) { pmatch[k] = b; agreed[bline[b]] = 1; bagreed[b] = 1; break }
     }
     for (k = 1; k <= np; k++) if (!pmatch[k] && pj[k] == "") {
@@ -330,7 +331,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
       if (!onchanged(ploc[k])) continue; nadd++; newid[k] = "B" (maxb + nadd)
     }
     for (k = 1; k <= nq; k++) {
-      if ((qfate[k] = judged(qloc[k], qid[k])) != "") continue
+      if ((qfate[k] = judged(qid[k])) != "") continue
       for (j = 1; j <= nl; j++) if (near(qloc[k], lloc[j])) break
       if (j <= nl) { qfate[k] = "paired"; qlead[k] = j; continue }
       if (!onchanged(qloc[k])) qfate[k] = "dropped-unchanged"

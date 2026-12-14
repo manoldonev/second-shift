@@ -4,9 +4,9 @@
 # report goes through) and --format verdict. The lane-verdict format is also driven through run.sh in
 # skills/run/run-joined-selftest.sh.
 #
-# INVARIANTS GUARDED: a plain finding the lane session judged in a `- dropped:` or `- decided:` line, by site or by
-# `blind <id>`, is not added, wins over every pairing, is still counted, and its fate says which; a `pass-1 <id>` or a
-# quoted Notes line leaves out nothing. A review-lead report in the lane grammar is joined by the verdict rules: a
+# INVARIANTS GUARDED: a plain finding the lane session judged in a `- dropped:` or `- decided:` line, named there as
+# `blind <id>`, is not added, wins over every pairing, is still counted, and its fate says which; a judged line's site
+# alone, a `pass-1 <id>` or a quoted Notes line leaves out nothing. A review-lead report in the lane grammar is joined by the verdict rules: a
 # plain blocker within 3 lines of a lane blocker tags it [lane+blind], one within 3 lines of a lane note tags that note
 # [blind: blocker] (after its dimension tag in a report) and counts as rated differently; any other plain blocker or
 # note is added as [blind] with the next free id and flips an approve; a plain note near a lane finding is not listed
@@ -257,7 +257,7 @@ OUT="$(bash "$TOOL" "$T/lead-clean.md" "$T/plain-notes.md" --format report)"
   && ok "(r32) --format report adds a blind-only note, and it turns the report's approve into a needs-work" || bad "(r32) $(devjs "$OUT")"
 
 printf '%s\n' 'verdict: approve' "$RB" "$LBY" '' '## Summary' '' 'Mergeable as it is.' 'Nothing to do.' '' '## Findings' '' 'None.' '' '## Notes' '' \
-  '- decided: `src/u.ts:7` — the helper keeps the literal local — the ticket: "keep the literal local to the helper"' 'A process note that names src/v.ts:2 after its first word.' > "$T/lane-prescribed.md"
+  '- decided: `src/u.ts:7` blind N1 — the helper keeps the literal local — the ticket: "keep the literal local to the helper"' 'A process note that names src/v.ts:2 after its first word.' > "$T/lane-prescribed.md"
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [note] N1 src/u.ts:8 — the helper is an abstraction nothing needs' > "$T/plain-prescribed.md"
 OUT="$(bash "$TOOL" "$T/lane-prescribed.md" "$T/plain-prescribed.md")"; printf '%s\n' "$OUT" > "$T/joined-prescribed.md"; RJ="$(devjs "$OUT")"
 CHECK="$(bash "$HERE/verdict-check.sh" "$T/joined-prescribed.md")"; RC=$?
@@ -267,10 +267,22 @@ ABOVE="$(above "$OUT")"; ABOVE2="$(above "$OUT2")"
   && jq -e '[.f[] | select(.src == "blind") | .fate] == ["decided"]' <<<"$RJ" >/dev/null \
   && [ "$(head -n 1 <<<"$OUT2")" = 'verdict: needs-work' ] && grep -qxF -- '- [note] N1 [blind] src/v.ts:2 — a second convention break' <<<"$ABOVE2" \
   && ! grep -q '^- \[note\] .*src/u.ts' <<<"$ABOVE2" && jq -e '([.f[] | select(.src == "blind") | .fate] | sort) == ["N1","decided"]' <<<"$RJ2" >/dev/null \
-  && ok "(r33) a blind note within 3 lines of a lane decided line is left out, its fate decided, and the approve stands; a site later in a plain Notes line does not match" \
+  && ok "(r33) a blind note a lane decided line names as blind N1 is left out, its fate decided, and the approve stands; a site later in a plain Notes line does not match" \
   || bad "(r33) rc=$RC check=$CHECK json=$RJ json2=$RJ2"
 
-sed 's/^- decided: `src\/u.ts:7` — .*$/- `src\/u.ts:7` — the record prescribes the helper: "keep the literal local to the helper"/' "$T/lane-prescribed.md" > "$T/lane-inventory.md"
+printf '%s\n' 'verdict: approve' "$RB" "$LBY" '' '## Summary' '' 'Mergeable as it is.' 'Nothing to do.' '' '## Findings' '' 'None.' '' '## Notes' '' \
+  '- decided: src/a.ts:10 — the cache layer — the ticket: "add a cache layer"' \
+  '- dropped: src/b.ts:4 blind B2 — the loop is quadratic — the list holds at most three items: src/b.ts:1' > "$T/lane-judged-beside.md"
+printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/a.ts:12 — the migration overwrites customer rows' \
+  '- [blocker] B2 src/b.ts:4 — the loop is quadratic' '- [blocker] B3 src/b.ts:6 — the loop reads past the end' > "$T/plain-beside.md"
+OUT="$(bash "$TOOL" "$T/lane-judged-beside.md" "$T/plain-beside.md")"; RJ="$(devjs "$OUT")"; F="$(findings "$OUT")"
+[ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] && grep -qxF -- '- [blocker] B1 [blind] src/a.ts:12 — the migration overwrites customer rows' <<<"$F" \
+  && grep -qxF -- '- [blocker] B2 [blind] src/b.ts:6 — the loop reads past the end' <<<"$F" && ! grep -q 'quadratic' <<<"$F" \
+  && jq -e '[.f[] | select(.src == "blind") | .fate] | sort == ["B1","B2","judged-out"]' <<<"$RJ" >/dev/null \
+  && ok "(r33b) a decided line with a site alone and a dropped line naming blind B2 leave out only B2: unjudged blind blockers 2 lines from either are added and flip the approve" \
+  || bad "(r33b) json=$RJ findings=$(tr '\n' '|' <<<"$F")"
+
+sed 's/^- decided: `src\/u.ts:7` blind N1 — .*$/- `src\/u.ts:7` — the record prescribes the helper: "keep the literal local to the helper"/' "$T/lane-prescribed.md" > "$T/lane-inventory.md"
 OUT="$(bash "$TOOL" "$T/lane-inventory.md" "$T/plain-prescribed.md")"; RJ="$(devjs "$OUT")"
 ABOVE="$(above "$OUT")"
 [ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] && grep -qxF -- '- [note] N1 [blind] src/u.ts:8 — the helper is an abstraction nothing needs' <<<"$ABOVE" \
@@ -294,20 +306,20 @@ OUT1="$(bash "$TOOL" "$T/lane-dropid.md" "$T/plain-one.md")"
   && ok "(r49) when the lane drops the only blind finding, the approve stands and the line has no flip suffix" || bad "(r49) $(tr '\n' '|' <<<"$OUT1")"
 
 printf '%s\n' 'verdict: approve' "$RB" "$LBY" '' '## Summary' '' 'Mergeable as it is.' 'Nothing to do.' '' '## Findings' '' '- [note] N1 src/b.ts:5 — slow' '' '## Notes' '' \
-  '- dropped: src/b.ts:6 — the loop is quadratic — the list holds at most three items: src/b.ts:2' > "$T/lane-dropnote.md"
+  '- dropped: src/b.ts:6 blind B1 — the loop is quadratic — the list holds at most three items: src/b.ts:2' > "$T/lane-dropnote.md"
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/b.ts:6 — the loop is quadratic' > "$T/plain-quad.md"
 OUT="$(bash "$TOOL" "$T/lane-dropnote.md" "$T/plain-quad.md")"; RJ="$(devjs "$OUT")"
 [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] && ! grep -q '\[blind' <<<"$(above "$OUT")" && grep -qxF -- '- [note] N1 src/b.ts:5 — slow' <<<"$OUT" \
   && jq -e '[.f[] | select(.src == "blind") | .fate] == ["judged-out"]' <<<"$RJ" >/dev/null \
-  && ok "(r50) a dropped line near both a blind blocker and a lane note wins: the note takes no [blind: blocker] tag and the fate is judged-out" \
+  && ok "(r50) a dropped line naming a blind blocker near a lane note wins: the note takes no [blind: blocker] tag and the fate is judged-out" \
   || bad "(r50) json=$RJ body=$(above "$OUT" | tr '\n' '|')"
 
 printf '%s\n' 'verdict: needs-work' "$RB" "$LBY" '' '## Summary' '' 'Not mergeable yet.' 'Fix B1.' '' '## Findings' '' '- [blocker] B1 src/b.ts:5 — the loop never ends' '' '## Notes' '' \
-  '- dropped: src/b.ts:6 — the loop is quadratic — the list holds at most three items: src/b.ts:2' > "$T/lane-dropblk.md"
+  '- dropped: src/b.ts:6 blind B1 — the loop is quadratic — the list holds at most three items: src/b.ts:2' > "$T/lane-dropblk.md"
 OUT="$(bash "$TOOL" "$T/lane-dropblk.md" "$T/plain-quad.md")"; RJ="$(devjs "$OUT")"
 grep -qxF -- '- [blocker] B1 src/b.ts:5 — the loop never ends' <<<"$OUT" && ! grep -q 'lane+blind' <<<"$OUT" \
   && jq -e '[.f[] | select(.src == "blind") | .fate] == ["judged-out"]' <<<"$RJ" >/dev/null \
-  && ok "(r51) a dropped line beside a lane blocker keeps the blocker untagged: no [lane+blind]" || bad "(r51) json=$RJ"
+  && ok "(r51) a dropped line naming a blind blocker beside a lane blocker keeps the lane blocker untagged: no [lane+blind]" || bad "(r51) json=$RJ"
 
 sed 's/^- dropped: blind B1 /- dropped: pass-1 B1 /' "$T/lane-dropid.md" > "$T/lane-droppass1.md"
 OUT="$(bash "$TOOL" "$T/lane-droppass1.md" "$T/plain-one.md")"; RJ="$(devjs "$OUT")"

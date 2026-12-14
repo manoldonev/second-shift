@@ -421,8 +421,9 @@ With no `--out`, the run writes to `out-dir <head sha>` and first clears what an
 **Judge it, then join it (Process step 17).** Wait for the background run to finish. Never end the turn before it
 does. Print its draft with the void-round block below. Judge each of its findings against the code, as you judge a
 reviewer's. A finding stays unless a read of the code or a command (git, jq or a gh read) disproves it. For each one
-you drop, write `- dropped: <file:line> — <the finding> — <what disproved it>` in your report's `## Notes`. A finding
-with no file:line takes `blind <id>` in that slot. Then write your synthesized report to
+you drop, write `- dropped: <file:line> blind <id> — <the finding> — <what disproved it>` in your report's `## Notes`,
+with the id the finding has in the draft. A finding with no file:line takes `blind <id>` alone. The join leaves out
+only the finding a dropped line names by its `blind <id>`. Then write your synthesized report to
 `<scratch dir>/lead-report.md` exactly as you would give it, and record when you finished it:
 `date +%s > "<scratch dir>/tr"`. Then run the block below. In it, `<base>` is the base of Process step 1,
 `<mode>` is `headless` when the session runs headless and `interactive` otherwise, `<model>` is the model id this
@@ -760,7 +761,7 @@ Data provenance, Pre-existing gaps, Suppressed or Verdicts section, and no `## D
 
 **Each line stands on its own.** A finding, a Summary line and a Notes line that you write names no reviewer, seat or
 pass, no record row, no `D-n` and no `OR-n`. A `Fix:` line that cites the requirement for a unit quotes its words,
-not its id. A finding states what breaks, where, and for which input. A dropped line's `blind <id>` slot is the one
+not its id. A finding states what breaks, where, and for which input. A dropped line's `blind <id>` is the one
 place a line names the blind review's finding id. This binds your own lines only: the join's `[blind]` findings keep the wording the blind review gave them, and a
 `Joined review:` line is run metadata the posted review leaves out.
 
