@@ -53,6 +53,14 @@ mkdir -p "$T/badcases/nokey" && jq '.items = [] | .id = "nokey"' "$T/cases/disco
 cp "$T/cases/discount/ticket.md" "$T/badcases/nokey/"
 check "a case with no key that is not a control fails the check" '! "${PY[@]}" check "$T/badcases" >/dev/null'
 
+# The arms run dev-pipeline's run.sh and plain-review.sh from the checkout the kit sits in; an install has no such checkout.
+if [ ! -f "$HERE/../../../dev-pipeline/skills/run/run.sh" ]; then
+  echo "replay-selftest: $PASS passed, $FAIL failed"
+  [ "$FAIL" -eq 0 ] || exit 1
+  echo "SKIP: the kit runs dev-pipeline's run.sh from its own checkout, absent from an install — the run, grade, score and calibrate cases did not run"
+  exit 77
+fi
+
 echo "run"
 "${PY[@]}" run "$T/cases" "$T/out" --runs 1 --jobs 2 > "$T/run.log" 2>&1; rc=$?
 check "the batch exits 0" "[ $rc -eq 0 ]"
