@@ -4,6 +4,489 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.9.0
+
+### `design-toolkit` 9.1.0 → 9.2.0
+
+- **feat(design-toolkit,review-toolkit): a frame-compare skill compares Figma frames with the code and the running page** (#1468)
+  design-toolkit adds /design-toolkit:frame-compare <PR or ticket>
+  [frame URL ...] [start URL] [free text]. It reports readiness and the Figma
+  seat, collects frame links from the ticket, PR and decision record, checks
+  that the server serves the PR head, and compares each frame node with the
+  code and the computed style on the page through Claude in Chrome. Crop pairs
+  go to the session scratchpad; nothing is posted. Shakedown now confirms that
+  a running server's code is the PR head, also when the server reloads on
+  change, and stops when it cannot.
+  Migration: none.
+  frame-compare compares width-dependent values only at the
+  frame's width and writes both crops of a pair to the scratchpad;
+  shakedown's served-code check no longer stops a run it cannot probe.
+  Migration: none.
+  shakedown's served-code check now stops and names the restart
+  when the server serves code other than the PR head, and goes on, noting
+  it in preflight, when the session cannot make the check.
+  Migration: none.
+  frame-compare's page crops land on the element on a Retina
+  display and below the browser's tab strip and toolbar.
+  Migration: none.
+  frame-compare reads at the frame's width when the window has
+  a side panel or docked DevTools, and asks to close them before writing
+  page crops instead of cropping beside the element.
+  Migration: none.
+  frame-compare reads the ticket of a PR input, keeps no page
+  result when the checkout's head moves during a run, and lists a choice
+  the PR body states as accepted instead of as a difference.
+  Migration: none.
+  shakedown's preflight is now the pr-preflight skill, which
+  frame-compare loads too; the served-code check accepts a server running the
+  PR head plus an approved local stub.
+  Migration: none.
+  frame-compare now masks credentials and honours a PR's own
+  qa-context.md change during its preflight, and finds the decision record
+  under a custom paths.plansDir.
+  Migration: none.
+  frame-compare's report names the preflight's findings and an
+  unverified target, and a run whose input resolves to no single PR stops
+  with a request for the PR instead of comparing from code.
+  Migration: none.
+  frame-compare reads the code side and the decision record at
+  the PR head's commit in every mode, so a code-only comparison describes
+  the PR even when the checkout is on another branch.
+  Migration: none.
+  frame-compare has a defined run without review-toolkit: it
+  resolves the PR and reads at its head itself, or compares code-only.
+  Migration: none.
+  frame-compare writes a frame crop only when it shows the node,
+  and its preflight without review-toolkit picks the same PR and files as
+  the shared one.
+  Migration: none.
+- **feat(dev-pipeline,design-toolkit,intake-toolkit): a Design frames row names its frame by figma.com node URL** (#1482)
+  a Design frames row's frame cell may hold the screen's
+  figma.com node URL, so a lane build and review open each frame without
+  asking. A bare id resolves against the one design file the ticket
+  links. A review that cannot locate or open a frame posts
+  `reason: frames-unlocatable`, and the run stops as env-not-ready.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit,design-toolkit,intake-toolkit): grant the claude.ai Figma and Atlassian connectors** (#1481)
+  a consumer whose only Figma or Jira access is a claude.ai
+  connector can now read its frames and tickets in a lane run. The Figma
+  connector's name, mcp__claude_ai_Figma, follows the connector naming rule
+  and is unverified until a consumer run uses it.
+  Migration: none.
+- **feat(design-toolkit): frame-compare covers several widths, scroll, hover and focus** (#1487)
+  /design-toolkit:frame-compare now compares each frame at a
+  mobile, a tablet and a desktop width and at the frame's own width,
+  scrolls each node into view, reads hover and focus, reports overflow and
+  overlap as layout defects, and flags a control with no visible keyboard
+  focus. Crop files are named by node, width and state.
+  Migration: none.
+  frame-compare reads the focus rendering with the pointer away
+  from the control, applies the scroll-container exclusion per axis,
+  compares each width with frames of the state it renders, scrolls each
+  control into view, and names state crops per control.
+  Migration: none.
+  frame-compare no longer misses a focus ring drawn by a child or
+  counts a color change on a 0 px border as one, lists a width the overlay
+  could not lay out at as not compared, and maps Tailwind's breakpoints to
+  tablet and desktop the same way in every run.
+  Migration: none.
+  frame-compare no longer double-counts an element drawn in two
+  frames of one screen, waits for a focus ring that fades in on a
+  pseudo-element, sees a border that thickens on focus, names no frame
+  that does not exist in a fallback label, and writes no frame crop for a
+  state that no frame draws.
+  Migration: none.
+  frame-compare no longer reports a missing focus ring when a
+  parent, sibling or wrapper draws it, no longer reports a positioned
+  dropdown as clipped by a static card, reads hover and focus on a page
+  that refuses to be framed, and maps a MUI theme with custom breakpoint
+  names to its own edges.
+  Migration: none.
+  frame-compare no longer reports a library's absolute layer (an
+  outlined TextField's fieldset, a ripple span) as an overlap, no longer
+  takes an ancestor's hover style for a focus ring, and pairs each width with
+  the same frame of its class in every run, its own frame first.
+  Migration: none.
+  frame-compare names a page dialog or popover that covers the
+  overlay instead of sending input to it, and reads a control's default
+  rendering after its transitions settle, so an ancestor's hover fade no
+  longer hides a missing focus ring.
+  Migration: none.
+  frame-compare finds a missing focus ring on a visually hidden
+  input that a sibling draws, reaches focus when the browser starts in the
+  background, reports two fields whose inputs spill into each other as an
+  overlap, and no longer reports an avatar stack as one.
+  Migration: none.
+  frame-compare reaches hover on controls inside shadow roots and
+  no longer reports a translated progress bar or a carousel's waiting
+  slides as a layout defect.
+  Migration: none.
+  frame-compare no longer reports a row overlap for the content
+  of an open absolute panel, and reports a layout overflow under a resting
+  identity transform such as Tailwind v3's `transform` utility.
+  Migration: none.
+  frame-compare crops the visible part of a node larger than the
+  viewport, no longer names a non-fixed element as covering a node, and
+  reports a translated tooltip that its card clips.
+  Migration: none.
+  frame-compare's narrow-width crops no longer show the page
+  below through a page with no background, and a line-clamped
+  description is no longer reported as a layout overflow.
+  Migration: none.
+  frame-compare reads hover and focus and judges the
+  `:focus-visible` rule at every rendered width, so a control shown only at
+  a narrow width gets its accessibility finding, and a transform no longer
+  hides an overflow on the axis it does not move.
+  Migration: none.
+  the frame comparison no longer raises an accessibility finding on a
+  hidden helper input outside the tab order, and a repo with both MUI and
+  Tailwind renders the tablet and desktop edges of the library its screen's
+  layout uses.
+  Migration: none.
+  frame-compare presses Shift+Tab from the next control when no
+  control comes before the one it focuses, so the first control of a page
+  gets its focus judged, and it counts a screen's plain `@media` width
+  queries next to MUI and Tailwind uses, so a MUI screen laid out in CSS
+  renders the widths its layout switches at.
+  Migration: none.
+  frame-compare lists a disabled or non-focusable control as
+  outside the tab order instead of a failed focus reach, counts any
+  painted focus change (an underline or a text color) as a visible focus,
+  and sets an overflow: hidden ancestor's scroll back after scrollIntoView,
+  so a clipped card is read and cropped as the user sees it.
+  Migration: none.
+  frame-compare's focus rule no longer reads a pinging, pulsing
+  or spinning animation as a focus change, its scroll restore keeps the
+  scroll of a container's user-scrollable axis, and the offsets of
+  overflow-hidden ancestors are set back after the focus step as well.
+  Migration: none.
+  frame-compare no longer reads a hover style on a control's
+  ancestor, such as a `group-hover` row, as part of both focus renderings,
+  so a control that only appears on focus is no longer a false
+  accessibility finding.
+  Migration: none.
+  frame-compare converts an em or rem breakpoint edge to pixels at
+  16 px each, and when the repo's edges or the fallback would put desktop at or
+  below tablet, it sorts two edges or gives a lone edge to the class whose
+  fallback it is nearer, so every rendered width keeps its class.
+  Migration: none.
+  frame-compare's overflow check reads the `translate`, `rotate`
+  and `scale` properties as it reads `transform`: each value but `none`
+  makes a containing block, and a scale or rotation excuses content that it
+  carries past a clipping ancestor, so a `scale: 1.1` image zoom in its card
+  is no longer a false layout defect.
+  Migration: none.
+  frame-compare reads hover and focus on menu items, listbox
+  options, tree items and grid cells with a negative tabindex, and lists
+  them as not compared when a state is not reached.
+  Migration: none.
+  frame-compare judges keyboard focus on a page that loads a
+  cross-origin stylesheet, at a full-width render and when the page
+  refuses to be framed, instead of reporting focus not reached.
+  Migration: none.
+  frame-compare no longer reads a node, a crop or the overflow
+  check while a control it reached keeps the focus or the pointer.
+  Migration: none.
+  frame-compare compares a frame state that needs the focus or
+  the pointer, such as an open suggestion list, instead of closing it
+  before the node reads.
+  Migration: none.
+  frame-compare compares the hover and focus a frame draws on the
+  links of a hover-opened menu or the options of a combobox's list, and names
+  the closing state as the cause when a step closes that part.
+  Migration: none.
+
+### `dev-pipeline` 19.3.1 → 19.4.0
+
+- **feat(dev-pipeline,second-shift): run.sh starts the servers a render needs and stops only what it started** (#1470)
+  on a ticket with design frames, /dev-pipeline:run starts each
+  design.liveRender.servers entry once per run, checks it still holds its
+  port before the smoke and the review, and stops only the servers it
+  started at every exit. doctor warns when an envFile is missing with no
+  envTemplate; config-grill notes a readyProbe with no servers.
+  Migration: none.
+  a run killed while a started server is still coming up no
+  longer orphans it; the next launch stops that server.
+  Migration: none.
+  onboard asks for the servers a render needs and drafts a
+  design.liveRender.servers entry for each; config-grill's advice for a
+  missing liveRender names the key.
+  Migration: none.
+  a run that starts servers ends env-worktree-diverged when the
+  worktree is off the PR head before the smoke or a review; doctor reads
+  a server's env files from the main checkout; config-lint refuses
+  {envFile} in start without envFile.
+  Migration: none.
+  a design.liveRender.servers entry takes one fixed `port`
+  (an integer) instead of a `ports` range; a port another process holds
+  ends the run env-not-ready before the server starts.
+  Migration: none — the key has not been released.
+  run.sh no longer signals a server's process group id after that group
+  has exited, and accepts a server port written as 3000.0.
+  Migration: none.
+- **feat(dev-pipeline): from round 3, a fix-line finding in a markdown file becomes a later-round note** (#1477)
+  from round 3 of a lane launch, a new review finding in a
+  markdown file that cites or names a line the last fix changed no longer
+  gates; the verdict lists it as a later-round note naming that fix line and
+  the round, so a prose-only PR can reach an approve.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit): the plain-vs-lane line records v5 review telemetry** (#1483)
+  the hidden plain-vs-lane line is v5 for review-lead, the lane
+  and /dev-pipeline:review. It records the reviewed head and base, the
+  start, report and join times, the mode, the change size, both releases,
+  a prompt hash, the model ids, both verdicts, each session's usage with
+  its four token kinds, the blind review's status, and one text-free row
+  per finding with its category, pair distance and fate. A review-lead
+  post carries the line without finding paths and lines. other-comments.sh
+  and the line's other_comments count are removed.
+  Migration: a script that reads the v4 keys of the line reads the v5 keys.
+- **feat(dev-pipeline,design-toolkit,intake-toolkit): a Design frames row names its frame by figma.com node URL** (#1482)
+  a Design frames row's frame cell may hold the screen's
+  figma.com node URL, so a lane build and review open each frame without
+  asking. A bare id resolves against the one design file the ticket
+  links. A review that cannot locate or open a frame posts
+  `reason: frames-unlocatable`, and the run stops as env-not-ready.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit,design-toolkit,intake-toolkit): grant the claude.ai Figma and Atlassian connectors** (#1481)
+  a consumer whose only Figma or Jira access is a claude.ai
+  connector can now read its frames and tickets in a lane run. The Figma
+  connector's name, mcp__claude_ai_Figma, follows the connector naming rule
+  and is unverified until a consumer run uses it.
+  Migration: none.
+- **feat(dev-pipeline): a launch's first review starts from the verdict an earlier launch read** (#1484)
+  a resumed or relaunched run.sh launch reviews its first round as
+  a later review from the head the last verdict an earlier launch read
+  reviewed, instead of a full review that re-raises accepted findings.
+  Migration: none.
+
+### `intake-toolkit` 8.12.0 → 8.13.0
+
+- **test(intake-toolkit): an eval of the receipt's provenance labels** (#1373)
+- **test(intake-toolkit): the implementability-probe eval runs under the plugin eval runner, with a no-plugin arm** (#1372)
+- **feat(intake-toolkit): add an eval that measures how many code facts plan-interview finds** (#1370)
+  intake-toolkit ships an operator-run eval, discovery-recall-eval,
+  that measures how many of the code facts that change a ticket a
+  plan-interview session finds before it asks its questions.
+  Migration: none.
+  the discovery-recall eval discards a run that reads the live
+  clone's scheduler, CLAUDE.md or CHANGELOG.md, and its held-out recipe says
+  which graders to rewrite for a consumer.
+  Migration: none.
+- **feat(dev-pipeline,design-toolkit,intake-toolkit): a Design frames row names its frame by figma.com node URL** (#1482)
+  a Design frames row's frame cell may hold the screen's
+  figma.com node URL, so a lane build and review open each frame without
+  asking. A bare id resolves against the one design file the ticket
+  links. A review that cannot locate or open a frame posts
+  `reason: frames-unlocatable`, and the run stops as env-not-ready.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit,design-toolkit,intake-toolkit): grant the claude.ai Figma and Atlassian connectors** (#1481)
+  a consumer whose only Figma or Jira access is a claude.ai
+  connector can now read its frames and tickets in a lane run. The Figma
+  connector's name, mcp__claude_ai_Figma, follows the connector naming rule
+  and is unverified until a consumer run uses it.
+  Migration: none.
+- **fix(intake-toolkit): the bot-writes recipe picks the one dev-pipeline record that loads** (#1492)
+  intake's bot writes (slice creation, epic, escalation and sizing
+  labels) work on a machine with dev-pipeline installed in several projects;
+  with no dev-pipeline record or wrapper, intake names the failed lookup and
+  prints the skipped gh commands instead of failing silently.
+  Migration: none.
+  intake's bot-writes recipe treats a disabled local or project
+  dev-pipeline record at the repo as an opt-out: it reports that no record
+  loads instead of using a lower-scope install.
+  Migration: none.
+
+### `review-toolkit` 12.8.0 → 12.9.0
+
+- **feat(review-toolkit): a posted review-lead review carries no run metadata and no paperwork findings** (#1469)
+  a review-lead review posted on a PR no longer carries the
+  verdict, reviewed, reason and reviewed-by lines, the lane vs blind line or
+  the machine line; it opens with one "Reviewed by second-shift review-lead"
+  line, and findings carry pillar tags. On a PR whose diff adds no decision
+  record, review-lead raises no second-shift paperwork findings.
+  Migration: none.
+  review-lead asks a PR with no committed decision record for no
+  deferral language or Post-merge checks section, and tags a cross-cutting
+  finding with its dimension.
+  Migration: none.
+  on a PR with no committed decision record, an item the ticket
+  itself calls out of scope or later no longer fails completeness, and a
+  review with no referenced ticket says nothing about completeness.
+  Migration: none.
+  on a PR with no committed decision record, review-lead lists the
+  ticket items the ticket itself leaves for later in one Summary line, and a
+  Fix line that cites a requirement quotes its words instead of a row id.
+  Migration: none.
+  a review-lead review posted on a PR no longer shows the blind
+  review's tooling error when that review could not run, and its design
+  fidelity summary names the dimension instead of a reviewer.
+  Migration: none.
+- **feat(review-toolkit): a posted review-lead review keeps its hidden plain-vs-lane line** (#1475)
+  a review-lead review posted with post-pending-review.sh keeps the
+  hidden `<!-- plain-vs-lane: -->` line as its last line, less
+  `other_comments.by_author`, so its telemetry stays on the PR. Visible run
+  metadata stays out of the post.
+  Migration: none.
+- **feat(design-toolkit,review-toolkit): a frame-compare skill compares Figma frames with the code and the running page** (#1468)
+  design-toolkit adds /design-toolkit:frame-compare <PR or ticket>
+  [frame URL ...] [start URL] [free text]. It reports readiness and the Figma
+  seat, collects frame links from the ticket, PR and decision record, checks
+  that the server serves the PR head, and compares each frame node with the
+  code and the computed style on the page through Claude in Chrome. Crop pairs
+  go to the session scratchpad; nothing is posted. Shakedown now confirms that
+  a running server's code is the PR head, also when the server reloads on
+  change, and stops when it cannot.
+  Migration: none.
+  frame-compare compares width-dependent values only at the
+  frame's width and writes both crops of a pair to the scratchpad;
+  shakedown's served-code check no longer stops a run it cannot probe.
+  Migration: none.
+  shakedown's served-code check now stops and names the restart
+  when the server serves code other than the PR head, and goes on, noting
+  it in preflight, when the session cannot make the check.
+  Migration: none.
+  frame-compare's page crops land on the element on a Retina
+  display and below the browser's tab strip and toolbar.
+  Migration: none.
+  frame-compare reads at the frame's width when the window has
+  a side panel or docked DevTools, and asks to close them before writing
+  page crops instead of cropping beside the element.
+  Migration: none.
+  frame-compare reads the ticket of a PR input, keeps no page
+  result when the checkout's head moves during a run, and lists a choice
+  the PR body states as accepted instead of as a difference.
+  Migration: none.
+  shakedown's preflight is now the pr-preflight skill, which
+  frame-compare loads too; the served-code check accepts a server running the
+  PR head plus an approved local stub.
+  Migration: none.
+  frame-compare now masks credentials and honours a PR's own
+  qa-context.md change during its preflight, and finds the decision record
+  under a custom paths.plansDir.
+  Migration: none.
+  frame-compare's report names the preflight's findings and an
+  unverified target, and a run whose input resolves to no single PR stops
+  with a request for the PR instead of comparing from code.
+  Migration: none.
+  frame-compare reads the code side and the decision record at
+  the PR head's commit in every mode, so a code-only comparison describes
+  the PR even when the checkout is on another branch.
+  Migration: none.
+  frame-compare has a defined run without review-toolkit: it
+  resolves the PR and reads at its head itself, or compares code-only.
+  Migration: none.
+  frame-compare writes a frame crop only when it shows the node,
+  and its preflight without review-toolkit picks the same PR and files as
+  the shared one.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit): the plain-vs-lane line records v5 review telemetry** (#1483)
+  the hidden plain-vs-lane line is v5 for review-lead, the lane
+  and /dev-pipeline:review. It records the reviewed head and base, the
+  start, report and join times, the mode, the change size, both releases,
+  a prompt hash, the model ids, both verdicts, each session's usage with
+  its four token kinds, the blind review's status, and one text-free row
+  per finding with its category, pair distance and fate. A review-lead
+  post carries the line without finding paths and lines. other-comments.sh
+  and the line's other_comments count are removed.
+  Migration: a script that reads the v4 keys of the line reads the v5 keys.
+- **feat(dev-pipeline,review-toolkit,design-toolkit,intake-toolkit): grant the claude.ai Figma and Atlassian connectors** (#1481)
+  a consumer whose only Figma or Jira access is a claude.ai
+  connector can now read its frames and tickets in a lane run. The Figma
+  connector's name, mcp__claude_ai_Figma, follows the connector naming rule
+  and is unverified until a consumer run uses it.
+  Migration: none.
+- **feat(review-toolkit): a replay eval runs today's lane review and blind arms on past PRs, with a blind grader** (#1479)
+  review-toolkit ships an operator-run replay eval (evals/review-replay-eval) that measures a review
+  change on past PRs before it ships.
+  Migration: none.
+- **feat(dev-pipeline): a launch's first review starts from the verdict an earlier launch read** (#1484)
+  a resumed or relaunched run.sh launch reviews its first round as
+  a later review from the head the last verdict an earlier launch read
+  reviewed, instead of a full review that re-raises accepted findings.
+  Migration: none.
+- **fix(review-toolkit): the replay selftest skips its run cases where it is installed** (#1494)
+
+### `second-shift` 14.4.0 → 14.5.0
+
+- **feat(design-toolkit,review-toolkit): a frame-compare skill compares Figma frames with the code and the running page** (#1468)
+  design-toolkit adds /design-toolkit:frame-compare <PR or ticket>
+  [frame URL ...] [start URL] [free text]. It reports readiness and the Figma
+  seat, collects frame links from the ticket, PR and decision record, checks
+  that the server serves the PR head, and compares each frame node with the
+  code and the computed style on the page through Claude in Chrome. Crop pairs
+  go to the session scratchpad; nothing is posted. Shakedown now confirms that
+  a running server's code is the PR head, also when the server reloads on
+  change, and stops when it cannot.
+  Migration: none.
+  frame-compare compares width-dependent values only at the
+  frame's width and writes both crops of a pair to the scratchpad;
+  shakedown's served-code check no longer stops a run it cannot probe.
+  Migration: none.
+  shakedown's served-code check now stops and names the restart
+  when the server serves code other than the PR head, and goes on, noting
+  it in preflight, when the session cannot make the check.
+  Migration: none.
+  frame-compare's page crops land on the element on a Retina
+  display and below the browser's tab strip and toolbar.
+  Migration: none.
+  frame-compare reads at the frame's width when the window has
+  a side panel or docked DevTools, and asks to close them before writing
+  page crops instead of cropping beside the element.
+  Migration: none.
+  frame-compare reads the ticket of a PR input, keeps no page
+  result when the checkout's head moves during a run, and lists a choice
+  the PR body states as accepted instead of as a difference.
+  Migration: none.
+  shakedown's preflight is now the pr-preflight skill, which
+  frame-compare loads too; the served-code check accepts a server running the
+  PR head plus an approved local stub.
+  Migration: none.
+  frame-compare now masks credentials and honours a PR's own
+  qa-context.md change during its preflight, and finds the decision record
+  under a custom paths.plansDir.
+  Migration: none.
+  frame-compare's report names the preflight's findings and an
+  unverified target, and a run whose input resolves to no single PR stops
+  with a request for the PR instead of comparing from code.
+  Migration: none.
+  frame-compare reads the code side and the decision record at
+  the PR head's commit in every mode, so a code-only comparison describes
+  the PR even when the checkout is on another branch.
+  Migration: none.
+  frame-compare has a defined run without review-toolkit: it
+  resolves the PR and reads at its head itself, or compares code-only.
+  Migration: none.
+  frame-compare writes a frame crop only when it shows the node,
+  and its preflight without review-toolkit picks the same PR and files as
+  the shared one.
+  Migration: none.
+- **feat(dev-pipeline,second-shift): run.sh starts the servers a render needs and stops only what it started** (#1470)
+  on a ticket with design frames, /dev-pipeline:run starts each
+  design.liveRender.servers entry once per run, checks it still holds its
+  port before the smoke and the review, and stops only the servers it
+  started at every exit. doctor warns when an envFile is missing with no
+  envTemplate; config-grill notes a readyProbe with no servers.
+  Migration: none.
+  a run killed while a started server is still coming up no
+  longer orphans it; the next launch stops that server.
+  Migration: none.
+  onboard asks for the servers a render needs and drafts a
+  design.liveRender.servers entry for each; config-grill's advice for a
+  missing liveRender names the key.
+  Migration: none.
+  a run that starts servers ends env-worktree-diverged when the
+  worktree is off the PR head before the smoke or a review; doctor reads
+  a server's env files from the main checkout; config-lint refuses
+  {envFile} in start without envFile.
+  Migration: none.
+  a design.liveRender.servers entry takes one fixed `port`
+  (an integer) instead of a `ports` range; a port another process holds
+  ends the run env-not-ready before the server starts.
+  Migration: none — the key has not been released.
+  run.sh no longer signals a server's process group id after that group
+  has exited, and accepts a server port written as 3000.0.
+  Migration: none.
+
 ## v19.8.0
 
 ### `review-toolkit` 12.7.0 → 12.8.0
