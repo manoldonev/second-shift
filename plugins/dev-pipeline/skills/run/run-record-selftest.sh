@@ -299,7 +299,7 @@ expect plan-coverage-uncheckable "(pc6) a record whose Test intent carries no AC
 
 # (pc7) #1085: an AC the operator added after the baseline — the head's record carries a user-answered D-2 row the first
 # commit lacks and lists AC-9 — is covered when the plan tags it; the run goes on to its review, the log names the origin
-fixture_v4 pc7; printf '%s\n' "$PLAN_OK" '- [ ] 1.3 the guard (src/guard.spec.ts) [AC-9]' > "$FAKE_GH/plan-1.md"; printf 'build-pr-operator-departure\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+fixture_v4 pc7; printf '%s\n' "$PLAN_OK" '- [ ] 1.3 the guard (src/guard.spec.ts) [AC-9]' > "$FAKE_GH/plan-1.md"; printf 'build-pr-operator-departure\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect approved "(pc7) [#1085] a plan tagging an AC the operator added at the head under a user-answered row"
 grep -q 'plan coverage: exit 0 — pass — 3 covered, 1 exempt (of the covered: 1 added at the head)' <<<"$OUT" \
   && grep -q 'plan-coverage: AC-9 covered (task 1.3) — added at the head under a recorded departure (D-2 user-answered)' "$(SD)/plan-coverage-1.1.log" \
@@ -334,7 +334,7 @@ grep -q 'receipt: v6, lints clean' <<<"$OUT" && grep -q 'terminal: checks-red-sp
   && [ "$(cat "$FAKE_GH/calls")" = 1 ] && ! grep -q '^ok: ' "$(SD)/checks-1.1.log" 2>/dev/null \
   && ok "(hl1) the head lint names the row, spends the attempt, and no check or review ran" || bad "(hl1) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
 # (hl2) the next build reads the violation and adds the bullet: the head lints clean and the run goes on to its review
-fixture_v6 hl2; printf 'build-pr-add-row\nbuild-push-add-bullet\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+fixture_v6 hl2; printf 'build-pr-add-row\nbuild-push-add-bullet\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect approved "(hl2) a head-lint red, then a build that writes the bullet"
 grep -q 'record lint red — the findings are the log; another BUILD attempt of round 1' <<<"$OUT" \
   && grep -qE "$HL_OWES" <<<"$(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt")" \
@@ -349,7 +349,7 @@ grep -q 'terminal: checks-red-spent — record lint red 2 times' <<<"$OUT" \
   && [ "$(cat "$FAKE_GH/calls")" = 2 ] \
   && ok "(hl5) a lowered receipt version is a record-lint red, naming both versions, with no review spawned" || bad "(hl5) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.2.log")"
 # (hl6) a build that cites a file it adds: the head lint resolves the path against the head's tree, not the main checkout
-fixture_v6 hl6; printf 'build-pr-cite-head-file\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+fixture_v6 hl6; printf 'build-pr-cite-head-file\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect approved "(hl6) a contract row citing a file only the head carries"
 [ ! -e "$d/main/docs/head-only.md" ] && grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
   && ok "(hl6) the head-only cited file resolves, and the run goes on to its review" || bad "(hl6) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
@@ -514,7 +514,7 @@ grep -q 'left on the record commit.s tree by an interrupted fails-without-the-ch
 # map is read with the head's record too, so AC-9's test is run there like any behavior, not a stop for a human
 FIXTURE_CONFIG="$FW_CONFIG" fixture_v4 fw9 "$FW_TI"; fw_plan 1; printf -- '- [ ] 1.4 the guard (src/g.check.sh) [AC-9]\n' >> "$FAKE_GH/plan-1.md"
 fw_tree 1 'grep -qx fixed src/a.ts'; echo 'grep -qx fixed src/a.ts' > "$FAKE_GH/tree-1/src/g.check.sh"
-printf 'build-pr-operator-departure\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+printf 'build-pr-operator-departure\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect approved "(fw9) [#1085] a head-added AC's tagged test fails on the record commit's tree"
 grep -q "ok: AC-9 — src/g.check.sh fails on the record commit's tree" "$(SD)/fails-without-1.1.log" \
   && ok "(fw9) the head-added AC's test is run on the record commit's tree" || bad "(fw9) $(grep -E 'fails without|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' < "$(SD)/fails-without-1.1.log" 2>/dev/null)"

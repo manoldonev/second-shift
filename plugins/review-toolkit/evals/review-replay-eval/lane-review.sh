@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034  # the globals set here are read by run.sh's functions, sourced from $FUNCS
 # lane-review.sh — one review round of today's lane on a replay checkout: pass 1 and the plain review side by side,
-# the review session on pass 1's findings, then the join, its check and the post to the local gh. The sessions,
+# the review session on both drafts, then the join, its check and the post to the local gh. The sessions,
 # prompts, join and check are run.sh's own functions, read out of run.sh by `replay.py run-functions`; the gates
 # before a review are not run (the real lane passed them). Like run.sh, a round whose joined verdict misses is run
 # again once, with the rejected draft's rules.
@@ -43,8 +43,7 @@ CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$FIRST" HEAD)"
 A=1
 for RA in 1 2; do
   review_input "$RA" || terminal env-worktree "cannot diff $FIRST..HEAD in $WT"
-  record_at_first > "$SCRATCH/record-at-first.md" || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL"
-  LANE_DRAFT="$SCRATCH/verdict-draft-$RA.md"; PLAIN_OK=0; PLAIN_WHY=""; miss=""; rrc=0
+  LANE_DRAFT="$SCRATCH/verdict-draft-$RA.md"; PLAIN_OK=0; PLAIN_WHY=""; miss=""; rrc=0; blind=""
   start="$(now)"; later_review "$RA"; blind_status plain "$RA" not-started
   if ! blind_inputs "$RA"; then miss="pass 1 did not start: $BLIND_WHY"
   elif ! blind_start pass1 "$RA" "$PASS1_PROMPT_FILE"; then miss="pass 1 did not start: $BLIND_WHY"
@@ -53,15 +52,15 @@ for RA in 1 2; do
     blind_start plain "$RA" "$PLAIN_PROMPT_FILE" && PLAIN_PID="$BLIND_PID" || PLAIN_WHY="$BLIND_WHY"
     blind_collect pass1 "$RA" "$PASS1_PID" || miss="$BLIND_WHY"; PASS1_PID=""
   fi
+  if [ -n "$PLAIN_PID" ]; then
+    if blind_collect plain "$RA" "$PLAIN_PID"; then PLAIN_OK=1; blind="$STATE/plain-verdict-$RA.md"; else PLAIN_WHY="$BLIND_WHY"; fi
+    PLAIN_PID=""
+  fi
   if [ -z "$miss" ]; then
-    review_prompt "$PR" "$STATE/review-input-$RA.md" "$STATE/pass1-verdict-$RA.md" "$REJECTED" > "$STATE/review-$RA.prompt"
+    review_prompt "$PR" "$STATE/review-input-$RA.md" "$STATE/pass1-verdict-$RA.md" "$blind" "$REJECTED" > "$STATE/review-$RA.prompt"
     date +%s > "$STATE/review-$RA.start"
     spawn review "$REVIEW_MODEL" "$RA" "$(review_allowlist)" 300 "$STATE/review-$RA.prompt"; rrc=$?
     date +%s > "$STATE/review-$RA.end"
-  fi
-  if [ -n "$PLAIN_PID" ]; then
-    if blind_collect plain "$RA" "$PLAIN_PID"; then PLAIN_OK=1; else PLAIN_WHY="$BLIND_WHY"; fi
-    PLAIN_PID=""
   fi
   if [ -z "$miss" ]; then
     rsub="$(jq -r '.subtype // "unreadable"' "$STATE/review-$RA.json" 2>/dev/null)"

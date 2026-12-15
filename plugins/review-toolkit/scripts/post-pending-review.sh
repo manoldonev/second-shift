@@ -19,7 +19,7 @@
 # hidden `<!-- plain-vs-lane: ` line is kept as the body's last line, after one blank line, with no path and no line
 # in its `f` rows, every other byte as the report has it, and without @-mention backticks. It is left out, and the output says
 # so, when the body with it would pass 60,000 bytes or when the body ends inside an open code fence. In
-# the body and inline, [blind] and [lane+blind] are dropped and [Scope completeness] reads [Completeness]; a repo's own
+# the body and inline, [blind], [lane+blind] and [blind: blocker] are dropped and [Scope completeness] reads [Completeness]; a repo's own
 # tag is posted as written. The report file is not changed. An inline [blocker] keeps one line
 # `- [blocker] B<n> path:line — <first sentence>`, and when a note went inline `## Findings` ends with
 # `<k> notes are inline comments.` A finding not posted inline stays in full. When the base commit cannot be fetched,
@@ -156,7 +156,7 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
     return match(t, /^\[[A-Za-z0-9 _.\/-]+\] /) ? substr(t, 1, RLENGTH - 1) : ""
   }
   function defect(t,   l, p, d) {
-    sub(/^\[(blind|lane\+blind)\] /, "", t); sub(/^\[[A-Za-z0-9 _.\/-]+\] /, "", t)
+    t = retag(t); sub(/^\[[A-Za-z0-9 _.\/-]+\] /, "", t)
     p = index(t, DASH)
     if (p) d = substr(t, p + DL)
     else { d = t; l = loc(d); if (l != "" && (p = index(d, l))) d = substr(d, 1, p - 1) substr(d, p + length(l)) }
@@ -179,7 +179,8 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
   # verdict-join writes the site of each row as `,"path":<null or a quote-free path>,"line":<null or digits>`
   function compact(s) { gsub(/,"path":(null|"[^"]*"),"line":(null|[0-9]+)/, "", s); return s }
   function retag(t) {
-    sub(/^\[(blind|lane\+blind)\] /, "", t)
+    sub(/^\[(blind|lane\+blind|blind: blocker)\] /, "", t)
+    if (match(t, /^\[[A-Za-z0-9 _.\/-]+\] \[blind: blocker\] /)) t = substr(t, 1, RLENGTH - 17) substr(t, RLENGTH + 1)
     if (t ~ /^\[Scope completeness\] /) t = "[Completeness] " substr(t, 22)
     return t
   }

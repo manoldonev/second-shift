@@ -122,7 +122,7 @@ The Scope Completeness Gate (see Synthesis Rules) is the one exception — its F
 14. Cross-reviewer self-check (see below)
 15. Write the knowledge-base contributions, when the repo declares a sink (see Knowledge-base contributions below)
 16. Synthesize the report in the verdict format (see "Report format" below)
-17. Join the plain review's findings into the report (see "The plain review" below)
+17. Judge the plain review's findings, then join the rest into the report (see "The plain review" below)
 18. Check the joined report's format, and give it (see "Check the format" below)
 19. Offer to post the report on the branch's PR as a pending review (see "Posting the report" below)
 
@@ -369,9 +369,9 @@ If the user's invocation prompt contains scope assertions (e.g., "this is the BE
 ## The plain review
 
 A second, record-blind review runs beside yours: one headless session with Read, Grep and Glob only, in a copy of
-the head with no `.git` and no plans directory. It sees the diff and the ticket and nothing else. Its findings are
-joined into your report by a script, never by you. This is the same plain review and the same join that the lane's
-`run.sh` runs.
+the head with no `.git` and no plans directory. It sees the diff and the ticket and nothing else. You judge its
+findings, and a script joins the ones you keep into your report. This is the same plain review and the same join
+that the lane's `run.sh` runs.
 
 **Shell variables do not survive from one Bash call to the next.** Each block below is self-contained. Before you
 run one, replace its three placeholders with values you hold literally:
@@ -381,8 +381,7 @@ run one, replace its three placeholders with values you hold literally:
   checkout.
 
 The plain review's out dir is never written down: each block derives it again with `plain-review.sh out-dir
-<head sha>`. Never open the files in it yourself: only the join block reads them, so your report is your own review
-alone.
+<head sha>`.
 
 **When it runs.** Do not start it when Routing has already voided the round (the design-fidelity reviewer of an armed spec cannot be
 dispatched, Step 4b-void case 2): say in the void report that the blind review did not run. Otherwise it always runs.
@@ -419,9 +418,14 @@ bash "$PT/plain-review.sh" run --worktree "$(git rev-parse --show-toplevel)" --b
 
 With no `--out`, the run writes to `out-dir <head sha>` and first clears what an earlier run left there.
 
-**Join it (Process step 17).** Write your synthesized report to `<scratch dir>/lead-report.md` exactly as you would
-give it, and record when you finished it: `date +%s > "<scratch dir>/tr"`. Then wait for the background run to
-finish. Never end the turn before it does. Then run the block below. In it, `<base>` is the base of Process step 1,
+**Judge it, then join it (Process step 17).** Wait for the background run to finish. Never end the turn before it
+does. Print its draft with the void-round block below. Judge each of its findings against the code, as you judge a
+reviewer's. A finding stays unless a read of the code or a command (git, jq or a gh read) disproves it. For each one
+you drop, write `- dropped: <file:line> blind <id> — <the finding> — <what disproved it>` in your report's `## Notes`,
+with the id the finding has in the draft. A finding with no file:line takes `blind <id>` alone. The join leaves out
+only the finding a dropped line names by its `blind <id>`. Then write your synthesized report to
+`<scratch dir>/lead-report.md` exactly as you would give it, and record when you finished it:
+`date +%s > "<scratch dir>/tr"`. Then run the block below. In it, `<base>` is the base of Process step 1,
 `<mode>` is `headless` when the session runs headless and `interactive` otherwise, `<model>` is the model id this
 session runs on, `<source>` is `github` for a GitHub issue number, `jira` for a Jira key and `none` for neither, and
 `<record>` is `true` when Process step 4 found a decision record and `false` otherwise:
@@ -453,11 +457,12 @@ The `if` passes `--telemetry` only when the installed `verdict-join.sh` names it
 exits on a flag it does not know, so with it the join runs as before, without the file.
 
 `<scratch dir>/report.md` holds the joined report for "Check the format" and "Posting the report". The script joins
-it by the lane's rules: it tags an agreed blocker `[lane+blind]`, adds each plain-only blocker and note as a `[blind]`
-finding with the next free id, and turns `verdict: approve` into `verdict: needs-work` when it adds one. It ends
-`## Notes` with one `lane vs blind:` line that counts how the two reviews' findings pair, and a hidden machine line.
-When the plain review did not return, the report stands as you wrote it and its `## Notes` says why. Never edit,
-drop or soften a `[blind]` finding after the join.
+it by the lane's rules: it leaves out each plain finding that one of your dropped lines names, tags an agreed blocker
+`[lane+blind]`, tags one of your notes `[blind: blocker]` after its dimension tag when a plain blocker sits within 3
+lines of it, adds each other plain-only blocker and note as a `[blind]` finding with the next free id, and turns
+`verdict: approve` into `verdict: needs-work` when it adds one. It ends `## Notes` with one `lane vs blind:` line that
+counts how the two reviews' findings pair, dropped ones included, and a hidden machine line. When the plain review did
+not return, the report stands as you wrote it and its `## Notes` says why.
 
 **A void round runs no join.** When Step 4b-void voids the round after the plain review started, wait for the
 background run to finish as above. Do not run the join block: it would add the blind blockers to a report that
@@ -749,15 +754,15 @@ The report has these parts, in this order and nothing else:
   Dismissed, suppressed, pre-existing and aspirational findings are not listed. Each finding id appears once. A
   section with no findings holds the single line `None.`.
 - `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, the design fidelity
-  summary), what changed a finding, and the knowledge-base block last. The join adds its lines after them.
+  summary), the dropped lines of Process step 17, what changed a finding, and the knowledge-base block last. The join adds its lines after them.
 
 `Ready to merge?` is never written anywhere in the report. There is no Strengths, Suggestions, Plan Compliance,
 Data provenance, Pre-existing gaps, Suppressed or Verdicts section, and no `## Decision record rows`.
 
 **Each line stands on its own.** A finding, a Summary line and a Notes line that you write names no reviewer, seat or
 pass, no record row, no `D-n` and no `OR-n`. A `Fix:` line that cites the requirement for a unit quotes its words,
-not its id. A finding states what breaks, where, and for which input. This binds
-your own lines only: the join's `[blind]` findings keep the wording the blind review gave them, and a
+not its id. A finding states what breaks, where, and for which input. A dropped line's `blind <id>` is the one
+place a line names the blind review's finding id. This binds your own lines only: the join's `[blind]` findings keep the wording the blind review gave them, and a
 `Joined review:` line is run metadata the posted review leaves out.
 
 `verdict: approve` means mergeable as it is: there is no finding and no `reason:` line. `verdict: needs-work`
@@ -765,8 +770,7 @@ carries at least one finding, `[blocker]` or `[note]`, or a `reason:` line; unde
 `None.`. A missing plan or ticket requirement and an unverified stored field on the critical path
 (`lead-pass-checklist.md`, "Data provenance") are findings.
 
-The rows-table lines of the style block below do not apply to this report: it has no rows table. The two blocks are
-the lane's own, kept word for word. In a `Fix:` line, "the requester" means the PR author.
+The two blocks below are the lane's own, kept word for word. In a `Fix:` line, "the requester" means the PR author.
 
 <!-- LOCKSTEP-BEGIN verdict-style -->
 Write the verdict for the human who decides the merge.
@@ -775,14 +779,6 @@ Write one instruction per sentence. Use the active voice.
 Do not use idioms, hedges or semicolon chains.
 Use the same word for the same thing every time.
 State each fact once. Do not repeat a fact from one section in another.
-In the rows table:
-- Keep each Evidence cell to one or two sentences.
-- Start the Evidence cell with the file:line or the test id. Then say what it shows.
-- Start the Evidence cell of a departed row with `Decided by <who> (<provenance>).` Then give the commit of the edit and the new resolution.
-- If the edit of a departed row names no decider, start its Evidence cell with `No decider named.`
-- Start the Evidence cell of a row that the build added with `Added by the build, <provenance>.`
-- Start the Evidence cell of a row that the build deleted with `Deleted by the build.` Then name who decided.
-- Put longer detail in `## Notes`.
 In `## Findings`:
 - Put blockers first and notes after them.
 - Give the defect in the first sentence of each finding.
@@ -792,13 +788,13 @@ In `## Findings`:
 - When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.` A unit that the ticket or a record row requires is not new mechanism: the line names it and cites that requirement.
 - Write a note in at most four lines, its Fix line included.
 In `## Notes`:
-- Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the resolved lines and the two lines of their fold.
+- Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the departed, decided, dropped and resolved lines and the two lines of the resolved fold.
 - Write an inventory, such as the mutation run, as a list.
 - Put the knowledge-base block last.
 - Do not write a sub-heading that has nothing under it.
-- Leave out a topic that changed no score or finding.
-- Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the resolved lines and the two lines of their fold.
-A limit never removes a row, a finding or a knowledge-base proposal. If they do not fit, shorten the wording.
+- Leave out a topic that changed no finding.
+- Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the departed, decided and dropped lines, the resolved lines and the two lines of their fold.
+A limit never removes a finding, a departed, decided or dropped line, or a knowledge-base proposal. If they do not fit, shorten the wording.
 <!-- LOCKSTEP-END verdict-style -->
 
 <!-- LOCKSTEP-BEGIN kb-contributions -->

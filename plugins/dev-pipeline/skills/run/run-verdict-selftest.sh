@@ -110,8 +110,6 @@ vc_case() { # vc_case <id> <build plan> <review plan> <rule>
   grep -qF "breaks the verdict grammar: $4" <<<"$OUT" && ok "($1) the miss names the failed rule" || bad "($1) miss: $(grep 'verdict grammar' <<<"$OUT" | head -n 1)"
 }
 vc_case vc1 build-pr review-bad-approve-blocker "approve with a blocker"
-vc_case vc2 build-pr review-bad-approve-violated "approve with a violated or undeterminable row: D-1 violated"
-vc_case vc3 build-pr-add-row review-approve "record row not scored: D-2"   # the row only the head carries: run.sh reads the record there too
 vc_case vc4 build-pr review-bad-needs-work-nofinding "needs-work with no finding"
 grep -qF 'Bash(bash *verdict-check.sh*)' "$FAKE_GH/args-2.txt" && grep -q "^Before you post, check your draft: run 'bash .*/tools/verdict-check.sh " "$FAKE_GH/prompt-2.txt" \
   && grep -qx 'The verdict comment has these parts, in this order and nothing else:' "$FAKE_GH/prompt-2.txt" && ! grep -q 'LOCKSTEP-' "$FAKE_GH/prompt-2.txt" && ok "(vc4) [D-2] the review may run the checker on its draft and is told to; the grammar reaches it without its markers" \
