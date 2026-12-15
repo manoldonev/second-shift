@@ -118,7 +118,11 @@ review.
      name who decided.
    - When the PR body has `Record baseline: <sha>`, that sha is the baseline. The baseline can
      differ from the `FIRST` you computed, or it can be no ancestor of the head. Then the record
-     commit was rewritten, and that alone is a blocker.
+     commit was rewritten, and that alone is a blocker. Test ancestry with
+     `git --no-replace-objects rev-list -n 1 <baseline> --not HEAD`: it prints nothing when the
+     baseline is an ancestor of the head. Do not use `git merge-base`: a `git merge*` deny rule
+     blocks it. When the command fails, `## Notes` says the ancestry check could not run and why;
+     the review never goes on as if it had passed.
 
    Check every row of the record against the diff. The record's test intent can exempt an
    acceptance criterion from a test. Then the pass-1 finding that the criterion has no test leaves
