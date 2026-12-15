@@ -218,6 +218,10 @@ fixture ro2; printf 'build-pr\nreview-silent\nreview-silent\n' > "$FAKE_CLAUDE_P
 # I10: added skips and an edited CI config reach the review input
 fixture rp; printf 'build-skip-test\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] run"
 grep -q 'it.skip' "$(SD)/review-1.1.prompt" && grep -q 'ci.yml' "$(SD)/review-1.1.prompt" && ok "[I10] the added skip and the CI edit are named in the review input" || bad "[I10] not surfaced"
+rh="$(sed -n 's/.* is already checked out at the head \([0-9a-f]\{40\}\), .*/\1/p' "$(SD)/review-1.1.prompt" | head -n 1)"
+[ -n "$rh" ] && git -C "$d/origin.git" for-each-ref --format='%(objectname) %(refname)' refs/heads | grep -v ' refs/heads/main$' | grep -q "^$rh " \
+  && ! grep -q 'Check out the PR head' "$(SD)/review-1.1.prompt" \
+  && ok "[I10] the review prompt names the pushed head it is checked out at, and asks for no checkout" || bad "[I10] head in the prompt: [$rh]"
 rsec() { awk -v h="### $1" 'index($0, h) == 1 {on=1; next} /^###/{on=0} on && NF' "$(SD)/review-input-1.1.md" 2>/dev/null; }
 [ "$(rsec 'Deleted or renamed test files')" = "(none)" ] && [ "$(rsec 'Configured lanes not run')" = "(none)" ] && ok "[I10] the deleted-tests and skipped-lanes sections say (none) when empty" || bad "[I10] deleted=[$(rsec 'Deleted or renamed test files')] lanes=[$(rsec 'Configured lanes not run')]"
 [ "$(rsec 'Existing test or snapshot expectations changed')" = "(none)" ] && ok "[I10] lines only added to an existing spec change no expectation: (none)" || bad "[I10] additive section: [$(rsec 'Existing test or snapshot expectations changed')]"

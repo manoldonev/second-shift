@@ -1400,7 +1400,7 @@ REPLY
   [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. Reproduce it with its command, then fix the cause. If the check itself is wrong, say so in the PR."; cat "$3"; }
 }
 review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> [<the previous verdict's failed rules, on a re-spawn>]
-  echo "You review PR #$1 of this repository at its current head. Your session is separate from the session that built it. Check out the PR head. The review has two passes. Pass 1 ran before you, in its own session, and its findings are below. You run pass 2."
+  echo "You review PR #$1 of this repository at its current head. Your session is separate from the session that built it. The worktree $WT is already checked out at the head $HEAD_SHA, the commit you review: check nothing out. Confirm it with 'git -C $WT rev-parse HEAD'. The review has two passes. Pass 1 ran before you, in its own session, and its findings are below. You run pass 2."
   echo "Read ticket $ISSUE yourself from the tracker (${TRACKER}). Never read the PR body to find the ticket."
   if [ "$TRACKER" = github ]; then echo "Read it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
   else echo "Read it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too."; fi
