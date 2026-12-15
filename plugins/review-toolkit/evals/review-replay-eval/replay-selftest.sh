@@ -53,6 +53,22 @@ mkdir -p "$T/badcases/nokey" && jq '.items = [] | .id = "nokey"' "$T/cases/disco
 cp "$T/cases/discount/ticket.md" "$T/badcases/nokey/"
 check "a case with no key that is not a control fails the check" '! "${PY[@]}" check "$T/badcases" >/dev/null'
 
+echo "compare"
+batch() {  # <dir> <blocker-hits of 8 per item> <control blockers> <wrong findings>
+  mkdir -p "$1"
+  jq -n --argjson h "$2" --argjson c "$3" --argjson w "$4" '{lane: {items: (
+      [range(6)] | map({key: "c\(.):k", value: {weight: 3, "blocker-hit": $h, "note-hit": 0, miss: (8 - $h)}}) | from_entries),
+    against: {wrong: $w, accepted: 0, accepted_unseen: 0, control: $c, advisory_wrong: 0}}}' > "$1/score.json"
+}
+batch "$T/cmp/old" 4 2 0; batch "$T/cmp/same" 4 2 0; batch "$T/cmp/drop" 1 2 0; batch "$T/cmp/noisy" 4 30 0
+check "an unchanged batch is no loss" '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/same" > "$T/cmp.log" && grep -q "Result: no loss" "$T/cmp/same/compare.md"'
+check "a drop of E past its bar is a loss, exit 1" \
+  '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/drop" > /dev/null; [ $? -eq 1 ] && jq -e ".tests[0].loss and (.tests[1].loss | not)" "$T/cmp/drop/compare.json" >/dev/null'
+check "a rise of blockers on controls past its bar is a loss" \
+  '! "${PY[@]}" compare "$T/cmp/old" "$T/cmp/noisy" > /dev/null && jq -e ".tests[1].loss and (.tests[0].loss | not)" "$T/cmp/noisy/compare.json" >/dev/null'
+jq '.lane.items |= with_entries(.key |= sub("c0"; "x0"))' "$T/cmp/same/score.json" > "$T/cmp/other.json" && mkdir -p "$T/cmp/other" && mv "$T/cmp/other.json" "$T/cmp/other/score.json"
+check "batches of different case sets are refused" '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/other" > /dev/null 2>&1; [ $? -eq 2 ]'
+
 # The arms run dev-pipeline's run.sh and plain-review.sh from the checkout the kit sits in; an install has no such checkout.
 if [ ! -f "$HERE/../../../dev-pipeline/skills/run/run.sh" ]; then
   echo "replay-selftest: $PASS passed, $FAIL failed"

@@ -50,7 +50,7 @@ per case:
 ## Run, grade, score
 
 ```
-REVIEWER_MODEL=<m> replay.py run <cases> <out> --arms lane,plain,blind --runs 4 [--only id,...] [--jobs 3]
+REVIEWER_MODEL=<m> replay.py run <cases> <out> --arms lane,plain,blind --runs 8 [--only id,...] [--jobs 3]
 JUDGE_MODEL=<m> replay.py grade <cases> <out>
 replay.py score <cases> <out>
 ```
@@ -79,6 +79,31 @@ decision only the record accepts is counted apart for an arm that never sees the
 compare "on accepted decisions" only between arms that see what accepted it. Wrong findings of
 the advisory pass (`test-quality`, `maintainability/convention`) are counted on their own. Read per-item counts and
 spreads, never one total.
+
+## Did a change lose?
+
+```
+replay.py compare <old-out> <new-out> [--arm lane] [--alpha 0.05] [--trials 20000] [--seed 1]
+```
+
+The ship rule for a change that claims no loss. `old` is a fresh batch of today's arm and `new` a fresh batch of the
+change, run in the same session window at the same effort, model and case set, 8 runs each. Never compare against a
+stored batch. Both outs must be scored first. A loss is any one of:
+
+1. E, the sum over key items of each item's mean score over its case's graded runs, drops below its bar. A case
+   with fewer than 2 graded runs in either batch is left out of E in both.
+2. Blockers on controls rise above their bar.
+3. Wrong findings plus findings on accepted decisions rise above their bar.
+
+Each bar is the `alpha`/3 tail of what two batches of an unchanged arm would show, simulated from the two batches
+pooled: per item for E, as two Poisson counts for 2 and 3, with a rate of at least 0.5. So an unchanged arm is called
+a loss about `alpha` of the time. A per-item rule ("an item worse than both baselines") calls an unchanged lane a
+loss most of the time, and is never the rule.
+
+`compare` writes `compare.md` and `compare.json` into `<new-out>`, prints the table, and exits 1 on a loss, 0
+otherwise. Its power line names the smallest drop of E it catches about half the time: on an eight-case set, about 80%
+of the lane's E at 4 runs a batch and 45% at 8. More runs narrow it; a looser `alpha` narrows it at the cost of
+false losses.
 
 ## Calibrating the grader
 

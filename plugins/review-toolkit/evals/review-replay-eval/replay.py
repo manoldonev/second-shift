@@ -2,10 +2,11 @@
 the verdicts blind against each case's key, and scores per item. Operator-run and model-billed; see README.md.
 
   replay.py check <cases>
-  REVIEWER_MODEL=<m> replay.py run <cases> <out> [--arms lane,plain,blind,<prompt.md>] [--runs 4] [--start 1]
+  REVIEWER_MODEL=<m> replay.py run <cases> <out> [--arms lane,plain,blind,<prompt.md>] [--runs 8] [--start 1]
                 [--only id,...] [--jobs 3] [--timeout 3600]
   JUDGE_MODEL=<m> replay.py grade <cases> <out>
   replay.py score <cases> <out>
+  replay.py compare <old-out> <new-out> [--arm lane] [--alpha 0.05] [--trials 20000] [--seed 1]
   JUDGE_MODEL=<m> replay.py calibrate <cases> <grade-dir> <out>
   replay.py run-functions <file>
 """
@@ -582,6 +583,113 @@ def cmd_score(a) -> int:
     return 0
 
 
+# ---------- compare: the ship rule ----------
+
+COUNT_FLOOR = 0.5
+
+
+def batch_items(out: Path, arm: str) -> tuple[dict, dict]:
+    f = out / "score.json"
+    if not f.exists():
+        raise KitError(f"{f} is missing: run score on {out} first")
+    arms = json.loads(f.read_text())
+    if arm not in arms:
+        raise KitError(f"{f} has no {arm} arm")
+    return arms[arm]["items"], arms[arm]["against"]
+
+
+def outcomes(row: dict) -> list[float]:
+    return [item_score(row["weight"], cls) for cls in CLASSES for _ in range(row[cls])]
+
+
+def batch_e(items: dict, keep: set[str]) -> float:
+    return sum(sum(o) / len(o) for k, row in items.items() if k.split(":")[0] in keep for o in [outcomes(row)])
+
+
+def poisson(rng: random.Random, lam: float) -> int:
+    k, p, limit = 0, rng.random(), pow(2.718281828459045, -lam)
+    while p > limit:
+        k += 1
+        p *= rng.random()
+    return k
+
+
+def lower_tail(xs: list[float], q: float) -> float:
+    xs = sorted(xs)
+    return xs[max(0, int(q * len(xs)) - 1)]
+
+
+def upper_bound(xs: list[int], q: float) -> int:
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int((1 - q) * len(xs)))]
+
+
+def compare(old_items: dict, new_items: dict, old_against: dict, new_against: dict,
+            alpha: float, trials: int, seed: int) -> dict:
+    if set(old_items) != set(new_items):
+        raise KitError("the two batches graded different key items: compare batches of one case set")
+    runs = {}
+    for k in old_items:
+        case = k.split(":")[0]
+        runs[case] = (len(outcomes(old_items[k])), len(outcomes(new_items[k])))
+    thin = sorted(c for c, (o, n) in runs.items() if o < 2 or n < 2)
+    keep = set(runs) - set(thin)
+    rng = random.Random(seed)
+    q = alpha / 3
+    pooled = {k: outcomes(old_items[k]) + outcomes(new_items[k]) for k in old_items if k.split(":")[0] in keep}
+    diffs = []
+    for _ in range(trials):
+        d = 0.0
+        for k, pool in pooled.items():
+            o, n = runs[k.split(":")[0]]
+            d += sum(rng.choice(pool) for _ in range(n)) / n - sum(rng.choice(pool) for _ in range(o)) / o
+        diffs.append(d)
+    e_old, e_new = batch_e(old_items, keep), batch_e(new_items, keep)
+    tests = [{"name": "E, summed item means", "old": e_old, "new": e_new, "diff": e_new - e_old,
+              "bar": lower_tail(diffs, q), "loss": None}]
+    tests[0]["loss"] = tests[0]["diff"] < tests[0]["bar"]
+    for name, keys in (("Blockers on controls", ("control",)), ("Wrong + accepted findings", ("wrong", "accepted"))):
+        o, n = sum(old_against[x] for x in keys), sum(new_against[x] for x in keys)
+        lam = max((o + n) / 2, COUNT_FLOOR)
+        bar = upper_bound([poisson(rng, lam) - poisson(rng, lam) for _ in range(trials)], q)
+        tests.append({"name": name, "old": o, "new": n, "diff": n - o, "bar": bar, "loss": n - o > bar})
+    return {"alpha": alpha, "trials": trials, "seed": seed, "thin": thin, "tests": tests,
+            "loss": any(t["loss"] for t in tests)}
+
+
+def compare_report(res: dict, arm: str) -> str:
+    lines = ["# Replay compare", "",
+             f"Arm {arm}. Each bar is the {100 * res['alpha'] / 3:.2g}% tail of two batches of an unchanged arm, "
+             f"simulated from both batches pooled ({res['trials']} trials, seed {res['seed']}), so an unchanged arm "
+             f"is called a loss about {100 * res['alpha']:.2g}% of the time.", "",
+             "| Test | old | new | Loss if | Result |", "| --- | --- | --- | --- | --- |"]
+    for t in res["tests"]:
+        if t["name"].startswith("E"):
+            cond, vals = f"new − old < {t['bar']:.2f}", (f"{t['old']:.2f}", f"{t['new']:.2f}", f"{t['diff']:+.2f}")
+        else:
+            cond, vals = f"new − old > {t['bar']}", (str(t["old"]), str(t["new"]), f"{t['diff']:+d}")
+        lines.append(f"| {t['name']} | {vals[0]} | {vals[1]} | {cond} | {vals[2]}, {'LOSS' if t['loss'] else 'pass'} |")
+    e = res["tests"][0]
+    share = f", {100 * -e['bar'] / e['old']:.0f}% of old E" if e["old"] else ""
+    lines += ["", f"Power: E catches a real drop about half the time only when it exceeds {-e['bar']:.2f}{share}. "
+              "More runs per batch narrow the bar."]
+    lines += ["", f"Left out of E as thin (fewer than 2 graded runs in a batch): {', '.join(res['thin']) or 'none'}.",
+              "", "Result: " + ("LOSS." if res["loss"] else "no loss.")]
+    return "\n".join(lines) + "\n"
+
+
+def cmd_compare(a) -> int:
+    old_items, old_against = batch_items(Path(a.old).resolve(), a.arm)
+    new_items, new_against = batch_items(Path(a.new).resolve(), a.arm)
+    res = compare(old_items, new_items, old_against, new_against, a.alpha, a.trials, a.seed)
+    text = compare_report(res, a.arm)
+    out = Path(a.new).resolve()
+    (out / "compare.json").write_text(json.dumps(res, indent=1))
+    (out / "compare.md").write_text(text)
+    print(text, end="")
+    return 1 if res["loss"] else 0
+
+
 # ---------- calibration ----------
 
 def stored_blocks(grade_dir: Path) -> dict[str, str]:
@@ -665,12 +773,15 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("check"); p.add_argument("cases")
     p = sub.add_parser("run"); p.add_argument("cases"); p.add_argument("out")
-    p.add_argument("--arms", default="lane,plain,blind"); p.add_argument("--runs", type=int, default=4)
+    p.add_argument("--arms", default="lane,plain,blind"); p.add_argument("--runs", type=int, default=8)
     p.add_argument("--start", type=int, default=1); p.add_argument("--only", default="")
     p.add_argument("--jobs", type=int, default=3); p.add_argument("--timeout", type=int, default=3600)
     p = sub.add_parser("grade"); p.add_argument("cases"); p.add_argument("out")
     p = sub.add_parser("score"); p.add_argument("cases"); p.add_argument("out")
     p = sub.add_parser("calibrate"); p.add_argument("cases"); p.add_argument("grade_dir"); p.add_argument("out")
+    p = sub.add_parser("compare"); p.add_argument("old"); p.add_argument("new"); p.add_argument("--arm", default="lane")
+    p.add_argument("--alpha", type=float, default=0.05); p.add_argument("--trials", type=int, default=20000)
+    p.add_argument("--seed", type=int, default=1)
     p = sub.add_parser("run-functions"); p.add_argument("file")
     a = ap.parse_args()
     try:
@@ -681,7 +792,7 @@ def main() -> int:
         if a.cmd == "run-functions":
             write_functions(Path(a.file))
             return 0
-        return {"run": cmd_run, "grade": cmd_grade, "score": cmd_score, "calibrate": cmd_calibrate}[a.cmd](a)
+        return {"run": cmd_run, "grade": cmd_grade, "score": cmd_score, "compare": cmd_compare, "calibrate": cmd_calibrate}[a.cmd](a)
     except KitError as e:
         print(f"replay: {e}", file=sys.stderr)
         return 2
