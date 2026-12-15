@@ -13,7 +13,7 @@
 #                       title,body,comments`, the fetch instruction under jira, or none
 #   plain-review.sh prompt <draft> <ticket-file> <diff-file> <true|false: a ticket is given> [<prompt-file>]
 #   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <tracker>   the session's flags, one per line
-#   plain-review.sh draft <result-json> <out>   the verdict the final message carries, fences dropped; 1 when none
+#   plain-review.sh draft <result-json> <out>   the verdict the final message carries, fences and trailing prose dropped; 1 when none
 #   plain-review.sh out-dir <head-sha>   ${TMPDIR:-/tmp}/plain-review-<sha>: the out dir `run` uses with no --out, so a
 #                                        later shell that holds only the head sha finds it again
 #   plain-review.sh run --worktree <dir> --base <ref> --head <sha> [--out <dir>] [--plans-dir <dir>]
@@ -112,7 +112,9 @@ args() {
 
 draft() {
   jq -r 'select(.subtype == "success") | .result // empty' "$1" 2>/dev/null \
-    | awk '/^```/ { next } !on && /^verdict: (approve|needs-work)[ \t]*$/ { on = 1 } on' > "$2"
+    | awk '/^```/ { next } !on && /^verdict: (approve|needs-work)[ \t]*$/ { on = 1 }
+        on { l[++n] = $0; if (n == 1 || /^##+ |^- |^[ \t]+[^ \t]|^None/) last = n }
+        END { for (i = 1; i <= last; i++) print l[i] }' > "$2"
   [ -s "$2" ]
 }
 

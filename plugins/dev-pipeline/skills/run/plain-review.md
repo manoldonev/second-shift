@@ -44,7 +44,7 @@ Each finding is one paragraph, matter-of-fact: why it is a bug, the inputs, stat
 
 A finding states the outcome to restore and never prescribes a new unit of mechanism: a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control. When only new mechanism restores the outcome, the finding ends with "accept the gap, or add <unit> — the requester chooses." A unit that the ticket or a record row requires is not new mechanism: the finding names it and cites that requirement.
 
-Your final message is your review, saved to `{out}`. It must be exactly this form and nothing else:
+Your final message is your review: the harness saves it to `{out}`, so you write no file. It must be exactly this form and nothing else:
 
 verdict: needs-work
 ## Findings
