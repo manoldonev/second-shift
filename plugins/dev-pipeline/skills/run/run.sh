@@ -1605,7 +1605,7 @@ blind_name() { [ "$1" = pass1 ] && printf 'pass 1' || printf 'the blind review';
 blind_inputs() { # blind_inputs <attempt>: the ticket and the diff both blind sessions read; 1 with BLIND_WHY
   BLIND_WHY=""; PLAIN_TICKET=false
   if plain_ticket "$STATE/plain-ticket-$1.md"; then PLAIN_TICKET=true; else say "blind sessions: no ticket body to hand them — they review the diff alone"; fi
-  git -C "$WT" diff "origin/$BASE_NAME...$HEAD_SHA" -- . ":(exclude)$PLANS_DIR" > "$STATE/plain-diff-$1.diff" 2>/dev/null || { BLIND_WHY="the diff could not be read for the blind sessions"; return 1; }
+  bash "$TOOLS/plain-review.sh" diff "$WT" "origin/$BASE_NAME" "$HEAD_SHA" "$PLANS_DIR" > "$STATE/plain-diff-$1.diff" 2>/dev/null || { BLIND_WHY="the diff could not be read for the blind sessions"; return 1; }
 }
 blind_status() { # blind_status <plain|pass1> <attempt> <token>: the token set plain-review.sh run writes to <out>/status
   printf '%s\n' "$3" > "$STATE/$1-$2.status"

@@ -35,7 +35,8 @@ pp="$FAKE_GH/pass1-prompt-1.txt"
 grep -q '^Review the diff for completeness\.' "$pp" && grep -q '^Review the diff for correctness\.' "$pp" && grep -q '^End with the notes pass\.' "$pp" \
   && grep -q '^# a change$' "$pp" && grep -q 'Do the thing in src/a.ts' "$pp" && grep -q '^+1$' "$pp" \
   && ! grep -q 'docs/plans\|decisions\.md\|plan\.md\|PR description\|LOCKSTEP-\|{diff}\|{ticket}\|^---$' "$pp" \
-  && ok "(p1) the pass-1 prompt carries its rules, the stripped ticket and the diff without the plans dir, and names no record path and no PR description" \
+  && ! grep -q '^diff --git a/\(\.claude/\|\.mcp\.json\)' "$pp" \
+  && ok "(p1) the pass-1 prompt carries its rules, the stripped ticket and the diff without the paths the copy leaves out, and names no record path and no PR description" \
   || bad "(p1) pass-1 prompt: $(head -c 600 "$pp" | tr '\n' '|')"
 rp="$FAKE_GH/prompt-2.txt"
 [ "$(cat "$FAKE_GH/pass1-seen-2.txt" 2>/dev/null)" = 1 ] && grep -qx '<pass-1>' "$rp" && grep -qF -- '- [blocker] B1 src/a.ts:2 — the pass-1 defect' "$rp" \

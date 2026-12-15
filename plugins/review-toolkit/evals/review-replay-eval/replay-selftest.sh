@@ -52,6 +52,8 @@ check "the fixture cases pass the check" '"${PY[@]}" check "$T/cases" >/dev/null
 mkdir -p "$T/badcases/nokey" && jq '.items = [] | .id = "nokey"' "$T/cases/discount/case.json" > "$T/badcases/nokey/case.json"
 cp "$T/cases/discount/ticket.md" "$T/badcases/nokey/"
 check "a case with no key that is not a control fails the check" '! "${PY[@]}" check "$T/badcases" >/dev/null'
+check "a checkout with no config takes the plans dir its record sits in" \
+  '[ "$(python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); import replay, pathlib; print(replay.plans_dir({\"record\": \".claude/plans/x-decisions.md\"}, pathlib.Path(sys.argv[2])))" "$HERE" "$T/repo")" = .claude/plans ]'
 
 # The arms run dev-pipeline's run.sh and plain-review.sh from the checkout the kit sits in; an install has no such checkout.
 if [ ! -f "$HERE/../../../dev-pipeline/skills/run/run.sh" ]; then
