@@ -73,6 +73,8 @@ check "the lane arm's join added the plain review's control blocker" \
   'jq -e ".text | test(\"(?m)^verdict: needs-work\")" "$T/out/runs/rename-lane-1.json" >/dev/null'
 check "the lane review session is told its PR and the ticket to read" \
   'grep -qF "You review PR #$(jq -r .pr "$T/cases/discount/case.json") of" "$T/out/runs/discount-lane-1/state/review-1.prompt" && grep -qF "gh issue view SHOP-7 --json" "$T/out/runs/discount-lane-1/state/review-1.prompt"'
+check "the lane review session starts with the plain review's draft in its prompt" \
+  'grep -qF "The rename breaks the reducer." "$T/out/runs/rename-lane-1/state/review-1.prompt"'
 check "the lane arm ran pass 1, plain and the review session" \
   '[ "$(jq -r ".sessions | length" "$T/out/runs/discount-lane-1.json")" -eq 3 ]'
 check "each run records the model and the CLI version" \

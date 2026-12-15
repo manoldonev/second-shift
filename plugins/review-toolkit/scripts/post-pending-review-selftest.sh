@@ -9,7 +9,7 @@
 # finding outside the diff in full, and counts the inline notes; the body opens with one attribution line, keeps every
 # section, the KB block and the finding ids, and posts no head or visible join line, nor review-lead's own
 # `Joined review:` line; the machine line posts last with no path or line in its f rows and no @-mention backticks, and is
-# left out, with a line saying so, above 60,000 bytes or inside an open code fence; [blind] and [lane+blind] are dropped and [Scope completeness] posts as [Completeness]; the
+# left out, with a line saying so, above 60,000 bytes or inside an open code fence; [blind], [lane+blind] and [blind: blocker] are dropped and [Scope completeness] posts as [Completeness]; the
 # report file is left as it was; @-mentions outside code are backticked; a sha that is a PR commit but not the head
 # posts with a moved-on line, one outside the PR posts nothing; an existing pending review blocks the post; a failed create is reported once, never through gh-bot.sh; no write besides the create; the head posts without
 # the capped commit list; --check runs the same refusals and the moved-on line and writes nothing.
@@ -74,7 +74,7 @@ printf '%s\n' 'verdict: needs-work' "reviewed: $H1" 'reviewed-by: second-shift r
   '  Scenario: a failed login → the token is in the log' '  Fix: redact it' \
   '- [note] N1 [Performance] src/b.ts:5 — slow' '  Fix: cache it' \
   '- [note] N2 [Maintainability] naming is unclear' '  Fix: rename it' \
-  '- [note] N3 [Test Coverage] src/a.ts:36 — no test for the new branch' '  Fix: add a test' '' \
+  '- [note] N3 [Test Coverage] src/a.ts:17 — no test for the new branch' '  Fix: add a test' '' \
   '## Notes' '' 'Knowledge-base contributions:' '- kb/auth.md — the token is now scoped (change gap)' > "$T/lead.md"
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/a.ts:21 — the same leak' \
   '- [blocker] B2 src/a.ts:35 — off by one' '  Scenario: n = 0 → crash' '- [note] N1 src/d.ts:1 — style' > "$T/plain.md"
@@ -124,7 +124,7 @@ grep -qxF 'Ping `@jdoe` and `@acme/platform-team`; mail jdoe@example.com; `@not-
   && jq -e '.comments[] | select(.line == 20) | .body | startswith("[Security] Token leaks to `@jdoe` in the log.")' "$S/payload.json" >/dev/null \
   && ok "(p4) a bare @handle and @org/team are backticked in the body and an inline comment; an email and an @ in code are not" \
   || bad "(p4) $(body | sed -n 5,12p) comments=$(jq -c .comments "$S/payload.json")"
-jq -e '[.comments[] | [.path, .line, .side]] == [["src/a.ts", 20, "RIGHT"], ["src/a.ts", 35, "RIGHT"], ["src/a.ts", 36, "RIGHT"]]' "$S/payload.json" >/dev/null \
+jq -e '[.comments[] | [.path, .line, .side]] == [["src/a.ts", 20, "RIGHT"], ["src/a.ts", 35, "RIGHT"], ["src/a.ts", 17, "RIGHT"]]' "$S/payload.json" >/dev/null \
   && jq -e '.comments[0].body == "[Security] Token leaks to `@jdoe` in the log. The logger prints the whole request.\nScenario: a failed login → the token is in the log\nFix: redact it"
     and .comments[1].body == "off by one\nScenario: n = 0 → crash" and .comments[2].body == "[Test Coverage] no test for the new branch\nFix: add a test"' "$S/payload.json" >/dev/null \
   && grep -qxF 'inline comments: 3; findings in the body only: 3' "$S/out" \
@@ -206,6 +206,17 @@ run "$S/report.md"; rc=$?
   && jq -e '[.comments[] | .body | split("\n")[0]] == ["[Security] Token leaks to `@jdoe` in the log. The logger prints the whole request.", "off by one", "[Completeness] no test for the new branch"]' "$S/payload.json" >/dev/null \
   && ok "(p23) [lane+blind] [Security], [blind] and [Scope completeness] post as [Security], no tag and [Completeness], in the body and inline" \
   || bad "(p23) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|') comments=$(jq -c .comments "$S/payload.json" 2>/dev/null)"
+setup splittag "$H1" "$BASE" "$H1"
+sed 's/^- \[note\] N3 \[Test Coverage\] src\/a.ts:17 /- [note] N3 [Test Coverage] src\/a.ts:36 /' "$T/lead.md" > "$S/lead.md"
+printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/a.ts:35 — off by one' '- [blocker] B2 src/b.ts:6 — slow path' > "$S/plain.md"
+bash "$PT/verdict-join.sh" "$S/lead.md" "$S/plain.md" --format report > "$S/report.md"
+run "$S/report.md"; rc=$?
+[ "$rc" -eq 0 ] && grep -qxF -- '- [note] N3 [Test Coverage] [blind: blocker] src/a.ts:36 — no test for the new branch' "$S/report.md" \
+  && grep -qxF -- '- [note] N1 [Performance] [blind: blocker] src/b.ts:5 — slow' "$S/report.md" \
+  && ! grep -qF '[blind: blocker]' "$S/body.txt" && grep -qxF -- '- [note] N1 [Performance] src/b.ts:5 — slow' "$S/body.txt" \
+  && jq -e '[.comments[] | select(.line == 36) | .body] == ["[Test Coverage] no test for the new branch\nFix: add a test"]' "$S/payload.json" >/dev/null \
+  && ok "(p30) a note the join tagged [blind: blocker] posts without the tag, in the body and inline, and keeps its dimension tag" \
+  || bad "(p30) rc=$rc err=$(cat "$S/err") report=$(grep '^- \[' "$S/report.md" | tr '\n' '|') body=$(body | tr '\n' '|') comments=$(jq -c .comments "$S/payload.json" 2>/dev/null)"
 setup flip "$H1" "$BASE" "$H1"
 printf '%s\n' 'verdict: approve' "reviewed: $H1" 'reviewed-by: second-shift review-lead' '' '## Summary' '' 'Mergeable as it is.' 'Nothing to do.' '' \
   '## Findings' '' 'None.' > "$S/lead.md"
@@ -277,7 +288,7 @@ run "$S/report.md"; rc=$?
 setup nobase "$H1" 1111111111111111111111111111111111111111 "$H1"; run "$T/joined.md"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && jq -e 'has("comments") | not' "$S/payload.json" >/dev/null \
   && grep -qxF "no inline comments: the PR's base commit 1111111111111111111111111111111111111111 could not be fetched" "$S/out" \
-  && grep -qxF '  Scenario: a failed login → the token is in the log' "$S/body.txt" && grep -qF 'N3 [Test Coverage] src/a.ts:36' "$S/body.txt" \
+  && grep -qxF '  Scenario: a failed login → the token is in the log' "$S/body.txt" && grep -qF 'N3 [Test Coverage] src/a.ts:17' "$S/body.txt" \
   && ! grep -q 'inline comment\.$\|inline comments\.$' "$S/body.txt" \
   && ok "(p11) a base commit that cannot be fetched posts every finding in full in the body, with no inline comments, and says why" || bad "(p11) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
 

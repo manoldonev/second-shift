@@ -44,7 +44,7 @@ unset FAKE_PLAIN_PLAN
   && grep -qF "review: a later review — the verdict launch ${sd1##*/} read reviewed $s1; 0 changed range(s) since" <<<"$OUT" \
   && grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && grep -qF "The last verdict that a run.sh launch read reviewed the head $s1. " "$FAKE_GH/prompt-2.txt" \
   && [ "$(head -n 1 <<<"$(above 2)")" = 'verdict: approve' ] \
-  && jq -e '.v == 5 and [.f[] | select(.src == "blind") | [.class, .fate]] == [["b","dropped-unchanged"]]' <<<"$(devjson 2)" >/dev/null \
+  && jq -e '.v == 6 and [.f[] | select(.src == "blind") | [.class, .fate]] == [["b","dropped-unchanged"]]' <<<"$(devjson 2)" >/dev/null \
   && ok "(lr2) the resumed launch's first review gets the earlier launch's reviewed head, an empty changed-line set and the later-review section; the join drops plain's unchanged-line blocker" \
   || bad "(lr2) resume: sets=$(find "$(SD)" -name 'changed-lines-*' | tr '\n' ' ') review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') dev=$(devjson 2)"; }
 
@@ -144,7 +144,7 @@ run_case "$d"; expect approved "(lr1) needs-work, needs-work on changed lines, t
 [ "$CASE_ON" -eq 1 ] || { echo "[self-test] $PASS passed, $FAIL failed"; exit 0; }
 
 ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && [ ! -e "$(SD)/changed-lines-1.1.txt" ] \
-  && jq -e '.v == 5 and ([.f[] | select(.fate == "dropped-unchanged")] | length) == 0' <<<"$(devjson 1)" >/dev/null && grep -q 'review: a full review — this launch has bound no verdict yet' <<<"$OUT" \
+  && jq -e '.v == 6 and ([.f[] | select(.fate == "dropped-unchanged")] | length) == 0' <<<"$(devjson 1)" >/dev/null && grep -q 'review: a full review — this launch has bound no verdict yet' <<<"$OUT" \
   && ok "(lr1) the first review is a full review: no later-review section, no changed-line set, no row dropped as unchanged in the machine line" \
   || bad "(lr1) round 1: later section=$(grep -c '^## A later review$' "$FAKE_GH/prompt-2.txt") dev=$(devjson 1)"
 
