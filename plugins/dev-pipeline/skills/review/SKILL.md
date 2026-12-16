@@ -1,14 +1,15 @@
 ---
 name: review
-description: The REVIEW half of the pipeline. Review an open pipeline PR from a fresh top-level session, score every row of its decision record, and post one verdict comment for the human who decides the merge. This is the manual form of the review session of /dev-pipeline:run. Use it when a run ends review-unbound, or to review a lane PR by hand.
+description: The REVIEW half of the pipeline. Review an open pipeline PR from a fresh top-level session, judge the blind findings against the code, name each departure from its decision record, and post one verdict comment for the human who decides the merge. This is the manual form of the review session of /dev-pipeline:run. Use it when a run ends review-unbound, or to review a lane PR by hand.
 ---
 
 # review
 
 Input: a PR number. Output: **one PR comment** in the verdict grammar (step 8). The comment has two
-fixed lines, the row table of the record, then the findings. The same verdict goes on the
+fixed lines, a summary, then the findings. The same verdict goes on the
 `second-shift/review` commit status of the sha that the comment names. The status is posted only
-when the comment supports its own verdict line. Nothing is committed.
+when the comment supports its own verdict line. Nothing is committed. After that, the operator can
+have the frame findings posted as a pending review under their own login (step 9).
 
 Run this as its own top-level session. That is the entire point: the session that wrote the code
 does not grade it. Never run it inside the build's session. Never resume the context of an earlier
@@ -87,8 +88,7 @@ review.
    `plain-review.sh out-dir <headRefOid>`, which step 8 derives again from the same sha. Pass 1
    writes to that dir's sibling with `-pass-1` appended. Its out dir holds its working tree, so it
    must stay outside every `--deny-read` path: a denied tree leaves pass 1 the diff text alone. Each run
-   first clears what an earlier run left in its out dir. Never open the files in the plain review's
-   dir yourself: only the join block reads them, so your draft is your own review.
+   first clears what an earlier run left in its out dir.
 3. **Pass 1 is the blind session, never this session.** Do not review the diff for pass 1
    yourself, and do not open the decision record, the plan, the PR description, a PR comment or an
    earlier verdict while pass 1 runs. Wait for the pass-1 run to finish. Its findings are
@@ -98,13 +98,16 @@ review.
    finish, tell the operator that pass 1 returned no findings and why, post nothing, and end the
    turn. A `## Findings` section that holds `None.` is a finding-free pass 1, not a failure.
 
+   Then wait for the plain review to finish too. Its findings are `verdict.md` in the plain out
+   dir. When that file is missing, review on pass 1 alone: the join's `## Notes` line says why.
+
    Read `.claude/second-shift/review-context.md` at the head when it exists. It is the repo's
    context for this review. Dispatch no reviewer, except the one design-fidelity reviewer of step 7.
-4. **Pass 2: read the record at its first commit and at the head.** Start it only on the pass-1
-   findings of step 3. The diff is `origin/<base>...HEAD`, where `<base>` is the PR's base branch.
+4. **Pass 2: judge the findings, then read the record at its first commit and at the head.**
+   Start it only on the pass-1 and plain findings of step 3. The diff is `origin/<base>...HEAD`, where `<base>` is the PR's base branch.
 
    <!-- LOCKSTEP-BEGIN review-record-grounds -->
-   The findings of pass 1 are this review's pass-1 findings, with the tags pass 1 gave them. When there is a record, pass 2 reads it at its first commit and at the head, and scores every row. A record row never removes, dismisses or downgrades a pass-1 finding. When a row decided the behavior that a finding shows breaking an existing caller, existing data or the ticket, the finding keeps its severity and names the row. A finding that shows existing data or an existing caller breaking under the change is not a finding when a record row names that exact case, accepts it, and names who decided. A row names who decided when its provenance is `user-answered`, or `ticket-sourced` with its comment URL. A `user-delegated` or `codebase-derived` row never accepts a break. The Evidence cell of the accepting row quotes the acceptance. Only three record grounds take a pass-1 finding out of `## Findings`: the accepted break above, the test intent's exemption of an acceptance criterion from a test, and an over-engineering `[note]` on a mechanism that a row prescribes when the row names who decided, as above. In a later review, two more grounds apply: a new pass-1 `[note]` on a line unchanged since the last reviewed head becomes a later-round note in `## Notes`, and a pass-1 finding that an earlier verdict accepted leaves unless its code changed since that verdict. A pass-1 finding that is still an open finding of the latest verdict is not new, and it stays in `## Findings`. Apply these two grounds only after you read the earlier verdicts. An exemption gets one line in `## Notes` that quotes it. A prescribed mechanism gets one line in `## Notes` that starts with its file:line and quotes the row. A dismissed or suppressed finding is never listed.
+   The findings of pass 1 and of the blind review are this review's starting findings, with the tags each gave them. Judge each one against the code before you read the record. It stays, with its severity, unless a read of the code or a command disproves it. A command is one this session may run: git, jq or a gh read. For each finding you drop, write `- dropped: <file:line> <marked id> — <the finding> — <what disproved it>` in `## Notes`. The marked id is `blind <id>` or `pass-1 <id>`, with the id the finding has in its review's output. A finding with no file:line takes its marked id alone. The scheduler leaves out only the blind finding that a dropped or decided line names by its marked id, so a line written without it removes nothing. A record row never removes, dismisses or downgrades a finding. When a row decided the behavior that a finding shows breaking an existing caller, existing data or the ticket, the finding keeps its severity and names the row. A break of existing data, an existing caller or a security boundary is a `[blocker]`, whatever the ticket or a row says. Three sources decide a behavior: the ticket text, a design frame, and a `user-answered` or `ticket-sourced` record row. A finding that only disputes a decided behavior, and breaks nothing above, leaves `## Findings`. Write `- decided: <file:line> <marked id> — <the behavior> — <where it was decided>` in `## Notes` for it. A test intent's exemption of an acceptance criterion from a test, and a mechanism that one of the three sources prescribes, get a decided line too. Code that contradicts a `user-answered` or `ticket-sourced` row is a finding. A finding that asks for an item under the ticket's `## Post-merge checks` heading is no finding. When there is a record, pass 2 reads it at its first commit and at the head. For each row the build edited, added or deleted, write `- departed: D-n — <what changed> — decided by <who> (<provenance>)` in `## Notes`. No row gets a score. In a later review, two more grounds apply: a new `[note]` on a line unchanged since the last reviewed head becomes a later-round note in `## Notes`, and a finding that an earlier verdict accepted leaves unless its code changed since that verdict. A finding that is still an open finding of the latest verdict is not new, and it stays in `## Findings`. Apply these two grounds only after you read the earlier verdicts. A dismissed or suppressed finding is never listed.
    <!-- LOCKSTEP-END review-record-grounds -->
 
    The first commit is the commit that
@@ -113,16 +116,19 @@ review.
    file at the head. Write `git --no-replace-objects` in every command that reads `FIRST`, as
    the commands below do. A replace ref in the checkout changes what a commit's sha returns, and
    the review reads the commit that the remote shows.
-   - A row edited since `FIRST` is a departure. The edit must name who decided.
-   - A row added since `FIRST` is a decision made during the build. Score it too. It must also
-     name who decided.
+   - A row edited, added or deleted since `FIRST` is a departure. Its departed line names who
+     decided.
    - When the PR body has `Record baseline: <sha>`, that sha is the baseline. The baseline can
      differ from the `FIRST` you computed, or it can be no ancestor of the head. Then the record
-     commit was rewritten, and that alone is a blocker.
+     commit was rewritten, and that alone is a blocker. Test ancestry with
+     `git --no-replace-objects rev-list -n 1 <baseline> --not HEAD`: it prints nothing when the
+     baseline is an ancestor of the head. Do not use `git merge-base`: a `git merge*` deny rule
+     blocks it. When the command fails, `## Notes` says the ancestry check could not run and why;
+     the review never goes on as if it had passed.
 
-   Check every row of the record against the diff. The record's test intent can exempt an
-   acceptance criterion from a test. Then the pass-1 finding that the criterion has no test leaves
-   `## Findings`, and `## Notes` gets one line that quotes the exemption.
+   The record's test intent can exempt an acceptance criterion from a test. Then the finding that
+   the criterion has no test leaves `## Findings`, and `## Notes` gets one decided line that
+   quotes the exemption.
 5. **Look at what the scheduler would have given you.** Read `git --no-replace-objects diff $FIRST..HEAD` and check
    each item below. Each item is a question that the diff must answer, whatever the stack.
    - Deleted or renamed test files. A top-level `tests/`, `__tests__/`, `test_*.py`,
@@ -168,8 +174,8 @@ review.
    ([the script](../../tools/plan-coverage.sh)). The record at the head is read for one thing: an
    AC added after the baseline counts when a `D-n` row added or edited since the baseline carries
    `user-answered` or `user-delegated` provenance. The check names the row and its provenance, not
-   who wrote it: the build records its own changes as `user-delegated`. You score that row anyway in
-   step 6. Every baseline AC is still read from the baseline.
+   who wrote it: the build records its own changes as `user-delegated`. That row still gets its
+   departed line in step 4. Every baseline AC is still read from the baseline.
    - Exit 1 is a `[blocker]` that names what the check printed. The causes are an AC with no test
      task, a tag neither record defines, a tag only the head defines with no `user-answered` or
      `user-delegated` ledger change, an unparseable task line, or no plan.
@@ -187,28 +193,24 @@ review.
    `## second-shift run` block. Nothing ran the check there. Say so in `## Notes` as
    `fails without the change: not run on the handoff path`. It is a line in `## Notes`, never a
    finding.
-6. **Score EVERY row of the record** against the code. The scores are `honored`, `violated`,
-   `departed` or `undeterminable`. A departed row was edited: name who decided, per its
-   provenance. For an undeterminable row, say what you could not read. A violated or
-   undeterminable row is a blocker. Do not approve when a row has either score.
+6. **Check the rows that turn into findings.** No row gets a score. These rules read the record
+   after the code review.
 
    <!-- LOCKSTEP-BEGIN review-pause-and-ask -->
-   A row can cite a region that the record's `## Open Regions` table marks `pause-and-ask` at its first commit. Only the requester decides that row. If its provenance was `deferred` at the first commit and is neither `deferred` nor `user-answered` at the head, score it `violated`, never `departed`. A row that the head deletes is scored `violated` too, never `undeterminable`. The build decided a question that it had to stop on. The row is no longer `violated` for this reason once the head restores it to `deferred` or carries the requester's answer as `user-answered`.
+   A row can cite a region that the record's `## Open Regions` table marks `pause-and-ask` at its first commit. Only the requester decides that row. If its provenance was `deferred` at the first commit and is neither `deferred` nor `user-answered` at the head, file a `[blocker]` that names the row: the build decided a question that it had to stop on. A row that the head deletes gets the same `[blocker]`. The blocker goes once the head restores the row to `deferred` or carries the requester's answer as `user-answered`.
    <!-- LOCKSTEP-END review-pause-and-ask -->
 
    <!-- LOCKSTEP-BEGIN review-row-reach -->
-   A row can say where or to what a rule applies. Score that row against every caller of the unit that holds the rule, in the repository at the head. The row is `honored` only when the review names each caller and shows that each one gets the rule. A caller that only passes an opt-in along is followed up to the callers that decide it. A caller that the row or the ticket itself names as outside the rule does not count. External and dynamic callers do not count. Any other caller left outside the rule scores the row `violated`. The review then files a `[blocker]` at that caller's file:line, with a concrete input that the caller prints or handles differently from the rule.
+   A `user-answered` or `ticket-sourced` row can say where or to what a rule applies. Look at every caller of the unit that holds the rule, in the repository at the head. A caller that only passes an opt-in along is followed up to the callers that decide it. A caller that the row or the ticket itself names as outside the rule does not count. External and dynamic callers do not count. Any other caller left outside the rule is a `[blocker]` at that caller's file:line, with a concrete input that the caller prints or handles differently from the rule.
    <!-- LOCKSTEP-END review-row-reach -->
 
-   A row can name a deferred, unmeasured or inherited cost, load or performance risk. Still score
-   that row on whether the code matches it. The row is the operator's decision. A score never
-   overrides it. Its risk is also required performance work: the review states the worst-case
-   bound. A bound that breaks an existing caller or existing data is a `[blocker]` under the
-   severity rule of pass 1. Any other bound is a `[blocker]` when it breaks what the row decided.
-   A bound within the risk that the row accepts, when the row names who decided, is one line in
-   `## Notes` that starts with its file:line and quotes the row. Otherwise it is a `[note]` when it is relevant, and one line in `## Notes` when it is not. The row permits the out-of-diff reads that check the bound.
-   The row can name a file that the diff does not touch. That fact scores the row. It does not
-   bound the risk.
+   A row can name a deferred, unmeasured or inherited cost, load or performance risk. The row is
+   the operator's decision. Its risk is also required performance work: the review states the
+   worst-case bound. A bound that breaks an existing caller or existing data is a `[blocker]`
+   under the severity rule of pass 1. A bound within the risk that a `user-answered` or
+   `ticket-sourced` row accepts is one `- decided:` line in `## Notes` that quotes the row.
+   Otherwise it is a `[note]` when it is relevant, and one line in `## Notes` when it is not. The row permits the out-of-diff reads that check the bound.
+   The row can name a file that the diff does not touch. That fact does not bound the risk.
 7. **Design frames.** The `## Design frames` (or `## Design`) section of the record can have
    `| RS-n |` rows. Then do these things.
    - Dispatch one design-fidelity reviewer with the Agent tool. The config's `design.provider`
@@ -228,11 +230,35 @@ review.
      ignored, and a branch link is its own file. With no such file, or more than one, or a frame
      you cannot open (no access, a deleted node, or no Figma server), you cannot approve: post
      `verdict: needs-work` with line 3 `reason: frames-unlocatable`.
+
+   **Compare the frames with the running page.** Do this when the ticket, its comments or the record
+   holds a Figma frame link, with or without `| RS-n |` rows. A record that says
+   `Design: none — <reason>` stops it. Read no PR body and no PR comment in this step.
+   - Load `design-toolkit:frame-compare` with the Skill tool, in this session. Give it the PR URL,
+     the ticket and each frame URL. For a bare node id, find the file by the rule above and give the
+     frame URL. Follow its section "When a review loads this skill", and tell it that you may not
+     read the PR body and the PR's comments yet. In a later review, compare every screen again.
+   - Its findings are findings of this review. Give each one the next free `B<n>`. The picture line
+     of a finding is for step 9 only: the verdict names no local picture file.
+   - A screen of an `RS-n` row that it did not compare on the running page still gets the comparison
+     of the rendered screen with its frame, as above. It can have compared the code only, or have
+     stopped at a View seat, the Figma call limit or the `claude-design` provider. A screen that it
+     compared on the running page needs no second comparison.
+   - `## Notes` gets the `### Design frames` topic that the section describes, or the record's reason
+     for `Design: none`. This topic stays although it changed no finding. When the comparison, or one
+     whole frame, could not run, the topic says `not reviewed: design fidelity — <reason>`. An
+     absent design-toolkit, or one with no `frame-compare`, is such a reason. A `reason:` line of
+     this step stands in its place for an `RS-n` row.
 8. **Read the build's own account last, after pass 2.** Only then read the PR description and the
    build's PR comments. Use them to reconcile the departures and rebuttals they state.
    Measurements show that an author's framing lowers what a reviewer finds. If that reading
-   changes a score or a finding, say so in the verdict's `## Notes`:
+   changes a finding, say so in the verdict's `## Notes`:
    `revised after reading the build's account: <what changed>`.
+
+   **Finish the frame comparison.** You may now read the PR body and the PR's comments for it too.
+   Mark each difference that they accept, by the skill's own rule: it leaves `## Findings`, and the
+   `### Design frames` topic counts it as accepted. Then compare each frame that only the PR links,
+   also when step 7 found no frame link, unless the record says `Design: none`.
 
    **A later review.** When step 2 printed `reviewed: <sha>`, the lines changed since that sha
    are in `<your scratch dir>/changed-lines.txt`: each line of the head within 3 lines of a hunk of
@@ -247,8 +273,8 @@ review.
    - Check each later-round note of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Write each other one again as a later-round note, so that the human who merges still sees it. It does not gate.
    - Copy every resolved line of the latest lane verdict, so that the list holds every finding the PR had that is now resolved. While a finding is open again in `## Findings`, leave out its resolved line. Write a new one when it is resolved again.
    - A new `[blocker]` gates on any line, from pass 1 or from you. This covers a row-reach blocker at an untouched caller, an untraced test-expectation change and a design-fidelity finding.
-   - Score every record row in full, as in a first review.
-   - The join adds a blind finding only when its file:line is on a changed line, or when it names no file:line.
+   - Write a departed line for every row the build edited, added or deleted since the first commit, as in a first review.
+   - The join adds a blind finding that no dropped or decided line names only when its file:line is on a changed line, or when it names no file:line.
    <!-- LOCKSTEP-END review-later-round -->
 
    **Post ONE PR comment.** Post it through [`gh-bot.sh`](../../tools/gh-bot.sh) when its
@@ -260,12 +286,11 @@ review.
    <!-- LOCKSTEP-BEGIN verdict-grammar -->
    The verdict comment has these parts, in this order and nothing else:
    - Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <the full sha of the head you reviewed>`. An optional line 3 is exactly `reason: render-unavailable`, `reason: ticket-unreadable`, `reason: seat-unavailable` or `reason: frames-unlocatable`. When you were given a `reviewed-by:` line, it comes next, exactly as given.
-   - `## Summary`, right after those lines. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a needs-work. Then name each row scored `departed`, `violated` or `undeterminable`, with its score. Then write each action the human must take, one per line, or `Nothing to do.` When `## Notes` holds later-round notes, one action line gives their count and asks the human to read them before the merge. Write no table. Use at most eight lines.
-   - `## Decision record rows`, then a table headed `| Row | Score | Evidence |` and its `| --- | --- | --- |` line, with one row for every `D-n` row of the record at its first commit and at the head: a row the build deleted and a row it added are both scored. The Row cell's first token is the row's `D-n` id, and the Score cell's first word is one of `honored`, `violated`, `departed`, `undeterminable`. The section holds the table and blank lines only: per-row detail goes in the Evidence cell, anything else in `## Notes`. Other row kinds, such as `RS-n`, are not scored in this table.
-   - Fold the rows table. Put the line `<details><summary><N> rows: <k> honored, <k> departed, <k> violated, <k> undeterminable</summary>` and a blank line before the table, and the line `</details>` after it. N is the number of rows in the table, and each k is the number of rows with that score. Keep the scores in that order and leave out a score with no rows. Always write `rows`. Never write `<details open>`. A verdict that folds the table has a `## Summary`, so every row that is not honored stays visible. A table without the fold also passes.
+   - `## Summary`, right after those lines. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a needs-work. Then write each action the human must take, one per line, or `Nothing to do.` When `## Notes` holds later-round notes, one action line gives their count and asks the human to read them before the merge. Write no table. Use at most eight lines.
+   - The verdict has no section for the decision record's rows, and no rows table.
    - `## Findings`, which runs to the next `## ` heading. Each finding starts with `- [blocker] B<n> ` or `- [note] N<n> `, and its continuation lines are indented two or more spaces. Dismissed and suppressed findings are not listed. Each finding id appears once in the verdict. A section with no findings holds the single line `None.`. When `## Notes` holds resolved lines, it holds exactly `None open. <n> resolved, listed in ## Notes.` instead, where n is the number of resolved lines. The fold's summary repeats that count: the rule to state each fact once does not apply to it.
-   - After its id and one space, a finding names its file:line and its defect: `- [blocker] B1 path:line — <defect>`. Its first continuation line is `Scenario: <input or state> → <wrong outcome>`. A finding that a dispatched reviewer raised names that reviewer in brackets before its file:line: `- [blocker] B1 [Reviewer] path:line — <defect>`. A finding you raise from a rule (a violated or undeterminable row, an untraced test-expectation change) names its rule, and its file:line only where it has one. No finding carries a confidence number.
-   - `## Notes` (optional): free prose for the human, such as process notes or `revised after reading the build's account: <what changed>`. It also holds one line for each thing the review must show that is not a finding: a stale or wrong PR title or description, a break that only the ticket text accepts, and a test-intent exemption. In a later review, it also holds one later-round note for each new `[note]` on a line unchanged since the last reviewed head, in the form `- later-round note: <file:line> — <defect>`. Nothing in it counts toward the verdict.
+   - After its id and one space, a finding names its file:line and its defect: `- [blocker] B1 path:line — <defect>`. Its first continuation line is `Scenario: <input or state> → <wrong outcome>`. A finding that a dispatched reviewer raised names that reviewer in brackets before its file:line: `- [blocker] B1 [Reviewer] path:line — <defect>`. A finding you raise from a rule (a pause-and-ask row the build decided, an untraced test-expectation change) names its rule, and its file:line only where it has one. No finding carries a confidence number.
+   - `## Notes` (optional): free prose for the human, such as process notes or `revised after reading the build's account: <what changed>`. It also holds one line for each thing the review must show that is not a finding, such as a stale or wrong PR title or description. It holds the review's judgment lines, one per line: `- departed: D-n — <what changed> — decided by <who> (<provenance>)` for each record row the build edited, added or deleted; `- decided: <file:line> <marked id> — <the behavior> — <where it was decided>` for each finding a decided behavior took out, and `- decided: <file:line> — <the exemption> — <where it was decided>` for each test-intent exemption; `- dropped: <file:line> <marked id> — <the finding> — <what disproved it>` for each pass-1 or blind finding the review disproved. The marked id is `blind <id>` or `pass-1 <id>`. A finding with no file:line takes its marked id alone. In a later review, it also holds one later-round note for each new `[note]` on a line unchanged since the last reviewed head, in the form `- later-round note: <file:line> — <defect>`. Nothing in it counts toward the verdict.
    - In a later review, `## Notes` also holds the resolved fold, after the prose notes and before the knowledge-base block. The fold is the line `<details><summary><n> resolved</summary>`, a blank line, one resolved line for each resolved finding, then the line `</details>`. n is the number of resolved lines. A resolved line is exactly `- resolved: <file:line> — <defect> — <how>`. `<how>` is `fixed`, `rebuttal accepted: <why>` or `ticket edited`. For a finding that had no file:line, the slot holds the rule or row id the finding named. The line carries no finding id and no sha. A verdict with no resolved line has no fold. A verdict with a resolved line always has the fold. The fold has no `###` heading, and the style rules on `###` sub-headings and on leaving out a topic do not apply to it. A resolved line is not a finding, does not gate and needs no Summary action line.
    - `## Summary` and `## Notes` carry no over-engineering observation that `## Findings` does not list as a finding. Write each relevant one as a `[note]` in `## Findings`, and leave out the rest. The `lane vs blind:` line is exempt.
 
@@ -273,7 +298,7 @@ review.
 
    Every finding is relevant: something in the diff that a distinguished engineer who knew of it would definitely address before merge. A `[blocker]` and a `[note]` both make the verdict `needs-work`. The tag names the kind of problem. The PR title and description are not the diff: a stale or wrong one is never a finding and never makes a verdict `needs-work`.
 
-   `verdict: approve` means mergeable as-is: every record row is scored, none is `violated` or `undeterminable`, and there is no finding and no `reason:` line. `verdict: needs-work` carries at least one finding, `[blocker]` or `[note]`, a `violated` or `undeterminable` row, or a `reason:` line; under that line the rows need not be scored, and the findings may be `None.` or the `None open.` line.
+   `verdict: approve` means mergeable as-is: there is no finding and no `reason:` line. `verdict: needs-work` carries at least one finding, `[blocker]` or `[note]`, or a `reason:` line; under that line the findings may be `None.` or the `None open.` line.
    <!-- LOCKSTEP-END verdict-grammar -->
 
    <!-- LOCKSTEP-BEGIN kb-contributions -->
@@ -287,14 +312,6 @@ review.
    Do not use idioms, hedges or semicolon chains.
    Use the same word for the same thing every time.
    State each fact once. Do not repeat a fact from one section in another.
-   In the rows table:
-   - Keep each Evidence cell to one or two sentences.
-   - Start the Evidence cell with the file:line or the test id. Then say what it shows.
-   - Start the Evidence cell of a departed row with `Decided by <who> (<provenance>).` Then give the commit of the edit and the new resolution.
-   - If the edit of a departed row names no decider, start its Evidence cell with `No decider named.`
-   - Start the Evidence cell of a row that the build added with `Added by the build, <provenance>.`
-   - Start the Evidence cell of a row that the build deleted with `Deleted by the build.` Then name who decided.
-   - Put longer detail in `## Notes`.
    In `## Findings`:
    - Put blockers first and notes after them.
    - Give the defect in the first sentence of each finding.
@@ -304,17 +321,17 @@ review.
    - When only new mechanism restores the outcome, the line reads `Fix: accept the gap, or add <unit> — the requester chooses.` A unit that the ticket or a record row requires is not new mechanism: the line names it and cites that requirement.
    - Write a note in at most four lines, its Fix line included.
    In `## Notes`:
-   - Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the resolved lines and the two lines of their fold.
+   - Use one `###` sub-heading for each topic. Write at most six sentences under it, not counting the departed, decided, dropped and resolved lines and the two lines of the resolved fold.
    - Write an inventory, such as the mutation run, as a list.
    - Put the knowledge-base block last.
    - Do not write a sub-heading that has nothing under it.
-   - Leave out a topic that changed no score or finding.
-   - Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the resolved lines and the two lines of their fold.
-   A limit never removes a row, a finding or a knowledge-base proposal. If they do not fit, shorten the wording.
+   - Leave out a topic that changed no finding.
+   - Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the departed, decided and dropped lines, the resolved lines and the two lines of their fold.
+   A limit never removes a finding, a departed, decided or dropped line, or a knowledge-base proposal. If they do not fit, shorten the wording.
    <!-- LOCKSTEP-END verdict-style -->
 
-   **Join the plain review before the check.** Write your verdict to a draft file. Wait for the
-   plain review's background run to finish; never end the turn before it does. Then join the two:
+   **Join the plain review before the check.** Write your verdict to a draft file. Step 3 already
+   waited for the plain review. Then join the two:
 
    ```bash
    O="$(bash <this skill's base directory>/../../tools/plain-review.sh out-dir <headRefOid>)" || exit 1
@@ -339,16 +356,15 @@ review.
    line. Then the join leaves out a plain finding on an unchanged line.
 
    The joined draft is the body you check and post, unchanged. The script merges plain's findings
-   by `run.sh`'s rules, makes a plain-only finding turn an approve into a needs-work, and ends the
+   by `run.sh`'s rules, leaves out each one that a dropped or decided line of your draft names, makes a plain-only finding turn an approve into a needs-work, and ends the
    body under `## Notes` with one `lane vs blind:` line that counts how the two reviews' findings
    pair, and a hidden machine line. This session's cost and time are null in it. When the plain review did not
    return, your verdict stands and `## Notes` says why.
 
-   **Check the draft before you post it.** Write the body to a file. Write the record at `FIRST` to
-   another file (`git --no-replace-objects show $FIRST:<record> > <file>`). Then run
-   `bash <this skill's base directory>/../../tools/verdict-check.sh <draft> <record at the head> <record at FIRST>`
+   **Check the draft before you post it.** Write the body to a file. Then run
+   `bash <this skill's base directory>/../../tools/verdict-check.sh <draft>`
    ([the checker](../../tools/verdict-check.sh)). It prints every rule that the draft breaks. Fix
-   the draft until the checker exits 0. Exit 2 means that it could not read a file. Fix the path.
+   the draft until the checker exits 0. Exit 2 means that it could not read the file. Fix the path.
    Never post on a check that did not run.
    The format matches the lane's own verdicts, but no scheduler reads this comment. A finished run
    has exited, and a re-launch builds before it reviews. The comment is for the human who decides
@@ -381,7 +397,76 @@ review.
      that its GitHub App does not have "Commit statuses: write". Never retry it as yourself in
      the place of the bot.
 
-   Then stop. Leave a draft PR a draft, approve included: the operator marks it ready for review.
+   Leave a draft PR a draft, approve included: the operator marks it ready for review.
+9. **Offer the frame findings as inline comments.** Do this last, after the verdict and its status.
+   Neither one waits for the answer. Do it whenever a verdict was posted, also when no status was,
+   for example because the head moved. With no frame finding in the posted verdict, stop here.
+
+   Write a report for the script to your scratch dir. It holds the frame findings alone, each with
+   the id it has in the posted verdict and with its picture line:
+
+   ```markdown
+   verdict: needs-work
+   reviewed: <the sha of the posted verdict>
+   <the `reviewed-by:` line of the posted verdict>
+
+   ## Summary
+
+   Not mergeable yet.
+   Fix every finding.
+
+   ## Findings
+
+   <the frame findings, with their picture lines>
+   ```
+
+   Then find the script and check the report. The search works in the repo and in the plugin cache:
+
+   ```bash
+   P="$(find "<this skill's base directory>/../../../.." -path '*/review-toolkit/*' -path '*/scripts/post-pending-review.sh' -not -path '*/fixtures/*' 2>/dev/null | sort -V | tail -1)"; echo "$P"
+   bash "$P" --check [--crops "<the folder that holds the crops>"] --worktree "$(git rev-parse --show-toplevel)" <pr> <report file>
+   ```
+
+   Give `--crops`, here and in the post, only when a finding names a crop file. A finding with no
+   crop, or with each crop held back, is offered like the others and is posted as text.
+
+   **Ask nothing** when the search finds no script, the check exits non-zero, or the session cannot
+   ask. An exit 2 with a usage line, or one that asks for a `review-lead` report, is a
+   review-toolkit that is too old. Say in one chat line why nothing is offered, and name the folder
+   that holds the crops, if there is one. The findings are in the verdict.
+
+   The check prints one `pending comment: <path>:<line> — <text>` line for each comment of a pending
+   review that the operator already has on the PR. A finding is already stated when such a comment
+   on its line states the same problem. Name it in the chat, and pass its id with `--skip`. When
+   every finding is already stated, ask nothing.
+
+   With such a review, the check can also print `a post adds no comment for <ids>: <reason>`. A yes
+   adds nothing for those findings and uploads no picture for them. A yes adds nothing at all when
+   every finding that you do not skip is on that line.
+
+   Ask one `AskUserQuestion`: `Post the <n> frame findings on PR #<n> as a pending review?` The
+   options are `Post as pending review` and `Do not post`. The question says:
+   - The review goes under the operator's own `gh` login, and only they see it until they submit it.
+   - A yes uploads `<k>` pictures, and an uploaded picture cannot be deleted. `<k>` is the number of
+     different crop files named by the findings that you do not skip and that the check does not
+     list as getting no comment. When `<k>` is 0, say instead that a yes uploads no picture.
+   - Each crop that the skill's data check held back, with its reason.
+   - When the check said that there is a pending review: that a yes adds comments to it, and the ids
+     of the findings that get no comment, with the reason. When a yes adds nothing at all, say only
+     that, with the reason. If you skip no finding, say also that the operator can submit or delete
+     that review first, and that a yes then posts a new one.
+   - That the PR has moved on, when the check said so.
+
+   On a yes, run it once, with `--skip <ids>` only when a finding is already stated, and give
+   everything it prints:
+
+   ```bash
+   bash "<the script that the search printed>" [--crops "<the folder that holds the crops>"] [--skip <ids>] --worktree "$(git rev-parse --show-toplevel)" <pr> <report file>
+   ```
+
+   Never post it through `gh-bot.sh`, and never retry it. On a no, when the script fails, or when it
+   says `nothing was added`, name the folder that holds the crops, if there is one. A no uploads
+   nothing. Then stop.
 
 ## Rules that are not negotiable
 

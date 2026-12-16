@@ -138,7 +138,7 @@ if [ -n "${PASS1_SESSION:-}" ]; then
   jq -n --arg r "$r" '{subtype:"success",result:$r,total_cost_usd:0.25,num_turns:2}'; exit 0
 fi
 if [ -n "${PLAIN_SESSION:-}" ]; then
-  k=$(cat "$S/plain-calls" 2>/dev/null || echo 0); k=$((k+1)); echo "$k" > "$S/plain-calls"; touch "$S/plain-running"
+  k=$(cat "$S/plain-calls" 2>/dev/null || echo 0); k=$((k+1)); echo "$k" > "$S/plain-calls"
   cat > "$S/plain-prompt-$k.txt"; printf '%s\n' "$@" > "$S/plain-args-$k.txt"; pwd -P > "$S/plain-cwd-$k.txt"; find . | sort > "$S/plain-tree-$k.txt"
   # what the session could open — its cwd and each --add-dir — searched for the record's own row, the record file and history
   { pwd -P; prev=""; for a in "$@"; do [ "$prev" = --add-dir ] && echo "$a"; prev="$a"; done; } > "$S/plain-dirs-$k.txt"
@@ -159,9 +159,9 @@ if [ -n "${PLAIN_SESSION:-}" ]; then
     plain-makefile)      r=$'verdict: needs-work\n## Findings\n- [blocker] B1 Makefile:13 — the test target skips the new suite\n- [blocker] B2 the docs at https://ci.test:443 still name the old target' ;;
     plain-slow)          sleep 2; r=$'verdict: approve\n## Findings\nNone.' ;;
     plain-silent)        r="I looked around and have nothing to add." ;;
-    plain-crash)         rm -f "$S/plain-running"; printf '{"subtype":"error_during_execution","total_cost_usd":0.5}\n'; exit 1 ;;
+    plain-crash)         printf '{"subtype":"error_during_execution","total_cost_usd":0.5}\n'; exit 1 ;;
   esac
-  rm -f "$S/plain-running"
+  date +%s > "$S/plain-returned-$k"
   jq -n --arg r "$r" '{subtype:"success",result:$r,total_cost_usd:0.5,num_turns:2,usage:{input_tokens:1,output_tokens:2,cache_read_input_tokens:3,cache_creation_input_tokens:4},
     modelUsage:{"claude-sonnet-5-5":{costUSD:0.5}}}'; exit 0
 fi
@@ -169,6 +169,7 @@ n=$(cat "$S/calls" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$S/calls"
 plan=$(sed -n "${n}p" "$FAKE_CLAUDE_PLAN"); prompt="$(cat)"; [ -n "$prompt" ] || prompt="${@: -1}"   # stdin is the contract; the argv fallback lets (q12) fail for the real reason against an argv-passing run.sh
 printf '%s' "$prompt" > "$S/prompt-$n.txt"; printf '%s\n' "$@" > "$S/args-$n.txt"
 find "$S" -maxdepth 1 -name 'pass1-returned-*' | grep -c . > "$S/pass1-seen-$n.txt"   # how many pass-1 sessions had returned when this one started
+find "$S" -maxdepth 1 -name 'plain-returned-*' | grep -c . > "$S/plain-seen-$n.txt"   # and how many plain sessions
 # Each --add-dir that exists while the session runs is recorded, and a probe is left in the run's scratch dir
 prev=""; for a in "$@"; do if [ "$prev" = --add-dir ] && [ -d "$a" ]; then echo "$a" >> "$S/live-dirs-$n.txt"; case "$a" in *-scratch.*) echo "probe $n" > "$a/probe-$n.txt" ;; esac; fi; prev="$a"; done
 # the config path the session was handed, and that file's content as the session starts
@@ -191,11 +192,11 @@ openpr() { # body as the prompt instructs: built-by line, the record link, then 
   case "${FAKE_CLOSES:-}" in lower) key="closes #42" ;; esac
   { printf '%s\n\nrecord: %s\n\n' "${rid:-built-by: second-shift run ?}" "${rec:-?}"; case "$key" in *"["*) printf '### Jira Items\n%s\n' "$key" ;; *) printf '%s\n' "${key:-Closes #?}" ;; esac; } > "$S/pr-created-body.txt"; echo 7 > "$S/prs"
 }
-# A verdict body in the grammar verdict-check.sh enforces. A consistent one by default: D-1 (the fixture
-# record's one row) honored, and a [blocker] on a needs-work; $ROWS / $FINDINGS replace either part
+# A verdict body in the grammar verdict-check.sh enforces. A consistent one by default: no finding on an approve,
+# and a [blocker] on a needs-work; $FINDINGS replaces the findings
 vbody() { # vbody <verdict> <sha> [<text after the findings>]
-  local f="None."; [ "$1" = needs-work ] && f="- [blocker] B1 fake finding"
-  printf 'verdict: %s\nreviewed: %s\n\n## Decision record rows\n\n| Row | Score | Evidence |\n| --- | --- | --- |\n%s\n\n## Findings\n\n%s\n%s' "$1" "$2" "${ROWS-| D-1 | honored | fake |}" "${FINDINGS:-$f}" "${3:-}"
+  local f="None." s=$'Mergeable as it is.\nNothing to do.'; [ "$1" = needs-work ] && { f="- [blocker] B1 fake finding"; s=$'Not mergeable yet.\nFix every finding.'; }
+  printf 'verdict: %s\nreviewed: %s\nreviewed-by: second-shift run\n\n## Summary\n\n%s\n\n## Findings\n\n%s\n%s' "$1" "$2" "$s" "${FINDINGS:-$f}" "${3:-}"
 }
 post() { # post <body>: the draft file the prompt names; with none named, a comment
   local draft; draft="$(sed -n 's/^Write your verdict to \(.*\) with the Write tool\. Do not post it.*/\1/p' "$S/prompt-$n.txt" | head -n 1)"
@@ -268,10 +269,6 @@ case "$plan" in
     f=$(sed -n "s/.*Then write the file \(.*\) with the Write tool\. Its first line is exactly 'paused: OR-n'.*/\1/p" "$S/prompt-$n.txt" | head -n 1)
     if [ -z "$f" ]; then :; elif [ -n "${FAKE_PAUSE_RAW+set}" ]; then printf '%s' "$FAKE_PAUSE_RAW" > "$f"   # the file's bytes as given: a malformed or empty one
     else printf 'paused: %s\n\nOldest first,\nor newest first?\n' "${FAKE_PAUSE:-OR-1}" > "$f"; fi; echo half >> work.txt ;;
-  build-pr-decide-parked) # a build that decides the parked D-2 itself instead of stopping
-    rec=$(git ls-files 'docs/plans/*-decisions.md'); sed 's/^| D-2 | .*/| D-2 | backfill order | oldest first. Changed in build: it reads best. | user-delegated | intent |/' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
-  build-pr-delete-parked) # a build that deletes the parked row instead of stopping
-    rec=$(git ls-files 'docs/plans/*-decisions.md'); sed '/| backfill order | parked under OR-1 |/d' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
   build-pr-operator-departure) # the operator restored a guard mid-build — the head's record carries the decision as a
                    # user-answered D-2 row and its AC-9 under Test intent; the record at FIRST is untouched, and the plan tags AC-9
                    awk '$0 == "| D-1 | a | b | user-answered | intent |" { print; print "| D-2 | the guard | restored by the operator | user-answered | intent |"; next }
@@ -317,9 +314,7 @@ case "$plan" in
                                    sed '1s/.*/moved/' "$b/work.txt" > "$b/w" && mv "$b/w" "$b/work.txt" && git -C "$b" commit -qam "base moves into the branch's file" && git -C "$b" push -q origin main; rm -rf "$b" ;;
     esac ;;
   # verdicts whose own comment does not back their verdict line
-  review-approve-d2) post "$(ROWS=$'| D-1 | honored | fake |\n| D-2 | honored | Added by the build, user-answered. |' vbody approve "$(git rev-parse "origin/$branch")")" ;;   # the head's added row scored
-  review-bad-approve-blocker)  post "$(ROWS='| D-1 | honored | fake |' FINDINGS='- [blocker] B1 must change before merge' vbody approve "$(git rev-parse "origin/$branch")")" ;;
-  review-bad-approve-violated) post "$(ROWS='| D-1 | violated | fake |' vbody approve "$(git rev-parse "origin/$branch")")" ;;
+  review-bad-approve-blocker)  post "$(FINDINGS='- [blocker] B1 must change before merge' vbody approve "$(git rev-parse "origin/$branch")")" ;;
   review-bad-needs-work-nofinding) post "$(FINDINGS='None.' vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
   review-needs-work-note-only) # one convention note and nothing else, in the grammar's finding form
     post "$(FINDINGS=$'- [note] N1 src/a.ts:9 — the helper repeats a literal the repo keeps as a unit constant\n  Scenario: a reader changes the constant → this helper keeps the old value\n  Fix: use the constant' vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
@@ -332,7 +327,7 @@ case "$plan" in
     for i in 1 2 3 4 5 6 7 8; do f="$f"$'\n'"- [note] N$i src/n$i.ts:1 — a note whose one sentence runs on long enough that eight of them pass the cap"; done
     post "$(FINDINGS="$f" vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
   review-render-unavailable|review-ticket-unreadable|review-seat-unavailable|review-frames-unlocatable) sha=$(git rev-parse "origin/$branch")
-    post "$(printf 'verdict: needs-work\nreviewed: %s\nreason: %s\n\n## Decision record rows\n\n| Row | Score | Evidence |\n| --- | --- | --- |\n\n## Findings\n\nNone.' "$sha" "${plan#review-}")" ;;
+    post "$(printf 'verdict: needs-work\nreviewed: %s\nreason: %s\nreviewed-by: second-shift run\n\n## Summary\n\nNot mergeable yet.\nRun the review where it can finish.\n\n## Findings\n\nNone.' "$sha" "${plan#review-}")" ;;
   review-two-verdicts) # both bind; the LAST posted wins: $FAKE_ORDER = needs-work,approve or approve,needs-work. The first is
     # a comment the session posts itself, the last its draft, which the scheduler posts after it
     sha=$(git rev-parse "origin/$branch"); comment "$(vbody "${FAKE_ORDER%%,*}" "$sha")"; post "$(vbody "${FAKE_ORDER##*,}" "$sha")" ;;
@@ -340,10 +335,9 @@ case "$plan" in
   review-needs-work-makefile) # a blocker on an extensionless file
     post "$(FINDINGS=$'- [blocker] B1 Makefile:12 — the test target skips the new suite\n  Scenario: make test → the suite never runs\n  Fix: add it to the target' vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
   review-approve-summary) # an approve carrying a Summary, as a real review writes one
-    post "$(printf 'verdict: approve\nreviewed: %s\n\n## Summary\n\nMergeable as it is.\nNothing to do.\n\n## Decision record rows\n\n| Row | Score | Evidence |\n| --- | --- | --- |\n| D-1 | honored | fake |\n\n## Findings\n\nNone.' "$(git rev-parse "origin/$branch")")" ;;
-  review-approve-seeplain) # waits up to 3 s for the plain session to be running, and records whether it was
-    for _ in 1 2 3 4 5 6; do [ -f "$S/plain-running" ] && { touch "$S/saw-plain-running"; break; }; sleep 0.5; done
-    post "$(vbody approve "$(git rev-parse "origin/$branch")")" ;;
+    post "$(printf 'verdict: approve\nreviewed: %s\nreviewed-by: second-shift run\n\n## Summary\n\nMergeable as it is.\nNothing to do.\n\n## Findings\n\nNone.' "$(git rev-parse "origin/$branch")")" ;;
+  review-body) # the body $FAKE_REVIEW_BODY gives, with HEAD standing for the head it reviews
+    post "$(printf '%s' "$FAKE_REVIEW_BODY" | sed "s/HEAD/$(git rev-parse "origin/$branch")/")" ;;
   review-detach)   git checkout -q --detach "origin/$branch"; post "$(vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
 esac
 # usage and modelUsage as `claude -p --output-format json` writes them: the Agent SDK's SDKResultMessage type,

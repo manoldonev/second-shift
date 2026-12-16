@@ -23,25 +23,20 @@ grep -qF "with provenance user-answered. When the answer departs from the ticket
   && ok "[pause] the detail tells the operator to amend the ticket when the answer departs from it, a comment's text by a body sentence" || bad "[pause] detail: $(grep 'terminal: ' <<<"$OUT" | head -n 1)"
 grep -qF 'build-paused — the build stopped on OR-1' "$FAKE_GH/issue-comments" 2>/dev/null && ok "[pause] the closing comment on the ticket names the region" || bad "[pause] closing comment: $(tail -n 2 "$FAKE_GH/issue-comments" 2>/dev/null)"
 [ -d "$d/wt" ] && grep -qx half "$(find "$d/wt" -name work.txt | head -n 1)" && ok "[pause] the worktree and its uncommitted work are left in place" || bad "[pause] worktree: $(ls "$d/wt" 2>/dev/null)"
-fixture pa2; park_d2; printf 'build-pr\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[pause] a build that never needed the parked decision goes on to an approve"
+fixture pa2; park_d2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[pause] a build that never needed the parked decision goes on to an approve"
 fixture pa3; park_d2; printf 'build-pause\n' > "$FAKE_CLAUDE_PLAN"; FAKE_PAUSE=OR-2 run_case "$d"; expect build-paused "[pause] a pause that names a region the record does not mark pause-and-ask still stops"
 grep -qF "names no pause-and-ask region of the record ('paused: OR-2')" <<<"$OUT" && ok "[pause] ...and the detail says so" || bad "[pause] detail: $(grep 'terminal: ' <<<"$OUT" | head -n 1)"
 fixture pa5; park_d2; printf 'build-pause\n' > "$FAKE_CLAUDE_PLAN"; FAKE_PAUSE_RAW=$'I could not decide OR-1\nso I stopped\n' run_case "$d"; expect build-paused "[pause] a pause file with no 'paused:' first line still stops"
 grep -qF "names no pause-and-ask region of the record ('I could not decide OR-1'). What it wrote: so I stopped —" <<<"$OUT" && [ "$RC" -eq 1 ] && ok "[pause] ...and the detail quotes its first line instead of naming a region" || bad "[pause] rc=$RC detail: $(grep 'terminal: ' <<<"$OUT" | head -n 1)"
 fixture pa6; park_d2; printf 'build-pause\n' > "$FAKE_CLAUDE_PLAN"; FAKE_PAUSE_RAW='' run_case "$d"; expect build-paused "[pause] an empty pause file still stops"
 grep -qF "names no pause-and-ask region of the record (''). What it wrote: (nothing) —" <<<"$OUT" && [ "$RC" -eq 1 ] && ok "[pause] ...and the detail says nothing was written" || bad "[pause] rc=$RC detail: $(grep 'terminal: ' <<<"$OUT" | head -n 1)"
-fixture pa7; park_d2; printf 'build-pr\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$T/awkdead"
+fixture pa7; park_d2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$T/awkdead"
 cat > "$T/awkdead/awk" <<EOF
 #!/usr/bin/env bash
 case " \$* " in *'"pause-and-ask"'*) exit 2 ;; esac; exec "$(command -v awk)" "\$@"
 EOF
 chmod +x "$T/awkdead/awk"; OUT="$( cd "$d/main" && PATH="$T/awkdead:$PATH" bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect env-worktree "[pause] regions that cannot be read refuse the build"; [ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && ok "[pause] ...exit 2, and no session is spawned" || bad "[pause] rc=$RC calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
-fixture pa4; park_d2; printf 'build-pr-decide-parked\nreview-approve-d2\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect review-unbound "[pause] an approve that scores the build's own decision of the parked row honored never binds"
-PAUSE_MISS="pause-and-ask row not scored violated: D-2 honored"
-grep -qF "$PAUSE_MISS" <<<"$OUT" && [ ! -s "$FAKE_GH/statuses" ] && ok "[pause] ...the miss names the rule, and no status is posted" || bad "[pause] miss: $(grep 'verdict grammar' <<<"$OUT" | head -n 1)"
-fixture pa4d; park_d2; printf 'build-pr-delete-parked\nreview-approve-d2\nreview-approve-d2\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect review-unbound "[pause] an approve that scores the parked row the build deleted honored never binds"
-grep -qF "$PAUSE_MISS" <<<"$OUT" && [ ! -s "$FAKE_GH/statuses" ] && ok "[pause] ...the miss names the rule, and no status is posted" || bad "[pause] miss: $(grep 'verdict grammar' <<<"$OUT" | head -n 1)"
 
 # Under github, writes: false withholds only the Atlassian write tools, so a handoff build still amends the ticket with gh.
 # Under jira, writes: false withholds every ticket write, and the edit becomes a request in the PR body.

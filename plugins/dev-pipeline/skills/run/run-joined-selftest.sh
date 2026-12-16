@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154,SC2034,SC2016  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect); expected lines hold literal backticks
-# run-joined-selftest.sh — run.sh scenario slice: the joined review. A record-blind plain review runs beside the lane
-# review; the scheduler joins the two drafts and posts one verdict.
+# run-joined-selftest.sh — run.sh scenario slice: the joined review. A record-blind plain review runs beside pass 1, the
+# lane review judges its draft, and the scheduler joins the two drafts and posts one verdict.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
@@ -16,11 +16,11 @@ devjson() { posted "$1" | sed -n 's/^<!-- plain-vs-lane: \(.*\) -->$/\1/p'; }   
 join_tail() { posted "$1" | awk '/<details/ { fold = 1 } NF { p = l; l = $0 } END { exit !(!fold && p ~ /^lane vs blind: / && l ~ /^<!-- plain-vs-lane: .* -->$/) }'; }
 above() { posted "$1" | sed '/^lane vs blind: /,$d'; }   # the k-th body without the join's lines
 
-# (j1) both sessions run in parallel; the plain one cannot reach the record
-fixture j1; printf 'build-pr\nreview-approve-seeplain\n' > "$FAKE_CLAUDE_PLAN"; export FAKE_PLAIN_PLAN="$d/plain-plan"; printf 'plain-slow\n' > "$FAKE_PLAIN_PLAN"
+# (j1) the plain session returns before the lane review starts; the plain one cannot reach the record
+fixture j1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; export FAKE_PLAIN_PLAN="$d/plain-plan"; printf 'plain-slow\n' > "$FAKE_PLAIN_PLAN"
 run_case "$d"; expect approved "(j1) the default review is joined"
-[ "$(cat "$FAKE_GH/plain-calls" 2>/dev/null)" = 1 ] && [ -f "$FAKE_GH/saw-plain-running" ] \
-  && ok "(j1) one plain session, running while the lane review ran" || bad "(j1) plain calls=$(cat "$FAKE_GH/plain-calls" 2>/dev/null) saw-running=$([ -f "$FAKE_GH/saw-plain-running" ] && echo yes || echo no)"
+[ "$(cat "$FAKE_GH/plain-calls" 2>/dev/null)" = 1 ] && [ "$(cat "$FAKE_GH/plain-seen-2.txt" 2>/dev/null)" = 1 ] \
+  && ok "(j1) one plain session, returned before the lane review started" || bad "(j1) plain calls=$(cat "$FAKE_GH/plain-calls" 2>/dev/null) plain returned at the review's start=$(cat "$FAKE_GH/plain-seen-2.txt" 2>/dev/null)"
 pa="$FAKE_GH/plain-args-1.txt"; tree="$(cat "$FAKE_GH/plain-cwd-1.txt")"
 grep -qx 'Read,Grep,Glob' "$pa" && grep -qx -- --strict-mcp-config "$pa" \
   && [ "$(grep -cx -- --add-dir "$pa")" -eq 2 ] && grep -qxF "$tree" "$pa" && grep -qx "${tree%/tree}/scratch" "$pa" \
@@ -43,13 +43,13 @@ allow="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$FAKE_GH/args
   && ok "(j1) the lane review may not comment and is told to write its draft" || bad "(j1) lane allowlist/prompt: $(grep -o 'Bash(gh pr comment[^,]*' <<<"$allow")"
 [ "$(grep -c '^verdict: ' "$FAKE_GH/pr-comment-bodies" 2>/dev/null)" -eq 1 ] && [ "$(jq length "$FAKE_GH/comments.json")" -eq 1 ] && grep -q 'state=success' "$FAKE_GH/statuses" \
   && ok "(j1) the scheduler posts one joined verdict, binds it and posts success" || bad "(j1) posted: $(tr '\n' '|' < "$FAKE_GH/pr-comment-bodies" 2>/dev/null)"
-join_tail 1 && jq -e '.v == 5 and .tool == "verdict" and .f == [] and .vd == {lead: "approve", blind: "approve"} and .mode == "headless" and .blind_status == "ok"
+join_tail 1 && jq -e '.v == 6 and .tool == "verdict" and .f == [] and .vd == {lead: "approve", blind: "approve"} and .mode == "headless" and .blind_status == "ok"
     and (.lead | del(.s)) == {usd: 1, in: 11, out: 22, cr: 33, cw: 44, turns: 3} and (.lead.s | type) == "number"
     and (.blind | del(.s)) == {usd: 0.5, in: 1, out: 2, cr: 3, cw: 4, turns: 2} and .blind.s >= 2 and .m == {lead: "claude-opus-5-5", blind: "claude-sonnet-5-5"}
     and (.head | test("^[0-9a-f]{40}$")) and (.base | test("^[0-9a-f]{40}$")) and (.t0 | type) == "number" and .tr == null and (.h | test("^[0-9a-f]{64}$"))
     and .ctx.ticket_source == "github" and .ctx.record == true and .ctx.files >= 1 and .rel.review_toolkit == null and .self == []' <<<"$(devjson 1)" >/dev/null \
   && has_posted 1 -x 'lane vs blind: 0 agreed, 0 rated differently, 0 lane alone, 0 blind alone' \
-  && ok "(j1) the verdict ends with one lane vs blind line and the v5 line: mode headless, both verdicts, the lane session's usage from review-<n>.json, the blind's from its envelope, status ok" || bad "(j1) join lines: $(devjson 1) $(posted 1 | tail -n 4 | tr '\n' '|')"
+  && ok "(j1) the verdict ends with one lane vs blind line and the v6 line: mode headless, both verdicts, the lane session's usage from review-<n>.json, the blind's from its envelope, status ok" || bad "(j1) join lines: $(devjson 1) $(posted 1 | tail -n 4 | tr '\n' '|')"
 [ "$(devjson 1 | jq -r .h)" = "$(cat "$SCRIPT_DIR/run.sh" "$SCRIPT_DIR/plain-review.md" "$SCRIPT_DIR/pass-1-review.md" | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -d' ' -f1)" ] \
   && ok "(j1) h hashes the lane's prompts: run.sh, plain-review.md and pass-1-review.md" || bad "(j1) h=$(devjson 1 | jq -r .h)"
 grep -q '^cost_usd: 2.75$' "$FAKE_GH/issue-comments" && ok "(j1) the run's cost counts the plain session and pass 1" || bad "(j1) cost: $(grep -o 'cost_usd: [0-9.]*' "$FAKE_GH/issue-comments")"
@@ -79,6 +79,16 @@ posted 1 > "$d/v1.md"
   && grep -q 'state=failure' "$FAKE_GH/statuses" && grep -q '\[blind\] src/other.ts:30' "$FAKE_GH/prompt-3.txt" && ! grep -q 'breaks the verdict grammar' <<<"$OUT" \
   && jq -e '[.f[] | select(.src == "blind") | .fate] == ["N1"]' <<<"$(devjson 1)" >/dev/null \
   && ok "(j2n) the plain-only note is added as [blind], flips the approve, binds with a failure status, and reaches the next build" || bad "(j2n) first verdict: $(tr '\n' '|' < "$d/v1.md")"
+
+# (j2d) the lane review drops the plain-only blocker with a dropped line: the approve stands and binds
+fixture j2d; printf 'build-pr\nreview-body\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-blocker-new\n' > "$FAKE_PLAIN_PLAN"
+FAKE_REVIEW_BODY=$'verdict: approve\nreviewed: HEAD\nreviewed-by: second-shift run\n\n## Summary\n\nMergeable as it is.\nNothing to do.\n\n## Findings\n\nNone.\n\n## Notes\n\n- dropped: src/other.ts:20 blind B1 — a defect only plain saw — src/other.ts:18 returns early on an empty list' run_case "$d"
+expect approved "(j2d) a plain-only blocker the lane review disproved"
+posted 1 > "$d/v1.md"
+[ "$(head -n 1 "$d/v1.md")" = "verdict: approve" ] && ! grep -q '\[blind\]' "$d/v1.md" && grep -q 'state=success' "$FAKE_GH/statuses" \
+  && grep -qxF 'lane vs blind: 0 agreed, 0 rated differently, 0 lane alone, 1 blind alone' "$d/v1.md" \
+  && jq -e '[.f[] | select(.src == "blind") | .fate] == ["judged-out"]' <<<"$(devjson 1)" >/dev/null \
+  && ok "(j2d) the dropped blocker is left out, still counted, its fate judged-out, and the approve binds with success" || bad "(j2d) first verdict: $(tr '\n' '|' < "$d/v1.md") dev=$(devjson 1)"
 
 # (j3) a blocker both raised at the same site is one finding, tagged [lane+blind]; plain's note at the lane note's site is not listed twice
 fixture j3; printf 'build-pr\nreview-needs-work-mixed\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-blocker-agree\nplain-approve\n' > "$FAKE_PLAIN_PLAN"

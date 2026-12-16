@@ -4,7 +4,9 @@ Receipt: v6
 
 ## Summary
 
-`verdict-check.sh` widens its pause-and-ask rule. A pause row whose head provenance is neither `deferred` nor `user-answered` must be scored `violated`, and that includes a row deleted at the head. A generated 24-case matrix runs the real script. The tokens the check reads become subset lockstep sites of `ledger-lint.sh`'s enums. The rule's failure line is renamed. The review rule text in `run.sh` and `review/SKILL.md` widens with it, and a run scenario covers a deleted pause row.
+The `review-pause-and-ask` rule in `run.sh` and `review/SKILL.md` widens. A pause row whose head provenance is neither `deferred` nor `user-answered`, or that the head deletes, is a `[blocker]`. No script checks the rule.
+
+Intake planned a check in `verdict-check.sh`. Main then removed row scoring from the lane review, so the check, its selftest matrix, its lockstep pair and its run scenario are not built. D-4, D-5, D-10, D-15 and D-16 are facts about `verdict-check.sh` as it was at intake.
 
 Open regions: none.
 
@@ -14,39 +16,41 @@ Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a 
 
 | ID | Decision | Resolution | Provenance | Kind |
 | --- | --- | --- | --- | --- |
-| D-1 | The check's rule | Option (b). A pause row whose head provenance is neither `deferred` nor `user-answered` must be scored `violated`. This covers a deleted row and a `codebase-derived` or `ticket-sourced` turn. https://github.com/manoldonev/second-shift/issues/1320#issuecomment-7716200961 | ticket-sourced | intent |
-| D-2 | A pause row turned `ticket-sourced` | Scored `violated`, as D-1 says. Both pause paths tell whoever records the requester's answer to write `user-answered`. A comment answer labeled `ticket-sourced` is fixed by relabeling it. | user-answered | intent |
+| D-1 | The check's rule | The review rule files a `[blocker]` for a pause row whose head provenance is neither `deferred` nor `user-answered`, or that the head deletes. This covers a `codebase-derived` or `ticket-sourced` turn. No script checks it. Departs from AC-1: `verdict-check.sh` requires a `violated` score for such a row. Changed in build: main removed row scoring from the lane review, and the operator kept only the rule text when the merge conflict was resolved. | user-answered | intent |
+| D-2 | A pause row turned `ticket-sourced` | A `[blocker]`, as D-1 says. Both pause paths tell whoever records the requester's answer to write `user-answered`. A comment answer labeled `ticket-sourced` is fixed by relabeling it. Changed in build: main removed row scoring from the lane review, and the operator kept only the rule text when the merge conflict was resolved. | user-answered | intent |
 | D-3 | A baseline taken at `--resume` (option c) | Not built. It guards against a build that writes `user-answered` dishonestly, and these guards are for accidents. https://github.com/manoldonev/second-shift/issues/1320#issuecomment-7716200961 | ticket-sourced | intent |
 | D-4 | What a pause row is | Unchanged. A row `deferred` at the first commit whose Resolution cites an `OR-n` marked `pause-and-ask` at the first commit. run: `grep -n 'at == "first"' plugins/dev-pipeline/tools/verdict-check.sh` → 66: `if (c[4] == "pause-and-ask") ask[c[2]] = 1`; 67: `if (c[5] == "deferred") cites[c[2]] = c[4]` | codebase-derived | fact |
 | D-5 | A deleted pause row today | It is still owed a score, because the row ids are the union of both record versions. Today it passes scored `departed`. The fixture: a needs-work body scoring D-2 departed, D-2 deferred under pause-and-ask OR-1 at first and absent at head. run: `bash plugins/dev-pipeline/tools/verdict-check.sh body.md head.md first.md` → rc=0, no output; with D-2 `user-delegated` at head, rc=1 | codebase-derived | fact |
-| D-6 | The lockstep pair for the pause tokens | Two `subset` groups, with `ledger-lint.sh` as the `superset`. `deferred` and `user-answered` are a subset of `PROVENANCE_ENUM`. `pause-and-ask` is a subset of `DISPOSITION_ENUM`. The tokens move out of the awk program into single-quoted shell literals passed with `-v`. The subset checker reads only a literal holding a `\|`. `ledger-lint.sh`'s comments that call these enums single-sited are corrected. | user-answered | intent |
-| D-7 | `run.sh`'s `pause_regions` literal | Not in the lockstep group. Only `verdict-check.sh` reads its tokens from the subset literals. `run.sh` changes only in the review rule text. | user-answered | intent |
-| D-8 | The rule's failure line | Renamed so that it no longer says `user-delegated`. It names a pause-and-ask row that is not scored `violated`. `verdict-check-selftest.sh`, `run-pause-selftest.sh` and the header comment of `verdict-check.sh` change with it. | user-answered | intent |
-| D-9 | The selftest's case matrix | 24 generated cases: six head states (the five provenance values and a deleted row) × `approve` and `needs-work` × the row scored `violated` and `departed`. Each case runs the real script and asserts its exit and its pause rule line. | user-answered | intent |
+| D-6 | The lockstep pair for the pause tokens | Not built. `verdict-check.sh` reads no pause token, so `ledger-lint.sh` has no second site to hold. Departs from AC-3: the pause tokens are `subset` lockstep sites of `ledger-lint.sh`'s enums. Changed in build: main removed row scoring from the lane review, and the operator kept only the rule text when the merge conflict was resolved. | user-answered | intent |
+| D-7 | `run.sh`'s `pause_regions` literal | `run.sh` changes only in the review rule text. `pause_regions` is in no lockstep group. Changed in build: main removed row scoring from the lane review, and the operator kept only the rule text when the merge conflict was resolved. | user-answered | intent |
+| D-8 | The rule's failure line | None. `verdict-check.sh` has no pause rule, so it prints no failure line for one. Departs from AC-4: the failure line names a pause-and-ask row that is not scored `violated`. Changed in build: main removed row scoring from the lane review, and the operator kept only the rule text when the merge conflict was resolved. | user-answered | intent |
+| D-9 | The selftest's case matrix | Not built. There is no score and no check to run the cases against. Departs from AC-2: `verdict-check-selftest.sh` generates 24 cases. Changed in build: main removed row scoring from the lane review, and the operator kept only the rule text when the merge conflict was resolved. | user-answered | intent |
 | D-10 | The existing `ask-answered` selftest case | It writes its verdict body over its own head record, so its head is the body. Under D-1 it goes red. The build fixes the case or replaces it with the matrix. run: `grep -n '^check()\|ask_record user-answered' plugins/dev-pipeline/tools/verdict-check-selftest.sh` → 35: `printf '%s\n' "$2" > "$T/$1.md"`; 221: `> "$T/ask-answered.md"`. From: F-2 | codebase-derived | fact |
-| D-11 | The `review-pause-and-ask` rule text | Both copies, in `run.sh` and `skills/review/SKILL.md`, state D-1's rule. A deleted pause row scores `violated`, never `undeterminable`. https://github.com/manoldonev/second-shift/issues/1320 | ticket-sourced | intent |
-| D-12 | The run scenario for the `run.sh` change | A twin of the pa4 case in `run-pause-selftest.sh`. The fake build deletes the parked D-2 and the fake review approves. The run ends `review-unbound`, the miss names the renamed rule, and no status is posted. | user-answered | intent |
+| D-11 | The `review-pause-and-ask` rule text | Both copies, in `run.sh` and `skills/review/SKILL.md`, state D-1's rule, the deleted row included. Departs from AC-5: the rule says that a deleted pause row scores `violated`. Changed in build: main removed row scoring from the lane review, and the operator kept only the rule text when the merge conflict was resolved. | user-answered | intent |
+| D-12 | The run scenario for the `run.sh` change | Not built. No script refuses an approve over a deleted pause row, so a run scenario has nothing to assert. Departs from AC-6: `run-pause-selftest.sh` has a scenario that ends `review-unbound`. Changed in build: main removed row scoring from the lane review, and the operator kept only the rule text when the merge conflict was resolved. | user-answered | intent |
 | D-13 | Stating that a build-written `user-answered` is not checked | No sentence anywhere. The ticket comment and this record carry the decision. | user-answered | intent |
 | D-14 | A row the build adds at the head that settles a pause region | Out of scope. This ticket keeps the pause-row definition of D-4. The gap is filed as https://github.com/manoldonev/second-shift/issues/1503. From: F-30 | user-answered | intent |
 | D-15 | The archeology baseline on `verdict-check-selftest.sh` | It is at its cap. A generated case title that puts a `D-n` mid-line turns `check-no-archeology.sh` red. run: `bash scripts/check-no-archeology.sh --list \| grep -c '^plugins/dev-pipeline/tools/verdict-check-selftest.sh:'` → 38; baseline row → 38. From: F-24 | codebase-derived | fact |
 | D-16 | `verdict-check.sh` as a CLI | Inputs: a body file (required), then the record at the head and at the first commit (optional, as a pair). Outputs: one line per broken rule, starting with the rule's name. Only the pause rule's name changes (D-8). Errors: exit 0 the body passes, 1 it breaks a rule, 2 usage or an unreadable file. The no-record mode never runs the pause rule. run: `sed -n 49,50p plugins/dev-pipeline/tools/verdict-check.sh` → `Exit: 0 the body passes · 1 it breaks a rule … · 2 usage, or a file cannot be read`. From: F-7 | codebase-derived | fact |
 | D-17 | An AC block on the ticket | Added to the body as AC-1 to AC-6, drafted from these rows. Nothing else in the body changed. | user-answered | intent |
 | D-18 | AC-5's test | Exempt. The rule is prose that a review model reads. The lockstep check keeps the two copies equal. | user-answered | intent |
-| D-19 | How the one-token `pause-and-ask` subset site passes | `scripts/check-lockstep-pairs.sh` accepts a one-token single-quoted literal on a `subset` site. `check-lockstep-pairs-selftest.sh` gains a case for it. Today `first_enum` matches only a literal holding a `\|`, so a lone token fails. Added after the implementability probe. | user-answered | intent |
+| D-19 | How the one-token `pause-and-ask` subset site passes | Not built. `scripts/check-lockstep-pairs.sh` stays as main has it, because no site needs a one-token subset. Changed in build: main removed row scoring from the lane review, and the operator kept only the rule text when the merge conflict was resolved. | user-answered | intent |
 
 Options weighed:
 
-- D-2: (a) keep `ticket-sourced` scored violated — a comment answer labeled `ticket-sourced` is rejected until relabeled; (b) clear a `ticket-sourced` head that cites a comment URL — a copied URL clears the pause, and the rule departs from the baseline. The operator chose (a) because both pause paths already tell the answerer to write `user-answered`.
-- D-6: (a) subset groups with `ledger-lint.sh` as superset — a rename at the source reds the check; touches intake-toolkit; (b) a verbatim pair between `verdict-check.sh` and `run.sh` `pause_regions` — dev-pipeline only, but a rename in `ledger-lint.sh` still turns both off; (c) No new mechanism: the selftest reads its cases from `ledger-lint.sh`'s enums — loses the lockstep pair the comment asks for, and it greps a script variable. The operator chose (a) because only it catches a rename at the source.
-- D-7: (a) only `verdict-check.sh` joins — matches the ticket's scope; a rename still turns off the build's pause stop silently; (b) `pause_regions` joins too — closes the parallel path; pa7's fake and a run selftest change. The operator chose (a) because the comment names the check's literals.
-- D-8: (a) rename the line — two selftests and the header change; (b) keep the name — no churn, but a deleted row's miss says `user-delegated`. The operator chose (a) because the old name misleads the reviewer who fixes the draft.
-- D-9: (a) six head states × two verdicts × two scores — 24 cases, covering both readings of "both verdicts"; (b) six × two verdict lines — 12 cases, never shows the score axis; (c) six × four scores, needs-work only — drops approve. The operator chose (a) because it covers both readings.
-- D-12: (a) a pa4 twin with a deleted row — fails today, adds one fake plan step; (b) update pa4's expected string only — fails without the change only by the name. The operator chose (a) because it exercises deletion in the lane.
+- D-1: (a) keep only the rule text — no script catches a deleted row; (b) bring the checker back, reading the record for a `[blocker]` that names the row — new design work, and it reverses main's decision that this is a prompt rule with no checker; (c) close the PR — the rule text stays at `user-delegated` only. The operator chose (a).
+- D-2: (a) a `ticket-sourced` head is a blocker until it is relabeled; (b) clear a `ticket-sourced` head that cites a comment URL — a copied URL clears the pause. The operator chose (a) because both pause paths already tell the answerer to write `user-answered`.
+- D-6: (a) as the row states — only viable option, because D-1's answer leaves no check in `verdict-check.sh`.
+- D-7: (a) as the row states — only viable option, because D-1's answer leaves no check in `verdict-check.sh`.
+- D-8: (a) as the row states — only viable option, because D-1's answer leaves no check in `verdict-check.sh`.
+- D-9: (a) as the row states — only viable option, because D-1's answer leaves no check in `verdict-check.sh`.
+- D-11: (a) as the row states — only viable option, because D-1's answer leaves no check in `verdict-check.sh`.
+- D-12: (a) as the row states — only viable option, because D-1's answer leaves no check in `verdict-check.sh`.
 - D-13: (a) no sentence — the ticket comment and this record carry it; (b) one sentence in `interviewing-baseline` — touches intake-toolkit; (c) one sentence in the review rule — adds text to both lockstep copies. The operator chose (a) because the guards are for accidents.
 - D-14: (a) out of scope, file a follow-up — the gap is visible as an issue; (b) out of scope, record only — visible only here; (c) flag rows added at the head — falsely flags a row that only mentions the region. The operator chose (a) because it keeps this ticket's definition and names the gap.
 - D-17: (a) add an AC block — the probe runs, Test intent binds tests to ids; a ticket write; (b) no AC block — the probe is skipped, the review grades prose. The operator chose (a) because named criteria make the scope gate and the probe work.
 - D-18: (a) exempt — no test for the wording; (b) `holds` via the lockstep check — passes either way, so it proves only that the copies agree. The operator chose (a) because no test can prove what the prose says.
-- D-19: (a) teach the checker one-token subset literals — touches a shared CI script and its selftest; no quirk in the code; (b) pad the literal as `'pause-and-ask|'` — dev-pipeline only, leaves a trailing-pipe quirk; (c) list both dispositions — the awk reads a value it never uses. The operator chose (a) because it leaves no quirk in `verdict-check.sh`.
+- D-19: (a) as the row states — only viable option, because D-1's answer leaves no check in `verdict-check.sh`.
 
 ## Open Regions
 
@@ -56,25 +60,25 @@ No open regions. Every decision in scope is settled.
 
 ACs: AC-1 AC-2 AC-3 AC-4 AC-5 AC-6
 
-AC-1: a needs-work that scores a deleted, `codebase-derived` or `ticket-sourced` pause row `departed` fails on the pause rule; a `deferred` or `user-answered` head passes
-AC-2: `verdict-check-selftest.sh` generates the 24 cases of D-9, and each asserts its exit and its pause rule line from the real script
-AC-3: renaming a pause token in a copy of `ledger-lint.sh`'s enum, or in `verdict-check.sh`'s literal, makes `scripts/check-lockstep-pairs.sh` fail on that anchor
-AC-4: the pause rule's failure line names a pause-and-ask row not scored `violated` and does not say `user-delegated`
+AC-1: exempt — not built (D-1); the rule is prose that a review model reads
+AC-2: exempt — not built (D-9)
+AC-3: exempt — not built (D-6)
+AC-4: exempt — not built (D-8)
 AC-5: exempt — the rule is prose that a review model reads; the lockstep check keeps the two copies equal
-AC-6: in `run-pause-selftest.sh`, a build that deletes the parked row followed by an approving review ends `review-unbound`, with the renamed rule in the miss and no status posted
+AC-6: exempt — not built (D-12)
 
 ## Surface Inventory
 
 | ID | Surface | Disposition |
 | --- | --- | --- |
-| S-1 | `verdict-check.sh` CLI: args, output lines, exit codes | contract (D-16) |
-| S-2 | The pause rule's failure line, read by reviewers | decided (D-8) |
+| S-1 | `verdict-check.sh` CLI: args, output lines, exit codes | out-of-scope — `verdict-check.sh` stays as main has it (D-1). |
+| S-2 | The pause rule's failure line, read by reviewers | out-of-scope — the rule has no failure line (D-8). |
 | S-3 | The `review-pause-and-ask` rule text in both review paths | decided (D-11) |
-| S-4 | The lockstep checker's pause-token anchors | decided (D-6) |
+| S-4 | The lockstep checker's pause-token anchors | out-of-scope — no pause-token anchor is added (D-6). |
 | S-5 | `run.sh`'s build pause stop (`pause_regions`) | decided (D-7) |
-| S-6 | The `run.sh` build prompt's pause rule | out-of-scope — it already says the row stays open until `user-answered`, and the check now catches a deletion. |
+| S-6 | The `run.sh` build prompt's pause rule | out-of-scope — it already says the row stays open until `user-answered`. |
 | S-7 | `interviewing-baseline`'s pause sentence | decided (D-13) |
-| S-8 | The lockstep checker's subset-site rule | decided (D-19) |
+| S-8 | The lockstep checker's subset-site rule | out-of-scope — the subset-site rule does not change (D-19). |
 
 ## Checks
 

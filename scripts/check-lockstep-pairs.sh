@@ -72,8 +72,7 @@
 #   subset      this member is a deliberate NARROWING of the group's superset. Its first
 #               single-quoted '...|...' literal is split on `|`, and every token must
 #               appear in the superset's. For e.g. a human-attributed subset of a wider
-#               enum, where verbatim would be wrong. A subset of one token is its first
-#               single-quoted literal with no `|` and no space.
+#               enum, where verbatim would be wrong.
 #
 # A group whose members disagree — some verbatim, some not — FAILS. A subset-of group
 # needs exactly one superset. An unrecognised relation token FAILS rather than falling
@@ -217,7 +216,6 @@ normalize() { tr '\n' ' ' | tr -s ' \t' ' ' | sed -e 's/^ *//' -e 's/ *$//'; }
 
 # first_enum — the first single-quoted literal containing a `|`, with quotes stripped.
 first_enum() { grep -o "'[^']*|[^']*'" | head -n1 | tr -d "'"; }
-first_token() { grep -o "'[^' |][^' |]*'" | head -n1 | tr -d "'"; }
 
 check_group() {
   local anchor="$1" group="$2"
@@ -296,8 +294,7 @@ check_subset() {
     [[ "$role" == "subset" ]] || continue
     body=$(extract "$rel" "$b" "$e") || { bad "$anchor: subset block in $rel is empty"; violated=1; continue; }
     enum=$(printf '%s' "$body" | first_enum)
-    [[ -n "$enum" ]] || enum=$(printf '%s' "$body" | first_token)
-    [[ -n "$enum" ]] || { bad "$anchor (subset-of): no single-quoted '...|...' or one-token literal in $rel"; violated=1; continue; }
+    [[ -n "$enum" ]] || { bad "$anchor (subset-of): no single-quoted '...|...' literal in $rel"; violated=1; continue; }
     missing=""
     # bash 3.2: no readarray/associative arrays — split on | with IFS.
     OLDIFS="$IFS"; IFS='|'

@@ -10,15 +10,20 @@
 # rules; the format changes only the machine line's "tool", its rows' category and the wording of the Notes line when
 # plain is missing. --ticket is accepted and read by nothing.
 #
-# Every finding gates, so the body takes plain's blockers and notes. A plain blocker at the file of a lane blocker,
-# within 3 lines of it, is that blocker, tagged [lane+blind]. Any other is added after the lane's blockers as [blind],
-# numbered after the lane's highest B id. A plain note within 3 lines of any lane finding is that finding and is not
-# listed again. A plain note within 3 lines of the site that starts a line of the lane's `## Notes` that quotes a
-# decision is left out: the lane put a decision the operator made there, and plain never sees the record. A Notes line
-# that starts with a site and quotes nothing, such as an inventory item, leaves out no note. Any other plain note is added after
-# the lane's notes as [blind], numbered after the lane's highest N id. No session edits a [blind] note, so the join
-# keeps it within verdict-check.sh's four-line note limit: a continuation line after the third is appended to the
-# third. An added
+# The lane session judged the plain draft before it wrote its own: each plain finding it disproved has a
+# `- dropped: <site> blind <id> — <the finding> — <what disproved it>` line in the lane's `## Notes`, and each it found
+# decided by the ticket, a design frame or a human-decided record row a `- decided: <site> blind <id> — <the behavior> —
+# <where>` line. A plain finding whose id such a line names as `blind <id>` before its first ` — ` is not added: its
+# fate is judged-out or decided. That judgment wins over every pairing below. A site alone names no plain finding, so
+# an unjudged plain finding beside a judged one still joins.
+#
+# Every other finding gates, so the body takes plain's blockers and notes. A plain blocker at the file of a lane
+# blocker, within 3 lines of it, is that blocker, tagged [lane+blind]. One within 3 lines of a lane note is that note,
+# tagged [blind: blocker] after its id (after its dimension tag in a report), and is not listed again. Any other is
+# added after the lane's blockers as [blind], numbered after the lane's highest B id. A plain note within 3 lines of
+# any lane finding is that finding and is not listed again. Any other plain note is added after the lane's notes as
+# [blind], numbered after the lane's highest N id. No session edits a [blind] note, so the join keeps it within
+# verdict-check.sh's four-line note limit: a continuation line after the third is appended to the third. An added
 # finding turns an approve into a needs-work: line 1 becomes `verdict: needs-work`, the Summary's first line `Not
 # mergeable yet.`, and a `Nothing to do.` line names the [blind] findings. An added finding also drops the lane's
 # `None.` or `None open. <n> resolved, listed in ## Notes.` line; the resolved fold in `## Notes` stays. With no plain draft, `## Notes` says why
@@ -31,9 +36,10 @@
 #
 # The body ends under `## Notes` with one visible line, `lane vs blind: <a> agreed, <d> rated differently, <l> lane
 # alone, <p> blind alone` (plus `; blind flipped the verdict`), or `lane vs blind: the blind review did not return`,
-# then one hidden `<!-- plain-vs-lane: {json} -->` line (v 5) for scripts that aggregate across PRs. The counts pair
-# every finding of both reviews, notes and dismissals included, one to one, by the same site rule (nearest first, then
-# the same severity); the comment names the plain review "blind". A plain `ticket-unavailable` note, with or without a
+# then one hidden `<!-- plain-vs-lane: {json} -->` line (v 6) for scripts that aggregate across PRs. The counts pair
+# every finding of both reviews, notes, dismissals and judged-out findings included, one to one, by the same site rule
+# (nearest first, then the same severity); a lane note a plain blocker tagged is that blocker's pair, rated
+# differently. The comment names the plain review "blind". A plain `ticket-unavailable` note, with or without a
 # site before it, means plain reviewed the diff alone; it is in no count and no row. Sites are a proxy: two findings
 # at one site are paired whatever they say.
 #
@@ -41,7 +47,7 @@
 # record, blind_envelope and lead_envelope (the paths of the `claude -p` JSON results), rel_review_toolkit, prompts
 # (the caller's prompt files), blind_status and self (the keys the session reports itself). A key it lacks is null.
 # The line holds no text: a value that is not the enum, number, sha or release its key takes is null. Its keys:
-#   v 5 · tool (--format) · rel (this plugin's release file, and rel_review_toolkit) · h (sha256 over the prompt files)
+#   v 6 · tool (--format) · rel (this plugin's release file, and rel_review_toolkit) · h (sha256 over the prompt files)
 #   · head, base, t0, tr · tj (the join's epoch) · mode · ctx (ticket_source, record, and files, added, deleted from
 #   `git diff --numstat base...head` in the worktree) · m (the lead and blind model ids) · vd (both verdicts before
 #   the join) · lead and blind usage: usd, in, out, cr, cw and turns from the envelope, or usd from --*-cost when no
@@ -50,8 +56,8 @@
 # `f` holds one row per finding of each review, disagreements first, at most 150, with `cut` counting the rest: src
 # (lead or blind), id, class (b, n or d), category (a report's dimension tag, lowercase with hyphens, `other` for a
 # repo's own tag), path, line, pair (findings the join matched share it), distance (the lines between the pair) and
-# a blind row's fate: its posted id, else absorbed (a blind blocker merged into a lane blocker another already
-# matched), else paired, else dropped-notes, else dropped-unchanged.
+# a blind row's fate: its posted id, else judged-out or decided (the lane session's line names it), else absorbed (a
+# blind blocker merged into a lane finding another already matched), else paired, else dropped-unchanged.
 #
 # Exit: 0 the joined verdict on stdout · 2 usage, or the lane draft, the --changed set or the --telemetry file cannot
 # be read.
@@ -175,15 +181,20 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
   function postedas(i) { if (i <= np) return pmatch[i] ? "" : newid[i]; return qnewid[i - np] }
   function fate(i,   p) {
     p = postedas(i); if (p != "") return p
-    if (i <= np) return pmatch[i] ? (pabs[i] ? "absorbed" : "paired") : "dropped-unchanged"
+    if (i <= np) return pj[i] != "" ? pj[i] : grp(i) != "" ? (pabs[i] ? "absorbed" : "paired") : "dropped-unchanged"
     return qfate[i - np]
+  }
+  function grp(k) { return pmatch[k] ? "b" pmatch[k] : ptag[k] ? "n" ptag[k] : "" }
+  function judged(id,   j) {
+    for (j = 1; j <= nj; j++) if (jid[j] == id) return jkind[j]
+    return ""
   }
   function dim(t,   d) {
     if (fmt != "report" || !match(t, /^\[[A-Za-z0-9 _.\/-]+\] /)) return ""
     d = tolower(substr(t, 2, RLENGTH - 3)); gsub(/ /, "-", d)
     return index(" " DIMS " ", " " d " ") ? d : "other"
   }
-  function addl(c, lab, t) { nl++; lcls[nl] = c; llab[nl] = lab; lloc[nl] = loc(t); lcat[nl] = dim(t); return nl }
+  function addl(c, lab, t) { nl++; lcls[nl] = c; llab[nl] = lab; lloc[nl] = loc(t); lcat[nl] = dim(t); lline[nl] = n; return nl }
   function dismissed(t,   p) { p = index(t, DASH); return t ~ /^(Dismissed|Suppressed)\./ || (p && substr(t, p + DL) ~ /^(Dismissed|Suppressed)\./) }
   function row(j, i,   k) {
     k = (j ? lcls[j] : "0") "_" (i ? pcl[i] : "0"); m[k]++
@@ -198,6 +209,11 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
       i = 0
       for (k = 1; k <= np; k++) if (pmatch[k] == b) { puse[k] = 1; if (!i) i = k; else pabs[k] = 1 }
       luse[lj[b]] = 1; row(lj[b], i)
+    }
+    for (j = 1; j <= nl; j++) if (ltag[j]) {
+      i = 0
+      for (k = 1; k <= np; k++) if (ptag[k] == j) { puse[k] = 1; if (!i) i = k; else pabs[k] = 1 }
+      luse[j] = 1; row(j, i)
     }
     for (k = 1; k <= np; k++) if (pmatch[k]) puse[k] = 1
     while (1) {
@@ -231,7 +247,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
     for (r = 1; r <= nr; r++) {
       x = so[r]; j = rj[x]; i = ri[x]; pr = rpr[x] + 0
       if (j) lent(j, pr, pr ? dist(lloc[j], plc[i]) : -1)
-      if (i && i <= np && pmatch[i]) { for (k = 1; k <= np; k++) if (pmatch[k] == pmatch[i]) bent(k, pr, pr ? dist(lloc[j], plc[k]) : -1) }
+      if (i && i <= np && grp(i) != "") { for (k = 1; k <= np; k++) if (grp(k) == grp(i)) bent(k, pr, pr ? dist(lloc[j], plc[k]) : -1) }
       # a note near a lane finding that another blind finding took still shares the pair of that lane finding
       else if (i && !pr && i > np && qlead[i - np]) { j = qlead[i - np]; bent(i, lpair[j], dist(lloc[j], plc[i])) }
       else if (i) bent(i, pr, pr ? dist(lloc[j], plc[i]) : -1)
@@ -248,7 +264,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
     if (pf == "") print "lane vs blind: the blind review did not return"
     else print "lane vs blind: " a + 0 " agreed, " dd + 0 " rated differently, " la + 0 " lane alone, " pa + 0 " blind alone" (flip ? "; blind flipped the verdict" : "")
     rv = substr(line[1], 10); lv = rv ~ /^(approve|needs-work)$/ ? rv : ""
-    printf "<!-- plain-vs-lane: {\"v\":5,\"tool\":\"%s\",%s,\"vd\":{\"lead\":%s,\"blind\":%s},%s,\"f\":[%s],\"cut\":%d,%s} -->\n", fmt, ENVIRON["J1"], q(lv), q(pv), ENVIRON["J2"], fs, (nfl > 150 ? nfl - 150 : 0), ENVIRON["J3"]
+    printf "<!-- plain-vs-lane: {\"v\":6,\"tool\":\"%s\",%s,\"vd\":{\"lead\":%s,\"blind\":%s},%s,\"f\":[%s],\"cut\":%d,%s} -->\n", fmt, ENVIRON["J1"], q(lv), q(pv), ENVIRON["J2"], fs, (nfl > 150 ? nfl - 150 : 0), ENVIRON["J3"]
   }
   function alone() { print ""; print "Joined review: " why ", so this " (fmt == "report" ? "report is review-lead alone." : "verdict is the lane review alone.") }
   BEGIN {
@@ -297,17 +313,28 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
       if (lab ~ /^N/ && substr(lab, 2) + 0 > maxn) maxn = substr(lab, 2) + 0
       addl(dismissed(t) ? "d" : "n", lab, t)
     }
-    else if (sec == "## Notes" && match($0, /^(- )?[^ \t]+/) && (nsl = loc(substr($0, RSTART, RLENGTH))) != "" && (index(substr($0, RLENGTH + 1), "\"") || index(substr($0, RLENGTH + 1), "“"))) { ns++; nsite[ns] = nsl }
+    else if (sec == "## Notes" && match($0, /^- (dropped|decided): /)) {
+      jk = $0 ~ /^- dropped/ ? "judged-out" : "decided"
+      t = substr($0, RLENGTH + 1); p = index(t, DASH); if (p) t = substr(t, 1, p - 1)
+      t = " " t " "
+      if (match(t, /[ (`[]blind [BNH][0-9]+[] )`,;.]/)) { nj++; jkind[nj] = jk; jid[nj] = substr(t, RSTART + 7, RLENGTH - 8) }
+    }
   }
   END {
-    for (k = 1; k <= np; k++) for (b = 1; b <= nb; b++) if (near(ploc[k], bloc[b])) { pmatch[k] = b; agreed[bline[b]] = 1; bagreed[b] = 1; break }
-    for (k = 1; k <= np; k++) if (!pmatch[k]) { if (!onchanged(ploc[k])) continue; nadd++; newid[k] = "B" (maxb + nadd) }
+    for (k = 1; k <= np; k++) {
+      if ((pj[k] = judged(pid[k])) != "") continue
+      for (b = 1; b <= nb; b++) if (near(ploc[k], bloc[b])) { pmatch[k] = b; agreed[bline[b]] = 1; bagreed[b] = 1; break }
+    }
+    for (k = 1; k <= np; k++) if (!pmatch[k] && pj[k] == "") {
+      for (j = 1; j <= nl; j++) if (lcls[j] == "n" && near(ploc[k], lloc[j])) break
+      if (j <= nl) { ptag[k] = j; ltag[j] = 1; ntag[lline[j]] = 1; continue }
+      if (!onchanged(ploc[k])) continue; nadd++; newid[k] = "B" (maxb + nadd)
+    }
     for (k = 1; k <= nq; k++) {
+      if ((qfate[k] = judged(qid[k])) != "") continue
       for (j = 1; j <= nl; j++) if (near(qloc[k], lloc[j])) break
       if (j <= nl) { qfate[k] = "paired"; qlead[k] = j; continue }
-      for (j = 1; j <= ns; j++) if (near(qloc[k], nsite[j])) break
-      if (j <= ns) qfate[k] = "dropped-notes"
-      else if (!onchanged(qloc[k])) qfate[k] = "dropped-unchanged"
+      if (!onchanged(qloc[k])) qfate[k] = "dropped-unchanged"
       else { naddn++; qnewid[k] = "N" (maxn + naddn) }
     }
     flip = nadd + naddn > 0 && line[1] == "verdict: approve"
@@ -328,6 +355,11 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
       if (sec == "## Findings") {
         if ((s == "None." || s ~ /^None open\. [0-9]+ resolved, listed in ## Notes\.$/) && nadd + naddn > 0) continue
         if (s ~ /^- \[note\] /) added()
+        if (i in ntag) {
+          match(s, /^- \[note\] ([BNH][0-9]+ )?/); h = substr(s, 1, RLENGTH); r = substr(s, RLENGTH + 1)
+          if (fmt == "report" && match(r, /^\[[A-Za-z0-9 _.\/-]+\] /)) { h = h substr(r, 1, RLENGTH); r = substr(r, RLENGTH + 1) }
+          print h "[blind: blocker] " r; continue
+        }
         if (i in agreed) { match(s, /^- \[blocker\] B[0-9]+ /); print substr(s, 1, RLENGTH) "[lane+blind] " substr(s, RLENGTH + 1); continue }
       }
       print s

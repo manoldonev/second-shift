@@ -1,15 +1,32 @@
 #!/usr/bin/env bash
-# post-pending-review.sh — posts a review-lead report on its PR as a pending review, under the caller's own gh login.
+# post-pending-review.sh — posts a review's report on its PR as a pending review, under the caller's own gh login.
 #
-# Usage: post-pending-review.sh [--check] [--repo <owner/name>] [--worktree <dir>] <pr> <report>
+# Usage: post-pending-review.sh [--check] [--crops <dir>] [--skip <ids>] [--repo <owner/name>] [--worktree <dir>] <pr> <report>
 #
 # The report is in the lane verdict grammar: line 1 `verdict: approve|needs-work`, line 2 `reviewed: <full sha>`, and
-# `reviewed-by: second-shift review-lead` on line 3, or on line 4 after a `reason:` line. Before any gh call the report
+# `reviewed-by: second-shift review-lead` or the manual review's `reviewed-by: second-shift review` on line 3, or on
+# line 4 after a `reason:` line. Before any gh call the report
 # must pass dev-pipeline's verdict-check.sh in its no-record mode, found through plain-review-tools.sh; a report that
 # fails it, or a checker that cannot run, is refused and nothing is posted. The sha is the review's commit_id. It must
 # be the PR's head or one of its commits; when it is not the head, the review is still posted and the output says the
-# PR has moved on. A pending review of the caller's already on the PR blocks the post: nothing is created or deleted.
-# --check runs only these checks, before the offer, and writes nothing.
+# PR has moved on.
+# --check runs only these checks, before the offer, and posts nothing. With a pending review of the caller's on the
+# PR it also prints one line for each comment of that review: its path, its line and its text. For a manual review's
+# report it then names the findings that would get no comment, and says when a post adds nothing.
+#
+# A pending review of the caller's already on the PR is added to, never submitted or deleted. Each inline finding
+# becomes a new comment of it. Then a review-lead report's body goes below the review's own text, after a `---` line. A
+# manual review's report leaves that text alone, because its verdict is on the PR, and each finding that got no
+# comment is printed instead; when none got one, the output says that nothing was added. A new comment has no commit field and lands on the PR's current diff, so when the PR has
+# moved on no comment is added. A finding whose comment GitHub refuses counts as not inline.
+# --skip names, by id and separated by commas, the findings that the pending review already states: no comment, no
+# picture, and only the pointer line of a blocker in the text.
+#
+# A finding names a picture on a continuation line as `![<alt>](./<file name>)`, outside code. With --crops, each .png
+# file of <dir> that a posted finding names is uploaded once, after every check passed, and its link replaces the file
+# name. A picture that has no upload leaves `(<alt>: picture not uploaded, <reason>)` in its place and never stops the
+# post. Without --crops nothing is uploaded. GitHub does not document the upload address: it is the one that
+# `gh pr comment --attach` calls.
 #
 # Each `## Findings` entry whose first path:line is inside a hunk of `<PR base>...<sha>`, diffed in --worktree, is one
 # inline comment on the right side: the defect and its continuation lines, without the id, the site and the
@@ -19,22 +36,27 @@
 # hidden `<!-- plain-vs-lane: ` line is kept as the body's last line, after one blank line, with no path and no line
 # in its `f` rows, every other byte as the report has it, and without @-mention backticks. It is left out, and the output says
 # so, when the body with it would pass 60,000 bytes or when the body ends inside an open code fence. In
-# the body and inline, [blind] and [lane+blind] are dropped and [Scope completeness] reads [Completeness]; a repo's own
+# the body and inline, [blind], [lane+blind] and [blind: blocker] are dropped and [Scope completeness] reads [Completeness]; a repo's own
 # tag is posted as written. The report file is not changed. An inline [blocker] keeps one line
 # `- [blocker] B<n> path:line — <first sentence>`, and when a note went inline `## Findings` ends with
 # `<k> notes are inline comments.` A finding not posted inline stays in full. When the base commit cannot be fetched,
 # the review has no inline comments, the body is the whole report less its run metadata, and the output says why. An
 # @-mention outside code is wrapped in backticks, so no one is notified.
 #
-# Writes: the one review creation, through plain gh. A failed create is reported and never retried.
-# Exit: 0 posted, or --check found it postable · 1 refused or failed, the reason on stderr · 2 usage, or the report
-# lacks its head lines.
+# Writes, through plain gh: the uploads, then the one review creation, or the new comments and the new text of the
+# pending review. A failed write is reported and never retried.
+# Exit: 0 posted, or --check found it postable · 1 refused or failed, the reason on stderr; when only the text could not
+# be added to a pending review, the reason names the comments that were · 2 usage, a --crops value that is not a
+# readable directory, a --skip id that the report lacks, or the report lacks its head lines.
 set -uo pipefail
-usage() { echo "usage: post-pending-review.sh [--check] [--repo <owner/name>] [--worktree <dir>] <pr> <report>" >&2; exit 2; }
-REPO="" WT="." CHECK=0
+usage() { echo "usage: post-pending-review.sh [--check] [--crops <dir>] [--skip <ids>] [--repo <owner/name>] [--worktree <dir>] <pr> <report>" >&2; exit 2; }
+REPO="" WT="." CHECK=0 CROPS="" SKIP=","
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) CHECK=1; shift ;;
+    --crops) [ $# -ge 2 ] || usage; CROPS="$2"; shift 2
+      [ -d "$CROPS" ] && [ -r "$CROPS" ] && [ -x "$CROPS" ] || { echo "post-pending-review: --crops $CROPS is not a readable directory" >&2; exit 2; } ;;
+    --skip) [ $# -ge 2 ] || usage; SKIP=",${2// /},"; shift 2 ;;
     --repo) REPO="${2-}"; shift 2 ;;
     --worktree) WT="${2-}"; shift 2 ;;
     --*) usage ;;
@@ -51,7 +73,15 @@ case "$l1" in "verdict: approve"|"verdict: needs-work") : ;; *) echo "post-pendi
 SHA="${l2#reviewed: }"
 [ "$l2" != "$SHA" ] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "post-pending-review: line 2 of $REPORT is not 'reviewed: <full sha>'" >&2; exit 2; }
 case "$l3" in reason:*) by="$l4" HL=4 ;; *) by="$l3" HL=3 ;; esac
-case "$by" in "reviewed-by: second-shift review-lead"*) : ;; *) echo "post-pending-review: $REPORT has no 'reviewed-by: second-shift review-lead' line on line 3, or on line 4 after a reason line" >&2; exit 2 ;; esac
+case "$by" in
+  "reviewed-by: second-shift review-lead"*) MANUAL=0 ;;
+  "reviewed-by: second-shift review"|"reviewed-by: second-shift review ("*) MANUAL=1 ;;
+  *) echo "post-pending-review: $REPORT has no 'reviewed-by: second-shift review-lead' or 'reviewed-by: second-shift review' line on line 3, or on line 4 after a reason line" >&2; exit 2 ;;
+esac
+while IFS= read -r i; do
+  [ -z "$i" ] || awk -v i="$i" '/^## / { on = /^## Findings/ } on && (index($0, "- [blocker] " i " ") == 1 || index($0, "- [note] " i " ") == 1) { f = 1 } END { exit !f }' "$REPORT" \
+    || { echo "post-pending-review: --skip $i is not a finding of $REPORT" >&2; exit 2; }
+done < <(tr ',' '\n' <<<"$SKIP")
 die() { echo "post-pending-review: $*" >&2; exit 1; }
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -83,20 +113,24 @@ if [ "$SHA" != "$HEAD" ]; then
   grep -qx "$SHA" <<<"$commits" \
     || die "the reviewed commit $SHA is not one of PR #$PR's commits (its head is $HEAD); nothing posted"
 fi
-pending="$(gh api "repos/$REPO/pulls/$PR/reviews" --paginate 2>/dev/null \
-  | jq -r --arg me "$me" '.[] | select(.state == "PENDING" and (.user.login // "") == $me) | "\(.id) \(.html_url // "")"' 2>/dev/null)" \
-  || die "the reviews of PR #$PR could not be read"
-[ -z "$pending" ] || die "you already have a pending review on PR #$PR: $(head -1 <<<"$pending"); nothing created or deleted. Submit or delete it in the GitHub UI, then post again"
-if [ "$CHECK" = 1 ]; then
-  echo "the report can be posted on PR #$PR at $SHA"
-  [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and the report reviewed $SHA"
-  exit 0
+# the caller's pending review as one JSON object, or nothing
+mypending() {
+  gh api "repos/$REPO/pulls/$PR/reviews" --paginate 2>/dev/null \
+    | jq -c --arg me "$me" '.[] | select(.state == "PENDING" and (.user.login // "") == $me) | {id, node: (.node_id // ""), url: (.html_url // ""), body: (.body // "")}' 2>/dev/null
+}
+pending="$(mypending)" || die "the reviews of PR #$PR could not be read"
+pending="$(head -1 <<<"$pending")"
+PID="" PNODE="" PNAME=""
+if [ -n "$pending" ]; then
+  PID="$(jq -r .id <<<"$pending")"; PNODE="$(jq -r .node <<<"$pending")"; PNAME="$(jq -r '"\(.id) \(.url)"' <<<"$pending")"
+elif [ -n "${SKIP//,/}" ]; then die "--skip names findings that your pending review states, and you have no pending review on PR #$PR; nothing posted"
 fi
 
 inline=1 why=""
 git -C "$WT" cat-file -e "$BASE^{commit}" 2>/dev/null \
   || GIT_TERMINAL_PROMPT=0 git -C "$WT" fetch --quiet --no-tags origin "$BASE" >/dev/null 2>&1
-if ! git -C "$WT" cat-file -e "$BASE^{commit}" 2>/dev/null; then inline=0 why="the PR's base commit $BASE could not be fetched"
+if [ -n "$PID" ] && [ "$SHA" != "$HEAD" ]; then inline=0 why="the PR has moved on, and a comment added to a pending review lands on the PR's current diff"
+elif ! git -C "$WT" cat-file -e "$BASE^{commit}" 2>/dev/null; then inline=0 why="the PR's base commit $BASE could not be fetched"
 elif ! git -C "$WT" cat-file -e "$SHA^{commit}" 2>/dev/null; then inline=0 why="the reviewed commit $SHA is not in $WT"
 elif ! git -C "$WT" -c core.quotePath=false -c diff.interHunkContext=0 diff --no-color --no-ext-diff -M -U3 --src-prefix=a/ --dst-prefix=b/ "$BASE...$SHA" > "$T/diff" 2>/dev/null
 then inline=0 why="git diff $BASE...$SHA failed"
@@ -109,8 +143,15 @@ fi
     r = substr($0, RSTART + 1, RLENGTH - 1); s = r + 0; c = 1; if (index(r, ",")) c = substr(r, index(r, ",") + 1) + 0
     if (c > 0) print p "\t" s "\t" s + c - 1 }' "$T/diff" > "$T/hunks"
 
+REFUSED="," EXTRA=0 ONLYIN=0
+[ "$MANUAL" = 0 ] || [ -z "$PID" ] || ONLYIN=1
+: > "$T/links"
+# render writes the body, the inline comments and the list of pictures they name. It runs again once the uploads have
+# links, and again when GitHub refused a comment.
+render() {
+  local counts
 # shellcheck disable=SC2016  # an awk program, not shell
-counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by ${by#reviewed-by: }." '
+counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by ${by#reviewed-by: }." -v skip="$SKIP" -v refused="$REFUSED" -v onlyin="$ONLYIN" '
   # LOCKSTEP-BEGIN verdict-join-loc
   # the first path:line in s: an extensionless path (Makefile:12) counts; a URL host:port, a bare id (B1:2) or a time does not.
   # A segment may hold a balanced [..], [[..]] or (..) group without a slash (app/[id]/page.tsx), so [x](a.ts:1) yields a.ts:1
@@ -150,13 +191,26 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
     return out
   }
   function fence(s) { return s ~ /^ ? ? ?(```|~~~)/ }
+  # each ![alt](./file) of finding k outside code becomes its link, or the reason it has none
+  function pics(s, k,   o, t, q, f, a) {
+    o = ""
+    while (match(s, /`+|!\[[^]]*\]\(\.\/[^()\/]+\)/)) {
+      o = o substr(s, 1, RSTART - 1); t = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH)
+      if (t ~ /^`/) { q = closing(s, length(t)); o = o t substr(s, 1, q); s = substr(s, q + 1); continue }
+      f = t; sub(/^!\[[^]]*\]\(\.\//, "", f); sub(/\)$/, "", f); a = substr(t, 3, length(t) - length(f) - 7)
+      fp[k] = fp[k] f "\n"
+      if (f in link) o = o "![" a "](" link[f] ")"
+      else o = o "(" (a == "" ? "" : a ": ") "picture not uploaded" (f in nolink ? ", " nolink[f] : "") ")"
+    }
+    return o s
+  }
   # tag(t) is the pillar tag an inline comment keeps, after retag; defect(t) is the text without the tags and the site
   function tag(t) {
     t = retag(t)
     return match(t, /^\[[A-Za-z0-9 _.\/-]+\] /) ? substr(t, 1, RLENGTH - 1) : ""
   }
   function defect(t,   l, p, d) {
-    sub(/^\[(blind|lane\+blind)\] /, "", t); sub(/^\[[A-Za-z0-9 _.\/-]+\] /, "", t)
+    t = retag(t); sub(/^\[[A-Za-z0-9 _.\/-]+\] /, "", t)
     p = index(t, DASH)
     if (p) d = substr(t, p + DL)
     else { d = t; l = loc(d); if (l != "" && (p = index(d, l))) d = substr(d, 1, p - 1) substr(d, p + length(l)) }
@@ -179,7 +233,8 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
   # verdict-join writes the site of each row as `,"path":<null or a quote-free path>,"line":<null or digits>`
   function compact(s) { gsub(/,"path":(null|"[^"]*"),"line":(null|[0-9]+)/, "", s); return s }
   function retag(t) {
-    sub(/^\[(blind|lane\+blind)\] /, "", t)
+    sub(/^\[(blind|lane\+blind|blind: blocker)\] /, "", t)
+    if (match(t, /^\[[A-Za-z0-9 _.\/-]+\] \[blind: blocker\] /)) t = substr(t, 1, RLENGTH - 17) substr(t, RLENGTH + 1)
     if (t ~ /^\[Scope completeness\] /) t = "[Completeness] " substr(t, 22)
     return t
   }
@@ -199,29 +254,40 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
   BEGIN {
     DASH = " — "; DL = length(DASH)
     while ((getline l < (dir "/hunks")) > 0) { split(l, h, "\t"); nh++; hp[nh] = h[1]; hs[nh] = h[2] + 0; he[nh] = h[3] + 0 }
+    while ((getline l < (dir "/links")) > 0) { split(l, h, "\t"); if (h[1] == "ok") link[h[2]] = h[3]; else nolink[h[2]] = h[3] }
   }
   { sub(/\r$/, ""); raw[++n] = $0
     if ($0 ~ /^## /) { sec = $0; sub(/[ \t]+$/, "", sec); cur = 0; if (fstart && !fend) fend = n; if (sec == "## Findings") fstart = n; next }
     if (sec == "## Findings" && match($0, /^- \[(blocker|note)\] [BN][0-9]+ /)) {
-      nf++; first[n] = nf; fe[nf] = n; fk[nf] = substr($0, 4, 1); fpre[nf] = substr($0, 1, RLENGTH); fid[nf] = substr($0, 1, RLENGTH - 1); sub(/^.* /, "", fid[nf])
-      ft[nf] = substr($0, RLENGTH + 1); fc[nf] = ""; cur = nf; next
+      nf++; first[n] = nf; fb[nf] = n; fe[nf] = n; fk[nf] = substr($0, 4, 1); fpre[nf] = substr($0, 1, RLENGTH); fid[nf] = substr($0, 1, RLENGTH - 1); sub(/^.* /, "", fid[nf])
+      ft[nf] = substr($0, RLENGTH + 1); fc[nf] = ""; cur = nf; cf = 0; next
     }
-    if (sec == "## Findings" && cur && $0 ~ /^[ \t]+[^ \t]/) { c = $0; sub(/^[ \t]+/, "", c); fc[cur] = fc[cur] "\n" c; fe[cur] = n; next }
+    if (sec == "## Findings" && cur && $0 ~ /^[ \t]+[^ \t]/) {
+      c = $0; sub(/^[ \t]+/, "", c)
+      if (fence(c)) cf = !cf
+      else if (!cf) { raw[n] = pics(raw[n], cur); c = raw[n]; sub(/^[ \t]+/, "", c) }
+      fc[cur] = fc[cur] "\n" c; fe[cur] = n; next
+    }
     if ($0 ~ /[^ \t]/) cur = 0
   }
   END {
-    printf "" > (dir "/index")
+    printf "" > (dir "/index"); printf "" > (dir "/pics"); printf "" > (dir "/left")
     for (k = 1; k <= nf; k++) {
-      l = loc(ft[k]); if (l == "" || !inline) continue
+      l = loc(ft[k])
+      if (index(skip, "," fid[k] ",")) { isin[k] = 1; site[k] = l; nskip++; if (fk[k] == "n") ninote++; continue }
+      if (!onlyin) printf "%s", fp[k] > (dir "/pics")
+      if (l == "" || !inline || index(refused, "," fid[k] ",")) continue
       p = l; sub(/:[0-9]+$/, "", p); ln = substr(l, length(p) + 2) + 0
       if (!inhunk(p, ln)) continue
       isin[k] = 1; site[k] = l; ni++; if (fk[k] == "n") ninote++
       f = dir "/c." k; t = tag(ft[k]); d = defect(ft[k])
       m = split((t == "" ? d : t " " d) fc[k], cl, "\n")
       for (j = 1; j <= m; j++) printf "%s%s", unmention(cl[j]), (j < m ? "\n" : "") > f
-      close(f); print p "\t" ln "\t" f > (dir "/index")
+      close(f); print p "\t" ln "\t" f "\t" fid[k] > (dir "/index")
+      if (onlyin) printf "%s", fp[k] > (dir "/pics")
     }
-    close(dir "/index")
+    close(dir "/index"); close(dir "/pics")
+    for (k = 1; k <= nf; k++) if (!isin[k]) { print fpre[k] ft[k] > (dir "/left"); for (i = fb[k] + 1; i <= fe[k]; i++) print raw[i] > (dir "/left") }
     for (i = 1; i <= n; i++) {
       if (i <= hl) { if (i == 1) out(attr); continue }
       if (raw[i] ~ /^## /) { osec = raw[i]; sub(/[ \t]+$/, "", osec) }
@@ -229,7 +295,7 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
       if (i in first) {
         k = first[i]
         if (!isin[k]) { out(fpre[k] retag(ft[k])); continue }
-        if (fk[k] == "b") out("- [blocker] " fid[k] " " site[k] DASH sentence(defect(ft[k])))
+        if (fk[k] == "b") out("- [blocker] " fid[k] (site[k] == "" ? "" : " " site[k]) DASH sentence(defect(ft[k])))
         i = fe[k]; continue
       }
       if (osec == "## Notes" && raw[i] ~ /^<!-- plain-vs-lane: /) { printf "%s\n", compact(raw[i]) > (dir "/machine"); continue }
@@ -242,20 +308,111 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
     while (nb > 0 && b[nb] !~ /[^ \t]/) nb--
     for (k = 1; k <= nb; k++) print b[k] > (dir "/body")
     close(dir "/body")
-    print ni + 0, nf - ni, infence + 0
+    print ni + 0, nf - ni - nskip, infence + 0
   }' "$REPORT")" || die "the report could not be read"
 read -r NIN NBODY OPEN <<<"$counts"
 left=""
 if [ -s "$T/machine" ]; then
   # GitHub refuses a review body over 65,536 characters; the margin covers JSON escaping and multibyte counts
   if [ "$OPEN" = 1 ]; then left="the body ends inside an open code fence"
-  elif [ $(( $(LC_ALL=C wc -c < "$T/body") + 1 + $(LC_ALL=C wc -c < "$T/machine") )) -gt 60000 ]; then left="the body with it would pass 60,000 bytes"
+  elif [ $(( EXTRA + $(LC_ALL=C wc -c < "$T/body") + 1 + $(LC_ALL=C wc -c < "$T/machine") )) -gt 60000 ]; then left="the body with it would pass 60,000 bytes"
   else { echo; cat "$T/machine"; } >> "$T/body"
   fi
 fi
+}
+
+# upload <file name> prints the link, or prints why there is none and returns 1
+upload() {
+  local resp url
+  case "$1" in *.png) : ;; *) echo "not a .png file"; return 1 ;; esac
+  [ -f "$CROPS/$1" ] && [ -r "$CROPS/$1" ] || { echo "the file is not in the crops folder"; return 1; }
+  [ -n "$RID" ] || { echo "the id of $REPO could not be read"; return 1; }
+  if ! resp="$(gh api --method POST "https://uploads.github.com/user-attachments/assets?name=$(jq -rn --arg n "$1" '$n | @uri')&content_type=image%2Fpng&repository_id=$RID" \
+      -H 'Content-Type: application/octet-stream' --input "$CROPS/$1" 2>"$T/err")"; then
+    resp="$(head -1 "$T/err" | tr '\t' ' ')"; resp="${resp#gh: }"; echo "the upload failed${resp:+: $resp}"; return 1
+  fi
+  url="$(jq -r '.url // empty' <<<"$resp" 2>/dev/null)"
+  [[ "$url" =~ ^https://[^[:space:]\)]+$ ]] || { echo "the upload returned no link"; return 1; }
+  echo "$url"
+}
+
+[ -z "$PID" ] || EXTRA="$(jq -r .body <<<"$pending" | LC_ALL=C wc -c)"
+render
+if [ "$CHECK" = 1 ]; then
+  if [ -n "$PID" ]; then
+    # shellcheck disable=SC2016  # GraphQL variables, not shell
+    stated="$(gh api graphql --paginate -f id="$PNODE" -f query='query($id: ID!, $endCursor: String) { node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { path line originalLine body } } } } }' 2>/dev/null \
+      | jq -r '.data.node.comments.nodes[] | "pending comment: \(.path):\(.line // .originalLine // "?") — \(.body | gsub("\\s+"; " "))"' 2>/dev/null)" \
+      || die "the comments of your pending review $PNAME on PR #$PR could not be read; nothing posted"
+  fi
+  echo "the report can be posted on PR #$PR at $SHA"
+  [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and the report reviewed $SHA"
+  adds="adds to it"
+  [ "$ONLYIN" = 0 ] || [ "$NIN" -gt 0 ] || adds="adds nothing to it"
+  [ -z "$PID" ] || echo "you already have a pending review on PR #$PR, and a post $adds: $PNAME"
+  [ "$ONLYIN" = 0 ] || [ ! -s "$T/left" ] \
+    || echo "a post adds no comment for $(awk '/^- \[(blocker|note)\] / { printf "%s%s", s, $3; s = " " }' "$T/left"): ${why:-not on a changed line}"
+  [ -z "${stated:-}" ] || printf '%s\n' "$stated"
+  exit 0
+fi
+pictures=""
+if [ -n "$CROPS" ]; then
+  up=0 notup=0 RID=""
+  [ ! -s "$T/pics" ] || RID="$(gh api "repos/$REPO" 2>/dev/null | jq -r '.id // empty' 2>/dev/null)"
+  while IFS= read -r f; do
+    if r="$(upload "$f")"; then up=$((up+1)); printf 'ok\t%s\t%s\n' "$f" "$r"; else notup=$((notup+1)); printf 'no\t%s\t%s\n' "$f" "$r"; fi >> "$T/links"
+  done < <(sort -u "$T/pics")
+  pictures="pictures uploaded: $up; not uploaded: $notup"
+  render
+fi
+failed() { [ -z "$pictures" ] || echo "$pictures"; die "$*"; }
+
+if [ -n "$PID" ]; then
+  : > "$T/refusals"; added=""
+  while IFS=$'\t' read -r p n f i; do
+    [ -n "$p" ] || continue
+    if jq -n --arg r "$PNODE" --arg p "$p" --argjson n "$n" --rawfile b "$f" \
+        '{query: "mutation($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { id } } }",
+          variables: {input: {pullRequestReviewId: $r, path: $p, line: $n, side: "RIGHT", subjectType: "LINE", body: $b}}}' > "$T/payload" \
+      && resp="$(gh api graphql --input "$T/payload" 2>"$T/err")" && [ -n "$(jq -r '.data.addPullRequestReviewThread.thread.id // empty' <<<"$resp" 2>/dev/null)" ]
+    then added="$added${added:+, }$i"
+    else REFUSED="$REFUSED$i,"; r="$(tr '\n' ' ' < "$T/err" | sed 's/ *$//')"; echo "the comment for $i was not added: ${r:-GitHub returned no comment}" >> "$T/refusals"
+    fi
+  done < "$T/index"
+  [ "$REFUSED" = , ] || render
+  if [ "$MANUAL" = 0 ]; then
+    failtext() { cat "$T/refusals"; failed "the report's text was not added to your pending review $PNAME: $1. Comments added: ${added:-none}"; }
+    # read again: the text can have changed since the checks, and an update of a submitted review would edit it in public
+    now="$(mypending)" || failtext "its text could not be read"
+    now="$(head -1 <<<"$now")"
+    [ "$(jq -r .id <<<"$now")" = "$PID" ] || failtext "it is no longer pending"
+    jq -n --argjson now "$now" --rawfile body "$T/body" \
+      '{query: "mutation($input: UpdatePullRequestReviewInput!) { updatePullRequestReview(input: $input) { pullRequestReview { id } } }",
+        variables: {input: {pullRequestReviewId: $now.node, body: ((if ($now.body | test("\\S")) then $now.body + "\n\n---\n\n" else "" end) + ($body | rtrimstr("\n")))}}}' > "$T/payload" \
+      || failtext "it could not be built"
+    resp="$(gh api graphql --input "$T/payload" 2>"$T/err")" && [ -n "$(jq -r '.data.updatePullRequestReview.pullRequestReview.id // empty' <<<"$resp" 2>/dev/null)" ] \
+      || failtext "$(tr '\n' ' ' < "$T/err" | sed 's/ *$//')"
+  fi
+  did="added"
+  [ "$MANUAL" = 0 ] || [ -n "$added" ] || did="nothing was added"
+  echo "$did to your pending review $PNAME on PR #$PR"
+  [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and the report reviewed $SHA"
+  if [ "$MANUAL" = 0 ]; then echo "inline comments: $NIN; findings in the body only: $NBODY"
+  else echo "inline comments: $NIN; findings not added: $NBODY"
+  fi
+  [ "$inline" = 1 ] || echo "no inline comments: $why"
+  cat "$T/refusals"
+  [ -z "${SKIP//,/}" ] || echo "skipped, the pending review already states them: $(tr ',' ' ' <<<"$SKIP" | sed 's/^ *//; s/ *$//')"
+  [ -z "$pictures" ] || echo "$pictures"
+  if [ "$MANUAL" = 0 ]; then [ -z "$left" ] || echo "the hidden plain-vs-lane line was left out: $left"
+  elif [ -s "$T/left" ]; then echo "the findings that were not added:"; cat "$T/left"
+  fi
+  echo "it is visible only to you until you submit it in the GitHub UI"
+  exit 0
+fi
 
 : > "$T/comments"
-while IFS=$'\t' read -r p n f; do
+while IFS=$'\t' read -r p n f _; do
   [ -n "$p" ] || continue
   jq -nc --arg p "$p" --argjson n "$n" --rawfile b "$f" '{path: $p, line: $n, side: "RIGHT", body: $b}' >> "$T/comments" || die "an inline comment could not be built"
 done < "$T/index"
@@ -264,12 +421,13 @@ jq -n --arg sha "$SHA" --rawfile body "$T/body" --slurpfile c "$T/comments" \
   || die "the review could not be built"
 
 if ! resp="$(gh api --method POST "repos/$REPO/pulls/$PR/reviews" --input "$T/payload" 2>"$T/err")"; then
-  die "the pending review was not created — $(tr '\n' ' ' < "$T/err" | sed 's/ *$//')"
+  failed "the pending review was not created — $(tr '\n' ' ' < "$T/err" | sed 's/ *$//')"
 fi
 id="$(jq -r '.id // empty' <<<"$resp" 2>/dev/null)"; url="$(jq -r '.html_url // empty' <<<"$resp" 2>/dev/null)"
 echo "posted pending review ${id:-?} on PR #$PR at $SHA${url:+: $url}"
 [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and this review sits on $SHA"
 echo "inline comments: $NIN; findings in the body only: $NBODY"
 [ "$inline" = 1 ] || echo "no inline comments: $why"
+[ -z "$pictures" ] || echo "$pictures"
 [ -z "$left" ] || echo "the hidden plain-vs-lane line was left out: $left"
 echo "it is visible only to you until you submit it in the GitHub UI"
