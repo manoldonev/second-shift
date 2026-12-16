@@ -139,7 +139,7 @@ as guidance), `## Post-merge checks` (only if any, `PM-n: …`), `## Data Contra
 `## Migration / Existing State` (only on schema changes), `## Dependencies`, `## Deferred`,
 `## Known Gaps` (only if blockers remain).
 
-The `AC-n` block and any `## Post-merge checks` section reach the scope-completeness gate **only**
+The `AC-n` block and any `## Post-merge checks` section reach the lane review **only**
 through the tracker body, verbatim. Say so when the operator files by hand: a paraphrase during the
 paste downgrades scope review to positional numbering.
 

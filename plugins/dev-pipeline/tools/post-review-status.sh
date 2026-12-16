@@ -9,7 +9,8 @@
 #   GH=<gh or the bot wrapper> post-review-status.sh [--repo <owner/name>] --recheck <comment-id> <pr> <sha> \
 #       <record-at-head> <record-at-first> <target-url>
 #
-# Re-runs the checker on the POSTED body. A passing body posts `success` (approve) or `failure`
+# Re-runs the checker on the POSTED body; the checker reads the body alone, and the two records feed only the plan
+# coverage below. A passing body posts `success` (approve) or `failure`
 # (needs-work) on <sha> under context `second-shift/review`, linking <target-url>. A failing body posts
 # nothing and prints the failed rules. It does nothing else: minimizing earlier verdicts, the head
 # re-check stay with the session.
@@ -87,7 +88,7 @@ if [ -n "$RECHECK" ]; then
   fi
 fi
 
-rules="$(bash "$HERE/verdict-check.sh" "$BODY" "$4" "$5")"; rc=$?
+rules="$(bash "$HERE/verdict-check.sh" "$BODY")"; rc=$?
 case "$rc" in
   0) : ;;
   1) echo "second-shift/review NOT posted on $SHA: the verdict breaks these rules of the verdict grammar:"; printf '%s\n' "$rules" | sed 's/^/- /'; refuse "$(printf '%s\n' "$rules" | head -n 1)" ;;

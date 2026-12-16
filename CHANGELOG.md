@@ -4,6 +4,118 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.10.0
+
+### `design-toolkit` 9.2.0 → 9.3.0
+
+- **feat(design-toolkit): frame-compare posts its crop pairs to the PR after a yes** (#1504)
+  frame-compare can post the expected-versus-actual crop pairs
+  of its findings as a PR comment, under your own gh login, after you
+  answer yes. It holds back a crop that shows a credential or a real
+  person's data. The Differences table of its report gains a State column.
+  Posting needs gh 2.99 or later and push access to the repo.
+  Migration: none.
+
+### `dev-pipeline` 19.4.0 → 19.5.0
+
+- **feat(dev-pipeline,review-toolkit,intake-toolkit,second-shift): the lane review judges the blind findings and scores no record row** (#1499)
+  the lane review judges the blind review's findings with pass
+  1's and writes no Decision record rows section. A disproved finding is a
+  `- dropped:` line that the join leaves out. A finding that disputes a
+  decided behavior is a `- decided:` line. A row the build edited is a
+  `- departed:` line. These three kinds of Notes line do not count toward the
+  150-word limit. verdict-check.sh takes one argument: the verdict.
+  review-lead judges its blind findings the same way. The intake docs name
+  the lane review.
+  Migration: an old verdict with a rows table now fails a --recheck, and a
+  three-argument verdict-check.sh call is a usage error.
+  a `- dropped:` or `- decided:` line names the blind finding it
+  judged as `blind <id>`, and the join leaves out only that finding; an
+  unjudged blind finding beside a judged site still joins and gates.
+  Migration: none.
+- **fix(dev-pipeline): the manual review names its ancestry check command** (#1514)
+  /dev-pipeline:review tests the record baseline's ancestry with
+  git rev-list instead of leaving the command open, and reports when the
+  check cannot run.
+  Migration: none.
+- **fix(dev-pipeline,review-toolkit): the blind diff leaves out every path the blind tree leaves out** (#1517)
+  the blind pass 1 and the plain review never see a decision
+  record kept under .claude/, and no longer see the PR's .claude/,
+  .mcp.json or CLAUDE.local.md changes, which their tree already hid.
+  Migration: none.
+
+### `intake-toolkit` 8.13.0 → 8.14.0
+
+- **feat(dev-pipeline,review-toolkit,intake-toolkit,second-shift): the lane review judges the blind findings and scores no record row** (#1499)
+  the lane review judges the blind review's findings with pass
+  1's and writes no Decision record rows section. A disproved finding is a
+  `- dropped:` line that the join leaves out. A finding that disputes a
+  decided behavior is a `- decided:` line. A row the build edited is a
+  `- departed:` line. These three kinds of Notes line do not count toward the
+  150-word limit. verdict-check.sh takes one argument: the verdict.
+  review-lead judges its blind findings the same way. The intake docs name
+  the lane review.
+  Migration: an old verdict with a rows table now fails a --recheck, and a
+  three-argument verdict-check.sh call is a usage error.
+  a `- dropped:` or `- decided:` line names the blind finding it
+  judged as `blind <id>`, and the join leaves out only that finding; an
+  unjudged blind finding beside a judged site still joins and gates.
+  Migration: none.
+
+### `review-toolkit` 12.9.0 → 12.10.0
+
+- **fix(review-toolkit): shakedown unblocks a blocked scenario instead of skipping it** (#1496)
+  shakedown finds environment blockers before its plan and proposes
+  an allowed unblock instead of moving the scenario to "Not run live"; its
+  result line counts every planned scenario, the unrun ones included.
+  Migration: none.
+- **feat(review-toolkit): shakedown reports what it left unchecked and stops writing after a move to another host** (#1497)
+  a shakedown report now lists what the run did not cover and
+  why, and states where each finding comes from. The run reads the PR's
+  comments and text attachments as scenario leads, checks permission
+  gates against the backend, checks Escape and focus in dialogs, makes
+  no write after a navigation to a host the plan does not name, and
+  reproduces a Fail once before it reports it.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit,intake-toolkit,second-shift): the lane review judges the blind findings and scores no record row** (#1499)
+  the lane review judges the blind review's findings with pass
+  1's and writes no Decision record rows section. A disproved finding is a
+  `- dropped:` line that the join leaves out. A finding that disputes a
+  decided behavior is a `- decided:` line. A row the build edited is a
+  `- departed:` line. These three kinds of Notes line do not count toward the
+  150-word limit. verdict-check.sh takes one argument: the verdict.
+  review-lead judges its blind findings the same way. The intake docs name
+  the lane review.
+  Migration: an old verdict with a rows table now fails a --recheck, and a
+  three-argument verdict-check.sh call is a usage error.
+  a `- dropped:` or `- decided:` line names the blind finding it
+  judged as `blind <id>`, and the join leaves out only that finding; an
+  unjudged blind finding beside a judged site still joins and gates.
+  Migration: none.
+- **fix(dev-pipeline,review-toolkit): the blind diff leaves out every path the blind tree leaves out** (#1517)
+  the blind pass 1 and the plain review never see a decision
+  record kept under .claude/, and no longer see the PR's .claude/,
+  .mcp.json or CLAUDE.local.md changes, which their tree already hid.
+  Migration: none.
+
+### `second-shift` 14.5.0 → 14.6.0
+
+- **feat(dev-pipeline,review-toolkit,intake-toolkit,second-shift): the lane review judges the blind findings and scores no record row** (#1499)
+  the lane review judges the blind review's findings with pass
+  1's and writes no Decision record rows section. A disproved finding is a
+  `- dropped:` line that the join leaves out. A finding that disputes a
+  decided behavior is a `- decided:` line. A row the build edited is a
+  `- departed:` line. These three kinds of Notes line do not count toward the
+  150-word limit. verdict-check.sh takes one argument: the verdict.
+  review-lead judges its blind findings the same way. The intake docs name
+  the lane review.
+  Migration: an old verdict with a rows table now fails a --recheck, and a
+  three-argument verdict-check.sh call is a usage error.
+  a `- dropped:` or `- decided:` line names the blind finding it
+  judged as `blind <id>`, and the join leaves out only that finding; an
+  unjudged blind finding beside a judged site still joins and gates.
+  Migration: none.
+
 ## v19.9.0
 
 ### `design-toolkit` 9.1.0 → 9.2.0

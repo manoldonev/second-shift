@@ -88,7 +88,7 @@ with_rows "$delegated" '| D-3 | Cache key | The tenant id \| the user id. Change
   '| D-5   | Timeout   | 30 s \|   60 s under load.    | user-answered   | intent |' \
   '| D-6 | Batch size | 50. Added in build: the API caps a page at 50. | user-delegated | intent |' > "$FAKE_GH/tree-1/docs/plans/main-42-decisions.md"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
-ROWS=$'| D-1 | honored | fake |\n| D-2 | honored | fake |\n| D-3 | honored | fake |\n| D-4 | honored | fake |\n| D-5 | honored | fake |\n| D-6 | honored | fake |' run_case "$d"
+run_case "$d"
 expect approved "(b4) a build that adds, edits, deletes and re-pads record rows"
 B="$FAKE_GH/pr-body.md"
 region="$(awk '$0 == "<!-- pipeline-cost-block -->" { s = 1; next } $0 == "<!-- /pipeline-cost-block -->" { s = 0 } s' "$B")"

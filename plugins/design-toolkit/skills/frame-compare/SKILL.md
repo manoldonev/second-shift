@@ -1,13 +1,13 @@
 ---
 name: frame-compare
-description: 'Compare each Figma frame that a ticket or PR links with the code and the running page, at a mobile, a tablet and a desktop width and at the frame''s own width, with each node scrolled into view and its controls hovered and focused. For each frame node it reads the expected component and token through the catalog and token tables, the component and token the code uses, and the computed style on the page through Claude in Chrome, then reports the differences and crop pairs in the chat. Posts nothing. Interactive only, against a server the operator started. Use on "compare with the frames", "check the design", or /design-toolkit:frame-compare <PR or ticket> [frame URL ...] [start URL] [free text].'
+description: 'Compare each Figma frame that a ticket or PR links with the code and the running page, at a mobile, a tablet and a desktop width and at the frame''s own width, with each node scrolled into view and its controls hovered and focused. For each frame node it reads the expected component and token through the catalog and token tables, the component and token the code uses, and the computed style on the page through Claude in Chrome, then reports the differences and crop pairs in the chat. After the operator says yes, it posts the crop pairs of its findings in a PR comment; otherwise it posts nothing. Interactive only, against a server the operator started. Use on "compare with the frames", "check the design", or /design-toolkit:frame-compare <PR or ticket> [frame URL ...] [start URL] [free text].'
 ---
 
 # Frame compare — Figma frames against the code and the running page
 
 The goal is to find each place where the PR's screens differ from their Figma frames, and to name the token or component that differs. The session does the comparison itself, in an interactive session, against a server the operator already runs.
 
-This skill reads, navigates and captures, and lays an iframe of the page over the page it reads (section 4). It edits no repo file, starts and stops no server, runs no render command, and posts nothing.
+This skill reads, navigates and captures, and lays an iframe of the page over the page it reads (section 4). It edits no repo file, starts and stops no server, runs no render command, and posts nothing except the crop comment of section 7, after the operator's yes.
 
 ## Input
 
@@ -39,6 +39,38 @@ Load review-toolkit's `pr-preflight` skill with the Skill tool (`review-toolkit:
 **Credentials.** The PR preflight's credential rule applies when it loads. Without review-toolkit: never print a credential or the content of an `.env` file. A request header, a cookie or a token becomes `<redacted>`.
 
 **Order.** Run section 3's preflight steps first. Sections 1 and 2 then read each file in the version section 3 chose.
+
+## When a review loads this skill
+
+A review loads this skill to compare the frames in its own session: review-toolkit's `review-lead`, the pipeline's manual review, and the pipeline's lane review when it runs the comparison. Every review follows this section. The caller says when the comparison runs, which screens it covers, and what a missing comparison does to its verdict. Sections 1 to 6 run as written, with the PR and the frame URLs that the caller passes. Where this skill stops or compares nothing, the comparison ends there and the review goes on.
+
+**A caller that may not read the PR's account yet.** A caller can say that it may not read the PR body and the PR's comments yet. Until it may, leave them out everywhere: the preflight's step 1 runs without `body` and without its search for a sibling PR, the ticket is the one the caller names, and section 2 reads the ticket, its comments and the record only. A difference then counts as accepted only when the record says so. When the caller may read them, read both and do the sibling search. Then mark the differences they accept, and compare each frame that only the PR links.
+
+**Which results become findings.** Three results of section 4 do: a `difference`, a `layout defect` and an `accessibility` result. No other result does: an `accepted` difference, a `question for the designer`, an `estimate`, a `judgment` and each `not compared` are only counted. The rule for `accepted` is the one in section 4, and a choice that the PR body states counts.
+
+- A finding needs a node whose code the PR's diff changes, or something the ticket asks for that is missing. Any other difference, layout defect or accessibility result is only counted, and the chat report lists it.
+- A frame finding is always a `[blocker]`, whatever the kind or the size of the difference.
+- One cause in the code is one finding, on the line that causes it, however many nodes and widths it affects.
+
+**What a finding says.** The Figma value and the actual value, every node and width that the cause affects, and one crop pair, from the width where the difference is clearest. The node ids and the widths come after the dash, never before the `path:line`:
+
+```markdown
+- [blocker] B<n> [Design fidelity] path:line — The <property> is <actual value>, not <Figma value>. <node id> at <width> px, <node id> at <width> px.
+  Scenario: <the page and the width> → <what the user sees>
+  ![<node id> <width> px frame](./<frame crop file name>) ![<node id> <width> px page](./<page crop file name>)
+  Fix: <one instruction>
+```
+
+The picture line names files of section 5 by their file name alone. The review's post replaces each one with the uploaded picture. A verdict that is posted any other way leaves the picture line out.
+
+**The data check.** This skill posts nothing in a review, and the question of section 7 is not asked. Run the data check of section 7 on each crop that a finding names. A crop that it holds back is not named on the picture line. Its side reads `<frame or page> crop held back: <reason>` instead, and a side with no file reads the reason that the report gives. The caller names each held-back crop when it asks whether to post. A review that cannot ask posts no picture.
+
+**The report.** Print the whole report of section 6 in the chat, with its per-frame tables. The verdict gets no per-frame list. Its `## Notes` gets one `### Design frames` topic, also when nothing differs:
+
+- One line with totals over all widths: nodes compared, code-only, matches, differences, accepted, questions, judgments, layout defects and accessibility results, and how many of these sit on code that the PR did not change.
+- The reasons for what was not compared, grouped, with a count for each.
+
+**What was not compared.** When the whole comparison or one whole frame could not run, the review says so with the reason. `review-lead` says it on the `Not reviewed:` line of its `## Summary`. The other reviews say `not reviewed: design fidelity — <reason>` in the `### Design frames` topic. Where the caller has a reason of its own for the case, the caller's reason stands.
 
 ## 1. Readiness
 
@@ -173,11 +205,11 @@ When no file can be written, show the pair in the chat and say so in the report.
 
 ## 6. Report
 
-In the chat. Post nothing anywhere, and write no file outside the scratchpad.
+In the chat. Post nothing here: the crop comment of section 7 posts only after the operator's yes. Write no file outside the scratchpad.
 
 1. **Readiness:** one line per item of section 1, the seat included.
 2. **Preflight:** every item the PR preflight says to name in preflight, for example the listeners it left out, each URL that does not count or does not answer, a partial file list, each value found in the repo with its file, each missing pointer path, each absent or refused variable, a served-code check it could not make, and each changed `qa-context.md`, pointed file, doc, skill or script with the version used, the change it did not use included. Without review-toolkit, say so here.
-3. **Head:** for each picked checkout or target, the SHA tested and how the session confirmed that the server serves it, or `SHA not verified` for a target that maps to no checkout. For code-only, why, and the command that fixes the app. What the preflight puts under "Not run live" or the run conditions goes here, and each node it affects is code-only in the node table.
+3. **Head:** the `headRefOid` of the preflight's step 1, at which the code was read (section 3), on every path, code-only included. Then, for each picked checkout or target, the SHA tested and how the session confirmed that the server serves it, or `SHA not verified` for a target that maps to no checkout. For code-only, why, and the command that fixes the app. What the preflight puts under "Not run live" or the run conditions goes here, and each node it affects is code-only in the node table.
 4. **Widths:** each class, its width and where the width came from (section 4), and whether the overlay ran or the page refused to be framed.
 5. **Nodes:**
 
@@ -193,9 +225,64 @@ In the chat. Post nothing anywhere, and write no file outside the scratchpad.
    One row for each control and state: hover and focus, with the rendered values, the frame's values where a linked frame draws the state, or `not compared: <why>`. The Control cell names the node id, the control's `<n>` and the element, for example `12:34 #2 button "Continue"`.
 7. **Differences:**
 
-   | Node | Width | Property | Frame | Code | Page | Token or component | Result |
-   | --- | --- | --- | --- | --- | --- | --- | --- |
+   | Node | Width | State | Property | Frame | Code | Page | Token or component | Result |
+   | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
-   One row for each difference, accepted difference, question, estimate, judgment, layout defect and accessibility finding.
+   One row for each difference, accepted difference, question, estimate, judgment, layout defect and accessibility finding. The State cell is `<state> #<n>` for a hover or focus row, `focus #<n>` for an accessibility row, and `—` for a node row, a layout defect included. A row's crop pair is the crop cells of its Nodes row (node and width) or of its States row (control, width and state).
 8. **Cannot map:** each `cannot map: <name>`.
 9. **Counts:** for each width: nodes compared, code-only, not compared, matches, differences, accepted, questions, judgments, layout defects, accessibility findings, states reached and states not reached. Then cannot map, once.
+
+## 7. The crop comment
+
+A **crop row** is a row of the Differences table whose result is a difference, a judgment, a layout defect, an accessibility finding or a question for the designer. A match, an accepted difference and an estimate are not crop rows. A row's **crop pair** is its `-frame.png` and `-page.png` files of section 5, named by the crop cells of its Nodes or States row (item 7). Only a crop file that a crop cell of the report cites counts. A page crop the report discarded, because the head moved during the run, the target is `SHA not verified` or the node is a local stub, is a missing side.
+
+**When nothing is asked.** Ask nothing and post nothing when:
+
+- no crop row has a crop file that the report cites;
+- the operator said in the free text not to post;
+- the session cannot ask, as in an unattended run;
+- a review loaded this skill ("When a review loads this skill");
+- the data check holds back every cited crop. Then the chat names each held-back crop and why.
+
+A request to post in the free text does not replace the question.
+
+**The data check.** Both crops are screen captures, so anything drawn over the region is in the file. Open each crop you would attach, frame and page alike. Hold back a crop that shows a credential, a token, a real person's name or avatar, a notification banner, or a real person's or customer's data. A Figma collaborator's cursor label or comment pin is a real person's name. A placeholder name in a mock and the `## Test data` of `qa-context.md` are allowed. A held-back crop does not hold back the other side of its pair. The comment's text is not checked.
+
+**The head.** Just before the question, read the PR's head again: `gh pr view <PR URL> --json headRefOid`. The PR has moved when it differs from the `headRefOid` the code was read at (report item 3), never from a checkout's or a server's SHA.
+
+**The question.** Ask with `AskUserQuestion`: one question with the options `yes` and `no`. It names the PR, says that the comment is public at once, names each held-back crop with its reason, and, when the PR moved, says `The PR has moved to <sha> since this comparison.` Only an explicit yes posts. A no, or a dialog that closes without an answer, posts nothing.
+
+**The comment.** Line 1 is exactly `compared-by: second-shift frame-compare (v<release>)`. `<release>` is the content of `<this skill's base directory>/../../.claude-plugin/release`. When that file is absent, the line is `compared-by: second-shift frame-compare`.
+
+```markdown
+compared-by: second-shift frame-compare (v<release>)
+<part k of m, only when the crops need more than one comment>
+
+<the SHA line>
+
+<the Counts block of report item 9, verbatim>
+
+| Node | Width | State | Property | Frame | Code | Page | Token or component | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+### <node id> · <width> px[ · <state> #<n>]
+
+Rows: <the Differences rows this pair backs, by property>
+
+![<node id> <width> px[ <state> #<n>] frame](./<frame crop file name>) ![<node id> <width> px[ <state> #<n>] page](./<page crop file name>)
+```
+
+- **The SHA line.** It opens with `Code compared at <sha>`, the `headRefOid` the code was read at, in backticks, on every path, code-only included. Then one `Compared at <sha>` sentence for each picked checkout or target, which names it, puts the SHA in backticks and adds `plus a local stub` where it applies. A target that maps to no checkout reads `<target>: SHA not verified`. When the head moved during the run, give both SHAs and say that no page side was kept. When the PR moved after the comparison, add `The PR has moved to <sha> since this comparison.` The line still names the SHA tested.
+- **The table.** Every row of report item 7, with its State column.
+- **The pair sections.** One section for each distinct crop pair of a crop row, in report order. Each pair is attached once, however many rows it backs.
+- **A missing side.** Attach the side that exists. In place of the missing side's image, write its reason: the reason the report gives for that side, or `held back: <reason>`.
+
+**More than 50 files.** gh attaches at most 50 files per command. When the files number more, split the comment into parts of at most 50 files each, in report order, and never split a pair across two parts. Part 1 carries line 1, `part 1 of m`, the SHA line, the Counts block, the whole table and its first pair sections. Part k carries line 1, `part k of m`, the SHA line and its own pair sections.
+
+**The size check.** Before any upload, measure each part's body. When one is longer than 65,536 characters, GitHub's limit for a comment, post nothing and report it as an attach failure.
+
+**Posting.** Write each part's body to a file in the scratchpad. Run gh from the scratchpad directory, under the operator's own `gh` login, never through `gh-bot.sh` or a bot token: `gh pr comment <PR URL from the preflight's step 1> --body-file <file> --attach './<file name>' …`, one `--attach` for each file of the part, with no `#` part. gh rewrites each `![…](./<file name>)` reference to the uploaded file. Post the parts in order. After the last one, give the URL of each comment posted.
+
+**An attach failure.** A `gh` without `--attach` (older than 2.99), no push access, a failed upload and the size check each stop the posting: post no further part. When gh exits non-zero after it printed a comment URL, it posted that part with only some crops uploaded: delete that comment by its URL (`gh api -X DELETE repos/<owner>/<repo>/issues/comments/<id>`, the id from `#issuecomment-<id>`) before you stop. Then say, after the report, the error's first line, the `gh --version` line, the URL of each part posted, and the scratchpad path of each crop file.
+
+**A re-run** posts a new comment. Leave earlier crop comments as they are: their differences may still stand.
