@@ -1139,8 +1139,9 @@ servers_stale_stop() { # after the claim: a group an earlier launch recorded is 
 }
 servers_record() { # servers_record <pgid>: the ready servers' lines, then the starting one's as its leader reads now
   # rewritten on every poll: a start command that execs changes its leader's command, and a run killed mid-poll must
-  # leave the line the next launch matches
-  { printf '%s' "$SERVER_RECS"; printf '%s\t%s\n' "$1" "$(leader_id "$1")"; } > "$SERVERS_MARK" || terminal env-state-dir "cannot write $SERVERS_MARK"
+  # leave the line the next launch matches, so the record is replaced whole, never truncated while ps runs
+  { printf '%s' "$SERVER_RECS"; printf '%s\t%s\n' "$1" "$(leader_id "$1")"; } > "$SERVERS_MARK.tmp" && mv -f "$SERVERS_MARK.tmp" "$SERVERS_MARK" \
+    || terminal env-state-dir "cannot write $SERVERS_MARK"
 }
 servers_start() { # each server on its one fixed port, ready within run.laneTimeoutSeconds and holding that port;
   # any failure ends the run env-not-ready, and terminal stops what started
