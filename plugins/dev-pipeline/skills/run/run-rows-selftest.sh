@@ -219,7 +219,7 @@ fixture ro2; printf 'build-pr\nreview-silent\nreview-silent\n' > "$FAKE_CLAUDE_P
 fixture rp; printf 'build-skip-test\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] run"
 grep -q 'it.skip' "$(SD)/review-1.1.prompt" && grep -q 'ci.yml' "$(SD)/review-1.1.prompt" && ok "[I10] the added skip and the CI edit are named in the review input" || bad "[I10] not surfaced"
 rh="$(sed -n 's/.* is already checked out at the head \([0-9a-f]\{40\}\), .*/\1/p' "$(SD)/review-1.1.prompt" | head -n 1)"
-[ -n "$rh" ] && git -C "$d/origin.git" for-each-ref --format='%(objectname) %(refname)' refs/heads | grep -v ' refs/heads/main$' | grep -q "^$rh " \
+[ -n "$rh" ] && [ "$rh" = "$(git -C "$d/origin.git" rev-parse refs/heads/second-shift/42)" ] \
   && ! grep -q 'Check out the PR head' "$(SD)/review-1.1.prompt" \
   && ok "[I10] the review prompt names the pushed head it is checked out at, and asks for no checkout" || bad "[I10] head in the prompt: [$rh]"
 rsec() { awk -v h="### $1" 'index($0, h) == 1 {on=1; next} /^###/{on=0} on && NF' "$(SD)/review-input-1.1.md" 2>/dev/null; }
