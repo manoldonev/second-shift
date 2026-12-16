@@ -1435,7 +1435,7 @@ GROUNDS
   # stated once here and once in review/SKILL.md step 6
   grep -v 'LOCKSTEP-' <<'PAUSED'
 # LOCKSTEP-BEGIN review-pause-and-ask
-A row can cite a region that the record's `## Open Regions` table marks `pause-and-ask` at its first commit. Only the requester decides that row. If its provenance was `deferred` at the first commit and is `user-delegated` at the head, file a `[blocker]` that names the row: the build decided a question that it had to stop on. The blocker goes once the head restores the row to `deferred` or carries the requester's answer as `user-answered`.
+A row can cite a region that the record's `## Open Regions` table marks `pause-and-ask` at its first commit. Only the requester decides that row. If its provenance was `deferred` at the first commit and is neither `deferred` nor `user-answered` at the head, file a `[blocker]` that names the row: the build decided a question that it had to stop on. A row that the head deletes gets the same `[blocker]`. The blocker goes once the head restores the row to `deferred` or carries the requester's answer as `user-answered`.
 # LOCKSTEP-END review-pause-and-ask
 PAUSED
   # stated once here and once in review/SKILL.md step 6
