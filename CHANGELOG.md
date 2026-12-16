@@ -4,6 +4,102 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.11.0
+
+### `design-toolkit` 9.3.0 → 9.4.0
+
+- **feat(review-toolkit,dev-pipeline,design-toolkit): reviews compare the linked Figma frames and post the pictures inline** (#1520)
+  post-pending-review.sh uploads the pictures that a finding names
+  (--crops) and adds to a pending review that is already on the PR.
+  Migration: none.
+  review-lead and /dev-pipeline:review run the Figma frame comparison
+  when the ticket or the PR links frames, and report each difference as a
+  finding. After a yes, each finding on a changed line is an inline comment
+  with a Figma picture and a page picture.
+  Migration: none.
+  the manual review offers its frame findings also without pictures,
+  and the offer and the post say when nothing is added to a pending review.
+  Migration: none.
+- **feat(design-toolkit,review-toolkit): frame-compare writes its crops without screen capture and can post them to a pending review** (#1522)
+  frame-compare no longer needs the macOS Screen Recording permission.
+  After its report it asks where the crops go: a PR comment, your pending
+  review, or nowhere. A difference that follows the UI library's default or your
+  prior art stays in the chat report and is not posted, unless a comparable
+  component, the ticket, the spec or the decision record sets the frame's value.
+  Migration: none. The pending review needs a review-toolkit of the same release.
+
+### `dev-pipeline` 19.5.0 → 19.6.0
+
+- **feat(review-toolkit,dev-pipeline,design-toolkit): reviews compare the linked Figma frames and post the pictures inline** (#1520)
+  post-pending-review.sh uploads the pictures that a finding names
+  (--crops) and adds to a pending review that is already on the PR.
+  Migration: none.
+  review-lead and /dev-pipeline:review run the Figma frame comparison
+  when the ticket or the PR links frames, and report each difference as a
+  finding. After a yes, each finding on a changed line is an inline comment
+  with a Figma picture and a page picture.
+  Migration: none.
+  the manual review offers its frame findings also without pictures,
+  and the offer and the post say when nothing is added to a pending review.
+  Migration: none.
+- **fix(dev-pipeline): the pause-and-ask review rule covers a deleted or non-answered parked row** (#1506)
+  a lane review that scores a pause-and-ask row departed or honored
+  after the build deleted it, or turned it codebase-derived or ticket-sourced,
+  no longer binds; the verdict check names the rule "pause-and-ask row not
+  scored violated".
+  Migration: none.
+- **fix(dev-pipeline): the pass-2 review prompt names the head it is checked out at** (#1515)
+  the lane's review session is told its worktree is already at the
+  reviewed head, with the sha and a rev-parse to confirm it, instead of being
+  asked to check the PR head out.
+  Migration: none.
+- **fix(dev-pipeline): the blind prompts say the harness saves the review, and the draft drops trailing prose** (#1516)
+  blind and pass-1 review sessions no longer try to write their verdict file, and prose a
+  session writes after its verdict is left out of the draft.
+  Migration: none.
+- **fix(dev-pipeline): a run killed while it records its server no longer leaves that server running** (#1523)
+  a lane run killed while its render server is starting keeps that
+  server's record, so the next launch stops the server instead of leaving it
+  running.
+  Migration: none.
+
+### `review-toolkit` 12.10.0 → 12.11.0
+
+- **feat(review-toolkit,dev-pipeline,design-toolkit): reviews compare the linked Figma frames and post the pictures inline** (#1520)
+  post-pending-review.sh uploads the pictures that a finding names
+  (--crops) and adds to a pending review that is already on the PR.
+  Migration: none.
+  review-lead and /dev-pipeline:review run the Figma frame comparison
+  when the ticket or the PR links frames, and report each difference as a
+  finding. After a yes, each finding on a changed line is an inline comment
+  with a Figma picture and a page picture.
+  Migration: none.
+  the manual review offers its frame findings also without pictures,
+  and the offer and the post say when nothing is added to a pending review.
+  Migration: none.
+- **feat(design-toolkit,review-toolkit): frame-compare writes its crops without screen capture and can post them to a pending review** (#1522)
+  frame-compare no longer needs the macOS Screen Recording permission.
+  After its report it asks where the crops go: a PR comment, your pending
+  review, or nowhere. A difference that follows the UI library's default or your
+  prior art stays in the chat report and is not posted, unless a comparable
+  component, the ticket, the spec or the decision record sets the frame's value.
+  Migration: none. The pending review needs a review-toolkit of the same release.
+
+### `second-shift` 14.6.0 → 14.7.0
+
+- **feat(review-toolkit,dev-pipeline,design-toolkit): reviews compare the linked Figma frames and post the pictures inline** (#1520)
+  post-pending-review.sh uploads the pictures that a finding names
+  (--crops) and adds to a pending review that is already on the PR.
+  Migration: none.
+  review-lead and /dev-pipeline:review run the Figma frame comparison
+  when the ticket or the PR links frames, and report each difference as a
+  finding. After a yes, each finding on a changed line is an inline comment
+  with a Figma picture and a page picture.
+  Migration: none.
+  the manual review offers its frame findings also without pictures,
+  and the offer and the post say when nothing is added to a pending review.
+  Migration: none.
+
 ## v19.10.0
 
 ### `design-toolkit` 9.2.0 → 9.3.0
