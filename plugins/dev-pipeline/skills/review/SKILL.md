@@ -424,37 +424,49 @@ review.
 
    ```bash
    P="$(find "<this skill's base directory>/../../../.." -path '*/review-toolkit/*' -path '*/scripts/post-pending-review.sh' -not -path '*/fixtures/*' 2>/dev/null | sort -V | tail -1)"; echo "$P"
-   bash "$P" --check --crops "<the folder that holds the crops>" --worktree "$(git rev-parse --show-toplevel)" <pr> <report file>
+   bash "$P" --check [--crops "<the folder that holds the crops>"] --worktree "$(git rev-parse --show-toplevel)" <pr> <report file>
    ```
 
-   **Ask nothing** when no finding names a crop file, the search finds no script, the check exits
-   non-zero, or the session cannot ask. An exit 2 with a usage line is a review-toolkit that is too
-   old. Say in one chat line why nothing is offered, and name the folder that holds the crops. The
-   findings are in the verdict.
+   Give `--crops`, here and in the post, only when a finding names a crop file. A finding with no
+   crop, or with each crop held back, is offered like the others and is posted as text.
+
+   **Ask nothing** when the search finds no script, the check exits non-zero, or the session cannot
+   ask. An exit 2 with a usage line, or one that asks for a `review-lead` report, is a
+   review-toolkit that is too old. Say in one chat line why nothing is offered, and name the folder
+   that holds the crops, if there is one. The findings are in the verdict.
 
    The check prints one `pending comment: <path>:<line> — <text>` line for each comment of a pending
    review that the operator already has on the PR. A finding is already stated when such a comment
    on its line states the same problem. Name it in the chat, and pass its id with `--skip`. When
    every finding is already stated, ask nothing.
 
+   With such a review, the check can also print `a post adds no comment for <ids>: <reason>`. A yes
+   adds nothing for those findings and uploads no picture for them. A yes adds nothing at all when
+   every finding that you do not skip is on that line.
+
    Ask one `AskUserQuestion`: `Post the <n> frame findings on PR #<n> as a pending review?` The
    options are `Post as pending review` and `Do not post`. The question says:
    - The review goes under the operator's own `gh` login, and only they see it until they submit it.
    - A yes uploads `<k>` pictures, and an uploaded picture cannot be deleted. `<k>` is the number of
-     different crop files that the findings you do not skip name.
+     different crop files named by the findings that you do not skip and that the check does not
+     list as getting no comment. When `<k>` is 0, say instead that a yes uploads no picture.
    - Each crop that the skill's data check held back, with its reason.
-   - That a yes adds to the pending review, when the check said that there is one.
+   - When the check said that there is a pending review: that a yes adds comments to it, and the ids
+     of the findings that get no comment, with the reason. When a yes adds nothing at all, say only
+     that, with the reason. If you skip no finding, say also that the operator can submit or delete
+     that review first, and that a yes then posts a new one.
    - That the PR has moved on, when the check said so.
 
    On a yes, run it once, with `--skip <ids>` only when a finding is already stated, and give
    everything it prints:
 
    ```bash
-   bash "<the script that the search printed>" --crops "<the folder that holds the crops>" [--skip <ids>] --worktree "$(git rev-parse --show-toplevel)" <pr> <report file>
+   bash "<the script that the search printed>" [--crops "<the folder that holds the crops>"] [--skip <ids>] --worktree "$(git rev-parse --show-toplevel)" <pr> <report file>
    ```
 
-   Never post it through `gh-bot.sh`, and never retry it. On a no, or when the script fails, name the
-   folder that holds the crops. A no uploads nothing. Then stop.
+   Never post it through `gh-bot.sh`, and never retry it. On a no, when the script fails, or when it
+   says `nothing was added`, name the folder that holds the crops, if there is one. A no uploads
+   nothing. Then stop.
 
 ## Rules that are not negotiable
 

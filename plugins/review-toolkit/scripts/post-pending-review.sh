@@ -10,13 +10,14 @@
 # fails it, or a checker that cannot run, is refused and nothing is posted. The sha is the review's commit_id. It must
 # be the PR's head or one of its commits; when it is not the head, the review is still posted and the output says the
 # PR has moved on.
-# --check runs only these checks, before the offer, and writes nothing. With a pending review of the caller's on the
-# PR it also prints one line for each comment of that review: its path, its line and its text.
+# --check runs only these checks, before the offer, and posts nothing. With a pending review of the caller's on the
+# PR it also prints one line for each comment of that review: its path, its line and its text. For a manual review's
+# report it then names the findings that would get no comment, and says when a post adds nothing.
 #
 # A pending review of the caller's already on the PR is added to, never submitted or deleted. Each inline finding
 # becomes a new comment of it. Then a review-lead report's body goes below the review's own text, after a `---` line. A
 # manual review's report leaves that text alone, because its verdict is on the PR, and each finding that got no
-# comment is printed instead. A new comment has no commit field and lands on the PR's current diff, so when the PR has
+# comment is printed instead; when none got one, the output says that nothing was added. A new comment has no commit field and lands on the PR's current diff, so when the PR has
 # moved on no comment is added. A finding whose comment GitHub refuses counts as not inline.
 # --skip names, by id and separated by commas, the findings that the pending review already states: no comment, no
 # picture, and only the pointer line of a blocker in the text.
@@ -123,19 +124,6 @@ PID="" PNODE="" PNAME=""
 if [ -n "$pending" ]; then
   PID="$(jq -r .id <<<"$pending")"; PNODE="$(jq -r .node <<<"$pending")"; PNAME="$(jq -r '"\(.id) \(.url)"' <<<"$pending")"
 elif [ -n "${SKIP//,/}" ]; then die "--skip names findings that your pending review states, and you have no pending review on PR #$PR; nothing posted"
-fi
-if [ "$CHECK" = 1 ]; then
-  if [ -n "$PID" ]; then
-    # shellcheck disable=SC2016  # GraphQL variables, not shell
-    stated="$(gh api graphql --paginate -f id="$PNODE" -f query='query($id: ID!, $endCursor: String) { node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { path line originalLine body } } } } }' 2>/dev/null \
-      | jq -r '.data.node.comments.nodes[] | "pending comment: \(.path):\(.line // .originalLine // "?") — \(.body | gsub("\\s+"; " "))"' 2>/dev/null)" \
-      || die "the comments of your pending review $PNAME on PR #$PR could not be read; nothing posted"
-  fi
-  echo "the report can be posted on PR #$PR at $SHA"
-  [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and the report reviewed $SHA"
-  [ -z "$PID" ] || echo "you already have a pending review on PR #$PR, and a post adds to it: $PNAME"
-  [ -z "${stated:-}" ] || printf '%s\n' "$stated"
-  exit 0
 fi
 
 inline=1 why=""
@@ -350,6 +338,23 @@ upload() {
 
 [ -z "$PID" ] || EXTRA="$(jq -r .body <<<"$pending" | LC_ALL=C wc -c)"
 render
+if [ "$CHECK" = 1 ]; then
+  if [ -n "$PID" ]; then
+    # shellcheck disable=SC2016  # GraphQL variables, not shell
+    stated="$(gh api graphql --paginate -f id="$PNODE" -f query='query($id: ID!, $endCursor: String) { node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $endCursor) { pageInfo { hasNextPage endCursor } nodes { path line originalLine body } } } } }' 2>/dev/null \
+      | jq -r '.data.node.comments.nodes[] | "pending comment: \(.path):\(.line // .originalLine // "?") — \(.body | gsub("\\s+"; " "))"' 2>/dev/null)" \
+      || die "the comments of your pending review $PNAME on PR #$PR could not be read; nothing posted"
+  fi
+  echo "the report can be posted on PR #$PR at $SHA"
+  [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and the report reviewed $SHA"
+  adds="adds to it"
+  [ "$ONLYIN" = 0 ] || [ "$NIN" -gt 0 ] || adds="adds nothing to it"
+  [ -z "$PID" ] || echo "you already have a pending review on PR #$PR, and a post $adds: $PNAME"
+  [ "$ONLYIN" = 0 ] || [ ! -s "$T/left" ] \
+    || echo "a post adds no comment for $(awk '/^- \[(blocker|note)\] / { printf "%s%s", s, $3; s = " " }' "$T/left"): ${why:-not on a changed line}"
+  [ -z "${stated:-}" ] || printf '%s\n' "$stated"
+  exit 0
+fi
 pictures=""
 if [ -n "$CROPS" ]; then
   up=0 notup=0 RID=""
@@ -388,7 +393,9 @@ if [ -n "$PID" ]; then
     resp="$(gh api graphql --input "$T/payload" 2>"$T/err")" && [ -n "$(jq -r '.data.updatePullRequestReview.pullRequestReview.id // empty' <<<"$resp" 2>/dev/null)" ] \
       || failtext "$(tr '\n' ' ' < "$T/err" | sed 's/ *$//')"
   fi
-  echo "added to your pending review $PNAME on PR #$PR"
+  did="added"
+  [ "$MANUAL" = 0 ] || [ -n "$added" ] || did="nothing was added"
+  echo "$did to your pending review $PNAME on PR #$PR"
   [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and the report reviewed $SHA"
   if [ "$MANUAL" = 0 ]; then echo "inline comments: $NIN; findings in the body only: $NBODY"
   else echo "inline comments: $NIN; findings not added: $NBODY"

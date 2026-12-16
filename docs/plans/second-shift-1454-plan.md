@@ -19,6 +19,8 @@ The skill and doc criteria are exempt from tests (D-26). PM-1 checks a real roun
 - [ ] 3.2 Selftest: a refused comment and a PR that has moved on put the finding in the added text in full, or print it for a manual review's report; a text that cannot be added exits 1 and names what was added (plugins/review-toolkit/scripts/post-pending-review-selftest.sh)
 - [ ] 3.3 Selftest: `--check` prints each pending comment with its path, line and text; a `--skip` finding is neither added nor uploaded for, and an unknown id is a usage error (plugins/review-toolkit/scripts/post-pending-review-selftest.sh) [AC-14]
 - [ ] 3.4 Add to the pending review, `--skip <ids>`, and the comment lines of `--check` (plugins/review-toolkit/scripts/post-pending-review.sh)
+- [ ] 3.5 Selftest: for a manual review's report, `--check` names the findings that get no comment and says when a post adds nothing, and a post that added nothing says so (plugins/review-toolkit/scripts/post-pending-review-selftest.sh)
+- [ ] 3.6 The same decision in the output of `--check` and of the post (plugins/review-toolkit/scripts/post-pending-review.sh)
 
 ## 4. Skills
 

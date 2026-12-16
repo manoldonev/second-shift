@@ -15,8 +15,8 @@
 # the capped commit list; --check runs the same refusals and the moved-on line and writes nothing.
 # An existing pending review is added to, never submitted or deleted: the inline findings as new comments, a review-lead
 # body below its unchanged text, and a manual review's report as comments alone; a finding whose comment is refused, or
-# a moved PR, goes to the text or, for a manual report, to the output; --check prints its comments; --skip leaves a
-# finding out. With --crops each named picture is uploaded once, after the checks; a picture with no upload leaves its
+# a moved PR, goes to the text or, for a manual report, to the output; a manual report that adds nothing says so, in
+# --check and in the post; --check prints its comments; --skip leaves a finding out. With --crops each named picture is uploaded once, after the checks; a picture with no upload leaves its
 # reason and never stops the post. No write besides the uploads, the one create, or the comments and the text.
 # The joined report comes from the real verdict-join.sh, and the checker is the real verdict-check.sh, each resolved the
 # way review-lead resolves them.
@@ -215,7 +215,7 @@ setup offpr "$H2" "$BASE" "$H2"; run "$T/joined.md"; rc=$?
 [ "$rc" -ne 0 ] && [ "$(creates)" = 0 ] && grep -qF "the reviewed commit $H1 is not one of PR #7's commits" "$S/err" \
   && ok "(p7) a sha outside the PR's commits creates nothing, exits non-zero and says why" || bad "(p7) rc=$rc err=$(cat "$S/err")"
 
-URL55='https://github.com/o/r/pull/7#pullrequestreview-55'
+URL55='https://github.com/o/r/pull/7#pullrequestreview-55' PRN=7
 OWN="$(printf 'My own text for @jdoe.\r\n\r\n  Second line. ')"
 setup pending "$H1" "$BASE" "$H1"; mine "$OWN"
 run "$T/joined.md"; rc=$?
@@ -304,7 +304,13 @@ setup movedpending "$H2" "$BASE" "$H1" "$H2"; mine "$OWN"; run "$T/joined.md"; r
   && ok "(p36) on a PR that has moved on no comment is added, and every finding goes into the added text in full" || bad "(p36) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
 setup manualrefused "$H1" "$BASE" "$H1"; mine "$OWN"; echo 'src/a.ts:20' > "$S/refuse"; run "$T/manual.md"; rc=$?
 [ "$rc" -eq 0 ] && [ ! -e "$S/updates" ] && grep -qxF '  Scenario: the page at 375 px → the rows sit too close' "$S/out" && grep -qxF 'inline comments: 0; findings not added: 2' "$S/out" \
-  && ok "(p36) a manual review's refused finding is printed in full, and the pending text stays as it is" || bad "(p36) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
+  && grep -qxF "nothing was added to your pending review 55 $URL55 on PR #$PRN" "$S/out" && ! grep -q '^added to ' "$S/out" \
+  && ok "(p36) a manual review's refused finding is printed in full, the pending text stays as it is, and the output says that nothing was added" || bad "(p36) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
+setup manualmoved "$H2" "$BASE" "$H1" "$H2"; mine "$OWN"; run "$T/manual.md" --crops "$C"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(writes)" = 0 ] && grep -qxF "nothing was added to your pending review 55 $URL55 on PR #$PRN" "$S/out" && ! grep -q '^added to ' "$S/out" \
+  && grep -qxF 'pictures uploaded: 0; not uploaded: 0' "$S/out" && grep -qxF '  Scenario: the page at 375 px → the rows sit too close' "$S/out" \
+  && ok "(p40) a manual review's report on a PR that has moved on writes nothing to a pending review, says so, and prints every finding" \
+  || bad "(p40) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") calls=$(cat "$S/calls")"
 setup updatefail "$H1" "$BASE" "$H1"; mine "$OWN"; echo 'gh: Body is too long' > "$S/update-fail"; run "$T/joined.md"; rc=$?
 [ "$rc" -eq 1 ] && grep -qF 'gh: Body is too long. Comments added: B1, B2, N3' "$S/err" && [ "$(grep -c '^api graphql --input' "$S/calls")" = 4 ] \
   && ok "(p37) a text that cannot be added exits 1 once and names the comments that were added" || bad "(p37) rc=$rc err=$(cat "$S/err")"
@@ -466,6 +472,20 @@ check; rc=$?
   && [ "$(grep '^pending comment: ' "$S/out")" = "$(printf '%s\n' 'pending comment: src/a.ts:20 — The token leaks. Fix: redact it' 'pending comment: src/b.ts:5 — slow')" ] \
   && ok "(p18) --check with a pending review of the caller's names it, prints each of its comments with path, line and text, and writes nothing" \
   || bad "(p18) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
+adds="you already have a pending review on PR #$PRN, and a post adds to it: 55 $URL55"
+none="you already have a pending review on PR #$PRN, and a post adds nothing to it: 55 $URL55"
+check "$T/manual.md" --crops "$C"; r1=$?; cp "$S/out" "$S/some.txt"
+check "$T/manual.md" --crops "$C" --skip B2; r2=$?; cp "$S/out" "$S/offdiff.txt"
+setup checkmanualmoved "$H2" "$BASE" "$H1" "$H2"; mine "$OWN"; page false '[]' > "$S/pending-comments.json"
+check "$T/manual.md" --crops "$C"; r3=$?
+P="$T/checkpending"
+[ "$r1$r2$r3" = 000 ] && [ "$(cat "$P/calls" "$S/calls" | grep -cE -- '--method|^api graphql --input')" = 0 ] \
+  && grep -qxF "$adds" "$P/some.txt" && grep -qxF 'a post adds no comment for B4: not on a changed line' "$P/some.txt" \
+  && grep -qxF "$none" "$P/offdiff.txt" && grep -qxF 'a post adds no comment for B4: not on a changed line' "$P/offdiff.txt" \
+  && grep -qxF "$none" "$S/out" && grep -q '^a post adds no comment for B2 B4: the PR has moved on' "$S/out" \
+  && ok "(p41) --check of a manual review's report names each finding that gets no comment in the pending review, and says when a post adds nothing" \
+  || bad "(p41) rc=$r1 $r2 $r3 some=$(cat "$P/some.txt") offdiff=$(cat "$P/offdiff.txt") moved=$(cat "$S/out") err=$(cat "$S/err")"
+setup checkbadcomments "$H1" "$BASE" "$H1"; mine "$OWN"
 echo '{"data":{"node":null}}' > "$S/pending-comments.json"; check; rc=$?
 [ "$rc" -eq 1 ] && grep -qF 'the comments of your pending review 55' "$S/err" \
   && ok "(p18) --check exits 1 when the pending comments cannot be read" || bad "(p18) rc=$rc out=$(cat "$S/out")"
