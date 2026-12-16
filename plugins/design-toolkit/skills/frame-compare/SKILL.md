@@ -40,6 +40,38 @@ Load review-toolkit's `pr-preflight` skill with the Skill tool (`review-toolkit:
 
 **Order.** Run section 3's preflight steps first. Sections 1 and 2 then read each file in the version section 3 chose.
 
+## When a review loads this skill
+
+A review loads this skill to compare the frames in its own session: review-toolkit's `review-lead`, the pipeline's manual review, and the pipeline's lane review when it runs the comparison. Every review follows this section. The caller says when the comparison runs, which screens it covers, and what a missing comparison does to its verdict. Sections 1 to 6 run as written, with the PR and the frame URLs that the caller passes. Where this skill stops or compares nothing, the comparison ends there and the review goes on.
+
+**A caller that may not read the PR's account yet.** A caller can say that it may not read the PR body and the PR's comments yet. Until it may, leave them out everywhere: the preflight's step 1 runs without `body` and without its search for a sibling PR, the ticket is the one the caller names, and section 2 reads the ticket, its comments and the record only. A difference then counts as accepted only when the record says so. When the caller may read them, read both and do the sibling search. Then mark the differences they accept, and compare each frame that only the PR links.
+
+**Which results become findings.** Three results of section 4 do: a `difference`, a `layout defect` and an `accessibility` result. No other result does: an `accepted` difference, a `question for the designer`, an `estimate`, a `judgment` and each `not compared` are only counted. The rule for `accepted` is the one in section 4, and a choice that the PR body states counts.
+
+- A finding needs a node whose code the PR's diff changes, or something the ticket asks for that is missing. Any other difference, layout defect or accessibility result is only counted, and the chat report lists it.
+- A frame finding is always a `[blocker]`, whatever the kind or the size of the difference.
+- One cause in the code is one finding, on the line that causes it, however many nodes and widths it affects.
+
+**What a finding says.** The Figma value and the actual value, every node and width that the cause affects, and one crop pair, from the width where the difference is clearest. The node ids and the widths come after the dash, never before the `path:line`:
+
+```markdown
+- [blocker] B<n> [Design fidelity] path:line — The <property> is <actual value>, not <Figma value>. <node id> at <width> px, <node id> at <width> px.
+  Scenario: <the page and the width> → <what the user sees>
+  ![<node id> <width> px frame](./<frame crop file name>) ![<node id> <width> px page](./<page crop file name>)
+  Fix: <one instruction>
+```
+
+The picture line names files of section 5 by their file name alone. The review's post replaces each one with the uploaded picture. A verdict that is posted any other way leaves the picture line out.
+
+**The data check.** This skill posts nothing in a review, and the question of section 7 is not asked. Run the data check of section 7 on each crop that a finding names. A crop that it holds back is not named on the picture line. Its side reads `<frame or page> crop held back: <reason>` instead, and a side with no file reads the reason that the report gives. The caller names each held-back crop when it asks whether to post. A review that cannot ask posts no picture.
+
+**The report.** Print the whole report of section 6 in the chat, with its per-frame tables. The verdict gets no per-frame list. Its `## Notes` gets one `### Design frames` topic, also when nothing differs:
+
+- One line with totals over all widths: nodes compared, code-only, matches, differences, accepted, questions, judgments, layout defects and accessibility results, and how many of these sit on code that the PR did not change.
+- The reasons for what was not compared, grouped, with a count for each.
+
+**What was not compared.** When the whole comparison or one whole frame could not run, the review says so with the reason. `review-lead` says it on the `Not reviewed:` line of its `## Summary`. The other reviews say `not reviewed: design fidelity — <reason>` in the `### Design frames` topic. Where the caller has a reason of its own for the case, the caller's reason stands.
+
 ## 1. Readiness
 
 Report what of the design setup is present. Each item is present or absent, with the file it came from:
@@ -209,6 +241,7 @@ A **crop row** is a row of the Differences table whose result is a difference, a
 - no crop row has a crop file that the report cites;
 - the operator said in the free text not to post;
 - the session cannot ask, as in an unattended run;
+- a review loaded this skill ("When a review loads this skill");
 - the data check holds back every cited crop. Then the chat names each held-back crop and why.
 
 A request to post in the free text does not replace the question.

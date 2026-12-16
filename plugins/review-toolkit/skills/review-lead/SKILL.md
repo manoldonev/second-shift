@@ -111,11 +111,11 @@ The Scope Completeness Gate (see Synthesis Rules) is the one exception — its F
 3. Read 2-3 existing files in the same directory to understand current patterns
 4. Find the committed decision record (see "The committed decision record" below), check for plan/spec awareness (see below) and for an issue number in the invocation (used to dispatch scope-completeness-reviewer)
 5. Determine which reviewers to spawn based on change size + file routing
-6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions, plus security whenever its conditional did not fire
+6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. Then run the **frame comparison** yourself, when the ticket or the PR links Figma frames (see "The frame comparison" below), because it can ask the operator a question in the first minutes. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions, plus security whenever its conditional did not fire
 7. Run the fan-out by invoking `code-review.mjs` via the `Workflow` tool with the selected `reviewers` (the script issues them in parallel via `agent()`) — do NOT run them sequentially. **When step 5 selected nothing, skip this step and step 8 entirely**: the script rejects an empty `reviewers[]`, and the round is the lead pass plus synthesis
 8. Wait for the script to return the structured findings
 9. If this is round 2+ of a multi-round review, apply prior round context (see below)
-10. Deduplicate findings (see below) — lead-pass findings and subagent findings dedup against each other exactly as two subagents' do
+10. Deduplicate findings (see below) — lead-pass findings, frame findings and subagent findings dedup against each other exactly as two subagents' do
 11. Apply confidence filter (see below)
 12. Triage remaining findings against existing patterns
 13. Apply Scope Completeness Gate (hard gate — see below)
@@ -272,7 +272,7 @@ WHICH reviewer: the provider map below decides, as it does for an unarmed diff a
 
 The no-provider row is a **default, not a fallback to nothing**: a repo with no design axis configured still gets design-system-discipline review on its web components, from the figma family because that is the family the lane builds with when no provider is set.
 
-**What this dimension asserts.** Both reviewers are design-blind by contract — they verify *the abstraction is right*, not that it matches an unseen design. This dimension covers design-token discipline, logical-vs-physical style props, real-component reuse over hand-rolled primitives, copy drift against a discoverable spec, and library conformance: each override, wrapper prop and justification comment checked against the installed UI library's source, with the installed line cited, every conformance finding a `[note]`. **It is not a pixel check** — the pixel loop belongs to the implementing session's self-verify artifact, to the pipeline's REVIEW session on a design-armed run (which renders every screen at the head and compares it with its frame, and cannot approve without that render), and to the human reviewer.
+**What this dimension asserts.** Both reviewers are design-blind by contract — they verify *the abstraction is right*, not that it matches an unseen design. This dimension covers design-token discipline, logical-vs-physical style props, real-component reuse over hand-rolled primitives, copy drift against a discoverable spec, and library conformance: each override, wrapper prop and justification comment checked against the installed UI library's source, with the installed line cited, every conformance finding a `[note]`. **It is not a pixel check** — the pixel loop belongs to the implementing session's self-verify artifact, to this session's own frame comparison ("The frame comparison" below), to the pipeline's REVIEW session on a design-armed run (which renders every screen at the head and compares it with its frame, and cannot approve without that render), and to the human reviewer.
 
 **Toolkit-absent on an ARMED spec is a VOID, not a note.** The always-spawn row above is not a preference that degrades — the reviewer cannot be dispatched, so the round cannot be certified. Do not select a substitute, do not proceed with the rest of the panel, and give no verdict. Emit the Step 4b-void "review did not run" report instead, naming the reviewer the provider map required and stating that `design-toolkit` is not installed in this session. The pipeline's REVIEW session cannot approve on this shape. **Toolkit-absent is the pre-dispatch way in, not the only one**: a fidelity reviewer that IS dispatched on an armed spec and is still dark after Step 4b's re-dispatch voids the round on the same ground — see Step 4b-void case 2.
 
@@ -477,6 +477,50 @@ if [ -s "$O/verdict.md" ]; then cat "$O/verdict.md"; else echo "It did not retur
 
 A void round offers no post (see "Posting the report").
 
+## The frame comparison
+
+When the ticket or the PR links Figma frames, this session compares the screens with them itself. It is never a
+dispatched seat, and it does not replace one: the design-fidelity dimension keeps its routing.
+
+**What starts it.** Any figma.com link with a `node-id` in the ticket, its comments, the PR body or the committed
+decision record (Process step 4). Look for the links yourself, with or without design-toolkit installed:
+
+```bash
+gh pr view --json number,url,state,headRefOid,body
+```
+
+A `frame` cell of the record can hold a bare node id. It is a node of the one design file that the ticket or its
+comments link, so pass that file's URL with the id. With no such file, or more than one, the frame is not compared:
+`its design file is not known`. With no frame link at all, there is no comparison and the report says nothing about
+it. A record that says `Design: none — <reason>` stops the comparison too: `## Notes` gets the `### Design frames`
+topic with that reason.
+
+**When it cannot run.** Compare nothing, and put one entry on the `Not reviewed:` line:
+
+| Case | Entry |
+| --- | --- |
+| `gh pr view` finds no open PR, or its `headRefOid` is not the head you review | `design fidelity: the frames were not compared, the reviewed commit is not the head of an open PR` |
+| design-toolkit is absent, or has no `design-toolkit:frame-compare` skill | `design fidelity: the frames were not compared, design-toolkit is not installed` (or `design-toolkit has no frame comparison, update it`) |
+
+When Step 4c already has an entry for the absent design-toolkit, write this one in its place.
+An armed record whose fidelity reviewer cannot be dispatched is still a void round (Step 4b-void case 2): then run no
+comparison.
+
+**Run it.** Load `design-toolkit:frame-compare` with the Skill tool in this session, with the PR URL and each frame URL,
+and follow its section "When a review loads this skill". It says which results become findings, what a finding holds,
+and what `## Notes` gets. It can ask the operator for the browser to use. This session may read the PR body and its
+comments from the start. Print its report in the chat when it is done, and go on with the lead pass.
+
+**What the report gets.**
+
+- Each frame finding enters Synthesis at Step 1 as a `[blocker]` tagged `[Design fidelity]`. A reviewer's finding with
+  the same cause merges into it. The confidence filter and the triage never drop it or make it a `[note]`.
+- A frame that was not compared is one `Not reviewed:` entry: `design fidelity: frame <node id> was not compared, <reason>`.
+  When the whole comparison could not run, one entry covers all of them.
+- When the frames were compared with the code only, one entry says so: `design fidelity: the page was not checked
+  against the frames, only the code, <reason>`. The findings from the code count, and an approve stays possible.
+- The `### Design frames` topic of `## Notes` stays although it changed no finding.
+
 ## Check the format
 
 **Process step 18.** When the join did not run (the plain review is off, or the installed dev-pipeline has none),
@@ -513,6 +557,10 @@ every PR, the reviewer's own or another's. Nothing is posted without the reviewe
 - No person to answer: the session runs headless, or it has no `AskUserQuestion` tool: `The report was not posted:
   no one is here to answer the offer.`
 
+**The pictures of the frame findings.** When the frame comparison wrote crops, every way that ends with no post
+uploads nothing: each case above, a check that fails, and a no. Then also name the folder that holds the crops:
+`The crops are in <folder>.`
+
 **The report to post.** `<scratch dir>/report.md` holds the checked report. A report with no join has no
 `lane vs blind:` line and no machine line, and is posted the same way.
 
@@ -524,20 +572,32 @@ bash "<skill dir>/../../scripts/post-pending-review.sh" --check <pr number> "<sc
 ```
 
 On a non-zero exit there is no offer: say `The report was not posted:` and the reason the script printed. That covers
-a report that fails `verdict-check.sh` or that it cannot check, a reviewed sha that is not one of the PR's commits
-(an unpushed commit, a rebased branch) and a pending review of yours already on the PR. On exit 0, the script may print `the PR has moved on: …`; give that line, as printed, above
+a report that fails `verdict-check.sh` or that it cannot check, and a reviewed sha that is not one of the PR's commits
+(an unpushed commit, a rebased branch). On exit 0, the script may print `the PR has moved on: …`; give that line, as printed, above
 the offer.
+
+**A pending review that is already there.** On exit 0, the script may also print `you already have a pending review on
+PR #<n>, and a post adds to it: …` and one `pending comment: <path>:<line> — <text>` line for each comment of that
+review. A finding is already stated when such a comment on its line states the same problem. Judge that from the
+text. Name each such finding in the chat, and pass its id with `--skip` on the post.
 
 **The offer.** Ask one `AskUserQuestion`. The question: `Post this report on PR #<n> as a pending review?` The first
 option: `Post as pending review`, described as `A pending review under your own gh account, on commit <first 12
 characters of the head sha>. Only you see it until you submit it in the GitHub UI.` When the check printed the
 moved-on line, add to that description: `The PR has moved on since this review; the review sits on the older commit.`
+When you already have a pending review, the description is instead `It is added to your pending review on this PR. Your
+own text and comments stay. Only you see it until you submit it in the GitHub UI.` With the moved-on line, add to that
+one: `The PR has moved on since this review; the findings go in the review's text.`
+When a finding that you do not skip names a crop, add: `A yes uploads <k> pictures. An uploaded picture cannot be
+deleted.` `<k>` is the number of different crop files that those findings name. When the data check of the frame
+comparison held a crop back, name it with its reason in the question.
 The second option: `Do not post`, described as `The report stays in this session.`
 
-**On yes,** run:
+**On yes,** run it with `--crops <folder>` when a finding names a crop, and with `--skip <ids>`, separated by commas,
+when a finding is already stated:
 
 ```bash
-bash "<skill dir>/../../scripts/post-pending-review.sh" --worktree "$(git rev-parse --show-toplevel)" <pr number> "<scratch dir>/report.md"
+bash "<skill dir>/../../scripts/post-pending-review.sh" [--crops "<folder that holds the crops>"] [--skip <ids>] --worktree "$(git rev-parse --show-toplevel)" <pr number> "<scratch dir>/report.md"
 ```
 
 The script reads the sha from the report's line 2 and runs the same checks again just before it posts, so a push
@@ -549,9 +609,10 @@ The post keeps the hidden machine line as its last line, with no finding's path 
 `<scratch dir>/report.md` and the terminal keep everything. Give
 everything it printed, as it printed it. On exit 0, the review is posted; its output names the review, the inline
 comments, and a PR that has moved on past the reviewed head. On any other exit, say `The report was not posted:` and the reason the script
-printed. Never run it again, and never post the report another way: not through `gh-bot.sh`, not as an issue
-comment, not under another account. A pending review that already exists is the reviewer's to submit or delete in
-the GitHub UI.
+printed. When it names comments that were added before the failure, give them too. Never run it again, and never post the report another way: not through `gh-bot.sh`, not as an issue
+comment, not under another account. With `--crops`, each picture that was not uploaded leaves its reason in the finding, and the output counts both kinds. The script adds to
+a pending review that already exists: the inline findings as new comments, and the rest of the report below the review's own text. Only the reviewer submits or
+deletes it, in the GitHub UI.
 
 **On no,** say `The report was not posted.`
 
@@ -738,7 +799,7 @@ The report has these parts, in this order and nothing else:
   needs-work. Then, when the gate ran in partial mode, the one `Not delivered by this PR (linked as <verb>): <items>`
   line (Step 4). Then, when the scope reviewer returned `[deferred]` items, the one
   `Left for later by the ticket: <items>` line (Step 4). Then the one `Not reviewed: <entries>` line, separated by `; `: each reviewer still dark (Step 4b),
-  each of the three not-selected cases (Step 4c), and a missing issue reference on a PR with a committed record
+  each of the three not-selected cases (Step 4c), each gap of the frame comparison ("The frame comparison"), and a missing issue reference on a PR with a committed record
   (Step 4); a PR with no committed record gets no completeness entry. Write each entry as the
   area and the reason in plain words, such as `security: not checked, the check did not finish`. Leave the line out
   when everything ran. When the report has a `reason:` line, write one line that gives the reason in plain words,
@@ -754,7 +815,7 @@ The report has these parts, in this order and nothing else:
   Dismissed, suppressed, pre-existing and aspirational findings are not listed. Each finding id appears once. A
   section with no findings holds the single line `None.`.
 - `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, the design fidelity
-  summary), the dropped lines of Process step 17, what changed a finding, and the knowledge-base block last. The join adds its lines after them.
+  summary, the `### Design frames` topic, which stays although it changed no finding), the dropped lines of Process step 17, what changed a finding, and the knowledge-base block last. The join adds its lines after them.
 
 `Ready to merge?` is never written anywhere in the report. There is no Strengths, Suggestions, Plan Compliance,
 Data provenance, Pre-existing gaps, Suppressed or Verdicts section, and no `## Decision record rows`.
@@ -824,6 +885,7 @@ When prior round context is provided:
 2. **Verify fixes** — confirm prior findings were actually addressed, not just suppressed
 3. **Focus on new issues** — findings introduced by the fix commits since last round
 4. **Reduce reviewer lineup** — only spawn reviewers whose prior findings had blockers/majors, plus any reviewer whose scope is touched by the fix commits. The lead pass still runs every round; scope it to the fix commits the same way
+5. **Compare the frames again where it matters** — the screens that the fix commits touch, and the screens with a frame finding in an earlier round. The `### Design frames` topic says that the other screens were not compared in this round
 
 This reduces token waste and prevents redundant findings across review iterations.
 
