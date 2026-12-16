@@ -11,8 +11,13 @@
 # `Joined review:` line; the machine line posts last with no path or line in its f rows and no @-mention backticks, and is
 # left out, with a line saying so, above 60,000 bytes or inside an open code fence; [blind], [lane+blind] and [blind: blocker] are dropped and [Scope completeness] posts as [Completeness]; the
 # report file is left as it was; @-mentions outside code are backticked; a sha that is a PR commit but not the head
-# posts with a moved-on line, one outside the PR posts nothing; an existing pending review blocks the post; a failed create is reported once, never through gh-bot.sh; no write besides the create; the head posts without
+# posts with a moved-on line, one outside the PR posts nothing; a failed create is reported once, never through gh-bot.sh; the head posts without
 # the capped commit list; --check runs the same refusals and the moved-on line and writes nothing.
+# An existing pending review is added to, never submitted or deleted: the inline findings as new comments, a review-lead
+# body below its unchanged text, and a manual review's report as comments alone; a finding whose comment is refused, or
+# a moved PR, goes to the text or, for a manual report, to the output; --check prints its comments; --skip leaves a
+# finding out. With --crops each named picture is uploaded once, after the checks; a picture with no upload leaves its
+# reason and never stops the post. No write besides the uploads, the one create, or the comments and the text.
 # The joined report comes from the real verdict-join.sh, and the checker is the real verdict-check.sh, each resolved the
 # way review-lead resolves them.
 #
@@ -34,16 +39,50 @@ mkdir -p "$T/bin"
 # https://docs.github.com/en/rest/pulls/reviews#list-reviews-for-a-pull-request and
 # https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request; the same stderr shape is the one
 # skills/run/run-verdict-selftest.sh replays for a failed write.
+# A review object also carries node_id and body (same REST page). GraphQL: PullRequestReviewComment has path, a nullable
+# line, originalLine and body, and the thread of AddPullRequestReviewThreadPayload is nullable
+# (https://docs.github.com/en/graphql/reference/pulls). For `gh api graphql`, gh prints the response body on stdout and
+# `gh: <the errors' messages>` on stderr and fails, and --paginate prints one JSON document per page
+# (https://raw.githubusercontent.com/cli/cli/trunk/pkg/cmd/api/api.go). An upload answers a JSON object with `url`, and
+# 404 without write access (https://raw.githubusercontent.com/cli/cli/trunk/internal/attachments/client.go).
 cat > "$T/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 S="$FAKE_GH"
 printf '%s\n' "$*" >> "$S/calls"
 case "$1 $2" in
+  "api repos/o/r") echo '{"id":4242,"full_name":"o/r"}'; exit 0 ;;
+  "api graphql")
+    if [ "$3" = --paginate ]; then cat "$S/pending-comments.json"; exit; fi
+    q="$(jq -r .query "$4")"
+    case "$q" in
+      *"{ addPullRequestReviewThread("*)
+        at="$(jq -r '.variables.input | "\(.path):\(.line)"' "$4")"
+        if grep -qxF "$at" "$S/refuse" 2>/dev/null; then echo '{"data":{"addPullRequestReviewThread":null},"errors":[{"message":"the line is not in the diff"}]}'; echo 'gh: the line is not in the diff' >&2; exit 1; fi
+        if grep -qxF "$at" "$S/nothread" 2>/dev/null; then echo '{"data":{"addPullRequestReviewThread":{"thread":null}}}'; exit 0; fi
+        jq -c .variables.input "$4" >> "$S/threads"
+        echo '{"data":{"addPullRequestReviewThread":{"thread":{"id":"PRRT_1"}}}}' ;;
+      *"{ updatePullRequestReview("*)
+        if [ -f "$S/update-fail" ]; then echo '{"errors":[{"message":"Body is too long"}]}'; cat "$S/update-fail" >&2; exit 1; fi
+        jq -c .variables.input "$4" >> "$S/updates"
+        echo '{"data":{"updatePullRequestReview":{"pullRequestReview":{"id":"PRR_55"}}}}' ;;
+      *) echo "fake gh: unhandled query $q" | tee -a "$S/unhandled" >&2; exit 1 ;;
+    esac
+    exit 0 ;;
+  "api --method")
+    case "$4" in "https://uploads.github.com/user-attachments/assets?"*)
+      n="${4#*name=}"; n="${n%%&*}"; printf '%s %s\n' "$n" "$(cat "${8}")" >> "$S/uploads"
+      if grep -qxF "$n" "$S/upload-fail" 2>/dev/null; then echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; fi
+      echo "{\"url\":\"https://github.com/user-attachments/assets/up-$n\"}"; exit 0 ;;
+    esac ;;
+esac
+case "$1 $2" in
   "repo view") echo '{"nameWithOwner":"o/r"}' ;;
   "api user") echo '{"login":"tester","type":"User"}' ;;
   "pr view") jq -n --arg h "$(cat "$S/head")" --arg b "$(cat "$S/base")" '{headRefOid: $h, baseRefOid: $b}' ;;
   "api repos/o/r/pulls/7/commits") jq -R '{sha: .}' "$S/commits" | jq -s . ;;
-  "api repos/o/r/pulls/7/reviews") cat "$S/reviews.json" 2>/dev/null || echo '[]' ;;
+  "api repos/o/r/pulls/7/reviews")
+    if [ -f "$S/reviews-later.json" ] && [ "$(grep -c 'pulls/7/reviews --paginate' "$S/calls")" -gt 1 ]; then cat "$S/reviews-later.json"
+    else cat "$S/reviews.json" 2>/dev/null || echo '[]'; fi ;;
   "api --method")
     [ "$3 $4" = "POST repos/o/r/pulls/7/reviews" ] || { echo "fake gh: unhandled $*" >&2; exit 1; }
     in=""; while [ $# -gt 0 ]; do [ "$1" = --input ] && in="$2"; shift; done
@@ -86,14 +125,21 @@ cp "$T/joined.md" "$T/joined.before"
 
 # setup <name> <head> <base> <commit>... — one PR state
 setup() { S="$T/$1"; mkdir -p "$S"; echo "$2" > "$S/head"; echo "$3" > "$S/base"; shift 3; printf '%s\n' "$@" > "$S/commits"; }
+# run <report> [option]...
 run() {
-  local rc
-  PATH="$T/bin:$PATH" FAKE_GH="$S" bash "$TOOL" --repo o/r --worktree "$G" 7 "$@" > "$S/out" 2> "$S/err"; rc=$?
+  local rc r="$1"; shift
+  PATH="$T/bin:$PATH" FAKE_GH="$S" bash "$TOOL" "$@" --repo o/r --worktree "$G" 7 "$r" > "$S/out" 2> "$S/err"; rc=$?
   [ ! -f "$S/payload.json" ] || jq -r .body "$S/payload.json" > "$S/body.txt"
   return "$rc"
 }
-check() { PATH="$T/bin:$PATH" FAKE_GH="$S" bash "$TOOL" --check --repo o/r --worktree "$G" 7 "${1:-$T/joined.md}" > "$S/out" 2> "$S/err"; }
-writes() { grep -cE -- '--method|-X ' "$S/calls" 2>/dev/null; }
+check() { run "${1:-$T/joined.md}" --check "${@:2}"; }
+writes() { grep -cE -- '--method|-X |^api graphql --input' "$S/calls" 2>/dev/null; }
+uploads() { awk '{ print $1 }' "$S/uploads" 2>/dev/null | tr '\n' ' '; }
+# mine <body> — the caller's pending review 55 on the PR, beside a submitted one
+mine() {
+  jq -n --arg b "$1" '[{id: 54, node_id: "PRR_54", state: "COMMENTED", body: "", user: {login: "tester"}},
+    {id: 55, node_id: "PRR_55", state: "PENDING", body: $b, user: {login: "tester"}, html_url: "https://github.com/o/r/pull/7#pullrequestreview-55"}]' > "$S/reviews.json"
+}
 creates() { grep -c '^api --method POST repos/o/r/pulls/7/reviews ' "$S/calls" 2>/dev/null; }
 body() { cat "$S/body.txt"; }
 mjson() { sed -n 's/^<!-- plain-vs-lane: \(.*\) -->$/\1/p'; }
@@ -169,12 +215,118 @@ setup offpr "$H2" "$BASE" "$H2"; run "$T/joined.md"; rc=$?
 [ "$rc" -ne 0 ] && [ "$(creates)" = 0 ] && grep -qF "the reviewed commit $H1 is not one of PR #7's commits" "$S/err" \
   && ok "(p7) a sha outside the PR's commits creates nothing, exits non-zero and says why" || bad "(p7) rc=$rc err=$(cat "$S/err")"
 
-setup pending "$H1" "$BASE" "$H1"
-printf '%s' '[{"id":54,"state":"COMMENTED","user":{"login":"tester"}},{"id":55,"state":"PENDING","user":{"login":"tester"},"html_url":"https://github.com/o/r/pull/7#pullrequestreview-55"}]' > "$S/reviews.json"
+URL55='https://github.com/o/r/pull/7#pullrequestreview-55'
+OWN="$(printf 'My own text for @jdoe.\r\n\r\n  Second line. ')"
+setup pending "$H1" "$BASE" "$H1"; mine "$OWN"
 run "$T/joined.md"; rc=$?
-[ "$rc" -ne 0 ] && ! grep -qE -- '--method|-X ' "$S/calls" && grep -qF 'pending review on PR #7: 55 ' "$S/err" \
-  && ok "(p8) an existing pending review of the caller's: nothing created or deleted, a non-zero exit, and its id named" \
-  || bad "(p8) rc=$rc calls=$(cat "$S/calls") err=$(cat "$S/err")"
+[ "$rc" -eq 0 ] && [ "$(creates)" = 0 ] && [ "$(writes)" = 4 ] \
+  && [ "$(jq -cs 'map(del(.subjectType))' "$S/threads")" = "$(jq -c '[.comments[] | {pullRequestReviewId: "PRR_55", path, line, side, body}]' "$T/head/payload.json")" ] \
+  && jq -e --arg own "$OWN" --slurpfile new "$T/head/payload.json" '.pullRequestReviewId == "PRR_55" and .body == $own + "\n\n---\n\n" + $new[0].body' "$S/updates" >/dev/null \
+  && grep -qxF "added to your pending review 55 $URL55 on PR #7" "$S/out" && grep -qxF 'inline comments: 3; findings in the body only: 3' "$S/out" \
+  && ok "(p8) a pending review of the caller's gets each in-hunk finding as a new comment and the rest of the report below its own unchanged text; no review is created" \
+  || bad "(p8) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") threads=$(cat "$S/threads" 2>/dev/null) updates=$(cat "$S/updates" 2>/dev/null)"
+setup pendingempty "$H1" "$BASE" "$H1"; mine ''; run "$T/joined.md"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(jq -r .body "$S/updates")" = "$(jq -r .body "$T/head/payload.json")" ] \
+  && ok "(p8) a pending review with no text of its own gets the report with no separator line" || bad "(p8) rc=$rc err=$(cat "$S/err")"
+
+# a manual review's report: the frame findings alone, with the ids they have in the verdict
+BT='`'
+C="$T/crops"; mkdir -p "$C"
+F1='12:34-375-frame.png' P1='12:34-375-page.png' F2='I1:2;3:4-900-frame.png' P2='I1:2;3:4-900-page.png'
+for f in "$F1" "$P1" "$F2" "$P2" unnamed.png; do printf 'bytes-of-%s' "$f" > "$C/$f"; done
+enc() { jq -rn --arg n "$1" '$n | @uri'; }
+link() { echo "https://github.com/user-attachments/assets/up-$(enc "$1")"; }
+printf '%s\n' 'verdict: needs-work' "reviewed: $H1" 'reviewed-by: second-shift review (v9)' '' '## Summary' '' 'Not mergeable yet.' 'Fix every finding.' '' \
+  '## Findings' '' '- [blocker] B2 [Design fidelity] src/a.ts:20 — The gap is 12 px, not 16 px. Node 12:34 at 375 px.' \
+  '  Scenario: the page at 375 px → the rows sit too close' "  ![12:34 375 px frame](./$F1) ![12:34 375 px page](./$P1)" \
+  "  The file writes ${BT}![12:34](./$P1)${BT} in its readme." '  Fix: restore the gap' \
+  '- [blocker] B4 [Design fidelity] src/b.ts:5 — The title uses the wrong token. Node 1:2 at 900 px.' \
+  "  ![1:2 900 px frame](./$F2) ![1:2 900 px page](./$P2) ![12:34 375 px page](./$P1)" '  Fix: use the title token' > "$T/manual.md"
+
+setup manual "$H1" "$BASE" "$H1"; run "$T/manual.md"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && [ "$(body | sed -n 1p)" = 'Reviewed by second-shift review (v9).' ] && ! grep -q '^reviewed-by: ' "$S/body.txt" \
+  && jq -e '[.comments[] | [.path, .line]] == [["src/a.ts", 20]]' "$S/payload.json" >/dev/null \
+  && ok "(p31) a manual review's report is accepted and posted, and its attribution line names that tool" || bad "(p31) rc=$rc err=$(cat "$S/err") body=$(body 2>/dev/null | sed -n 1,3p)"
+refusedby=""
+for by in 'second-shift run 20261106T182105Z-40385 (v9)' 'second-shift reviewer'; do
+  setup "by-${#by}" "$H1" "$BASE" "$H1"; sed "3s/.*/reviewed-by: $by/" "$T/manual.md" > "$S/report.md"; run "$S/report.md"; rc=$?
+  [ "$rc" -eq 2 ] && [ ! -e "$S/calls" ] || refusedby="$refusedby $by:rc=$rc"
+done
+[ -z "$refusedby" ] && ok "(p31) a report of another tool is refused before any gh call" || bad "(p31)$refusedby"
+
+setup crops "$H1" "$BASE" "$H1"; run "$T/manual.md" --crops "$C"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && [ "$(sort "$S/uploads")" = "$(for f in "$F1" "$P1" "$F2" "$P2"; do echo "$(enc "$f") bytes-of-$f"; done | sort)" ] \
+  && [ "$(grep -c 'assets?name=[^& ]*&content_type=image%2Fpng&repository_id=4242 ' "$S/calls")" = 4 ] \
+  && [ "$(grep -nE '^api --method' "$S/calls" | tail -1 | grep -c 'pulls/7/reviews')" = 1 ] && grep -qxF 'pictures uploaded: 4; not uploaded: 0' "$S/out" \
+  && ok "(p32) --crops uploads each picture that a finding names once, for the PR's repo, before the create, and no other file of the folder" \
+  || bad "(p32) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") uploads=$(cat "$S/uploads" 2>/dev/null)"
+jq -e --arg l "![12:34 375 px frame]($(link "$F1")) ![12:34 375 px page]($(link "$P1"))" '.comments[0].body | split("\n") | index($l) != null' "$S/payload.json" >/dev/null \
+  && grep -qxF "  ![1:2 900 px frame]($(link "$F2")) ![1:2 900 px page]($(link "$P2")) ![12:34 375 px page]($(link "$P1"))" "$S/body.txt" \
+  && jq -e --arg c "The file writes ${BT}![12:34](./$P1)${BT} in its readme." '.comments[0].body | split("\n") | index($c) != null' "$S/payload.json" >/dev/null \
+  && ok "(p32) the link replaces the file name inline and in the body, and a reference in code stays as written" \
+  || bad "(p32) comments=$(jq -c .comments "$S/payload.json") body=$(body | tr '\n' '|')"
+setup cropscheck "$H1" "$BASE" "$H1"; check "$T/manual.md" --crops "$C"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(writes)" = 0 ] && ok "(p33) --check with --crops uploads nothing" || bad "(p33) rc=$rc calls=$(cat "$S/calls") err=$(cat "$S/err")"
+setup nocrops "$H1" "$BASE" "$H1"; run "$T/manual.md"; rc=$?
+[ "$rc" -eq 0 ] && [ -z "$(uploads)" ] && ! grep -q '^pictures' "$S/out" \
+  && jq -e '.comments[0].body | contains("(12:34 375 px frame: picture not uploaded) (12:34 375 px page: picture not uploaded)")' "$S/payload.json" >/dev/null \
+  && ok "(p33) without --crops nothing is uploaded, and the place of each picture says so" || bad "(p33) rc=$rc comments=$(jq -c .comments "$S/payload.json")"
+setup cropsoffpr "$H2" "$BASE" "$H2"; run "$T/manual.md" --crops "$C"; rc=$?
+[ "$rc" -eq 1 ] && [ "$(writes)" = 0 ] && ok "(p33) a report that a check refuses uploads nothing" || bad "(p33) rc=$rc calls=$(cat "$S/calls")"
+
+setup uploadfail "$H1" "$BASE" "$H1"; enc "$F1" > "$S/upload-fail"
+mkdir -p "$S/crops"; cp "$C/$F1" "$C/$P1" "$C/$F2" "$S/crops"
+run "$T/manual.md" --crops "$S/crops"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && [ "$(uploads | tr ' ' '\n' | grep -c .)" = 3 ] && grep -qxF 'pictures uploaded: 2; not uploaded: 2' "$S/out" \
+  && jq -e --arg l "(12:34 375 px frame: picture not uploaded, the upload failed: Not Found (HTTP 404)) ![12:34 375 px page]($(link "$P1"))" '.comments[0].body | split("\n") | index($l) != null' "$S/payload.json" >/dev/null \
+  && grep -qF "![1:2 900 px frame]($(link "$F2")) (1:2 900 px page: picture not uploaded, the file is not in the crops folder)" "$S/body.txt" \
+  && ok "(p34) a failed upload and an absent file leave their reason in the finding; every other file is still tried once, the review is posted, and the exit code is 0" \
+  || bad "(p34) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") uploads=$(uploads) body=$(body | tr '\n' '|')"
+
+setup manualpending "$H1" "$BASE" "$H1"; mine "$OWN"; run "$T/manual.md" --crops "$C"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(creates)" = 0 ] && [ ! -e "$S/updates" ] && jq -se --arg l "$(link "$F1")" 'length == 1 and .[0].line == 20 and (.[0].body | contains($l))' "$S/threads" >/dev/null \
+  && [ "$(uploads | tr ' ' '\n' | grep -c .)" = 2 ] && grep -qxF 'inline comments: 1; findings not added: 1' "$S/out" \
+  && grep -qxF -- '- [blocker] B4 [Design fidelity] src/b.ts:5 — The title uses the wrong token. Node 1:2 at 900 px.' "$S/out" && grep -qxF '  Fix: use the title token' "$S/out" \
+  && ok "(p35) a manual review's report adds comments alone to a pending review: its text is untouched, and a finding off the diff is printed in full with no upload" \
+  || bad "(p35) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") uploads=$(uploads)"
+
+setup refusedcomment "$H1" "$BASE" "$H1"; mine "$OWN"; echo 'src/a.ts:20' > "$S/refuse"; echo 'src/a.ts:35' > "$S/nothread"
+run "$T/joined.md"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(jq -c .line "$S/threads")" = 17 ] && jq -r .body "$S/updates" > "$S/new.txt" \
+  && grep -qxF '  Scenario: a failed login → the token is in the log' "$S/new.txt" && grep -qxF '  Scenario: n = 0 → crash' "$S/new.txt" \
+  && grep -qxF 'inline comments: 1; findings in the body only: 5' "$S/out" && grep -qxF 'the comment for B1 was not added: gh: the line is not in the diff' "$S/out" \
+  && grep -qxF 'the comment for B2 was not added: GitHub returned no comment' "$S/out" \
+  && ok "(p36) a comment that GitHub refuses, or answers with no thread, puts its finding in the added text in full" \
+  || bad "(p36) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") text=$(tr '\n' '|' < "$S/new.txt")"
+setup movedpending "$H2" "$BASE" "$H1" "$H2"; mine "$OWN"; run "$T/joined.md"; rc=$?
+[ "$rc" -eq 0 ] && [ ! -e "$S/threads" ] && jq -r .body "$S/updates" | grep -qxF '  Scenario: a failed login → the token is in the log' \
+  && grep -qxF "the PR has moved on: its head is now $H2, and the report reviewed $H1" "$S/out" \
+  && ok "(p36) on a PR that has moved on no comment is added, and every finding goes into the added text in full" || bad "(p36) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
+setup manualrefused "$H1" "$BASE" "$H1"; mine "$OWN"; echo 'src/a.ts:20' > "$S/refuse"; run "$T/manual.md"; rc=$?
+[ "$rc" -eq 0 ] && [ ! -e "$S/updates" ] && grep -qxF '  Scenario: the page at 375 px → the rows sit too close' "$S/out" && grep -qxF 'inline comments: 0; findings not added: 2' "$S/out" \
+  && ok "(p36) a manual review's refused finding is printed in full, and the pending text stays as it is" || bad "(p36) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
+setup updatefail "$H1" "$BASE" "$H1"; mine "$OWN"; echo 'gh: Body is too long' > "$S/update-fail"; run "$T/joined.md"; rc=$?
+[ "$rc" -eq 1 ] && grep -qF 'gh: Body is too long. Comments added: B1, B2, N3' "$S/err" && [ "$(grep -c '^api graphql --input' "$S/calls")" = 4 ] \
+  && ok "(p37) a text that cannot be added exits 1 once and names the comments that were added" || bad "(p37) rc=$rc err=$(cat "$S/err")"
+setup submitted "$H1" "$BASE" "$H1"; mine "$OWN"; jq '.[1].state = "COMMENTED"' "$S/reviews.json" > "$S/reviews-later.json"; run "$T/joined.md"; rc=$?
+[ "$rc" -eq 1 ] && [ ! -e "$S/updates" ] && grep -qF 'it is no longer pending' "$S/err" \
+  && ok "(p37) a review that was submitted during the post keeps its text" || bad "(p37) rc=$rc err=$(cat "$S/err")"
+
+setup skip "$H1" "$BASE" "$H1"; mine "$OWN"
+sed "s|^  Fix: redact it$|  ![log frame](./$F1)|; s|^  Fix: add a test$|  ![test page](./$P1)|" "$T/lead.md" > "$S/report.md"
+run "$S/report.md" --crops "$C" --skip B1,N3; rc=$?
+jq -r .body "$S/updates" > "$S/new.txt" 2>/dev/null
+[ "$rc" -eq 0 ] && [ ! -e "$S/threads" ] && [ -z "$(uploads)" ] && grep -qxF -- '- [blocker] B1 src/a.ts:20 — Token leaks to `@jdoe` in the log.' "$S/new.txt" \
+  && ! grep -q 'no test for the new branch\|Scenario: a failed login' "$S/new.txt" && grep -qxF 'skipped, the pending review already states them: B1 N3' "$S/out" \
+  && ok "(p38) a finding named in --skip gets no comment and no upload, and a skipped blocker keeps its pointer line in the added text" \
+  || bad "(p38) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") uploads=$(uploads) text=$(tr '\n' '|' < "$S/new.txt")"
+setup skipnone "$H1" "$BASE" "$H1"; run "$T/lead.md" --skip B1; rc=$?
+[ "$rc" -eq 1 ] && [ "$(writes)" = 0 ] && grep -qF 'you have no pending review on PR #7' "$S/err" \
+  && ok "(p39) --skip with no pending review posts nothing, so no finding is lost" || bad "(p39) rc=$rc err=$(cat "$S/err")"
+setup badflags "$H1" "$BASE" "$H1"; mine "$OWN"
+run "$T/lead.md" --skip B1,B9; r1=$?; run "$T/lead.md" --crops "$T/absent"; r2=$?; run "$T/lead.md" --crops "$T/lead.md"; r3=$?
+[ "$r1$r2$r3" = 222 ] && [ ! -e "$S/calls" ] && ok "(p39) an unknown --skip id and a --crops value that is no directory are usage errors before any gh call" \
+  || bad "(p39) rc=$r1 $r2 $r3 calls=$(cat "$S/calls" 2>/dev/null)"
 
 setup fail "$H1" "$BASE" "$H1"; echo 'gh: Validation Failed (HTTP 422)' > "$S/create-fail"
 GH="$T/bin/gh-bot.sh" run "$T/joined.md"; rc=$?
@@ -305,11 +457,18 @@ setup checkmoved "$H2" "$BASE" "$H1" "$H2"; check; rc=$?
 setup checkoffpr "$H2" "$BASE" "$H2"; check; rc=$?
 [ "$rc" -eq 1 ] && [ "$(writes)" = 0 ] && grep -qF "the reviewed commit $H1 is not one of PR #7's commits" "$S/err" \
   && ok "(p17) --check on a sha outside the PR's commits exits 1 with the reason, so nothing is offered" || bad "(p17) rc=$rc err=$(cat "$S/err")"
-setup checkpending "$H1" "$BASE" "$H1"
-printf '%s' '[{"id":55,"state":"PENDING","user":{"login":"tester"},"html_url":"https://github.com/o/r/pull/7#pullrequestreview-55"}]' > "$S/reviews.json"
+setup checkpending "$H1" "$BASE" "$H1"; mine "$OWN"
+page() { jq -nc --argjson more "$1" --argjson c "$2" '{data: {node: {comments: {pageInfo: {hasNextPage: $more, endCursor: "c"}, nodes: $c}}}}'; }
+{ page true '[{"path":"src/a.ts","line":20,"originalLine":20,"body":"The token leaks.\n\nFix: redact it"}]'
+  page false '[{"path":"src/b.ts","line":null,"originalLine":5,"body":"slow"}]'; } > "$S/pending-comments.json"
 check; rc=$?
-[ "$rc" -eq 1 ] && [ "$(writes)" = 0 ] && grep -qF 'pending review on PR #7: 55 ' "$S/err" \
-  && ok "(p18) --check with a pending review of the caller's exits 1 and names it" || bad "(p18) rc=$rc err=$(cat "$S/err")"
+[ "$rc" -eq 0 ] && [ "$(writes)" = 0 ] && grep -qF ' -f id=PRR_55 ' "$S/calls" && grep -qxF "you already have a pending review on PR #7, and a post adds to it: 55 $URL55" "$S/out" \
+  && [ "$(grep '^pending comment: ' "$S/out")" = "$(printf '%s\n' 'pending comment: src/a.ts:20 — The token leaks. Fix: redact it' 'pending comment: src/b.ts:5 — slow')" ] \
+  && ok "(p18) --check with a pending review of the caller's names it, prints each of its comments with path, line and text, and writes nothing" \
+  || bad "(p18) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
+echo '{"data":{"node":null}}' > "$S/pending-comments.json"; check; rc=$?
+[ "$rc" -eq 1 ] && grep -qF 'the comments of your pending review 55' "$S/err" \
+  && ok "(p18) --check exits 1 when the pending comments cannot be read" || bad "(p18) rc=$rc out=$(cat "$S/out")"
 
 setup badreport "$H1" "$BASE" "$H1"; sed 2d "$T/lead.md" > "$S/report.md"; run "$S/report.md"; rc=$?
 [ "$rc" -eq 2 ] && [ ! -e "$S/calls" ] && ok "(p12) a report with no reviewed line on line 2 is refused before any gh call" || bad "(p12) rc=$rc"
@@ -317,10 +476,10 @@ setup oldreport "$H1" "$BASE" "$H1"; { echo 'reviewed-by: second-shift review-le
 [ "$rc" -eq 2 ] && [ ! -e "$S/calls" ] && grep -qF 'is not its verdict line' "$S/err" \
   && ok "(p12) a report in the old head-line order is refused before any gh call" || bad "(p12) rc=$rc err=$(cat "$S/err")"
 
-allowed='^(repo view --json nameWithOwner|api user|pr view 7 --repo o/r --json headRefOid,baseRefOid|api repos/o/r/pulls/7/(commits|reviews) --paginate|api --method POST repos/o/r/pulls/7/reviews --input [^ ]+)$'
-other="$(cat "$T"/*/calls | grep -vE "$allowed")"
+allowed='^(repo view --json nameWithOwner|api user|pr view 7 --repo o/r --json headRefOid,baseRefOid|api repos/o/r/pulls/7/(commits|reviews) --paginate|api --method POST repos/o/r/pulls/7/reviews --input [^ ]+|api repos/o/r|api --method POST https://uploads\.github\.com/user-attachments/assets\?[^ ]+ -H Content-Type: application/octet-stream --input .+|api graphql --paginate -f id=PRR_55 -f query=query\(.*|api graphql --input [^ ]+)$'
+other="$(cat "$T"/*/calls | grep -vE "$allowed"; cat "$T"/*/unhandled 2>/dev/null)"
 [ -z "$other" ] && [ -s "$T/head/calls" ] && ! grep -q statuses "$T"/*/calls \
-  && ok "(p13) across every case gh saw no statuses call and no write besides the one review create" || bad "(p13) other calls: $other"
+  && ok "(p13) across every case gh saw no statuses call and no write besides an upload, the review create, a new comment and the pending review's text" || bad "(p13) other calls: $other"
 
 echo "post-pending-review-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"
