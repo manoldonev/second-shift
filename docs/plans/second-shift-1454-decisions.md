@@ -58,6 +58,8 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-40 | What a toolkit file calls the manual review | Plain words, such as "the pipeline's manual review". CI refuses the `dev-pipeline:` token in the four toolkits. run: `grep -c "a toolkit references the dev-pipeline: namespace" .github/workflows/ci.yml` → 1 | codebase-derived | fact |
 | D-41 | A report that names pictures, posted without `--crops` | Parked under OR-4. Owner: the build, using the default. The operator may reverse it in review. | deferred | open |
 | D-42 | A comment that cannot be added to an existing pending review | Parked under OR-5. Owner: the build, using the default. The operator may reverse it in review. | deferred | open |
+| D-43 | The pending review is submitted or deleted after the check | With `--skip` and no pending review, the script refuses with exit 1 and writes nothing, so no skipped finding is lost. It reads the pending review again just before it adds the text. When the review is no longer pending, the text is not added, the exit code is 1 and the output names the comments that were added. Added in build: no row says what `--skip` or the text does when the review is gone. | user-delegated | intent |
+| D-44 | Which files a post uploads, and what the text in place of a picture holds | Only `.png` files, the one type `frame-compare` writes. A finding that names another type gets the reason as text. The text in place of a picture starts with its alt text, so the reader knows which side is missing. Added in build: the ticket says "picture file" and names no type, and the upload call needs one. | user-delegated | intent |
 
 Options weighed:
 
@@ -88,6 +90,8 @@ Options weighed:
 - D-35: (a) no offer, labeled "No new mechanism" — today's refusal (`plugins/review-toolkit/scripts/post-pending-review.sh:89`), and the review is run again; (b) ask the operator to submit or delete it, then post — one more dialog; (c) append to the pending review — the script learns to add comments and text. The operator chose (c), in their own words, and corrected the earlier claim that they had chosen the refusal.
 - D-36: (a) add it below the operator's text — an edit made in the browser at the same moment is lost; (b) inline comments only — a blocker with no line does not reach the PR. The operator chose (a) because nothing is lost.
 - D-37: (a) skip what is already there — the session judges "the same problem", and the script needs `--skip`; (b) always add everything — a second run doubles each comment. The operator chose (a) because a second run then adds only what is new.
+- D-43: (a) refuse, and leave a submitted review alone — the review is checked again to post it; (b) ignore `--skip` and create a new review — a submitted comment appears twice; (c) keep `--skip` and create a new review — a finding from a deleted review is lost. The build chose (a) because nothing is lost, doubled or edited in public.
+- D-44: (a) `.png` only — a hand-made `.jpg` leaves its reason; (b) a list of image types — no caller writes another type. The build chose (a) because it covers the one caller that writes crops.
 - D-29: (a) this ticket first — without Screen Recording permission a review posts text only until #1519 merges; (b) #1519 first — three tickets wait for an open intake; (c) no fixed order, labeled "No new mechanism" — a possible conflict in one long file. The operator chose (a) because #1467 and #1489 wait for this ticket.
 
 ## Open Regions

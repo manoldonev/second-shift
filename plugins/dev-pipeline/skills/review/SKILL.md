@@ -8,7 +8,8 @@ description: The REVIEW half of the pipeline. Review an open pipeline PR from a 
 Input: a PR number. Output: **one PR comment** in the verdict grammar (step 8). The comment has two
 fixed lines, a summary, then the findings. The same verdict goes on the
 `second-shift/review` commit status of the sha that the comment names. The status is posted only
-when the comment supports its own verdict line. Nothing is committed.
+when the comment supports its own verdict line. Nothing is committed. After that, the operator can
+have the frame findings posted as a pending review under their own login (step 9).
 
 Run this as its own top-level session. That is the entire point: the session that wrote the code
 does not grade it. Never run it inside the build's session. Never resume the context of an earlier
@@ -229,11 +230,35 @@ review.
      ignored, and a branch link is its own file. With no such file, or more than one, or a frame
      you cannot open (no access, a deleted node, or no Figma server), you cannot approve: post
      `verdict: needs-work` with line 3 `reason: frames-unlocatable`.
+
+   **Compare the frames with the running page.** Do this when the ticket, its comments or the record
+   holds a Figma frame link, with or without `| RS-n |` rows. A record that says
+   `Design: none — <reason>` stops it. Read no PR body and no PR comment in this step.
+   - Load `design-toolkit:frame-compare` with the Skill tool, in this session. Give it the PR URL,
+     the ticket and each frame URL. For a bare node id, find the file by the rule above and give the
+     frame URL. Follow its section "When a review loads this skill", and tell it that you may not
+     read the PR body and the PR's comments yet. In a later review, compare every screen again.
+   - Its findings are findings of this review. Give each one the next free `B<n>`. The picture line
+     of a finding is for step 9 only: the verdict names no local picture file.
+   - A screen of an `RS-n` row that it did not compare on the running page still gets the comparison
+     of the rendered screen with its frame, as above. It can have compared the code only, or have
+     stopped at a View seat, the Figma call limit or the `claude-design` provider. A screen that it
+     compared on the running page needs no second comparison.
+   - `## Notes` gets the `### Design frames` topic that the section describes, or the record's reason
+     for `Design: none`. This topic stays although it changed no finding. When the comparison, or one
+     whole frame, could not run, the topic says `not reviewed: design fidelity — <reason>`. An
+     absent design-toolkit, or one with no `frame-compare`, is such a reason. A `reason:` line of
+     this step stands in its place for an `RS-n` row.
 8. **Read the build's own account last, after pass 2.** Only then read the PR description and the
    build's PR comments. Use them to reconcile the departures and rebuttals they state.
    Measurements show that an author's framing lowers what a reviewer finds. If that reading
    changes a finding, say so in the verdict's `## Notes`:
    `revised after reading the build's account: <what changed>`.
+
+   **Finish the frame comparison.** You may now read the PR body and the PR's comments for it too.
+   Mark each difference that they accept, by the skill's own rule: it leaves `## Findings`, and the
+   `### Design frames` topic counts it as accepted. Then compare each frame that only the PR links,
+   also when step 7 found no frame link, unless the record says `Design: none`.
 
    **A later review.** When step 2 printed `reviewed: <sha>`, the lines changed since that sha
    are in `<your scratch dir>/changed-lines.txt`: each line of the head within 3 lines of a hunk of
@@ -372,7 +397,64 @@ review.
      that its GitHub App does not have "Commit statuses: write". Never retry it as yourself in
      the place of the bot.
 
-   Then stop. Leave a draft PR a draft, approve included: the operator marks it ready for review.
+   Leave a draft PR a draft, approve included: the operator marks it ready for review.
+9. **Offer the frame findings as inline comments.** Do this last, after the verdict and its status.
+   Neither one waits for the answer. Do it whenever a verdict was posted, also when no status was,
+   for example because the head moved. With no frame finding in the posted verdict, stop here.
+
+   Write a report for the script to your scratch dir. It holds the frame findings alone, each with
+   the id it has in the posted verdict and with its picture line:
+
+   ```markdown
+   verdict: needs-work
+   reviewed: <the sha of the posted verdict>
+   <the `reviewed-by:` line of the posted verdict>
+
+   ## Summary
+
+   Not mergeable yet.
+   Fix every finding.
+
+   ## Findings
+
+   <the frame findings, with their picture lines>
+   ```
+
+   Then find the script and check the report. The search works in the repo and in the plugin cache:
+
+   ```bash
+   P="$(find "<this skill's base directory>/../../../.." -path '*/review-toolkit/*' -path '*/scripts/post-pending-review.sh' -not -path '*/fixtures/*' 2>/dev/null | sort -V | tail -1)"; echo "$P"
+   bash "$P" --check --crops "<the folder that holds the crops>" --worktree "$(git rev-parse --show-toplevel)" <pr> <report file>
+   ```
+
+   **Ask nothing** when no finding names a crop file, the search finds no script, the check exits
+   non-zero, or the session cannot ask. An exit 2 with a usage line is a review-toolkit that is too
+   old. Say in one chat line why nothing is offered, and name the folder that holds the crops. The
+   findings are in the verdict.
+
+   The check prints one `pending comment: <path>:<line> — <text>` line for each comment of a pending
+   review that the operator already has on the PR. A finding is already stated when such a comment
+   on its line states the same problem. Name it in the chat, and pass its id with `--skip`. When
+   every finding is already stated, ask nothing.
+
+   Ask one `AskUserQuestion`: `Post the <n> frame findings on PR #<n> as a pending review?` The
+   options are `Post as pending review` and `Do not post`. The question says:
+   - The review goes under the operator's own `gh` login, and only they see it until they submit it.
+   - A yes uploads `<k>` pictures, and an uploaded picture cannot be deleted. `<k>` is the number of
+     different crop files that the findings you do not skip name.
+   - Each crop that the skill's data check held back, with its reason.
+   - That a yes adds to the pending review, when the check said that there is one.
+   - That the PR has moved on, when the check said so.
+
+   On a yes, run it once, with `--skip <ids>` only when a finding is already stated, and give
+   everything it prints:
+
+   ```bash
+   bash "<the script that the search printed>" --crops "<the folder that holds the crops>" [--skip <ids>] --worktree "$(git rev-parse --show-toplevel)" <pr> <report file>
+   ```
+
+   Never post it through `gh-bot.sh`, and never retry it. On a no, or when the script fails, name the
+   folder that holds the crops. A no uploads nothing. Then stop.
 
 ## Rules that are not negotiable
 

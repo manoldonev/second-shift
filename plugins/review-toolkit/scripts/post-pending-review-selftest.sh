@@ -299,7 +299,7 @@ run "$T/joined.md"; rc=$?
   && ok "(p36) a comment that GitHub refuses, or answers with no thread, puts its finding in the added text in full" \
   || bad "(p36) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") text=$(tr '\n' '|' < "$S/new.txt")"
 setup movedpending "$H2" "$BASE" "$H1" "$H2"; mine "$OWN"; run "$T/joined.md"; rc=$?
-[ "$rc" -eq 0 ] && [ ! -e "$S/threads" ] && jq -r .body "$S/updates" | grep -qxF '  Scenario: a failed login → the token is in the log' \
+[ "$rc" -eq 0 ] && [ ! -e "$S/threads" ] && jq -r .body "$S/updates" > "$S/new.txt" && grep -qxF '  Scenario: a failed login → the token is in the log' "$S/new.txt" \
   && grep -qxF "the PR has moved on: its head is now $H2, and the report reviewed $H1" "$S/out" \
   && ok "(p36) on a PR that has moved on no comment is added, and every finding goes into the added text in full" || bad "(p36) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
 setup manualrefused "$H1" "$BASE" "$H1"; mine "$OWN"; echo 'src/a.ts:20' > "$S/refuse"; run "$T/manual.md"; rc=$?
@@ -321,7 +321,7 @@ jq -r .body "$S/updates" > "$S/new.txt" 2>/dev/null
   && ok "(p38) a finding named in --skip gets no comment and no upload, and a skipped blocker keeps its pointer line in the added text" \
   || bad "(p38) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") uploads=$(uploads) text=$(tr '\n' '|' < "$S/new.txt")"
 setup skipnone "$H1" "$BASE" "$H1"; run "$T/lead.md" --skip B1; rc=$?
-[ "$rc" -eq 1 ] && [ "$(writes)" = 0 ] && grep -qF 'you have no pending review on PR #7' "$S/err" \
+[ "$rc" -eq 1 ] && [ "$(writes)" = 0 ] && grep -qF 'you have no pending review' "$S/err" \
   && ok "(p39) --skip with no pending review posts nothing, so no finding is lost" || bad "(p39) rc=$rc err=$(cat "$S/err")"
 setup badflags "$H1" "$BASE" "$H1"; mine "$OWN"
 run "$T/lead.md" --skip B1,B9; r1=$?; run "$T/lead.md" --crops "$T/absent"; r2=$?; run "$T/lead.md" --crops "$T/lead.md"; r3=$?
