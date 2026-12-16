@@ -52,7 +52,7 @@ HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" FAKE_MODE=verdict bash "$TOOL" run --w
 [ "$(cat "$T/cwd")" = "$T/o1/tree" ] && grep -qx 'src' "$T/tree" && ! grep -qx '.git' "$T/tree" && ! grep -qx 'plans' "$T/tree" \
   && ok "(p2) the session runs in a tree of the head with no .git and no plans dir" || bad "(p2) cwd=$(cat "$T/cwd") tree=$(tr '\n' ' ' < "$T/tree")"
 grep -qx '+two' "$T/prompt" && ! grep -q 'secret-record-row\|repo-7-decisions' "$T/prompt" && grep -qx 'Append two to a.txt.' "$T/prompt" \
-  && grep -qF "saved to \`$T/o1/scratch/verdict.md\`" "$T/prompt" && ! grep -q '^<!--' "$T/prompt" \
+  && grep -qF "saves it to \`$T/o1/scratch/verdict.md\`" "$T/prompt" && ! grep -q '^<!--' "$T/prompt" \
   && ok "(p3) the prompt holds the diff less the plans dir and the ticket less the record line, below the header" || bad "(p3) $(head -c 600 "$T/prompt")"
 DIS="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$T/args")"
 ALW="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$T/args")"
@@ -179,6 +179,11 @@ D2="$(bash "$TOOL" diff "$R" main "$H2" docs/plans)"
 [ "$RC" -eq 0 ] && grep -qx '+three' "$T/prompt" && ! grep -q 'claude-record-row\|repo-8-decisions' "$T/prompt" \
   && grep -q '^+three$' <<<"$D2" && ! grep -q 'repo-8-decisions\|settings.json\|\.mcp\.json\|CLAUDE\.local' <<<"$D2" \
   && ok "(p31) with no config, a record under .claude/plans stays out of the prompt's diff and out of \`diff\`, like the tree" || bad "(p31) rc=$RC $(grep -n 'repo-8\|claude-record' "$T/prompt" | head -3)"
+
+printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
+bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
+[ "$RC" -eq 0 ] && [ "$(tail -1 "$T/trail.md")" = "- [note] N1 src/a.txt:1 — meh" ] && grep -qx 'loose line' "$T/trail.md" && grep -qx '  Scenario: two → bad' "$T/trail.md" \
+  && ok "(p32) the draft ends at the verdict's last line: prose after it is dropped, every finding before it kept" || bad "(p32) rc=$RC $(tr '\n' '|' < "$T/trail.md" 2>/dev/null)"
 
 echo "plain-review-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"

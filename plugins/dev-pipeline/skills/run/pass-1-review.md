@@ -28,7 +28,7 @@ Over-engineering is always a `[note]`: a new abstraction, layer, option, extensi
 
 End with the notes pass. Report maintainability, test-coverage and repo-convention problems in the diff as `[note]`s with file:line. Report only the relevant ones. A note gates like a blocker.
 
-Your final message is your review, saved to `{out}`. It ends in exactly this form, with nothing after it:
+Your final message is your review: the harness saves it to `{out}`, so you write no file. It ends in exactly this form, with nothing after it:
 
 verdict: needs-work
 ## Findings
