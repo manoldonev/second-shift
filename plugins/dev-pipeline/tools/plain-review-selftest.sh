@@ -3,7 +3,7 @@
 # run.sh composes the same parts; its scenario cases are skills/run/run-joined-selftest.sh and run-pass1-selftest.sh.
 #
 # INVARIANTS GUARDED: `run` gives the session a tree of the head with no .git and no plans dir, a prompt with the diff
-# less the plans dir and the ticket less every line naming the record, Read/Grep/Glob only, and a deny on the
+# less the paths the tree leaves out and the ticket less every line naming the record, Read/Grep/Glob only, and a deny on the
 # reviewed checkout and every --deny-read path; with no ticket the prompt says so; a final message carrying a verdict
 # is the draft; no verdict, or a session past --timeout, is exit 1 with the reason in <out>/why; a flag with no value
 # is usage, never a hang; <out>/status is ok or the token of the step that failed; --prompt names the prompt file, plain-review.md without it, and an unreadable one is exit 2;
@@ -170,10 +170,20 @@ TT="$(jq -n '{title:"t",body:"b",comments:[{author:{login:"lane"},body:"second-s
 [ "$RC" -eq 0 ] && [ "$TT" = "$(printf '# t\n\nb')" ] \
   && ok "(p29) ticket-text github: with no comment left after the lane's are dropped, the block is the title and body, with no precedence line" || bad "(p29) rc=$RC $(tr '\n' '|' <<<"$TT")"
 
+git -C "$R" checkout -qb claude-record feature
+mkdir -p "$R/.claude/plans"; echo '| D-1 | claude-record-row |' > "$R/.claude/plans/repo-8-decisions.md"; echo 'three' >> "$R/src/a.txt"
+git -C "$R" add -A && git -C "$R" commit -qm record-under-claude
+H2="$(git -C "$R" rev-parse HEAD)"
+SECOND_SHIFT_CONFIG="$T/no-config.json" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H2" --out "$T/o13" >/dev/null 2>&1; RC=$?
+D2="$(bash "$TOOL" diff "$R" main "$H2" docs/plans)"
+[ "$RC" -eq 0 ] && grep -qx '+three' "$T/prompt" && ! grep -q 'claude-record-row\|repo-8-decisions' "$T/prompt" \
+  && grep -q '^+three$' <<<"$D2" && ! grep -q 'repo-8-decisions\|settings.json\|\.mcp\.json\|CLAUDE\.local' <<<"$D2" \
+  && ok "(p31) with no config, a record under .claude/plans stays out of the prompt's diff and out of \`diff\`, like the tree" || bad "(p31) rc=$RC $(grep -n 'repo-8\|claude-record' "$T/prompt" | head -3)"
+
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
 bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
 [ "$RC" -eq 0 ] && [ "$(tail -1 "$T/trail.md")" = "- [note] N1 src/a.txt:1 — meh" ] && grep -qx 'loose line' "$T/trail.md" && grep -qx '  Scenario: two → bad' "$T/trail.md" \
-  && ok "(p31) the draft ends at the verdict's last line: prose after it is dropped, every finding before it kept" || bad "(p31) rc=$RC $(tr '\n' '|' < "$T/trail.md" 2>/dev/null)"
+  && ok "(p32) the draft ends at the verdict's last line: prose after it is dropped, every finding before it kept" || bad "(p32) rc=$RC $(tr '\n' '|' < "$T/trail.md" 2>/dev/null)"
 
 echo "plain-review-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"

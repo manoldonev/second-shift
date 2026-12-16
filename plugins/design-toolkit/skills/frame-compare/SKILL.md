@@ -1,13 +1,13 @@
 ---
 name: frame-compare
-description: 'Compare each Figma frame that a ticket or PR links with the code and the running page, at a mobile, a tablet and a desktop width and at the frame''s own width, with each node scrolled into view and its controls hovered and focused. For each frame node it reads the expected component and token through the catalog and token tables, the component and token the code uses, and the computed style on the page through Claude in Chrome, then reports the differences and crop pairs in the chat. Posts nothing. Interactive only, against a server the operator started. Use on "compare with the frames", "check the design", or /design-toolkit:frame-compare <PR or ticket> [frame URL ...] [start URL] [free text].'
+description: 'Compare each Figma frame that a ticket or PR links with the code and the running page, at a mobile, a tablet and a desktop width and at the frame''s own width, with each node scrolled into view and its controls hovered and focused. For each frame node it reads the expected component and token through the catalog and token tables, the component and token the code uses, and the computed style on the page through Claude in Chrome, then reports the differences and crop pairs in the chat. Then it asks where to post the crop pairs of its findings: a PR comment, the operator''s pending review, or nowhere. Interactive only, against a server the operator started. Use on "compare with the frames", "check the design", or /design-toolkit:frame-compare <PR or ticket> [frame URL ...] [start URL] [free text].'
 ---
 
 # Frame compare — Figma frames against the code and the running page
 
 The goal is to find each place where the PR's screens differ from their Figma frames, and to name the token or component that differs. The session does the comparison itself, in an interactive session, against a server the operator already runs.
 
-This skill reads, navigates and captures, and lays an iframe of the page over the page it reads (section 4). It edits no repo file, starts and stops no server, runs no render command, and posts nothing.
+This skill reads, navigates and captures, and lays an iframe of the page over the page it reads (section 4). It edits no repo file, starts and stops no server, runs no render command, and posts nothing except the crops of section 7, to the place that the operator chooses.
 
 ## Input
 
@@ -40,6 +40,38 @@ Load review-toolkit's `pr-preflight` skill with the Skill tool (`review-toolkit:
 
 **Order.** Run section 3's preflight steps first. Sections 1 and 2 then read each file in the version section 3 chose.
 
+## When a review loads this skill
+
+A review loads this skill to compare the frames in its own session: review-toolkit's `review-lead`, the pipeline's manual review, and the pipeline's lane review when it runs the comparison. Every review follows this section. The caller says when the comparison runs, which screens it covers, and what a missing comparison does to its verdict. Sections 1 to 6 run as written, with the PR and the frame URLs that the caller passes. Where this skill stops or compares nothing, the comparison ends there and the review goes on.
+
+**A caller that may not read the PR's account yet.** A caller can say that it may not read the PR body and the PR's comments yet. Until it may, leave them out everywhere: the preflight's step 1 runs without `body` and without its search for a sibling PR, the ticket is the one the caller names, and section 2 reads the ticket, its comments and the record only. A difference then counts as accepted only when the record says so. When the caller may read them, read both and do the sibling search. Then mark the differences they accept, and compare each frame that only the PR links.
+
+**Which results become findings.** Three results of section 4 do: a `difference`, a `layout defect` and an `accessibility` result. No other result does: an `accepted` difference, a `follows default` or `follows prior art` row, a `question for the designer`, an `estimate`, a `judgment` and each `not compared` are only counted. The rule for `accepted` is the one in section 4, and a choice that the PR body states counts.
+
+- A finding needs a node whose code the PR's diff changes, or something the ticket asks for that is missing. Any other difference, layout defect or accessibility result is only counted, and the chat report lists it.
+- A frame finding is always a `[blocker]`, whatever the kind or the size of the difference.
+- One cause in the code is one finding, on the line that causes it, however many nodes and widths it affects.
+
+**What a finding says.** The Figma value and the actual value, every node and width that the cause affects, and one crop pair, from the width where the difference is clearest. The node ids and the widths come after the dash, never before the `path:line`:
+
+```markdown
+- [blocker] B<n> [Design fidelity] path:line — The <property> is <actual value>, not <Figma value>. <node id> at <width> px, <node id> at <width> px.
+  Scenario: <the page and the width> → <what the user sees>
+  ![<node id> <width> px frame](./<frame crop file name>) ![<node id> <width> px page](./<page crop file name>)
+  Fix: <one instruction>
+```
+
+The picture line names files of section 5 by their file name alone. The review's post replaces each one with the uploaded picture. A verdict that is posted any other way leaves the picture line out.
+
+**The data check.** This skill posts nothing in a review, and the question of section 7 is not asked. Run the data check of section 7 on each crop that a finding names. A crop that it holds back is not named on the picture line. Its side reads `<frame or page> crop held back: <reason>` instead, and a side with no file reads the reason that the report gives. The caller names each held-back crop when it asks whether to post. A review that cannot ask posts no picture.
+
+**The report.** Print the whole report of section 6 in the chat, with its per-frame tables. The verdict gets no per-frame list. Its `## Notes` gets one `### Design frames` topic, also when nothing differs:
+
+- One line with totals over all widths: nodes compared, code-only, matches, differences, accepted, follows default, follows prior art, questions, judgments, layout defects and accessibility results, and how many of these sit on code that the PR did not change.
+- The reasons for what was not compared, grouped, with a count for each.
+
+**What was not compared.** When the whole comparison or one whole frame could not run, the review says so with the reason. `review-lead` says it on the `Not reviewed:` line of its `## Summary`. The other reviews say `not reviewed: design fidelity — <reason>` in the `### Design frames` topic. Where the caller has a reason of its own for the case, the caller's reason stands.
+
 ## 1. Readiness
 
 Report what of the design setup is present. Each item is present or absent, with the file it came from:
@@ -48,7 +80,7 @@ Report what of the design setup is present. Each item is present or absent, with
 - **Component catalog and token tables:** `.claude/second-shift/design-tokens/*.md`, in the version section 3 chose.
 - **Library stack:** the UI library and its version, from the installed `package.json` under `node_modules`. When nothing is installed, read the library's source at the version tag the lockfile names, and say which one you used.
 - **Render command:** `design.liveRender.command`. This skill never runs it: interactive sessions do not start servers.
-- **`qa-context.md`:** `.claude/second-shift/qa-context.md`, in the version the PR preflight chose. Use its `## Targets` for the page's URL, `## Run channels` for the target that carries the logged-in session, and `## Test data` for the test organization and the seed record. Take each from the first source that has it: what the operator typed, then this file, then the repo. Never read an `.env` file: when a URL or a value needs a variable from one, ask the operator once, or use the start URL.
+- **`qa-context.md`:** `.claude/second-shift/qa-context.md`, in the version the PR preflight chose. Use its `## Sources` for the sibling repos whose prior art section 4 reads, `## Targets` for the page's URL, `## Run channels` for the target that carries the logged-in session, and `## Test data` for the test organization and the seed record. Take each from the first source that has it: what the operator typed, then this file, then the repo. Never read an `.env` file: when a URL or a value needs a variable from one, ask the operator once, or use the start URL.
 
 The catalog and the token tables are optional. Each missing catalog entry or token mapping is reported as `cannot map: <name>`, never guessed. With no tables at all, compare frame values with computed values directly.
 
@@ -64,7 +96,7 @@ Report "not reviewed" in three cases only, and then compare nothing:
 
 **The seat.** Call `whoami` first, before any other Figma call, and report the plan and the seat type. With a View seat, report the line above and name the seat a comparison needs: Dev or Full. A View seat has too few calls a month for a comparison, so spend none. When no `whoami` tool exists (the Figma desktop server has none), go ahead without a seat check and say so.
 
-**The browser.** Claude in Chrome is the one browser channel, for computed-style reads and for element crops. Before the first navigation, list the connected browsers and ask the operator once which one is in front of them, and to close that window's side panel and any docked DevTools (undocked DevTools in its own window is fine) for the page crops of section 5. No tool reports which machine a browser runs on. Without a confirmed local browser, the page side is not read: compare from code, labeled code-only.
+**The browser.** Claude in Chrome is the one browser channel, for computed-style reads and for element crops. Before the first navigation, list the connected browsers and ask the operator once which one is in front of them. No tool reports which machine a browser runs on. Without a confirmed local browser, the page side is not read: compare from code, labeled code-only.
 
 ## 2. Frame inventory
 
@@ -136,12 +168,34 @@ Work screen by screen. Frames that map to the same page URL, or that the free te
 
 **Not covered.** Shadow DOM, menus that only hover or focus holds open, roving-tabindex widgets, cross-origin stylesheets, `scale` and `rotate` transforms, `em` breakpoints and desktop-first `max-width` breakpoint sets. A page that relies on them still gets the method as written, and the report names each element it could not judge.
 
+**The library default and prior art.** A stale or loose frame is common. So before a row gets the result `difference` or `judgment`, check two things. Never run this check on a layout defect, an accessibility finding or a question for the designer.
+
+- **The library default.** The code uses the UI library's default for the value, and only an override gives the frame's value. Read the default as "The code" above says.
+- **Prior art.** Find comparable components: the same kind of component, in the same role on its page. Read the value that each one sets.
+  - First read the PR's own repo at the base branch, so that the PR's own code never counts: `git -C <checkout> grep <pattern> <baseRefOid>` and `git -C <checkout> show <baseRefOid>:<path>`. Fetch `baseRefOid` as section 3 fetches the head, when the checkout lacks it.
+  - Then read each sibling repo that `## Sources` or the operator names, at its default branch. Use the checkout that the repo's running server uses, else the one that the operator names. Ask for it once, and ask nothing in a session that cannot ask. Read the branch's name with `gh api repos/<owner>/<repo> --jq .default_branch`, fetch it with `git -C <checkout> fetch <matching remote> refs/heads/<branch>`, and read at the SHA that `git -C <checkout> rev-parse FETCH_HEAD` gives. When the fetch fails, read `<matching remote>/<branch>` as the checkout has it, and say so.
+  - With no sibling repo named or checked out, the PR's own repo decides, and the report says so (section 6, item 7).
+
+The first line that fits gives the result:
+
+| What you found | Result |
+| --- | --- |
+| The ticket, the spec or the decision record asks for the frame's value | The row stays a `difference` or a `judgment`. Cite where |
+| At least one comparable component sets the frame's value | The row stays a `difference` or a `judgment`. When others agree with the code, cite both sides |
+| The code uses the library default | `follows default` |
+| Every comparable component agrees with the code | `follows prior art` |
+| Anything else: no comparable component, or not all of them agree with the code | The row stays a `difference` or a `judgment` |
+
+A `follows default` or `follows prior art` row is **held back**: it stays in the report under that result, and is never posted.
+
 **What each comparison yields:**
 
 | Result | When |
 | --- | --- |
 | match | the three sides agree |
 | difference | the code or the page differs from the frame. Name the token or the component |
+| follows default | the frame differs, the code uses the library default, and nothing asks for the frame's value (see above). Cite the library's file and line |
+| follows prior art | the frame differs, the comparable components agree with the code, and nothing asks for the frame's value (see above). Cite the repo and the file of each one |
 | accepted | a difference the designer or the operator accepted, stated in the decision record or a PR comment, or a choice the PR body states. Cite where |
 | question for the designer | the frame is inconsistent with itself, or the code disables a control that the frame draws enabled |
 | estimate | a value read from a screenshot, not from the Figma data. Mark it. An estimate is never raised as a difference on its own |
@@ -159,25 +213,33 @@ Work screen by screen. Frames that map to the same page URL, or that the free te
 
 Each compared node gets a pair at each width, and each reached state of a control gets one: the frame and the rendered element. Write both to the session scratchpad, as `<node id>-<width>[-<state>-<n>]-frame.png` and `<node id>-<width>[-<state>-<n>]-page.png`, where `<n>` is the control's place in document order among the controls of the node's subtree, from 1, so two controls of one node never share a name. For example `12:34-375-frame.png` and `12:34-1440-hover-2-page.png`. At a width with no frame of its class, the frame side is the frame the width was compared against.
 
-The browser and the Figma tools return images to you, not files. So capture the screen region with `screencapture -R <x>,<y>,<w>,<h> <file>`, and crop with `sips` when needed.
+Both crops of a pair are at 1 px per CSS px.
 
-`screencapture -R` takes screen points, not pixels. At 100% page zoom a CSS pixel is one point, so the page region is the viewport's screen origin plus the element's box, all in points. The page reports only the totals `outerWidth - innerWidth` and `outerHeight - innerHeight`, never on which side the chrome sits, so a side panel or docked DevTools makes the origin unknowable from the page. With them closed, the side difference is the window border alone, the same on each side, and the rest of the height is the tab strip and the toolbar above the page. Read them in one page script: with `b = (outerWidth - innerWidth) / 2`, the origin is `screenX + b` and `screenY + (outerHeight - innerHeight) - b`. With the overlay, the box is the iframe's `getBoundingClientRect()` in the page plus the element's `getBoundingClientRect()` inside the iframe; read both after the wrapper's sideways scroll (section 4). Without it, the box is the element's `getBoundingClientRect()`. Cut the box to the viewport: a node taller than the viewport gives its visible part, labeled partial. When the operator keeps a side panel or docked DevTools open (section 1), write no page crop: show the page side in the chat and say why in the report. When the page zoom is not 100%, reset it before the capture. The captured file is in pixels, `devicePixelRatio` times the points on a Retina display, so multiply by `devicePixelRatio` only for a `sips` crop of that file.
+**The page crop.** Claude in Chrome's `computer` action `zoom` with `save_to_disk: true` writes a PNG and gives its path. Leave `scale` out: it shrinks the saved file.
 
-For the frame side, put the frame on screen first: open the frame URL in a Claude in Chrome tab of the same browser, where Figma's web app shows the node selected. Hide Figma's panels (Cmd+\ on macOS) so the canvas fills the tab, then press Shift+2 to zoom to the selection. Figma draws the canvas in one `<canvas>`, so no page script gives the node's box. Capture the tab's whole viewport with the origin and size of the page side, `innerWidth` by `innerHeight`, as `<node id>-frame-view.png`. Open it and place the node in it: it sits near the center, with the width-to-height ratio that `get_metadata` gives. Crop to the node's edges as you see them, and check that the crop holds the whole node, with the ratio `get_metadata` gives, and nothing of Figma's UI. Viewing the file in the web app spends no Figma tool call.
+1. **The box, in CSS px.** With the overlay, it is the iframe's `getBoundingClientRect()` in the page plus the element's `getBoundingClientRect()` inside the iframe. Read both after the wrapper's sideways scroll (section 4). Without the overlay, it is the element's `getBoundingClientRect()`. Cut the box to the viewport, because `zoom` refuses a region past it: a node taller than the viewport gives its visible part, labeled partial.
+2. **The region.** `region` is in the coordinate frame of the last screenshot, not in CSS px. Multiply each edge of the box by (screenshot width / `innerWidth`), with both widths read and not assumed. Take a new screenshot first after each change of the window or the page.
+3. **The file.** It lands in a temp directory under its own name. Copy it to its `-page.png` name in the scratchpad.
+4. **The scale.** The file is at CSS px times `devicePixelRatio`, and a large region is shrunk, so its scale is never known in advance. Read its size with `sips -g pixelWidth -g pixelHeight <file>`. When it is not the CSS size of the box, resize it: `sips -z <height> <width> <file>`, in whole px.
 
-When the frame side cannot be written, write no `-frame.png` file for it. Show the frame side in the chat, from `get_screenshot` of the node, or of its parent cut by the metadata geometry, and put the reason in the node's frame-crop cell. The reasons: the tab cannot open the file (not signed in, no access), the panels stay on screen, or the node cannot be placed in the capture (its edges do not show against the canvas, or the crop's ratio differs from the metadata's).
+**The frame crop.** `get_screenshot` gives the URL of a PNG that lives for a short time.
 
-`sips --cropOffset 0 0` is read as "no offset" and crops from the center, with no error. Open every crop and check that it shows the node before you write it down.
+1. **One call per top-level frame.** Call it on the top-level frame that holds the nodes, and cut every node of that frame from the one file. For a node with no frame above it, call it on the node. Set `maxDimension` to the longer edge of the frame in `get_metadata`, or more: without it, the longer edge of the render is at most 1024 px.
+2. **The file.** Fetch the URL at once: `curl -sSf -o <scratchpad>/<frame id>-frame-view.png '<url>'`.
+3. **The scale.** The result gives `width` and `original_width`. Only when they are equal is the render at 1 px per CSS px, and only then does the metadata geometry fit it. When they differ, cut nothing from the file.
+4. **The cut.** The node's offset is its position from the top-level frame's corner. Where the metadata gives a position relative to the parent, add the positions of the parents. Cut the box to the file's edges first: `sips` gives no error for a box past them. Then run `sips -c <height> <width> --cropOffset <y> <x> <view file> -o <node id>-<width>-frame.png`, in whole px. `sips` reads `--cropOffset 0 0` as "no offset" and crops from the center, with no error: for a node at the frame's corner, use `--cropOffset 0 1`, which is 1 px off at most. When the box is the whole file, copy the file.
 
-When no file can be written, show the pair in the chat and say so in the report.
+Open every crop and check that it shows the node before you write it down.
+
+**A side with no file.** Some sessions write no file for `save_to_disk`. A fetch can fail, the two widths can differ, and after a Figma call limit the frame side of every remaining frame is missing. Then write no file for that side, show it in the chat, and put the reason in its crop cell. A pair with no file at all shows in the chat only and is never posted.
 
 ## 6. Report
 
-In the chat. Post nothing anywhere, and write no file outside the scratchpad.
+In the chat. Post nothing here: section 7 posts only where the operator chooses. Write no file outside the scratchpad.
 
 1. **Readiness:** one line per item of section 1, the seat included.
 2. **Preflight:** every item the PR preflight says to name in preflight, for example the listeners it left out, each URL that does not count or does not answer, a partial file list, each value found in the repo with its file, each missing pointer path, each absent or refused variable, a served-code check it could not make, and each changed `qa-context.md`, pointed file, doc, skill or script with the version used, the change it did not use included. Without review-toolkit, say so here.
-3. **Head:** for each picked checkout or target, the SHA tested and how the session confirmed that the server serves it, or `SHA not verified` for a target that maps to no checkout. For code-only, why, and the command that fixes the app. What the preflight puts under "Not run live" or the run conditions goes here, and each node it affects is code-only in the node table.
+3. **Head:** the `headRefOid` of the preflight's step 1, at which the code was read (section 3), on every path, code-only included. Then, for each picked checkout or target, the SHA tested and how the session confirmed that the server serves it, or `SHA not verified` for a target that maps to no checkout. For code-only, why, and the command that fixes the app. What the preflight puts under "Not run live" or the run conditions goes here, and each node it affects is code-only in the node table.
 4. **Widths:** each class, its width and where the width came from (section 4), and whether the overlay ran or the page refused to be framed.
 5. **Nodes:**
 
@@ -193,9 +255,140 @@ In the chat. Post nothing anywhere, and write no file outside the scratchpad.
    One row for each control and state: hover and focus, with the rendered values, the frame's values where a linked frame draws the state, or `not compared: <why>`. The Control cell names the node id, the control's `<n>` and the element, for example `12:34 #2 button "Continue"`.
 7. **Differences:**
 
-   | Node | Width | Property | Frame | Code | Page | Token or component | Result |
-   | --- | --- | --- | --- | --- | --- | --- | --- |
+   | Node | Width | State | Property | Frame | Code | Code line | Page | Token or component | Result |
+   | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
-   One row for each difference, accepted difference, question, estimate, judgment, layout defect and accessibility finding.
+   One row for each difference, accepted difference, held-back row, question, estimate, judgment, layout defect and accessibility finding. The Code line cell is the `path:line` at `headRefOid` that sets the prop or the style. When no line sets it, it is the line that opens the component in the PR's code. The Result cell of a held-back row holds its evidence: the library's file and line, or each prior-art repo and file. The State cell is `<state> #<n>` for a hover or focus row, `focus #<n>` for an accessibility row, and `—` for a node row, a layout defect included. A row's crop pair is the crop cells of its Nodes row (node and width) or of its States row (control, width and state).
+
+   Below the table, name each repo whose prior art was read, with its branch and SHA, and each sibling repo that was not read, with the reason. When no sibling repo was read, write `prior art: this repo only — <why>`.
 8. **Cannot map:** each `cannot map: <name>`.
-9. **Counts:** for each width: nodes compared, code-only, not compared, matches, differences, accepted, questions, judgments, layout defects, accessibility findings, states reached and states not reached. Then cannot map, once.
+9. **Counts:** for each width: nodes compared, code-only, not compared, matches, differences, accepted, follows default, follows prior art, questions, judgments, layout defects, accessibility findings, states reached and states not reached. Then cannot map, once.
+
+## 7. Posting the crops
+
+The crops go to one of two places, or nowhere: a PR comment, or the operator's pending review on the PR. The operator chooses.
+
+A **crop row** is a row of the Differences table whose result is a difference, a judgment, a layout defect, an accessibility finding or a question for the designer. A match, an accepted difference, a held-back row and an estimate are not crop rows. A row's **crop pair** is its `-frame.png` and `-page.png` files of section 5, named by the crop cells of its Nodes or States row (item 7). Only a crop file that a crop cell of the report cites counts. A page crop the report discarded, because the head moved during the run, the target is `SHA not verified` or the node is a local stub, is a missing side.
+
+**When nothing is asked.** Ask nothing and post nothing when:
+
+- no crop row has a crop file that the report cites;
+- the operator said in the free text not to post;
+- the session cannot ask, as in an unattended run;
+- a review loaded this skill ("When a review loads this skill");
+- the data check holds back every cited crop. Then the chat names each held-back crop and why.
+
+A request to post in the free text does not replace the question.
+
+**The data check.** An uploaded picture cannot be deleted, so this check comes before the question and before any upload. A page crop holds whatever the page draws in the region, and a frame crop whatever the frame draws. Open each crop you would attach, frame and page alike. Hold back a crop that shows a credential, a token, a real person's name or avatar, a notification banner, or a real person's or customer's data. A Figma collaborator's cursor label or comment pin is a real person's name. A placeholder name in a mock and the `## Test data` of `qa-context.md` are allowed. A held-back crop does not hold back the other side of its pair. The comment's text is not checked.
+
+**The head.** Just before the question, read the PR's head again: `gh pr view <PR URL> --json headRefOid`. The PR has moved when it differs from the `headRefOid` the code was read at (report item 3), never from a checkout's or a server's SHA.
+
+**The report for the pending review.** review-toolkit's `post-pending-review.sh` fills the pending review. Find it. The search works in the repo and in the plugin cache:
+
+```bash
+P="$(find "<this skill's base directory>/../../../.." -path '*/review-toolkit/*' -path '*/scripts/post-pending-review.sh' -not -path '*/fixtures/*' 2>/dev/null | sort -V | tail -1)"; echo "$P"
+```
+
+Then write the crop rows to a report file in the scratchpad. The script checks this form:
+
+```markdown
+verdict: needs-work
+reviewed: <the headRefOid the code was read at>
+reviewed-by: second-shift frame-compare (v<release>)
+
+## Summary
+
+Not mergeable yet.
+Fix every finding.
+
+## Findings
+
+- [blocker] B<n> [Design fidelity] path:line — The <property> is <actual value>, not <Figma value>. <node id> at <width> px, <node id> at <width> px.
+  Scenario: <the page and the width> → <what the user sees>
+  ![<node id> <width> px frame](./<frame crop file name>) ![<node id> <width> px page](./<page crop file name>)
+  Compared at `<the sha of line 2>`.
+  Fix: <one instruction>
+
+## Notes
+
+Frame comparison only.
+```
+
+- `<release>` is the one that "The comment" below reads. When the file is absent, the line is `reviewed-by: second-shift frame-compare`.
+- **One cause in the code is one finding,** on the Code line of its rows. It names every node and width that the cause affects, and shows one crop pair, from the width where the difference is clearest. The node ids and the widths come after the dash, never before the `path:line`.
+- A judgment also names the frame it was judged against. A layout defect and an accessibility finding say what is wrong in place of the two values. A question for the designer ends with the question in place of the `Fix:` line.
+- A crop side that is missing or held back gets no picture. In its place write `<frame or page> crop: <reason>`.
+- A cause with no crop file that can go up is not in the report. It goes to the **chat list**: each cause that gets no comment, with its `path:line`, its crop paths and the reason.
+- The verdict line and the `[blocker]` tag are there for the script's check. The script never posts them.
+
+**Check the report.** The script reads the PR through the checkout that section 3 used. First make sure that the checkout has the PR's current head and its current `baseRefOid`, fetched as section 3 says. Then:
+
+```bash
+bash "<the script>" --check --crops "<the scratchpad>" --repo <owner>/<repo> --worktree "<checkout>" <PR number> "<report file>"
+```
+
+Read what it prints:
+
+- `a post adds no comment for <ids>: <reason>`. The line is not in the PR's current diff, or it changed since the comparison. Remove each of these findings from the report file, and put it in the chat list.
+- `pending comment: <path>:<line> — <text>`, one for each comment of a pending review that the operator already has on the PR. A finding is already stated when a comment on its line states the same problem. Judge that from the text, because the line can have another number after the PR moved. Name each such finding in the chat, and pass its id with `--skip` on the post.
+- `you already have a pending review on PR #<n>`. The post adds to that review. Without this line, the post creates a new one.
+
+The pending review is **not offered** in these cases. Say in one chat line why:
+
+- The search finds no script: review-toolkit is not installed, or is too old.
+- The check exits non-zero. Give the reason it printed. An exit 2 that asks for another `reviewed-by:` line is a review-toolkit that is too old.
+- No finding is left that gets a comment and is not skipped.
+
+**The question.** Ask with `AskUserQuestion`: one question with the options `PR comment`, `Pending review` (only when it is offered) and `Do not post`. The question names the PR and says:
+
+- How many pictures go up with each choice, and that an uploaded picture cannot be deleted. For the PR comment, count the crop files it attaches. For the pending review, count the different crop files that the findings you do not skip name.
+- That the PR comment is public at once, and that only the operator sees the pending review until they submit it.
+- Whether the pending review is the existing one or a new one.
+- Each held-back crop, with its reason.
+- When the PR moved: `The PR has moved to <sha> since this comparison.`
+
+Only an explicit choice posts, and only to that place. `Do not post`, or a dialog that closes without an answer, posts nothing and uploads nothing.
+
+**The pending review.** After that choice, run the script once, under the operator's own `gh` login, with `--skip <ids>`, separated by commas, only when a finding is already stated:
+
+```bash
+bash "<the script>" --crops "<the scratchpad>" [--skip <ids>] --repo <owner>/<repo> --worktree "<checkout>" <PR number> "<report file>"
+```
+
+Never run it through `gh-bot.sh`, never run it again after a failure, and never submit or delete a review: only the operator does that, in the GitHub UI. Give everything the script printed, as it printed it. A picture that could not be uploaded leaves its reason in the comment, and the post goes on. Then give the chat list. Add to it each finding that the script printed as not added, and after a non-zero exit every finding of the report. The counts and the Differences table stay in the chat.
+
+**The comment.** This is the PR comment, after that choice. Line 1 is exactly `compared-by: second-shift frame-compare (v<release>)`. `<release>` is the content of `<this skill's base directory>/../../.claude-plugin/release`. When that file is absent, the line is `compared-by: second-shift frame-compare`.
+
+```markdown
+compared-by: second-shift frame-compare (v<release>)
+<part k of m, only when the crops need more than one comment>
+
+<the SHA line>
+
+<the Counts block of report item 9, without its two held-back counts>
+
+| Node | Width | State | Property | Frame | Code | Code line | Page | Token or component | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+### <node id> · <width> px[ · <state> #<n>]
+
+Rows: <the Differences rows this pair backs, by property>
+
+![<node id> <width> px[ <state> #<n>] frame](./<frame crop file name>) ![<node id> <width> px[ <state> #<n>] page](./<page crop file name>)
+```
+
+- **The SHA line.** It opens with `Code compared at <sha>`, the `headRefOid` the code was read at, in backticks, on every path, code-only included. Then one `Compared at <sha>` sentence for each picked checkout or target, which names it, puts the SHA in backticks and adds `plus a local stub` where it applies. A target that maps to no checkout reads `<target>: SHA not verified`. When the head moved during the run, give both SHAs and say that no page side was kept. When the PR moved after the comparison, add `The PR has moved to <sha> since this comparison.` The line still names the SHA tested.
+- **The table.** Every row of report item 7 except the held-back rows, with its State and Code line columns.
+- **The pair sections.** One section for each distinct crop pair of a crop row, in report order. Each pair is attached once, however many rows it backs.
+- **A missing side.** Attach the side that exists. In place of the missing side's image, write its reason: the reason the report gives for that side, or `held back: <reason>`.
+
+**More than 50 files.** gh attaches at most 50 files per command. When the files number more, split the comment into parts of at most 50 files each, in report order, and never split a pair across two parts. Part 1 carries line 1, `part 1 of m`, the SHA line, the Counts block, the whole table and its first pair sections. Part k carries line 1, `part k of m`, the SHA line and its own pair sections.
+
+**The size check.** Before any upload, measure each part's body. When one is longer than 65,536 characters, GitHub's limit for a comment, post nothing and report it as an attach failure.
+
+**Posting the comment.** Write each part's body to a file in the scratchpad. Run gh from the scratchpad directory, under the operator's own `gh` login, never through `gh-bot.sh` or a bot token: `gh pr comment <PR URL from the preflight's step 1> --body-file <file> --attach './<file name>' …`, one `--attach` for each file of the part, with no `#` part. gh rewrites each `![…](./<file name>)` reference to the uploaded file. Post the parts in order. After the last one, give the URL of each comment posted.
+
+**An attach failure of the comment.** A `gh` without `--attach` (older than 2.99), no push access, a failed upload and the size check each stop the posting: post no further part. When gh exits non-zero after it printed a comment URL, it posted that part with only some crops uploaded: delete that comment by its URL (`gh api -X DELETE repos/<owner>/<repo>/issues/comments/<id>`, the id from `#issuecomment-<id>`) before you stop. Then say, after the report, the error's first line, the `gh --version` line, the URL of each part posted, and the scratchpad path of each crop file.
+
+**A re-run** posts a new PR comment, or adds to the pending review the findings that it does not state yet. Leave earlier crop comments as they are: their differences may still stand.

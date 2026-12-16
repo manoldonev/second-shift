@@ -188,7 +188,7 @@ def plans_dir(c: dict, co: Path) -> str:
     try:
         return json.loads((co / ".claude/second-shift.config.json").read_text())["paths"]["plansDir"]
     except (OSError, ValueError, KeyError, TypeError):
-        return "docs/plans"
+        return str(Path(c["record"]).parent) if c.get("record") else "docs/plans"
 
 
 def write_gh(c: dict, b: dict, ghdir: Path) -> None:
