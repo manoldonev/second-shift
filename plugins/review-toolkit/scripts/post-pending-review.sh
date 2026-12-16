@@ -4,21 +4,27 @@
 # Usage: post-pending-review.sh [--check] [--crops <dir>] [--skip <ids>] [--repo <owner/name>] [--worktree <dir>] <pr> <report>
 #
 # The report is in the lane verdict grammar: line 1 `verdict: approve|needs-work`, line 2 `reviewed: <full sha>`, and
-# `reviewed-by: second-shift review-lead` or the manual review's `reviewed-by: second-shift review` on line 3, or on
-# line 4 after a `reason:` line. Before any gh call the report
+# `reviewed-by: second-shift review-lead`, the manual review's `reviewed-by: second-shift review` or frame-compare's
+# `reviewed-by: second-shift frame-compare` on line 3, or on line 4 after a `reason:` line. Before any gh call the report
 # must pass dev-pipeline's verdict-check.sh in its no-record mode, found through plain-review-tools.sh; a report that
 # fails it, or a checker that cannot run, is refused and nothing is posted. The sha is the review's commit_id. It must
 # be the PR's head or one of its commits; when it is not the head, the review is still posted and the output says the
 # PR has moved on.
 # --check runs only these checks, before the offer, and posts nothing. With a pending review of the caller's on the
 # PR it also prints one line for each comment of that review: its path, its line and its text. For a manual review's
-# report it then names the findings that would get no comment, and says when a post adds nothing.
+# report and a frame-compare report it names the findings that would get no comment, and says when a post adds nothing.
 #
 # A pending review of the caller's already on the PR is added to, never submitted or deleted. Each inline finding
 # becomes a new comment of it. Then a review-lead report's body goes below the review's own text, after a `---` line. A
 # manual review's report leaves that text alone, because its verdict is on the PR, and each finding that got no
 # comment is printed instead; when none got one, the output says that nothing was added. A new comment has no commit field and lands on the PR's current diff, so when the PR has
 # moved on no comment is added. A finding whose comment GitHub refuses counts as not inline.
+#
+# A frame-compare report posts inline comments only, to a new or an existing pending review. The body of a new one is the
+# attribution line alone. Each finding that got no comment is printed, and its pictures are not uploaded; when none gets
+# one, no review is created. The comments, and a new review's commit_id, are on the PR's head. When the PR has moved on, a
+# finding's line is followed to its number on that head, and a line that a later commit changed, or whose file was
+# renamed, gets no comment.
 # --skip names, by id and separated by commas, the findings that the pending review already states: no comment, no
 # picture, and only the pointer line of a blocker in the text.
 #
@@ -74,9 +80,10 @@ SHA="${l2#reviewed: }"
 [ "$l2" != "$SHA" ] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "post-pending-review: line 2 of $REPORT is not 'reviewed: <full sha>'" >&2; exit 2; }
 case "$l3" in reason:*) by="$l4" HL=4 ;; *) by="$l3" HL=3 ;; esac
 case "$by" in
-  "reviewed-by: second-shift review-lead"*) MANUAL=0 ;;
-  "reviewed-by: second-shift review"|"reviewed-by: second-shift review ("*) MANUAL=1 ;;
-  *) echo "post-pending-review: $REPORT has no 'reviewed-by: second-shift review-lead' or 'reviewed-by: second-shift review' line on line 3, or on line 4 after a reason line" >&2; exit 2 ;;
+  "reviewed-by: second-shift review-lead"*) KIND=lead ;;
+  "reviewed-by: second-shift review"|"reviewed-by: second-shift review ("*) KIND=manual ;;
+  "reviewed-by: second-shift frame-compare"|"reviewed-by: second-shift frame-compare ("*) KIND=frame ;;
+  *) echo "post-pending-review: $REPORT has no 'reviewed-by: second-shift review-lead', 'reviewed-by: second-shift review' or 'reviewed-by: second-shift frame-compare' line on line 3, or on line 4 after a reason line" >&2; exit 2 ;;
 esac
 while IFS= read -r i; do
   [ -z "$i" ] || awk -v i="$i" '/^## / { on = /^## Findings/ } on && (index($0, "- [blocker] " i " ") == 1 || index($0, "- [note] " i " ") == 1) { f = 1 } END { exit !f }' "$REPORT" \
@@ -126,16 +133,30 @@ if [ -n "$pending" ]; then
 elif [ -n "${SKIP//,/}" ]; then die "--skip names findings that your pending review states, and you have no pending review on PR #$PR; nothing posted"
 fi
 
-inline=1 why=""
-git -C "$WT" cat-file -e "$BASE^{commit}" 2>/dev/null \
-  || GIT_TERMINAL_PROMPT=0 git -C "$WT" fetch --quiet --no-tags origin "$BASE" >/dev/null 2>&1
-if [ -n "$PID" ] && [ "$SHA" != "$HEAD" ]; then inline=0 why="the PR has moved on, and a comment added to a pending review lands on the PR's current diff"
+inline=1 why="" off="not on a changed line"
+AT="$SHA"; [ "$KIND" != frame ] || AT="$HEAD" # the commit that the comments sit on
+: > "$T/hunks"; : > "$T/since"
+for c in "$BASE" "$AT"; do
+  [ "$c" != "$SHA" ] || continue
+  git -C "$WT" cat-file -e "$c^{commit}" 2>/dev/null \
+    || GIT_TERMINAL_PROMPT=0 git -C "$WT" fetch --quiet --no-tags origin "$c" >/dev/null 2>&1
+done
+if [ "$KIND" != frame ] && [ -n "$PID" ] && [ "$SHA" != "$HEAD" ]; then inline=0 why="the PR has moved on, and a comment added to a pending review lands on the PR's current diff"
 elif ! git -C "$WT" cat-file -e "$BASE^{commit}" 2>/dev/null; then inline=0 why="the PR's base commit $BASE could not be fetched"
 elif ! git -C "$WT" cat-file -e "$SHA^{commit}" 2>/dev/null; then inline=0 why="the reviewed commit $SHA is not in $WT"
-elif ! git -C "$WT" -c core.quotePath=false -c diff.interHunkContext=0 diff --no-color --no-ext-diff -M -U3 --src-prefix=a/ --dst-prefix=b/ "$BASE...$SHA" > "$T/diff" 2>/dev/null
-then inline=0 why="git diff $BASE...$SHA failed"
+elif ! git -C "$WT" cat-file -e "$AT^{commit}" 2>/dev/null; then inline=0 why="the PR's head $AT could not be fetched"
+elif ! git -C "$WT" -c core.quotePath=false -c diff.interHunkContext=0 diff --no-color --no-ext-diff -M -U3 --src-prefix=a/ --dst-prefix=b/ "$BASE...$AT" > "$T/diff" 2>/dev/null
+then inline=0 why="git diff $BASE...$AT failed"
+elif [ "$AT" != "$SHA" ]; then
+  off="not on a line of the PR's current diff that reads as it did at $SHA"
+  # shellcheck disable=SC2016  # an awk program, not shell
+  git -C "$WT" -c core.quotePath=false -c diff.interHunkContext=0 diff --no-color --no-ext-diff --no-renames -U0 --src-prefix=a/ --dst-prefix=b/ "$SHA" "$AT" 2>/dev/null \
+    | awk '/^\\/ { next } left > 0 { left--; next }
+      /^--- / { p = substr($0, 5); sub(/^a\//, "", p); next }
+      /^@@ / { n = split($2, o, ","); m = split($3, w, ","); oc = n > 1 ? o[2] + 0 : 1; nc = m > 1 ? w[2] + 0 : 1
+        print p "\t" substr(o[1], 2) "\t" oc "\t" nc; left = oc + nc }' > "$T/since" \
+    || { inline=0 why="git diff $SHA $AT failed"; }
 fi
-: > "$T/hunks"
 # shellcheck disable=SC2016  # an awk program, not shell
 [ "$inline" = 0 ] || awk '
   /^\+\+\+ / { p = substr($0, 5); sub(/\t$/, "", p); if (p == "/dev/null") p = ""; else sub(/^b\//, "", p); next }
@@ -144,7 +165,7 @@ fi
     if (c > 0) print p "\t" s "\t" s + c - 1 }' "$T/diff" > "$T/hunks"
 
 REFUSED="," EXTRA=0 ONLYIN=0
-[ "$MANUAL" = 0 ] || [ -z "$PID" ] || ONLYIN=1
+case "$KIND" in manual) [ -z "$PID" ] || ONLYIN=1 ;; frame) ONLYIN=1 ;; esac
 : > "$T/links"
 # render writes the body, the inline comments and the list of pictures they name. It runs again once the uploads have
 # links, and again when GitHub refused a comment.
@@ -222,6 +243,14 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
     if (length(t) > 160) { r = substr(t, 1, 160); for (p = 160; p > 0 && substr(r, p, 1) != " "; p--) ; if (p > 1) t = substr(r, 1, p - 1) "…" }
     return t
   }
+  # the number that line n of p has on the commit the comments sit on, or 0 when a later commit changed it
+  function now(p, n,   k, d) {
+    for (k = 1; k <= ns; k++) if (sp[k] == p) {
+      if (so[k] + sc[k] - (sc[k] > 0) < n) d += sn[k] - sc[k]
+      else if (sc[k] > 0 && so[k] <= n) return 0
+    }
+    return n + d
+  }
   function inhunk(p, n,   k) { for (k = 1; k <= nh; k++) if (hp[k] == p && hs[k] <= n && n <= he[k]) return 1; return 0 }
   function out(s) {
     if (fence(s)) { b[++nb] = s; infence = !infence }
@@ -254,6 +283,7 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
   BEGIN {
     DASH = " — "; DL = length(DASH)
     while ((getline l < (dir "/hunks")) > 0) { split(l, h, "\t"); nh++; hp[nh] = h[1]; hs[nh] = h[2] + 0; he[nh] = h[3] + 0 }
+    while ((getline l < (dir "/since")) > 0) { split(l, h, "\t"); ns++; sp[ns] = h[1]; so[ns] = h[2] + 0; sc[ns] = h[3] + 0; sn[ns] = h[4] + 0 }
     while ((getline l < (dir "/links")) > 0) { split(l, h, "\t"); if (h[1] == "ok") link[h[2]] = h[3]; else nolink[h[2]] = h[3] }
   }
   { sub(/\r$/, ""); raw[++n] = $0
@@ -277,7 +307,7 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
       if (index(skip, "," fid[k] ",")) { isin[k] = 1; site[k] = l; nskip++; if (fk[k] == "n") ninote++; continue }
       if (!onlyin) printf "%s", fp[k] > (dir "/pics")
       if (l == "" || !inline || index(refused, "," fid[k] ",")) continue
-      p = l; sub(/:[0-9]+$/, "", p); ln = substr(l, length(p) + 2) + 0
+      p = l; sub(/:[0-9]+$/, "", p); ln = now(p, substr(l, length(p) + 2) + 0)
       if (!inhunk(p, ln)) continue
       isin[k] = 1; site[k] = l; ni++; if (fk[k] == "n") ninote++
       f = dir "/c." k; t = tag(ft[k]); d = defect(ft[k])
@@ -312,6 +342,7 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
   }' "$REPORT")" || die "the report could not be read"
 read -r NIN NBODY OPEN <<<"$counts"
 left=""
+if [ "$KIND" = frame ]; then echo "Reviewed by ${by#reviewed-by: }." > "$T/body"; return; fi
 if [ -s "$T/machine" ]; then
   # GitHub refuses a review body over 65,536 characters; the margin covers JSON escaping and multibyte counts
   if [ "$OPEN" = 1 ]; then left="the body ends inside an open code fence"
@@ -345,13 +376,14 @@ if [ "$CHECK" = 1 ]; then
       | jq -r '.data.node.comments.nodes[] | "pending comment: \(.path):\(.line // .originalLine // "?") — \(.body | gsub("\\s+"; " "))"' 2>/dev/null)" \
       || die "the comments of your pending review $PNAME on PR #$PR could not be read; nothing posted"
   fi
-  echo "the report can be posted on PR #$PR at $SHA"
+  echo "the report can be posted on PR #$PR at $AT"
   [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and the report reviewed $SHA"
   adds="adds to it"
   [ "$ONLYIN" = 0 ] || [ "$NIN" -gt 0 ] || adds="adds nothing to it"
   [ -z "$PID" ] || echo "you already have a pending review on PR #$PR, and a post $adds: $PNAME"
+  [ "$KIND" != frame ] || [ -n "$PID" ] || [ "$NIN" -gt 0 ] || echo "a post creates no review, because no finding gets a comment"
   [ "$ONLYIN" = 0 ] || [ ! -s "$T/left" ] \
-    || echo "a post adds no comment for $(awk '/^- \[(blocker|note)\] / { printf "%s%s", s, $3; s = " " }' "$T/left"): ${why:-not on a changed line}"
+    || echo "a post adds no comment for $(awk '/^- \[(blocker|note)\] / { printf "%s%s", s, $3; s = " " }' "$T/left"): ${why:-$off}"
   [ -z "${stated:-}" ] || printf '%s\n' "$stated"
   exit 0
 fi
@@ -366,6 +398,7 @@ if [ -n "$CROPS" ]; then
   render
 fi
 failed() { [ -z "$pictures" ] || echo "$pictures"; die "$*"; }
+notadded() { [ ! -s "$T/left" ] || { echo "the findings that were not added:"; cat "$T/left"; }; }
 
 if [ -n "$PID" ]; then
   : > "$T/refusals"; added=""
@@ -380,7 +413,7 @@ if [ -n "$PID" ]; then
     fi
   done < "$T/index"
   [ "$REFUSED" = , ] || render
-  if [ "$MANUAL" = 0 ]; then
+  if [ "$KIND" = lead ]; then
     failtext() { cat "$T/refusals"; failed "the report's text was not added to your pending review $PNAME: $1. Comments added: ${added:-none}"; }
     # read again: the text can have changed since the checks, and an update of a submitted review would edit it in public
     now="$(mypending)" || failtext "its text could not be read"
@@ -394,29 +427,35 @@ if [ -n "$PID" ]; then
       || failtext "$(tr '\n' ' ' < "$T/err" | sed 's/ *$//')"
   fi
   did="added"
-  [ "$MANUAL" = 0 ] || [ -n "$added" ] || did="nothing was added"
+  [ "$KIND" = lead ] || [ -n "$added" ] || did="nothing was added"
   echo "$did to your pending review $PNAME on PR #$PR"
   [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and the report reviewed $SHA"
-  if [ "$MANUAL" = 0 ]; then echo "inline comments: $NIN; findings in the body only: $NBODY"
+  if [ "$KIND" = lead ]; then echo "inline comments: $NIN; findings in the body only: $NBODY"
   else echo "inline comments: $NIN; findings not added: $NBODY"
   fi
   [ "$inline" = 1 ] || echo "no inline comments: $why"
   cat "$T/refusals"
   [ -z "${SKIP//,/}" ] || echo "skipped, the pending review already states them: $(tr ',' ' ' <<<"$SKIP" | sed 's/^ *//; s/ *$//')"
   [ -z "$pictures" ] || echo "$pictures"
-  if [ "$MANUAL" = 0 ]; then [ -z "$left" ] || echo "the hidden plain-vs-lane line was left out: $left"
-  elif [ -s "$T/left" ]; then echo "the findings that were not added:"; cat "$T/left"
+  if [ "$KIND" = lead ]; then [ -z "$left" ] || echo "the hidden plain-vs-lane line was left out: $left"
+  else notadded
   fi
   echo "it is visible only to you until you submit it in the GitHub UI"
   exit 0
 fi
 
+if [ "$KIND" = frame ] && [ "$NIN" = 0 ]; then
+  echo "no pending review was created on PR #$PR: no finding gets a comment"
+  [ "$inline" = 1 ] || echo "no inline comments: $why"
+  notadded
+  exit 0
+fi
 : > "$T/comments"
 while IFS=$'\t' read -r p n f _; do
   [ -n "$p" ] || continue
   jq -nc --arg p "$p" --argjson n "$n" --rawfile b "$f" '{path: $p, line: $n, side: "RIGHT", body: $b}' >> "$T/comments" || die "an inline comment could not be built"
 done < "$T/index"
-jq -n --arg sha "$SHA" --rawfile body "$T/body" --slurpfile c "$T/comments" \
+jq -n --arg sha "$AT" --rawfile body "$T/body" --slurpfile c "$T/comments" \
   '{commit_id: $sha, body: ($body | rtrimstr("\n"))} + (if ($c | length) > 0 then {comments: $c} else {} end)' > "$T/payload" \
   || die "the review could not be built"
 
@@ -424,10 +463,16 @@ if ! resp="$(gh api --method POST "repos/$REPO/pulls/$PR/reviews" --input "$T/pa
   failed "the pending review was not created — $(tr '\n' ' ' < "$T/err" | sed 's/ *$//')"
 fi
 id="$(jq -r '.id // empty' <<<"$resp" 2>/dev/null)"; url="$(jq -r '.html_url // empty' <<<"$resp" 2>/dev/null)"
-echo "posted pending review ${id:-?} on PR #$PR at $SHA${url:+: $url}"
-[ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and this review sits on $SHA"
-echo "inline comments: $NIN; findings in the body only: $NBODY"
+echo "posted pending review ${id:-?} on PR #$PR at $AT${url:+: $url}"
+if [ "$KIND" = frame ]; then
+  [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and the report reviewed $SHA"
+  echo "inline comments: $NIN; findings not added: $NBODY"
+else
+  [ "$SHA" = "$HEAD" ] || echo "the PR has moved on: its head is now $HEAD, and this review sits on $SHA"
+  echo "inline comments: $NIN; findings in the body only: $NBODY"
+fi
 [ "$inline" = 1 ] || echo "no inline comments: $why"
 [ -z "$pictures" ] || echo "$pictures"
+[ "$KIND" != frame ] || notadded
 [ -z "$left" ] || echo "the hidden plain-vs-lane line was left out: $left"
 echo "it is visible only to you until you submit it in the GitHub UI"

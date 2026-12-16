@@ -17,7 +17,8 @@
 # body below its unchanged text, and a manual review's report as comments alone; a finding whose comment is refused, or
 # a moved PR, goes to the text or, for a manual report, to the output; a manual report that adds nothing says so, in
 # --check and in the post; --check prints its comments; --skip leaves a finding out. With --crops each named picture is uploaded once, after the checks; a picture with no upload leaves its
-# reason and never stops the post. No write besides the uploads, the one create, or the comments and the text.
+# reason and never stops the post. A frame-compare report posts inline comments alone, on the PR's head: a new review's text
+# is the attribution line, and no review is created without a comment. No write besides the uploads, the one create, or the comments and the text.
 # The joined report comes from the real verdict-join.sh, and the checker is the real verdict-check.sh, each resolved the
 # way review-lead resolves them.
 #
@@ -333,6 +334,57 @@ setup badflags "$H1" "$BASE" "$H1"; mine "$OWN"
 run "$T/lead.md" --skip B1,B9; r1=$?; run "$T/lead.md" --crops "$T/absent"; r2=$?; run "$T/lead.md" --crops "$T/lead.md"; r3=$?
 [ "$r1$r2$r3" = 222 ] && [ ! -e "$S/calls" ] && ok "(p39) an unknown --skip id and a --crops value that is no directory are usage errors before any gh call" \
   || bad "(p39) rc=$r1 $r2 $r3 calls=$(cat "$S/calls" 2>/dev/null)"
+
+# a frame-compare report: H3 moves line 20 down by two lines and puts line 35 back to its base text
+{ printf '%s\n' new1 new2; lines a 20 36; } > "$G/src/a.ts"; git -C "$G" commit -qam moved; H3="$(git -C "$G" rev-parse HEAD)"
+printf '%s\n' 'verdict: needs-work' "reviewed: $H1" 'reviewed-by: second-shift frame-compare (v9)' '' '## Summary' '' 'Not mergeable yet.' 'Fix every finding.' '' \
+  '## Findings' '' '- [blocker] B1 [Design fidelity] src/a.ts:20 — The gap is 12 px, not 16 px. 12:34 at 375 px.' "  ![12:34 375 px frame](./$F1)" "  Compared at ${BT}$H1${BT}." \
+  '- [blocker] B2 [Design fidelity] src/a.ts:35 — The radius is 4 px, not 8 px. 12:34 at 375 px.' "  ![12:34 375 px page](./$P1)" \
+  '- [blocker] B3 [Design fidelity] src/b.ts:5 — The title uses the wrong token. 1:2 at 900 px.' "  ![1:2 900 px frame](./$F2)" '  Fix: use the title token' '' \
+  '## Notes' '' 'Frame comparison only.' > "$T/frame.md"
+B1BODY="$(printf '%s\n' '[Design fidelity] The gap is 12 px, not 16 px. 12:34 at 375 px.' "![12:34 375 px frame]($(link "$F1"))" "Compared at ${BT}$H1${BT}.")"
+
+setup frame "$H1" "$BASE" "$H1"; run "$T/frame.md" --crops "$C"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && [ "$(body)" = 'Reviewed by second-shift frame-compare (v9).' ] \
+  && jq -e --arg h "$H1" --arg b "$B1BODY" '.commit_id == $h and ([.comments[] | [.path, .line]] == [["src/a.ts", 20], ["src/a.ts", 35]]) and .comments[0].body == $b' "$S/payload.json" >/dev/null \
+  && ok "(p42) a frame-compare report creates a review whose text is the attribution line alone, with one inline comment for each finding on the diff" \
+  || bad "(p42) rc=$rc err=$(cat "$S/err") payload=$(cat "$S/payload.json" 2>/dev/null)"
+[ "$(sort "$S/uploads" 2>/dev/null | awk '{ print $1 }')" = "$(for f in "$F1" "$P1"; do enc "$f"; done | sort)" ] && grep -qxF 'inline comments: 2; findings not added: 1' "$S/out" \
+  && grep -qxF -- '- [blocker] B3 [Design fidelity] src/b.ts:5 — The title uses the wrong token. 1:2 at 900 px.' "$S/out" && grep -qxF '  Fix: use the title token' "$S/out" \
+  && ok "(p42) its finding off the diff is printed in full, and no picture is uploaded for it" || bad "(p42) out=$(cat "$S/out") uploads=$(uploads)"
+
+setup framepending "$H1" "$BASE" "$H1"; mine "$OWN"; echo 'src/a.ts:35' > "$S/nothread"; run "$T/frame.md" --crops "$C"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(creates)" = 0 ] && [ ! -e "$S/updates" ] && jq -se --arg b "$B1BODY" 'length == 1 and .[0].line == 20 and .[0].body == $b' "$S/threads" >/dev/null \
+  && grep -qxF "added to your pending review 55 $URL55 on PR #$PRN" "$S/out" && grep -qxF 'the comment for B2 was not added: GitHub returned no comment' "$S/out" \
+  && [ "$(awk '/^the findings that were not added:/ { on = 1 } on && /^- \[blocker\]/ { print $3 }' "$S/out" | tr '\n' ' ')" = 'B2 B3 ' ] && [ "$(uploads)" = "$(enc "$F1") $(enc "$P1") " ] \
+  && ok "(p43) a frame-compare report adds comments alone to a pending review, leaves its text unchanged, and prints each finding that got no comment" \
+  || bad "(p43) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") uploads=$(uploads)"
+
+setup framemovedpending "$H3" "$BASE" "$H1" "$H2" "$H3"; mine "$OWN"; run "$T/frame.md" --crops "$C"; rc=$?
+[ "$rc" -eq 0 ] && [ ! -e "$S/updates" ] && jq -se --arg b "$B1BODY" 'length == 1 and .[0].line == 22 and .[0].body == $b' "$S/threads" >/dev/null \
+  && [ "$(uploads)" = "$(enc "$F1") " ] && grep -qxF 'inline comments: 1; findings not added: 2' "$S/out" \
+  && grep -qxF "the PR has moved on: its head is now $H3, and the report reviewed $H1" "$S/out" \
+  && ok "(p44) on a PR that has moved on, a frame finding on an unchanged line goes to that line's place on the head, and one on a changed line gets no comment and no upload" \
+  || bad "(p44) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err") threads=$(cat "$S/threads" 2>/dev/null) uploads=$(uploads)"
+setup framemoved "$H3" "$BASE" "$H1" "$H2" "$H3"; run "$T/frame.md" --crops "$C"; rc=$?
+[ "$rc" -eq 0 ] && jq -e --arg h "$H3" '.commit_id == $h and [.comments[] | [.path, .line]] == [["src/a.ts", 22]]' "$S/payload.json" >/dev/null \
+  && grep -qxF "the PR has moved on: its head is now $H3, and the report reviewed $H1" "$S/out" \
+  && ok "(p44) a new review of a frame-compare report sits on the PR's head, with the line of that head" || bad "(p44) rc=$rc err=$(cat "$S/err") payload=$(cat "$S/payload.json" 2>/dev/null)"
+GONE=2222222222222222222222222222222222222222
+setup framenohead "$GONE" "$BASE" "$H1" "$GONE"; mine "$OWN"; run "$T/frame.md" --crops "$C"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(writes)" = 0 ] && grep -qxF "no inline comments: the PR's head $GONE could not be fetched" "$S/out" && grep -qxF 'inline comments: 0; findings not added: 3' "$S/out" \
+  && ok "(p44) with a head that cannot be fetched, a frame-compare report writes nothing and says why" || bad "(p44) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
+
+sed '/^- \[blocker\] B1 /,/^- \[blocker\] B3 /{/^- \[blocker\] B3 /!d;}' "$T/frame.md" > "$T/frame-off.md"
+setup framenone "$H1" "$BASE" "$H1"; run "$T/frame-off.md" --crops "$C"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(writes)" = 0 ] && grep -qxF "no pending review was created on PR #$PRN: no finding gets a comment" "$S/out" && grep -qxF '  Fix: use the title token' "$S/out" \
+  && ok "(p45) a frame-compare report with no finding on the diff creates no review, uploads nothing, and prints its findings" || bad "(p45) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
+setup framecheck "$H3" "$BASE" "$H1" "$H2" "$H3"; check "$T/frame.md" --crops "$C"; r1=$?; cp "$S/out" "$S/some.txt"
+check "$T/frame-off.md" --crops "$C"; r2=$?
+[ "$r1$r2" = 00 ] && [ "$(writes)" = 0 ] && grep -qxF "a post adds no comment for B2 B3: not on a line of the PR's current diff that reads as it did at $H1" "$S/some.txt" \
+  && ! grep -q 'creates no review' "$S/some.txt" && grep -qxF 'a post creates no review, because no finding gets a comment' "$S/out" \
+  && ok "(p46) --check of a frame-compare report names each finding that gets no comment, says when a post creates no review, and writes nothing" \
+  || bad "(p46) rc=$r1 $r2 some=$(cat "$S/some.txt") none=$(cat "$S/out") err=$(cat "$S/err")"
 
 setup fail "$H1" "$BASE" "$H1"; echo 'gh: Validation Failed (HTTP 422)' > "$S/create-fail"
 GH="$T/bin/gh-bot.sh" run "$T/joined.md"; rc=$?
