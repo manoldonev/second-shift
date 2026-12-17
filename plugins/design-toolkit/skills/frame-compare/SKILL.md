@@ -1,13 +1,13 @@
 ---
 name: frame-compare
-description: 'Compare each Figma frame that a ticket or PR links with the code and the running page, at a mobile, a tablet and a desktop width and at the frame''s own width, with each node scrolled into view and its controls hovered and focused. For each frame node it reads the expected component and token through the catalog and token tables, the component and token the code uses, and the computed style on the page through Claude in Chrome, then reports the differences and crop pairs in the chat. Then it asks where to post the crop pairs of its findings: a PR comment, the operator''s pending review, or nowhere. Interactive only, against a server the operator started. Use on "compare with the frames", "check the design", or /design-toolkit:frame-compare <PR or ticket> [frame URL ...] [start URL] [free text].'
+description: 'Compare each Figma frame that a ticket or PR links with the code and the running page, at a mobile, a tablet and a desktop width and at the frame''s own width, with each node scrolled into view and its controls hovered and focused. For each frame node it reads the expected component and token through the catalog and token tables, the component and token the code uses, and the computed style on the page, then reports the differences and crop pairs in the chat. Then it asks where to post the crop pairs of its findings: a PR comment, the operator''s pending review, or nowhere. It reads the page through Claude in Chrome, or through a headless browser that the caller names, and starts no server. Use on "compare with the frames", "check the design", or /design-toolkit:frame-compare <PR or ticket> [frame URL ...] [start URL] [free text].'
 ---
 
 # Frame compare — Figma frames against the code and the running page
 
-The goal is to find each place where the PR's screens differ from their Figma frames, and to name the token or component that differs. The session does the comparison itself, in an interactive session, against a server the operator already runs.
+The goal is to find each place where the PR's screens differ from their Figma frames, and to name the token or component that differs. The session does the comparison itself, against a server that already runs. The operator runs it, or the caller started it (see "Facts a caller gives").
 
-This skill reads, navigates and captures, and lays an iframe of the page over the page it reads (section 4). It edits no repo file, starts and stops no server, runs no render command, and posts nothing except the crops of section 7, to the place that the operator chooses.
+This skill reads, navigates and captures, and in Claude in Chrome it lays an iframe of the page over the page it reads (section 4). It edits no repo file, starts and stops no server, runs no render command, and posts nothing except the crops of section 7, to the place that the operator chooses.
 
 ## Input
 
@@ -28,6 +28,8 @@ The credential rule (next section) binds the whole run, the report included.
 
 ## The PR preflight
 
+When the caller gives the PR head SHA and the worktree, skip this section (see "Facts a caller gives").
+
 Load review-toolkit's `pr-preflight` skill with the Skill tool (`review-toolkit:pr-preflight`). Shakedown loads the same skill, so both run one preflight. It is not shakedown and starts none of shakedown's hooks, which would block the page scripts this skill runs.
 
 **Without review-toolkit.** When the Skill tool finds no `review-toolkit:pr-preflight` (review-toolkit is not installed, or is a version without it), run the short preflight below instead and say so in the report. Where this skill names a step of the PR preflight, the item of the same number stands in for it, and steps 4 and 5 have none.
@@ -40,9 +42,76 @@ Load review-toolkit's `pr-preflight` skill with the Skill tool (`review-toolkit:
 
 **Order.** Run section 3's preflight steps first. Sections 1 and 2 then read each file in the version section 3 chose.
 
+## Facts a caller gives
+
+A caller's prompt can give the facts below. Use each given fact, and skip the step that finds it. A fact that is not given follows the rule of its section, as in a run with no caller. Where this section and a later section differ on a given fact, this section decides.
+
+| Fact | What it replaces | When it is not given |
+| --- | --- | --- |
+| The browser server's name | the browser question of section 1 | that question; code-only in a session that cannot ask |
+| The PR head SHA | `headRefOid` | the PR preflight |
+| The base branch | `baseRefOid`: read `origin/<base>` in its place | the PR preflight, or `gh pr view <PR> --json baseRefName` when the preflight is skipped |
+| The worktree path | `<checkout>` | the PR preflight |
+| The decision record's path | the search for the record in section 2. Read it at the head | that search |
+| The ticket text that the caller already read | the search for the ticket, and its read, in section 2 | that search and read |
+| The base URL of each server that the caller started | the search for the page's server | the PR preflight, or code-only with `no page URL` when the preflight is skipped |
+| The scratch dir | the session scratchpad | the session scratchpad |
+
+In a session that cannot ask, each step that asks the operator takes the branch that it names for such a session.
+
+**With the head SHA and the worktree, no preflight runs.** Load no `review-toolkit:pr-preflight`, and do not run the short preflight. With only one of the two, the preflight runs. When it is skipped:
+
+- Run each read as one command, with no pipe. Where a later section pipes a read into `jq`, run the read alone and take the value from its output.
+- The PR's file list is `git -C <worktree> diff --name-only --no-renames origin/<base>...<head>`.
+- When that list holds `qa-context.md` or a file it points at, read the base branch's version (`git -C <worktree> show origin/<base>:<path>`), and name the change it did not use. Else read it at the head.
+- The credential rule for a run without review-toolkit applies.
+- The SHA tested is `git -C <worktree> rev-parse HEAD`. When it is not the head SHA, compare from code, labeled code-only. Section 3's second read of the SHA and its rule for uncommitted edits stand.
+
+**The page URL.** Do this when the preflight is skipped. A start URL in the invocation comes first. Else:
+
+1. From the `## Targets` of `qa-context.md`, pick the frontend target that draws the frame's screen. From the servers that the caller started, pick the one that serves that app. Judge by the names, the URLs and the `start` commands of `design.liveRender.servers` in the config file.
+2. Replace the target's origin with the server's. With no `qa-context.md`, or no such target in it, start at the server's base URL, and reach the screen by the decision record's route or by navigation clicks.
+3. Fill a value that is missing in the path from a literal value in `## Test data`, or from the record's route. When it is still missing, open the path before it and reach the screen by navigation clicks. Never read an `.env` file.
+4. Open the page and check that it is the frame's screen.
+
+When no started server fits, or the screen is not reached, compare the frames from code, labeled code-only, with the reason `no page URL`. A login page and a page without its data have their own reasons (below). Never open the URL that the target declares: it can be the operator's own server.
+
+**The served code.** When the preflight is skipped, check once for each app that the page serves the PR's code. From the page, fetch a file that the PR changed, from the URL where the page loads it (`performance.getEntriesByType('resource')` lists those URLs), and find a line that the PR added. A dev server can rewrite a file's syntax, so look for a part that it keeps, such as a string.
+
+- The file is there without the PR's lines: the page serves other code. Compare from code, labeled code-only, with that reason.
+- The check cannot be made, for example because the page loads a built bundle: go on, and say so in the report.
+
+**A page that does not show the app.** With a browser server or a started server from the caller, never compare such a page with a frame. Compare the code side, labeled code-only. The page side of each node is:
+
+- `not compared: login page served`, when a login page comes in place of the app.
+- `not compared: page did not load its data`, when a request failed and the page does not show the frame's state.
+
+**The browser.** The server that the caller names is a Playwright MCP server, and its tools are `mcp__<name>__browser_*`. Do not ask the browser question, and do not use Claude in Chrome. When these tools are not there, also after a ToolSearch for them, compare from code, labeled code-only, with the reason `no tools of browser server <name>`. The rules of section 4 for widths, scroll, state, hover, focus, overflow and overlap stand, with these tools:
+
+- **Widths.** There is no overlay. Set each width with `browser_resize`, and keep the height that the browser had before. Then check that `document.documentElement.clientWidth` is the width. When it is not, the overlay's rule for a width that is not reached applies. Where section 4 reads the iframe's document and window, read the page's own.
+- **Values.** One `browser_evaluate` for each width reads all nodes. For each node in turn it scrolls, waits, runs the `elementFromPoint` test and reads the values. It also makes the overflow and overlap checks.
+- **Focus.** Read it before any hover, so that the pointer is on no control. One `browser_evaluate` reads all controls. For each control in turn it reads the default rendering, calls `el.focus({focusVisible: true})`, waits for the transitions, checks the focus and reads the values. It then removes the focus and waits again. Only for a control whose check fails, focus the previous focusable element, press Tab with `browser_press_key`, and read again.
+- **Hover.** For each control, one `browser_hover` and one `browser_evaluate`, which checks `:hover`, waits for the transitions and reads the values. `browser_hover` takes an element, not coordinates. The pointer leaves a control when you hover another element.
+
+**Pictures.** With a browser server that the caller names, cut no crop file, and skip section 5. The crop cells of the report read `no crop: headless browser`, and a finding has no picture line.
+
+- **The frame's values** come from the Figma tools of section 4, `get_design_context` and `get_variable_defs` included. Call `get_metadata` on frame nodes only, never on a page: when a node's parent is the page, leave the parent out.
+- **The frame's picture** comes inline from `get_screenshot` with `enableBase64Response: true`. Do not fetch its URL.
+- **The page's picture.** Take one `browser_take_screenshot` for each frame, at the frame's own width, with no file name, so that it comes back inline. Compare it by eye with the frame's picture, to find a missing or an extra element. Confirm each one in the code or on the page before it becomes a row.
+- **A screenshot with a file name** gets an absolute path under the scratch dir that the caller names. The server refuses a path outside its own output dir.
+
+**The call limit.** With a browser server that the caller names, make at most 150 browser and Figma calls in total, and count them. Compare each frame at its own width first, then the other widths, then hover and focus. At the limit, stop the calls. What is left is `not compared: review budget`. Finished results stay.
+
+**Prior art in sibling repos.** With a worktree that the caller gives, section 4's rule for prior art changes in two points:
+
+- **The checkout.** Use the one that the `start` command of a `design.liveRender.servers` entry names. Else use a directory beside the main checkout whose remote is the repo that `## Sources` names. The main checkout is the first entry of `git -C <worktree> worktree list`. With neither, the PR's own repo decides, and the report says so.
+- **The default branch.** Read its name with `git -C <checkout> ls-remote --symref <matching remote> HEAD`, not with `gh api`. When that fails, read `<matching remote>/HEAD` as the checkout has it, and say so.
+
+**The report.** Item 2 of section 6 names the facts that the caller gave and says that no preflight ran. Item 3 says how the served code was checked. Item 4 says that the browser's resize set the widths.
+
 ## When a review loads this skill
 
-A review loads this skill to compare the frames in its own session: review-toolkit's `review-lead`, the pipeline's manual review, and the pipeline's lane review when it runs the comparison. Every review follows this section. The caller says when the comparison runs, which screens it covers, and what a missing comparison does to its verdict. Sections 1 to 6 run as written, with the PR and the frame URLs that the caller passes. Where this skill stops or compares nothing, the comparison ends there and the review goes on.
+A review loads this skill to compare the frames in its own session: review-toolkit's `review-lead`, the pipeline's manual review, and the pipeline's lane review when it runs the comparison. Every review follows this section. The caller says when the comparison runs, which screens it covers, and what a missing comparison does to its verdict. Sections 1 to 6 run as written, with the PR, the frame URLs and the facts ("Facts a caller gives") that the caller passes. Where this skill stops or compares nothing, the comparison ends there and the review goes on.
 
 **A caller that may not read the PR's account yet.** A caller can say that it may not read the PR body and the PR's comments yet. Until it may, leave them out everywhere: the preflight's step 1 runs without `body` and without its search for a sibling PR, the ticket is the one the caller names, and section 2 reads the ticket, its comments and the record only. A difference then counts as accepted only when the record says so. When the caller may read them, read both and do the sibling search. Then mark the differences they accept, and compare each frame that only the PR links.
 
@@ -96,7 +165,7 @@ Report "not reviewed" in three cases only, and then compare nothing:
 
 **The seat.** Call `whoami` first, before any other Figma call, and report the plan and the seat type. With a View seat, report the line above and name the seat a comparison needs: Dev or Full. A View seat has too few calls a month for a comparison, so spend none. When no `whoami` tool exists (the Figma desktop server has none), go ahead without a seat check and say so.
 
-**The browser.** Claude in Chrome is the one browser channel, for computed-style reads and for element crops. Before the first navigation, list the connected browsers and ask the operator once which one is in front of them. No tool reports which machine a browser runs on. Without a confirmed local browser, the page side is not read: compare from code, labeled code-only.
+**The browser.** When the caller names a browser server, "Facts a caller gives" replaces this paragraph. Else Claude in Chrome is the one browser channel, for computed-style reads and for element crops. Before the first navigation, list the connected browsers and ask the operator once which one is in front of them. No tool reports which machine a browser runs on. Without a confirmed local browser, the page side is not read: compare from code, labeled code-only.
 
 ## 2. Frame inventory
 
@@ -115,7 +184,7 @@ A frame's empty state and its filled state are often separate frames. Initial va
 
 ## 3. The head check
 
-Run the PR preflight's steps 1 to 5. Then record the SHA tested, and read it again before the report. This skill has no `Start?` plan. It boots nothing.
+Run the PR preflight's steps 1 to 5, unless the caller's facts skip it. Then record the SHA tested, and read it again before the report. This skill has no `Start?` plan. It boots nothing.
 
 **The code is read at the PR head.** Every read of the code and the decision record comes from `headRefOid` of the preflight's step 1, never from the working tree. The config file and the token tables follow the next paragraph. Code-only mode included: there the checkout may be on another branch, or no checkout was picked at all. Use a checkout of the PR's repo, the picked one when there is one. When `git -C <checkout> cat-file -e <headRefOid>^{commit}` fails, fetch it from the remote that the preflight's step 2 matched: `git -C <checkout> fetch <remote> <headRefOid>`, or `pull/<number>/head` on GitHub. Then read with `git -C <checkout> show <headRefOid>:<path>`, `git -C <checkout> grep <pattern> <headRefOid>` and `git -C <checkout> ls-tree -r --name-only <headRefOid>`. When the head cannot be fetched, quote the error, compare nothing from code, and label each node `not compared: PR head not available`. Installed library builds under `node_modules` are read from disk; when the installed version differs from the one the lockfile names at the head, read the library's source at the head's version tag, and say so.
 
@@ -143,7 +212,7 @@ Work screen by screen. Frames that map to the same page URL, or that the free te
 
 **The code.** Find the component and the token the PR head's code uses for the node, read at `headRefOid` (section 3). When the code relies on a library default, read the default from the installed build; when nothing is installed, from the library's source at the version tag. Say which.
 
-**The page.** Read computed styles with page JavaScript through Claude in Chrome (`getComputedStyle`, `getBoundingClientRect`). When the page sits in shadow roots, walk through each `shadowRoot`. The browser's network tool does not see requests inside them; `performance.getEntriesByType('resource')` does. At each width, every page read and every input runs inside that width's iframe (see "The overlay" below): `iframe.contentDocument`, `iframe.contentWindow.getComputedStyle`.
+**The page.** This is the method for Claude in Chrome. With a browser server that the caller names, "Facts a caller gives" says what changes. Read computed styles with page JavaScript through Claude in Chrome (`getComputedStyle`, `getBoundingClientRect`). When the page sits in shadow roots, walk through each `shadowRoot`. The browser's network tool does not see requests inside them; `performance.getEntriesByType('resource')` does. At each width, every page read and every input runs inside that width's iframe (see "The overlay" below): `iframe.contentDocument`, `iframe.contentWindow.getComputedStyle`.
 
 - **Widths.** Each screen renders at a mobile, a tablet and a desktop width, and at the width of each of its frames. Mobile is 375 px. Tablet and desktop are the lower edges of the breakpoints that the repo's theme names as tablet and desktop, read at `headRefOid` (section 3): MUI's `breakpoints.values` (`sm` 600 and `md` 900 under MUI's defaults), Tailwind's `screens`, or `@media (min-width: …)` rules. Under MUI, tablet is `sm` and desktop is `md`. Under any other set, tablet is the edge nearest 768, the lower one on a tie, and desktop is the next edge above it, else 1280. With no breakpoint found, tablet is 768 and desktop is 1280. A frame's width is the width of the top-level frame that holds the node, the screen the designer drew. A frame that draws only part of a page, such as a dialog or a card, is not a screen: it belongs to the desktop class, its full comparison and its state reads run at the desktop width, and the report says so. A width below the tablet edge is mobile, a width below the desktop edge is tablet, and any other width is desktop. A width typed in the free text replaces the width of its class, and each frame's width still renders. Two equal widths render once, with both labels. The report names each class, its width and where the width came from.
 - **What each width is compared against.** A width compares with the screen's frame of its class that draws the state the width renders, when the screen has one, and gets the full comparison. When that frame's width differs from the rendered width, a size, position, gap or wrap that stretches with the viewport is `not compared: window <w> px, frame <f> px`. A width with no frame of its class for that state compares only the values that do not depend on the width (color, type, radius, border, the component used), against the screen's nearest frame by width that draws the same state. Each size, position, gap and wrap there is `not compared: no frame at <w>`. Judge how the screen should look at that width as well. Every finding at such a width has the result `judgment` and names the frame it was judged against. The overflow check is not a comparison with a frame, so it keeps its own result, `layout defect`, at every width. The `:focus-visible` rule runs only where hover and focus are read (see "Hover and focus"), with its own result, `accessibility`.
@@ -210,6 +279,8 @@ A `follows default` or `follows prior art` row is **held back**: it stays in the
 **The Figma call limit.** On a Figma rate-limit error, make no more Figma calls. Each frame not yet compared is `not compared: Figma call limit reached`. Frames already compared keep their results. Do not retry.
 
 ## 5. Crop pairs
+
+Skip this section when the caller names a browser server.
 
 Each compared node gets a pair at each width, and each reached state of a control gets one: the frame and the rendered element. Write both to the session scratchpad, as `<node id>-<width>[-<state>-<n>]-frame.png` and `<node id>-<width>[-<state>-<n>]-page.png`, where `<n>` is the control's place in document order among the controls of the node's subtree, from 1, so two controls of one node never share a name. For example `12:34-375-frame.png` and `12:34-1440-hover-2-page.png`. At a width with no frame of its class, the frame side is the frame the width was compared against.
 
