@@ -4,6 +4,95 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.12.0
+
+### `design-toolkit` 9.4.0 → 9.5.0
+
+- **feat(design-toolkit,second-shift): frame-compare runs unattended through a headless browser** (#1526)
+  frame-compare accepts facts from its caller, such as the PR head, the
+  worktree, the started servers and a headless Playwright MCP browser. With them
+  it compares Figma frames in a session that cannot ask. Without them it works
+  as before.
+  Migration: none.
+- **feat(design-toolkit,dev-pipeline,review-toolkit): frame-compare's result labels need evidence, and its widths and overflow check are fixed** (#1529)
+  frame-compare needs evidence before it holds a row back as follows
+  default, follows prior art, accepted or brand theme, quotes the source of
+  each width, and runs one overflow script at every width and at the tablet
+  and desktop breakpoint edges. Review verdicts list held-back rows as
+  `- held back: ` lines that the Notes word limit does not count.
+  Migration: none.
+  frame-compare's overflow script reports only the outermost
+  element that passes a clipping ancestor on an axis; the elements under
+  it are counted on that row, and its px is the largest of them.
+  Migration: none.
+  frame-compare no longer holds back a token-bound library
+  default as `follows prior art` when comparable components share it.
+  Migration: none.
+  frame-compare's overflow check no longer reports a false layout
+  defect for a fixed or absolute element that its wrapper does not clip.
+  Migration: none.
+  frame-compare's overflow script merges every element that
+  passes one clipping container on one axis into a single row, which
+  names the element with the largest overflow and counts the others.
+  Migration: none.
+
+### `dev-pipeline` 19.6.0 → 19.7.0
+
+- **feat(design-toolkit,dev-pipeline,review-toolkit): frame-compare's result labels need evidence, and its widths and overflow check are fixed** (#1529)
+  frame-compare needs evidence before it holds a row back as follows
+  default, follows prior art, accepted or brand theme, quotes the source of
+  each width, and runs one overflow script at every width and at the tablet
+  and desktop breakpoint edges. Review verdicts list held-back rows as
+  `- held back: ` lines that the Notes word limit does not count.
+  Migration: none.
+  frame-compare's overflow script reports only the outermost
+  element that passes a clipping ancestor on an axis; the elements under
+  it are counted on that row, and its px is the largest of them.
+  Migration: none.
+  frame-compare no longer holds back a token-bound library
+  default as `follows prior art` when comparable components share it.
+  Migration: none.
+  frame-compare's overflow check no longer reports a false layout
+  defect for a fixed or absolute element that its wrapper does not clip.
+  Migration: none.
+  frame-compare's overflow script merges every element that
+  passes one clipping container on one axis into a single row, which
+  names the element with the largest overflow and counts the others.
+  Migration: none.
+
+### `review-toolkit` 12.11.0 → 12.12.0
+
+- **feat(design-toolkit,dev-pipeline,review-toolkit): frame-compare's result labels need evidence, and its widths and overflow check are fixed** (#1529)
+  frame-compare needs evidence before it holds a row back as follows
+  default, follows prior art, accepted or brand theme, quotes the source of
+  each width, and runs one overflow script at every width and at the tablet
+  and desktop breakpoint edges. Review verdicts list held-back rows as
+  `- held back: ` lines that the Notes word limit does not count.
+  Migration: none.
+  frame-compare's overflow script reports only the outermost
+  element that passes a clipping ancestor on an axis; the elements under
+  it are counted on that row, and its px is the largest of them.
+  Migration: none.
+  frame-compare no longer holds back a token-bound library
+  default as `follows prior art` when comparable components share it.
+  Migration: none.
+  frame-compare's overflow check no longer reports a false layout
+  defect for a fixed or absolute element that its wrapper does not clip.
+  Migration: none.
+  frame-compare's overflow script merges every element that
+  passes one clipping container on one axis into a single row, which
+  names the element with the largest overflow and counts the others.
+  Migration: none.
+
+### `second-shift` 14.7.0 → 14.8.0
+
+- **feat(design-toolkit,second-shift): frame-compare runs unattended through a headless browser** (#1526)
+  frame-compare accepts facts from its caller, such as the PR head, the
+  worktree, the started servers and a headless Playwright MCP browser. With them
+  it compares Figma frames in a session that cannot ask. Without them it works
+  as before.
+  Migration: none.
+
 ## v19.11.0
 
 ### `design-toolkit` 9.3.0 → 9.4.0
