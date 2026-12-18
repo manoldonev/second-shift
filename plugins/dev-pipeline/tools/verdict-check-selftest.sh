@@ -6,7 +6,7 @@
 # [blocker]; a needs-work with any of the four line-3 reasons passes; a `## Decision record rows` section fails, so an
 # old verdict with a rows table fails a re-check; a review-lead section of the old report or an approve with a finding
 # fails; a Summary over 8 lines, Notes of 150 words, a note over 4 lines and the none contributions line fail, and each
-# limit passes; later-round notes and the departed, decided and dropped lines are not counted in the Notes words, and
+# limit passes; later-round notes and the departed, decided, dropped and held-back lines are not counted in the Notes words, and
 # the same words as prose are. An empty Findings beside resolved lines says `None open. <n> resolved`; both counts must
 # equal the resolved lines, which sit in a fold and are not counted in the Notes words. Every failed rule is printed,
 # not only the first. Any argument count but one is usage, and an unreadable body is exit 2. The run.sh wiring is a
@@ -163,6 +163,11 @@ check notes-judged "$(body approve 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"$D
 passes "(l4) the departed and dropped lines are not counted either"
 check notes-judged-prose "$(body approve 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"${DEPARTED#- departed: }"$'\n'"${DROPPED#- dropped: }"
 fails_with "(l4) the departed and dropped words as prose are counted" "Notes of 150 words or more"
+HELD="$(printf -- '- held back: 12:34 at %s px — padding 24 px in the frame, 16 px at the head — %s— follows default, node_modules/@mui/material/Card/Card.js:20\n' 375 "$(words 20)" 900 "$(words 20)" 1440 "$(words 20)")"
+check notes-held "$(body approve 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"$HELD"
+passes "(l5) a Design frames topic that held-back lines take past 150 words passes: those lines are not counted"
+check notes-held-prose "$(body approve 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"${HELD//- held back: /}"
+fails_with "(l5) the same held-back words as prose are counted" "Notes of 150 words or more"
 
 # ---- a later review lists the findings it saw resolved, in a fold in ## Notes ----
 RL1="- resolved: src/a.ts:3 — the retry loops forever — fixed"

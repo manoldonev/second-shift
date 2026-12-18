@@ -854,8 +854,8 @@ In `## Notes`:
 - Put the knowledge-base block last.
 - Do not write a sub-heading that has nothing under it.
 - Leave out a topic that changed no finding.
-- Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the departed, decided and dropped lines, the resolved lines and the two lines of their fold.
-A limit never removes a finding, a departed, decided or dropped line, or a knowledge-base proposal. If they do not fit, shorten the wording.
+- Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the departed, decided, dropped and held-back lines, the resolved lines and the two lines of their fold.
+A limit never removes a finding, a departed, decided, dropped or held-back line, or a knowledge-base proposal. If they do not fit, shorten the wording.
 <!-- LOCKSTEP-END verdict-style -->
 
 <!-- LOCKSTEP-BEGIN kb-contributions -->
