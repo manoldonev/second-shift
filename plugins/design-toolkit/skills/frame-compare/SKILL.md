@@ -237,7 +237,7 @@ Work screen by screen. Frames that map to the same page URL, or that the free te
   - **Excluded:** text that `text-overflow: ellipsis` cuts, the content of an `overflow: auto` or `scroll` container on that axis only, and visually hidden elements (`display: none`, `visibility: hidden`, `opacity: 0`, or a box clipped to 1 px or less, such as an `sr-only` class).
   - **Per axis.** A wrapper with only `overflow-x: hidden` computes `overflow-y: auto`: content past it on x is still an overflow, and only content past it on y is excluded.
   - Each one is a `layout defect` row: the width, the element, its ancestor or sibling, and by how many px.
-  - **One row per clip.** An element inside one that already passes the same ancestor on the same axis gets no row of its own. The outermost element's row counts the elements under it, and its px is the largest of them.
+  - **One row per clip.** All elements that pass one ancestor on one axis give one row. It names the element that passes it the most, its px is that largest overflow, and `under` counts the other elements that pass it.
 - **A display that does not paint.** When a capture times out, the screen is locked or asleep: JavaScript still runs, but transitions stop, so a value read after a state change is the start value. Stop reading state-dependent values, wake the display (`caffeinate -u`), and read them again.
 
 **The overflow script.** Paste it unchanged, then call it: `overflowCheck(iframe.contentWindow, roots)` in Claude in Chrome, `overflowCheck(window, roots)` headless. `roots` is the list of elements that the frames' top nodes map to. It returns the layout width, the viewport height and the defect rows.
@@ -311,16 +311,14 @@ function overflowCheck(win, roots) {
       }
     }
   }
-  const outer = [];
+  const clips = [];
   for (const p of passes) {
-    let top = null;
-    for (let u = p.el.parentElement; u && u !== p.a; u = u.parentElement) {
-      const q = passes.find(o => o.el === u && o.a === p.a && o.axis === p.axis);
-      if (q) top = q;
-    }
-    if (top) { top.under++; top.px = Math.max(top.px, p.px); } else outer.push(p);
+    const top = clips.find(o => o.a === p.a && o.axis === p.axis);
+    if (!top) { clips.push(p); continue; }
+    top.under++;
+    if (p.px > top.px) { top.el = p.el; top.px = p.px; }
   }
-  for (const p of outer) rows.push({ kind: 'overflow', axis: p.axis, element: label(p.el), other: label(p.a), px: p.px, under: p.under });
+  for (const p of clips) rows.push({ kind: 'overflow', axis: p.axis, element: label(p.el), other: label(p.a), px: p.px, under: p.under });
   return { layout: doc.documentElement.clientWidth, height: win.innerHeight, rows };
 }
 ```
