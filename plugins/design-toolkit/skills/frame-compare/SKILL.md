@@ -232,7 +232,7 @@ Work screen by screen. Frames that map to the same page URL, or that the free te
   - **Compare.** Read the node's properties and the properties of the `:focus-visible` rule below. Where a linked frame of the inventory (section 2) draws the state, compare with it, as for a node. Fetch no component-set variant: it spends Figma calls. Where no linked frame draws the state, report the rendered values.
   - **The `:focus-visible` rule.** A control is an `accessibility` finding when none of these changes between its default rendering and its `:focus-visible` rendering: outline style, outline width, outline color, box-shadow, border color and background color. A box-shadow ring counts as a change. Read the changes on the control and on the element that holds it and that element's other children, since a field's focus border is often drawn by a sibling. When the only change between the two renderings is one this list does not hold, such as a focus ripple, the control is still an `accessibility` finding, and its row names that change. A control whose focus was not reached is not judged.
 - **Overflow and overlap.** At every rendered width, the edge widths included, run the overflow script below, as written, over each compared frame's DOM subtree. Claude in Chrome runs it with `javascript_tool` on the iframe's window, and a caller's headless browser with `browser_evaluate` on the page's window. Its result per width, and per state at an edge width, is `overflow: none` or the layout defect rows. A width whose check did not run is `not compared: overflow check (<why>)`, never a match. At a width that is not reached (the overlay, the window or `browser_resize` leaves another layout width), the result is `not compared: overflow check (width not reached: layout <l> px)`, never a match and never a defect. The script checks every element:
-  - **Overflow:** an element whose box passes the padding box of an ancestor whose computed `overflow-x` or `overflow-y` is `hidden` or `clip`, on that axis.
+  - **Overflow:** an element whose box passes the padding box of an ancestor whose computed `overflow-x` or `overflow-y` is `hidden` or `clip`, on that axis. Only an ancestor on the element's containing-block chain clips it: a `position: fixed` element skips every ancestor below the nearest one with a `transform`, `perspective`, `filter`, `backdrop-filter`, `contain` or `will-change` that holds fixed elements, or every ancestor when none has one. A `position: absolute` element skips every ancestor below the nearest one that is positioned or holds fixed elements.
   - **Overlap:** two sibling elements in one row of a flex container (`flex-direction` `row` or `row-reverse`) or of a grid, whose boxes intersect. A child with `position: absolute` or `fixed` is not a row item.
   - **Excluded:** text that `text-overflow: ellipsis` cuts, the content of an `overflow: auto` or `scroll` container on that axis only, and visually hidden elements (`display: none`, `visibility: hidden`, `opacity: 0`, or a box clipped to 1 px or less, such as an `sr-only` class).
   - **Per axis.** A wrapper with only `overflow-x: hidden` computes `overflow-y: auto`: content past it on x is still an overflow, and only content past it on y is excluded.
@@ -261,8 +261,20 @@ function overflowCheck(win, roots) {
     const c = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
     return c ? s + '.' + c : s;
   };
+  const holdsFixed = s => s.transform !== 'none' || s.perspective !== 'none' || s.filter !== 'none'
+    || (s.backdropFilter || 'none') !== 'none' || /paint|layout|strict|content/.test(s.contain || '')
+    || /transform|perspective|filter/.test(s.willChange || '');
+  const block = el => {
+    const p = css(el).position;
+    if (p !== 'absolute' && p !== 'fixed') return el.parentElement;
+    for (let a = el.parentElement; a; a = a.parentElement) {
+      const s = css(a);
+      if (holdsFixed(s) || (p === 'absolute' && s.position !== 'static')) return a;
+    }
+    return null;
+  };
   const clipper = (el, axis) => {
-    for (let a = el.parentElement; a && a !== doc.documentElement; a = a.parentElement) {
+    for (let a = block(el); a && a !== doc.documentElement; a = block(a)) {
       const s = css(a);
       const v = axis === 'x' ? s.overflowX : s.overflowY;
       if (v !== 'visible' && s.display !== 'inline') return { a, v, s };
