@@ -86,7 +86,7 @@ jobs:
       # is held locally by scripts/check-workflows-selftest.sh, which is the gate that must
       # catch it before the push.
       - name: actionlint (workflow static analysis)
-        uses: docker://rhysd/actionlint:1.7.7
+        uses: docker://rhysd/actionlint:1.7.8
         with:
           args: -color
 
@@ -329,7 +329,8 @@ jobs:
     # Same skip as selftests-ubuntu.
     needs: [release-scope]
     if: ${{ !cancelled() && needs.release-scope.outputs.sweep != 'false' }}
-    runs-on: macos-latest
+    # The Intel pool: macos-latest is arm64, and its jobs are often never acquired by a runner.
+    runs-on: macos-15-intel
     strategy:
       fail-fast: false
       matrix:
@@ -359,16 +360,33 @@ jobs:
   # The required-check name for the macOS lane, as `lint-and-selftests` is for the ubuntu one. The
   # aggregate itself needs no macOS runner.
   # Skipped shards pass on the same condition as in `lint-and-selftests`.
+  # Cancelled shards (no runner acquired them) pass when the PR carries `ci:skip-macos`. The
+  # label is read at run time, so re-running this job alone applies it; a failed shard stays red.
   selftests-bash32:
     name: selftests (macos, bash 3.2)
     needs: [selftests-bash32-shard, release-base-swept]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
     steps:
       - name: every macOS selftest shard passed
         env:
           RESULT: ${{ needs.selftests-bash32-shard.result }}
           BASE_SWEPT: ${{ needs.release-base-swept.result }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           echo "shards: $RESULT, release base swept: $BASE_SWEPT"
-          [[ "$RESULT" == success || ( "$RESULT" == skipped && "$BASE_SWEPT" == success ) ]]
+          if [[ "$RESULT" == success || ( "$RESULT" == skipped && "$BASE_SWEPT" == success ) ]]; then
+            exit 0
+          fi
+          if [[ "$RESULT" == cancelled && -n "$PR" ]]; then
+            skip=$(gh pr view "$PR" --json labels --jq 'any(.labels[]; .name == "ci:skip-macos")')
+            if [[ "$skip" == true ]]; then
+              echo "::warning::macOS shards were cancelled; passed by the ci:skip-macos label on PR #$PR"
+              exit 0
+            fi
+          fi
+          exit 1
