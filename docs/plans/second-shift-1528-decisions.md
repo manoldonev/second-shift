@@ -33,6 +33,7 @@ Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a 
 | D-17 | How each AC is proven | AC-2 gets a `verdict-check-selftest.sh` case. AC-1 and AC-3 to AC-8 are exempt: skill prose that no CI test can prove. PM-1 checks them. run: `grep -n 'No prose-presence guards' .claude/skills/writing-tests/SKILL.md` → 13. From: F-20, F-22. | user-answered | intent |
 | D-18 | Which file states the review's Design frames topic | frame-compare's "When a review loads this skill" section. review-lead and the dev-pipeline review defer to it for the topic's content. run: `grep -n 'follow its section "When a review loads this skill"' plugins/review-toolkit/skills/review-lead/SKILL.md` → 510. | codebase-derived | fact |
 | D-19 | The reviewing model's not-counted list for `## Notes` | All three copies of the `verdict-style` lockstep block add `- held back: ` lines to the list that the 150 words do not count. The copies are dev-pipeline `review/SKILL.md`, `run.sh` and review-lead `SKILL.md`. `scripts/check-lockstep-pairs.sh` keeps them equal. run: `grep -c 'departed, decided and dropped' plugins/dev-pipeline/skills/review/SKILL.md plugins/dev-pipeline/skills/run/run.sh plugins/review-toolkit/skills/review-lead/SKILL.md` → 1 each. | user-answered | intent |
+| D-20 | How many overflow rows one clip gives | One row per clipping ancestor and axis: only the outermost element that passes it gets a row. That row counts the elements under it (`under`), and its px is the largest overflow among them. run: `grep -n 'One row per clip' plugins/design-toolkit/skills/frame-compare/SKILL.md` → 240. Added in build: the operator's PR review ran the script on the control case and got 87 rows for one clip at 960 px; the row adds the `under` count to each overflow row. | user-delegated | intent |
 
 Options weighed:
 
@@ -54,6 +55,7 @@ Options weighed:
 - D-16: (a) harm limit and report lines — catches the stale-frame blockers the label changes add; (b) harm limit only — a run can pass with a report line missing; (c) as written — a rise in wrong blockers passes. user-answered chose (a).
 - D-17: (a) selftest for AC-2, rest exempt — follows the repo's precedent; (b) add an eval case — model-run, operator-only, a larger build. user-answered chose (a).
 - D-19: (a) update all three copies — the model stops trimming the evidence, the PR touches review-toolkit and run.sh prompt text; (b) leave them — frame-compare contradicts the caller's instruction. user-answered chose (a).
+- D-20: (a) outermost element per clipper and axis, with an `under` count — one clip gives one to three rows, the count keeps the size of the defect; (b) No new mechanism — one row per element that passes a clipper (SKILL.md:239), one clip gives up to 87 rows and a model can report them as many findings or lose the defect. the operator chose (a) because the review measured 87 rows for one clip.
 
 ## Open Regions
 
