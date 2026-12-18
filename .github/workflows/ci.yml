@@ -86,7 +86,7 @@ jobs:
       # is held locally by scripts/check-workflows-selftest.sh, which is the gate that must
       # catch it before the push.
       - name: actionlint (workflow static analysis)
-        uses: docker://rhysd/actionlint:1.7.7
+        uses: docker://rhysd/actionlint:1.7.8
         with:
           args: -color
 
@@ -382,9 +382,11 @@ jobs:
           if [[ "$RESULT" == success || ( "$RESULT" == skipped && "$BASE_SWEPT" == success ) ]]; then
             exit 0
           fi
-          if [[ "$RESULT" == cancelled && -n "$PR" ]] &&
-            gh pr view "$PR" --json labels --jq '.labels[].name' | grep -qx 'ci:skip-macos'; then
-            echo "::warning::macOS shards were cancelled; passed by the ci:skip-macos label on PR #$PR"
-            exit 0
+          if [[ "$RESULT" == cancelled && -n "$PR" ]]; then
+            skip=$(gh pr view "$PR" --json labels --jq 'any(.labels[]; .name == "ci:skip-macos")')
+            if [[ "$skip" == true ]]; then
+              echo "::warning::macOS shards were cancelled; passed by the ci:skip-macos label on PR #$PR"
+              exit 0
+            fi
           fi
           exit 1
