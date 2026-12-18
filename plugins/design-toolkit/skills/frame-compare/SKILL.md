@@ -329,6 +329,7 @@ The first line that fits gives the result:
 | --- | --- |
 | The ticket, the spec or the decision record asks for the frame's value | The row stays a `difference` or a `judgment`. Cite where |
 | At least one comparable component sets the frame's value | The row stays a `difference` or a `judgment`. When others agree with the code, cite both sides |
+| The code uses the library default, and the frame binds a token or variable for the value | The row stays a `difference`, whatever the comparable components set. Its Code line is the one "The library default" above names |
 | The code uses the library default, and the frame binds no token or variable for the value | `follows default` |
 | Every comparable component agrees with the code | `follows prior art` |
 | Anything else: no comparable component, or not all of them agree with the code | The row stays a `difference` or a `judgment` |
@@ -342,7 +343,7 @@ A `follows default` or `follows prior art` row is **held back**: it stays in the
 | match | the three sides agree |
 | difference | the code or the page differs from the frame. Name the token or the component |
 | follows default | the frame differs, the code uses the library default, the frame binds no token or variable for the value, and nothing asks for the frame's value (see above). Give the frame value, the value the code uses at the head, and the library's file and line |
-| follows prior art | the frame differs, the comparable components agree with the code, and nothing asks for the frame's value (see above). Give the frame value, the value the code uses at the head, and the repo, file, line and value of each comparable component |
+| follows prior art | the frame differs, the comparable components agree with the code, the code does not use the library default for a value that the frame binds to a token or variable, and nothing asks for the frame's value (see above). Give the frame value, the value the code uses at the head, and the repo, file, line and value of each comparable component |
 | accepted | a difference that a sentence of the decision record, the ticket or its comments, a PR comment or the PR body accepts. Quote the sentence and cite where. The sentence names the property and its value, or names the element as accepted as built. A sentence that accepts another property or element leaves the row a `difference` |
 | question for the designer | the frame is inconsistent with itself, or the code disables a control that the frame draws enabled |
 | estimate | a value read from a screenshot, not from the Figma data. Mark it. An estimate is never raised as a difference on its own |
