@@ -4,6 +4,32 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.14.0
+
+### `dev-pipeline` 19.8.0 → 19.9.0
+
+- **feat(dev-pipeline): the lane review compares frames in a headless browser** (#1547)
+  on a ticket with design frames, the figma family and started
+  servers, the lane review loads design-toolkit:frame-compare and compares
+  each screen through a pinned headless Playwright MCP browser
+  (npx @playwright/mcp, isolated profile, the installed Google Chrome).
+  A comparison that could not run is a "not reviewed: design fidelity"
+  line in Notes.
+  Migration: none. To give the review a page, declare the frontend dev
+  server as a design.liveRender.servers entry (docs/live-render.md).
+
+### `review-toolkit` 12.13.0 → 12.14.0
+
+- **feat(dev-pipeline): the lane review compares frames in a headless browser** (#1547)
+  on a ticket with design frames, the figma family and started
+  servers, the lane review loads design-toolkit:frame-compare and compares
+  each screen through a pinned headless Playwright MCP browser
+  (npx @playwright/mcp, isolated profile, the installed Google Chrome).
+  A comparison that could not run is a "not reviewed: design fidelity"
+  line in Notes.
+  Migration: none. To give the review a page, declare the frontend dev
+  server as a design.liveRender.servers entry (docs/live-render.md).
+
 ## v19.13.0
 
 ### `dev-pipeline` 19.7.0 → 19.8.0
