@@ -119,6 +119,14 @@ run, before the first build, and keeps it up through every build, smoke and revi
   the group leader's start time and command still match the record.
 - **Prompts.** The build and review prompts name each server's base URL,
   `http://localhost:<port>`, and its `readyUrl`.
+- **Frontend server.** Declare the frontend dev server as an entry too, after the backend entry.
+  It takes the fixed port that its backend allows, for example in its CORS list. That can be the
+  port of your harness's own `webServer`: the harness does not run during a lane run, so the two
+  never collide. Its `start` command points it at the backend entry's port, for example through
+  the env override your harness uses for a local API.
+- **Headless browser.** Under `figma` or no provider, on a ticket with `RS-n` rows and started
+  servers, the review gets a headless browser on those servers. See "What the sessions do with
+  it".
 - **lsof.** The ownership check reads listeners with `lsof`. Without it the run refuses before the
   claim as `env-lsof`.
 - **Interactive work.** A `--handoff` run (`/dev-pipeline:build`), `/dev-pipeline:review` and the
@@ -179,8 +187,9 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   `design-faithful` sequence: read the handoff screen behind every frame id with DesignSync and
   write the translation plan (each component with its reason, each sized node's dimensions). Both
   then have a subagent critique the plan against the frames, render every screen with `command`,
-  open the PNG, compare it with its frame and fix what differs. The build and the review are
-  granted that provider's tools only: the Figma MCP servers, or DesignSync.
+  open the PNG, compare it with its frame and fix what differs. The build is granted that
+  provider's tools only: the Figma MCP servers, or DesignSync. The review is granted them too, and
+  with the headless browser below also that browser's tools and `design-toolkit:frame-compare`.
 - **The frame cell.** Under `figma` or no provider, both prompts state the rule: a `frame` cell
   holds the screen's figma.com node URL, opened with the Figma tools by the Figma MCP server's URL
   rule, and a branch URL's file is its branch. A bare node id is a node of the one design file
@@ -194,6 +203,15 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   or a frame cannot be opened, it posts `reason: frames-unlocatable` instead. The scheduler stops
   the same way and tells the operator to fix the ticket's link or the Figma access, then
   `--resume`.
+- **The headless browser.** Under `figma` or no provider, when the record has `RS-n` rows and the
+  run started `servers`, the review spawn gets an MCP config with one server, `lane-browser`: a
+  pinned `@playwright/mcp`, run headless in an isolated profile, its output in the run's scratch
+  dir. It drives the installed Google Chrome. The review prompt then tells the session to load
+  `design-toolkit:frame-compare` and compare each screen through that browser, and gives it the
+  PR head, the base branch, the worktree, the record and each server's base URL. A difference
+  from a frame is a `[blocker]`. A comparison that could not run, for example with no Chrome on
+  the machine, is a `not reviewed: design fidelity — <reason>` line in `## Notes` and does not
+  block an approve by itself. The build, pass 1 and the plain review get no browser.
 
 ## Reference harness shape (Playwright, MIFE-in-shell)
 
