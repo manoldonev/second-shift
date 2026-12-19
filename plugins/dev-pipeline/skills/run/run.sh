@@ -37,7 +37,7 @@
 #   2 detach     (re-exec under setsid; the log's last line carries the run's exit code, a forwarded signal's too)
 #   3 preflight  (read-only, fixed order: record, lanes, design, receipt lint, ticket open, model, the servers' env files;
 #                 the one write is a missing env file copied from its envTemplate)
-#   4 claim      (the first write: the label swap and the claim marker, or a re-entry)
+#   4 claim      (the first write: the label swap and the claim marker, or a re-entry; a --resume re-entry posts a missing marker)
 #   5 baseline   (worktree on the branch; the record is the branch's first commit, pushed; on a ticket with design frames,
 #                 the design.liveRender.servers started, each its own process group, stopped at every exit)
 #   6 rounds     (premise; worktree at the pushed head; BUILD; its stop on a pause-and-ask region; in-flight check; one PR;
@@ -472,13 +472,21 @@ lane_comments() { # the issue's comments this lane wrote — a Bot, or the accou
   comments="$("$GH_READ" api "repos/$repo/issues/$ISSUE/comments" --paginate 2>/dev/null)" || return 1
   printf '%s' "$comments" | jq -s --arg me "$me" 'add // [] | map(select((.user.type // "") == "Bot" or (($me != "") and ((.user.login // "") == $me)))) | sort_by(.created_at)' 2>/dev/null
 }
-lane_marker_present() { # the lane's own claim marker: whole-line stage marker plus a run_id line
-  lane_comments | jq -e 'any(.[]; (.body | test("(^|\n)<!-- stage: lean-claimed -->(\n|$)")) and (.body | test("<!-- run_id: ")))' >/dev/null 2>&1
+lane_marker_present() { # the lane's own claim marker: whole-line stage marker plus a run_id line; 2 when the comments cannot be read
+  local c rc; c="$(lane_comments)" || return 2
+  jq -e 'any(.[]; (.body | test("(^|\n)<!-- stage: lean-claimed -->(\n|$)")) and (.body | test("<!-- run_id: ")))' <<<"$c" >/dev/null 2>&1; rc=$?
+  [ "$rc" -le 1 ] || rc=2; return "$rc"
 }
 handoff_holds() { # the lane's latest closing comment is build-handoff: a /dev-pipeline:build session is building in the worktree; unreadable counts as held
   local c; c="$(lane_comments)" || return 0
   jq -e '[.[].body | select(test("^second-shift run [^ ]+: "))] | (last // "") | test("^second-shift run [^ ]+: build-handoff ")' <<<"$c" >/dev/null 2>&1
 }
+# the claim marker, in the old lane's shape (re-entry and evidence readers grep it)
+post_claim_marker() {
+  # shellcheck disable=SC2016  # markdown backticks
+  "$GH" issue comment "$ISSUE" --body "$(printf '<!-- dev-pipeline -->\n<!-- run_id: %s -->\n<!-- session_id: %s -->\n<!-- stage: lean-claimed -->\n\n🤖 Claimed by \`/dev-pipeline:%s\`.\nsecond-shift-run: %s (branch %s)' "$RUN_ID" "${CLAUDE_CODE_SESSION_ID:-unset}" "$([ "$HANDOFF" -eq 1 ] && echo build || echo run)" "$RUN_ID" "$BRANCH")"
+}
+first_err_line() { local l; l="$(printf '%s\n' "$1" | grep -m 1 '[^[:space:]]' | cut -c1-300)"; printf '%s' "${l:-no error output}"; }
 open_prs() { "$GH_READ" pr list --head "$BRANCH" --state open --json number --jq '.[].number' 2>/dev/null; }
 remote_head() { local out; out="$(git -C "$WT" ls-remote origin "refs/heads/$BRANCH" 2>/dev/null)" || return 1; printf '%s' "$out" | cut -f1; }
 
@@ -2240,6 +2248,12 @@ elif has_label "$L_CLAIMED"; then
   if [ "$RESUME" -eq 0 ] && ! lane_marker_present; then terminal claimed-elsewhere "#$ISSUE carries $L_CLAIMED with no lane claim marker; pass --resume to take it over"; fi
   # a ticket handed to /dev-pipeline:build is being built by hand in the worktree: a run re-entering it would spawn a second writer there
   if [ "$RESUME" -eq 0 ] && [ "$HANDOFF" -eq 0 ] && handoff_holds; then terminal claimed-elsewhere "#$ISSUE was handed to an in-session build (/dev-pipeline:build) that may still be writing to $WT; pass --resume to hand it back to the lane"; fi
+  if [ "$RESUME" -eq 1 ]; then lane_marker_present; mrc=$?; else mrc=0; fi
+  [ "$mrc" -ne 2 ] || terminal env-tracker-unreadable "could not read the comments on #$ISSUE, so --resume cannot tell whether the lane claim marker is there"
+  if [ "$mrc" -ne 0 ]; then
+    err="$(post_claim_marker 2>&1 >/dev/null)" || terminal env-claim-failed "--resume found no lane claim marker on #$ISSUE and could not post one ($(first_err_line "$err")); fix the tracker write and --resume"
+    say "claim: posted the lane claim marker a --resume found missing"
+  fi
   say "claim: re-entering a ticket the lane claimed"; CLAIMED=1
 else
   while IFS= read -r b; do [ -n "$b" ] && has_label "$b" && terminal not-queued "#$ISSUE carries blocker label $b"; done <<EOF
@@ -2247,12 +2261,10 @@ $L_BLOCKERS
 EOF
   has_label "$L_QUEUE" || terminal not-queued "#$ISSUE does not carry $L_QUEUE — only the operator queues a ticket"
   # the atomic queue->claimed swap: add, confirm, remove, through claim-issue.sh when a bot is configured
-  if [ "$BOT_OK" -eq 1 ]; then SECOND_SHIFT_CONFIG="${CONFIG:-}" bash "$TOOLS/claim-issue.sh" "$ISSUE" --queue "$L_QUEUE" --claimed "$L_CLAIMED" >/dev/null 2>&1 || terminal env-claim-failed "claim-issue.sh could not swap $L_QUEUE -> $L_CLAIMED on #$ISSUE; the queue label is left in place"
-  else "$GH" issue edit "$ISSUE" --add-label "$L_CLAIMED" --remove-label "$L_QUEUE" >/dev/null 2>&1 || terminal env-claim-failed "could not swap $L_QUEUE -> $L_CLAIMED on #$ISSUE; the queue label is left in place"; fi
-  # the claim marker, in the old lane's shape (re-entry and evidence readers grep it)
-  # shellcheck disable=SC2016  # markdown backticks
-  "$GH" issue comment "$ISSUE" --body "$(printf '<!-- dev-pipeline -->\n<!-- run_id: %s -->\n<!-- session_id: %s -->\n<!-- stage: lean-claimed -->\n\n🤖 Claimed by \`/dev-pipeline:%s\`.\nsecond-shift-run: %s (branch %s)' "$RUN_ID" "${CLAUDE_CODE_SESSION_ID:-unset}" "$([ "$HANDOFF" -eq 1 ] && echo build || echo run)" "$RUN_ID" "$BRANCH")" >/dev/null 2>&1 \
-    || terminal env-claim-failed "labels swapped but the claim marker could not be posted on #$ISSUE — re-entry would refuse; fix the tracker write and --resume"
+  if [ "$BOT_OK" -eq 1 ]; then err="$(SECOND_SHIFT_CONFIG="${CONFIG:-}" bash "$TOOLS/claim-issue.sh" "$ISSUE" --queue "$L_QUEUE" --claimed "$L_CLAIMED" 2>&1 >/dev/null)" || terminal env-claim-failed "claim-issue.sh could not swap $L_QUEUE -> $L_CLAIMED on #$ISSUE ($(first_err_line "$err")); the queue label is left in place"
+  else err="$("$GH" issue edit "$ISSUE" --add-label "$L_CLAIMED" --remove-label "$L_QUEUE" 2>&1 >/dev/null)" || terminal env-claim-failed "could not swap $L_QUEUE -> $L_CLAIMED on #$ISSUE ($(first_err_line "$err")); the queue label is left in place"; fi
+  err="$(post_claim_marker 2>&1 >/dev/null)" \
+    || terminal env-claim-failed "labels swapped but the claim marker could not be posted on #$ISSUE ($(first_err_line "$err")) — re-entry would refuse; fix the tracker write and --resume"
   CLAIMED=1
 fi
 mkdir -p "$STATE" || terminal env-state-dir "cannot create $STATE"
