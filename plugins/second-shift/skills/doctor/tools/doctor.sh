@@ -246,7 +246,8 @@ while IFS=$'\t' read -r kind _ om os; do
 done <<< "$SHADOW_ROWS"
 # A project-scope install writes enabledPlugins into the committed settings, so a project-scope
 # remedy is printed only for a plugin those settings already enable. `install` no-ops on an
-# installed plugin, so a non-user record is moved by uninstall then install.
+# installed plugin. `update --scope project` moves a behind project record in place; every other
+# non-user record is moved by uninstall then install.
 reinstall_fix() { # $1 plugin, $2 record scope, $3 enabled in project settings
   local to="user"
   if [[ "$2" == "local" ]]; then to="local"
@@ -285,6 +286,8 @@ for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
   elif semver_lt "$have" "$want"; then
     if [[ "$scope" == "user" ]]; then
       bad "$p: installed $have, lockfile wants $want. Fix: claude plugin marketplace update $MKT && claude plugin update $p@$MKT (the record is USER-scope; 'update' is the upgrade verb, 'install' would no-op)"
+    elif [[ "$scope" == "project" && "$enabled_in_settings" == "true" ]]; then
+      bad "$p: installed $have, lockfile wants $want. Fix: claude plugin marketplace update $MKT && claude plugin update $p@$MKT --scope project"
     else
       bad "$p: installed $have, lockfile wants $want. Fix: claude plugin marketplace update $MKT && $(reinstall_fix "$p" "$scope" "$enabled_in_settings")"
     fi

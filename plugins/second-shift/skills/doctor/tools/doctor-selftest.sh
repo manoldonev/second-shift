@@ -156,9 +156,11 @@ if grep -qF "dev-pipeline@second-shift --scope project" <<< "$LAST_OUT"; then ch
 else check "missing-unlisted prints no project-scope remedy" 0; fi
 # The two drift branches under a PROJECT-scope record. Both greps name the arm's own string
 # rather than the "marketplace update" / "ahead of the lockfile" prefixes both arms share —
-# those matched the user-scope arm too, so a swapped branch read as green. `install` no-ops on
-# an installed plugin, so the record is moved by uninstall then install.
-scenario version-behind   plugin-list-behind.json  settings-green.json     marketplace-list-pinned.json  1 "claude plugin uninstall dev-pipeline@second-shift --scope project && claude plugin install dev-pipeline@second-shift --scope project"
+# those matched the user-scope arm too, so a swapped branch read as green. `update --scope project`
+# moves a behind project record in place, so the behind branch names it as its one remedy.
+scenario version-behind   plugin-list-behind.json  settings-green.json     marketplace-list-pinned.json  1 "claude plugin marketplace update second-shift && claude plugin update dev-pipeline@second-shift --scope project"
+if grep -qF "claude plugin uninstall dev-pipeline@second-shift" <<< "$LAST_OUT"; then check "version-behind prints no uninstall" 1
+else check "version-behind prints no uninstall" 0; fi
 scenario version-behind-unlisted plugin-list-behind.json settings-unlisted.json marketplace-list-pinned.json 1 "claude plugin uninstall dev-pipeline@second-shift --scope project && claude plugin install dev-pipeline@second-shift --scope user"
 if grep -qF "claude plugin install dev-pipeline@second-shift --scope project" <<< "$LAST_OUT"; then check "version-behind-unlisted prints no project-scope install" 1
 else check "version-behind-unlisted prints no project-scope install" 0; fi

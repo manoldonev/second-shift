@@ -24,9 +24,10 @@ Hard rules:
   `claude plugin marketplace add manoldonev/second-shift@<ref>` — in-place replace, no
   uninstalls).
 - `claude plugin install` does NOT upgrade (it no-ops as "already installed") — the
-  upgrade verb is `claude plugin update`. It takes `--scope`, but whether it moves a
-  project-scope record is unverified, so a project-scope record is realigned by uninstall
-  then install (Step 4), the same remedy `/second-shift:doctor` prints.
+  upgrade verb is `claude plugin update`. With `--scope project`, run from the repo root, it
+  moves that repo's project-scope record to the catalog version in place and leaves every
+  other record alone, so a project-scope record is realigned with it (Step 4), the same
+  remedy `/second-shift:doctor` prints.
 - **A `main`-pinned registration goes stale mid-cycle, and `update` cannot fix it.** In a
   repo whose versions are derived at release time (second-shift itself), `plugin.json`
   versions move only when the release PR merges — so between releases main's *content*
@@ -79,8 +80,8 @@ version it drifts to next. Report it and move on —
 
 Only when the helper exits non-zero (no user-scope record — this project install **is** the
 pin contract) realign it:
-`claude plugin uninstall <id> --scope project && claude plugin install <id> --scope project`
-(run from the repo root; this rewrites only the project's `enabledPlugins` entry).
+`claude plugin update <id> --scope project`
+(run from the repo root; this rewrites only this repo's project-scope record).
 
 Other repos with `@second-shift` project-scope entries (`projectPath` elsewhere): DO NOT
 touch — list them and say "run `/second-shift:local-dev-refresh` from that repo to refresh
