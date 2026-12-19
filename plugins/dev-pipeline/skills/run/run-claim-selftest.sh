@@ -73,7 +73,7 @@ fixture u5; cat > "$T/bin/gh-nocomment" <<EOF
 if [ "\$1 \$2" = "issue comment" ]; then printf '\nPost "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout\nsecond line\n' >&2; exit 1; fi; exec "$T/bin/gh" "\$@"
 EOF
 chmod +x "$T/bin/gh-nocomment"; RUN_GH="$T/bin/gh-nocomment" run_case "$d"; expect env-claim-failed "(u5) a claim marker that could not be posted is a refusal"
-grep -F '[run] terminal: env-claim-failed — labels swapped but the claim marker could not be posted on' <<<"$OUT" | grep -qF ' (Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout) — re-entry would refuse' && [ "$RC" -eq 2 ] \
+[[ "$OUT" == *'[run] terminal: env-claim-failed — labels swapped but the claim marker could not be posted on #'*' (Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout) — re-entry would refuse'* ]] && [ "$RC" -eq 2 ] \
   && ok "(u5) the detail line names the first line of the failed comment's error output, exit 2" || bad "(u5) rc=$RC detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
 # (u5b) the bot path: claim-issue.sh's failed label add is named on the detail line
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","bot":{"enabled":true,"envVar":"FAKE_BOT","app":{"appName":"second-shift-bot"}}},"paths":{"plansDir":"docs/plans"}}' fixture u5b
@@ -84,7 +84,7 @@ EOF
 chmod +x "$T/bin/bot-noadd"
 OUT="$( cd "$d/main" && PATH="$T/bin:$PATH" FAKE_BOT="$T/bin/bot-noadd" env -u RUN_GH bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect env-claim-failed "(u5b) a bot label add that fails is a refusal"
-grep -F '[run] terminal: env-claim-failed — claim-issue.sh could not swap ready-for-dev -> in-progress on' <<<"$OUT" | grep -qF ' (HTTP 403: Resource not accessible by integration); the queue label is left in place' \
+[[ "$OUT" == *'[run] terminal: env-claim-failed — claim-issue.sh could not swap ready-for-dev -> in-progress on #'*' (HTTP 403: Resource not accessible by integration); the queue label is left in place'* ]] \
   && ok "(u5b) the detail line names the bot write's error" || bad "(u5b) detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
 # (u6) a --resume that finds the claimed label but no lane marker posts one; a later launch without --resume re-enters on it
 fixture u6; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
@@ -110,7 +110,7 @@ EOF
 chmod +x "$T/bin/gh-nocomments-read"; RUN_GH="$T/bin/gh-nocomments-read" run_case "$d" --resume; expect env-tracker-unreadable "(u6u) --resume with an unreadable comment list"
 [ ! -s "$FAKE_GH/issue-comments" ] && [ ! -f "$FAKE_GH/calls" ] && ok "(u6u) no marker was posted and nothing was spawned" || bad "(u6u) comments: $(cat "$FAKE_GH/issue-comments" 2>/dev/null) calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
 fixture u6f; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; RUN_GH="$T/bin/gh-nocomment" run_case "$d" --resume; expect env-claim-failed "(u6f) a --resume whose missing marker cannot be posted is a refusal"
-grep -F '[run] terminal: env-claim-failed — --resume found no lane claim marker on' <<<"$OUT" | grep -qF 'and could not post one (Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout)' && [ ! -f "$FAKE_GH/calls" ] \
+[[ "$OUT" == *'[run] terminal: env-claim-failed — --resume found no lane claim marker on #'*' and could not post one (Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout)'* ]] && [ ! -f "$FAKE_GH/calls" ] \
   && ok "(u6f) the detail names the comment's error and nothing was spawned" || bad "(u6f) detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
 
 # (v) round-seven parity: the working-bot path end to end, jira keys lowercased in the branch, the

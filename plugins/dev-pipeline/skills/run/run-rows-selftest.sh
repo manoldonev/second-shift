@@ -38,7 +38,7 @@ fixture rh; cat > "$T/bin/gh-edit-dies" <<EOF
 if [ "\$1 \$2" = "issue edit" ]; then echo 'HTTP 401: Bad credentials (https://api.github.com/graphql)' >&2; exit 1; fi; exec "$T/bin/gh" "\$@"
 EOF
 chmod +x "$T/bin/gh-edit-dies"; RUN_GH="$T/bin/gh-edit-dies" run_case "$d"; expect env-claim-failed "[D3] the swap failed"
-grep -F '[run] terminal: env-claim-failed — could not swap ready-for-dev -> in-progress on' <<<"$OUT" | grep -qF ' (HTTP 401: Bad credentials (https://api.github.com/graphql)); the queue label is left in place' \
+[[ "$OUT" == *'[run] terminal: env-claim-failed — could not swap ready-for-dev -> in-progress on #'*' (HTTP 401: Bad credentials (https://api.github.com/graphql)); the queue label is left in place'* ]] \
   && ok "[D3] the detail line names the failed swap's error" || bad "[D3] detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
 grep -qx ready-for-dev "$FAKE_GH/labels" && [ ! -f "$FAKE_GH/calls" ] && ok "[D3] queue label intact, nothing spawned" || bad "[D3] labels: $(tr '\n' ' ' < "$FAKE_GH/labels"), calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
 
