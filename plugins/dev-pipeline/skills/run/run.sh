@@ -37,7 +37,7 @@
 #   2 detach     (re-exec under setsid; the log's last line carries the run's exit code, a forwarded signal's too)
 #   3 preflight  (read-only, fixed order: record, lanes, design, receipt lint, ticket open, model, the servers' env files;
 #                 the one write is a missing env file copied from its envTemplate)
-#   4 claim      (the first write: the label swap and the claim marker, or a re-entry)
+#   4 claim      (the first write: the label swap and the claim marker, or a re-entry; a --resume re-entry posts a missing marker)
 #   5 baseline   (worktree on the branch; the record is the branch's first commit, pushed; on a ticket with design frames,
 #                 the design.liveRender.servers started, each its own process group, stopped at every exit)
 #   6 rounds     (premise; worktree at the pushed head; BUILD; its stop on a pause-and-ask region; in-flight check; one PR;
@@ -472,8 +472,10 @@ lane_comments() { # the issue's comments this lane wrote — a Bot, or the accou
   comments="$("$GH_READ" api "repos/$repo/issues/$ISSUE/comments" --paginate 2>/dev/null)" || return 1
   printf '%s' "$comments" | jq -s --arg me "$me" 'add // [] | map(select((.user.type // "") == "Bot" or (($me != "") and ((.user.login // "") == $me)))) | sort_by(.created_at)' 2>/dev/null
 }
-lane_marker_present() { # the lane's own claim marker: whole-line stage marker plus a run_id line
-  lane_comments | jq -e 'any(.[]; (.body | test("(^|\n)<!-- stage: lean-claimed -->(\n|$)")) and (.body | test("<!-- run_id: ")))' >/dev/null 2>&1
+lane_marker_present() { # the lane's own claim marker: whole-line stage marker plus a run_id line; 2 when the comments cannot be read
+  local c rc; c="$(lane_comments)" || return 2
+  jq -e 'any(.[]; (.body | test("(^|\n)<!-- stage: lean-claimed -->(\n|$)")) and (.body | test("<!-- run_id: ")))' <<<"$c" >/dev/null 2>&1; rc=$?
+  [ "$rc" -le 1 ] || rc=2; return "$rc"
 }
 handoff_holds() { # the lane's latest closing comment is build-handoff: a /dev-pipeline:build session is building in the worktree; unreadable counts as held
   local c; c="$(lane_comments)" || return 0
@@ -2246,7 +2248,9 @@ elif has_label "$L_CLAIMED"; then
   if [ "$RESUME" -eq 0 ] && ! lane_marker_present; then terminal claimed-elsewhere "#$ISSUE carries $L_CLAIMED with no lane claim marker; pass --resume to take it over"; fi
   # a ticket handed to /dev-pipeline:build is being built by hand in the worktree: a run re-entering it would spawn a second writer there
   if [ "$RESUME" -eq 0 ] && [ "$HANDOFF" -eq 0 ] && handoff_holds; then terminal claimed-elsewhere "#$ISSUE was handed to an in-session build (/dev-pipeline:build) that may still be writing to $WT; pass --resume to hand it back to the lane"; fi
-  if [ "$RESUME" -eq 1 ] && ! lane_marker_present; then
+  if [ "$RESUME" -eq 1 ]; then lane_marker_present; mrc=$?; else mrc=0; fi
+  [ "$mrc" -ne 2 ] || terminal env-tracker-unreadable "could not read the comments on #$ISSUE, so --resume cannot tell whether the lane claim marker is there"
+  if [ "$mrc" -ne 0 ]; then
     err="$(post_claim_marker 2>&1 >/dev/null)" || terminal env-claim-failed "--resume found no lane claim marker on #$ISSUE and could not post one ($(first_err_line "$err")); fix the tracker write and --resume"
     say "claim: posted the lane claim marker a --resume found missing"
   fi

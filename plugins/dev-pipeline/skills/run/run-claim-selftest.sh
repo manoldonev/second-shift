@@ -101,6 +101,14 @@ printf 'review-approve\n' > "$FAKE_CLAUDE_PLAN"; ( cd "$d/main" && git fetch -q 
 RUN_GH="$T/bin/gh-keeps-comments" run_case "$d"
 [ "$TERM_SLUG" != claimed-elsewhere ] && grep -q 'claim: re-entering a ticket the lane claimed' <<<"$OUT" \
   && ok "(u6) the next launch without --resume re-enters on the posted marker" || bad "(u6) the next launch: terminal $TERM_SLUG, $(grep 'claim' <<<"$OUT" | head -n 2)"
+# (u6u) a --resume whose comment read fails cannot tell whether the marker is there: it refuses, writes nothing, spawns nothing
+fixture u6u; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+cat > "$T/bin/gh-nocomments-read" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = api ] && [[ "\$2" == */issues/*/comments ]]; then echo 'HTTP 502: Bad Gateway' >&2; exit 1; fi; exec "$T/bin/gh" "\$@"
+EOF
+chmod +x "$T/bin/gh-nocomments-read"; RUN_GH="$T/bin/gh-nocomments-read" run_case "$d" --resume; expect env-tracker-unreadable "(u6u) --resume with an unreadable comment list"
+[ ! -s "$FAKE_GH/issue-comments" ] && [ ! -f "$FAKE_GH/calls" ] && ok "(u6u) no marker was posted and nothing was spawned" || bad "(u6u) comments: $(cat "$FAKE_GH/issue-comments" 2>/dev/null) calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
 fixture u6f; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; RUN_GH="$T/bin/gh-nocomment" run_case "$d" --resume; expect env-claim-failed "(u6f) a --resume whose missing marker cannot be posted is a refusal"
 grep -F '[run] terminal: env-claim-failed — --resume found no lane claim marker on' <<<"$OUT" | grep -qF 'and could not post one (Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout)' && [ ! -f "$FAKE_GH/calls" ] \
   && ok "(u6f) the detail names the comment's error and nothing was spawned" || bad "(u6f) detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
