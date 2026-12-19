@@ -212,6 +212,9 @@ output that a machine reads. Disposition is a closed three-value enum: `decided`
 silent assumption), `contract` marks a caller-facing interface and cites the `D-n` that holds its
 shape, and `out-of-scope` **must carry the reason**. A listed surface that is none of these is the
 gap this section exists to count.
+A `decided` surface may cite an `open` row under a `reversible-default-and-flag` region, whose
+stated default decides it, but the lint refuses one under a `pause-and-ask` region: ask the question
+and cite the row that records the answer, or scope the surface out.
 
 A `contract` surface's shape lives in the cited `D-n` row, never in the `S-n` row, because only
 the D-n rows bind the build. The cited row's Resolution carries three labeled sentences:

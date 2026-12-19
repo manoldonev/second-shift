@@ -600,6 +600,7 @@ if (( RECEIPT == 1 )); then
   done < <(awk '/^#+[[:space:]]/ {t = $0; sub(/\r$/, "", t); sub(/^#+[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t); if (seen[tolower(t)]++ == 1) print t}' "$PLAN")
 
   declare -a OPEN_IDS=()
+  declare -a OPEN_DISPS=()
   if ! grep -qiE '^(#{1,6}[[:space:]]+|\*\*)[[:space:]]*open regions' "$PLAN" && mandated 'Open Regions'; then
     violate "missing mandated receipt section: Open Regions (declare the regions you deliberately left open with a disposition, or state the explicit empty form '$OPEN_EMPTY_FORM')"
   fi
@@ -618,6 +619,7 @@ if (( RECEIPT == 1 )); then
     or_region="$(trim "${cells[2]}")"
     or_disp="$(trim "${cells[3]}")"
     OPEN_IDS+=("$or_id")
+    OPEN_DISPS+=("$or_disp")
     OPEN_ROW_COUNT=$((OPEN_ROW_COUNT + 1))
     [[ -n "$or_region" ]] || violate "$or_id row has an empty Region cell"
     if ! [[ "$or_disp" =~ ^(${DISPOSITION_ENUM})$ ]]; then
@@ -668,6 +670,7 @@ if (( RECEIPT == 1 )); then
   declare -a SURFACE_IDS=()
   declare -a SURFACE_CITATIONS=()
   declare -a CONTRACT_CITATIONS=()
+  declare -a DECIDED_CITATIONS=()
   if ! grep -qiE '^(#{1,6}[[:space:]]+|\*\*)[[:space:]]*surface inventory' "$PLAN" && mandated 'Surface Inventory'; then
     violate "missing mandated receipt section: Surface Inventory (enumerate the surfaces and states this work implies — each one 'decided (D-n)', 'contract (D-n)' for an interface that other code calls or parses, or 'out-of-scope — <reason>' — or state the explicit empty form '$SURFACE_EMPTY_FORM')"
   fi
@@ -706,7 +709,11 @@ if (( RECEIPT == 1 )); then
           violate "$s_id row: disposition '$s_token' must cite the ledger row that decides it (a D-n id)"
         else
           SURFACE_CITATIONS+=("$s_id $d_ref")
-          [[ "$s_token" == decided ]] || CONTRACT_CITATIONS+=("$s_id $d_ref")
+          if [[ "$s_token" == decided ]]; then
+            DECIDED_CITATIONS+=("$s_id $d_ref")
+          else
+            CONTRACT_CITATIONS+=("$s_id $d_ref")
+          fi
         fi
         ;;
       out-of-scope)
@@ -751,6 +758,26 @@ if (( RECEIPT == 1 )); then
       if (( found == 0 )); then
         violate "$cited_row row cites decision '$cited_decision', which the Decision Ledger does not declare"
       fi
+    done
+  fi
+
+  # A row parked under a reversible-default-and-flag region carries the default the build applies,
+  # so it decides the surface; a pause-and-ask row waits for an answer nobody has given.
+  if (( ${#DECIDED_CITATIONS[@]} > 0 && ${#OPEN_CITATIONS[@]} > 0 )); then
+    for citation in "${DECIDED_CITATIONS[@]}"; do
+      cited_row="${citation%% *}"
+      cited_decision="${citation##* }"
+      for open_citation in "${OPEN_CITATIONS[@]}"; do
+        [[ "${open_citation%% *}" == "$cited_decision" ]] || continue
+        cited_region="${open_citation##* }"
+        for i in "${!OPEN_IDS[@]}"; do
+          if [[ "${OPEN_IDS[$i]}" == "$cited_region" && "${OPEN_DISPS[$i]}" == pause-and-ask ]]; then
+            violate "$cited_row row: decided surface cites $cited_decision, an open row under pause-and-ask region $cited_region — nothing decides the surface until that question is answered, so ask it and cite the row that records the answer, or scope the surface out"
+            break
+          fi
+        done
+        break
+      done
     done
   fi
 
