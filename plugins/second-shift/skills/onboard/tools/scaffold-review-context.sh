@@ -9,8 +9,8 @@
 #      policy declaration reviewers quote back (worse than an honest absence), and the
 #      section lint would fail it at preflight. Every block must carry real content.
 #
-# It does NOT invent section bodies (detect.sh detects tracker/topology/pkg-manager/lanes —
-# not stack/ORM), and it deliberately does NOT validate heading names against the catalog:
+# It does NOT invent section bodies (detect.sh detects tracker/topology/pkg-manager/lanes and
+# JVM build tools — not frameworks/ORM), and it deliberately does NOT validate heading names against the catalog:
 # that is check-review-context-sections.sh's job (run it after), keeping section names in
 # exactly one place. In particular it never fabricates a `## Maturity stage` body — a
 # maturity declaration is a severity waiver and must be the repo's real posture, supplied by

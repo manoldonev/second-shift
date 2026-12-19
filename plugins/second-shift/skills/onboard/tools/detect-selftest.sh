@@ -181,5 +181,130 @@ R6D="$TMP/mcpjira"; mkdir -p "$R6D"; mkrepo "$R6D" "git@git.acme-corp.example:ac
 OUT6D="$(PATH="$STUBS:$PATH" DETECT_SKIP_MCP='' "$DETECT" "$R6D")"
 expect "non-github origin + Atlassian MCP elects jira" "$OUT6D" '.tracker.value' jira
 
+# JVM builds: each case sits in its own dir so the sibling scan sees no other case's fixture.
+# Maven at the root with its wrapper; every lane its pom declares is drafted
+JV="$TMP/jvm"; mkdir -p "$JV"
+RJ1="$JV/orders"; mkdir -p "$RJ1"; mkrepo "$RJ1" "git@github.com:acme/orders.git" main
+cp "$FIX/pom-lint-format-it.xml" "$RJ1/pom.xml"; touch "$RJ1/mvnw"
+OUT="$("$DETECT" "$RJ1")"
+expect "maven root: stack"              "$OUT" '.stacks | map("\(.kind) \(.dir) \(.buildTool)") | join(",")' "jvm . maven"
+expect "maven root: test"               "$OUT" '.commands.test.value' "./mvnw -B -ntp test"
+expect "maven root: typecheck"          "$OUT" '.commands.typecheck.value' "./mvnw -B -ntp test-compile"
+expect "maven root: format"             "$OUT" '.commands.format.value' "./mvnw -B -ntp spotless:check"
+expect "maven root: lint"               "$OUT" '.commands.lint.value' "./mvnw -B -ntp checkstyle:check"
+expect "maven root: build"              "$OUT" '.commands.build.value' "./mvnw -B -ntp -DskipTests package"
+expect "maven root: wrapper provenance" "$OUT" '.commands.test.source | startswith("pom.xml test lifecycle (wrapper ./mvnw)")' true
+expect "maven root: failsafe named, not drafted" "$OUT" '.commands.test.source | test("maven-failsafe-plugin — integration tests are not drafted")' true
+expect "maven root: no JS package manager" "$OUT" '.packageManager.value' null
+
+# Maven beside a Makefile: a target fills a check the build drafts nothing for, and the JVM
+# command wins where both have one
+RJ1B="$JV/ledger"; mkdir -p "$RJ1B"; mkrepo "$RJ1B" "git@github.com:acme/ledger.git" main
+cp "$FIX/pom-plain.xml" "$RJ1B/pom.xml"; touch "$RJ1B/mvnw"; printf 'lint:\n\tshellcheck bin/*.sh\ntest:\n\t./mvnw test\n' > "$RJ1B/Makefile"
+OUT="$("$DETECT" "$RJ1B")"
+expect "maven + Makefile: packageManager stays make" "$OUT" '.packageManager.value' make
+expect "maven + Makefile: lint from the Makefile"    "$OUT" '.commands.lint.value' "make lint"
+expect "maven + Makefile: lint provenance"           "$OUT" '.commands.lint.source' "Makefile target lint"
+expect "maven + Makefile: test is the JVM command"   "$OUT" '.commands.test.value' "./mvnw -B -ntp test"
+expect "maven + Makefile: the test target is named"  "$OUT" '.commands.test.source | test("Makefile target test exists, not drafted")' true
+
+# Gradle at the root: an undeclared plugin leaves its lane null
+RJ2="$JV/billing"; mkdir -p "$RJ2"; mkrepo "$RJ2" "git@github.com:acme/billing.git" main
+cp "$FIX/build-checkstyle-it.gradle.kts" "$RJ2/build.gradle.kts"; touch "$RJ2/gradlew"
+OUT="$("$DETECT" "$RJ2")"
+expect "gradle root: stack"     "$OUT" '.stacks[0].buildTool' gradle
+expect "gradle root: test"      "$OUT" '.commands.test.value' "./gradlew test"
+expect "gradle root: typecheck" "$OUT" '.commands.typecheck.value' "./gradlew compileJava compileTestJava"
+expect "gradle root: lint"      "$OUT" '.commands.lint.value' "./gradlew checkstyleMain"
+expect "gradle root: no spotless, no format" "$OUT" '.commands.format.value' null
+expect "gradle root: build"     "$OUT" '.commands.build.value' "./gradlew assemble"
+expect "gradle root: integrationTest named, not drafted" "$OUT" '.commands.test.source | test("integrationTest task — integration tests are not drafted")' true
+
+# Gradle in backend/: run from the root through its own wrapper
+RJ3="$JV/payroll"; mkdir -p "$RJ3/backend"; mkrepo "$RJ3" "git@github.com:acme/payroll.git" main
+cp "$FIX/build-plain.gradle" "$RJ3/backend/build.gradle"; touch "$RJ3/backend/gradlew"
+OUT="$("$DETECT" "$RJ3")"
+expect "gradle backend/: stack dir" "$OUT" '.stacks | map("\(.dir) \(.buildTool)") | join(",")' "backend gradle"
+expect "gradle backend/: test"      "$OUT" '.commands.test.value' "backend/gradlew -p backend test"
+expect "gradle backend/: provenance" "$OUT" '.commands.test.source' "backend/build.gradle test task (wrapper backend/gradlew)"
+
+# Maven beside a root package.json: the JVM parts come first, then the root scripts
+RJ4="$JV/shipping"; mkdir -p "$RJ4"; mkrepo "$RJ4" "git@github.com:acme/shipping.git" main
+cp "$FIX/pom-plain.xml" "$RJ4/pom.xml"; touch "$RJ4/mvnw" "$RJ4/package-lock.json"; cp "$FIX/package-bundled.json" "$RJ4/package.json"
+OUT="$("$DETECT" "$RJ4")"
+expect "bundled: packageManager stays the JS one" "$OUT" '.packageManager.value' npm
+expect "bundled: test composed"   "$OUT" '.commands.test.value' "./mvnw -B -ntp test && npm run test"
+expect "bundled: test provenance" "$OUT" '.commands.test.source' "pom.xml test lifecycle (wrapper ./mvnw) + package.json scripts.test"
+expect "bundled: lint is the root script alone" "$OUT" '.commands.lint.value' "npm run lint"
+expect "bundled: build composed"  "$OUT" '.commands.build.value' "./mvnw -B -ntp -DskipTests package && npm run build"
+
+# The pom already runs the npm tests in its test phase, so the npm test part is left out
+cp "$FIX/pom-frontend-test-phase.xml" "$RJ4/pom.xml"
+OUT="$("$DETECT" "$RJ4")"
+expect "bundled, npm bound to test: npm test left out" "$OUT" '.commands.test.value' "./mvnw -B -ntp test"
+expect "bundled, npm bound to test: provenance says so" "$OUT" '.commands.test.source | test("package.json scripts.test left out: pom.xml binds frontend-maven-plugin to the test phase")' true
+expect "bundled, npm bound to test: build keeps npm" "$OUT" '.commands.build.value' "./mvnw -B -ntp -DskipTests package && npm run build"
+
+# Gradle's node plugin hooked to the test task: the same rule
+rm "$RJ4/pom.xml" "$RJ4/mvnw"; cp "$FIX/build-node-test-hook.gradle" "$RJ4/build.gradle"; touch "$RJ4/gradlew"
+OUT="$("$DETECT" "$RJ4")"
+expect "bundled gradle, node hooked to test: npm test left out" "$OUT" '.commands.test.value' "./gradlew test"
+expect "bundled gradle, node hooked to test: lint keeps npm" "$OUT" '.commands.lint.value' "npm run lint"
+
+# A test hook that is not a node-gradle task keeps the npm test part
+printf "plugins {\n    id 'java'\n    id 'com.github.node-gradle.node' version '7.1.0'\n}\n\ntest.finalizedBy jacocoTestReport\n" > "$RJ4/build.gradle"
+OUT="$("$DETECT" "$RJ4")"
+expect "bundled gradle, non-node test hook: npm test kept" "$OUT" '.commands.test.value' "./gradlew test && npm run test"
+expect "bundled gradle, non-node test hook: no hook claimed" "$OUT" '.commands.test.source | test("hooks")' false
+
+# A React Native shape: an Android Gradle build in android/ is no JVM stack, so the draft is the JS one alone
+RJ7="$JV/fieldapp"; mkdir -p "$RJ7/android"; mkrepo "$RJ7" "git@github.com:acme/fieldapp.git" main
+cp "$FIX/package-bundled.json" "$RJ7/package.json"; touch "$RJ7/package-lock.json" "$RJ7/android/gradlew" "$RJ7/android/settings.gradle"
+cp "$FIX/build-android-root.gradle" "$RJ7/android/build.gradle"
+OUT="$("$DETECT" "$RJ7")"
+expect "android/ gradle: no stacks"           "$OUT" '.stacks | length' 0
+expect "android/ gradle: test is the JS one"  "$OUT" '.commands.test.value' "npm run test"
+expect "android/ gradle: typecheck untouched" "$OUT" '.commands.typecheck.value' null
+expect "android/ gradle: build is the JS one" "$OUT" '.commands.build.value' "npm run build"
+cp "$FIX/build-android-module.gradle.kts" "$RJ7/android/build.gradle.kts"; mv "$RJ7/android/build.gradle" "$RJ7/android/b.txt"
+OUT="$("$DETECT" "$RJ7")"
+expect "android/ gradle, Kotlin DSL catalog alias: no stacks" "$OUT" '.stacks | length' 0
+
+# A Flutter shape: the Android plugin is declared only in android/settings.gradle.kts
+RJ9="$JV/fieldmap"; mkdir -p "$RJ9/android"; mkrepo "$RJ9" "git@github.com:acme/fieldmap.git" main
+touch "$RJ9/pubspec.yaml" "$RJ9/android/gradlew"; printf 'allprojects {\n    repositories { google() }\n}\n' > "$RJ9/android/build.gradle.kts"
+cp "$FIX/settings-android.gradle.kts" "$RJ9/android/settings.gradle.kts"
+OUT="$("$DETECT" "$RJ9")"
+expect "android/ gradle declared in settings: no stacks" "$OUT" '.stacks | length' 0
+expect "android/ gradle declared in settings: no test"   "$OUT" '.commands.test.value' null
+
+# A subdirectory wrapper that finds .mvn/ from the working directory cannot run from the root
+RJ8="$JV/archive"; mkdir -p "$RJ8/server"; mkrepo "$RJ8" "git@github.com:acme/archive.git" main
+cp "$FIX/pom-plain.xml" "$RJ8/server/pom.xml"
+# shellcheck disable=SC2016  # the literal text of the old wrapper's call
+printf '%s\n' 'BASE_DIR=`find_maven_basedir "$(pwd)"`' > "$RJ8/server/mvnw"
+OUT="$("$DETECT" "$RJ8")"
+expect "pwd-based subdirectory wrapper: system mvn" "$OUT" '.commands.test.value' "mvn -f server/pom.xml -B -ntp test"
+expect "pwd-based subdirectory wrapper: provenance" "$OUT" '.commands.test.source | test("server/mvnw finds .mvn/ from the working directory")' true
+
+# No wrapper: the system binary is drafted and the provenance says so
+RJ5="$JV/catalog"; mkdir -p "$RJ5/server"; mkrepo "$RJ5" "git@github.com:acme/catalog.git" main
+cp "$FIX/pom-plain.xml" "$RJ5/server/pom.xml"
+OUT="$("$DETECT" "$RJ5")"
+expect "no wrapper: system mvn" "$OUT" '.commands.test.value' "mvn -f server/pom.xml -B -ntp test"
+expect "no wrapper: provenance" "$OUT" '.commands.test.source' "server/pom.xml test lifecycle (no wrapper: system mvn)"
+
+# An -api / -ui sibling pair: the api's Maven build is drafted and the ui is a candidate
+JP="$TMP/jvmpair"; mkdir -p "$JP/invoices-ui/.git"
+RJ6="$JP/invoices-api"; mkdir -p "$RJ6"; mkrepo "$RJ6" "git@github.com:acme/invoices-api.git" main
+cp "$FIX/pom-plain.xml" "$RJ6/pom.xml"; touch "$RJ6/mvnw"
+OUT="$("$DETECT" "$RJ6")"
+expect "api/ui pair: maven stack" "$OUT" '.stacks[0].buildTool' maven
+expect "api/ui pair: test"        "$OUT" '.commands.test.value' "./mvnw -B -ntp test"
+expect "api/ui pair: ui candidate" "$OUT" '.topology.siblingCandidates[0]' "../invoices-ui"
+
+# A JS-only repo carries no stacks entry
+expect "JS-only repo: no stacks" "$OUT2" '.stacks | length' 0
+
 if [[ "$FAILS" -gt 0 ]]; then echo "detect selftest: $FAILS FAILURE(S)"; exit 1; fi
 echo "detect selftest: all green"

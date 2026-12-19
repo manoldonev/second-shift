@@ -34,9 +34,9 @@ If the settings write is blocked, the merged document goes to
 
 ## Finish the command table and give it a setup step
 
-Detection covers JS package managers plus a Makefile fallback. On any other stack (Python, Go,
-Rust, bun) onboard does not guess: every command under `commands.<id>` is `null`. Fill in your
-repo's real commands. After each build, second-shift runs every configured check itself, and each
+Detection covers JS package managers, Maven and Gradle (below), plus a Makefile fallback. On any
+other stack (Python, Go, Rust, bun) onboard does not guess: every command under `commands.<id>` is
+`null`. Fill in your repo's real commands. After each build, second-shift runs every configured check itself, and each
 one blocks; a round with no check configured anywhere (config or the intake record's `## Checks`)
 is red, not green. If verifying nothing is genuinely intended, for example in a docs-only repo, set
 `commands.<id>.allowUnverified: true`.
@@ -83,6 +83,40 @@ Three monorepo traps:
 
 The run does not lint the config at startup, so after editing it by hand run
 `/second-shift:doctor`.
+
+### Java: Maven and Gradle
+
+Onboard looks for `pom.xml`, `build.gradle(.kts)` or `settings.gradle(.kts)` at the root, or, when
+the root has none, in each immediate subdirectory. It drafts the checked-in wrapper (`./mvnw`,
+`./gradlew`), and a subdirectory build runs from the repo root through its own wrapper
+(`backend/mvnw -f backend/pom.xml`, `backend/gradlew -p backend`). With no wrapper it drafts the
+system `mvn` or `gradle`, and the provenance says "no wrapper". It also drafts the system `mvn` for a
+subdirectory wrapper older than maven-wrapper 3.1.1, which looks for `.mvn/` in the working
+directory and so cannot run from the repo root. A Gradle build that applies the Android Gradle
+plugin (a React Native, Capacitor or Flutter `android/`, say) is not a JVM build: onboard leaves it
+alone. A Makefile target still fills a check the JVM build drafts nothing for; where both have one,
+the JVM command is drafted and the provenance names the target.
+
+| Check | Maven | Gradle |
+| --- | --- | --- |
+| `test` | `-B -ntp test` | `test` |
+| `typecheck` | `-B -ntp test-compile` | `compileJava compileTestJava` |
+| `format` | `-B -ntp spotless:check`, when the pom declares Spotless | `spotlessCheck`, when the build applies Spotless |
+| `lint` | `-B -ntp checkstyle:check`, when the pom declares Checkstyle | `checkstyleMain`, when the build applies Checkstyle |
+| `build` (an `extraLanes` entry) | `-B -ntp -DskipTests package` | `assemble` |
+
+A plugin the build file itself does not declare (one in a parent pom or a convention plugin, say)
+leaves its check `null`: fill it in. Integration tests (Failsafe, or a Gradle `integrationTest`
+task) are named in the provenance and never drafted, because they usually need Docker.
+
+When the build sits beside a root `package.json`, as when the frontend is built into the Spring Boot
+jar, each check runs the JVM command first and then the `package.json` script, joined with `&&`.
+When the build already runs the npm tests in its own test phase (frontend-maven-plugin bound to
+`test`, or a node-gradle test task, such as `npm_run_test` or an `NpmTask`, hooked to the `test`
+task on one line), the npm test is left out so the frontend tests run once, and the provenance says
+so. In any other case the npm test stays. A config whose checks run no Maven or Gradle command on a
+repo that tracks a build file gets a warning from the grill, in onboard and in doctor; when a check
+runs `make` or a script instead, the grill reports it as not evaluated.
 
 ## GitHub: labels and an optional bot
 
