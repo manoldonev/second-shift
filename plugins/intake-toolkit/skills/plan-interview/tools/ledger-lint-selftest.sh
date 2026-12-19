@@ -605,6 +605,17 @@ ct_bad 'a contract row citing an open row' \
   '| S-1 | Import create endpoint | contract (D-1) |' \
   'an open row' \
   '| OR-1 | Import request shape | pause-and-ask |'
+ct_bad 'a decided row citing an open row under a pause-and-ask region' \
+  '| D-1 | Empty-list copy | parked under OR-1 | deferred | open |' \
+  '| S-1 | Empty state for the import list | decided (D-1) |' \
+  'S-1 row: decided surface cites D-1, an open row under pause-and-ask region OR-1' \
+  '| OR-1 | Empty-list copy | pause-and-ask |'
+ct_lint '| D-1 | Empty-list copy | parked under OR-1 | deferred | open |' \
+  '| S-1 | Empty state for the import list | decided (D-1) |' \
+  '| OR-1 | Empty-list copy | reversible-default-and-flag |'
+[[ "$rc" -eq 0 ]] \
+  && pass "(ll-ct) a decided row citing an open row under a reversible-default-and-flag region → 0" \
+  || fail "(ll-ct) a decided row citing a reversible-default row — rc=$rc err=$err"
 ct_bad "a cited (convention) path the repo does not have" \
   "| D-1 | Import route shape | $CT_SHAPE cited (convention): docs/missing-conventions.md:3 | codebase-derived | fact |" \
   '| S-1 | Import create endpoint | contract (D-1) |' \
