@@ -126,8 +126,8 @@ const CODEBASE_EXPLORER_SCHEMA = {
 //   issue        — GitHub issue number (drives the prompts)
 //   issueBody    — the full issue body text (so the sub-agents don't re-fetch)
 //   referencedDocs — optional array of {path, content} the orchestrator pre-read (max 5)
-//   agents       — optional subset to dispatch (default both). Bug/chore intake passes
-//                  ['spec-reviewer'] for the spec-review-only path.
+//   agents       — optional subset to dispatch (default both). Requirements passes
+//                  ['spec-reviewer'] on a written ticket; Split passes ['codebase-explorer'].
 //   readRoot     — optional ABSOLUTE path to the pinned read surface (the
 //                  detached origin/<base> worktree). When set, every
 //                  sub-agent is instructed to perform ALL codebase reads under it and
