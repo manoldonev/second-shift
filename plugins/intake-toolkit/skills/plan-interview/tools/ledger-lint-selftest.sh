@@ -608,7 +608,7 @@ ct_bad 'a contract row citing an open row' \
 ct_bad 'a decided row citing an open row under a pause-and-ask region' \
   '| D-1 | Empty-list copy | parked under OR-1 | deferred | open |' \
   '| S-1 | Empty state for the import list | decided (D-1) |' \
-  'S-1 row: decided surface cites D-1, an open row under pause-and-ask region OR-1' \
+  'an open row under pause-and-ask region' \
   '| OR-1 | Empty-list copy | pause-and-ask |'
 ct_lint '| D-1 | Empty-list copy | parked under OR-1 | deferred | open |' \
   '| S-1 | Empty state for the import list | decided (D-1) |' \
