@@ -1139,8 +1139,9 @@ servers_stale_stop() { # after the claim: a group an earlier launch recorded is 
 }
 servers_record() { # servers_record <pgid>: the ready servers' lines, then the starting one's as its leader reads now
   # rewritten on every poll: a start command that execs changes its leader's command, and a run killed mid-poll must
-  # leave the line the next launch matches
-  { printf '%s' "$SERVER_RECS"; printf '%s\t%s\n' "$1" "$(leader_id "$1")"; } > "$SERVERS_MARK" || terminal env-state-dir "cannot write $SERVERS_MARK"
+  # leave the line the next launch matches, so the record is replaced whole, never truncated while ps runs
+  { printf '%s' "$SERVER_RECS"; printf '%s\t%s\n' "$1" "$(leader_id "$1")"; } > "$SERVERS_MARK.tmp" && mv -f "$SERVERS_MARK.tmp" "$SERVERS_MARK" \
+    || terminal env-state-dir "cannot write $SERVERS_MARK"
 }
 servers_start() { # each server on its one fixed port, ready within run.laneTimeoutSeconds and holding that port;
   # any failure ends the run env-not-ready, and terminal stops what started
@@ -1399,7 +1400,7 @@ REPLY
   [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. Reproduce it with its command, then fix the cause. If the check itself is wrong, say so in the PR."; cat "$3"; }
 }
 review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind draft, or '' with PLAIN_WHY> [<the previous verdict's failed rules, on a re-spawn>]
-  echo "You review PR #$1 of this repository at its current head. Your session is separate from the session that built it. Check out the PR head. The review has two passes. Pass 1 and the blind review ran before you, each in its own session, and their findings are below. You run pass 2."
+  echo "You review PR #$1 of this repository at its current head. Your session is separate from the session that built it. The worktree $WT is already checked out at the head $HEAD_SHA, the commit you review: check nothing out. Confirm it with 'git -C $WT rev-parse HEAD'. The review has two passes. Pass 1 and the blind review ran before you, each in its own session, and their findings are below. You run pass 2."
   echo "Read ticket $ISSUE yourself from the tracker (${TRACKER}). Never read the PR body to find the ticket."
   if [ "$TRACKER" = github ]; then echo "Read it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
   else echo "Read it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too."; fi
@@ -1435,7 +1436,7 @@ GROUNDS
   # stated once here and once in review/SKILL.md step 6
   grep -v 'LOCKSTEP-' <<'PAUSED'
 # LOCKSTEP-BEGIN review-pause-and-ask
-A row can cite a region that the record's `## Open Regions` table marks `pause-and-ask` at its first commit. Only the requester decides that row. If its provenance was `deferred` at the first commit and is `user-delegated` at the head, file a `[blocker]` that names the row: the build decided a question that it had to stop on. The blocker goes once the head restores the row to `deferred` or carries the requester's answer as `user-answered`.
+A row can cite a region that the record's `## Open Regions` table marks `pause-and-ask` at its first commit. Only the requester decides that row. If its provenance was `deferred` at the first commit and is neither `deferred` nor `user-answered` at the head, file a `[blocker]` that names the row: the build decided a question that it had to stop on. A row that the head deletes gets the same `[blocker]`. The blocker goes once the head restores the row to `deferred` or carries the requester's answer as `user-answered`.
 # LOCKSTEP-END review-pause-and-ask
 PAUSED
   # stated once here and once in review/SKILL.md step 6
@@ -1539,8 +1540,8 @@ In `## Notes`:
 - Put the knowledge-base block last.
 - Do not write a sub-heading that has nothing under it.
 - Leave out a topic that changed no finding.
-- Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the departed, decided and dropped lines, the resolved lines and the two lines of their fold.
-A limit never removes a finding, a departed, decided or dropped line, or a knowledge-base proposal. If they do not fit, shorten the wording.
+- Keep `## Notes` under 150 words, not counting the knowledge-base block, the later-round notes, the departed, decided, dropped and held-back lines, the resolved lines and the two lines of their fold.
+A limit never removes a finding, a departed, decided, dropped or held-back line, or a knowledge-base proposal. If they do not fit, shorten the wording.
 # LOCKSTEP-END verdict-style
 STYLE
   if [ -n "${5:-}" ]; then
@@ -1600,7 +1601,7 @@ blind_name() { [ "$1" = pass1 ] && printf 'pass 1' || printf 'the blind review';
 blind_inputs() { # blind_inputs <attempt>: the ticket and the diff both blind sessions read; 1 with BLIND_WHY
   BLIND_WHY=""; PLAIN_TICKET=false
   if plain_ticket "$STATE/plain-ticket-$1.md"; then PLAIN_TICKET=true; else say "blind sessions: no ticket body to hand them — they review the diff alone"; fi
-  git -C "$WT" diff "origin/$BASE_NAME...$HEAD_SHA" -- . ":(exclude)$PLANS_DIR" > "$STATE/plain-diff-$1.diff" 2>/dev/null || { BLIND_WHY="the diff could not be read for the blind sessions"; return 1; }
+  bash "$TOOLS/plain-review.sh" diff "$WT" "origin/$BASE_NAME" "$HEAD_SHA" "$PLANS_DIR" > "$STATE/plain-diff-$1.diff" 2>/dev/null || { BLIND_WHY="the diff could not be read for the blind sessions"; return 1; }
 }
 blind_status() { # blind_status <plain|pass1> <attempt> <token>: the token set plain-review.sh run writes to <out>/status
   printf '%s\n' "$3" > "$STATE/$1-$2.status"

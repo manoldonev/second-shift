@@ -138,13 +138,19 @@ FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p" "../env/.env")")" fixture s
 run_case "$d" --handoff; expect build-handoff "(sv9) a handoff with servers configured hands the build over"
 [ ! -e "$(REC)" ] && [ ! -f "$(SD)/server-api.log" ] && ! up "$p" && ok "(sv9) no server started and nothing recorded" || bad "(sv9) a handoff started a server"
 
-# (sv10) a run killed while its server is still coming up leaves a record; the next launch stops that group after its claim
-p="$(base_port)"
+# (sv10) a run killed while its server is still coming up, in the middle of re-reading the leader for its record, leaves
+#        the record whole; the next launch stops that group after its claim
+p="$(base_port)"; mkdir -p "$T/holdps"
+printf '#!/bin/sh\ncase " $* " in *" command= "*) [ ! -e %s/hold ] || { touch %s/held; while [ -e %s/hold ]; do sleep 0.1; done; } ;; esac\nexec %s "$@"\n' \
+  "$T/holdps" "$T/holdps" "$T/holdps" "$(command -v ps)" > "$T/holdps/ps"; chmod +x "$T/holdps/ps"
 FIXTURE_CONFIG="$(srv_config "$(srv api "[ -e $T/sv10/fast ] || { touch $T/sv10/fast; exec sleep 300; }; $STUB" "$p")")" fixture sv10 "- true" "$FRAMES"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$d/tmp"
-( cd "$d/main" && TMPDIR="$d/tmp" exec bash "$RUN" 42 > "$d/sv10-1.log" 2>&1 ) & rp=$!
+( cd "$d/main" && export PATH="$T/holdps:$PATH" TMPDIR="$d/tmp" && exec bash "$RUN" 42 > "$d/sv10-1.log" 2>&1 ) & rp=$!
 RP=""; for i in $(seq 1 60); do awk -F'\t' '$3 == "sleep 300" { f = 1 } END { exit !f }' "$(REC)" 2>/dev/null && { RP="$(cut -f1 "$(REC)" | head -n 1)"; break; }; sleep 0.5; done
-kill -KILL "$rp" 2>/dev/null; wait "$rp" 2>/dev/null
+touch "$T/holdps/hold"; for i in $(seq 1 150); do [ -e "$T/holdps/held" ] && break; sleep 0.2; done
+kill -KILL "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; rm -f "$T/holdps/hold"
+[ -e "$T/holdps/held" ] && [ -n "$RP" ] && [ "$(cut -f1 "$(REC)" 2>/dev/null | head -n 1)" = "$RP" ] \
+  && ok "(sv10) a kill while the leader is being read leaves the record whole" || bad "(sv10) held: $([ -e "$T/holdps/held" ] && echo yes || echo no), record after the kill: '$(cat "$(REC)" 2>/dev/null)'"
 if [ -n "$RP" ] && group_live "$RP"; then
   ok "(sv10) a server still coming up is recorded, and a killed run leaves its group running"
   run_case "$d" --resume; expect approved "(sv10) the next launch runs to its approve"

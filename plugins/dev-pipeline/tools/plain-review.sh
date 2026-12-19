@@ -8,12 +8,13 @@
 #   plain-review.sh atlassian-writes   the 14 Atlassian write tools under each namespace, as `,<tool>` items
 #   plain-review.sh deny <base-disallowed> <read-dir>...   the session's --disallowedTools
 #   plain-review.sh tree <worktree> <head> <plans-dir> <dir>     the head as files, with no .git and no plans dir
+#   plain-review.sh diff <worktree> <base> <head> <plans-dir>   <base>...<head> less the paths the tree leaves out
 #   plain-review.sh strip <plans-dir> <record-name> < <ticket>   drops every line naming the plans dir or the record
 #   plain-review.sh ticket-text github < <issue-json> | jira <KEY> | none   the ticket block: from `gh issue view --json
 #                       title,body,comments`, the fetch instruction under jira, or none
 #   plain-review.sh prompt <draft> <ticket-file> <diff-file> <true|false: a ticket is given> [<prompt-file>]
 #   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <tracker>   the session's flags, one per line
-#   plain-review.sh draft <result-json> <out>   the verdict the final message carries, fences dropped; 1 when none
+#   plain-review.sh draft <result-json> <out>   the verdict the final message carries, fences and trailing prose dropped; 1 when none
 #   plain-review.sh out-dir <head-sha>   ${TMPDIR:-/tmp}/plain-review-<sha>: the out dir `run` uses with no --out, so a
 #                                        later shell that holds only the head sha finds it again
 #   plain-review.sh run --worktree <dir> --base <ref> --head <sha> [--out <dir>] [--plans-dir <dir>]
@@ -55,10 +56,17 @@ deny() {
   printf '%s,Agent,Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch%s%s' "$base" "$(atlassian_writes)" "$out"
 }
 
-# Without the PR's own Claude settings, MCP config and local instructions, which a headless session would load
+# Without the PR's own Claude settings, MCP config and local instructions, which a headless session would load. The
+# diff leaves out the same paths, so a record kept under .claude/ stays out when the plans dir resolves elsewhere
+blind_paths() { printf '%s\n' . ":(exclude)$1" ":(exclude).claude" ":(exclude).mcp.json" ":(exclude)CLAUDE.local.md"; }
 tree() {
   mkdir -p "$4" || return 1
-  git -C "$1" archive --format=tar "$2" -- . ":(exclude)$3" ":(exclude).claude" ":(exclude).mcp.json" ":(exclude)CLAUDE.local.md" | tar -x -C "$4"
+  local p=(); while IFS= read -r l; do p+=("$l"); done < <(blind_paths "$3")
+  git -C "$1" archive --format=tar "$2" -- "${p[@]}" | tar -x -C "$4"
+}
+blind_diff() {
+  local p=(); while IFS= read -r l; do p+=("$l"); done < <(blind_paths "$4")
+  git -C "$1" diff "$2...$3" -- "${p[@]}"
 }
 
 strip() { awk -v a="$1/" -v b="$2" 'index($0, a) == 0 && (b == "" || index($0, b) == 0)'; }
@@ -112,7 +120,9 @@ args() {
 
 draft() {
   jq -r 'select(.subtype == "success") | .result // empty' "$1" 2>/dev/null \
-    | awk '/^```/ { next } !on && /^verdict: (approve|needs-work)[ \t]*$/ { on = 1 } on' > "$2"
+    | awk '/^```/ { next } !on && /^verdict: (approve|needs-work)[ \t]*$/ { on = 1 }
+        on { l[++n] = $0; if (n == 1 || /^##+ |^- |^[ \t]+[^ \t]|^None/) last = n }
+        END { for (i = 1; i <= last; i++) print l[i] }' > "$2"
   [ -s "$2" ]
 }
 
@@ -156,7 +166,7 @@ run() {
   elif [ -n "$jira" ]; then tracker=jira; ticket_text jira "$jira" > "$out/ticket.md"
   else has=false; ticket_text none > "$out/ticket.md"; fi
   echo "$has" > "$out/ticket"
-  git -C "$wt" diff "$base...$head" -- . ":(exclude)$plans" > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
+  blind_diff "$wt" "$base" "$head" "$plans" > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
   prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why prompt "the blind review's prompt could not be written"; return; }
   dis="$(deny "AskUserQuestion,EnterWorktree,ExitWorktree" "${reads[@]}")"
   ms=$((secs - 300)); [ "$ms" -ge 120 ] || ms=120; ms=$((ms * 1000)); [ "$ms" -le 2147483647 ] || ms=2147483647
@@ -182,6 +192,7 @@ case "$cmd" in
   atlassian-writes) [ $# -eq 0 ] || usage; atlassian_writes ;;
   deny) [ $# -ge 1 ] || usage; deny "$@" ;;
   tree) [ $# -eq 4 ] || usage; tree "$@" ;;
+  diff) [ $# -eq 4 ] || usage; blind_diff "$@" ;;
   strip) [ $# -eq 2 ] || usage; strip "$@" ;;
   ticket-text) [ $# -ge 1 ] || usage; ticket_text "$@" ;;
   prompt) [ $# -ge 4 ] && [ $# -le 5 ] || usage; prompt "$@" ;;

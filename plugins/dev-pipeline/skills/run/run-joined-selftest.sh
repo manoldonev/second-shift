@@ -33,7 +33,7 @@ main_p="$(cd "$d/main" && pwd -P)"; wt_p="$(cd "$d" && pwd -P)/wt/42"
   && ok "(j1) no record row, decisions file or .git is reachable from the plain session's cwd and dirs" || bad "(j1) reachable: $(tr '\n' ' ' < "$FAKE_GH/plain-reach-1.txt")"
 pp="$FAKE_GH/plain-prompt-1.txt"
 grep -q '^# a change$' "$pp" && grep -q 'Do the thing in src/a.ts' "$pp" && ! grep -q 'docs/plans' "$pp" && grep -q '^+1$' "$pp" \
-  && ! grep -q '{out}\|{ticket}\|{diff}\|Adapted from\|ticket-only:\|^---$' "$pp" && grep -qF "saved to \`${tree%/tree}/scratch/verdict.md\`" "$pp" \
+  && ! grep -q '{out}\|{ticket}\|{diff}\|Adapted from\|ticket-only:\|^---$' "$pp" && grep -qF "saves it to \`${tree%/tree}/scratch/verdict.md\`" "$pp" \
   && ok "(j1) its prompt is plain-review.md below its header: the ticket less the line linking the record, the diff without the plans dir, and its draft path" || bad "(j1) plain prompt: $(head -c 600 "$pp" | tr '\n' '|')"
 grep -qx '## Comment by jdoe' "$pp" && grep -q 'Keep the log line in src/b.ts' "$pp" && ! grep -q 'Claimed by the lane\|lean-claimed\|second-shift run ' "$pp" \
   && grep -qx 'The comments below add to the body. Where a comment and the body disagree, the body wins.' "$pp" \

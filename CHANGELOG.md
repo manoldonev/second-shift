@@ -4,6 +4,303 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.12.0
+
+### `design-toolkit` 9.4.0 → 9.5.0
+
+- **feat(design-toolkit,second-shift): frame-compare runs unattended through a headless browser** (#1526)
+  frame-compare accepts facts from its caller, such as the PR head, the
+  worktree, the started servers and a headless Playwright MCP browser. With them
+  it compares Figma frames in a session that cannot ask. Without them it works
+  as before.
+  Migration: none.
+- **feat(design-toolkit,dev-pipeline,review-toolkit): frame-compare's result labels need evidence, and its widths and overflow check are fixed** (#1529)
+  frame-compare needs evidence before it holds a row back as follows
+  default, follows prior art, accepted or brand theme, quotes the source of
+  each width, and runs one overflow script at every width and at the tablet
+  and desktop breakpoint edges. Review verdicts list held-back rows as
+  `- held back: ` lines that the Notes word limit does not count.
+  Migration: none.
+  frame-compare's overflow script reports only the outermost
+  element that passes a clipping ancestor on an axis; the elements under
+  it are counted on that row, and its px is the largest of them.
+  Migration: none.
+  frame-compare no longer holds back a token-bound library
+  default as `follows prior art` when comparable components share it.
+  Migration: none.
+  frame-compare's overflow check no longer reports a false layout
+  defect for a fixed or absolute element that its wrapper does not clip.
+  Migration: none.
+  frame-compare's overflow script merges every element that
+  passes one clipping container on one axis into a single row, which
+  names the element with the largest overflow and counts the others.
+  Migration: none.
+
+### `dev-pipeline` 19.6.0 → 19.7.0
+
+- **feat(design-toolkit,dev-pipeline,review-toolkit): frame-compare's result labels need evidence, and its widths and overflow check are fixed** (#1529)
+  frame-compare needs evidence before it holds a row back as follows
+  default, follows prior art, accepted or brand theme, quotes the source of
+  each width, and runs one overflow script at every width and at the tablet
+  and desktop breakpoint edges. Review verdicts list held-back rows as
+  `- held back: ` lines that the Notes word limit does not count.
+  Migration: none.
+  frame-compare's overflow script reports only the outermost
+  element that passes a clipping ancestor on an axis; the elements under
+  it are counted on that row, and its px is the largest of them.
+  Migration: none.
+  frame-compare no longer holds back a token-bound library
+  default as `follows prior art` when comparable components share it.
+  Migration: none.
+  frame-compare's overflow check no longer reports a false layout
+  defect for a fixed or absolute element that its wrapper does not clip.
+  Migration: none.
+  frame-compare's overflow script merges every element that
+  passes one clipping container on one axis into a single row, which
+  names the element with the largest overflow and counts the others.
+  Migration: none.
+
+### `review-toolkit` 12.11.0 → 12.12.0
+
+- **feat(design-toolkit,dev-pipeline,review-toolkit): frame-compare's result labels need evidence, and its widths and overflow check are fixed** (#1529)
+  frame-compare needs evidence before it holds a row back as follows
+  default, follows prior art, accepted or brand theme, quotes the source of
+  each width, and runs one overflow script at every width and at the tablet
+  and desktop breakpoint edges. Review verdicts list held-back rows as
+  `- held back: ` lines that the Notes word limit does not count.
+  Migration: none.
+  frame-compare's overflow script reports only the outermost
+  element that passes a clipping ancestor on an axis; the elements under
+  it are counted on that row, and its px is the largest of them.
+  Migration: none.
+  frame-compare no longer holds back a token-bound library
+  default as `follows prior art` when comparable components share it.
+  Migration: none.
+  frame-compare's overflow check no longer reports a false layout
+  defect for a fixed or absolute element that its wrapper does not clip.
+  Migration: none.
+  frame-compare's overflow script merges every element that
+  passes one clipping container on one axis into a single row, which
+  names the element with the largest overflow and counts the others.
+  Migration: none.
+
+### `second-shift` 14.7.0 → 14.8.0
+
+- **feat(design-toolkit,second-shift): frame-compare runs unattended through a headless browser** (#1526)
+  frame-compare accepts facts from its caller, such as the PR head, the
+  worktree, the started servers and a headless Playwright MCP browser. With them
+  it compares Figma frames in a session that cannot ask. Without them it works
+  as before.
+  Migration: none.
+
+## v19.11.0
+
+### `design-toolkit` 9.3.0 → 9.4.0
+
+- **feat(review-toolkit,dev-pipeline,design-toolkit): reviews compare the linked Figma frames and post the pictures inline** (#1520)
+  post-pending-review.sh uploads the pictures that a finding names
+  (--crops) and adds to a pending review that is already on the PR.
+  Migration: none.
+  review-lead and /dev-pipeline:review run the Figma frame comparison
+  when the ticket or the PR links frames, and report each difference as a
+  finding. After a yes, each finding on a changed line is an inline comment
+  with a Figma picture and a page picture.
+  Migration: none.
+  the manual review offers its frame findings also without pictures,
+  and the offer and the post say when nothing is added to a pending review.
+  Migration: none.
+- **feat(design-toolkit,review-toolkit): frame-compare writes its crops without screen capture and can post them to a pending review** (#1522)
+  frame-compare no longer needs the macOS Screen Recording permission.
+  After its report it asks where the crops go: a PR comment, your pending
+  review, or nowhere. A difference that follows the UI library's default or your
+  prior art stays in the chat report and is not posted, unless a comparable
+  component, the ticket, the spec or the decision record sets the frame's value.
+  Migration: none. The pending review needs a review-toolkit of the same release.
+
+### `dev-pipeline` 19.5.0 → 19.6.0
+
+- **feat(review-toolkit,dev-pipeline,design-toolkit): reviews compare the linked Figma frames and post the pictures inline** (#1520)
+  post-pending-review.sh uploads the pictures that a finding names
+  (--crops) and adds to a pending review that is already on the PR.
+  Migration: none.
+  review-lead and /dev-pipeline:review run the Figma frame comparison
+  when the ticket or the PR links frames, and report each difference as a
+  finding. After a yes, each finding on a changed line is an inline comment
+  with a Figma picture and a page picture.
+  Migration: none.
+  the manual review offers its frame findings also without pictures,
+  and the offer and the post say when nothing is added to a pending review.
+  Migration: none.
+- **fix(dev-pipeline): the pause-and-ask review rule covers a deleted or non-answered parked row** (#1506)
+  a lane review that scores a pause-and-ask row departed or honored
+  after the build deleted it, or turned it codebase-derived or ticket-sourced,
+  no longer binds; the verdict check names the rule "pause-and-ask row not
+  scored violated".
+  Migration: none.
+- **fix(dev-pipeline): the pass-2 review prompt names the head it is checked out at** (#1515)
+  the lane's review session is told its worktree is already at the
+  reviewed head, with the sha and a rev-parse to confirm it, instead of being
+  asked to check the PR head out.
+  Migration: none.
+- **fix(dev-pipeline): the blind prompts say the harness saves the review, and the draft drops trailing prose** (#1516)
+  blind and pass-1 review sessions no longer try to write their verdict file, and prose a
+  session writes after its verdict is left out of the draft.
+  Migration: none.
+- **fix(dev-pipeline): a run killed while it records its server no longer leaves that server running** (#1523)
+  a lane run killed while its render server is starting keeps that
+  server's record, so the next launch stops the server instead of leaving it
+  running.
+  Migration: none.
+
+### `review-toolkit` 12.10.0 → 12.11.0
+
+- **feat(review-toolkit,dev-pipeline,design-toolkit): reviews compare the linked Figma frames and post the pictures inline** (#1520)
+  post-pending-review.sh uploads the pictures that a finding names
+  (--crops) and adds to a pending review that is already on the PR.
+  Migration: none.
+  review-lead and /dev-pipeline:review run the Figma frame comparison
+  when the ticket or the PR links frames, and report each difference as a
+  finding. After a yes, each finding on a changed line is an inline comment
+  with a Figma picture and a page picture.
+  Migration: none.
+  the manual review offers its frame findings also without pictures,
+  and the offer and the post say when nothing is added to a pending review.
+  Migration: none.
+- **feat(design-toolkit,review-toolkit): frame-compare writes its crops without screen capture and can post them to a pending review** (#1522)
+  frame-compare no longer needs the macOS Screen Recording permission.
+  After its report it asks where the crops go: a PR comment, your pending
+  review, or nowhere. A difference that follows the UI library's default or your
+  prior art stays in the chat report and is not posted, unless a comparable
+  component, the ticket, the spec or the decision record sets the frame's value.
+  Migration: none. The pending review needs a review-toolkit of the same release.
+
+### `second-shift` 14.6.0 → 14.7.0
+
+- **feat(review-toolkit,dev-pipeline,design-toolkit): reviews compare the linked Figma frames and post the pictures inline** (#1520)
+  post-pending-review.sh uploads the pictures that a finding names
+  (--crops) and adds to a pending review that is already on the PR.
+  Migration: none.
+  review-lead and /dev-pipeline:review run the Figma frame comparison
+  when the ticket or the PR links frames, and report each difference as a
+  finding. After a yes, each finding on a changed line is an inline comment
+  with a Figma picture and a page picture.
+  Migration: none.
+  the manual review offers its frame findings also without pictures,
+  and the offer and the post say when nothing is added to a pending review.
+  Migration: none.
+
+## v19.10.0
+
+### `design-toolkit` 9.2.0 → 9.3.0
+
+- **feat(design-toolkit): frame-compare posts its crop pairs to the PR after a yes** (#1504)
+  frame-compare can post the expected-versus-actual crop pairs
+  of its findings as a PR comment, under your own gh login, after you
+  answer yes. It holds back a crop that shows a credential or a real
+  person's data. The Differences table of its report gains a State column.
+  Posting needs gh 2.99 or later and push access to the repo.
+  Migration: none.
+
+### `dev-pipeline` 19.4.0 → 19.5.0
+
+- **feat(dev-pipeline,review-toolkit,intake-toolkit,second-shift): the lane review judges the blind findings and scores no record row** (#1499)
+  the lane review judges the blind review's findings with pass
+  1's and writes no Decision record rows section. A disproved finding is a
+  `- dropped:` line that the join leaves out. A finding that disputes a
+  decided behavior is a `- decided:` line. A row the build edited is a
+  `- departed:` line. These three kinds of Notes line do not count toward the
+  150-word limit. verdict-check.sh takes one argument: the verdict.
+  review-lead judges its blind findings the same way. The intake docs name
+  the lane review.
+  Migration: an old verdict with a rows table now fails a --recheck, and a
+  three-argument verdict-check.sh call is a usage error.
+  a `- dropped:` or `- decided:` line names the blind finding it
+  judged as `blind <id>`, and the join leaves out only that finding; an
+  unjudged blind finding beside a judged site still joins and gates.
+  Migration: none.
+- **fix(dev-pipeline): the manual review names its ancestry check command** (#1514)
+  /dev-pipeline:review tests the record baseline's ancestry with
+  git rev-list instead of leaving the command open, and reports when the
+  check cannot run.
+  Migration: none.
+- **fix(dev-pipeline,review-toolkit): the blind diff leaves out every path the blind tree leaves out** (#1517)
+  the blind pass 1 and the plain review never see a decision
+  record kept under .claude/, and no longer see the PR's .claude/,
+  .mcp.json or CLAUDE.local.md changes, which their tree already hid.
+  Migration: none.
+
+### `intake-toolkit` 8.13.0 → 8.14.0
+
+- **feat(dev-pipeline,review-toolkit,intake-toolkit,second-shift): the lane review judges the blind findings and scores no record row** (#1499)
+  the lane review judges the blind review's findings with pass
+  1's and writes no Decision record rows section. A disproved finding is a
+  `- dropped:` line that the join leaves out. A finding that disputes a
+  decided behavior is a `- decided:` line. A row the build edited is a
+  `- departed:` line. These three kinds of Notes line do not count toward the
+  150-word limit. verdict-check.sh takes one argument: the verdict.
+  review-lead judges its blind findings the same way. The intake docs name
+  the lane review.
+  Migration: an old verdict with a rows table now fails a --recheck, and a
+  three-argument verdict-check.sh call is a usage error.
+  a `- dropped:` or `- decided:` line names the blind finding it
+  judged as `blind <id>`, and the join leaves out only that finding; an
+  unjudged blind finding beside a judged site still joins and gates.
+  Migration: none.
+
+### `review-toolkit` 12.9.0 → 12.10.0
+
+- **fix(review-toolkit): shakedown unblocks a blocked scenario instead of skipping it** (#1496)
+  shakedown finds environment blockers before its plan and proposes
+  an allowed unblock instead of moving the scenario to "Not run live"; its
+  result line counts every planned scenario, the unrun ones included.
+  Migration: none.
+- **feat(review-toolkit): shakedown reports what it left unchecked and stops writing after a move to another host** (#1497)
+  a shakedown report now lists what the run did not cover and
+  why, and states where each finding comes from. The run reads the PR's
+  comments and text attachments as scenario leads, checks permission
+  gates against the backend, checks Escape and focus in dialogs, makes
+  no write after a navigation to a host the plan does not name, and
+  reproduces a Fail once before it reports it.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit,intake-toolkit,second-shift): the lane review judges the blind findings and scores no record row** (#1499)
+  the lane review judges the blind review's findings with pass
+  1's and writes no Decision record rows section. A disproved finding is a
+  `- dropped:` line that the join leaves out. A finding that disputes a
+  decided behavior is a `- decided:` line. A row the build edited is a
+  `- departed:` line. These three kinds of Notes line do not count toward the
+  150-word limit. verdict-check.sh takes one argument: the verdict.
+  review-lead judges its blind findings the same way. The intake docs name
+  the lane review.
+  Migration: an old verdict with a rows table now fails a --recheck, and a
+  three-argument verdict-check.sh call is a usage error.
+  a `- dropped:` or `- decided:` line names the blind finding it
+  judged as `blind <id>`, and the join leaves out only that finding; an
+  unjudged blind finding beside a judged site still joins and gates.
+  Migration: none.
+- **fix(dev-pipeline,review-toolkit): the blind diff leaves out every path the blind tree leaves out** (#1517)
+  the blind pass 1 and the plain review never see a decision
+  record kept under .claude/, and no longer see the PR's .claude/,
+  .mcp.json or CLAUDE.local.md changes, which their tree already hid.
+  Migration: none.
+
+### `second-shift` 14.5.0 → 14.6.0
+
+- **feat(dev-pipeline,review-toolkit,intake-toolkit,second-shift): the lane review judges the blind findings and scores no record row** (#1499)
+  the lane review judges the blind review's findings with pass
+  1's and writes no Decision record rows section. A disproved finding is a
+  `- dropped:` line that the join leaves out. A finding that disputes a
+  decided behavior is a `- decided:` line. A row the build edited is a
+  `- departed:` line. These three kinds of Notes line do not count toward the
+  150-word limit. verdict-check.sh takes one argument: the verdict.
+  review-lead judges its blind findings the same way. The intake docs name
+  the lane review.
+  Migration: an old verdict with a rows table now fails a --recheck, and a
+  three-argument verdict-check.sh call is a usage error.
+  a `- dropped:` or `- decided:` line names the blind finding it
+  judged as `blind <id>`, and the join leaves out only that finding; an
+  unjudged blind finding beside a judged site still joins and gates.
+  Migration: none.
+
 ## v19.9.0
 
 ### `design-toolkit` 9.1.0 → 9.2.0
