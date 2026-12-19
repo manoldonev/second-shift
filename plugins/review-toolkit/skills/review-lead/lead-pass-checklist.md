@@ -528,7 +528,10 @@ generic rules.
 2. **Injection** — a raw or interpolated query fragment carrying user-derived values, or string
    concatenation into a query body.
 3. **Secret exposure** — tokens, API keys, OAuth secrets, JWT material, or connection strings
-   written to a log, stdout, error message, or response body.
+   written to a log, stdout, error message, or response body; or committed with a live-looking
+   value in source or config, a `.env` file included. The push hands it to every reader of the
+   repo and its history, so it needs rotating today. A placeholder, a provider's documented
+   example key, an `.env.example` template or an obviously fake test-fixture value is not this.
 4. **Prototype pollution** — recursive merge or `Object.assign` over an unvalidated request body.
 5. **Path traversal** — filesystem access whose path comes from a request parameter with no
    normalize-plus-containment check and no validator allowlist.
