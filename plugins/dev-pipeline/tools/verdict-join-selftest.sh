@@ -7,9 +7,9 @@
 # INVARIANTS GUARDED: a plain finding the lane session judged in a `- dropped:` or `- decided:` line, named there as
 # `blind <id>`, is not added, wins over every pairing, is still counted, and its fate says which; a judged line's site
 # alone, a `pass-1 <id>` or a quoted Notes line leaves out nothing. A review-lead report in the lane grammar is joined by the verdict rules: a
-# plain blocker within 3 lines of a lane blocker tags it [lane+blind], one within 3 lines of a lane note tags that note
+# plain blocker within 3 lines of a lane blocker tags it [lane+blind] and keeps its text under it, one within 3 lines of a lane note tags that note
 # [blind: blocker] (after its dimension tag in a report) and counts as rated differently; any other plain blocker or
-# note is added as [blind] with the next free id and flips an approve; a plain note near a lane finding is not listed
+# note is added as [blind] with the next free id and flips an approve; a plain note near a lane finding other than a dismissal is not listed
 # again; an added note keeps within the checker's four-line limit. Both formats end with one visible
 # `lane vs blind:` line and the hidden v6 machine line, and write no fold, pair list, session line or blind draft; the
 # machine line holds the v6 keys alone, per-session usage, the --telemetry facts and what the join computes from them,
@@ -455,6 +455,34 @@ for f in "$T/tel-array.json" "$T/tel-broken.json" "$T/no-such-tel.json"; do
   [ "$RC" -eq 2 ] && [ -z "$OUT" ] && grep -q 'cannot read the telemetry file' "$T/err" \
     && ok "(r47) a --telemetry file that is not one readable JSON object ($(basename "$f")) is exit 2, and nothing is joined" || bad "(r47) $f rc=$RC err=$(cat "$T/err")"
 done
+
+# headof <output> <text>: the finding line each line holding <text> sits under (itself when it is one)
+headof() { printf '%s\n' "$1" | awk -v t="$2" '/^- \[/ { h = $0 } index($0, t) { print (h == "" ? "none" : h) }'; }
+printf '%s\n' 'verdict: needs-work' "reviewed: $SHA" '' '## Findings' '' '- [blocker] B1 src/a.ts:20 — lane defect' '  Scenario: a → b' \
+  '- [note] N1 src/a.ts:40 — lane note' '- [note] N2 src/a.ts:60 — Dismissed. not reachable' > "$T/lane-sites.md"
+printf '%s\n' 'verdict: approve' "reviewed: $SHA" '' '## Findings' '' 'None.' > "$T/lane-none.md"
+miss=""
+for lanef in "$T/lane-sites.md" "$T/lane-none.md"; do
+  for d in 0 1 2 3 4 5; do
+    printf '%s\n' 'verdict: needs-work' '## Findings' "- [blocker] B1 src/a.ts:$((20 + d)) — plain beside the blocker $d" "  Scenario: plain $d" \
+      "- [blocker] B2 src/a.ts:$((60 - d)) — plain beside the dismissal $d" "- [note] N1 src/a.ts:$((60 + d)) — plain note beside the dismissal $d" \
+      "- [note] N2 src/a.ts:$((40 + d)) — plain note beside the note $d" > "$T/plain-sites.md"
+    OUT="$(bash "$TOOL" "$lanef" "$T/plain-sites.md")"
+    [ "$(head -n 1 <<<"$OUT")" != 'verdict: approve' ] || miss="$miss [approve: $(basename "$lanef") $d]"
+    for t in "— plain beside the blocker $d" "Scenario: plain $d" "— plain beside the dismissal $d"; do
+      h="$(headof "$OUT" "$t")"
+      [[ "$h" == '- [blocker] '* && "$h" != *$'\n'* ]] || miss="$miss [$t under: ${h:-nothing}]"
+    done
+    h="$(headof "$OUT" "— plain note beside the dismissal $d")"
+    [[ "$h" == '- [note] N'*' [blind] '* ]] || miss="$miss [note beside the dismissal $d under: ${h:-nothing}]"
+  done
+done
+printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B4 src/a.ts:21 — the other defect' '  Scenario: p → q' > "$T/plain-one.md"
+OUT="$(bash "$TOOL" "$T/lane-sites.md" "$T/plain-one.md")"
+[ -z "$miss" ] && [ "$(findings "$OUT" | sed -n '/^- \[blocker\] B1 /,/^- \[note\] N1 /p')" = "$(printf '%s\n' '- [blocker] B1 [lane+blind] src/a.ts:20 — lane defect' '  Scenario: a → b' \
+    '  blind B4: src/a.ts:21 — the other defect' '    Scenario: p → q' '- [note] N1 src/a.ts:40 — lane note')" ] \
+  && ok "(r53) at every distance from a lane blocker or a dismissal each plain blocker joins as a blocker with its text, under the [lane+blind] blocker it merged into after the lane's own lines; a plain note beside a dismissal is added as [blind]; no join is an approve" \
+  || bad "(r53)$miss $(findings "$OUT" | tr '\n' '|')"
 
 echo "verdict-join-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"
