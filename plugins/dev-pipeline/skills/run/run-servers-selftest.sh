@@ -241,6 +241,74 @@ expect env-not-ready "(sv19) a server gone during pass 1 stops the run"
 grep -q "nothing listens on port $p" <<<"$OUT" && [ ! -e "$FAKE_GH/prompt-2.txt" ] \
   && ok "(sv19) the check runs after pass 1, right before the review session, which never spawns" || bad "(sv19) $(grep 'terminal:\|server' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
 
+# (sv20) frames, the figma family and started servers arm the review's headless browser: each review spawn gets a fresh
+#        --mcp-config file with the pinned server, the browser and skill grants, and the skill sentence with its facts;
+#        the build, pass 1 and the plain review get none of it
+# shellcheck disable=SC2016  # the wrapper's own variables expand when it runs, not here
+printf '#!/usr/bin/env bash\nprev=""; for a in "$@"; do [ "$prev" = -n ] && nm="$a"; if [ "$prev" = --mcp-config ]; then cp "$a" "$FAKE_GH/mcp-$nm.json"; echo "$a" > "$FAKE_GH/mcp-path-$nm"; rm -f "$a"; fi; prev="$a"; done\nexec %q "$@"\n' \
+  "$T/bin/claude" > "$T/bin/claude-mcp"; chmod +x "$T/bin/claude-mcp"
+p="$(base_port)"
+FIXTURE_CONFIG="$(srv_config "$(srv web "$STUB" "$p")")" fixture sv20 "- true" "$FRAMES"
+printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_CLAUDE="$T/bin/claude-mcp" run_case "$d"
+expect approved "(sv20) an armed run reviews twice and approves"
+mcps=$(find "$FAKE_GH" -maxdepth 1 -name 'mcp-*.json' | grep -c .)
+sdir=$(grep -A1 -x -- '--add-dir' "$FAKE_GH/args-4.txt" | grep -- '-scratch\.' | head -n 1)
+want="$(jq -cn --arg o "$sdir" '{mcpServers: {"lane-browser": {command: "npx", args: ["-y", "@playwright/mcp@0.0.87", "--headless", "--isolated", "--output-dir", $o]}}}')"
+okf=1; for f in "$FAKE_GH"/mcp-42-review-*.json; do [ "$(jq -c . "$f" 2>/dev/null)" = "$want" ] || okf=0; done
+[ "$mcps" -eq 2 ] && [ "$(find "$FAKE_GH" -maxdepth 1 -name 'mcp-42-review-*.json' | grep -c .)" -eq 2 ] && [ "$okf" -eq 1 ] && [ -n "$sdir" ] \
+  && ok "(sv20) both review spawns get --mcp-config with lane-browser on the pinned headless isolated server, its output in the scratch dir, written anew each time" \
+  || bad "(sv20) mcp configs: $mcps; $(cat "$FAKE_GH"/mcp-*.json 2>/dev/null | tr '\n' ' ')"
+for f in "$FAKE_GH"/mcp-path-42-review-*; do case "$(cat "$f")" in "$sdir"/*) ;; *) bad "(sv20) the MCP config is not in the scratch dir: $(cat "$f")" ;; esac; done
+! grep -qx -- '--strict-mcp-config' "$FAKE_GH/args-2.txt" && ! grep -qx -- '--mcp-config' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-3.txt" "$FAKE_GH"/pass1-args-*.txt "$FAKE_GH"/plain-args-*.txt \
+  && ok "(sv20) no --strict-mcp-config on the review; the builds, pass 1 and the plain review get no --mcp-config" || bad "(sv20) a non-review spawn got --mcp-config, or the review got --strict-mcp-config"
+ral=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-2.txt" | tail -n 1); bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1)
+miss=""; for t in 'mcp__lane-browser__*' 'Skill(design-toolkit:frame-compare)' 'Skill(design-toolkit:frame-compare *)' mcp__figma; do case ",$ral," in *",$t,"*) ;; *) miss="$miss $t" ;; esac; done
+extra=""; for t in 'mcp__lane-browser__*' 'Skill(design-toolkit:frame-compare)' 'Skill(design-toolkit:frame-compare *)'; do case ",$bal," in *",$t,"*) extra="$extra $t" ;; esac; done
+case ",$bal," in *,mcp__figma,*) ;; *) extra="$extra (no figma grant)" ;; esac
+[ -z "$miss" ] && [ -z "$extra" ] && ok "(sv20) the review allowlist adds the browser and both skill grants beside the Figma grant; the build's is unchanged" \
+  || bad "(sv20) review lacks:$miss; build:$extra"
+head_sha=$(sed -n 's/.* is already checked out at the head \([0-9a-f]*\), the commit you review.*/\1/p' "$FAKE_GH/prompt-2.txt" | head -n 1)
+wt=$(sed -n 's/.*The worktree \(.*\) is already checked out at the head.*/\1/p' "$FAKE_GH/prompt-2.txt" | head -n 1)
+miss=""
+while IFS= read -r s; do grep -qF -- "$s" "$FAKE_GH/prompt-2.txt" || miss="$miss | $s"; done <<EOF
+render every screen at the head with the repo's render command. Then load design-toolkit:frame-compare with the Skill tool, and follow its sections "Facts a caller gives" and "When a review loads this skill" to compare each screen with its frame. If you cannot render, you cannot approve: post 'verdict: needs-work' with line 3 'reason: render-unavailable'.
+you cannot approve: post 'verdict: needs-work' with line 3 'reason: frames-unlocatable'.
+The browser server's name is lane-browser.
+The PR head SHA is $head_sha.
+The base branch is main.
+The worktree path is $wt.
+The decision record's path is $wt/docs/plans/
+The ticket text that you already read is ticket 42.
+- web: base URL http://localhost:$p; ready URL http://127.0.0.1:$p/
+The scratch dir is $sdir.
+you may not read the PR body and the PR's comments yet
+'not reviewed: design fidelity — <reason>' in the '### Design frames' topic of '## Notes'. By itself it does not block an approve.
+The reason render-unavailable is only for the render command. A frame finding is a [blocker].
+Keep the '### Design frames' topic of '## Notes' although it changed no finding. Write it compactly
+EOF
+[ -n "$head_sha" ] && [ -z "$miss" ] && ! grep -qF 'Compare each screen with its frame.' "$FAKE_GH/prompt-2.txt" \
+  && ok "(sv20) the review prompt loads frame-compare with its facts in place of the old sentence; the render-unavailable and frames-unlocatable sentences stay" \
+  || bad "(sv20) review prompt lacks:$miss"
+! grep -qF 'frame-compare' "$FAKE_GH/prompt-1.txt" && ok "(sv20) the build prompt names no frame-compare" || bad "(sv20) the build prompt names frame-compare"
+
+# (sv21-sv23) the claude-design family, a ticket with no frames and a run with no servers arm nothing: no --mcp-config, no
+#             browser or skill grant, and the old sentence
+p="$(base_port)"
+cd_cfg="$(srv_config "$(srv web "$STUB" "$p")" | jq -c '.design.provider = "claude-design"')"
+ns_cfg="$(srv_config "$(srv web "$STUB" "$p")" | jq -c 'del(.design.liveRender.servers)')"
+for c in sv21 sv22 sv23; do
+  case "$c" in
+    sv21) FIXTURE_CONFIG="$cd_cfg" fixture "$c" "- true" "$FRAMES"; what="claude-design" ;;
+    sv22) FIXTURE_CONFIG="$(srv_config "$(srv web "$STUB" "$p")")" fixture "$c" "- true" $'\n## Design\n\nDesign: none — a wording change, nothing renders\n'; what="no frames" ;;
+    sv23) FIXTURE_CONFIG="$ns_cfg" fixture "$c" "- true" "$FRAMES"; what="no servers" ;;
+  esac
+  printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "($c) $what runs to its approve"
+  ral=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-2.txt" | tail -n 1)
+  ! grep -qx -- '--mcp-config' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" && ! grep -qF 'lane-browser' <<<"$ral" && ! grep -qF 'Skill(' <<<"$ral" \
+    && grep -qF "render command. Compare each screen with its frame. If you cannot render" "$FAKE_GH/prompt-2.txt" && ! grep -qF 'frame-compare' "$FAKE_GH/prompt-2.txt" \
+    && ok "($c) $what: no --mcp-config, no browser or skill grant, and the old sentence" || bad "($c) $what armed the browser: $ral"
+done
+
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
 exit $?

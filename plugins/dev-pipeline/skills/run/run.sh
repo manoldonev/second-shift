@@ -1417,11 +1417,19 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   echo "Your scratch directory is $SCRATCH (already added to this session). It is the only place for logs, probes, and your verdict and comment drafts. Never use the worktree or /tmp for them. Put scratch files there; the scheduler removes it at the end of the run."
   echo "Do not run the repo's test suites or checks: the scheduler ran them at this head before spawning you, and CI runs them on the PR. Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables, no ; or && chains, no | pipes, no \$( ) substitution, no nohup or trailing &. Write files only with the Write tool, never through a shell (no python, heredoc or > redirect)."
   echo "Read an issue or PR comment with gh issue view or gh pr view --json comments, never gh api."
-  echo "If the ticket has design frames, render every screen at the head with the repo's render command. Compare each screen with its frame. If you cannot render, you cannot approve: post 'verdict: needs-work' with line 3 'reason: render-unavailable'."
+  local compare="Compare each screen with its frame."
+  browser_armed && compare="Then load design-toolkit:frame-compare with the Skill tool, and follow its sections \"Facts a caller gives\" and \"When a review loads this skill\" to compare each screen with its frame."
+  echo "If the ticket has design frames, render every screen at the head with the repo's render command. $compare If you cannot render, you cannot approve: post 'verdict: needs-work' with line 3 'reason: render-unavailable'."
   if [ -n "$(frames_rows)" ] && [ "$(design_family)" = figma ]; then
     echo "$FRAMES_CELL_RULE With no such file, or more than one, or a frame you cannot open (no access, a deleted node, or no Figma server), you cannot approve: post 'verdict: needs-work' with line 3 'reason: frames-unlocatable'."
   fi
   [ -z "$SERVER_LINES" ] || { echo "The scheduler started these servers for the render. They run until the run ends:"; printf '%s' "$SERVER_LINES"; }
+  if browser_armed; then
+    echo "Give frame-compare these facts. The browser server's name is $LANE_BROWSER. The PR head SHA is $HEAD_SHA. The base branch is $BASE_NAME. The worktree path is $WT. The decision record's path is $WT/$RECORD_REL. The ticket text that you already read is ticket $ISSUE. The base URL of each server that the scheduler started is in the list above. The scratch dir is $SCRATCH."
+    echo "Tell frame-compare that you may not read the PR body and the PR's comments yet: you read them last, as '## The build's account' below says."
+    echo "A comparison that could not run is a line 'not reviewed: design fidelity — <reason>' in the '### Design frames' topic of '## Notes'. By itself it does not block an approve. The reason render-unavailable is only for the render command. A frame finding is a [blocker]."
+    echo "Keep the '### Design frames' topic of '## Notes' although it changed no finding. Write it compactly: counts, without prose, because it counts toward the word limit of '## Notes'."
+  fi
   echo; echo "## Pass 1 findings"
   echo "Pass 1 ran in a copy of the head with no .git and no plans directory. It read the ticket, the diff and the code alone. Its output, as it returned it:"
   echo "<pass-1>"; cat "$3"; echo "</pass-1>"
@@ -1563,6 +1571,9 @@ STYLE
 design_family() { [ "$DESIGN_PROVIDER" = claude-design ] && printf claude-design || printf figma; }
 design_grants() { [ "$(design_family)" = claude-design ] && printf ',DesignSync' || printf ',mcp__figma,mcp__plugin_figma_figma,mcp__claude_ai_Figma'; }
 design_reviewer() { [ "$(design_family)" = claude-design ] && printf design-faithful-reviewer || printf figma-faithful-reviewer; }
+# the review's headless browser: a new version lands with its own unattended probe run, never by a config key
+LANE_BROWSER="lane-browser"; LANE_BROWSER_PKG="@playwright/mcp@0.0.87"
+browser_armed() { servers_wanted && [ "$(design_family)" = figma ]; }
 FRAMES_CELL_RULE="A row's frame cell holds the screen's figma.com node URL, or a bare node id. Open a URL with the Figma tools, by the Figma MCP server's URL rule. A branch URL's file is its branch. A bare id is a node of the one design file that the ticket or its comments link. The design files are the distinct file keys of figma.com/design/, /file/ and /proto/ links: node ids do not count, /board/, /make/ and /slides/ links are ignored, and a branch link is its own file."
 build_allowlist() { # row F3: derived from what the record and config name
   # bash $WT/*: a build runs the scripts it writes in its worktree, which the checks already execute.
@@ -1581,6 +1592,7 @@ review_allowlist() { # row F20: Agent is for the design-fidelity reviewer alone
   local allow="Read,Grep,Glob,Agent,Bash(jq *),Bash(bash *verdict-check.sh*),Bash(git *),Bash(gh pr view*),Bash(gh pr diff*),Bash(gh issue view*)$MCP_ALLOW"
   [ -n "$RENDER_CMD" ] && allow="$allow$(cmd_grants "$RENDER_CMD")"
   [ -n "$(frames_rows)" ] && allow="$allow$(design_grants)"
+  browser_armed && allow="$allow,mcp__${LANE_BROWSER}__*,Skill(design-toolkit:frame-compare),Skill(design-toolkit:frame-compare *)"
   [ "$BOT_OK" -eq 1 ] && allow="$allow,Bash($GH pr view*)"   # never the wrapper whole: it takes api -X DELETE
   printf '%s' "$allow"
 }
@@ -2419,6 +2431,13 @@ spawn() { # spawn <role> <model> <id> <allowlist> <max-turns> <prompt-file> -> r
   if [ -n "$CONFIG" ] && [ -n "$SCRATCH" ]; then
     printf '%s\n' "$CONFIG_JSON" > "$SCRATCH/second-shift.config.json" || terminal env-scratch-dir "cannot write the session's copy of the config into $SCRATCH"
     envv+=(SECOND_SHIFT_CONFIG="$SCRATCH/second-shift.config.json")
+  fi
+  # no --strict-mcp-config: the Figma servers the review loads from its other scopes still load
+  if [ "$1" = review ] && [ -n "$SCRATCH" ] && browser_armed; then
+    jq -n --arg n "$LANE_BROWSER" --arg p "$LANE_BROWSER_PKG" --arg o "$SCRATCH" \
+      '{mcpServers: {($n): {command: "npx", args: ["-y", $p, "--headless", "--isolated", "--output-dir", $o]}}}' > "$SCRATCH/$LANE_BROWSER.mcp.json" \
+      || terminal env-scratch-dir "cannot write the review's browser MCP config into $SCRATCH"
+    extra+=(--mcp-config "$SCRATCH/$LANE_BROWSER.mcp.json")
   fi
   # every session is named and findable while it runs (`claude agents`), and its transcript is on disk under its id
   local sid name; sid="$(new_uuid)" || terminal env-session-id "cannot read /dev/urandom for a session id"
