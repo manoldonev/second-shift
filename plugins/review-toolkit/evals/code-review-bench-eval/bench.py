@@ -3,8 +3,9 @@
 
 One arm = one reviewer configuration (arms/<name>.md). For every PR of the chosen set the arm
 reviews a blind, offline checkout and writes the comments it would post; a judge on the other
-model family matches each comment against the PR's known bugs with the benchmark's own rule; the
-run is scored as precision/recall/F1 and appended to changelog.md.
+model family matches each comment against the PR's known bugs with the benchmark's own rule; each
+comment is credited to at most one known bug, its most confident match; the run is scored as
+precision/recall/F1 and appended to changelog.md.
 
 Before any arm is reported the judge is calibrated: it re-scores one published tool's comments
 (data/calibration/) and must agree with that tool's published verdicts on >= 90% of the known
@@ -289,12 +290,14 @@ async def judge_review(cfg, golden: list[dict], cands: list[str], sem) -> dict:
     pairs = [(gi, ci) for gi in range(len(gtexts)) for ci in range(len(cands))]
     results = await asyncio.gather(*(judge_pair(cfg, gtexts[gi], cands[ci], sem) for gi, ci in pairs))
     best = [None] * len(gtexts)
+    golden_hit = [False] * len(gtexts)
     cand_matched = [False] * len(cands)
     cand_taken = [False] * len(cands)
     matches = sorted(((r["confidence"], gi, ci) for (gi, ci), r in zip(pairs, results) if r["match"]),
                      key=lambda m: -m[0])
     for conf, gi, ci in matches:
         cand_matched[ci] = True
+        golden_hit[gi] = golden_hit[gi] or conf > 0
         if conf > 0 and best[gi] is None and not cand_taken[ci]:
             best[gi] = ci
             cand_taken[ci] = True
@@ -302,7 +305,8 @@ async def judge_review(cfg, golden: list[dict], cands: list[str], sem) -> dict:
     errors = sum(1 for r in results if r.get("error"))
     if errors:
         raise kit.RateLimitedError(f"{errors} of {len(results)} judge calls returned no verdict; the run is not scorable")
-    return {"golden_matched": best, "candidate_matched": cand_matched, "judge_resolved": sorted(judge_ids)}
+    return {"golden_matched": best, "golden_hit": golden_hit, "candidate_matched": cand_matched,
+            "judge_resolved": sorted(judge_ids)}
 
 
 def score(golden: list[dict], judged: dict) -> dict:
@@ -334,12 +338,13 @@ async def calibrate(cfg, prs: list[dict], sem) -> dict:
         c = calib[pr["id"]]
         judged = await judge_review(cfg, [{"comment": g} for g in c["golden"]], c["candidates"], sem)
         judge_ids.update(judged["judge_resolved"])
-        for gi, (ours, theirs) in enumerate(zip(judged["golden_matched"], c["golden_matched"])):
+        # the published verdicts credit one comment to several known bugs, so the judge is compared before the one-to-one assignment
+        for gi, (ours, theirs) in enumerate(zip(judged["golden_hit"], c["golden_matched"])):
             total += 1
-            if (ours is not None) == (theirs is not None):
+            if ours == (theirs is not None):
                 agree += 1
             else:
-                disagreements.append(f"{pr['id']} golden#{gi}: harness={'match' if ours is not None else 'miss'} published={'match' if theirs is not None else 'miss'}")
+                disagreements.append(f"{pr['id']} golden#{gi}: harness={'match' if ours else 'miss'} published={'match' if theirs is not None else 'miss'}")
     rate = agree / total if total else 0.0
     return {"agreement": rate, "agree": agree, "total": total, "disagreements": disagreements, "judge_resolved": sorted(judge_ids)}
 

@@ -5,7 +5,8 @@ Scores a code reviewer the way the field is scored. A vendored set of 50 public 
 with a list of known bugs; the reviewer reviews a blind, offline checkout and writes the comments
 it would post; a judge on the other model family matches each comment to the known bugs with the
 benchmark's own prompt; the arm is scored as precision/recall/F1 and High/Critical recall and the
-row is appended to `changelog.md`.
+row is appended to `changelog.md`. Each comment is credited to at most one known bug, its most
+confident match.
 
 ## Operator-run and model-billed. Never in CI.
 
