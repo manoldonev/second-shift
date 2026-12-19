@@ -275,7 +275,7 @@ Point the marketplace at a release tag so the catalog cannot drift:
 {
   "extraKnownMarketplaces": {
     "second-shift": {
-      "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "v19.12.0" }
+      "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "v19.13.0" }
     }
   }
 }

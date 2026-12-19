@@ -4,6 +4,117 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.13.0
+
+### `dev-pipeline` 19.7.0 → 19.8.0
+
+- **fix(dev-pipeline): the review join keeps every plain finding beside a lane finding or a lane dismissal** (#1539)
+  the joined review no longer loses a plain-review blocker that sits
+  beside a lane blocker (its text follows the lane finding) or a plain note that
+  sits beside a lane dismissal (it is added and gates the verdict).
+  Migration: none.
+  a plain-review blocker beside a lane note now keeps its text under
+  the [blind: blocker] note in the joined review.
+  Migration: none.
+  the joined review is never an approve while a plain-review blocker
+  merged into a lane finding, and a plain blocker's text under a full lane note
+  no longer runs into the note's Fix line.
+  Migration: none.
+- **feat(second-shift): onboarding detects Maven and Gradle builds and names a JVM build no check runs** (#1545)
+  /second-shift:onboard detects Maven and Gradle builds (root or
+  an immediate subdirectory, wrapper preferred) and drafts their test,
+  typecheck, lint, format and build commands, joined with a root
+  package.json's scripts by `&&`. Detection output gains `stacks`. The
+  config grill, in onboard and doctor, warns when a repo tracks a JVM
+  build that no configured check runs.
+  Migration: none.
+- **fix(dev-pipeline): a failed claim write names its cause, and --resume posts a missing claim marker** (#1544)
+  env-claim-failed now says why the tracker write failed (the first
+  line of its error output), and a --resume run posts the lane claim marker
+  when it is missing, so the next plain launch re-enters the ticket. A --resume
+  run that cannot read the ticket's comments stops as env-tracker-unreadable.
+  Migration: none.
+
+### `intake-toolkit` 8.14.0 → 8.14.1
+
+- **fix(intake-toolkit): intake writes use plain gh when the bot is disabled** (#1541)
+  on a repo whose config sets tracker.bot.enabled to false,
+  intake's slice creation and its epic, escalation and sizing labels are
+  written with plain gh instead of failing through the bot wrapper. A
+  wrapper that fails for any other reason still fails.
+  Migration: none.
+- **fix(intake-toolkit,review-toolkit): Requirements passes the reviewers config to its spec-reviewer dispatch** (#1542)
+  intake's Requirements stage passes the consumer's reviewers
+  config when it dispatches spec-reviewer through intake-review.mjs, so a
+  reviewers.modelOverrides or tierMap entry for spec-reviewer now applies there.
+  Migration: none.
+- **fix(intake-toolkit): the ledger lint refuses a decided surface that cites a pause-and-ask row** (#1538)
+  ledger-lint now rejects a Surface Inventory row marked
+  `decided (D-n)` when D-n is an open row parked under a `pause-and-ask`
+  region; an open row under a `reversible-default-and-flag` region still
+  counts as deciding the surface. Migration: a receipt with a decided surface
+  waiting on a pause-and-ask question fails the lint; answer it and cite the
+  answering row, or scope the surface out.
+
+### `review-toolkit` 12.12.0 → 12.13.0
+
+- **fix(review-toolkit): the review bench credits each comment to at most one known bug** (#1537)
+  the code-review bench credits each review comment to at most one
+  known bug, so a broad comment no longer scores several true positives.
+  Rows recorded before this change read higher on tp, precision and recall.
+  Migration: none.
+- **fix(dev-pipeline): the review join keeps every plain finding beside a lane finding or a lane dismissal** (#1539)
+  the joined review no longer loses a plain-review blocker that sits
+  beside a lane blocker (its text follows the lane finding) or a plain note that
+  sits beside a lane dismissal (it is added and gates the verdict).
+  Migration: none.
+  a plain-review blocker beside a lane note now keeps its text under
+  the [blind: blocker] note in the joined review.
+  Migration: none.
+  the joined review is never an approve while a plain-review blocker
+  merged into a lane finding, and a plain blocker's text under a full lane note
+  no longer runs into the note's Fix line.
+  Migration: none.
+- **feat(review-toolkit): the replay kit's compare command decides whether a change lost** (#1518)
+  the review-replay eval gains `compare`, a calibrated
+  no-loss read of two scored batches, and `run` defaults to 8 runs.
+  Migration: none.
+  the review-replay eval's compare resamples whole reviews,
+  reports and tests the share of runs graded, and refuses batches with
+  nothing to compare. Migration: run score again on a batch scored
+  before this change.
+- **fix(intake-toolkit,review-toolkit): Requirements passes the reviewers config to its spec-reviewer dispatch** (#1542)
+  intake's Requirements stage passes the consumer's reviewers
+  config when it dispatches spec-reviewer through intake-review.mjs, so a
+  reviewers.modelOverrides or tierMap entry for spec-reviewer now applies there.
+  Migration: none.
+- **fix(review-toolkit): a committed credential is a Critical security finding** (#1543)
+  review-lead flags a diff that commits a live-looking
+  credential in source or config as Critical, from the security reviewer
+  and from the lead pass alike.
+  Migration: none.
+  the security reviewer and the lead pass rate a diff that only
+  leaves a .env un-ignored, with no .env committed, as a Warning.
+  Migration: none.
+
+### `second-shift` 14.8.0 → 14.9.0
+
+- **feat(second-shift): onboarding detects Maven and Gradle builds and names a JVM build no check runs** (#1545)
+  /second-shift:onboard detects Maven and Gradle builds (root or
+  an immediate subdirectory, wrapper preferred) and drafts their test,
+  typecheck, lint, format and build commands, joined with a root
+  package.json's scripts by `&&`. Detection output gains `stacks`. The
+  config grill, in onboard and doctor, warns when a repo tracks a JVM
+  build that no configured check runs.
+  Migration: none.
+- **fix(second-shift): a behind project-scope record is realigned with plugin update --scope project** (#1546)
+  /second-shift:doctor and /second-shift:local-dev-refresh realign a behind
+  project-scope record with `claude plugin update <plugin>@second-shift --scope project`
+  instead of uninstall then install. /second-shift:local-dev-refresh now moves a
+  project-scope record the project settings do not enable to user scope, matching
+  /second-shift:doctor.
+  Migration: none.
+
 ## v19.12.0
 
 ### `design-toolkit` 9.4.0 → 9.5.0
