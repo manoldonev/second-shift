@@ -172,7 +172,7 @@ grep -qxF 'Ping `@jdoe` and `@acme/platform-team`; mail jdoe@example.com; `@not-
   && ok "(p4) a bare @handle and @org/team are backticked in the body and an inline comment; an email and an @ in code are not" \
   || bad "(p4) $(body | sed -n 5,12p) comments=$(jq -c .comments "$S/payload.json")"
 jq -e '[.comments[] | [.path, .line, .side]] == [["src/a.ts", 20, "RIGHT"], ["src/a.ts", 35, "RIGHT"], ["src/a.ts", 17, "RIGHT"]]' "$S/payload.json" >/dev/null \
-  && jq -e '.comments[0].body == "[Security] Token leaks to `@jdoe` in the log. The logger prints the whole request.\nScenario: a failed login → the token is in the log\nFix: redact it"
+  && jq -e '.comments[0].body == "[Security] Token leaks to `@jdoe` in the log. The logger prints the whole request.\nScenario: a failed login → the token is in the log\nFix: redact it\nblind B1: src/a.ts:21 — the same leak"
     and .comments[1].body == "off by one\nScenario: n = 0 → crash" and .comments[2].body == "[Test Coverage] no test for the new branch\nFix: add a test"' "$S/payload.json" >/dev/null \
   && grep -qxF 'inline comments: 3; findings in the body only: 3' "$S/out" \
   && ok "(p5) each in-hunk finding is one right-side inline comment at its first site, with its pillar tag and without its id, site and tier tag" \
@@ -424,7 +424,7 @@ run "$S/report.md"; rc=$?
 [ "$rc" -eq 0 ] && grep -qxF -- '- [note] N3 [Test Coverage] [blind: blocker] src/a.ts:36 — no test for the new branch' "$S/report.md" \
   && grep -qxF -- '- [note] N1 [Performance] [blind: blocker] src/b.ts:5 — slow' "$S/report.md" \
   && ! grep -qF '[blind: blocker]' "$S/body.txt" && grep -qxF -- '- [note] N1 [Performance] src/b.ts:5 — slow' "$S/body.txt" \
-  && jq -e '[.comments[] | select(.line == 36) | .body] == ["[Test Coverage] no test for the new branch\nFix: add a test"]' "$S/payload.json" >/dev/null \
+  && jq -e '[.comments[] | select(.line == 36) | .body] == ["[Test Coverage] no test for the new branch\nFix: add a test\nblind B1: src/a.ts:35 — off by one"]' "$S/payload.json" >/dev/null \
   && ok "(p30) a note the join tagged [blind: blocker] posts without the tag, in the body and inline, and keeps its dimension tag" \
   || bad "(p30) rc=$rc err=$(cat "$S/err") report=$(grep '^- \[' "$S/report.md" | tr '\n' '|') body=$(body | tr '\n' '|') comments=$(jq -c .comments "$S/payload.json" 2>/dev/null)"
 setup flip "$H1" "$BASE" "$H1"
