@@ -147,6 +147,13 @@ commit_record; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 r
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"true","extraLanes":[{"name":"e2e","when":["src/**"],"commands":["e2e-runner --all"]}]}}}' fixture v7 ""
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 grep -q 'e2e-runner --all' "$FAKE_GH/prompt-1.txt" && grep -q 'Bash(e2e-runner\*)' "$FAKE_GH/args-1.txt" && ok "(v7) a when-globbed lane is named in the round-1 prompt and allowlist before any diff exists" || bad "(v7) lane missing from the prompt or allowlist"
+# JVM checks run through the build's own wrapper, at the root or in a subdirectory, composed with a frontend script
+FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"./mvnw -B -ntp checkstyle:check","test":"backend/gradlew -p backend test && npm run test"}}}' fixture v8 ""
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); miss=""
+for c in './mvnw -B -ntp test' 'backend/gradlew -p backend compileJava' 'npm run test'; do granted "$c" || miss="$miss [$c]"; done
+granted 'npm run lint' && miss="$miss [granted: npm run lint]"
+[ -z "$miss" ] && ok "(v8) the build is granted ./mvnw and backend/gradlew by their first word, and the composed npm script by its text" || bad "(v8) allowlist wrong:$miss · $bal"
 
 # (z) #1048: what a build session reaches for is granted, steered or answered with a reason
 # (zg) AC-2 D-2 OR-1: an xargs segment of a check also grants the command it runs on its own, by the same cut prefix — the

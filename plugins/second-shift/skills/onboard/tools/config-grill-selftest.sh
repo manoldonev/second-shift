@@ -825,6 +825,31 @@ else
   check "a proposal still offers a waiver" 1
 fi
 
+# --- trigger 7: a JVM build that no configured check runs ----------------------------------
+# A Maven build beside a root package.json whose checks are all npm scripts: the gap is named.
+R="$(mkrepo t7-bundled pom.xml package.json src/main/java/App.java)"
+cfg "$R/c.json" <<EOF
+{ $STD_HEAD, "commands": {"app":{"lint":"npm run lint","typecheck":null,"test":"npm run test","format":null}} }
+EOF
+run_grill "$R" "$R/c.json"
+expect_finding "t7: a tracked pom.xml with only npm checks is named" T7.jvm-build.app "(pom.xml)" "calls Maven or Gradle" "./mvnw -B -ntp test"
+
+# A subdirectory Gradle build that a check runs through its wrapper: no finding.
+R="$(mkrepo t7-covered backend/build.gradle backend/gradlew package.json)"
+cfg "$R/c.json" <<EOF
+{ $STD_HEAD, "commands": {"app":{"lint":"npm run lint","typecheck":null,"test":"backend/gradlew -p backend test && npm run test","format":null}} }
+EOF
+run_grill "$R" "$R/c.json"
+expect_no_finding "t7: a check that runs the backend/ Gradle build is enough" T7.jvm-build.app
+
+# A JS-only repo: no finding.
+R="$(mkrepo t7-js-only package.json src/index.ts)"
+cfg "$R/c.json" <<EOF
+{ $STD_HEAD, "commands": {"app":{"lint":"npm run lint","typecheck":null,"test":"npm run test","format":null}} }
+EOF
+run_grill "$R" "$R/c.json"
+expect_no_finding "t7: a repo with no JVM build file" T7.jvm-build.app
+
 # --- AC-1: exit codes ----------------------------------------------------------------------
 run_grill "$R" "$R/nope.json"
 check "exit 3 on a missing config path (rc=$RC)" "$([[ "$RC" -eq 3 ]] && echo 0 || echo 1)"

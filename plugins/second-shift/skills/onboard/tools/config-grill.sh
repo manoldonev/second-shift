@@ -529,6 +529,25 @@ if [[ -n "$REPO_ID" ]] && ! jq -e --arg r "$REPO_ID" '[.commands[$r].testRunners
   fi
 fi
 
+# --- trigger 7: a JVM build that no configured check runs -----------------------------------
+# A Maven or Gradle build file at the root or in an immediate subdirectory, and no lint,
+# typecheck, test or format of the entry the lane reads calls Maven or Gradle: the checks of a
+# JVM-plus-frontend repo can all be frontend commands and go green without compiling or testing
+# the backend.
+if [[ -n "$REPO_ID" && "$TRACKED_OK" -eq 1 ]]; then
+  T7_FILES="$(printf '%s\n' "$TRACKED" | grep -E '^([^/]+/)?(pom\.xml|(build|settings)\.gradle(\.kts)?)$')"
+  if [[ -n "$T7_FILES" ]] && ! jq -e --arg r "$REPO_ID" '
+      (.commands[$r] // {}) as $c
+      | any(("lint","typecheck","test","format") | $c[.] | strings; test("(^|[\\s/])(mvnw?|gradlew?)(\\s|$)"))' \
+      "$CONFIG" >/dev/null 2>&1; then
+    T7_LIST=""
+    while IFS= read -r f; do T7_LIST="${T7_LIST:+$T7_LIST, }$f"; done <<< "$T7_FILES"
+    add_finding "T7.jvm-build.$REPO_ID" "commands.$REPO_ID" \
+      "this repo tracks a JVM build ($T7_LIST), and no lint, typecheck, test or format in commands.$REPO_ID calls Maven or Gradle." \
+      "Give commands.$REPO_ID.test the build's test command (e.g. \`./mvnw -B -ntp test\` or \`./gradlew test\`, run from the repo root through the build's own wrapper), joined to any frontend command with \`&&\`. Without it every check can pass without compiling or testing the JVM code."
+  fi
+fi
+
 jq -n \
   --argjson findings "$(json_array ${FINDINGS[@]+"${FINDINGS[@]}"})" \
   --argjson notEvaluated "$(json_array ${NOTEVAL[@]+"${NOTEVAL[@]}"})" \
