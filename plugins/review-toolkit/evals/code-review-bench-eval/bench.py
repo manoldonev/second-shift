@@ -289,14 +289,15 @@ async def judge_review(cfg, golden: list[dict], cands: list[str], sem) -> dict:
     pairs = [(gi, ci) for gi in range(len(gtexts)) for ci in range(len(cands))]
     results = await asyncio.gather(*(judge_pair(cfg, gtexts[gi], cands[ci], sem) for gi, ci in pairs))
     best = [None] * len(gtexts)
-    best_conf = [0.0] * len(gtexts)
     cand_matched = [False] * len(cands)
-    for (gi, ci), r in zip(pairs, results):
-        if r["match"] and r["confidence"] > best_conf[gi]:
-            best_conf[gi] = r["confidence"]
+    cand_taken = [False] * len(cands)
+    matches = sorted(((r["confidence"], gi, ci) for (gi, ci), r in zip(pairs, results) if r["match"]),
+                     key=lambda m: -m[0])
+    for conf, gi, ci in matches:
+        cand_matched[ci] = True
+        if conf > 0 and best[gi] is None and not cand_taken[ci]:
             best[gi] = ci
-        if r["match"]:
-            cand_matched[ci] = True
+            cand_taken[ci] = True
     judge_ids = {r.get("judge_resolved") for r in results if r.get("judge_resolved")}
     errors = sum(1 for r in results if r.get("error"))
     if errors:

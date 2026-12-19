@@ -65,5 +65,30 @@ PY
 [ "$(tr '\n' ' ' <<<"$out")" = "stop stop pass " ] \
   && ok "a session-limit or usage-limit message stops the run; a review does not" || bad "quota stop: [$(tr '\n' ' ' <<<"$out")]"
 
+echo "== one comment, one known bug =="
+out="$(python3 -I - "$HERE" <<'PY'
+import asyncio, importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("bench", Path(sys.argv[1]) / "bench.py")
+bench = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bench)
+def run(verdicts, n_golden, cands):
+    async def fake_judge(cfg, golden, cand, sem):
+        conf = verdicts.get((golden, cand))
+        return {"match": conf is not None, "confidence": conf or 0.0, "judge_resolved": "fake"}
+    bench.judge_pair = fake_judge
+    golden = [{"comment": f"g{i}"} for i in range(n_golden)]
+    judged = asyncio.run(bench.judge_review({}, golden, cands, None))
+    s = bench.score(golden, judged)
+    return f"{judged['golden_matched']} tp={s['tp']} fp={s['fp']} fn={s['fn']}"
+print(run({("g0", "c0"): 0.9, ("g1", "c0"): 0.8}, 2, ["c0"]))
+print(run({("g0", "c0"): 0.9, ("g1", "c0"): 0.8, ("g1", "c1"): 0.6}, 2, ["c0", "c1"]))
+PY
+)"
+[ "$(sed -n 1p <<<"$out")" = "[0, None] tp=1 fp=0 fn=1" ] \
+  && ok "a comment the judge matches to two known bugs is credited once, to its most confident match" || bad "one comment, two bugs: [$(sed -n 1p <<<"$out")]"
+[ "$(sed -n 2p <<<"$out")" = "[0, 1] tp=2 fp=0 fn=0" ] \
+  && ok "a known bug whose best comment is already taken is credited to its next match" || bad "taken match: [$(sed -n 2p <<<"$out")]"
+
 echo "bench-arms-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"
