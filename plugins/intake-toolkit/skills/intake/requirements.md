@@ -40,8 +40,8 @@ Ambiguous between two routes → ask the operator one question; do not guess.
 ## A written ticket
 
 The body stands as written. Dispatch `review-toolkit:spec-reviewer` once (`Task`, or
-review-toolkit's `intake-review.mjs` with `agents: ['spec-reviewer']`, staged the way
-`split.md` stages it) on the body plus up to five referenced docs: scan the body for file paths,
+review-toolkit's `intake-review.mjs` with `agents: ['spec-reviewer']` and
+`config: { reviewers: CONFIG.reviewers }`, staged and configured the way `split.md` does it) on the body plus up to five referenced docs: scan the body for file paths,
 ADR references and repo-doc links, resolve up to five with Read, and note which were skipped and
 which do not exist (a missing doc is a spec gap).
 
