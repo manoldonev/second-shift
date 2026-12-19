@@ -65,5 +65,39 @@ PY
 [ "$(tr '\n' ' ' <<<"$out")" = "stop stop pass " ] \
   && ok "a session-limit or usage-limit message stops the run; a review does not" || bad "quota stop: [$(tr '\n' ' ' <<<"$out")]"
 
+echo "== one comment, one known bug =="
+out="$(python3 -I - "$HERE" "$T" <<'PY'
+import asyncio, importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("bench", Path(sys.argv[1]) / "bench.py")
+bench = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bench)
+def run(verdicts, n_golden, cands):
+    async def fake_judge(cfg, golden, cand, sem):
+        conf = verdicts.get((golden, cand))
+        return {"match": conf is not None, "confidence": conf or 0.0, "judge_resolved": "fake"}
+    bench.judge_pair = fake_judge
+    golden = [{"comment": f"g{i}"} for i in range(n_golden)]
+    judged = asyncio.run(bench.judge_review({}, golden, cands, None))
+    s = bench.score(golden, judged)
+    return f"{judged['golden_matched']} tp={s['tp']} fp={s['fp']} fn={s['fn']}"
+print(run({("g0", "c0"): 0.9, ("g1", "c0"): 0.8}, 2, ["c0"]))
+print(run({("g0", "c0"): 0.9, ("g1", "c0"): 0.8, ("g1", "c1"): 0.6}, 2, ["c0", "c1"]))
+data = Path(sys.argv[2])
+(data / "calibration").mkdir()
+(data / "calibration" / "published.json").write_text(
+    '{"pr": {"golden": ["g0", "g1", "g2"], "candidates": ["c0"], "golden_matched": [0, 0, null]}}')
+run({("g0", "c0"): 0.9, ("g1", "c0"): 0.8}, 0, [])
+cal = asyncio.run(bench.calibrate({"data": data}, [{"id": "pr"}], None))
+print(f"{cal['agree']}/{cal['total']}")
+PY
+)"
+[ "$(sed -n 1p <<<"$out")" = "[0, None] tp=1 fp=0 fn=1" ] \
+  && ok "a comment the judge matches to two known bugs is credited once, to its most confident match" || bad "one comment, two bugs: [$(sed -n 1p <<<"$out")]"
+[ "$(sed -n 2p <<<"$out")" = "[0, 1] tp=2 fp=0 fn=0" ] \
+  && ok "a known bug whose best comment is already taken is credited to its next match" || bad "taken match: [$(sed -n 2p <<<"$out")]"
+[ "$(sed -n 3p <<<"$out")" = "3/3" ] \
+  && ok "a judge that agrees with published verdicts crediting one comment to two known bugs calibrates at full agreement" || bad "calibration: [$(sed -n 3p <<<"$out")]"
+
 echo "bench-arms-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"
