@@ -21,13 +21,16 @@
 # blocker, within 3 lines of it, is that blocker, tagged [lane+blind], and keeps its own text under the lane finding as
 # a `blind <id>: <the finding>` continuation line. One within 3 lines of a lane note is that note,
 # tagged [blind: blocker] after its id (after its dimension tag in a report), and is not listed again; its text joins
-# the note the same way, and a line past the note's fourth is appended to the fourth. Any other is
+# the note the same way. Past the note's four-line limit each plain blocker's lines join into one, `; ` between them,
+# and one that still does not fit is appended to the fourth line, in parentheses when that line is the lane's own.
+# Any other is
 # added after the lane's blockers as [blind], numbered after the lane's highest B id. A plain note within 3 lines of
 # any lane finding but a dismissal is that finding and is not listed again. Any other plain note is added after the lane's notes as
 # [blind], numbered after the lane's highest N id. No session edits a [blind] note, so the join keeps it within
 # verdict-check.sh's four-line note limit: a continuation line after the third is appended to the third. An added
-# finding turns an approve into a needs-work: line 1 becomes `verdict: needs-work`, the Summary's first line `Not
-# mergeable yet.`, and a `Nothing to do.` line names the [blind] findings. An added finding also drops the lane's
+# finding, or a plain blocker merged into a lane finding, turns an approve into a needs-work: line 1 becomes `verdict:
+# needs-work`, the Summary's first line `Not mergeable yet.`, and a `Nothing to do.` line names the [blind] findings
+# (`Fix the findings in Findings.` when the join added none). An added finding also drops the lane's
 # `None.` or `None open. <n> resolved, listed in ## Notes.` line; the resolved fold in `## Notes` stays. With no plain draft, `## Notes` says why
 # and the lane's verdict stands as written.
 #
@@ -186,13 +189,19 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
       c = pcont[k]; gsub(/\n  /, "\n    ", c); if (c != "") printf "  %s", unready(c)
     }
   }
-  function folded(j,   k, c, x, t) {
+  function folded(j,   k, c, x, t, ln, nbk, bk, o) {
+    ln = nbuf
     for (k = 1; k <= np; k++) if (ptag[k] == j) {
-      buf[++nbuf] = "  blind" (pid[k] == "?" ? "" : " " pid[k]) ": " unready(ptext[k])
-      c = split(pcont[k], x, "\n"); for (t = 1; t < c; t++) buf[++nbuf] = "  " unready(x[t])
+      bk[++nbk] = "blind" (pid[k] == "?" ? "" : " " pid[k]) ": " unready(ptext[k]); buf[++nbuf] = "  " bk[nbk]
+      c = split(pcont[k], x, "\n")
+      for (t = 1; t < c; t++) { sub(/^[ \t]+/, "", x[t]); buf[++nbuf] = "  " unready(x[t]); bk[nbk] = bk[nbk] "; " unready(x[t]) }
     }
-    for (k = 5; k <= nbuf; k++) { t = buf[k]; sub(/^[ \t]+/, "", t); buf[4] = buf[4] " " t }
-    for (k = 1; k <= nbuf && k <= 4; k++) print buf[k]
+    if (nbuf > 4) {
+      nbuf = ln; o = ln == 4
+      for (k = 1; k <= nbk; k++) if (nbuf < 4) buf[++nbuf] = "  " bk[k]; else buf[4] = buf[4] (o && k == 1 ? " (" : "; ") bk[k]
+      if (o) buf[4] = buf[4] ")"
+    }
+    for (k = 1; k <= nbuf; k++) print buf[k]
     nbuf = 0
   }
   function postedas(i) { if (i <= np) return pmatch[i] ? "" : newid[i]; return qnewid[i - np] }
@@ -354,7 +363,8 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
       if (!onchanged(qloc[k])) qfate[k] = "dropped-unchanged"
       else { naddn++; qnewid[k] = "N" (maxn + naddn) }
     }
-    flip = nadd + naddn > 0 && line[1] == "verdict: approve"
+    for (k = 1; k <= np; k++) if (pmatch[k] || ptag[k]) nmrg++
+    flip = nadd + naddn + nmrg > 0 && line[1] == "verdict: approve"
     sec = ""; first = 0
     for (i = 1; i <= n; i++) {
       s = line[i]
@@ -369,7 +379,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
       }
       if (sec == "## Summary" && flip) {
         if (!first && s ~ /[^ \t]/) { first = 1; print "Not mergeable yet."; continue }
-        if (s == "Nothing to do.") { print "Fix the [blind] " (naddn ? "findings" : "blockers") " in Findings."; continue }
+        if (s == "Nothing to do.") { print (nadd + naddn ? "Fix the [blind] " (naddn ? "findings" : "blockers") " in Findings." : "Fix the findings in Findings."); continue }
       }
       if (sec == "## Findings") {
         if ((s == "None." || s ~ /^None open\. [0-9]+ resolved, listed in ## Notes\.$/) && nadd + naddn > 0) continue
