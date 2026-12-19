@@ -1,0 +1,1 @@
+{ "name": "orders", "scripts": { "lint": "eslint .", "test": "jest", "build": "vite build" } }

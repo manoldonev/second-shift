@@ -67,6 +67,12 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   `topology.siblingCandidates` means a sibling checkout (e.g. the frontend of this backend) sits
   next door: say so on the review screen and offer its own onboard at Step 8. Every checkout
   carries its own config.
+- `stacks` lists each Maven or Gradle build detection found (`{kind, dir, buildTool}`), at the
+  root or in an immediate subdirectory; `packageManager` stays the JS one. Its commands are
+  already in `commands`, ahead of the root `package.json` scripts and joined with `&&`, and each
+  lane's provenance names every part, a test part left out and any integration task not drafted.
+  Show those provenance lines on the review screen. The grill's `T7.jvm-build.<key>` finding names
+  a JVM build that no drafted check runs.
 - `git.baseBranch` is the remote default branch (`origin/HEAD`, falling back to `origin/main`, then
   `origin/master`), which the lane forks from and targets when the config sets no `baseBranch`.
   Detection cannot prove the repo integrates there: show it on the review screen, and when the
@@ -230,7 +236,8 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
        TODO-bodied heading: a present-but-hollow section is a fake policy reviewers quote back.
      - **Never scaffold `## Maturity stage` with example text** — a maturity declaration is a
        severity waiver; write it only from the human's real posture, else omit it.
-     - `detect.sh` detects tracker/topology/pkg-manager/lanes — **not** stack/ORM — so every
+     - `detect.sh` detects tracker/topology/pkg-manager/lanes and JVM build tools — **not**
+       frameworks/ORM — so every
        section body is elicited, not auto-filled; a value you can only guess goes in as a
        pointer line, not a fabricated fact.
      Section names + readers come from the catalog (`docs/extension-points.md` "Authoring the
@@ -257,8 +264,9 @@ line carries a provenance comment, e.g.
 Render that `lanes` line with the install command of the package manager detection actually
 found — `yarn install --immutable` for yarn, `pnpm install --frozen-lockfile` for pnpm, `npm ci`
 for npm — rather than the `npm ci` literal above; showing a pnpm adopter an npm command is a
-wrong-but-plausible suggestion. When `packageManager` is null (the stack detection does not
-cover), omit the example command and point at the onboarding guide instead of guessing one.
+wrong-but-plausible suggestion. When `packageManager` is null, omit the example command; when
+`stacks` is empty too (a stack detection does not cover), point at the onboarding guide instead of
+guessing one.
 The `lanes` line is review-screen guidance only: it is shown commented, and Step 4 emits the
 accepted config as pure JSON, so a stub the human does not fill in is simply absent from the
 file (`config-lint` runs `jq empty` and would reject a comment).
