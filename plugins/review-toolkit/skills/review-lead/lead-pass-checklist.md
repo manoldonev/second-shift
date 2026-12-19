@@ -550,7 +550,7 @@ fields rather than spreading a raw record.
 **Warning** — a real defense-in-depth gap on a user-facing surface that is not directly
 exploitable: a missing validation constraint on a typed parameter; a response field missing from
 the whitelist; the sanitizer absent on a user-facing endpoint; an allowlist including a domain the
-repo does not control.
+repo does not control; a `.env` left un-ignored with no `.env` committed.
 
 **Suppressed** — real-but-low-confidence, or speculative/conformance-shaped: "if this token ever
 lacks a subject claim"; auth-scheme case sensitivity; a missing per-response documentation string;
