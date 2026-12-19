@@ -605,6 +605,11 @@ ct_bad 'a contract row citing an open row' \
   '| S-1 | Import create endpoint | contract (D-1) |' \
   'an open row' \
   '| OR-1 | Import request shape | pause-and-ask |'
+ct_bad 'a decided row citing an open row' \
+  '| D-1 | Empty-list copy | parked under OR-1 | deferred | open |' \
+  '| S-1 | Empty state for the import list | decided (D-1) |' \
+  'S-1 row: decided surface cites D-1, an open row' \
+  '| OR-1 | Empty-list copy | pause-and-ask |'
 ct_bad "a cited (convention) path the repo does not have" \
   "| D-1 | Import route shape | $CT_SHAPE cited (convention): docs/missing-conventions.md:3 | codebase-derived | fact |" \
   '| S-1 | Import create endpoint | contract (D-1) |' \

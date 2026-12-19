@@ -668,6 +668,7 @@ if (( RECEIPT == 1 )); then
   declare -a SURFACE_IDS=()
   declare -a SURFACE_CITATIONS=()
   declare -a CONTRACT_CITATIONS=()
+  declare -a DECIDED_CITATIONS=()
   if ! grep -qiE '^(#{1,6}[[:space:]]+|\*\*)[[:space:]]*surface inventory' "$PLAN" && mandated 'Surface Inventory'; then
     violate "missing mandated receipt section: Surface Inventory (enumerate the surfaces and states this work implies — each one 'decided (D-n)', 'contract (D-n)' for an interface that other code calls or parses, or 'out-of-scope — <reason>' — or state the explicit empty form '$SURFACE_EMPTY_FORM')"
   fi
@@ -706,7 +707,11 @@ if (( RECEIPT == 1 )); then
           violate "$s_id row: disposition '$s_token' must cite the ledger row that decides it (a D-n id)"
         else
           SURFACE_CITATIONS+=("$s_id $d_ref")
-          [[ "$s_token" == decided ]] || CONTRACT_CITATIONS+=("$s_id $d_ref")
+          if [[ "$s_token" == decided ]]; then
+            DECIDED_CITATIONS+=("$s_id $d_ref")
+          else
+            CONTRACT_CITATIONS+=("$s_id $d_ref")
+          fi
         fi
         ;;
       out-of-scope)
@@ -751,6 +756,19 @@ if (( RECEIPT == 1 )); then
       if (( found == 0 )); then
         violate "$cited_row row cites decision '$cited_decision', which the Decision Ledger does not declare"
       fi
+    done
+  fi
+
+  if (( ${#DECIDED_CITATIONS[@]} > 0 )); then
+    for citation in "${DECIDED_CITATIONS[@]}"; do
+      cited_row="${citation%% *}"
+      cited_decision="${citation##* }"
+      for i in "${!ROW_IDS[@]}"; do
+        if [[ "${ROW_IDS[$i]}" == "$cited_decision" && "${ROW_KINDS[$i]}" == open ]]; then
+          violate "$cited_row row: decided surface cites $cited_decision, an open row — a parked row decides nothing, so decide the surface and cite the row that does, or scope it out"
+          break
+        fi
+      done
     done
   fi
 
