@@ -600,6 +600,7 @@ if (( RECEIPT == 1 )); then
   done < <(awk '/^#+[[:space:]]/ {t = $0; sub(/\r$/, "", t); sub(/^#+[[:space:]]+/, "", t); sub(/[[:space:]]+$/, "", t); if (seen[tolower(t)]++ == 1) print t}' "$PLAN")
 
   declare -a OPEN_IDS=()
+  declare -a OPEN_DISPS=()
   if ! grep -qiE '^(#{1,6}[[:space:]]+|\*\*)[[:space:]]*open regions' "$PLAN" && mandated 'Open Regions'; then
     violate "missing mandated receipt section: Open Regions (declare the regions you deliberately left open with a disposition, or state the explicit empty form '$OPEN_EMPTY_FORM')"
   fi
@@ -618,6 +619,7 @@ if (( RECEIPT == 1 )); then
     or_region="$(trim "${cells[2]}")"
     or_disp="$(trim "${cells[3]}")"
     OPEN_IDS+=("$or_id")
+    OPEN_DISPS+=("$or_disp")
     OPEN_ROW_COUNT=$((OPEN_ROW_COUNT + 1))
     [[ -n "$or_region" ]] || violate "$or_id row has an empty Region cell"
     if ! [[ "$or_disp" =~ ^(${DISPOSITION_ENUM})$ ]]; then
@@ -759,15 +761,22 @@ if (( RECEIPT == 1 )); then
     done
   fi
 
-  if (( ${#DECIDED_CITATIONS[@]} > 0 )); then
+  # A row parked under a reversible-default-and-flag region carries the default the build applies,
+  # so it decides the surface; a pause-and-ask row waits for an answer nobody has given.
+  if (( ${#DECIDED_CITATIONS[@]} > 0 && ${#OPEN_CITATIONS[@]} > 0 )); then
     for citation in "${DECIDED_CITATIONS[@]}"; do
       cited_row="${citation%% *}"
       cited_decision="${citation##* }"
-      for i in "${!ROW_IDS[@]}"; do
-        if [[ "${ROW_IDS[$i]}" == "$cited_decision" && "${ROW_KINDS[$i]}" == open ]]; then
-          violate "$cited_row row: decided surface cites $cited_decision, an open row — a parked row decides nothing, so decide the surface and cite the row that does, or scope it out"
-          break
-        fi
+      for open_citation in "${OPEN_CITATIONS[@]}"; do
+        [[ "${open_citation%% *}" == "$cited_decision" ]] || continue
+        cited_region="${open_citation##* }"
+        for i in "${!OPEN_IDS[@]}"; do
+          if [[ "${OPEN_IDS[$i]}" == "$cited_region" && "${OPEN_DISPS[$i]}" == pause-and-ask ]]; then
+            violate "$cited_row row: decided surface cites $cited_decision, an open row under pause-and-ask region $cited_region — nothing decides the surface until that question is answered, so ask it and cite the row that records the answer, or scope the surface out"
+            break
+          fi
+        done
+        break
       done
     done
   fi
