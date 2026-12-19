@@ -145,9 +145,19 @@ fi
 # A build at the root, else every immediate subdirectory that holds one: under a root build the
 # subdirectories are its modules, not builds of their own. A lane's plugin must be declared in the
 # build file itself; one declared elsewhere (a parent pom, a convention plugin) leaves the lane null.
+# An Android Gradle build (a React Native or Capacitor `android/`, say) is no JVM stack: its checks
+# need the Android SDK, and it has no compileJava task.
+# LOCKSTEP-BEGIN android-gradle-signal
+ANDROID_GRADLE='com\.android\.(application|library|test|dynamic-feature|kotlin\.multiplatform\.library)|com\.android\.tools\.build:gradle|libs\.plugins\.android[.-]'
+# LOCKSTEP-END android-gradle-signal
 jvm_tool() { # $1 dir → maven | gradle | nothing
   if [[ -f "$1/pom.xml" ]]; then printf maven
-  elif [[ -f "$1/build.gradle" || -f "$1/build.gradle.kts" || -f "$1/settings.gradle" || -f "$1/settings.gradle.kts" ]]; then printf gradle
+  elif [[ -f "$1/build.gradle" || -f "$1/build.gradle.kts" || -f "$1/settings.gradle" || -f "$1/settings.gradle.kts" ]]; then
+    local f
+    for f in "$1/build.gradle" "$1/build.gradle.kts" "$1/settings.gradle" "$1/settings.gradle.kts"; do
+      [[ -f "$f" ]] && grep -qE -e "$ANDROID_GRADLE" "$f" && return 0
+    done
+    printf gradle
   fi
 }
 add_part() { # $1 lane var, $2 its source var, $3 command, $4 source
@@ -156,6 +166,19 @@ add_part() { # $1 lane var, $2 its source var, $3 command, $4 source
 }
 GRADLE_CHECKSTYLE="id[[:space:]]*[(]?[[:space:]]*['\"]checkstyle['\"]|apply[[:space:]]*[(]?[[:space:]]*plugin[[:space:]]*[:=][[:space:]]*['\"]checkstyle['\"]|^[[:space:]]*checkstyle[[:space:]]*$"
 GRADLE_TEST_HOOK="(^|[^[:alnum:]_])test[[:space:]]*[.{].*(dependsOn|finalizedBy)|named[[:space:]]*[(]?[[:space:]]*['\"]test['\"].*(dependsOn|finalizedBy)"
+NODE_TASK_TYPE='(Npm|Yarn|Npx|Node)Task'
+gradle_node_test_hook() { # $1 build text → the node-gradle test task the test task hooks, or nothing
+  # Positive only: a rule task (npm_<command>, yarn_<command>) or a task declared with a node-gradle
+  # type, whose name says it tests. Anything else keeps the npm test part.
+  local t q="['\"]" ty="$NODE_TASK_TYPE" s="[[:space:]]"
+  while IFS= read -r t; do
+    [[ "$t" == *[Tt]est* ]] || continue
+    if [[ "$t" =~ ^(npm|yarn)_ ]] || grep -qE -e "task$s+${t}$s*[(]$s*type:$s*${ty}|register$s*[(]$s*${q}${t}${q}$s*,$s*${ty}|register$s*<$s*${ty}$s*>$s*[(]$s*${q}${t}${q}|val$s+${t}$s+by$s+tasks[.]registering$s*[(]$s*${ty}" <<< "$1"; then
+      printf '%s' "$t"; return 0
+    fi
+  done <<< "$(grep -E -e "$GRADLE_TEST_HOOK" <<< "$1" | sed -E 's/^.*(dependsOn|finalizedBy)//' | grep -oE '[A-Za-z_][A-Za-z0-9_]*')"
+  return 0
+}
 JVM_DIRS=(); JVM_N=0
 if [[ -n "$(jvm_tool .)" ]]; then JVM_DIRS=(.); JVM_N=1
 else
@@ -174,6 +197,12 @@ for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
   if [[ "$tool" == maven ]]; then
     bf="${rel}pom.xml"; decl="$(cat "$bf" 2>/dev/null || true)"
     if [[ -f "${rel}mvnw" ]]; then how="wrapper ${rel:-./}mvnw"; inv="${rel:-./}mvnw"; else how="no wrapper: system mvn"; inv="mvn"; fi
+    # A wrapper older than maven-wrapper 3.1.1 finds .mvn/ from the working directory, so from the
+    # repo root it cannot find a subdirectory's pinned Maven.
+    # shellcheck disable=SC2016  # the literal text of the old wrapper's call
+    if [[ -n "$rel" && -f "${rel}mvnw" ]] && grep -qF 'find_maven_basedir "$(pwd)"' "${rel}mvnw"; then
+      how="system mvn: ${rel}mvnw finds .mvn/ from the working directory, so it cannot run from the repo root"; inv="mvn"
+    fi
     [[ -n "$rel" ]] && inv="$inv -f $bf"
     inv="$inv -B -ntp"
     add_part J_TEST J_TEST_SRC "$inv test" "$bf test lifecycle ($how)"
@@ -200,14 +229,17 @@ for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
     grep -qE -e "$GRADLE_CHECKSTYLE" <<< "$decl" && add_part J_LINT J_LINT_SRC "$inv checkstyleMain" "$bf applies checkstyle ($how)"
     add_part J_BUILD J_BUILD_SRC "$inv assemble" "$bf assemble ($how)"
     [[ "$decl" == *integrationTest* ]] && J_IT="${J_IT:+$J_IT, }$bf names an integrationTest task"
-    if [[ -z "$rel" && "$decl" == *"com.github.node-gradle.node"* ]] && grep -qE -e "$GRADLE_TEST_HOOK" <<< "$decl"; then
-      NPM_IN_JVM_TEST="$bf hooks a node-gradle task to the test task"
+    if [[ -z "$rel" && "$decl" == *"com.github.node-gradle.node"* ]]; then
+      t="$(gradle_node_test_hook "$decl")"
+      [[ -n "$t" ]] && NPM_IN_JVM_TEST="$bf hooks the node-gradle task $t to the test task"
     fi
   fi
 done
 
 # Makefile fallback when no package.json at all
-if [[ ! -f package.json && -f Makefile && "$JVM_N" -eq 0 ]]; then
+MAKE_USED=0
+if [[ ! -f package.json && -f Makefile ]]; then
+  MAKE_USED=1
   for t in lint test build typecheck format; do
     if grep -qE "^$t:" Makefile; then
       case "$t" in
@@ -221,16 +253,22 @@ if [[ ! -f package.json && -f Makefile && "$JVM_N" -eq 0 ]]; then
   done
   PM="make"; PM_SRC="Makefile"
 fi
-# The JVM parts run first, then the root package.json's, each part named in the provenance.
+# The JVM parts run first, then the root package.json's, each part named in the provenance. A
+# Makefile target fills only a check the JVM build drafts nothing for.
+merge_lane() { # $1 JVM lane var, $2 its source var, $3 root command, $4 root source
+  [[ -n "$3" ]] || return 0
+  if [[ "$MAKE_USED" -eq 1 && -n "${!1}" ]]; then printf -v "$2" '%s; %s exists, not drafted: the JVM command runs instead' "${!2}" "$4"
+  else add_part "$1" "$2" "$3" "$4"; fi
+}
 if [[ "$JVM_N" -gt 0 ]]; then
   if [[ -n "$NPM_IN_JVM_TEST" && -n "$TEST" ]]; then
     J_TEST_SRC="$J_TEST_SRC; $TEST_SRC left out: $NPM_IN_JVM_TEST, so the frontend tests run once"; TEST=""
   fi
-  [[ -n "$LINT" ]] && add_part J_LINT J_LINT_SRC "$LINT" "$LINT_SRC"
-  [[ -n "$TYPECHECK" ]] && add_part J_TC J_TC_SRC "$TYPECHECK" "$TC_SRC"
-  [[ -n "$TEST" ]] && add_part J_TEST J_TEST_SRC "$TEST" "$TEST_SRC"
-  [[ -n "$BUILD" ]] && add_part J_BUILD J_BUILD_SRC "$BUILD" "$BUILD_SRC"
-  [[ -n "$FORMAT" ]] && add_part J_FMT J_FMT_SRC "$FORMAT" "$FORMAT_SRC"
+  merge_lane J_LINT J_LINT_SRC "$LINT" "$LINT_SRC"
+  merge_lane J_TC J_TC_SRC "$TYPECHECK" "$TC_SRC"
+  merge_lane J_TEST J_TEST_SRC "$TEST" "$TEST_SRC"
+  merge_lane J_BUILD J_BUILD_SRC "$BUILD" "$BUILD_SRC"
+  merge_lane J_FMT J_FMT_SRC "$FORMAT" "$FORMAT_SRC"
   [[ -n "$J_IT" ]] && J_TEST_SRC="$J_TEST_SRC; $J_IT — integration tests are not drafted, they usually need Docker"
   LINT="$J_LINT"; LINT_SRC="$J_LINT_SRC"; TYPECHECK="$J_TC"; TC_SRC="$J_TC_SRC"; TEST="$J_TEST"; TEST_SRC="$J_TEST_SRC"
   BUILD="$J_BUILD"; BUILD_SRC="$J_BUILD_SRC"; FORMAT="$J_FMT"; FORMAT_SRC="$J_FMT_SRC"

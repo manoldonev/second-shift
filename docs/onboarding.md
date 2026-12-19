@@ -90,8 +90,12 @@ Onboard looks for `pom.xml`, `build.gradle(.kts)` or `settings.gradle(.kts)` at 
 the root has none, in each immediate subdirectory. It drafts the checked-in wrapper (`./mvnw`,
 `./gradlew`), and a subdirectory build runs from the repo root through its own wrapper
 (`backend/mvnw -f backend/pom.xml`, `backend/gradlew -p backend`). With no wrapper it drafts the
-system `mvn` or `gradle`, and the provenance says "no wrapper". A Makefile is not read once a JVM build
-is found.
+system `mvn` or `gradle`, and the provenance says "no wrapper". It also drafts the system `mvn` for a
+subdirectory wrapper older than maven-wrapper 3.1.1, which looks for `.mvn/` in the working
+directory and so cannot run from the repo root. A Gradle build that applies the Android Gradle
+plugin (a React Native, Capacitor or Flutter `android/`, say) is not a JVM build: onboard leaves it
+alone. A Makefile target still fills a check the JVM build drafts nothing for; where both have one,
+the JVM command is drafted and the provenance names the target.
 
 | Check | Maven | Gradle |
 | --- | --- | --- |
@@ -108,9 +112,11 @@ task) are named in the provenance and never drafted, because they usually need D
 When the build sits beside a root `package.json`, as when the frontend is built into the Spring Boot
 jar, each check runs the JVM command first and then the `package.json` script, joined with `&&`.
 When the build already runs the npm tests in its own test phase (frontend-maven-plugin bound to
-`test`, or a node-gradle task hooked to the `test` task), the npm test is left out so the frontend
-tests run once, and the provenance says so. A config whose checks run no Maven or Gradle command on
-a repo that tracks a build file gets a warning from the grill, in onboard and in doctor.
+`test`, or a node-gradle test task, such as `npm_run_test` or an `NpmTask`, hooked to the `test`
+task on one line), the npm test is left out so the frontend tests run once, and the provenance says
+so. In any other case the npm test stays. A config whose checks run no Maven or Gradle command on a
+repo that tracks a build file gets a warning from the grill, in onboard and in doctor; when a check
+runs `make` or a script instead, the grill reports it as not evaluated.
 
 ## GitHub: labels and an optional bot
 

@@ -533,18 +533,37 @@ fi
 # A Maven or Gradle build file at the root or in an immediate subdirectory, and no lint,
 # typecheck, test or format of the entry the lane reads calls Maven or Gradle: the checks of a
 # JVM-plus-frontend repo can all be frontend commands and go green without compiling or testing
-# the backend.
+# the backend. An Android Gradle build is not counted, as detect.sh does not count it. A check
+# that runs make or a script may reach the build, so it is reported, never flagged.
+# LOCKSTEP-BEGIN android-gradle-signal
+ANDROID_GRADLE='com\.android\.(application|library|test|dynamic-feature|kotlin\.multiplatform\.library)|com\.android\.tools\.build:gradle|libs\.plugins\.android[.-]'
+# LOCKSTEP-END android-gradle-signal
 if [[ -n "$REPO_ID" && "$TRACKED_OK" -eq 1 ]]; then
-  T7_FILES="$(printf '%s\n' "$TRACKED" | grep -E '^([^/]+/)?(pom\.xml|(build|settings)\.gradle(\.kts)?)$')"
-  if [[ -n "$T7_FILES" ]] && ! jq -e --arg r "$REPO_ID" '
-      (.commands[$r] // {}) as $c
-      | any(("lint","typecheck","test","format") | $c[.] | strings; test("(^|[\\s/])(mvnw?|gradlew?)(\\s|$)"))' \
+  T7_LIST=""
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    case "$f" in
+      *.gradle|*.gradle.kts)
+        d="$(dirname "$f")"; t7_android=0
+        for g in "$d/build.gradle" "$d/build.gradle.kts" "$d/settings.gradle" "$d/settings.gradle.kts"; do
+          [[ -f "$g" ]] && grep -qE -e "$ANDROID_GRADLE" "$g" && t7_android=1
+        done
+        [[ "$t7_android" -eq 1 ]] && continue ;;
+    esac
+    T7_LIST="${T7_LIST:+$T7_LIST, }$f"
+  done <<< "$(printf '%s\n' "$TRACKED" | grep -E '^([^/]+/)?(pom\.xml|(build|settings)\.gradle(\.kts)?)$')"
+  # shellcheck disable=SC2016  # a jq program
+  T7_CHECKS='(.commands[$r] // {}) as $c | [("lint","typecheck","test","format") | $c[.] | strings]'
+  if [[ -n "$T7_LIST" ]] && ! jq -e --arg r "$REPO_ID" "$T7_CHECKS"' | any(test("(^|[\\s/])(mvnw?|gradlew?)(\\s|$)"))' \
       "$CONFIG" >/dev/null 2>&1; then
-    T7_LIST=""
-    while IFS= read -r f; do T7_LIST="${T7_LIST:+$T7_LIST, }$f"; done <<< "$T7_FILES"
-    add_finding "T7.jvm-build.$REPO_ID" "commands.$REPO_ID" \
-      "this repo tracks a JVM build ($T7_LIST), and no lint, typecheck, test or format in commands.$REPO_ID calls Maven or Gradle." \
-      "Give commands.$REPO_ID.test the build's test command (e.g. \`./mvnw -B -ntp test\` or \`./gradlew test\`, run from the repo root through the build's own wrapper), joined to any frontend command with \`&&\`. Without it every check can pass without compiling or testing the JVM code."
+    if jq -e --arg r "$REPO_ID" "$T7_CHECKS"' | any(test("(^|[\\s;&|])(make|bash|sh)(\\s|$)|\\.sh(\\s|$)"))' "$CONFIG" >/dev/null 2>&1; then
+      add_noteval "T7.jvm-build.$REPO_ID" "commands.$REPO_ID" \
+        "this repo tracks a JVM build ($T7_LIST), and a check in commands.$REPO_ID runs make or a script — whether it reaches Maven or Gradle was not evaluated"
+    else
+      add_finding "T7.jvm-build.$REPO_ID" "commands.$REPO_ID" \
+        "this repo tracks a JVM build ($T7_LIST), and no lint, typecheck, test or format in commands.$REPO_ID calls Maven or Gradle." \
+        "Give commands.$REPO_ID.test the build's test command (e.g. \`./mvnw -B -ntp test\` or \`./gradlew test\`, run from the repo root through the build's own wrapper), joined to any frontend command with \`&&\`. Without it every check can pass without compiling or testing the JVM code."
+    fi
   fi
 fi
 

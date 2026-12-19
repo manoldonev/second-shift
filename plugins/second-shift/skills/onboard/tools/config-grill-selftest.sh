@@ -842,6 +842,25 @@ EOF
 run_grill "$R" "$R/c.json"
 expect_no_finding "t7: a check that runs the backend/ Gradle build is enough" T7.jvm-build.app
 
+# A React Native shape: android/ is an Android Gradle build, not a JVM backend, so a JS-only config is fine.
+R="$(mkrepo t7-android package.json android/build.gradle android/settings.gradle android/gradlew)"
+cp "$HERE/detect-fixtures/build-android-root.gradle" "$R/android/build.gradle"
+cfg "$R/c.json" <<EOF
+{ $STD_HEAD, "commands": {"app":{"lint":"npm run lint","typecheck":null,"test":"npm run test","format":null}} }
+EOF
+run_grill "$R" "$R/c.json"
+expect_no_finding "t7: an Android Gradle build in android/ is not a JVM backend" T7.jvm-build.app
+if [[ -z "$(jq -r '.notEvaluated[] | select(.id=="T7.jvm-build.app") | .id' <<< "$OUT")" ]]; then check "t7: and it is not reported either" 0; else check "t7: android/ reported as not evaluated" 1; fi
+
+# A check that runs make may reach the build: reported as not evaluated, never flagged.
+R="$(mkrepo t7-make pom.xml Makefile)"
+cfg "$R/c.json" <<EOF
+{ $STD_HEAD, "commands": {"app":{"lint":null,"typecheck":null,"test":"make test","format":null}} }
+EOF
+run_grill "$R" "$R/c.json"
+expect_no_finding "t7: a make check is not flagged" T7.jvm-build.app
+expect_noteval "t7: a make check is reported as not evaluated" T7.jvm-build.app "runs make or a script"
+
 # A JS-only repo: no finding.
 R="$(mkrepo t7-js-only package.json src/index.ts)"
 cfg "$R/c.json" <<EOF
