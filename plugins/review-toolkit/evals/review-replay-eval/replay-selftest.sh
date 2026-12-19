@@ -141,6 +141,9 @@ check "a finding on a record-only decision counts as unseen for plain, as accept
   '[ "$(jq -r "[.plain.against.accepted_unseen, .plain.against.accepted, .lane.against.accepted, .lane.against.accepted_unseen] | join(\",\")" "$s")" = "1,0,1,0" ]'
 check "a blocker on the control counts against plain and the lane, not blind" \
   '[ "$(jq -r "[.lane, .plain, .blind | .against.control] | join(\",\")" "$s")" = "1,1,0" ]'
+mkdir -p "$T/nograde" && cp -R "$T/out/runs" "$T/nograde/"
+check "a batch whose runs reached no graded verdict at all still scores, each arm at zero graded runs" \
+  '"${PY[@]}" score "$T/cases" "$T/nograde" > /dev/null 2>&1 && grep -q "^| lane | 0 | – |" "$T/nograde/score.md"'
 mkdir -p "$T/voidout/grades" && cp -R "$T/out/grades/rename" "$T/voidout/grades/" && cp -R "$T/out/runs" "$T/voidout/"
 check "a batch with a case whose runs were all void still scores and writes its report" \
   '"${PY[@]}" score "$T/cases" "$T/voidout" > /dev/null 2>&1 && grep -q "^| lane | 1 |" "$T/voidout/score.md"'

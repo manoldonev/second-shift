@@ -574,7 +574,7 @@ def report(cases: dict, arms: dict) -> str:
     for n in names:
         a = arms[n]
         s = a["spread"]
-        lines.append(f"| {n} | {len(a['runs'])} | {s[0]:g}–{s[1]:g} | {a['against']['wrong']} | {a['against']['accepted']} | "
+        lines.append(f"| {n} | {len(a['runs'])} | {f'{s[0]:g}–{s[1]:g}' if s else '–'} | {a['against']['wrong']} | {a['against']['accepted']} | "
                      f"{a['against']['accepted_unseen']} | {a['against']['control']} | {a['against']['advisory_wrong']} |")
     return "\n".join(lines) + "\n"
 
