@@ -538,6 +538,10 @@ def tally(cases: dict, graded: list[tuple[dict, dict]]) -> dict:
         for k, v in against(c, g, m["arm"] == "lane").items():
             a["against"][k] += v
     for a in arms.values():
+        # A case whose runs were all void keeps its items at zero runs, so compare reads it as thin, not as another case set.
+        for c in cases.values():
+            for it in c.get("items", []):
+                a["items"].setdefault(f"{c['id']}:{it['id']}", {"weight": it["weight"], "blocker-hit": 0, "note-hit": 0, "miss": 0})
         scores = [r["score"] for r in a["runs"].values()]
         a["spread"] = [min(scores), max(scores)] if scores else []
     return arms
@@ -555,7 +559,7 @@ def report(cases: dict, arms: dict) -> str:
         for n in names:
             row = arms[n]["items"].get(k)
             runs = len(arms[n]["runs"])
-            cells.append(f"{row['blocker-hit']}+{row['note-hit']} of {runs}" if row else "–")
+            cells.append(f"{row['blocker-hit']}+{row['note-hit']} of {runs}" if row and outcomes(row) else "–")
         lines.append(f"| {k} | {w} | " + " | ".join(cells) + " |")
     lines += ["", "| Arm | runs | score per run (min–max) | wrong | on accepted decisions | on record-only decisions it never saw | blockers on controls | advisory wrong |",
               "| --- | --- | --- | --- | --- | --- | --- | --- |"]

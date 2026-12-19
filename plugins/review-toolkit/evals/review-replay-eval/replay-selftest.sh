@@ -117,6 +117,10 @@ check "a finding on a record-only decision counts as unseen for plain, as accept
   '[ "$(jq -r "[.plain.against.accepted_unseen, .plain.against.accepted, .lane.against.accepted, .lane.against.accepted_unseen] | join(\",\")" "$s")" = "1,0,1,0" ]'
 check "a blocker on the control counts against plain and the lane, not blind" \
   '[ "$(jq -r "[.lane, .plain, .blind | .against.control] | join(\",\")" "$s")" = "1,1,0" ]'
+mkdir -p "$T/voidout/grades" && cp -R "$T/out/grades/rename" "$T/voidout/grades/"
+"${PY[@]}" score "$T/cases" "$T/voidout" > /dev/null 2>&1
+check "a case whose runs were all void is compared as thin, not refused as another case set" \
+  '"${PY[@]}" compare "$T/out" "$T/voidout" > /dev/null; [ $? -eq 0 ] && jq -e ".thin == [\"discount\"]" "$T/voidout/compare.json" >/dev/null'
 
 echo "calibrate"
 "${PY[@]}" calibrate "$T/cases" "$T/out/grades/discount" "$T/cal" > "$T/cal.log" 2>&1
