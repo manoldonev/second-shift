@@ -55,9 +55,12 @@ assemble the slices from them; never present the whole decomposition and invite 
 > with the intake. For a skipped slice creation (Step 7), wait
 > for the operator to paste back the slice numbers, as the jira delta reads the child keys, then go
 > on per slice. When both lookups succeed, call `bash "<that path>" <gh-args…>`, written
-> `$GH_BOT_SH` below. The labels named here (`ready-for-dev`, `epic`, `in-progress`,
-> `needs-intake-review`, `needs-spec-work`) are the shipped defaults of the config's
-> `tracker.labels` roles; use a consumer's renamed ones where set.
+> `$GH_BOT_SH` below. First run `bash "<that path>" --status` once: when it prints `disabled` (the
+> config's `tracker.bot.enabled` is not true), `$GH_BOT_SH` is plain `gh <gh-args…>` instead. Any
+> other status keeps the wrapper call; never swap in plain `gh` for a wrapper that fails. The labels
+> named here (`ready-for-dev`, `epic`, `in-progress`, `needs-intake-review`, `needs-spec-work`) are
+> the shipped defaults of the config's `tracker.labels` roles; use a consumer's renamed ones where
+> set.
 
 ## Restart over existing slices
 
