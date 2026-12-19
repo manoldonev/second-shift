@@ -528,7 +528,11 @@ generic rules.
 2. **Injection** — a raw or interpolated query fragment carrying user-derived values, or string
    concatenation into a query body.
 3. **Secret exposure** — tokens, API keys, OAuth secrets, JWT material, or connection strings
-   written to a log, stdout, error message, or response body.
+   written to a log, stdout, error message, or response body; or committed with a live-looking
+   value in source or config, a `.env` file included. The push hands it to every reader of the
+   repo and its history, so it needs rotating today. A placeholder, a provider's documented
+   example key, a placeholder value in an `.env.example` file or an obviously fake test-fixture
+   value is not this.
 4. **Prototype pollution** — recursive merge or `Object.assign` over an unvalidated request body.
 5. **Path traversal** — filesystem access whose path comes from a request parameter with no
    normalize-plus-containment check and no validator allowlist.
@@ -547,7 +551,8 @@ fields rather than spreading a raw record.
 **Warning** — a real defense-in-depth gap on a user-facing surface that is not directly
 exploitable: a missing validation constraint on a typed parameter; a response field missing from
 the whitelist; the sanitizer absent on a user-facing endpoint; an allowlist including a domain the
-repo does not control.
+repo does not control; the diff removes the ignore rule that keeps `.env` out of the repo, with
+no `.env` committed.
 
 **Suppressed** — real-but-low-confidence, or speculative/conformance-shaped: "if this token ever
 lacks a subject claim"; auth-scheme case sensitivity; a missing per-response documentation string;
