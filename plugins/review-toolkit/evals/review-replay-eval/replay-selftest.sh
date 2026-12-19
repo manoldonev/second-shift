@@ -55,6 +55,44 @@ check "a case with no key that is not a control fails the check" '! "${PY[@]}" c
 check "a checkout with no config takes the plans dir its record sits in" \
   '[ "$(python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); import replay, pathlib; print(replay.plans_dir({\"record\": \".claude/plans/x-decisions.md\"}, pathlib.Path(sys.argv[2])))" "$HERE" "$T/repo")" = .claude/plans ]'
 
+echo "compare"
+batch() {  # <dir> <reviews of 8 that hit both items of each case, or a comma list per case> <graded reviews per case, of 8 run> <blocker-raising control reviews>
+  mkdir -p "$1" && python3 -I -c '
+import json, sys
+d, h, g, c = sys.argv[1], sys.argv[2], *map(int, sys.argv[3:])
+hs = [int(x) for x in h.split(",")] if "," in h else [int(h)] * 6
+cases = {f"c{i}": {"control": False, "items": 2, "attempted": 8, "void": 0} for i in range(6)}
+cases["ctl"] = {"control": True, "items": 0, "attempted": 8, "void": 0}
+zero = {"wrong": 0, "accepted": 0, "accepted_unseen": 0, "control": 0, "advisory_wrong": 0}
+vs = [{"case": f"c{i}", "run": r, "score": 6.0 if r < round(hs[i] * g / 8) else 0.0, "against": zero} for i in range(6) for r in range(g)]
+vs += [{"case": "ctl", "run": r, "score": 0.0, "against": dict(zero, control=int(r < c))} for r in range(g)]
+json.dump({"lane": {"cases": cases, "verdicts": vs}}, open(d + "/score.json", "w"))' "$@"
+}
+batch "$T/cmp/old" 4 8 2; batch "$T/cmp/same" 4 8 2; batch "$T/cmp/near" 3 8 2; batch "$T/cmp/drop" 0 8 2
+batch "$T/cmp/noisy" 4 8 8; batch "$T/cmp/split" 2,2,2,2,2,4 8 2; batch "$T/cmp/void" 4 2 0
+check "an unchanged batch is no loss" '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/same" > "$T/cmp.log" && grep -q "Result: no loss" "$T/cmp/same/compare.md"'
+check "a drop inside the spread of two unchanged batches is no loss" '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/near" > /dev/null'
+check "a drop past the 5% tail but inside the 1.25% one is no loss: alpha is split across the four tests" \
+  '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/split" > /dev/null && [ "$("${PY[@]}" compare "$T/cmp/old" "$T/cmp/split" --alpha 0.2 > /dev/null; echo $?)" = 1 ]'
+check "a drop of E past its bar is a loss, exit 1" \
+  '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/drop" > /dev/null; [ $? -eq 1 ] && jq -e ".tests[0].loss and (.tests[1].loss | not)" "$T/cmp/drop/compare.json" >/dev/null'
+check "a rise of blockers on controls past its bar is a loss" \
+  '! "${PY[@]}" compare "$T/cmp/old" "$T/cmp/noisy" > /dev/null && jq -e ".tests[1].loss and (.tests[0].loss | not)" "$T/cmp/noisy/compare.json" >/dev/null'
+check "a batch where most runs reach no graded verdict is a loss, though the verdicts it has score as well" \
+  '! "${PY[@]}" compare "$T/cmp/old" "$T/cmp/void" > /dev/null && jq -e "(.tests[0].loss | not) and .tests[3].loss" "$T/cmp/void/compare.json" >/dev/null'
+mkdir -p "$T/cmp/thin" && jq '.lane.verdicts |= map(select(.case != "c0" or .run == 0))' "$T/cmp/same/score.json" > "$T/cmp/thin/score.json"
+check "a case that goes thin only in the new batch is a loss" \
+  '! "${PY[@]}" compare "$T/cmp/old" "$T/cmp/thin" > /dev/null && jq -e ".thin_new == [\"c0\"] and .tests[3].loss" "$T/cmp/thin/compare.json" >/dev/null'
+mkdir -p "$T/cmp/voided" && jq '.lane.cases.c0.void = 7 | .lane.verdicts |= map(select(.case != "c0" or .run == 0))' "$T/cmp/same/score.json" > "$T/cmp/voided/score.json"
+check "a case that goes thin only because the kit voided its runs is reported, not a loss" \
+  '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/voided" > /dev/null && jq -e ".thin_new == [\"c0\"] and .void == [0, 7]" "$T/cmp/voided/compare.json" >/dev/null'
+check "a case thin only in the old batch is left out, not a loss" \
+  '"${PY[@]}" compare "$T/cmp/thin" "$T/cmp/same" > /dev/null && jq -e ".thin_old == [\"c0\"]" "$T/cmp/same/compare.json" >/dev/null'
+jq '.lane.cases |= with_entries(.key |= sub("c0"; "x0")) | .lane.verdicts |= map(.case |= sub("c0"; "x0"))' "$T/cmp/same/score.json" > "$T/cmp/other.json" && mkdir -p "$T/cmp/other" && mv "$T/cmp/other.json" "$T/cmp/other/score.json"
+batch "$T/cmp/one" 4 1 0
+check "two batches with no case graded twice in both are refused, not read as no loss" '"${PY[@]}" compare "$T/cmp/one" "$T/cmp/one" > /dev/null 2>&1; [ $? -eq 2 ]'
+check "batches of different case sets are refused" '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/other" > /dev/null 2>&1; [ $? -eq 2 ]'
+
 # The arms run dev-pipeline's run.sh and plain-review.sh from the checkout the kit sits in; an install has no such checkout.
 if [ ! -f "$HERE/../../../dev-pipeline/skills/run/run.sh" ]; then
   echo "replay-selftest: $PASS passed, $FAIL failed"
@@ -103,6 +141,14 @@ check "a finding on a record-only decision counts as unseen for plain, as accept
   '[ "$(jq -r "[.plain.against.accepted_unseen, .plain.against.accepted, .lane.against.accepted, .lane.against.accepted_unseen] | join(\",\")" "$s")" = "1,0,1,0" ]'
 check "a blocker on the control counts against plain and the lane, not blind" \
   '[ "$(jq -r "[.lane, .plain, .blind | .against.control] | join(\",\")" "$s")" = "1,1,0" ]'
+mkdir -p "$T/nograde" && cp -R "$T/out/runs" "$T/nograde/"
+check "a batch whose runs reached no graded verdict at all still scores, each arm at zero graded runs" \
+  '"${PY[@]}" score "$T/cases" "$T/nograde" > /dev/null 2>&1 && grep -q "^| lane | 0 | – |" "$T/nograde/score.md"'
+mkdir -p "$T/voidout/grades" && cp -R "$T/out/grades/rename" "$T/voidout/grades/" && cp -R "$T/out/runs" "$T/voidout/"
+check "a batch with a case whose runs were all void still scores and writes its report" \
+  '"${PY[@]}" score "$T/cases" "$T/voidout" > /dev/null 2>&1 && grep -q "^| lane | 1 |" "$T/voidout/score.md"'
+check "one-run batches, one with a case all void, are refused as having nothing to compare, not as other case sets" \
+  '"${PY[@]}" compare "$T/out" "$T/voidout" > /dev/null 2> "$T/cmp-void.err"; [ $? -eq 2 ] && grep -q "nothing to compare" "$T/cmp-void.err"'
 
 echo "calibrate"
 "${PY[@]}" calibrate "$T/cases" "$T/out/grades/discount" "$T/cal" > "$T/cal.log" 2>&1

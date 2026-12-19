@@ -2,10 +2,11 @@
 the verdicts blind against each case's key, and scores per item. Operator-run and model-billed; see README.md.
 
   replay.py check <cases>
-  REVIEWER_MODEL=<m> replay.py run <cases> <out> [--arms lane,plain,blind,<prompt.md>] [--runs 4] [--start 1]
+  REVIEWER_MODEL=<m> replay.py run <cases> <out> [--arms lane,plain,blind,<prompt.md>] [--runs 8] [--start 1]
                 [--only id,...] [--jobs 3] [--timeout 3600]
   JUDGE_MODEL=<m> replay.py grade <cases> <out>
   replay.py score <cases> <out>
+  replay.py compare <old-out> <new-out> [--arm lane] [--alpha 0.05] [--trials 4000] [--seed 1]
   JUDGE_MODEL=<m> replay.py calibrate <cases> <grade-dir> <out>
   replay.py run-functions <file>
 """
@@ -520,23 +521,35 @@ def against(c: dict, g: dict, sees_record: bool) -> dict:
     return {"wrong": wrong, "accepted": accepted, "accepted_unseen": unseen, "control": control, "advisory_wrong": advisory}
 
 
-def tally(cases: dict, graded: list[tuple[dict, dict]]) -> dict:
-    """graded: (mapping entry, grade) pairs. Per arm: per-item hit counts over its runs, each run's score and the
-    findings against it."""
+def tally(cases: dict, graded: list[tuple[dict, dict]], attempted: dict | None = None) -> dict:
+    """graded: (mapping entry, grade) pairs; attempted: (arm, case) -> [runs recorded, runs void]. Per arm: per-item hit counts over
+    its runs, each run's score, the findings against it, and each graded verdict's score and findings, which compare
+    resamples whole."""
     arms: dict = {}
+    new_arm = lambda: {"runs": {}, "items": {}, "against": {"wrong": 0, "accepted": 0, "accepted_unseen": 0, "control": 0, "advisory_wrong": 0},
+                       "verdicts": []}
+    for arm, _ in (attempted or {}):
+        arms.setdefault(arm, new_arm())
     for m, g in graded:
         c = cases[m["id"]]
-        a = arms.setdefault(m["arm"], {"runs": {}, "items": {}, "against": {"wrong": 0, "accepted": 0, "accepted_unseen": 0, "control": 0, "advisory_wrong": 0}})
+        a = arms.setdefault(m["arm"], new_arm())
         run = a["runs"].setdefault(m["run"], {"score": 0.0, "verdicts": 0})
         run["verdicts"] += 1
+        v = {"case": c["id"], "run": m["run"], "score": 0.0}
         for it in c.get("items", []):
             cls = (g.get("items") or {}).get(it["id"], "miss")
             row = a["items"].setdefault(f"{c['id']}:{it['id']}", {"weight": it["weight"], "blocker-hit": 0, "note-hit": 0, "miss": 0})
             row[cls] += 1
             run["score"] += item_score(it["weight"], cls)
-        for k, v in against(c, g, m["arm"] == "lane").items():
-            a["against"][k] += v
-    for a in arms.values():
+            v["score"] += item_score(it["weight"], cls)
+        v["against"] = against(c, g, m["arm"] == "lane")
+        for k, n in v["against"].items():
+            a["against"][k] += n
+        a["verdicts"].append(v)
+    for name, a in arms.items():
+        a["cases"] = {cid: {"control": bool(c.get("control")), "items": len(c.get("items", [])),
+                            "attempted": (attempted or {}).get((name, cid), [0, 0])[0],
+                            "void": (attempted or {}).get((name, cid), [0, 0])[1]} for cid, c in cases.items()}
         scores = [r["score"] for r in a["runs"].values()]
         a["spread"] = [min(scores), max(scores)] if scores else []
     return arms
@@ -561,7 +574,7 @@ def report(cases: dict, arms: dict) -> str:
     for n in names:
         a = arms[n]
         s = a["spread"]
-        lines.append(f"| {n} | {len(a['runs'])} | {s[0]:g}–{s[1]:g} | {a['against']['wrong']} | {a['against']['accepted']} | "
+        lines.append(f"| {n} | {len(a['runs'])} | {f'{s[0]:g}–{s[1]:g}' if s else '–'} | {a['against']['wrong']} | {a['against']['accepted']} | "
                      f"{a['against']['accepted_unseen']} | {a['against']['control']} | {a['against']['advisory_wrong']} |")
     return "\n".join(lines) + "\n"
 
@@ -574,12 +587,167 @@ def cmd_score(a) -> int:
         mapping = json.loads((gdir / "mapping.json").read_text())
         grades = json.loads((gdir / "grades.json").read_text())
         graded += [(m, grades[bid]) for bid, m in mapping.items() if isinstance(grades.get(bid), dict)]
-    arms = tally(cases, graded)
+    attempted: dict = {}
+    for f in sorted((root / "runs").glob("*.json")):
+        r = json.loads(f.read_text())
+        n = attempted.setdefault((r["arm"], r["case"]), [0, 0])
+        n[0] += 1
+        n[1] += bool(r.get("violations"))
+    arms = tally(cases, graded, attempted)
     (root / "score.json").write_text(json.dumps(arms, indent=1))
     text = report(cases, arms)
     (root / "score.md").write_text(text)
     print(text, end="")
     return 0
+
+
+# ---------- compare: the ship rule ----------
+
+COUNTS = (("Blockers on controls", ("control",)), ("Wrong + accepted findings", ("wrong", "accepted")))
+
+
+def batch_arm(out: Path, arm: str) -> dict:
+    f = out / "score.json"
+    if not f.exists():
+        raise KitError(f"{f} is missing: run score on {out} first")
+    arms = json.loads(f.read_text())
+    if arm not in arms:
+        raise KitError(f"{f} has no {arm} arm")
+    if "verdicts" not in arms[arm] or "cases" not in arms[arm]:
+        raise KitError(f"{f} predates per-verdict scores: run score on {out} again")
+    return arms[arm]
+
+
+def by_case(a: dict) -> dict[str, list[dict]]:
+    out: dict = {cid: [] for cid in a["cases"]}
+    for v in a["verdicts"]:
+        out[v["case"]].append(v)
+    return out
+
+
+def count_of(v: dict, keys: tuple) -> int:
+    return sum(v["against"][k] for k in keys)
+
+
+def lower_tail(xs: list[float], q: float) -> float:
+    xs = sorted(xs)
+    return xs[max(0, int(q * len(xs)) - 1)]
+
+
+def upper_tail(xs: list[float], q: float) -> float:
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int((1 - q) * len(xs)))]
+
+
+def compare(old: dict, new: dict, alpha: float, trials: int, seed: int) -> dict:
+    """Every bar comes from resampling whole graded verdicts, case by case, out of both batches pooled, so items that
+    move together in one review and findings that come in clumps keep their spread. Nothing about a review is assumed
+    independent or Poisson."""
+    if {k: (c["control"], c["items"]) for k, c in old["cases"].items()} != \
+            {k: (c["control"], c["items"]) for k, c in new["cases"].items()}:
+        raise KitError("the two batches were scored on different case sets: compare batches of one case set")
+    ov, nv = by_case(old), by_case(new)
+    thin_old = sorted(c for c in ov if len(ov[c]) < 2)
+    thin_new = sorted(c for c in nv if len(nv[c]) < 2)
+    keep = sorted(c for c in ov if c not in thin_old and c not in thin_new)
+    if not keep and not [c for c in set(thin_new) - set(thin_old) if new["cases"][c]["attempted"] - new["cases"][c]["void"] >= 2]:
+        raise KitError("no case has 2 graded reviews in both batches: there is nothing to compare")
+    rng = random.Random(seed)
+    q = alpha / (len(COUNTS) + 2)
+
+    def stats(o: dict, n: dict) -> list[float]:
+        e = sum(sum(v["score"] for v in n[c]) / len(n[c]) - sum(v["score"] for v in o[c]) / len(o[c]) for c in keep)
+        go, gn = sum(len(o[c]) for c in keep), sum(len(n[c]) for c in keep)
+        rates = [sum(count_of(v, k) for c in keep for v in n[c]) / gn - sum(count_of(v, k) for c in keep for v in o[c]) / go
+                 if go and gn else 0.0 for _, k in COUNTS]
+        return [e] + rates
+
+    null = []
+    for _ in range(trials):
+        o, n = {}, {}
+        for c in keep:
+            pool = ov[c] + nv[c]
+            o[c] = [rng.choice(pool) for _ in ov[c]]
+            n[c] = [rng.choice(pool) for _ in nv[c]]
+        null.append(stats(o, n))
+    obs = stats(ov, nv)
+    e_old = sum(sum(v["score"] for v in ov[c]) / len(ov[c]) for c in keep)
+    tests = [{"name": "E, summed case means", "old": e_old, "new": e_old + obs[0], "diff": obs[0],
+              "bar": lower_tail([t[0] for t in null], q)}]
+    tests[0]["loss"] = tests[0]["diff"] < tests[0]["bar"]
+    go, gn = sum(len(ov[c]) for c in keep), sum(len(nv[c]) for c in keep)
+    for i, (name, keys) in enumerate(COUNTS, 1):
+        o = sum(count_of(v, keys) for c in keep for v in ov[c])
+        n = sum(count_of(v, keys) for c in keep for v in nv[c])
+        bar = upper_tail([t[i] for t in null], q)
+        tests.append({"name": name + " per graded review", "old": o / go if go else 0.0, "new": n / gn if gn else 0.0,
+                      "diff": obs[i], "bar": bar, "loss": obs[i] > bar, "totals": [o, n]})
+    # Coverage: the share of the runs the kit did not void that reached a graded verdict. A change that makes reviews
+    # fail or time out loses there, even when the verdicts it does post score well. A void is the kit refusing a read
+    # outside the replay, such as another repo or installed source: a limit of the kit, reported but not a loss.
+    live = lambda a, c: a["cases"][c]["attempted"] - a["cases"][c]["void"]
+    ao = sum(live(old, c) for c in ov) or sum(map(len, ov.values()))
+    an = sum(live(new, c) for c in nv) or sum(map(len, nv.values()))
+    ko, kn = sum(map(len, ov.values())), sum(map(len, nv.values()))
+    p = (ko + kn) / (ao + an) if ao + an else 0.0
+    sim = [sum(rng.random() < p for _ in range(an)) / an - sum(rng.random() < p for _ in range(ao)) / ao
+           for _ in range(trials)] if ao and an else [0.0]
+    cov = {"name": "Share of runs graded", "old": ko / ao if ao else 0.0, "new": kn / an if an else 0.0,
+           "bar": lower_tail(sim, q), "totals": [[ko, ao], [kn, an]]}
+    cov["diff"] = cov["new"] - cov["old"]
+    failed_thin = sorted(c for c in set(thin_new) - set(thin_old) if live(new, c) >= 2)
+    cov["loss"] = cov["diff"] < cov["bar"] or bool(failed_thin)
+    tests.append(cov)
+    graded = {c: [len(ov[c]), len(nv[c])] for c in ov}
+    void = [sum(c["void"] for c in old["cases"].values()), sum(c["void"] for c in new["cases"].values())]
+    return {"alpha": alpha, "trials": trials, "seed": seed, "thin_old": thin_old, "thin_new": thin_new,
+            "thin_failed": failed_thin, "void": void, "graded": graded,
+            "tests": tests, "loss": any(t["loss"] for t in tests)}
+
+
+def compare_report(res: dict, arm: str) -> str:
+    k = len(res["tests"])
+    lines = ["# Replay compare", "",
+             f"Arm {arm}. Each of the {k} bars is the {100 * res['alpha'] / k:.2g}% tail of what two batches of an unchanged "
+             f"arm show, from resampling whole graded reviews case by case out of both batches pooled ({res['trials']} "
+             f"trials, seed {res['seed']}): an unchanged arm reads as a loss at most about {100 * res['alpha']:.2g}% of the "
+             "time.", "", "| Test | old | new | Loss if | Result |", "| --- | --- | --- | --- | --- |"]
+    for t in res["tests"]:
+        if t["name"].startswith("E"):
+            cond = f"new − old < {t['bar']:.2f}"
+        elif t["name"].startswith("Share"):
+            cond = f"new − old < {t['bar']:.2f}, or a case thin only in new with 2 runs not void"
+        else:
+            cond = f"new − old > {t['bar']:.2f}"
+        old = f"{t['old']:.2f}" + (f" ({t['totals'][0]})" if "totals" in t and not t["name"].startswith("Share") else "")
+        new = f"{t['new']:.2f}" + (f" ({t['totals'][1]})" if "totals" in t and not t["name"].startswith("Share") else "")
+        if t["name"].startswith("Share"):
+            old, new = f"{t['totals'][0][0]}/{t['totals'][0][1]}", f"{t['totals'][1][0]}/{t['totals'][1][1]}"
+        lines.append(f"| {t['name']} | {old} | {new} | {cond} | {t['diff']:+.2f}, {'LOSS' if t['loss'] else 'pass'} |")
+    e = res["tests"][0]
+    share = f", {100 * -e['bar'] / e['old']:.0f}% of old E" if e["old"] else ""
+    lines += ["", f"Detectable: E catches a real drop about half the time only when it exceeds {-e['bar']:.2f}{share}; "
+              + "; ".join(f"{t['name'].split(' per')[0].lower()} only a rise above {t['bar']:.2f} per review"
+                          for t in res["tests"][1:-1]) + ". More runs per batch narrow every bar.",
+              "", "Graded reviews per case, old/new: " + ", ".join(f"{c} {o}/{n}" for c, (o, n) in sorted(res["graded"].items())) + ".",
+              f"Thin (fewer than 2 graded reviews), left out of E and the counts: old {', '.join(res['thin_old']) or 'none'}; "
+              f"new {', '.join(res['thin_new']) or 'none'}.",
+              f"Void runs (the kit refused a read outside the replay), old/new: {res['void'][0]}/{res['void'][1]}. Not a "
+              "loss: they are left out of the share of runs graded. A change that reads another repo or installed source "
+              "needs the kit to serve those reads before this rule can judge it.", "", "Result: " + ("LOSS." if res["loss"] else "no loss.")]
+    return "\n".join(lines) + "\n"
+
+
+def cmd_compare(a) -> int:
+    old = batch_arm(Path(a.old).resolve(), a.arm)
+    new = batch_arm(Path(a.new).resolve(), a.arm)
+    res = compare(old, new, a.alpha, a.trials, a.seed)
+    text = compare_report(res, a.arm)
+    out = Path(a.new).resolve()
+    (out / "compare.json").write_text(json.dumps(res, indent=1))
+    (out / "compare.md").write_text(text)
+    print(text, end="")
+    return 1 if res["loss"] else 0
 
 
 # ---------- calibration ----------
@@ -665,12 +833,15 @@ def main() -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("check"); p.add_argument("cases")
     p = sub.add_parser("run"); p.add_argument("cases"); p.add_argument("out")
-    p.add_argument("--arms", default="lane,plain,blind"); p.add_argument("--runs", type=int, default=4)
+    p.add_argument("--arms", default="lane,plain,blind"); p.add_argument("--runs", type=int, default=8)
     p.add_argument("--start", type=int, default=1); p.add_argument("--only", default="")
     p.add_argument("--jobs", type=int, default=3); p.add_argument("--timeout", type=int, default=3600)
     p = sub.add_parser("grade"); p.add_argument("cases"); p.add_argument("out")
     p = sub.add_parser("score"); p.add_argument("cases"); p.add_argument("out")
     p = sub.add_parser("calibrate"); p.add_argument("cases"); p.add_argument("grade_dir"); p.add_argument("out")
+    p = sub.add_parser("compare"); p.add_argument("old"); p.add_argument("new"); p.add_argument("--arm", default="lane")
+    p.add_argument("--alpha", type=float, default=0.05); p.add_argument("--trials", type=int, default=4000)
+    p.add_argument("--seed", type=int, default=1)
     p = sub.add_parser("run-functions"); p.add_argument("file")
     a = ap.parse_args()
     try:
@@ -681,7 +852,7 @@ def main() -> int:
         if a.cmd == "run-functions":
             write_functions(Path(a.file))
             return 0
-        return {"run": cmd_run, "grade": cmd_grade, "score": cmd_score, "calibrate": cmd_calibrate}[a.cmd](a)
+        return {"run": cmd_run, "grade": cmd_grade, "score": cmd_score, "compare": cmd_compare, "calibrate": cmd_calibrate}[a.cmd](a)
     except KitError as e:
         print(f"replay: {e}", file=sys.stderr)
         return 2
