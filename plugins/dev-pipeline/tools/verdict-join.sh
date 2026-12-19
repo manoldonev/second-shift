@@ -20,7 +20,8 @@
 # Every other finding gates, so the body takes plain's blockers and notes. A plain blocker at the file of a lane
 # blocker, within 3 lines of it, is that blocker, tagged [lane+blind], and keeps its own text under the lane finding as
 # a `blind <id>: <the finding>` continuation line. One within 3 lines of a lane note is that note,
-# tagged [blind: blocker] after its id (after its dimension tag in a report), and is not listed again. Any other is
+# tagged [blind: blocker] after its id (after its dimension tag in a report), and is not listed again; its text joins
+# the note the same way, and a line past the note's fourth is appended to the fourth. Any other is
 # added after the lane's blockers as [blind], numbered after the lane's highest B id. A plain note within 3 lines of
 # any lane finding but a dismissal is that finding and is not listed again. Any other plain note is added after the lane's notes as
 # [blind], numbered after the lane's highest N id. No session edits a [blind] note, so the join keeps it within
@@ -185,6 +186,15 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
       c = pcont[k]; gsub(/\n  /, "\n    ", c); if (c != "") printf "  %s", unready(c)
     }
   }
+  function folded(j,   k, c, x, t) {
+    for (k = 1; k <= np; k++) if (ptag[k] == j) {
+      buf[++nbuf] = "  blind" (pid[k] == "?" ? "" : " " pid[k]) ": " unready(ptext[k])
+      c = split(pcont[k], x, "\n"); for (t = 1; t < c; t++) buf[++nbuf] = "  " unready(x[t])
+    }
+    for (k = 5; k <= nbuf; k++) { t = buf[k]; sub(/^[ \t]+/, "", t); buf[4] = buf[4] " " t }
+    for (k = 1; k <= nbuf && k <= 4; k++) print buf[k]
+    nbuf = 0
+  }
   function postedas(i) { if (i <= np) return pmatch[i] ? "" : newid[i]; return qnewid[i - np] }
   function fate(i,   p) {
     p = postedas(i); if (p != "") return p
@@ -334,7 +344,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
     }
     for (k = 1; k <= np; k++) if (!pmatch[k] && pj[k] == "") {
       for (j = 1; j <= nl; j++) if (lcls[j] == "n" && near(ploc[k], lloc[j])) break
-      if (j <= nl) { ptag[k] = j; ltag[j] = 1; ntag[lline[j]] = 1; continue }
+      if (j <= nl) { ptag[k] = j; ltag[j] = 1; ntag[lline[j]] = j; continue }
       if (!onchanged(ploc[k])) continue; nadd++; newid[k] = "B" (maxb + nadd)
     }
     for (k = 1; k <= nq; k++) {
@@ -348,7 +358,8 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
     sec = ""; first = 0
     for (i = 1; i <= n; i++) {
       s = line[i]
-      if (under && !(sec == "## Findings" && s ~ /^[ \t]+[^ \t]/)) { beneath(under); under = 0 }
+      if (sec == "## Findings" && s ~ /^[ \t]+[^ \t]/) { if (undern) { nbuf++; buf[nbuf] = s; continue } }
+      else { if (under) { beneath(under); under = 0 } if (undern) { folded(undern); undern = 0 } }
       if (i == 1 && flip) { print "verdict: needs-work"; continue }
       if (s ~ /^## /) {
         if (sec == "## Findings" && added() + addedn()) print ""
@@ -366,13 +377,14 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
         if (i in ntag) {
           match(s, /^- \[note\] ([BNH][0-9]+ )?/); h = substr(s, 1, RLENGTH); r = substr(s, RLENGTH + 1)
           if (fmt == "report" && match(r, /^\[[A-Za-z0-9 _.\/-]+\] /)) { h = h substr(r, 1, RLENGTH); r = substr(r, RLENGTH + 1) }
-          print h "[blind: blocker] " r; continue
+          nbuf = 1; buf[1] = h "[blind: blocker] " r; undern = ntag[i]; continue
         }
         if (i in agreed) { match(s, /^- \[blocker\] B[0-9]+ /); print substr(s, 1, RLENGTH) "[lane+blind] " substr(s, RLENGTH + 1); under = agreed[i]; continue }
       }
       print s
     }
     if (under) beneath(under)
+    if (undern) folded(undern)
     if (sec == "## Findings") { added(); addedn() }
     if (sec != "## Notes") { print ""; print "## Notes"; if (pf == "") alone() }
     machine()

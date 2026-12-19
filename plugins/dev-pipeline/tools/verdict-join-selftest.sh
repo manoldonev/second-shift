@@ -8,7 +8,7 @@
 # `blind <id>`, is not added, wins over every pairing, is still counted, and its fate says which; a judged line's site
 # alone, a `pass-1 <id>` or a quoted Notes line leaves out nothing. A review-lead report in the lane grammar is joined by the verdict rules: a
 # plain blocker within 3 lines of a lane blocker tags it [lane+blind] and keeps its text under it, one within 3 lines of a lane note tags that note
-# [blind: blocker] (after its dimension tag in a report) and counts as rated differently; any other plain blocker or
+# [blind: blocker] (after its dimension tag in a report), keeps its text under it and counts as rated differently; any other plain blocker or
 # note is added as [blind] with the next free id and flips an approve; a plain note near a lane finding other than a dismissal is not listed
 # again; an added note keeps within the checker's four-line limit. Both formats end with one visible
 # `lane vs blind:` line and the hidden v6 machine line, and write no fold, pair list, session line or blind draft; the
@@ -128,13 +128,13 @@ OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain-note.md" --format report)"
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/b.ts:5 — the loop is quadratic' > "$T/plain-on-note.md"
 sed 's/— slow$/— slow, as the plain review also says/' "$T/lead.md" > "$T/lead-cites.md"
 OUT="$(bash "$TOOL" "$T/lead-cites.md" "$T/plain-on-note.md" --format report)"
-! grep -q 'the loop is quadratic' <<<"$OUT" && [ "$(findings "$OUT" | grep -c '^- \[')" -eq 2 ] \
-  && grep -qxF -- '- [note] N1 [Performance] [blind: blocker] src/b.ts:5 — slow, as the plain review also says' <<<"$OUT" \
+[ "$(findings "$OUT" | grep -c '^- \[')" -eq 2 ] \
+  && [ "$(findings "$OUT" | grep -A1 -F -- '- [note] N1 ')" = "$(printf '%s\n' '- [note] N1 [Performance] [blind: blocker] src/b.ts:5 — slow, as the plain review also says' '  blind B1: src/b.ts:5 — the loop is quadratic')" ] \
   && jq -e '[.f[] | [.src, .class, .category, .pair, .fate]] == [["lead", "n", "performance", 1, null], ["blind", "b", null, 1, "paired"], ["lead", "b", "security", null, null]]' <<<"$(devjs "$OUT")" >/dev/null \
   && grep -qxF 'lane vs blind: 0 agreed, 1 rated differently, 1 lane alone, 0 blind alone' <<<"$OUT" \
-  && ok "(r14) a plain blocker at a lane note's site tags that note [blind: blocker] after its dimension and is not listed again; the line counts it as rated differently" || bad "(r14) $(devjs "$OUT") $(findings "$OUT" | tr '\n' '|')"
+  && ok "(r14) a plain blocker at a lane note's site tags that note [blind: blocker] after its dimension, keeps its text under it and is not listed again; the line counts it as rated differently" || bad "(r14) $(devjs "$OUT") $(findings "$OUT" | tr '\n' '|')"
 OUT="$(bash "$TOOL" "$T/lane-n.md" "$T/plain-on-note.md")"; printf '%s\n' "$OUT" > "$T/joined-tag.md"
-grep -qxF -- '- [note] N1 [blind: blocker] src/b.ts:5 — slow' <<<"$OUT" && [ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] && ! grep -q 'the loop is quadratic' <<<"$OUT" \
+grep -qxF -- '- [note] N1 [blind: blocker] src/b.ts:5 — slow' <<<"$OUT" && [ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] && grep -qxF '  blind B1: src/b.ts:5 — the loop is quadratic' <<<"$OUT" \
   && ok "(r14) under --format verdict the tag follows the note's id" || bad "(r14) verdict: $(findings "$OUT" | tr '\n' '|')"
 
 printf '%s\n' 'verdict: approve' '## Findings' '- [note] N0 src/a.ts:1 — ticket-unavailable — getJiraIssue could not fetch GH-42' > "$T/plain-noticket.md"
@@ -466,12 +466,16 @@ for lanef in "$T/lane-sites.md" "$T/lane-none.md"; do
   for d in 0 1 2 3 4 5; do
     printf '%s\n' 'verdict: needs-work' '## Findings' "- [blocker] B1 src/a.ts:$((20 + d)) — plain beside the blocker $d" "  Scenario: plain $d" \
       "- [blocker] B2 src/a.ts:$((60 - d)) — plain beside the dismissal $d" "- [note] N1 src/a.ts:$((60 + d)) — plain note beside the dismissal $d" \
-      "- [note] N2 src/a.ts:$((40 + d)) — plain note beside the note $d" > "$T/plain-sites.md"
+      "- [note] N2 src/a.ts:$((40 + d)) — plain note beside the note $d" "- [blocker] B3 src/a.ts:$((40 - d)) — plain beside the note $d" "  Scenario: note $d" > "$T/plain-sites.md"
     OUT="$(bash "$TOOL" "$lanef" "$T/plain-sites.md")"
     [ "$(head -n 1 <<<"$OUT")" != 'verdict: approve' ] || miss="$miss [approve: $(basename "$lanef") $d]"
     for t in "— plain beside the blocker $d" "Scenario: plain $d" "— plain beside the dismissal $d"; do
       h="$(headof "$OUT" "$t")"
       [[ "$h" == '- [blocker] '* && "$h" != *$'\n'* ]] || miss="$miss [$t under: ${h:-nothing}]"
+    done
+    for t in "— plain beside the note $d" "Scenario: note $d"; do
+      h="$(headof "$OUT" "$t")"
+      [[ ( "$h" == '- [blocker] '* || "$h" == '- [note] N1 [blind: blocker] '* ) && "$h" != *$'\n'* ]] || miss="$miss [$t under: ${h:-nothing}]"
     done
     h="$(headof "$OUT" "— plain note beside the dismissal $d")"
     [[ "$h" == '- [note] N'*' [blind] '* ]] || miss="$miss [note beside the dismissal $d under: ${h:-nothing}]"
@@ -481,8 +485,17 @@ printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B4 src/a.ts:21 �
 OUT="$(bash "$TOOL" "$T/lane-sites.md" "$T/plain-one.md")"
 [ -z "$miss" ] && [ "$(findings "$OUT" | sed -n '/^- \[blocker\] B1 /,/^- \[note\] N1 /p')" = "$(printf '%s\n' '- [blocker] B1 [lane+blind] src/a.ts:20 — lane defect' '  Scenario: a → b' \
     '  blind B4: src/a.ts:21 — the other defect' '    Scenario: p → q' '- [note] N1 src/a.ts:40 — lane note')" ] \
-  && ok "(r53) at every distance from a lane blocker or a dismissal each plain blocker joins as a blocker with its text, under the [lane+blind] blocker it merged into after the lane's own lines; a plain note beside a dismissal is added as [blind]; no join is an approve" \
+  && ok "(r53) at every distance from a lane blocker, note or dismissal each plain blocker joins with its text, as a blocker or under the [lane+blind] blocker or [blind: blocker] note it merged into, after the lane's own lines; a plain note beside a dismissal is added as [blind]; no join is an approve" \
   || bad "(r53)$miss $(findings "$OUT" | tr '\n' '|')"
+printf '%s\n' 'verdict: needs-work' "reviewed: $SHA" 'reviewed-by: second-shift x' '' '## Summary' '' 'Not mergeable yet.' '' '## Findings' '' \
+  '- [note] N1 src/a.ts:40 — lane note' '  Why: one' '  Fix: two' '  More: three' > "$T/lane-full-note.md"
+printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B2 src/a.ts:41 — the plain defect' '  Scenario: s → t' > "$T/plain-on-full.md"
+bash "$TOOL" "$T/lane-full-note.md" "$T/plain-on-full.md" > "$T/joined-full.md"
+bash "$HERE/verdict-check.sh" "$T/joined-full.md" >/dev/null \
+  && [ "$(findings "$(cat "$T/joined-full.md")" | grep -A9 -F -- '- [note] N1 ' | sed '/^$/,$d')" = "$(printf '%s\n' '- [note] N1 [blind: blocker] src/a.ts:40 — lane note' '  Why: one' '  Fix: two' \
+    '  More: three blind B2: src/a.ts:41 — the plain defect Scenario: s → t')" ] \
+  && ok "(r54) a plain blocker's text under a lane note already four lines long is appended to the fourth line, and the body passes verdict-check" \
+  || bad "(r54) $(tr '\n' '|' < "$T/joined-full.md")"
 
 echo "verdict-join-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"
