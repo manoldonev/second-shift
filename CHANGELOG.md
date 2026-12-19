@@ -4,6 +4,16 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.12.1
+
+### `review-toolkit` 12.12.0 → 12.12.1
+
+- **fix(review-toolkit): the review bench credits each comment to at most one known bug** (#1537)
+  the code-review bench credits each review comment to at most one
+  known bug, so a broad comment no longer scores several true positives.
+  Rows recorded before this change read higher on tp, precision and recall.
+  Migration: none.
+
 ## v19.12.0
 
 ### `design-toolkit` 9.4.0 → 9.5.0
