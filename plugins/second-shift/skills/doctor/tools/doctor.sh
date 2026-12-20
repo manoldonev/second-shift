@@ -223,7 +223,10 @@ if [[ "$SETTINGS_OK" -eq 1 ]]; then
   else bad "settings ref ($SET_REF) and lockfile ref ($LOCK_REF) disagree — a half-done upgrade; make one PR carry both (fix: align settings + lockfile, then claude plugin marketplace update $MKT)"
   fi
 fi
-if [[ "$SETTINGS_OK" -eq 1 && "$SET_AUTO" != "true" ]] && jq -e '[.plugins[] | select(. != "latest")] | length > 0' "$LOCK" >/dev/null 2>&1; then
+# A release tag or a commit sha never moves, so auto-update cannot lift a repo off it.
+FROZEN_REF=0
+[[ "$SET_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ || "$SET_REF" =~ ^[0-9a-f]{40}$ ]] && FROZEN_REF=1
+if [[ "$SETTINGS_OK" -eq 1 ]] && { [[ "$FROZEN_REF" -eq 1 ]] || { [[ "$SET_AUTO" != "true" ]] && jq -e '[.plugins[] | select(. != "latest")] | length > 0' "$LOCK" >/dev/null 2>&1; }; }; then
   warn "this repo is pinned to ${LOCK_REF:-a release}: teammates stay on it until someone opens an upgrade PR. Recommended: follow stable with auto-update — re-run /second-shift:onboard and choose it"
 fi
 

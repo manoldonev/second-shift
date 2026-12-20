@@ -91,8 +91,8 @@ marketplace repo itself (`manoldonev/second-shift`), do NOT pin the release: use
 `ref: "main"` in the settings block and the lockfile, and set every lockfile `plugins`
 value to the literal `"latest"` (doctor and the thin check treat `"latest"` as
 presence-only — any installed version is correct by definition, so no PR ever has to
-touch the lockfile). This repo is the canary — it dogfoods every change; only real
-consumers get the release pin. Say so on the review screen, and the consent doc must
+touch the lockfile). This repo is the canary — it dogfoods every change; consumers
+follow `stable` (below), never `main`. Say so on the review screen, and the consent doc must
 state the canary exception explicitly.
 
 **Updates: following is the default, a pin is the opt-out.** Outside canary mode the
@@ -101,9 +101,11 @@ recommended setup follows the `stable` tag, which every release moves to its own
 PR is needed. The alternative pins the release pin-resolve found, and upgrades arrive only through
 a PR that bumps it. The operator chooses in the Step 3 batch. In following mode `<ref>` is
 `stable` everywhere below, and every lockfile `plugins` value is `"latest"`, as in canary mode.
-When `.claude/settings.json` already holds a `second-shift` entry with `"autoUpdate": true`, keep
-that entry's `ref` as it stands (a tag, or none: then fetch at `main` and write the lockfile
-without a `ref` key), do not ask, and say so on the review screen.
+When `.claude/settings.json` already holds a `second-shift` entry with `"autoUpdate": true` and a
+ref that moves (`stable`, a branch, or none), keep that entry's `ref` as it stands (none: fetch at
+`main` and write the lockfile without a `ref` key), do not ask, and say so on the review screen.
+A release tag (`v<x.y.z>`) or a commit sha never moves, so auto-update does nothing on it: that
+entry is a pin, and item 0 is asked as on any pinned repo.
 
 ## Step 3 — Draft + one-batch elicitation
 Build the draft config from detection — the configVersion 3 shape, and only that:
