@@ -194,6 +194,16 @@ dependency returns, throws or leaves empty that rests on the double proves nothi
 those can be opened, the output is the question form above (`unable to verify — pointer needed:
 <the dependency's types, docs or a recorded response>`).
 
+**Installed and sibling source.**
+
+<!-- LOCKSTEP-BEGIN review-dependency-read -->
+A diff can rely on a dependency the repo does not own: an installed package, a module the host shell serves, or a sibling repo's API. Read the dependency's source for each diff line that adds or changes a call into it. Read it also for each claim or starting finding that turns on its behavior. Batch the reads, and open each file once. Resolve a package by its path, such as `node_modules/<package>/package.json`, because Grep and Glob skip the gitignored `node_modules`. A file still unread when the review must end goes on the not-read line below.
+The version is the one in the installed `package.json` at the head. When the head's lockfile names another version, read the installed copy. Name both versions, and list the lockfile's version on the not-read line. A claim that turns on the lockfile's version is `unable to verify`. Do not clone the package. For a library the host shell serves, the version is the one the repo or `review-context.md` records, or the one the shell's sibling checkout shows. With none, say that the served version is unverified.
+The sibling repos are the ones that `## Sources` in `.claude/second-shift/qa-context.md` names. Find each one beside the main checkout, as the clone with a matching remote. Find its default branch with `git ls-remote --symref <matching remote> HEAD`. Fetch that branch into `FETCH_HEAD`, read with `git show FETCH_HEAD:<path>`, and name the sha. When the fetch fails, read `<matching remote>/<default>` as the clone has it, and say so.
+A defect in how the diff uses a dependency is a finding at the usual severity rules: a break is a `[blocker]`. A starting finding that the source refutes is dropped. Its `- dropped:` line cites the installed `path:line`, or the sibling `path:line` at its sha. A claim without that line is `unable to verify — pointer needed: <file>`, never a finding and never a pass. In a lane verdict it is a prose line in `## Notes`. A starting finding that no read disproves stays in `## Findings`. When the review fans out to reviewers, the starting findings are the blind draft's findings. A reviewer's finding keeps the Synthesis dismissal, and an installed `path:line` can be the artifact that dismissal cites.
+Write one compact line that lists each dependency or sibling that could not be read, and why: `Not read: <dependency or repo> (<why>); <next> (<why>).` It goes in `## Notes`, or as one line in the report when the review fans out. It is not a finding and does not change the verdict. Keep it although it changed no finding. It is a bare line, not a `###` topic, and it counts toward the word limit of `## Notes`.
+<!-- LOCKSTEP-END review-dependency-read -->
+
 ### Data provenance
 
 A **persisted field** here is a field of an entity whose schema, model, DDL or mapping lives in the
