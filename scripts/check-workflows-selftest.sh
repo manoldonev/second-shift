@@ -67,6 +67,16 @@ for wf in "$WORKFLOW_DIR"/*.yml "$WORKFLOW_DIR"/*.yaml "$TEMPLATE_DIR"/*.yml "$T
   fi
 done
 
+# A template lands in repos that may require every action pinned to a commit SHA, where a tag
+# needs a hand edit after each onboard.
+for wf in "$TEMPLATE_DIR"/*.yml "$TEMPLATE_DIR"/*.yaml; do
+  [[ -f "$wf" ]] || continue
+  while IFS= read -r line; do
+    echo "  FAIL: $wf: action not pinned to a commit SHA: ${line#"${line%%[![:space:]]*}"}" >&2
+    FAIL=$((FAIL + 1))
+  done < <(grep -E '^[[:space:]]*(-[[:space:]]+)?uses:' "$wf" | grep -vE 'uses:[[:space:]]*[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$)')
+done
+
 if [[ "$PASS" -eq 0 && "$FAIL" -eq 0 ]]; then
   echo "check-workflows-selftest: no workflow files found. PASS."
   exit 0
