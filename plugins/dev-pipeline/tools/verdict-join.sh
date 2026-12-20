@@ -11,7 +11,7 @@
 # plain is missing. --ticket is accepted and read by nothing.
 #
 # The lane session judged the plain draft before it wrote its own: each plain finding it disproved has a
-# `- dropped: <site> blind <id> — <the finding> — <what disproved it>` line in the lane's `## Notes`, and each it found
+# `- dropped: <site> blind <id> — <the finding> — <the quote>` line in the lane's `## Notes`, and each it found
 # decided by the ticket, a design frame or a human-decided record row a `- decided: <site> blind <id> — <the behavior> —
 # <where>` line. A plain finding whose id such a line names as `blind <id>` before its first ` — ` is not added: its
 # fate is judged-out or decided. That judgment wins over every pairing below. A site alone names no plain finding, so

@@ -421,8 +421,12 @@ With no `--out`, the run writes to `out-dir <head sha>` and first clears what an
 **Judge it, then join it (Process step 17).** Wait for the background run to finish. Never end the turn before it
 does. Print its draft with the void-round block below. Judge each of its findings against the code, as you judge a
 reviewer's. A finding stays unless a read of the code or a command (git, jq or a gh read) disproves it. For each one
-you drop, write `- dropped: <file:line> blind <id> — <the finding> — <what disproved it>` in your report's `## Notes`,
-with the id the finding has in the draft. A finding with no file:line takes `blind <id>` alone. The join leaves out
+you drop, write `- dropped: <file:line> blind <id> — <the finding> — <the quote>` in your report's `## Notes`,
+with the id the finding has in the draft. The quote is the evidence, copied exactly from the file or from the command
+output, never paraphrased: the `<file:line>` then that line in backticks, or the command in backticks, `→`, then the
+output lines that disprove the finding, each in backticks, all on the one line. A disproof by absence quotes the
+command and `→ no output`. A drop with no quote does not happen, and the finding stays. A finding with no file:line
+takes `blind <id>` alone. The join leaves out
 only the finding a dropped line names by its `blind <id>`. Then write your synthesized report to
 `<scratch dir>/lead-report.md` exactly as you would give it, and record when you finished it:
 `date +%s > "<scratch dir>/tr"`. Then run the block below. In it, `<base>` is the base of Process step 1,

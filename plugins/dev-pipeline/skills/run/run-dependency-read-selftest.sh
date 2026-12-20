@@ -15,7 +15,7 @@ grep -qF "Read the dependency's source for each diff line that adds or changes a
   && grep -qF 'Resolve a package by its path, such as `node_modules/<package>/package.json`, because Grep and Glob skip the gitignored `node_modules`.' <<<"$pass2" \
   && grep -qF 'When the head'"'"'s lockfile names another version, read the installed copy.' <<<"$pass2" \
   && grep -qF 'Find its default branch with `git ls-remote --symref <matching remote> HEAD`.' <<<"$pass2" \
-  && grep -qF 'Its `- dropped:` line cites the installed `path:line`, or the sibling `path:line` at its sha.' <<<"$pass2" \
+  && grep -qF 'Its `- dropped:` line quotes the installed `path:line`, or the sibling `path:line` at its sha, then that line copied exactly in backticks.' <<<"$pass2" \
   && grep -qF '`Not read: <dependency or repo> (<why>); <next> (<why>).`' <<<"$pass2" \
   && ! grep -q 'LOCKSTEP-' "$rp" \
   && ok "(dr1) pass 2 of the review prompt reads dependency source by path, at the installed version, siblings at their default branch, and names what it could not read" \
