@@ -55,7 +55,8 @@ main's push run green at the commit `release/next` was cut from.
 **When no macOS runner picks up a shard.** GitHub then cancels the shard, and the macOS aggregate goes
 red with no test result. To pass it, add the `ci:skip-macos` label to the PR and re-run only the
 aggregate job (`gh run rerun --job <its job id>`). The aggregate reads the label at run time and passes
-cancelled shards only; a shard that failed a test stays red.
+cancelled or skipped shards only; a shard that failed a test stays red. From the next push on, the
+label also keeps the shards from queuing at all: they skip, and the aggregate passes them.
 
 **Why a script and not a `-P` flag.** Bolting `-P 4` onto a `find … | xargs` loop fixes the clock
 and destroys the log: at four concurrent suites the raw streams braid, and a FAIL line no longer
