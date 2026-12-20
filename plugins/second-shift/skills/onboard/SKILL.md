@@ -95,6 +95,13 @@ touch the lockfile). This repo is the canary — it dogfoods every change; only 
 consumers get the release pin. Say so on the review screen, and the consent doc must
 state the canary exception explicitly.
 
+**Following mode (the repo already follows a moving ref):** if `.claude/settings.json` already
+holds a `second-shift` marketplace entry with `"autoUpdate": true` (a template ships one), keep
+that entry's `ref` as it stands, a tag such as `stable` or no `ref` at all, and keep
+`autoUpdate`. Write the lockfile with that same `ref` (no `ref` key when the entry has none) and
+every `plugins` value `"latest"`, as canary mode does. Do not run pin-resolve; fetch the config
+schema and lint at `<ref>`, or at `main` when there is none. Say so on the review screen.
+
 ## Step 3 — Draft + one-batch elicitation
 Build the draft config from detection — the configVersion 3 shape, and only that:
 - `configVersion: 3`
@@ -371,6 +378,7 @@ Target state in `.claude/settings.json` (MERGE — never clobber unrelated keys)
     (+ "design-toolkit@second-shift": true when accepted)
 If the existing file already sets a bundle plugin to `false`, flag it on the review screen: the
 merge below writes `true` over it, and an opt-out is the repo's call.
+In following mode the merge keeps the existing marketplace entry unchanged.
 Mechanics: read the existing file (or start from `{}`), apply
     jq --arg ref "<ref>" '.extraKnownMarketplaces = ((.extraKnownMarketplaces // {}) + {...}) | .enabledPlugins = ((.enabledPlugins // {}) + {...})'
 and WRITE the result back with the file-editing tool. If the write is blocked or denied:

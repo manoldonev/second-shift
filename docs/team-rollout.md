@@ -57,7 +57,9 @@ runs `/second-shift:local-dev-refresh` when they want the current tip.
 
 - **Laggards:** `/second-shift:doctor` prints the exact commands for anyone behind the pin. The
   team is done when doctor is clean for everyone.
-- **Never enable autoUpdate** for the pinned marketplace: the pin is the point.
+- **Never enable autoUpdate** for the pinned marketplace: the pin is the point. A repo that
+  wants releases without upgrade PRs follows a moving ref with `"autoUpdate": true` instead
+  (`"ref": "stable"`, or no ref); onboard keeps that entry and doctor accepts it.
 - **Your own machine:** a user-level marketplace registration without a `ref` overrides the
   project pin on that machine only. Doctor warns about it; teammates are unaffected. If you
   realign it, remove, re-add and reinstall in one sitting: removing a marketplace from its last

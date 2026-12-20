@@ -206,6 +206,14 @@ scenario refless-shadow   plugin-list-green.json   settings-green.json     marke
 # canary form: lockfile pins "latest" → presence-only; a DRIFTED install (behind fixture)
 # must still be green — version comparison is skipped by definition.
 scenario latest-lock      plugin-list-behind.json  settings-green.json     marketplace-list-pinned.json  0 "lockfile tracks latest" lock-latest.json
+# A following install: auto-update on, no ref in settings or lockfile, versions "latest". A ref-less
+# registration then matches the project instead of shadowing it. Without auto-update the same
+# ref-less settings are still an unpinned install and FAIL.
+scenario follow-default   plugin-list-behind.json  settings-follow-default.json marketplace-list-refless.json 0 "follow the marketplace's default branch, with auto-update" lock-follow-default.json
+if grep -qF "shadows the project pin" <<< "$LAST_OUT"; then check "follow-default does not warn about a ref-less shadow" 1
+else check "follow-default does not warn about a ref-less shadow" 0; fi
+scenario refless-no-auto  plugin-list-green.json   settings-refless.json   marketplace-list-pinned.json  1 "settings has no marketplace ref pin" lock-follow-default.json
+scenario follow-stable    plugin-list-behind.json  settings-follow-stable.json marketplace-list-pinned.json 0 "settings ref == lockfile ref (stable)" lock-follow-stable.json
 # WARN-only scenarios (exit stays 0): shadow skill + opt-out.
 # Extra files are pre-created under $TMP/<label> BEFORE the scenario call
 # (scenario's mkdir -p tolerates the existing tree). The shadow uses the REAL
