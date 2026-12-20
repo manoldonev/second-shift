@@ -218,9 +218,9 @@ Look in this order, and stop at the first key found:
 
 1. **The PR body.** Under `github`, a reference is `#N` or an issue URL. Under `jira`, it is a Jira browse URL
    (`…/browse/<KEY>`) or `[<KEY>]`. When the
-   body names two different tickets, a reference after a closing keyword (`Closes`, `Fixes`, `Resolves`) wins, and
-   the whole ticket is graded. Otherwise the first reference counts, and the scope seat runs in partial mode. The
-   verb before the chosen reference is the link verb ("Special handling" below).
+   body names two different tickets, a reference after a closing keyword (`Closes`, `Fixes`, `Resolves`) wins. When
+   neither of the two follows a closing keyword, the first reference wins. The verb before the chosen reference is
+   the link verb ("Special handling" below), and it alone sets whole-ticket or partial mode.
 2. **The PR title.**
 3. **The head branch name.**
 
@@ -233,8 +233,8 @@ because `code-review.mjs` then fetches the key as a GitHub issue. Under `github`
 not a key. A title or branch key counts only in a bounded place:
 
 - **Title, `github`:** `#N`. A bare number is not a key.
-- **Title, `jira`:** `[<KEY>]`, the conventional scope `type(<KEY>):`, or the title's first word when it is the
-  whole key (`ABC-123: …`). A key-shaped word elsewhere in the title (`fix: strip UTF-8 BOM`) is not a key.
+- **Title, `jira`:** `[<KEY>]` or the conventional scope `type(<KEY>):`. A key-shaped word anywhere else, the first
+  word included, is not a key: `UTF-8: decode the BOM` and `fix: strip UTF-8 BOM` carry none.
 - **Branch:** only a work branch, named `<tracker.branchPrefix><key>` with the config's prefix. The rest after the
   prefix is the whole key: digits under `github`, the key pattern under `jira`, case-insensitively. With
   `tracker.branchPrefix` set to `team/`, `team/1464` and `team/abc-123` carry a key; `chore/upgrade-node-20`,
