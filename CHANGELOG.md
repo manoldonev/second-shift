@@ -4,6 +4,76 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.15.0
+
+### `dev-pipeline` 19.9.0 → 19.10.0
+
+- **feat(dev-pipeline,review-toolkit): the review reads installed dependency source and sibling checkouts** (#1550)
+  the lane review, /dev-pipeline:review and review-lead now read
+  a dependency's installed source (node_modules at the head) or a sibling
+  repo's default branch when the diff calls into it, drop a starting
+  finding the source refutes with the installed path:line cited, and list
+  what they could not read on one `Not read:` Notes line.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit): each dropped review finding quotes its evidence** (#1552)
+  a review that drops a blind or pass-1 finding now quotes the
+  code line or the command output that disproves it, copied exactly, in
+  the `- dropped:` line. A drop with no quote does not happen, and the
+  finding stays. No checker enforces the quote.
+  Migration: none.
+- **feat(dev-pipeline,second-shift): the review's headless browser loads a stored login** (#1553)
+  design.liveRender.storageState gives the lane review's
+  headless browser a stored login: /dev-pipeline:run passes the file to
+  the browser with --storage-state at each review spawn when it exists,
+  and logs one line when it is missing; doctor warns when it is missing;
+  onboard asks for it.
+  Migration: none.
+
+### `review-toolkit` 12.14.0 → 12.15.0
+
+- **feat(dev-pipeline,review-toolkit): the review reads installed dependency source and sibling checkouts** (#1550)
+  the lane review, /dev-pipeline:review and review-lead now read
+  a dependency's installed source (node_modules at the head) or a sibling
+  repo's default branch when the diff calls into it, drop a starting
+  finding the source refutes with the installed path:line cited, and list
+  what they could not read on one `Not read:` Notes line.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit): each dropped review finding quotes its evidence** (#1552)
+  a review that drops a blind or pass-1 finding now quotes the
+  code line or the command output that disproves it, copied exactly, in
+  the `- dropped:` line. A drop with no quote does not happen, and the
+  finding stays. No checker enforces the quote.
+  Migration: none.
+- **feat(review-toolkit): the replay kit serves installed source and sibling repos, and tags cases** (#1556)
+  the review-replay eval kit serves a case's installed dependencies
+  and sibling repos to the lane arm, voids runs that read outside the replay
+  by path, and scores and compares a tagged subset with a gain test.
+  Migration: run score again before compare --tag on an older out.
+
+### `second-shift` 14.9.0 → 14.10.0
+
+- **feat(dev-pipeline,second-shift): the review's headless browser loads a stored login** (#1553)
+  design.liveRender.storageState gives the lane review's
+  headless browser a stored login: /dev-pipeline:run passes the file to
+  the browser with --storage-state at each review spawn when it exists,
+  and logs one line when it is missing; doctor warns when it is missing;
+  onboard asks for it.
+  Migration: none.
+- **feat(second-shift): follow stable with auto-update, install at user scope** (#1555)
+  onboard keeps an existing auto-updating marketplace entry (a moving
+  tag such as stable, or no ref) instead of replacing it with a release pin,
+  and doctor accepts that install.
+  Migration: none.
+  onboard recommends following the stable tag with auto-update, so
+  releases reach teammates without upgrade PRs; a release pin stays available.
+  Re-onboarding a pinned repo recommends the switch, and doctor warns on a pin.
+  Migration: none required; re-run /second-shift:onboard to switch a pinned repo.
+  second-shift installs at user scope. Onboard no longer commits an
+  enabledPlugins list (a re-onboard removes it, keeping opt-outs) and prints
+  `claude plugin install <plugin>@second-shift` per plugin; doctor warns on a
+  committed list.
+  Migration: re-run /second-shift:onboard, then install each plugin at user scope.
+
 ## v19.14.0
 
 ### `dev-pipeline` 19.8.0 → 19.9.0
