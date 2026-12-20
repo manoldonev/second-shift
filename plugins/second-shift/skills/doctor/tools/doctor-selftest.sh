@@ -214,6 +214,10 @@ if grep -qF "shadows the project pin" <<< "$LAST_OUT"; then check "follow-defaul
 else check "follow-default does not warn about a ref-less shadow" 0; fi
 scenario refless-no-auto  plugin-list-green.json   settings-refless.json   marketplace-list-pinned.json  1 "settings has no marketplace ref pin" lock-follow-default.json
 scenario follow-stable    plugin-list-behind.json  settings-follow-stable.json marketplace-list-pinned.json 0 "settings ref == lockfile ref (stable)" lock-follow-stable.json
+if grep -qF "is pinned to" <<< "$LAST_OUT"; then check "follow-stable adds no pin WARN" 1
+else check "follow-stable adds no pin WARN" 0; fi
+# A release pin without auto-update keeps exit 0 and recommends following stable.
+scenario pinned-warn      plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "WARN  this repo is pinned to v9.9.0"
 # WARN-only scenarios (exit stays 0): shadow skill + opt-out.
 # Extra files are pre-created under $TMP/<label> BEFORE the scenario call
 # (scenario's mkdir -p tolerates the existing tree). The shadow uses the REAL

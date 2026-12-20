@@ -1,6 +1,6 @@
 ---
 name: onboard
-description: Onboard the current repo onto the second-shift marketplace - detects tracker/commands with provenance, drafts the configVersion 3 config for one accept-or-edit review, writes settings pin + config + lockfile + the consent doc (and, on request, the unclaim workflow), validates with config-lint. When asked for qa-context.md, builds or completes only that file. Run from the target consumer repo. Requires jq, gh (authenticated), git, claude.
+description: Onboard the current repo onto the second-shift marketplace - detects tracker/commands with provenance, drafts the configVersion 3 config for one accept-or-edit review, writes settings (following stable with auto-update, or a release pin) + config + lockfile + the consent doc (and, on request, the unclaim workflow), validates with config-lint. When asked for qa-context.md, builds or completes only that file. Run from the target consumer repo. Requires jq, gh (authenticated), git, claude.
 ---
 
 You are `/second-shift:onboard`. You write the consumer repo's second-shift configuration
@@ -95,12 +95,15 @@ touch the lockfile). This repo is the canary — it dogfoods every change; only 
 consumers get the release pin. Say so on the review screen, and the consent doc must
 state the canary exception explicitly.
 
-**Following mode (the repo already follows a moving ref):** if `.claude/settings.json` already
-holds a `second-shift` marketplace entry with `"autoUpdate": true` (a template ships one), keep
-that entry's `ref` as it stands, a tag such as `stable` or no `ref` at all, and keep
-`autoUpdate`. Write the lockfile with that same `ref` (no `ref` key when the entry has none) and
-every `plugins` value `"latest"`, as canary mode does. Do not run pin-resolve; fetch the config
-schema and lint at `<ref>`, or at `main` when there is none. Say so on the review screen.
+**Updates: following is the default, a pin is the opt-out.** Outside canary mode the
+recommended setup follows the `stable` tag, which every release moves to its own commit, with
+`"autoUpdate": true`: each teammate's plugins update within minutes of a release, and no upgrade
+PR is needed. The alternative pins the release pin-resolve found, and upgrades arrive only through
+a PR that bumps it. The operator chooses in the Step 3 batch. In following mode `<ref>` is
+`stable` everywhere below, and every lockfile `plugins` value is `"latest"`, as in canary mode.
+When `.claude/settings.json` already holds a `second-shift` entry with `"autoUpdate": true`, keep
+that entry's `ref` as it stands (a tag, or none: then fetch at `main` and write the lockfile
+without a `ref` key), do not ask, and say so on the review screen.
 
 ## Step 3 — Draft + one-batch elicitation
 Build the draft config from detection — the configVersion 3 shape, and only that:
@@ -161,6 +164,12 @@ Build the draft config from detection — the configVersion 3 shape, and only th
   checks. Offer the two honest exits — fill in the repo's real commands now, or set
   `commands.<key>.allowUnverified: true` to declare the zero-check opt-out deliberately.
 Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection settled):
+  0. updates (skip when an existing entry already follows with auto-update, Step 2): **follow
+     `stable` with auto-update** (recommended: releases arrive on their own, nobody runs behind)
+     or **pin `<the resolved release>`** (nothing changes until a PR bumps the pin)
+     On a RE-onboard of a pinned repo, ask it too and recommend the switch strongly: the question
+     text names the current pin, says its teammates stay on that release until someone opens an
+     upgrade PR, and keeping the pin is the second option, never the default.
   1. tracker (only if ambiguous — show evidence per option)
   2. branch prefix, two-part. **(a)** the team's `tracker.branchPrefix`, committed (recommended:
      `claude/<repo-basename>-` for github; a team prefix for jira too, since the config is
@@ -378,7 +387,8 @@ Target state in `.claude/settings.json` (MERGE — never clobber unrelated keys)
     (+ "design-toolkit@second-shift": true when accepted)
 If the existing file already sets a bundle plugin to `false`, flag it on the review screen: the
 merge below writes `true` over it, and an opt-out is the repo's call.
-In following mode the merge keeps the existing marketplace entry unchanged.
+In following mode the entry carries `"autoUpdate": true` beside `"source"`, and an existing
+following entry is kept unchanged.
 Mechanics: read the existing file (or start from `{}`), apply
     jq --arg ref "<ref>" '.extraKnownMarketplaces = ((.extraKnownMarketplaces // {}) + {...}) | .enabledPlugins = ((.enabledPlugins // {}) + {...})'
 and WRITE the result back with the file-editing tool. If the write is blocked or denied:
@@ -394,7 +404,7 @@ Exactly this shape (the contract /second-shift:doctor and the SessionStart prese
     { "marketplace": { "name": "second-shift", "repo": "manoldonev/second-shift", "ref": "<ref>" },
       "plugins": { "<name>": "<version>", ... },
       "generatedBy": "second-shift:onboard@<this plugin's version>" }
-`plugins` = the pin-resolve `plugins` map verbatim — exact plugin.json versions AT the
+In following mode every `plugins` value is `"latest"`. Pinned: `plugins` = the pin-resolve `plugins` map verbatim — exact plugin.json versions AT the
 pinned ref, never local cache values. `design-toolkit` appears only when accepted.
 
 Also emit the thin check (presence-verification, the sanctioned no-vendoring exception):

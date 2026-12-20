@@ -1,7 +1,7 @@
 # second-shift in this repo — what you're consenting to
 
-This repo pins the [second-shift](https://github.com/manoldonev/second-shift) plugin
-marketplace at `{{REF}}` (see `.claude/second-shift.lock.json`). When you trust this
+This repo takes the [second-shift](https://github.com/manoldonev/second-shift) plugin
+marketplace from `{{REF}}` (see `.claude/second-shift.lock.json`). When you trust this
 workspace, Claude Code will ask to install the marketplace and these plugins. The trust
 dialog says "arbitrary code with your privileges" — this file is the inventory of what
 that actually is, so you can decide BEFORE the prompt.

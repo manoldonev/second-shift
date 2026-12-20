@@ -41,6 +41,10 @@ personal preference. Doctor notes what you opted out of, once.
 
 ## Upgrades
 
+A repo that follows `stable` with auto-update, the onboard default, needs no upgrade PR: each
+engineer's plugins update in the background within minutes of a release, and `/reload-plugins`
+applies them to a running session. The rest of this section is for a pinned repo.
+
 One PR bumps the `ref` in `.claude/settings.json` **and** `.claude/second-shift.lock.json`
 together; doctor flags a PR that bumps only one. After it merges, each engineer runs
 `/second-shift:local-dev-refresh`, which updates the marketplace and every installed plugin and
@@ -57,9 +61,9 @@ runs `/second-shift:local-dev-refresh` when they want the current tip.
 
 - **Laggards:** `/second-shift:doctor` prints the exact commands for anyone behind the pin. The
   team is done when doctor is clean for everyone.
-- **Never enable autoUpdate** for the pinned marketplace: the pin is the point. A repo that
-  wants releases without upgrade PRs follows a moving ref with `"autoUpdate": true` instead
-  (`"ref": "stable"`, or no ref); onboard keeps that entry and doctor accepts it.
+- **Pinned repos:** auto-update does nothing on a release tag, which never moves. To take
+  releases without upgrade PRs, switch the repo to `"ref": "stable"` with `"autoUpdate": true`
+  (re-run `/second-shift:onboard`).
 - **Your own machine:** a user-level marketplace registration without a `ref` overrides the
   project pin on that machine only. Doctor warns about it; teammates are unaffected. If you
   realign it, remove, re-add and reinstall in one sitting: removing a marketplace from its last
