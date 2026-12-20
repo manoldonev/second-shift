@@ -240,6 +240,10 @@
                   "envTemplate": { "type": "string", "description": "Optional template for envFile, relative to the main checkout. Needs envFile." }
                 }
               }
+            },
+            "storageState": {
+              "type": "string",
+              "description": "Optional path of the Playwright storage-state file the render harness keeps: a stored login, its cookies and its local storage per origin, port included. An absolute path is used as is; any other path resolves against the main checkout, as envFile does; a ~ is not expanded. When the review's headless browser is armed and the file exists, /dev-pipeline:run passes it to the browser server with --storage-state at each review spawn; when it is missing, the run logs one line and goes on without it. The run never puts the path or the file in a prompt. An empty string means unset. See docs/live-render.md."
             }
           }
         }

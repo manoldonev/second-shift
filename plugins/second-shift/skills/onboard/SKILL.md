@@ -217,6 +217,10 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      design frames `/dev-pipeline:run` starts each one before the first build and stops it at
      every exit. A service left out of `servers` is the operator's to start; `readyProbe` only
      probes it (docs/live-render.md).
+     In the same question ask whether the frontend needs a login, and where the harness keeps
+     its Playwright storage-state file. That path becomes `storageState`: absolute, or relative
+     to the main checkout. The review's headless browser loads that stored login; the run
+     never creates or refreshes it (docs/live-render.md).
      Undetected or declined → omit the `liveRender` key (a ticket whose record declares design
      frames then has nothing to render with; docs/live-render.md).
   4. reviewer deltas — **what they buy: `add` puts a reviewer that knows this repo's domain on

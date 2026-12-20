@@ -212,6 +212,16 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   from a frame is a `[blocker]`. A comparison that could not run, for example with no Chrome on
   the machine, is a `not reviewed: design fidelity — <reason>` line in `## Notes` and does not
   block an approve by itself. The build, pass 1 and the plain review get no browser.
+  Set `design.liveRender.storageState` to the Playwright storage-state file that the harness
+  keeps (see "Reference harness shape") to give that browser the harness's login. An absolute
+  path is used as is; any other path resolves against the main checkout, as `envFile` does. When
+  the file exists, each review spawn passes it to `lane-browser` with `--storage-state`. When it
+  is missing, the run logs one line at that spawn and the browser starts without a login. A
+  storage state holds cookies and the local storage of each origin, and an origin includes its
+  port: a state minted on another port than the one the lane frontend serves on carries no local
+  storage there. The run never creates, refreshes or checks the login. An expired one serves a
+  login page, which frame-compare reports as a `not reviewed` note. The run never names the path
+  in a prompt.
 
 ## Reference harness shape (Playwright, MIFE-in-shell)
 
@@ -244,6 +254,8 @@ A worked example: a Vite MIFE mounted in a platform admin shell, backed by a sib
 2. **Gitignored state does not exist in fresh worktrees.** Accept an absolute-path env override
    for the auth-state file (e.g. `E2E_AUTH_STATE`) so a worktree run can point at the operator's
    maintained state — or set the credential env vars and let the setup project mint a fresh one.
+   Point `design.liveRender.storageState` at the same file so the review's headless browser loads
+   it too.
 
 Before the first armed run, have the harness's dependencies up and confirm both commands run green
 by hand once from a worktree.
