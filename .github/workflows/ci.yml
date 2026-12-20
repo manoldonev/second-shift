@@ -326,9 +326,10 @@ jobs:
   # from the acme vendored-era workflow, widened from one suite to the full selftest set.)
   selftests-bash32-shard:
     name: selftests (macos, bash 3.2, shard ${{ matrix.shard }}/3)
-    # Same skip as selftests-ubuntu.
+    # Same skip as selftests-ubuntu, plus the `ci:skip-macos` label. The label is read from the
+    # event payload, so it takes effect from the next push, not on a re-run of this run.
     needs: [release-scope]
-    if: ${{ !cancelled() && needs.release-scope.outputs.sweep != 'false' }}
+    if: ${{ !cancelled() && needs.release-scope.outputs.sweep != 'false' && !contains(github.event.pull_request.labels.*.name, 'ci:skip-macos') }}
     # The Intel pool: macos-latest is arm64, and its jobs are often never acquired by a runner.
     runs-on: macos-15-intel
     strategy:
@@ -360,8 +361,9 @@ jobs:
   # The required-check name for the macOS lane, as `lint-and-selftests` is for the ubuntu one. The
   # aggregate itself needs no macOS runner.
   # Skipped shards pass on the same condition as in `lint-and-selftests`.
-  # Cancelled shards (no runner acquired them) pass when the PR carries `ci:skip-macos`. The
-  # label is read at run time, so re-running this job alone applies it; a failed shard stays red.
+  # Skipped or cancelled shards (labeled away, or no runner acquired them) pass when the PR
+  # carries `ci:skip-macos`. The label is read at run time, so re-running this job alone applies
+  # it; a failed shard stays red.
   selftests-bash32:
     name: selftests (macos, bash 3.2)
     needs: [selftests-bash32-shard, release-base-swept]
@@ -382,10 +384,10 @@ jobs:
           if [[ "$RESULT" == success || ( "$RESULT" == skipped && "$BASE_SWEPT" == success ) ]]; then
             exit 0
           fi
-          if [[ "$RESULT" == cancelled && -n "$PR" ]]; then
+          if [[ ( "$RESULT" == cancelled || "$RESULT" == skipped ) && -n "$PR" ]]; then
             skip=$(gh pr view "$PR" --json labels --jq 'any(.labels[]; .name == "ci:skip-macos")')
             if [[ "$skip" == true ]]; then
-              echo "::warning::macOS shards were cancelled; passed by the ci:skip-macos label on PR #$PR"
+              echo "::warning::macOS shards were $RESULT; passed by the ci:skip-macos label on PR #$PR"
               exit 0
             fi
           fi
