@@ -96,7 +96,7 @@ The Scope Completeness Gate (see Synthesis Rules) is the one exception — its F
 - **Optional**: Plan or spec reference — if provided, verify the implementation matches the plan (nothing missing, nothing extra)
 - **Optional**: Base SHA + Head SHA — if provided, review only the diff range
 - **Optional**: Specific concerns the user wants focus on
-- **Optional**: GitHub issue number (e.g., `#123`) — when present, scope-completeness-reviewer spawns unconditionally
+- **Optional**: GitHub issue number (e.g., `#123`) or Jira key — when present, scope-completeness-reviewer spawns unconditionally. When the invocation names none, the key comes from the PR (see "The ticket key" below)
 
 ## Process
 
@@ -109,7 +109,7 @@ The Scope Completeness Gate (see Synthesis Rules) is the one exception — its F
    Then record when the review started, for the join (`<scratch dir>` as "The plain review" defines it): `date +%s > "<scratch dir>/t0"`.
 2. Classify change size for depth routing (see below)
 3. Read 2-3 existing files in the same directory to understand current patterns
-4. Find the committed decision record (see "The committed decision record" below), check for plan/spec awareness (see below) and for an issue number in the invocation (used to dispatch scope-completeness-reviewer)
+4. Find the committed decision record (see "The committed decision record" below), the OpenSpec change (see "The OpenSpec change" below) and the ticket key (see "The ticket key" below, used to dispatch scope-completeness-reviewer), and check for plan/spec awareness (see below)
 5. Determine which reviewers to spawn based on change size + file routing
 6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. Then run the **frame comparison** yourself, when the ticket or the PR links Figma frames (see "The frame comparison" below), because it can ask the operator a question in the first minutes. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions, plus security whenever its conditional did not fire
 7. Run the fan-out by invoking `code-review.mjs` via the `Workflow` tool with the selected `reviewers` (the script issues them in parallel via `agent()`) — do NOT run them sequentially. **When step 5 selected nothing, skip this step and step 8 entirely**: the script rejects an empty `reviewers[]`, and the round is the lead pass plus synthesis
@@ -163,7 +163,7 @@ Each problem these checks find is a finding in `## Findings`: a missing requirem
 completeness `[blocker]`, and scope creep that nothing needs is an over-engineering `[note]`. A plan or a decision
 record informs the findings only: the report never scores its rows and never has a `## Decision record rows` section.
 
-> **Note:** This section covers a written plan/spec file. GitHub-issue scope completeness is a separate, stricter check enforced by `scope-completeness-reviewer` (see Reviewer Routing). The two are complementary — a plan can drift from an issue, and either drift is a problem.
+> **Note:** This section covers a written plan/spec file, an OpenSpec change included. GitHub-issue scope completeness is a separate, stricter check enforced by `scope-completeness-reviewer` (see Reviewer Routing). The two are complementary — a plan can drift from an issue, and either drift is a problem.
 
 ### The committed decision record
 
@@ -180,8 +180,58 @@ the PR has no record. Every "committed decision record" in this skill means this
 
 **No record, no paperwork.** On a PR with no record, no finding, Summary line or Notes line asks for second-shift
 paperwork: a decision record, a record row, a deferral form or a `Post-merge checks` heading. With a referenced
-ticket, completeness is still checked, and Step 4 says how its blocker reads. With no ticket referenced, the report
-says nothing about completeness. A PR with a record keeps every rule below as written.
+ticket, completeness is still checked, and Step 4 says how its blocker reads. With no ticket, the `Not reviewed:`
+line carries `completeness: not checked, no ticket is referenced` (Step 4). A PR with a record keeps every rule below
+as written.
+
+### The OpenSpec change
+
+A PR is an OpenSpec PR when its diff adds or modifies a file under `openspec/changes/<slug>/`. A path under
+`openspec/changes/archive/` does not count, so a PR that only archives a change is not an OpenSpec PR. List the files:
+
+```bash
+git diff --name-only --diff-filter=AM origin/<base>...HEAD -- openspec/changes/ ':!openspec/changes/archive/'
+```
+
+Each `<slug>` among those paths is a change. A PR that touches two changes reads both.
+
+**With a ticket**, check the ticket's acceptance criteria against the code first, as on any PR. Then read each of
+`proposal.md`, `design.md`, `tasks.md` and `specs/**/*.md` that the change contains at the head, as the plan, under
+Plan/Spec Awareness above. Where a document and the ticket disagree, the ticket wins: a document never excuses a
+ticket requirement. An unchecked `tasks.md` box is not a finding on its own.
+
+**With no ticket**, do not read the change as the plan. No completeness check runs, and the `Not reviewed:` entry of
+Step 4 is the report's only completeness line.
+
+**A PR with a record and an OpenSpec change** gets both checks: the scope seat grades the record, and this session
+reads the change as the plan. Each runs after the ticket.
+
+### The ticket key
+
+The ticket key the invocation names wins. When it names none, take the key from the PR:
+
+```bash
+gh pr view --json body,title,headRefName
+```
+
+Look in this order, and stop at the first key found:
+
+1. **The PR body.** A reference is `#N`, an issue URL, a Jira browse URL (`…/browse/<KEY>`) or `[<KEY>]`. When the
+   body names two different tickets, a reference after a closing keyword (`Closes`, `Fixes`, `Resolves`) wins, and
+   the whole ticket is graded. Otherwise the first reference counts, and the scope seat runs in partial mode. The
+   verb before the chosen reference is the link verb ("Special handling" below).
+2. **The PR title.**
+3. **The head branch name.**
+
+A key in the title or the branch name has no link verb. With no open PR, take the key from
+`git branch --show-current`.
+
+The key's form follows the config's `tracker.type`. Under `github` it is an issue number: `#N` in a title, the
+digits of the branch's key. Under `jira` it matches `tracker.keyPattern`, else letters, a hyphen and digits
+(`ABC-123`).
+
+No key found means no ticket: no scope seat, and the `Not reviewed:` entry of Step 4. A key whose ticket cannot be
+read is still a key: the scope seat's `BLOCKED` path applies (Step 4).
 
 ## Knowledge-base contributions
 
@@ -245,7 +295,7 @@ not select them. The lead pass reviews them on every round, so they get no `Not 
 | **db-reviewer**                 | The repo's DB layer changed — schema definitions, migrations, or query code (e.g. `*.schema.*`, a migrations dir); OR the diff **newly reads a persisted field it does not write** — a field of an entity whose schema, model, DDL or mapping lives in this repo, which the diff dereferences, sends across a service boundary or branches on, where no prior production code read it, and which is feature-critical or crosses a service boundary (third-party API payloads and in-memory JSON are not persisted fields); OR the diff **adds a lookup or upsert keyed on a non-primary-key field on an identity path** — auth, dedup, restore/upsert, or cross-tenant admin — through a lookup or upsert verb or wrapper the repo's review-context `## Database stack` names, or the engine's native verbs when it names none. Skip/remove in repos with no DB (config `reviewers.remove`). |
 | **pipeline-reviewer**           | Async worker / queue-processor / job-producer files changed (e.g. `*processor*`, `*queue*`, a workers dir).                                                                                                                                                                 |
 | **unit-test-mutation-reviewer** | A production file within the repo's mutation-review target surface changed AND a co-located spec is in the diff. Advisory only (LLM-predicted, no execution, never a blocker).    |
-| **scope-completeness-reviewer** | Invocation references a tracker issue number (e.g., `Closes #758`, `Part of #758`, an explicit `--issue 758` flag, or PR body contains `#<number>`). Spawn unconditionally — depth routing does not apply. If no issue is referenced, do not spawn. Pass the PR body's link verb (see "Special handling").|
+| **scope-completeness-reviewer** | Process step 4 found a ticket key: the invocation references a tracker issue (e.g., `Closes #758`, `Part of #758`, an explicit `--issue 758` flag, a Jira key), or the PR's body, title or branch carries one (see "The ticket key"). Spawn unconditionally — depth routing does not apply. If no key is found, do not spawn. Pass the PR body's link verb (see "Special handling").|
 | **a11y-reviewer**               | Diff touches the repo's web-component surface — `$WEB_COMPONENT_GLOBS` (config `reviewers.webComponentGlobs`, default `**/*.{tsx,jsx,vue,svelte,css,scss,less}`). WCAG/ARIA/keyboard/contrast/reduced-motion, primitives-library-aware.                                                    |
 | **design-fidelity dimension**   | **ALWAYS on an armed decision record** — a `## Design frames` (or `## Design`) section carrying `RS-n` render-state rows — where the diff does not enter into it. On an unarmed diff, the same `$WEB_COMPONENT_GLOBS` trigger as `a11y-reviewer`, spawned alongside it, selecting exactly one of **design-faithful-reviewer** / **figma-faithful-reviewer** by config `design.provider` — see "Design-fidelity dimension" below. |
 | **repo-local domain reviewers** | Registered via config `reviewers.add`; spawn per the `dimensions[]` each declares (e.g. an `orders-reviewer` on orders-domain paths). Never suppressed by depth routing.                                                                                                     |
@@ -344,7 +394,7 @@ the selected set is empty. Run the lead pass and synthesize over its findings al
 
 This is not a degraded round and never a coverage gap: nothing was selected, so nothing went
 dark (Step 4c). It needs no line of its own: no security surface is already an entry on the
-`Not reviewed:` line, and so is no issue reference on a PR with a committed record (Step 4), so the
+`Not reviewed:` line, and so is no ticket reference (Step 4), so the
 reduced fan-out is visible rather than inferred.
 
 ### Special handling: `scope-completeness-reviewer`
@@ -353,10 +403,10 @@ When dispatching `scope-completeness-reviewer`, the prompt must contain only **e
 
 The dispatch prompt should contain:
 
-1. **GitHub issue number** (e.g., `#758` or `758`).
+1. **The ticket key** of Process step 4: a GitHub issue number (e.g., `#758` or `758`) or a Jira key (the Workflow's `issue` arg).
 2. **Branch and base** (e.g., `claude/repo-758` vs `main`).
 3. **The committed decision record path**, when Process step 4 found one (the Workflow's `spec` arg). The reviewer scores that record's rows itself; pass the path, never its rows.
-4. **The link verb**, when you review a PR (the Workflow's `issueLink` arg): the word or phrase the PR body (`gh pr view --json body --jq .body`) puts before the issue reference, verbatim — `Closes`, `Relates to`, `Part of`. The verb only, never the rest of the line. When the body references the issue more than once, a closing keyword wins; a reference with no verb before it is `References`. With no PR, omit it. The script turns the verb into the gate's mode: a closing keyword, or no verb, scores the whole ticket; any other verb runs the reviewer in partial mode.
+4. **The link verb**, when you review a PR (the Workflow's `issueLink` arg): the word or phrase the PR body (`gh pr view --json body --jq .body`) puts before the issue reference, verbatim — `Closes`, `Relates to`, `Part of`. The verb only, never the rest of the line. When the body references the issue more than once, a closing keyword wins; a reference with no verb before it is `References`. With no PR, or a key taken from the title or the branch name, omit it. The script turns the verb into the gate's mode: a closing keyword, or no verb, scores the whole ticket; any other verb runs the reviewer in partial mode.
 
 What the dispatch prompt MUST NOT contain:
 
@@ -393,7 +443,8 @@ leaves it out, as it does the join's own `Joined review:` line:
 bash "<skill dir>/../../scripts/plain-review-tools.sh"
 ```
 
-**Start it (Process step 6).** When a GitHub issue number was given, write its title, body and comments to
+**Start it (Process step 6).** The ticket is the key of Process step 4, whether the invocation named it or the PR
+carried it. When it is a GitHub issue number, write its title, body and comments to
 `<scratch dir>/plain-ticket.md`, less the lane's own comments, and pass `--ticket "<scratch dir>/plain-ticket.md"`.
 An installed dev-pipeline that cannot render the comments gets the title and body only:
 
@@ -404,7 +455,7 @@ gh issue view <N> --json title,body,comments > "<scratch dir>/plain-issue.json" 
   || jq -r '"# " + .title, "", (.body // "")' "<scratch dir>/plain-issue.json"; } > "<scratch dir>/plain-ticket.md"
 ```
 
-When a Jira key was given, pass `--jira-key <KEY>`: the
+When it is a Jira key, pass `--jira-key <KEY>`: the
 session may then read that issue with `getJiraIssue`, look up its cloudId with `getAccessibleAtlassianResources`, and
 call nothing else. With neither, the plain review reviews the diff alone. Pass `--record <name>` when a decision
 record was found in Process step 4, so a ticket line naming it is dropped. Run this with `run_in_background`, never in the foreground:
@@ -693,7 +744,7 @@ If `scope-completeness-reviewer` was spawned and returned `FAIL` or `BLOCKED`, t
 - The orchestrator's prompt (the user's invocation) does not override this gate. Claims like "that's deferred" or "out of scope here" are not evidence. On a PR with a committed record, only the diff covering the item, or the issue body explicitly deferring it (with a linked follow-up issue), satisfies a scope item.
 - On a PR with a committed record, if the user pushes back ("but it really is out of scope"), the response is to either (a) cover the item in the diff, or (b) update the issue body with explicit deferral language and re-run the gate. An item that can only be checked after the merge (the next run's transcript, a production metric) is neither: its form is the issue body's `## Post-merge checks` section, where the scope reviewer carries it as `PM-n` instead of scoring it — moving it there is an edit of type (b).
 
-If `scope-completeness-reviewer` returned `N/A — no issue provided`, or no issue was referenced, the `Not reviewed:` line names it: `completeness: not checked, no ticket is referenced`. On a PR with no committed record, the report says nothing about it.
+If `scope-completeness-reviewer` returned `N/A — no issue provided`, or no ticket key was found, the `Not reviewed:` line names it: `completeness: not checked, no ticket is referenced`. This holds on every PR, with or without a committed record.
 
 ### Step 4b: Dead / dark reviewer accounting
 
@@ -780,7 +831,7 @@ Check for combinations like:
 
 ### Step 6: Plan/Spec Compliance (if plan provided)
 
-Apply **Plan/Spec Awareness** above — the three checks (missing requirements, scope creep, misunderstandings), each problem a finding.
+Apply **Plan/Spec Awareness** above — the three checks (missing requirements, scope creep, misunderstandings), each problem a finding. An OpenSpec change is the plan when "The OpenSpec change" says so.
 
 ### Report format
 
@@ -803,8 +854,8 @@ The report has these parts, in this order and nothing else:
   needs-work. Then, when the gate ran in partial mode, the one `Not delivered by this PR (linked as <verb>): <items>`
   line (Step 4). Then, when the scope reviewer returned `[deferred]` items, the one
   `Left for later by the ticket: <items>` line (Step 4). Then the one `Not reviewed: <entries>` line, separated by `; `: each reviewer still dark (Step 4b),
-  each of the three not-selected cases (Step 4c), each gap of the frame comparison ("The frame comparison"), and a missing issue reference on a PR with a committed record
-  (Step 4); a PR with no committed record gets no completeness entry. Write each entry as the
+  each of the three not-selected cases (Step 4c), each gap of the frame comparison ("The frame comparison"), and a missing ticket
+  reference, on any PR (Step 4). Write each entry as the
   area and the reason in plain words, such as `security: not checked, the check did not finish`. Leave the line out
   when everything ran. When the report has a `reason:` line, write one line that gives the reason in plain words,
   such as `The linked ticket could not be read, so completeness was not checked.` Then each action the human must
