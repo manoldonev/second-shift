@@ -1,0 +1,12 @@
+{
+  "configVersion": 3,
+  "tracker": { "type": "jira" },
+  "commands": { "app": { "lint": "yarn lint", "test": "yarn test" } },
+  "design": {
+    "provider": "figma",
+    "liveRender": {
+      "command": "yarn render --route {route} --out {out}",
+      "storageState": "e2e/.auth/admin.json"
+    }
+  }
+}

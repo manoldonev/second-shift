@@ -275,6 +275,18 @@ scenario servers-env-linked plugin-list-green.json settings-green.json marketpla
 if grep -qF 'design.liveRender.servers' <<< "$LAST_OUT"; then check "from a linked worktree, the main checkout's envFile adds no env-file WARN" 1
 else check "from a linked worktree, the main checkout's envFile adds no env-file WARN" 0; fi
 
+# --- the review browser's storage-state file -------------------------------------------------
+# A set key whose file is missing is a WARN that keeps the exit code: a relative path resolves against the main checkout,
+# an absolute one is used as is; the file on disk silences it.
+scenario storage-state-missing plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 \
+  "WARN  config: design.liveRender.storageState: the file $TMP/storage-state-missing/e2e/.auth/admin.json is missing on this machine" lock-v1.json config-storage-state.json
+scenario storage-state-absolute plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 \
+  "WARN  config: design.liveRender.storageState: the file /nonexistent-second-shift-doctor/e2e/.auth/admin.json is missing on this machine" lock-v1.json config-storage-state-absolute.json
+mkdir -p "$TMP/storage-state-present/e2e/.auth"; echo '{"cookies":[],"origins":[]}' > "$TMP/storage-state-present/e2e/.auth/admin.json"
+scenario storage-state-present plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "summary:" lock-v1.json config-storage-state.json
+if grep -qF 'design.liveRender.storageState' <<< "$LAST_OUT"; then check "a storage-state file on disk adds no WARN" 1
+else check "a storage-state file on disk adds no WARN" 0; fi
+
 # --- consumer CI from the retired verdict-record lane ---------------------------------------
 # An installed evidence workflow / delta guard reads a record the lane no longer writes: one FAIL
 # for the set, naming every file. The unclaim pair is current and must stay silent.
