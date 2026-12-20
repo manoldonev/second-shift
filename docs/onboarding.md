@@ -279,7 +279,7 @@ catalog cannot drift:
 {
   "extraKnownMarketplaces": {
     "second-shift": {
-      "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "v19.14.0" }
+      "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "v19.15.0" }
     }
   }
 }
