@@ -92,8 +92,8 @@ marketplace repo itself (`manoldonev/second-shift`), do NOT pin the release: use
 value to the literal `"latest"` (doctor and the thin check treat `"latest"` as
 presence-only — any installed version is correct by definition, so no PR ever has to
 touch the lockfile). This repo is the canary — it dogfoods every change; consumers
-follow `stable` (below), never `main`. Say so on the review screen, and the consent doc must
-state the canary exception explicitly.
+follow `stable` (below), never `main`. Say so on the review screen; the consent doc states the
+canary exception with the Step 7 sentence.
 
 **Updates: following is the default, a pin is the opt-out.** Outside canary mode the
 recommended setup follows the `stable` tag, which every release moves to its own commit, with
@@ -433,6 +433,9 @@ Also emit the consent doc:
    In following mode, add this sentence after the first paragraph: "Plugins update on their
    own: this repo follows `<ref>` with auto-update, so each release reaches you within minutes,
    and `/reload-plugins` applies it to a running session."
+   In canary mode, add this sentence there instead: "This repo is the second-shift marketplace
+   itself: it takes every plugin from `main` to try each change before it is released, while
+   other repos follow `stable` or pin a release."
 2. If the repo has a `CLAUDE.md`, offer (in the SAME final message — never a new interview,
    never silently): append `- Toolkit consent + inventory: .claude/SECOND-SHIFT.md` to it.
 

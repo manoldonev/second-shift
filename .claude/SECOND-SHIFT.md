@@ -1,13 +1,12 @@
 # second-shift in this repo — what you're consenting to
 
-This repo tracks the [second-shift](https://github.com/manoldonev/second-shift) plugin
-marketplace at `main` (see `.claude/second-shift.lock.json`). **This is the canary
-exception, on purpose:** this repo IS the marketplace, consuming itself to dogfood every
-change — real consumers get a pinned release tag via `/second-shift:onboard`; only the
-canary tracks latest. Its settings register the marketplace and enable no plugin, so
-trusting this workspace installs none: each machine installs the lockfile's plugins at user
-scope (`claude plugin install <plugin>@second-shift`). This file is the inventory of what
-that code is, so you can decide BEFORE you install it.
+This repo takes the [second-shift](https://github.com/manoldonev/second-shift) plugin
+marketplace from `main` (see `.claude/second-shift.lock.json`). When you trust this
+workspace, Claude Code registers the marketplace; you then install these plugins at user scope. The trust
+dialog says "arbitrary code with your privileges" — this file is the inventory of what
+that actually is, so you can decide BEFORE the prompt.
+
+This repo is the second-shift marketplace itself: it takes every plugin from `main` to try each change before it is released, while other repos follow `stable` or pin a release.
 
 The exact plugin→version set is owned by `.claude/second-shift.lock.json` (single source; this
 repo enables `dev-pipeline`, `review-toolkit`, `intake-toolkit`, `audit-toolkit`, `second-shift`) — `/second-shift:doctor` verifies the install against it.
@@ -22,7 +21,7 @@ repo enables `dev-pipeline`, `review-toolkit`, `intake-toolkit`, `audit-toolkit`
 - Shell tools (`run.sh`, `config-lint.sh`, `gh-bot.sh`, `bot-commit.sh`, `claim-issue.sh`…) run only when `/dev-pipeline:run`, `/dev-pipeline:build`, the lane's sessions or a `/second-shift:*` command invokes them; run logs live in `.claude/pipeline-state/`.
 
 ### review-toolkit
-- Skills: `review-lead`, `mutation-review`, `reviewer-baseline`, `shakedown` (manual QA of a PR against the stack you run) — loaded only when invoked.
+- Skills: `review-lead`, `mutation-review`, `reviewer-baseline`, `shakedown` (manual QA of a PR against the stack you run), `pr-preflight` (the PR-head preflight that shakedown and frame-compare load) — loaded only when invoked.
 - Agents: the reviewer panel (scope-completeness, security, performance, maintainability, complexity, db, pipeline, a11y, test-coverage, unit-test-mutation, spec, plan reviewers, …) — dispatched only by review runs. The lane's review is one session that dispatches none of them, except a design-fidelity reviewer on a record with design frames; `/review-toolkit:review-lead` dispatches the panel when you run it yourself.
 - Hooks: two PreToolUse gates on `git commit` commands — reviewer-reference drift check and model-tier lockstep check. `shakedown` has hooks of its own. From its start until you answer yes to `Is the test run over?`, the session ends, or you type `/clear`, they check every tool call: they hold back changes until you approve the test plan, and they block a fixed list of commands and scripts that wipe data.
 
@@ -37,13 +36,16 @@ repo enables `dev-pipeline`, `review-toolkit`, `intake-toolkit`, `audit-toolkit`
 
 ### second-shift
 - Skills: `onboard`, `doctor`, `local-dev-refresh`. Zero session hooks, zero agents — near-zero session cost.
-- Committed CI file that **writes**: `.github/workflows/unclaim-on-close.yml` runs in **GitHub
-  Actions, never in a Claude session**. When an issue closes it holds `issues: write` and removes
-  the pipeline's two run-state labels (`tracker.labels.claimed` and `tracker.labels.queue`,
-  resolved from the committed config, which sets neither here, so they are `in-progress` /
-  `ready-for-dev`) from that one issue. Never `tracker.labels.blockers` — those are permanent
-  classifications. That label removal is the whole of the grant; the job runs the shipped
-  template script (`plugins/second-shift/templates/consumer/second-shift-unclaim.sh`) in place.
+- Optional committed CI workflow: a workflow under `.github/workflows/` that runs
+  `second-shift-unclaim.sh` (onboard emits `second-shift-unclaim.yml` with its script under
+  `.claude/tools/` only when you accept it). It runs in **GitHub Actions, not in a Claude
+  session** (no session cost), and it **writes**: when
+  an issue closes, the workflow removes the pipeline's two run-state labels (`tracker.labels.claimed` and
+  `tracker.labels.queue`, resolved from your committed config) from that one issue. Never
+  `tracker.labels.blockers` — those are permanent classifications, not run state. That is the
+  entire `issues: write` grant, and it needs your repo's Actions workflow permissions set to
+  read-and-write. Nothing else releases those labels, so without this a merged ticket stays
+  labeled in-progress forever.
 
 ## Opting out (sanctioned, personal)
 
@@ -59,6 +61,6 @@ prefix. Besides the prefix it may hold only the bot's GitHub App keys
 
 ## Support boundary
 
-The full suite at the pinned tag is the supported artifact. A review-only subset
+The full suite at `main` is the supported artifact. A review-only subset
 (review-toolkit alone) is documented but community-supported. Any other subset: possible
 via `enabledPlugins: false`, yours to own.

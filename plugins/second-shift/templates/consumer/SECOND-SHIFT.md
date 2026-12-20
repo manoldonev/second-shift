@@ -37,9 +37,10 @@ repo enables {{PLUGIN_LIST}}) — `/second-shift:doctor` verifies the install ag
 
 ### second-shift
 - Skills: `onboard`, `doctor`, `local-dev-refresh`. Zero session hooks, zero agents — near-zero session cost.
-- Optional committed CI files (present only if you accepted them at onboard):
-  `.github/workflows/second-shift-unclaim.yml` + `.claude/tools/second-shift-unclaim.sh`. These
-  run in **GitHub Actions, not in a Claude session** (no session cost), and they **write**: when
+- Optional committed CI workflow: a workflow under `.github/workflows/` that runs
+  `second-shift-unclaim.sh` (onboard emits `second-shift-unclaim.yml` with its script under
+  `.claude/tools/` only when you accept it). It runs in **GitHub Actions, not in a Claude
+  session** (no session cost), and it **writes**: when
   an issue closes, the workflow removes the pipeline's two run-state labels (`tracker.labels.claimed` and
   `tracker.labels.queue`, resolved from your committed config) from that one issue. Never
   `tracker.labels.blockers` — those are permanent classifications, not run state. That is the
