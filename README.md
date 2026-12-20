@@ -74,7 +74,7 @@ Commit the files it wrote in one PR, and add `.claude/pipeline-state/` and `.cla
 /second-shift:doctor
 ```
 
-Every FAIL line prints the command that fixes it; run it again until there are none. WARN lines are advice. On the machine where you ran step 2, expect one: your own marketplace registration has no pinned release, which affects only that machine.
+Every FAIL line prints the command that fixes it; run it again until there are none. WARN lines are advice.
 
 ### 5. Pick a first ticket
 

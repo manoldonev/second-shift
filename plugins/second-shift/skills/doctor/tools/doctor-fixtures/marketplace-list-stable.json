@@ -1,0 +1,9 @@
+[
+  {
+    "name": "second-shift",
+    "source": "github",
+    "repo": "manoldonev/second-shift",
+    "ref": "stable",
+    "installLocation": "/home/acme/.claude/plugins/marketplaces/second-shift"
+  }
+]

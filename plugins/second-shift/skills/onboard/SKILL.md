@@ -459,7 +459,11 @@ review screen for deletion: they read a verdict record the lane no longer writes
    | .ref // empty` is empty for that entry), warn:
    "Your user-level marketplace registration is ref-less and shadows the project pin ON
    THIS MACHINE ONLY — teammates are protected by the project ref. `/second-shift:doctor`
-   tracks this."
+   tracks this." In following mode, check the registration's ref against `<ref>` instead: on a
+   release tag or a sha, print `claude plugin marketplace add manoldonev/second-shift@<ref>`
+   (in-place replace) and "then turn on its auto-update: `/plugin` → Marketplaces →
+   second-shift", because a frozen registration never updates; on another moving ref, say the
+   plugins here update from that ref instead.
 2. Print the install commands, at user scope, for whatever the bundle needs that
    `claude plugin list --json` shows as not installed at this project: first
    `claude plugin marketplace add manoldonev/second-shift@<ref>` when the marketplace is not

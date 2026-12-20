@@ -222,16 +222,26 @@ if grep -qF 'restore it to follow the default branch' <<< "$LAST_OUT" && ! grep 
 else check "refless-no-auto names autoUpdate, never an empty ref" 1; fi
 # The text fallback (no --json) judges a following repo the same way.
 scenario follow-default-text plugin-list-behind.json settings-follow-default.json marketplace-list-refless.txt 0 "registration follows the default branch, as the project does" lock-follow-default.json
-scenario follow-stable    plugin-list-behind.json  settings-follow-stable.json marketplace-list-pinned.json 0 "settings ref == lockfile ref (stable)" lock-follow-stable.json
+scenario follow-stable    plugin-list-behind.json  settings-follow-stable.json marketplace-list-stable.json 0 "marketplace registration follows stable, as the project does" lock-follow-stable.json
 if grep -qF "is pinned to" <<< "$LAST_OUT"; then check "follow-stable adds no pin WARN" 1
 else check "follow-stable adds no pin WARN" 0; fi
 # A release pin without auto-update keeps exit 0 and recommends following stable.
+# A following repo needs this machine's registration on the ref it follows: frozen on a tag,
+# or ref-less while the repo follows stable, its plugins never update.
+scenario follow-frozen-reg plugin-list-behind.json settings-follow-stable.json marketplace-list-pinned.json 1 "registration is on v9.9.0, but the repo follows stable" lock-follow-stable.json
+scenario follow-frozen-fix plugin-list-behind.json settings-follow-stable.json marketplace-list-pinned.json 1 "Fix: claude plugin marketplace add manoldonev/second-shift@stable (in-place replace" lock-follow-stable.json
+# A registration on another moving ref still updates (the maintainer's main), so it is a WARN.
+scenario follow-refless-reg plugin-list-behind.json settings-follow-stable.json marketplace-list-refless.json 0 "registration follows the default branch, not stable" lock-follow-stable.json
+scenario follow-main-reg  plugin-list-behind.json  settings-follow-stable.json marketplace-list-main.json 0 "registration follows main, not stable" lock-follow-stable.json
+scenario follow-default-tagged-reg plugin-list-behind.json settings-follow-default.json marketplace-list-pinned.json 1 "registration is on v9.9.0, but the repo follows the default branch" lock-follow-default.json
+scenario follow-frozen-text plugin-list-behind.json settings-follow-stable.json marketplace-list-pinned.txt 1 "registration is on v9.9.0, but the repo follows stable" lock-follow-stable.json
+scenario pinned-reg-text  plugin-list-green.json   settings-green.json     marketplace-list-pinned.txt  0 "marketplace registration carries a ref (v9.9.0)"
 scenario pinned-warn      plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "WARN  this repo is pinned to v9.9.0"
 # Auto-update on a release tag changes nothing: the tag never moves, so it is still a pin.
 scenario tag-auto-warn    plugin-list-green.json   settings-tag-auto.json  marketplace-list-pinned.json  0 "WARN  this repo is pinned to v9.9.0"
 # A committed plugin list creates project-scope records; settings that list none add no WARN.
 scenario listed-warn      plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "enables dev-pipeline@second-shift, review-toolkit@second-shift"
-scenario unlisted-quiet   plugin-list-behind.json  settings-follow-stable.json marketplace-list-pinned.json 0 "settings ref == lockfile ref (stable)" lock-follow-stable.json
+scenario unlisted-quiet   plugin-list-behind.json  settings-follow-stable.json marketplace-list-stable.json 0 "settings ref == lockfile ref (stable)" lock-follow-stable.json
 if grep -qF "steers installs to project scope" <<< "$LAST_OUT"; then check "settings that list no plugin add no listed WARN" 1
 else check "settings that list no plugin add no listed WARN" 0; fi
 # WARN-only scenarios (exit stays 0): shadow skill + opt-out.

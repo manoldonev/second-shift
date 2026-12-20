@@ -61,8 +61,12 @@ runs `/second-shift:local-dev-refresh` when they want the current tip.
 - **Pinned repos:** auto-update does nothing on a release tag, which never moves. To take
   releases without upgrade PRs, switch the repo to `"ref": "stable"` with `"autoUpdate": true`
   (re-run `/second-shift:onboard`).
-- **Your own machine:** a user-level marketplace registration without a `ref` overrides the
-  project pin on that machine only. Doctor warns about it; teammates are unaffected. If you
+- **Your own machine:** in a repo that follows `stable`, doctor FAILs when this machine's
+  marketplace registration is frozen on a release tag, since its plugins never update; re-point it
+  in place with `claude plugin marketplace add manoldonev/second-shift@stable`. A registration on
+  another moving ref (`main` on the maintainer's machine) is a WARN: it updates, ahead of the repo.
+  In a pinned repo, a user-level registration without a `ref` overrides the project pin on that
+  machine only. Doctor warns about it; teammates are unaffected. If you
   realign it, remove, re-add and reinstall in one sitting: removing a marketplace from its last
   scope uninstalls all its plugins.
 
