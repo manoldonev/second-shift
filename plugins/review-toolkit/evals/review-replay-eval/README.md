@@ -27,12 +27,15 @@ per case:
     case's own, and `sha` the sibling's commit as of the head date, which the author picks. In the lane arm the kit
     makes a bare copy at `<work>/siblings/<owner>/<repo>.git` that holds only the default branch at that sha, and a
     clone of it at `<work>/<repo>`, beside the checkout. The clone's origin is `https://github.com/<slug>`, read
-    through `url.<bare>.insteadOf`, so its fetches stay local.
+    through `url.<bare>.insteadOf`, so its fetches stay local. The lane sessions get the same insteadOf through
+    git's environment config, for the HTTPS and SSH forms with or without `.git`, so a git command that names a
+    served URL reads the bare copy from any directory.
   - `tags`: a list drawn from `library` and `cross-repo`, for `score --tag` and `compare --tag`.
 
-  `check` refuses a top-level key outside this list, a sibling sha not held as `refs/keep/<sha>` in its store, and a
-  slug that is not an exact owner/repo token of `## Sources` in the head's `.claude/second-shift/qa-context.md`. An
-  HTTPS or SSH URL there counts as its owner/repo.
+  `check` refuses a top-level key outside this list, a sibling sha not held as `refs/keep/<sha>` in its store, a
+  slug that is not an exact owner/repo token of `## Sources` in the head's `.claude/second-shift/qa-context.md`, and
+  a sibling whose `<repo>`, in any letter case, names another sibling's clone or one of the run's own work-dir entries
+  (`checkout`, `state`, `siblings` and the like). An HTTPS or SSH URL in `## Sources` counts as its owner/repo.
 - `ticket.md`: `# <title>`, a blank line, then the body as it read at the reviewed head. Today's tracker text can
   state the later fix.
 

@@ -56,6 +56,8 @@ SOURCES_FILE = ".claude/second-shift/qa-context.md"
 PATH_KEYS = ("file_path", "path", "notebook_path")
 HOME_RE = re.compile(r"^~($|/|[A-Za-z_])|\$HOME\b|\$\{HOME\}")
 GAIN_TAIL = 0.05
+WORK_ENTRIES = {"origin.git", "checkout", "siblings", "gh", "state", "scratch", "blind", "blind-out", "ticket.md",
+                "lane.log", "lane.status", "plain.log", "install.log"}
 
 
 class KitError(Exception):
@@ -112,11 +114,17 @@ def new_field_problems(c: dict) -> list[str]:
     sibs = c.get("siblings", [])
     if not isinstance(sibs, list):
         return out + [f"{cid}: siblings is a list"]
-    sources = None
+    sources, repos = None, set()
     for s in sibs:
         if not (isinstance(s, dict) and all(isinstance(s.get(k), str) and s[k] for k in SIBLING_KEYS) and SLUG_RE.match(s["slug"])):
             out.append(f"{cid}: a sibling needs slug (owner/repo), store, default_branch and sha")
             continue
+        # the clone sits at <work>/<repo>; lower-cased, as a case-insensitive file system sees the name
+        repo = s["slug"].split("/")[1].lower()
+        if repo in WORK_ENTRIES or repo in repos:
+            out.append(f"{cid}: sibling {s['slug']}: its clone at <work>/{repo} collides with "
+                       + ("another sibling's" if repo in repos else "the run's own entry of that name"))
+        repos.add(repo)
         st = sibling_store(c, s)
         held = subprocess.run(["git", "-C", str(st), "rev-parse", "--verify", "-q", f"refs/keep/{s['sha']}^{{commit}}"],
                               capture_output=True)
@@ -267,7 +275,28 @@ def serve_siblings(c: dict, work: Path) -> None:
         git(["symbolic-ref", "HEAD", f"refs/heads/{s['default_branch']}"], bare)
         git(["clone", "-q", "--no-tags", str(bare), str(clone)], work)
         git(["remote", "set-url", "origin", url], clone)
-        git(["config", f"url.{bare}.insteadOf", url], clone)
+        for u in served_urls(s["slug"]):
+            git(["config", "--add", f"url.{bare}.insteadOf", u], clone)
+
+
+def served_urls(slug: str) -> list[str]:
+    """The github URL forms of a slug the void scan lets a git command name. insteadOf rewrites by longest prefix, so
+    each .git form is its own entry: the bare form alone would rewrite it to <bare>.git."""
+    return [f"{p}{slug}{g}" for p in ("https://github.com/", "ssh://git@github.com/", "git@github.com:") for g in ("", ".git")]
+
+
+def served_git_env(c: dict, work: Path) -> dict:
+    """The insteadOf of every served sibling as git's environment config, so a session's git command that names a
+    served URL reads the bare copy from any cwd, not only from inside the sibling's clone."""
+    n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+    env = {}
+    for s in c.get("siblings", []):
+        owner, repo = s["slug"].split("/")
+        for u in served_urls(s["slug"]):
+            env[f"GIT_CONFIG_KEY_{n}"] = f"url.{work / 'siblings' / owner / f'{repo}.git'}.insteadOf"
+            env[f"GIT_CONFIG_VALUE_{n}"] = u
+            n += 1
+    return {**env, "GIT_CONFIG_COUNT": str(n)} if env else {}
 
 
 def run_install(argv: list[str], co: Path, work: Path) -> str:
@@ -463,7 +492,7 @@ def review_one(c: dict, arm: str, k: int, root: Path, funcs: Path, bindir: Path,
         write_gh(c, b, ghdir)
         r = subprocess.run(["bash", str(HERE / "lane-review.sh"), str(funcs), str(b["checkout"]), str(work), c["issue"],
                             str(c["pr"]), c["base_branch"], b["record"], pd, a.model],
-                           env={**session_env(bindir, ghdir), "REPLAY_REVIEW_TIMEOUT": str(a.timeout)},
+                           env={**session_env(bindir, ghdir), **served_git_env(c, work), "REPLAY_REVIEW_TIMEOUT": str(a.timeout)},
                            text=True, capture_output=True)
         (work / "lane.log").write_text(r.stdout + r.stderr)
         status = (work / "lane.status").read_text().strip() if (work / "lane.status").exists() else f"exit {r.returncode}"

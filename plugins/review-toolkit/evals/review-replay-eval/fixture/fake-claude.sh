@@ -26,7 +26,11 @@ if has "You run pass 2"; then
     reads=("$(tool Read '{"file_path": "node_modules/leftpad/index.js"}')"
            "$(tool Read "$(jq -cn --arg f "$(pwd -P)/../web/README.md" '{file_path: $f}')")"
            "$(tool Bash "$(jq -cn --arg c "bash $tools/verdict-check.sh --help" '{command: $c}')")"
-           "$(tool Bash '{"command": "git -C ../web ls-remote --symref https://github.com/acme/web HEAD"}')")
+           "$(tool Bash '{"command": "git -C ../web ls-remote --symref https://github.com/acme/web HEAD"}')"
+           "$(tool Bash '{"command": "git fetch https://github.com/acme/web.git main"}')")
+    for u in https://github.com/acme/web https://github.com/acme/web.git git@github.com:acme/web; do
+      printf '%s %s\n' "$u" "$(env GIT_ALLOW_PROTOCOL=file git ls-remote --symref "$u" HEAD 2>&1 | head -n 1)" >> "$FAKE_LOG.served"
+    done
   fi
 fi
 transcript ${reads[@]+"${reads[@]}"}

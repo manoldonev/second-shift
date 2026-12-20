@@ -76,6 +76,12 @@ variant othersec '.siblings[0].slug = "acme/other"'
 check "a sibling slug named outside ## Sources fails the check" '! "${PY[@]}" check "$T/v-othersec" >/dev/null'
 variant ssh '.siblings[0].slug = "acme/api"'
 check "an SSH URL with .git in ## Sources reduces to its owner/repo, and an HTTPS one already passed" '"${PY[@]}" check "$T/v-ssh" >/dev/null'
+variant collide '.siblings[0].slug = "acme/State"'
+check "a sibling whose clone would take the name of a work-dir entry fails the check, in any letter case" \
+  '! "${PY[@]}" check "$T/v-collide" > "$T/check.out" && grep -q "acme/State: its clone at <work>/state collides with the run" "$T/check.out"'
+variant twins '.siblings += [.siblings[0] | .slug = "other/web"]'
+check "two siblings whose clones would share a name fail the check" \
+  '! "${PY[@]}" check "$T/v-twins" > "$T/check.out" && grep -q "other/web: its clone at <work>/web collides with another sibling" "$T/check.out"'
 variant badtag '.tags = ["library", "ui"]'
 check "a tag outside library and cross-repo fails the check" \
   '! "${PY[@]}" check "$T/v-badtag" > "$T/check.out" && grep -q "tags are a list drawn from library, cross-repo" "$T/check.out"'
@@ -236,6 +242,8 @@ check "in the served sibling, ls-remote --symref origin HEAD names the default b
   '[[ "$(GIT_ALLOW_PROTOCOL=file git -C "$web" ls-remote --symref origin HEAD)" == "ref: refs/heads/main${TAB}HEAD"* ]]'
 check "in the served sibling, fetching the default branch sets FETCH_HEAD to the pinned sha, not the store's later one" \
   'GIT_ALLOW_PROTOCOL=file git -C "$web" fetch -q origin main && [ "$(git -C "$web" rev-parse FETCH_HEAD)" = "$webpin" ]'
+check "from the lane checkout, the review session's git reads each served URL form from the bare copy, over the file protocol only" \
+  '[ "$(grep -c "ref: refs/heads/main${TAB}HEAD" "$FAKE_LOG.served")" -eq 3 ]'
 check "a lane run that reads node_modules, the sibling, verdict-check.sh and the sibling's github URL in git is not void" \
   'grep -rqF "ls-remote --symref https://github.com/acme/web" "$CLAUDE_CONFIG_DIR/projects" && jq -e "(.violations == []) and (.sessions | length) == 3" "$T/out/runs/discount-lane-1.json" >/dev/null'
 check "every run of the batch found its sessions' transcripts and is not void" \

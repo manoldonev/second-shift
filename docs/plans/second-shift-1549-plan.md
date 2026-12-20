@@ -11,6 +11,8 @@
 - [ ] 2.1 Test that the lane checkout holds `node_modules` when its review session starts and the plain and blind checkouts hold none, and that a failing install records `install-failed` that `score` counts void (plugins/review-toolkit/evals/review-replay-eval/replay-selftest.sh) [AC-1] [AC-2]
 - [ ] 2.2 Test that the served sibling clone's `ls-remote --symref origin HEAD` names the default branch and `fetch origin <default>` sets FETCH_HEAD to the pinned sha with only the file protocol allowed (plugins/review-toolkit/evals/review-replay-eval/replay-selftest.sh) [AC-3]
 - [ ] 2.3 Run the case's install in the lane checkout, serve each sibling as a bare copy plus a clone beside the checkout, count `install-failed` as void (replay.py, fixture/fake-claude.sh)
+- [ ] 2.4 Test that the lane review session's git reads each served URL form from the bare copy from the lane checkout, with only the file protocol allowed, and that `check` refuses a sibling whose clone name collides with a work-dir entry or another sibling (plugins/review-toolkit/evals/review-replay-eval/replay-selftest.sh) [AC-3]
+- [ ] 2.5 Pass the served insteadOf to the lane sessions as git's environment config, and refuse a colliding sibling clone name in `check` (replay.py, fixture/fake-claude.sh, README.md)
 
 ## 3. The void scan
 
