@@ -208,6 +208,7 @@ LOCK_REF="$(jq -r '.marketplace.ref // ""' "$LOCK")"
 LOCK_REPO="$(jq -r '.marketplace.repo' "$LOCK")"
 SET_REF=""
 SET_AUTO="false"
+FOLLOWING=0
 if [[ "$SETTINGS_OK" -eq 1 ]]; then
   SET_REF="$(jq -r --arg m "$MKT" '.extraKnownMarketplaces[$m].source.ref // ""' "$SETTINGS" 2>/dev/null)"
   SET_AUTO="$(jq -r --arg m "$MKT" '.extraKnownMarketplaces[$m].autoUpdate == true' "$SETTINGS" 2>/dev/null)"
@@ -217,7 +218,7 @@ fi
 #        one root cause, one FAIL — the exit code is a count of distinct problems) ---
 if [[ "$SETTINGS_OK" -eq 1 ]]; then
   if [[ -n "$SET_REF" && "$SET_REF" == "$LOCK_REF" ]]; then ok "settings ref == lockfile ref ($LOCK_REF)"
-  elif [[ -z "$SET_REF" && -z "$LOCK_REF" && "$SET_AUTO" == "true" ]]; then ok "settings and lockfile follow the marketplace's default branch, with auto-update"
+  elif [[ -z "$SET_REF" && -z "$LOCK_REF" && "$SET_AUTO" == "true" ]]; then FOLLOWING=1; ok "settings and lockfile follow the marketplace's default branch, with auto-update"
   elif [[ -z "$SET_REF" ]]; then bad "settings has no marketplace ref pin — re-run /second-shift:onboard (or add \"ref\": \"$LOCK_REF\")"
   else bad "settings ref ($SET_REF) and lockfile ref ($LOCK_REF) disagree — a half-done upgrade; make one PR carry both (fix: align settings + lockfile, then claude plugin marketplace update $MKT)"
   fi
@@ -361,13 +362,15 @@ if jq -e 'type == "array"' <<< "$MKTLIST" >/dev/null 2>&1; then
   else
     mkt_ref="$(jq -r '.ref // empty' <<< "$mkt_entry")"
     if [[ -n "$mkt_ref" ]]; then ok "marketplace registration carries a ref ($mkt_ref)"
-    elif [[ -z "$LOCK_REF" ]]; then ok "marketplace registration follows the default branch, as the project does"
+    elif [[ "$FOLLOWING" -eq 1 ]]; then ok "marketplace registration follows the default branch, as the project does"
     else warn "a ref-less registration of '$MKT' shadows the project pin ON THIS MACHINE (typical on the maintainer's machine). Teammates are protected by the project ref. To align: claude plugin marketplace remove $MKT && claude plugin marketplace add $LOCK_REPO — CAUTION: removing a marketplace from its last scope uninstalls ALL its plugins; reinstall right after"
     fi
   fi
 else
   # text fallback (--json unavailable at runtime)
   if grep -q "($LOCK_REPO@" <<< "$MKTLIST"; then ok "marketplace registration carries a ref"
+  elif grep -q "($LOCK_REPO)" <<< "$MKTLIST" && [[ "$FOLLOWING" -eq 1 ]]; then
+    ok "marketplace registration follows the default branch, as the project does"
   elif grep -q "($LOCK_REPO)" <<< "$MKTLIST"; then
     warn "a ref-less registration of '$MKT' shadows the project pin ON THIS MACHINE (typical on the maintainer's machine). Teammates are protected by the project ref. To align: claude plugin marketplace remove $MKT && claude plugin marketplace add $LOCK_REPO — CAUTION: removing a marketplace from its last scope uninstalls ALL its plugins; reinstall right after"
   else

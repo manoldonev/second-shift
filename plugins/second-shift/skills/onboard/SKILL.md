@@ -346,7 +346,7 @@ of a 90%-correct document, not a wizard.
 ## Step 4 — Emit `.claude/second-shift.config.json`
 Write the accepted config as PURE JSON (comments stripped) with a `$schema` first key:
     "$schema": "https://raw.githubusercontent.com/manoldonev/second-shift/<ref>/schema/second-shift.config.schema.json"
-(<ref> = the pinned ref from Step 2 — live editor validation forever, at the right version.)
+(<ref> = the pinned ref from Step 2, or the followed ref in following mode, `main` when that entry has none — live editor validation forever, at the right version.)
 
 Then the per-engineer file, from Step 3 item 2(b):
 1. Add `.claude/second-shift.config.local.json` to `.gitignore` when `git check-ignore` says it
@@ -367,7 +367,7 @@ else the newest user- or local-scope one, never another repo's:
 with `dev-pipeline@second-shift`, then `review-toolkit@second-shift`.
 - Found → `SECOND_SHIFT_TIER_DOC="<review-toolkit installPath>/model-tiering.md" bash "<dev-pipeline installPath>/tools/config-lint.sh" .claude/second-shift.config.json`
   (review-toolkit not installed → fetch its `model-tiering.md` as below and point the variable at it.)
-- Not installed yet (normal on first onboard) → fetch the SAME files at the pinned ref:
+- Not installed yet (normal on first onboard) → fetch the SAME files at `<ref>`:
   `gh api "repos/manoldonev/second-shift/contents/plugins/dev-pipeline/tools/config-lint.sh?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/config-lint.sh"`
   and `gh api "repos/manoldonev/second-shift/contents/plugins/review-toolkit/model-tiering.md?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/model-tiering.md"`,
   then run `SECOND_SHIFT_TIER_DOC="$TMPDIR/model-tiering.md" bash "$TMPDIR/config-lint.sh" .claude/second-shift.config.json`.
@@ -419,10 +419,13 @@ Also emit the thin check (presence-verification, the sanctioned no-vendoring exc
 
 Also emit the consent doc:
 1. Copy `${CLAUDE_PLUGIN_ROOT}/templates/consumer/SECOND-SHIFT.md` to `.claude/SECOND-SHIFT.md`,
-   substituting `{{REF}}` with the pinned ref and `{{PLUGIN_LIST}}` with the comma-separated
+   substituting `{{REF}}` with `<ref>` (`main` when a following entry has none) and `{{PLUGIN_LIST}}` with the comma-separated
    backticked names of the enabled plugins from the lockfile's `plugins` map — names only,
    never versions: the lockfile owns those, and a rendered copy drifts on every release.
    Strip the design-toolkit section when design-toolkit was not accepted.
+   In following mode, add this sentence after the first paragraph: "Plugins update on their
+   own: this repo follows `<ref>` with auto-update, so each release reaches you within minutes,
+   and `/reload-plugins` applies it to a running session."
 2. If the repo has a `CLAUDE.md`, offer (in the SAME final message — never a new interview,
    never silently): append `- Toolkit consent + inventory: .claude/SECOND-SHIFT.md` to it.
 
