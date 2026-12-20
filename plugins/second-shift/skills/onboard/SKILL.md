@@ -168,7 +168,9 @@ Build the draft config from detection — the configVersion 3 shape, and only th
 Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection settled):
   0. updates (skip when an existing entry already follows with auto-update, Step 2): **follow
      `stable` with auto-update** (recommended: releases arrive on their own, nobody runs behind)
-     or **pin `<the resolved release>`** (nothing changes until a PR bumps the pin)
+     or **pin `<the resolved release>`** (nothing changes until a PR bumps the pin; installs are
+     user scope, so the pin holds per machine, and another repo pinned to a different release
+     on the same machine conflicts with it)
      On a RE-onboard of a pinned repo, ask it too and recommend the switch strongly: the question
      text names the current pin, says its teammates stay on that release until someone opens an
      upgrade PR, and keeping the pin is the second option, never the default.

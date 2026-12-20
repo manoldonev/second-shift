@@ -14,7 +14,8 @@ writes:
   at the pinned release, so editors validate it as you type.
 - `.claude/settings.json`: the marketplace, following the `stable` tag with auto-update by default
   or pinned to a release tag (merged into your existing settings). It lists no plugins: each
-  engineer installs them at user scope. This is what puts teammates on the same versions.
+  engineer installs them at user scope. Following `stable`, every teammate gets each release within
+  minutes.
 - `.claude/second-shift.lock.json`: the plugin versions `/second-shift:doctor` checks against.
 - `.claude/tools/second-shift-doctor.sh`, wired as a SessionStart hook: on each session start it
   prints a "you're missing your accelerators" line and the install command if a pinned plugin is
@@ -271,7 +272,8 @@ plugin can be turned off the same way; doctor notes it as a warning.
 ### Pinning a release
 
 The opt-out from following `stable`: doctor warns on a pin, because teammates stay on that release
-until someone opens an upgrade PR. Point the marketplace at a release tag so the catalog cannot drift:
+until someone opens an upgrade PR. Plugins install at user scope, so a pin holds per machine, not per repo: one machine has one copy of each plugin, and two repos pinned to different releases cannot both match it. Point the marketplace at a release tag so the
+catalog cannot drift:
 
 ```json
 {
