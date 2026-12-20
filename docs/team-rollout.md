@@ -16,18 +16,15 @@ A BE/FE pair onboards each repo on its own:
 
 ## Every engineer — first contact
 
-Clone, open in Claude Code, and you get the **trust dialog**, then the marketplace and plugin
-install prompts. Accept them. Three things worth knowing:
+Clone, open in Claude Code, and accept the **trust dialog**: the repo's settings register the
+marketplace. The settings list no plugins, so there are no install prompts. Two things worth knowing:
 
 - Read `.claude/SECOND-SHIFT.md` first. It says what installs and which hooks run, so the trust
   prompt is an informed decision.
-- Skipping the prompts is remembered in **your user settings** and nothing re-prompts. The plugins
-  are then enabled but not installed. The session-start check prints the command you need
-  (`claude plugin install <plugin>@second-shift --scope project`); `/second-shift:doctor` prints
-  the full diagnosis. Restart the session after installing.
-- A repo whose `.claude/settings.json` enables no plugins shows no plugin prompts. Each engineer
-  installs the lockfile's plugins at user scope (`claude plugin install <plugin>@second-shift`),
-  not `--scope project`, which would write into the shared settings.
+- Install the lockfile's plugins at user scope (`claude plugin install <plugin>@second-shift`),
+  never `--scope project`, which writes into the shared settings. The session-start check prints
+  the command for anything missing; `/second-shift:doctor` prints the full diagnosis. Restart the
+  session after installing.
 
 The same path, step by step: [README](../README.md#joining-a-repo-that-already-uses-it).
 
@@ -40,6 +37,10 @@ cannot override the project's enable; local scope is the right lever. The uninst
 personal preference. Doctor notes what you opted out of, once.
 
 ## Upgrades
+
+A repo that follows `stable` with auto-update, the onboard default, needs no upgrade PR: each
+engineer's plugins update in the background within minutes of a release, and `/reload-plugins`
+applies them to a running session. The rest of this section is for a pinned repo. Plugins install at user scope, so a pin holds per machine, not per repo: one machine has one copy of each plugin, and two repos pinned to different releases cannot both match it.
 
 One PR bumps the `ref` in `.claude/settings.json` **and** `.claude/second-shift.lock.json`
 together; doctor flags a PR that bumps only one. After it merges, each engineer runs
@@ -57,9 +58,15 @@ runs `/second-shift:local-dev-refresh` when they want the current tip.
 
 - **Laggards:** `/second-shift:doctor` prints the exact commands for anyone behind the pin. The
   team is done when doctor is clean for everyone.
-- **Never enable autoUpdate** for the pinned marketplace: the pin is the point.
-- **Your own machine:** a user-level marketplace registration without a `ref` overrides the
-  project pin on that machine only. Doctor warns about it; teammates are unaffected. If you
+- **Pinned repos:** auto-update does nothing on a release tag, which never moves. To take
+  releases without upgrade PRs, switch the repo to `"ref": "stable"` with `"autoUpdate": true`
+  (re-run `/second-shift:onboard`).
+- **Your own machine:** in a repo that follows `stable`, doctor FAILs when this machine's
+  marketplace registration is frozen on a release tag, since its plugins never update; re-point it
+  in place with `claude plugin marketplace add manoldonev/second-shift@stable`. A registration on
+  another moving ref (`main` on the maintainer's machine) is a WARN: it updates, ahead of the repo.
+  In a pinned repo, a user-level registration without a `ref` overrides the project pin on that
+  machine only. Doctor warns about it; teammates are unaffected. If you
   realign it, remove, re-add and reinstall in one sitting: removing a marketplace from its last
   scope uninstalls all its plugins.
 
@@ -71,7 +78,7 @@ with the downgrade command printed.
 ## Removing it
 
 One PR deletes the files onboard wrote (plus the unclaim workflow, if you took it). Then, on each
-machine, `claude plugin uninstall <plugin>@second-shift --scope project` per plugin and
+machine, `claude plugin uninstall <plugin>@second-shift` per plugin and
 `claude plugin marketplace remove second-shift`. The labels, the PRs and the `second-shift/review`
 statuses stay; drop `second-shift/review` from branch protection if you required it.
 

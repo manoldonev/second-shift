@@ -1,0 +1,12 @@
+{
+  "extraKnownMarketplaces": {
+    "second-shift": {
+      "source": {
+        "source": "github",
+        "repo": "manoldonev/second-shift",
+        "ref": "stable"
+      },
+      "autoUpdate": true
+    }
+  }
+}

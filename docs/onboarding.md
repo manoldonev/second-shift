@@ -12,8 +12,10 @@ writes:
 
 - `.claude/second-shift.config.json`: tracker, commands and caps. Its first key, `$schema`, points
   at the pinned release, so editors validate it as you type.
-- `.claude/settings.json`: the marketplace pinned to a release tag and the plugins enabled
-  (merged into your existing settings). This is what puts teammates on the same versions.
+- `.claude/settings.json`: the marketplace, following the `stable` tag with auto-update by default
+  or pinned to a release tag (merged into your existing settings). It lists no plugins: each
+  engineer installs them at user scope. Following `stable`, every teammate gets each release within
+  minutes.
 - `.claude/second-shift.lock.json`: the plugin versions `/second-shift:doctor` checks against.
 - `.claude/tools/second-shift-doctor.sh`, wired as a SessionStart hook: on each session start it
   prints a "you're missing your accelerators" line and the install command if a pinned plugin is
@@ -229,19 +231,19 @@ What onboard automates. In the repo's `.claude/settings.json`:
 ```json
 {
   "extraKnownMarketplaces": {
-    "second-shift": { "source": { "source": "github", "repo": "manoldonev/second-shift" } }
-  },
-  "enabledPlugins": {
-    "second-shift@second-shift": true,
-    "dev-pipeline@second-shift": true,
-    "review-toolkit@second-shift": true,
-    "intake-toolkit@second-shift": true,
-    "audit-toolkit@second-shift": true
+    "second-shift": {
+      "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "stable" },
+      "autoUpdate": true
+    }
   }
 }
 ```
 
-Add `design-toolkit@second-shift` for a repo that renders a UI ([`live-render.md`](live-render.md)
+The settings list no plugins. Each engineer installs `second-shift`, `dev-pipeline`,
+`review-toolkit`, `intake-toolkit` and `audit-toolkit` at user scope:
+`claude plugin install <plugin>@second-shift`, never `--scope project`.
+
+Add `design-toolkit` for a repo that renders a UI ([`live-render.md`](live-render.md)
 covers its optional render check). Once `design.provider` is set, every ticket in that repo must
 list its screens or say `Design: none — <reason>`, or the run stops with `env-design-undeclared`.
 A minimal config:
@@ -262,14 +264,16 @@ usually one person's; with nothing to derive from, or a tie, every run stops
 with `env-branch-prefix`. The base branch
 is `baseBranch` when set, else the remote's default branch.
 
-**The supported install is the full suite pinned to a release tag**, which is what onboard writes.
-The one documented downgrade is review-only (`enabledPlugins` with just
-`review-toolkit@second-shift`), which is not CI-tested. Any other plugin can be turned off with
-`enabledPlugins: false`; doctor notes it as a warning.
+**The supported install is the full suite following `stable`**, which is what onboard writes.
+The one documented downgrade is review-only: install just `review-toolkit`, and turn the others
+off for the repo with `false` entries under `enabledPlugins`. It is not CI-tested. Any other
+plugin can be turned off the same way; doctor notes it as a warning.
 
 ### Pinning a release
 
-Point the marketplace at a release tag so the catalog cannot drift:
+The opt-out from following `stable`: doctor warns on a pin, because teammates stay on that release
+until someone opens an upgrade PR. Plugins install at user scope, so a pin holds per machine, not per repo: one machine has one copy of each plugin, and two repos pinned to different releases cannot both match it. Point the marketplace at a release tag so the
+catalog cannot drift:
 
 ```json
 {

@@ -1,7 +1,8 @@
 # Releasing
 
-Every consumer upgrade is a deliberate PR (third-party marketplaces never auto-update), so
-every release must make that PR easy to open and easy to trust.
+A consumer that follows `stable` with auto-update, the onboard default, takes every release
+within minutes; a pinned consumer upgrades by a deliberate PR. So every release must be safe to
+take unattended, and make that PR easy to open and easy to trust.
 
 **Versions and the CHANGELOG are derived at release time, not written in feature PRs.**
 A feature PR never touches `plugins/*/.claude-plugin/plugin.json` `version`,

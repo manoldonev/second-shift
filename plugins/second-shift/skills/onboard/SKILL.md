@@ -1,6 +1,6 @@
 ---
 name: onboard
-description: Onboard the current repo onto the second-shift marketplace - detects tracker/commands with provenance, drafts the configVersion 3 config for one accept-or-edit review, writes settings pin + config + lockfile + the consent doc (and, on request, the unclaim workflow), validates with config-lint. When asked for qa-context.md, builds or completes only that file. Run from the target consumer repo. Requires jq, gh (authenticated), git, claude.
+description: Onboard the current repo onto the second-shift marketplace - detects tracker/commands with provenance, drafts the configVersion 3 config for one accept-or-edit review, writes settings (following stable with auto-update, or a release pin) + config + lockfile + the consent doc (and, on request, the unclaim workflow), validates with config-lint. When asked for qa-context.md, builds or completes only that file. Run from the target consumer repo. Requires jq, gh (authenticated), git, claude.
 ---
 
 You are `/second-shift:onboard`. You write the consumer repo's second-shift configuration
@@ -91,9 +91,21 @@ marketplace repo itself (`manoldonev/second-shift`), do NOT pin the release: use
 `ref: "main"` in the settings block and the lockfile, and set every lockfile `plugins`
 value to the literal `"latest"` (doctor and the thin check treat `"latest"` as
 presence-only — any installed version is correct by definition, so no PR ever has to
-touch the lockfile). This repo is the canary — it dogfoods every change; only real
-consumers get the release pin. Say so on the review screen, and the consent doc must
+touch the lockfile). This repo is the canary — it dogfoods every change; consumers
+follow `stable` (below), never `main`. Say so on the review screen, and the consent doc must
 state the canary exception explicitly.
+
+**Updates: following is the default, a pin is the opt-out.** Outside canary mode the
+recommended setup follows the `stable` tag, which every release moves to its own commit, with
+`"autoUpdate": true`: each teammate's plugins update within minutes of a release, and no upgrade
+PR is needed. The alternative pins the release pin-resolve found, and upgrades arrive only through
+a PR that bumps it. The operator chooses in the Step 3 batch. In following mode `<ref>` is
+`stable` everywhere below, and every lockfile `plugins` value is `"latest"`, as in canary mode.
+When `.claude/settings.json` already holds a `second-shift` entry with `"autoUpdate": true` and a
+ref that moves (`stable`, a branch, or none), keep that entry's `ref` as it stands (none: fetch at
+`main` and write the lockfile without a `ref` key), do not ask, and say so on the review screen.
+A release tag (`v<x.y.z>`) or a commit sha never moves, so auto-update does nothing on it: that
+entry is a pin, and item 0 is asked as on any pinned repo.
 
 ## Step 3 — Draft + one-batch elicitation
 Build the draft config from detection — the configVersion 3 shape, and only that:
@@ -154,6 +166,14 @@ Build the draft config from detection — the configVersion 3 shape, and only th
   checks. Offer the two honest exits — fill in the repo's real commands now, or set
   `commands.<key>.allowUnverified: true` to declare the zero-check opt-out deliberately.
 Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection settled):
+  0. updates (skip when an existing entry already follows with auto-update, Step 2): **follow
+     `stable` with auto-update** (recommended: releases arrive on their own, nobody runs behind)
+     or **pin `<the resolved release>`** (nothing changes until a PR bumps the pin; installs are
+     user scope, so the pin holds per machine, and another repo pinned to a different release
+     on the same machine conflicts with it)
+     On a RE-onboard of a pinned repo, ask it too and recommend the switch strongly: the question
+     text names the current pin, says its teammates stay on that release until someone opens an
+     upgrade PR, and keeping the pin is the second option, never the default.
   1. tracker (only if ambiguous — show evidence per option)
   2. branch prefix, two-part. **(a)** the team's `tracker.branchPrefix`, committed (recommended:
      `claude/<repo-basename>-` for github; a team prefix for jira too, since the config is
@@ -334,7 +354,7 @@ of a 90%-correct document, not a wizard.
 ## Step 4 — Emit `.claude/second-shift.config.json`
 Write the accepted config as PURE JSON (comments stripped) with a `$schema` first key:
     "$schema": "https://raw.githubusercontent.com/manoldonev/second-shift/<ref>/schema/second-shift.config.schema.json"
-(<ref> = the pinned ref from Step 2 — live editor validation forever, at the right version.)
+(<ref> = the pinned ref from Step 2, or the followed ref in following mode, `main` when that entry has none — live editor validation forever, at the right version.)
 
 Then the per-engineer file, from Step 3 item 2(b):
 1. Add `.claude/second-shift.config.local.json` to `.gitignore` when `git check-ignore` says it
@@ -355,7 +375,7 @@ else the newest user- or local-scope one, never another repo's:
 with `dev-pipeline@second-shift`, then `review-toolkit@second-shift`.
 - Found → `SECOND_SHIFT_TIER_DOC="<review-toolkit installPath>/model-tiering.md" bash "<dev-pipeline installPath>/tools/config-lint.sh" .claude/second-shift.config.json`
   (review-toolkit not installed → fetch its `model-tiering.md` as below and point the variable at it.)
-- Not installed yet (normal on first onboard) → fetch the SAME files at the pinned ref:
+- Not installed yet (normal on first onboard) → fetch the SAME files at `<ref>`:
   `gh api "repos/manoldonev/second-shift/contents/plugins/dev-pipeline/tools/config-lint.sh?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/config-lint.sh"`
   and `gh api "repos/manoldonev/second-shift/contents/plugins/review-toolkit/model-tiering.md?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/model-tiering.md"`,
   then run `SECOND_SHIFT_TIER_DOC="$TMPDIR/model-tiering.md" bash "$TMPDIR/config-lint.sh" .claude/second-shift.config.json`.
@@ -366,31 +386,32 @@ with `dev-pipeline@second-shift`, then `review-toolkit@second-shift`.
 Non-zero → fix the config (asking the human only if the fix needs a decision), re-run.
 Loop until `config-lint: OK`.
 
-## Step 6 — Settings: marketplace pin + blessed bundle
+## Step 6 — Settings: the marketplace entry, no plugin list
 Target state in `.claude/settings.json` (MERGE — never clobber unrelated keys):
     "extraKnownMarketplaces": { "second-shift": { "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "<ref>" } } }
-    "enabledPlugins": { "dev-pipeline@second-shift": true, "review-toolkit@second-shift": true,
-                        "intake-toolkit@second-shift": true, "audit-toolkit@second-shift": true,
-                        "second-shift@second-shift": true }
-    (+ "design-toolkit@second-shift": true when accepted)
-If the existing file already sets a bundle plugin to `false`, flag it on the review screen: the
-merge below writes `true` over it, and an opt-out is the repo's call.
+The committed settings never list the plugins: a `true` entry under `enabledPlugins` whose key
+ends in `@second-shift` steers each collaborator to a project-scope install, and second-shift
+installs at user scope instead (Step 8). On a RE-onboard, remove those `true`
+entries and say so on the review screen; keep a `false` entry, which is the repo's opt-out.
+The lockfile, not the settings, names the plugins each machine installs.
+In following mode the entry carries `"autoUpdate": true` beside `"source"`, and an existing
+following entry is kept unchanged.
 Mechanics: read the existing file (or start from `{}`), apply
-    jq --arg ref "<ref>" '.extraKnownMarketplaces = ((.extraKnownMarketplaces // {}) + {...}) | .enabledPlugins = ((.enabledPlugins // {}) + {...})'
+    jq --arg ref "<ref>" '.extraKnownMarketplaces = ((.extraKnownMarketplaces // {}) + {...}) | if .enabledPlugins then .enabledPlugins |= with_entries(select(((.key | endswith("@second-shift")) and .value == true) | not)) | (if .enabledPlugins == {} then del(.enabledPlugins) else . end) else . end'
 and WRITE the result back with the file-editing tool. If the write is blocked or denied:
 write the full merged document to `.claude/settings.json.second-shift-proposed` instead and
 print: "Live settings write was blocked. Review and apply:
 `mv .claude/settings.json.second-shift-proposed .claude/settings.json` (or merge by hand if
 you had local content), then restart the session."
-(Installing a plugin via the CLI writes ONLY `enabledPlugins` — never the marketplace pin —
-so this settings block is what protects teammates; it is load-bearing, not convenience.)
+(Installing a plugin via the CLI never writes the marketplace pin, so this settings block is
+what puts teammates on `<ref>`; it is load-bearing, not convenience.)
 
 ## Step 7 — Emit `.claude/second-shift.lock.json`
 Exactly this shape (the contract /second-shift:doctor and the SessionStart presence check read):
     { "marketplace": { "name": "second-shift", "repo": "manoldonev/second-shift", "ref": "<ref>" },
       "plugins": { "<name>": "<version>", ... },
       "generatedBy": "second-shift:onboard@<this plugin's version>" }
-`plugins` = the pin-resolve `plugins` map verbatim — exact plugin.json versions AT the
+In following mode every `plugins` value is `"latest"`. Pinned: `plugins` = the pin-resolve `plugins` map verbatim — exact plugin.json versions AT the
 pinned ref, never local cache values. `design-toolkit` appears only when accepted.
 
 Also emit the thin check (presence-verification, the sanctioned no-vendoring exception):
@@ -405,10 +426,13 @@ Also emit the thin check (presence-verification, the sanctioned no-vendoring exc
 
 Also emit the consent doc:
 1. Copy `${CLAUDE_PLUGIN_ROOT}/templates/consumer/SECOND-SHIFT.md` to `.claude/SECOND-SHIFT.md`,
-   substituting `{{REF}}` with the pinned ref and `{{PLUGIN_LIST}}` with the comma-separated
+   substituting `{{REF}}` with `<ref>` (`main` when a following entry has none) and `{{PLUGIN_LIST}}` with the comma-separated
    backticked names of the enabled plugins from the lockfile's `plugins` map — names only,
    never versions: the lockfile owns those, and a rendered copy drifts on every release.
    Strip the design-toolkit section when design-toolkit was not accepted.
+   In following mode, add this sentence after the first paragraph: "Plugins update on their
+   own: this repo follows `<ref>` with auto-update, so each release reaches you within minutes,
+   and `/reload-plugins` applies it to a running session."
 2. If the repo has a `CLAUDE.md`, offer (in the SAME final message — never a new interview,
    never silently): append `- Toolkit consent + inventory: .claude/SECOND-SHIFT.md` to it.
 
@@ -439,24 +463,28 @@ review screen for deletion: they read a verdict record the lane no longer writes
    | .ref // empty` is empty for that entry), warn:
    "Your user-level marketplace registration is ref-less and shadows the project pin ON
    THIS MACHINE ONLY — teammates are protected by the project ref. `/second-shift:doctor`
-   tracks this."
-2. Print the install commands for whatever the bundle needs that `claude plugin list --json`
-   shows as not installed at this project:
-   `claude plugin install <p>@second-shift --scope project` (one per missing plugin).
+   tracks this." In following mode, check the registration's ref against `<ref>` instead: on a
+   release tag or a sha, print `claude plugin marketplace add manoldonev/second-shift@<ref>`
+   (in-place replace) and "then turn on its auto-update: `/plugin` → Marketplaces →
+   second-shift", because a frozen registration never updates; on another moving ref, say the
+   plugins here update from that ref instead.
+2. Print the install commands, at user scope, for whatever the bundle needs that
+   `claude plugin list --json` shows as not installed at this project: first
+   `claude plugin marketplace add manoldonev/second-shift@<ref>` when the marketplace is not
+   registered (`manoldonev/second-shift` when a following entry has no ref), and in following
+   mode "then turn on its auto-update: `/plugin` → Marketplaces → second-shift", because a
+   registration the CLI adds carries no `autoUpdate`; then
+   `claude plugin install <p>@second-shift` (one per missing plugin). Never `--scope project`.
    First run `bash "${CLAUDE_PLUGIN_ROOT}/skills/doctor/tools/scope-shadows.sh"` — for any
    plugin it reports `user-served` or `shadowed`, print
-   `<p>: served at user scope (<version>) — no project install needed` **instead of** that
-   plugin's install line. A user-scope record already satisfies the lockfile, so the install
-   would only mint a per-repo record that then rots behind it. Say it rather than skipping
+   `<p>: served at user scope (<version>) — already installed` **instead of** that
+   plugin's install line. Say it rather than skipping
    silently: a silent skip is indistinguishable from "nothing was missing".
 
    The same run reports `other-marketplace<TAB>second-shift<TAB><marketplace><TAB><scope>` for
    each `second-shift` record installed from another marketplace, such as the plugin directory's
    `second-shift@claude-plugins-official`. When it reports one:
-   - If `second-shift@second-shift` is missing, print its install at user scope, as the README's
-     hand setup does, **instead of** its `--scope project` line:
-     `claude plugin marketplace add manoldonev/second-shift`, then
-     `claude plugin install second-shift@second-shift`. The other plugins keep `--scope project`.
+   - If `second-shift@second-shift` is missing, its user-scope install line comes first.
    - After the `second-shift` line (its install, or its "served at user scope" line), print one
      `claude plugin uninstall second-shift@<marketplace> --scope <scope>` per row, saying why:
      the marketplace copy is the one the lockfile pins, and the other copy updates outside that
@@ -465,9 +493,8 @@ review screen for deletion: they read a verdict record the lane no longer writes
 3. Print the paste-ready CONTRIBUTING snippet:
        ## second-shift toolkit
        This repo uses the second-shift plugins (see .claude/second-shift.lock.json for
-       pinned versions). On first open, Claude Code will prompt you to trust the workspace
-       and install the marketplace + plugins — accept the prompts. If you skipped them:
-       `claude plugin install dev-pipeline@second-shift --scope project` (repeat per plugin).
+       the plugin list). On first open, trust the workspace, then install each plugin at
+       user scope: `claude plugin install dev-pipeline@second-shift` (repeat per plugin).
        Health check: `/second-shift:doctor`.
 4. State the restart verdict plainly: "Restart this Claude Code session after installing
    plugins — component registration happens at session start."

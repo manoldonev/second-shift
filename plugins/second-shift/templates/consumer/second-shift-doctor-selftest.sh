@@ -21,6 +21,7 @@ cat > "$TMP/repo/.claude/second-shift.lock.json" <<'EOF'
 EOF
 CACHE="$TMP/cache"
 mkdir -p "$CACHE/dev-pipeline/2.1.0" "$CACHE/audit-toolkit/2.0.0"
+export SECOND_SHIFT_USER_SETTINGS="$TMP/no-user-settings.json"
 
 echo "second-shift-doctor (thin check) selftest:"
 
@@ -35,6 +36,16 @@ out="$(cd "$TMP/repo" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"; rc=$?
 check "missing: exit stays 0"        "$([[ "$rc" -eq 0 ]] && echo 0 || echo 1)"
 check "missing: nudge text"          "$(grep -q "missing your accelerators" <<< "$out" && echo 0 || echo 1)"
 check "missing: names the plugin"    "$(grep -q "dev-pipeline" <<< "$out" && echo 0 || echo 1)"
+
+# (e) a plugin the repo settings turn off is an opt-out: no nudge for it
+echo '{"enabledPlugins":{"dev-pipeline@second-shift":false}}' > "$TMP/repo/.claude/settings.json"
+out="$(cd "$TMP/repo" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"; rc=$?
+check "opted out in repo settings: no nudge" "$([[ -z "$out" ]] && echo 0 || echo 1)"
+rm "$TMP/repo/.claude/settings.json"
+echo '{"enabledPlugins":{"dev-pipeline@second-shift":false}}' > "$SECOND_SHIFT_USER_SETTINGS"
+out="$(cd "$TMP/repo" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"; rc=$?
+check "opted out in user settings: no nudge" "$([[ -z "$out" ]] && echo 0 || echo 1)"
+rm "$SECOND_SHIFT_USER_SETTINGS"
 
 # (d) "latest" lockfile (canary form): any cached version satisfies the check
 mkdir -p "$TMP/repo-latest/.claude" "$CACHE/audit-toolkit/2.0.0"

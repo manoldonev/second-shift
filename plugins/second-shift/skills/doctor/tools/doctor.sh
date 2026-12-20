@@ -207,15 +207,31 @@ LOCK_REF="$(jq -r '.marketplace.ref // ""' "$LOCK")"
 # marketplace registration as its lever, and that string needs the repo.
 LOCK_REPO="$(jq -r '.marketplace.repo' "$LOCK")"
 SET_REF=""
-[[ "$SETTINGS_OK" -eq 1 ]] && SET_REF="$(jq -r --arg m "$MKT" '.extraKnownMarketplaces[$m].source.ref // ""' "$SETTINGS" 2>/dev/null)"
+SET_AUTO="false"
+if [[ "$SETTINGS_OK" -eq 1 ]]; then
+  SET_REF="$(jq -r --arg m "$MKT" '.extraKnownMarketplaces[$m].source.ref // ""' "$SETTINGS" 2>/dev/null)"
+  SET_AUTO="$(jq -r --arg m "$MKT" '.extraKnownMarketplaces[$m].autoUpdate == true' "$SETTINGS" 2>/dev/null)"
+fi
 
 # --- 2. settings ref ↔ lockfile ref lockstep (skip when settings missing:
 #        one root cause, one FAIL — the exit code is a count of distinct problems) ---
 if [[ "$SETTINGS_OK" -eq 1 ]]; then
   if [[ -n "$SET_REF" && "$SET_REF" == "$LOCK_REF" ]]; then ok "settings ref == lockfile ref ($LOCK_REF)"
+  elif [[ -z "$SET_REF" && -z "$LOCK_REF" && "$SET_AUTO" == "true" ]]; then ok "settings and lockfile follow the marketplace's default branch, with auto-update"
+  elif [[ -z "$SET_REF" && -z "$LOCK_REF" ]]; then bad "settings and lockfile carry no ref, and the settings entry has no \"autoUpdate\": true — restore it to follow the default branch, or re-run /second-shift:onboard to follow stable"
   elif [[ -z "$SET_REF" ]]; then bad "settings has no marketplace ref pin — re-run /second-shift:onboard (or add \"ref\": \"$LOCK_REF\")"
-  else bad "settings ref ($SET_REF) and lockfile ref ($LOCK_REF) disagree — a half-done upgrade; make one PR carry both (fix: align settings + lockfile, then claude plugin marketplace update $MKT)"
+  else bad "settings ref ($SET_REF) and lockfile ref (${LOCK_REF:-none}) disagree — a half-done upgrade; make one PR carry both (fix: align settings + lockfile, then claude plugin marketplace update $MKT)"
   fi
+fi
+# A release tag or a commit sha never moves, so auto-update cannot lift a repo off it.
+FROZEN_REF=0
+[[ "$SET_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ || "$SET_REF" =~ ^[0-9a-f]{40}$ ]] && FROZEN_REF=1
+if [[ "$SETTINGS_OK" -eq 1 ]] && { [[ "$FROZEN_REF" -eq 1 ]] || { [[ "$SET_AUTO" != "true" ]] && jq -e '[.plugins[] | select(. != "latest")] | length > 0' "$LOCK" >/dev/null 2>&1; }; }; then
+  warn "this repo is pinned to ${LOCK_REF:-a release}: teammates stay on it until someone opens an upgrade PR, and with user-scope installs it holds per machine, not per repo. Recommended: follow stable with auto-update — re-run /second-shift:onboard and choose it"
+fi
+LISTED="$([[ "$SETTINGS_OK" -eq 1 ]] && jq -r --arg m "@$MKT" '(.enabledPlugins // {}) | to_entries[] | select(.value == true and (.key | endswith($m))) | .key' "$SETTINGS" 2>/dev/null | paste -sd, - | sed 's/,/, /g')"
+if [[ -n "$LISTED" ]]; then
+  warn "the committed $SETTINGS enables $LISTED, which steers installs to project scope. second-shift installs at user scope — re-run /second-shift:onboard, which removes those entries"
 fi
 
 # --- 3. per-plugin install state vs lockfile ---------------------------------
@@ -244,14 +260,15 @@ while IFS=$'\t' read -r kind _ om os; do
   [[ "$kind" == "other-marketplace" ]] || continue
   OTHER_MKT_UNINSTALLS="${OTHER_MKT_UNINSTALLS:+$OTHER_MKT_UNINSTALLS, then }$(other_mkt_uninstall "$om" "$os")"
 done <<< "$SHADOW_ROWS"
-# A project-scope install writes enabledPlugins into the committed settings, so a project-scope
-# remedy is printed only for a plugin those settings already enable. `install` no-ops on an
-# installed plugin. `update --scope project` moves a behind project record in place; every other
-# non-user record is moved by uninstall then install.
-reinstall_fix() { # $1 plugin, $2 record scope, $3 enabled in project settings
+# second-shift installs at user scope only, so every remedy installs there; a local record stays
+# local. `install` no-ops on an installed plugin, so a non-user record is moved by uninstall then
+# install.
+# A marketplace the CLI registers carries no autoUpdate, so a following repo's fix turns it on.
+MKT_ADD="claude plugin marketplace add $LOCK_REPO${LOCK_REF:+@$LOCK_REF}"
+[[ "$SET_AUTO" == "true" ]] && MKT_ADD="$MKT_ADD, then turn on its auto-update (/plugin → Marketplaces → $MKT)"
+reinstall_fix() { # $1 plugin, $2 record scope
   local to="user"
-  if [[ "$2" == "local" ]]; then to="local"
-  elif [[ "$2" == "project" && "$3" == "true" ]]; then to="project"; fi
+  [[ "$2" == "local" ]] && to="local"
   printf 'claude plugin uninstall %s@%s --scope %s && claude plugin install %s@%s --scope %s' "$1" "$MKT" "$2" "$1" "$MKT" "$to"
 }
 for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
@@ -260,12 +277,16 @@ for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
   enabled_in_settings=false
   [[ "$SETTINGS_OK" -eq 1 ]] && enabled_in_settings="$(jq -r --arg k "$p@$MKT" '.enabledPlugins[$k] // false' "$SETTINGS" 2>/dev/null)"
   if [[ -z "$entry" ]]; then
+    opted_out=0
+    for f in "$SETTINGS" "$LOCAL_SETTINGS" "$USER_SETTINGS"; do
+      [[ -f "$f" ]] && [[ "$(jq -r --arg k "$p@$MKT" '.enabledPlugins[$k] | tostring' "$f" 2>/dev/null)" == "false" ]] && opted_out=1
+    done
+    if [[ "$opted_out" -eq 1 ]]; then ok "$p: not installed, and turned off for this repo (the opt-out below)"; continue; fi
     fix="claude plugin install $p@$MKT --scope user"
-    [[ "$enabled_in_settings" == "true" ]] && fix="claude plugin install $p@$MKT --scope project"
     # A copy from another marketplace cannot serve the pin. User scope matches the README's hand
     # setup, so the marketplace copy serves every repo the other copy served before its uninstall.
     if [[ "$p" == "second-shift" && -n "$OTHER_MKT_UNINSTALLS" ]]; then
-      fix="claude plugin marketplace add $LOCK_REPO && claude plugin install $p@$MKT, at user scope, then $OTHER_MKT_UNINSTALLS (a copy from another marketplace is unpinned, so it cannot serve the lockfile entry)"
+      fix="$MKT_ADD && claude plugin install $p@$MKT, at user scope, then $OTHER_MKT_UNINSTALLS (a copy from another marketplace is unpinned, so it cannot serve the lockfile entry)"
     fi
     if [[ "$enabled_in_settings" == "true" ]]; then
       bad "$p: enabled in project settings but NOT installed (fresh clone / skipped trust prompt — the most common state). Fix: $fix"
@@ -278,7 +299,7 @@ for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
   scope="$(jq -r '.scope // ""' <<< "$entry")"
   # "latest" = the canary form (the marketplace repo consuming itself, lockfile ref
   # "main"): presence-only — any installed version is correct by definition.
-  if [[ "$want" == "latest" ]]; then ok "$p @ $have installed (lockfile tracks latest — canary)"; continue; fi
+  if [[ "$want" == "latest" ]]; then ok "$p @ $have installed (lockfile tracks latest)"; continue; fi
   # Both drift branches name the scope of the record they just graded. On a USER-scope record the
   # ahead branch has no project pin behind it for a reinstall to resolve against, so a reinstall
   # re-serves the same newer version — a no-op that reads as a fix.
@@ -286,17 +307,15 @@ for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
   elif semver_lt "$have" "$want"; then
     if [[ "$scope" == "user" ]]; then
       bad "$p: installed $have, lockfile wants $want. Fix: claude plugin marketplace update $MKT && claude plugin update $p@$MKT (the record is USER-scope; 'update' is the upgrade verb, 'install' would no-op)"
-    elif [[ "$scope" == "project" && "$enabled_in_settings" == "true" ]]; then
-      bad "$p: installed $have, lockfile wants $want. Fix: claude plugin marketplace update $MKT && claude plugin update $p@$MKT --scope project"
     else
-      bad "$p: installed $have, lockfile wants $want. Fix: claude plugin marketplace update $MKT && $(reinstall_fix "$p" "$scope" "$enabled_in_settings")"
+      bad "$p: installed $have, lockfile wants $want. Fix: claude plugin marketplace update $MKT && $(reinstall_fix "$p" "$scope")"
     fi
     NEED_RESTART=1
   else
     if [[ "$scope" == "user" ]]; then
       bad "$p: installed $have is ahead of the lockfile ($want) — rollback case, and the record is USER-scope, so what it serves is decided by the marketplace registration ref, not by this repo's pin. Fix: re-point the registration (claude plugin marketplace add $LOCK_REPO@${LOCK_REF:-<ref>} — in-place replace, no uninstalls), then claude plugin update $p@$MKT. Do not reinstall: with no project pin behind the record it re-serves the same version. The registration line below reports the same lever."
     else
-      bad "$p: installed $have is ahead of the lockfile ($want) — rollback case. Fix: claude plugin marketplace update $MKT (settings pin $LOCK_REF resolves the older catalog) && $(reinstall_fix "$p" "$scope" "$enabled_in_settings")"
+      bad "$p: installed $have is ahead of the lockfile ($want) — rollback case. Fix: claude plugin marketplace update $MKT (settings pin ${SET_REF:-$LOCK_REF} resolves the older catalog) && $(reinstall_fix "$p" "$scope")"
     fi
     NEED_RESTART=1
   fi
@@ -310,7 +329,7 @@ done
 # condition whose own remediation edits a committed file.
 while IFS=$'\t' read -r kind sp spv suv; do
   [[ "$kind" == "shadowed" ]] || continue
-  warn "$sp: the project-scope record ($spv) is redundant — a user-scope record ($suv) already serves this plugin, and only the CURRENT repo is ever realigned, so the project one rots behind it. Fix: claude plugin uninstall $sp@$MKT --scope project — CAUTION: that also deletes \"$sp@$MKT\" from the committed .claude/settings.json enabledPlugins; restore it with git checkout -- .claude/settings.json && git status"
+  warn "$sp: the project-scope record ($spv) is redundant — a user-scope record ($suv) already serves this plugin, and only the CURRENT repo is ever realigned, so the project one rots behind it. Fix: claude plugin uninstall $sp@$MKT --scope project — that also deletes \"$sp@$MKT\" from the committed .claude/settings.json enabledPlugins; commit that deletion, since second-shift installs at user scope"
 done <<< "$SHADOW_ROWS"
 # While second-shift@second-shift is not served, the not-installed FAIL above carries this uninstall.
 if [[ -n "$(jq -c --arg id "second-shift@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD" <<< "$PLUGLIST")" ]]; then
@@ -345,25 +364,32 @@ if [[ -n "$rt_path" && -d "$rt_path" && "$(jq -r '.enabled != false' <<< "$rt_re
   fi
 fi
 
-# --- 4. ref-less user-scope marketplace shadow --------------------------------
+# --- 4. this machine's marketplace registration ----------------------------
+# A following repo needs the registration on its own ref: one frozen on a release tag never
+# updates, and a "latest" lockfile hides that from the per-plugin check above.
+FOLLOW=0
+[[ "$SETTINGS_OK" -eq 1 && "$SET_AUTO" == "true" && "$FROZEN_REF" -eq 0 ]] && FOLLOW=1
+mkt_found=0; mkt_ref=""
 if jq -e 'type == "array"' <<< "$MKTLIST" >/dev/null 2>&1; then
   mkt_entry="$(jq -c --arg m "$MKT" '[.[] | select(.name==$m)] | last // empty' <<< "$MKTLIST")"
-  if [[ -z "$mkt_entry" ]]; then
-    warn "marketplace '$MKT' not found in claude plugin marketplace list — trust prompt skipped? Fix: claude plugin marketplace add $LOCK_REPO"
-  else
-    mkt_ref="$(jq -r '.ref // empty' <<< "$mkt_entry")"
-    if [[ -n "$mkt_ref" ]]; then ok "marketplace registration carries a ref ($mkt_ref)"
-    else warn "a ref-less registration of '$MKT' shadows the project pin ON THIS MACHINE (typical on the maintainer's machine). Teammates are protected by the project ref. To align: claude plugin marketplace remove $MKT && claude plugin marketplace add $LOCK_REPO — CAUTION: removing a marketplace from its last scope uninstalls ALL its plugins; reinstall right after"
-    fi
-  fi
+  [[ -n "$mkt_entry" ]] && { mkt_found=1; mkt_ref="$(jq -r '.ref // empty' <<< "$mkt_entry")"; }
 else
   # text fallback (--json unavailable at runtime)
-  if grep -q "($LOCK_REPO@" <<< "$MKTLIST"; then ok "marketplace registration carries a ref"
-  elif grep -q "($LOCK_REPO)" <<< "$MKTLIST"; then
-    warn "a ref-less registration of '$MKT' shadows the project pin ON THIS MACHINE (typical on the maintainer's machine). Teammates are protected by the project ref. To align: claude plugin marketplace remove $MKT && claude plugin marketplace add $LOCK_REPO — CAUTION: removing a marketplace from its last scope uninstalls ALL its plugins; reinstall right after"
-  else
-    warn "marketplace '$MKT' not found in claude plugin marketplace list — trust prompt skipped? Fix: claude plugin marketplace add $LOCK_REPO"
+  if grep -q "($LOCK_REPO@" <<< "$MKTLIST"; then
+    mkt_found=1; mkt_ref="$(grep -o "($LOCK_REPO@[^)]*)" <<< "$MKTLIST" | head -1 | sed "s#^($LOCK_REPO@##; s#)\$##")"
+  elif grep -q "($LOCK_REPO)" <<< "$MKTLIST"; then mkt_found=1
   fi
+fi
+if [[ "$mkt_found" -eq 0 ]]; then
+  warn "marketplace '$MKT' not found in claude plugin marketplace list — trust prompt skipped? Fix: $MKT_ADD"
+elif [[ "$FOLLOW" -eq 1 && "$mkt_ref" == "$SET_REF" ]]; then
+  ok "marketplace registration follows ${SET_REF:-the default branch}, as the project does"
+elif [[ "$FOLLOW" -eq 1 && ! "$mkt_ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ && ! "$mkt_ref" =~ ^[0-9a-f]{40}$ ]]; then
+  warn "this machine's marketplace registration follows ${mkt_ref:-the default branch}, not ${SET_REF:-the default branch}: the plugins here update from it instead (ahead of the repo when it is main, as on the maintainer's machine). To follow the repo: claude plugin marketplace add $LOCK_REPO${SET_REF:+@$SET_REF} (in-place replace, no uninstalls)"
+elif [[ "$FOLLOW" -eq 1 ]]; then
+  bad "this machine's marketplace registration is on ${mkt_ref:-the default branch}, but the repo follows ${SET_REF:-the default branch} — the plugins here will not follow it. Fix: claude plugin marketplace add $LOCK_REPO${SET_REF:+@$SET_REF} (in-place replace, no uninstalls), then turn on its auto-update (/plugin → Marketplaces → $MKT), then claude plugin marketplace update $MKT"
+elif [[ -n "$mkt_ref" ]]; then ok "marketplace registration carries a ref ($mkt_ref)"
+else warn "a ref-less registration of '$MKT' shadows the project pin ON THIS MACHINE (typical on the maintainer's machine). Teammates are protected by the project ref. To align: claude plugin marketplace remove $MKT && claude plugin marketplace add $LOCK_REPO — CAUTION: removing a marketplace from its last scope uninstalls ALL its plugins; reinstall right after"
 fi
 
 # --- 5. shadow scan: repo-local names colliding with plugin-shipped names ------

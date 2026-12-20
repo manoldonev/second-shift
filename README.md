@@ -21,9 +21,8 @@ Setup takes about 10 minutes on a JS repo, where your commands are detected, and
 
 A teammate already did steps 2 and 3. In each repo you work in:
 
-- Read `.claude/SECOND-SHIFT.md` before you trust the folder. It says what installs and which hooks run, at the release the repo pins.
-- Run `claude` there and accept the marketplace and plugin prompts. Don't add the marketplace by hand first: a registration you add has no pin, and on your machine it overrides the repo's.
-- No plugin prompts? The repo leaves installs to each machine: run `claude plugin install <plugin>@second-shift` for each plugin in `.claude/second-shift.lock.json`, without `--scope project`, which would edit the shared settings.
+- Read `.claude/SECOND-SHIFT.md` before you trust the folder. It says what installs and which hooks run, at the ref the repo follows.
+- Run `claude` there and trust the folder: the repo's settings register the marketplace. Then install each plugin in `.claude/second-shift.lock.json` at user scope: `claude plugin install <plugin>@second-shift`. Never `--scope project`, which writes into the shared settings.
 - Restart Claude Code, run `/second-shift:doctor` until it shows no FAIL, and pick up at [step 5](#5-pick-a-first-ticket). The tracker, commands and branch prefix come from the repo; `gh`, the tracker connection and Figma (step 1) are yours to set up. To branch under your own prefix instead of the team's, put `{ "tracker": { "branchPrefix": "you/" } }` in `.claude/second-shift.config.local.json`, which stays out of git; the session-start check reminds you until the file exists.
 
 To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignores it), never the shared settings. This README follows the newest release; the [CHANGELOG](CHANGELOG.md) lists what changed since your repo's `ref`.
@@ -42,11 +41,13 @@ To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignore
 What this adds to your sessions: a log of every tool call under `.claude/audit/`, checks that run before `git commit` (your typecheck among them), and a check on plan-mode exits. The full list is in the note onboard writes, `.claude/SECOND-SHIFT.md`.
 
 ```bash
-claude plugin marketplace add manoldonev/second-shift
+claude plugin marketplace add manoldonev/second-shift@stable
 claude plugin install second-shift@second-shift     # once per machine
 cd ~/code/your-repo
 claude
 ```
+
+In Claude Code, turn on auto-update for it: `/plugin` → Marketplaces → second-shift. A marketplace added from the command line does not update on its own.
 
 ### 3. Onboard the repo
 
@@ -57,11 +58,11 @@ claude
 It detects your tracker and commands, asks its questions in one batch (the team's branch prefix and your own, creating the GitHub labels, an optional bot identity, design support if the repo has a UI, and a few optional extras), and shows you the whole config on one screen to accept or edit. Say yes to the labels, say yes to design support only if this repo renders a UI, and take the default on everything else. Then it writes:
 
 - `.claude/second-shift.config.json`: your tracker and commands
-- `.claude/settings.json` and `.claude/second-shift.lock.json`: the plugins, pinned to a release
+- `.claude/settings.json` and `.claude/second-shift.lock.json`: the marketplace, following `stable` with auto-update, and the plugin list
 - `.claude/tools/second-shift-doctor.sh`: a session-start check that tells teammates when a plugin is missing
 - `.claude/SECOND-SHIFT.md`: a plain note on what gets installed, for whoever clones the repo next
 
-It ends by printing one `claude plugin install <plugin>@second-shift --scope project` line per plugin you still need. Run them in your shell (or prefix each with `!` at the Claude prompt), then **restart Claude Code**: plugins load at session start.
+It ends by printing one `claude plugin install <plugin>@second-shift` line (user scope) per plugin you still need. Run them in your shell (or prefix each with `!` at the Claude prompt), then **restart Claude Code**: plugins load at session start.
 
 Every run starts in a fresh checkout with no `node_modules` or `.venv`, so the config needs an install step. On the review screen it is a commented-out `lanes` line (for example `npm ci`): uncomment it before you accept. If your stack was not detected, the commands are all `null` too; fill them in. Both are a few lines: [onboarding.md → Finish the command table](docs/onboarding.md#finish-the-command-table-and-give-it-a-setup-step).
 
@@ -73,7 +74,7 @@ Commit the files it wrote in one PR, and add `.claude/pipeline-state/` and `.cla
 /second-shift:doctor
 ```
 
-Every FAIL line prints the command that fixes it; run it again until there are none. WARN lines are advice. On the machine where you ran step 2, expect one: your own marketplace registration has no pinned release, which affects only that machine.
+Every FAIL line prints the command that fixes it; run it again until there are none. WARN lines are advice.
 
 ### 5. Pick a first ticket
 
@@ -142,7 +143,7 @@ An approve leaves the PR a draft; you mark it ready for review. What you give up
 | You see | What it means | Fix |
 | --- | --- | --- |
 | `Unknown skill` | Plugins were installed mid-session | Restart Claude Code |
-| `you're missing your accelerators` at session start | A pinned plugin is not installed | Install each plugin it names (drop `--scope project` if the repo's settings enable no plugins), or `/second-shift:doctor` |
+| `you're missing your accelerators` at session start | A pinned plugin is not installed | Install each plugin it names at user scope (`claude plugin install <plugin>@second-shift`), or `/second-shift:doctor` |
 | `terminal: env-no-record` | No intake record for the ticket | `/intake-toolkit:intake 42` |
 | `terminal: not-queued` | No `ready-for-dev` label (GitHub) | `gh issue edit 42 --add-label ready-for-dev` |
 | `terminal: not-queued`, naming a blocker label such as `epic` | Someone marked the ticket not ready | Ask whoever added the label; don't just remove it |

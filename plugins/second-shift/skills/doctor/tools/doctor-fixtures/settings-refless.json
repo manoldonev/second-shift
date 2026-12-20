@@ -1,0 +1,17 @@
+{
+  "extraKnownMarketplaces": {
+    "second-shift": {
+      "source": {
+        "source": "github",
+        "repo": "manoldonev/second-shift"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "dev-pipeline@second-shift": true,
+    "review-toolkit@second-shift": true,
+    "intake-toolkit@second-shift": true,
+    "audit-toolkit@second-shift": true,
+    "second-shift@second-shift": true
+  }
+}

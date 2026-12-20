@@ -1,8 +1,8 @@
 # second-shift in this repo — what you're consenting to
 
-This repo pins the [second-shift](https://github.com/manoldonev/second-shift) plugin
-marketplace at `{{REF}}` (see `.claude/second-shift.lock.json`). When you trust this
-workspace, Claude Code will ask to install the marketplace and these plugins. The trust
+This repo takes the [second-shift](https://github.com/manoldonev/second-shift) plugin
+marketplace from `{{REF}}` (see `.claude/second-shift.lock.json`). When you trust this
+workspace, Claude Code registers the marketplace; you then install these plugins at user scope. The trust
 dialog says "arbitrary code with your privileges" — this file is the inventory of what
 that actually is, so you can decide BEFORE the prompt.
 
@@ -61,6 +61,6 @@ prefix. Besides the prefix it may hold only the bot's GitHub App keys
 
 ## Support boundary
 
-The full suite at the pinned tag is the supported artifact. A review-only subset
+The full suite at `{{REF}}` is the supported artifact. A review-only subset
 (review-toolkit alone) is documented but community-supported. Any other subset: possible
 via `enabledPlugins: false`, yours to own.
