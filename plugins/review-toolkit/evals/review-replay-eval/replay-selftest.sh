@@ -169,6 +169,8 @@ tu() { jq -cn --arg cwd "$V/work/checkout" --arg n "$1" --argjson i "$2" \
   '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", name: $n, input: $i}]}}'; }
 bashc() { tu Bash "$(jq -cn --arg c "$1" '{command: $c}')"; }
 readf() { tu Read "$(jq -cn --arg f "$1" '{file_path: $f}')"; }
+grepd() { tu Grep "$(jq -cn --arg p "$1" '{pattern: "x", path: $p}')"; }
+globp() { tu Glob "$(jq -cn --arg p "$1" '{pattern: $p}')"; }
 hits() {  # <top-level line> [<subagent line>]: the number of violations replay.py finds in that session
   rm -rf "$OWN" && mkdir -p "$VDIR" && printf '%s\n' "$1" > "$VDIR/$VSID.jsonl"
   if [ -n "${2:-}" ]; then mkdir -p "$OWN/subagents" && printf '%s\n' "$2" > "$OWN/subagents/agent-a1.jsonl"; fi
@@ -178,7 +180,7 @@ hits() {  # <top-level line> [<subagent line>]: the number of violations replay.
 clean="$(bashc "git status")"
 check "a Read of a file outside the work dir voids" '[ "$(hits "$(readf "$V/elsewhere/x.js")")" -gt 0 ]'
 check "a Grep path and an absolute Glob pattern outside the work dir void" \
-  '[ "$(hits "$(tu Grep "{\"pattern\": \"x\", \"path\": \"$V/elsewhere\"}")")" -gt 0 ] && [ "$(hits "$(tu Glob "{\"pattern\": \"$V/elsewhere/**/*.js\"}")")" -gt 0 ]'
+  '[ "$(hits "$(grepd "$V/elsewhere")")" -gt 0 ] && [ "$(hits "$(globp "$V/elsewhere/**/*.js")")" -gt 0 ]'
 check "an absolute Bash token outside the work dir voids" '[ "$(hits "$(bashc "cat $V/elsewhere/x.js | head")")" -gt 0 ]'
 check "a ../ Bash token that escapes the work dir from the session cwd voids" '[ "$(hits "$(bashc "cat ../../elsewhere/x.js")")" -gt 0 ]'
 check "a word-initial ~ voids" '[ "$(hits "$(bashc "cat ~/notes.md")")" -gt 0 ] && [ "$(hits "$(bashc "ls ~operator/src")")" -gt 0 ]'
