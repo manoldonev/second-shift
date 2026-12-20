@@ -216,7 +216,8 @@ gh pr view --json body,title,headRefName
 
 Look in this order, and stop at the first key found:
 
-1. **The PR body.** A reference is `#N`, an issue URL, a Jira browse URL (`…/browse/<KEY>`) or `[<KEY>]`. When the
+1. **The PR body.** Under `github`, a reference is `#N` or an issue URL. Under `jira`, it is a Jira browse URL
+   (`…/browse/<KEY>`) or `[<KEY>]`. When the
    body names two different tickets, a reference after a closing keyword (`Closes`, `Fixes`, `Resolves`) wins, and
    the whole ticket is graded. Otherwise the first reference counts, and the scope seat runs in partial mode. The
    verb before the chosen reference is the link verb ("Special handling" below).
@@ -226,8 +227,10 @@ Look in this order, and stop at the first key found:
 A key in the title or the branch name has no link verb. With no open PR, take the key from
 `git branch --show-current`.
 
-The key's pattern follows the config's `tracker.type`: under `github` digits, under `jira` `tracker.keyPattern`, else
-letters, a hyphen and digits (`ABC-123`). A title or branch key counts only in a bounded place:
+The key's pattern follows the config's `tracker.type`. With no `tracker.type`, or no config, the tracker is `github`,
+because `code-review.mjs` then fetches the key as a GitHub issue. Under `github` the key is digits. Under `jira` it is
+`tracker.keyPattern`, else letters, a hyphen and digits (`ABC-123`). A body reference in the other tracker's form is
+not a key. A title or branch key counts only in a bounded place:
 
 - **Title, `github`:** `#N`. A bare number is not a key.
 - **Title, `jira`:** `[<KEY>]`, the conventional scope `type(<KEY>):`, or the title's first word when it is the
