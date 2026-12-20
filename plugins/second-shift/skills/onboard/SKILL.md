@@ -451,6 +451,14 @@ moment — a hand-closed item never had one. Also say that a `permissions:` bloc
 repo maximum — a repo whose Actions workflow permissions are read-only must switch to
 read-and-write, or the removal 403s (visibly, as a red run).
 
+Then format what this run wrote. A repo whose CI runs a format check fails the onboarding PR on
+files onboard wrote unformatted. Run the formatter behind the `format` command, in write mode, on
+the files this run wrote or changed, and on nothing else: for a `prettier --check` script,
+`<package manager> prettier --write <files>`. Never run a write-mode script over the whole repo.
+Then run the `format` command, and report a red result in the final message. With no `format`
+command, or one whose tool takes no file list, write nothing and say in the final message which
+files to format before committing.
+
 A RE-onboard whose repo still carries `.github/workflows/second-shift-ci.yml`,
 `.claude/tools/second-shift-ci-check.sh` or `second-shift-delta-guard.*` flags them on the
 review screen for deletion: they read a verdict record the lane no longer writes
