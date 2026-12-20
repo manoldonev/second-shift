@@ -148,23 +148,23 @@ mkdir -p "$INSTALL/predates/review-toolkit/2.0.2/workflows"
 scenario rt-no-fanout     plugin-list-rt-predates.json settings-green.json marketplace-list-pinned.json 1 "intake-toolkit reads workflows/intake-fanout.mjs"
 if grep -qF "dev-pipeline reads" <<< "$LAST_OUT"; then check "rt-no-fanout blames only the reader whose file is missing" 1
 else check "rt-no-fanout blames only the reader whose file is missing" 0; fi
-scenario missing-plugin   plugin-list-missing.json settings-green.json     marketplace-list-pinned.json  1 "claude plugin install dev-pipeline@second-shift --scope project"
-# A project-scope install writes the committed enabledPlugins, so a plugin those settings do not
-# list is never given a project-scope remedy.
+# second-shift installs at user scope, so a plugin the settings still list gets a user-scope
+# remedy too.
+scenario missing-plugin   plugin-list-missing.json settings-green.json     marketplace-list-pinned.json  1 "claude plugin install dev-pipeline@second-shift --scope user"
+if grep -qF "dev-pipeline@second-shift --scope project" <<< "$LAST_OUT"; then check "missing-plugin prints no project-scope remedy" 1
+else check "missing-plugin prints no project-scope remedy" 0; fi
 scenario missing-unlisted plugin-list-missing.json settings-unlisted.json  marketplace-list-pinned.json  1 "claude plugin install dev-pipeline@second-shift --scope user"
 if grep -qF "dev-pipeline@second-shift --scope project" <<< "$LAST_OUT"; then check "missing-unlisted prints no project-scope remedy" 1
 else check "missing-unlisted prints no project-scope remedy" 0; fi
 # The two drift branches under a PROJECT-scope record. Both greps name the arm's own string
 # rather than the "marketplace update" / "ahead of the lockfile" prefixes both arms share —
-# those matched the user-scope arm too, so a swapped branch read as green. `update --scope project`
-# moves a behind project record in place, so the behind branch names it as its one remedy.
-scenario version-behind   plugin-list-behind.json  settings-green.json     marketplace-list-pinned.json  1 "claude plugin marketplace update second-shift && claude plugin update dev-pipeline@second-shift --scope project"
-if grep -qF "claude plugin uninstall dev-pipeline@second-shift" <<< "$LAST_OUT"; then check "version-behind prints no uninstall" 1
-else check "version-behind prints no uninstall" 0; fi
+# those matched the user-scope arm too, so a swapped branch read as green. A project record moves
+# to user scope, whether or not the settings list it.
+scenario version-behind   plugin-list-behind.json  settings-green.json     marketplace-list-pinned.json  1 "claude plugin marketplace update second-shift && claude plugin uninstall dev-pipeline@second-shift --scope project && claude plugin install dev-pipeline@second-shift --scope user"
 scenario version-behind-unlisted plugin-list-behind.json settings-unlisted.json marketplace-list-pinned.json 1 "claude plugin uninstall dev-pipeline@second-shift --scope project && claude plugin install dev-pipeline@second-shift --scope user"
 if grep -qF "claude plugin install dev-pipeline@second-shift --scope project" <<< "$LAST_OUT"; then check "version-behind-unlisted prints no project-scope install" 1
 else check "version-behind-unlisted prints no project-scope install" 0; fi
-scenario version-ahead    plugin-list-ahead.json   settings-green.json     marketplace-list-pinned.json  1 "settings pin v9.9.0 resolves the older catalog) && claude plugin uninstall dev-pipeline@second-shift --scope project && claude plugin install dev-pipeline@second-shift --scope project"
+scenario version-ahead    plugin-list-ahead.json   settings-green.json     marketplace-list-pinned.json  1 "settings pin v9.9.0 resolves the older catalog) && claude plugin uninstall dev-pipeline@second-shift --scope project && claude plugin install dev-pipeline@second-shift --scope user"
 # ...and the same two branches under a USER-scope record, where the project-scope string is not
 # a weaker fix but a NO-OP: `install` no-ops as "already installed" on the behind branch, and on
 # the ahead branch there is no project pin behind the record for a reinstall to resolve against.
@@ -178,14 +178,17 @@ scenario user-ahead-no-reinstall plugin-list-user-ahead.json settings-green.json
 # is what actually loads.
 scenario shadowed-verdict plugin-list-shadowed.json settings-green.json    marketplace-list-pinned.json  1 "installed 2.0.1, lockfile wants 2.1.0"
 scenario shadowed-warn    plugin-list-shadowed.json settings-green.json    marketplace-list-pinned.json  1 "the project-scope record (2.0.1) is redundant"
-# The caveat is load-bearing, not decoration: the spurious committed-settings diff is one of the
-# two symptoms the ticket reports, so the uninstall must never be printed without its recovery.
-scenario shadowed-caveat  plugin-list-shadowed.json settings-green.json    marketplace-list-pinned.json  1 "git checkout -- .claude/settings.json && git status"
+# The uninstall edits the committed settings, so the fix says what to do with that diff.
+scenario shadowed-caveat  plugin-list-shadowed.json settings-green.json    marketplace-list-pinned.json  1 "commit that deletion, since second-shift installs at user scope"
 # Severity, isolated. Both records at the wanted version, so there is no drift FAIL to hide
 # behind: the redundancy WARN must still print AND the exit code must stay 0. A FAIL here would
 # take every repo on a user-scope machine non-zero for a condition whose remediation edits a
 # committed file.
 scenario shadowed-warn-only plugin-list-shadowed-aligned.json settings-green.json marketplace-list-pinned.json 0 "the project-scope record (2.1.0) is redundant"
+if grep -qF "restore it with git checkout" <<< "$LAST_OUT"; then check "the redundant-record fix keeps the plugin list deleted" 1
+else check "the redundant-record fix keeps the plugin list deleted" 0; fi
+# A following repo's missing registration names its ref and turns auto-update on.
+scenario follow-mkt-missing plugin-list-behind.json settings-follow-stable.json marketplace-list-empty.json 0 "Fix: claude plugin marketplace add manoldonev/second-shift@stable, then turn on its auto-update" lock-follow-stable.json
 # A second-shift copy from another marketplace (the plugin directory) is unpinned. Beside a served
 # second-shift@second-shift it is a WARN naming the uninstall of that exact record, and exit 0.
 scenario directory-beside plugin-list-directory-beside.json settings-green.json marketplace-list-pinned.json 0 \
@@ -198,7 +201,7 @@ scenario directory-project plugin-list-directory-project.json settings-green.jso
 # With only the other copy installed, the not-installed FAIL orders the fix: the user-scope
 # marketplace install first, then the uninstall. No separate WARN.
 scenario directory-only   plugin-list-directory-only.json settings-green.json marketplace-list-pinned.json 1 \
-  "Fix: claude plugin marketplace add manoldonev/second-shift && claude plugin install second-shift@second-shift, at user scope, then claude plugin uninstall second-shift@claude-plugins-official --scope user"
+  "Fix: claude plugin marketplace add manoldonev/second-shift@v9.9.0 && claude plugin install second-shift@second-shift, at user scope, then claude plugin uninstall second-shift@claude-plugins-official --scope user"
 if grep -qF "WARN  second-shift:" <<< "$LAST_OUT"; then check "directory-only adds no WARN beside the FAIL" 1
 else check "directory-only adds no WARN beside the FAIL" 0; fi
 scenario ref-drift        plugin-list-green.json   settings-ref-drift.json marketplace-list-pinned.json  1 "settings ref (v9.8.0) and lockfile ref (v9.9.0) disagree"
@@ -242,6 +245,8 @@ scenario opt-out          plugin-list-green.json   settings-green.json     marke
 # ...and the SAME flip in the COMMITTED settings.json — the file onboard writes and therefore
 # where a hand edit actually lands; a scan of the local/user pair alone says nothing here.
 scenario opt-out-committed plugin-list-green.json  settings-optout-committed.json marketplace-list-pinned.json 0 "audit-toolkit disabled in settings.json — you're opting out"
+# An opted-out plugin need not be installed: the review-only downgrade installs one plugin.
+scenario opt-out-missing  plugin-list-missing.json settings-optout-dev.json marketplace-list-pinned.json 0 "dev-pipeline: not installed, and turned off for this repo"
 # --- config grill ---------------------------------------------------------------------------
 # A grill finding is ADVISORY: it prints as a WARN with its proposal and must NOT move the exit
 # code — the config has no key to declare a deliberate opt-out in, so a FAIL would hold a repo

@@ -21,7 +21,7 @@ Setup takes about 10 minutes on a JS repo, where your commands are detected, and
 
 A teammate already did steps 2 and 3. In each repo you work in:
 
-- Read `.claude/SECOND-SHIFT.md` before you trust the folder. It says what installs and which hooks run, at the release the repo pins.
+- Read `.claude/SECOND-SHIFT.md` before you trust the folder. It says what installs and which hooks run, at the ref the repo follows.
 - Run `claude` there and trust the folder: the repo's settings register the marketplace. Then install each plugin in `.claude/second-shift.lock.json` at user scope: `claude plugin install <plugin>@second-shift`. Never `--scope project`, which writes into the shared settings.
 - Restart Claude Code, run `/second-shift:doctor` until it shows no FAIL, and pick up at [step 5](#5-pick-a-first-ticket). The tracker, commands and branch prefix come from the repo; `gh`, the tracker connection and Figma (step 1) are yours to set up. To branch under your own prefix instead of the team's, put `{ "tracker": { "branchPrefix": "you/" } }` in `.claude/second-shift.config.local.json`, which stays out of git; the session-start check reminds you until the file exists.
 
@@ -41,11 +41,13 @@ To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignore
 What this adds to your sessions: a log of every tool call under `.claude/audit/`, checks that run before `git commit` (your typecheck among them), and a check on plan-mode exits. The full list is in the note onboard writes, `.claude/SECOND-SHIFT.md`.
 
 ```bash
-claude plugin marketplace add manoldonev/second-shift
+claude plugin marketplace add manoldonev/second-shift@stable
 claude plugin install second-shift@second-shift     # once per machine
 cd ~/code/your-repo
 claude
 ```
+
+In Claude Code, turn on auto-update for it: `/plugin` → Marketplaces → second-shift. A marketplace added from the command line does not update on its own.
 
 ### 3. Onboard the repo
 

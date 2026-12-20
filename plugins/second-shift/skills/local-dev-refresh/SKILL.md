@@ -1,6 +1,6 @@
 ---
 name: local-dev-refresh
-description: Refresh THIS MACHINE's second-shift plugin state - update the second-shift marketplace and every plugin installed from it, realign this repo's project-scope records, then print the before/after version delta. Other marketplaces are left untouched. Run after merging plugin bumps (dogfooding) or after a release/pin change.
+description: Refresh THIS MACHINE's second-shift plugin state - update the second-shift marketplace and every plugin installed from it, move this repo's project-scope records to user scope, then print the before/after version delta. Other marketplaces are left untouched. Run after merging plugin bumps (dogfooding) or after a release/pin change.
 ---
 
 You are `/second-shift:local-dev-refresh`. You bring the plugins installed from the
@@ -24,10 +24,9 @@ Hard rules:
   `claude plugin marketplace add manoldonev/second-shift@<ref>` — in-place replace, no
   uninstalls).
 - `claude plugin install` does NOT upgrade (it no-ops as "already installed") — the
-  upgrade verb is `claude plugin update`. With `--scope project`, run from the repo root, it
-  moves that repo's project-scope record forward to the catalog version when the record is
-  behind, and leaves every other record alone. So a behind project-scope record is realigned
-  with it (Step 4), the same remedy `/second-shift:doctor` prints.
+  upgrade verb is `claude plugin update`. second-shift installs at user scope only, so a
+  project-scope record is moved to user scope (Step 4), the same remedy `/second-shift:doctor`
+  prints, never realigned in place.
 - **A `main`-pinned registration goes stale mid-cycle, and `update` cannot fix it.** In a
   repo whose versions are derived at release time (second-shift itself), `plugin.json`
   versions move only when the release PR merges — so between releases main's *content*
@@ -63,34 +62,25 @@ For every `@second-shift` plugin id in the before-snapshot:
 
 ## Step 4 — Project-scope stragglers (current repo only)
 
-Step 3 is not relied on to move a project-scope record. For each `@second-shift`
-before-snapshot entry with `scope == "project"` and `projectPath == <current repo root>`
-whose version still differs from the freshly-updated cache version, **first ask whether that
-record should exist at all**:
+second-shift installs at user scope only. For each `@second-shift` before-snapshot entry with
+`scope == "project"` and `projectPath == <current repo root>`, whatever its version, check
+whether a user-scope record already serves it:
 
 `bash "<this skill's base dir>/../doctor/tools/scope-shadows.sh" <plugin>` — exit **0** means
-a user-scope record already serves that plugin and the project record is redundant. The exit
-status is the precondition, not a suggestion: realigning a redundant record *preserves* it at
-a fresh version, and since only the CURRENT repo is ever realigned, nobody ever chooses the
-version it drifts to next. Report it and move on —
+a user-scope record already serves that plugin and the project record is redundant. Report it
+and move on —
 
 > `<id>`: redundant — user scope already serves `<user-version>`. Remove it with
 > `claude plugin uninstall <id> --scope project`; that also deletes `<id>` from the committed
-> `.claude/settings.json`, so follow with `git checkout -- .claude/settings.json && git status`.
+> `.claude/settings.json`: commit that deletion, since second-shift installs at user scope.
 
-Only when the helper exits non-zero (no user-scope record — this project install **is** the
-pin contract) realign it from the repo root, by the record's state against the cache version and
-whether the committed `.claude/settings.json` `enabledPlugins` lists `<id>` as `true`:
-
-| Record | Remedy |
-| --- | --- |
-| behind, listed | `claude plugin update <id> --scope project` (rewrites only this repo's project-scope record) |
-| ahead, listed | `claude plugin uninstall <id> --scope project && claude plugin install <id> --scope project` |
-| not listed | `claude plugin uninstall <id> --scope project && claude plugin install <id> --scope user` |
+Only when the helper exits non-zero (no user-scope record yet), move it to user scope from the
+repo root: `claude plugin uninstall <id> --scope project && claude plugin install <id> --scope user`.
+The uninstall deletes `<id>` from the committed `.claude/settings.json`; commit that deletion.
 
 Other repos with `@second-shift` project-scope entries (`projectPath` elsewhere): DO NOT
-touch — list them and say "run `/second-shift:local-dev-refresh` from that repo to refresh
-its project scope" (a second-shift consumer's own SessionStart nudge / doctor will also
+touch — list them and say "run `/second-shift:local-dev-refresh` from that repo to move them
+to user scope" (a second-shift consumer's own SessionStart nudge / doctor will also
 flag drift).
 
 ## Step 5 — Report + hand off

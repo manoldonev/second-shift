@@ -461,7 +461,9 @@ review screen for deletion: they read a verdict record the lane no longer writes
 2. Print the install commands, at user scope, for whatever the bundle needs that
    `claude plugin list --json` shows as not installed at this project: first
    `claude plugin marketplace add manoldonev/second-shift@<ref>` when the marketplace is not
-   registered (`manoldonev/second-shift` when a following entry has no ref), then
+   registered (`manoldonev/second-shift` when a following entry has no ref), and in following
+   mode "then turn on its auto-update: `/plugin` → Marketplaces → second-shift", because a
+   registration the CLI adds carries no `autoUpdate`; then
    `claude plugin install <p>@second-shift` (one per missing plugin). Never `--scope project`.
    First run `bash "${CLAUDE_PLUGIN_ROOT}/skills/doctor/tools/scope-shadows.sh"` — for any
    plugin it reports `user-served` or `shadowed`, print

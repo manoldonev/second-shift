@@ -61,6 +61,6 @@ prefix. Besides the prefix it may hold only the bot's GitHub App keys
 
 ## Support boundary
 
-The full suite at the pinned tag is the supported artifact. A review-only subset
+The full suite at `{{REF}}` is the supported artifact. A review-only subset
 (review-toolkit alone) is documented but community-supported. Any other subset: possible
 via `enabledPlugins: false`, yours to own.
