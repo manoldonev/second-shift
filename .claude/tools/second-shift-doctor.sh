@@ -10,8 +10,14 @@ LOCK="${1:-.claude/second-shift.lock.json}"
 command -v jq >/dev/null 2>&1 || exit 0
 [ -f "$LOCK" ] || exit 0
 missing=""
+# A plugin the repo, local or user settings turn off is an opt-out, not a missing install.
+USER_SETTINGS="${SECOND_SHIFT_USER_SETTINGS:-$HOME/.claude/settings.json}"
+opted=" $(for f in "$(dirname "$LOCK")/settings.json" "$(dirname "$LOCK")/settings.local.json" "$USER_SETTINGS"; do
+  [ -f "$f" ] && jq -r '(.enabledPlugins // {}) | to_entries[] | select(.value == false and (.key | endswith("@second-shift"))) | .key | sub("@second-shift$"; "")' "$f" 2>/dev/null
+done | tr '\n' ' ')"
 while IFS='	' read -r p v; do
   [ -n "$p" ] || continue
+  case "$opted" in *" $p "*) continue ;; esac
   # "latest" (canary lockfile): any installed version counts — check the plugin dir only.
   if [ "$v" = "latest" ]; then
     [ -d "$CACHE/$p" ] || missing="$missing $p"

@@ -218,6 +218,8 @@ else check "follow-default does not warn about a ref-less shadow" 0; fi
 scenario refless-no-auto  plugin-list-green.json   settings-refless.json   marketplace-list-refless.json 1 "shadows the project pin" lock-follow-default.json
 if grep -qF "follows the default branch, as the project does" <<< "$LAST_OUT"; then check "refless-no-auto does not call the registration aligned" 1
 else check "refless-no-auto does not call the registration aligned" 0; fi
+if grep -qF 'restore it to follow the default branch' <<< "$LAST_OUT" && ! grep -qF 'add \"ref\": \"\"' <<< "$LAST_OUT" && ! grep -qF '"ref": ""' <<< "$LAST_OUT"; then check "refless-no-auto names autoUpdate, never an empty ref" 0
+else check "refless-no-auto names autoUpdate, never an empty ref" 1; fi
 # The text fallback (no --json) judges a following repo the same way.
 scenario follow-default-text plugin-list-behind.json settings-follow-default.json marketplace-list-refless.txt 0 "registration follows the default branch, as the project does" lock-follow-default.json
 scenario follow-stable    plugin-list-behind.json  settings-follow-stable.json marketplace-list-pinned.json 0 "settings ref == lockfile ref (stable)" lock-follow-stable.json
