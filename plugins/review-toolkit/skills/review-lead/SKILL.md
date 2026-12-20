@@ -211,13 +211,15 @@ reads the change as the plan. Each runs after the ticket.
 The ticket key the invocation names wins. When it names none, take the key from the PR:
 
 ```bash
-gh pr view --json body,title,headRefName
+gh pr view --json body,title,headRefName,url
 ```
 
 Look in this order, and stop at the first key found:
 
-1. **The PR body.** Under `github`, a reference is `#N` or an issue URL. Under `jira`, it is a Jira browse URL
-   (`…/browse/<KEY>`) or `[<KEY>]`. When the
+1. **The PR body.** Under `github`, a reference is a bare `#N`, or an issue URL or `<owner>/<repo>#N` whose owner and
+   repo are the ones in the PR's `url`. `code-review.mjs` fetches the key with `gh issue view` in this repository, so
+   `https://github.com/nodejs/node/issues/51234` or `nodejs/node#51234` on another repository's PR is no key. Under
+   `jira`, it is a Jira browse URL (`…/browse/<KEY>`) or `[<KEY>]`. When the
    body names two different tickets, a reference after a closing keyword (`Closes`, `Fixes`, `Resolves`) wins. When
    neither of the two follows a closing keyword, the first reference wins. The verb before the chosen reference is
    the link verb ("Special handling" below), and it alone sets whole-ticket or partial mode.
