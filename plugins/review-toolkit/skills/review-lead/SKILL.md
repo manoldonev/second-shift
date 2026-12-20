@@ -226,9 +226,17 @@ Look in this order, and stop at the first key found:
 A key in the title or the branch name has no link verb. With no open PR, take the key from
 `git branch --show-current`.
 
-The key's form follows the config's `tracker.type`. Under `github` it is an issue number: `#N` in a title, the
-digits of the branch's key. Under `jira` it matches `tracker.keyPattern`, else letters, a hyphen and digits
-(`ABC-123`).
+The key's pattern follows the config's `tracker.type`: under `github` digits, under `jira` `tracker.keyPattern`, else
+letters, a hyphen and digits (`ABC-123`). A title or branch key counts only in a bounded place:
+
+- **Title, `github`:** `#N`. A bare number is not a key.
+- **Title, `jira`:** `[<KEY>]`, the conventional scope `type(<KEY>):`, or the title's first word when it is the
+  whole key (`ABC-123: …`). A key-shaped word elsewhere in the title (`fix: strip UTF-8 BOM`) is not a key.
+- **Branch:** exactly one segment after the first `/`, as `branch-prefix.sh` parses a work branch. Under `github`
+  that segment is `<slug>-<digits>` or `<digits>`, and the key is the trailing digits; under `jira` the whole
+  segment is the key, case-insensitively. `fix/v2-cleanup`, `main` and `dependabot/npm/x-1.2` carry no key.
+
+Anything else is no key.
 
 No key found means no ticket: no scope seat, and the `Not reviewed:` entry of Step 4. A key whose ticket cannot be
 read is still a key: the scope seat's `BLOCKED` path applies (Step 4).

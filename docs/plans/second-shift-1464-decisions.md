@@ -39,6 +39,7 @@ Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a 
 | D-23 | A PR body naming two different tickets | A closing-keyword reference wins and grades the whole ticket. Otherwise the first reference counts, in partial mode. This extends review-lead's one-issue rule at `SKILL.md:359`. A body reference is `#N`, an issue URL, a Jira browse URL or `[KEY]`. | user-answered | intent |
 | D-24 | The ticket key when no PR exists yet | review-lead takes it from `git branch --show-current`, with the D-22 patterns. An invocation that names a ticket still wins. | user-answered | intent |
 | D-25 | An OpenSpec PR with no ticket | review-lead skips the plan read, so no completeness check of any kind runs. The D-8 entry is the report's only completeness line. | user-answered | intent |
+| D-26 | Where a title or branch key may sit | A title key counts only as `#N` under github, and under jira as `[KEY]`, a conventional scope `type(KEY):` or the whole first word. A branch key counts only as the one segment after the first `/` that `branch-prefix.sh:41-61` parses: `<slug>-<digits>` or `<digits>` under github, the whole segment under jira. Anything else is no key. Added in build: an unbounded parse turned `fix/v2-cleanup` into issue 2 and `UTF-8` into a Jira key, so a ticketless PR was graded against an unrelated ticket. | user-delegated | intent |
 
 Options weighed:
 
@@ -62,6 +63,7 @@ Options weighed:
 - D-24: (a) the branch name — a pre-PR review keeps a completeness check; (b) no key — today's pre-PR behavior unless the invocation names a ticket. The operator chose (a) because the branch is D-3's own last step.
 - D-25: (a) skip the plan read — no check without a ticket, as records today, and the D-8 line stays true; (b) read it anyway — blockers beside a line saying completeness was not checked. The operator chose (a) because a plan is checked against the ticket.
 - D-17: (a) holds — the lane's selftests run at the head; (b) exempt — the review alone checks that no lane file changed. The operator chose (a).
+- D-26: (a) bounded places, the branch shape `branch-prefix.sh:41-61` already parses — no new mechanism, a ticketless PR stays ticketless, and a jira branch with a slug after the key is not read; (b) any key-shaped token in the title or branch — `fix/v2-cleanup` grades issue 2 and `UTF-8` blocks on an unreadable ticket; (c) drop title and branch as sources — departs from D-3 and loses a key-only-in-title PR; the build chose (a) because it keeps D-3's sources and reuses the repo's own branch parse.
 
 ## Open Regions
 
