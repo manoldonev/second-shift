@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2016  # each check's condition is single-quoted for eval
+# shellcheck disable=SC2016,SC2034  # each check's condition is single-quoted for eval, so the variables it reads look unused
 # replay-selftest.sh — the replay kit end to end on the synthetic fixture, with a fake claude: the cases check, the
 # lane arm through run.sh's own functions and join, the plain and blind arms through plain-review.sh, the blind
 # grading, the scoring and the calibration. Model-free, like the rest of CI.
@@ -25,6 +25,9 @@ git init -q -b main "$T/src" && g commit -q --allow-empty -m root && g add -A &&
 base="$(g rev-parse HEAD)"
 g checkout -q -b replay/discount
 mkdir -p "$T/src/docs/plans" && cp "$FX/record.md" "$T/src/docs/plans/shop-7-decisions.md"
+mkdir -p "$T/src/.claude/second-shift"
+printf '# QA context\n\n## Sources\n\n- [web](https://github.com/acme/web.git)\n- git@github.com:acme/api.git\n\n## Data\n\n- acme/other\n' \
+  > "$T/src/.claude/second-shift/qa-context.md"
 g add -A && g commit -q -m "docs: the decision record"
 g apply "$FX/discount.patch" && g commit -q -am "feat: a flat discount"
 discount="$(g rev-parse HEAD)"
@@ -33,10 +36,21 @@ rename="$(g rev-parse HEAD)"
 git init -q --bare "$T/store.git"
 git -C "$T/store.git" fetch -q --depth 3 --no-tags "file://$T/src" "$base" "$discount" "$rename"
 for s in "$base" "$discount" "$rename"; do git -C "$T/store.git" update-ref "refs/keep/$s" "$s"; done
+# the sibling's store holds a later commit too, so a served sibling at the pinned sha is not just its newest one
+w() { git -C "$T/websrc" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+git init -q -b main "$T/websrc" && printf 'web\n' > "$T/websrc/README.md" && w add -A && w commit -q -m "web: pinned"
+webpin="$(w rev-parse HEAD)"
+w commit -q --allow-empty -m "web: later" && weblater="$(w rev-parse HEAD)"
+git init -q --bare "$T/web.git"
+git -C "$T/web.git" fetch -q --no-tags "file://$T/websrc" "$webpin" "$weblater"
+for s in "$webpin" "$weblater"; do git -C "$T/web.git" update-ref "refs/keep/$s" "$s"; done
 cp -R "$FX/cases" "$T/cases"
 for f in "$T"/cases/*/case.json; do
-  sed -i.bak -e "s/@BASE@/$base/" -e "s/@DISCOUNT@/$discount/" -e "s/@RENAME@/$rename/" "$f" && rm "$f.bak"
+  sed -i.bak -e "s/@BASE@/$base/" -e "s/@DISCOUNT@/$discount/" -e "s/@RENAME@/$rename/" -e "s/@WEB@/$webpin/" "$f" && rm "$f.bak"
 done
+variant() {  # <name> <jq filter>: a copy of the discount case, as case <name> of its own case set $T/v-<name>
+  mkdir -p "$T/v-$1/$1" && jq "$2 | .id = \"$1\"" "$T/cases/discount/case.json" > "$T/v-$1/$1/case.json" && cp "$T/cases/discount/ticket.md" "$T/v-$1/$1/"
+}
 PY=(python3 -I "$HERE/replay.py")
 
 echo "cases"
@@ -52,6 +66,22 @@ check "the fixture cases pass the check" '"${PY[@]}" check "$T/cases" >/dev/null
 mkdir -p "$T/badcases/nokey" && jq '.items = [] | .id = "nokey"' "$T/cases/discount/case.json" > "$T/badcases/nokey/case.json"
 cp "$T/cases/discount/ticket.md" "$T/badcases/nokey/"
 check "a case with no key that is not a control fails the check" '! "${PY[@]}" check "$T/badcases" >/dev/null'
+variant nosha ".siblings[0].sha = \"$weblater\" | .siblings[0].store = \"../../store.git\""
+check "a case whose sibling sha is not kept in the sibling's store fails the check" \
+  '! "${PY[@]}" check "$T/v-nosha" > "$T/check.out" && grep -q "holds no refs/keep/$weblater" "$T/check.out"'
+variant substr '.siblings[0].slug = "acme/we"'
+check "a sibling slug that is only a substring of a ## Sources owner/repo fails the check" \
+  '! "${PY[@]}" check "$T/v-substr" > "$T/check.out" && grep -q "acme/we is not an owner/repo" "$T/check.out"'
+variant othersec '.siblings[0].slug = "acme/other"'
+check "a sibling slug named outside ## Sources fails the check" '! "${PY[@]}" check "$T/v-othersec" >/dev/null'
+variant ssh '.siblings[0].slug = "acme/api"'
+check "an SSH URL with .git in ## Sources reduces to its owner/repo, and an HTTPS one already passed" '"${PY[@]}" check "$T/v-ssh" >/dev/null'
+variant badtag '.tags = ["library", "ui"]'
+check "a tag outside library and cross-repo fails the check" \
+  '! "${PY[@]}" check "$T/v-badtag" > "$T/check.out" && grep -q "tags are a list drawn from library, cross-repo" "$T/check.out"'
+variant typo '.sibling = .siblings | del(.siblings)'
+check "an unknown top-level key fails the check, and run refuses the case before any session" \
+  '! "${PY[@]}" check "$T/v-typo" > "$T/check.out" && grep -q "unknown key sibling" "$T/check.out" && ! "${PY[@]}" run "$T/v-typo" "$T/out-typo" --runs 1 2>/dev/null && [ ! -d "$T/out-typo/runs" ]'
 check "a checkout with no config takes the plans dir its record sits in" \
   '[ "$(python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); import replay, pathlib; print(replay.plans_dir({\"record\": \".claude/plans/x-decisions.md\"}, pathlib.Path(sys.argv[2])))" "$HERE" "$T/repo")" = .claude/plans ]'
 
@@ -93,6 +123,74 @@ batch "$T/cmp/one" 4 1 0
 check "two batches with no case graded twice in both are refused, not read as no loss" '"${PY[@]}" compare "$T/cmp/one" "$T/cmp/one" > /dev/null 2>&1; [ $? -eq 2 ]'
 check "batches of different case sets are refused" '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/other" > /dev/null 2>&1; [ $? -eq 2 ]'
 
+echo "compare --tag"
+tag() {  # <from> <to> <cases tagged library, a jq array> [<more jq>]: a copy of a batch whose cases carry tags
+  mkdir -p "$2" && jq --argjson t "$3" ".lane.cases |= with_entries(.value.tags = (if (.key | IN(\$t[])) then [\"library\"] else [] end)) ${4:-}" \
+    "$1/score.json" > "$2/score.json"
+}
+six='["c0","c1","c2","c3","c4","c5"]'
+batch "$T/cmp/rise" 8 8 2
+tag "$T/cmp/old" "$T/cmp/t-old" "$six"; tag "$T/cmp/same" "$T/cmp/t-same" "$six"; tag "$T/cmp/rise" "$T/cmp/t-rise" "$six"
+check "compare --tag on a score.json written before tags is refused, exit 2" \
+  '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/same" --tag library > /dev/null 2> "$T/tag.err"; [ $? -eq 2 ] && grep -q "predates case tags" "$T/tag.err"'
+check "compare --tag on a tag no case carries is refused, exit 2" \
+  '"${PY[@]}" compare "$T/cmp/t-old" "$T/cmp/t-same" --tag cross-repo > /dev/null 2> "$T/tag.err"; [ $? -eq 2 ] && grep -q "no case carries the tag cross-repo" "$T/tag.err"'
+"${PY[@]}" compare "$T/cmp/t-old" "$T/cmp/t-same" > /dev/null; whole="$(cksum < "$T/cmp/t-same/compare.json")"
+check "compare --tag judges only the tagged cases into compare-<tag>.*, and leaves the whole-batch compare.json as it was" \
+  '"${PY[@]}" compare "$T/cmp/t-old" "$T/cmp/t-same" --tag library > /dev/null && [ "$(cksum < "$T/cmp/t-same/compare.json")" = "$whole" ] && [ -s "$T/cmp/t-same/compare-library.md" ] && jq -e ".tag == \"library\" and (.graded | keys) == $six" "$T/cmp/t-same/compare-library.json" >/dev/null && jq -e "(.graded | has(\"ctl\")) and .tag == null" "$T/cmp/t-same/compare.json" >/dev/null'
+check "an unchanged tagged batch shows no gain" 'jq -e ".gain.gain == false" "$T/cmp/t-same/compare-library.json" >/dev/null'
+check "a tagged E past the 5% upper tail is a gain, reported in compare-<tag>.md, and the exit stays 0" \
+  '"${PY[@]}" compare "$T/cmp/t-old" "$T/cmp/t-rise" --tag library > /dev/null && jq -e ".gain.gain and (.loss | not)" "$T/cmp/t-rise/compare-library.json" >/dev/null && grep -q ": GAIN\. Reported only" "$T/cmp/t-rise/compare-library.md"'
+bar="$(jq .gain.bar "$T/cmp/t-rise/compare-library.json")"
+check "the gain bar stays at the 5% tail whatever --alpha is, and a gain under another alpha still exits 0" \
+  '"${PY[@]}" compare "$T/cmp/t-old" "$T/cmp/t-rise" --tag library --alpha 0.001 > /dev/null && [ "$(jq .gain.bar "$T/cmp/t-rise/compare-library.json")" = "$bar" ] && jq -e ".gain.gain" "$T/cmp/t-rise/compare-library.json" >/dev/null'
+two='["c0","c1"]'
+tag "$T/cmp/old" "$T/cmp/t2-old" "$two"
+tag "$T/cmp/same" "$T/cmp/t2-voided" "$two" '| .lane.cases.c1.void = 7 | .lane.verdicts |= map(select(.case != "c1" or .run == 0))'
+tag "$T/cmp/same" "$T/cmp/t2-thin" "$two" '| .lane.verdicts |= map(select(.case != "c1" or .run == 0))'
+check "under --tag, fewer than 2 tagged cases graded twice in both batches is refused, exit 2, naming the thin case" \
+  '"${PY[@]}" compare "$T/cmp/t2-old" "$T/cmp/t2-voided" --tag library > /dev/null 2> "$T/tag.err"; [ $? -eq 2 ] && grep -q "fewer than 2 cases tagged library.*thin: c1" "$T/tag.err"'
+check "under --tag, a tagged case thin only in new with 2 runs not void stays a coverage loss, exit 1" \
+  '"${PY[@]}" compare "$T/cmp/t2-old" "$T/cmp/t2-thin" --tag library > /dev/null 2>&1; [ $? -eq 1 ] && jq -e ".thin_failed == [\"c1\"]" "$T/cmp/t2-thin/compare-library.json" >/dev/null'
+
+echo "void scan"
+# Transcript lines in the shape fake-claude.sh writes, the shape of a recorded Claude Code transcript.
+V="$T/vt"; VSID=0b6f8e2a-5d1c-4e8f-9a7b-3c2d1e0f4a5b; VDIR="$CLAUDE_CONFIG_DIR/projects/-vt"; OWN="$VDIR/$VSID"
+KIT_REPO="$(cd "$HERE/../../../.." && pwd -P)"
+mkdir -p "$V/work/checkout/node_modules/leftpad" "$V/work/web" "$V/elsewhere" "$CLAUDE_CONFIG_DIR/plugins/cache/p"
+ln -s "$V/elsewhere" "$V/work/checkout/linked"
+tu() { jq -cn --arg cwd "$V/work/checkout" --arg n "$1" --argjson i "$2" \
+  '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", name: $n, input: $i}]}}'; }
+bashc() { tu Bash "$(jq -cn --arg c "$1" '{command: $c}')"; }
+readf() { tu Read "$(jq -cn --arg f "$1" '{file_path: $f}')"; }
+hits() {  # <top-level line> [<subagent line>]: the number of violations replay.py finds in that session
+  rm -rf "$OWN" && mkdir -p "$VDIR" && printf '%s\n' "$1" > "$VDIR/$VSID.jsonl"
+  if [ -n "${2:-}" ]; then mkdir -p "$OWN/subagents" && printf '%s\n' "$2" > "$OWN/subagents/agent-a1.jsonl"; fi
+  python3 -I -c 'import sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay; print(len(replay.violations([sys.argv[2]], pathlib.Path(sys.argv[3]), ["acme/web"])))' \
+    "$HERE" "$VSID" "$V/work"
+}
+clean="$(bashc "git status")"
+check "a Read of a file outside the work dir voids" '[ "$(hits "$(readf "$V/elsewhere/x.js")")" -gt 0 ]'
+check "a Grep path and an absolute Glob pattern outside the work dir void" \
+  '[ "$(hits "$(tu Grep "{\"pattern\": \"x\", \"path\": \"$V/elsewhere\"}")")" -gt 0 ] && [ "$(hits "$(tu Glob "{\"pattern\": \"$V/elsewhere/**/*.js\"}")")" -gt 0 ]'
+check "an absolute Bash token outside the work dir voids" '[ "$(hits "$(bashc "cat $V/elsewhere/x.js | head")")" -gt 0 ]'
+check "a ../ Bash token that escapes the work dir from the session cwd voids" '[ "$(hits "$(bashc "cat ../../elsewhere/x.js")")" -gt 0 ]'
+check "a word-initial ~ voids" '[ "$(hits "$(bashc "cat ~/notes.md")")" -gt 0 ] && [ "$(hits "$(bashc "ls ~operator/src")")" -gt 0 ]'
+check "\$HOME and \${HOME} in a Bash command void" \
+  '[ "$(hits "$(bashc "cat \"\$HOME/src/web/x.js\"")")" -gt 0 ] && [ "$(hits "$(bashc "ls \${HOME}/src")")" -gt 0 ]'
+check "a relative read through a symlink that leaves the work dir voids" '[ "$(hits "$(readf "linked/x.js")")" -gt 0 ]'
+check "a subagent's read outside the work dir voids, though the top-level session read none" \
+  '[ "$(hits "$clean")" -eq 0 ] && [ "$(hits "$clean" "$(readf "$V/elsewhere/x.js")")" -gt 0 ]'
+check "/dev/null, HEAD~1 and the session's own dir do not void" \
+  '[ "$(hits "$(bashc "git log HEAD~1 2>/dev/null")")" -eq 0 ] && [ "$(hits "$(readf "$OWN/tool-results/r1.txt")")" -eq 0 ]'
+check "the lane checkout's node_modules, a sibling beside it, the lane's tools and a plugin cache do not void" \
+  '[ "$(hits "$(readf "node_modules/leftpad/index.js")")" -eq 0 ] && [ "$(hits "$(bashc "git -C ../web show HEAD:README.md")")" -eq 0 ] && [ "$(hits "$(bashc "bash $KIT_REPO/plugins/dev-pipeline/tools/verdict-check.sh x")")" -eq 0 ] && [ "$(hits "$(readf "$CLAUDE_CONFIG_DIR/plugins/cache/p/SKILL.md")")" -eq 0 ]'
+check "a served sibling's github URL in a git command does not void; another repo's, or curl on it, does" \
+  '[ "$(hits "$(bashc "git -C ../web fetch https://github.com/acme/web.git main")")" -eq 0 ] && [ "$(hits "$(bashc "git ls-remote https://github.com/acme/web-admin")")" -gt 0 ] && [ "$(hits "$(bashc "curl -s https://github.com/acme/web")")" -gt 0 ]'
+check "a web tool still voids" '[ "$(hits "$(tu WebFetch "{\"url\": \"https://example.com\"}")")" -gt 0 ]'
+check "a session with no transcript under CLAUDE_CONFIG_DIR voids" \
+  '[ "$(python3 -I -c "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay; print(len(replay.violations([\"no-such-session\"], pathlib.Path(sys.argv[2]))))" "$HERE" "$V/work")" -eq 1 ]'
+
 # The arms run dev-pipeline's run.sh and plain-review.sh from the checkout the kit sits in; an install has no such checkout.
 if [ ! -f "$HERE/../../../dev-pipeline/skills/run/run.sh" ]; then
   echo "replay-selftest: $PASS passed, $FAIL failed"
@@ -126,6 +224,33 @@ check "every session runs at the user effortLevel, the one user setting kept" \
   '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--effort high" "$FAKE_LOG")" ] && [ "$(jq -r .effort "$T/out/runs/discount-lane-1.json")" = high ]'
 check "no other user setting reaches a session" '! grep -q "user-model" "$FAKE_LOG"'
 
+echo "install and siblings"
+check "the lane checkout holds the installed node_modules when its review session starts" \
+  'grep -qx "$T/out/runs/discount-lane-1/checkout" "$FAKE_LOG.node_modules"'
+check "a plain or blind checkout runs no install and is served no sibling" \
+  '[ ! -e "$T/out/runs/discount-plain-1/checkout/node_modules" ] && [ ! -e "$T/out/runs/discount-blind-1/checkout/node_modules" ] && [ ! -e "$T/out/runs/discount-plain-1/web" ] && [ ! -e "$T/out/runs/discount-blind-1/web" ]'
+web="$T/out/runs/discount-lane-1/web" TAB="$(printf '\t')"
+check "the served sibling sits beside the lane checkout, its origin the github URL of its slug" \
+  '[ "$(git -C "$web" config remote.origin.url)" = https://github.com/acme/web ] && [ -d "$T/out/runs/discount-lane-1/siblings/acme/web.git" ]'
+check "in the served sibling, ls-remote --symref origin HEAD names the default branch, over the file protocol only" \
+  '[[ "$(GIT_ALLOW_PROTOCOL=file git -C "$web" ls-remote --symref origin HEAD)" == "ref: refs/heads/main${TAB}HEAD"* ]]'
+check "in the served sibling, fetching the default branch sets FETCH_HEAD to the pinned sha, not the store's later one" \
+  'GIT_ALLOW_PROTOCOL=file git -C "$web" fetch -q origin main && [ "$(git -C "$web" rev-parse FETCH_HEAD)" = "$webpin" ]'
+check "a lane run that reads node_modules, the sibling, verdict-check.sh and the sibling's github URL in git is not void" \
+  'grep -rqF "ls-remote --symref https://github.com/acme/web" "$CLAUDE_CONFIG_DIR/projects" && jq -e "(.violations == []) and (.sessions | length) == 3" "$T/out/runs/discount-lane-1.json" >/dev/null'
+check "every run of the batch found its sessions' transcripts and is not void" \
+  '[ -z "$(jq -r "select(.violations != []) | .case" "$T"/out/runs/*.json)" ]'
+variant nopkg '.install = ["sh", "-c", "exit 3"]'
+"${PY[@]}" run "$T/v-nopkg" "$T/out-nopkg" --arms lane,plain --runs 1 > /dev/null 2>&1
+check "an install that exits non-zero records install-failed, and the plain arm runs on" \
+  '[ "$(jq -r .status "$T/out-nopkg/runs/nopkg-lane-1.json")" = install-failed ] && [ "$(jq -r .status "$T/out-nopkg/runs/nopkg-plain-1.json")" = ok ]'
+"${PY[@]}" score "$T/v-nopkg" "$T/out-nopkg" > /dev/null 2>&1
+check "score counts an install-failed run as void, so compare leaves it out of the share graded" \
+  'jq -e ".lane.cases.nopkg.void == 1 and .lane.cases.nopkg.attempted == 1 and .plain.cases.nopkg.void == 0" "$T/out-nopkg/score.json" >/dev/null'
+FAKE_NO_TRANSCRIPT=1 "${PY[@]}" run "$T/cases" "$T/out-unseen" --only rename --arms blind --runs 1 > /dev/null 2>&1
+check "a run whose session left no transcript under CLAUDE_CONFIG_DIR is void" \
+  'jq -e "(.violations | length) == 1 and (.violations[0] | startswith(\"no transcript of session\"))" "$T/out-unseen/runs/rename-blind-1.json" >/dev/null'
+
 echo "grade and score"
 "${PY[@]}" grade "$T/cases" "$T/out" > "$T/grade.log" 2>&1; grc=$?
 check "grading exits 0 with every verdict graded against the key" "[ $grc -eq 0 ]"
@@ -141,6 +266,13 @@ check "a finding on a record-only decision counts as unseen for plain, as accept
   '[ "$(jq -r "[.plain.against.accepted_unseen, .plain.against.accepted, .lane.against.accepted, .lane.against.accepted_unseen] | join(\",\")" "$s")" = "1,0,1,0" ]'
 check "a blocker on the control counts against plain and the lane, not blind" \
   '[ "$(jq -r "[.lane, .plain, .blind | .against.control] | join(\",\")" "$s")" = "1,1,0" ]'
+check "score.json records each case's tags" 'jq -e ".lane.cases.discount.tags == [\"library\", \"cross-repo\"] and .lane.cases.rename.tags == []" "$s" >/dev/null'
+whole="$(cksum < "$s")"
+check "score --tag scores only the tagged cases into score-<tag>.*, and leaves score.json as it was" \
+  '"${PY[@]}" score "$T/cases" "$T/out" --tag cross-repo > /dev/null && [ "$(cksum < "$s")" = "$whole" ] && jq -e "(.lane.cases | keys) == [\"discount\"] and (.lane.runs | length) == 1" "$T/out/score-cross-repo.json" >/dev/null && [ -s "$T/out/score-cross-repo.md" ]'
+variant untagged '.tags = []'
+check "score --tag on a tag no case carries is refused, exit 2, and writes no file" \
+  '"${PY[@]}" score "$T/v-untagged" "$T/out" --tag library > /dev/null 2>&1; [ $? -eq 2 ] && [ ! -e "$T/out/score-library.json" ]'
 mkdir -p "$T/nograde" && cp -R "$T/out/runs" "$T/nograde/"
 check "a batch whose runs reached no graded verdict at all still scores, each arm at zero graded runs" \
   '"${PY[@]}" score "$T/cases" "$T/nograde" > /dev/null 2>&1 && grep -q "^| lane | 0 | – |" "$T/nograde/score.md"'

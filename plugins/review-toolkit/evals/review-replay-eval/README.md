@@ -19,7 +19,20 @@ per case:
   `base_branch`, `branch`, `issue`, `pr`, `pr_title`, `record` (the decision record's path at the head, or null),
   optional `plans_dir`, `control` (true for a healthy PR), `items` (the key: `id`, `weight` 1 or 3, `defect`; none on
   a control) and `accepted` (decisions the ticket or record accepted: `id`, `what`, and `source`, `ticket` or
-  `record`).
+  `record`). Three optional fields serve a review that reads installed source or sibling repos:
+  - `install`: an argv, such as `["npm", "ci", "--ignore-scripts"]`. The kit runs it in each lane-arm checkout after
+    the clone and before any session, so `node_modules` is on disk there. It detects no package manager. A plain or
+    blind arm runs no install. An install that exits non-zero records the run as `install-failed`, a void.
+  - `siblings`: a list of `{slug, store, default_branch, sha}`. `slug` is owner/repo, `store` a bare repo like the
+    case's own, and `sha` the sibling's commit as of the head date, which the author picks. In the lane arm the kit
+    makes a bare copy at `<work>/siblings/<owner>/<repo>.git` that holds only the default branch at that sha, and a
+    clone of it at `<work>/<repo>`, beside the checkout. The clone's origin is `https://github.com/<slug>`, read
+    through `url.<bare>.insteadOf`, so its fetches stay local.
+  - `tags`: a list drawn from `library` and `cross-repo`, for `score --tag` and `compare --tag`.
+
+  `check` refuses a top-level key outside this list, a sibling sha not held as `refs/keep/<sha>` in its store, and a
+  slug that is not an exact owner/repo token of `## Sources` in the head's `.claude/second-shift/qa-context.md`. An
+  HTTPS or SSH URL there counts as its owner/repo.
 - `ticket.md`: `# <title>`, a blank line, then the body as it read at the reviewed head. Today's tracker text can
   state the later fix.
 
@@ -44,8 +57,14 @@ per case:
   overrides it. Compare only runs made at the same effort.
 - The lane's `gh` is `./gh`, which answers from local files. The checkout's origin is a bare repo holding only the
   branch and the base.
-- After the run, each session's transcript is scanned for web tools, MCP tools, `gh api`, `curl`, `wget` and
-  `github.com`. A run with a hit is void and is not graded.
+- After the run, each session's transcript and each of its subagents' transcripts (`<sid>/subagents/*.jsonl`) are
+  scanned, under every `~/.claude*` and `$CLAUDE_CONFIG_DIR`. A hit is a web tool, an MCP tool, `gh api`, `curl`,
+  `wget`, `github.com` (except a served sibling's URL in a git command), or a path outside the run's work dir,
+  `plugins/dev-pipeline/tools` and `plugins/cache` under those config dirs. The paths are `file_path`, `path`,
+  `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` Bash token, resolved with realpath against
+  the session's cwd. A Bash token that starts with `~` or holds `$HOME` is outside. `/dev/*` and the session's own
+  `<sid>` dir are not. A session whose transcript is not found is a hit too. A run with a hit is void and is not
+  graded.
 
 ## Run, grade, score
 
@@ -78,12 +97,13 @@ findings judged wrong, findings that undo an accepted decision, and every blocke
 decision only the record accepts is counted apart for an arm that never sees the record (every arm but `lane`):
 compare "on accepted decisions" only between arms that see what accepted it. Wrong findings of
 the advisory pass (`test-quality`, `maintainability/convention`) are counted on their own. Read per-item counts and
-spreads, never one total.
+spreads, never one total. `score.json` records each case's tags. `score --tag <t>` scores only the cases tagged t
+into `score-<t>.md` and `score-<t>.json`, and leaves the whole-batch files as they are.
 
 ## Did a change lose?
 
 ```
-replay.py compare <old-out> <new-out> [--arm lane] [--alpha 0.05] [--trials 4000] [--seed 1]
+replay.py compare <old-out> <new-out> [--arm lane] [--alpha 0.05] [--trials 4000] [--seed 1] [--tag library|cross-repo]
 ```
 
 The ship rule. `old` is a fresh batch of today's arm and `new` a fresh batch of the change, run in the same session
@@ -96,10 +116,10 @@ A loss is any one of:
 3. Wrong findings plus findings on accepted decisions, per graded review, rise above their bar.
 4. The share of runs that reached a graded verdict, out of the runs the kit did not void, drops below its bar; or a
    case has fewer than 2 graded reviews in the new batch only, with at least 2 runs not void. A change that makes
-   reviews fail or time out loses here, even when the verdicts it does post score well. A void is the kit refusing a
-   read outside the replay, such as another repo's file or an installed library's source: a limit of the kit, so it is
-   counted and reported, never a loss. A change that reads such sources needs the kit to serve those reads before
-   this rule can judge it.
+   reviews fail or time out loses here, even when the verdicts it does post score well. A void is a failed install or
+   a read outside the replay, such as the operator's own checkout of another repo or a global `node_modules`: a limit
+   of the kit, so it is counted and reported, never a loss. The lane checkout's installed source and the served
+   sibling clones are inside the replay, so a read of them is no void.
 
 A case with fewer than 2 graded reviews in either batch is left out of 1 to 3, and the report names it. Each bar is the
 `alpha`/4 tail of what two batches of an unchanged arm show, drawn by resampling whole graded reviews case by case out
@@ -112,6 +132,14 @@ otherwise, 2 on batches of different case sets, on batches where no case has 2 g
 names, for these batches, the smallest drop of E it catches about half the time and the rise each count test needs.
 More runs narrow every bar. The bars do not cover grader drift: the two batches are graded in separate judge sessions,
 so grade both with the same `JUDGE_MODEL` and grader.
+
+`compare --tag <t>` reads the whole `score.json` of each out and judges only the cases tagged t, into
+`compare-<t>.md` and `compare-<t>.json`; the whole-batch files stay as they are. It runs the four loss tests on those
+cases and adds a gain test: a gain when E on them rises above the 5% upper tail of the same resampled null, whatever
+`--alpha` is. The gain is reported and does not change the exit code. It exits 2 on a `score.json` written before
+tags, on a tag no case carries, and when fewer than 2 tagged cases have 2 graded reviews in both batches; the report
+names the thin cases. A tagged case thin only in the new batch with at least 2 runs not void is still a loss, exit 1.
+A tagged subset is small, so its bars are wide.
 
 ## Calibrating the grader
 

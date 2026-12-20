@@ -5,9 +5,31 @@ set -uo pipefail
 [ "${1:-}" = --version ] && { echo "0.0.0 (fake)"; exit 0; }
 printf '%s\n' "$*" >> "${FAKE_LOG:?FAKE_LOG is not set}"
 p="$(cat)"
+sid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 has() { grep -qF -- "$1" <<<"$p"; }
-reply() { jq -n --arg r "$1" --arg s "$(uuidgen | tr '[:upper:]' '[:lower:]')" \
+reply() { jq -n --arg r "$1" --arg s "$sid" \
   '{type: "result", subtype: "success", result: $r, session_id: $s, total_cost_usd: 0.01, modelUsage: {"fake-model-1": {}}}'; }
+# A transcript line as Claude Code records one under <config>/projects/<cwd slug>/<sid>.jsonl: a top-level type and
+# cwd, and tool_use parts with name and input under message.content. $FAKE_NO_TRANSCRIPT writes none.
+tool() { jq -cn --arg cwd "$(pwd -P)" --arg n "$1" --argjson i "$2" \
+  '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", name: $n, input: $i}]}}'; }
+transcript() {
+  [ -z "${FAKE_NO_TRANSCRIPT:-}" ] || return 0
+  local d; d="${CLAUDE_CONFIG_DIR:?CLAUDE_CONFIG_DIR is not set}/projects/$(pwd -P | tr '/.' '--')"
+  mkdir -p "$d" && { tool Bash '{"command": "git status"}'; printf '%s\n' "$@"; } > "$d/$sid.jsonl"
+}
+reads=()
+if has "You run pass 2"; then
+  [ ! -d node_modules ] || pwd -P >> "$FAKE_LOG.node_modules"
+  if [ -d ../web ]; then
+    tools="$(cd "$(dirname "$0")/../../../../../plugins/dev-pipeline/tools" && pwd -P)"
+    reads=("$(tool Read '{"file_path": "node_modules/leftpad/index.js"}')"
+           "$(tool Read "$(jq -cn --arg f "$(pwd -P)/../web/README.md" '{file_path: $f}')")"
+           "$(tool Bash "$(jq -cn --arg c "bash $tools/verdict-check.sh --help" '{command: $c}')")"
+           "$(tool Bash '{"command": "git -C ../web ls-remote --symref https://github.com/acme/web HEAD"}')")
+  fi
+fi
+transcript ${reads[@]+"${reads[@]}"}
 defect='- [blocker] B1 src/cart.js:3 — A discount above the gross total makes the charge negative.
   Scenario: one item at 5 with discount 8 → amount -3.'
 if has "You grade code reviews"; then

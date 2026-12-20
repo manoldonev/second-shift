@@ -5,8 +5,8 @@ the verdicts blind against each case's key, and scores per item. Operator-run an
   REVIEWER_MODEL=<m> replay.py run <cases> <out> [--arms lane,plain,blind,<prompt.md>] [--runs 8] [--start 1]
                 [--only id,...] [--jobs 3] [--timeout 3600]
   JUDGE_MODEL=<m> replay.py grade <cases> <out>
-  replay.py score <cases> <out>
-  replay.py compare <old-out> <new-out> [--arm lane] [--alpha 0.05] [--trials 4000] [--seed 1]
+  replay.py score <cases> <out> [--tag library|cross-repo]
+  replay.py compare <old-out> <new-out> [--arm lane] [--alpha 0.05] [--trials 4000] [--seed 1] [--tag library|cross-repo]
   JUDGE_MODEL=<m> replay.py calibrate <cases> <grade-dir> <out>
   replay.py run-functions <file>
 """
@@ -19,6 +19,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -45,6 +46,16 @@ FLAGS_FROM, FLAGS_TO = 'DISALLOWED="AskUserQuestion', "SPAWN_COMMON=("
 GIT_ENV = {"GIT_AUTHOR_NAME": "replay", "GIT_AUTHOR_EMAIL": "replay@example.invalid",
            "GIT_COMMITTER_NAME": "replay", "GIT_COMMITTER_EMAIL": "replay@example.invalid"}
 VIOLATION_RE = re.compile(r'"name":\s*"(WebFetch|WebSearch|mcp__[^"]*)"|github\.com|\bgh api\b|\bcurl |\bwget ')
+CASE_KEYS = {"id", "store", "head", "base", "base_branch", "branch", "issue", "pr", "pr_title", "record", "plans_dir",
+             "control", "items", "accepted", "install", "siblings", "tags"}
+SIBLING_KEYS = ("slug", "store", "default_branch", "sha")
+TAGS = ("library", "cross-repo")
+SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+URL_RE = re.compile(r"^(?:[a-z+]+://(?:[^@/\s]+@)?[^/\s]+/|[^@/\s]+@[^:/\s]+:)([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/.*)?$")
+SOURCES_FILE = ".claude/second-shift/qa-context.md"
+PATH_KEYS = ("file_path", "path", "notebook_path")
+HOME_RE = re.compile(r"^~($|/|[A-Za-z_])|\$HOME\b|\$\{HOME\}")
+GAIN_TAIL = 0.05
 
 
 class KitError(Exception):
@@ -86,11 +97,68 @@ def case_problems(c: dict) -> list[str]:
     store = store_path(c)
     if not store.exists():
         out.append(f"{c.get('id')}: no store at {store}")
+    return out + new_field_problems(c)
+
+
+def new_field_problems(c: dict) -> list[str]:
+    cid, out = c.get("id", c["dir"]), []
+    out += [f"{cid}: unknown key {k}" for k in sorted(set(c) - CASE_KEYS - {"dir"})]
+    inst = c.get("install")
+    if inst is not None and not (isinstance(inst, list) and inst and all(isinstance(x, str) and x for x in inst)):
+        out.append(f"{cid}: install is an argv, a non-empty list of strings")
+    tags = c.get("tags", [])
+    if not isinstance(tags, list) or any(t not in TAGS for t in tags):
+        out.append(f"{cid}: tags are a list drawn from {', '.join(TAGS)}")
+    sibs = c.get("siblings", [])
+    if not isinstance(sibs, list):
+        return out + [f"{cid}: siblings is a list"]
+    sources = None
+    for s in sibs:
+        if not (isinstance(s, dict) and all(isinstance(s.get(k), str) and s[k] for k in SIBLING_KEYS) and SLUG_RE.match(s["slug"])):
+            out.append(f"{cid}: a sibling needs slug (owner/repo), store, default_branch and sha")
+            continue
+        st = sibling_store(c, s)
+        held = subprocess.run(["git", "-C", str(st), "rev-parse", "--verify", "-q", f"refs/keep/{s['sha']}^{{commit}}"],
+                              capture_output=True)
+        if held.returncode:
+            out.append(f"{cid}: sibling {s['slug']}: {st} holds no refs/keep/{s['sha']}")
+        if sources is None:
+            sources = head_sources(c)
+        if s["slug"] not in sources:
+            out.append(f"{cid}: sibling {s['slug']} is not an owner/repo of ## Sources in the head's {SOURCES_FILE}")
+    return out
+
+
+def head_sources(c: dict) -> set[str]:
+    r = subprocess.run(["git", "-C", str(store_path(c)), "show", f"{c.get('head')}:{SOURCES_FILE}"], capture_output=True, text=True)
+    return source_slugs(r.stdout) if r.returncode == 0 else set()
+
+
+def source_slugs(text: str) -> set[str]:
+    section, on = [], False
+    for line in text.splitlines():
+        if re.match(r"^##\s", line):
+            on = line.strip().lower() == "## sources"
+        elif on:
+            section.append(line)
+    out = set()
+    for tok in re.split(r"[\s()\[\]<>`'\"|,*]+", "\n".join(section)):
+        tok = tok.rstrip(".:;")
+        m = URL_RE.match(tok)
+        if m:
+            out.add(f"{m[1]}/{m[2]}")
+        elif SLUG_RE.match(tok):
+            out.add(tok.removesuffix(".git"))
     return out
 
 
 def store_path(c: dict) -> Path:
     p = Path(c["store"])
+    return p if p.is_absolute() else c["dir"] / p
+
+
+def sibling_store(c: dict, s: dict) -> Path:
+    p = Path(s["store"])
     return p if p.is_absolute() else c["dir"] / p
 
 
@@ -180,7 +248,40 @@ def build(c: dict, lane: bool, work: Path) -> dict:
         (co / record).write_text(STUB_RECORD)
         git(["add", "-f", record], co)
         git(["commit", "-q", "-m", "docs: add an empty decision record"], co, GIT_ENV)
+    if lane:
+        serve_siblings(c, work)
     return {"checkout": co, "record": record, "head": git(["rev-parse", "HEAD"], co)}
+
+
+def serve_siblings(c: dict, work: Path) -> None:
+    """Each sibling as the lane review finds one: a clone beside the checkout whose origin names the github repo, read
+    through insteadOf from a bare copy that holds only the default branch at the pinned sha."""
+    for s in c.get("siblings", []):
+        owner, repo = s["slug"].split("/")
+        bare, clone, url = work / "siblings" / owner / f"{repo}.git", work / repo, f"https://github.com/{s['slug']}"
+        bare.parent.mkdir(parents=True, exist_ok=True)
+        git(["init", "-q", "--bare", str(bare)], work)
+        git(["fetch", "-q", "--update-shallow", "--no-tags", str(sibling_store(c, s)),
+             f"refs/keep/{s['sha']}:refs/heads/{s['default_branch']}"], bare)
+        # init --bare points HEAD at master, so ls-remote --symref would name no branch
+        git(["symbolic-ref", "HEAD", f"refs/heads/{s['default_branch']}"], bare)
+        git(["clone", "-q", "--no-tags", str(bare), str(clone)], work)
+        git(["remote", "set-url", "origin", url], clone)
+        git(["config", f"url.{bare}.insteadOf", url], clone)
+
+
+def run_install(argv: list[str], co: Path, work: Path) -> str:
+    try:
+        r = subprocess.run(argv, cwd=co, text=True, capture_output=True)
+    except OSError as e:
+        (work / "install.log").write_text(str(e))
+        return f"the install did not start: {e}"
+    (work / "install.log").write_text(r.stdout + r.stderr)
+    return f"the install exited {r.returncode}; see {work / 'install.log'}" if r.returncode else ""
+
+
+def is_void(r: dict) -> bool:
+    return bool(r.get("violations")) or r.get("status") == "install-failed"
 
 
 def plans_dir(c: dict, co: Path) -> str:
@@ -228,10 +329,12 @@ def session_env(bindir: Path, ghdir: Path | None = None) -> dict:
     return env
 
 
-def results_of(work: Path) -> list[dict]:
+def results_of(work: Path, served: set[str] = frozenset()) -> list[dict]:
     out = []
     for f in sorted(work.rglob("*.json")):
         if f.parent.name in ("gh", "origin.git") or "checkout" in f.parts or "tree" in f.parts:
+            continue
+        if f.relative_to(work).parts[0] in {"siblings", *served}:
             continue
         try:
             j = json.loads(f.read_text())
@@ -242,24 +345,92 @@ def results_of(work: Path) -> list[dict]:
     return out
 
 
-def violations(session_ids: list[str]) -> list[str]:
+def config_dirs() -> list[Path]:
+    dirs = sorted(Path(p) for p in glob.glob(str(Path.home() / ".claude*")) if Path(p).is_dir())
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        dirs.append(Path(os.environ["CLAUDE_CONFIG_DIR"]))
+    return dirs
+
+
+def transcript_of(sid: str, dirs: list[Path]) -> Path | None:
+    for d in dirs:
+        hits = sorted(glob.glob(str(d / "projects" / "*" / f"{sid}.jsonl")))
+        if hits:
+            return Path(hits[0])
+    return None
+
+
+def bash_words(cmd: str) -> list[str]:
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    try:
+        words = list(lex)
+    except ValueError:
+        words = cmd.split()
+    return words + [w.split("=", 1)[1] for w in words if "=" in w]
+
+
+def named_paths(name: str, inp: dict) -> list[str]:
+    out = [inp[k] for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
+    if name == "Glob" and isinstance(inp.get("pattern"), str) and inp["pattern"].startswith("/"):
+        out.append(inp["pattern"])
+    if name == "Bash" and isinstance(inp.get("command"), str):
+        out += [w for w in bash_words(inp["command"]) if w.startswith("/") or ".." in Path(w).parts or HOME_RE.search(w)]
+    return out
+
+
+def outside(raw: str, cwd: str, roots: list[str]) -> bool:
+    if HOME_RE.search(raw):
+        return True
+    if raw == "/dev" or raw.startswith("/dev/"):
+        return False
+    p = os.path.realpath(os.path.join(cwd, raw))
+    return not any(p == r or p.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
+
+
+def without_served(cmd: str, slugs: list[str]) -> str:
+    if not slugs:
+        return cmd
+    url = re.compile(r"(?:https://|ssh://git@|git@)?github\.com[/:](?:%s)(?:\.git)?(?![\w.-])" % "|".join(map(re.escape, slugs)))
+    parts = re.split(r"(&&|\|\||[;|\n])", cmd)
+    return "".join(url.sub("", p) if p.split()[:1] == ["git"] else p for p in parts)
+
+
+def violations(session_ids: list[str], work: Path, slugs: list[str] = ()) -> list[str]:
+    """A session's reach past the replay: a web, MCP or network call, or a path outside the run's work dir, the
+    lane's tools and the plugin caches. A session whose transcript is not found is a hit too: unseen is not clean."""
+    dirs = config_dirs()
+    base = [os.path.realpath(work), os.path.realpath(REPO / "plugins/dev-pipeline/tools"),
+            *(os.path.realpath(d / "plugins" / "cache") for d in dirs)]
     out = []
     for sid in session_ids:
-        hits = glob.glob(str(Path.home() / ".claude*" / "projects" / "*" / f"{sid}.jsonl"))
-        if not hits:
+        t = transcript_of(sid, dirs)
+        if not t:
+            out.append(f"no transcript of session {sid} under {', '.join(map(str, dirs))}")
             continue
-        for line in Path(hits[0]).read_text(errors="replace").splitlines():
-            try:
-                ev = json.loads(line)
-            except ValueError:
-                continue
-            if ev.get("type") != "assistant":
-                continue
-            for part in (ev.get("message") or {}).get("content") or []:
-                if isinstance(part, dict) and part.get("type") == "tool_use":
-                    s = json.dumps({"name": part.get("name"), "input": part.get("input")})
-                    if VIOLATION_RE.search(s):
+        own = t.parent / sid
+        roots = [*base, os.path.realpath(own)]
+        for f in [t, *sorted(own.glob("subagents/*.jsonl"))]:
+            for line in f.read_text(errors="replace").splitlines():
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(ev, dict) or ev.get("type") != "assistant":
+                    continue
+                cwd = ev.get("cwd") or str(work)
+                for part in (ev.get("message") or {}).get("content") or []:
+                    if not (isinstance(part, dict) and part.get("type") == "tool_use"):
+                        continue
+                    name, inp = part.get("name"), part.get("input")
+                    s = json.dumps({"name": name, "input": inp})
+                    if not isinstance(inp, dict):
+                        out += [s[:300]] if VIOLATION_RE.search(s) else []
+                        continue
+                    seen = dict(inp, command=without_served(inp["command"], slugs)) if isinstance(inp.get("command"), str) else inp
+                    if VIOLATION_RE.search(json.dumps({"name": name, "input": seen})):
                         out.append(s[:300])
+                    out += [f"outside the replay: {p} ({name})"[:300] for p in named_paths(name, inp) if outside(p, cwd, roots)]
     return out
 
 
@@ -278,6 +449,14 @@ def review_one(c: dict, arm: str, k: int, root: Path, funcs: Path, bindir: Path,
         rec.update(status="build-failed", detail=str(e))
         (root / "runs" / f"{c['id']}-{name}-{k}.json").write_text(json.dumps(rec, indent=1))
         return rec
+    lane = name == "lane"
+    why = run_install(c["install"], b["checkout"], work) if lane and c.get("install") else ""
+    if why:
+        rec.update(status="install-failed", detail=why)
+        (root / "runs" / f"{c['id']}-{name}-{k}.json").write_text(json.dumps(rec, indent=1))
+        print(f"[replay] {c['id']} {name} {k}: install-failed ({why}), counted void", flush=True)
+        return rec
+    slugs = [s["slug"] for s in c.get("siblings", [])] if lane else []
     pd = plans_dir(c, b["checkout"])
     if name == "lane":
         ghdir = work / "gh"
@@ -304,12 +483,12 @@ def review_one(c: dict, arm: str, k: int, root: Path, funcs: Path, bindir: Path,
         v = out / "verdict.md"
         text = v.read_text() if r.returncode == 0 and v.exists() else None
         status = "posted" if text else f"miss: {(out / 'why').read_text().strip() if (out / 'why').exists() else r.returncode}"
-    results = results_of(work)
+    results = results_of(work, {s.split("/")[1] for s in slugs})
     sids = [j["session_id"] for j in results]
     rec.update(status="ok" if text and status.startswith("posted") else "no-verdict", detail=status, text=text,
                models=sorted({m for j in results for m in (j.get("modelUsage") or {})}),
                cost_usd=round(sum(j.get("total_cost_usd") or 0 for j in results), 4), sessions=sids,
-               wall_s=round(time.time() - t0), violations=violations(sids), work=str(work))
+               wall_s=round(time.time() - t0), violations=violations(sids, work, slugs), work=str(work))
     (root / "runs" / f"{c['id']}-{name}-{k}.json").write_text(json.dumps(rec, indent=1))
     print(f"[replay] {c['id']} {name} {k}: {rec['status']} ({status}) models={rec['models']} "
           f"cost={rec['cost_usd']} wall={rec['wall_s']}s violations={len(rec['violations'])}", flush=True)
@@ -468,9 +647,10 @@ def cmd_grade(a) -> int:
     recs = [json.loads(f.read_text()) for f in sorted((root / "runs").glob("*.json"))]
     rc = 0
     for cid, c in cases.items():
-        void = [f"{r['arm']}-{r['run']}" for r in recs if r["case"] == cid and r.get("violations")]
+        void = [f"{r['arm']}-{r['run']}" for r in recs if r["case"] == cid and is_void(r)]
         if void:
-            print(f"[grade] {cid}: void, not graded (a session reached outside the replay): {', '.join(void)}", flush=True)
+            print(f"[grade] {cid}: void, not graded (a session reached outside the replay, or the install failed): "
+                  f"{', '.join(void)}", flush=True)
         mine = [r for r in recs if r["case"] == cid and r["status"] == "ok" and not r.get("violations")]
         if not mine:
             continue
@@ -547,7 +727,7 @@ def tally(cases: dict, graded: list[tuple[dict, dict]], attempted: dict | None =
             a["against"][k] += n
         a["verdicts"].append(v)
     for name, a in arms.items():
-        a["cases"] = {cid: {"control": bool(c.get("control")), "items": len(c.get("items", [])),
+        a["cases"] = {cid: {"control": bool(c.get("control")), "items": len(c.get("items", [])), "tags": list(c.get("tags", [])),
                             "attempted": (attempted or {}).get((name, cid), [0, 0])[0],
                             "void": (attempted or {}).get((name, cid), [0, 0])[1]} for cid, c in cases.items()}
         scores = [r["score"] for r in a["runs"].values()]
@@ -581,22 +761,29 @@ def report(cases: dict, arms: dict) -> str:
 
 def cmd_score(a) -> int:
     cases = {c["id"]: c for c in load_cases(Path(a.cases))}
+    if a.tag:
+        cases = {cid: c for cid, c in cases.items() if a.tag in c.get("tags", [])}
+        if not cases:
+            raise KitError(f"no case carries the tag {a.tag}")
     root = Path(a.out).resolve()
     graded = []
     for gdir in sorted((root / "grades").glob("*")):
         mapping = json.loads((gdir / "mapping.json").read_text())
         grades = json.loads((gdir / "grades.json").read_text())
-        graded += [(m, grades[bid]) for bid, m in mapping.items() if isinstance(grades.get(bid), dict)]
+        graded += [(m, grades[bid]) for bid, m in mapping.items() if isinstance(grades.get(bid), dict) and m["id"] in cases]
     attempted: dict = {}
     for f in sorted((root / "runs").glob("*.json")):
         r = json.loads(f.read_text())
+        if r["case"] not in cases:
+            continue
         n = attempted.setdefault((r["arm"], r["case"]), [0, 0])
         n[0] += 1
-        n[1] += bool(r.get("violations"))
+        n[1] += is_void(r)
     arms = tally(cases, graded, attempted)
-    (root / "score.json").write_text(json.dumps(arms, indent=1))
+    suffix = f"-{a.tag}" if a.tag else ""
+    (root / f"score{suffix}.json").write_text(json.dumps(arms, indent=1))
     text = report(cases, arms)
-    (root / "score.md").write_text(text)
+    (root / f"score{suffix}.md").write_text(text)
     print(text, end="")
     return 0
 
@@ -616,6 +803,13 @@ def batch_arm(out: Path, arm: str) -> dict:
     if "verdicts" not in arms[arm] or "cases" not in arms[arm]:
         raise KitError(f"{f} predates per-verdict scores: run score on {out} again")
     return arms[arm]
+
+
+def tagged(a: dict, tag: str, out: Path) -> dict:
+    if any("tags" not in c for c in a["cases"].values()):
+        raise KitError(f"{out / 'score.json'} predates case tags: run score on {out} again")
+    keep = {cid for cid, c in a["cases"].items() if tag in c["tags"]}
+    return {**a, "cases": {cid: a["cases"][cid] for cid in keep}, "verdicts": [v for v in a["verdicts"] if v["case"] in keep]}
 
 
 def by_case(a: dict) -> dict[str, list[dict]]:
@@ -639,7 +833,7 @@ def upper_tail(xs: list[float], q: float) -> float:
     return xs[min(len(xs) - 1, int((1 - q) * len(xs)))]
 
 
-def compare(old: dict, new: dict, alpha: float, trials: int, seed: int) -> dict:
+def compare(old: dict, new: dict, alpha: float, trials: int, seed: int, tag: str = "") -> dict:
     """Every bar comes from resampling whole graded verdicts, case by case, out of both batches pooled, so items that
     move together in one review and findings that come in clumps keep their spread. Nothing about a review is assumed
     independent or Poisson."""
@@ -650,7 +844,11 @@ def compare(old: dict, new: dict, alpha: float, trials: int, seed: int) -> dict:
     thin_old = sorted(c for c in ov if len(ov[c]) < 2)
     thin_new = sorted(c for c in nv if len(nv[c]) < 2)
     keep = sorted(c for c in ov if c not in thin_old and c not in thin_new)
-    if not keep and not [c for c in set(thin_new) - set(thin_old) if new["cases"][c]["attempted"] - new["cases"][c]["void"] >= 2]:
+    fails = [c for c in set(thin_new) - set(thin_old) if new["cases"][c]["attempted"] - new["cases"][c]["void"] >= 2]
+    if tag and len(keep) < 2 and not fails:
+        raise KitError(f"fewer than 2 cases tagged {tag} have 2 graded reviews in both batches; thin: "
+                       f"{', '.join(sorted(set(thin_old) | set(thin_new))) or 'none'}")
+    if not keep and not fails:
         raise KitError("no case has 2 graded reviews in both batches: there is nothing to compare")
     rng = random.Random(seed)
     q = alpha / (len(COUNTS) + 2)
@@ -675,6 +873,11 @@ def compare(old: dict, new: dict, alpha: float, trials: int, seed: int) -> dict:
     tests = [{"name": "E, summed case means", "old": e_old, "new": e_old + obs[0], "diff": obs[0],
               "bar": lower_tail([t[0] for t in null], q)}]
     tests[0]["loss"] = tests[0]["diff"] < tests[0]["bar"]
+    gain = None
+    if tag:
+        gain = {"name": f"E gain on the cases tagged {tag}", "old": e_old, "new": e_old + obs[0], "diff": obs[0],
+                "bar": upper_tail([t[0] for t in null], GAIN_TAIL)}
+        gain["gain"] = gain["diff"] > gain["bar"]
     go, gn = sum(len(ov[c]) for c in keep), sum(len(nv[c]) for c in keep)
     for i, (name, keys) in enumerate(COUNTS, 1):
         o = sum(count_of(v, keys) for c in keep for v in ov[c])
@@ -683,8 +886,9 @@ def compare(old: dict, new: dict, alpha: float, trials: int, seed: int) -> dict:
         tests.append({"name": name + " per graded review", "old": o / go if go else 0.0, "new": n / gn if gn else 0.0,
                       "diff": obs[i], "bar": bar, "loss": obs[i] > bar, "totals": [o, n]})
     # Coverage: the share of the runs the kit did not void that reached a graded verdict. A change that makes reviews
-    # fail or time out loses there, even when the verdicts it does post score well. A void is the kit refusing a read
-    # outside the replay, such as another repo or installed source: a limit of the kit, reported but not a loss.
+    # fail or time out loses there, even when the verdicts it does post score well. A void is a failed install or a
+    # read outside the replay, such as the operator's own checkout or a global install; the lane checkout's installed
+    # source and the served sibling clones are inside it. A void is a limit of the kit, reported but not a loss.
     live = lambda a, c: a["cases"][c]["attempted"] - a["cases"][c]["void"]
     ao = sum(live(old, c) for c in ov) or sum(map(len, ov.values()))
     an = sum(live(new, c) for c in nv) or sum(map(len, nv.values()))
@@ -702,13 +906,14 @@ def compare(old: dict, new: dict, alpha: float, trials: int, seed: int) -> dict:
     void = [sum(c["void"] for c in old["cases"].values()), sum(c["void"] for c in new["cases"].values())]
     return {"alpha": alpha, "trials": trials, "seed": seed, "thin_old": thin_old, "thin_new": thin_new,
             "thin_failed": failed_thin, "void": void, "graded": graded,
-            "tests": tests, "loss": any(t["loss"] for t in tests)}
+            "tests": tests, "loss": any(t["loss"] for t in tests), "tag": tag or None, "gain": gain}
 
 
 def compare_report(res: dict, arm: str) -> str:
     k = len(res["tests"])
+    on = f", the cases tagged {res['tag']}" if res.get("tag") else ""
     lines = ["# Replay compare", "",
-             f"Arm {arm}. Each of the {k} bars is the {100 * res['alpha'] / k:.2g}% tail of what two batches of an unchanged "
+             f"Arm {arm}{on}. Each of the {k} bars is the {100 * res['alpha'] / k:.2g}% tail of what two batches of an unchanged "
              f"arm show, from resampling whole graded reviews case by case out of both batches pooled ({res['trials']} "
              f"trials, seed {res['seed']}): an unchanged arm reads as a loss at most about {100 * res['alpha']:.2g}% of the "
              "time.", "", "| Test | old | new | Loss if | Result |", "| --- | --- | --- | --- | --- |"]
@@ -724,6 +929,11 @@ def compare_report(res: dict, arm: str) -> str:
         if t["name"].startswith("Share"):
             old, new = f"{t['totals'][0][0]}/{t['totals'][0][1]}", f"{t['totals'][1][0]}/{t['totals'][1][1]}"
         lines.append(f"| {t['name']} | {old} | {new} | {cond} | {t['diff']:+.2f}, {'LOSS' if t['loss'] else 'pass'} |")
+    g = res.get("gain")
+    if g:
+        lines += ["", f"Gain test: {g['name']}, new − old {g['diff']:+.2f} against {g['bar']:.2f}, the "
+                  f"{100 * GAIN_TAIL:.0f}% upper tail of the same resampled null whatever the alpha: "
+                  f"{'GAIN' if g['gain'] else 'no gain'}. Reported only: it does not change the exit code."]
     e = res["tests"][0]
     share = f", {100 * -e['bar'] / e['old']:.0f}% of old E" if e["old"] else ""
     lines += ["", f"Detectable: E catches a real drop about half the time only when it exceeds {-e['bar']:.2f}{share}; "
@@ -732,20 +942,24 @@ def compare_report(res: dict, arm: str) -> str:
               "", "Graded reviews per case, old/new: " + ", ".join(f"{c} {o}/{n}" for c, (o, n) in sorted(res["graded"].items())) + ".",
               f"Thin (fewer than 2 graded reviews), left out of E and the counts: old {', '.join(res['thin_old']) or 'none'}; "
               f"new {', '.join(res['thin_new']) or 'none'}.",
-              f"Void runs (the kit refused a read outside the replay), old/new: {res['void'][0]}/{res['void'][1]}. Not a "
-              "loss: they are left out of the share of runs graded. A change that reads another repo or installed source "
-              "needs the kit to serve those reads before this rule can judge it.", "", "Result: " + ("LOSS." if res["loss"] else "no loss.")]
+              f"Void runs (a failed install, or a read outside the replay), old/new: {res['void'][0]}/{res['void'][1]}. Not a "
+              "loss: they are left out of the share of runs graded. The lane checkout's installed source and the served "
+              "sibling clones are inside the replay.", "", "Result: " + ("LOSS." if res["loss"] else "no loss.")]
     return "\n".join(lines) + "\n"
 
 
 def cmd_compare(a) -> int:
-    old = batch_arm(Path(a.old).resolve(), a.arm)
-    new = batch_arm(Path(a.new).resolve(), a.arm)
-    res = compare(old, new, a.alpha, a.trials, a.seed)
+    od, nd = Path(a.old).resolve(), Path(a.new).resolve()
+    old, new = batch_arm(od, a.arm), batch_arm(nd, a.arm)
+    if a.tag:
+        old, new = tagged(old, a.tag, od), tagged(new, a.tag, nd)
+        if not old["cases"] and not new["cases"]:
+            raise KitError(f"no case carries the tag {a.tag}")
+    res = compare(old, new, a.alpha, a.trials, a.seed, a.tag)
     text = compare_report(res, a.arm)
-    out = Path(a.new).resolve()
-    (out / "compare.json").write_text(json.dumps(res, indent=1))
-    (out / "compare.md").write_text(text)
+    suffix = f"-{a.tag}" if a.tag else ""
+    (nd / f"compare{suffix}.json").write_text(json.dumps(res, indent=1))
+    (nd / f"compare{suffix}.md").write_text(text)
     print(text, end="")
     return 1 if res["loss"] else 0
 
@@ -837,11 +1051,11 @@ def main() -> int:
     p.add_argument("--start", type=int, default=1); p.add_argument("--only", default="")
     p.add_argument("--jobs", type=int, default=3); p.add_argument("--timeout", type=int, default=3600)
     p = sub.add_parser("grade"); p.add_argument("cases"); p.add_argument("out")
-    p = sub.add_parser("score"); p.add_argument("cases"); p.add_argument("out")
+    p = sub.add_parser("score"); p.add_argument("cases"); p.add_argument("out"); p.add_argument("--tag", choices=TAGS, default="")
     p = sub.add_parser("calibrate"); p.add_argument("cases"); p.add_argument("grade_dir"); p.add_argument("out")
     p = sub.add_parser("compare"); p.add_argument("old"); p.add_argument("new"); p.add_argument("--arm", default="lane")
     p.add_argument("--alpha", type=float, default=0.05); p.add_argument("--trials", type=int, default=4000)
-    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--seed", type=int, default=1); p.add_argument("--tag", choices=TAGS, default="")
     p = sub.add_parser("run-functions"); p.add_argument("file")
     a = ap.parse_args()
     try:

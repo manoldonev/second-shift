@@ -37,6 +37,7 @@ Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a 
 | D-21 | Where `--tag` output goes | `score --tag t` writes `score-t.md` and `score-t.json`. `compare --tag t` writes `compare-t.md` and `compare-t.json`. The whole-batch files are never overwritten. `compare --tag` reads the whole `score.json` and filters by tags. | user-answered | intent |
 | D-22 | The gain test's tail under a non-default `--alpha` | Fixed at 5%, whatever `--alpha` is. `--alpha` stays the loss tests' knob. | user-answered | intent |
 | D-23 | How `check` matches a slug in `## Sources` | Exact owner/repo tokens. Every owner/repo token in the section counts, and an HTTPS or SSH URL reduces to owner/repo, with or without `.git`. A substring does not match. | user-answered | intent |
+| D-24 | `score --tag` on a tag no case carries | `score --tag t` exits 2 and writes no file when no case carries t, as `compare --tag` does. Added in build: D-16 names this refusal for `compare` only, and an empty `score-t.*` would read as a scored subset. | user-delegated | intent |
 
 Options weighed:
 
@@ -61,6 +62,7 @@ Options weighed:
 - D-21: (a) tag-suffixed files — whole-batch files never overwritten; (b) the same file names — a tagged read changes what the next untagged compare reads. The operator chose (a) because the end read runs both compares on the same outs.
 - D-22: (a) fixed 5% — matches #1458's seat rule; (b) follows `--alpha` — one knob, the seat bar can move off 5%. The operator chose (a) because #1458 states about 5%.
 - D-23: (a) exact owner/repo tokens — a few lines of parsing; (b) substring — acme/web passes for acme/web-admin. The operator chose (a) because a substring match admits the wrong repo.
+- D-24: (a) exit 2 with no file — matches `compare --tag` and the kit's other refusals; (b) write empty `score-t.*` and exit 0 — a typo'd or unused tag reads as a scored subset with zero runs. The build chose (a) because it matches the refusal D-16 states for `compare`.
 
 ## Open Regions
 
