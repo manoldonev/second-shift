@@ -224,6 +224,11 @@ else check "follow-stable adds no pin WARN" 0; fi
 scenario pinned-warn      plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "WARN  this repo is pinned to v9.9.0"
 # Auto-update on a release tag changes nothing: the tag never moves, so it is still a pin.
 scenario tag-auto-warn    plugin-list-green.json   settings-tag-auto.json  marketplace-list-pinned.json  0 "WARN  this repo is pinned to v9.9.0"
+# A committed plugin list creates project-scope records; settings that list none add no WARN.
+scenario listed-warn      plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "enables dev-pipeline@second-shift, review-toolkit@second-shift"
+scenario unlisted-quiet   plugin-list-behind.json  settings-follow-stable.json marketplace-list-pinned.json 0 "settings ref == lockfile ref (stable)" lock-follow-stable.json
+if grep -qF "steers installs to project scope" <<< "$LAST_OUT"; then check "settings that list no plugin add no listed WARN" 1
+else check "settings that list no plugin add no listed WARN" 0; fi
 # WARN-only scenarios (exit stays 0): shadow skill + opt-out.
 # Extra files are pre-created under $TMP/<label> BEFORE the scenario call
 # (scenario's mkdir -p tolerates the existing tree). The shadow uses the REAL

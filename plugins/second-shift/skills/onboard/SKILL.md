@@ -380,26 +380,25 @@ with `dev-pipeline@second-shift`, then `review-toolkit@second-shift`.
 Non-zero → fix the config (asking the human only if the fix needs a decision), re-run.
 Loop until `config-lint: OK`.
 
-## Step 6 — Settings: marketplace pin + blessed bundle
+## Step 6 — Settings: the marketplace entry, no plugin list
 Target state in `.claude/settings.json` (MERGE — never clobber unrelated keys):
     "extraKnownMarketplaces": { "second-shift": { "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "<ref>" } } }
-    "enabledPlugins": { "dev-pipeline@second-shift": true, "review-toolkit@second-shift": true,
-                        "intake-toolkit@second-shift": true, "audit-toolkit@second-shift": true,
-                        "second-shift@second-shift": true }
-    (+ "design-toolkit@second-shift": true when accepted)
-If the existing file already sets a bundle plugin to `false`, flag it on the review screen: the
-merge below writes `true` over it, and an opt-out is the repo's call.
+The committed settings never list the plugins: a `true` entry under `enabledPlugins` whose key
+ends in `@second-shift` steers each collaborator to a project-scope install, and second-shift
+installs at user scope instead (Step 8). On a RE-onboard, remove those `true`
+entries and say so on the review screen; keep a `false` entry, which is the repo's opt-out.
+The lockfile, not the settings, names the plugins each machine installs.
 In following mode the entry carries `"autoUpdate": true` beside `"source"`, and an existing
 following entry is kept unchanged.
 Mechanics: read the existing file (or start from `{}`), apply
-    jq --arg ref "<ref>" '.extraKnownMarketplaces = ((.extraKnownMarketplaces // {}) + {...}) | .enabledPlugins = ((.enabledPlugins // {}) + {...})'
+    jq --arg ref "<ref>" '.extraKnownMarketplaces = ((.extraKnownMarketplaces // {}) + {...}) | if .enabledPlugins then .enabledPlugins |= with_entries(select(((.key | endswith("@second-shift")) and .value == true) | not)) | (if .enabledPlugins == {} then del(.enabledPlugins) else . end) else . end'
 and WRITE the result back with the file-editing tool. If the write is blocked or denied:
 write the full merged document to `.claude/settings.json.second-shift-proposed` instead and
 print: "Live settings write was blocked. Review and apply:
 `mv .claude/settings.json.second-shift-proposed .claude/settings.json` (or merge by hand if
 you had local content), then restart the session."
-(Installing a plugin via the CLI writes ONLY `enabledPlugins` — never the marketplace pin —
-so this settings block is what protects teammates; it is load-bearing, not convenience.)
+(Installing a plugin via the CLI never writes the marketplace pin, so this settings block is
+what puts teammates on `<ref>`; it is load-bearing, not convenience.)
 
 ## Step 7 — Emit `.claude/second-shift.lock.json`
 Exactly this shape (the contract /second-shift:doctor and the SessionStart presence check read):
@@ -459,23 +458,21 @@ review screen for deletion: they read a verdict record the lane no longer writes
    "Your user-level marketplace registration is ref-less and shadows the project pin ON
    THIS MACHINE ONLY — teammates are protected by the project ref. `/second-shift:doctor`
    tracks this."
-2. Print the install commands for whatever the bundle needs that `claude plugin list --json`
-   shows as not installed at this project:
-   `claude plugin install <p>@second-shift --scope project` (one per missing plugin).
+2. Print the install commands, at user scope, for whatever the bundle needs that
+   `claude plugin list --json` shows as not installed at this project: first
+   `claude plugin marketplace add manoldonev/second-shift@<ref>` when the marketplace is not
+   registered (`manoldonev/second-shift` when a following entry has no ref), then
+   `claude plugin install <p>@second-shift` (one per missing plugin). Never `--scope project`.
    First run `bash "${CLAUDE_PLUGIN_ROOT}/skills/doctor/tools/scope-shadows.sh"` — for any
    plugin it reports `user-served` or `shadowed`, print
-   `<p>: served at user scope (<version>) — no project install needed` **instead of** that
-   plugin's install line. A user-scope record already satisfies the lockfile, so the install
-   would only mint a per-repo record that then rots behind it. Say it rather than skipping
+   `<p>: served at user scope (<version>) — already installed` **instead of** that
+   plugin's install line. Say it rather than skipping
    silently: a silent skip is indistinguishable from "nothing was missing".
 
    The same run reports `other-marketplace<TAB>second-shift<TAB><marketplace><TAB><scope>` for
    each `second-shift` record installed from another marketplace, such as the plugin directory's
    `second-shift@claude-plugins-official`. When it reports one:
-   - If `second-shift@second-shift` is missing, print its install at user scope, as the README's
-     hand setup does, **instead of** its `--scope project` line:
-     `claude plugin marketplace add manoldonev/second-shift`, then
-     `claude plugin install second-shift@second-shift`. The other plugins keep `--scope project`.
+   - If `second-shift@second-shift` is missing, its user-scope install line comes first.
    - After the `second-shift` line (its install, or its "served at user scope" line), print one
      `claude plugin uninstall second-shift@<marketplace> --scope <scope>` per row, saying why:
      the marketplace copy is the one the lockfile pins, and the other copy updates outside that
@@ -484,9 +481,8 @@ review screen for deletion: they read a verdict record the lane no longer writes
 3. Print the paste-ready CONTRIBUTING snippet:
        ## second-shift toolkit
        This repo uses the second-shift plugins (see .claude/second-shift.lock.json for
-       pinned versions). On first open, Claude Code will prompt you to trust the workspace
-       and install the marketplace + plugins — accept the prompts. If you skipped them:
-       `claude plugin install dev-pipeline@second-shift --scope project` (repeat per plugin).
+       the plugin list). On first open, trust the workspace, then install each plugin at
+       user scope: `claude plugin install dev-pipeline@second-shift` (repeat per plugin).
        Health check: `/second-shift:doctor`.
 4. State the restart verdict plainly: "Restart this Claude Code session after installing
    plugins — component registration happens at session start."

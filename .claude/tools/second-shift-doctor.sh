@@ -23,7 +23,7 @@ $(jq -r '.plugins | to_entries[] | "\(.key)\t\(.value)"' "$LOCK" 2>/dev/null)
 EOF
 if [ -n "$missing" ]; then
   echo "second-shift: you're missing your accelerators —$missing not installed at the pinned version(s)."
-  echo "second-shift: fix: claude plugin install <plugin>@second-shift --scope project  (then restart the session)"
+  echo "second-shift: fix: claude plugin install <plugin>@second-shift  (user scope; then restart the session)"
   echo "second-shift: full diagnosis: /second-shift:doctor"
 fi
 # The branch namespace is the one personal setting: the committed tracker.branchPrefix is the team's,
