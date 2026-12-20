@@ -254,6 +254,8 @@ BASE_CFG="$(cfg .baseBranch)"   # the branch the lane forks from and targets; un
 RENDER_CMD="$(cfg .design.liveRender.command)"; SMOKE_CMD="$(cfg .design.liveRender.smokeCommand)"       # C24 C25
 READY_URL="$(cfg .design.liveRender.readyProbe)"; DESIGN_PROVIDER="$(cfg .design.provider)"              # C26 C23
 SERVERS="$([ -n "$CONFIG" ] && jq -c '.design.liveRender.servers[]? | objects' <<<"$CONFIG_JSON" 2>/dev/null)"   # one entry a line
+STORAGE_STATE="$(cfg .design.liveRender.storageState)"
+case "$STORAGE_STATE" in ""|/*) : ;; *) STORAGE_STATE="$MAIN_ROOT/$STORAGE_STATE" ;; esac
 L_QUEUE="$(cfg .tracker.labels.queue)"; L_QUEUE="${L_QUEUE:-ready-for-dev}"                              # C8
 L_CLAIMED="$(cfg .tracker.labels.claimed)"; L_CLAIMED="${L_CLAIMED:-in-progress}"                        # C9
 if [ -n "$CONFIG" ] && [ "$(jq -r '.tracker.labels.blockers | type' <<<"$CONFIG_JSON" 2>/dev/null)" = array ]; then L_BLOCKERS="$(jq -r '.tracker.labels.blockers | join("\n")' <<<"$CONFIG_JSON")"   # C10: [] means none
@@ -2444,8 +2446,10 @@ spawn() { # spawn <role> <model> <id> <allowlist> <max-turns> <prompt-file> -> r
   fi
   # no --strict-mcp-config: the Figma servers the review loads from its other scopes still load
   if [ "$1" = review ] && [ -n "$SCRATCH" ] && browser_armed; then
-    jq -n --arg n "$LANE_BROWSER" --arg p "$LANE_BROWSER_PKG" --arg o "$SCRATCH" \
-      '{mcpServers: {($n): {command: "npx", args: ["-y", $p, "--headless", "--isolated", "--output-dir", $o]}}}' > "$SCRATCH/$LANE_BROWSER.mcp.json" \
+    local ss="$STORAGE_STATE"
+    if [ -n "$ss" ] && [ ! -f "$ss" ]; then say "design.liveRender.storageState: $ss is missing — the review's browser starts without a stored login"; ss=""; fi
+    jq -n --arg n "$LANE_BROWSER" --arg p "$LANE_BROWSER_PKG" --arg o "$SCRATCH" --arg ss "$ss" \
+      '{mcpServers: {($n): {command: "npx", args: (["-y", $p, "--headless", "--isolated", "--output-dir", $o] + (if $ss == "" then [] else ["--storage-state", $ss] end))}}}' > "$SCRATCH/$LANE_BROWSER.mcp.json" \
       || terminal env-scratch-dir "cannot write the review's browser MCP config into $SCRATCH"
     extra+=(--mcp-config "$SCRATCH/$LANE_BROWSER.mcp.json")
   fi

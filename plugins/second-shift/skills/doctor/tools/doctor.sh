@@ -528,6 +528,11 @@ else
     [[ -n "$et" && -f "$MAIN_ROOT/$et" ]] && continue
     warn "config: design.liveRender.servers \"$sname\": its envFile $ef is missing on this machine, and there is no envTemplate${et:+ at $et} to copy — /dev-pipeline:run refuses a ticket with design frames as env-not-ready until it exists. Fix: create $MAIN_ROOT/$ef"
   done < <(jq -r '.design.liveRender.servers[]? | objects | [(.name // "" | tostring), (.envFile // "" | tostring), (.envTemplate // "" | tostring)] | @tsv' "$CONF" 2>/dev/null)
+  ss="$(jq -r '.design.liveRender.storageState? // "" | strings' "$CONF" 2>/dev/null)"
+  case "$ss" in ""|/*) ss_path="$ss" ;; *) ss_path="$MAIN_ROOT/$ss" ;; esac
+  if [[ -n "$ss" && ! -f "$ss_path" ]]; then
+    warn "config: design.liveRender.storageState: the file $ss_path is missing on this machine — the review's headless browser runs without a stored login until it exists. Fix: let the render harness write its storage-state file there"
+  fi
 
   DP_PATH="$(jq -r --arg id "dev-pipeline@$MKT" --arg root "$ROOT" \
     "$RESOLVE_RECORD | .installPath // empty" <<< "$PLUGLIST")"

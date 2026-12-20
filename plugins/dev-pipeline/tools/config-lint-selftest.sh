@@ -250,6 +250,8 @@ expect_no_violation invalid-liverender-servers.json "design.liveRender.servers[2
 expect_violation invalid-liverender-servers.json "design.liveRender.servers[1].start: takes {envFile}, which needs envFile"
 expect_violation invalid-liverender-servers.json "design.liveRender.servers[2].name: required, a non-empty string"
 expect_no_violation invalid-liverender-servers.json "design.liveRender: unknown keys"
+expect_violation invalid-liverender-storage-state.json "design.liveRender.storageState: must be string"
+expect_no_violation invalid-liverender-storage-state.json "design.liveRender: unknown keys"
 
 # --- a setup lane with no command is refused by the scheduler's preflight; lint must refuse it too.
 expect_violation invalid-lane-no-commands.json      "commands.host.lanes[0].commands: required"

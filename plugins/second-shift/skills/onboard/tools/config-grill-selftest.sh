@@ -266,7 +266,7 @@ cfg "$R6/design-bare.json" <<EOF
 { $STD_HEAD, "commands": {"app":{}}, "design": {"provider": "figma"} }
 EOF
 run_grill "$R6" "$R6/design-bare.json"
-expect_finding "t4 design.provider set + liveRender absent" T4.design-liverender "figma" "smokeCommand"
+expect_finding "t4 design.provider set + liveRender absent" T4.design-liverender "figma" "smokeCommand" "storageState?"
 cfg "$R6/design-armed.json" <<EOF
 { $STD_HEAD, "commands": {"app":{}},
   "design": {"provider": "figma", "liveRender": {"command": "yarn render:verify --route {route} --out {out}"}} }
