@@ -685,13 +685,6 @@ def cmd_run(a) -> int:
     lane_effort()
     if not os.environ.get("REPLAY_EFFORT"):
         raise KitError("no effort is set: set REPLAY_EFFORT, or effortLevel in the user settings")
-    arms = [load_arm(x) for x in a.arms.split(",")]
-    names = [arm["name"] for arm in arms]
-    # lower-cased, as a case-insensitive file system sees the run files the names go into
-    twins = sorted({n for n in names if [x.lower() for x in names].count(n.lower()) > 1})
-    if twins:
-        raise KitError(f"two arms share the name {twins[0]}: an arm's name is its file's stem, and its runs are filed under it")
-    run_sh, run_sh_text = lane_source(a.lane_at)
     root = Path(a.out).resolve()
     (root / "runs").mkdir(parents=True, exist_ok=True)
     seen = out_exposure(root)
@@ -699,6 +692,13 @@ def cmd_run(a) -> int:
         print(f"[replay] {root}: {seen}. A session reads up from its cwd, as the lane's blind sessions under $TMPDIR "
               "never do: use an out dir outside any repo, such as one under $TMPDIR", file=sys.stderr)
         return 2
+    arms = [load_arm(x) for x in a.arms.split(",")]
+    names = [arm["name"] for arm in arms]
+    # lower-cased, as a case-insensitive file system sees the run files the names go into
+    twins = sorted({n for n in names if [x.lower() for x in names].count(n.lower()) > 1})
+    if twins:
+        raise KitError(f"two arms share the name {twins[0]}: an arm's name is its file's stem, and its runs are filed under it")
+    run_sh, run_sh_text = lane_source(a.lane_at)
     funcs = write_functions(root / "run-functions.sh", run_sh_text)
     bindir = install_gh(root / "bin")
     a.lane_repo = REPO
