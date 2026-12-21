@@ -12,7 +12,8 @@
 - [ ] 2.1 Test that the round-3 prompt names a set that holds the lines changed since the first verdict and since the last one, that rounds 1 and 2 carry no such block, and that the join's changed set holds only the lines changed since the last verdict (plugins/dev-pipeline/skills/run/run-later-round-selftest.sh) [AC-2]
 - [ ] 2.2 Test that a relaunch takes the first body of the oldest usable launch by round, attempt and retry, skips each unusable launch and body, and logs the launch and the head (plugins/dev-pipeline/skills/run/run-later-round-selftest.sh) [AC-3]
 - [ ] 2.3 Test that run.sh passes `--demoted` at round 3 and not at round 2: the same draft and blind findings join as an approve at round 3 and as a needs-work at round 2 (plugins/dev-pipeline/skills/run/run-later-round-selftest.sh) [AC-4]
-- [ ] 2.4 Read the first verdict, write the wider set, reword the round-3 block and pass the flag (plugins/dev-pipeline/skills/run/run.sh)
+- [ ] 2.4 Unchecked by the record: test only that the round-3 prompt carries the demotion block, with the tag and the round in its note form, and that the prompts of rounds 1 and 2 do not. No test shows that the review session follows the block, or that the findings it excludes still gate. The post-merge check reads that on the next prose lane PR that reaches round 3 (plugins/dev-pipeline/skills/run/run-later-round-selftest.sh) [AC-1] [AC-7]
+- [ ] 2.5 Read the first verdict, write the wider set, reword the round-3 block and pass the flag (plugins/dev-pipeline/skills/run/run.sh)
 
 ## 3. Docs
 
