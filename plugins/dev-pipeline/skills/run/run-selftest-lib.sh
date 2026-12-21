@@ -155,7 +155,7 @@ if [ -n "${PLAIN_SESSION:-}" ]; then
     plain-blocker-new)   r=$'verdict: needs-work\n## Findings\n- [blocker] B1 src/other.ts:20 — a defect only plain saw\n  Scenario: an empty list → a crash' ;;
     plain-note-new)      r=$'verdict: needs-work\n## Findings\n- [note] N1 src/other.ts:30 — a convention break only plain saw\n  Fix: follow the convention' ;;
     plain-markdown)      r=$'verdict: needs-work\n## Findings\n- [blocker] B1 docs/c.md:1 — the step names no owner\n- [note] N1 docs/c.md:2 — the owner is unclear\n- [note] N2 docs/r.md:1 — a word is repeated' ;;
-    plain-no-jira)     r=$'verdict: approve\n## Findings\n- [note] N0 ticket-unavailable — getJiraIssue could not fetch GH-42' ;;
+    plain-no-jira)       r=$'verdict: approve\n## Findings\n- [note] N0 ticket-unavailable — getJiraIssue could not fetch GH-42' ;;
     plain-no-jira-located) r=$'verdict: approve\n## Findings\n- [note] N0 src/a.ts:1 — ticket-unavailable — getJiraIssue could not fetch GH-42' ;;
     plain-makefile)      r=$'verdict: needs-work\n## Findings\n- [blocker] B1 Makefile:13 — the test target skips the new suite\n- [blocker] B2 the docs at https://ci.test:443 still name the old target' ;;
     plain-slow)          sleep 2; r=$'verdict: approve\n## Findings\nNone.' ;;
