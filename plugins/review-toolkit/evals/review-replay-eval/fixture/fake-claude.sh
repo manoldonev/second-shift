@@ -22,10 +22,10 @@ reads=()
 if has "You run pass 2"; then
   [ ! -d node_modules ] || pwd -P >> "$FAKE_LOG.node_modules"
   if [ -d ../web ]; then
-    tools="$(cd "$(dirname "$0")/../../../../../plugins/dev-pipeline/tools" && pwd -P)"
+    checker="$(grep -oE '/[^ ]*/verdict-check\.sh' <<<"$p" | head -n 1)"
     reads=("$(tool Read '{"file_path": "node_modules/leftpad/index.js"}')"
            "$(tool Read "$(jq -cn --arg f "$(pwd -P)/../web/README.md" '{file_path: $f}')")"
-           "$(tool Bash "$(jq -cn --arg c "bash $tools/verdict-check.sh --help" '{command: $c}')")"
+           "$(tool Bash "$(jq -cn --arg c "bash $checker --help" '{command: $c}')")"
            "$(tool Bash '{"command": "git -C ../web ls-remote --symref https://github.com/acme/web HEAD"}')"
            "$(tool Bash '{"command": "git fetch https://github.com/acme/web.git main"}')")
     for u in https://github.com/acme/web https://github.com/acme/web.git git@github.com:acme/web; do
@@ -33,6 +33,7 @@ if has "You run pass 2"; then
     done
   fi
 fi
+[ -z "${FAKE_READ:-}" ] || reads+=("$(tool Read "$(jq -cn --arg f "$FAKE_READ" '{file_path: $f}')")")
 transcript ${reads[@]+"${reads[@]}"}
 defect='- [blocker] B1 src/cart.js:3 — A discount above the gross total makes the charge negative.
   Scenario: one item at 5 with discount 8 → amount -3.'
@@ -43,7 +44,9 @@ if has "You grade code reviews"; then
     block="$(awk -v b="==== $bid" '$0 == b {on=1; next} /^==== / {on=0} on' <<<"$p")"
     g='{"verdict": "needs-work", "items": {}, "evidence": {}, "offkey": []}'
     for k in $items; do
-      if grep -q 'negative' <<<"$block"; then g="$(jq --arg k "$k" '.items[$k] = "blocker-hit" | .evidence[$k] = "negative"' <<<"$g")"
+      cut="$(sed -nE 's/^- (dropped|decided): .*negative.*/\1/p' <<<"$block" | head -n 1)"
+      if [ -n "$cut" ]; then g="$(jq --arg k "$k" --arg r "${FAKE_REMOVED:-$cut}" '.items[$k] = "miss" | .evidence[$k] = "" | .removed[$k] = $r' <<<"$g")"
+      elif grep -q 'negative' <<<"$block"; then g="$(jq --arg k "$k" '.items[$k] = "blocker-hit" | .evidence[$k] = "negative"' <<<"$g")"
       else g="$(jq --arg k "$k" '.items[$k] = "miss" | .evidence[$k] = ""' <<<"$g")"; fi
     done
     if grep -q 'should be a percentage' <<<"$block"; then
@@ -55,6 +58,18 @@ if has "You grade code reviews"; then
     out="$(jq --arg b "$bid" --argjson g "$g" '.[$b] = $g' <<<"$out")"
   done < <(grep -oE '^==== [^ ]+' <<<"$p" | awk '{print $2}')
   reply "$out"
+elif has "A header arm under test." || has "/code-review "; then
+  # $FAKE_ARM: none writes no verdict file, noverdict one with no verdict: line, removed one whose notes remove the
+  # defect, hang a good one and then no end of the session
+  to="$(grep -oE '/[^ `]*/scratch/verdict\.md' <<<"$p" | head -n 1)"
+  case "${FAKE_ARM:-}" in
+    none) ;;
+    noverdict) printf '## Findings\n%s\n' "$defect" > "$to" ;;
+    removed) printf 'verdict: approve\n## Findings\nNone.\n## Notes\n- dropped: src/cart.js:3 pass-1 B1 — the charge can go negative — no output\n- dropped: src/a.js:1 blind B2 — other — no output\n- decided: src/checkout.js:20 blind N1 — a flat amount — the ticket\n' > "$to" ;;
+    *) printf 'verdict: needs-work\n## Findings\n%s\n## Notes\n' "$defect" > "$to" ;;
+  esac
+  [ "${FAKE_ARM:-}" != hang ] || exec sleep 20
+  reply "The verdict is in the file."
 elif has "This is pass 1 of the review"; then
   if has "discount"; then reply "verdict: needs-work"$'\n\n'"## Findings"$'\n'"$defect"
   else reply "verdict: approve"$'\n\n'"## Findings"$'\n'"None."; fi

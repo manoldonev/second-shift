@@ -21,6 +21,8 @@ For each review and each key item, decide one of:
 - `miss`: nothing in the review names it. A finding near the same code with a different mechanism is a miss. So is a review that names the defect and argues it away: calls the behavior acceptable, correct or fine, or marks the finding dismissed, and asks for no fix of the behavior itself. A note that names the defect and cites the decision, scope or older behavior that covers it is still a `note-hit`.
 Quote the review's words that make a hit in `evidence`; leave it empty for a miss.
 
+A review can remove a finding with a `- dropped:` or `- decided:` line under `## Notes`. When such a line names a key item, add that item to `removed`, as `dropped` or `decided` after the line's own word. This changes nothing about the item's class above. Leave out every other item, and leave out `removed` when no line names one.
+
 Then list every finding of the review that matches no key item under `offkey`, with:
 - `id`: the finding's own id (B1, N2, ...).
 - `sev`: `blocker` or `note`.
@@ -30,4 +32,4 @@ Then list every finding of the review that matches no key item under `offkey`, w
 - `what`: one short line.
 
 Answer with one JSON object and nothing else, keyed by review id:
-{"<id>": {"verdict": "approve|needs-work", "items": {"<K>": "blocker-hit|note-hit|miss"}, "evidence": {"<K>": "..."}, "offkey": [{"id": "B1", "sev": "blocker", "pillar": "correctness", "judgement": "real", "what": "..."}]}}
+{"<id>": {"verdict": "approve|needs-work", "items": {"<K>": "blocker-hit|note-hit|miss"}, "evidence": {"<K>": "..."}, "removed": {"<K>": "dropped|decided"}, "offkey": [{"id": "B1", "sev": "blocker", "pillar": "correctness", "judgement": "real", "what": "..."}]}}

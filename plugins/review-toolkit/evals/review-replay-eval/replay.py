@@ -2,11 +2,12 @@
 the verdicts blind against each case's key, and scores per item. Operator-run and model-billed; see README.md.
 
   replay.py check <cases>
-  REVIEWER_MODEL=<m> replay.py run <cases> <out> [--arms lane,plain,blind,<prompt.md>] [--runs 8] [--start 1]
-                [--only id,...] [--jobs 3] [--timeout 3600]
+  REVIEWER_MODEL=<m> replay.py run <cases> <out> [--arms lane,plain,blind,<arm.md>] [--lane-at <sha>] [--runs 8]
+                [--start 1] [--only id,...] [--jobs 3] [--timeout 3600]
   JUDGE_MODEL=<m> replay.py grade <cases> <out>
   replay.py score <cases> <out> [--tag library|cross-repo]
-  replay.py compare <old-out> <new-out> [--arm lane] [--alpha 0.05] [--trials 4000] [--seed 1] [--tag library|cross-repo]
+  replay.py compare <old-out> <new-out> [--arm lane] [--old-arm <a>] [--new-arm <b>] [--tag library|cross-repo]
+                [--no-record] [--alpha 0.05] [--trials 4000] [--seed 1]
   JUDGE_MODEL=<m> replay.py calibrate <cases> <grade-dir> <out>
   replay.py run-functions <file>
 """
@@ -14,7 +15,10 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import datetime as dt
 import glob
+import hashlib
+import importlib.util
 import json
 import os
 import random
@@ -23,6 +27,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -33,9 +38,14 @@ RUN_SH = REPO / "plugins/dev-pipeline/skills/run/run.sh"
 PLAIN_REVIEW = REPO / "plugins/dev-pipeline/tools/plain-review.sh"
 ARM_PROMPTS = {"plain": REPO / "plugins/dev-pipeline/skills/run/plain-review.md",
                "blind": REPO / "plugins/dev-pipeline/skills/run/pass-1-review.md"}
+LANE_REVIEW = HERE.relative_to(REPO) / "lane-review.sh"
+KIT = HERE.parent / "agent-eval-kit" / "run-eval.py"
 SHIM = HERE / "claude-shim.sh"
+HEADER_ALLOW = "Read,Grep,Glob,Write,Skill,Bash(git *)"
 STUB_RECORD = "# Decision record\n\nThis PR has no committed decision record. There are no D-n rows to score.\n"
 CLASSES = ("blocker-hit", "note-hit", "miss")
+REMOVED = ("dropped", "decided")
+REMOVAL_COUNTS = {"removed": "key items removed", "dropped_lines": "dropped lines", "decided_lines": "decided lines"}
 ADVISORY = ("test-quality", "maintainability/convention")
 FUNC_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\) \{")
 RUN_VARS = ("TEST_PATH_ERE",)
@@ -225,11 +235,27 @@ def run_functions(text: str) -> tuple[str, str]:
     return body, flags
 
 
-def write_functions(dest: Path) -> Path:
-    body, flags = run_functions(RUN_SH.read_text())
+def write_functions(dest: Path, text: str) -> Path:
+    body, flags = run_functions(text)
     dest.write_text(body)
     Path(f"{dest}.flags").write_text(flags)
     return dest
+
+
+def lane_source(ref: str) -> tuple[str, str]:
+    """The sha the lane arm's run.sh is read from, and its text: this checkout's own, or that of --lane-at, refused here
+    when the kit cannot run the lane of that commit."""
+    if not ref:
+        return git(["rev-parse", "HEAD"], REPO), RUN_SH.read_text()
+    sha = git(["rev-parse", "--verify", f"{ref}^{{commit}}"], REPO)
+    if subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{sha}:{LANE_REVIEW}"], capture_output=True).returncode:
+        raise KitError(f"--lane-at {ref}: that commit has no {LANE_REVIEW}")
+    text = git(["show", f"{sha}:{RUN_SH.relative_to(REPO)}"], REPO)
+    try:
+        run_functions(text)
+    except KitError as e:
+        raise KitError(f"--lane-at {ref}: {e}") from e
+    return sha, text
 
 
 # ---------- checkouts ----------
@@ -343,11 +369,46 @@ def arm_prompt(arm: str) -> Path:
     p = Path(arm)
     if p.suffix == ".md" and p.is_file():
         return p.resolve()
-    raise KitError(f"arm {arm!r} is not lane, plain, blind or a prompt file")
+    raise KitError(f"arm {arm!r} is not lane, plain, blind or an arm file")
 
 
-def arm_name(arm: str) -> str:
-    return arm if arm in ("lane", *ARM_PROMPTS) else Path(arm).stem
+def load_arm(arm: str) -> dict:
+    """An arm of the batch: the lane, a prompt through plain-review.sh, or a file whose header says `spawn: claude`."""
+    if arm == "lane":
+        return {"name": arm, "kind": "lane", "source": {"arm_file": None, "arm_sha256": None, "upstream_sha": None}}
+    path = arm_prompt(arm)
+    name = arm if arm in ARM_PROMPTS else path.stem
+    if arm not in ARM_PROMPTS and name.lower() in ("lane", *ARM_PROMPTS):
+        raise KitError(f"arm file {path} takes the name of the built-in arm {name.lower()}: rename the file")
+    raw = path.read_bytes()
+    source = {"arm_file": str(path), "arm_sha256": hashlib.sha256(raw).hexdigest(), "upstream_sha": None}
+    head, sep, prompt = raw.decode().partition("\n---\n")
+    header = {k.strip(): v.strip() for k, _, v in (line.partition(":") for line in head.splitlines())} if sep else {}
+    if header.get("spawn") != "claude":
+        return {"name": name, "kind": "prompt", "source": source}
+    if not prompt.strip():
+        raise KitError(f"arm file {path} has no prompt after its header")
+    plugin_dir, allow = None, header.get("allow") or HEADER_ALLOW
+    if header.get("plugin-dir") or header.get("upstream"):
+        plugin_dir, source["upstream_sha"] = pinned_plugin(path, header.get("plugin-dir"), header.get("upstream"))
+        if not re.search(r"(^|,)\s*Skill\b", allow):
+            allow += ",Skill"
+    return {"name": name, "kind": "header", "source": source, "prompt": prompt, "allow": allow, "plugin_dir": plugin_dir}
+
+
+def pinned_plugin(path: Path, plugin: str | None, upstream: str | None) -> tuple[Path, str]:
+    if not plugin or not upstream:
+        raise KitError(f"arm file {path}: a third-party arm names both plugin-dir and upstream")
+    m = re.match(r"^\S.* @ ([0-9a-f]{40})$", upstream)
+    if not m:
+        raise KitError(f"arm file {path}: upstream is <repo> @ <the full 40-digit sha>, not {upstream!r}")
+    at = (path.parent / plugin).resolve()
+    r = subprocess.run(["git", "-C", str(at), "rev-parse", "HEAD"], text=True, capture_output=True)
+    if r.returncode:
+        raise KitError(f"arm file {path}: plugin-dir {at} is not a git checkout")
+    if r.stdout.strip() != m[1]:
+        raise KitError(f"arm file {path}: plugin-dir {at} is at {r.stdout.strip()}, not at the upstream sha {m[1]}")
+    return at, m[1]
 
 
 def session_env(bindir: Path, ghdir: Path | None = None) -> dict:
@@ -425,12 +486,12 @@ def without_served(cmd: str, slugs: list[str]) -> str:
     return "".join(url.sub("", p) if p.split()[:1] == ["git"] else p for p in parts)
 
 
-def violations(session_ids: list[str], work: Path, slugs: list[str] = ()) -> list[str]:
+def violations(session_ids: list[str], work: Path, slugs: list[str] = (), extra: list[Path] = ()) -> list[str]:
     """A session's reach past the replay: a web, MCP or network call, or a path outside the run's work dir, the
-    lane's tools and the plugin caches. A session whose transcript is not found is a hit too: unseen is not clean."""
+    lane's tools, the plugin caches and the arm's own extra dirs. A session whose transcript is not found is a hit too: unseen is not clean."""
     dirs = config_dirs()
     base = [os.path.realpath(work), os.path.realpath(REPO / "plugins/dev-pipeline/tools"),
-            *(os.path.realpath(d / "plugins" / "cache") for d in dirs)]
+            *(os.path.realpath(d / "plugins" / "cache") for d in dirs), *(os.path.realpath(d) for d in extra)]
     out = []
     for sid in session_ids:
         t = transcript_of(sid, dirs)
@@ -463,14 +524,49 @@ def violations(session_ids: list[str], work: Path, slugs: list[str] = ()) -> lis
     return out
 
 
-def review_one(c: dict, arm: str, k: int, root: Path, funcs: Path, bindir: Path, a) -> dict:
-    name = arm_name(arm)
+def header_session(c: dict, arm: dict, b: dict, work: Path, bindir: Path, a) -> dict:
+    """One session of a `spawn: claude` arm. Its verdict is the file it writes at {out}, whatever its final message says."""
+    scratch = work / "scratch"
+    scratch.mkdir()
+    out, ticket = scratch / "verdict.md", scratch / "ticket.md"
+    shutil.copyfile(c["dir"] / "ticket.md", ticket)
+    prompt = arm["prompt"]
+    for k, v in (("{checkout}", b["checkout"]), ("{base}", c["base"]), ("{head}", b["head"]), ("{out}", out), ("{ticket}", ticket),
+                 ("{effort}", os.environ["REPLAY_EFFORT"])):
+        prompt = prompt.replace(k, str(v))
+    (work / "arm.prompt").write_text(prompt)
+    ms = str(max(a.timeout - 300, 120) * 1000)
+    # under -p a turn that ends waiting on a background task ends the session, so its subagents run in the foreground
+    settings = {"env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "BASH_DEFAULT_TIMEOUT_MS": ms, "BASH_MAX_TIMEOUT_MS": ms}}
+    sid = str(uuid.uuid4())
+    argv = [str(SHIM), "-p", "--session-id", sid, "--model", a.model, "--permission-mode", "acceptEdits", "--permission-prompts", "none",
+            "--disallowedTools", "AskUserQuestion,EnterWorktree,ExitWorktree,WebFetch,WebSearch", "--setting-sources", "project",
+            "--add-dir", str(scratch), "--settings", json.dumps(settings), "--allowedTools", arm["allow"], "--max-turns", "150",
+            "--output-format", "json"]
+    if arm["plugin_dir"]:
+        argv += ["--plugin-dir", str(arm["plugin_dir"])]
+    why = "no verdict file"
+    with (work / "arm.prompt").open("rb") as i, (work / "arm.json").open("wb") as o, (work / "arm.log").open("wb") as e:
+        try:
+            subprocess.run(argv, stdin=i, stdout=o, stderr=e, cwd=b["checkout"], env=session_env(bindir), timeout=a.timeout)
+        except subprocess.TimeoutExpired:
+            why = f"no verdict file: the session ran past {a.timeout}s"
+    text = out.read_text(errors="replace") if out.is_file() else None
+    if text is not None and not re.search(r"^verdict:", text, re.M):
+        text, why = None, "the verdict file has no verdict: line"
+    level = re.search(r"/code-review ([a-z]+)", prompt)
+    return {"text": text, "status": "posted" if text else f"miss: {why}", "sid": sid, "level": level[1] if level else None}
+
+
+def review_one(c: dict, arm: dict, k: int, root: Path, funcs: Path, bindir: Path, a) -> dict:
+    name = arm["name"]
     work = root / "runs" / f"{c['id']}-{name}-{k}"
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
     rec = {"case": c["id"], "arm": name, "run": k, "cli": a.cli, "setting_sources": os.environ.get("REPLAY_SETTING_SOURCES", "project"),
-           "effort": os.environ.get("REPLAY_EFFORT") or None}
+           "effort": os.environ.get("REPLAY_EFFORT") or None, **arm["source"]}
+    sid, roots = "", [a.lane_repo / "plugins/dev-pipeline/tools"] if name == "lane" else []
     t0 = time.time()
     try:
         b = build(c, name == "lane", work)
@@ -490,7 +586,7 @@ def review_one(c: dict, arm: str, k: int, root: Path, funcs: Path, bindir: Path,
     if name == "lane":
         ghdir = work / "gh"
         write_gh(c, b, ghdir)
-        r = subprocess.run(["bash", str(HERE / "lane-review.sh"), str(funcs), str(b["checkout"]), str(work), c["issue"],
+        r = subprocess.run(["bash", str(a.lane_repo / LANE_REVIEW), str(funcs), str(b["checkout"]), str(work), c["issue"],
                             str(c["pr"]), c["base_branch"], b["record"], pd, a.model],
                            env={**session_env(bindir, ghdir), **served_git_env(c, work), "REPLAY_REVIEW_TIMEOUT": str(a.timeout)},
                            text=True, capture_output=True)
@@ -498,13 +594,19 @@ def review_one(c: dict, arm: str, k: int, root: Path, funcs: Path, bindir: Path,
         status = (work / "lane.status").read_text().strip() if (work / "lane.status").exists() else f"exit {r.returncode}"
         comments = json.loads((ghdir / "comments.json").read_text())
         text = comments[-1]["body"] + "\n" if comments else None
+    elif arm["kind"] == "header":
+        s = header_session(c, arm, b, work, bindir, a)
+        text, status, sid = s["text"], s["status"], s["sid"]
+        roots = [arm["plugin_dir"]] if arm["plugin_dir"] else []
+        if s["level"]:
+            rec["code_review_level"] = s["level"]
     else:
         out = work / "blind-out"
         ticket = work / "ticket.md"
         shutil.copyfile(c["dir"] / "ticket.md", ticket)
         cmd = ["bash", str(PLAIN_REVIEW), "run", "--worktree", str(b["checkout"]), "--base", c["base"], "--head", b["head"],
                "--out", str(out), "--plans-dir", pd, "--ticket", str(ticket), "--model", a.model, "--timeout", str(a.timeout),
-               "--prompt", str(arm_prompt(arm))]
+               "--prompt", arm["source"]["arm_file"]]
         if b["record"]:
             cmd += ["--record", Path(b["record"]).name]
         r = subprocess.run(cmd, env={**session_env(bindir), "PLAIN_CLAUDE": str(SHIM)}, text=True, capture_output=True)
@@ -514,10 +616,13 @@ def review_one(c: dict, arm: str, k: int, root: Path, funcs: Path, bindir: Path,
         status = "posted" if text else f"miss: {(out / 'why').read_text().strip() if (out / 'why').exists() else r.returncode}"
     results = results_of(work, {s.split("/")[1] for s in slugs})
     sids = [j["session_id"] for j in results]
+    if sid and text and not sids:
+        # a session killed after it wrote its verdict left no envelope, and its transcript is still to be scanned
+        sids = [sid]
     rec.update(status="ok" if text and status.startswith("posted") else "no-verdict", detail=status, text=text,
                models=sorted({m for j in results for m in (j.get("modelUsage") or {})}),
                cost_usd=round(sum(j.get("total_cost_usd") or 0 for j in results), 4), sessions=sids,
-               wall_s=round(time.time() - t0), violations=violations(sids, work, slugs), work=str(work))
+               wall_s=round(time.time() - t0), violations=violations(sids, work, slugs, roots), work=str(work))
     (root / "runs" / f"{c['id']}-{name}-{k}.json").write_text(json.dumps(rec, indent=1))
     print(f"[replay] {c['id']} {name} {k}: {rec['status']} ({status}) models={rec['models']} "
           f"cost={rec['cost_usd']} wall={rec['wall_s']}s violations={len(rec['violations'])}", flush=True)
@@ -578,10 +683,15 @@ def cmd_run(a) -> int:
         return 2
     a.model = model_env("REVIEWER_MODEL")
     lane_effort()
-    arms = a.arms.split(",")
-    for arm in arms:
-        if arm != "lane":
-            arm_prompt(arm)
+    if not os.environ.get("REPLAY_EFFORT"):
+        raise KitError("no effort is set: set REPLAY_EFFORT, or effortLevel in the user settings")
+    arms = [load_arm(x) for x in a.arms.split(",")]
+    names = [arm["name"] for arm in arms]
+    # lower-cased, as a case-insensitive file system sees the run files the names go into
+    twins = sorted({n for n in names if [x.lower() for x in names].count(n.lower()) > 1})
+    if twins:
+        raise KitError(f"two arms share the name {twins[0]}: an arm's name is its file's stem, and its runs are filed under it")
+    run_sh, run_sh_text = lane_source(a.lane_at)
     root = Path(a.out).resolve()
     (root / "runs").mkdir(parents=True, exist_ok=True)
     seen = out_exposure(root)
@@ -589,16 +699,24 @@ def cmd_run(a) -> int:
         print(f"[replay] {root}: {seen}. A session reads up from its cwd, as the lane's blind sessions under $TMPDIR "
               "never do: use an out dir outside any repo, such as one under $TMPDIR", file=sys.stderr)
         return 2
-    funcs = write_functions(root / "run-functions.sh")
+    funcs = write_functions(root / "run-functions.sh", run_sh_text)
     bindir = install_gh(root / "bin")
-    meta = {"cli": cli_version(), "reviewer_model": a.model, "arms": [arm_name(x) for x in arms],
+    a.lane_repo = REPO
+    if a.lane_at:
+        a.lane_repo = Path(tempfile.mkdtemp(prefix="lane-at-", dir=root))
+        git(["worktree", "add", "-q", "--detach", str(a.lane_repo), run_sh], REPO)
+    meta = {"cli": cli_version(), "reviewer_model": a.model, "arms": names,
             "setting_sources": os.environ.get("REPLAY_SETTING_SOURCES", "project"), "effort": os.environ.get("REPLAY_EFFORT") or None,
-            "run_sh": git(["rev-parse", "HEAD"], REPO), "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+            "run_sh": run_sh, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     (root / f"batch-{meta['started']}.json").write_text(json.dumps(meta, indent=1))
     a.cli = meta["cli"]
     jobs = [(c, arm, k) for k in range(a.start, a.start + a.runs) for c in cases for arm in arms]
-    with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
-        recs = list(ex.map(lambda j: review_one(*j, root, funcs, bindir, a), jobs))
+    try:
+        with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
+            recs = list(ex.map(lambda j: review_one(*j, root, funcs, bindir, a), jobs))
+    finally:
+        if a.lane_at:
+            subprocess.run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(a.lane_repo)], capture_output=True)
     print(f"[replay] done: {sum(r['status'] == 'ok' for r in recs)} of {len(recs)} reviews returned a verdict", flush=True)
     return 0
 
@@ -664,6 +782,9 @@ def grade_problems(c: dict, grades: dict, ids: list[str]) -> list[str]:
         items = g.get("items") or {}
         if set(items) != want or any(v not in CLASSES for v in items.values()):
             out.append(f"{bid}: items {sorted(items)} do not match the key {sorted(want)} or carry a class outside {CLASSES}")
+        removed = g.get("removed", {})
+        if not isinstance(removed, dict) or set(removed) - want or any(v not in REMOVED for v in removed.values()):
+            out.append(f"{bid}: removed {removed!r} is not a map from a key item to one of {REMOVED}")
     return out
 
 
@@ -730,16 +851,29 @@ def against(c: dict, g: dict, sees_record: bool) -> dict:
     return {"wrong": wrong, "accepted": accepted, "accepted_unseen": unseen, "control": control, "advisory_wrong": advisory}
 
 
-def tally(cases: dict, graded: list[tuple[dict, dict]], attempted: dict | None = None) -> dict:
-    """graded: (mapping entry, grade) pairs; attempted: (arm, case) -> [runs recorded, runs void]. Per arm: per-item hit counts over
+def removal_lines(text: str) -> dict:
+    """The `- dropped:` and `- decided:` lines a verdict carries under ## Notes, by the names they have in score.json."""
+    out, on = {"dropped_lines": 0, "decided_lines": 0}, False
+    for line in text.splitlines():
+        if re.match(r"^##\s", line):
+            on = line.strip().lower() == "## notes"
+        elif on:
+            m = re.match(r"^\s*- (dropped|decided):", line)
+            if m:
+                out[f"{m[1]}_lines"] += 1
+    return out
+
+
+def tally(cases: dict, graded: list[tuple[dict, dict, dict]], attempted: dict | None = None) -> dict:
+    """graded: (mapping entry, grade, removal lines) triples; attempted: (arm, case) -> [runs recorded, runs void]. Per arm: per-item hit counts over
     its runs, each run's score, the findings against it, and each graded verdict's score and findings, which compare
     resamples whole."""
     arms: dict = {}
     new_arm = lambda: {"runs": {}, "items": {}, "against": {"wrong": 0, "accepted": 0, "accepted_unseen": 0, "control": 0, "advisory_wrong": 0},
-                       "verdicts": []}
+                       "verdicts": [], **dict.fromkeys(REMOVAL_COUNTS, 0)}
     for arm, _ in (attempted or {}):
         arms.setdefault(arm, new_arm())
-    for m, g in graded:
+    for m, g, lines in graded:
         c = cases[m["id"]]
         a = arms.setdefault(m["arm"], new_arm())
         run = a["runs"].setdefault(m["run"], {"score": 0.0, "verdicts": 0})
@@ -754,6 +888,10 @@ def tally(cases: dict, graded: list[tuple[dict, dict]], attempted: dict | None =
         v["against"] = against(c, g, m["arm"] == "lane")
         for k, n in v["against"].items():
             a["against"][k] += n
+        removed = g.get("removed") or {}
+        v.update(lines, removed=sum(removed.get(it["id"]) in REMOVED for it in c.get("items", [])))
+        for k in REMOVAL_COUNTS:
+            a[k] += v[k]
         a["verdicts"].append(v)
     for name, a in arms.items():
         a["cases"] = {cid: {"control": bool(c.get("control")), "items": len(c.get("items", [])), "tags": list(c.get("tags", [])),
@@ -778,13 +916,14 @@ def report(cases: dict, arms: dict) -> str:
             runs = len(arms[n]["runs"])
             cells.append(f"{row['blocker-hit']}+{row['note-hit']} of {runs}" if row else "–")
         lines.append(f"| {k} | {w} | " + " | ".join(cells) + " |")
-    lines += ["", "| Arm | runs | score per run (min–max) | wrong | on accepted decisions | on record-only decisions it never saw | blockers on controls | advisory wrong |",
-              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    lines += ["", "| Arm | runs | score per run (min–max) | wrong | on accepted decisions | on record-only decisions it never saw | blockers on controls | advisory wrong | "
+              + " | ".join(REMOVAL_COUNTS.values()) + " |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- | " + " | ".join("---" for _ in REMOVAL_COUNTS) + " |"]
     for n in names:
         a = arms[n]
         s = a["spread"]
         lines.append(f"| {n} | {len(a['runs'])} | {f'{s[0]:g}–{s[1]:g}' if s else '–'} | {a['against']['wrong']} | {a['against']['accepted']} | "
-                     f"{a['against']['accepted_unseen']} | {a['against']['control']} | {a['against']['advisory_wrong']} |")
+                     f"{a['against']['accepted_unseen']} | {a['against']['control']} | {a['against']['advisory_wrong']} | " + " | ".join(str(a[k]) for k in REMOVAL_COUNTS) + " |")
     return "\n".join(lines) + "\n"
 
 
@@ -799,7 +938,9 @@ def cmd_score(a) -> int:
     for gdir in sorted((root / "grades").glob("*")):
         mapping = json.loads((gdir / "mapping.json").read_text())
         grades = json.loads((gdir / "grades.json").read_text())
-        graded += [(m, grades[bid]) for bid, m in mapping.items() if isinstance(grades.get(bid), dict) and m["id"] in cases]
+        texts = stored_blocks(gdir)
+        graded += [(m, grades[bid], removal_lines(texts.get(bid, ""))) for bid, m in mapping.items()
+                   if isinstance(grades.get(bid), dict) and m["id"] in cases]
     attempted: dict = {}
     for f in sorted((root / "runs").glob("*.json")):
         r = json.loads(f.read_text())
@@ -831,6 +972,8 @@ def batch_arm(out: Path, arm: str) -> dict:
         raise KitError(f"{f} has no {arm} arm")
     if "verdicts" not in arms[arm] or "cases" not in arms[arm]:
         raise KitError(f"{f} predates per-verdict scores: run score on {out} again")
+    if any(k not in arms[arm] for k in REMOVAL_COUNTS):
+        raise KitError(f"{f} predates the removal counts: run score on {out} again")
     return arms[arm]
 
 
@@ -933,16 +1076,21 @@ def compare(old: dict, new: dict, alpha: float, trials: int, seed: int, tag: str
     tests.append(cov)
     graded = {c: [len(ov[c]), len(nv[c])] for c in ov}
     void = [sum(c["void"] for c in old["cases"].values()), sum(c["void"] for c in new["cases"].values())]
-    return {"alpha": alpha, "trials": trials, "seed": seed, "thin_old": thin_old, "thin_new": thin_new,
+    removals = []
+    for key, name in REMOVAL_COUNTS.items():
+        o, n = (sum(v[key] for c in keep for v in b[c]) for b in (ov, nv))
+        removals.append({"key": key, "name": name, "old": o / go if go else 0.0, "new": n / gn if gn else 0.0, "totals": [o, n]})
+    runs = [max(c["attempted"] for c in b["cases"].values()) for b in (old, new)]
+    return {"compared": keep, "runs": runs, "removals": removals, "alpha": alpha, "trials": trials, "seed": seed, "thin_old": thin_old, "thin_new": thin_new,
             "thin_failed": failed_thin, "void": void, "graded": graded,
             "tests": tests, "loss": any(t["loss"] for t in tests), "tag": tag or None, "gain": gain}
 
 
-def compare_report(res: dict, arm: str) -> str:
+def compare_report(res: dict, label: str, title: str = "# Replay compare") -> str:
     k = len(res["tests"])
     on = f", the cases tagged {res['tag']}" if res.get("tag") else ""
-    lines = ["# Replay compare", "",
-             f"Arm {arm}{on}. Each of the {k} bars is the {100 * res['alpha'] / k:.2g}% tail of what two batches of an unchanged "
+    lines = [title, "",
+             f"{label}{on}. Each of the {k} bars is the {100 * res['alpha'] / k:.2g}% tail of what two batches of an unchanged "
              f"arm show, from resampling whole graded reviews case by case out of both batches pooled ({res['trials']} "
              f"trials, seed {res['seed']}): an unchanged arm reads as a loss at most about {100 * res['alpha']:.2g}% of the "
              "time.", "", "| Test | old | new | Loss if | Result |", "| --- | --- | --- | --- | --- |"]
@@ -963,6 +1111,8 @@ def compare_report(res: dict, arm: str) -> str:
         lines += ["", f"Gain test: {g['name']}, new − old {g['diff']:+.2f} against {g['bar']:.2f}, the "
                   f"{100 * GAIN_TAIL:.0f}% upper tail of the same resampled null whatever the alpha: "
                   f"{'GAIN' if g['gain'] else 'no gain'}. Reported only: it does not change the exit code."]
+    lines += ["", "Removals per graded review, old/new (reported only): "
+              + "; ".join(f"{r['name']} {r['old']:.2f}/{r['new']:.2f} ({r['totals'][0]}/{r['totals'][1]})" for r in res["removals"]) + "."]
     e = res["tests"][0]
     share = f", {100 * -e['bar'] / e['old']:.0f}% of old E" if e["old"] else ""
     lines += ["", f"Detectable: E catches a real drop about half the time only when it exceeds {-e['bar']:.2f}{share}; "
@@ -977,20 +1127,90 @@ def compare_report(res: dict, arm: str) -> str:
     return "\n".join(lines) + "\n"
 
 
+def batch_source(out: Path, arm: str) -> dict:
+    """What produced an arm's runs in an out: every batch file that lists the arm, and the arm's run records."""
+    metas = [m for m in (json.loads(f.read_text()) for f in sorted(out.glob("batch-*.json"))) if arm in m.get("arms", [])]
+    if not metas:
+        raise KitError(f"{out} has no batch file whose arms list {arm}")
+    recs = [r for r in (json.loads(f.read_text()) for f in sorted((out / "runs").glob("*.json"))) if r.get("arm") == arm]
+    return {"effort": [m.get("effort") for m in metas], "reviewer_model": [m.get("reviewer_model") for m in metas],
+            "cli": sorted({m.get("cli") or "unrecorded" for m in metas}), "run_sh": sorted({m.get("run_sh") or "unrecorded" for m in metas}),
+            "models": sorted({x for r in recs for x in r.get("models") or []}), "cost_usd": sum(r.get("cost_usd") or 0 for r in recs)}
+
+
+def check_parity(old: dict, new: dict) -> None:
+    for key in ("effort", "reviewer_model"):
+        seen = old[key] + new[key]
+        if not all(seen):
+            raise KitError(f"a batch file of the compared arms records no {key}")
+        if len(set(seen)) > 1:
+            raise KitError(f"the compared batches ran at different {key} values: {', '.join(sorted(set(seen)))}")
+
+
+def source_lines(old: dict, new: dict) -> list[str]:
+    models = [", ".join(s["models"]) or "unrecorded" for s in (old, new)]
+    lines = [f"Effort {old['effort'][0]}, reviewer model {old['reviewer_model'][0]}, in both.",
+             f"CLI version, old: {', '.join(old['cli'])}; new: {', '.join(new['cli'])}.",
+             f"run.sh sha, old: {', '.join(old['run_sh'])}; new: {', '.join(new['run_sh'])}.",
+             f"Resolved models, old: {models[0]}; new: {models[1]}."]
+    if old["models"] != new["models"]:
+        lines.append("WARNING: the resolved models differ, so a difference between the batches can be the model's.")
+    return lines
+
+
+def result_row(res: dict, old_arm: str, new_arm: str, old: dict, new: dict) -> str:
+    """The changelog row. It is committed to a public repo, so it names no case and no path."""
+    spec = importlib.util.spec_from_file_location("agent_eval_kit", KIT)
+    kit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(kit)
+    pair = lambda key: "/".join("+".join(s[key]) or "unrecorded" for s in (old, new))
+    e = res["tests"][0]
+    segments = [f"arms={old_arm}/{new_arm}", f"run_sh={pair('run_sh')}", f"set={res['tag'] or 'all'}",
+                f"runs={res['runs'][0]}/{res['runs'][1]}", f"cases={len(res['compared'])}", f"e={e['old']:.2f}/{e['new']:.2f}"]
+    segments += [f"bar_{key}={t['bar']:.2f}" for key, t in zip(("e", "control", "wrong", "graded"), res["tests"])]
+    segments += [f"detectable={-e['bar']:.2f}", f"loss={'yes' if res['loss'] else 'no'}"]
+    if res["tag"]:
+        segments += [f"whole_loss={'yes' if res['whole']['loss'] else 'no'}", f"gain={'yes' if res['gain']['gain'] else 'no'}",
+                     f"bar_gain={res['gain']['bar']:.2f}", f"seat={'yes' if res['seat'] else 'no'}"]
+    else:
+        segments += ["gain=untested", "seat=untested"]
+    segments += [f"{r['key']}={r['old']:.2f}/{r['new']:.2f}" for r in res["removals"]]
+    segments += [f"cost=${old['cost_usd'] + new['cost_usd']:.2f}", f"cli={pair('cli')}", f"effort={old['effort'][0]}", f"models={pair('models')}"]
+    return kit.changelog_row(dt.datetime.now(dt.timezone.utc), segments)
+
+
 def cmd_compare(a) -> int:
     od, nd = Path(a.old).resolve(), Path(a.new).resolve()
-    old, new = batch_arm(od, a.arm), batch_arm(nd, a.arm)
+    old_arm, new_arm = a.old_arm or a.arm, a.new_arm or a.arm
+    old, new = batch_arm(od, old_arm), batch_arm(nd, new_arm)
+    old_src, new_src = batch_source(od, old_arm), batch_source(nd, new_arm)
+    check_parity(old_src, new_src)
+    label = f"Arm {old_arm}" if old_arm == new_arm else f"Arm {old_arm} in old, {new_arm} in new"
     if a.tag:
-        old, new = tagged(old, a.tag, od), tagged(new, a.tag, nd)
-        if not old["cases"] and not new["cases"]:
+        t_old, t_new = tagged(old, a.tag, od), tagged(new, a.tag, nd)
+        if not t_old["cases"] and not t_new["cases"]:
             raise KitError(f"no case carries the tag {a.tag}")
-    res = compare(old, new, a.alpha, a.trials, a.seed, a.tag)
-    text = compare_report(res, a.arm)
+        res = compare(t_old, t_new, a.alpha, a.trials, a.seed, a.tag)
+        res["whole"] = compare(old, new, a.alpha, a.trials, a.seed)
+        res["seat"] = res["gain"]["gain"] and not res["loss"] and not res["whole"]["loss"]
+        text = (compare_report(res, label) + "\n" + compare_report(res["whole"], label, "## The whole batch")
+                + ("\nSEAT: a gain on the tagged cases, and no loss on them or on the whole batch.\n" if res["seat"] else
+                   "\nNo seat: a seat needs a gain on the tagged cases and no loss on them or on the whole batch.\n"))
+    else:
+        res = compare(old, new, a.alpha, a.trials, a.seed)
+        text = compare_report(res, label)
+    text += "\n" + "\n".join(source_lines(old_src, new_src)) + "\n"
+    res.update(old_arm=old_arm, new_arm=new_arm, old_source=old_src, new_source=new_src)
+    row = result_row(res, old_arm, new_arm, old_src, new_src)
     suffix = f"-{a.tag}" if a.tag else ""
     (nd / f"compare{suffix}.json").write_text(json.dumps(res, indent=1))
     (nd / f"compare{suffix}.md").write_text(text)
     print(text, end="")
-    return 1 if res["loss"] else 0
+    if not a.no_record:
+        with (HERE / "changelog.md").open("a") as f:
+            f.write(row)
+    print(f"\n{'Not recorded' if a.no_record else 'Recorded in changelog.md'}: {row}", end="")
+    return 1 if res["loss"] or (a.tag and res["whole"]["loss"]) else 0
 
 
 # ---------- calibration ----------
@@ -1079,10 +1299,12 @@ def main() -> int:
     p.add_argument("--arms", default="lane,plain,blind"); p.add_argument("--runs", type=int, default=8)
     p.add_argument("--start", type=int, default=1); p.add_argument("--only", default="")
     p.add_argument("--jobs", type=int, default=3); p.add_argument("--timeout", type=int, default=3600)
+    p.add_argument("--lane-at", default="", metavar="SHA")
     p = sub.add_parser("grade"); p.add_argument("cases"); p.add_argument("out")
     p = sub.add_parser("score"); p.add_argument("cases"); p.add_argument("out"); p.add_argument("--tag", choices=TAGS, default="")
     p = sub.add_parser("calibrate"); p.add_argument("cases"); p.add_argument("grade_dir"); p.add_argument("out")
     p = sub.add_parser("compare"); p.add_argument("old"); p.add_argument("new"); p.add_argument("--arm", default="lane")
+    p.add_argument("--old-arm", default=""); p.add_argument("--new-arm", default=""); p.add_argument("--no-record", action="store_true")
     p.add_argument("--alpha", type=float, default=0.05); p.add_argument("--trials", type=int, default=4000)
     p.add_argument("--seed", type=int, default=1); p.add_argument("--tag", choices=TAGS, default="")
     p = sub.add_parser("run-functions"); p.add_argument("file")
@@ -1093,7 +1315,7 @@ def main() -> int:
             print("\n".join(bad) or "ok")
             return 1 if bad else 0
         if a.cmd == "run-functions":
-            write_functions(Path(a.file))
+            write_functions(Path(a.file), RUN_SH.read_text())
             return 0
         return {"run": cmd_run, "grade": cmd_grade, "score": cmd_score, "compare": cmd_compare, "calibrate": cmd_calibrate}[a.cmd](a)
     except KitError as e:

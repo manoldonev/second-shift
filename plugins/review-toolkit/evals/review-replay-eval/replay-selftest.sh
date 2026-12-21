@@ -52,6 +52,7 @@ variant() {  # <name> <jq filter>: a copy of the discount case, as case <name> o
   mkdir -p "$T/v-$1/$1" && jq "$2 | .id = \"$1\"" "$T/cases/discount/case.json" > "$T/v-$1/$1/case.json" && cp "$T/cases/discount/ticket.md" "$T/v-$1/$1/"
 }
 PY=(python3 -I "$HERE/replay.py")
+CMP=("${PY[@]}" compare --no-record)   # a compare without it writes to the checkout's own changelog.md
 
 echo "cases"
 echo "models"
@@ -100,64 +101,122 @@ hs = [int(x) for x in h.split(",")] if "," in h else [int(h)] * 6
 cases = {f"c{i}": {"control": False, "items": 2, "attempted": 8, "void": 0} for i in range(6)}
 cases["ctl"] = {"control": True, "items": 0, "attempted": 8, "void": 0}
 zero = {"wrong": 0, "accepted": 0, "accepted_unseen": 0, "control": 0, "advisory_wrong": 0}
-vs = [{"case": f"c{i}", "run": r, "score": 6.0 if r < round(hs[i] * g / 8) else 0.0, "against": zero} for i in range(6) for r in range(g)]
-vs += [{"case": "ctl", "run": r, "score": 0.0, "against": dict(zero, control=int(r < c))} for r in range(g)]
-json.dump({"lane": {"cases": cases, "verdicts": vs}}, open(d + "/score.json", "w"))' "$@"
+gone = {"removed": 0, "dropped_lines": 0, "decided_lines": 0}
+vs = [{"case": f"c{i}", "run": r, "score": 6.0 if r < round(hs[i] * g / 8) else 0.0, "against": zero, **gone} for i in range(6) for r in range(g)]
+vs += [{"case": "ctl", "run": r, "score": 0.0, "against": dict(zero, control=int(r < c)), **gone} for r in range(g)]
+json.dump({"lane": {"cases": cases, "verdicts": vs, **gone}}, open(d + "/score.json", "w"))' "$@"
+  meta "$1" lane fake-reviewer high model-a 1.0.0 aaaa
 }
+meta() {  # <dir> <arm> <reviewer model> <effort> <resolved model> <CLI version> <run.sh sha>: a batch file of that arm and one run record
+  mkdir -p "$1/runs"
+  jq -n --arg a "$2" --arg m "$3" --arg e "$4" --arg c "$6" --arg s "$7" '{arms: [$a], reviewer_model: $m, effort: $e, cli: $c, run_sh: $s}' > "$1/batch-$2.json"
+  jq -n --arg a "$2" --arg m "$5" '{case: "c0", arm: $a, run: 1, models: [$m], cost_usd: 1.5}' > "$1/runs/c0-$2-1.json"
+}
+derive() { mkdir -p "$2" && cp -R "$1"/batch-*.json "$1/runs" "$2/"; }   # <from> <to>: a batch of its own with the sources of another
 batch "$T/cmp/old" 4 8 2; batch "$T/cmp/same" 4 8 2; batch "$T/cmp/near" 3 8 2; batch "$T/cmp/drop" 0 8 2
 batch "$T/cmp/noisy" 4 8 8; batch "$T/cmp/split" 2,2,2,2,2,4 8 2; batch "$T/cmp/void" 4 2 0
-check "an unchanged batch is no loss" '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/same" > "$T/cmp.log" && grep -q "Result: no loss" "$T/cmp/same/compare.md"'
-check "a drop inside the spread of two unchanged batches is no loss" '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/near" > /dev/null'
+check "an unchanged batch is no loss" '"${CMP[@]}" "$T/cmp/old" "$T/cmp/same" > "$T/cmp.log" && grep -q "Result: no loss" "$T/cmp/same/compare.md"'
+check "a drop inside the spread of two unchanged batches is no loss" '"${CMP[@]}" "$T/cmp/old" "$T/cmp/near" > /dev/null'
 check "a drop past the 5% tail but inside the 1.25% one is no loss: alpha is split across the four tests" \
-  '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/split" > /dev/null && [ "$("${PY[@]}" compare "$T/cmp/old" "$T/cmp/split" --alpha 0.2 > /dev/null; echo $?)" = 1 ]'
+  '"${CMP[@]}" "$T/cmp/old" "$T/cmp/split" > /dev/null && [ "$("${CMP[@]}" "$T/cmp/old" "$T/cmp/split" --alpha 0.2 > /dev/null; echo $?)" = 1 ]'
 check "a drop of E past its bar is a loss, exit 1" \
-  '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/drop" > /dev/null; [ $? -eq 1 ] && jq -e ".tests[0].loss and (.tests[1].loss | not)" "$T/cmp/drop/compare.json" >/dev/null'
+  '"${CMP[@]}" "$T/cmp/old" "$T/cmp/drop" > /dev/null; [ $? -eq 1 ] && jq -e ".tests[0].loss and (.tests[1].loss | not)" "$T/cmp/drop/compare.json" >/dev/null'
 check "a rise of blockers on controls past its bar is a loss" \
-  '! "${PY[@]}" compare "$T/cmp/old" "$T/cmp/noisy" > /dev/null && jq -e ".tests[1].loss and (.tests[0].loss | not)" "$T/cmp/noisy/compare.json" >/dev/null'
+  '! "${CMP[@]}" "$T/cmp/old" "$T/cmp/noisy" > /dev/null && jq -e ".tests[1].loss and (.tests[0].loss | not)" "$T/cmp/noisy/compare.json" >/dev/null'
 check "a batch where most runs reach no graded verdict is a loss, though the verdicts it has score as well" \
-  '! "${PY[@]}" compare "$T/cmp/old" "$T/cmp/void" > /dev/null && jq -e "(.tests[0].loss | not) and .tests[3].loss" "$T/cmp/void/compare.json" >/dev/null'
-mkdir -p "$T/cmp/thin" && jq '.lane.verdicts |= map(select(.case != "c0" or .run == 0))' "$T/cmp/same/score.json" > "$T/cmp/thin/score.json"
+  '! "${CMP[@]}" "$T/cmp/old" "$T/cmp/void" > /dev/null && jq -e "(.tests[0].loss | not) and .tests[3].loss" "$T/cmp/void/compare.json" >/dev/null'
+derive "$T/cmp/same" "$T/cmp/thin" && jq '.lane.verdicts |= map(select(.case != "c0" or .run == 0))' "$T/cmp/same/score.json" > "$T/cmp/thin/score.json"
 check "a case that goes thin only in the new batch is a loss" \
-  '! "${PY[@]}" compare "$T/cmp/old" "$T/cmp/thin" > /dev/null && jq -e ".thin_new == [\"c0\"] and .tests[3].loss" "$T/cmp/thin/compare.json" >/dev/null'
-mkdir -p "$T/cmp/voided" && jq '.lane.cases.c0.void = 7 | .lane.verdicts |= map(select(.case != "c0" or .run == 0))' "$T/cmp/same/score.json" > "$T/cmp/voided/score.json"
+  '! "${CMP[@]}" "$T/cmp/old" "$T/cmp/thin" > /dev/null && jq -e ".thin_new == [\"c0\"] and .tests[3].loss" "$T/cmp/thin/compare.json" >/dev/null'
+derive "$T/cmp/same" "$T/cmp/voided" && jq '.lane.cases.c0.void = 7 | .lane.verdicts |= map(select(.case != "c0" or .run == 0))' "$T/cmp/same/score.json" > "$T/cmp/voided/score.json"
 check "a case that goes thin only because the kit voided its runs is reported, not a loss" \
-  '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/voided" > /dev/null && jq -e ".thin_new == [\"c0\"] and .void == [0, 7]" "$T/cmp/voided/compare.json" >/dev/null'
+  '"${CMP[@]}" "$T/cmp/old" "$T/cmp/voided" > /dev/null && jq -e ".thin_new == [\"c0\"] and .void == [0, 7]" "$T/cmp/voided/compare.json" >/dev/null'
 check "a case thin only in the old batch is left out, not a loss" \
-  '"${PY[@]}" compare "$T/cmp/thin" "$T/cmp/same" > /dev/null && jq -e ".thin_old == [\"c0\"]" "$T/cmp/same/compare.json" >/dev/null'
-jq '.lane.cases |= with_entries(.key |= sub("c0"; "x0")) | .lane.verdicts |= map(.case |= sub("c0"; "x0"))' "$T/cmp/same/score.json" > "$T/cmp/other.json" && mkdir -p "$T/cmp/other" && mv "$T/cmp/other.json" "$T/cmp/other/score.json"
+  '"${CMP[@]}" "$T/cmp/thin" "$T/cmp/same" > /dev/null && jq -e ".thin_old == [\"c0\"]" "$T/cmp/same/compare.json" >/dev/null'
+jq '.lane.cases |= with_entries(.key |= sub("c0"; "x0")) | .lane.verdicts |= map(.case |= sub("c0"; "x0"))' "$T/cmp/same/score.json" > "$T/cmp/other.json" && derive "$T/cmp/same" "$T/cmp/other" && mv "$T/cmp/other.json" "$T/cmp/other/score.json"
 batch "$T/cmp/one" 4 1 0
-check "two batches with no case graded twice in both are refused, not read as no loss" '"${PY[@]}" compare "$T/cmp/one" "$T/cmp/one" > /dev/null 2>&1; [ $? -eq 2 ]'
-check "batches of different case sets are refused" '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/other" > /dev/null 2>&1; [ $? -eq 2 ]'
+check "two batches with no case graded twice in both are refused, not read as no loss" '"${CMP[@]}" "$T/cmp/one" "$T/cmp/one" > /dev/null 2>&1; [ $? -eq 2 ]'
+check "batches of different case sets are refused" '"${CMP[@]}" "$T/cmp/old" "$T/cmp/other" > /dev/null 2>&1; [ $? -eq 2 ]'
 
 echo "compare --tag"
 tag() {  # <from> <to> <cases tagged library, a jq array> [<more jq>]: a copy of a batch whose cases carry tags
-  mkdir -p "$2" && jq --argjson t "$3" ".lane.cases |= with_entries(.value.tags = (if (.key | IN(\$t[])) then [\"library\"] else [] end)) ${4:-}" \
+  derive "$1" "$2" && jq --argjson t "$3" ".lane.cases |= with_entries(.value.tags = (if (.key | IN(\$t[])) then [\"library\"] else [] end)) ${4:-}" \
     "$1/score.json" > "$2/score.json"
 }
 six='["c0","c1","c2","c3","c4","c5"]'
 batch "$T/cmp/rise" 8 8 2
 tag "$T/cmp/old" "$T/cmp/t-old" "$six"; tag "$T/cmp/same" "$T/cmp/t-same" "$six"; tag "$T/cmp/rise" "$T/cmp/t-rise" "$six"
 check "compare --tag on a score.json written before tags is refused, exit 2" \
-  '"${PY[@]}" compare "$T/cmp/old" "$T/cmp/same" --tag library > /dev/null 2> "$T/tag.err"; [ $? -eq 2 ] && grep -q "predates case tags" "$T/tag.err"'
+  '"${CMP[@]}" "$T/cmp/old" "$T/cmp/same" --tag library > /dev/null 2> "$T/tag.err"; [ $? -eq 2 ] && grep -q "predates case tags" "$T/tag.err"'
 check "compare --tag on a tag no case carries is refused, exit 2" \
-  '"${PY[@]}" compare "$T/cmp/t-old" "$T/cmp/t-same" --tag cross-repo > /dev/null 2> "$T/tag.err"; [ $? -eq 2 ] && grep -q "no case carries the tag cross-repo" "$T/tag.err"'
-"${PY[@]}" compare "$T/cmp/t-old" "$T/cmp/t-same" > /dev/null; whole="$(cksum < "$T/cmp/t-same/compare.json")"
+  '"${CMP[@]}" "$T/cmp/t-old" "$T/cmp/t-same" --tag cross-repo > /dev/null 2> "$T/tag.err"; [ $? -eq 2 ] && grep -q "no case carries the tag cross-repo" "$T/tag.err"'
+"${CMP[@]}" "$T/cmp/t-old" "$T/cmp/t-same" > /dev/null; whole="$(cksum < "$T/cmp/t-same/compare.json")"
 check "compare --tag judges only the tagged cases into compare-<tag>.*, and leaves the whole-batch compare.json as it was" \
-  '"${PY[@]}" compare "$T/cmp/t-old" "$T/cmp/t-same" --tag library > /dev/null && [ "$(cksum < "$T/cmp/t-same/compare.json")" = "$whole" ] && [ -s "$T/cmp/t-same/compare-library.md" ] && jq -e ".tag == \"library\" and (.graded | keys) == $six" "$T/cmp/t-same/compare-library.json" >/dev/null && jq -e "(.graded | has(\"ctl\")) and .tag == null" "$T/cmp/t-same/compare.json" >/dev/null'
+  '"${CMP[@]}" "$T/cmp/t-old" "$T/cmp/t-same" --tag library > /dev/null && [ "$(cksum < "$T/cmp/t-same/compare.json")" = "$whole" ] && [ -s "$T/cmp/t-same/compare-library.md" ] && jq -e ".tag == \"library\" and (.graded | keys) == $six" "$T/cmp/t-same/compare-library.json" >/dev/null && jq -e "(.graded | has(\"ctl\")) and .tag == null" "$T/cmp/t-same/compare.json" >/dev/null'
 check "an unchanged tagged batch shows no gain" 'jq -e ".gain.gain == false" "$T/cmp/t-same/compare-library.json" >/dev/null'
 check "a tagged E past the 5% upper tail is a gain, reported in compare-<tag>.md, and the exit stays 0" \
-  '"${PY[@]}" compare "$T/cmp/t-old" "$T/cmp/t-rise" --tag library > /dev/null && jq -e ".gain.gain and (.loss | not)" "$T/cmp/t-rise/compare-library.json" >/dev/null && grep -q ": GAIN\. Reported only" "$T/cmp/t-rise/compare-library.md"'
+  '"${CMP[@]}" "$T/cmp/t-old" "$T/cmp/t-rise" --tag library > /dev/null && jq -e ".gain.gain and (.loss | not)" "$T/cmp/t-rise/compare-library.json" >/dev/null && grep -q ": GAIN\. Reported only" "$T/cmp/t-rise/compare-library.md"'
 bar="$(jq .gain.bar "$T/cmp/t-rise/compare-library.json")"
 check "the gain bar stays at the 5% tail whatever --alpha is, and a gain under another alpha still exits 0" \
-  '"${PY[@]}" compare "$T/cmp/t-old" "$T/cmp/t-rise" --tag library --alpha 0.001 > /dev/null && [ "$(jq .gain.bar "$T/cmp/t-rise/compare-library.json")" = "$bar" ] && jq -e ".gain.gain" "$T/cmp/t-rise/compare-library.json" >/dev/null'
+  '"${CMP[@]}" "$T/cmp/t-old" "$T/cmp/t-rise" --tag library --alpha 0.001 > /dev/null && [ "$(jq .gain.bar "$T/cmp/t-rise/compare-library.json")" = "$bar" ] && jq -e ".gain.gain" "$T/cmp/t-rise/compare-library.json" >/dev/null'
 two='["c0","c1"]'
 tag "$T/cmp/old" "$T/cmp/t2-old" "$two"
 tag "$T/cmp/same" "$T/cmp/t2-voided" "$two" '| .lane.cases.c1.void = 7 | .lane.verdicts |= map(select(.case != "c1" or .run == 0))'
 tag "$T/cmp/same" "$T/cmp/t2-thin" "$two" '| .lane.verdicts |= map(select(.case != "c1" or .run == 0))'
 check "under --tag, fewer than 2 tagged cases graded twice in both batches is refused, exit 2, naming the thin case" \
-  '"${PY[@]}" compare "$T/cmp/t2-old" "$T/cmp/t2-voided" --tag library > /dev/null 2> "$T/tag.err"; [ $? -eq 2 ] && grep -q "fewer than 2 cases tagged library.*thin: c1" "$T/tag.err"'
+  '"${CMP[@]}" "$T/cmp/t2-old" "$T/cmp/t2-voided" --tag library > /dev/null 2> "$T/tag.err"; [ $? -eq 2 ] && grep -q "fewer than 2 cases tagged library.*thin: c1" "$T/tag.err"'
 check "under --tag, a tagged case thin only in new with 2 runs not void stays a coverage loss, exit 1" \
-  '"${PY[@]}" compare "$T/cmp/t2-old" "$T/cmp/t2-thin" --tag library > /dev/null 2>&1; [ $? -eq 1 ] && jq -e ".thin_failed == [\"c1\"]" "$T/cmp/t2-thin/compare-library.json" >/dev/null'
+  '"${CMP[@]}" "$T/cmp/t2-old" "$T/cmp/t2-thin" --tag library > /dev/null 2>&1; [ $? -eq 1 ] && jq -e ".thin_failed == [\"c1\"]" "$T/cmp/t2-thin/compare-library.json" >/dev/null'
+
+echo "compare: removals, arm pair, seat, parity, changelog"
+code() { "$@" > "$T/cmp.log" 2> "$T/cmp.err"; echo $?; }   # <command>: its exit code; its output goes to cmp.log and cmp.err
+derive "$T/cmp/same" "$T/cmp/cut" && jq '.lane.verdicts |= map(if .case != "ctl" then .removed = 1 | .dropped_lines = 3 | .decided_lines = 2 else . end)' \
+  "$T/cmp/same/score.json" > "$T/cmp/cut/score.json"
+check "compare prints the removals per graded review of both batches, and a rise of them is no loss" \
+  '[ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/cut")" = 0 ] && grep -qF "key items removed 0.00/0.86 (0/48); dropped lines 0.00/2.57 (0/144); decided lines 0.00/1.71 (0/96)." "$T/cmp/cut/compare.md"'
+derive "$T/cmp/same" "$T/cmp/uncounted" && jq 'del(.lane.removed)' "$T/cmp/same/score.json" > "$T/cmp/uncounted/score.json"
+check "a score.json written before the removal counts is refused, exit 2" \
+  '[ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/uncounted")" = 2 ] && grep -q "predates the removal counts" "$T/cmp.err"'
+mkdir -p "$T/cmp/cand" && meta "$T/cmp/cand" lane fake-reviewer high model-a 1.0.0 aaaa && meta "$T/cmp/cand" b fake-reviewer high model-b 2.0.0 bbbb
+jq -s '{lane: .[0].lane, b: .[1].lane}' "$T/cmp/same/score.json" "$T/cmp/drop/score.json" > "$T/cmp/cand/score.json"
+check "--old-arm and --new-arm each read their own arm from their own out" \
+  '[ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/cand")" = 0 ] && [ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/cand" --old-arm lane --new-arm b)" = 1 ] && jq -e ".tests[0].old == 18 and .tests[0].new == 0" "$T/cmp/cand/compare.json" >/dev/null && [ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/cand" --old-arm b)" = 2 ]'
+batch "$T/cmp/risky" 8 8 8; tag "$T/cmp/risky" "$T/cmp/t-risky" "$six"
+"${CMP[@]}" "$T/cmp/t-old" "$T/cmp/t-risky" > /dev/null; whole="$(cat "$T"/cmp/t-risky/compare.* | cksum)"
+check "a tagged gain with a rise of blockers on an untagged control exits 1, prints no SEAT and leaves compare.* as it was" \
+  '[ "$(code "${CMP[@]}" "$T/cmp/t-old" "$T/cmp/t-risky" --tag library)" = 1 ] && jq -e ".gain.gain and (.loss | not) and .whole.loss and (.seat | not)" "$T/cmp/t-risky/compare-library.json" >/dev/null && ! grep -q SEAT "$T/cmp/t-risky/compare-library.md" && grep -q "^## The whole batch" "$T/cmp/t-risky/compare-library.md" && [ "$(cat "$T"/cmp/t-risky/compare.* | cksum)" = "$whole" ]'
+check "a tagged gain with no whole-batch loss prints SEAT, and no gain prints none" \
+  '[ "$(code "${CMP[@]}" "$T/cmp/t-old" "$T/cmp/t-rise" --tag library)" = 0 ] && grep -q "^SEAT: " "$T/cmp/t-rise/compare-library.md" && ! grep -q SEAT "$T/cmp/t-same/compare-library.md"'
+like() { derive "$T/cmp/same" "$T/cmp/$1" && cp "$T/cmp/same/score.json" "$T/cmp/$1/" && meta "$T/cmp/$1" lane "${@:2}"; }   # <name> <meta fields>
+like effort fake-reviewer low model-a 1.0.0 aaaa; like reviewer other-reviewer high model-a 1.0.0 aaaa; like unset fake-reviewer "" model-a 1.0.0 aaaa
+like cli fake-reviewer high model-b 2.0.0 bbbb
+like nobatch fake-reviewer high model-a 1.0.0 aaaa; rm "$T/cmp/nobatch/batch-lane.json"
+like mixed fake-reviewer high model-a 1.0.0 aaaa; jq '.effort = "low"' "$T/cmp/mixed/batch-lane.json" > "$T/cmp/mixed/batch-more.json"
+like beside fake-reviewer high model-a 1.0.0 aaaa; jq '.effort = "low" | .arms = ["b"]' "$T/cmp/beside/batch-lane.json" > "$T/cmp/beside/batch-b.json"
+check "batches at a different effort or reviewer model are refused, exit 2" \
+  '[ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/effort")" = 2 ] && grep -q "different effort values: high, low" "$T/cmp.err" && [ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/reviewer")" = 2 ] && grep -q "different reviewer_model values" "$T/cmp.err"'
+check "a batch with no effort recorded, or no batch file for the arm, is refused, exit 2" \
+  '[ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/unset")" = 2 ] && grep -q "records no effort" "$T/cmp.err" && [ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/nobatch")" = 2 ] && grep -q "no batch file whose arms list lane" "$T/cmp.err"'
+check "two batch files of the arm in one out must agree, and a batch of another arm is not read" \
+  '[ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/mixed")" = 2 ] && [ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/beside")" = 0 ]'
+check "different CLI versions, run.sh shas and resolved models are printed, the models with a warning, and refuse nothing" \
+  '[ "$(code "${CMP[@]}" "$T/cmp/old" "$T/cmp/cli")" = 0 ] && f="$T/cmp/cli/compare.md" && grep -q "old: 1.0.0; new: 2.0.0" "$f" && grep -q "old: aaaa; new: bbbb" "$f" && grep -q "old: model-a; new: model-b" "$f" && grep -q "^WARNING: the resolved models differ" "$f" && ! grep -q WARNING "$T/cmp/same/compare.md"'
+# A copy of the kit, so the rows land in the copy's changelog.
+mkdir -p "$T/kit/plugins/review-toolkit" && cp -R "$HERE/.." "$T/kit/plugins/review-toolkit/evals"
+REC=(python3 -I "$T/kit/plugins/review-toolkit/evals/review-replay-eval/replay.py" compare)
+log="$T/kit/plugins/review-toolkit/evals/review-replay-eval/changelog.md"; : > "$log"
+check "compare appends one row on no loss and on a loss, and none on a refusal or under --no-record" \
+  '[ "$(code "${REC[@]}" "$T/cmp/old" "$T/cmp/cli")" = 0 ] && [ "$(wc -l < "$log")" -eq 1 ] && [ "$(code "${REC[@]}" "$T/cmp/old" "$T/cmp/cand" --new-arm b)" = 1 ] && [ "$(wc -l < "$log")" -eq 2 ] && [ "$(code "${REC[@]}" "$T/cmp/old" "$T/cmp/effort")" = 2 ] && [ "$(code "${REC[@]}" "$T/cmp/old" "$T/cmp/cli" --no-record)" = 0 ] && [ "$(wc -l < "$log")" -eq 2 ]'
+row="$(sed -n 1p "$log")" lost="$(sed -n 2p "$log")"
+bars="$(jq -r '[.tests[].bar * 100 | round] | join(",")' "$T/cmp/cli/compare.json")"
+check "the row holds the arms, the sources, the read and its result" \
+  '[[ "$row" == *" | arms=lane/lane | run_sh=aaaa/bbbb | set=all | runs=8/8 | cases=7 | e=18.00/18.00 | "*" | loss=no | gain=untested | seat=untested | removed=0.00/0.00 | dropped_lines=0.00/0.00 | decided_lines=0.00/0.00 | cost=\$3.00 | cli=1.0.0/2.0.0 | effort=high | models=model-a/model-b" ]] && [[ "$lost" == *" | arms=lane/b | "*" | e=18.00/0.00 | "*" | loss=yes | "* ]]'
+check "the row holds the four bars, and the detectable drop is the E bar" \
+  '[ "$(grep -oE "bar_(e|control|wrong|graded)=[-0-9.]+" <<<"$row" | sed "s/.*=//" | jq -rs "[.[] * 100 | round] | join(\",\")")" = "$bars" ] && [ "$(sed -nE "s/.*bar_e=-([0-9.]+).*/\1/p" <<<"$row")" = "$(sed -nE "s/.*detectable=([0-9.]+).*/\1/p" <<<"$row")" ]'
+: > "$log"
+check "a tagged compare appends one row with the gain, the seat and the whole-batch loss" \
+  '[ "$(code "${REC[@]}" "$T/cmp/t-old" "$T/cmp/t-risky" --tag library)" = 1 ] && [ "$(wc -l < "$log")" -eq 1 ] && grep -qE "set=library .* loss=no \| whole_loss=yes \| gain=yes \| bar_gain=[0-9.]+ \| seat=no" "$log"'
+check "a row names no case and no path" '! grep -qE "c[0-5]\b|ctl|$T|/cmp/" <<<"$row$lost$(cat "$log")"'
 
 echo "void scan"
 # Transcript lines in the shape fake-claude.sh writes, the shape of a recorded Claude Code transcript.
@@ -286,11 +345,11 @@ check "score --tag on a tag no case carries is refused, exit 2, and writes no fi
 mkdir -p "$T/nograde" && cp -R "$T/out/runs" "$T/nograde/"
 check "a batch whose runs reached no graded verdict at all still scores, each arm at zero graded runs" \
   '"${PY[@]}" score "$T/cases" "$T/nograde" > /dev/null 2>&1 && grep -q "^| lane | 0 | – |" "$T/nograde/score.md"'
-mkdir -p "$T/voidout/grades" && cp -R "$T/out/grades/rename" "$T/voidout/grades/" && cp -R "$T/out/runs" "$T/voidout/"
+mkdir -p "$T/voidout/grades" && cp -R "$T/out/grades/rename" "$T/voidout/grades/" && cp -R "$T/out/runs" "$T"/out/batch-*.json "$T/voidout/"
 check "a batch with a case whose runs were all void still scores and writes its report" \
   '"${PY[@]}" score "$T/cases" "$T/voidout" > /dev/null 2>&1 && grep -q "^| lane | 1 |" "$T/voidout/score.md"'
 check "one-run batches, one with a case all void, are refused as having nothing to compare, not as other case sets" \
-  '"${PY[@]}" compare "$T/out" "$T/voidout" > /dev/null 2> "$T/cmp-void.err"; [ $? -eq 2 ] && grep -q "nothing to compare" "$T/cmp-void.err"'
+  '"${CMP[@]}" "$T/out" "$T/voidout" > /dev/null 2> "$T/cmp-void.err"; [ $? -eq 2 ] && grep -q "nothing to compare" "$T/cmp-void.err"'
 
 echo "calibrate"
 "${PY[@]}" calibrate "$T/cases" "$T/out/grades/discount" "$T/cal" > "$T/cal.log" 2>&1

@@ -50,6 +50,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-32 | The result row's format, and what cost and case count mean | Parked under OR-2. Owner: the operator, at the first end read. | deferred | open |
 | D-33 | The JSON shape of the grader's `removed` field | Parked under OR-3. Owner: the operator, at review. | deferred | open |
 | D-34 | Where a relative `plugin-dir:` resolves | Parked under OR-4. Owner: the operator, at review. | deferred | open |
+| D-35 | How a header arm's finding on a record-only decision counts | Apart, as "on record-only decisions it never saw", as for every arm but the lane today. The checkout holds the record, but the kit does not point the arm at it. The README says so. Added in build: a header arm is the first arm outside the lane whose session can reach the record. | user-delegated | intent |
 
 Options weighed:
 
@@ -80,6 +81,7 @@ Options weighed:
 - D-29: (a) refuse on the named model, print resolved ids — alias drift shows as a warning; (b) refuse on id sets — refuses arm pairs with other subagent models; (c) refuse on the main id — needs a heuristic to find it. user-answered chose (a) because it does not block seat reads.
 - D-30: (a) batches holding the arm — checks exactly the compared runs; (b) all batches in the out — a later candidate batch can block a lane read; (c) the latest batch — earlier runs go unchecked. user-answered chose (a) because it checks the compared runs only.
 - D-31: (a) exit 1, inside compare-<tag>.* — one meaning for exit 1, no overwrite; (b) SEAT only, exit as today — a script sees 0 on a whole-batch loss; (c) exit 1 and write compare.* too — overwrites a separate plain read. user-answered chose (a) because exit 1 keeps one meaning.
+- D-35: (a) count it apart, as `against()` in replay.py does for every arm but the lane — no new code; an arm that opens the record on its own is not charged for ignoring it; (b) count it as accepted, as for the lane — charges an arm that was never told of the record; (c) strip the record from the checkout — a new step, and the history still holds it. The build chose (a) because the arm is not told of the record.
 
 ## Open Regions
 

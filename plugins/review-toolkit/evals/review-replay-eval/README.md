@@ -2,12 +2,14 @@
 
 Replays past PRs at the head a review saw, with the ticket as it read then, reviews each with today's lane review
 and with blind arms, grades every verdict blind against the defects found on that head later, and scores per item.
-A change to a review prompt or seat is measured here before it ships.
+A change to a review prompt ships on code review and the selftests, with no replay read of its own. One read at the end
+of the prompt work compares the lane as of the last read with the final lane; see "The end read".
 
 ## Operator-run and model-billed. Never in CI.
 
-Every session is `claude -p` on the operator's subscription. CI runs `replay-selftest.sh` alone: the whole kit on a
-synthetic fixture with a fake `claude`, no model call.
+Every session is `claude -p` on the operator's subscription. The operator launches every scored run, and estimates its
+cost before each batch. CI runs `replay-selftest.sh` and `replay-arms-selftest.sh` alone: the whole kit on a synthetic
+fixture with a fake `claude`, no model call.
 
 ## Cases live outside this repo
 
@@ -49,7 +51,39 @@ per case:
   calls; the gates before a review are not run. A case with no record gets a stub record commit.
 - `plain`: the plain review, through `plain-review.sh run`.
 - `blind`: pass 1 alone, through `plain-review.sh run --prompt pass-1-review.md`.
-- a path to a `.md` prompt file: that prompt through `plain-review.sh run --prompt`, the candidate-prompt arm.
+- a path to a `.md` file whose header says `spawn: claude`: a header arm, below.
+- a path to any other `.md` file: that prompt through `plain-review.sh run --prompt`, the candidate-prompt arm.
+
+An arm file's name is its stem. `run` refuses one named `lane`, `plain` or `blind`, and two arms of one name. Each run
+record holds the file's path (`arm_file`), its `arm_sha256` and, for a third-party arm, the `upstream_sha`.
+
+`run --lane-at <sha>` runs the lane arm from a worktree of this repo at that commit: its own `lane-review.sh`, and so its
+step order, `run.sh`, `plain-review.sh`, prompts and lane tools. Installs, served siblings, grading and scoring stay this
+checkout's, and so do the other arms. The batch file's `run_sh` is that sha. The worktree sits in `<out>` and is removed
+when the batch ends. `run` refuses a commit with no `lane-review.sh`, or with a `run.sh` this kit cannot read.
+
+### Header arms
+
+`key: value` lines, a `---` line, then the prompt:
+
+- `spawn: claude` (required): one `claude -p` session in a fresh checkout of the head.
+- `allow: <tools>`: its `--allowedTools`. The default is `Read,Grep,Glob,Write,Skill,Bash(git *)`.
+- `plugin-dir: <path>` and `upstream: <repo> @ <full sha>`: both, for a third-party arm. The path is relative to the arm
+  file. `run` refuses the arm before any session when the checkout there is not at that sha. The session gets
+  `--plugin-dir <path>` and the Skill tool, and may read that dir.
+
+The prompt may use `{checkout}`, `{base}`, `{head}`, `{effort}`, `{ticket}` (the path of a copy of `ticket.md`) and `{out}`.
+The session writes its verdict to the file `{out}`, in the lane's form: a `verdict:` line, `## Findings` with `[blocker]`
+and `[note]` tags, `## Notes`. No file, or one with no `verdict:` line, is a `no-verdict` run. The checkout holds the
+PR's decision record when it has one, but the kit does not point the arm at it, so its findings on a record-only decision
+are counted apart, as the plain arm's are.
+
+`arms/code-review.md` runs the built-in `/code-review` at the run's effort, then transcribes its findings into that form.
+It is not pinned to a sha: each run records the CLI version (`cli`) and the typed level (`code_review_level`).
+
+A whole-replacement arm is screened once, on the dev cases: the replay case set as it stands. A held-out set, new cases
+kept apart, and repeated finals are added only when a whole-replacement finalist exists. A CC-BY-SA or unlicensed winner
+stays bench-only until the operator rules.
 
 ## What a session can reach
 
@@ -57,13 +91,14 @@ per case:
   no MCP server. Under user settings a session takes the operator's effort level, model and plugins, and a tracker
   connector can read today's ticket. The one user setting kept is `effortLevel`, the effort the lane runs at: the kit
   reads it and passes it as `--effort` to every session, grader included, and records it per run. `REPLAY_EFFORT`
-  overrides it. Compare only runs made at the same effort.
+  overrides it. `run` refuses to start when neither sets one, and `compare` refuses batches of different efforts.
 - The lane's `gh` is `./gh`, which answers from local files. The checkout's origin is a bare repo holding only the
   branch and the base.
 - After the run, each session's transcript and each of its subagents' transcripts (`<sid>/subagents/*.jsonl`) are
   scanned, under every `~/.claude*` and `$CLAUDE_CONFIG_DIR`. A hit is a web tool, an MCP tool, `gh api`, `curl`,
   `wget`, `github.com` (except a served sibling's URL in a git command), or a path outside the run's work dir,
-  `plugins/dev-pipeline/tools` and `plugins/cache` under those config dirs. The paths are `file_path`, `path`,
+  `plugins/dev-pipeline/tools` (this checkout's, and the `--lane-at` worktree's for its lane), a header arm's
+  `plugin-dir` and `plugins/cache` under those config dirs. The paths are `file_path`, `path`,
   `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` Bash token, resolved with realpath against
   the session's cwd. A Bash token that starts with `~` or holds `$HOME` is outside. `/dev/*` and the session's own
   `<sid>` dir are not. A session whose transcript is not found is a hit too. A run with a hit is void and is not
@@ -72,7 +107,7 @@ per case:
 ## Run, grade, score
 
 ```
-REVIEWER_MODEL=<m> replay.py run <cases> <out> --arms lane,plain,blind --runs 8 [--only id,...] [--jobs 3]
+REVIEWER_MODEL=<m> replay.py run <cases> <out> --arms lane,plain,blind,<arm.md> --runs 8 [--lane-at <sha>] [--only id,...] [--jobs 3]
 JUDGE_MODEL=<m> replay.py grade <cases> <out>
 replay.py score <cases> <out>
 ```
@@ -91,7 +126,9 @@ cost, wall time, session ids, violations) and `<out>/batch-<time>.json`.
 an arm, and has one `JUDGE_MODEL` session grade them all against the key: `grades/<case>/verdicts-blind.md`, `mapping.json`
 and `grades.json`, the October kit's format. Per verdict and key item: `blocker-hit`, `note-hit` or `miss`, with
 evidence; every other finding under `offkey` with `sev`, `pillar`, `judgement` (`real`, `doubtful`, `wrong`) and
-`accepted` when it asks to undo an accepted decision.
+`accepted` when it asks to undo an accepted decision. An item that a `- dropped:` or `- decided:` line under `## Notes`
+names also gets `removed: {"<K>": "dropped"}` or `"decided"`. Its class does not change. `grade` exits 1 on any other
+value.
 
 `score` writes `score.md` and `score.json`: per item, the blocker and note hits of each arm over its runs, and per
 arm the spread of per-run scores and the findings against it. A known defect raised as a blocker counts its weight;
@@ -100,18 +137,34 @@ findings judged wrong, findings that undo an accepted decision, and every blocke
 decision only the record accepts is counted apart for an arm that never sees the record (every arm but `lane`):
 compare "on accepted decisions" only between arms that see what accepted it. Wrong findings of
 the advisory pass (`test-quality`, `maintainability/convention`) are counted on their own. Read per-item counts and
-spreads, never one total. `score.json` records each case's tags. `score --tag <t>` scores only the cases tagged t
+spreads, never one total. Each arm also gets the key items its judge step removed and its `- dropped:` and `- decided:`
+lines, summed over its runs, so an item that was seen and then removed does not read as never seen. They change no score.
+`score.json` records each case's tags. `score --tag <t>` scores only the cases tagged t
 into `score-<t>.md` and `score-<t>.json`, and leaves the whole-batch files as they are.
 
-## Did a change lose?
+## The end read
 
 ```
-replay.py compare <old-out> <new-out> [--arm lane] [--alpha 0.05] [--trials 4000] [--seed 1] [--tag library|cross-repo]
+REVIEWER_MODEL=<m> replay.py run <cases> <old-out> --arms lane --lane-at <sha of the last read's lane> --runs 8
+REVIEWER_MODEL=<m> replay.py run <cases> <new-out> --arms lane --runs 8
+replay.py compare <old-out> <new-out> [--arm lane] [--old-arm <a>] [--new-arm <b>] [--tag library|cross-repo]
+                  [--no-record] [--alpha 0.05] [--trials 4000] [--seed 1]
 ```
 
-The ship rule. `old` is a fresh batch of today's arm and `new` a fresh batch of the change, run in the same session
-window at the same effort, model and case set, 8 runs each. Never compare against a stored batch. Both outs must be
-scored first, by this version of `score`: it keeps each graded review's score and findings, which `compare` resamples.
+One read at the end of the prompt work: two batches of 8 runs, about $200. `old` is the lane as of the last read, the
+`run_sh` sha of that read's row in `changelog.md`, and `new` is the final lane. Run both fresh, in the same session window
+at the same effort, model and case set. Never compare against a stored batch. Grade and score both outs before the
+compare. Spend more runs only when the read shows a loss, to find the change that caused it.
+
+"No loss" means only that no drop was caught. A drop of the size on the Detectable line is caught about half the time. The
+result row states that size.
+
+A candidate arm (more merged blind runs, an adopted skill, a completeness candidate) runs in the end read only when the
+operator adds it, at about $100 a batch. It takes a seat on a gain: `compare --old-arm lane --new-arm <candidate> --tag <t>`
+prints SEAT when E on the tagged cases rises above the bar that an unchanged arm crosses about 5% of the time, and no loss
+test fails, on the tagged cases or on the whole batch. A gain inside the run-to-run spread takes no seat.
+
+Both outs must be scored first, by this version of `score`: it keeps each graded review's score, findings and removals.
 A loss is any one of:
 
 1. E, the sum over cases of the mean graded review's score, drops below its bar.
@@ -131,15 +184,21 @@ nothing assumes independent items or Poisson counts.
 
 `compare` writes `compare.md` and `compare.json` into `<new-out>`, prints the table, and exits 1 on a loss, 0
 otherwise, 2 on batches of different case sets, on batches where no case has 2 graded reviews in both, or on a
-`score.json` written before per-review scores. Its Detectable line
+`score.json` written before per-review scores or removal counts. It reads every batch file of each out that lists the
+compared arm, and exits 2 when there is none or when their effort or `reviewer_model` differs or is missing. The report
+gives both sides' CLI versions, `run.sh` shas and resolved models, with a warning when the models differ, and the removals
+per graded review, which are no loss test. Its Detectable line
 names, for these batches, the smallest drop of E it catches about half the time and the rise each count test needs.
 More runs narrow every bar. The bars do not cover grader drift: the two batches are graded in separate judge sessions,
 so grade both with the same `JUDGE_MODEL` and grader.
 
-`compare --tag <t>` reads the whole `score.json` of each out and judges only the cases tagged t, into
-`compare-<t>.md` and `compare-<t>.json`; the whole-batch files stay as they are. It runs the four loss tests on those
-cases and adds a gain test: a gain when E on them rises above the 5% upper tail of the same resampled null, whatever
-`--alpha` is. The gain is reported and does not change the exit code. It exits 2 on a `score.json` written before
+On exit 0 or 1 `compare` appends one row to this kit's `changelog.md`, unless `--no-record` is given; commit it. The row
+names no case, repo, PR, ticket or path. An arm's name is in it, so give a candidate's file a name that is fit to publish.
+
+`compare --tag <t>` runs the four loss tests on the cases tagged t and again on the whole batch, into `compare-<t>.md` and
+`compare-<t>.json`; `compare.md` and `compare.json` stay as they are. A loss in either set exits 1. On the tagged cases it
+adds a gain test: a gain when E on them rises above the 5% upper tail of the same resampled null, whatever `--alpha` is.
+The gain does not change the exit code. It exits 2 on a `score.json` written before
 tags, on a tag no case carries, and when fewer than 2 tagged cases have 2 graded reviews in both batches; the report
 names the thin cases. A tagged case thin only in the new batch with at least 2 runs not void is still a loss, exit 1.
 A tagged subset is small, so its bars are wide.
