@@ -94,7 +94,7 @@ log() { grep -F -- "$1" "$FAKE_LOG"; }
 check "a header arm runs with its own allow list" '[ -n "$(log "--allowedTools Read,Write,Bash(git log *) ")" ]'
 check "a header arm's prompt has every placeholder filled, the ticket's path and the effort among them" \
   'grep -qF "Review $base...$discount in $r-mine-1/checkout at high for $r-mine-1/scratch/ticket.md. Write to \`$r-mine-1/scratch/verdict.md\`" "$r-mine-1/arm.prompt" && cmp -s "$r-mine-1/scratch/ticket.md" "$T/cases/discount/ticket.md"'
-check "a header arm sees no effort but the batch's, through the shim" '! grep -v -- "--effort high" "$FAKE_LOG" | grep -q .'
+check "every session of a header arm runs at the batch's effort" '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--effort high" "$FAKE_LOG")" ]'
 check "a prompt file with a ticket-only header runs through plain-review.sh" \
   '[ -s "$r-prompted-1/blind-out/prompt.md" ] && [ ! -e "$r-prompted-1/arm.prompt" ] && [ "$(jq -r .status "$r-prompted-1.json")" = ok ]'
 check "a run record holds the arm file's path and sha256, and no upstream sha for an arm of our own" \
@@ -160,7 +160,7 @@ runs "$T/at" --arms lane --lane-at "$old" --jobs 2 > "$T/at.log" 2>&1; rc=$?
 rp="$T/at/runs/rename-lane-1/state/review-1.prompt"
 check "the lane at an older sha returns its verdicts" '[ "$rc" -eq 0 ] && [ "$(jq -r .status "$T"/at/runs/*.json | sort -u)" = ok ]'
 check "it runs that commit's run.sh in that commit's step order: each draft is under its own heading" \
-  'grep -qx "OLD RUN.SH" "$rp" && sed -n "/^<blind>/,/^<\/blind>/p" "$rp" | grep -q "breaks the reducer" && ! sed -n "/^<pass-1>/,/^<\/pass-1>/p" "$rp" | grep -q "breaks the reducer"'
+  'grep -qx "OLD RUN.SH" "$rp" && [[ "$(sed -n "/^<blind>/,/^<\/blind>/p" "$rp")" == *"breaks the reducer"* ]] && [[ "$(sed -n "/^<pass-1>/,/^<\/pass-1>/p" "$rp")" == *"verdict: approve"* ]]'
 check "its blind sessions read that commit's prompts" 'grep -rq "OLD PROMPT" "$T/at/runs/rename-lane-1/blind"  || grep -rq "OLD PROMPT" "$T/at/runs/rename-lane-1/state"'
 check "its review session is pointed at that commit's tools, and a read of them is no void" \
   'grep -rqE "bash $T/at/lane-at-[^/]+/plugins/dev-pipeline/tools/verdict-check.sh --help" "$CLAUDE_CONFIG_DIR/projects" && [ "$(jq -r ".violations | length" "$T/at/runs/discount-lane-1.json")" -eq 0 ]'
