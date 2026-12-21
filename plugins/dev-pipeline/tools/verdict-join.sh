@@ -73,7 +73,7 @@
 # blind blocker merged into a lane finding another already matched), else paired, else dropped-unchanged.
 #
 # Exit: 0 the joined verdict on stdout · 2 usage, or the lane draft, the --pass1 draft, the --changed set or the
-# --telemetry file cannot be read, or --format verdict has no --pass1.
+# --telemetry file cannot be read, --format verdict has no --pass1, or the --pass1 draft has no `## Findings` line.
 set -uo pipefail
 usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--pass1 <file>, required with --format verdict] [--changed <file>] [--telemetry <file>]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
@@ -98,6 +98,7 @@ done
 [ "$chg" -eq 0 ] || { [ -f "$chf" ] && [ -r "$chf" ]; } || { echo "verdict-join: cannot read the changed-line set $chf" >&2; exit 2; }
 [ "$fmt" = verdict ] && p1g=1
 [ "$p1g" -eq 0 ] || { [ -f "$p1" ] && [ -r "$p1" ]; } || { echo "verdict-join: cannot read the pass-1 draft ${p1:-(no --pass1 given)}" >&2; exit 2; }
+[ "$p1g" -eq 0 ] || grep -qE '^## Findings[[:space:]]*$' "$p1" || { echo "verdict-join: the pass-1 draft $p1 has no ## Findings line, so pass 1 failed" >&2; exit 2; }
 [ -z "$plain" ] || [ -r "$plain" ] || plain=""
 num() { case "$1" in ''|*[!0-9.]*|.*) printf 'null' ;; *) printf '%s' "$1" ;; esac; }
 TEL='{}'

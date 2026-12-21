@@ -368,7 +368,7 @@ review.
    The joined draft is the body you check and post, unchanged. The script first adds back, tagged
    `[pass-1]`, each pass-1 finding that your draft neither marks on an open finding nor names on a
    dropped, decided or later-round note line. An added finding turns an approve into a needs-work. When the
-   script cannot read the pass-1 draft, it exits 2 and prints no verdict. It then merges plain's findings
+   script cannot read the pass-1 draft, or the draft has no `## Findings` line, it exits 2 and prints no verdict. It then merges plain's findings
    by `run.sh`'s rules, leaves out each one that a dropped or decided line of your draft names, makes a plain-only finding turn an approve into a needs-work, and ends the
    body under `## Notes` with one `lane vs blind:` line that counts how the two reviews' findings
    pair, and a hidden machine line. This session's cost and time are null in it. When the plain review did not

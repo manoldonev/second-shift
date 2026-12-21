@@ -581,14 +581,15 @@ OUT="$(bash "$JOIN" "$T/lane-approve.md" "$T/plain-unchanged.md" --changed "$T/c
   && ok "(r61) with a changed-line set, an omitted pass-1 finding on an unchanged line is added while a blind one is left out" || bad "(r61) $(tr '\n' '|' <<<"$OUT")"
 
 miss=""
-for a in "" "--pass1" "--pass1 $T/no-such-draft.md" "--pass1 $T"; do
+: > "$T/p1-empty.md"; printf '%s\n' 'The session ended early.' 'It wrote no ## Findings section.' > "$T/p1-nofindings.md"
+for a in "" "--pass1" "--pass1 $T/no-such-draft.md" "--pass1 $T" "--pass1 $T/p1-empty.md" "--pass1 $T/p1-nofindings.md"; do
   # shellcheck disable=SC2086  # the words of one option
   OUT="$(bash "$JOIN" "$T/lane-approve.md" "$T/blind-none.md" $a 2>"$T/err")"; RC=$?
   [ "$RC" -eq 2 ] && [ -z "$OUT" ] && grep -q 'pass-1 draft' "$T/err" || miss="$miss [${a:-absent}: rc=$RC]"
 done
 OUT="$(bash "$JOIN" "$T/lead-clean.md" "$T/blind-none.md" --format report)"; RC=$?
 [ -z "$miss" ] && [ "$RC" -eq 0 ] && [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] \
-  && ok "(r62) under --format verdict an absent, empty or unreadable --pass1 is exit 2 with no verdict; --format report joins without one" || bad "(r62)$miss report rc=$RC"
+  && ok "(r62) under --format verdict an absent or unreadable --pass1, an empty draft and one with no ## Findings line are exit 2 with no verdict; --format report joins without one" || bad "(r62)$miss report rc=$RC"
 
 p1draft '- [blocker] B1 src/a.ts:14 — the blind wording' > "$T/blind-near.md"
 OUT="$(bash "$JOIN" "$T/lane-approve.md" "$T/blind-near.md" --pass1 "$T/p1-one.md")"
