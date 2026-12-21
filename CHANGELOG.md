@@ -4,6 +4,57 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.16.0
+
+### `review-toolkit` 12.15.0 → 12.16.0
+
+- **feat(review-toolkit): review-lead checks OpenSpec PRs and finds the ticket key on the PR** (#1557)
+  review-lead reads an OpenSpec change (`openspec/changes/<slug>/`,
+  archive excluded) as the plan, after the ticket's acceptance criteria; the
+  ticket wins where they disagree. With no ticket in the invocation it takes
+  the key from the PR body (with its link verb), then the title, then the
+  branch name. Every PR with no ticket now reports
+  `completeness: not checked, no ticket is referenced` on its `Not reviewed:`
+  line, a PR with no decision record included.
+  Migration: none.
+  review-lead no longer reads a stray number or key-shaped word
+  in a PR title or branch name (`fix/v2-cleanup`, `UTF-8`) as the ticket.
+  Migration: none.
+  review-lead reads a ticket key from the head branch only when the
+  branch follows the configured tracker.branchPrefix; with no prefix
+  configured, the branch carries no key.
+  Migration: none.
+  review-lead no longer reads an issue URL or `owner/repo#N` that
+  points at another repository as the PR's ticket key, so a workaround link
+  no longer grades or blocks on an unrelated issue.
+  Migration: none.
+- **feat(review-toolkit): review arms are files, and one registered read at the end judges the changes** (#1566)
+  the review replay kit reads an arm from a file with a header (spawn, allow,
+  plugin-dir, upstream), refuses a plugin checkout that is not at its pinned sha, and
+  ships a /code-review arm. `run --lane-at <sha>` replays the lane of an older commit.
+  score and compare report the key items a review's judge step removed. compare takes an
+  arm pair, refuses batches of different effort or reviewer model, prints SEAT for a
+  tagged gain with no loss, and appends an anonymized row to changelog.md.
+  Migration: run score again on an out scored earlier before comparing it, and set
+  REPLAY_EFFORT or effortLevel before a run.
+
+### `second-shift` 14.10.0 → 14.10.1
+
+- **fix(second-shift): the consent template fits the canary without hand edits** (#1559)
+  the onboard consent doc describes the unclaim workflow as any
+  workflow under .github/workflows/ that runs second-shift-unclaim.sh.
+  Migration: none.
+- **fix(second-shift): pin the unclaim workflow's checkout to a commit SHA** (#1562)
+  the unclaim workflow onboard writes pins actions/checkout to a
+  commit SHA (v7.0.1), so repos that require SHA-pinned actions need no hand
+  edit after onboarding.
+  Migration: none; re-run /second-shift:onboard to refresh an existing copy.
+- **fix(second-shift): onboard formats the files it writes** (#1563)
+  onboard runs the repo's formatter in write mode on the files it
+  wrote, then the format check, so the onboarding PR passes a format-checked
+  CI without a hand fix.
+  Migration: none.
+
 ## v19.15.0
 
 ### `dev-pipeline` 19.9.0 → 19.10.0
