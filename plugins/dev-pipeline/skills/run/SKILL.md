@@ -11,11 +11,12 @@ first commit → up to `run.maxRounds` rounds of a fresh BUILD session, the sche
 (config lanes plus the record's `## Checks`, read from that first commit) and route smoke, then a
 fresh REVIEW. A review round runs two sessions blind to the record side by side: pass 1, with the
 prompt in `pass-1-review.md` beside `R`, and a plain review, with the prompt in `plain-review.md`.
-The REVIEW session then runs pass 2 on the pass-1 findings. The scheduler joins its draft with the
-plain review's and posts the one verdict, which ends with one `lane vs blind:` line and a hidden machine line.
+The REVIEW session then runs pass 2 on the pass-1 findings. The scheduler joins its draft with pass 1's
+and the plain review's and posts the one verdict, which ends with one `lane vs blind:` line and a hidden machine line.
+The join adds back, as an open finding that gates, each pass-1 finding that the draft does not account for, a note too, on a changed or an unchanged line.
 Once this launch has bound a verdict, or an earlier launch read one on the PR, each later review is told the head it reviewed: pass 2 and the join gate a
-new finding only on a line changed since, except a new blocker that pass 1 or pass 2 raises and an open
-finding of that verdict. From round 3 of a launch, a new judgment finding in a `.md` file, the plain review's included,
+new finding only on a line changed since, except a new blocker that pass 1 or pass 2 raises, an open
+finding of that verdict and a pass-1 finding that the join adds back. From round 3 of a launch, a new judgment finding in a `.md` file, the plain review's included,
 does not gate either when it cites or names a line changed since the PR's first lane verdict or its last. The first is the
 oldest one that any launch on this machine saved. The verdict lists the finding as a later-round note with its tag, the fix
 line and the round. A finding that the latest verdict listed as fixed gates when it comes back.
