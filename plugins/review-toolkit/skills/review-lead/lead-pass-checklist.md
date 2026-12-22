@@ -190,6 +190,10 @@ A finding is Critical only when **both** hold:
 One condition without the other is a Warning at most. "The PR makes an existing weakness slightly
 more visible" is neither.
 
+**One exception: a missing test.** The three Critical items under Test coverage have no failure
+today, so condition 2 does not apply to them. Condition 1 holds when the diff adds or changes the
+code that the item names, and a test that the item asks for is missing. Then the finding is Critical.
+
 **A new entry point onto an inherited expensive path meets condition 1.** The cost is inherited;
 the exposure is not (New vs pre-existing, rule 5). Condition 2 holds when a caller that ships
 today can send the worst request the validation admits. Without one, the finding is a Warning,
@@ -214,7 +218,15 @@ Before emitting any Critical or Warning, answer three questions to yourself. A f
    it Critical. The other Maintainability items get no such exception. A finding under "The closest
    existing one" meets it by citing the neighbor, and for a name also the search. A finding under
    "Comments the diff makes false" meets it by quoting the comment and citing the diff line that made
-   it false. Neither is dropped for having no failure today.
+   it false. Neither is dropped for having no failure today. A finding under the first four
+   Performance items or under "Amplification through a new entry point" meets it by citing the diff
+   line and stating the cost and how it grows. It is then a Warning, unless its own rule makes it
+   Critical. A finding under "A record-named cost risk" meets it by citing the record row or region
+   and the diff line that carries the cost, and stating the worst-case bound. Its severity is the one
+   that item gives. The Performance Warning list gets no such exception, except for a cost that the
+   record names. A finding under the three Critical
+   items of Test coverage meets it by citing the unit in the diff and what shows the gap: the search
+   that found no test for it, or the tests it has and the case that they miss. It stays Critical.
 3. **Distinct from the surrounding pattern?** If every sibling does the same thing, the diff doing
    it is consistent — `[Pre-existing]` at most, never a new Critical. Sibling consistency does not
    apply when the diff is the first consumer of the defect: a pattern nobody depended on is not an
@@ -328,7 +340,13 @@ an empty section back as an exemption.
 Stack-agnostic. Apply each rule in the vocabulary of the repo's actual stack (`## Stack`,
 `## Performance budgets`), and never flag the absence of a mechanic the stack does not have.
 
-**Critical**
+**Critical or Warning, by today's data size**
+
+The first four items below are Critical only when they hurt at today's data size. Otherwise they are
+a Warning. Take today's size from evidence you can cite: the repo's `## Performance budgets`, a limit
+or a count in the code, or a caller that can send a large request today. With no such evidence, the
+finding is a Warning and says that the size is unknown. The last two items state their own severity.
+A rule that the repo's own review rules make Critical stays Critical.
 
 - **N+1 access.** A per-item query/fetch inside a loop over a collection, where a single batched
   load (join, set lookup, batch API) would do. Any data-access layer.
@@ -364,7 +382,7 @@ Stack-agnostic. Apply each rule in the vocabulary of the repo's actual stack (`#
   cost, load or performance risk — deferred, unmeasured or inherited — that risk is required work
   for this dimension, not a row to match. Whoever owns performance this round (this pass, or the
   dispatched seat) states the worst-case bound as a finding at the severity the rules above give
-  it. A bound the trace shows is small is still stated — in one `## Notes` line, with the citation
+  it, or as a Warning when none of them fits. A bound the trace shows is small is still stated — in one `## Notes` line, with the citation
   that bounds it — so the reader can see the named risk was checked rather than matched. The row's own
   score is still whether the code matches the row: a score never
   overrides the operator's decision, and a bound never stands in for a score.
@@ -509,17 +527,18 @@ positive that fails every PR in a workspace with zero tests.
 Then, for each changed source file, find its tests using the repo's convention (declared, or
 inferred from where existing tests live) and read them.
 
-**Critical**
+**Critical** — with no failure today, as the exception that the two-condition trigger names. A rule
+that the repo's own review rules make Critical stays Critical too.
 
 - **New public behavior needs a covering test**: a happy path asserting the real result (not that
   it ran), the documented failure mode, and the edge cases the unit's domain demands. For
   foundational shared code the blast radius makes an untested change Critical on its own.
-- **Deferred/background work needs both outcomes**: the successful path and the failure/edge cases
-  its domain demands (empty input, absent optional data, retry/failure handling).
-- **Correctness-bearing computation needs correctness and boundary tests**: a known-input fixture
-  with an expected output plus any error bounds; degenerate cases (too few samples, empty or
-  single-element input, uniform data that should yield nothing); and the fallback path when a
-  required resource is unavailable.
+- **New or changed deferred/background work needs both outcomes**: the successful path and the
+  failure/edge cases its domain demands (empty input, absent optional data, retry/failure handling).
+- **New or changed correctness-bearing computation needs correctness and boundary tests**: a
+  known-input fixture with an expected output plus any error bounds; degenerate cases (too few
+  samples, empty or single-element input, uniform data that should yield nothing); and the fallback
+  path when a required resource is unavailable.
 
 **Warning**
 
@@ -532,9 +551,11 @@ inferred from where existing tests live) and read them.
   edit can ever fail. A raised per-file timeout in the diff is a symptom, not a fix.
 - **Composed contracts** — when the diff changes a contract several components compose against,
   require it to name the affected paths and say how the end-to-end test was extended for each.
-- Changed behavior (new branch, different return, added parameter) with no test update.
-- Missing edge cases: empty or single-element input, zero/negative/out-of-range values, inputs
-  producing no result, missing optional fields, and values exactly at a decision threshold.
+- Changed behavior (new branch, different return, added parameter) with no test update, when no
+  Critical item above names the changed code.
+- Missing edge cases that no Critical item above asks for: empty or single-element input,
+  zero/negative/out-of-range values, inputs producing no result, missing optional fields, and values
+  exactly at a decision threshold.
 - Test-quality issues: existence-only assertions, mocking the unit under test, no meaningful
   assertion, duplicate paths, copy-pasted variations where the framework offers a table form.
 - Cross-boundary contract drift — a new field on one side of a service or language boundary that

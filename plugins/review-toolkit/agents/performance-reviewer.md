@@ -32,7 +32,9 @@ Repo-specific performance thresholds (per-operation latency budgets by layer) ar
 
 ---
 
-## Critical Rules (block merge if violated)
+## Critical or Warning Rules
+
+**Severity of the first four rules** (N+1 access patterns, missing indexes, unbounded queries, O(n²) on large arrays): Critical only when the problem hurts at today's data size, otherwise a Warning. Take today's size from evidence you can cite: the repo's `## Performance budgets`, a limit or a count in the code, or a caller that can send a large request today. With no such evidence, the finding is a Warning and says that the size is unknown. Cite the diff line and state the cost and how it grows. Do not drop such a finding because it has no failure today. The other two rules state their own severity. A rule that the repo's own review rules make Critical stays Critical.
 
 ### N+1 Access Patterns
 
@@ -67,7 +69,7 @@ State the worst-case bound in numbers where the code gives them, anchored on the
 
 ### A Record-Named Cost Risk
 
-When the dispatch context names a decision-record row that records a deferred, unmeasured or inherited cost, load or performance risk, that risk is required work, not context. State its worst-case bound as a finding at the severity the rules above give it. A bound the trace shows is small is still stated, at the lowest severity, with the citation that bounds it, so the caller can see the named risk was checked.
+When the dispatch context names a decision-record row that records a deferred, unmeasured or inherited cost, load or performance risk, that risk is required work, not context. State its worst-case bound as a finding at the severity the rules above give it, or as a Warning when none of them fits. Do not drop it because it has no failure today. A bound the trace shows is small is still stated, at the lowest severity, with the citation that bounds it, so the caller can see the named risk was checked.
 
 ---
 

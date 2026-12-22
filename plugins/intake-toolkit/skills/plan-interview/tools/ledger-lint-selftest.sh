@@ -1263,13 +1263,14 @@ done
 # at that version lints, one above it is refused as newer than the lint
 known="$(bash "$LINT" --receipt-version 2>/dev/null)" && rc=0 || rc=$?
 V6="$FIX/valid-receipt-v6.md"
-[[ "$rc" -eq 0 && "$known" == 6 ]] \
-  && pass "(ll-rv7) --receipt-version prints 6, the Options weighed check" \
+V7="$FIX/valid-receipt-v7.md"
+[[ "$rc" -eq 0 && "$known" == 7 ]] \
+  && pass "(ll-rv7) --receipt-version prints 7, the Exemption rows check" \
   || fail "(ll-rv7) --receipt-version — rc=$rc out=$known"
-[[ "$known" =~ ^[0-9]+$ ]] || known=6
-sed "s/^Receipt: v6\$/Receipt: v$known/" "$V6" > "$TMP/rv-known.md"
+[[ "$known" =~ ^[0-9]+$ ]] || known=7
+sed "s/^Receipt: v7\$/Receipt: v$known/" "$V7" > "$TMP/rv-known.md"
 rv_case "a receipt at the lint's highest version, v$known" "$TMP/rv-known.md" 0
-sed "s/^Receipt: v6\$/Receipt: v$((known + 1))/" "$V6" > "$TMP/rv-newer.md"
+sed "s/^Receipt: v7\$/Receipt: v$((known + 1))/" "$V7" > "$TMP/rv-newer.md"
 rv_case "a receipt at v$((known + 1)), above what the lint knows" "$TMP/rv-newer.md" 1 'newer than this lint knows'
 
 # (ll-rv8) D-15: the version line and the steps are receipt-mode only — the ExitPlanMode hook's
@@ -1503,6 +1504,75 @@ rc=$(lint_rc "$TMP/ti-plan.md")
 [[ "$rc" -eq 0 ]] \
   && pass "(ll-ti6) a malformed Test intent in an in-plan ledger, default mode → 0" \
   || fail "(ll-ti6) test-intent rules leaked into default mode — rc=$rc"
+
+echo "[ledger-lint-selftest] receipt mode: the row an exempt, holds or unchecked line cites, from v7"
+
+# Each case is the v7 fixture with the citation on one form's line swapped, so its failure names one cause.
+row_with() { # row_with <provenance> <kind> — the fixture's row id with that provenance and kind
+  sed -n "s/^| \(D-[0-9]*\) | .* | $1 | $2 |\$/\1/p" "$V7"
+}
+EX_ANSWERED="$(row_with user-answered intent)"
+EX_DELEGATED="$(row_with user-delegated intent)"
+EX_TICKET="$(row_with ticket-sourced intent)"
+EX_FACT="$(row_with codebase-derived fact)"
+EX_OPEN="$(row_with deferred open)"
+EX_UNDECLARED="${EX_OPEN}9"
+ex_case() { # ex_case <label> <form> <citation text> <expected rc> [receipt version]
+  local ac
+  ac="$(sed -n "s/^\(AC-[0-9]*\): $2 — .*/\1/p" "$V7")"
+  awk -v ac="$ac: $2 — " -v cite="$3" 'index($0, ac) == 1 {sub(/ \(D-[0-9]+\)$/, cite)} {print}' "$V7" \
+    | sed "s/^Receipt: v7\$/Receipt: ${5:-v7}/" > "$TMP/ex.md"
+  ck_lint "$TMP/ex.md"
+  if [[ -n "$ac" && "$rc" -eq "$4" ]] && { [[ "$4" -eq 0 ]] || { grep -qF "Test intent marks $ac $2" <<< "$err" && [[ "$(grep -c VIOLATION <<< "$err")" -eq 1 ]]; }; }; then
+    pass "(ll-ex) $2, $1${5:+, as $5} → $4"
+  else
+    fail "(ll-ex) $2, $1${5:+, as $5} — rc=$rc err=$err"
+  fi
+}
+
+# (ll-ex1) the fixture: one line per form, each citing an intent row of another provenance → 0
+ck_lint "$V7"
+[[ "$rc" -eq 0 && -n "$EX_ANSWERED" && -n "$EX_DELEGATED" && -n "$EX_TICKET" && -n "$EX_FACT" && -n "$EX_OPEN" ]] \
+  && grep -q "receipt v7" <<< "$out" && grep -q "1 exempt, 1 holds, 1 unchecked" <<< "$out" \
+  && pass "(ll-ex1) the v7 fixture, every form citing an intent row → 0" \
+  || fail "(ll-ex1) v7 fixture — rc=$rc out=$out err=$err"
+
+for form in exempt holds unchecked; do
+  # (ll-ex2) no operator decision behind the line → 1, naming the criterion and the form
+  ex_case 'no row cited' "$form" '' 1
+  ex_case 'an undeclared row' "$form" " ($EX_UNDECLARED)" 1
+  ex_case 'only a fact row' "$form" " ($EX_FACT)" 1
+  ex_case 'only an open row' "$form" " ($EX_OPEN)" 1
+  # (ll-ex3) each provenance that names an operator decision → 0, a fact row beside it included
+  ex_case 'a user-answered row' "$form" " ($EX_ANSWERED)" 0
+  ex_case 'a user-delegated row' "$form" " ($EX_DELEGATED)" 0
+  ex_case 'a ticket-sourced row' "$form" " ($EX_TICKET)" 0
+  ex_case 'a fact row and an intent row' "$form" " ($EX_FACT, $EX_ANSWERED)" 0
+  # (ll-ex4) below v7 the same uncited line lints as before
+  ex_case 'no row cited' "$form" '' 0 v6
+done
+
+# (ll-ex5) an id inside a longer token is no citation
+ex_case 'a row id inside a longer token' exempt " (BOARD-$EX_ANSWERED)" 1
+
+# (ll-ex6) a citation is no reason: with only ids after the dash the line is refused at v7, and v6 lints as before
+bare_case() { # bare_case <form> <text after the dash> <expected rc> <receipt version>
+  local ac missing=reason
+  [[ "$1" != holds ]] || missing=behavior
+  ac="$(sed -n "s/^\(AC-[0-9]*\): $1 — .*/\1/p" "$V7")"
+  sed -e "s/^\(AC-[0-9]*: $1 — \).*/\1$2/" -e "s/^Receipt: v7\$/Receipt: $4/" "$V7" > "$TMP/ex-bare.md"
+  ck_lint "$TMP/ex-bare.md"
+  if [[ -n "$ac" && "$rc" -eq "$3" ]] && { [[ "$3" -eq 0 ]] || { grep -qE "Test intent .*$ac .*with no $missing" <<< "$err" && [[ "$(grep -c VIOLATION <<< "$err")" -eq 1 ]]; }; }; then
+    pass "(ll-ex6) $1 — $2, as $4 → $3"
+  else
+    fail "(ll-ex6) $1 — $2, as $4 — rc=$rc err=$err"
+  fi
+}
+for form in exempt holds unchecked; do
+  bare_case "$form" "($EX_ANSWERED)" 1 v7
+  bare_case "$form" "$EX_ANSWERED, $EX_DELEGATED" 1 v7
+  bare_case "$form" "($EX_ANSWERED)" 0 v6
+done
 
 echo
 echo "[ledger-lint-selftest] summary: $PASS passed, $FAIL failed"

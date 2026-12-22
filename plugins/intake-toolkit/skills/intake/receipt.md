@@ -84,7 +84,7 @@ highest version the lint knows (`ledger-lint.sh --receipt-version`).
 ```
 # Decision record — #<issue> <title>
 
-Receipt: v6
+Receipt: v7
 
 ## Summary
 
@@ -206,15 +206,28 @@ The interview resolved 2 gaps."
   prove>` from the AC's own text. Each `AC-n` line keeps the meaning of the ticket's criterion with
   that id, unless the operator chose a departure that a `D-n` row records. An AC no test can prove
   (docs, config) is an exemption, and **every exemption is the operator's**: put it to them as a
-  question, record the answer as a `user-answered` row, and only then write
-  `AC-n: exempt — <reason>`. Never exempt one silently. Two more forms are the operator's the same
-  way, each asked and recorded as its own `user-answered` row:
-  `AC-n: holds — <the existing behavior its test keeps>` for an AC about behavior that already
+  question, record the answer as an `intent` row, and only then write
+  `AC-n: exempt — <reason> (D-n)`, citing that row. The row is `user-answered`, or `user-delegated`
+  when the operator says "your call". An answer in a ticket comment is `ticket-sourced`. Never
+  exempt one silently. Two more forms are the operator's the same way, each asked, recorded and
+  cited as its own `intent` row:
+  `AC-n: holds — <the existing behavior its test keeps> (D-n)` for an AC about behavior that already
   exists ("X still works": its test passes without the change, so the scheduler keeps it off the
   fails-without-the-change check), and `AC-n: unchecked — <tier and
-  reason>` for one whose test sits on a tier the scheduler cannot run (a black-box API suite that
-  needs the running app). Both must still be tagged on a test task.
+  reason> (D-n)` for one whose test sits on a tier the scheduler cannot run (a black-box API suite
+  that needs the running app). Both must still be tagged on a test task. The lint refuses a line in
+  one of these three forms that cites no declared `intent` row, or that gives only the citation.
   The build's test-first plan is held to these ids (`interviewing-baseline`, "Test intent").
+  **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
+  operator to answer. The operator has delegated one exemption to it: a criterion that is only docs
+  or instruction text. Record a `user-delegated` row, cite it on the `exempt` line, and list the
+  exemption in the report. For any other criterion write no `exempt`, `holds` or `unchecked` line.
+  When one would need such a line, write the behavior on its `AC-n` line, add a `deferred` row under
+  a `pause-and-ask` region that holds the question, and name the question in the report. **The
+  operator must settle that question in this receipt before the launch.** The scheduler reads the
+  form of each line from the record's first commit, so an answer written on the branch later cannot
+  make the line `exempt`, `holds` or `unchecked`. To settle it, make the row `user-answered` with
+  Kind `intent`, remove the region, write the `AC-n` line that the answer gives, and lint again.
 
 ## Probe the record
 
@@ -311,7 +324,10 @@ cannot check:
   section. It is wrong when the change adds an interface that other code calls or parses: that is a
   `contract` row. The lint checks a contract only where you marked one.
 - **Test intent** — re-read the ticket's AC block: the lint cannot see an id you left off the
-  `ACs:` line.
+  `ACs:` line. It also cannot tell wording from behavior, so judge each `exempt`, `holds` and
+  `unchecked` line against the row it cites. The row must record the decision on that very line, not
+  another subject. A `user-delegated` row covers a line about behavior only when the operator gave
+  that very choice to you.
 
 Fix and re-lint until it is clean.
 
@@ -331,5 +347,8 @@ sizes and queues):
   (its CLAUDE.md says so), leave every slice unqueued and say so. A ticket that was **not** split is
   never queued by intake: queueing it is the operator's.
 
-Then hand off: name the receipt's path, its lint result, each ticket text you amended, and the
-command that launches the run.
+Then hand off: name the receipt's path, its lint result, each ticket text you amended, each
+criterion with an `exempt`, `holds` or `unchecked` line and the row it cites, each question an
+unattended intake left under a `pause-and-ask` region, and the command that launches the run. When
+such a question is about an `exempt`, `holds` or `unchecked` line, say that the operator must settle
+it in the receipt before they launch, and how ("Test intent" above).
