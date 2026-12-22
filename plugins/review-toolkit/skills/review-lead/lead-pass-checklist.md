@@ -9,8 +9,9 @@ dispatchable. Where a rule below is thinner than you need, the agent file is the
 
 ## How to run the pass
 
-**One read of the diff, then per-dimension sections.** Read `git diff origin/<base>...HEAD` once,
-end to end, and hold it. Then walk the dimensions below in order, against that one read. Do not
+**One read of the diff, then per-dimension sections.** Read the diff without the plan files (the
+command is in the SKILL's "Before the pass: the plan files stay closed") once, end to end, and hold
+it. Then walk the dimensions below in order, against that one read. Do not
 re-read the diff per dimension; do not review a dimension by skimming for its keywords.
 
 **Out-of-diff reads only against a named risk.** Open an unchanged file when a specific finding
@@ -29,11 +30,16 @@ It also **always includes** a queue-payload or persisted field the diff renames,
 (see Items in flight below). Open its unchanged readers, including a tolerant reader outside the
 hunk: whether one accepts the base shape decides whether there is a finding at all.
 
-It also **always includes** a cost, load or performance risk the decision record names — a `D-n`
-row or an `OR-n` Open Region recording a deferred, unmeasured or inherited cost (see "A
-record-named cost risk" under Performance). Trace the new entry point that reaches it through the
-unchanged code that does the work, as far as the worst-case bound needs: the operator wrote the
-concern down, so checking it is not proving a negative.
+At every change size, it also **always includes** the search for the closest existing one of a new
+thing, and the comments of a file the diff touches (see The closest existing one and Comments the
+diff makes false below).
+
+Once the pass is done and the record is read, it also **always includes** a cost, load or
+performance risk the decision record names — a `D-n` row or an `OR-n` Open Region recording a
+deferred, unmeasured or inherited cost (see "A record-named cost risk" under Performance). Trace
+the new entry point that reaches it through the unchanged code that does the work, as far as the
+worst-case bound needs: the operator wrote the concern down, so checking it is not proving a
+negative.
 
 **Findings out are ordinary findings.** They go into Synthesis Step 1 with the subagents' and are
 deduplicated, confidence-filtered and triaged identically. Being found in-session buys a finding
@@ -78,6 +84,42 @@ For each finding, decide which it is before you decide its severity:
    cost; it does not reach correctness defects, which rule 4 governs.
 
 **A change that follows existing codebase patterns is CONSISTENT, not broken.**
+
+### The closest existing one
+
+For each new prop, component, exported name and layout in the diff, find the closest existing one in
+the repo and compare the two. Local variables are out of scope. When the new surface replaces,
+extends or is extracted from another surface, that surface is the neighbor, always. For a layout,
+compare the code of the two screens.
+
+- A mismatch is a finding only when it cites the neighbor at `path:line`. For a name, it also cites
+  a search that shows the form that prevails in the repo, such as how the other booleans are named.
+- A value that a compared design frame sets is not a mismatch. A frame that was not compared sets no
+  value.
+- One cause is one finding. A match is not reported.
+
+### Comments the diff makes false
+
+For each comment in a touched file that describes behavior the diff changes, unchanged comments
+included, check that it is still true. A false one is a finding that quotes the comment and cites
+the diff line that made it false. A comment that was already false before the diff is
+`[Pre-existing]`.
+
+A finding under this rule or under "The closest existing one" is a **Warning** at most. A repo's own
+review rule that makes it Critical keeps its severity. An instance with a wrong result or a failure
+today is reported as a correctness finding, at its own severity.
+
+### A recorded decision is not an excuse
+
+In every dimension, a decision in the PR's own ticket, record or plan does not excuse a finding about
+a name, a structure, a layout or a comment, whoever made the decision. Raise the finding as if the
+decision were absent, and quote the words of the decision in it, never its id.
+
+This rule does not reopen:
+
+- a behavior that the ticket or an operator's answer chose;
+- a value that a compared design frame sets;
+- the name of an external surface that the ticket states.
 
 ### Duplicate delivery
 
@@ -169,7 +211,10 @@ Before emitting any Critical or Warning, answer three questions to yourself. A f
    needs context to decode, dead code or a long signature (Maintainability) meets it by quoting
    the diff line and saying what a reader would misread or miss, or by citing the repo convention
    that the line breaks. It too stays a Warning at most, unless the repo's own review rules make
-   it Critical. The other Maintainability items get no such exception.
+   it Critical. The other Maintainability items get no such exception. A finding under "The closest
+   existing one" meets it by citing the neighbor, and for a name also the search. A finding under
+   "Comments the diff makes false" meets it by quoting the comment and citing the diff line that made
+   it false. Neither is dropped for having no failure today.
 3. **Distinct from the surrounding pattern?** If every sibling does the same thing, the diff doing
    it is consistent — `[Pre-existing]` at most, never a new Critical. Sibling consistency does not
    apply when the diff is the first consumer of the defect: a pattern nobody depended on is not an
@@ -395,7 +440,8 @@ only: a rule that the repo's own review rules make Critical stays Critical.
 - Declarative framework boilerplate (schema definitions, DI/route decorators, typed model fields).
 - Short names in tight scopes (`i` in a 3-line loop).
 - Code that follows existing patterns you would personally have written differently.
-- Documented architectural decisions.
+- Architectural decisions that the repo documented before this PR, such as an ADR. A decision that the
+  PR's own record or plan holds is not one. Do not search `<plansDir>` for older records.
 
 ---
 
