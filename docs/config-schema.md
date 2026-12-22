@@ -136,10 +136,10 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
     `.java` file under `src/test/java/`. The entry has the `junit-xml` format, with `clean` for Maven
     and `cleanTest` for Gradle.
   - A tagged file that no entry matches is red. So when some test files have no runner among the
-    proposed entries (Kotlin or Groovy tests, a frontend whose runner cannot be told, or the
-    `__tests__/` files of a jest frontend beside a root vitest), no finding carries a `value`. Each
-    still shows its entry and the number of those files. Files under `src/test/resources/` are not
-    counted.
+    proposed entries (Kotlin or Groovy tests, a test source set such as `src/integrationTest/`, a
+    frontend whose runner cannot be told, or the `__tests__/` files of a jest package beside a root
+    vitest), no finding carries a `value`. Each still shows its entry and the number of those files.
+    Test resources and fixtures are not counted.
 - The runners are read once, at launch, so a build cannot change them mid-run. The record commit's
   own package and runner config is what runs on that tree.
 - `/dev-pipeline:build` (the handoff path) does not run it: its review notes the check as not run.

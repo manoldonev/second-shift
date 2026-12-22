@@ -22,7 +22,7 @@
 
 ## 4. What gets no value or no entry
 
-- [ ] 4.1 Test that test files without a runner remove every `value` and are counted: Kotlin beside Java, an undecided frontend, an unread frontend, a jest frontend under a root vitest; and that test resources are not counted (plugins/second-shift/skills/onboard/tools/config-grill-selftest.sh) [AC-5]
+- [ ] 4.1 Test that test files without a runner remove every `value` and are counted: Kotlin beside Java, an undecided frontend, an unread frontend, a jest package under a root vitest at any depth, a test source set other than `src/test/`; and that resources and fixtures are not counted (plugins/second-shift/skills/onboard/tools/config-grill-selftest.sh) [AC-5]
 - [ ] 4.2 Test the one line for a build with only Kotlin tests or with none, and for a frontend with both runners or neither (plugins/second-shift/skills/onboard/tools/config-grill-selftest.sh) [AC-6]
 - [ ] 4.3 Count the files without a runner and hold back each `value` (plugins/second-shift/skills/onboard/tools/config-grill.sh)
 

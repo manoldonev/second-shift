@@ -818,6 +818,7 @@ manifest() { # $1 path under $R, $2 runners, $3 (optional) scripts.test → writ
   mkdir -p "$R/$(dirname "$1")"
   jq -n --arg r "$2" --arg t "${3:-}" '{devDependencies: ($r | split(" ") | map({(.): "^1.0.0"}) | add // {}),
     scripts: (if $t == "" then {} else {test: $t} end)}' > "$R/$1"
+  git -C "$R" add -- "$1"
 }
 expect_matches() { # $1 label, $2 id, $3.. exactly the tracked files the value's globs match
   local label="$1" id="$2" f g got="" want; shift 2
@@ -970,17 +971,50 @@ stack_repo t6-root-kotlin pom.xml src/test/kotlin/A.kt web/a.test.ts
 manifest package.json vitest
 run_grill "$R" "$R/c.json"
 expect_no_values "t6 Kotlin-only build beside a root runner: the root finding has no value" T6.testRunners.app 1
-# A root vitest entry does not match the files that only jest would run.
-stack_repo t6-root-vitest-fe-jest src/a.test.ts frontend/src/c.test.ts frontend/__tests__/b.js
-manifest package.json vitest
-for t6b in jest "jest vitest"; do
-  manifest frontend/package.json "$t6b"
+# A root vitest entry does not match the files that only jest would run. With a root test script,
+# detect.sh does not list the frontend.
+for t6s in "" "vitest run"; do
+  stack_repo "t6-root-vitest-fe-jest${t6s:+-unread}" src/a.test.ts frontend/src/c.test.ts frontend/__tests__/b.js
+  manifest package.json vitest "$t6s"
+  for t6b in jest "jest vitest"; do
+    manifest frontend/package.json "$t6b"
+    run_grill "$R" "$R/c.json"
+    expect_no_values "t6 a root vitest (script '$t6s') beside a frontend with $t6b: its __tests__ file has no runner" T6.testRunners.app 1
+  done
+  manifest frontend/package.json vitest
   run_grill "$R" "$R/c.json"
-  expect_no_values "t6 a root vitest beside a frontend with $t6b: its __tests__ file has no runner" T6.testRunners.app 1
+  check "t6 a root vitest (script '$t6s') beside a vitest frontend: the value stays" "$([[ -n "$(_val T6.testRunners.app)" ]] && echo 0 || echo 1)"
 done
-manifest frontend/package.json vitest
+stack_repo t6-unread-jvm pom.xml src/test/java/A.java web/a.test.ts frontend/__tests__/b.js packages/api/__tests__/c.js packages/ui/__tests__/d.js
+manifest package.json vitest "vitest run"; manifest frontend/package.json jest
+manifest packages/api/package.json jest; manifest packages/ui/package.json vitest
 run_grill "$R" "$R/c.json"
-check "t6 a root vitest beside a vitest frontend: the value stays" "$([[ -n "$(_val T6.testRunners.app)" ]] && echo 0 || echo 1)"
+expect_no_values "t6 unread jest packages at any depth, beside a build: each is counted" "T6.testRunners.app T6.testRunners.app.jvm" 2
+# A listed frontend, a nested jest package in it, and one in a directory that detect.sh skips by name.
+stack_repo t6-nested frontend/src/a.test.ts frontend/packages/x/__tests__/b.js e2e/c.test.ts
+manifest frontend/package.json vitest; manifest frontend/packages/x/package.json jest; manifest e2e/package.json jest
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 a nested jest package and a skipped one beside a vitest frontend: both are counted" "$T6_FE" 2
+# A package that names no runner says nothing about its files, and neither does a fixture project.
+stack_repo t6-not-packages frontend/src/a.test.ts e2e/login.spec.ts frontend/__fixtures__/app/__tests__/b.js
+manifest frontend/package.json vitest; manifest e2e/package.json playwright; manifest frontend/__fixtures__/app/package.json jest
+run_grill "$R" "$R/c.json"
+check "t6 a playwright package and a fixture project beside a vitest frontend: the value stays" "$([[ -n "$(_val "$T6_FE")" ]] && echo 0 || echo 1)"
+# The proposed globs reach src/test/java/ only, so the tests of another source set have no runner.
+for t6file in pom.xml build.gradle; do
+  stack_repo "t6-source-sets-$t6file" "backend/$t6file" backend/src/test/java/A.java backend/src/integrationTest/java/OrderIT.java \
+    backend/api/src/functional-test/kotlin/F.kt backend/src/it/java/G.java
+  run_grill "$R" "$R/c.json"
+  expect_no_values "t6 $t6file with other test source sets: no value" T6.testRunners.app.jvm.backend 3
+  stack_repo "t6-source-sets-only-$t6file" "$t6file" src/integrationTest/java/OrderIT.java
+  run_grill "$R" "$R/c.json"
+  expect_noteval "t6 $t6file with only an integrationTest source set: not evaluated, with the count" T6.testRunners.app.jvm "has 1 tracked test file(s)"
+  stack_repo "t6-not-test-sets-$t6file" "$t6file" src/test/java/A.java src/testFixtures/java/Fix.java src/integrationTest/resources/logback.groovy \
+    src/it/sample/src/main/java/S.java src/latest/java/L.java src/jmh/java/J.java
+  run_grill "$R" "$R/c.json"
+  check "t6 $t6file with fixtures, resources, sample projects and non-test sets: the value stays" \
+    "$([[ -n "$(_val T6.testRunners.app.jvm)" ]] && echo 0 || echo 1)"
+done
 # Resources are not test files, a fixture project with its own src/test/java included.
 for t6file in pom.xml build.gradle; do
   stack_repo "t6-resources-$t6file" "server/$t6file" server/src/test/java/A.java server/src/test/resources/logback-test.groovy \

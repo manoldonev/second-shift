@@ -366,9 +366,12 @@ fi
 # admits are not files anyone writes). Runner config files are named, never parsed into globs.
 T6_EXTS="js jsx ts tsx mjs cjs mts cts"
 T6_JS_FILES='\.[cm]?[jt]sx?$'
-T6_JVM_FILES='\.(java|kt|groovy)$'
+# The default source set, or another one whose name says it tests: integrationTest, functional-test, it.
+# Only the latter needs a language directory, because Maven keeps whole sample projects under src/it/.
+T6_JVM_FILES='(^|/)src/(test|(test[^/]*|[^/]*(Test|[-_]test)[^/]*|it|e2e)/(java|kotlin|groovy))/.*\.(java|kt|groovy)$'
 # A fixture or a logback-test.groovy is not a test file.
-T6_JVM_RESOURCES='(^|/)src/test/resources/'
+T6_JVM_RESOURCES='(^|/)src/([^/]+/resources|[^/]*[Ff]ixtures)/'
+T6_FIXTURE_DIRS='(^|/)([^/]*fixtures?[^/]*|src/test/resources)/'
 
 t6_js_globs() { # $1 runner, $2 path prefix, empty at the root → sets T6_GLOBS; jest's set holds vitest's
   local pat ext
@@ -451,16 +454,70 @@ t6_body_is_runner() { # $1 script body, $2 runner → 0 when the body IS one exi
   return 0
 }
 
-t6_count() { # $1 js | jvm, $2.. globs → the tracked files of that kind at least one glob matches, as run.sh's runner_for matches `when`
-  local kind="$1" files f g n=0; shift
+t6_match() { # $1 file, $2.. globs → 0 when at least one matches, as run.sh's runner_for matches `when`
+  local f="$1" g; shift
+  for g in "$@"; do
+    # shellcheck disable=SC2254  # $g IS a glob, matched as run.sh matches `when`
+    case "$f" in $g) return 0 ;; esac
+  done
+  return 1
+}
+
+t6_count() { # $1 js | jvm, $2.. globs → the tracked files of that kind at least one glob matches
+  local kind="$1" files f n=0; shift
   if [[ "$kind" == js ]]; then files="$(grep -E "$T6_JS_FILES" <<< "$TRACKED")"
   else files="$(grep -E "$T6_JVM_FILES" <<< "$TRACKED" | grep -vE "$T6_JVM_RESOURCES")"; fi
   while IFS= read -r f; do
-    [[ -n "$f" ]] || continue
-    for g in "$@"; do
-      # shellcheck disable=SC2254  # $g IS a glob, matched as run.sh matches `when`
-      case "$f" in $g) n=$((n + 1)); break ;; esac
+    [[ -n "$f" ]] && t6_match "$f" "$@" && n=$((n + 1))
+  done <<< "$files"
+  printf '%s' "$n"
+}
+
+t6_js_bare() { # → the tracked JS test files that no proposed entry matches
+  # The nearest package.json that names a runner says what a test file is, whether or not detect.sh
+  # lists it: it lists no subdirectory once the root package.json has scripts or workspaces.
+  local i d r f own files="" root_counts=0 n=0
+  local -a proposed=() either=() vitest_only=() dirs=() runners=()
+  if [[ -n "$T6_RUNNERS" && "$T6_RUNNERS" != *" "* ]]; then
+    t6_js_globs "$T6_RUNNERS" ""; proposed=("${T6_GLOBS[@]}")
+  elif [[ -z "$T6_RUNNERS" ]]; then
+    for ((i = 0; i < T6_N; i++)); do
+      [[ "${T6_KINDS[$i]}" == js ]] || continue
+      r="$(t6_runners "${T6_DIRS[$i]}/package.json")"
+      [[ -n "$r" && "$r" != *" "* ]] || continue
+      t6_js_globs "$r" "${T6_DIRS[$i]}/"; proposed+=("${T6_GLOBS[@]}")
     done
+  fi
+  # The jest globs hold the vitest ones, so they stand for "either" where the runner is not decided.
+  t6_js_globs jest ""; either=("${T6_GLOBS[@]}")
+  t6_js_globs vitest ""; vitest_only=("${T6_GLOBS[@]}")
+  while IFS= read -r f; do
+    [[ -n "$f" ]] && t6_match "$f" "${either[@]}" && ! t6_match "$f" ${proposed[@]+"${proposed[@]}"} && files="$files$f"$'\n'
+  done <<< "$(grep -E "$T6_JS_FILES" <<< "$TRACKED")"
+  [[ -n "$files" ]] || { printf 0; return 0; }
+
+  # A listed frontend with no runner takes the root's one, or is undecided when the root has none.
+  for ((i = 0; i < T6_N; i++)); do
+    [[ "${T6_KINDS[$i]}" == js ]] || continue
+    r="$(t6_runners "${T6_DIRS[$i]}/package.json")"
+    dirs+=("${T6_DIRS[$i]}/"); runners+=("${r:-${T6_RUNNERS:-undecided}}")
+  done
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    r="$(t6_runners "$f")"
+    [[ -n "$r" ]] && { dirs+=("${f%package.json}"); runners+=("$r"); }
+  done <<< "$(grep -E '/package\.json$' <<< "$TRACKED" | grep -vE "$T6_FIXTURE_DIRS")"
+  if [[ -n "$SCRIPTS" ]] && { [[ "$T6_RUNNERS" == *" "* ]] || [[ -z "$T6_RUNNERS" && "$T6_JS_N" -eq 0 ]]; }; then root_counts=1; fi
+
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    own=""; r=""
+    for ((i = 0; i < ${#dirs[@]}; i++)); do
+      d="${dirs[$i]}"
+      [[ "$f" == "$d"* && "${#d}" -gt "${#own}" ]] && { own="$d"; r="${runners[$i]}"; }
+    done
+    if [[ -z "$own" ]]; then [[ "$root_counts" -eq 1 ]] && n=$((n + 1))
+    elif [[ "$r" != vitest ]] || t6_match "$f" "${vitest_only[@]}"; then n=$((n + 1)); fi
   done <<< "$files"
   printf '%s' "$n"
 }
@@ -578,19 +635,19 @@ t6_jvm() { # $1 finding id, $2 dir, $3 maven | gradle, $4 its stacks `run`
   fi
   t6_jvm_globs "$p"
   t6_n="$(t6_count jvm "${T6_GLOBS[@]}")"
-  t6_all="$(t6_count jvm "${p}src/test/*" "${p}*/src/test/*")"
+  t6_all="$(t6_count jvm "$p*")"
   if [[ "$t6_all" -eq 0 ]]; then
     add_noteval "$id" "$T6_KEY" \
-      "the $t6_tool build $t6_where has no tracked test file under src/test/ — no testRunners entry is proposed for it"
+      "the $t6_tool build $t6_where has no tracked test file — no testRunners entry is proposed for it"
     return 0
   elif [[ "$t6_n" -eq 0 ]]; then
     add_noteval "$id" "$T6_KEY" \
-      "the $t6_tool build $t6_where has $t6_all tracked test file(s) under src/test/ and no .java file under src/test/java/ — junit-xml takes .java files only, so .kt and .groovy tests stay on an exit runner that you write, and no testRunners entry is proposed for it"
+      "the $t6_tool build $t6_where has $t6_all tracked test file(s) and no .java file under src/test/java/ — junit-xml takes .java files only and the test task runs src/test/ only, so .kt tests, .groovy tests and the tests of another source set stay on an exit runner that you write, and no testRunners entry is proposed for it"
     return 0
   fi
   t6_val="$(printf '%s\n' "${T6_GLOBS[@]}" | jq -R . | jq -sc --arg c "$t6_cmd" \
     '{when: ., format: "junit-xml", timeoutSeconds: 900, command: $c}')"
-  t6_ev="$T6_OFF There is a $t6_tool build $t6_where. The when globs match $t6_n tracked .java file(s) of its $t6_all under src/test/."
+  t6_ev="$T6_OFF There is a $t6_tool build $t6_where. The when globs match $t6_n tracked .java file(s) of its $t6_all test file(s)."
   t6_benefit="$T6_BENEFIT file::method.$T6_SHORT"
   add_finding "$id" "$T6_KEY" "$t6_ev" "Add this entry to $T6_KEY: $t6_val. $t6_benefit" "$([[ -n "$T6_SHORT" ]] || printf '%s' "$t6_val")"
 }
@@ -624,32 +681,14 @@ if [[ -n "$REPO_ID" ]] && ! jq -e --arg r "$REPO_ID" '[.commands[$r].testRunners
     fi
   fi
 
-  # The test files that no proposed entry matches. The jest globs hold the vitest ones, so they
-  # stand for "either" where the runner is not decided.
   T6_BARE=0; T6_SHORT=""
-  if [[ "$T6_N" -gt 0 ]]; then
-    t6_root_bare=0
-    if [[ -n "$SCRIPTS" ]] && { [[ "$T6_RUNNERS" == *" "* ]] || [[ -z "$T6_RUNNERS" && "$T6_JS_N" -eq 0 ]]; }; then t6_root_bare=1; fi
-    if [[ "$t6_root_bare" -eq 1 ]]; then t6_js_globs jest ""; T6_BARE="$(t6_count js "${T6_GLOBS[@]}")"; fi
+  if [[ "$TRACKED_OK" -eq 1 && -z "$T6_UNREAD" ]]; then
+    T6_BARE="$(t6_js_bare)"
     for ((i = 0; i < T6_N; i++)); do
-      t6_dir="${T6_DIRS[$i]}"
-      if [[ "${T6_KINDS[$i]}" == jvm ]]; then
-        t6_p=""; [[ "$t6_dir" == . ]] || t6_p="$t6_dir/"
-        t6_jvm_globs "$t6_p"
-        T6_BARE=$((T6_BARE + $(t6_count jvm "${t6_p}src/test/*" "${t6_p}*/src/test/*") - $(t6_count jvm "${T6_GLOBS[@]}")))
-        continue
-      fi
-      t6_js_globs jest "$t6_dir/"; t6_either="$(t6_count js "${T6_GLOBS[@]}")"
-      # the root count above took this directory's files too, and they are judged here
-      [[ "$t6_root_bare" -eq 1 ]] && T6_BARE=$((T6_BARE - t6_either))
-      t6_r="$(t6_runners "$t6_dir/package.json")"
-      case "$T6_RUNNERS|$t6_r" in
-        # the root vitest globs do not match the files that only jest would run
-        vitest\|*jest*) t6_js_globs vitest "$t6_dir/"; T6_BARE=$((T6_BARE + t6_either - $(t6_count js "${T6_GLOBS[@]}"))) ;;
-        vitest\|*|jest\|*|\|vitest|\|jest) : ;;
-        *\|vitest) t6_js_globs vitest "$t6_dir/"; T6_BARE=$((T6_BARE + $(t6_count js "${T6_GLOBS[@]}"))) ;;
-        *) T6_BARE=$((T6_BARE + t6_either)) ;;
-      esac
+      [[ "${T6_KINDS[$i]}" == jvm ]] || continue
+      t6_p=""; [[ "${T6_DIRS[$i]}" == . ]] || t6_p="${T6_DIRS[$i]}/"
+      t6_jvm_globs "$t6_p"
+      T6_BARE=$((T6_BARE + $(t6_count jvm "$t6_p*") - $(t6_count jvm "${T6_GLOBS[@]}")))
     done
     if [[ "$T6_BARE" -gt 0 ]]; then
       T6_SHORT=" Onboard drafts no entry here: $T6_BARE tracked test file(s) of this repo match no proposed entry, and with any entry set, a tagged one of them is red on every run until an entry matches it or the record marks its criterion unchecked."
