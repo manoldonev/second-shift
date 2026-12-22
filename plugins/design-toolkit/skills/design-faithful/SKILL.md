@@ -84,11 +84,13 @@ Ledger rule below are held in lockstep.
 `ID | Decision | Resolution | Provenance`. Take its rows from every source that exists:
 
 - **A committed decision record** (a lane build has one): carry each row that the plan relies on,
-  except a `codebase-derived` row. Keep the row's id and provenance, write a short Resolution, and
-  drop the `Kind` cell. A `ticket-sourced` row keeps its URL. Name the record's path in the section.
+  except a `codebase-derived` row that answers no Open Question of the spec. Keep the row's id and
+  provenance, write a short Resolution, and drop the `Kind` cell. A `ticket-sourced` row keeps its
+  URL. Name the record's path in the section.
 - **A spec**: each ambiguity that the user resolved is a `user-answered` row with the answer. Each
-  Open Question that the plan relies on is an unsettled choice: handle it as below first. While it
-  stays open, it is a `deferred` row.
+  Open Question that the plan relies on always has a row. When the code settles it, it is a
+  `codebase-derived` row that names the answer and the file that proves it. Otherwise it is an
+  unsettled choice: handle it as below first. While it stays open, it is a `deferred` row.
 - **This session**: each choice that the user settles is a `user-answered` row, or a
   `user-delegated` row when the user leaves the choice to you.
 
@@ -98,8 +100,8 @@ that come from no record from `D-1`; beside a record, continue after its highest
 **A choice that no source and no code settles** is never left silent. With a decision record, write
 the choice into the record first, then carry that row into the plan. With no record, ask the user;
 when nobody answers, write a `deferred` row. Every `deferred` row names the owner and when the
-choice must be resolved. A choice that the code settles gets no row: the plan's own tables already
-give its reason.
+choice must be resolved. Any other choice that the code settles, one that answers no Open Question of
+the spec, gets no row: the plan's own tables already give its reason.
 
 When there is no row to carry, the section holds this exact line:
 `No decisions to record. The code settles every choice.`
