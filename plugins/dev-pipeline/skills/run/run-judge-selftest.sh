@@ -68,7 +68,8 @@ J_RUNNERS='[
   {"when":["*.norep.ts"],"format":"vitest-json","command":"bash tools/fake-runner.sh vitest-noreport --reporter=json --outputFile={report} --bail=0 {files}"},
   {"when":["*.exit0.ts"],"format":"jest-json","command":"bash tools/fake-runner.sh jest-exit0 --json --outputFile={report} --runTestsByPath --bail=0 {files}"},
   {"when":["*.check.sh"],"command":"bash {file}"},
-  {"when":["*.slow.sh"],"command":"bash {file}","timeoutSeconds":2}]'
+  {"when":["*.slow.sh"],"command":"bash {file}","timeoutSeconds":2},
+  {"when":["*.sel.sh"],"format":"cases","command":"SELFTEST_CASES={cases} bash {file}"}]'
 J_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"commands\":{\"main\":{\"test\":\"true\",\"testRunners\":$J_RUNNERS}}}"
 j_fixture() { # j_fixture <case> <the Test intent's ACs, as 'AC-1 AC-2'> — a v4 receipt, the fake runner committed on main
   local ti="" id
@@ -188,6 +189,114 @@ has_line "RED: AC-2 — src/empty.vtest.ts::x did not run on the record commit's
 has_line "RED: AC-7 — testRunners[6] (*.slow.sh) did not finish within 2s on the record commit's tree, and its process group was killed — tag a smaller file, or bound the wait inside it — the call covered src/z.slow.sh" \
   && [ "$(J_LOG | grep -c '^RED: ')" -eq 3 ] \
   && ok "(j4) AC-7 D-11: an exit runner's timeout is one red naming the runner" || bad "(j4) AC-7 log: $(J_LOG | grep -E '^RED' | tr '\n' '|')"
+
+A=AC
+restored() { # the worktree is back on its branch, with no red-tree mark
+  [ "$(git -C "$d/wt/42" rev-parse --abbrev-ref HEAD)" = second-shift/42 ] && [ ! -e "$d/main/.claude/pipeline-state/run-42/red-tree" ]
+}
+CAPPED="the calls of this check together ran past 2s, their cap (run.laneTimeoutSeconds)"
+
+# (cap-record) the first of three calls outlasts the cap: the other two never start, whatever their format, and each of
+# their named tests is red
+j_fixture cap-record "$A-1"
+j_test src/a1.check.sh "sleep 3" "$FIXED"
+j_test src/b1.check.sh "echo ran >> '$d/second'" "$FIXED"
+j_test src/c1.vtest.ts "T${TAB}-${TAB}one${TAB}$FIXED" "T${TAB}-${TAB}two${TAB}$FIXED"
+j_plan "- [ ] 1.1 three calls (src/a1.check.sh, src/b1.check.sh, src/c1.vtest.ts::one, src/c1.vtest.ts::two) [$A-1]"
+printf 'build-pr\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 RUN_LANE_TIMEOUT=2 run_case "$d"
+expect checks-red-spent "(cap-record) calls past the cap spend the checks-red counter"
+has_line "ok: $A-1 — src/a1.check.sh fails on the record commit's tree" \
+  && has_line "RED: $A-1 — src/b1.check.sh was not run on the record commit's tree: $CAPPED" \
+  && has_line "RED: $A-1 — src/c1.vtest.ts::one was not run on the record commit's tree: $CAPPED" \
+  && has_line "RED: $A-1 — src/c1.vtest.ts::two was not run on the record commit's tree: $CAPPED" \
+  && [ ! -e "$d/second" ] && [ ! -s "$d/runner-calls" ] \
+  && ok "(cap-record) the first result stays, and each test of the calls that never started is red, naming the cap" || bad "(cap-record) log: $(J_LOG | grep -E '^(RED|ok)' | tr '\n' '|') calls: $(tr '\n' '|' < "$d/runner-calls")"
+grep -qF "src/b1.check.sh was not run on the record commit's tree: $CAPPED" "$FAKE_GH/prompt-2.txt" \
+  && ok "(cap-record) the next build reads the red" || bad "(cap-record) prompt-2 lacks the cap"
+grep -qF "All these calls together have a cap of 2s (run.laneTimeoutSeconds)" "$FAKE_GH/prompt-1.txt" \
+  && ok "(cap-record) the build prompt states the cap" || bad "(cap-record) prompt-1 lacks the cap"
+restored && ok "(cap-record) the worktree is back on its branch" || bad "(cap-record) worktree: $(git -C "$d/wt/42" status --short --branch | tr '\n' '|')"
+
+# (cap-pending, cap-selected) the record leg's one call outlasts the cap, so the head call that its test needs never starts:
+# the one deadline covers both legs
+for c in pending selected; do
+  j_fixture "cap-$c" "$A-1"
+  if [ "$c" = pending ]; then
+    f=src/p.vtest.ts; j_test "$f" "LOADFAIL${TAB}echo ran >> '$d/ran'; sleep 3; ! $FIXED" "T${TAB}-${TAB}one${TAB}$FIXED"
+  else
+    f=src/s.sel.sh; j_test "$f" "echo ran >> '$d/ran'; sleep 3" "st=failed; ! $FIXED || st=passed" "printf 'case\\t%s\\tone\\n' \"\$st\""
+  fi
+  j_plan "- [ ] 1.1 one test ($f::one) [$A-1]"
+  printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 RUN_LANE_TIMEOUT=2 run_case "$d"
+  expect checks-red-spent "(cap-$c) a head call past the cap"
+  grep -qE "^RED: $A-1 — $f::one was not run at the head \([0-9a-f]{40}\): the calls of this check together ran past 2s" <<<"$(J_LOG)" \
+    && [ "$(grep -c . "$d/ran" 2>/dev/null)" = 1 ] && restored \
+    && ok "(cap-$c) the $c test is red, naming the cap, and its head call never started" || bad "(cap-$c) ran: $(tr '\n' '|' < "$d/ran") log: $(J_LOG | grep -E '^(RED|ok|pending)' | tr '\n' '|')"
+done
+
+# (ci-*) a test that writes a missing snapshot outside CI mode, as vitest and jest do (vitest.dev/config/update,
+# jestjs.io/docs/cli --ci). The change adds the snapshot, so a written copy would refuse the checkout back
+J_PLAIN="$J_CONFIG"
+for c in unset false; do
+  # shellcheck disable=SC2016  # the check's own shell expands CI
+  J_CONFIG="$(jq -c --arg t 'echo "check [${CI-unset}]" >> '"'$T/ci-$c/seen'" '.commands.main.test = $t' <<<"$J_PLAIN")"
+  j_fixture "ci-$c" "$A-1"; J_CONFIG="$J_PLAIN"; touch "$FAKE_GH/ci-red"
+  j_test src/snap.check.sh "echo \"exit [\${CI-unset}]\" >> '$d/seen'" 'case "${CI:-false}" in false) echo snap > src/a.snap ;; esac' "$FIXED"
+  j_test src/a.snap snap
+  j_test src/h.vtest.ts "LOADFAIL${TAB}echo \"vitest [\${CI-unset}]\" >> '$d/seen'; ! $FIXED" "T${TAB}-${TAB}one${TAB}$FIXED"
+  j_plan "- [ ] 1.1 the snapshot (src/snap.check.sh, src/h.vtest.ts::one) [$A-1]"
+  printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+  if [ "$c" = unset ]; then unset CI; run_case "$d"; else CI=false run_case "$d"; fi
+  expect approved "(ci-$c) a test that writes the change's snapshot outside CI mode"
+  [ "$(grep -c '^exit \[1\]$' "$d/seen")" = 1 ] && [ "$(grep -c '^vitest \[1\]$' "$d/seen")" = 2 ] && [ "$(grep -cE '^(exit|vitest) ' "$d/seen")" = 3 ] \
+    && ok "(ci-$c) every call of both legs sees CI=1" || bad "(ci-$c) seen: $(tr '\n' '|' < "$d/seen")"
+  grep -q '^check ' "$d/seen" && ! grep -q '^check \[1\]$' "$d/seen" \
+    && ok "(ci-$c) the configured check does not see CI=1" || bad "(ci-$c) seen: $(tr '\n' '|' < "$d/seen")"
+  grep -q '· CI red · ' "$FAKE_GH/pr-body.md" && ok "(ci-$c) the report prints the PR's CI status" || bad "(ci-$c) report: $(grep 'CI' "$FAKE_GH/pr-body.md" | tr '\n' '|')"
+done
+
+# (paths) each applied path names one file: read as a pathspec, every one but the spaced path would also bring a file of the
+# head that no task tags and no testSupport glob matches
+J_CONFIG="$(jq -c '.commands.main.testSupport = ["src/?hk?/*", ":(glob)src/m/*"]' <<<"$J_PLAIN")"; j_fixture paths "$A-1"; J_CONFIG="$J_PLAIN"
+GLOB='src/[ab]/x.check.sh'; MAGIC=':(glob)src/n/*.check.sh'; SPACED='src/sp ace/y.check.sh'
+for f in "$GLOB" src/a/x.check.sh src/n/n.check.sh 'src/[hk]/h.txt' src/h/h.txt ':(glob)src/m/*' src/m/m.txt; do
+  mkdir -p "$(dirname "$d/main/$f")"; echo "# base" > "$d/main/$f"; j_test "$f" "# head"
+done
+git -C "$d/main" add -A && git -C "$d/main" commit -qm "the paths" && git -C "$d/main" push -q origin main 2>/dev/null
+j_test "$GLOB" "for f in src/a/x.check.sh src/n/n.check.sh src/h/h.txt src/m/m.txt 'src/[hk]/h.txt' ':(glob)src/m/*'; do echo \"\$f \$(cat \"\$f\")\"; done > '$d/seen'" "$FIXED"
+j_test "$MAGIC" "$FIXED"; j_test "$SPACED" "$FIXED"
+j_plan "- [ ] 1.1 the paths (\`$GLOB\`, \`$MAGIC\`, \`$SPACED\`) [$A-1]"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(paths) tagged and testSupport paths with glob characters, pathspec magic and a space"
+[ "$(cat "$d/seen" 2>/dev/null)" = "src/a/x.check.sh # base
+src/n/n.check.sh # base
+src/h/h.txt # base
+src/m/m.txt # base
+src/[hk]/h.txt # head
+:(glob)src/m/* # head" ] \
+  && ok "(paths) the record commit's tree gets the literal paths and keeps its own file for the rest" || bad "(paths) seen: $(tr '\n' '|' < "$d/seen" 2>/dev/null)"
+has_line "ok: $A-1 — $GLOB fails on" && has_line "ok: $A-1 — $MAGIC fails on" && has_line "ok: $A-1 — $SPACED fails on" \
+  && ok "(paths) each tagged file is applied and run" || bad "(paths) log: $(J_LOG | grep -E '^(RED|ok)' | tr '\n' '|')"
+
+# (poll, poll-bound) a `sleep` first on the path logs each wait of the scheduler, and whether the build session's child was alive
+poll_fixture() {
+  fixture "$1"; mkdir -p "$d/bin"
+  cat > "$d/bin/sleep" <<EOF
+#!/usr/bin/env bash
+s=gone; ! pgrep -f "sleep 60 -- \$FAKE_GH\\$" >/dev/null 2>&1 || s=alive
+echo "\$1 \$s" >> '$d/waits'; exec /bin/sleep "\$@"
+EOF
+  chmod +x "$d/bin/sleep"; : > "$d/waits"
+}
+poll_fixture poll; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; PATH="$d/bin:$PATH" run_case "$d"
+expect approved "(poll) sessions that end at once"
+grep -q '^0\.2 ' "$d/waits" && ! grep -q '^1 ' "$d/waits" && ok "(poll) every wait is 0.2 s, none 1 s" || bad "(poll) waits: $(sort "$d/waits" | uniq -c | tr '\n' '|')"
+# 25 waits of 0.2 s and two of 1 s make the bound of 7 s; a wait of 1 s after the child died is the grace period's
+poll_fixture poll-bound; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"; PATH="$d/bin:$PATH" RUN_BUILD_TIMEOUT=7 run_case "$d"
+expect build-blocked "(poll-bound) a session past its bound"
+[ "$(head -n 25 "$d/waits" | cut -d' ' -f1 | sort -u)" = 0.2 ] && [ "$(sed -n '26,27p' "$d/waits" | tr '\n' '|')" = '1 alive|1 alive|' ] && ! sed '1,27d' "$d/waits" | grep -q alive \
+  && ok "(poll-bound) the session is alive through 7 s of waits, and stopped then" || bad "(poll-bound) waits: $(uniq -c "$d/waits" | tr '\n' '|')"
+session_sleep_reap
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
