@@ -321,8 +321,9 @@ cannot check:
   `contract` row. The lint checks a contract only where you marked one.
 - **Test intent** — re-read the ticket's AC block: the lint cannot see an id you left off the
   `ACs:` line. It also cannot tell wording from behavior, so judge each `exempt`, `holds` and
-  `unchecked` line against the row it cites. A `user-delegated` row covers a line about behavior only
-  when the operator gave that very choice to you.
+  `unchecked` line against the row it cites. The row must record the decision on that very line, not
+  another subject. A `user-delegated` row covers a line about behavior only when the operator gave
+  that very choice to you.
 
 Fix and re-lint until it is clean.
 

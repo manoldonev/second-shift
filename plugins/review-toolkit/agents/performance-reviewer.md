@@ -69,7 +69,7 @@ State the worst-case bound in numbers where the code gives them, anchored on the
 
 ### A Record-Named Cost Risk
 
-When the dispatch context names a decision-record row that records a deferred, unmeasured or inherited cost, load or performance risk, that risk is required work, not context. State its worst-case bound as a finding at the severity the rules above give it. A bound the trace shows is small is still stated, at the lowest severity, with the citation that bounds it, so the caller can see the named risk was checked.
+When the dispatch context names a decision-record row that records a deferred, unmeasured or inherited cost, load or performance risk, that risk is required work, not context. State its worst-case bound as a finding at the severity the rules above give it, or as a Warning when none of them fits. Do not drop it because it has no failure today. A bound the trace shows is small is still stated, at the lowest severity, with the citation that bounds it, so the caller can see the named risk was checked.
 
 ---
 

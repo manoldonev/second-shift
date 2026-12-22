@@ -221,7 +221,10 @@ Before emitting any Critical or Warning, answer three questions to yourself. A f
    it false. Neither is dropped for having no failure today. A finding under the first four
    Performance items or under "Amplification through a new entry point" meets it by citing the diff
    line and stating the cost and how it grows. It is then a Warning, unless its own rule makes it
-   Critical. The Performance Warning list gets no such exception. A finding under the three Critical
+   Critical. A finding under "A record-named cost risk" meets it by citing the record row or region
+   and the diff line that carries the cost, and stating the worst-case bound. Its severity is the one
+   that item gives. The Performance Warning list gets no such exception, except for a cost that the
+   record names. A finding under the three Critical
    items of Test coverage meets it by citing the unit in the diff and what shows the gap: the search
    that found no test for it, or the tests it has and the case that they miss. It stays Critical.
 3. **Distinct from the surrounding pattern?** If every sibling does the same thing, the diff doing
@@ -379,7 +382,7 @@ A rule that the repo's own review rules make Critical stays Critical.
   cost, load or performance risk — deferred, unmeasured or inherited — that risk is required work
   for this dimension, not a row to match. Whoever owns performance this round (this pass, or the
   dispatched seat) states the worst-case bound as a finding at the severity the rules above give
-  it. A bound the trace shows is small is still stated — in one `## Notes` line, with the citation
+  it, or as a Warning when none of them fits. A bound the trace shows is small is still stated — in one `## Notes` line, with the citation
   that bounds it — so the reader can see the named risk was checked rather than matched. The row's own
   score is still whether the code matches the row: a score never
   overrides the operator's decision, and a bound never stands in for a score.
