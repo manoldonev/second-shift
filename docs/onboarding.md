@@ -292,6 +292,16 @@ The one documented downgrade is review-only: install just `review-toolkit`, and 
 off for the repo with `false` entries under `enabledPlugins`. It is not CI-tested. Any other
 plugin can be turned off the same way; doctor notes it as a warning.
 
+When the plugin cache holds no `dev-pipeline`, `/review-toolkit:review-lead` still reviews, but it loses
+three things:
+
+- the second, blind review: the report ends with a `## Notes` line that says it did not run;
+- the format check of the report: a `Format not checked:` line above the report says so;
+- the offer to post the report as a pending review on the PR.
+
+A `dev-pipeline` that is turned off for the repo but still in the plugin cache is used. A clone of the
+marketplace does not count: the installed review-toolkit does not search it.
+
 ### Pinning a release
 
 The opt-out from following `stable`: doctor warns on a pin, because teammates stay on that release
