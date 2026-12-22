@@ -28,7 +28,9 @@ Your domain: **readability and maintainability**.
 
 ---
 
-## Critical Rules (block merge if violated)
+## Warning Rules
+
+Every rule below is a Warning at most: a readability problem has no failure today. An instance with a wrong result or a failure today is a correctness finding, at the severity that the baseline's Critical definition gives it. Report it yourself, because no other reviewer owns correctness. The cap covers the rules below only: a rule that the repo's own review rules make Critical stays Critical.
 
 ### Naming Clarity (ALL languages)
 
@@ -80,10 +82,6 @@ Flag commented-out code, unused imports, and unreachable branches. Dead code mis
 ### Function Signature Readability
 
 Functions with more than 3 parameters should use an options object (TS), dataclass (Python), or struct (Rust).
-
----
-
-## Warning Rules
 
 ### Magic Numbers (ALL languages)
 

@@ -102,9 +102,11 @@ Domain-specific fields (e.g., `Impact:` for performance findings) may be added b
 
 | Level            | Meaning                                                 | Blocks merge?      |
 | ---------------- | ------------------------------------------------------- | ------------------ |
-| **Critical**     | PR introduces a NEW risk, regression, or rule violation | Yes                |
+| **Critical**     | PR introduces (1) a NEW risk or regression with a concrete failure, exploit or breach as shipped today, or (2) a NEW violation of a rule that your own prompt or the repo's own review rules make Critical | Yes                |
 | **Warning**      | Should fix; implementable but risky                     | No (human decides) |
 | **Pre-existing** | Matches an existing codebase pattern that's imperfect   | No                 |
+
+The repo's own review rules are its `.claude/second-shift/` review files and an owner document they point to. A rule that names no severity is Critical only under case 1.
 
 ### Severity vocabulary mapping (`REVIEW_RESULT` block)
 
