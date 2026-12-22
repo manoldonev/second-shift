@@ -91,6 +91,11 @@ AUDIT_DIR="$(audit_ledger_dir "${CLAUDE_PROJECT_DIR:-$CWD}")"
 mkdir -p "$AUDIT_DIR" 2>/dev/null && chmod 700 "$AUDIT_DIR" 2>/dev/null
 LEDGER="$AUDIT_DIR/${SESSION_ID}.jsonl"
 
+# Create-only (`set -C`): concurrent calls cannot truncate the file, and one that a person
+# put there stays. A failed write is silent, because the audit never disturbs a tool call.
+[ -e "$AUDIT_DIR/.gitignore" ] \
+  || ( umask 077; set -C; printf '*\n' > "$AUDIT_DIR/.gitignore" ) 2>/dev/null
+
 # Atomic create-if-absent: `>>` (append) never truncates and creates the file
 # when missing; `umask 077` gives a freshly created ledger mode 0600. This
 # avoids the check-then-create TOCTOU of `[ ! -e ] && install -m 600 /dev/null`
