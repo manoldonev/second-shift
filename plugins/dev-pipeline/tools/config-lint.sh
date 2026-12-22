@@ -225,8 +225,8 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
         # testRunners: which command runs the tagged tests on the fails-without-the-change leg —
         # the first entry whose `when` glob matches the file. `format` says what the leg reads: exit (the default; one file,
         # its exit code), cases (one file, its `case<TAB><passed|failed><TAB><id>` lines; {cases} optional), vitest-json and
-        # jest-json (one call over all the files of the runner, its JSON report), junit-xml (one Maven call over all the
-        # classes of the runner, the Surefire XML reports). Each placeholder belongs to its formats only,
+        # jest-json (one call over all the files of the runner, its JSON report), junit-xml (one Maven or Gradle call over all the
+        # classes of the runner, the XML reports of that tool). Each placeholder belongs to its formats only,
         # and a reporting command must carry the flags that keep the report whole, each in --flag=value form: a space form, a
         # second --reporter or an --outputFile.<x> lets the own config of the runner move or cut the report
         + ((.testRunners // []) | if type != "array" then ["commands." + $repo + ".testRunners: must be array"] else (to_entries | map(
@@ -263,11 +263,21 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
                 elif $f == "junit-xml" then
                   # {classes} arrives shell-quoted, so a word inside the quotes of the command does not count
                   ($c | gsub("\u0027[^\u0027]*\u0027|\"[^\"]*\""; "_") | [splits("[[:space:]]+")]) as $words
+                  # the selector says which tool runs; a command with no selector is Gradle only when it calls gradle by name
+                  | (($words | index(["-Dtest={classes}"]) | not) and any($words[]; . == "{classes}" or test("(^|/)gradlew?$"))) as $gradle
                   | err((.command | type) != "string"; $p + ".command: required, a string")
-                  + [("-Dtest={classes}","-Dmaven.test.failure.ignore=true","-DfailIfNoTests=false","-Dsurefire.failIfNoSpecifiedTests=false") as $r | select($words | index([$r]) | not) | $p + ".command: format junit-xml requires " + $r + " as its own unquoted word"]
-                  + err($c | contains("surefire.skipAfterFailureCount"); $p + ".command: -Dsurefire.skipAfterFailureCount is refused, with any value — it cuts the report")
                   + [("{file}","{files}","{cases}") as $r | select($c | contains($r)) | $p + ".command: format junit-xml selects tests by class, as {classes}; " + $r + " is refused"]
-                  + err($c | contains("{report}"); $p + ".command: {report} is refused under format junit-xml — no Maven flag moves the Surefire reports, so they are read from target/surefire-reports of each module")
+                  + (if $gradle then
+                      [("{classes}","--continue") as $r | select($words | index([$r]) | not) | $p + ".command: format junit-xml with Gradle requires " + $r + " as its own unquoted word"]
+                      + err(any($words[]; . == "--rerun" or . == "cleanTest" or endswith(":cleanTest")) | not; $p + ".command: format junit-xml with Gradle requires --rerun (Gradle 7.6 or later) or cleanTest as its own unquoted word — an up-to-date test task writes no report")
+                      + err(any($words[]; . == "--tests" or startswith("--tests=")); $p + ".command: --tests is refused — {classes} already writes it, once per class")
+                      + err($words | index(["--fail-fast"]); $p + ".command: --fail-fast is refused — it cuts the report")
+                      + err($c | contains("{report}"); $p + ".command: {report} is refused under format junit-xml — no Gradle flag moves the JUnit XML, so it is read from build/test-results/test of each module")
+                    else
+                      [("-Dtest={classes}","-Dmaven.test.failure.ignore=true","-DfailIfNoTests=false","-Dsurefire.failIfNoSpecifiedTests=false") as $r | select($words | index([$r]) | not) | $p + ".command: format junit-xml requires " + $r + " as its own unquoted word"]
+                      + err($c | contains("surefire.skipAfterFailureCount"); $p + ".command: -Dsurefire.skipAfterFailureCount is refused, with any value — it cuts the report")
+                      + err($c | contains("{report}"); $p + ".command: {report} is refused under format junit-xml — no Maven flag moves the Surefire reports, so they are read from target/surefire-reports of each module")
+                    end)
                 else [] end
               end
             )

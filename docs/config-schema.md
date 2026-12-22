@@ -62,7 +62,7 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
 | `cases` | one per file | `{file}`, optional `{cases}` | the line `case<TAB><passed\|failed><TAB><id>` the test prints for its case at exit |
 | `vitest-json` | one per runner, over all its files | `{files}`, `{report}` | the test's row in the JSON report |
 | `jest-json` | one per runner, over all its files | `{files}`, `{report}` | the test's row in the JSON report |
-| `junit-xml` | one per runner, over all its classes | `{classes}` | the method's rows in the Surefire XML reports ([below](#junit-through-maven-junit-xml)) |
+| `junit-xml` | one per runner, over all its classes | `{classes}` | the test's rows in the XML reports of [Maven](#junit-through-maven-junit-xml) or [Gradle](#junit-through-gradle-junit-xml) |
 
 - `{file}` becomes the file's repo-relative path, shell-quoted; `{files}` each file's realpath under
   the worktree, each shell-quoted; `{report}` a path the scheduler owns, deleted before the call and
@@ -164,8 +164,53 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
   red that names the runner.
 - **Limits.** Selecting a class runs its `@Nested` tests from Surefire 3.0.0-M6; an older version
   leaves them out, and they are red as not run. A test behind a failing `@BeforeAll` is red as
-  "did not run", because Surefire reports that failure with no method name. Failsafe, Gradle and
-  reporters that write display names are not supported.
+  "did not run", because Surefire reports that failure with no method name. Failsafe and
+  Surefire reporters that write display names are not supported.
+
+### JUnit through Gradle: `junit-xml`
+
+```json
+{ "when": ["*/src/test/java/*.java", "src/test/java/*.java"], "format": "junit-xml", "timeoutSeconds": 900,
+  "command": "./gradlew test --rerun {classes} --continue" }
+```
+
+Before Gradle 7.6, which has no `--rerun`: `./gradlew cleanTest test {classes} --continue`. For a
+build in a subdirectory: `backend/gradlew -p backend test --rerun {classes} --continue`.
+
+What the Maven section says about the class of a file, the module of a file and test code that does
+not compile holds here too. The differences:
+
+- **Which tool.** The command says it. `-Dtest={classes}` means Maven, and `{classes}` as its own word
+  means Gradle, also behind a wrapper script.
+- **Selection.** `{classes}` becomes `--tests <class>` once per class, each name shell-quoted. A
+  command that has its own `--tests` is refused. `--tests` and `--rerun` are options of the `test`
+  task: write them after it, with no other task between.
+- **Words.** config-lint requires `{classes}`, `--continue`, and one of `--rerun`, `cleanTest` or a
+  task path that ends in `:cleanTest`, each unquoted. Without `--continue`, a failing module stops
+  the modules after it. Without a rerun, an up-to-date `test` task writes no report. `--fail-fast` is
+  refused, because it cuts the report.
+- **Exit code.** Gradle fails a module that has no matching class, so a call over several modules
+  usually exits non-zero. The rows are judged all the same.
+- **Reports.** The scheduler reads `build/test-results/test/TEST-*.xml` in the module of each tagged
+  file, and deletes the old ones before the call. `{report}` is refused. A build that moves its build
+  directory, or that runs the tests in a task with another name, is not supported: the runner is red
+  with "left no readable report".
+- **Naming a case.** From 6.6, Gradle writes the display name of a test into the report.
+  - A test with no display name is named by its method: `OrderTest.java::rejectsDuplicate`. Its rows
+    are the name plus a parameter list, an index in brackets, or both, and nothing else. They fold
+    as for Maven.
+  - A test with a `@DisplayName` is named by that exact text:
+    ``OrderTest.java::`refunds a paid order` ``.
+  - An invocation of a parameterized test is named by its own text: ``OrderTest.java::`[1] amount=5` ``.
+  - The names of `@Nested` classes come first, as for Maven.
+  - Two rows with the named text, or one beside a row of a method with that name, are red as ambiguous.
+- **One case for all invocations.** Optional, from JUnit 5.8. Put this line in
+  `src/test/resources/junit-platform.properties`, in the repo before the run:
+  `junit.jupiter.params.displayname.default={displayName}[{index}]`. The rows are then
+  `refunds(int)[1]`, and the method name covers them all. A `name` on the annotation overrides it.
+- **Limits.** A name that holds ` > ` cannot be named. A Gradle daemon runs outside the process group
+  of the call, so the kill at the time bound reaches the client only; the tests of that call are red
+  in each case. Kotlin tests stay on `exit`.
 
 ## Per-engineer override
 

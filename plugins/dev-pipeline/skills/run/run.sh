@@ -707,7 +707,7 @@ plan_coverage() { # plan_coverage <attempt> -> the script's exit: 0 pass · 1 re
 # decides the unit: exit runs one file and its exit code judges the file (any failure counts, but 126 and 127 are a runner that did not start);
 # cases runs one file and judges each named file::case by the `case<TAB><passed|failed><TAB><id>` line it prints; vitest-json
 # and jest-json run every file of the runner in one call and judge each named test by its row in the JSON report; junit-xml
-# runs every class of the runner in one Maven call and judges each named method by its rows in the Surefire XML. Every named
+# runs every class of the runner in one Maven or Gradle call and judges each named test by its rows in the XML reports. Every named
 # test must fail there. One whose file does not load or compile there, or that sits behind a failing vitest beforeAll, is pending:
 # the head leg runs it after the restore, at the head, with each selected test of a {cases} runner that failed on the record
 # commit's tree, and each must pass (a selected test already red there is not run again).
@@ -828,7 +828,14 @@ fwc_cases_verdict() { # fwc_cases_verdict <output> <case> — a cases runner's c
   n="$(printf '%s' "$rows" | grep -c .)"
   if [ "$n" -eq 0 ]; then echo did-not-run; elif [ "$n" -eq 1 ]; then echo "$rows"; else echo "ambiguous $n"; fi
 }
-FWC_JUNIT_REPORTS=target/surefire-reports   # Surefire's reportsDirectory has no user property, so no flag can move it
+junit_runners() { # junit_runners <maven|gradle> -> the junit-xml runners of that tool, as runner_name gives them; the command's selector says which tool
+  test_runners | jq -rs --arg t "$1" '[to_entries[] | select(.value.format == "junit-xml")
+    | select((if .value.command // "" | contains("-Dtest={classes}") then "maven" else "gradle" end) == $t)
+    | "testRunners[\(.key)] (\([.value.when[]? | strings] | join(", ")))"] | join(", ")'
+}
+fwc_junit_reports() { # fwc_junit_reports <command> -> where its tool writes the XML under a module; neither tool has a flag that moves it
+  case "$1" in *"-Dtest={classes}"*) echo target/surefire-reports ;; *) echo build/test-results/test ;; esac
+}
 fwc_junit_class() { # fwc_junit_class <file> -> its fully qualified class name; 1 when it is not <module>/src/test/java/**/*.java
   local p="/$1"
   case "$p" in */src/test/java/?*.java) ;; *) return 1 ;; esac
@@ -837,19 +844,26 @@ fwc_junit_class() { # fwc_junit_class <file> -> its fully qualified class name; 
 fwc_junit_module() { # fwc_junit_module <file> -> its module's root, repo-relative, '.' at the top
   local p="/$1"; p="${p%%/src/test/java/*}"; p="${p#/}"; printf '%s' "${p:-.}"
 }
-# One named test against a module's Surefire XML: every <testcase> whose classname is the test's class and whose name, cut
-# before its parameter list or invocation index, is the method. RS="<" makes each tag one record. A test's captured output is
-# CDATA in the same file, so CDATA and comments are skipped. Prints one word: failed · passed · status skipped · did-not-run
-# (the file's class has rows, the method has none) · not-collected
+# One named test against a module's XML: every <testcase> whose classname is the test's class and whose name is the test's.
+# Surefire writes the method name, so its row is cut before the parameter list or invocation index. Gradle writes the display
+# name, which can start with a method's name and be another test: its row is the case itself, or the case plus nothing but a
+# parameter list, an index or both. RS="<" makes each tag one record. A test's captured output is
+# CDATA in the same file, so CDATA and comments are skipped. Prints one word: failed · passed · status skipped · ambiguous <n>
+# (Gradle: a row that is the case itself beside another match) · did-not-run (the file's class has rows, the test has none) ·
+# not-collected
 # shellcheck disable=SC2016  # an awk program: its $0 is awk's
 FWC_JUNIT_JUDGE='
   function row(   n) {
     if (cn != top && index(cn, top "$") != 1) return
-    any = 1; n = nm; if (match(n, /[[({ ]/)) n = substr(n, 1, RSTART - 1)
-    if (cn != cls || want == "" || n != want) return
-    hit = 1; if (bad) failed = 1; else if (skip) skipped = 1
+    any = 1; n = nm
+    if (gradle) { gsub(/&lt;/, "<", n); gsub(/&gt;/, ">", n); gsub(/&quot;/, "\"", n); gsub(/&amp;/, "\\&", n) }
+    else if (match(n, /[[({ ]/)) n = substr(n, 1, RSTART - 1)
+    if (cn != cls || want == "") return
+    if (n == want) exact++
+    else if (!gradle || index(n, want) != 1 || substr(n, length(want) + 1) !~ /^(\([^()]*\))?(\[[0-9]+\])?$/) return
+    hit++; if (bad) failed = 1; else if (skip) skipped = 1
   }
-  BEGIN { RS = "<"; top = ENVIRON["FWC_TOP"]; cls = ENVIRON["FWC_CLASS"]; want = ENVIRON["FWC_METHOD"] }
+  BEGIN { RS = "<"; top = ENVIRON["FWC_TOP"]; cls = ENVIRON["FWC_CLASS"]; want = ENVIRON["FWC_METHOD"]; gradle = (ENVIRON["FWC_REPORTS"] ~ /^build\//) }
   FNR == 1 { until = ""; intest = 0; next }
   until != "" { if (index($0, until)) until = ""; next }
   substr($0, 1, 8) == "![CDATA[" { if (!index($0, "]]>")) until = "]]>"; next }
@@ -874,13 +888,13 @@ FWC_JUNIT_JUDGE='
       if (!empty) depth++
     }
   }
-  END { print (failed ? "failed" : (skipped ? "status skipped" : (hit ? "passed" : (any ? "did-not-run" : "not-collected")))) }'
-fwc_junit_verdict() { # fwc_junit_verdict <the module's report directory> <file> <case: [Inner > ...]method>
-  local dir="$1" top nest=""; top="$(fwc_junit_class "$2")"
-  case "$3" in *" > "*) nest="\$$(subst "${3% > *}" ' > ' '$')" ;; esac
-  set -- "${3##* > }" "$dir"/TEST-*.xml
+  END { if (gradle && exact && hit > 1) print "ambiguous " hit; else print (failed ? "failed" : (skipped ? "status skipped" : (hit ? "passed" : (any ? "did-not-run" : "not-collected")))) }'
+fwc_junit_verdict() { # fwc_junit_verdict <the module's root> <its report directory, from fwc_junit_reports> <file> <case: [Inner > ...]name>
+  local dir="$1/$2" reports="$2" top nest=""; top="$(fwc_junit_class "$3")"
+  case "$4" in *" > "*) nest="\$$(subst "${4% > *}" ' > ' '$')" ;; esac
+  set -- "${4##* > }" "$dir"/TEST-*.xml
   [ -e "$2" ] || { echo not-collected; return; }
-  LC_ALL=C FWC_TOP="$top" FWC_CLASS="$top$nest" FWC_METHOD="$1" awk "$FWC_JUNIT_JUDGE" "${@:2}" 2>/dev/null || echo not-collected
+  LC_ALL=C FWC_REPORTS="$reports" FWC_TOP="$top" FWC_CLASS="$top$nest" FWC_METHOD="$1" awk "$FWC_JUNIT_JUDGE" "${@:2}" 2>/dev/null || echo not-collected
 }
 fwc_compile_error() { # fwc_compile_error <output> -> its first compiler error, Maven's or javac's, that names a file the check applied; nothing when none does
   local f paths=""
@@ -959,7 +973,7 @@ fwc_head_verdict() { # fwc_head_verdict <index> <file> <case> <why it is on the 
   for id in $(fwc_ids "$2" "$3"); do notes="$notes$id file-level — $(fwc_label "$2" "$3"): $what; the test passes at the head"$'\n'; done
 }
 fwc_leg() { # fwc_leg <record|head> <attempt> <index> <tests of that runner: index\tfile\tcase[\twhy] lines> — one runner's calls on one leg
-  local leg="$1" att="$2" i="$3" list="$4" r secs fmt cmd f c sel hc=0 why frc fq rep copy where v cls mods m broken
+  local leg="$1" att="$2" i="$3" list="$4" r secs fmt cmd f c sel hc=0 why frc fq rep copy where v cls mods m broken reports
   r="$(test_runners | sed -n "${i}p")"
   secs="$(jq -r --argjson d "$FWC_TIMEOUT_DEFAULT" '.timeoutSeconds // $d' <<<"$r")"; fmt="$(jq -r '.format // "exit"' <<<"$r")"; cmd="$(jq -r '.command // ""' <<<"$r")"
   case "$cmd" in *"{cases}"*) hc=1 ;; esac
@@ -993,31 +1007,35 @@ fwc_leg() { # fwc_leg <record|head> <attempt> <index> <tests of that runner: ind
           if [ "$leg" = record ]; then fwc_record_verdict "$i" "$f" "$c" "$v" "$hc"; else fwc_head_verdict "$i" "$f" "$c" "$why" "$v"; fi
         done <<<"$(fwc_rows_of "$f" "$list")"
       done <<<"$(cut -f2 <<<"$list" | awk 'NF && !seen[$0]++')" ;;
-    junit-xml) # one call over every class of the runner, judged by the Surefire XML in each file's own module
-      cls=""; mods=""
+    junit-xml) # one call over every class of the runner, judged by the XML reports in each file's own module
+      cls=""; mods=""; reports="$(fwc_junit_reports "$cmd")"
       while IFS= read -r f; do
         [ -z "$f" ] || { cls="$cls$(fwc_junit_class "$f")"$'\n'; mods="$mods$(fwc_junit_module "$f")"$'\n'; }
       done <<<"$(cut -f2 <<<"$list")"
-      cls="$(awk 'NF && !seen[$0]++' <<<"$cls" | paste -sd ',' -)"; mods="$(awk 'NF && !seen[$0]++' <<<"$mods")"
+      cls="$(awk 'NF && !seen[$0]++' <<<"$cls")"; mods="$(awk 'NF && !seen[$0]++' <<<"$mods")"
       while IFS= read -r m; do
-        rm -f "$WT/$m/$FWC_JUNIT_REPORTS"/TEST-*.xml || { fwc_run_red "$i" "$list" "was not run $where: the old reports in $m/$FWC_JUNIT_REPORTS could not be deleted"; return; }
+        rm -f "$WT/$m/$reports"/TEST-*.xml || { fwc_run_red "$i" "$list" "was not run $where: the old reports in $m/$reports could not be deleted"; return; }
       done <<<"$mods"
-      c="$(subst "$cmd" '{classes}' "$(shquote "$cls")")"
+      case "$reports" in
+        target/*) sel="$(shquote "$(paste -sd ',' - <<<"$cls")")" ;;
+        *) sel=""; while IFS= read -r c; do sel="$sel${sel:+ }--tests $(shquote "$c")"; done <<<"$cls" ;;   # --tests takes one pattern, never a comma list
+      esac
+      c="$(subst "$cmd" '{classes}' "$sel")"
       fwc_call "$att" "$secs" "$c"; frc=$?
       copy="$STATE/fails-without-$att-$leg-$i"; rm -rf "$copy"; rep=0   # each module's reports under its own path, per run and attempt
       while IFS= read -r m; do
-        for f in "$WT/$m/$FWC_JUNIT_REPORTS"/TEST-*.xml; do
+        for f in "$WT/$m/$reports"/TEST-*.xml; do
           [ -f "$f" ] || continue
-          mkdir -p "$copy/$m/$FWC_JUNIT_REPORTS" && cp "$f" "$copy/$m/$FWC_JUNIT_REPORTS/" && rep=1
+          mkdir -p "$copy/$m/$reports" && cp "$f" "$copy/$m/$reports/" && rep=1
         done
       done <<<"$mods"
       if [ "$FWC_TIMED_OUT" -eq 1 ]; then fwc_run_red "$i" "$list" "did not finish within ${secs}s $where, and its process group was killed"; return; fi
       broken=""; [ "$leg" != record ] || [ "$frc" -eq 0 ] || broken="$(fwc_compile_error "$STATE/fails-without-$att.out")"
       if [ -n "$broken" ]; then echo "compile: $(runner_name "$i") does not compile on the record commit's tree: $broken" >> "$log"
-      elif [ "$rep" -eq 0 ]; then fwc_run_red "$i" "$list" "left no readable report in $FWC_JUNIT_REPORTS of its modules $where (exit $frc)"; return; fi
+      elif [ "$rep" -eq 0 ]; then fwc_run_red "$i" "$list" "left no readable report in $reports of its modules $where (exit $frc)"; return; fi
       while IFS=$'\t' read -r _ f c why; do
         [ -n "$f" ] || continue
-        v="$(fwc_junit_verdict "$copy/$(fwc_junit_module "$f")/$FWC_JUNIT_REPORTS" "$f" "$c")"
+        v="$(fwc_junit_verdict "$copy/$(fwc_junit_module "$f")" "$reports" "$f" "$c")"
         if [ -n "$broken" ]; then case "$v" in did-not-run|not-collected) v="pending compile" ;; esac; fi
         if [ "$leg" = record ]; then fwc_record_verdict "$i" "$f" "$c" "$v" 0; else fwc_head_verdict "$i" "$f" "$c" "$why" "$v"; fi
       done <<<"$list" ;;
@@ -1489,8 +1507,12 @@ REPLY
     if test_runners | jq -e 'select((.format // "exit") != "exit")' >/dev/null 2>&1; then
       echo "A runner with format cases, vitest-json, jest-json or junit-xml judges named tests, not files. For a file such a runner matches, name each test as file::case. For vitest and jest, the case is the test's describe titles and its own title, joined with ' > ', as the runner renders them at the head. For a cases runner, the case is the id the test prints: in run-selftest-lib.sh, the name of the fixture block. Put the case in backticks when it holds a space, '>', '(', ')', ',' or '['. A case without backticks runs to the next comma. Example: (src/a.test.ts::\`Importer > dup > rejects (409)\`, src/b.test.ts::adds). A case cannot hold a backtick. An unterminated backtick, or a case that needs backticks and has none, is an unparseable line."
     fi
-    if test_runners | jq -e 'select(.format == "junit-xml")' >/dev/null 2>&1; then
-      echo "For a junit-xml runner, the case is the name of the test method, with no parameter list: (api/src/test/java/com/x/OrderTest.java::rejectsDuplicate). For a method of a @Nested class, put the names of the nested classes before it, joined with ' > ', and do not name the outer class: (api/src/test/java/com/x/OrderTest.java::\`WhenPaid > refunds\`). All invocations of a parameterized test, and all overloads of a method, count as one test. Only a .java file under src/test/java/ can be named. When the runner's test code does not compile on the record commit's tree, each named test that has no result there must pass at the head instead."
+    local maven gradle fold=" All invocations of a parameterized test, and all overloads of a method, count as one test."
+    maven="$(junit_runners maven)"; gradle="$(junit_runners gradle)"
+    if [ -n "$gradle" ]; then fold=""; [ -z "$maven" ] || fold=" For the Maven runners, $maven, all invocations of a parameterized test, and all overloads of a method, count as one test."; fi
+    if [ -n "$maven$gradle" ]; then
+      echo "For a junit-xml runner, the case is the name of the test method, with no parameter list: (api/src/test/java/com/x/OrderTest.java::rejectsDuplicate). For a method of a @Nested class, put the names of the nested classes before it, joined with ' > ', and do not name the outer class: (api/src/test/java/com/x/OrderTest.java::\`WhenPaid > refunds\`).$fold Only a .java file under src/test/java/ can be named. When the runner's test code does not compile on the record commit's tree, each named test that has no result there must pass at the head instead."
+      [ -z "$gradle" ] || echo "For the Gradle runners, $gradle, the report holds the display name of a test, not its method name. All overloads of a method with no display name count as one test, named by the method. Name a test that has a @DisplayName by that exact text: (api/src/test/java/com/x/OrderTest.java::\`refunds a paid order\`). Name an invocation of a parameterized test by its own exact text, which starts with its index by default: (api/src/test/java/com/x/OrderTest.java::\`[1] amount=5\`). The method name covers all invocations only when each one is written as the method name, its parameter list, its index in brackets, and nothing else, for example \`refunds(int)[1]\`. To see the exact text, run the test and read the name attribute of its testcase in build/test-results/test/TEST-*.xml, with &lt; &gt; &quot; and &amp; decoded. A name that holds ' > ' cannot be named, and two tests of one class with the same text are red."
     fi
     [ -z "$(test_runners)" ] || echo "Then the scheduler puts the worktree on the record commit $FIRST. It applies the head's tagged test files on top, with the changed files that commands.$(commands_key).testSupport names, and runs the tagged tests through their configured test runner (commands.$(commands_key).testRunners). Without your change, every one must fail there. A runner with format exit judges the whole file by its exit code. A runner with format cases, vitest-json, jest-json or junit-xml judges each named test by the result that it reports for that test, and a vitest-json, jest-json or junit-xml runner runs all of its files in one call. A named test whose file does not load there, or that a failing vitest beforeAll skips there, must pass at the head instead. A cases runner that takes {cases} runs only the named cases, and each of them that fails there must also pass at the head. There are two exceptions. The scheduler does not run the files of an AC that the section marks 'holds'. That AC is existing behavior, and the checks at the head prove it. It notes the files of an AC that the section marks 'unchecked', but does not run them. A tagged test is red if it passes there, if it is skipped there, if its runner does not run it, if two tests match its name, if its runner cannot judge the form that you named it in, if no runner matches its file, or if the head does not carry its file. Each red test comes back to you as findings, and a red check spends one checks-red attempt. A test that passes without the change does not test the change. Each file must also finish there within its runner's time bound ($(test_runners | jq -r --argjson d "$FWC_TIMEOUT_DEFAULT" '"\(.when | join(", ")): \(.timeoutSeconds // $d)s\(if (.format // "exit") != "exit" then ", " + .format else "" end)"' | paste -sd ';' - | sed 's/;/; /g')), or it is red too. For a vitest-json, jest-json or junit-xml runner, the bound covers the one call over all of its files. Tag a test file that contains the cases of this change, not a whole slow suite."
   fi

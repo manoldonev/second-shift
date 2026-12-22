@@ -79,6 +79,26 @@
         {
           "when": ["*.java"],
           "format": "junit-xml"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "gradle test"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "backend/gradlew -p backend test '{classes}' \"--continue\" --rerun-tasks"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "./gradlew test --rerun {classes} --continue --tests com.x.OrderTest --fail-fast {file} {files} {cases} -Pout={report}"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "bash ci/test.sh :api:cleanTest :api:test {classes} --tests=com.x.OrderTest"
         }
       ]
     },
