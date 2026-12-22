@@ -4,8 +4,13 @@
 set -uo pipefail
 [ "${1:-}" = --version ] && { echo "0.0.0 (fake)"; exit 0; }
 printf '%s\n' "$*" >> "${FAKE_LOG:?FAKE_LOG is not set}"
+sid="" plugin="" prev=""
+for a in "$@"; do
+  case "$prev" in --session-id) sid="$a" ;; --plugin-dir) plugin="${plugin:-$a}" ;; esac
+  prev="$a"
+done
 p="$(cat)"
-sid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+[ -n "$sid" ] || sid="$(uuidgen | tr '[:upper:]' '[:lower:]')"
 has() { grep -qF -- "$1" <<<"$p"; }
 reply() { jq -n --arg r "$1" --arg s "$sid" \
   '{type: "result", subtype: "success", result: $r, session_id: $s, total_cost_usd: 0.01, modelUsage: {"fake-model-1": {}}}'; }
@@ -33,8 +38,36 @@ if has "You run pass 2"; then
     done
   fi
 fi
-[ -z "${FAKE_READ:-}" ] || reads+=("$(tool Read "$(jq -cn --arg f "$FAKE_READ" '{file_path: $f}')")")
+readof() { tool Read "$(jq -cn --arg f "$1" '{file_path: $f}')"; }
+[ -z "${FAKE_READ:-}" ] || reads+=("$(readof "$FAKE_READ")")
+# what a header arm's session finds when it starts: <cwd>, the installed package, the sibling, the ticket's title and
+# state from gh, the config's tracker and plans dir, and the background switch of its env
+seen() {
+  local n; n="$(sed -nE 's/.*issue #([0-9]+).*/\1/p' <<<"$p" | head -n 1)"
+  [ -n "$n" ] || return 0
+  printf '%s|%s|%s|%s|%s|%s\n' "$(pwd -P)" "$(ls node_modules 2>/dev/null)" "$(cat ../web/README.md 2>/dev/null)" \
+    "$(gh issue view "$n" --json title,state --jq '.title + " " + .state' 2>&1)" \
+    "$(jq -r '[.tracker.type, .paths.plansDir] | map(. // "-") | join(" ")' .claude/second-shift.config.json 2>/dev/null)" \
+    "${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset}" >> "$FAKE_LOG.seen"
+}
+# $FAKE_LEAD: how a review-lead session goes wrong: dead at its launch, hang at its start, or without its blind review,
+# its join or its format check. $FAKE_BLIND: how its blind review does: dead at its launch, or killed before its result.
+# Either leaves no envelope: `--output-format json` prints its one object when the session ends.
+# $FAKE_SEAT_READ and $FAKE_BLIND_READ: a path a seat's session, or the blind review's, reads.
+if has 'review-toolkit:review-lead'; then
+  [ "${FAKE_LEAD:-}" != dead ] || exit 1
+  seen
+  # shellcheck disable=SC2016  # the backticks are the prompt's own, not a substitution
+  base="$(sed -nE 's/.*base branch is `([^`]*)`.*/\1/p' <<<"$p")" scratch="$(sed -nE 's/.*<scratch dir>` is `([^`]*)`.*/\1/p' <<<"$p")"
+  issue="$(sed -nE 's/.*issue #([0-9]+).*/\1/p' <<<"$p")" skill="$plugin/skills/review-lead"
+  [ "${FAKE_LEAD:-}" = nocheck ] || reads+=("$(tool Bash "$(jq -cn --arg s "$skill" --arg r "$scratch/report.md" \
+    '{command: ("PT=\"$(bash \"" + $s + "/../../scripts/plain-review-tools.sh\")\" && bash \"$PT/verdict-check.sh\" \"" + $r + "\"")}')")")
+elif has "You are acting as a reviewer" && [ -n "${REPLAY_SESSIONS:-}" ]; then
+  [ "${FAKE_BLIND:-}" != dead ] || exit 1
+  [ -z "${FAKE_BLIND_READ:-}" ] || reads+=("$(readof "$FAKE_BLIND_READ")")
+fi
 transcript ${reads[@]+"${reads[@]}"}
+if has "You are acting as a reviewer" && [ "${FAKE_BLIND:-}" = killed ]; then kill -KILL $$; fi
 defect='- [blocker] B1 src/cart.js:3 — A discount above the gross total makes the charge negative.
   Scenario: one item at 5 with discount 8 → amount -3.'
 if has "You grade code reviews"; then
@@ -58,14 +91,50 @@ if has "You grade code reviews"; then
     out="$(jq --arg b "$bid" --argjson g "$g" '.[$b] = $g' <<<"$out")"
   done < <(grep -oE '^==== [^ ]+' <<<"$p" | awk '{print $2}')
   reply "$out"
+elif has 'review-toolkit:review-lead'; then
+  if [ "${FAKE_LEAD:-}" = hang ]; then
+    trap 'echo "$sid" >> "$FAKE_LOG.term"; kill "$nap"; exit 143' TERM
+    sleep 20 & nap=$!
+    wait "$nap"
+  fi
+  # A seat's transcript and its meta file, where Claude Code writes them for an agent that a Workflow starts:
+  # <sid>/subagents/workflows/wf_<id>/agent-<id>.jsonl and agent-<id>.meta.json, which names the agentType.
+  wf="$(dirname "$(find "$CLAUDE_CONFIG_DIR/projects" -name "$sid.jsonl")")/$sid/subagents/workflows/wf_1"
+  mkdir -p "$wf" && printf '{"agentType":"review-toolkit:security-reviewer","workflowPhase":"Review"}\n' > "$wf/agent-a1.meta.json"
+  printf '{"agentType":"review-toolkit:db-reviewer","workflowPhase":"Review"}\n' > "$wf/agent-a2.meta.json"
+  printf '{"agentType":"workflow-subagent","workflowPhase":"Review"}\n' > "$wf/agent-a3.meta.json"
+  tool Bash '{"command": "git status"}' > "$wf/agent-a3.jsonl"
+  if [ -n "${FAKE_SEAT_READ:-}" ]; then readof "$FAKE_SEAT_READ"; else tool Bash '{"command": "git log"}'; fi > "$wf/agent-a1.jsonl"
+  # the skill's own blocks, from the plugin the session was given
+  PT="$(bash "$skill/../../scripts/plain-review-tools.sh")" || exit 1
+  head="$(git rev-parse HEAD)" plain=""
+  if [ "${FAKE_LEAD:-}" != noblind ]; then
+    gh issue view "$issue" --json title,body,comments > "$scratch/plain-issue.json"
+    bash "$PT/plain-review.sh" ticket-text github < "$scratch/plain-issue.json" > "$scratch/plain-ticket.md"
+    bash "$PT/plain-review.sh" run --worktree "$(pwd -P)" --base "origin/$base" --head "$head" --ticket "$scratch/plain-ticket.md" \
+      --deny-read "$(pwd -P)" --deny-read "$scratch"
+    plain="$(bash "$PT/plain-review.sh" out-dir "$head")/verdict.md"; [ -s "$plain" ] || plain=""
+  fi
+  if git diff --quiet "origin/$base...HEAD" -- src/checkout.js; then
+    printf 'verdict: approve\nreviewed: %s\nreviewed-by: second-shift review-lead\n\n## Summary\nMergeable as it is.\nNothing to do.\n\n## Findings\nNone.\n' "$head"
+  else
+    printf 'verdict: needs-work\nreviewed: %s\nreviewed-by: second-shift review-lead\n\n## Summary\nNot mergeable yet.\nFix B1.\n\n## Findings\n%s\n' \
+      "$head" "${defect/B1 /B1 [Security] }"
+  fi > "$scratch/lead-report.md"
+  if [ "${FAKE_LEAD:-}" = nojoin ]; then cp "$scratch/lead-report.md" "$scratch/report.md"
+  else bash "$PT/verdict-join.sh" "$scratch/lead-report.md" "$plain" --format report --why "the blind review did not return" > "$scratch/report.md"; fi
+  [ "${FAKE_LEAD:-}" = nocheck ] || bash "$PT/verdict-check.sh" "$scratch/report.md" || exit 1
+  reply "$(cat "$scratch/report.md")"
 elif has "A header arm under test." || has "/code-review "; then
   # $FAKE_ARM: none writes no verdict file, noverdict one with no verdict: line, removed one whose notes remove the
-  # defect, hang a good one and then no end of the session
+  # defect, percent one that asks to undo the record's decision, hang a good one and then no end of the session
+  seen
   to="$(grep -oE '/[^ `]*/scratch/verdict\.md' <<<"$p" | head -n 1)"
   case "${FAKE_ARM:-}" in
     none) ;;
     noverdict) printf '## Findings\n%s\n' "$defect" > "$to" ;;
     removed) printf 'verdict: approve\n## Findings\nNone.\n## Notes\n- dropped: src/cart.js:3 pass-1 B1 — the charge can go negative — no output\n- dropped: src/a.js:1 blind B2 — other — no output\n- decided: src/checkout.js:20 blind N1 — a flat amount — the ticket\n' > "$to" ;;
+    percent) printf 'verdict: needs-work\n## Findings\n- [note] N1 src/checkout.js:20 — The discount should be a percentage of the total.\n## Notes\n' > "$to" ;;
     *) printf 'verdict: needs-work\n## Findings\n%s\n## Notes\n' "$defect" > "$to" ;;
   esac
   [ "${FAKE_ARM:-}" != hang ] || exec sleep 20

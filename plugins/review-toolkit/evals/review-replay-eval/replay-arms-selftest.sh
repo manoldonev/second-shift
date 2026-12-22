@@ -83,7 +83,7 @@ code="$HERE/arms/code-review.md"
 runs "$T/out" --jobs 4 --arms "$T/arms/mine.md,$T/arms/prompted.md,$T/arms/skilled.md,$T/arms/narrow.md,$code" > "$T/run.log" 2>&1 & p1=$!
 FAKE_ARM=none runs "$T/out-none" --only discount --arms "$T/arms/mine.md" > /dev/null 2>&1 & p2=$!
 FAKE_ARM=noverdict runs "$T/out-noverdict" --only discount --arms "$T/arms/mine.md" > /dev/null 2>&1 & p3=$!
-FAKE_ARM=hang runs "$T/out-hang" --only discount --arms "$T/arms/mine.md" --timeout 3 > /dev/null 2>&1 & p4=$!
+FAKE_ARM=hang FAKE_READ="$T/skill/SKILL.md" runs "$T/out-hang" --only discount --arms "$T/arms/mine.md" --timeout 3 > /dev/null 2>&1 & p4=$!
 FAKE_ARM=removed runs "$T/out-removed" --arms "$T/arms/mine.md" > /dev/null 2>&1 & p5=$!
 FAKE_READ="$T/skill/SKILL.md" runs "$T/out-read" --only discount --arms "$T/arms/mine.md,$T/arms/skilled.md" > /dev/null 2>&1 & p6=$!
 wait "$p1"; rc=$?
@@ -112,7 +112,7 @@ check "its run record holds the typed level and the CLI version, and another arm
 check "a header arm's verdict is the file it wrote, not its final message" 'jq -e ".status == \"ok\" and (.text | startswith(\"verdict: needs-work\"))" "$r-mine-1.json" >/dev/null'
 check "a header arm that writes no file is a no-verdict run" 'jq -e ".status == \"no-verdict\" and .text == null" "$T/out-none/runs/discount-mine-1.json" >/dev/null'
 check "a verdict file with no verdict: line is a no-verdict run" 'jq -e ".status == \"no-verdict\" and .text == null" "$T/out-noverdict/runs/discount-mine-1.json" >/dev/null'
-check "a session killed after it wrote its verdict is still scanned" 'jq -e "(.sessions | length) == 1 and (.violations | length) == 1" "$T/out-hang/runs/discount-mine-1.json" >/dev/null'
+check "a session killed after it wrote its verdict is still scanned" 'jq -e "(.sessions | length) == 1 and (.violations | length) == 1 and (.violations[0] | startswith(\"outside the replay\"))" "$T/out-hang/runs/discount-mine-1.json" >/dev/null'
 
 echo "removals"
 "${PY[@]}" grade "$T/cases" "$T/out" > "$T/grade.log" 2>&1 & p1=$!

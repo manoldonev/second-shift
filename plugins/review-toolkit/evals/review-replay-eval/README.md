@@ -1,15 +1,16 @@
 # review-replay eval
 
-Replays past PRs at the head a review saw, with the ticket as it read then, reviews each with today's lane review
-and with blind arms, grades every verdict blind against the defects found on that head later, and scores per item.
+Replays past PRs at the head a review saw, with the ticket as it read then, reviews each with today's lane review,
+with `/review-toolkit:review-lead` and with blind arms, grades every verdict blind against the defects found on that head
+later, and scores per item.
 A change to a review prompt ships on code review and the selftests, with no replay read of its own. One read at the end
 of the prompt work compares the lane as of the last read with the final lane; see "The end read".
 
 ## Operator-run and model-billed. Never in CI.
 
 Every session is `claude -p` on the operator's subscription. The operator launches every scored run, and estimates its
-cost before each batch. CI runs `replay-selftest.sh` and `replay-arms-selftest.sh` alone: the whole kit on a synthetic
-fixture with a fake `claude`, no model call.
+cost before each batch. CI runs `replay-selftest.sh`, `replay-arms-selftest.sh` and `replay-lead-selftest.sh` alone: the
+whole kit on a synthetic fixture with a fake `claude`, no model call.
 
 ## Cases live outside this repo
 
@@ -19,20 +20,23 @@ per case:
 - `case.json`: `id`, `store` (a bare git repo, absolute or relative to the case dir, holding `refs/keep/<sha>` for
   the head and the base; it may be shallow), `head`, `base` (the base commit the review diffed against),
   `base_branch`, `branch`, `issue`, `pr`, `pr_title`, `record` (the decision record's path at the head, or null),
-  optional `plans_dir`, `control` (true for a healthy PR), `items` (the key: `id`, `weight` 1 or 3, `defect`; none on
-  a control) and `accepted` (decisions the ticket or record accepted: `id`, `what`, and `source`, `ticket` or
+  optional `plans_dir` (name it when the record is not in the directory the head's config names), `control` (true for a
+  healthy PR), `items` (the key: `id`, `weight` 1 or 3, `defect`; none on a control) and `accepted` (decisions the ticket or record accepted: `id`, `what`, and `source`, `ticket` or
   `record`). Three optional fields serve a review that reads installed source or sibling repos:
-  - `install`: an argv, such as `["npm", "ci", "--ignore-scripts"]`. The kit runs it in each lane-arm checkout after
-    the clone and before any session, so `node_modules` is on disk there. It detects no package manager. A plain or
-    blind arm runs no install. An install that exits non-zero records the run as `install-failed`, a void.
+  - `install`: an argv, such as `["npm", "ci", "--ignore-scripts"]`. The kit runs it in each checkout of the lane and
+    of a header arm, after the clone and before any session, so `node_modules` is on disk there. It detects no package manager. A plain, blind or
+    prompt-file arm runs no install. An install that exits non-zero records the run as `install-failed`, a void.
   - `siblings`: a list of `{slug, store, default_branch, sha}`. `slug` is owner/repo, `store` a bare repo like the
-    case's own, and `sha` the sibling's commit as of the head date, which the author picks. In the lane arm the kit
-    makes a bare copy at `<work>/siblings/<owner>/<repo>.git` that holds only the default branch at that sha, and a
+    case's own, and `sha` the sibling's commit as of the head date, which the author picks. In the lane arm
+    and in a header arm the kit makes a bare copy at `<work>/siblings/<owner>/<repo>.git` that holds only the default branch at that sha, and a
     clone of it at `<work>/<repo>`, beside the checkout. The clone's origin is `https://github.com/<slug>`, read
-    through `url.<bare>.insteadOf`, so its fetches stay local. The lane sessions get the same insteadOf through
+    through `url.<bare>.insteadOf`, so its fetches stay local. The sessions of these arms get the same insteadOf through
     git's environment config, for the HTTPS and SSH forms with or without `.git`, so a git command that names a
     served URL reads the bare copy from any directory.
-  - `tags`: a list drawn from `library` and `cross-repo`, for `score --tag` and `compare --tag`.
+  - `tags`: a list drawn from `library`, `cross-repo`, `naming`, `layout` and `comment`, for `score --tag` and
+    `compare --tag`. The last three mark a case whose key has an item on a name, on where code sits, or on a comment.
+    Give such an item weight 1, so that a `[note]` on it counts in full. Never list a name or a layout under
+    `accepted`: review-lead may report one although a decision fixed it.
 
   `check` refuses a top-level key outside this list, a sibling sha not held as `refs/keep/<sha>` in its store, a
   slug that is not an exact owner/repo token of `## Sources` in the head's `.claude/second-shift/qa-context.md`, and
@@ -49,17 +53,19 @@ per case:
   side by side, the review session runs on pass 1's findings, then the join and its verdict check. A miss is run
   again once, as `run.sh` does. `lane-review.sh` sources `run.sh`'s own functions and copies only the order of the
   calls; the gates before a review are not run. A case with no record gets a stub record commit.
+- `review-lead`: `/review-toolkit:review-lead` as a person starts it, below.
 - `plain`: the plain review, through `plain-review.sh run`.
 - `blind`: pass 1 alone, through `plain-review.sh run --prompt pass-1-review.md`.
 - a path to a `.md` file whose header says `spawn: claude`: a header arm, below.
 - a path to any other `.md` file: that prompt through `plain-review.sh run --prompt`, the candidate-prompt arm.
 
-An arm file's name is its stem. `run` refuses one named `lane`, `plain` or `blind`, and two arms of one name. Each run
-record holds the file's path (`arm_file`), its `arm_sha256` and, for a third-party arm, the `upstream_sha`.
+An arm file's name is its stem. `run` refuses one named `lane`, `review-lead`, `plain` or `blind`, and two arms of one name.
+Each run record holds the file's path (`arm_file`), its `arm_sha256` and, for a third-party arm and for `review-lead`, the
+`upstream_sha`.
 
 `run --lane-at <sha>` runs the lane arm from a worktree of this repo at that commit: its own `lane-review.sh`, and so its
-step order, `run.sh`, `plain-review.sh`, prompts and lane tools. Installs, served siblings, grading and scoring stay this
-checkout's, and so do the other arms. The batch file's `run_sh` is that sha. The worktree sits in `<out>` and is removed
+step order, `run.sh`, `plain-review.sh`, prompts and lane tools. It runs the `review-lead` arm from the same worktree.
+Installs, served siblings, grading and scoring stay this checkout's, and so do the other arms. The batch file's `run_sh` is that sha. The worktree sits in `<out>` and is removed
 when the batch ends. `run` refuses a commit with no `lane-review.sh`, or with a `run.sh` this kit cannot read.
 
 ### Header arms
@@ -72,14 +78,51 @@ when the batch ends. `run` refuses a commit with no `lane-review.sh`, or with a 
   file. `run` refuses the arm before any session when the checkout there is not at that sha. The session gets
   `--plugin-dir <path>` and the Skill tool, and may read that dir.
 
-The prompt may use `{checkout}`, `{base}`, `{head}`, `{effort}`, `{ticket}` (the path of a copy of `ticket.md`) and `{out}`.
-The session writes its verdict to the file `{out}`, in the lane's form: a `verdict:` line, `## Findings` with `[blocker]`
-and `[note]` tags, `## Notes`. No file, or one with no `verdict:` line, is a `no-verdict` run. The checkout holds the
+Each header arm is served what the lane is: the case's `install` and `siblings`, and the local `gh`. No stub record is
+committed. `gh issue view` answers for the digits the case's `issue` ends in, so a Jira case is read through it too. An arm
+that is to call `gh` names `Bash(gh *)` in its `allow`. In the checkout's `.claude/second-shift.config.json` the kit turns
+another tracker into `github`, and names the record's directory (`plans_dir`) as `paths.plansDir`. git reports neither as a
+change. A failed install is a void. Each run record says `served: true`; one written before header arms were served has
+no such key, and `compare` refuses to mix the two.
+
+The prompt may use `{checkout}`, `{base}`, `{head}`, `{effort}`, `{ticket}` (the path of a copy of `ticket.md`), `{out}`,
+`{pr}`, `{issue}` (the number `gh` answers for), `{base_branch}` and `{scratch}`. The session writes its verdict to the
+file `{out}`, in the lane's form: a `verdict:` line, `## Findings` with `[blocker]` and `[note]` tags, `## Notes`. No file, or one with no `verdict:` line, is a `no-verdict` run. The checkout holds the
 PR's decision record when it has one, but the kit does not point the arm at it, so its findings on a record-only decision
 are counted apart, as the plain arm's are.
 
 `arms/code-review.md` runs the built-in `/code-review` at the run's effort, then transcribes its findings into that form.
 It is not pinned to a sha: each run records the CLI version (`cli`) and the typed level (`code_review_level`).
+
+### The review-lead arm
+
+```
+REVIEWER_MODEL=<m> replay.py run <cases> <old-out> --arms lane,review-lead --lane-at <old sha> --runs 8
+REVIEWER_MODEL=<m> replay.py run <cases> <new-out> --arms lane,review-lead --runs 8
+replay.py compare <old-out> <new-out> --arm review-lead
+```
+
+One session runs the skill from this checkout, or from the `--lane-at` commit, which the record names in `upstream_sha`.
+review-toolkit, design-toolkit and dev-pipeline all come from that commit. `arms/review-lead.md`, always this checkout's,
+gives it the PR, the base branch and the ticket, and four facts of the replay; it does not say how to review. Background
+tasks are on, and the session waits for them up to the run's timeout. The blind review it starts runs through
+`claude-shim.sh` on `REVIEWER_MODEL`, and writes to the run's own `<work>/tmp`. The skill makes no offer to post, and
+its frame comparison reports what it could not compare.
+
+The verdict is `<work>/scratch/report.md`, the report the skill's join writes. The run record adds:
+
+- `steps`: whether the `blind` review, the `join` and the `format` check ran, read from files and the transcript. The blind
+  review ran when its `status` file reads `ok`, the join when the report holds the join's hidden line, and the check
+  when the session called the checker of the pinned commit and the report passes it.
+- `seats`: the reviewer types that ran. No seat is required.
+- `unpriced`: the sessions with no result file, such as a killed blind review. Their cost is missing from `cost_usd`,
+  which sums the lead, its seats and the blind review.
+
+A run with a report and a step that did not run, or with a session that left neither a result file nor a transcript, is
+`incomplete`: its `detail` names the gap, it is not graded, and it lowers the share of runs graded. A round that writes no
+report is `no-verdict`.
+
+### Candidate arms
 
 A whole-replacement arm is screened once, on the dev cases: the replay case set as it stands. A held-out set, new cases
 kept apart, and repeated finals are added only when a whole-replacement finalist exists. A CC-BY-SA or unlicensed winner
@@ -92,15 +135,17 @@ stays bench-only until the operator rules.
   connector can read today's ticket. The one user setting kept is `effortLevel`, the effort the lane runs at: the kit
   reads it and passes it as `--effort` to every session, grader included, and records it per run. `REPLAY_EFFORT`
   overrides it. `run` refuses to start when neither sets one, and `compare` refuses batches of different efforts.
-- The lane's `gh` is `./gh`, which answers from local files. The checkout's origin is a bare repo holding only the
-  branch and the base.
-- After the run, each session's transcript and each of its subagents' transcripts (`<sid>/subagents/*.jsonl`) are
-  scanned, under every `~/.claude*` and `$CLAUDE_CONFIG_DIR`. A hit is a web tool, an MCP tool, `gh api`, `curl`,
-  `wget`, `github.com` (except a served sibling's URL in a git command), or a path outside the run's work dir,
-  `plugins/dev-pipeline/tools` (this checkout's, and the `--lane-at` worktree's for its lane), a header arm's
-  `plugin-dir` and `plugins/cache` under those config dirs. The paths are `file_path`, `path`,
-  `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` Bash token, resolved with realpath against
-  the session's cwd. A Bash token that starts with `~` or holds `$HOME` is outside. `/dev/*` and the session's own
+- The `gh` of the lane and of a header arm is `./gh`, which answers from local files. The checkout's origin is a bare
+  repo holding only the branch and the base.
+- After the run, each session's transcript and each of its subagents' transcripts (each `*.jsonl` below
+  `<sid>/subagents`, a Workflow's agents included) are scanned, under every `~/.claude*` and `$CLAUDE_CONFIG_DIR`. A hit is
+  a web tool, an MCP tool, a Bash command that names `gh api`, `curl`, `wget` or `github.com` (except a served sibling's
+  URL in a git command), or a path outside the run's work dir, `plugins/dev-pipeline/tools` (this checkout's, and the
+  `--lane-at` worktree's for its lane), a header arm's `plugin-dir`, the `plugins/` of the commit `review-lead` runs from,
+  and `plugins/cache` under those config dirs. The text another tool carries, such as a report that names a URL, is no
+  hit. The paths are `file_path`, `path`, `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` Bash
+  token, resolved with realpath against the session's cwd. An absolute Bash token whose first directory does not exist,
+  such as the awk pattern `/old/`, is no path. A Bash token that starts with `~` or holds `$HOME` is outside. `/dev/*` and the session's own
   `<sid>` dir are not. A session whose transcript is not found is a hit too. A run with a hit is void and is not
   graded.
 
@@ -134,7 +179,7 @@ value.
 arm the spread of per-run scores and the findings against it. A known defect raised as a blocker counts its weight;
 a weight-3 item raised only as a note counts half; a weight-1 item counts in full either way. Against an arm:
 findings judged wrong, findings that undo an accepted decision, and every blocker on a control. A finding on a
-decision only the record accepts is counted apart for an arm that never sees the record (every arm but `lane`):
+decision only the record accepts is counted apart for an arm that never sees the record (every arm but `lane` and `review-lead`):
 compare "on accepted decisions" only between arms that see what accepted it. Wrong findings of
 the advisory pass (`test-quality`, `maintainability/convention`) are counted on their own. Read per-item counts and
 spreads, never one total. Each arm also gets the key items its judge step removed and its `- dropped:` and `- decided:`
@@ -147,7 +192,7 @@ into `score-<t>.md` and `score-<t>.json`, and leaves the whole-batch files as th
 ```
 REVIEWER_MODEL=<m> replay.py run <cases> <old-out> --arms lane --lane-at <sha of the last read's lane> --runs 8
 REVIEWER_MODEL=<m> replay.py run <cases> <new-out> --arms lane --runs 8
-replay.py compare <old-out> <new-out> [--arm lane] [--old-arm <a>] [--new-arm <b>] [--tag library|cross-repo]
+replay.py compare <old-out> <new-out> [--arm lane] [--old-arm <a>] [--new-arm <b>] [--tag <tag>]
                   [--no-record] [--alpha 0.05] [--trials 4000] [--seed 1]
 ```
 
@@ -185,7 +230,8 @@ nothing assumes independent items or Poisson counts.
 `compare` writes `compare.md` and `compare.json` into `<new-out>`, prints the table, and exits 1 on a loss, 0
 otherwise, 2 on batches of different case sets, on batches where no case has 2 graded reviews in both, or on a
 `score.json` written before per-review scores or removal counts. It reads every batch file of each out that lists the
-compared arm, and exits 2 when there is none or when their effort or `reviewer_model` differs or is missing. The report
+compared arm, and exits 2 when there is none or when their effort or `reviewer_model` differs or is missing. It exits 2 as
+well when an arm's runs are partly `served` and partly not, in one out or, for one arm, across the two. The report
 gives both sides' CLI versions, `run.sh` shas and resolved models, with a warning when the models differ, and the removals
 per graded review, which are no loss test. Its Detectable line
 names, for these batches, the smallest drop of E it catches about half the time and the rise each count test needs.
