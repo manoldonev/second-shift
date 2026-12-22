@@ -403,15 +403,17 @@ Until the pass is done:
   git show HEAD:<record path> | awk -v h="design( frames)?" 'on && /^#+[[:space:]]/ {on=0; done=1} !done && tolower($0) ~ ("^#+[[:space:]]+" h "[[:space:]]*$") {on=1; next} on'
   ```
 
-- **Read the diff without the plan files**, for Routing and for the pass. Add one more `':!<path>'` for a plan file
-  that the user names inside the repo:
+- **Read the diff without the plan files**, for Routing and for the pass. Add one more `':!/<path>'` for a plan file
+  that the user names inside the repo, with its path from the repo root. Keep the `/` after `:!`: without it, git
+  resolves the path against the current directory, and from a subdirectory it excludes nothing:
 
   ```bash
-  git diff origin/<base>...HEAD -- ':!<plansDir>/' ':!openspec/changes/'
+  git diff origin/<base>...HEAD -- ':!/<plansDir>/' ':!/openspec/changes/'
   ```
 
-- **Leave the same paths out of every search**: the same `':!…'` arguments on `git grep`, or `glob: "!<path>/**"` on
-  the Grep tool.
+- **Leave the same paths out of every search**: the same `':!/…'` arguments on `git grep`. On the Grep tool, set
+  `path` to the repo root, because the globs resolve against `path`, and set
+  `glob: "!<plansDir>/** !openspec/changes/**"`. Add `!<path>`, with no `/**`, for a plan file that the user names.
 
 Two exceptions. When that diff is empty, the plan files are the change: read the full diff, and run the pass on it.
 When the session has already read the plan files, in an earlier round or because it wrote them, run the pass as normal.
