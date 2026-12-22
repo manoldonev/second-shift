@@ -216,8 +216,8 @@ keyed by `AC-n`; each `PM-n` and each deliverable maps to exactly one slice, or 
 
 ## Step 6 — Review the split as a set
 
-The cross-ticket review `decomposition-reviewer` used to run, here, on the **same map** from Step 3
-— it dispatches nothing. Read every slice once, then look for:
+This cross-ticket review runs here, on the **same map** from Step 3 — it dispatches nothing.
+Read every slice once, then look for:
 
 - **Coverage gaps** — requirements no slice owns; work the slices imply that none mentions (a schema
   change with no migration); scope leaked into two slices.

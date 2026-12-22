@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # check-no-archeology.sh — fails on an issue number (#123), an AC id (AC-1) or a decision id (D-1)
-# in a shell, mjs or python file, a workflow file or a top-level docs/*.md.
+# in a shell, mjs or python file, a workflow file, a top-level docs/*.md, a plugin's markdown, a
+# schema/*.json or a workflow template (a .yml under a plugin's templates/).
+#
+# Plugin markdown under a directory named evals, examples, fixtures or *-fixtures is not read: it is
+# recorded or sample data. A script in such a directory is.
 #
 # A line that carries one is a hit. A file with hits must have a row in
 # scripts/no-archeology-baseline.tsv:
@@ -52,7 +56,8 @@ ROOT="${ROOT:-$(cd "$HERE/.." && pwd)}"
 BASELINE_REL="scripts/no-archeology-baseline.tsv"
 BASELINE="$ROOT/$BASELINE_REL"
 
-SCOPE='\.(sh|mjs|py)$|^\.github/workflows/[^/]+$|^docs/[^/]+\.md$'
+SCOPE='\.(sh|mjs|py)$|^\.github/workflows/[^/]+$|^docs/[^/]+\.md$|^plugins/.*\.md$|^schema/[^/]+\.json$|^plugins/(.*/)?templates/.*\.yml$'
+EXCLUDE='^plugins/(.*/)?(evals|examples|fixtures|[^/]*-fixtures)/.*\.md$'
 # `{` and `$` before the hash are bash's ${#1} and $#, `&` is an HTML entity; a letter after the
 # digits is a hex color.
 HIT='(^|[^[:alnum:]&{$])#[0-9]+([^[:alnum:]]|$)|(^|[^[:alnum:]])AC-[0-9]+|(^|[^[:alnum:]-])D-[0-9]+'
@@ -67,7 +72,7 @@ if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 else
   FILES="$(cd "$ROOT" && find . -type f -not -path './.git/*' -not -path '*/node_modules/*' | sed 's#^\./##')"
 fi
-FILES="$(printf '%s\n' "$FILES" | grep -E -- "$SCOPE" | LC_ALL=C sort)"
+FILES="$(printf '%s\n' "$FILES" | grep -E -- "$SCOPE" | grep -vE -- "$EXCLUDE" | LC_ALL=C sort)"
 
 if [[ -z "$FILES" ]]; then
   fail "no file in scope under $ROOT — nothing was checked"
