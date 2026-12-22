@@ -198,8 +198,17 @@ else
     if [[ -d "$d" && -n "$(jvm_tool "$d")" ]]; then JVM_DIRS[JVM_N]="$d"; JVM_N=$((JVM_N + 1)); fi
   done
 fi
+shell_path() { # $1 dir, $2 (optional) the rest of the path → one shell word
+  # A headless session refuses a command with a backslash before a space, so double quotes come first;
+  # they do not protect the characters below.
+  local q; printf -v q '%q' "$1"
+  case "$1" in
+    "$q"|*[\$\`\"\\[:cntrl:]]*) printf '%s%s' "$q" "${2:-}" ;;
+    *) printf '"%s%s"' "$1" "${2:-}" ;;
+  esac
+}
 STACKS="[]"
-add_stack() { # $1 kind, $2 dir, $3 build tool, $4 the start of each command that reaches it from the repo root, shell-escaped
+add_stack() { # $1 kind, $2 dir, $3 build tool, $4 the start of each command that reaches it from the repo root, shell-quoted
   STACKS="$(jq -c --arg k "$1" --arg d "$2" --arg t "$3" --arg r "$4" '. + [{kind:$k, dir:$d, buildTool:$t, run:$r}]' <<< "$STACKS")"
 }
 J_LINT=""; J_LINT_SRC=""; J_TC=""; J_TC_SRC=""; J_TEST=""; J_TEST_SRC=""
@@ -207,17 +216,16 @@ J_BUILD=""; J_BUILD_SRC=""; J_FMT=""; J_FMT_SRC=""; J_IT=""; NPM_IN_JVM_TEST="";
 for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
   tool="$(jvm_tool "$d")"
   rel=""; [[ "$d" == . ]] || rel="$d/"
-  printf -v q '%q' "$d"; qrel="${rel:+$q/}"
   if [[ "$tool" == maven ]]; then
     bf="${rel}pom.xml"; decl="$(cat "$bf" 2>/dev/null || true)"
-    if [[ -f "${rel}mvnw" ]]; then how="wrapper ${rel:-./}mvnw"; inv="${qrel:-./}mvnw"; else how="no wrapper: system mvn"; inv="mvn"; fi
+    if [[ -f "${rel}mvnw" ]]; then how="wrapper ${rel:-./}mvnw"; inv="$(shell_path "$d" /mvnw)"; else how="no wrapper: system mvn"; inv="mvn"; fi
     # A wrapper older than maven-wrapper 3.1.1 finds .mvn/ from the working directory, so from the
     # repo root it cannot find a subdirectory's pinned Maven.
     # shellcheck disable=SC2016  # the literal text of the old wrapper's call
     if [[ -n "$rel" && -f "${rel}mvnw" ]] && grep -qF 'find_maven_basedir "$(pwd)"' "${rel}mvnw"; then
       how="system mvn: ${rel}mvnw finds .mvn/ from the working directory, so it cannot run from the repo root"; inv="mvn"
     fi
-    [[ -n "$rel" ]] && inv="$inv -f ${qrel}pom.xml"
+    [[ -n "$rel" ]] && inv="$inv -f $(shell_path "$d" /pom.xml)"
     inv="$inv -B -ntp"
     add_part J_TEST J_TEST_SRC "$inv test" "$bf test lifecycle ($how)"
     add_part J_TC J_TC_SRC "$inv test-compile" "$bf test-compile ($how)"
@@ -235,8 +243,8 @@ for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
       bf="${bf:-$rel$f}"; decl="$decl$(cat "$rel$f" 2>/dev/null || true)"$'\n'
     done
     if [[ -z "$bf" ]]; then for f in settings.gradle settings.gradle.kts; do [[ -f "$rel$f" ]] && { bf="$rel$f"; break; }; done; fi
-    if [[ -f "${rel}gradlew" ]]; then how="wrapper ${rel:-./}gradlew"; inv="${qrel:-./}gradlew"; else how="no wrapper: system gradle"; inv="gradle"; fi
-    [[ -n "$rel" ]] && inv="$inv -p $q"
+    if [[ -f "${rel}gradlew" ]]; then how="wrapper ${rel:-./}gradlew"; inv="$(shell_path "$d" /gradlew)"; else how="no wrapper: system gradle"; inv="gradle"; fi
+    [[ -n "$rel" ]] && inv="$inv -p $(shell_path "$d")"
     add_part J_TEST J_TEST_SRC "$inv test" "$bf test task ($how)"
     add_part J_TC J_TC_SRC "$inv compileJava compileTestJava" "$bf compileJava compileTestJava ($how)"
     [[ "$decl" == *"com.diffplug.spotless"* ]] && add_part J_FMT J_FMT_SRC "$inv spotlessCheck" "$bf applies com.diffplug.spotless ($how)"
@@ -273,7 +281,7 @@ for d in */; do
   js_manager "$d/"
   [[ "$JS_READ" -eq 0 ]] && { FIRST_PM="$PM"; FIRST_PM_SRC="$PM_SRC"; }
   JS_READ=$((JS_READ + 1)); READ_FILES="${READ_FILES:+$READ_FILES + }$pj"
-  printf -v q '%q' "$d"
+  q="$(shell_path "$d")"
   case "$PM" in
     yarn) run="yarn --cwd $q " ;;
     pnpm) run="pnpm -C $q " ;;

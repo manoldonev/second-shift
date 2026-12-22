@@ -440,9 +440,33 @@ check "quoted JVM directory names: build (got '$GOT')" "$([[ "$GOT" == "[-p][my 
 expect "quoted JVM directory names: stacks keeps them plain" "$OUT" "$STACK_LIST" "jvm my api gradle,jvm my server maven,js my app npm"
 expect "quoted JVM directory names: the source keeps them plain" "$OUT" '.commands.test.source' "my api/build.gradle test task (wrapper my api/gradlew) + my server/pom.xml test lifecycle (wrapper my server/mvnw) + my app/package.json scripts.test"
 
-# `run`: the start of each command that reaches a stack from the repo root, escaped as the drafted commands are
+expect "quoted JVM directory names: double quotes" "$OUT" '.commands.test.value' '"my api/gradlew" -p "my api" test && "my server/mvnw" -f "my server/pom.xml" -B -ntp test && npm --prefix "my app" run test'
+expect "quoted JVM directory names: no backslash in a command" "$OUT" '[.commands[].value | strings | select(contains("\\"))] | length' 0
+
+# `run`: the start of each command that reaches a stack from the repo root, quoted as the drafted commands are
 RUNS='.stacks | map(.run) | join("|")'
-expect "run: quoted directory names" "$OUT" "$RUNS" 'my\ api/gradlew -p my\ api|my\ server/mvnw -f my\ server/pom.xml -B -ntp|npm --prefix my\ app run'
+expect "run: quoted directory names" "$OUT" "$RUNS" '"my api/gradlew" -p "my api"|"my server/mvnw" -f "my server/pom.xml" -B -ntp|npm --prefix "my app" run'
+subrepo quay; scripts "my web" '{"test":"vitest run"}'; scripts "my zone" '{"test":"vitest run"}'; touch "$R/my web/yarn.lock" "$R/my zone/pnpm-lock.yaml"
+OUT="$("$DETECT" "$R")"
+expect "yarn and pnpm: double quotes" "$OUT" '.commands.test.value' 'yarn --cwd "my web" test && pnpm -C "my zone" test'
+expect "run: yarn and pnpm, double quotes" "$OUT" "$RUNS" 'yarn --cwd "my web"|pnpm -C "my zone"'
+
+# Double quotes protect the first group of names and not the second, which keeps the escaped form.
+odd_name() { # $1 directory name → what gradlew receives when a shell runs the drafted test command; sets CMD
+  subrepo odd; mkdir -p "$R/$1"; cp "$FIX/build-plain.gradle" "$R/$1/build.gradle"; cp "$STUBS/npm" "$R/$1/gradlew"
+  OUT="$("$DETECT" "$R")"; CMD="$(jq -r '.commands.test.value // "echo null"' <<< "$OUT")"
+  GOT="$(cd "$R" && bash -c "$CMD" 2>&1)" || true
+  rm -rf "$R"
+}
+for n in "it's" "a & b" "hi!" "a (b), c"; do
+  odd_name "$n"
+  check "odd name $n: double quotes, one word (got '$CMD' '$GOT')" "$([[ "$CMD" == "\"$n/gradlew\" -p \"$n\" test" && "$GOT" == "[-p][$n][test]" ]] && echo 0 || echo 1)"
+done
+# shellcheck disable=SC2016  # literal directory names
+for n in 'my $HOME' 'a `b`' 'a "b"' 'a\b' $'a\tb'; do
+  odd_name "$n"; printf -v q '%q' "$n"
+  check "odd name $q: escaped, one word (got '$CMD' '$GOT')" "$([[ "$CMD" == "$q/gradlew -p $q test" && "$GOT" == "[-p][$n][test]" ]] && echo 0 || echo 1)"
+done
 expect "run: maven root, wrapper"     "$("$DETECT" "$RJ1")" "$RUNS" "./mvnw -B -ntp"
 expect "run: gradle root, wrapper"    "$("$DETECT" "$RJ2")" "$RUNS" "./gradlew"
 expect "run: gradle backend/, wrapper" "$("$DETECT" "$RJ3")" "$RUNS" "backend/gradlew -p backend"

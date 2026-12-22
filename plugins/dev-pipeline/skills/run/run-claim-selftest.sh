@@ -193,6 +193,46 @@ bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); miss="
 for c in './mvnw -B -ntp test' 'backend/gradlew -p backend compileJava' 'npm run test'; do granted "$c" || miss="$miss [$c]"; done
 granted 'npm run lint' && miss="$miss [granted: npm run lint]"
 [ -z "$miss" ] && ok "(v8) the build is granted ./mvnw and backend/gradlew by their first word, and the composed npm script by its text" || bad "(v8) allowlist wrong:$miss · $bal"
+# a space inside quotes or after a backslash stays in the word, and the rule holds the word as typed
+FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"\"my api/gradlew\" -p \"my api\" test","typecheck":"A=\"x y\" ./gradlew test"}}}' fixture v9 ""
+printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
+bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); miss=""
+granted '"my api/gradlew" -p "my api" build' || miss="$miss [\"my api/gradlew\" build]"
+granted '"my other/tool" x' && miss="$miss [granted: \"my other/tool\" x]"
+[[ "$bal" == *'Bash(y"'* ]] && miss="$miss [a rule starts with y\"]"
+want=',Bash("my api/gradlew"*),Bash(./gradlew*),Bash(A="x y" ./gradlew*)'
+[ -z "$miss" ] && [[ "$bal" == *"$want" ]] && ok "(v9) a quoted path is granted whole, and a quoted NAME=value word is skipped whole" || bad "(v9) allowlist wrong:$miss · $bal"
+# <check> => <the rules it adds>
+word_rules() { # word_rules <label> <text>, the table on stdin: every rule of the table's checks, in order and as exact text
+  local c r chk="" want="" bal
+  while IFS= read -r c; do r="${c##* => }"; chk="$chk${chk:+$'\n'}- ${c% => *}"; want="$want,$r"; done
+  fixture "$1" "$chk"; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
+  bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1)
+  [ -n "$want" ] && [[ "$bal" == *"$want" ]] && ok "($1) $2" || bad "($1) want the end: $want · got: $bal"
+}
+word_rules v10 "each quoted or escaped form of the program is one word" <<'RULES'
+CI=1 "my api/gradlew" test => Bash("my api/gradlew"*),Bash(CI=1 "my api/gradlew"*)
+my\ api/gradlew -p my\ api test => Bash(my\ api/gradlew*)
+'my api/chk' x => Bash('my api/chk'*)
+./"my api"/chk x => Bash(./"my api"/chk*)
+"a=b c/chk" x => Bash("a=b c/chk"*)
+CI=1 "a=b c/chk" x => Bash("a=b c/chk"*),Bash(CI=1 "a=b c/chk"*)
+a=1 B='x y' C=x\ y true z => Bash(true*),Bash(a=1 B='x y' C=x\ y true*)
+A="x, y" true z => Bash(true*)
+"say \"hi\" now" x => Bash("say \"hi\" now"*)
+"my api/chk x => Bash("my*)
+RULES
+word_rules v11 "a check with no quoted or escaped space in its leading words keeps its rules" <<'RULES'
+./mvnw -B -ntp test => Bash(./mvnw*)
+SKIP_STRESS=1 bash -c true => Bash(bash*),Bash(SKIP_STRESS=1 bash*)
+bash -c "a b" => Bash(bash*)
+A=1 B=2 true "a b" => Bash(true*),Bash(A=1 B=2 true*)
+A="x" true z => Bash(true*),Bash(A="x" true*)
+"true" z => Bash("true"*)
+LIST=a,b true z => Bash(true*)
+A=1 => Bash(A=1*)
+true "it => Bash(true*)
+RULES
 
 # (z) #1048: what a build session reaches for is granted, steered or answered with a reason
 # (zg) AC-2 D-2 OR-1: an xargs segment of a check also grants the command it runs on its own, by the same cut prefix — the
