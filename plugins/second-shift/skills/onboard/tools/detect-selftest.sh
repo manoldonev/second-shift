@@ -440,6 +440,23 @@ check "quoted JVM directory names: build (got '$GOT')" "$([[ "$GOT" == "[-p][my 
 expect "quoted JVM directory names: stacks keeps them plain" "$OUT" "$STACK_LIST" "jvm my api gradle,jvm my server maven,js my app npm"
 expect "quoted JVM directory names: the source keeps them plain" "$OUT" '.commands.test.source' "my api/build.gradle test task (wrapper my api/gradlew) + my server/pom.xml test lifecycle (wrapper my server/mvnw) + my app/package.json scripts.test"
 
+# `run`: the start of each command that reaches a stack from the repo root, escaped as the drafted commands are
+RUNS='.stacks | map(.run) | join("|")'
+expect "run: quoted directory names" "$OUT" "$RUNS" 'my\ api/gradlew -p my\ api|my\ server/mvnw -f my\ server/pom.xml -B -ntp|npm --prefix my\ app run'
+expect "run: maven root, wrapper"     "$("$DETECT" "$RJ1")" "$RUNS" "./mvnw -B -ntp"
+expect "run: gradle root, wrapper"    "$("$DETECT" "$RJ2")" "$RUNS" "./gradlew"
+expect "run: gradle backend/, wrapper" "$("$DETECT" "$RJ3")" "$RUNS" "backend/gradlew -p backend"
+expect "run: maven server/, no wrapper" "$("$DETECT" "$RJ5")" "$RUNS" "mvn -f server/pom.xml -B -ntp"
+expect "run: maven server/, old wrapper" "$("$DETECT" "$RJ8")" "$RUNS" "mvn -f server/pom.xml -B -ntp"
+rm "$RJ1/mvnw" "$RJ2/gradlew" "$RJ3/backend/gradlew"
+expect "run: maven root, no wrapper"  "$("$DETECT" "$RJ1")" "$RUNS" "mvn -B -ntp"
+expect "run: gradle root, no wrapper" "$("$DETECT" "$RJ2")" "$RUNS" "gradle"
+expect "run: gradle backend/, no wrapper" "$("$DETECT" "$RJ3")" "$RUNS" "gradle -p backend"
+touch "$RJ5/server/mvnw"
+expect "run: maven server/, wrapper"  "$("$DETECT" "$RJ5")" "$RUNS" "server/mvnw -f server/pom.xml -B -ntp"
+subrepo trio; scripts a '{}'; scripts b '{}'; scripts c '{}'; touch "$R/b/yarn.lock" "$R/c/pnpm-lock.yaml"
+expect "run: npm, yarn and pnpm, with no script" "$("$DETECT" "$R")" "$RUNS" "npm --prefix a run|yarn --cwd b|pnpm -C c"
+
 # A JS-only repo carries no stacks entry
 expect "JS-only repo: no stacks" "$OUT2" '.stacks | length' 0
 
