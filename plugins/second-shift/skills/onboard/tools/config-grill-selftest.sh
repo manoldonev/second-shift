@@ -816,7 +816,7 @@ sub_run "" "$PINNED_APP"
 expect_finding "t8: the same draft is stale once the pin changes" "$T8_WEB" "yarn@4.10.3 in test, lint, testRunners.0."
 expect_t5 "t8: the watcher in the same command is still found" T5.watcher.app.test.web.test T5.app
 
-# --- AC-1: which commands entry is evaluated------------------------------------------------
+# --- AC-1: which commands entry is evaluated ------------------------------------------------
 # /dev-pipeline:run reads the sole `commands` key, else the key named after the checkout's
 # directory. The grill inspects exactly that entry; every other one is REPORTED, never reached.
 RP="$(mkrepo scoping-be apps/web/App.tsx apps/web/src/app/P.tsx a.ts)"

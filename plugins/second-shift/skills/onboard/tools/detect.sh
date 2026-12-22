@@ -289,20 +289,18 @@ for d in */; do
   # Corepack picks the version from the directory a command starts in, the repo root here, so the
   # command itself names the pin.
   note=""; call="$PM"
-  if [[ "$PM" != npm ]]; then
-    pin="$(jq -r '.packageManager // empty' "$pj" 2>/dev/null || true)"
-    if [[ -n "$pin" ]]; then
-      note=" ($pj pins ${pin%%+*}"
-      if [[ "$pin" =~ ^[A-Za-z]+(@|$) && "${pin%%@*}" != "$PM" ]]; then
-        note="$note, which is not used: $PM_SRC gives $PM)"
-      elif [[ ! "$pin" =~ $EXACT_PIN ]]; then
-        note="$note, which is not used: it is not an exact version)"
-      elif [[ "$COREPACK" -eq 0 ]]; then
-        note="$note, which is not used: Corepack is not installed here)"
-      else
-        call="corepack $pin"
-        note="$note: each machine that runs this command needs Corepack, and the command must change when the pin changes, which /second-shift:doctor reports)"
-      fi
+  pin="$(jq -r '.packageManager // empty' "$pj" 2>/dev/null || true)"
+  if [[ "$pin" =~ ^[A-Za-z]+(@|$) && "${pin%%@*}" != "$PM" ]]; then
+    note=" ($pj pins ${pin%%+*}, which is not used: $PM_SRC gives $PM)"
+  elif [[ -n "$pin" && "$PM" != npm ]]; then
+    note=" ($pj pins ${pin%%+*}"
+    if [[ ! "$pin" =~ $EXACT_PIN ]]; then
+      note="$note, which is not used: it is not an exact version)"
+    elif [[ "$COREPACK" -eq 0 ]]; then
+      note="$note, which is not used: Corepack is not installed here)"
+    else
+      call="corepack $pin"
+      note="$note: each machine that runs this command needs Corepack, and the command must change when the pin changes, which /second-shift:doctor reports)"
     fi
   fi
   q="$(shell_path "$d")"

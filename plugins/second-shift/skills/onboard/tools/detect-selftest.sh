@@ -526,9 +526,9 @@ expect "an npm pin, and yarn and pnpm with no pin: run" "$OUT" "$RUNS" "npm --pr
 expect "an npm pin, and yarn and pnpm with no pin: no note" "$OUT" '.commands.test.source' "a/package.json scripts.test + b/package.json scripts.test + c/package.json scripts.test"
 
 unused_pin() { # $1 lockfile, $2 pin, $3 the pin in the source, $4 the reason, $5 yes when Corepack is skipped
-  local call="pnpm -C ui"
+  local call="npm --prefix ui run"
   subrepo unused; scripts ui '{"test":"jest"}' "$(jq -n --arg p "$2" '{packageManager: $p}')"; touch "$R/ui/$1"
-  [[ "$1" == yarn.lock ]] && call="yarn --cwd ui"
+  case "$1" in yarn.lock) call="yarn --cwd ui" ;; pnpm-lock.yaml) call="pnpm -C ui" ;; esac
   if [[ -n "${5:-}" ]]; then OUT="$(PATH="$COREPACK_STUB:$PATH" "$DETECT" "$R")"; else OUT="$(corepack_detect)"; fi
   rm -rf "$R"
   expect "unused pin $2 beside $1${5:+, no Corepack}: the plain command and run" "$OUT" '"\(.commands.test.value)|\(.stacks[0].run)"' "$call test|$call"
@@ -543,6 +543,9 @@ unused_pin pnpm-lock.yaml "pnpm@^9" "pnpm@^9" "it is not an exact version" yes
 unused_pin yarn.lock "pnpm@9.12.3+sha512.abc" "pnpm@9.12.3" "ui/yarn.lock gives yarn"
 unused_pin yarn.lock "pnpm@^9" "pnpm@^9" "ui/yarn.lock gives yarn"
 unused_pin yarn.lock "pnpm@9.12.3" "pnpm@9.12.3" "ui/yarn.lock gives yarn" yes
+unused_pin package-lock.json "yarn@4.10.3+sha512.abc" "yarn@4.10.3" "ui/package-lock.json gives npm"
+unused_pin package-lock.json "pnpm@^9" "pnpm@^9" "ui/package-lock.json gives npm" yes
+unused_pin no-lockfile "yarn@4.10.3" "yarn@4.10.3" "ui/package.json (no lockfile) gives npm"
 
 # A JS-only repo carries no stacks entry
 expect "JS-only repo: no stacks" "$OUT2" '.stacks | length' 0
