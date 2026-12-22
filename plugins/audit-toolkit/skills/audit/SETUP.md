@@ -14,7 +14,7 @@ The hook adds a small per-tool-call cost (~1–2 ms). It's on for everyone using
 
 ## What you get
 
-- **Ledger** at `<main checkout>/.claude/audit/{session_id}.jsonl` (gitignored, in the consumer repo). The directory is resolved as `--git-common-dir/..`, so one repo family has **one** ledger directory and a session working in a linked worktree writes there too — the same anchor every reader uses. (When that resolution yields nothing — a non-git project directory — the hook falls back to `$CLAUDE_PROJECT_DIR/.claude/audit` rather than blocking the session.) One JSON row per tool call, with these fields (kept in lockstep with `QUERIES.md`; pair `audit-row-fields`):
+- **Ledger** at `<main checkout>/.claude/audit/{session_id}.jsonl` (in the consumer repo, [ignored by git](#how-git-ignores-the-ledger)). The directory is resolved as `--git-common-dir/..`, so one repo family has **one** ledger directory and a session working in a linked worktree writes there too — the same anchor every reader uses. (When that resolution yields nothing — a non-git project directory — the hook falls back to `$CLAUDE_PROJECT_DIR/.claude/audit` rather than blocking the session.) One JSON row per tool call, with these fields (kept in lockstep with `QUERIES.md`; pair `audit-row-fields`):
 
   <!-- LOCKSTEP: held verbatim to the audit QUERIES.md field list, which carries the reasoning. -->
   <!-- LOCKSTEP-BEGIN audit-row-fields -->
@@ -24,6 +24,18 @@ The hook adds a small per-tool-call cost (~1–2 ms). It's on for everyone using
   `target` is what the call ran **on** — the file path for `Read`/`Edit`/`Write`, the first line of a `Bash` command (capped at 200 chars), the skill name for `Skill`, the script path for `Workflow`, and `""` for everything else. Per-tool table and query recipes: `QUERIES.md`.
 - **`/audit`** slash command — read-only summary of the current session's tool calls, with subagent dispatch counts.
 - **`/audit-history N`** slash command — aggregator across the last N days. Surfaces top dispatched subagents and top loaded orchestrators.
+
+## How git ignores the ledger
+
+On each tool call the hook looks for a `.gitignore` in the ledger directory. When there is none, it writes one with the single line `*`, which ignores everything in that directory, the `.gitignore` included. Your repo needs no rule of its own. The hook never changes a `.gitignore` that is already there. When it cannot write the file, it prints no warning and still records the call, so check it with the `git check-ignore` command under [Verify](#verify).
+
+A ledger file that was committed earlier stays tracked. To untrack it, run this from the root of the checkout, then commit:
+
+```bash
+git rm -r --cached .claude/audit
+```
+
+The files stay on your disk. This does not remove them from the git history.
 
 ## What you do NOT get
 
@@ -38,6 +50,9 @@ After the plugin is enabled, run a few tool calls (anything will do). Then:
 # Confirm the ledger is being written (in the consumer repo). The directory is
 # anchored on the main checkout even when you run this from a linked worktree.
 ls "$(cd "$(git rev-parse --git-common-dir)/.." && pwd)/.claude/audit/"
+
+# Confirm git ignores the ledger. This prints the path back; no output means not ignored.
+git -C "$(git rev-parse --git-common-dir)/.." check-ignore .claude/audit/any.jsonl
 
 # Query the current session.
 /audit-toolkit:audit

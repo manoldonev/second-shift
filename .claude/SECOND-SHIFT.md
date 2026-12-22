@@ -31,7 +31,7 @@ repo enables `dev-pipeline`, `review-toolkit`, `intake-toolkit`, `audit-toolkit`
 - Hook: a PreToolUse gate on ExitPlanMode (checks a Decision Ledger exists when a plan is submitted).
 
 ### audit-toolkit
-- Hooks: PostToolUse / PostToolUseFailure / SubagentStop / UserPromptExpansion → appends one JSONL line per tool call to the repo-local audit ledger (observability only; never blocks anything).
+- Hooks: PostToolUse / PostToolUseFailure / SubagentStop / UserPromptExpansion → appends one JSONL line per tool call to the repo-local audit ledger (observability only; never blocks anything). Each row holds the tool name and its target: the file path for Read, Edit and Write, the name or the script path for Skill and Workflow, and the first line of the command, up to 200 characters, for Bash. A credential typed in that line is recorded. Command output and file content are not. The hook keeps the ledger out of git with a `.gitignore` in its directory, `.claude/audit/`.
 - Skills: `audit`, `audit-history` for querying the ledger — loaded only when invoked.
 
 ### second-shift

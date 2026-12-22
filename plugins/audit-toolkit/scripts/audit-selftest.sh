@@ -10,6 +10,7 @@
 #   4. concurrent invocations lose no rows (stress; SKIP_STRESS honored)
 #   5-9. per-tool `target` capture and the emitted row schema
 #   10-14. WHERE the ledger lands: the main-checkout anchor and its fallbacks
+#   15-19. git ignores the ledger in a repo that has no rule for it
 
 set -uo pipefail
 
@@ -46,9 +47,8 @@ mkdir -p "$TREE"
 git -C "$TREE" init -q
 git -C "$TREE" config user.email t@example.invalid
 git -C "$TREE" config user.name t
-printf '.claude/\n' > "$TREE/.gitignore"
-git -C "$TREE" add .gitignore >/dev/null 2>&1
-git -C "$TREE" commit -q -m "fixture" >/dev/null 2>&1
+# No ignore rule for .claude/ here: a rule would hide a hook that does not ignore its own ledger.
+git -C "$TREE" commit -q --allow-empty -m "fixture" >/dev/null 2>&1
 # A LINKED WORKTREE, which is what a lane run works in. It needs a commit to exist, hence
 # the fixture commit above.
 WT="$WORK/wt"
@@ -108,7 +108,7 @@ if [ -n "${SKIP_STRESS:-}" ]; then
 else
     echo "Test 4 — concurrent invocations → no lost/clobbered rows"
     N=20
-    rm -f "$LEDGERS/$CSID.jsonl" 2>/dev/null
+    rm -f "$LEDGERS/$CSID.jsonl" "$LEDGERS/.gitignore" 2>/dev/null
     for _ in $(seq 1 "$N"); do
         feed "{\"session_id\":\"$CSID\",\"cwd\":\"$TREE\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Read\",\"tool_input\":{},\"tool_response\":{}}" &
     done
@@ -126,6 +126,11 @@ else
         fi
     else
         fail "concurrent ledger not created"
+    fi
+    if printf '*\n' | cmp -s - "$LEDGERS/.gitignore"; then
+        ok "concurrent calls left one whole .gitignore"
+    else
+        fail "concurrent calls left a missing or damaged .gitignore"
     fi
 fi
 
@@ -274,6 +279,77 @@ if grep -qE 'Total sessions: +[1-9]' <<<"$hist"; then
     ok "audit-history from the worktree reported the repo family's sessions"
 else
     fail "audit-history from the worktree reported no sessions: $(printf '%s' "$hist" | tr '\n' ' ' | cut -c1-160)"
+fi
+
+# --- git ignores the ledger (Tests 15-19) ----------------------------------
+#
+# The machine's own ignore file is switched off: one that lists .claude/ would pass these
+# cases with a hook that writes nothing.
+fgit() { git -C "$TREE" -c core.excludesFile=/dev/null "$@"; }
+
+read_payload() { # read_payload <session-id>
+    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"PostToolUse","tool_name":"Read","tool_input":{}}' "$1" "$TREE"
+}
+
+expect_ignored() { # expect_ignored <session-id>
+    [ -s "$LEDGERS/$1.jsonl" ] || { fail "no ledger at $LEDGERS/$1.jsonl"; return; }
+    if fgit check-ignore -q ".claude/audit/$1.jsonl"; then
+        ok "git check-ignore accepts the ledger"
+    else
+        fail "git does not ignore the ledger"
+    fi
+    # A dry run, so that a red case does not track the ledger and fail the cases after it.
+    local staged rc
+    staged="$(fgit add -A -n 2>&1)"; rc=$?
+    if [ "$rc" -eq 0 ] && ! grep -qF '.claude/audit' <<<"$staged"; then
+        ok "git add -A takes nothing from .claude/audit/"
+    else
+        fail "git add -A (rc=$rc) would take: $staged"
+    fi
+}
+
+echo "Test 15 — a directory that the hook creates → ignored after one call"
+rm -rf "$LEDGERS"
+FSID="audit-smoke-ignore-fresh-$$"
+feed "$(read_payload "$FSID")"
+expect_ignored "$FSID"
+
+echo "Test 16 — a directory that exists without a .gitignore → ignored after one call"
+rm -f "$LEDGERS/.gitignore"
+ISID="audit-smoke-ignore-$$"
+feed "$(read_payload "$ISID")"
+expect_ignored "$ISID"
+
+echo "Test 17 — a call from a linked worktree → ignored in the main checkout"
+rm -f "$LEDGERS/.gitignore"
+IWSID="audit-smoke-ignore-wt-$$"
+feed "$(read_payload "$IWSID")" "$WT"
+expect_ignored "$IWSID"
+
+echo "Test 18 — a .gitignore that is already there → byte-identical after a call"
+printf '# kept by hand\n!*.jsonl' > "$LEDGERS/.gitignore"
+cp "$LEDGERS/.gitignore" "$WORK/gitignore.before"
+KSID="audit-smoke-keep-$$"
+feed "$(read_payload "$KSID")"
+[ -s "$LEDGERS/$KSID.jsonl" ] && ok "row written" || fail "no row beside a kept .gitignore"
+if cmp -s "$WORK/gitignore.before" "$LEDGERS/.gitignore"; then
+    ok ".gitignore unchanged"
+else
+    fail "the hook changed a .gitignore that was already there"
+fi
+
+echo "Test 19 — the .gitignore cannot be created → row written, no output, exit 0"
+rm -f "$LEDGERS/.gitignore"
+ln -s "$WORK/no-such-target" "$LEDGERS/.gitignore"
+LSID="audit-smoke-link-$$"
+out="$(feed "$(read_payload "$LSID")" 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && ok "exit 0" || fail "hook exited $rc"
+[ -z "$out" ] && ok "nothing printed" || fail "hook printed: $out"
+[ -s "$LEDGERS/$LSID.jsonl" ] && ok "row written" || fail "no row when the .gitignore cannot be created"
+if [ -L "$LEDGERS/.gitignore" ] && [ ! -e "$WORK/no-such-target" ]; then
+    ok "the link is unchanged and its target was not created"
+else
+    fail "the hook wrote through or replaced the link"
 fi
 
 echo

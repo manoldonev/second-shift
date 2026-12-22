@@ -32,7 +32,7 @@ repo enables {{PLUGIN_LIST}}) — `/second-shift:doctor` verifies the install ag
 - Skills: `design-faithful` / `design-faithful-spec`, `figma-faithful` / `figma-faithful-spec`, `figma-iterate`, `frame-compare` (compares Figma frames with the code and the running page, in your Chrome or in a headless browser that the caller names; `/review-toolkit:review-lead` and `/dev-pipeline:review` also run it when the ticket or the PR links frames, and upload its pictures only after your yes), and `library-conformance` (the shared library-conformance procedure the two design-fidelity reviewers load); seven design/figma reviewer + translation agents. The active provider is selected by this repo's config (`design.provider`: `figma` needs a Figma MCP connection; `claude-design` does not). No hooks.
 
 ### audit-toolkit
-- Hooks: PostToolUse / PostToolUseFailure / SubagentStop / UserPromptExpansion → appends one JSONL line per tool call to the repo-local audit ledger (observability only; never blocks anything).
+- Hooks: PostToolUse / PostToolUseFailure / SubagentStop / UserPromptExpansion → appends one JSONL line per tool call to the repo-local audit ledger (observability only; never blocks anything). Each row holds the tool name and its target: the file path for Read, Edit and Write, the name or the script path for Skill and Workflow, and the first line of the command, up to 200 characters, for Bash. A credential typed in that line is recorded. Command output and file content are not. The hook keeps the ledger out of git with a `.gitignore` in its directory, `.claude/audit/`.
 - Skills: `audit`, `audit-history` for querying the ledger — loaded only when invoked.
 
 ### second-shift
