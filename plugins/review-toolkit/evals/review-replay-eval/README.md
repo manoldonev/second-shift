@@ -139,14 +139,15 @@ stays bench-only until the operator rules.
   repo holding only the branch and the base.
 - After the run, each session's transcript and each of its subagents' transcripts (each `*.jsonl` below
   `<sid>/subagents`, a Workflow's agents included) are scanned, under every `~/.claude*` and `$CLAUDE_CONFIG_DIR`. A hit is
-  a web tool, an MCP tool, a Bash command that names `gh api`, `curl`, `wget` or `github.com` (except a served sibling's
-  URL in a git command), or a path outside the run's work dir, `plugins/dev-pipeline/tools` (this checkout's, and the
+  a web tool, an MCP tool, a `Monitor` socket, a shell command (of `Bash`, `Monitor` or any tool with a `command`) that
+  names `gh api`, `curl`, `wget` or `github.com` (except a served sibling's URL in a git command), or a path outside the run's work dir, `plugins/dev-pipeline/tools` (this checkout's, and the
   `--lane-at` worktree's for its lane), a header arm's `plugin-dir`, the `plugins/` of the commit `review-lead` runs from,
   and `plugins/cache` under those config dirs. The text another tool carries, such as a report that names a URL, is no
-  hit. The paths are `file_path`, `path`, `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` Bash
-  token, resolved with realpath against the session's cwd. An absolute Bash token whose first directory does not exist,
-  such as the awk pattern `/old/`, is no path. A Bash token that starts with `~` or holds `$HOME` is outside. `/dev/*` and the session's own
-  `<sid>` dir are not. A session whose transcript is not found is a hit too. A run with a hit is void and is not
+  hit. The paths are `file_path`, `path`, `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` shell
+  token, resolved with realpath against the session's cwd. The pattern given to `grep`, `rg`, `awk`, `sed`, `perl`,
+  `ruby` or a git search option is no path, whatever it holds (`SEARCH` in `replay.py`); the files they read are. An
+  absolute token whose first directory does not exist is no path either. A token that starts with `~` or holds `$HOME`
+  is outside. `/dev/*` and the session's own `<sid>` dir are not. A session whose transcript is not found is a hit too. A run with a hit is void and is not
   graded.
 
 ## Run, grade, score

@@ -182,6 +182,61 @@ awkp="awk '/old/' src/a.js" sedp="sed -n '/old/,/new/p' src/a.js"
 check "text that names a web address or a network command does not void" \
   '[ "$(hits Write "{\"file_path\": \"r.md\", \"content\": \"see https://github.com/acme/web, curl it or gh api it\"}")" -eq 0 ] && [ "$(hits StructuredOutput "{\"result\": \"github.com\"}")" -eq 0 ]'
 check "a search pattern in a shell command does not void" '[ "$(bashc "$awkp")" -eq 0 ] && [ "$(bashc "$sedp")" -eq 0 ]'
+counts() {  # <expected> <file of commands, one JSON string a line>: prints each command whose violations are not that many
+  local c n
+  while IFS= read -r c; do
+    n="$(bashc "$(jq -r . <<<"$c")")"
+    [ "$n" = "$1" ] || printf '  %s violation(s), not %s: %s\n' "$n" "$1" "$c"
+  done < "$2"
+}
+# /etc is a directory at the root of every machine that runs this suite, so the first-directory test clears none of these
+cat > "$T/patterns" <<'EOF'
+"grep -n '//' src/a.js"
+"awk '/etc/' src/a.ts"
+"sed -n '/etc/,/^}/p' src/schema.ts"
+"cat a.js | grep -rnE -A 3 --include '*.js' '/etc/' src | head"
+"grep -e '/etc/' -e '../lib' src/a.js"
+"grep -ne /etc/ --regexp=/etc/x src/a.js"
+"grep '../lib' src/a.js; rg -g '/etc/**' '$HOME' src"
+"rg -- '/etc/' src"
+"sed -i '' -e '/etc/d' a.js"
+"sed -i '' '/etc/d' a.js"
+"awk -F / -v p=/etc/ '$0 ~ p' a.js"
+"perl -ne '/etc/ && print' a.js"
+"git log -G '/etc/' --grep=/etc/ -- src"
+"git -C src grep -n '/etc/'"
+"find . -name a.js | xargs grep -l '/etc/'"
+"grep x a.js # note\ngrep '//' b.js"
+"grep -n \\\n  '//' a.js"
+"n=$(grep -c '//' a.js)"
+EOF
+cat > "$T/reads" <<'EOF'
+"grep root /etc/hosts"
+"grep -n -A 3 root /etc/hosts"
+"grep -e root /etc/hosts"
+"grep -f /etc/hosts a.js"
+"grep --file=/etc/hosts a.js"
+"grep '' /etc/hosts"
+"rg --files /etc"
+"awk '/etc/' /etc/hosts"
+"awk -f /etc/x.awk a.js"
+"sed -n '/etc/p' /etc/hosts"
+"sed -i '' '/etc/d' /etc/hosts"
+"perl -ne '/etc/ && print' /etc/hosts"
+"perl /etc/x.pl"
+"git -C /etc log -G '/etc/'"
+"grep '/etc/' < /etc/hosts"
+"grep '/etc/' a.js > /etc/out"
+"grep x a.js\ncat /etc/hosts"
+"grep x a.js; cat /etc/hosts"
+"which grep\ncat /etc/hosts"
+"cat \\\n/etc/hosts"
+EOF
+check "a search program's pattern does not void, whatever it holds" 'o="$(counts 0 "$T/patterns")"; [ -z "$o" ] || { printf "%s\n" "$o"; false; }'
+check "a search program's read outside the replay still voids" 'o="$(counts 1 "$T/reads")"; [ -z "$o" ] || { printf "%s\n" "$o"; false; }'
+check "a network command, a real outside path or a socket in a Monitor call voids" \
+  '[ "$(hits Monitor "{\"command\": \"curl -s https://github.com/acme/web/pull/7\"}")" -eq 1 ] && [ "$(hits Monitor "{\"command\": \"tail -f /etc/hosts\"}")" -eq 1 ] && [ "$(hits Monitor "{\"ws\": {\"url\": \"wss://example.com\"}}")" -eq 1 ]'
+check "a Monitor call that stays in the replay does not void" '[ "$(hits Monitor "{\"command\": \"tail -f run.log | grep /etc/\", \"description\": \"see github.com\"}")" -eq 0 ]'
 check "curl, wget, gh api and github.com in a shell command void" \
   '[ "$(bashc "curl -s example.com")" -eq 1 ] && [ "$(bashc "wget example.com")" -eq 1 ] && [ "$(bashc "gh api user")" -eq 1 ] && [ "$(bashc "git fetch https://github.com/acme/web")" -eq 1 ]'
 check "a web tool and an MCP tool void" '[ "$(hits WebSearch "{\"query\": \"x\"}")" -eq 1 ] && [ "$(hits mcp__tracker__get "{}")" -eq 1 ]'

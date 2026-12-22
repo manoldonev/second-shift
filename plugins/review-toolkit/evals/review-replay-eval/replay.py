@@ -73,6 +73,28 @@ SOURCES_FILE = ".claude/second-shift/qa-context.md"
 CONFIG_FILE = ".claude/second-shift.config.json"
 PATH_KEYS = ("file_path", "path", "notebook_path")
 HOME_RE = re.compile(r"^~($|/|[A-Za-z_])|\$HOME\b|\$\{HOME\}")
+
+
+def option_roles(**names: str) -> dict:
+    return {n: role for role, ns in names.items() for n in ns.split()}
+
+
+GREP_ROLES = option_roles(pattern="e regexp", file="f file", data="A B C m d D after-context before-context context max-count "
+                          "directories devices include exclude exclude-dir label")
+AWK_ROLES = option_roles(pattern="e source", file="f file", data="F v field-separator assign")
+SCRIPT_ROLES = option_roles(pattern="e E", attached="F I M i r")
+# Each search program: whether its first plain argument is its pattern, and what its options hold.
+SEARCH = {
+    **dict.fromkeys(("grep", "egrep", "fgrep", "zgrep"), (True, GREP_ROLES)),
+    "rg": (True, option_roles(
+        pattern="e regexp", file="f file", listing="files type-list",
+        data="A B C E M T d g j m r t after-context before-context context encoding max-columns type-not max-depth glob "
+             "iglob threads max-count replace type sort sortr engine colors color context-separator")),
+    **dict.fromkeys(("awk", "gawk", "mawk"), (True, AWK_ROLES)),
+    "sed": (True, option_roles(pattern="e expression", file="f file", suffix="i")),
+    **dict.fromkeys(("perl", "ruby"), (False, SCRIPT_ROLES)),
+    "git": (False, option_roles(pattern="G L S grep")),
+}
 GAIN_TAIL = 0.05
 WORK_ENTRIES = {"origin.git", "checkout", "siblings", "gh", "state", "scratch", "blind", "blind-out", "ticket.md",
                 "lane.log", "lane.status", "plain.log", "install.log", "tmp", "arm.prompt", "arm.json", "arm.log",
@@ -501,27 +523,96 @@ def transcript_of(sid: str, dirs: list[Path]) -> Path | None:
     return None
 
 
-def bash_words(cmd: str) -> list[str]:
-    lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+def shell_words(cmd: str) -> list[str]:
+    # a newline ends a command, so it is a token of its own; an escaped one is no newline
+    lex = shlex.shlex(cmd.replace("\\\n", ""), posix=True, punctuation_chars="();<>|&\n")
+    lex.whitespace = " \t\r"
     lex.whitespace_split = True
     try:
-        words = list(lex)
+        return list(lex)
     except ValueError:
-        words = cmd.split()
-    return words + [w.split("=", 1)[1] for w in words if "=" in w]
+        return cmd.split()
+
+
+def path_words(cmd: str) -> list[str]:
+    """The words of a shell command that can name a path: all but the pattern of a search program (SEARCH) and the
+    options of it that hold data. Its file arguments, its -f file and each redirect target stay."""
+    words, out, i = shell_words(cmd), [], 0
+    roles, pending, options = {}, False, False
+
+    def keep(w: str) -> None:
+        out.append(w)
+        if "=" in w:
+            out.append(w.split("=", 1)[1])
+
+    while i < len(words):
+        w = words[i]
+        i += 1
+        if w and set(w) <= set("();<>|&\n"):
+            if set(w) & set("();\n") or not set(w) & set("<>"):
+                roles, pending = {}, False
+            elif i < len(words):
+                keep(words[i])
+                i += 1
+            continue
+        if w.isdigit() and i < len(words) and words[i][:1] in ("<", ">"):
+            continue
+        if not pending and w.lstrip("`") in SEARCH:
+            pending, roles = SEARCH[w.lstrip("`")]
+            options = True
+            continue
+        if not roles:
+            keep(w)
+            continue
+        if options and w == "--":
+            options = False
+            continue
+        if options and w.startswith("-") and len(w) > 1:
+            if w.startswith("--"):
+                key, eq, value = w[2:].partition("=")
+                role, attached = roles.get(key) if len(key) > 1 else None, bool(eq)
+            else:
+                at = next((n for n, ch in enumerate(w) if n and ch in roles), None)
+                role, value = (roles[w[at]], w[at + 1:]) if at else (None, "")
+                attached = bool(value)
+            if role == "suffix":
+                # BSD sed's -i takes its suffix as the next word, GNU's only attached
+                if not attached and i < len(words) and (not words[i] or words[i].startswith(".")):
+                    i += 1
+                continue
+            if role in ("pattern", "file", "listing"):
+                pending = False
+            if role in (None, "attached", "listing"):
+                keep(w)
+                continue
+            if not attached and i < len(words):
+                value = words[i]
+                i += 1
+            if role == "file":
+                keep(value)
+            continue
+        if pending:
+            pending = False
+            continue
+        keep(w)
+    return out
 
 
 def named_paths(name: str, inp: dict) -> list[str]:
     out = [inp[k] for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
     if name == "Glob" and isinstance(inp.get("pattern"), str) and inp["pattern"].startswith("/"):
         out.append(inp["pattern"])
-    if name == "Bash" and isinstance(inp.get("command"), str):
-        out += [w for w in bash_words(inp["command"]) if on_disk(w) or ".." in Path(w).parts or HOME_RE.search(w)]
+    out += [w for w in path_words(shell_command(inp)) if on_disk(w) or ".." in Path(w).parts or HOME_RE.search(w)]
     return out
 
 
+def shell_command(inp: dict) -> str:
+    """The shell command a tool call runs. Bash is not the only tool that runs one: Monitor does too."""
+    return inp["command"] if isinstance(inp.get("command"), str) else ""
+
+
 def on_disk(word: str) -> bool:
-    """Whether an absolute word can be a path: its first directory exists. An awk or sed pattern such as /old/ is none."""
+    """Whether an absolute word can be a path: its first directory exists."""
     first = word.lstrip("/").split("/")[0]
     return word.startswith("/") and (not first or os.path.exists(f"/{first}"))
 
@@ -561,8 +652,8 @@ def tool_calls(transcript: Path) -> list[tuple[str, dict, str | None]]:
 
 
 def network(name: str, inp: dict, slugs: list[str]) -> bool:
-    cmd = inp.get("command") if name == "Bash" else None
-    return bool(NETWORK_TOOL_RE.match(name) or (isinstance(cmd, str) and NETWORK_COMMAND_RE.search(without_served(cmd, slugs))))
+    return bool(NETWORK_TOOL_RE.match(name) or (name == "Monitor" and inp.get("ws"))
+                or NETWORK_COMMAND_RE.search(without_served(shell_command(inp), slugs)))
 
 
 def violations(session_ids: list[str], work: Path, slugs: list[str] = (), extra: list[Path] = ()) -> list[str]:
