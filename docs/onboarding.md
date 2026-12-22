@@ -98,9 +98,16 @@ and one with a test-only name such as `e2e/`. The topology line on the review sc
 `package.json` that it did not read, except the hidden and ignored ones.
 
 The directory's own lockfile picks the package manager, npm when it has none. Every command runs
-from the repo root: `npm --prefix frontend run test`, `yarn --cwd web test`, `pnpm -C ui test`. When
-a yarn or pnpm directory pins `packageManager`, the provenance names the pin, because Corepack picks
-the version at the repo root and not in the directory.
+from the repo root: `npm --prefix frontend run test`, `yarn --cwd web test`, `pnpm -C ui test`.
+
+Corepack picks the version at the repo root, where the command starts, and not in the directory. So
+when a yarn or pnpm directory pins an exact version in `packageManager`, and Corepack is installed,
+the command names the pin: `corepack yarn@4.10.3 --cwd web test`, `corepack pnpm@9.12.3 -C ui test`.
+Each machine that runs such a command needs Corepack; without it the check fails with "command not
+found". The command holds a copy of the pin, so change it when the pin changes: until then the old
+version runs, and the grill warns about it in onboard and in doctor. A pin that is no exact version
+or that names another manager than the lockfile, and a machine without Corepack, keep the plain
+command, and the provenance says why the pin is not used.
 
 Several directories are joined with `&&` in directory order, after the Maven or Gradle command when
 there is one: `backend/gradlew -p backend test && npm --prefix frontend run test`. A root Makefile

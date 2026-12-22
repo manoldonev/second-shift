@@ -333,9 +333,10 @@ t5_split() { # $1 command → sets T5_PARTS (text), T5_WORDS and T5_FROM (index 
   done
 }
 
-t5_call() { # $1.. the words of one part → 0 when it calls a script in a subdirectory; sets C_PM, C_DIR, C_RUN, C_NAME, C_ARGS
+t5_call() { # $1.. the words of one part → 0 when it calls a script in a subdirectory; sets C_PM, C_PIN (the manager word after `corepack`), C_DIR, C_RUN, C_NAME, C_ARGS
   local w dashed=0 kept=0
-  [[ "${1:-}" == corepack ]] && shift
+  C_PIN=""
+  [[ "${1:-}" == corepack ]] && { shift; C_PIN="${1:-}"; }
   C_PM="${1:-}"; C_PM="${C_PM%%@*}"; C_DIR="${3:-}"; C_RUN=0; C_ARGS=""
   case "$C_PM ${2:-}" in "npm --prefix"|"yarn --cwd"|"pnpm -C") ;; *) return 1 ;; esac
   case "$C_DIR" in ''|-*|/*|*[]~\$\`*?[{}]*) return 1 ;; esac
@@ -486,6 +487,69 @@ t5_root() { # $1 slot, $2 command, $3 yes when a note about it is given elsewher
   return 0
 }
 
+# --- trigger 8: a command that holds another version than the directory pins -----------------
+# `corepack <manager>@<version>` runs the version it names, with no error when the pin of the
+# directory has changed since. A `+<hash>` changes nothing about which version runs.
+# LOCKSTEP-BEGIN exact-package-manager-pin
+EXACT_PIN='^[a-z]+@(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+# LOCKSTEP-END exact-package-manager-pin
+T8_DIRS=(); T8_VERS=(); T8_SLOTS=()
+t8_read() { # $1 slot, $2 command → adds each subdirectory call that names an exact version to the T8 lists
+  local p i
+  t5_split "$2" || return 0
+  for ((p = 0; p < ${#T5_PARTS[@]}; p++)); do
+    t5_call "${T5_WORDS[@]:${T5_FROM[$p]}:$((T5_FROM[p + 1] - T5_FROM[p]))}" || continue
+    [[ "$C_PIN" =~ $EXACT_PIN ]] || continue
+    for ((i = 0; i < ${#T8_DIRS[@]}; i++)); do
+      [[ "${T8_DIRS[$i]}" == "$C_DIR" && "${T8_VERS[$i]}" == "${C_PIN%%+*}" && "${T8_SLOTS[$i]}" == "$1" ]] && continue 2
+    done
+    T8_DIRS+=("$C_DIR"); T8_VERS+=("${C_PIN%%+*}"); T8_SLOTS+=("$1")
+  done
+}
+
+t8_report() { # one finding for each directory with a stale command, or one note when its pin cannot be compared
+  local i j k dir pj pin want why ver slots stale same other id key="commands.$REPO_ID" n="${#T8_DIRS[@]}" fix
+  for ((i = 0; i < n; i++)); do
+    dir="${T8_DIRS[$i]}"; pj="$dir/package.json"; id="T8.stale-pin.$REPO_ID.$dir"
+    for ((j = 0; j < i; j++)); do [[ "${T8_DIRS[$j]}" == "$dir" ]] && continue 2; done
+    why=""; pin=""
+    if ! jq -e 'type == "object"' "$ROOT_ABS/$pj" >/dev/null 2>&1; then why="$pj is not there or not readable"
+    else
+      pin="$(jq -r '.packageManager // "" | tostring' "$ROOT_ABS/$pj" 2>/dev/null)"
+      if [[ -z "$pin" ]]; then why="$pj has no packageManager"
+      elif [[ ! "$pin" =~ $EXACT_PIN ]]; then why="$pj pins ${pin%%+*}, which is not an exact version"; fi
+    fi
+    if [[ -n "$why" ]]; then
+      add_noteval "$id" "$key" "$why — the version that a \`corepack\` command names for $dir was not compared"
+      continue
+    fi
+    want="${pin%%+*}"; stale=""; same=""; other=""
+    for ((j = i; j < n; j++)); do
+      ver="${T8_VERS[$j]}"
+      [[ "${T8_DIRS[$j]}" == "$dir" && "$ver" != "$want" ]] || continue
+      case "; $stale" in *"; $ver in "*) continue ;; esac
+      slots=""
+      for ((k = j; k < n; k++)); do
+        [[ "${T8_DIRS[$k]}" == "$dir" && "${T8_VERS[$k]}" == "$ver" ]] || continue
+        slots="${slots:+$slots, }${T8_SLOTS[$k]}"
+        if [[ "${ver%%@*}" == "${want%%@*}" ]]; then
+          [[ ", $same, " == *", ${T8_SLOTS[$k]}, "* ]] || same="${same:+$same, }${T8_SLOTS[$k]}"
+        else
+          [[ ", $other, " == *", ${T8_SLOTS[$k]}, "* ]] || other="${other:+$other, }${T8_SLOTS[$k]}"
+        fi
+      done
+      stale="${stale:+$stale; }$ver in $slots"
+    done
+    [[ -n "$stale" ]] || continue
+    fix=""
+    [[ -z "$same" ]] || fix="Start each ${want%%@*} call for $dir with \`corepack $pin\` in: $same."
+    [[ -z "$other" ]] || fix="${fix:+$fix }$pj pins another manager, $want: write the call for $dir as a ${want%%@*} command, with its options, in: $other."
+    add_finding "$id" "$key" \
+      "$pj pins $want, but $key runs another version there: $stale." \
+      "$fix Corepack runs the version that the command names, not the pin, and gives no error."
+  done
+}
+
 if [[ -n "$REPO_ID" ]]; then
   MANIFEST="$ROOT_ABS/package.json"
   SCRIPTS=""
@@ -496,6 +560,7 @@ if [[ -n "$REPO_ID" ]]; then
     [[ -n "$slot" && -n "$cmd" ]] || continue
     # @tsv doubles a backslash and writes a line break as \n; %b gives the configured text back.
     printf -v raw '%b' "$cmd"
+    [[ "$cwd" == root ]] && t8_read "$slot" "$raw"
     if [[ "$cwd" == root ]] && t5_subdirs "$slot" "$raw"; then
       [[ -n "$SCRIPTS" ]] || continue
       if [[ -n "$T5_FIRST" ]] && ! t5_root "$slot" "$cmd" yes; then
@@ -525,6 +590,12 @@ if [[ -n "$REPO_ID" ]]; then
     add_noteval "T5.$REPO_ID" "commands.$REPO_ID" \
       "no readable root package.json — there are no manifest script bodies to inspect, so no configured command was checked for a missing script or a watcher"
   fi
+  while IFS=$'\t' read -r slot cmd; do
+    printf -v raw '%b' "$cmd"
+    t8_read "$slot" "$raw"
+  done < <(jq -r --arg r "$REPO_ID" '(.commands[$r].testRunners // []) | to_entries[]
+    | [(.key | "testRunners.\(.)"), (.value | objects | .command | strings)] | @tsv' "$CONFIG" 2>/dev/null)
+  t8_report
 fi
 
 # --- trigger 6: the fails-without-the-change check is off on a repo whose runners can be told ---

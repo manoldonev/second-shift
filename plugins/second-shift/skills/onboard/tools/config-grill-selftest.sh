@@ -12,6 +12,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GRILL="$HERE/config-grill.sh"
 FAILS=0
+export DETECT_SKIP_COREPACK=1
 check() { if [[ "$2" -eq 0 ]]; then echo "  ✓ $1"; else echo "  ✗ $1"; FAILS=$((FAILS+1)); fi; }
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -710,6 +711,111 @@ expect_unread "yarn nope && npm --prefix frontend run test" "$SUB_W" '"yarn nope
 sub_run "yarn once && npm --prefix frontend run once"
 expect_t5 "t5 sub: with every part read there is no note" "" ""
 
+# --- trigger 8: a command that holds another version than the directory pins -----------------
+SUB="$(mkrepo t8 README.md)"
+COREPACK_STUB="$TMP/corepack-stub"; mkdir -p "$COREPACK_STUB"
+printf '#!/bin/sh\nexit 9\n' > "$COREPACK_STUB/corepack"; chmod +x "$COREPACK_STUB/corepack"
+T8_WEB=T8.stale-pin.app.web
+pin_dir() { # $1 directory, $2 packageManager, none when empty, $3 (optional) scripts → writes its package.json
+  mkdir -p "$SUB/$1"
+  jq -n --arg p "$2" --argjson s "${3:-"{}"}" '{scripts: $s} + (if $p == "" then {} else {packageManager: $p} end)' > "$SUB/$1/package.json"
+}
+expect_t8() { # $1 label, $2 exactly the T8 finding ids, sorted, $3 exactly the T8 note ids, sorted
+  local got; got="$(jq -r '[.findings, .notEvaluated | [.[].id | select(startswith("T8."))] | sort | join(" ")] | join("|")' <<< "$OUT")"
+  if [[ "$RC" -eq 0 && "$got" == "$2|$3" ]]; then check "$1" 0; else check "$1 (rc=$RC, got: $got)" 1; fi
+}
+expect_text() { # $1 label, $2 id, $3 evidence, $4 the start of the proposal
+  if jq -e --arg i "$2" --arg e "$3" --arg p "$4" '.findings[] | select(.id == $i) | .evidence == $e and (.proposal | startswith($p))' <<< "$OUT" >/dev/null; then check "$1" 0
+  else check "$1 (got: $(_hit "$2"))" 1; fi
+}
+
+pin_dir web "yarn@4.11.0+sha224.fff"; pin_dir ui "pnpm@9.12.3"
+sub_run "" '{"lint": "corepack yarn@4.10.3 --cwd web lint",
+  "test": "corepack pnpm@9.12.3 -C ui test && corepack yarn@4.10.3+sha512.abc --cwd ./web/ test && corepack yarn@4.10.3 --cwd web e2e",
+  "typecheck": "corepack yarn@4.9.0 --cwd web tsc", "format": "corepack yarn@4.11.0 --cwd web format",
+  "lanes": [{"name": "own", "cwd": "app", "commands": ["corepack yarn@4.8.0 --cwd web own"]},
+    {"name": "setup", "commands": ["true", "corepack yarn@4.10.3 --cwd web gen"]}],
+  "extraLanes": [{"name": "build", "commands": ["corepack yarn@4.10.3 --cwd web build"]}],
+  "testRunners": [{"when": ["x"], "command": "bash {file}"},
+    {"when": ["web/*.test.ts"], "command": "corepack yarn@4.10.3 --cwd web test --reporter=json --outputFile={report} --bail=0 {files}"}]}'
+expect_t8 "t8: stale calls in every kind of slot give one finding" "$T8_WEB" ""
+expect_text "t8: the evidence names the pin and each slot, and the proposal the text to write" "$T8_WEB" \
+  "web/package.json pins yarn@4.11.0, but commands.app runs another version there: yarn@4.10.3 in test, lint, lanes.1.1, extraLanes.0.0, testRunners.1; yarn@4.9.0 in typecheck." \
+  "Start each yarn call for web with \`corepack yarn@4.11.0+sha224.fff\` in: test, lint, lanes.1.1, extraLanes.0.0, testRunners.1, typecheck. "
+check "t8: the key is the entry, and there is no value" \
+  "$(jq -e --arg i "$T8_WEB" '.findings[] | select(.id == $i) | .key == "commands.app" and (has("value") | not)' <<< "$OUT" >/dev/null; echo $?)"
+
+pin_dir ui "pnpm@9.13.0"
+sub_run "corepack pnpm@9.12.3 -C ui test && corepack yarn@4.10.3 --cwd web test"
+expect_t8 "t8: two stale directories give two findings" "T8.stale-pin.app.ui $T8_WEB" ""
+
+# The pin names another manager now.
+pin_dir web "pnpm@9.12.3+sha512.abc"
+sub_run "corepack yarn@4.10.3 --cwd web test"
+expect_text "t8: another manager: write the command for it" "$T8_WEB" \
+  "web/package.json pins pnpm@9.12.3, but commands.app runs another version there: yarn@4.10.3 in test." \
+  "web/package.json pins another manager, pnpm@9.12.3: write the call for web as a pnpm command, with its options, in: test. "
+if grep -qF 'corepack pnpm@' <<< "$(_hit "$T8_WEB")"; then check "t8: another manager: no exact text" 1; else check "t8: another manager: no exact text" 0; fi
+sub_run "" '{"test": "corepack yarn@4.10.3 --cwd web test", "lint": "corepack pnpm@9.0.0 -C web lint"}'
+expect_text "t8: both kinds: the slots are named apart" "$T8_WEB" \
+  "web/package.json pins pnpm@9.12.3, but commands.app runs another version there: yarn@4.10.3 in test; pnpm@9.0.0 in lint." \
+  "Start each pnpm call for web with \`corepack pnpm@9.12.3+sha512.abc\` in: lint. web/package.json pins another manager, pnpm@9.12.3: write the call for web as a pnpm command, with its options, in: test. "
+
+# The same version, or nothing that names one.
+while IFS='|' read -r p c; do
+  pin_dir web "$p"; sub_run "$c"
+  expect_t8 "t8: \`$c\` beside the pin $p: nothing" "" ""
+done <<'EOF'
+yarn@4.10.3|corepack yarn@4.10.3 --cwd web test
+yarn@4.10.3|corepack yarn@4.10.3+sha512.abc --cwd web test
+yarn@4.10.3+sha512.abc|corepack yarn@4.10.3 --cwd web test
+yarn@4.10.3+sha512.abc|corepack yarn@4.10.3+sha224.def --cwd web test
+yarn@4.11.0|corepack yarn --cwd web test
+yarn@4.11.0|corepack yarn@4 --cwd web test
+yarn@4.11.0|yarn --cwd web test
+yarn@4.11.0|corepack yarn@4.10.3 --version
+yarn@4.11.0|cd web && corepack yarn@4.10.3 test
+EOF
+sub_run "" '{"lanes": [{"name": "own", "cwd": "app", "commands": ["corepack yarn@4.10.3 --cwd web test"]}]}'
+expect_t8 "t8: a lane with its own cwd: nothing" "" ""
+
+# A pin that cannot be compared.
+STALE_CALL="corepack yarn@4.10.3 --cwd web test && corepack yarn@4.9.0 --cwd web lint"
+while IFS='|' read -r p reason; do
+  case "$p" in
+    absent) rm -f "$SUB/web/package.json" ;;
+    broken) printf '{ "packageManager": ' > "$SUB/web/package.json" ;;
+    none) pin_dir web "" ;;
+    *) pin_dir web "$p" ;;
+  esac
+  sub_run "$STALE_CALL"
+  expect_t8 "t8: pin $p: one note" "" "$T8_WEB"
+  expect_noteval "t8: pin $p: the reason" "$T8_WEB" "$reason"
+done <<'EOF'
+absent|web/package.json is not there or not readable
+broken|web/package.json is not there or not readable
+none|web/package.json has no packageManager
+yarn@^4|web/package.json pins yarn@^4, which is not an exact version
+EOF
+
+# What onboarding drafts for the present pin, and the T5 results beside it.
+pin_dir web "yarn@4.10.3+sha512.abc" '{"test": "vitest", "lint": "eslint ."}'; : > "$SUB/web/yarn.lock"
+jq '.devDependencies = {vitest: "^3.0.0"}' "$SUB/web/package.json" > "$TMP/pj.json"; cp "$TMP/pj.json" "$SUB/web/package.json"
+: > "$SUB/web/a.test.ts"; git -C "$SUB" add web
+PINNED_COMMANDS="$(PATH="$COREPACK_STUB:$PATH" DETECT_SKIP_COREPACK='' DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1 \
+  bash "$HERE/detect.sh" "$SUB" 2>/dev/null | jq -c '.commands | {test: .test.value, lint: .lint.value}')"
+PATH="$COREPACK_STUB:$PATH" DETECT_SKIP_COREPACK='' sub_run "" "$PINNED_COMMANDS"
+PINNED_RUNNER="$(jq -c '.findings[] | select(.id == "T6.testRunners.app.js.web") | .value' <<< "$OUT")"
+check "t8: the proposed test runner starts with the pin (got: $PINNED_RUNNER)" \
+  "$(jq -e '.command | startswith("corepack yarn@4.10.3+sha512.abc --cwd web vitest run --reporter=json ")' <<< "$PINNED_RUNNER" >/dev/null; echo $?)"
+PINNED_APP="$(jq -c --argjson r "$PINNED_RUNNER" '. + {testRunners: [$r]}' <<< "$PINNED_COMMANDS")"
+sub_run "" "$PINNED_APP"
+expect_t8 "t8: what onboarding drafts for the present pin: nothing" "" ""
+pin_dir web "yarn@4.11.0" '{"test": "vitest", "lint": "eslint ."}'
+sub_run "" "$PINNED_APP"
+expect_finding "t8: the same draft is stale once the pin changes" "$T8_WEB" "yarn@4.10.3 in test, lint, testRunners.0."
+expect_t5 "t8: the watcher in the same command is still found" T5.watcher.app.test.web.test T5.app
+
 # --- AC-1: which commands entry is evaluated ------------------------------------------------
 # /dev-pipeline:run reads the sole `commands` key, else the key named after the checkout's
 # directory. The grill inspects exactly that entry; every other one is REPORTED, never reached.
@@ -1116,6 +1222,16 @@ expect_value "t6 gradle backend/: the entry through the system gradle" T6.testRu
 
 # A frontend in frontend/, with no root package.json: the script is extended when it is one plain
 # run of the runner, and otherwise the runner starts in frontend/.
+stack_repo t6-pinned web/src/a.test.ts web/yarn.lock ui/src/a.test.ts ui/pnpm-lock.yaml
+manifest web/package.json vitest "vitest run"; manifest ui/package.json jest
+for t6b in "web yarn@4.10.3" "ui pnpm@9.12.3"; do
+  jq --arg p "${t6b#* }" '.packageManager = $p' "$R/${t6b%% *}/package.json" > "$TMP/pj.json"; cp "$TMP/pj.json" "$R/${t6b%% *}/package.json"
+done
+PATH="$COREPACK_STUB:$PATH" DETECT_SKIP_COREPACK='' run_grill "$R" "$R/c.json"
+expect_value "t6 pinned yarn: a plain test script is extended under the pin" T6.testRunners.app.js.web vitest-json \
+  "corepack yarn@4.10.3 --cwd web test $VITEST_FLAGS" "web/*.test.ts"
+expect_value "t6 pinned pnpm: the direct call runs under the pin" T6.testRunners.app.js.ui jest-json \
+  "corepack pnpm@9.12.3 -C ui exec jest $JEST_FLAGS" "ui/*.test.ts"
 stack_repo t6-fe frontend/src/a.test.ts frontend/src/b.spec.tsx tools/c.test.ts
 T6_FE=T6.testRunners.app.js.frontend
 while IFS='|' read -r fe_lock fe_ext_v fe_dir_v fe_dir_j; do

@@ -73,7 +73,8 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   from the repo root; the grill builds the `testRunners` entries from it. A root `package.json` has
   no entry; `packageManager` stays the JS one. The commands are already in `commands`, the JVM ones ahead of the `package.json`
   scripts and joined with `&&`, and each lane's provenance names every part, a test part or script
-  left out, a pinned yarn or pnpm version that Corepack does not pick, and any integration task not
+  left out, a yarn or pnpm version that a subdirectory pins, with what the `corepack` command needs or why the
+  pin is not used, and any integration task not
   drafted. Show those provenance lines on the review screen. The grill's `T7.jvm-build.<key>`
   finding names a JVM build that no drafted check runs.
 - A `js` entry with no `jvm` entry: say on the review screen that detection found no backend build,
