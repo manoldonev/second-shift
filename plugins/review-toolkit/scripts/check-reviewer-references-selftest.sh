@@ -362,12 +362,9 @@ printf '%s' '{"reviewers":{"add":[{"name":"foo-reviewer"}]}}' > "$TMP/registers-
 
 # Args: <cwd> [SECOND_SHIFT_CONFIG]
 run_git_hook() {
-  (
-    unset SECOND_SHIFT_REPO_ROOT SECOND_SHIFT_CONFIG
-    [ -n "${2:-}" ] && export SECOND_SHIFT_CONFIG="$2"
-    jq -n --arg cwd "$1" '{cwd: $cwd, tool_input: {command: "git commit -m x"}}' \
-      | SECOND_SHIFT_PLUGIN_ROOT="$PLUGIN" bash "$CHECK" >"$TMP/.stdout" 2>"$TMP/.stderr"
-  )
+  jq -n --arg cwd "$1" '{cwd: $cwd, tool_input: {command: "git commit -m x"}}' \
+    | env -u SECOND_SHIFT_REPO_ROOT -u SECOND_SHIFT_CONFIG ${2:+"SECOND_SHIFT_CONFIG=$2"} \
+      SECOND_SHIFT_PLUGIN_ROOT="$PLUGIN" bash "$CHECK" >"$TMP/.stdout" 2>"$TMP/.stderr"
 }
 hook_allows() {
   if [ ! -s "$TMP/.stdout" ]; then ok "$1 -> allowed"; else fail "$1: expected an empty stdout (stderr: $(cat "$TMP/.stderr"))"; fi
