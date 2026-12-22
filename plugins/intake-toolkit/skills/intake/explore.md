@@ -58,7 +58,9 @@ cp "$SRC" "$SCRATCHPAD/intake-fanout.mjs"
 ```
 
 Launch it **in the background** with `Workflow({ scriptPath, args })`, args
-`{ issue, issueBody, knowledgeSource, readRoot, checkouts, protocol, probeDir, config }`:
+`{ issue, issueBody, knowledgeSource, checkouts, protocol, probeDir, config }`. The agents read the
+session's current checkout, with its branch and its uncommitted changes, and the repos in
+`checkouts`.
 
 - `issueBody` — the ticket body from Requirements. **On a split:** the parent body, then a
   `## Slices` section listing every slice's key, title and one line of scope, so the lenses read the
@@ -74,6 +76,8 @@ Launch it **in the background** with `Workflow({ scriptPath, args })`, args
   them from the ticket and the repo's docs: one of the measured run's two catches came from reading
   the consumer's checkout. A consumer with no reachable checkout goes in the receipt as
   `Checkouts: <repo> not available`.
+- `probeDir` — optional: the absolute path of a scratch directory outside the repo, where agents may
+  write probe files. Unset, agents write no files.
 - `config` — only `reviewers.modelOverrides` and `reviewers.tierMap`.
 
 The notice was the announcement; say nothing more at launch. The script stops waiting after 30

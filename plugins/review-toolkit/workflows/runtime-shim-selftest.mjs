@@ -552,20 +552,6 @@ console.log('── Case N: intake-review.mjs referencedDocs content injection')
   ok('N4 an empty referencedDocs emits no docs note or block on either prompt', noNote)
 }
 
-console.log('── Case P: intake-review.mjs pins the read surface')
-{
-  const { calls } = await runIntake([specBlock('implementable'), explorerBlock()], { readRoot: '/w/pinned-base' })
-  eq('P1 both intake agents were dispatched', calls.map((c) => c.opts.agentType).sort(), ['review-toolkit:codebase-explorer', 'review-toolkit:spec-reviewer'])
-  for (const c of calls) {
-    ok(`P2 ${c.opts.agentType} is told first to read only inside the pinned checkout`, c.prompt.startsWith('PINNED READ SURFACE') && c.prompt.includes('inside /w/pinned-base'), c.prompt.slice(0, 200))
-    ok(`P3 ${c.opts.agentType} is told not to read the main checkout`, /Do NOT read from the main repo checkout/.test(c.prompt))
-  }
-}
-{
-  const { calls } = await runIntake([specBlock('implementable'), explorerBlock()])
-  ok('P4 without readRoot no prompt carries a pin', calls.length === 2 && calls.every((c) => !/PINNED READ SURFACE/.test(c.prompt)))
-}
-
 // ---------------------------------------------------------------------------
 // Case TI — the tier seam on the OTHER ladder.
 //
@@ -880,7 +866,14 @@ const triesOf = (calls, key) => byRole(calls, /intake-lens$/).filter((c) => keyO
 // --- B2: what every agent is grounded in ---
 {
   const { agent, calls } = fakeAgent()
-  await go(agent, { ...ARGS, readRoot: '/w/be', checkouts: [{ path: '/w/fe', role: 'The admin frontend that calls this backend' }], protocol: ['/s/plan-interview/SKILL.md', '/s/interviewing-baseline/SKILL.md'] })
+  await go(agent, { ...ARGS, checkouts: [{ path: '/w/fe', role: 'The admin frontend that calls this backend' }], protocol: ['/s/plan-interview/SKILL.md', '/s/interviewing-baseline/SKILL.md'] })
+  const { agent: alone, calls: aloneCalls } = fakeAgent()
+  await go(alone)
+  for (const [when, cs] of [['with checkouts', calls], ['without checkouts', aloneCalls]]) {
+    const all = byRole(cs, /intake-lens-writer$/).length === 1 && byRole(cs, /intake-lens$/).length === 5
+    ok(`FO B2 ${when}, every agent is told the ticket's repo is the checkout of its working directory`, all && cs.every((c) => c.prompt.includes('The repo the ticket targets is the checkout of your working directory.')))
+    ok(`FO B2 ${when}, every agent is told to read only the named checkouts and never modify them`, all && cs.every((c) => c.prompt.includes('Read code ONLY in those checkouts. Never modify them.')))
+  }
   ok('FO B2 every agent is handed the consumer checkout', calls.every((c) => c.prompt.includes('The admin frontend that calls this backend is the checkout /w/fe')))
   ok('FO B2 every agent is handed the protocol text', calls.every((c) => c.prompt.includes('/s/plan-interview/SKILL.md and /s/interviewing-baseline/SKILL.md')))
   const w = byRole(calls, /intake-lens-writer/)[0]
