@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
+# shellcheck disable=SC2154,SC2034,SC2016  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect); the backticks are verdict text
 # run-pass1-selftest.sh — run.sh scenario slice: the review round's pass 1. A blind session, beside the plain one, in a
 # copy of the head the record cannot be reached from; the review session starts only on its findings, which its prompt
-# carries. The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
+# carries. A pass-1 finding the review's verdict does not account for is added back before the post. The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
@@ -13,10 +13,12 @@ arg_after() { awk -v f="$2" 'p { print; exit } $0 == f { p = 1 }' "$1"; }   # ar
 
 # (p1) a round with no run.joinedReview and no RUN_JOINED_REVIEW: pass 1 and the plain session run, both blind; the PR
 # commits the Claude config the copy must leave out
-fixture p1; printf 'build-pr-claude-files\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+APPROVE_BODY=$'verdict: approve\nreviewed: HEAD\nreviewed-by: second-shift run\n\n## Summary\n\nMergeable as it is.\nNothing to do.\n\n## Findings\n\nNone.'
+fixture p1; printf 'build-pr-claude-files\nreview-body\n' > "$FAKE_CLAUDE_PLAN"
 export FAKE_PASS1_PLAN="$d/pass1-plan" FAKE_PLAIN_PLAN="$d/plain-plan"; printf 'pass1-blocker\n' > "$FAKE_PASS1_PLAN"; : > "$FAKE_PLAIN_PLAN"
 mkdir -p "$d/cfg/projects"; unset RUN_JOINED_REVIEW
-CLAUDE_CONFIG_DIR="$d/cfg" run_case "$d"; expect approved "(p1) a round whose pass 1 raised a blocker the fake review then approved"
+FAKE_REVIEW_BODY="$APPROVE_BODY"$'\n\n## Notes\n\n- dropped: src/a.ts:2 pass-1 B1 — the pass-1 defect — src/a.ts:1 `y`' CLAUDE_CONFIG_DIR="$d/cfg" run_case "$d"
+expect approved "(p1) a round whose pass 1 raised a blocker the fake review then dropped by its id"
 [ "$(cat "$FAKE_GH/pass1-calls" 2>/dev/null)" = 1 ] && [ "$(cat "$FAKE_GH/plain-calls" 2>/dev/null)" = 1 ] \
   && ok "(p1) one pass-1 session and one plain session in the round, with no switch set" || bad "(p1) pass1-calls=$(cat "$FAKE_GH/pass1-calls" 2>/dev/null) plain-calls=$(cat "$FAKE_GH/plain-calls" 2>/dev/null)"
 pt="$FAKE_GH/pass1-tree-1.txt"
@@ -79,6 +81,27 @@ RUN_REVIEW_TIMEOUT=3 run_case "$d"; expect approved "(p5) a pass 1 past the revi
 [ "$(cat "$FAKE_GH/calls")" = 2 ] && grep -q 'pass 1 ran past 3s — re-spawning REVIEW (1 of 1)' <<<"$OUT" && [ "$(cat "$FAKE_GH/pass1-calls")" = 2 ] \
   && ok "(p5) the slow pass 1 is stopped at run.reviewTimeoutSeconds and no review session starts on it" \
   || bad "(p5) calls=$(cat "$FAKE_GH/calls") $(grep 'pass 1' <<<"$OUT" | tail -n 2)"
+
+# (p6) the review approves and never mentions the pass-1 blocker: the posted verdict is a needs-work that lists it, and the
+# next build reads it. Round 2 is a later review, so its prompt carries every rule on a pass-1 id
+fixture p6; printf 'build-pr\nreview-approve\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'pass1-blocker\npass1-none\n' > "$FAKE_PASS1_PLAN"; : > "$FAKE_PLAIN_PLAN"
+run_case "$d"; expect approved "(p6) an approve that omits the pass-1 blocker, then an approve on a None. pass 1"
+awk '$0 == "<!-- end of comment -->" { exit } { print }' "$FAKE_GH/pr-comment-bodies" > "$d/v1.md"
+[ "$(head -n 1 "$d/v1.md")" = 'verdict: needs-work' ] && grep -qxF -- '- [blocker] B1 [pass-1] src/a.ts:2 — the pass-1 defect' "$d/v1.md" \
+  && grep -qxF '  Scenario: an empty list → a crash' "$d/v1.md" && grep -q 'state=failure' "$FAKE_GH/statuses" && grep -qF '[pass-1] src/a.ts:2' "$FAKE_GH/prompt-3.txt" \
+  && ok "(p6) the posted verdict is a needs-work that lists the pass-1 blocker, its status is failure, and the next build reads the finding" || bad "(p6) first verdict: $(tr '\n' '|' < "$d/v1.md")"
+rp="$FAKE_GH/prompt-4.txt"; missing=""
+while IFS= read -r want; do grep -qF -- "$want" "$rp" || missing="$missing [$want]"; done <<'RULES'
+- [blocker] B1 [pass-1 B2] path:line — <defect>
+one marker for each pass-1 finding it holds
+- dropped: <file:line> <marked id> — <the finding> — <the quote>
+- decided: <file:line> <marked id> — <the behavior> — <where it was decided>
+When pass 1 raised a finding that an earlier verdict accepted, or one whose rebuttal you accept now, write `- decided: <file:line> pass-1 <id> — <the finding> — <where it was settled>`
+When pass 1 raised it, write `- decided: <file:line> pass-1 <id> — <the item> — the ticket's post-merge checks`
+- later-round note: <file:line> pass-1 <id> — <defect>
+A line carried over from an earlier verdict drops its old id.
+RULES
+[ -z "$missing" ] && ok "(p6) the review prompt states the marker on an open finding, the id on each exit line, and that a carried line drops its old id" || bad "(p6) the review prompt lacks:$missing"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

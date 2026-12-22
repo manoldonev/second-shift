@@ -4,7 +4,15 @@
 # Usage:
 #   verdict-join.sh <lane-draft> <plain-draft or ''> [--why <why plain is missing>] [--format verdict|report]
 #                   [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false]
-#                   [--changed <changed-lines.sh set>] [--telemetry <file>]
+#                   [--pass1 <pass-1 draft>] [--changed <changed-lines.sh set>] [--telemetry <file>]
+#
+# --pass1 is required with --format verdict, the default, and optional with --format report. The join first adds back
+# each pass-1 finding, blocker or note, that the lane draft does not account for. The draft accounts for one with a
+# `[pass-1 <id>]` marker right after an open finding's id (one marker for each pass-1 finding it holds), or with
+# `pass-1 <id>` before the first ` — ` of a `- dropped:`, `- decided:` or `- later-round note:` line in `## Notes`. An
+# added finding keeps its own text, is tagged [pass-1] and takes the next free id. It turns an approve into a needs-work,
+# and --changed never leaves it out. A finding with no id is always added; a `ticket-unavailable` note never is. From
+# there on an added finding is a lane finding: the rules below, the counts and the machine line treat it as one.
 #
 # --format report joins a review-lead report. The report is in the lane verdict grammar, so it is joined by the same
 # rules; the format changes only the machine line's "tool", its rows' category and the wording of the Notes line when
@@ -54,8 +62,8 @@
 # The line holds no text: a value that is not the enum, number, sha or release its key takes is null. Its keys:
 #   v 6 · tool (--format) · rel (this plugin's release file, and rel_review_toolkit) · h (sha256 over the prompt files)
 #   · head, base, t0, tr · tj (the join's epoch) · mode · ctx (ticket_source, record, and files, added, deleted from
-#   `git diff --numstat base...head` in the worktree) · m (the lead and blind model ids) · vd (both verdicts before
-#   the join) · lead and blind usage: usd, in, out, cr, cw and turns from the envelope, or usd from --*-cost when no
+#   `git diff --numstat base...head` in the worktree) · m (the lead and blind model ids) · vd (both sessions' own
+#   verdicts, before the join adds anything) · lead and blind usage: usd, in, out, cr, cw and turns from the envelope, or usd from --*-cost when no
 #   envelope file exists, and s from --*-wall; null when nothing about the session was measured · blind_status · f · cut
 #   · self.
 # `f` holds one row per finding of each review, disagreements first, at most 150, with `cut` counting the rest: src
@@ -64,16 +72,17 @@
 # a blind row's fate: its posted id, else judged-out or decided (the lane session's line names it), else absorbed (a
 # blind blocker merged into a lane finding another already matched), else paired, else dropped-unchanged.
 #
-# Exit: 0 the joined verdict on stdout · 2 usage, or the lane draft, the --changed set or the --telemetry file cannot
-# be read.
+# Exit: 0 the joined verdict on stdout · 2 usage, or the lane draft, the --pass1 draft, the --changed set or the
+# --telemetry file cannot be read, --format verdict has no --pass1, or the --pass1 draft has no `## Findings` line.
 set -uo pipefail
-usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--changed <file>] [--telemetry <file>]" >&2; exit 2; }
+usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--pass1 <file>, required with --format verdict] [--changed <file>] [--telemetry <file>]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 lane="$1" plain="$2"; shift 2
-why="the blind review did not return" fmt=verdict lc="" pc="" lw="" pw="" chf="" chg=0 tf="" tel=0
+why="the blind review did not return" fmt=verdict lc="" pc="" lw="" pw="" chf="" chg=0 tf="" tel=0 p1="" p1g=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --why) why="${2-}"; shift 2 ;;
+    --pass1) p1="${2-}"; p1g=1; shift; [ $# -eq 0 ] || shift ;;
     --changed) chf="${2-}"; chg=1; shift 2 ;;
     --telemetry) tf="${2-}"; tel=1; shift 2 ;;
     --ticket) case "${2-}" in true|false) : ;; *) usage ;; esac; shift 2 ;;
@@ -87,6 +96,9 @@ while [ $# -gt 0 ]; do
 done
 [ -f "$lane" ] && [ -r "$lane" ] || { echo "verdict-join: cannot read the lane draft $lane" >&2; exit 2; }
 [ "$chg" -eq 0 ] || { [ -f "$chf" ] && [ -r "$chf" ]; } || { echo "verdict-join: cannot read the changed-line set $chf" >&2; exit 2; }
+[ "$fmt" = verdict ] && p1g=1
+[ "$p1g" -eq 0 ] || { [ -f "$p1" ] && [ -r "$p1" ]; } || { echo "verdict-join: cannot read the pass-1 draft ${p1:-(no --pass1 given)}" >&2; exit 2; }
+[ "$p1g" -eq 0 ] || grep -qE '^## Findings[[:space:]]*$' "$p1" || { echo "verdict-join: the pass-1 draft $p1 has no ## Findings line, so pass 1 failed" >&2; exit 2; }
 [ -z "$plain" ] || [ -r "$plain" ] || plain=""
 num() { case "$1" in ''|*[!0-9.]*|.*) printf 'null' ;; *) printf '%s' "$1" ;; esac; }
 TEL='{}'
@@ -140,8 +152,75 @@ while IFS= read -r p; do J+=("$p"); done < <(jq -rcn --argjson t "$TEL" --argjso
 [ "${#J[@]}" -eq 3 ] || { echo "verdict-join: the telemetry could not be computed" >&2; exit 2; }
 export J1="${J[0]}" J2="${J[1]}" J3="${J[2]}"
 
+# the session's own verdict, read before the add-back can change it
+case "$(head -n 1 "$lane" | tr -d '\r')" in 'verdict: approve') lv=approve ;; 'verdict: needs-work') lv=needs-work ;; *) lv="" ;; esac
+export NOTICKET='^- \[note\] ([BNH][0-9]+ )?([^ ]+ — )?ticket-unavailable([^A-Za-z0-9_-]|$)'
+if [ -z "$p1" ]; then DRAFT="$(cat "$lane")"; else
+  # shellcheck disable=SC2016  # an awk program, not shell
+  DRAFT="$(awk -v pf="$p1" '
+    function add(c,   k, any) {
+      for (k = 1; k <= np; k++) if (cls[k] == c && newid[k] != "") {
+        s = "- [" (c == "B" ? "blocker" : "note") "] " newid[k] " [pass-1] " text[k] "\n" cont[k]
+        gsub(/Ready to merge\?/, "Ready to merge", s); printf "%s", s; newid[k] = ""; any = 1
+      }
+      return any
+    }
+    BEGIN {
+      DASH = " — "
+      while ((getline l < pf) > 0) {
+        sub(/\r$/, "", l)
+        if (l ~ /^## /) { inf = l ~ /^## Findings[ \t]*$/; open = 0; continue }
+        if (!inf) continue
+        if (l ~ ENVIRON["NOTICKET"]) { open = 0; continue }
+        if (match(l, /^- \[(blocker|note)\] /)) {
+          cls[++np] = l ~ /^- \[blocker/ ? "B" : "N"; t = substr(l, RLENGTH + 1)
+          if (match(t, /^[BNH][0-9]+ /)) { id[np] = substr(t, 1, RLENGTH - 1); t = substr(t, RLENGTH + 1) }
+          text[np] = t; open = 1; continue
+        }
+        if (!open || l !~ /^[ \t]+[^ \t]/) { open = 0; continue }
+        sub(/^[ \t]+/, "", l)
+        if (++nc[np] <= 3 || cls[np] == "B") cont[np] = cont[np] "  " l "\n"
+        else { sub(/\n$/, "", cont[np]); cont[np] = cont[np] " " l "\n" }
+      }
+    }
+    { sub(/\r$/, ""); line[++n] = $0 }
+    /^## / { sec = $0; sub(/[ \t]+$/, "", sec); next }
+    sec == "## Findings" && match($0, /^- \[(blocker|note)\] [BNH][0-9]+ /) {
+      t = substr($0, RLENGTH + 1); lab = substr($0, 1, RLENGTH - 1); sub(/^.* /, "", lab)
+      c = substr(lab, 1, 1); if (substr(lab, 2) + 0 > top[c]) top[c] = substr(lab, 2) + 0
+      while (match(t, /^\[pass-1 [BNH][0-9]+\] /)) { held[substr(t, 9, RLENGTH - 10)] = 1; t = substr(t, RLENGTH + 1) }
+    }
+    sec == "## Notes" && match($0, /^- (dropped|decided|later-round note): /) {
+      t = substr($0, RLENGTH + 1); p = index(t, DASH); if (p) t = substr(t, 1, p - 1)
+      t = " " t " "
+      while (match(t, /[ (`[]pass-1 [BNH][0-9]+[] )`,;.]/)) { held[substr(t, RSTART + 8, RLENGTH - 9)] = 1; t = substr(t, RSTART + RLENGTH - 1) }
+    }
+    END {
+      for (k = 1; k <= np; k++) if (!(id[k] in held)) { nadd++; newid[k] = cls[k] (++top[cls[k]]) }
+      flip = nadd && line[1] == "verdict: approve"; sec = ""
+      for (i = 1; i <= n; i++) {
+        l = line[i]
+        if (i == 1 && flip) l = "verdict: needs-work"
+        if (l ~ /^## /) {
+          if (sec == "## Findings") { any = add("B"); any = add("N") || any; if (any) print "" }
+          sec = l; sub(/[ \t]+$/, "", sec)
+        }
+        else if (sec == "## Summary" && flip) {
+          if (!first && l ~ /[^ \t]/) { first = 1; l = "Not mergeable yet." }
+          if (l == "Nothing to do.") l = "Fix the findings in Findings."
+        }
+        else if (sec == "## Findings") {
+          if (nadd && (l == "None." || l ~ /^None open\. [0-9]+ resolved, listed in ## Notes\.$/)) continue
+          if (l ~ /^- \[note\] /) add("B")
+        }
+        print l
+      }
+      if (sec == "## Findings") { add("B"); add("N") }
+    }' "$lane")" || { echo "verdict-join: the pass-1 draft $p1 could not be joined" >&2; exit 2; }
+fi
+
 # shellcheck disable=SC2016  # an awk program, not shell
-awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
+awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
   # LOCKSTEP-BEGIN verdict-join-loc
   # the first path:line in s: an extensionless path (Makefile:12) counts; a URL host:port, a bare id (B1:2) or a time does not.
   # A segment may hold a balanced [..], [[..]] or (..) group without a slash (app/[id]/page.tsx), so [x](a.ts:1) yields a.ts:1
@@ -282,14 +361,13 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
     for (k = 1; k <= nfl && k <= 150; k++) s = s (k > 1 ? "," : "") fl[k]
     return s
   }
-  function machine(   a, dd, la, pa, lv, rv, fs) {
+  function machine(   a, dd, la, pa, fs) {
     if (pf != "") pair2()
     fs = flist()
     a = m["b_b"] + m["n_n"]; dd = m["n_b"] + m["d_b"] + m["b_n"] + m["d_n"]; la = m["b_0"] + m["n_0"]; pa = m["0_b"] + m["0_n"]
     print ""
     if (pf == "") print "lane vs blind: the blind review did not return"
     else print "lane vs blind: " a + 0 " agreed, " dd + 0 " rated differently, " la + 0 " lane alone, " pa + 0 " blind alone" (flip ? "; blind flipped the verdict" : "")
-    rv = substr(line[1], 10); lv = rv ~ /^(approve|needs-work)$/ ? rv : ""
     printf "<!-- plain-vs-lane: {\"v\":6,\"tool\":\"%s\",%s,\"vd\":{\"lead\":%s,\"blind\":%s},%s,\"f\":[%s],\"cut\":%d,%s} -->\n", fmt, ENVIRON["J1"], q(lv), q(pv), ENVIRON["J2"], fs, (nfl > 150 ? nfl - 150 : 0), ENVIRON["J3"]
   }
   function alone() { print ""; print "Joined review: " why ", so this " (fmt == "report" ? "report is review-lead alone." : "verdict is the lane review alone.") }
@@ -306,7 +384,7 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
       if (pv == "" && match(l, /^verdict: (approve|needs-work)[ \t]*$/)) { pv = substr(l, 10); sub(/[ \t]+$/, "", pv) }
       if (l ~ /^## /) { psec = l; inb = 0; continue }
       if (psec !~ /^## Findings[ \t]*$/) continue
-      if (l ~ /^- \[note\] ([BNH][0-9]+ )?([^ ]+ — )?ticket-unavailable([^A-Za-z0-9_-]|$)/) { inb = 0; continue }
+      if (l ~ ENVIRON["NOTICKET"]) { inb = 0; continue }
       if (l ~ /^- \[note\] /) {
         nq++; t = l; sub(/^- \[note\] /, "", t); qid[nq] = "?"
         if (match(t, /^[BNH][0-9]+ /)) { qid[nq] = substr(t, 1, RLENGTH - 1); t = substr(t, RLENGTH + 1) }
@@ -398,4 +476,4 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
     if (sec == "## Findings") { added(); addedn() }
     if (sec != "## Notes") { print ""; print "## Notes"; if (pf == "") alone() }
     machine()
-  }' "$lane"
+  }' <<<"$DRAFT"
