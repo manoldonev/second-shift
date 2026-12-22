@@ -294,7 +294,7 @@ grep -q '^0\.2 ' "$d/waits" && ! grep -q '^1 ' "$d/waits" && ok "(poll) every wa
 # 25 waits of 0.2 s and two of 1 s make the bound of 7 s; a wait of 1 s after the child died is the grace period's
 poll_fixture poll-bound; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"; PATH="$d/bin:$PATH" RUN_BUILD_TIMEOUT=7 run_case "$d"
 expect build-blocked "(poll-bound) a session past its bound"
-[ "$(head -n 25 "$d/waits" | cut -d' ' -f1 | sort -u)" = 0.2 ] && [ "$(sed -n '26,27p' "$d/waits" | tr '\n' '|')" = '1 alive|1 alive|' ] && ! sed '1,27d' "$d/waits" | grep -q alive \
+[ "$(head -n 25 "$d/waits" | cut -d' ' -f1 | sort -u)" = 0.2 ] && [ "$(sed -n '26,27p' "$d/waits" | tr '\n' '|')" = '1 alive|1 alive|' ] && [ "$(grep -c ' alive$' <<<"$(sed '1,27d' "$d/waits")")" = 0 ] \
   && ok "(poll-bound) the session is alive through 7 s of waits, and stopped then" || bad "(poll-bound) waits: $(uniq -c "$d/waits" | tr '\n' '|')"
 session_sleep_reap
 

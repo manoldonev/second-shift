@@ -738,8 +738,8 @@ plan_coverage() { # plan_coverage <attempt> -> the script's exit: 0 pass · 1 re
 # change them mid-run -- Each call runs bounded (bounded_group): one that has not finished within its runner's timeoutSeconds
 # is red, never a failure, since a runner that hangs on every tree would otherwise pass every proof (a batch is
 # one call). The calls of both legs share one deadline, run.laneTimeoutSeconds after the first starts: past it no call
-# starts and its tests are red, while a call in flight keeps its own bound. A report is no weaker than the exit code it replaces: it is deleted before each call and copied to
-# the run's state right after, and deliberate forgery is the review's to catch
+# starts and its tests are red, while a call in flight keeps its own bound. A report is no weaker than the exit code it
+# replaces: it is deleted before each call and copied to the run's state right after, and deliberate forgery is the review's to catch
 FWC_NOTES=""
 FWC_TIMEOUT_DEFAULT=600
 FWC_GRACE=10
