@@ -165,7 +165,11 @@ Before emitting any Critical or Warning, answer three questions to yourself. A f
    the diff removes or fails to apply, **as the code stands**? "If X ever happens" reasoning fails
    this gate. An over-engineering finding (Complexity) meets it by citing the callers of the
    structure, or by showing that there are none. It has no failure today, so it stays a Warning
-   at most (the two-condition trigger) and is never dropped for that.
+   at most (the two-condition trigger) and is never dropped for that. A finding on naming that
+   needs context to decode, dead code or a long signature (Maintainability) meets it by quoting
+   the diff line and saying what a reader would misread or miss, or by citing the repo convention
+   that the line breaks. It too stays a Warning at most, unless the repo's own review rules make
+   it Critical. The other Maintainability items get no such exception.
 3. **Distinct from the surrounding pattern?** If every sibling does the same thing, the diff doing
    it is consistent — `[Pre-existing]` at most, never a new Critical. Sibling consistency does not
    apply when the diff is the first consumer of the defect: a pattern nobody depended on is not an
@@ -353,7 +357,12 @@ Stack-neutral, and the reader is as often an AI assistant as a human: intent mus
 without ambiguity. Apply in the repo's declared conventions (`## Convention-required structure`,
 `## Naming & structure conventions`).
 
-**Critical**
+Every item below is a Warning at most: a readability problem has no failure today, so it never meets
+the two-condition Critical trigger. An instance with a wrong result or a failure today is reported
+as a correctness finding, at the severity that trigger gives it. The cap covers the items below
+only: a rule that the repo's own review rules make Critical stays Critical.
+
+**Warning**
 
 - **Naming that needs context to decode** — `res`, `flag`, `proc(r, cfg)`, `calc(d, p)`. Names
   convey intent, in the casing convention of their language, with the language's boolean and
@@ -361,9 +370,6 @@ without ambiguity. Apply in the repo's declared conventions (`## Convention-requ
 - **Dead code** — commented-out code, unused imports, unreachable branches. It actively misleads.
 - **Function signatures past ~3 parameters** where the language has an options object, dataclass,
   or struct.
-
-**Warning**
-
 - **Magic numbers** — domain thresholds must be named constants with the reason attached.
 - **A second way to do the same thing** — new code diverging from the repo's prevailing pattern
   for its language: throwing where the codebase returns a not-found sentinel, an ad-hoc import
