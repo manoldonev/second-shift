@@ -91,7 +91,10 @@ mkdir -p "$TMP/wt/.claude" "$TMP/wt/sub"
 cp "$MAIN/.claude/second-shift.config.json" "$TMP/wt/.claude/"
 : > "$TMP/wt/sub/a.ts"; git -C "$TMP/wt" add sub/a.ts
 hook_out() { jq -n --arg c "$1" --arg cmd "$2" '{cwd:$c, tool_input:{command:$cmd}}' | env -u SECOND_SHIFT_CONFIG bash "$HOOK" 2>/dev/null; }
-run_hook() { hook_out "$2" "git commit -m x" | grep -q '"permissionDecision": "deny"' && ok "$1 -> deny" || bad "$1: typecheck did not run or did not deny"; }
+# Claude Code honors a deny only when stdout is one JSON object and nothing else, so
+# parse all of it: a search for the deny text passes on output that has no effect.
+is_deny() { jq -es 'length == 1 and .[0].hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1; }
+run_hook() { hook_out "$2" "git commit -m x" | is_deny && ok "$1 -> deny" || bad "$1: typecheck did not run or did not deny"; }
 run_hook "main checkout root cwd"      "$MAIN"
 run_hook "main checkout subdirectory"  "$MAIN/sub"
 run_hook "linked worktree subdirectory" "$TMP/wt/sub"
@@ -104,8 +107,73 @@ allow_hook() {
 }
 allow_hook "non-commit heredoc command" $'cat > notes.txt <<\'EOF\'\ncommit later\nEOF'
 allow_hook "git subcommand other than commit" "git -C $MAIN rev-parse HEAD"
-deny_cmd() { hook_out "$MAIN" "$2" | grep -q '"permissionDecision": "deny"' && ok "$1 -> deny" || bad "$1: typecheck did not run or did not deny"; }
+deny_cmd() { hook_out "$MAIN" "$2" | is_deny && ok "$1 -> deny" || bad "$1: typecheck did not run or did not deny"; }
 deny_cmd "git -c k=v commit after a cd" "cd $MAIN && git -c user.name=t commit -m x"
+
+echo "[self-test] changes in the working tree (typecheck prints a line and fails)"
+TYPECHECK='echo a.ts: error; exit 1'
+# The config is committed: as an untracked .json it would trigger the typecheck itself.
+new_repo() {
+  REPO="$TMP/$1"
+  mkdir -p "$REPO/.claude" "$REPO/sub"
+  git -C "$REPO" init -q
+  jq -n --arg t "$TYPECHECK" '{commands:{app:{typecheck:$t}}}' > "$REPO/.claude/second-shift.config.json"
+  echo 'ignored/' > "$REPO/.gitignore"
+  echo 'export {}' > "$REPO/a.ts"
+  echo docs > "$REPO/README.md"
+  echo docs > "$REPO/sub/notes.md"
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.email=t@t -c user.name=t commit -q -m init
+}
+tree_allowed() {
+  local out rc
+  out=$(hook_out "$2" "git commit -m x"); rc=$?
+  if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok "$1 -> allowed, empty stdout"; else bad "$1: rc=$rc, stdout: $out"; fi
+}
+
+new_repo unstaged
+echo 'broken' >> "$REPO/a.ts"
+for cmd in "git add a.ts && git commit -m x" "git commit -am x" "git commit a.ts -m x"; do
+  out=$(hook_out "$REPO" "$cmd")
+  if is_deny <<<"$out"; then ok "unstaged a.ts, $cmd -> deny"; else bad "unstaged a.ts, $cmd: no deny in: $out"; fi
+  if jq -e --arg t "$TYPECHECK" '.hookSpecificOutput.permissionDecisionReason
+      | contains($t) and contains("whole working tree")' <<<"$out" >/dev/null 2>&1; then
+    ok "unstaged a.ts, $cmd: the reason names the command and the scope"
+  else
+    bad "unstaged a.ts, $cmd: the reason misses the command or the scope: $out"
+  fi
+done
+
+new_repo deleted
+rm "$REPO/a.ts"
+run_hook "unstaged deletion of a.ts" "$REPO"
+new_repo renamed
+git -C "$REPO" mv a.ts a.txt
+run_hook "a.ts renamed to a.txt" "$REPO"
+new_repo untracked-root
+echo 'broken' > "$REPO/a b.ts"
+run_hook "untracked root file, subdirectory cwd" "$REPO/sub"
+new_repo untracked-dir
+mkdir "$REPO/new"; echo 'broken' > "$REPO/new/b.ts"
+run_hook "untracked file in an untracked directory" "$REPO"
+new_repo no-commits
+rm -rf "$REPO/.git"; git -C "$REPO" init -q
+run_hook "repo with no commits" "$REPO"
+new_repo bad-index
+echo garbage > "$REPO/.git/index"
+run_hook "unreadable git index" "$REPO"
+
+new_repo clean
+tree_allowed "clean tree" "$REPO"
+echo more >> "$REPO/README.md"; echo new > "$REPO/new.md"
+tree_allowed "docs changes only" "$REPO"
+mkdir "$REPO/ignored"; echo 'broken' > "$REPO/ignored/b.ts"
+tree_allowed "ignored .ts file" "$REPO"
+
+TYPECHECK='echo all good'
+new_repo passing
+echo 'fine' >> "$REPO/a.ts"
+tree_allowed "passing typecheck that prints" "$REPO"
 
 echo "[self-test] carve-out literal"
 
