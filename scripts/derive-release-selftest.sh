@@ -221,6 +221,8 @@ bash "$DERIVE" release-notes > "$NOTES" || bad "release-notes exited nonzero"
 assert_contains "What-breaks carries BREAKING prose" 'lanes[] entries must be objects' "$NOTES"
 assert_contains "What-breaks carries Migration trailer prose" 'Migration: rewrite' "$NOTES"
 assert_contains "upgrade recipe present" 'claude plugin marketplace update second-shift' "$NOTES"
+assert_contains "a repo that follows stable needs no upgrade PR" '**A repo that follows `stable` with auto-update** needs no upgrade PR.' "$NOTES"
+assert_contains "the ref and lockfile bump is for a pinned repo" '**A repo pinned to a release** takes one PR: bump the settings `ref` AND `.claude/second-shift.lock.json` together to `v2.0.0`' "$NOTES"
 
 echo "== release-notes: Nothing breaks. =="
 # A tag right here makes the remaining range empty -> the explicit no-breaks line.
