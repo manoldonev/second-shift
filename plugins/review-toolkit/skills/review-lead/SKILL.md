@@ -108,10 +108,10 @@ The Scope Completeness Gate (see Synthesis Rules) is the one exception — its F
 
    Then record when the review started, for the join (`<scratch dir>` as "The plain review" defines it): `date +%s > "<scratch dir>/t0"`.
 2. Classify change size for depth routing (see below)
-3. Read 2-3 existing files in the same directory to understand current patterns
-4. Find the committed decision record (see "The committed decision record" below), the OpenSpec change (see "The OpenSpec change" below) and the ticket key (see "The ticket key" below, used to dispatch scope-completeness-reviewer), and check for plan/spec awareness (see below)
+3. Read 2-3 existing files in the same directory to understand current patterns, never a plan file ("Before the pass: the plan files stay closed" below)
+4. Find the committed decision record (see "The committed decision record" below), the OpenSpec change (see "The OpenSpec change" below), any plan or spec the user names, and the ticket key (see "The ticket key" below, used to dispatch scope-completeness-reviewer). Find the record, the change and the plan by path only: from here until the lead pass is done, "Before the pass: the plan files stay closed" below says what you may read of them
 5. Determine which reviewers to spawn based on change size + file routing
-6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. Then run the **frame comparison** yourself, when the ticket or the PR links Figma frames (see "The frame comparison" below), because it can ask the operator a question in the first minutes. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions, plus security whenever its conditional did not fire
+6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. Then run the **frame comparison** yourself, when the ticket or the PR links Figma frames (see "The frame comparison" below), because it can ask the operator a question in the first minutes. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions, plus security whenever its conditional did not fire. Then read the plan files, and do what needs them (see "After the pass: read the plan files" below)
 7. Run the fan-out by invoking `code-review.mjs` via the `Workflow` tool with the selected `reviewers` (the script issues them in parallel via `agent()`) — do NOT run them sequentially. **When step 5 selected nothing, skip this step and step 8 entirely**: the script rejects an empty `reviewers[]`, and the round is the lead pass plus synthesis
 8. Wait for the script to return the structured findings
 9. If this is round 2+ of a multi-round review, apply prior round context (see below)
@@ -141,7 +141,7 @@ are exempt from depth routing.
 | **Trivial-inert** (every changed file is a Markdown doc _outside_ `.claude/` — `docs/`, `.project/`, `README`) | Prose/docs-only change with no executable or behavioral surface | Read the diff; the maintainability dimension is the one with a real surface. Do not open out-of-diff files to prove a negative.                                      | `scope-completeness-reviewer` if Process step 4 found a ticket key (never suppressed). A pure-prose diff has no security surface of its own, so `security-reviewer` is selected here only on the repo-file arm of its trigger.                                                       |
 | **Small** (≤50 lines, ≤3 files)                                                                                | Config, typo fix, single-function change                        | Read the diff and the immediate siblings of each changed file for pattern context.                                                                                  | Whichever conditional triggers fire (security by surface; domain reviewers by their own rules).                                                                     |
 | **Medium** (51-300 lines, 4-10 files)                                                                          | Typical feature or bugfix                                       | Read the diff, the siblings, and the callers/tests of each changed unit. All four dimensions get a real read.                                                        | Whichever conditional triggers fire.                                                                                                                                |
-| **Large** (>300 lines, >10 files)                                                                              | Major feature, refactor, or new module                          | Read the plan/spec first if available, then the diff and every artifact a finding would have to cite. Budget the pass — depth per named risk, not per file.          | Whichever conditional triggers fire.                                                                                                                                |
+| **Large** (>300 lines, >10 files)                                                                              | Major feature, refactor, or new module                          | Read the diff and every artifact a finding would have to cite. Budget the pass — depth per named risk, not per file.                                                 | Whichever conditional triggers fire.                                                                                                                                |
 
 Boundary rule: if change size is exactly at a boundary (e.g., 50 lines in 3 files), treat as the smaller category.
 
@@ -153,7 +153,7 @@ When in doubt, review deeper rather than shallower.
 
 ## Plan/Spec Awareness
 
-If a plan/spec was provided as input, read it — you'll verify the implementation matches after collecting sub-agent findings. Verify:
+If a plan/spec was provided as input, read it after the lead pass (see "After the pass: read the plan files" below), and verify that the implementation matches it:
 
 - **Missing requirements**: Is every plan task/requirement reflected in the code? A requirement is an outcome, a behavior, an acceptance criterion or an external surface the ticket or plan states. An external surface is something a party outside the diff's own code reads or calls: a config key, an entry point or command, an API, or a stored or on-disk format. A plan task that only prescribes internal structure is not missing when the outcomes are met.
 - **Scope creep**: Was anything built that isn't in the plan? Over-engineering found here is also a finding (see Over-engineering is a finding, under Step 3).
@@ -176,7 +176,8 @@ git diff --name-only --diff-filter=A origin/<base>...HEAD
 Keep the paths that match `<plansDir>/*-decisions.md`. `<plansDir>` is the config's `paths.plansDir`, default
 `docs/plans`. A record the diff modifies, renames or deletes does not count. One match is the record. With two or
 more, the record is the one whose name carries the referenced ticket's number. With no match, or no match by number,
-the PR has no record. Every "committed decision record" in this skill means this file.
+the PR has no record. Every "committed decision record" in this skill means this file. Do not open it here: before the
+lead pass, only its frames section is read ("Before the pass: the plan files stay closed").
 
 **No record, no paperwork.** On a PR with no record, no finding, Summary line or Notes line asks for second-shift
 paperwork: a decision record, a record row, a deferral form or a `Post-merge checks` heading. With a referenced
@@ -195,7 +196,8 @@ git diff --name-only --diff-filter=AM origin/<base>...HEAD -- openspec/changes/ 
 
 Each `<slug>` among those paths is a change. A PR that touches two changes reads both.
 
-**With a ticket**, check the ticket's acceptance criteria against the code first, as on any PR. Then read each of
+**With a ticket**, check the ticket's acceptance criteria against the code first, as on any PR. Then, after the lead
+pass, read each of
 `proposal.md`, `design.md`, `tasks.md` and `specs/**/*.md` that the change contains at the head, as the plan, under
 Plan/Spec Awareness above. Where a document and the ticket disagree, the ticket wins: a document never excuses a
 ticket requirement. An unchecked `tasks.md` box is not a finding on its own.
@@ -383,6 +385,56 @@ are deduplicated, confidence-filtered and triaged by the same rules — no privi
 found in-session. Tag them by dimension in the report exactly as a spawned reviewer's would be
 (`[Performance]`, `[Maintainability]`, `[Complexity]`, `[Test Coverage]`, `[Security]`).
 
+### Before the pass: the plan files stay closed
+
+A session that has read the plan checks the change against the plan, and misses where the plan does not fit the
+codebase. So the lead pass runs before the session opens the **plan files**:
+
+- every file under `<plansDir>`, the committed decision record included;
+- every file under `openspec/changes/`;
+- a plan or spec file that the user names.
+
+Until the pass is done:
+
+- **Of the record**, use only its path and its `## Design frames` (or `## Design`) section, which Routing and the
+  frame comparison need. This command prints that section alone:
+
+  ```bash
+  git show HEAD:<record path> | awk -v h="design( frames)?" 'on && /^#+[[:space:]]/ {on=0; done=1} !done && tolower($0) ~ ("^#+[[:space:]]+" h "[[:space:]]*$") {on=1; next} on'
+  ```
+
+- **Read the diff without the plan files**, for Routing and for the pass. Add one more `':!/<path>'` for a plan file
+  that the user names inside the repo, with its path from the repo root. Keep the `/` after `:!`: without it, git
+  resolves the path against the current directory, and from a subdirectory it excludes nothing:
+
+  ```bash
+  git diff origin/<base>...HEAD -- ':!/<plansDir>/' ':!/openspec/changes/'
+  ```
+
+- **Leave the same paths out of every search**: the same `':!/…'` arguments on `git grep`. On the Grep tool, set
+  `path` to the repo root, because the globs resolve against `path`, and set
+  `glob: "!<plansDir>/** !openspec/changes/**"`. Add `!<path>`, with no `/**`, for a plan file that the user names.
+
+Two exceptions. When that diff is empty, the plan files are the change: read the full diff, and run the pass on it.
+When the session has already read the plan files, in an earlier round or because it wrote them, run the pass as normal.
+
+### After the pass: read the plan files
+
+Do this before the fan-out, also when nothing was selected for it. Read the plan files that the diff holds, the
+committed decision record included, and the plan or spec that the user named. An OpenSpec change counts as the plan
+only when "The OpenSpec change" says so. Then:
+
+1. Do the plan checks of Plan/Spec Awareness.
+2. Trace each cost, load or performance risk that the record names (`lead-pass-checklist.md`, "Performance"). When
+   `performance-reviewer` is dispatched, the rows go in its `prContext` instead ("Spawning Reviewers" below).
+3. Finish the frame comparison ("The frame comparison" below).
+4. Go back over the lead-pass findings, and apply the checklist's "A recorded decision is not an excuse". A finding
+   about a name, a structure, a layout or a comment that a decision prescribes stays, and now quotes the decision's
+   words. Drop only what that rule says not to reopen.
+5. When the lead pass owns security, apply the checklist's security section to the lines that the diff adds in every
+   plan file, an OpenSpec change that does not count as the plan included. A live-looking secret in one is a finding,
+   as it is in source or config. A dispatched `security-reviewer` reads the full diff, so it covers these lines itself.
+
 ## Spawning Reviewers
 
 One dispatch substrate — the `code-review.mjs` Workflow. This session invokes `workflows/code-review.mjs` via the `Workflow` tool, passing the selected `reviewers` plus `worktree`/`base`/`head`/`changedFiles`/`prContext` (see Pre-flight). The script issues one schema-free `agent({ agentType, model })` per selected reviewer, via `parallel()`, each at the tier it resolves from the passed `config.reviewers` (`modelOverrides` and `tierMap`), else from its shipped table, and returns structured findings. This session runs the Synthesis Rules over them. The args the script forwards to each reviewer:
@@ -551,8 +603,9 @@ A void round offers no post (see "Posting the report").
 When the ticket or the PR links Figma frames, this session compares the screens with them itself. It is never a
 dispatched seat, and it does not replace one: the design-fidelity dimension keeps its routing.
 
-**What starts it.** Any figma.com link with a `node-id` in the ticket, its comments, the PR body or the committed
-decision record (Process step 4). Look for the links yourself, with or without design-toolkit installed:
+**What starts it.** Any figma.com link with a `node-id` in the ticket, its comments, the PR body or the frames section
+of the committed decision record ("Before the pass: the plan files stay closed" has the command that prints that
+section alone). Look for the links yourself, with or without design-toolkit installed:
 
 ```bash
 gh pr view --json number,url,state,headRefOid,body
@@ -578,7 +631,16 @@ comparison.
 **Run it.** Load `design-toolkit:frame-compare` with the Skill tool in this session, with the PR URL and each frame URL,
 and follow its section "When a review loads this skill". It says which results become findings, what a finding holds,
 and what `## Notes` gets. It can ask the operator for the browser to use. This session may read the PR body and its
-comments from the start. Print its report in the chat when it is done, and go on with the lead pass.
+comments from the start. Where that skill reads the record, a plan or a spec, use only the record's frames section
+until the lead pass is done. Print its report in the chat when it is done, and go on with the lead pass.
+
+**Finish it after the lead pass**, once you have read the record, unless the record says `Design: none — <reason>`:
+
+- A difference that a sentence of the record accepts, by that skill's own rule for `accepted`, leaves the findings,
+  and the `### Design frames` topic counts it as accepted.
+- A `follows default` or `follows prior art` row whose frame value the record asks for goes through that skill's
+  table again, and can become a finding.
+- Compare each frame that only another part of the record links, also when no comparison ran before the lead pass.
 
 **What the report gets.**
 
@@ -737,7 +799,7 @@ For every finding from a sub-reviewer, classify it:
 | **Pre-existing gap** | The PR follows an existing codebase pattern that happens to be imperfect — never a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included): citing a sibling does not downgrade it | Leave it out of the report — it is not this PR's                                                                  |
 | **Aspirational**     | The reviewer demands infrastructure that doesn't exist yet (auth, tests, shared clients) | Leave it out of the report — do NOT fail the review                                                               |
 
-**A dismissal cites the artifact that makes the finding harmless.** Downgrading or omitting a reviewer finding needs a citation — the schema showing the persisted shape, the guard that already rejects the input, the sibling that establishes the pattern. A rationale with no artifact behind it ("harmless over JSON") is not a dismissal; the finding stays at the reviewer's severity. For a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included), a sibling is not that artifact: a pattern nobody depended on is not an established pattern, and sibling handlers without commit-point dedup do not clear a new delivery source.
+**A dismissal cites the artifact that makes the finding harmless.** Downgrading or omitting a reviewer finding needs a citation — the schema showing the persisted shape, the guard that already rejects the input, the sibling that establishes the pattern. A rationale with no artifact behind it ("harmless over JSON") is not a dismissal; the finding stays at the reviewer's severity. For a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included), a sibling is not that artifact: a pattern nobody depended on is not an established pattern, and sibling handlers without commit-point dedup do not clear a new delivery source. For a finding about a name, a structure, a layout or a comment, a decision in the PR's own ticket, record or plan is not that artifact either (`lead-pass-checklist.md`, "A recorded decision is not an excuse").
 
 **Over-engineering is a finding.** Every relevant over-engineering observation, from a reviewer or from the lead pass, is a `[note]` in `## Findings`. `## Summary` and `## Notes` carry no over-engineering observation that `## Findings` does not. "The ticket prescribed it" and "a style trade-off" never move a finding out of `## Findings`: a structure the ticket or a plan prescribes is not a need for it, so quote that line in the finding.
 
