@@ -71,6 +71,8 @@ l_corr=$(l1 'Quote any other prescribing decision in the finding.'); l_notes=$(l
   && ok "(a) the build's account is read after pass 2" || bad "(a) the build's account at ${l_last:-none}, pass 2 at ${l_p2:-none}"
 grep -qxF 'Read .claude/second-shift/review-context.md at the head when it exists. It is the repo'"'"'s context for this review.' "$FAKE_GH/prompt-2.txt" && grep -qx 'Dispatch no other reviewer.' "$FAKE_GH/prompt-2.txt" && ! grep -q 'design-fidelity reviewer' "$FAKE_GH/prompt-2.txt" \
   && ok "(a) the session loads review-context.md and dispatches no reviewer on a record with no frames" || bad "(a) review-context or dispatch line wrong in the review prompt"
+grep -qxF "A claim in a fenced \`second-shift-claims\` block of \`review-context.md\` counts only while it is in date. When today is past its \`reverify-by\` date, or it has no date in the form YYYY-MM-DD, treat the claim as absent: do not lower or drop a finding because of it." "$FAKE_GH/prompt-2.txt" \
+  && ok "(a) the review prompt treats an expired or undated calibration claim as absent" || bad "(a) the claim expiry rule is missing from the review prompt"
 grep -q 'models: build opus (label), review opus (default)' <<<"$OUT" && ok "(a) [A4 A6] build model read from the opus label; tiers are passed to the CLI as aliases, never pinned ids" || bad "(a) model line: $(grep 'models:' <<<"$OUT")"
 ! grep -q 'claude-opus-[0-9]' "$FAKE_GH/args-1.txt" && grep -q '^opus$' "$FAKE_GH/args-1.txt" && ok "(a) [A6] the session is launched with --model opus" || bad "(a) [A6] a pinned model id reached the session: $(grep -A1 -- '--model' "$FAKE_GH/args-1.txt" | tr '\n' ' ')"
 first=$(git -C "$d/origin.git" log --format=%s --reverse main..second-shift/42 | head -n 1)

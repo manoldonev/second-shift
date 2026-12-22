@@ -1586,6 +1586,12 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   else echo "Read it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too."; fi
   echo "If you cannot read the ticket, you cannot review the PR: post 'verdict: needs-work' with line 3 'reason: ticket-unreadable'."
   echo "Read .claude/second-shift/review-context.md at the head when it exists. It is the repo's context for this review."
+  # stated once here and once in review/SKILL.md step 3
+  grep -v 'LOCKSTEP-' <<'CLAIMS'
+# LOCKSTEP-BEGIN review-claim-expiry
+A claim in a fenced `second-shift-claims` block of `review-context.md` counts only while it is in date. When today is past its `reverify-by` date, or it has no date in the form YYYY-MM-DD, treat the claim as absent: do not lower or drop a finding because of it.
+# LOCKSTEP-END review-claim-expiry
+CLAIMS
   echo "Your scratch directory is $SCRATCH (already added to this session). It is the only place for logs, probes, and your verdict and comment drafts. Never use the worktree or /tmp for them. Put scratch files there; the scheduler removes it at the end of the run."
   echo "Do not run the repo's test suites or checks: the scheduler ran them at this head before spawning you, and CI runs them on the PR. Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables, no ; or && chains, no | pipes, no \$( ) substitution, no nohup or trailing &. Write files only with the Write tool, never through a shell (no python, heredoc or > redirect)."
   echo "Read an issue or PR comment with gh issue view or gh pr view --json comments, never gh api."
