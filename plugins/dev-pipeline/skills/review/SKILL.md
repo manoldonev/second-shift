@@ -103,6 +103,10 @@ review.
 
    Read `.claude/second-shift/review-context.md` at the head when it exists. It is the repo's
    context for this review. Dispatch no reviewer, except the one design-fidelity reviewer of step 7.
+
+   <!-- LOCKSTEP-BEGIN review-claim-expiry -->
+   A claim in a fenced `second-shift-claims` block of `review-context.md` counts only while it is in date. When today is past its `reverify-by` date, or it has no date in the form YYYY-MM-DD, treat the claim as absent: do not lower or drop a finding because of it.
+   <!-- LOCKSTEP-END review-claim-expiry -->
 4. **Pass 2: judge the findings, then read the record at its first commit and at the head.**
    Start it only on the pass-1 and plain findings of step 3. The diff is `origin/<base>...HEAD`, where `<base>` is the PR's base branch.
 
