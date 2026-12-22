@@ -7,9 +7,11 @@
 
 const ACTIVE_URL = /(?:java|vb)script:|data:text\/html/gi
 // A script block, else a lone script tag, else (with no `>` after it) the bare token, so that an
-// unclosed tag cannot take the rest of the file with it; or an on*= handler.
+// unclosed tag cannot take the rest of the file with it; or an on*= handler. After a quote or a
+// slash the "handler" can be text inside an attribute value (title="once=1"), so there an unquoted
+// value takes quotes only in pairs and leaves the closing one.
 const ACTIVE_MARKUP =
-  /<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>|<\/?script\b(?:[^>]*>)?|(?:\s|(?<=["'/]))on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"']*)/gi
+  /<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>|<\/?script\b(?:[^>]*>)?|\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*)|(?<=["'/])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|(?:[^\s>"']+|"[^"\s>]*"|'[^'\s>]*')*)/gi
 
 /**
  * Strip script tags and on*= handlers from untrusted markup or CSS, and neutralize

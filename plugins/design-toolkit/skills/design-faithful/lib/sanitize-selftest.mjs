@@ -31,7 +31,12 @@ const HOSTILE = [
   ['two handlers with nothing between', '<a onclick="x"onfocus=y>', '<a>'],
   ['handler nested in a handler', '<a onc onclick="x"lick=y>', '<a>'],
   ['handler with an empty value', '<a onclick=>', '<a>'],
-  ['unquoted value that ends at a quote', '<a onclick=x"y>', '<a"y>'],
+  ['unquoted value with one quote', '<a onclick=x"y>', '<a>'],
+  ['unquoted value with a quoted argument', '<a onclick=alert("x")>', '<a>'],
+  ['JSX handler with a quoted argument', "<button onClick={go('detail')}>", '<button>'],
+  ['JSX handler with a space in its argument', '<b onClick={go("a b")}>', '<b b")}>'],
+  ['quoted argument, handler after a slash', '<img/onerror=alert("x")>', '<img/>'],
+  ['quoted argument, handler after a quote', '<img src="x"onerror={go(\'y\',"z")}>', '<img src="x">'],
   ['script tag that a removed handler rebuilds', '<scr onx="1"ipt>alert(1)', 'alert(1)'],
   ['scheme that a removed tag rebuilds', '<a href="java<script>script:x">', '<a href="blocked:x">'],
   ['scheme that a removed handler rebuilds', '<a href="data: onx=\'1\'text/html,x">', '<a href="blocked:,x">'],
@@ -40,7 +45,9 @@ const HOSTILE = [
   ['HTML data URL', '<a href="data:text/HTML,x">', '<a href="blocked:,x">'],
   ['script tag with no >', '<div>a</div><script src=x .b{}', '<div>a</div> src=x .b{}'],
   ['script end tag with no >', 'a</script b', 'a b'],
-  ['handler text inside an attribute value', '<i title="once=1">', '<i title="">']
+  ['handler text inside an attribute value', '<i title="once=1">', '<i title="">'],
+  ['handler text before another attribute', '<i title="once=1" class="b"/>', '<i title="" class="b"/>'],
+  ['handler text in a self-closing tag', '<i title="once=1"/>', '<i title=""/>']
 ]
 
 for (const [name, input, expected] of HOSTILE) {
