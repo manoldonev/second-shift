@@ -30,12 +30,18 @@
 #   agent frontmatter is read from BOTH roots:
 #                    PLUGIN agents   $SECOND_SHIFT_PLUGIN_ROOT (or $SCRIPT_DIR/..)/agents
 #                                    plus the design-toolkit sibling's agents/
-#                    CONSUMER agents $SECOND_SHIFT_REPO_ROOT (or the git repo of $PWD)
+#                    CONSUMER agents $SECOND_SHIFT_REPO_ROOT (or the checkout that holds
+#                                      $PWD, a linked worktree included)
 #                                      /.claude/agents   (backs reviewers.add)
 #                    A `design-toolkit:` row is skipped, with one note, when
 #                    design-toolkit is not installed and no consumer copy exists.
-#   config           $SECOND_SHIFT_CONFIG (or <consumer>/.claude/second-shift.config.json)
-#                    supplies reviewers.modelOverrides. Missing = no overrides.
+#   config           the first that exists of $SECOND_SHIFT_CONFIG,
+#                    <consumer>/.claude/second-shift.config.json and the main checkout's
+#                    config (no main-checkout candidate under $SECOND_SHIFT_REPO_ROOT).
+#                    Supplies reviewers.modelOverrides. None = no overrides.
+#
+# A commit into another directory than the hook's cwd (`cd <dir> && git commit`) is not
+# judged there: the command text is not parsed for one.
 #
 # Table agent names are parsed tolerant of BOTH bare (`security-reviewer`) and
 # qualified (`review-toolkit:security-reviewer`) spellings, comparing on the bare name.
@@ -153,27 +159,25 @@ DESIGN_TOOLKIT_ROOT=$(resolve_sibling_plugin_root design-toolkit "agents" "${SEC
 DESIGN_AGENTS="${DESIGN_TOOLKIT_ROOT:+$DESIGN_TOOLKIT_ROOT/agents}"
 
 # Consumer root -> repo-local (reviewers.add) agent frontmatter + config.
+MAIN_ROOT=""
 if [ -n "${SECOND_SHIFT_REPO_ROOT:-}" ]; then
     REPO_ROOT="$SECOND_SHIFT_REPO_ROOT"
 else
+    REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || REPO_ROOT=""
     gcd=$(git rev-parse --git-common-dir 2>/dev/null) || gcd=""
     if [ -n "$gcd" ]; then
         case "$gcd" in /*) : ;; *) gcd="$PWD/$gcd" ;; esac
-        REPO_ROOT=$(cd "$(dirname "$gcd")" 2>/dev/null && pwd) || REPO_ROOT=""
-    else
-        REPO_ROOT=""
+        MAIN_ROOT=$(cd "$(dirname "$gcd")" 2>/dev/null && pwd) || MAIN_ROOT=""
     fi
 fi
 CONSUMER_AGENTS=""
 [ -n "$REPO_ROOT" ] && CONSUMER_AGENTS="$REPO_ROOT/.claude/agents"
 
-if [ -n "${SECOND_SHIFT_CONFIG:-}" ]; then
-    CONFIG="$SECOND_SHIFT_CONFIG"
-elif [ -n "$REPO_ROOT" ]; then
-    CONFIG="$REPO_ROOT/.claude/second-shift.config.json"
-else
-    CONFIG=""
-fi
+CONFIG=""
+for cand in "${SECOND_SHIFT_CONFIG:-}" "${REPO_ROOT:+$REPO_ROOT/.claude/second-shift.config.json}" \
+    "${MAIN_ROOT:+$MAIN_ROOT/.claude/second-shift.config.json}"; do
+    if [ -n "$cand" ] && [ -f "$cand" ]; then CONFIG="$cand"; break; fi
+done
 
 errors=()
 

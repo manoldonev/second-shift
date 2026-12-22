@@ -381,6 +381,71 @@ expect_deny "no model-tiering.md" "$RT_NOALPHA" "UNPARSEABLE-ALPHABET"
 run_staged_cli "$RT_NOALPHA"
 [ $? -eq 1 ] && ok "no model-tiering.md -> CLI exit 1" || fail "no model-tiering.md: CLI expected exit 1"
 
+# --- a commit from a linked worktree, hook mode ---------------------------------
+WT_MAIN="$TMP/wt-main"; WT="$TMP/wt-linked"
+git init -q "$WT_MAIN"
+git -C "$WT_MAIN" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$WT_MAIN" worktree add -q "$WT" -b wt 2>/dev/null
+mkdir -p "$WT/sub"
+# Args: <plugin_root> <cwd> [SECOND_SHIFT_CONFIG]
+# shellcheck disable=SC2030,SC2031 # exports are deliberately subshell-scoped per case
+run_git_hook() {
+  (
+    unset SECOND_SHIFT_REPO_ROOT SECOND_SHIFT_CONFIG
+    export SECOND_SHIFT_PLUGIN_ROOT="$1" SECOND_SHIFT_DESIGN_TOOLKIT_ROOT="$DT"
+    [ -n "${3:-}" ] && export SECOND_SHIFT_CONFIG="$3"
+    jq -n --arg cwd "$2" '{cwd: $cwd, tool_input: {command: "git commit -m x"}}' \
+      | bash "$CHECK" >"$TMP/.stdout" 2>"$TMP/.stderr"
+  )
+}
+hook_allows() {
+  if [ ! -s "$TMP/.stdout" ]; then ok "$1 -> allowed"; else fail "$1: expected an empty stdout, got: $(cat "$TMP/.stdout")"; fi
+}
+hook_denies() {
+  local reason
+  reason=$(deny_reason)
+  if grep -q "$2" <<<"$reason"; then ok "$1 -> hook denies, reason names $2"; else fail "$1: expected a deny naming $2 (stdout: $(cat "$TMP/.stdout"))"; fi
+}
+# Args: <checkout> <config source, or empty to remove it>
+set_config() {
+  rm -rf "$1/.claude/second-shift.config.json"
+  [ -z "$2" ] || { mkdir -p "$1/.claude"; cp "$2" "$1/.claude/second-shift.config.json"; }
+}
+
+run_git_hook "$DRIFT" "$WT"
+hook_denies "worktree: drifted row, no override anywhere" "MISMATCH: 'security-reviewer'"
+set_config "$WT" "$CFG_RECONCILE"
+run_git_hook "$DRIFT" "$WT"
+hook_allows "worktree: only its own config has the override"
+run_git_hook "$DRIFT" "$WT/sub"
+hook_allows "worktree subdirectory: only the worktree's config has the override"
+run_git_hook "$DRIFT" "$WT_MAIN"
+hook_denies "main checkout: only the worktree's config has the override" "MISMATCH: 'security-reviewer'"
+run_git_hook "$DRIFT" "$WT" "$TMP/no-such-config.json"
+hook_allows "worktree: SECOND_SHIFT_CONFIG names a missing file, so its own config is used"
+run_git_hook "$DRIFT" "$WT" "$CFG_THREEWAY"
+hook_denies "worktree: SECOND_SHIFT_CONFIG wins over its own config" "MISMATCH: 'security-reviewer'"
+set_config "$WT_MAIN" "$CFG_THREEWAY"
+run_git_hook "$DRIFT" "$WT"
+hook_allows "worktree: its own config wins over the main checkout's"
+set_config "$WT" ""
+set_config "$WT_MAIN" "$CFG_RECONCILE"
+run_git_hook "$DRIFT" "$WT"
+hook_allows "worktree with no config: the main checkout's override is used"
+run_git_hook "$DRIFT" "$WT" "$TMP/no-such-config.json"
+hook_allows "worktree with no config, SECOND_SHIFT_CONFIG names a missing file: the main checkout's override is used"
+
+set_config "$WT_MAIN" ""
+LOCAL_ROW=$(make_rt_variant localrow "orders-reviewer" "code")
+mkdir -p "$WT/.claude/agents"
+printf -- '---\nname: orders-reviewer\nmodel: sonnet\n---\n' > "$WT/.claude/agents/orders-reviewer.md"
+run_git_hook "$LOCAL_ROW" "$WT"
+hook_allows "worktree: the row's agent file is only in the worktree"
+mkdir -p "$WT_MAIN/.claude/agents"
+mv "$WT/.claude/agents/orders-reviewer.md" "$WT_MAIN/.claude/agents/"
+run_git_hook "$LOCAL_ROW" "$WT"
+hook_denies "worktree: the row's agent file is only in the main checkout" "DANGLING: code-review.mjs declares 'orders-reviewer'"
+
 # --- #351: the alphabet is PARSED, so it is variable ---------------------------
 # Every case below would pass vacuously against a guard with a hardcoded
 # opus|sonnet|haiku constant, because that guard never reads the doc at all. Each is

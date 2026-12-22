@@ -352,6 +352,88 @@ else
     || fail "(e) qualify-real-panel: exit 1 but no QUALIFY line (stderr: $(cat "$TMP/.stderr"))"
 fi
 
+# --- a commit from a linked worktree, hook mode -------------------------------
+WT_MAIN="$TMP/wt-main"; WT="$TMP/wt-linked"
+git init -q "$WT_MAIN"
+git -C "$WT_MAIN" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$WT_MAIN" worktree add -q "$WT" -b wt 2>/dev/null
+printf '%s' '{"reviewers":{}}' > "$TMP/none.json"
+printf '%s' '{"reviewers":{"add":[{"name":"foo-reviewer"}]}}' > "$TMP/registers-foo.json"
+
+# Args: <cwd> [SECOND_SHIFT_CONFIG]
+run_git_hook() {
+  (
+    unset SECOND_SHIFT_REPO_ROOT SECOND_SHIFT_CONFIG
+    [ -n "${2:-}" ] && export SECOND_SHIFT_CONFIG="$2"
+    jq -n --arg cwd "$1" '{cwd: $cwd, tool_input: {command: "git commit -m x"}}' \
+      | SECOND_SHIFT_PLUGIN_ROOT="$PLUGIN" bash "$CHECK" >"$TMP/.stdout" 2>"$TMP/.stderr"
+  )
+}
+hook_allows() {
+  if [ ! -s "$TMP/.stdout" ]; then ok "$1 -> allowed"; else fail "$1: expected an empty stdout (stderr: $(cat "$TMP/.stderr"))"; fi
+}
+hook_denies() {
+  if jq -e '.hookSpecificOutput.permissionDecision == "deny"' "$TMP/.stdout" >/dev/null 2>&1 && grep -q "$2" "$TMP/.stderr"; then
+    ok "$1 -> hook denies with $2"
+  else
+    fail "$1: expected a deny with $2 (stdout: $(cat "$TMP/.stdout"); stderr: $(cat "$TMP/.stderr"))"
+  fi
+}
+hook_notices() {
+  if [ ! -s "$TMP/.stdout" ] && grep -q "notice:.*foo-reviewer" "$TMP/.stderr"; then
+    ok "$1 -> allowed with a notice"
+  else
+    fail "$1: expected an empty stdout and a notice naming foo-reviewer (stdout: $(cat "$TMP/.stdout"); stderr: $(cat "$TMP/.stderr"))"
+  fi
+}
+# Args: <main config> <worktree config> <checkouts that hold foo-reviewer.md...>; empty config = none
+stage_worktree() {
+  local main_cfg="$1" wt_cfg="$2" d
+  shift 2
+  rm -rf "$WT_MAIN/.claude" "$WT/.claude"
+  mkdir -p "$WT_MAIN/.claude/agents" "$WT/.claude/agents" "$WT/sub"
+  [ -z "$main_cfg" ] || cp "$main_cfg" "$WT_MAIN/.claude/second-shift.config.json"
+  [ -z "$wt_cfg" ] || cp "$wt_cfg" "$WT/.claude/second-shift.config.json"
+  for d in "$@"; do
+    printf -- '---\nname: foo-reviewer\n---\n' > "$d/.claude/agents/foo-reviewer.md"
+  done
+}
+
+stage_worktree "$TMP/none.json" "" "$WT"
+run_git_hook "$WT"
+hook_denies "worktree: unregistered reviewer only in the worktree" "ORPHAN:.*foo-reviewer"
+run_git_hook "$WT/sub"
+hook_denies "worktree subdirectory: unregistered reviewer only in the worktree" "ORPHAN:.*foo-reviewer"
+run_git_hook "$WT_MAIN"
+hook_allows "main checkout: unregistered reviewer only in the worktree"
+run_git_hook "$WT" "$TMP/no-such-config.json"
+hook_denies "worktree: SECOND_SHIFT_CONFIG names a missing file, so the main checkout's config is used" "ORPHAN:.*foo-reviewer"
+
+stage_worktree "$TMP/none.json" "" "$WT_MAIN"
+run_git_hook "$WT"
+hook_allows "worktree: unregistered reviewer only in the main checkout"
+
+stage_worktree "$TMP/none.json" "$TMP/registers-foo.json" "$WT"
+run_git_hook "$WT" "$TMP/none.json"
+hook_allows "worktree: its own config registers the reviewer, SECOND_SHIFT_CONFIG does not"
+stage_worktree "$TMP/none.json" "" "$WT"
+run_git_hook "$WT" "$TMP/registers-foo.json"
+hook_allows "worktree with no config: SECOND_SHIFT_CONFIG wins over the main checkout's config"
+
+stage_worktree "$TMP/registers-foo.json" "" "$WT_MAIN"
+run_git_hook "$WT"
+hook_notices "worktree with no config: registered name with no agent file there"
+run_git_hook "$WT" "$TMP/registers-foo.json"
+hook_notices "worktree with no config, SECOND_SHIFT_CONFIG registers the name: no agent file there"
+stage_worktree "" "$TMP/registers-foo.json"
+run_git_hook "$WT"
+hook_denies "worktree with its own config: registered name with no agent file" "DANGLING:.*foo-reviewer"
+stage_worktree "" ""
+run_git_hook "$WT_MAIN" "$TMP/registers-foo.json"
+hook_denies "main checkout: registered name with no agent file" "DANGLING:.*foo-reviewer"
+run_git_hook "$WT"
+hook_allows "worktree, no config in either checkout"
+
 echo
 echo "[check-reviewer-references-selftest] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
