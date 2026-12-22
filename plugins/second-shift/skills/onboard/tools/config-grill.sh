@@ -445,7 +445,41 @@ t5_subdirs() { # $1 slot → reports the subdirectory calls of the command that 
   done
 }
 
-t5_root() { # $1 slot, $2 the text to quote, $3 yes for a later part of a chain, $4.. the words → 1 when no script was checked
+# The words of another program must not read as words of the call. A redirection does not end a call.
+t5_own() { # $1 a command that t5_split refused → sets T5_OWN, the words of its first call, without the text of substitutions
+  local s="$1" i c n p=" " q="" depth=0 out=""
+  s="${s#"${s%%[![:space:]]*}"}"
+  for ((i = 0; i < ${#s}; i++)); do
+    c="${s:$i:1}"; n="${s:$((i + 1)):1}"
+    if [[ -n "$q" ]]; then
+      if [[ "$c" == "$q" ]]; then q=""
+      elif [[ "$c" == \\ && "$q" != "'" ]]; then i=$((i + 1))
+      elif [[ "$q" != '`' && "$depth" -eq 0 ]]; then out="$out${c//[[:space:]]/_}"; fi
+      p="$c"; continue
+    fi
+    case "$c" in
+      "'"|'"'|'`') q="$c" ;;
+      \\) i=$((i + 1))
+          [[ "$depth" -gt 0 || "$n" == $'\n' ]] || out="$out${n//[[:space:]]/_}" ;;
+      '(') depth=$((depth + 1)) ;;
+      ')') [[ "$depth" -gt 0 ]] || break
+           depth=$((depth - 1)) ;;
+      *) if [[ "$depth" -eq 0 ]]; then
+           case "$c" in
+             ';'|$'\n') break ;;
+             '|') [[ "$p" == '>' ]] || break ;;
+             '&') [[ "$p" == [\<\>] || "$n" == '>' ]] || break ;;
+             '#') [[ "$p" != [[:space:]] ]] || break ;;
+           esac
+           out="$out$c"
+         fi ;;
+    esac
+    p="$c"
+  done
+  read -ra T5_OWN <<< "$out"
+}
+
+t5_root() { # $1 slot, $2 the text to quote, $3 yes for a later part of a chain, $4.. the words → 1 when no script was checked; reads T5_OWN
             # sets T5_WHY (the reason) and T5_SAY (1 when the note of a chain gives the reason too)
   local slot="$1" text="$2" later="$3" key="commands.$REPO_ID.$1" pm explicit_run=0 name body w opt=""
   shift 3
@@ -482,7 +516,7 @@ t5_root() { # $1 slot, $2 the text to quote, $3 yes for a later part of a chain,
   fi
   if [[ "$name" == -* ]]; then opt="$name"
   else
-    for w in "$@"; do
+    for w in ${T5_OWN[@]+"${T5_OWN[@]}"}; do
       [[ "$w" != -- ]] || break
       [[ "$w" != -* ]] || { opt="$w"; break; }
     done
@@ -531,13 +565,15 @@ t5_slot() { # $1 slot, $2 the command as findings quote it, $3 the configured co
   [[ -n "$SCRIPTS" ]] || return 0
   if [[ "${#T5_PARTS[@]}" -eq 0 ]]; then
     read -ra words <<< "$2"
+    t5_own "$3"
     t5_root "$slot" "$2" "" ${words[@]+"${words[@]}"} || add_noteval "T5.$REPO_ID.$slot" "commands.$REPO_ID.$slot" "\"$2\" $T5_WHY"
     return 0
   fi
   for p in ${T5_LEFT[@]+"${T5_LEFT[@]}"}; do
     text="$2"; later=""
     [[ "$p" -eq 0 ]] || { text="${T5_PARTS[$p]}"; later=yes; }
-    t5_root "$slot" "$text" "$later" "${T5_WORDS[@]:${T5_FROM[$p]}:$((T5_FROM[p + 1] - T5_FROM[p]))}" && continue
+    T5_OWN=("${T5_WORDS[@]:${T5_FROM[$p]}:$((T5_FROM[p + 1] - T5_FROM[p]))}")
+    t5_root "$slot" "$text" "$later" "${T5_OWN[@]}" && continue
     unread="${unread:+$unread, }\"${T5_PARTS[$p]}\""
     [[ "$T5_SAY" -eq 0 ]] || why="$why; \"${T5_PARTS[$p]}\" $T5_WHY"
   done

@@ -739,6 +739,41 @@ for c in "npm run eslint" "pnpm run eslint" "npm run eslint -- --fix" "npm run e
   expect_t5 "t5 root: \`$c\` is a missing script" T5.missing-script.app.test ""
   expect_finding "t5 root: \`$c\` keeps the present text" T5.missing-script.app.test "commands.app.test is \"$c\", but package.json has no scripts.eslint."
 done
+# Only an option of the call itself counts in a command that is not split.
+while IFS= read -r c; do
+  sub_run "$c"
+  expect_t5 "t5 root: \`$c\` has no option of its own" T5.missing-script.app.test ""
+done <<'EOF'
+npm run eslint | tee -a log
+npm run eslint|tee -a log
+npm run eslint; ls -la
+pnpm run eslint || ls -la
+npm run eslint && ls -la | tee log
+npm run eslint 2>&1 | tee -a log
+npm run eslint & ls -la
+npm run eslint $(ls -la)
+npm run eslint `ls -la`
+npm run eslint "a -b" | tee log
+npm run eslint > log # -s
+EOF
+sub_run $'npm run eslint\nls -la'
+expect_t5 "t5 root: an option on the next line is not one of the call" T5.missing-script.app.test ""
+while IFS= read -r c; do
+  sub_run "$c"
+  expect_t5 "t5 root: \`$c\` has an option of its own" "" T5.app.test
+  expect_noteval "t5 root: \`$c\` names that option" T5.app.test 'holds the option "-s" before any'
+done <<'EOF'
+npm run eslint -s|tee -a log
+npm run eslint -s; ls -la
+npm run eslint > log -s
+npm run eslint 2>&1 -s | tee -a log
+npm run eslint &> log -s
+npm run eslint >| log -s
+npm run eslint "a;b" -s | tee log
+npm run eslint a\;b -s | tee log
+npm run eslint $(ls -la; date) -s
+npm run eslint "-s" | tee log
+EOF
 sub_run "npm run test --workspace web"
 expect_t5 "t5 root: a script that is there keeps its finding beside an option" T5.watcher.app.test ""
 
