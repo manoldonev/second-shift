@@ -199,7 +199,8 @@ echo "another header arm"
 c="$T/cand/runs/discount-candidate-1"
 check "its session starts with the installs, the sibling and a gh that returns the case's ticket" \
   '[ "$(seen "$c")" = "$c/checkout|leftpad|web|A flat discount off the cart total OPEN|github docs/records|unset" ] && jq -e ".status == \"ok\" and .served" "$c.json" >/dev/null'
-check "it keeps background tasks off" 'grep -F -- "--add-dir $c/scratch" "$FAKE_LOG" | grep -q "\"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS\": \"1\""'
+candcall="$(grep -F -- "--add-dir $c/scratch" "$FAKE_LOG")"
+check "it keeps background tasks off" '[[ "$candcall" == *"\"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS\": \"1\""* ]]'
 grade "$T/nopkg" "$T/v-nopkg"
 check "a failed install is a void whose record says served, and so does a failed build" \
   'jq -e ".status == \"install-failed\" and .served" "$T/nopkg/runs/nopkg-candidate-1.json" >/dev/null && jq -e ".candidate.cases.nopkg.void == 1" "$T/nopkg/score.json" >/dev/null && jq -e ".status == \"build-failed\" and .served" "$T/nobuild/runs/nobuild-candidate-1.json" >/dev/null'
