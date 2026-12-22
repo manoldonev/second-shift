@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# needs_typecheck: read newline-delimited staged paths on stdin; return 0 (gate —
+# needs_typecheck: read newline-delimited changed paths on stdin; return 0 (gate —
 # run type-check) when a type-check is warranted, 1 (skip) otherwise.
 #
-# The type-check gates only commits that stage JS/TS-relevant files (sources, json
+# The type-check gates only trees with changed JS/TS-relevant files (sources, json
 # config, lockfile). Skip when there is no JS/TS surface at all (docs/shell-only —
-# also saves ~30s on every docs commit), OR when every JS/TS-relevant staged path
+# also saves ~30s on every docs commit), OR when every JS/TS-relevant changed path
 # is an inert .claude/**/*.{mjs,cjs} Workflow script. Those scripts live outside the
 # yarn workspace tree and are referenced by no tsconfig/eslint/jest config, so
 # type-check gives them zero coverage — gating on them is pure wasted node_modules
@@ -56,16 +56,24 @@ HOST=$(jq -r --arg s "$REPO_SLUG" '
 TYPECHECK_CMD=$(jq -r --arg h "$HOST" '.commands[$h].typecheck // empty' "$CFG" 2>/dev/null)
 [ -n "$TYPECHECK_CMD" ] || exit 0
 
-if ! git diff --cached --name-only | needs_typecheck; then
-  exit 0
+# Every change counts, not only the staged ones: the hook runs before the command, so
+# `git add a.ts && git commit`, `commit -a` and `commit <paths>` have staged nothing yet.
+# A failed read runs the type-check, because it does not mean "nothing changed".
+if CHANGED=$(
+  set -o pipefail
+  git -C "$ROOT" --no-optional-locks status --porcelain -z --untracked-files=all --no-renames \
+    | LC_ALL=C tr '\n\0' ' \n' | LC_ALL=C cut -b4-
+); then
+  needs_typecheck <<<"$CHANGED" || exit 0
 fi
 
-if ! bash -c "$TYPECHECK_CMD" 2>&1; then
-  jq -n '{
+# Claude Code reads the deny only when stdout holds the JSON object and nothing else.
+if ! bash -c "$TYPECHECK_CMD" >&2; then
+  jq -n --arg cmd "$TYPECHECK_CMD" '{
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: "deny",
-      permissionDecisionReason: "type-check failed — fix type errors before committing."
+      permissionDecisionReason: "type-check failed: `\($cmd)`. It checks the whole working tree, so the errors can be in files that this commit does not include. Run it to see the errors, and fix them before you commit."
     }
   }'
   exit 0

@@ -27,8 +27,6 @@ plugins/second-shift/skills/onboard/tools/detect.sh	converted	checked_match -iE 
 # --- safe: the construct stands, because a dead producer cannot buy a false green ---------
 .github/workflows/ci.yml	safe	check-jsonschema --help | grep -q	Fails CLOSED. The site is the condition of an `if !` whose body prints ::error:: and exits 1, so a dead probe stops the job rather than passing it.
 plugins/second-shift/skills/doctor/tools/scope-shadows.sh	safe	cut -f1 <<< "$rows" | grep -qx shadowed	`cut` over a herestring has no failure mode short of OOM, and `$rows` was already proven readable by the `|| exit 2` on its own assignment.
-# --- out-of-scope: as the ticket scopes them ----------------------------------------------
-plugins/dev-pipeline/tools/pre-commit-typecheck-selftest.sh	out-of-scope	| grep -q '"permissionDecision": "deny"'	Selftest-internal. A hook that dies prints nothing and reads as no-deny, which the case scores as the FAIL it is: the dead producer cannot turn a red into a pass.
 # --- not-a-site: the recipe's own textual false positives, recorded not filtered -----------
 # Recorded rather than pruned by a cleverer regex: a filter that dropped prose would also drop
 # a real site written inside a heredoc, and nobody would ever know which.
