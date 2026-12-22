@@ -127,7 +127,7 @@ bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); bcall=
 granted() { # granted <command> [<allowlist>, default $bal]: a 'Bash(x)' rule matches exactly; each * in one matches any run
   # of characters, so 'Bash(x*)' matches by prefix and 'Bash(x * y *)' (#1048 D-3) by its words in order
   local r p s lit; IFS=, read -r -a r <<<"${2-$bal}"
-  for p in "${r[@]}"; do
+  for p in ${r[@]+"${r[@]}"}; do   # empty when (v1) is not selected, which bash 3.2 calls unbound
     case "$p" in Bash\(*\)) p="${p#Bash(}"; p="${p%)}" ;; *) continue ;; esac
     case "$p" in *\**) ;; *) [ "$1" = "$p" ] && return 0; continue ;; esac
     lit="${p%%\**}"; [[ "$1" == "$lit"* ]] || continue; s="${1#"$lit"}"; p="${p#*\*}"

@@ -14,7 +14,7 @@
     "second-shift": {
       "lint": "find . -name '*.sh' -type f -print0 | xargs -0 shellcheck -e SC1091,SC2015,SC2181",
       "typecheck": null,
-      "test": "env -u CLAUDE_CODE_SESSION_ID SKIP_STRESS=1 bash tools/run-selftests.sh --exclude tools/install-topology-selftest.sh",
+      "test": "env -u CLAUDE_CODE_SESSION_ID SKIP_STRESS=1 SELFTEST_BASH=/bin/bash SELFTEST_CHANGED_FROM=origin/main bash tools/run-selftests.sh --exclude tools/install-topology-selftest.sh",
       "format": null,
       "testRunners": [
         {

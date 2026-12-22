@@ -1,6 +1,6 @@
 # selftest-suite-timings.tsv — one row per suite whose measured cost is at or above the
 # threshold below. Its one consumer is tools/run-selftests.sh, which defers every listed suite
-# unless --full is passed.
+# unless --full is passed or SELFTEST_CHANGED_FROM finds the suite changed.
 #
 # A row naming no discovered suite is a HARD ERROR (run-selftests.sh's stale-row posture). A
 # suite ABSENT from this file is treated as fast. A row below the threshold is ignored at read
