@@ -36,6 +36,22 @@
           "timeoutSeconds": 900
         },
         {
+          "when": ["*/src/test/java/*.java", "src/test/java/*.java"],
+          "format": "junit-xml",
+          "command": "./gradlew test --rerun {classes} --continue",
+          "timeoutSeconds": 900
+        },
+        {
+          "when": ["backend/*.java"],
+          "format": "junit-xml",
+          "command": "backend/gradlew -p backend cleanTest test {classes} --continue"
+        },
+        {
+          "when": ["api/*.java"],
+          "format": "junit-xml",
+          "command": "bash ci/test.sh :api:cleanTest :api:test {classes} --continue"
+        },
+        {
           "when": ["*-selftest.mjs"],
           "format": "exit",
           "command": "node {file}"

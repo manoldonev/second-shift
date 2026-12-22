@@ -138,6 +138,28 @@ for i in 10 11 12 13; do
   expect_violation "$R" "commands.app.testRunners[$i].command: {classes} belongs to the junit-xml format"
 done
 expect_violation "$R" "commands.app.testRunners[14].command: required, a string"
+# Gradle: [15] and [16] name the tool and no selector, [17] is whole but carries each refused word, [18] is a wrapper script
+for i in 15 16; do
+  for w in "{classes} as its own" "--continue as its own" "--rerun (Gradle 7.6 or later) or cleanTest"; do
+    expect_violation "$R" "commands.app.testRunners[$i].command: format junit-xml with Gradle requires $w"
+  done
+done
+for i in 15 16 17 18; do
+  expect_no_violation "$R" "commands.app.testRunners[$i].command: format junit-xml requires -D"
+done
+expect_no_violation "$R" "commands.app.testRunners[17].command: format junit-xml with Gradle requires"
+expect_violation "$R" "commands.app.testRunners[17].command: --tests is refused"
+expect_violation "$R" "commands.app.testRunners[17].command: --fail-fast is refused"
+for w in "{file}" "{files}" "{cases}"; do
+  expect_violation "$R" "commands.app.testRunners[17].command: format junit-xml selects tests by class, as {classes}; $w is refused"
+done
+expect_violation "$R" "commands.app.testRunners[17].command: {report} is refused under format junit-xml — no Gradle flag moves the JUnit XML, so it is read from build/test-results/test"
+expect_violation "$R" "commands.app.testRunners[18].command: --tests is refused"
+expect_violation "$R" "commands.app.testRunners[18].command: format junit-xml with Gradle requires --continue"
+expect_no_violation "$R" "commands.app.testRunners[18].command: format junit-xml with Gradle requires --rerun"
+for i in 7 8 9; do
+  expect_no_violation "$R" "commands.app.testRunners[$i].command: format junit-xml with Gradle"
+done
 expect_no_violation "$R" "commands.app: unknown keys"
 
 # --- configVersion. The PRIOR version is the case a real consumer hits at the bump; it must be
