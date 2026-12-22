@@ -99,47 +99,62 @@ elif [[ "$ORIGIN_HOST" != "github.com" && "$JIRA_EVIDENCE" != "[]" ]]; then
 fi
 
 # --- package manager + commands ---------------------------------------------
-PM=""; PM_SRC="undetected"; RUN=""
-if   [[ -f yarn.lock         ]]; then PM=yarn; PM_SRC=yarn.lock;         RUN="yarn "
-elif [[ -f pnpm-lock.yaml    ]]; then PM=pnpm; PM_SRC=pnpm-lock.yaml;    RUN="pnpm "
-elif [[ -f package-lock.json ]]; then PM=npm;  PM_SRC=package-lock.json; RUN="npm run "
-elif [[ -f package.json      ]]; then PM=npm;  PM_SRC="package.json (no lockfile)"; RUN="npm run "
-fi
-
-script_cmd() { # $1 = script name → prints command or nothing
-  [[ -f package.json ]] || return 0
-  local v; v="$(jq -r --arg s "$1" '.scripts[$s] // empty' package.json 2>/dev/null)"
+js_manager() { # $1 path prefix, empty at the root → sets PM and PM_SRC, or leaves them alone
+  if   [[ -f "${1}yarn.lock"         ]]; then PM=yarn; PM_SRC="${1}yarn.lock"
+  elif [[ -f "${1}pnpm-lock.yaml"    ]]; then PM=pnpm; PM_SRC="${1}pnpm-lock.yaml"
+  elif [[ -f "${1}package-lock.json" ]]; then PM=npm;  PM_SRC="${1}package-lock.json"
+  elif [[ -f "${1}package.json"      ]]; then PM=npm;  PM_SRC="${1}package.json (no lockfile)"
+  fi
+}
+script_cmd() { # $1 package.json, $2 what runs its scripts, $3 script name → prints command or nothing
+  [[ -f "$1" ]] || return 0
+  local v; v="$(jq -r --arg s "$3" '.scripts[$s] // empty' "$1" 2>/dev/null)"
   [[ -z "$v" || "$v" == *"Error: no test specified"* ]] && return 0
-  printf '%s%s' "$RUN" "$1"
+  printf '%s%s' "$2" "$3"
+}
+add_part() { # $1 lane var, $2 its source var, $3 command, $4 source
+  if [[ -z "${!1}" ]]; then printf -v "$1" '%s' "$3"; printf -v "$2" '%s' "$4"
+  else printf -v "$1" '%s && %s' "${!1}" "$3"; printf -v "$2" '%s + %s' "${!2}" "$4"; fi
 }
 # Each lane carries its OWN provenance (never a fabricated one — provenance-first).
-LINT="$(script_cmd lint)";       LINT_SRC="package.json scripts.lint"
-TEST="$(script_cmd test)";       TEST_SRC="package.json scripts.test"
-BUILD="$(script_cmd build)";     BUILD_SRC="package.json scripts.build"
-FORMAT="$(script_cmd format)";   FORMAT_SRC="package.json scripts.format"
-TYPECHECK="$(script_cmd typecheck)"; TC_SRC="package.json scripts.typecheck"
-if [[ -z "$TYPECHECK" ]]; then TYPECHECK="$(script_cmd type-check)"; [[ -n "$TYPECHECK" ]] && TC_SRC="package.json scripts.type-check"; fi
-# lint runs as a blocking check in the ticket's worktree, so it must not rewrite files: a scripts.lint
-# that runs --fix gives way to a non-mutating lint:check / lint:ci when one exists, else the
-# provenance says so for the operator to fix in the draft.
-LINT_RAW="$(jq -r '.scripts.lint // ""' package.json 2>/dev/null || true)"
-if [[ "$LINT_RAW" == *"--fix"* ]]; then
-  LINT_SRC="package.json scripts.lint — it runs --fix; give lint a non-mutating command"
-  for s in lint:check lint:ci; do
-    v="$(jq -r --arg s "$s" '.scripts[$s] // ""' package.json 2>/dev/null || true)"
-    if [[ -n "$v" && "$v" != *"--fix"* ]]; then LINT="$(script_cmd "$s")"; LINT_SRC="package.json scripts.$s (scripts.lint runs --fix)"; break; fi
-  done
-fi
-# format is a blocking check under the same rule; prettier's --write and -w are the rewriting forms.
+LINT=""; LINT_SRC=""; TEST=""; TEST_SRC=""; BUILD=""; BUILD_SRC=""
+FORMAT=""; FORMAT_SRC=""; TYPECHECK=""; TC_SRC=""
 FORMAT_WRITES='(^|[[:space:]])(--write|-w)([[:space:]=]|$)'
-FORMAT_RAW="$(jq -r '.scripts.format // ""' package.json 2>/dev/null || true)"
-if [[ "$FORMAT_RAW" =~ $FORMAT_WRITES ]]; then
-  FORMAT_SRC="package.json scripts.format — it runs --write; give format a non-mutating command"
-  for s in format:check format:ci; do
-    v="$(jq -r --arg s "$s" '.scripts[$s] // ""' package.json 2>/dev/null || true)"
-    if [[ -n "$v" && ! "$v" =~ $FORMAT_WRITES ]]; then FORMAT="$(script_cmd "$s")"; FORMAT_SRC="package.json scripts.$s (scripts.format runs --write)"; break; fi
-  done
-fi
+add_scripts() { # $1 package.json, $2 what runs its scripts, $3 a note for each source
+  local pj="$1" run="$2" note="${3:-}" lint lint_src format format_src tc tc_src c s v
+  lint="$(script_cmd "$pj" "$run" lint)"; lint_src="$pj scripts.lint"
+  format="$(script_cmd "$pj" "$run" format)"; format_src="$pj scripts.format"
+  tc="$(script_cmd "$pj" "$run" typecheck)"; tc_src="$pj scripts.typecheck"
+  if [[ -z "$tc" ]]; then tc="$(script_cmd "$pj" "$run" type-check)"; tc_src="$pj scripts.type-check"; fi
+  # lint runs as a blocking check in the ticket's worktree, so it must not rewrite files: a scripts.lint
+  # that runs --fix gives way to a non-mutating lint:check / lint:ci when one exists, else the
+  # provenance says so for the operator to fix in the draft.
+  v="$(jq -r '.scripts.lint // ""' "$pj" 2>/dev/null || true)"
+  if [[ "$v" == *"--fix"* ]]; then
+    lint_src="$pj scripts.lint — it runs --fix; give lint a non-mutating command"
+    for s in lint:check lint:ci; do
+      v="$(jq -r --arg s "$s" '.scripts[$s] // ""' "$pj" 2>/dev/null || true)"
+      if [[ -n "$v" && "$v" != *"--fix"* ]]; then lint="$(script_cmd "$pj" "$run" "$s")"; lint_src="$pj scripts.$s (scripts.lint runs --fix)"; break; fi
+    done
+  fi
+  # format is a blocking check under the same rule; prettier's --write and -w are the rewriting forms.
+  v="$(jq -r '.scripts.format // ""' "$pj" 2>/dev/null || true)"
+  if [[ "$v" =~ $FORMAT_WRITES ]]; then
+    format_src="$pj scripts.format — it runs --write; give format a non-mutating command"
+    for s in format:check format:ci; do
+      v="$(jq -r --arg s "$s" '.scripts[$s] // ""' "$pj" 2>/dev/null || true)"
+      if [[ -n "$v" && ! "$v" =~ $FORMAT_WRITES ]]; then format="$(script_cmd "$pj" "$run" "$s")"; format_src="$pj scripts.$s (scripts.format runs --write)"; break; fi
+    done
+  fi
+  [[ -n "$lint" ]] && add_part LINT LINT_SRC "$lint" "$lint_src$note"
+  [[ -n "$tc" ]] && add_part TYPECHECK TC_SRC "$tc" "$tc_src$note"
+  c="$(script_cmd "$pj" "$run" test)"; [[ -n "$c" ]] && add_part TEST TEST_SRC "$c" "$pj scripts.test$note"
+  c="$(script_cmd "$pj" "$run" build)"; [[ -n "$c" ]] && add_part BUILD BUILD_SRC "$c" "$pj scripts.build$note"
+  [[ -n "$format" ]] && add_part FORMAT FORMAT_SRC "$format" "$format_src$note"
+}
+PM=""; PM_SRC="undetected"
+js_manager ""
+if [[ "$PM" == npm ]]; then add_scripts package.json "npm run "; else add_scripts package.json "$PM "; fi
 
 # --- JVM builds ------------------------------------------------------------------
 # A build at the root, else every immediate subdirectory that holds one: under a root build the
@@ -159,10 +174,6 @@ jvm_tool() { # $1 dir → maven | gradle | nothing
     done
     printf gradle
   fi
-}
-add_part() { # $1 lane var, $2 its source var, $3 command, $4 source
-  if [[ -z "${!1}" ]]; then printf -v "$1" '%s' "$3"; printf -v "$2" '%s' "$4"
-  else printf -v "$1" '%s && %s' "${!1}" "$3"; printf -v "$2" '%s + %s' "${!2}" "$4"; fi
 }
 GRADLE_CHECKSTYLE="id[[:space:]]*[(]?[[:space:]]*['\"]checkstyle['\"]|apply[[:space:]]*[(]?[[:space:]]*plugin[[:space:]]*[:=][[:space:]]*['\"]checkstyle['\"]|^[[:space:]]*checkstyle[[:space:]]*$"
 GRADLE_TEST_HOOK="(^|[^[:alnum:]_])test[[:space:]]*[.{].*(dependsOn|finalizedBy)|named[[:space:]]*[(]?[[:space:]]*['\"]test['\"].*(dependsOn|finalizedBy)"
@@ -189,21 +200,22 @@ else
 fi
 STACKS="[]"
 J_LINT=""; J_LINT_SRC=""; J_TC=""; J_TC_SRC=""; J_TEST=""; J_TEST_SRC=""
-J_BUILD=""; J_BUILD_SRC=""; J_FMT=""; J_FMT_SRC=""; J_IT=""; NPM_IN_JVM_TEST=""
+J_BUILD=""; J_BUILD_SRC=""; J_FMT=""; J_FMT_SRC=""; J_IT=""; NPM_IN_JVM_TEST=""; READ_FILES=""
 for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
   tool="$(jvm_tool "$d")"
   STACKS="$(jq -c --arg d "$d" --arg t "$tool" '. + [{kind:"jvm", dir:$d, buildTool:$t}]' <<< "$STACKS")"
   rel=""; [[ "$d" == . ]] || rel="$d/"
+  printf -v q '%q' "$d"; qrel="${rel:+$q/}"
   if [[ "$tool" == maven ]]; then
     bf="${rel}pom.xml"; decl="$(cat "$bf" 2>/dev/null || true)"
-    if [[ -f "${rel}mvnw" ]]; then how="wrapper ${rel:-./}mvnw"; inv="${rel:-./}mvnw"; else how="no wrapper: system mvn"; inv="mvn"; fi
+    if [[ -f "${rel}mvnw" ]]; then how="wrapper ${rel:-./}mvnw"; inv="${qrel:-./}mvnw"; else how="no wrapper: system mvn"; inv="mvn"; fi
     # A wrapper older than maven-wrapper 3.1.1 finds .mvn/ from the working directory, so from the
     # repo root it cannot find a subdirectory's pinned Maven.
     # shellcheck disable=SC2016  # the literal text of the old wrapper's call
     if [[ -n "$rel" && -f "${rel}mvnw" ]] && grep -qF 'find_maven_basedir "$(pwd)"' "${rel}mvnw"; then
       how="system mvn: ${rel}mvnw finds .mvn/ from the working directory, so it cannot run from the repo root"; inv="mvn"
     fi
-    [[ -n "$rel" ]] && inv="$inv -f $bf"
+    [[ -n "$rel" ]] && inv="$inv -f ${qrel}pom.xml"
     inv="$inv -B -ntp"
     add_part J_TEST J_TEST_SRC "$inv test" "$bf test lifecycle ($how)"
     add_part J_TC J_TC_SRC "$inv test-compile" "$bf test-compile ($how)"
@@ -221,8 +233,8 @@ for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
       bf="${bf:-$rel$f}"; decl="$decl$(cat "$rel$f" 2>/dev/null || true)"$'\n'
     done
     if [[ -z "$bf" ]]; then for f in settings.gradle settings.gradle.kts; do [[ -f "$rel$f" ]] && { bf="$rel$f"; break; }; done; fi
-    if [[ -f "${rel}gradlew" ]]; then how="wrapper ${rel:-./}gradlew"; inv="${rel:-./}gradlew"; else how="no wrapper: system gradle"; inv="gradle"; fi
-    [[ -n "$rel" ]] && inv="$inv -p $d"
+    if [[ -f "${rel}gradlew" ]]; then how="wrapper ${rel:-./}gradlew"; inv="${qrel:-./}gradlew"; else how="no wrapper: system gradle"; inv="gradle"; fi
+    [[ -n "$rel" ]] && inv="$inv -p $q"
     add_part J_TEST J_TEST_SRC "$inv test" "$bf test task ($how)"
     add_part J_TC J_TC_SRC "$inv compileJava compileTestJava" "$bf compileJava compileTestJava ($how)"
     [[ "$decl" == *"com.diffplug.spotless"* ]] && add_part J_FMT J_FMT_SRC "$inv spotlessCheck" "$bf applies com.diffplug.spotless ($how)"
@@ -234,55 +246,83 @@ for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
       [[ -n "$t" ]] && NPM_IN_JVM_TEST="$bf hooks the node-gradle task $t to the test task"
     fi
   fi
+  READ_FILES="${READ_FILES:+$READ_FILES + }$bf"
 done
 
-# Makefile fallback when no package.json at all
-MAKE_USED=0
-if [[ ! -f package.json && -f Makefile ]]; then
-  MAKE_USED=1
-  for t in lint test build typecheck format; do
-    if grep -qE "^$t:" Makefile; then
-      case "$t" in
-        lint) LINT="make lint"; LINT_SRC="Makefile target lint";;
-        test) TEST="make test"; TEST_SRC="Makefile target test";;
-        build) BUILD="make build"; BUILD_SRC="Makefile target build";;
-        typecheck) TYPECHECK="make typecheck"; TC_SRC="Makefile target typecheck";;
-        format) FORMAT="make format"; FORMAT_SRC="Makefile target format";;
-      esac
-    fi
-  done
-  PM="make"; PM_SRC="Makefile"
+# --- package.json in a subdirectory ---------------------------------------------
+# Read only when the root package.json gives nothing: one with scripts may already fan out to the
+# subdirectories, and reading them too would run every check twice.
+WORKSPACES="[]"
+if [[ -f package.json ]]; then
+  WORKSPACES="$(jq -c '(.workspaces // []) | if type=="object" then (.packages // []) else . end' package.json 2>/dev/null || echo '[]')"
 fi
-# The JVM parts run first, then the root package.json's, each part named in the provenance. A
-# Makefile target fills only a check the JVM build drafts nothing for.
-merge_lane() { # $1 JVM lane var, $2 its source var, $3 root command, $4 root source
-  [[ -n "$3" ]] || return 0
-  if [[ "$MAKE_USED" -eq 1 && -n "${!1}" ]]; then printf -v "$2" '%s; %s exists, not drafted: the JVM command runs instead' "${!2}" "$4"
-  else add_part "$1" "$2" "$3" "$4"; fi
-}
-if [[ "$JVM_N" -gt 0 ]]; then
-  if [[ -n "$NPM_IN_JVM_TEST" && -n "$TEST" ]]; then
-    J_TEST_SRC="$J_TEST_SRC; $TEST_SRC left out: $NPM_IN_JVM_TEST, so the frontend tests run once"; TEST=""
+TEST_ONLY_NAMES='^(test|tests|__tests__|e2e|spec|specs|fixtures|testing)$'
+ROOT_ALONE=0
+[[ "$WORKSPACES" != "[]" || -n "$LINT$TYPECHECK$TEST$BUILD$FORMAT" ]] && ROOT_ALONE=1
+ROOT_PM="$PM"; ROOT_PM_SRC="$PM_SRC"; FIRST_PM=""; FIRST_PM_SRC=""
+JS_READ=0; TEST_PARTS=0; UNREAD=""; TEST_ONLY=""
+for d in */; do
+  d="${d%/}"; pj="$d/package.json"
+  [[ -f "$pj" ]] || continue
+  git check-ignore -q -- "$pj" 2>/dev/null && continue
+  if [[ "$ROOT_ALONE" -eq 1 ]]; then UNREAD="${UNREAD:+$UNREAD, }$pj"; continue; fi
+  if grep -qiE -e "$TEST_ONLY_NAMES" <<< "$d"; then TEST_ONLY="${TEST_ONLY:+$TEST_ONLY, }$pj"; continue; fi
+  js_manager "$d/"
+  [[ "$JS_READ" -eq 0 ]] && { FIRST_PM="$PM"; FIRST_PM_SRC="$PM_SRC"; }
+  JS_READ=$((JS_READ + 1)); READ_FILES="${READ_FILES:+$READ_FILES + }$pj"
+  STACKS="$(jq -c --arg d "$d" --arg t "$PM" '. + [{kind:"js", dir:$d, buildTool:$t}]' <<< "$STACKS")"
+  printf -v q '%q' "$d"
+  case "$PM" in
+    yarn) run="yarn --cwd $q " ;;
+    pnpm) run="pnpm -C $q " ;;
+    *)    run="npm --prefix $q run " ;;
+  esac
+  note=""
+  if [[ "$PM" != npm ]]; then
+    pin="$(jq -r '.packageManager // empty' "$pj" 2>/dev/null || true)"
+    [[ -n "$pin" ]] && note=" ($pj pins $pin: Corepack picks the version at the repo root)"
   fi
-  merge_lane J_LINT J_LINT_SRC "$LINT" "$LINT_SRC"
-  merge_lane J_TC J_TC_SRC "$TYPECHECK" "$TC_SRC"
-  merge_lane J_TEST J_TEST_SRC "$TEST" "$TEST_SRC"
-  merge_lane J_BUILD J_BUILD_SRC "$BUILD" "$BUILD_SRC"
-  merge_lane J_FMT J_FMT_SRC "$FORMAT" "$FORMAT_SRC"
-  [[ -n "$J_IT" ]] && J_TEST_SRC="$J_TEST_SRC; $J_IT — integration tests are not drafted, they usually need Docker"
-  LINT="$J_LINT"; LINT_SRC="$J_LINT_SRC"; TYPECHECK="$J_TC"; TC_SRC="$J_TC_SRC"; TEST="$J_TEST"; TEST_SRC="$J_TEST_SRC"
-  BUILD="$J_BUILD"; BUILD_SRC="$J_BUILD_SRC"; FORMAT="$J_FMT"; FORMAT_SRC="$J_FMT_SRC"
+  before="$TEST"
+  add_scripts "$pj" "$run" "$note"
+  [[ "$TEST" != "$before" ]] && TEST_PARTS=$((TEST_PARTS + 1))
+done
+PM="$ROOT_PM"; PM_SRC="$ROOT_PM_SRC"
+if [[ "$JS_READ" -gt 0 && ! -f package.json ]]; then PM="$FIRST_PM"; PM_SRC="$FIRST_PM_SRC"; fi
+
+# Makefile fallback when no package.json at the root
+MAKE_USED=0
+if [[ ! -f package.json && -f Makefile ]]; then MAKE_USED=1; PM="make"; PM_SRC="Makefile"; fi
+# The JVM parts run first, then the package.json ones, each part named in the provenance. A
+# Makefile target fills only a check the JVM build drafts nothing for, and there it runs alone.
+merge_lane() { # $1 Makefile target, $2 lane var, $3 its source var, $4 JVM command, $5 JVM source
+  local target=0 cmd="${!2}" src="${!3}"
+  [[ "$MAKE_USED" -eq 1 ]] && grep -qE "^$1:" Makefile && target=1
+  if [[ "$target" -eq 1 && -z "$4" ]]; then
+    printf -v "$2" 'make %s' "$1"
+    printf -v "$3" 'Makefile target %s%s' "$1" "${cmd:+; not drafted, because the Makefile target runs instead: $src}"
+    return 0
+  fi
+  [[ -n "$4" ]] || return 0
+  printf -v "$2" '%s' "$4"; printf -v "$3" '%s' "$5"
+  [[ -n "$cmd" ]] && add_part "$2" "$3" "$cmd" "$src"
+  [[ "$target" -eq 1 ]] && printf -v "$3" '%s; Makefile target %s exists, not drafted: the JVM command runs instead' "${!3}" "$1"
+  return 0
+}
+if [[ -n "$NPM_IN_JVM_TEST" && -n "$TEST" && "$TEST_PARTS" -le 1 ]]; then
+  J_TEST_SRC="$J_TEST_SRC; $TEST_SRC left out: $NPM_IN_JVM_TEST, so the frontend tests run once"; TEST=""
 fi
+merge_lane lint LINT LINT_SRC "$J_LINT" "$J_LINT_SRC"
+merge_lane typecheck TYPECHECK TC_SRC "$J_TC" "$J_TC_SRC"
+merge_lane test TEST TEST_SRC "$J_TEST" "$J_TEST_SRC"
+merge_lane build BUILD BUILD_SRC "$J_BUILD" "$J_BUILD_SRC"
+merge_lane format FORMAT FORMAT_SRC "$J_FMT" "$J_FMT_SRC"
+[[ -n "$J_IT" ]] && TEST_SRC="$TEST_SRC; $J_IT — integration tests are not drafted, they usually need Docker"
 cmd_json() { # $1 value, $2 source-label
   if [[ -n "$1" ]]; then jq -n --arg v "$1" --arg s "$2" '{value:$v, source:$s}'
   else jq -n '{value:null, source:"undetected"}'; fi
 }
 
 # --- topology ----------------------------------------------------------------
-WORKSPACES="[]"
-if [[ -f package.json ]]; then
-  WORKSPACES="$(jq -c '(.workspaces // []) | if type=="object" then (.packages // []) else . end' package.json 2>/dev/null || echo '[]')"
-fi
 # Some repos declare `workspaces` purely to host test-scoped packages (an e2e harness,
 # fixture packages) — not evidence of a genuine multi-app monorepo layout. A workspaces
 # array whose every entry (glob suffix stripped) is a test-ish name shouldn't drive the
@@ -291,9 +331,9 @@ fi
 # classification keys on.
 WORKSPACES_REAL="$WORKSPACES"
 if [[ "$WORKSPACES" != "[]" ]]; then
-  real_count="$(jq -r '
+  real_count="$(jq -r --arg names "$TEST_ONLY_NAMES" '
     [ .[] | sub("/\\*+$"; "") | (split("/") | last) |
-      select(test("^(test|tests|__tests__|e2e|spec|specs|fixtures|testing)$"; "i") | not) ] | length
+      select(test($names; "i") | not) ] | length
   ' <<< "$WORKSPACES" 2>/dev/null || echo 1)"
   [[ "$real_count" -eq 0 ]] && WORKSPACES_REAL="[]"
 fi
@@ -359,11 +399,16 @@ fi
 TOPOLOGY=standalone; TOPO_SRC="no workspaces manifest; no sibling candidates"
 if [[ "$SIBLINGS" != "[]" ]]; then
   TOPOLOGY="be-fe-pair-candidate"; TOPO_SRC="sibling checkout(s) detected — needs confirmation"
+  [[ "$JS_READ" -gt 0 ]] && TOPO_SRC="$TOPO_SRC; read here: $READ_FILES"
+elif [[ "$JS_READ" -gt 0 ]]; then
+  TOPOLOGY=monorepo; TOPO_SRC="$READ_FILES"
 elif [[ "$WORKSPACES_REAL" != "[]" ]]; then
   TOPOLOGY=monorepo; TOPO_SRC="package.json workspaces"
 elif [[ "$WORKSPACES" != "[]" ]]; then
   TOPOLOGY=standalone; TOPO_SRC="package.json workspaces are test-only (e2e/fixtures) — not treated as monorepo evidence"
 fi
+[[ -n "$UNREAD" ]] && TOPO_SRC="$TOPO_SRC; not read, because the root package.json is read alone: $UNREAD"
+[[ -n "$TEST_ONLY" ]] && TOPO_SRC="$TOPO_SRC; not read, because the directory name is test-only: $TEST_ONLY"
 
 # --- emit ---------------------------------------------------------------------
 jq -n \

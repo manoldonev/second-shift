@@ -70,7 +70,10 @@ The JS equivalent of the setup step is `[{ "name": "install", "commands": ["npm 
 with several keys the run uses the one equal to the main checkout's directory name. A workspaces
 monorepo is still one entry: put the root scripts that cover every package in
 `lint`/`typecheck`/`test`, give a per-package setup step its own `cwd` under `lanes`, and scope a
-one-package check with an `extraLanes` entry and its `when` globs. Every field is in [`config-schema.md`](config-schema.md).
+one-package check with an `extraLanes` entry and its `when` globs. A repo with a frontend in a
+subdirectory and no root scripts is one entry too: onboard drafts its checks
+([below](#a-frontend-in-a-subdirectory)), and each directory needs its own install step, such as
+`{ "name": "install-frontend", "cwd": "frontend", "commands": ["npm ci"] }`. Every field is in [`config-schema.md`](config-schema.md).
 
 Three monorepo traps:
 
@@ -85,6 +88,25 @@ Three monorepo traps:
 
 The run does not lint the config at startup, so after editing it by hand run
 `/second-shift:doctor`.
+
+### A frontend in a subdirectory
+
+Onboard reads the `package.json` of each immediate subdirectory when the root has none, or when the
+root one declares no `workspaces` and has no `lint`, `typecheck`, `test`, `build` or `format`
+script. Otherwise it reads the root one alone. It skips a hidden directory, one that git ignores,
+and one with a test-only name such as `e2e/`. The topology line on the review screen names each
+`package.json` that it did not read, except the hidden and ignored ones.
+
+The directory's own lockfile picks the package manager, npm when it has none. Every command runs
+from the repo root: `npm --prefix frontend run test`, `yarn --cwd web test`, `pnpm -C ui test`. When
+a yarn or pnpm directory pins `packageManager`, the provenance names the pin, because Corepack picks
+the version at the repo root and not in the directory.
+
+Several directories are joined with `&&` in directory order, after the Maven or Gradle command when
+there is one: `backend/gradlew -p backend test && npm --prefix frontend run test`. A root Makefile
+target keeps its check when no Maven or Gradle command fills it, and the provenance names the
+script left out. When onboard finds no backend build, the review screen says so: add the backend's
+commands yourself.
 
 ### Java: Maven and Gradle
 
@@ -113,10 +135,11 @@ task) are named in the provenance and never drafted, because they usually need D
 
 When the build sits beside a root `package.json`, as when the frontend is built into the Spring Boot
 jar, each check runs the JVM command first and then the `package.json` script, joined with `&&`.
-When the build already runs the npm tests in its own test phase (frontend-maven-plugin bound to
+When a root build already runs the npm tests in its own test phase (frontend-maven-plugin bound to
 `test`, or a node-gradle test task, such as `npm_run_test` or an `NpmTask`, hooked to the `test`
 task on one line), the npm test is left out so the frontend tests run once, and the provenance says
-so. In any other case the npm test stays. A config whose checks run no Maven or Gradle command on a
+so. That holds for a subdirectory's npm test too, when only one subdirectory has a `test` script. In
+any other case the npm test stays. A config whose checks run no Maven or Gradle command on a
 repo that tracks a build file gets a warning from the grill, in onboard and in doctor; when a check
 runs `make` or a script instead, the grill reports it as not evaluated.
 

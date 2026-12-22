@@ -303,6 +303,143 @@ expect "api/ui pair: maven stack" "$OUT" '.stacks[0].buildTool' maven
 expect "api/ui pair: test"        "$OUT" '.commands.test.value' "./mvnw -B -ntp test"
 expect "api/ui pair: ui candidate" "$OUT" '.topology.siblingCandidates[0]' "../invoices-ui"
 
+# A frontend in a subdirectory. Each repo sits alone in its own dir, so the sibling scan sees no other.
+SD="$TMP/subdir"
+STACK_LIST='.stacks | map("\(.kind) \(.dir) \(.buildTool)") | join(",")'
+subrepo() { # $1 name → makes $SD/<name>/<name> and sets R
+  R="$SD/$1/$1"; mkdir -p "$R"; mkrepo "$R" "git@github.com:acme/$1.git" main
+}
+scripts() { # $1 dir under $R, $2 scripts object, $3 other fields → writes its package.json
+  mkdir -p "$R/$1"; jq -n --argjson s "$2" --argjson o "${3:-"{}"}" '{scripts: $s} + $o' > "$R/$1/package.json"
+}
+
+# Gradle backend/ beside npm frontend/
+subrepo clinic; mkdir -p "$R/backend"
+cp "$FIX/build-plain.gradle" "$R/backend/build.gradle"; touch "$R/backend/gradlew"
+scripts frontend '{"test":"vitest run","lint":"eslint ."}'; touch "$R/frontend/package-lock.json"
+OUT="$("$DETECT" "$R")"
+expect "gradle + npm: test composed" "$OUT" '.commands.test.value' "backend/gradlew -p backend test && npm --prefix frontend run test"
+expect "gradle + npm: test source"   "$OUT" '.commands.test.source' "backend/build.gradle test task (wrapper backend/gradlew) + frontend/package.json scripts.test"
+expect "gradle + npm: lint is the frontend alone" "$OUT" '.commands.lint.value' "npm --prefix frontend run lint"
+expect "gradle + npm: stacks"        "$OUT" "$STACK_LIST" "jvm backend gradle,js frontend npm"
+expect "gradle + npm: packageManager" "$OUT" '.packageManager | "\(.value) \(.source)"' "npm frontend/package-lock.json"
+expect "gradle + npm: monorepo"      "$OUT" '.topology.value' monorepo
+expect "gradle + npm: topology source" "$OUT" '.topology.source' "backend/build.gradle + frontend/package.json"
+rm "$R/frontend/package-lock.json"
+OUT="$("$DETECT" "$R")"
+expect "no lockfile: npm"            "$OUT" '.packageManager | "\(.value) \(.source)"' "npm frontend/package.json (no lockfile)"
+expect "no lockfile: stacks"         "$OUT" "$STACK_LIST" "jvm backend gradle,js frontend npm"
+mkdir -p "$SD/clinic/clinic-api"; cp -R "$R/." "$SD/clinic/clinic-api"; mkdir -p "$SD/clinic/clinic-ui/.git"
+OUT="$("$DETECT" "$SD/clinic/clinic-api")"
+expect "sibling checkout wins over the subdirectory frontend" "$OUT" '.topology.value' "be-fe-pair-candidate"
+expect "sibling checkout: the frontend is still drafted" "$OUT" '.commands.lint.value' "npm --prefix frontend run lint"
+
+# Maven server/ beside yarn web/, with scripts that rewrite files
+subrepo depot; mkdir -p "$R/server"; cp "$FIX/pom-plain.xml" "$R/server/pom.xml"; touch "$R/server/mvnw"
+scripts web '{"test":"jest","lint":"eslint . --fix","lint:check":"eslint .","format":"prettier --write .","format:check":"prettier --check ."}'
+touch "$R/web/yarn.lock"
+OUT="$("$DETECT" "$R")"
+expect "maven + yarn: test composed" "$OUT" '.commands.test.value' "server/mvnw -f server/pom.xml -B -ntp test && yarn --cwd web test"
+expect "maven + yarn: lint:check"    "$OUT" '.commands.lint | "\(.value) \(.source)"' "yarn --cwd web lint:check web/package.json scripts.lint:check (scripts.lint runs --fix)"
+expect "maven + yarn: format:check"  "$OUT" '.commands.format | "\(.value) \(.source)"' "yarn --cwd web format:check web/package.json scripts.format:check (scripts.format runs --write)"
+expect "maven + yarn: packageManager" "$OUT" '.packageManager | "\(.value) \(.source)"' "yarn web/yarn.lock"
+scripts web '{"lint":"eslint . --fix","format":"prettier --write ."}'
+OUT="$("$DETECT" "$R")"
+expect "subdirectory --fix is flagged"   "$OUT" '.commands.lint.source' "web/package.json scripts.lint — it runs --fix; give lint a non-mutating command"
+expect "subdirectory --write is flagged" "$OUT" '.commands.format.source' "web/package.json scripts.format — it runs --write; give format a non-mutating command"
+
+# A pnpm ui/ with no JVM build
+subrepo studio; scripts ui '{"lint":"eslint ."}'; touch "$R/ui/pnpm-lock.yaml"
+OUT="$("$DETECT" "$R")"
+expect "pnpm ui/: lint"   "$OUT" '.commands.lint.value' "pnpm -C ui lint"
+expect "pnpm ui/: stacks" "$OUT" "$STACK_LIST" "js ui pnpm"
+expect "pnpm ui/: topology source" "$OUT" '.topology.source' "ui/package.json"
+scripts ui '{"lint":"eslint ."}' '{"packageManager":"pnpm@9.12.3"}'
+OUT="$("$DETECT" "$R")"
+expect "pnpm pin in the source" "$OUT" '.commands.lint.source | test("pins pnpm@9.12.3: Corepack picks the version at the repo root")' true
+rm "$R/ui/pnpm-lock.yaml"; touch "$R/ui/yarn.lock"
+scripts ui '{"lint":"eslint . --fix"}' '{"packageManager":"yarn@4.10.3"}'
+OUT="$("$DETECT" "$R")"
+expect "yarn pin in the source, beside the --fix flag" "$OUT" '.commands.lint.source | test("it runs --fix.*pins yarn@4.10.3: Corepack picks the version at the repo root")' true
+printf 'not json' > "$R/ui/package.json"
+OUT="$("$DETECT" "$R")"
+expect "unparsable manifest: no command, still read" "$OUT" '"\(.commands.lint.value) \(.stacks | length) \(.topology.value)"' "null 1 monorepo"
+
+# The root package.json decides whether the subdirectories are read
+subrepo hub; scripts frontend '{"lint":"eslint .","test":"vitest run"}'
+scripts . '{"lint":"eslint ."}'
+OUT="$("$DETECT" "$R")"
+expect "root with a read script: root alone" "$OUT" '"\(.commands.lint.value) \(.commands.test.value) \(.stacks | length) \(.topology.value)"' "npm run lint null 0 standalone"
+expect "root with a read script: the other is named" "$OUT" '.topology.source | test("not read, because the root package.json is read alone: frontend/package.json")' true
+scripts . '{"prepare":"husky"}' '{"workspaces":["frontend"]}'
+OUT="$("$DETECT" "$R")"
+expect "root with workspaces: root alone" "$OUT" '"\(.commands.lint.value) \(.stacks | length) \(.topology.value)"' "null 0 monorepo"
+expect "root with workspaces: the other is named" "$OUT" '.topology.source | test("not read, because the root package.json is read alone: frontend/package.json")' true
+scripts . '{"prepare":"husky","test":"echo \"Error: no test specified\" && exit 1"}'; touch "$R/yarn.lock"
+OUT="$("$DETECT" "$R")"
+expect "root with neither: frontend drafted" "$OUT" '.commands.test.value' "npm --prefix frontend run test"
+expect "root with neither: monorepo"         "$OUT" '.topology.value' monorepo
+expect "root with neither: packageManager stays the root's" "$OUT" '.packageManager | "\(.value) \(.source)"' "yarn yarn.lock"
+scripts . '{"prepare":"husky"}' '{"workspaces":[]}'
+OUT="$("$DETECT" "$R")"
+expect "root with an empty workspaces list: frontend drafted" "$OUT" '.commands.test.value' "npm --prefix frontend run test"
+
+# Several manifests, and the directories that do not count
+subrepo suite; scripts admin '{"test":"jest"}'; scripts web '{"test":"vitest run"}'; touch "$R/web/yarn.lock"
+scripts dist '{"test":"x"}'; scripts .cache '{"test":"x"}'; scripts e2e '{"test":"playwright test"}'; printf 'dist/\n' > "$R/.gitignore"
+OUT="$("$DETECT" "$R")"
+expect "two manifests: joined in directory order" "$OUT" '.commands.test.value' "npm --prefix admin run test && yarn --cwd web test"
+expect "two manifests: stacks"         "$OUT" "$STACK_LIST" "js admin npm,js web yarn"
+expect "two manifests: packageManager" "$OUT" '.packageManager | "\(.value) \(.source)"' "npm admin/package.json (no lockfile)"
+expect "two manifests: e2e/ is named, the others are not" "$OUT" '.topology.source' "admin/package.json + web/package.json; not read, because the directory name is test-only: e2e/package.json"
+
+# A root Makefile
+subrepo kiosk; scripts frontend '{"test":"vitest run","lint":"eslint ."}'; printf 'test:\n\tpytest\n' > "$R/Makefile"
+OUT="$("$DETECT" "$R")"
+expect "Makefile: its target keeps the check" "$OUT" '.commands.test.value' "make test"
+expect "Makefile: the script left out is named" "$OUT" '.commands.test.source' "Makefile target test; not drafted, because the Makefile target runs instead: frontend/package.json scripts.test"
+expect "Makefile: a check with no target"  "$OUT" '.commands.lint | "\(.value) \(.source)"' "npm --prefix frontend run lint frontend/package.json scripts.lint"
+expect "Makefile: packageManager"          "$OUT" '.packageManager | "\(.value) \(.source)"' "make Makefile"
+mkdir "$R/backend"; cp "$FIX/build-plain.gradle" "$R/backend/build.gradle"; touch "$R/backend/gradlew"
+OUT="$("$DETECT" "$R")"
+expect "Makefile + JVM: the script joins the JVM command" "$OUT" '.commands.test.value' "backend/gradlew -p backend test && npm --prefix frontend run test"
+expect "Makefile + JVM: the target is named" "$OUT" '.commands.test.source | test("Makefile target test exists, not drafted: the JVM command runs instead")' true
+
+# A root pom that already runs the npm tests
+subrepo portal; cp "$FIX/pom-frontend-test-phase.xml" "$R/pom.xml"; touch "$R/mvnw"
+scripts frontend '{"test":"vitest run","lint":"eslint ."}'; scripts admin '{"lint":"eslint ."}'
+OUT="$("$DETECT" "$R")"
+expect "npm in the pom's test phase, one test script: left out" "$OUT" '.commands.test.value' "./mvnw -B -ntp test"
+expect "npm in the pom's test phase, one test script: source"   "$OUT" '.commands.test.source | test("frontend/package.json scripts.test left out: pom.xml binds frontend-maven-plugin to the test phase")' true
+expect "npm in the pom's test phase: lint stays" "$OUT" '.commands.lint.value' "npm --prefix admin run lint && npm --prefix frontend run lint"
+scripts admin '{"test":"jest"}'
+OUT="$("$DETECT" "$R")"
+expect "npm in the pom's test phase, two test scripts: both stay" "$OUT" '.commands.test.value' "./mvnw -B -ntp test && npm --prefix admin run test && npm --prefix frontend run test"
+
+# A directory name that needs quoting reaches the package manager as one argument
+subrepo atlas; scripts "my app" '{"lint":"eslint ."}'
+printf '#!/bin/sh\nprintf "[%%s]" "$@"\n' > "$STUBS/npm"; chmod +x "$STUBS/npm"
+OUT="$("$DETECT" "$R")"
+GOT="$(PATH="$STUBS:$PATH" bash -c "$(jq -r '.commands.lint.value // "echo null"' <<< "$OUT")")"
+check "quoted directory name (got '$GOT')" "$([[ "$GOT" == "[--prefix][my app][run][lint]" ]] && echo 0 || echo 1)"
+expect "quoted directory name: stacks keeps it plain" "$OUT" '.stacks[0].dir' "my app"
+subrepo harbor; mkdir -p "$R/my api" "$R/my server"
+cp "$FIX/build-plain.gradle" "$R/my api/build.gradle"; cp "$FIX/pom-plain.xml" "$R/my server/pom.xml"
+cp "$STUBS/npm" "$R/my api/gradlew"; cp "$STUBS/npm" "$R/my server/mvnw"
+scripts "my app" '{"test":"vitest run","typecheck":"tsc","build":"vite build"}'
+quoted_run() { # $1 lane → what the wrappers and npm receive when a shell runs its command at the repo root
+  (cd "$R" && PATH="$STUBS:$PATH" bash -c "$(jq -r --arg l "$1" '.commands[$l].value // "echo null"' <<< "$OUT")" 2>&1) || true
+}
+OUT="$("$DETECT" "$R")"
+GOT="$(quoted_run test)"
+check "quoted JVM directory names: test (got '$GOT')" "$([[ "$GOT" == "[-p][my api][test][-f][my server/pom.xml][-B][-ntp][test][--prefix][my app][run][test]" ]] && echo 0 || echo 1)"
+GOT="$(quoted_run typecheck)"
+check "quoted JVM directory names: typecheck (got '$GOT')" "$([[ "$GOT" == "[-p][my api][compileJava][compileTestJava][-f][my server/pom.xml][-B][-ntp][test-compile][--prefix][my app][run][typecheck]" ]] && echo 0 || echo 1)"
+GOT="$(quoted_run build)"
+check "quoted JVM directory names: build (got '$GOT')" "$([[ "$GOT" == "[-p][my api][assemble][-f][my server/pom.xml][-B][-ntp][-DskipTests][package][--prefix][my app][run][build]" ]] && echo 0 || echo 1)"
+expect "quoted JVM directory names: stacks keeps them plain" "$OUT" "$STACK_LIST" "jvm my api gradle,jvm my server maven,js my app npm"
+expect "quoted JVM directory names: the source keeps them plain" "$OUT" '.commands.test.source' "my api/build.gradle test task (wrapper my api/gradlew) + my server/pom.xml test lifecycle (wrapper my server/mvnw) + my app/package.json scripts.test"
+
 # A JS-only repo carries no stacks entry
 expect "JS-only repo: no stacks" "$OUT2" '.stacks | length' 0
 
