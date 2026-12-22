@@ -204,11 +204,14 @@ review.
    under a runner of format `exit`, each named `file::case` under a reporting runner. Only
    the scheduler makes it. A lane run makes it before its review and reports it in the run block
    of the PR body. Do not run it: a session that runs tests in a worktree it controls does not
-   give that proof. A PR built through `/dev-pipeline:build` took the `--handoff` path. On that
-   path, the latest lane comment on the ticket is a `build-handoff` comment, and the body has no
-   `## second-shift run` block. Nothing ran the check there. Say so in `## Notes` as
-   `fails without the change: not run on the handoff path`. It is a line in `## Notes`, never a
-   finding.
+   give that proof. Test whether the body has the run block. The filter prints only `true` or
+   `false`:
+   `gh pr view <pr> --json body --jq '.body | test("(^|\n)## second-shift run\\b")'`.
+   On `false`, no result of the check exists. A PR built through `/dev-pipeline:build` has no run
+   block, under every tracker, and a lane run that was killed before its end leaves none either.
+   Write in `## Notes`:
+   `fails without the change: no result — the PR body has no run block, as on the handoff path`.
+   It is a line in `## Notes`, never a finding.
 6. **Check the rows that turn into findings.** No row gets a score. These rules read the record
    after the code review.
 

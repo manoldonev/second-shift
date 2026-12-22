@@ -686,7 +686,7 @@ sub_run "" '{"lanes": [{"name": "a", "cwd": "app", "commands": ["npm --prefix fr
   "extraLanes": [{"name": "d", "commands": ["npm --prefix frontend run test"]}]}'
 expect_t5 "t5 sub: only the lane with its own cwd keeps the present result" \
   "T5.watcher.app.extraLanes.0.0.frontend.test T5.watcher.app.lanes.1.0.frontend.test T5.watcher.app.lanes.2.0.frontend.test" T5.app.lanes.0.0
-expect_noteval "t5 sub: that lane keeps the present text" T5.app.lanes.0.0 "is not a manifest script — ambiguous"
+expect_noteval "t5 sub: the note of that lane names its directory" T5.app.lanes.0.0 "runs in app, the cwd of its lane"
 
 # Beside a root script: the root finding is the present one to the letter.
 ROOT_W='commands.app.test is "yarn test && npm --prefix frontend run test", which resolves to package.json scripts.test = "vitest" — a watch-mode command that never exits.'
@@ -705,11 +705,89 @@ expect_unread() { # $1 command, $2 the T5 finding ids, $3 the parts the note quo
   expect_noteval "t5 sub: \`$1\` quotes each unread part" T5.app.test "was not checked: $3 —"
 }
 expect_unread "./mvnw -B -ntp test && npm --prefix frontend run test" "$SUB_W" '"./mvnw -B -ntp test"'
-expect_unread "npm --prefix frontend run test && ./mvnw test && yarn test" "$SUB_W" '"./mvnw test", "yarn test"'
+expect_unread "npm --prefix frontend run test && ./mvnw test && yarn test" "$SUB_W T5.watcher.app.test.test" '"./mvnw test"'
 expect_unread "make a && npm --prefix frontend run once && yarn --cwd web --silent test" "" '"make a", "yarn --cwd web --silent test"'
 expect_unread "yarn nope && npm --prefix frontend run test" "$SUB_W" '"yarn nope"'
 sub_run "yarn once && npm --prefix frontend run once"
 expect_t5 "t5 sub: with every part read there is no note" "" ""
+
+# --- trigger 5 at the root: what a call can run beside a script of the root package.json ------
+sub_scripts . '{"test": "vitest", "once": "vitest run", "lint": "eslint ."}'
+while IFS='|' read -r reason c; do
+  sub_run "$c"
+  expect_t5 "t5 root: \`$c\` gives a note and no finding" "" T5.app.test
+  expect_noteval "t5 root: \`$c\` says why" T5.app.test "\"$c\" $reason"
+done <<'EOF'
+names no script of package.json — `yarn run` also runs an installed binary|yarn run eslint .
+names no script of package.json — `yarn run` also runs an installed binary|yarn run eslint . --max-warnings 0
+names no script of package.json — `bun run` also runs an installed binary|bun run eslint .
+holds the option "--silent" before any `--`|yarn run --silent eslint
+holds the option "-s" before any `--`|npm run -s test
+holds the option "--workspace" before any `--`|npm run build --workspace web
+holds the option "--if-present" before any `--`|pnpm run --if-present nope
+holds the option "-s" before any `--`|npm run -s test | tee log
+names its script with a character that the shell or npm can expand|npm run $NAME
+names its script with a character that the shell or pnpm can expand|pnpm run /^build:/
+names no script of package.json — `yarn run` also runs an installed binary|yarn run eslint . | tee log
+EOF
+sub_scripts . '{"test": "vitest", "once": "vitest run"}'
+sub_run "npm run lint --workspace web"
+expect_t5 "t5 root: a script of a workspace is a note" "" T5.app.test
+sub_scripts . '{"test": "vitest", "once": "vitest run", "lint": "eslint ."}'
+for c in "npm run eslint" "pnpm run eslint" "npm run eslint -- --fix" "npm run eslint | tee log"; do
+  sub_run "$c"
+  expect_t5 "t5 root: \`$c\` is a missing script" T5.missing-script.app.test ""
+  expect_finding "t5 root: \`$c\` keeps the present text" T5.missing-script.app.test "commands.app.test is \"$c\", but package.json has no scripts.eslint."
+done
+sub_run "npm run test --workspace web"
+expect_t5 "t5 root: a script that is there keeps its finding beside an option" T5.watcher.app.test ""
+
+# A lane that runs in another directory.
+sub_scripts web '{"check": "tsc", "test": "vitest run"}'
+sub_run "" '{"lanes": [{"name": "a", "cwd": "web", "commands": ["npm run check", "npm run test", "npm run test && npm run check"]},
+  {"name": "b", "cwd": "./", "commands": ["npm run test"]}]}'
+expect_t5 "t5 root: a lane with another cwd gives notes only, and ./ is the root" T5.watcher.app.lanes.1.0 \
+  "T5.app.lanes.0.0 T5.app.lanes.0.1 T5.app.lanes.0.2"
+expect_noteval "t5 root: the note says where the command runs and what is read" T5.app.lanes.0.0 \
+  '"npm run check" runs in web, the cwd of its lane — only the root package.json is read'
+
+# Every part of a chain.
+expect_unread "./mvnw test && npm run test" T5.watcher.app.test.test '"./mvnw test"'
+expect_finding "t5 chain: a later finding quotes its part and names the root manifest" T5.watcher.app.test.test \
+  'commands.app.test runs "npm run test", which resolves to the root package.json scripts.test = "vitest"' "never exits"
+sub_run "npm run lint && npm run test"
+expect_t5 "t5 chain: a watcher in the last part" T5.watcher.app.test.test ""
+sub_run "npm run lint&&npm run test"
+expect_t5 "t5 chain: the same with no spaces" T5.watcher.app.test.test ""
+sub_run "npm run lint && npm run nope"
+expect_t5 "t5 chain: a missing script in the last part" T5.missing-script.app.test.nope ""
+expect_finding "t5 chain: the missing script is named" T5.missing-script.app.test.nope \
+  'commands.app.test runs "npm run nope", but the root package.json has no scripts.nope.'
+sub_run "npm run test && npm run nope && pnpm run gone"
+expect_t5 "t5 chain: the first part keeps the present id" \
+  "T5.missing-script.app.test.gone T5.missing-script.app.test.nope T5.watcher.app.test" ""
+expect_finding "t5 chain: the first part keeps the present text" T5.watcher.app.test \
+  'commands.app.test is "npm run test && npm run nope && pnpm run gone", which resolves to package.json scripts.test = "vitest"'
+for c in "npm run test && yarn test" "npm run nope && npm run once && pnpm run nope"; do
+  sub_run "$c"
+  check "t5 chain: \`$c\` gives one finding for one script (got: $(t5_ids findings))" \
+    "$(jq -e '[.findings[].id | select(startswith("T5."))] | length == 1' <<< "$OUT" >/dev/null; echo $?)"
+done
+sub_run "npm run once && yarn run eslint . && npm run -s lint && make a"
+expect_t5 "t5 chain: the calls that are only noted share one note" "" T5.app.test
+expect_noteval "t5 chain: that note quotes them" T5.app.test 'was not checked: "yarn run eslint .", "npm run -s lint", "make a" —'
+expect_noteval "t5 chain: that note says why for yarn run" T5.app.test "\"yarn run eslint .\" names no script of package.json — \`yarn run\` also runs an installed binary"
+expect_noteval "t5 chain: that note says why for an option" T5.app.test '"npm run -s lint" holds the option "-s"'
+# shellcheck disable=SC2016  # the command holds the literal $NAME
+expect_unread 'npm run lint && npm run $NAME' "" '"npm run $NAME"'
+sub_run "npm run test; npm run nope"
+expect_t5 "t5 chain: a command that is not split keeps the present result" T5.missing-script.app.test ""
+rm "$SUB/package.json"
+sub_run "./mvnw test && npm run test"
+expect_t5 "t5 chain: with no root package.json there is only the present note" "" T5.app
+expect_noteval "t5 chain: that note keeps its text" T5.app "$PRESENT_NOTE"
+sub_run "" '{"lanes": [{"name": "a", "cwd": "web", "commands": ["npm run check"]}]}'
+expect_t5 "t5 root: nor for a lane with another cwd" "" T5.app
 
 # --- trigger 8: a command that holds another version than the directory pins -----------------
 SUB="$(mkrepo t8 README.md)"

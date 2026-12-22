@@ -570,6 +570,105 @@ run_runner "$RG"
   && ok "git root: ignored copies and deleted tracked suites are not discovered; untracked suites are" \
   || { fail "git root: discovery did not honor the work tree (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
 
+# ---------------------------------------------------------------------------------------
+# SELFTEST_BASH and SELFTEST_CHANGED_FROM, through this repo's own configured test command, so a
+# config that loses either one reds here. The fixture's `main` is its first commit.
+# ---------------------------------------------------------------------------------------
+RCH="$BASE/changed"; mkdir -p "$RCH/tools"
+fixture_commit() {
+  git -C "$RCH" add -A
+  git -C "$RCH" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -q -m "$1"
+}
+git -C "$RCH" init -q
+for s in install-topology committed edited same; do
+  make_suite "$RCH" "tools/$s-selftest.sh" 0 "echo old-$s-ran"
+  printf 'tools/%s-selftest.sh\t99\t2026-12-22\n' "$s"
+done > "$BASE/changed.rows"
+{ printf '# threshold-seconds\t9\n'; cat "$BASE/changed.rows"; printf 'tools/untracked-selftest.sh\t99\t2026-12-22\n'; } \
+  > "$RCH/tools/selftest-suite-timings.tsv"
+make_suite "$RCH" "fast-selftest.sh" 0 'echo fast-ran'
+fixture_commit base
+git -C "$RCH" update-ref refs/remotes/origin/main HEAD
+make_suite "$RCH" "tools/install-topology-selftest.sh" 0 'echo new-install-topology-ran'
+make_suite "$RCH" "tools/committed-selftest.sh" 0 'echo new-committed-ran'
+fixture_commit change
+make_suite "$RCH" "tools/edited-selftest.sh" 0 'echo new-edited-ran'
+make_suite "$RCH" "tools/untracked-selftest.sh" 0 'echo new-untracked-ran'
+
+CONFIGURED="$(jq -r '.commands["second-shift"].test' "$HERE/../.claude/second-shift.config.json")"
+run_configured() {
+  OUT="$BASE/out.configured.$RANDOM"
+  ( cd "$HERE/.." && env -u TMPDIR -u SELFTEST_JOBS bash -c "$CONFIGURED --root '$RCH'" ) > "$OUT" 2>&1
+  RC=$?
+}
+
+run_configured
+[[ "$RC" -eq 0 ]] && grep -q '^\[run-selftests\] 6 discovered, 2 excluded, 4 to run' "$OUT" \
+  && grep -q '^fast-ran' "$OUT" && grep -q '^new-committed-ran' "$OUT" \
+  && grep -q '^new-edited-ran' "$OUT" && grep -q '^new-untracked-ran' "$OUT" \
+  && ok "configured command: a slow suite that changed runs, committed or not" \
+  || { fail "configured command: a changed slow suite did not run (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
+! grep -q 'same-ran' "$OUT" && grep -q 'deferred: tools/same-selftest.sh' "$OUT" \
+  && ok "configured command: a slow suite that did not change stays deferred" \
+  || { fail "configured command: an unchanged slow suite was not deferred"; sed 's/^/    | /' "$OUT"; }
+! grep -q 'install-topology-ran' "$OUT" && ! grep -q 'runs here: tools/install-topology' "$OUT" \
+  && ok "configured command: --exclude wins over a change" \
+  || { fail "configured command: the excluded suite ran or was announced"; sed 's/^/    | /' "$OUT"; }
+grep -q '^\[run-selftests\] suites run under /bin/bash, bash [0-9]' "$OUT" \
+  && ok "configured command: the version of the suites' bash is printed" \
+  || { fail "configured command: no bash version line"; sed 's/^/    | /' "$OUT"; }
+
+# shellcheck disable=SC2016  # the fixture suite expands it
+make_suite "$RCH" "tools/edited-selftest.sh" 0 '[ "${BASH_VERSINFO[0]}" -ge 4 ] || exit 1'
+if [[ "$(/bin/bash -c 'echo "${BASH_VERSINFO[0]}"')" -eq 3 ]]; then
+  run_configured
+  [[ "$RC" -eq 1 ]] && grep -q 'tools/edited-selftest\.sh (rc=1)' "$OUT" && grep -q '4 run, 1 failed' "$OUT" \
+    && ok "configured command: a changed slow suite that fails under bash 3.2 only reds the sweep" \
+    || { fail "configured command: a bash 3.2 failure did not red (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
+else
+  echo "  not run: the bash 3.2 case — /bin/bash is not 3.x here"
+fi
+
+# Any bash, through a stub that logs each start: the suite, a nested `bash` and an `env bash` script.
+STUB="$BASE/stub/bash"; mkdir -p "$BASE/stub"
+printf '#!/bin/sh\necho "$*" >> "%s"\nexec /bin/bash "$@"\n' "$BASE/stub.log" > "$STUB"; chmod +x "$STUB"
+RB="$BASE/bashpath"; mkdir -p "$RB"
+printf '#!/usr/bin/env bash\necho helper-ran\n' > "$RB/helper"; chmod +x "$RB/helper"
+# shellcheck disable=SC2016  # the fixture suite expands it
+make_suite "$RB" "one-selftest.sh" 0 'bash -c "echo nested-ran"' './helper' \
+  'echo "seams: ${SELFTEST_BASH-unset} ${SELFTEST_CHANGED_FROM-unset}"'
+git -C "$RB" init -q
+git -C "$RB" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false \
+  -c core.hooksPath=/dev/null commit -q --allow-empty -m fixture
+SELFTEST_BASH="$STUB" SELFTEST_CHANGED_FROM=HEAD run_runner "$RB"
+[[ "$RC" -eq 0 ]] && grep -qx 'one-selftest.sh' "$BASE/stub.log" \
+  && grep -qx -- '-c echo nested-ran' "$BASE/stub.log" && grep -q 'helper$' "$BASE/stub.log" \
+  && ok "SELFTEST_BASH: the suite, a nested bash and an env bash script all start it" \
+  || { fail "SELFTEST_BASH: a bash call went past it (rc=$RC)"; sed 's/^/    | /' "$BASE/stub.log" "$OUT"; }
+grep -qx 'seams: unset unset' "$OUT" \
+  && ok "SELFTEST_BASH and SELFTEST_CHANGED_FROM do not reach a suite" \
+  || { fail "a suite inherited SELFTEST_BASH or SELFTEST_CHANGED_FROM"; sed 's/^/    | /' "$OUT"; }
+
+for bad in bash "$BASE/no-such-bash" "$BASE" "$(command -v cat)"; do
+  SELFTEST_BASH="$bad" run_runner "$RB"
+  [[ "$RC" -eq 2 ]] && grep -q 'SELFTEST_BASH' "$OUT" \
+    && ok "SELFTEST_BASH=$(basename "$bad") is a usage error" \
+    || { fail "SELFTEST_BASH=$bad was accepted (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
+done
+SELFTEST_CHANGED_FROM=no-such-ref run_runner "$RB"
+[[ "$RC" -eq 2 ]] && grep -q "cannot compare .*'no-such-ref'" "$OUT" \
+  && ok "SELFTEST_CHANGED_FROM: a ref that git cannot read is a usage error" \
+  || { fail "SELFTEST_CHANGED_FROM: an unreadable ref was accepted (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
+SELFTEST_CHANGED_FROM=no-such-ref run_runner "$RB" --full
+[[ "$RC" -eq 0 ]] && ok "SELFTEST_CHANGED_FROM: --full leaves it unread" \
+  || { fail "SELFTEST_CHANGED_FROM: --full read it (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
+rm "$RCH/tools/committed-selftest.sh"
+SELFTEST_CHANGED_FROM=origin/main run_runner "$RCH"
+[[ "$RC" -eq 2 ]] && grep -q "row 'tools/committed-selftest.sh' matches no discovered suite" "$OUT" \
+  && ok "SELFTEST_CHANGED_FROM: the row of a deleted suite is still stale" \
+  || { fail "SELFTEST_CHANGED_FROM: a deleted suite hid its stale row (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
+
 echo
 if [[ "$FAILS" -eq 0 ]]; then
   echo "run-selftests-selftest: PASS"

@@ -1366,7 +1366,7 @@ expectations_changed() { # expectations_changed <name-status> -> each modified e
   # an oracle edited with the code it pins stays green in CI: the old expectation is what the review traces to an AC or a record row
   local f removed n listed=0
   while IFS= read -r f; do
-    removed="$(git -C "$WT" diff "$FIRST"..HEAD -- "$f" 2>/dev/null | awk '/^@@/ { h=1; next } h && /^-/')"
+    removed="$(git -C "$WT" --literal-pathspecs diff "$FIRST"..HEAD -- "$f" 2>/dev/null | awk '/^@@/ { h=1; next } h && /^-/')"
     [ -n "$removed" ] || continue   # an additive change moved no expectation
     listed=1; n="$(grep -c '' <<<"$removed")"
     echo "$f"; head -n 20 <<<"$removed" | sed 's/^/  /'

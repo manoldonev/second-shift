@@ -41,6 +41,7 @@ Provenance legend: `user-delegated` = the operator gave the choice to the agent.
 | D-25 | Docs | `docs/testing.md` names the two variables, the lane's caller row of the slow table, and the limit: a slow suite that the branch did not change stays with CI. | user-delegated | intent |
 | D-26 | Exemption of AC-5 | Exempt. It is only instruction text in a skill that a model reads. The operator gave wording-only exemptions to the agent for this batch: "Delegate wording-only skips". | user-delegated | intent |
 | D-27 | Order with other work | The build starts after #1603 and #1302 are merged. #1585 may still be open: its PR changes none of the files of this ticket. #1603 and #1302 edit `tools/run-selftests.sh`, `docs/testing.md`, `run.sh` and the review skill. In `run.sh` this build changes one line of `expectations_changed` only. | user-delegated | intent |
+| D-28 | A root call whose script name the shell or the manager can expand, such as `npm run $NAME` or `pnpm run /^build:/` | In a command that T5 splits, it gives a note and no `T5.missing-script` finding, alone or as a part of a chain. A command that T5 does not split keeps its present result. Added in build: the root check now reads later parts, and it would report such a name as a missing script. | user-delegated | intent |
 
 Options weighed:
 
@@ -61,6 +62,7 @@ Options weighed:
 - D-25: (a) the testing doc — it owns the slow table and its callers; (b) no doc change — its caller table is then incomplete. The agent chose (a) because the doc lists each caller.
 - D-26: (a) exempt — honest, and the review reads the text; (b) a selftest that greps the skill — the repo forbids it. The agent chose (a) because of the operator's delegation.
 - D-27: (a) build after the three — no conflict; (b) build now — four shared files conflict. The agent chose (a) because the calling session set that order.
+- D-28: (a) a note in every split command — a lone call and a part of a chain get the same result; (b) a note for later parts only — AC-2 asks for the same check in both places; (c) keep the finding — it is false when the expanded name is a script. The build chose (a) because the subdirectory check already leaves such a name unread.
 
 ## Open Regions
 

@@ -286,6 +286,13 @@ s="$(rsec 'Configured lanes not run')"; [ "$s" = "(none)" ] && grep -qx 'ok: tru
 want="$(printf 'lib/%s.sh\n  paths.txt:1:run: lib/%s.sh\nlib/say"hi".sh\n  paths.txt:3:run: lib/say"hi".sh\nsrc/old dir/y.spec.ts\n  paths.txt:2:see src/old dir/y.spec.ts' "$cafe" "$cafe")"
 s="$(rsec 'Deleted or renamed paths still named at the head')"; [ "$s" = "$want" ] && ok "[I10] a deleted path that is non-ASCII, holds a quote or holds a space is grepped and listed as written" || bad "[I10] deleted paths: $(tr '\n' '|' <<<"$s")"
 
+# I10: a path with glob characters names its own file only, also when it matches another edited test as a pattern
+fixture rp5; for f in 'app/[id]' app/i; do mkdir -p "$d/main/$f" "$FAKE_GH/tree-1/$f"; printf 'expect("%s").toBe(1)\nkeep\n' "$f" > "$d/main/$f/page.test.ts"; echo keep > "$FAKE_GH/tree-1/$f/page.test.ts"; done
+git -C "$d/main" add -A; git -C "$d/main" commit -qm "a dynamic route"; git -C "$d/main" push -q origin main 2>/dev/null
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] run"
+want="$(printf '%s/page.test.ts\n  -expect("%s").toBe(1)\n' 'app/[id]' 'app/[id]' app/i app/i)"
+s="$(rsec 'Existing test or snapshot expectations changed')"; [ "$s" = "$want" ] && ok "[I10] app/[id]/page.test.ts lists its own removed lines, not those of app/i/page.test.ts" || bad "[I10] glob path section: $(tr '\n' '|' <<<"$s")"
+
 # I10: each path the PR deletes or renames away is grepped at the head in full, with a path boundary on both sides,
 # outside the plans dir; only pass 2 is given the hits
 psec() { awk -v h="### Deleted or renamed paths still named at the head" 'index($0, h) == 1 {on=1; next} /^###/{on=0} on && NF' "$(SD)/review-input-$1.md" 2>/dev/null; }

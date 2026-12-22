@@ -174,6 +174,19 @@ A row naming no discovered suite is a hard error; a suite absent from the file i
 | both CI selftest jobs | `--full` | everything |
 | the nightly wholesale lane | `--full` | everything |
 | CLAUDE.md's contributor recipe | `--full` | everything |
+| the lane, through this repo's `commands.test` | `SELFTEST_BASH=/bin/bash SELFTEST_CHANGED_FROM=origin/main`, no `--full` | the fast set, and each slow suite that the branch changed, under `/bin/bash` |
+
+**Two environment variables serve the lane.** `SELFTEST_BASH` is the absolute path of the `bash`
+that runs every suite, and every `bash` that a suite calls by name. On a Mac `/bin/bash` is 3.2, so
+a lane run there covers bash 3.2 also when the PR carries `ci:skip-macos`. Where `/bin/bash` is
+newer, the suites run under that one. `SELFTEST_CHANGED_FROM` is a git ref: a slow suite that
+differs between the merge base with it and the working tree runs in the sweep. `--exclude` wins
+over it, and `--full` leaves it nothing to do. A `SELFTEST_BASH` that is no bash, or a ref that git
+cannot compare with, is exit 2. No suite inherits either variable. They are variables and not
+flags because an older branch's runner ignores a variable and rejects a flag.
+
+The limit: a slow suite that the branch did not change stays with CI, also when the script that it
+tests changed.
 
 **Default-on, with an explicit opt-out, and the direction is load-bearing.** Every sweep of record
 carries `--full` in a **committed** file, where a missing opt-out shows up in the diff. A bounded
