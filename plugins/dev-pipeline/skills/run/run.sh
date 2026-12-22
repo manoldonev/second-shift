@@ -57,7 +57,9 @@
 #                 (tools/changed-lines.sh); verdict bound to the
 #                 review window, unedited, naming the current head, its body backing its own
 #                 verdict line (tools/verdict-check.sh); the bound verdict posted as the
-#                 `second-shift/review` commit status on that head)
+#                 `second-shift/review` commit status on that head). The PR's CI is read, never waited on, before each
+#                 build, before each review session and at an approve: the build gets every failing check with its
+#                 log, the review session their names, and an approve on a failing check starts another round
 #   7 close-out  (run block on the PR at every terminal once one exists; closing comment
 #                 when the run claimed; teardown of a clean worktree on approve; the run's
 #                 scratch dir archived to <state>/scratch.tar and removed at every exit)
@@ -533,10 +535,11 @@ pause_detail() { # pause_detail <the build's pause file> -> the terminal's detai
   fi
 }
 no_progress_detail() { # no_progress_detail <the bound verdict's findings> -> the terminal's detail: the verdict, its open findings, the recovery
-  local open
+  local open none="(none read)" ci=""; [ "$BOUND_VERDICT" != approve ] || none="none, the verdict approves"
+  [ -z "$CI_RED" ] || ci=" Failing CI checks: $(ci_red_names). Re-run a check whose failure this repo's code did not cause."
   open="$(sed -nE 's/^- \[(blocker|note)\] ([BN][0-9]+ .*)$/\2/p' "$1" 2>/dev/null \
     | awk '{ i = index($0, ". "); if (i) $0 = substr($0, 1, i); sub(/[ \t\r]+$/, ""); printf "%s%s", (NR > 1 ? "; " : ""), $0 }' | cut -c1-600)"
-  echo "round $ROUND's build left PR #$PR at $BOUND_SHA, and the verdict at ${BOUND_URL:-(no URL)} reviewed $BOUND_SHA. Open findings: ${open:-(none read)}. Edit the ticket or push a fix, then --resume, or run /dev-pipeline:review $PR to weigh a rebuttal. A review of the same head cannot change the outcome. Worktree and claim left in place"
+  echo "round $ROUND's build left PR #$PR at $BOUND_SHA, and the verdict at ${BOUND_URL:-(no URL)} reviewed $BOUND_SHA. Open findings: ${open:-$none}.$ci Edit the ticket or push a fix, then --resume, or run /dev-pipeline:review $PR to weigh a rebuttal. A review of the same head cannot change the outcome. Worktree and claim left in place"
 }
 frames_rows() { record_text | design_section_of | grep -E '^\| *RS-[0-9]+ *\|' | sed 's/^| *//; s/ *| */|/g; s/ *|$//'; }
 design_declared() { # 0 armed or disarmed with a reason; 1 neither (its forms byte for byte); reads record_text
@@ -1304,7 +1307,7 @@ review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt
 }
 
 # -- the two prompts (rows F15-F20) --
-build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-check-file-or-empty>
+build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-check-file-or-empty>; the CI section comes from CI_RED and CI_LOG
   echo "Implement ticket $ISSUE of this repository. Fetch the ticket text yourself from the tracker (${TRACKER})."
   # the fetch is named, so the build's first command is never composed
   if [ "$TRACKER" = github ]; then echo "Fetch it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
@@ -1410,6 +1413,14 @@ REPLY
   [ -n "$SETUP_RED" ] && { echo; echo "## Setup lanes red before this build"; echo "The scheduler ran the setup lanes in $WT before this build and one failed, so dependencies may be missing. A check that cannot start is skipped: name it in the PR body. The scheduler runs the setup lanes again before its checks at the pushed head. The end of the setup log:"; tail -n 80 "$SETUP_RED"; }
   [ -n "$2" ] && { echo; echo "## Review findings"; cat "$2"; }
   [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. Reproduce it with its command, then fix the cause. If the check itself is wrong, say so in the PR."; cat "$3"; }
+  if [ -n "$CI_RED" ]; then
+    echo; echo "## Failing CI checks"
+    echo "These checks fail in CI on the PR's head, although the same command can pass on this machine. Find the cause of each one and fix it:"; ci_red_list
+    if [ -n "$CI_LOG" ]; then echo "The full logs are in $CI_LOG, each one under its 'RED (CI): <check>' line. A check with no such line has no log here. Search that file when the end of a log, below, does not show the failure."
+    else echo "No log could be downloaded. Work from the check's name and the repo's CI configuration."; fi
+    echo "A check can fail for a cause outside this repo's code, such as a runner that never started. Change no code for such a check, and give the reason in a PR comment whose first line is exactly 'build: reply'. When nothing else is left to fix, push nothing: once a review of this launch has read the head, the run then stops no-progress and names the check."
+    [ -z "$CI_LOG" ] || { echo "The end of each log:"; cat "$(findings_excerpt "$CI_LOG")"; }
+  fi
 }
 review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind draft, or '' with PLAIN_WHY> [<the previous verdict's failed rules, on a re-spawn>]
   echo "You review PR #$1 of this repository at its current head. Your session is separate from the session that built it. The worktree $WT is already checked out at the head $HEAD_SHA, the commit you review: check nothing out. Confirm it with 'git -C $WT rev-parse HEAD'. The review has two passes. Pass 1 and the blind review ran before you, each in its own session, and their findings are below. You run pass 2."
@@ -1587,6 +1598,12 @@ STYLE
     echo; echo "## Your previous verdict did not bind"
     echo "The previous review's draft, joined with the blind review's, does not support its own verdict line. The scheduler rejected it before posting, so the PR carries no comment and no status for it, and spawned you in its place. Review the head yourself. Write a new draft in the grammar above. The rejected draft broke these rules:"
     sed 's/^/- /' "$5"
+  fi
+  if [ -n "$CI" ]; then # empty only in the review replay kit, which reads no CI
+    echo; echo "## CI on the PR"
+    echo "The scheduler read the PR's CI once, just before this session: $CI."
+    [ -z "$CI_RED" ] || { echo "These checks fail:"; ci_red_list; }
+    echo "A CI red is not a finding by itself: the scheduler sends it back to the build. You can use it to find a cause in the diff, and that defect is a finding."
   fi
   echo; echo "## Scheduler input (deleted or skipped tests, deleted or renamed paths still named at the head, changed test or snapshot expectations, config edits, review-policy edits, the build's permission denials, and the untracked files archived after it)"; cat "$2"
 }
@@ -1923,13 +1940,51 @@ pr_conventions() { # pr_conventions <pr> <attempt> -> 0, 1 unmet (reasons in $ST
   fi
   [ ! -s "$out" ]
 }
-ci_status() { # one word for the report, never waited on (row G11)
-  local out; out="$("$GH_READ" pr checks "$PR" --json name,state 2>/dev/null)" || { echo unavailable; return; }
-  out="$(printf '%s' "$out" | jq -c --arg c "$STATUS_CONTEXT" 'map(select(.name != $c))' 2>/dev/null)"   # our own status is the verdict, not CI
-  [ "$(printf '%s' "$out" | jq 'length')" -gt 0 ] || { echo none; return; }
-  printf '%s' "$out" | jq -e 'any(.[]; .state=="FAILURE" or .state=="ERROR")' >/dev/null && { echo red; return; }
-  printf '%s' "$out" | jq -e 'all(.[]; .state=="SUCCESS" or .state=="NEUTRAL" or .state=="SKIPPED")' >/dev/null && { echo green; return; }
-  echo pending
+# CI_RED is the last CI read's failing checks, one 'name<TAB>link' line each. CI_HELD is 1 when that read held back an
+# approve: the next build gets it as it is, since a second read could lose it. No comment on the line itself: the review
+# replay kit copies only bare initializer lines
+CI_RED=""; CI_HELD=0; CI_LOG=""
+ci_read() { # ci_read <pr>: the PR's checks, read once and never waited on (row G11) -> CI, one word, and CI_RED; a failed read is logged and is never red
+  local out err="$STATE/ci-read.err"; CI=unavailable; CI_RED=""
+  if ! out="$("$GH_READ" pr checks "$1" --json name,state,bucket,link 2>"$err")" \
+    || ! out="$(jq -c --arg c "$STATUS_CONTEXT" 'map(select(.name != $c))' <<<"$out" 2>"$err")" || [ -z "$out" ]; then   # our own status is the verdict, not CI
+    say "ci: could not be read, so it does not count as red: $(first_err_line "$(cat "$err")")"; return 0
+  fi
+  # gh's fail bucket also holds TIMED_OUT and ACTION_REQUIRED; a cancelled check has its own bucket
+  CI_RED="$(jq -r '.[] | select(.bucket == "fail") | [.name, .link // ""] | @tsv' <<<"$out")"
+  if [ -n "$CI_RED" ]; then CI=red
+  else CI="$(jq -r 'if length == 0 then "none" elif all(.[]; .state == "SUCCESS" or .state == "NEUTRAL" or .state == "SKIPPED") then "green" else "pending" end' <<<"$out")"; fi
+}
+ci_red_names() { awk -F'\t' '{ printf "%s%s", (NR > 1 ? "; " : ""), $1 }' <<<"$CI_RED"; }
+ci_red_list() { awk -F'\t' '{ print "- " $1 ($2 == "" ? "" : " — " $2) }' <<<"$CI_RED"; }
+ci_before_build() { # ci_before_build <attempt>: the CI read the build's prompt carries -> CI_RED, and CI_LOG, the failing jobs' logs ('' when none could be downloaded)
+  local pr="$PR" prs n name link id repo="" tmp
+  CI_LOG=""
+  if [ "$CI_HELD" -eq 1 ]; then CI_HELD=0
+  else
+    CI_RED=""
+    if [ -z "$pr" ]; then # the first build of a launch; the PR found here is used for this read only, so a stop before the build ends writes no run block
+      prs="$(open_prs)" || { say "ci: not read before the build — the open PRs on $BRANCH could not be listed"; return 0; }
+      n="$(printf '%s\n' "$prs" | grep -c .)"
+      [ "$n" -le 1 ] || say "ci: not read before the build — $n open PRs on $BRANCH"
+      [ "$n" -eq 1 ] || return 0
+      pr="$prs"
+    fi
+    ci_read "$pr"
+  fi
+  [ -n "$CI_RED" ] || return 0
+  say "ci: red — $(ci_red_names); the build gets the failing checks"
+  CI_LOG="${SCRATCH:-$STATE}/ci-$1.log"; tmp="$CI_LOG.job"; : > "$CI_LOG"
+  repo="$(repo_slug)" || repo=""
+  while IFS=$'\t' read -r name link; do
+    [[ "$link" =~ /actions/runs/[0-9]+/job/([0-9]+) ]] || continue; id="${BASH_REMATCH[1]}"
+    # gh 2.97.0 and newer refuse a log's escape sequences without the flag. On an HTTP error gh prints the
+    # response body to stdout, so a failed download's file is dropped, never read as the log
+    if [ -n "$repo" ] && "$GH_READ" api --allow-escape-sequences "repos/$repo/actions/jobs/$id/logs" < /dev/null > "$tmp" 2>"$STATE/ci-log.err" && [ -s "$tmp" ]; then
+      { echo "RED (CI): $name"; cat "$tmp"; echo; } >> "$CI_LOG"   # the marker findings_excerpt splits on
+    else say "ci: no log for $name (job $id): $(first_err_line "$(cat "$STATE/ci-log.err" 2>/dev/null)")"; fi
+  done <<<"$CI_RED"
+  rm -f "$tmp"; [ -s "$CI_LOG" ] || { rm -f "$CI_LOG"; CI_LOG=""; }
 }
 # -- the verdict (rows I1-I5, I7): bound to the review window, unedited, naming the current head; the LAST binding comment wins --
 verdict() { # verdict <start-iso> <end-iso> -> prints approve|needs-work and saves the body; 1 none binds; 2 the tracker could not be read
@@ -2127,7 +2182,7 @@ run_report() { # <terminal slug>: the block's content, between its markers
 }
 write_run_block() { # <terminal slug>; a body that cannot be read is never replaced blind
   local repo body
-  CI="$(ci_status)"; say "ci: $CI (read once for the report; the checks that gate a round ran here)"
+  ci_read "$PR"; say "ci: $CI (read once for the report; the checks that gate a round ran here)"
   repo="$(repo_slug)" || { say "could not read the repo slug; the run block is NOT written"; return 0; }
   if ! body="$("$GH_READ" api "repos/$repo/pulls/$PR" --jq .body 2>/dev/null)"; then
     say "could not read PR #$PR's body; the run block is NOT written (a blind replace would erase the body)"; return 0
@@ -2476,7 +2531,11 @@ spawn() { # spawn <role> <model> <id> <allowlist> <max-turns> <prompt-file> -> r
 }
 FINDINGS=""; RED_LOG=""; NEED_BUILD=1; NEED_CHECKS=1; INPUT=""
 while :; do
-  ROUND=$((ROUND+1)); [ "$ROUND" -le "$MAX_ROUNDS" ] || terminal rounds-spent "$MAX_ROUNDS rounds without an approve (cost \$$(usd "$COST"))"
+  ROUND=$((ROUND+1))
+  if [ "$ROUND" -gt "$MAX_ROUNDS" ]; then
+    [ "$CI_HELD" -eq 0 ] || terminal rounds-spent "round $MAX_ROUNDS of $MAX_ROUNDS approved $BOUND_SHA, but its CI is red: $(ci_red_names) (cost \$$(usd "$COST"))"
+    terminal rounds-spent "$MAX_ROUNDS rounds without an approve (cost \$$(usd "$COST"))"
+  fi
   say "round $ROUND of $MAX_ROUNDS (cost so far \$$(usd "$COST"))"
   review_tries=0; VERDICT=""; REJECTED=""
   while :; do
@@ -2488,6 +2547,7 @@ while :; do
       record_at_first >/dev/null || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL — a build must not be handed an empty record as binding"
       pause_regions >/dev/null || terminal env-worktree "cannot read the Open Regions of the record at $FIRST:$RECORD_REL — a region that cannot be read must not reach the build as no pause-and-ask region"
       setup_before_build "$A"
+      ci_before_build "$A"
       build_prompt "$ROUND" "$FINDINGS" "$RED_LOG" > "$STATE/build-$A.prompt"; SETUP_RED=""
       if [ "$HANDOFF" -eq 1 ]; then # the calling session builds; nothing after this is the scheduler's
         echo "worktree: $WT"; echo "baseline: $FIRST"; echo "prompt: $STATE/build-$A.prompt"
@@ -2585,6 +2645,7 @@ while :; do
       fi
       if [ -z "$miss" ]; then
         servers_check   # here, after pass 1, because the review session is what renders against the servers
+        ci_read "$PR"
         review_prompt "$PR" "$INPUT" "$STATE/pass1-verdict-$RA.md" "$blind" "$REJECTED" > "$STATE/review-$RA.prompt"
         date +%s > "$STATE/review-$RA.start"
         spawn review "$REVIEW_MODEL" "$RA" "$(review_allowlist)" 300 "$STATE/review-$RA.prompt"; rrc=$?
@@ -2632,7 +2693,10 @@ while :; do
   BOUND_SHA="$HEAD_SHA"; BOUND_VERDICT="$VERDICT"; BOUND_URL="$(cut -f3 "$STATE/verdict.tsv" 2>/dev/null)"
   review_status
   minimize_earlier_verdicts
-  [ "$VERDICT" = approve ] && break
+  if [ "$VERDICT" = approve ]; then # a failing CI check holds the approve back: it spends a round, and the next build gets the check
+    ci_read "$PR"; [ -n "$CI_RED" ] || break
+    CI_HELD=1; say "ci: red on the approved head — $(ci_red_names); the run does not end approved"
+  fi
   # row H13: a review that could not render, read the ticket, dispatch its seat or open its frames is the environment's failure, not the
   # build's — no round is spent. The grammar puts the reason on line 3; the same words in ## Notes are prose
   case "$(awk '{ sub(/\r$/, "") } NR == 3 { print; exit }' "$STATE/verdict-body.md")" in
@@ -2643,7 +2707,8 @@ while :; do
   esac
   awk '/^lane vs blind: / { exit } { print }' "$STATE/verdict-body.md" > "$STATE/verdict-findings.md" && FINDINGS="$STATE/verdict-findings.md" || FINDINGS="$STATE/verdict-body.md"
   RED_LOG=""; NEED_BUILD=1
-  over_ceiling && terminal cost-spent "\$$(usd_up "$COST") exceeds the \$$COST_CEIL ceiling"
+  why=""; [ "$CI_HELD" -eq 0 ] || why="; $HEAD_SHA is approved, but its CI is red: $(ci_red_names)"
+  over_ceiling && terminal cost-spent "\$$(usd_up "$COST") exceeds the \$$COST_CEIL ceiling$why"
 done
 
 # ============================ 7. close-out (rows E19, E20) ============================

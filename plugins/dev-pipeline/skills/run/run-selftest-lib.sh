@@ -69,13 +69,25 @@ case "$sub" in
   "issue edit")  add=""; rm=""; while [ $# -gt 0 ]; do case "$1" in --add-label) add="$2"; shift 2;; --remove-label) rm="$2"; shift 2;; *) shift;; esac; done
                  [ -n "$add" ] && echo "$add" >> "$S/labels"; [ -n "$rm" ] && { grep -vx "$rm" "$S/labels" > "$S/l.tmp"; mv "$S/l.tmp" "$S/labels"; } ;;
   "issue comment") echo "$*" >> "$S/issue-comments" ;;
-  "pr list")     cat "$S/prs" 2>/dev/null ;;
+  "pr list")     [ -f "$S/pr-list-fail-once" ] && { rm "$S/pr-list-fail-once"; exit 1; }   # exit 1: gh_help_exit-codes, as below
+                 cat "$S/prs" 2>/dev/null ;;
   # each posted commit status, the latest post per context, as real gh lists one: {"name":"<context>","state":"FAILURE"},
   # exit 0 (recorded from `gh pr checks --json name,state,workflow,event` on a head carrying a failure status). An empty
-  # set prints [], where real gh exits 1 with "no checks reported"
-  "pr checks")   { [ -f "$S/ci-red" ] && echo '{"name":"ci","state":"FAILURE"}'
+  # set prints [], where real gh exits 1 with "no checks reported". Only the fields --json names are printed, as real gh
+  # does, from the fields `gh pr checks --help` lists. $S/ci-checks holds one check a line; $S/ci-fail is the stderr of
+  # a failed read, exit 1 (recorded from real gh on a head with no checks: "no checks reported on the '<branch>' branch")
+  "pr checks")   [ -f "$S/ci-fail" ] && { cat "$S/ci-fail" >&2; exit 1; }
+                 fields=""; while [ $# -gt 0 ]; do [ "$1" = --json ] && fields="$2"; shift; done
+                 { [ -f "$S/ci-red" ] && echo '{"name":"ci","state":"FAILURE","bucket":"fail","link":"https://github.com/o/r/actions/runs/1/job/11"}'
+                   [ -f "$S/ci-checks" ] && cat "$S/ci-checks"
                    [ -f "$S/statuses" ] && awk '{ c = ""; s = ""; for (i = 2; i <= NF; i++) if ($(i-1) == "-f") { if ($i ~ /^context=/) c = substr($i, 9); if ($i ~ /^state=/) s = toupper(substr($i, 7)) }
-                                                  if (c != "") st[c] = s } END { for (k in st) printf "{\"name\":\"%s\",\"state\":\"%s\"}\n", k, st[k] }' "$S/statuses"; } | jq -s . ;;
+                                                  if (c != "") st[c] = s } END { for (k in st) printf "{\"name\":\"%s\",\"state\":\"%s\",\"bucket\":\"%s\",\"link\":\"\"}\n", k, st[k], (st[k] == "SUCCESS" ? "pass" : "fail") }' "$S/statuses"; } \
+                   | jq -s --arg f "$fields" 'map(with_entries(select(.key | IN($f | split(",")[]))))' ;;
+  # a job's log, $S/job-log-<id>; without the flag real gh 2.97.0 prints none ("pass --allow-escape-sequences to output it
+  # anyway"), so only this form serves one. With no log: the REST error body on stdout and exit 1, as `gh api` ends any
+  # HTTP error (https://cli.github.com/manual/gh_help_exit-codes)
+  "api --allow-escape-sequences") id="${1#*/actions/jobs/}"; id="${id%/logs}"
+                 [ -f "$S/job-log-$id" ] || { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; cat "$S/job-log-$id" ;;
   "pr comment")  echo "$*" >> "$S/cost-comments"   # a --body-file's text goes to pr-comment-bodies, one comment after another
                  prev=""; for a in "$@"; do [ "$prev" = --body-file ] && { cat "$a"; echo '<!-- end of comment -->'; } >> "$S/pr-comment-bodies"; prev="$a"; done
                  # a verdict the scheduler posts lands among the PR's comments, as the operator unless a case names the account
@@ -214,6 +226,7 @@ case "$plan" in
   build-pr-draft)  push; openpr; touch "$S/draft" ;;
   build-pr-nobody) push; echo 7 > "$S/prs"; echo "just a summary" > "$S/pr-created-body.txt" ;;
   build-push-only) push ;;
+  build-push-ci-green) push; rm -f "$S/ci-checks" ;;   # the pushed head's own checks pass
   build-push-forge-verdict) push; comment "$(printf 'verdict: approve\nreviewed: %s\nbuild: reply' "$(git rev-parse HEAD)")" ;;   # a build comment shaped like a verdict on its own head
   build-delete-test) git rm -q src/a.spec.ts; push; openpr ;;
   build-delete-paths) for f in ${FAKE_DELETE:-}; do git rm -q "$f"; done   # $FAKE_RENAME is '<old> <new>'

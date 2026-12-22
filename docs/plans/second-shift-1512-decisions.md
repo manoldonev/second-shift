@@ -31,6 +31,9 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-13 | A first build of a relaunch that pushes nothing on a CI red | The existing stop does not change. Round 1 still gets its review. If the check is still red after it, the next build runs and the run can then end `no-progress`. Departs from AC-6: "The run then ends `no-progress`". The row lets the first round of a launch get its review first. | user-answered | intent |
 | D-14 | Where the full CI log goes on a hand-off | In the run's state directory, beside the prompt file. The prompt names that path. A hand-off has no scratch directory. Departs from AC-1: "the path of the full log in the run's scratch directory". The row uses the state directory on a hand-off. | user-answered | intent |
 | D-15 | What the early PR lookup is used for | Only the CI read. A stop before the first build ends leaves the PR body as it is today. The lookup does not set the PR that `terminal` reports to. | user-answered | intent |
+| D-16 | Which read decides an approve, and what the next build gets | The scheduler reads CI again right after an approve binds. A failing check in that read holds the approve back, and the next build gets that same read. No second read replaces it. Added in build: a second read before the build can fail or show a re-run as pending, and the build would then get an approve with no failing check, so the scheduler keeps the read behind one internal flag. | user-delegated | intent |
+| D-17 | How many log files a build gets | One file for each build, `ci-<build>.log`. It holds the full log of each failing job, each under a line that names the check. Added in build: one file lets the existing 200 KB cap of `findings_excerpt` cover all failing jobs together. | user-delegated | intent |
+| D-18 | A held approve when the cost ceiling is passed | The run ends `cost-spent`, as after a needs-work. The message says that the head is approved and names the failing check. Added in build: the next round needs a paid build, and the ceiling is checked before every paid round. | user-delegated | intent |
 
 Options weighed:
 
@@ -46,6 +49,9 @@ Options weighed:
 - D-13: (a) No new mechanism: review once first — costs one more review and build when the red stays; (b) stop at once — saves them, adds a second stop rule, and a relaunch for a fresh review ends without one. The operator chose (a) because a re-run CI job can turn green meanwhile.
 - D-14: (a) the run's state directory — a file of about 150 to 250 KB per red job stays there; (b) no full log on a hand-off — nothing extra is stored, and the session downloads the log itself. The operator chose (a) because the state directory stays after the scheduler exits.
 - D-15: (a) only read CI — the PR body stays as today; (b) write the report — replaces the previous run's report with one that has no verdict. The operator chose (a) because the ticket does not ask for a new write.
+- D-16: (a) keep the read that held the approve — one internal flag, and the build always gets the failing check; (b) No new mechanism: read again before the build, as every build does at `plugins/dev-pipeline/skills/run/run.sh:2539` — a failed read or a re-run job leaves the build with nothing to fix. the build chose (a) because AC-4 says that the next build gets the failing check.
+- D-17: (a) one file for all failing jobs — one cap covers them, and a reader searches for the check's line; (b) one file for each job — easier to open alone, but the prompt grows by up to 200 KB for each job. the build chose (a) because it reuses the existing excerpt and its cap.
+- D-18: (a) end `cost-spent` — the ceiling keeps its meaning, and a red caused by a runner needs a relaunch; (b) end `approved` — contradicts D-1; (c) run the next round anyway — spends past the ceiling. the build chose (a) because the ceiling already stops every round that is not an approved end.
 
 ## Open Regions
 
