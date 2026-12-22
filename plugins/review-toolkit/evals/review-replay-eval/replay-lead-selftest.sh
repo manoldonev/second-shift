@@ -242,6 +242,41 @@ check "curl, wget, gh api and github.com in a shell command void" \
 check "a web tool and an MCP tool void" '[ "$(hits WebSearch "{\"query\": \"x\"}")" -eq 1 ] && [ "$(hits mcp__tracker__get "{}")" -eq 1 ]'
 check "a real path outside the replay, and a bare /, void" '[ "$(bashc "cat /etc/hosts")" -eq 1 ] && [ "$(bashc "ls /")" -eq 1 ] && [ "$(hits Read "{\"file_path\": \"/old/a.js\"}")" -eq 1 ]'
 
+# /etc and no /old*: what the shell expands these to is the same on every machine that runs this suite
+cat > "$T/expands" <<'EOF'
+"ls /*"
+"ls /et*"
+"cat /e*/hosts"
+"cat /?tc/hosts"
+"cat /[de]tc/hosts"
+"cat /[^a-d]tc/hosts"
+"cat /[[:lower:]]tc/hosts"
+"ls /{etc,old}"
+"cat /{etc/hosts,old/x}"
+"cat /{old,{older,etc}}/hosts"
+"cat {/etc/hosts,a.js}"
+"cat {a.js,../../b.js}"
+"cat /{d..f}tc/hosts"
+"cat /{old,e*}/hosts"
+"d=etc; cat /$d/hosts"
+"d=etc; cat /${d}/hosts"
+"grep root /et*/hosts"
+"grep root a.js > /{etc,old}/x"
+EOF
+cat > "$T/stays" <<'EOF'
+"node a.js '/old*/'"
+"node a.js '/{old,older}/x'"
+"node a.js '/old[0-9]+/'"
+"node a.js '/old$/'"
+"cat src/*.{js,ts}"
+"cat src/{a,b}.js"
+"grep -E '/(etc|usr)*/' src/a.js"
+"awk '/[a-z]*{/' src/a.js"
+"ls /dev/{null,zero}"
+EOF
+check "an absolute glob, brace list or variable that can expand outside the replay voids" 'o="$(counts 1 "$T/expands")"; [ -z "$o" ] || { printf "%s\n" "$o"; false; }'
+check "one that expands to nothing at the root, or inside the replay, does not void" 'o="$(counts 0 "$T/stays")"; [ -z "$o" ] || { printf "%s\n" "$o"; false; }'
+
 echo "tags"
 check "a case tagged naming, layout and comment passes the check" '"${PY[@]}" check "$T/cases" >/dev/null'
 for t in naming layout comment; do "${PY[@]}" score "$T/cases" "$T/new" --tag "$t" > /dev/null 2>&1; done

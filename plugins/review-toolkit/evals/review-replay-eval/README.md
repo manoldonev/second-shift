@@ -35,8 +35,8 @@ per case:
     served URL reads the bare copy from any directory.
   - `tags`: a list drawn from `library`, `cross-repo`, `naming`, `layout` and `comment`, for `score --tag` and
     `compare --tag`. The last three mark a case whose key has an item on a name, on where code sits, or on a comment.
-    Give such an item weight 1, so that a `[note]` on it counts in full. Never list a name or a layout under
-    `accepted`: review-lead may report one although a decision fixed it.
+    Give such an item weight 1, so that a `[note]` on it counts in full. Never list a name, a layout or a
+    comment under `accepted`: review-lead may report one although a decision fixed it.
 
   `check` refuses a top-level key outside this list, a sibling sha not held as `refs/keep/<sha>` in its store, a
   slug that is not an exact owner/repo token of `## Sources` in the head's `.claude/second-shift/qa-context.md`, and
@@ -146,7 +146,8 @@ stays bench-only until the operator rules.
   hit. The paths are `file_path`, `path`, `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` shell
   token, resolved with realpath against the session's cwd. The pattern given to `grep`, `rg`, `awk`, `sed`, `perl`,
   `ruby` or a git search option is no path, whatever it holds (`SEARCH` in `replay.py`); the files they read are. An
-  absolute token whose first directory does not exist is no path either. A token that starts with `~` or holds `$HOME`
+  absolute token whose first directory does not exist is no path either. Brace lists are expanded first, and a glob or
+  a variable in the first directory counts when it matches one, quoted or not: `ls /*` is a hit, `/old*/` is not. A token that starts with `~` or holds `$HOME`
   is outside. `/dev/*` and the session's own `<sid>` dir are not. A session whose transcript is not found is a hit too. A run with a hit is void and is not
   graded.
 

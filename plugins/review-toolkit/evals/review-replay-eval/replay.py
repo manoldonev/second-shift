@@ -73,6 +73,10 @@ SOURCES_FILE = ".claude/second-shift/qa-context.md"
 CONFIG_FILE = ".claude/second-shift.config.json"
 PATH_KEYS = ("file_path", "path", "notebook_path")
 HOME_RE = re.compile(r"^~($|/|[A-Za-z_])|\$HOME\b|\$\{HOME\}")
+BRACE_LIST_RE = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
+BRACE_RANGE_RE = re.compile(r"(?<!\$)\{[\w-]+\.\.[\w.-]+\}")
+VARIABLE_RE = re.compile(r"\$\{[^{}]*\}|\$\w+")
+BRACKET_RE = re.compile(r"\[(?:\[:\w+:\]|[^\]])+\]")
 
 
 def option_roles(**names: str) -> dict:
@@ -602,8 +606,23 @@ def named_paths(name: str, inp: dict) -> list[str]:
     out = [inp[k] for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
     if name == "Glob" and isinstance(inp.get("pattern"), str) and inp["pattern"].startswith("/"):
         out.append(inp["pattern"])
-    out += [w for w in path_words(shell_command(inp)) if on_disk(w) or ".." in Path(w).parts or HOME_RE.search(w)]
+    out += [w for word in path_words(shell_command(inp)) for w in brace_words(word)
+            if on_disk(w) or ".." in Path(w).parts or HOME_RE.search(w)]
     return out
+
+
+def brace_words(word: str) -> list[str]:
+    """The words a shell expands the brace lists of a word to. A sequence such as {a..z} becomes a glob."""
+    done, todo = [], [BRACE_RANGE_RE.sub("*", word)]
+    # the bound is for minified JSON, whose nested objects read as brace lists
+    while todo and len(done) + len(todo) < 1000:
+        w = todo.pop()
+        m = BRACE_LIST_RE.search(w)
+        if m:
+            todo += [w[:m.start()] + part + w[m.end():] for part in m[1].split(",")]
+        else:
+            done.append(w)
+    return list(dict.fromkeys(done + todo))
 
 
 def shell_command(inp: dict) -> str:
@@ -612,9 +631,12 @@ def shell_command(inp: dict) -> str:
 
 
 def on_disk(word: str) -> bool:
-    """Whether an absolute word can be a path: its first directory exists."""
-    first = word.lstrip("/").split("/")[0]
-    return word.startswith("/") and (not first or os.path.exists(f"/{first}"))
+    """Whether an absolute word can be a path: its first directory exists, or can once the shell expands it."""
+    if not word.startswith("/"):
+        return False
+    first = VARIABLE_RE.sub("*", word).lstrip("/").split("/")[0]
+    # Python's glob has no [^...] and no [[:class:]]
+    return not first or os.path.exists(f"/{first}") or bool(glob.glob("/" + BRACKET_RE.sub("?", first)))
 
 
 def outside(raw: str, cwd: str, roots: list[str]) -> bool:

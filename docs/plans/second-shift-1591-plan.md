@@ -15,7 +15,7 @@ All other paths are under `plugins/review-toolkit/evals/review-replay-eval/`.
 
 - [ ] 2.1 Test that a skipped blind review, join or format check records its step false and the status incomplete, is not graded, and lowers the share graded (plugins/review-toolkit/evals/review-replay-eval/replay-lead-selftest.sh) [AC-2]
 - [ ] 2.2 Test the cost sum, a reach by a Workflow seat and by the blind review, a killed blind review, and a lead and a blind review that die at launch (plugins/review-toolkit/evals/review-replay-eval/replay-lead-selftest.sh) [AC-3]
-- [ ] 2.3 Test that text and search patterns do not void a run, and that a network command, a web tool and a real outside path do (plugins/review-toolkit/evals/review-replay-eval/replay-lead-selftest.sh) [AC-7]
+- [ ] 2.3 Test that text and search patterns do not void a run, and that a network command, a web tool and a real outside path do, one that a glob or a brace list names included (plugins/review-toolkit/evals/review-replay-eval/replay-lead-selftest.sh) [AC-7]
 - [ ] 2.4 Record the steps, seats and unpriced sessions, scan transcripts at each depth, narrow the network and path rules, and stop a late session with SIGTERM first (replay.py)
 
 ## 3. Tags and the served key
