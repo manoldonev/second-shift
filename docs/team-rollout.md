@@ -26,6 +26,10 @@ marketplace. The settings list no plugins, so there are no install prompts. Two 
   the command for anything missing; `/second-shift:doctor` prints the full diagnosis. Restart the
   session after installing.
 
+When the repo's CONTRIBUTING file has a "second-shift toolkit" section with a message to paste, paste
+it into Claude Code instead of installing by hand: the session shows the install commands and runs
+them after your yes.
+
 The same path, step by step: [README](../README.md#joining-a-repo-that-already-uses-it).
 
 ## Personal opt-out (sanctioned)

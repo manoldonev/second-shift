@@ -19,7 +19,7 @@ Setup takes about 10 minutes on a JS repo, where your commands are detected, and
 
 ### Joining a repo that already uses it
 
-A teammate already did steps 2 and 3. In each repo you work in:
+A teammate already did steps 2 and 3. If the repo's CONTRIBUTING file has a "second-shift toolkit" section with a message to paste, follow that section: Claude Code shows you the install commands and runs them after your yes. The restart and the rest of the last step below are still yours. Without that message, do these steps by hand in each repo you work in:
 
 - Read `.claude/SECOND-SHIFT.md` before you trust the folder. It says what installs and which hooks run, at the ref the repo follows.
 - Run `claude` there and trust the folder: the repo's settings register the marketplace. Then install each plugin in `.claude/second-shift.lock.json` at user scope: `claude plugin install <plugin>@second-shift`. Never `--scope project`, which writes into the shared settings.
