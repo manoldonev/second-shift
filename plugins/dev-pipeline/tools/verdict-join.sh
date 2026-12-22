@@ -233,8 +233,11 @@ awk -v pf="$plain" -v cf="$chf" -v chg="$chg" -v dem="$dem" -v why="$why" -v fmt
   function notehead(s,   p) { p = index(s, DASH); return " " (p ? substr(s, length(LRN) + 1, p - length(LRN) - 1) : substr(s, length(LRN) + 1)) " " }
   function unnamed(s,   p, h) {
     h = notehead(s); if (!blindid(h)) return s
-    while (blindid(h)) h = substr(h, 1, RSTART) substr(h, RSTART + RLENGTH - 1)
-    gsub(/[(`[][ ,;]*[])`]/, "", h); gsub(/ +/, " ", h); sub(/^[ ,;]+/, "", h); sub(/[ ,;]+$/, "", h)
+    # \001 holds the place of each id, so that only the marks around an id go: a backtick both opens and closes a site
+    while (blindid(h)) h = substr(h, 1, RSTART) "\001" substr(h, RSTART + RLENGTH - 1)
+    do gsub(/\001([ ,;]+\001)+/, "\001", h); while (gsub(/\(\001\)|\[\001\]|`\001`/, "\001", h))
+    gsub(/[,;] *\001 *[,;]/, ",", h); gsub(/ *\001/, "", h)
+    gsub(/ +/, " ", h); sub(/^[ ,;]+/, "", h); sub(/[ ,;]+$/, "", h)
     p = index(s, DASH); return LRN (h == "" ? "" : " " h) (p ? substr(s, p) : "")
   }
   function dim(t,   d) {

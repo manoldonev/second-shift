@@ -433,6 +433,14 @@ OUT="$(bash "$TOOL" "$T/lane-forms.md" "$T/plain-md.md" --demoted)"
   && ok "(r57) an id in parentheses, in backticks or after a space is read and removed with its marks, an id the blind review never gave is removed too, and a note with no id is printed as written" \
   || bad "(r57) $(notes "$OUT") fates=$(fates "$OUT")"
 
+lane_notes '- later-round note: `docs/a.md:7` blind B1, `docs/b.md:3` blind N1 — one' '- later-round note: `docs/a.md:7` (blind B1), `docs/b.md:3` (`blind B2`, `blind N1`) — two' \
+  '- later-round note: `docs/a.md:7 blind B1`, `docs/b.md:3 blind N1` — three' '- later-round note: blind B1, `docs/a.md:7`, blind N1, `docs/b.md:3` — four' \
+  '- later-round note: [docs/a.md:7] [blind B1] [docs/b.md:3] [blind N1] — five' > "$T/lane-sites.md"
+OUT="$(bash "$TOOL" "$T/lane-sites.md" "$T/plain-md.md" --demoted)"
+[ "$(notes "$OUT")" = "$(printf '%s\n' '- later-round note: `docs/a.md:7`, `docs/b.md:3` — one' '- later-round note: `docs/a.md:7`, `docs/b.md:3` — two' \
+    '- later-round note: `docs/a.md:7`, `docs/b.md:3` — three' '- later-round note: `docs/a.md:7`, `docs/b.md:3` — four' '- later-round note: [docs/a.md:7] [docs/b.md:3] — five')" ] \
+  && ok "(r60) a note that names two marked sites keeps both as written, with the separator between them, wherever its ids stand" || bad "(r60) $(notes "$OUT")"
+
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/a.ts:7 — the guard in docs/a.md:7 is not applied' '- [note] N1 docs/a.md:9 — a word is repeated' > "$T/plain-code.md"
 lane_notes '- later-round note: docs/a.md:7 blind B1, blind N1 — the guard (a [blocker] on fix line docs/a.md:7, demoted in round 3)' > "$T/lane-code.md"
 OUT="$(bash "$TOOL" "$T/lane-code.md" "$T/plain-code.md" --changed "$T/changed-demoted.txt" --demoted)"
