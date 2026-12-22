@@ -393,7 +393,22 @@ lane() { # lane <command>: its output on stdout; a lane past its bound is red
   [ "$FWC_TIMED_OUT" -eq 0 ] || { echo "TIMED OUT after ${LANE_TO}s (run.laneTimeoutSeconds)"; return 124; }
   return "$rc"
 }
-first_word() { local w; for w in $1; do case "$w" in *=*) continue ;; *) printf '%s' "$w"; return ;; esac; done; printf '%s' "${1%% *}"; }
+# one piece of a shell word: a quoted run and an escaped character may hold a space. Kept in a variable: bash 3.2 reads a quoted =~ pattern as text
+WORD_PIECE='([^[:space:]"'\''\\]|"([^"\\]|\\.)*"|'\''[^'\'']*'\''|\\.)'
+first_word() { # first_word <segment>: the program as typed, its leading NAME=value words skipped; the first word when it has no program
+  local rest="$1" w first="" re="^(${WORD_PIECE}+)([[:space:]]+|\$)"
+  while [[ "$rest" =~ $re ]]; do
+    w="${BASH_REMATCH[1]}"; rest="${rest:${#BASH_REMATCH[0]}}"; first="${first:-$w}"
+    case "$w" in
+      [\"\']*) printf '%s' "$w"; return ;;
+      *=*) [[ "$w" == *[[:space:]]* && ! "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || continue ;;
+    esac
+    printf '%s' "$w"; return
+  done
+  [ -n "$rest" ] || { printf '%s' "$first"; return; }
+  # an unclosed quote: split on whitespace alone
+  for w in $1; do case "$w" in *=*) continue ;; *) printf '%s' "$w"; return ;; esac; done; printf '%s' "${1%% *}"
+}
 xargs_runs() { # xargs_runs <segment>: the command an xargs segment runs — its options skipped, and the value -n -P -L -I -d -s -E -a
   # take when it is the next word — or nothing when the segment is no xargs
   local a i=1 IFS=' '; read -r -a a <<<"$1"; [ "${a[0]:-}" = xargs ] || return 0
@@ -403,10 +418,13 @@ xargs_runs() { # xargs_runs <segment>: the command an xargs segment runs — its
   printf '%s' "${a[*]:i}"
 }
 env_led() { # env_led <segment>: its leading NAME=value words and the word they lead to, as typed; nothing when it has none, or when , ( ) * or { would break the rule
-  [[ "$1" =~ ^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)+([^[:space:]]+) ]] || return 0
-  case "${BASH_REMATCH[2]}" in *=*) return 0 ;; esac
-  case "${BASH_REMATCH[0]}" in *[,\(\)\*\{]*) return 0 ;; esac
-  printf '%s' "${BASH_REMATCH[0]}"
+  local led prog re="^(([A-Za-z_][A-Za-z0-9_]*=${WORD_PIECE}*[[:space:]]+)+)(${WORD_PIECE}+)([[:space:]]|\$)"
+  if [[ "$1" =~ $re ]]; then prog="${BASH_REMATCH[5]}"; led="${BASH_REMATCH[1]}$prog"
+  elif [[ "$1" =~ ^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)+([^[:space:]]+) ]]; then led="${BASH_REMATCH[0]}"; prog="${BASH_REMATCH[2]}"   # an unclosed quote
+  else return 0; fi
+  case "$prog" in [\"\']*) ;; *=*) return 0 ;; esac
+  case "$led" in *[,\(\)\*\{]*) return 0 ;; esac
+  printf '%s' "$led"
 }
 cmd_grants() { # cmd_grants <command> [xargs]: one ',Bash(...)' rule per command of a pipeline or chain, each checked on its own by the session
   # the first by its first word; every later one by its exact text, or, cut before a word holding , ( ) * or {, by that

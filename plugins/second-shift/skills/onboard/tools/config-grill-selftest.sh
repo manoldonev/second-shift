@@ -1153,12 +1153,20 @@ run_grill "$R" "$R/c.json"
 expect_shell "t6 my api: a shell gives gradle the directory as one word" "T6.testRunners.app.jvm.my api" "t6-space:[-p][my api][cleanTest][test]"
 expect_shell "t6 my server: a shell gives maven the pom as one word" "T6.testRunners.app.jvm.my server" "t6-space:[-f][my server/pom.xml][-B][-ntp][clean][test]"
 expect_shell "t6 my app: a shell gives npm the directory as one word" "T6.testRunners.app.js.my app" "t6-space:[--prefix][my app][run][test][--][--reporter=json]"
+expect_command() { # $1 label, $2 id, $3 the start of the proposed command
+  local got; got="$(jq -r '.command // ""' <<< "$(_val "$2")")"
+  if [[ "$got" == "$3"* && "$got" != *\\* ]]; then check "$1" 0; else check "$1 (got: $got)" 1; fi
+}
+expect_command "t6 my api: gradle in double quotes" "T6.testRunners.app.jvm.my api" '"my api/gradlew" -p "my api" cleanTest test'
+expect_command "t6 my server: maven in double quotes" "T6.testRunners.app.jvm.my server" '"my server/mvnw" -f "my server/pom.xml" -B -ntp clean test'
+expect_command "t6 my app: npm in double quotes" "T6.testRunners.app.js.my app" 'npm --prefix "my app" run test -- '
 expect_matches "t6 my api: the globs match its test" "T6.testRunners.app.jvm.my api" "my api/src/test/java/A.java"
 expect_matches "t6 my server: the globs match its test" "T6.testRunners.app.jvm.my server" "my server/src/test/java/B.java"
 expect_matches "t6 my app: the globs match its test" "T6.testRunners.app.js.my app" "my app/src/a.test.ts"
 manifest "my app/package.json" vitest
 run_grill "$R" "$R/c.json"
 expect_shell "t6 my app: the direct call starts in the directory" "T6.testRunners.app.js.my app" "my app:[vitest][run][--reporter=json]"
+expect_command "t6 my app: the direct call in double quotes" "T6.testRunners.app.js.my app" 'cd "my app" && npx vitest run '
 
 # A configured test command that joins commands: the flags would land on the last one.
 stack_repo t6-joined src/a.test.ts
@@ -1214,6 +1222,18 @@ cfg "$R/c.json" <<EOF
 EOF
 run_grill "$R" "$R/c.json"
 expect_no_finding "t7: a check that runs the backend/ Gradle build is enough" T7.jvm-build.app
+
+# The same through a quoted wrapper path.
+R="$(mkrepo t7-quoted "my api/build.gradle" "my server/pom.xml")"
+while IFS= read -r t7cmd; do
+  jq -n --arg t "$t7cmd" "{ $STD_HEAD, commands: {app: {lint: null, typecheck: null, test: \$t, format: null}} }" > "$R/c.json"
+  run_grill "$R" "$R/c.json"
+  expect_no_finding "t7: $t7cmd is enough" T7.jvm-build.app
+done <<'EOF'
+"my api/gradlew" -p "my api" test
+"my server/mvnw" -f "my server/pom.xml" test
+'my api/gradlew' -p 'my api' test
+EOF
 
 # A React Native shape: android/ is an Android Gradle build, not a JVM backend, so a JS-only config is fine.
 R="$(mkrepo t7-android package.json android/build.gradle android/settings.gradle android/gradlew)"

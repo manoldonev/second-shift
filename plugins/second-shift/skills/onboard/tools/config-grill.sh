@@ -586,7 +586,7 @@ t6_js() { # $1 finding id, $2 runner, then for a subdirectory: $3 dir, $4 packag
     if [[ -n "$t6_body" ]]; then t6_script="test"; t6_why="its scripts.test = \"$t6_body\" is not one plain run of $r"
     else t6_why="it has no scripts.test"; fi
     t6_how="The proposed command extends its scripts.test = \"$t6_body\", which is one run of $r."
-    printf -v q '%q' "$dir"
+    q="${run#npm --prefix }"; q="${q% run}"
     case "$t6_pm" in
       yarn) t6_cmd="$run $r" ;;
       pnpm) t6_cmd="$run exec $r" ;;
@@ -781,7 +781,7 @@ if [[ -n "$REPO_ID" && "$TRACKED_OK" -eq 1 ]]; then
   done <<< "$(printf '%s\n' "$TRACKED" | grep -E '^([^/]+/)?(pom\.xml|(build|settings)\.gradle(\.kts)?)$')"
   # shellcheck disable=SC2016  # a jq program
   T7_CHECKS='(.commands[$r] // {}) as $c | [("lint","typecheck","test","format") | $c[.] | strings]'
-  if [[ -n "$T7_LIST" ]] && ! jq -e --arg r "$REPO_ID" "$T7_CHECKS"' | any(test("(^|[\\s/])(mvnw?|gradlew?)(\\s|$)"))' \
+  if [[ -n "$T7_LIST" ]] && ! jq -e --arg r "$REPO_ID" "$T7_CHECKS"' | any(test("(^|[\\s/])(mvnw?|gradlew?)([\\s\"\u0027]|$)"))' \
       "$CONFIG" >/dev/null 2>&1; then
     if jq -e --arg r "$REPO_ID" "$T7_CHECKS"' | any(test("(^|[\\s;&|])(make|bash|sh)(\\s|$)|\\.sh(\\s|$)"))' "$CONFIG" >/dev/null 2>&1; then
       add_noteval "T7.jvm-build.$REPO_ID" "commands.$REPO_ID" \
