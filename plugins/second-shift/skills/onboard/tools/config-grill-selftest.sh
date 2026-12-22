@@ -472,6 +472,244 @@ else
   check "t5 non-evaluation leaked into findings[]" 1
 fi
 
+# --- trigger 5 in a subdirectory: npm --prefix, yarn --cwd and pnpm -C ----------------------
+SUB="$(mkrepo t5-sub README.md)"
+sub_scripts() { # $1 directory under $SUB, . for the root, $2 the scripts object
+  mkdir -p "$SUB/$1"; printf '{ "scripts": %s }\n' "$2" > "$SUB/$1/package.json"
+}
+sub_run() { # $1 commands.app.test, $2 (optional) the whole commands.app object instead
+  jq -n --arg t "$1" --argjson app "${2:-null}" \
+    '{configVersion: 3, tracker: {type: "github"}, commands: {app: ($app // {test: $t})}}' > "$SUB/c.json"
+  run_grill "$SUB" "$SUB/c.json"
+}
+t5_ids() { jq -r --arg a "$1" '[.[$a][].id | select(startswith("T5."))] | sort | join(" ")' <<< "$OUT"; }
+expect_t5() { # $1 label, $2 exactly the T5 finding ids, sorted, $3 exactly the T5 note ids, sorted
+  local f n; f="$(t5_ids findings)"; n="$(t5_ids notEvaluated)"
+  if [[ "$RC" -eq 0 && "$f" == "$2" && "$n" == "$3" ]]; then check "$1" 0
+  else check "$1 (rc=$RC, findings: '$f', notes: '$n')" 1; fi
+}
+SUB_W=T5.watcher.app.test.frontend.test
+SUB_M=T5.missing-script.app.test.frontend
+PRESENT_NOTE="no configured command was checked for a missing script or a watcher"
+SUB_ONLY_NOTE="only the scripts that a command calls in a subdirectory were checked"
+
+# With no root package.json, so T5.app is always there.
+sub_scripts frontend '{"test": "vitest", "once": "vitest run", "lint": "eslint . --watch", "unit": "jest",
+  "npx": "npx vitest", "off": "vitest --watch=false", "vwatch": "vitest watch", "vite": "vite",
+  "jestwatch": "jest --watch", "jestall": "jest --watchAll", "tsc": "tsc -w"}'
+while IFS= read -r c; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` is a watcher" "$SUB_W" T5.app
+  expect_finding "t5 sub: \`$c\` quotes the call and names the manifest" "$SUB_W" "\"$c\"" 'frontend/package.json scripts.test = "vitest"' "never exits"
+done <<'EOF'
+npm --prefix frontend run test
+npm --prefix frontend test
+yarn --cwd frontend run test
+yarn --cwd frontend test
+pnpm -C frontend run test
+pnpm -C frontend test
+npm --prefix ./frontend/ run test
+corepack yarn@1.22.19 --cwd frontend test
+corepack pnpm@9.0.0 -C frontend test
+corepack yarn --cwd frontend run test
+EOF
+check "t5 sub: the key is the slot, and there is no value" \
+  "$(jq -e --arg i "$SUB_W" '.findings[] | select(.id == $i) | .key == "commands.app.test" and (has("value") | not)' <<< "$OUT" >/dev/null; echo $?)"
+
+# The command that detect.sh drafts, not a copy of it.
+for lock in package-lock.json yarn.lock pnpm-lock.yaml; do
+  : > "$SUB/frontend/$lock"
+  c="$(DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1 bash "$HERE/detect.sh" "$SUB" 2>/dev/null | jq -r '.commands.test.value // "none"')"
+  sub_run "$c"
+  expect_t5 "t5 sub: what detect.sh drafts beside $lock (\`$c\`) is a watcher" "$SUB_W" T5.app
+  rm "$SUB/frontend/$lock"
+done
+
+# One part of a joined command, in either place.
+for c in "./mvnw -B -ntp test && npm --prefix frontend run test" "npm --prefix frontend run test && ./mvnw -B -ntp test" \
+         "./mvnw test&&npm --prefix frontend run test" "./mvnw test -Dx='a && b; c' && npm --prefix frontend run test"; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` is read" "$SUB_W" T5.app
+  expect_finding "t5 sub: \`$c\` quotes the call only" "$SUB_W" '"npm --prefix frontend run test"'
+done
+
+# A script that runs once, by its body or by the arguments that reach it.
+while IFS= read -r c; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` runs once" "" T5.app
+done <<'EOF'
+npm --prefix frontend run once
+npm --prefix frontend run test -- --run
+npm --prefix frontend run test run
+yarn --cwd frontend test --run
+yarn --cwd frontend run test -- --run
+pnpm -C frontend run test run
+npm --prefix frontend run unit --watch
+npm --prefix frontend run unit -- -t "next dev"
+npm --prefix frontend run test -- --watch=false
+npm --prefix frontend run test -- --no-watch
+yarn --cwd frontend test --watch=false
+yarn --cwd frontend test --watch false
+pnpm -C frontend run test --no-watch
+pnpm -C frontend run test --run
+pnpm -C frontend test -- --run
+npm --prefix frontend run npx -- --watch=false
+npm --prefix frontend run off
+npm --prefix frontend run jestwatch -- --watch=false
+npm --prefix frontend run jestall -- --watchAll=false
+yarn --cwd frontend run tsc --watch false
+EOF
+# A call that still watches: an option after a `--` that reaches the runner is not read, and turning
+# off one option does not turn off another one or a server.
+while IFS='|' read -r s c; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` still watches" "T5.watcher.app.test.frontend.$s" T5.app
+done <<'EOF'
+test|pnpm -C frontend run test -- --run
+test|pnpm -C frontend run test -- --watch=false
+test|pnpm -C frontend run test -- run
+test|npm --prefix frontend run test -- -- --run
+npx|pnpm -C frontend npx -- --run
+jestwatch|pnpm -C frontend run jestwatch -- --watch=false
+jestwatch|npm --prefix frontend run jestwatch -- --watchAll=false
+jestall|npm --prefix frontend run jestall -- --watch=false
+off|npm --prefix frontend run off -- --watch
+vwatch|npm --prefix frontend run vwatch -- --watch=false
+vite|npm --prefix frontend run vite -- --watch=false
+EOF
+sub_run "npm --prefix frontend run test --run"
+expect_t5 "t5 sub: npm keeps a flag before -- for itself, so vitest still watches" "$SUB_W" T5.app
+sub_run "yarn --cwd frontend run unit --watch"
+expect_t5 "t5 sub: an argument can make a script a watcher" T5.watcher.app.test.frontend.unit T5.app
+
+# A directory with a space.
+sub_scripts "my app" '{"test": "vitest"}'
+for c in 'npm --prefix "my app" run test' "npm --prefix 'my app' run test" 'npm --prefix my\ app run test'; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` is a watcher" "T5.watcher.app.test.my app.test" T5.app
+  expect_finding "t5 sub: \`$c\` is quoted as the config holds it" "T5.watcher.app.test.my app.test" "\"$c\"" "my app/package.json"
+done
+
+# Not a directory below the root, or a word the shell would expand: no subdirectory call.
+while IFS= read -r c; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` is not read" "" T5.app
+  expect_noteval "t5 sub: \`$c\` keeps the present note" T5.app "$PRESENT_NOTE"
+done <<'EOF'
+npm --prefix . run test
+npm --prefix ../frontend run test
+npm --prefix frontend/../frontend run test
+npm --prefix /frontend run test
+npm --prefix ~/frontend run test
+npm --prefix $DIR run test
+npm --prefix front* run test
+npm --prefix frontend run $NAME
+npm --prefix 'frontend run test
+EOF
+sub_run "npm --prefix frontend run once # && npm --prefix frontend run test"
+expect_t5 "t5 sub: a call in a comment is not read" "" T5.app
+
+# A script or a manifest that is not there.
+for c in "npm --prefix frontend run nope" "pnpm -C frontend run nope"; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` is a missing script" "$SUB_M.nope" T5.app
+  expect_finding "t5 sub: \`$c\` names the manifest" "$SUB_M.nope" "\"$c\"" "frontend/package.json has no scripts.nope"
+done
+while IFS='|' read -r c reason; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` is a note" "" "T5.app T5.app.test.frontend.nope"
+  expect_noteval "t5 sub: \`$c\` says why" T5.app.test.frontend.nope "$reason"
+done <<'EOF'
+yarn --cwd frontend run nope|installed binary
+yarn --cwd frontend nope|ambiguous
+npm --prefix frontend nope|ambiguous
+pnpm -C frontend nope|ambiguous
+EOF
+mkdir -p "$SUB/broken"; printf '{ "scripts": ' > "$SUB/broken/package.json"
+for d in absent broken; do
+  sub_run "npm --prefix $d run test"
+  expect_t5 "t5 sub: $d/package.json is a note" "" "T5.app T5.app.test.$d.test"
+  expect_noteval "t5 sub: the note names $d/package.json" "T5.app.test.$d.test" "$d/package.json"
+  expect_noteval "t5 sub: with $d/package.json only, the root note keeps its text" T5.app "$PRESENT_NOTE"
+done
+
+# The note for a repo with no root package.json.
+sub_run "./mvnw test && npm --prefix frontend run test"
+expect_noteval "t5 sub: the root note says what was checked" T5.app "$SUB_ONLY_NOTE"
+sub_run "npm --prefix frontend run once"
+expect_noteval "t5 sub: also when the script is fine" T5.app "$SUB_ONLY_NOTE"
+sub_run "pytest"
+expect_noteval "t5 sub: \`pytest\` keeps the present note" T5.app "$PRESENT_NOTE"
+
+# Two calls in one command.
+sub_scripts admin '{"test": "vitest"}'; sub_scripts web '{"test": "jest --watch"}'
+sub_run "npm --prefix admin run test && yarn --cwd web test"
+expect_t5 "t5 sub: two directories give two findings" "T5.watcher.app.test.admin.test T5.watcher.app.test.web.test" T5.app
+sub_run "npm --prefix frontend run test && npm --prefix frontend run lint"
+expect_t5 "t5 sub: two scripts of one directory give two findings" "T5.watcher.app.test.frontend.lint $SUB_W" T5.app
+for c in "yarn --cwd frontend test --run && yarn --cwd frontend test" "yarn --cwd frontend test && yarn --cwd frontend test --run"; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` gives one result, the watcher" "$SUB_W" T5.app
+  expect_finding "t5 sub: \`$c\` quotes the call that watches" "$SUB_W" '"yarn --cwd frontend test",'
+done
+
+# A command whose directory or exit is not known keeps the present result, beside the same call alone.
+sub_scripts . '{"test": "vitest", "once": "vitest run", "off": "vitest --watch=false"}'
+sub_run "npm run off"
+expect_t5 "t5 sub: a root script with --watch=false keeps the present finding" T5.watcher.app.test ""
+while IFS= read -r c; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` keeps the present result" "" T5.app.test
+  expect_noteval "t5 sub: \`$c\` keeps the present text" T5.app.test "\"$c\" "
+done <<'EOF'
+cd app && npm --prefix frontend run test
+pushd app && npm --prefix frontend run test
+yarn test; npm --prefix frontend run test
+npm --prefix frontend run test; true
+npm --prefix frontend run test | tee log
+npm --prefix frontend run test || true
+npm --prefix frontend run test & wait
+npm --prefix frontend run test > log
+npm --prefix frontend run test < input
+(npm --prefix frontend run test)
+npm --prefix frontend run test -- $(cat args)
+npm --prefix frontend run test -- `cat args`
+CI=1 npm --prefix frontend run test
+npm --prefix=frontend run test
+yarn --cwd frontend --silent test
+EOF
+sub_run $'npm --prefix frontend run test\ntrue'
+expect_t5 "t5 sub: a line break keeps the present result" "" T5.app.test
+sub_run "" '{"lanes": [{"name": "a", "cwd": "app", "commands": ["npm --prefix frontend run test"]},
+  {"name": "b", "cwd": ".", "commands": ["npm --prefix frontend run test"]}, {"name": "c", "commands": ["npm --prefix frontend run test"]}],
+  "extraLanes": [{"name": "d", "commands": ["npm --prefix frontend run test"]}]}'
+expect_t5 "t5 sub: only the lane with its own cwd keeps the present result" \
+  "T5.watcher.app.extraLanes.0.0.frontend.test T5.watcher.app.lanes.1.0.frontend.test T5.watcher.app.lanes.2.0.frontend.test" T5.app.lanes.0.0
+expect_noteval "t5 sub: that lane keeps the present text" T5.app.lanes.0.0 "is not a manifest script — ambiguous"
+
+# Beside a root script: the root finding is the present one to the letter.
+ROOT_W='commands.app.test is "yarn test && npm --prefix frontend run test", which resolves to package.json scripts.test = "vitest" — a watch-mode command that never exits.'
+sub_run "yarn test && npm --prefix frontend run test"
+expect_t5 "t5 sub: the root finding stays, and the subdirectory adds one" "T5.watcher.app.test $SUB_W" ""
+check "t5 sub: the root finding keeps its key and its text" \
+  "$(jq -e --arg e "$ROOT_W" '.findings[] | select(.id == "T5.watcher.app.test") | .evidence == $e and .key == "commands.app.test"
+     and (.proposal | startswith("Point commands.app.test at a script that runs once and exits"))' <<< "$OUT" >/dev/null; echo $?)"
+sub_run "npm run nope && npm --prefix frontend run once"
+expect_t5 "t5 sub: a missing root script stays a finding" T5.missing-script.app.test ""
+
+# The parts that no check read are quoted in one note.
+expect_unread() { # $1 command, $2 the T5 finding ids, $3 the parts the note quotes, as it joins them
+  sub_run "$1"
+  expect_t5 "t5 sub: \`$1\` gives one note" "$2" T5.app.test
+  expect_noteval "t5 sub: \`$1\` quotes each unread part" T5.app.test "was not checked: $3 —"
+}
+expect_unread "./mvnw -B -ntp test && npm --prefix frontend run test" "$SUB_W" '"./mvnw -B -ntp test"'
+expect_unread "npm --prefix frontend run test && ./mvnw test && yarn test" "$SUB_W" '"./mvnw test", "yarn test"'
+expect_unread "make a && npm --prefix frontend run once && yarn --cwd web --silent test" "" '"make a", "yarn --cwd web --silent test"'
+expect_unread "yarn nope && npm --prefix frontend run test" "$SUB_W" '"yarn nope"'
+sub_run "yarn once && npm --prefix frontend run once"
+expect_t5 "t5 sub: with every part read there is no note" "" ""
+
 # --- AC-1: which commands entry is evaluated ------------------------------------------------
 # /dev-pipeline:run reads the sole `commands` key, else the key named after the checkout's
 # directory. The grill inspects exactly that entry; every other one is REPORTED, never reached.

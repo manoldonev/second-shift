@@ -291,61 +291,239 @@ is_watcher() { # $1 = manifest script BODY → 0 when it never exits
   return 1
 }
 
+# A command also calls scripts of a subdirectory: `npm --prefix <dir>`, `yarn --cwd <dir>` and
+# `pnpm -C <dir>`, in any part of a command joined with `&&`. The words are read here and never
+# evaluated. A command whose working directory or exit cannot be told is not split at all.
+t5_split() { # $1 command → sets T5_PARTS (text), T5_WORDS and T5_FROM (index of each part's first word); 1 when not split
+  local s="$1" i=0 len=${#1} start=0 c n q="" word="" has=0 part
+  T5_PARTS=(); T5_WORDS=(); T5_FROM=(0)
+  while [[ "$i" -le "$len" ]]; do
+    c="${s:$i:1}"; n="${s:$((i + 1)):1}"
+    if [[ -n "$q" ]]; then
+      [[ -n "$c" ]] || return 1
+      if [[ "$c" == "$q" ]]; then q=""
+      elif [[ "$q" == '"' && "$c" == \\ && "$n" == [\"\\\$\`] ]]; then word="$word$n"; i=$((i + 1))
+      else word="$word$c"; fi
+      i=$((i + 1)); continue
+    fi
+    if [[ "$c" == '#' && "$has" -eq 0 ]]; then s="${s:0:$i}"; len="$i"; continue; fi
+    case "$c" in
+      ' '|$'\t'|'&'|'') [[ "$has" -eq 1 ]] && T5_WORDS+=("$word"); word=""; has=0 ;;
+      *) has=1 ;;
+    esac
+    case "$c" in
+      ' '|$'\t') ;;
+      '&'|'')
+        [[ -z "$c" || "$n" == '&' ]] || return 1
+        [[ "${#T5_WORDS[@]}" -gt "${T5_FROM[${#T5_PARTS[@]}]}" ]] || return 1
+        case "${T5_WORDS[${T5_FROM[${#T5_PARTS[@]}]}]}" in cd|pushd) return 1 ;; esac
+        part="${s:$start:$((i - start))}"
+        part="${part#"${part%%[![:space:]]*}"}"
+        T5_PARTS+=("${part%"${part##*[![:space:]]}"}"); T5_FROM+=("${#T5_WORDS[@]}")
+        i=$((i + 1)); start=$((i + 1)) ;;
+      "'"|'"') q="$c" ;;
+      \\) [[ -n "$n" && "$n" != $'\n' ]] || return 1
+          word="$word$n"; i=$((i + 1)) ;;
+      ';'|'|'|'<'|'>'|'('|')'|'`'|$'\n') return 1 ;;
+      '$') [[ "$n" != '(' ]] || return 1
+           word="$word$c" ;;
+      *) word="$word$c" ;;
+    esac
+    i=$((i + 1))
+  done
+}
+
+t5_call() { # $1.. the words of one part → 0 when it calls a script in a subdirectory; sets C_PM, C_DIR, C_RUN, C_NAME, C_ARGS
+  local w dashed=0 kept=0
+  [[ "${1:-}" == corepack ]] && shift
+  C_PM="${1:-}"; C_PM="${C_PM%%@*}"; C_DIR="${3:-}"; C_RUN=0; C_ARGS=""
+  case "$C_PM ${2:-}" in "npm --prefix"|"yarn --cwd"|"pnpm -C") ;; *) return 1 ;; esac
+  case "$C_DIR" in ''|-*|/*|*[]~\$\`*?[{}]*) return 1 ;; esac
+  while [[ "$C_DIR" == ./* ]]; do C_DIR="${C_DIR#./}"; done
+  while [[ "$C_DIR" == */ ]]; do C_DIR="${C_DIR%/}"; done
+  case "/$C_DIR/" in //*|/./|*/../*) return 1 ;; esac
+  shift 3
+  if [[ "${1:-}" == run ]]; then C_RUN=1; shift; fi
+  C_NAME="${1:-}"
+  # pnpm reads a name that starts with a slash as a pattern.
+  case "$C_NAME" in ''|-*|/*|*[]~\$\`*?[{}]*) return 1 ;; esac
+  shift
+  # pnpm hands the script every word after its name, `--` included. Its `test` shorthand is a command
+  # of its own, and that one drops the `--` (pnpm 9.6.0, parse-cli-args and @pnpm/nopt).
+  [[ "$C_PM" == pnpm ]] && [[ "$C_RUN" -eq 1 || "$C_NAME" != test ]] && kept=1
+  for w in "$@"; do
+    if [[ "$w" == -- ]]; then
+      # The runner reads no option after a `--` that reaches it.
+      [[ "$dashed" -eq 0 && "$kept" -eq 0 ]] || break
+      dashed=1; continue
+    fi
+    # npm takes a flag before `--` for itself, and passes on the other words.
+    [[ "$C_PM" == npm && "$dashed" -eq 0 && "$w" == -* ]] && continue
+    # is_watcher splits on spaces, so an argument that holds one must not read as several words.
+    C_ARGS="$C_ARGS ${w//[[:space:]]/_}"
+  done
+}
+
+# is_watcher does not know the settings that turn watch mode off. They are read here only, because
+# the root findings keep their present result.
+t5_watches() { # $1 script body with the call's arguments → 0 when it never exits
+  local i w watch="" all="" text=""
+  local -a t=()
+  read -ra t <<< "$1"
+  # The last setting of an option wins, so an argument overrides the body.
+  for ((i = 0; i < ${#t[@]}; i++)); do
+    case "${t[$i]} ${t[$((i + 1))]:-}" in
+      "--watch false"|"--watch=false "*|"--no-watch "*) watch=off ;;
+      "--watch "*|"--watch=true "*) watch="" ;;
+      "--watchAll false"|"--watchAll=false "*|"--no-watchAll "*) all=off ;;
+      "--watchAll "*) all="" ;;
+    esac
+  done
+  [[ -n "$watch$all" ]] || { is_watcher "$1"; return; }
+  for w in "${t[@]}"; do
+    case "$w" in
+      --watch|--watch=true|-w) [[ -z "$watch" ]] || continue ;;
+      --watchAll) [[ -z "$all" ]] || continue ;;
+    esac
+    text="${text:+$text }$w"
+  done
+  # Vitest watches by default. Its `watch` and `dev` commands set the option again after it is parsed.
+  if [[ -n "$watch" ]]; then
+    w="${text#npx }"; w="${w#bunx }"
+    case "$w " in "vitest watch "*|"vitest dev "*) ;; "vitest "*) return 1 ;; esac
+  fi
+  is_watcher "$text"
+}
+
+T5_LOOKED=0
+t5_subdirs() { # $1 slot, $2 command → reports its subdirectory calls; 1 when it has none
+               # sets T5_FIRST (the first part when it is no such call, else empty) and T5_REST (the later ones, quoted)
+  local slot="$1" p i j scripts body kind key="commands.$REPO_ID.$1" call dir name pm id
+  # One result for each pair of directory and script: the call with the highest kind.
+  # 0 fine · 1 no readable manifest · 2 yarn run, no script · 3 no run verb, no script · 4 missing script · 5 watcher
+  local -a kinds=() dirs=() names=() pms=() calls=() bodies=()
+  T5_FIRST=""; T5_REST=""
+  t5_split "$2" || return 1
+  for ((p = 0; p < ${#T5_PARTS[@]}; p++)); do
+    if ! t5_call "${T5_WORDS[@]:${T5_FROM[$p]}:$((T5_FROM[p + 1] - T5_FROM[p]))}"; then
+      if [[ "$p" -eq 0 ]]; then T5_FIRST="${T5_PARTS[0]}"
+      else T5_REST="${T5_REST:+$T5_REST, }\"${T5_PARTS[$p]}\""; fi
+      continue
+    fi
+    body=""
+    scripts="$(jq -c '(.scripts // {}) | objects' "$ROOT_ABS/$C_DIR/package.json" 2>/dev/null)"
+    if [[ -z "$scripts" ]]; then kind=1
+    else
+      T5_LOOKED=$((T5_LOOKED + 1))
+      if jq -e --arg s "$C_NAME" 'has($s)' <<< "$scripts" >/dev/null 2>&1; then
+        body="$(jq -r --arg s "$C_NAME" '.[$s]' <<< "$scripts")"
+        if t5_watches "$body$C_ARGS"; then kind=5; else kind=0; fi
+      elif [[ "$C_RUN" -eq 0 ]]; then kind=3
+      elif [[ "$C_PM" == yarn ]]; then kind=2
+      else kind=4; fi
+    fi
+    for ((j = 0; j < ${#kinds[@]}; j++)); do
+      [[ "${dirs[$j]}" == "$C_DIR" && "${names[$j]}" == "$C_NAME" ]] && break
+    done
+    [[ "$j" -lt "${#kinds[@]}" && "${kinds[$j]:-0}" -ge "$kind" ]] && continue
+    kinds[j]="$kind"; dirs[j]="$C_DIR"; names[j]="$C_NAME"; pms[j]="$C_PM"; calls[j]="${T5_PARTS[$p]}"; bodies[j]="$body"
+  done
+  [[ "${#kinds[@]}" -gt 0 ]] || return 1
+  for ((i = 0; i < ${#kinds[@]}; i++)); do
+    dir="${dirs[$i]}"; name="${names[$i]}"; pm="${pms[$i]}"; call="${calls[$i]}"; body="${bodies[$i]}"
+    id="$REPO_ID.$slot.$dir.$name"
+    case "${kinds[$i]}" in
+      5) add_finding "T5.watcher.$id" "$key" \
+           "$key runs \"$call\", which calls $dir/package.json scripts.$name = \"$body\" — a watch-mode command that never exits." \
+           "Make that call run a script of $dir/package.json that runs once and exits (e.g. a \`vitest run\` script), or add one. A run that executes this command as a check hangs rather than failing." ;;
+      4) add_finding "T5.missing-script.$id" "$key" \
+           "$key runs \"$call\", but $dir/package.json has no scripts.$name." \
+           "Add a \"$name\" script to $dir/package.json, or make that call run a script that exists. \`$pm run\` runs manifest scripts only, so the call fails as it is." ;;
+      3) add_noteval "T5.$id" "$key" \
+           "\"$call\" has no explicit \`run\` verb and \"$name\" is not a script of $dir/package.json — ambiguous (\`$pm $name\` may be a built-in subcommand), so it is reported rather than flagged" ;;
+      2) add_noteval "T5.$id" "$key" \
+           "\"$call\" names no script of $dir/package.json — \`yarn run\` also runs an installed binary, so it is reported rather than flagged" ;;
+      1) add_noteval "T5.$id" "$key" \
+           "\"$call\" calls a script of $dir/package.json, which is not there or not readable — scripts.$name was not checked" ;;
+    esac
+  done
+}
+
+t5_root() { # $1 slot, $2 command, $3 yes when a note about it is given elsewhere → 1 when no script was checked
+  local slot="$1" cmd="$2" quiet="${3:-}" pm explicit_run=0 idx=1 name body
+  local -a toks=()
+  read -ra toks <<< "$cmd"
+  pm="${toks[0]:-}"
+  case "$pm" in
+    npm|yarn|pnpm|bun) ;;
+    *) [[ -n "$quiet" ]] || add_noteval "T5.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
+         "\"$cmd\" is not an unambiguous package-manager script invocation — not resolved to a manifest script, and never flagged"
+       return 1 ;;
+  esac
+  if [[ "${toks[1]:-}" == "run" ]]; then explicit_run=1; idx=2; fi
+  name="${toks[$idx]:-}"
+  if [[ -z "$name" ]]; then
+    [[ -n "$quiet" ]] || add_noteval "T5.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
+      "\"$cmd\" names no script — not resolved"
+    return 1
+  fi
+  if jq -e --arg s "$name" 'has($s)' <<< "$SCRIPTS" >/dev/null 2>&1; then
+    body="$(jq -r --arg s "$name" '.[$s]' <<< "$SCRIPTS")"
+    if is_watcher "$body"; then
+      add_finding "T5.watcher.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
+        "commands.$REPO_ID.$slot is \"$cmd\", which resolves to package.json scripts.$name = \"$body\" — a watch-mode command that never exits." \
+        "Point commands.$REPO_ID.$slot at a script that runs once and exits (e.g. a \`vitest run\` script), or add one. The configured command LOOKS fine; it is the manifest script underneath that hangs, so the run that executes it as a check hangs rather than failing."
+    fi
+  elif [[ "$explicit_run" -eq 1 ]]; then
+    add_finding "T5.missing-script.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
+      "commands.$REPO_ID.$slot is \"$cmd\", but package.json has no scripts.$name." \
+      "Add a \"$name\" script to package.json, or point commands.$REPO_ID.$slot at a script that exists. \`$pm run $name\` is an explicit script invocation, so this one cannot be anything else."
+  else
+    [[ -n "$quiet" ]] || add_noteval "T5.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
+      "\"$cmd\" has no explicit \`run\` verb and \"$name\" is not a manifest script — ambiguous (\`$pm $name\` may be a built-in subcommand), so it is reported rather than flagged"
+    return 1
+  fi
+  return 0
+}
+
 if [[ -n "$REPO_ID" ]]; then
   MANIFEST="$ROOT_ABS/package.json"
   SCRIPTS=""
   if [[ -f "$MANIFEST" ]]; then
     SCRIPTS="$(jq -c '.scripts // {}' "$MANIFEST" 2>/dev/null)"
   fi
-  if [[ -z "$SCRIPTS" ]]; then
+  while IFS=$'\t' read -r slot cwd cmd; do
+    [[ -n "$slot" && -n "$cmd" ]] || continue
+    # @tsv doubles a backslash and writes a line break as \n; %b gives the configured text back.
+    printf -v raw '%b' "$cmd"
+    if [[ "$cwd" == root ]] && t5_subdirs "$slot" "$raw"; then
+      [[ -n "$SCRIPTS" ]] || continue
+      if [[ -n "$T5_FIRST" ]] && ! t5_root "$slot" "$cmd" yes; then
+        T5_REST="\"$T5_FIRST\"${T5_REST:+, $T5_REST}"
+      fi
+      [[ -z "$T5_REST" ]] || add_noteval "T5.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
+        "part of the command was not checked: $T5_REST — only the subdirectory calls, and a root script in the first part, are checked for a missing script or a watcher"
+    elif [[ -n "$SCRIPTS" ]]; then
+      t5_root "$slot" "$cmd"
+    fi
+  done < <(jq -r --arg r "$REPO_ID" '
+    (.commands[$r] // {}) as $c
+    | ( ["test","lint","typecheck","format"]
+        | map(select(($c[.] // null) != null) | [., "root", $c[.]]) )
+    + ( ($c.lanes // []) | to_entries
+        | map(.key as $i | (if (.value.cwd // ".") == "." then "root" else "own" end) as $cwd
+            | ((.value.commands // []) | to_entries
+            | map(["lanes.\($i).\(.key)", $cwd, .value]))) | add // [] )
+    + ( ($c.extraLanes // []) | to_entries
+        | map(.key as $i | ((.value.commands // []) | to_entries
+            | map(["extraLanes.\($i).\(.key)", "root", .value]))) | add // [] )
+    | .[] | @tsv' "$CONFIG" 2>/dev/null)
+  if [[ -z "$SCRIPTS" && "$T5_LOOKED" -gt 0 ]]; then
+    add_noteval "T5.$REPO_ID" "commands.$REPO_ID" \
+      "no readable root package.json — only the scripts that a command calls in a subdirectory were checked for a missing script or a watcher"
+  elif [[ -z "$SCRIPTS" ]]; then
     add_noteval "T5.$REPO_ID" "commands.$REPO_ID" \
       "no readable root package.json — there are no manifest script bodies to inspect, so no configured command was checked for a missing script or a watcher"
-  else
-    while IFS=$'\t' read -r slot cmd; do
-      [[ -n "$slot" && -n "$cmd" ]] || continue
-      toks=()
-      read -ra toks <<< "$cmd"
-      pm="${toks[0]:-}"
-      case "$pm" in
-        npm|yarn|pnpm|bun) ;;
-        *) add_noteval "T5.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
-             "\"$cmd\" is not an unambiguous package-manager script invocation — not resolved to a manifest script, and never flagged"
-           continue ;;
-      esac
-      explicit_run=0; idx=1
-      if [[ "${toks[1]:-}" == "run" ]]; then explicit_run=1; idx=2; fi
-      name="${toks[$idx]:-}"
-      if [[ -z "$name" ]]; then
-        add_noteval "T5.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
-          "\"$cmd\" names no script — not resolved"
-        continue
-      fi
-      if jq -e --arg s "$name" 'has($s)' <<< "$SCRIPTS" >/dev/null 2>&1; then
-        body="$(jq -r --arg s "$name" '.[$s]' <<< "$SCRIPTS")"
-        if is_watcher "$body"; then
-          add_finding "T5.watcher.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
-            "commands.$REPO_ID.$slot is \"$cmd\", which resolves to package.json scripts.$name = \"$body\" — a watch-mode command that never exits." \
-            "Point commands.$REPO_ID.$slot at a script that runs once and exits (e.g. a \`vitest run\` script), or add one. The configured command LOOKS fine; it is the manifest script underneath that hangs, so the run that executes it as a check hangs rather than failing."
-        fi
-      elif [[ "$explicit_run" -eq 1 ]]; then
-        add_finding "T5.missing-script.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
-          "commands.$REPO_ID.$slot is \"$cmd\", but package.json has no scripts.$name." \
-          "Add a \"$name\" script to package.json, or point commands.$REPO_ID.$slot at a script that exists. \`$pm run $name\` is an explicit script invocation, so this one cannot be anything else."
-      else
-        add_noteval "T5.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
-          "\"$cmd\" has no explicit \`run\` verb and \"$name\" is not a manifest script — ambiguous (\`$pm $name\` may be a built-in subcommand), so it is reported rather than flagged"
-      fi
-    done < <(jq -r --arg r "$REPO_ID" '
-      (.commands[$r] // {}) as $c
-      | ( ["test","lint","typecheck","format"]
-          | map(select(($c[.] // null) != null) | [., $c[.]]) )
-      + ( ($c.lanes // []) | to_entries
-          | map(.key as $i | ((.value.commands // []) | to_entries
-              | map(["lanes.\($i).\(.key)", .value]))) | add // [] )
-      + ( ($c.extraLanes // []) | to_entries
-          | map(.key as $i | ((.value.commands // []) | to_entries
-              | map(["extraLanes.\($i).\(.key)", .value]))) | add // [] )
-      | .[] | @tsv' "$CONFIG" 2>/dev/null)
   fi
 fi
 
