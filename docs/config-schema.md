@@ -137,9 +137,11 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
     and `cleanTest` for Gradle.
   - A tagged file that no entry matches is red. So when some test files have no runner among the
     proposed entries (Kotlin or Groovy tests, a test source set such as `src/integrationTest/`, a
-    frontend whose runner cannot be told, or the `__tests__/` files of a jest package beside a root
-    vitest), no finding carries a `value`. Each still shows its entry and the number of those files.
-    Test resources and fixtures are not counted.
+    frontend whose runner cannot be told, the `__tests__/` files of a jest package beside a root
+    vitest, or a frontend whose tests sit outside the runner's default pattern, such as
+    `test/foo_test.ts`), no finding carries a `value`. Each still shows its entry and the number of
+    those files. Test resources and fixtures are not counted. A second suite beside a root vitest or
+    jest, such as `test/app.e2e-spec.ts`, holds nothing back: add its entry by hand.
 - The runners are read once, at launch, so a build cannot change them mid-run. The record commit's
   own package and runner config is what runs on that tree.
 - `/dev-pipeline:build` (the handoff path) does not run it: its review notes the check as not run.

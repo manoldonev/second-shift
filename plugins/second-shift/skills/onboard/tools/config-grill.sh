@@ -372,6 +372,11 @@ T6_JVM_FILES='(^|/)src/(test|(test[^/]*|[^/]*(Test|[-_]test)[^/]*|it|e2e)/(java|
 # A fixture or a logback-test.groovy is not a test file.
 T6_JVM_RESOURCES='(^|/)src/([^/]+/resources|[^/]*[Ff]ixtures)/'
 T6_FIXTURE_DIRS='(^|/)([^/]*fixtures?[^/]*|src/test/resources)/'
+# Tests that a runner config can point at and no default pattern matches. NAMED is a test wherever it
+# is; LOOSE is only a guess, because a test directory also holds helpers.
+T6_JS_NAMED='[_-](test|spec)\.[cm]?[jt]sx?$'
+T6_JS_LOOSE='__tests__/|(^|/)(tests?|specs?|e2e)/|((^|/)([Tt]est|[Ss]pec)|[a-z0-9](Test|Spec))\.[cm]?[jt]sx?$'
+T6_JS_SUPPORT='[Ss]etup|[Mm]ock|\.d\.[cm]?ts$'
 
 t6_js_globs() { # $1 runner, $2 path prefix, empty at the root → sets T6_GLOBS; jest's set holds vitest's
   local pat ext
@@ -476,8 +481,10 @@ t6_count() { # $1 js | jvm, $2.. globs → the tracked files of that kind at lea
 t6_js_bare() { # → the tracked JS test files that no proposed entry matches
   # The nearest package.json that names a runner says what a test file is, whether or not detect.sh
   # lists it: it lists no subdirectory once the root package.json has scripts or workspaces.
-  local i d r f own files="" root_counts=0 n=0
-  local -a proposed=() either=() vitest_only=() dirs=() runners=()
+  local i d r f own files named_counts=1 n=0
+  # For each package: does its default pattern match a file, do its NAMED files always count, and how
+  # many files count only when that pattern matches none.
+  local -a proposed=() either=() vitest_only=() dirs=() runners=() hit=() named=() outside=()
   if [[ -n "$T6_RUNNERS" && "$T6_RUNNERS" != *" "* ]]; then
     t6_js_globs "$T6_RUNNERS" ""; proposed=("${T6_GLOBS[@]}")
   elif [[ -z "$T6_RUNNERS" ]]; then
@@ -491,34 +498,49 @@ t6_js_bare() { # → the tracked JS test files that no proposed entry matches
   # The jest globs hold the vitest ones, so they stand for "either" where the runner is not decided.
   t6_js_globs jest ""; either=("${T6_GLOBS[@]}")
   t6_js_globs vitest ""; vitest_only=("${T6_GLOBS[@]}")
-  while IFS= read -r f; do
-    [[ -n "$f" ]] && t6_match "$f" "${either[@]}" && ! t6_match "$f" ${proposed[@]+"${proposed[@]}"} && files="$files$f"$'\n'
-  done <<< "$(grep -E "$T6_JS_FILES" <<< "$TRACKED")"
+  files="$(grep -E "$T6_JS_FILES" <<< "$TRACKED" | grep -E "\.(test|spec)\.|$T6_JS_NAMED|$T6_JS_LOOSE")"
   [[ -n "$files" ]] || { printf 0; return 0; }
 
+  # A root with one runner keeps its value beside a second suite such as Nest's app.e2e-spec.ts, in
+  # the root and in the packages below it that detect.sh does not list.
+  [[ -n "$T6_RUNNERS" && "$T6_RUNNERS" != *" "* ]] && named_counts=0
+  # The root's files count unless it names no runner and a listed frontend is judged instead.
+  if [[ -n "$SCRIPTS" ]] && [[ -n "$T6_RUNNERS" || "$T6_JS_N" -eq 0 ]]; then
+    dirs+=(""); runners+=("${T6_RUNNERS:-undecided}"); named+=("$named_counts")
+  fi
   # A listed frontend with no runner takes the root's one, or is undecided when the root has none.
   for ((i = 0; i < T6_N; i++)); do
     [[ "${T6_KINDS[$i]}" == js ]] || continue
     r="$(t6_runners "${T6_DIRS[$i]}/package.json")"
-    dirs+=("${T6_DIRS[$i]}/"); runners+=("${r:-${T6_RUNNERS:-undecided}}")
+    dirs+=("${T6_DIRS[$i]}/"); runners+=("${r:-${T6_RUNNERS:-undecided}}"); named+=(1)
   done
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
     r="$(t6_runners "$f")"
-    [[ -n "$r" ]] && { dirs+=("${f%package.json}"); runners+=("$r"); }
+    [[ -n "$r" ]] && { dirs+=("${f%package.json}"); runners+=("$r"); named+=("$named_counts"); }
   done <<< "$(grep -E '/package\.json$' <<< "$TRACKED" | grep -vE "$T6_FIXTURE_DIRS")"
-  if [[ -n "$SCRIPTS" ]] && { [[ "$T6_RUNNERS" == *" "* ]] || [[ -z "$T6_RUNNERS" && "$T6_JS_N" -eq 0 ]]; }; then root_counts=1; fi
+  for ((i = 0; i < ${#dirs[@]}; i++)); do hit+=(0); outside+=(0); done
 
   while IFS= read -r f; do
-    [[ -n "$f" ]] || continue
-    own=""; r=""
+    own=-1; d=""
     for ((i = 0; i < ${#dirs[@]}; i++)); do
-      d="${dirs[$i]}"
-      [[ "$f" == "$d"* && "${#d}" -gt "${#own}" ]] && { own="$d"; r="${runners[$i]}"; }
+      [[ "$f" == "${dirs[$i]}"* ]] && [[ "$own" -lt 0 || "${#dirs[$i]}" -gt "${#d}" ]] && { own="$i"; d="${dirs[$i]}"; }
     done
-    if [[ -z "$own" ]]; then [[ "$root_counts" -eq 1 ]] && n=$((n + 1))
-    elif [[ "$r" != vitest ]] || t6_match "$f" "${vitest_only[@]}"; then n=$((n + 1)); fi
+    [[ "$own" -ge 0 ]] || continue
+    if [[ "${runners[$own]}" == vitest ]]; then t6_match "$f" "${vitest_only[@]}"; else t6_match "$f" "${either[@]}"; fi && {
+      hit[own]=1
+      t6_match "$f" ${proposed[@]+"${proposed[@]}"} || n=$((n + 1))
+      continue
+    }
+    t6_match "$f" ${proposed[@]+"${proposed[@]}"} && continue
+    [[ "$f" =~ $T6_FIXTURE_DIRS ]] && continue
+    if [[ "$f" =~ $T6_JS_NAMED ]]; then
+      if [[ "${named[$own]}" -eq 1 ]]; then n=$((n + 1)); else outside[own]=$((outside[own] + 1)); fi
+    elif [[ ! "$f" =~ $T6_JS_SUPPORT ]]; then outside[own]=$((outside[own] + 1)); fi
   done <<< "$files"
+  for ((i = 0; i < ${#dirs[@]}; i++)); do
+    [[ "${hit[$i]}" -eq 1 ]] || n=$((n + outside[i]))
+  done
   printf '%s' "$n"
 }
 

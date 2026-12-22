@@ -989,7 +989,47 @@ stack_repo t6-unread-jvm pom.xml src/test/java/A.java web/a.test.ts frontend/__t
 manifest package.json vitest "vitest run"; manifest frontend/package.json jest
 manifest packages/api/package.json jest; manifest packages/ui/package.json vitest
 run_grill "$R" "$R/c.json"
-expect_no_values "t6 unread jest packages at any depth, beside a build: each is counted" "T6.testRunners.app T6.testRunners.app.jvm" 2
+expect_no_values "t6 unread packages at any depth, beside a build: each is counted" "T6.testRunners.app T6.testRunners.app.jvm" 3
+# A package whose tests all sit outside the default pattern has a finding with no value of its own.
+# Drafting the build's entry alone would leave those tests red and silence that finding.
+expect_outside() { # $1 label, $2 the count, $3 the id of the build's finding, $4 the id of the package's
+  expect_finding "$1: the build's finding gives the count" "$3" "$2 tracked test file(s) of this repo match no proposed entry"
+  check "$1: neither finding has a value" "$([[ -z "$(_val "$3")$(_val "$4")" ]] && echo 0 || echo 1)"
+}
+T6_SERVER=T6.testRunners.app.jvm.server
+for t6b in "vitest|test/foo_test.ts" "jest|test/foo.ts" "vitest|src/fooSpec.js" "jest|specs/app.e2e-spec.ts" "vitest|src/__tests__/a.ts"; do
+  t6r="${t6b%%|*}"; t6file="${t6b#*|}"
+  stack_repo "t6-outside-$t6r-$(basename "$t6file")" server/pom.xml server/src/test/java/A.java "frontend/$t6file" frontend/src/a.ts
+  manifest frontend/package.json "$t6r"
+  run_grill "$R" "$R/c.json"
+  expect_outside "t6 a build beside a $t6r frontend with only $t6file" 1 "$T6_SERVER" "$T6_FE"
+done
+stack_repo t6-outside-root server/pom.xml server/src/test/java/A.java test/foo_test.ts src/a.ts
+manifest package.json vitest "vitest run"
+run_grill "$R" "$R/c.json"
+expect_outside "t6 a build beside a root vitest with only test/foo_test.ts" 1 "$T6_SERVER" T6.testRunners.app
+stack_repo t6-outside-undecided server/pom.xml server/src/test/java/A.java frontend/test/foo.ts
+for t6b in "jest vitest" mocha; do
+  manifest frontend/package.json "$t6b"
+  run_grill "$R" "$R/c.json"
+  expect_outside "t6 a build beside a frontend with $t6b and only test/foo.ts" 1 "$T6_SERVER" "$T6_FE"
+done
+# A frontend with some tests in the default pattern: a file whose name says it is a test still counts.
+stack_repo t6-outside-mixed server/pom.xml server/src/test/java/A.java frontend/src/a.test.ts frontend/test/foo_test.ts frontend/test/render.ts
+manifest frontend/package.json vitest
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 a frontend with foo_test.ts beside a.test.ts: no value" "T6.testRunners.app.js.frontend $T6_SERVER" 1
+# The root's second suite is named in the evidence, as before, and holds nothing back.
+stack_repo t6-outside-second-suite src/a.spec.ts test/app.e2e-spec.ts
+manifest package.json jest "jest"
+run_grill "$R" "$R/c.json"
+check "t6 a root jest with app.e2e-spec.ts beside a.spec.ts: the value stays" "$([[ -n "$(_val T6.testRunners.app)" ]] && echo 0 || echo 1)"
+# Setup files, mocks, fixtures and types are not tests.
+stack_repo t6-outside-none server/pom.xml server/src/test/java/A.java frontend/src/test/setup.ts frontend/test/mocks/api.ts \
+  frontend/test/fixtures/a.js frontend/test/globals.d.ts frontend/src/latest.ts frontend/src/contest.js
+manifest frontend/package.json vitest
+run_grill "$R" "$R/c.json"
+check "t6 a build beside a frontend with only test support files: the build keeps its value" "$([[ -n "$(_val "$T6_SERVER")" ]] && echo 0 || echo 1)"
 # A listed frontend, a nested jest package in it, and one in a directory that detect.sh skips by name.
 stack_repo t6-nested frontend/src/a.test.ts frontend/packages/x/__tests__/b.js e2e/c.test.ts
 manifest frontend/package.json vitest; manifest frontend/packages/x/package.json jest; manifest e2e/package.json jest
