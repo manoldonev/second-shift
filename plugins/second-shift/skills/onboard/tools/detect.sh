@@ -6,7 +6,7 @@
 # Read-only: no writes, no repo mutation. bash-3.2-safe.
 #
 # Usage: detect.sh [repo-root]     Exit: 0 ok · 3 usage/not-a-git-repo
-# Selftest env hooks: DETECT_SKIP_GH, DETECT_SKIP_MCP, DETECT_SKIP_LSREMOTE
+# Selftest env hooks: DETECT_SKIP_GH, DETECT_SKIP_MCP, DETECT_SKIP_LSREMOTE, DETECT_SKIP_COREPACK
 set -uo pipefail
 
 # checked_match — run a producer and match its stdout, with THREE outcomes.
@@ -272,6 +272,11 @@ ROOT_ALONE=0
 [[ "$WORKSPACES" != "[]" || -n "$LINT$TYPECHECK$TEST$BUILD$FORMAT" ]] && ROOT_ALONE=1
 ROOT_PM="$PM"; ROOT_PM_SRC="$PM_SRC"; FIRST_PM=""; FIRST_PM_SRC=""
 JS_READ=0; TEST_PARTS=0; UNREAD=""; TEST_ONLY=""
+COREPACK=0
+[[ -z "${DETECT_SKIP_COREPACK:-}" ]] && command -v corepack >/dev/null 2>&1 && COREPACK=1
+# LOCKSTEP-BEGIN exact-package-manager-pin
+EXACT_PIN='^[a-z]+@(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+# LOCKSTEP-END exact-package-manager-pin
 for d in */; do
   d="${d%/}"; pj="$d/package.json"
   [[ -f "$pj" ]] || continue
@@ -281,18 +286,32 @@ for d in */; do
   js_manager "$d/"
   [[ "$JS_READ" -eq 0 ]] && { FIRST_PM="$PM"; FIRST_PM_SRC="$PM_SRC"; }
   JS_READ=$((JS_READ + 1)); READ_FILES="${READ_FILES:+$READ_FILES + }$pj"
+  # Corepack picks the version from the directory a command starts in, the repo root here, so the
+  # command itself names the pin.
+  note=""; call="$PM"
+  if [[ "$PM" != npm ]]; then
+    pin="$(jq -r '.packageManager // empty' "$pj" 2>/dev/null || true)"
+    if [[ -n "$pin" ]]; then
+      note=" ($pj pins ${pin%%+*}"
+      if [[ "$pin" =~ ^[A-Za-z]+(@|$) && "${pin%%@*}" != "$PM" ]]; then
+        note="$note, which is not used: $PM_SRC gives $PM)"
+      elif [[ ! "$pin" =~ $EXACT_PIN ]]; then
+        note="$note, which is not used: it is not an exact version)"
+      elif [[ "$COREPACK" -eq 0 ]]; then
+        note="$note, which is not used: Corepack is not installed here)"
+      else
+        call="corepack $pin"
+        note="$note: each machine that runs this command needs Corepack, and the command must change when the pin changes, which /second-shift:doctor reports)"
+      fi
+    fi
+  fi
   q="$(shell_path "$d")"
   case "$PM" in
-    yarn) run="yarn --cwd $q " ;;
-    pnpm) run="pnpm -C $q " ;;
+    yarn) run="$call --cwd $q " ;;
+    pnpm) run="$call -C $q " ;;
     *)    run="npm --prefix $q run " ;;
   esac
   add_stack js "$d" "$PM" "${run% }"
-  note=""
-  if [[ "$PM" != npm ]]; then
-    pin="$(jq -r '.packageManager // empty' "$pj" 2>/dev/null || true)"
-    [[ -n "$pin" ]] && note=" ($pj pins $pin: Corepack picks the version at the repo root)"
-  fi
   before="$TEST"
   add_scripts "$pj" "$run" "$note"
   [[ "$TEST" != "$before" ]] && TEST_PARTS=$((TEST_PARTS + 1))

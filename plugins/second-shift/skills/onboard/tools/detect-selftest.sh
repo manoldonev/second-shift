@@ -19,7 +19,7 @@ mkrepo() { # $1 dir, $2 origin-url, $3 default-branch
   git -C "$1" update-ref "refs/remotes/origin/$3" HEAD
   git -C "$1" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$3"
 }
-export DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1
+export DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1 DETECT_SKIP_COREPACK=1
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 echo "detect selftest:"
@@ -356,11 +356,11 @@ expect "pnpm ui/: stacks" "$OUT" "$STACK_LIST" "js ui pnpm"
 expect "pnpm ui/: topology source" "$OUT" '.topology.source' "ui/package.json"
 scripts ui '{"lint":"eslint ."}' '{"packageManager":"pnpm@9.12.3"}'
 OUT="$("$DETECT" "$R")"
-expect "pnpm pin in the source" "$OUT" '.commands.lint.source | test("pins pnpm@9.12.3: Corepack picks the version at the repo root")' true
+expect "pnpm pin in the source" "$OUT" '.commands.lint.source | test("pins pnpm@9.12.3, which is not used: Corepack is not installed here")' true
 rm "$R/ui/pnpm-lock.yaml"; touch "$R/ui/yarn.lock"
 scripts ui '{"lint":"eslint . --fix"}' '{"packageManager":"yarn@4.10.3"}'
 OUT="$("$DETECT" "$R")"
-expect "yarn pin in the source, beside the --fix flag" "$OUT" '.commands.lint.source | test("it runs --fix.*pins yarn@4.10.3: Corepack picks the version at the repo root")' true
+expect "yarn pin in the source, beside the --fix flag" "$OUT" '.commands.lint.source | test("it runs --fix.*pins yarn@4.10.3, which is not used: Corepack is not installed here")' true
 printf 'not json' > "$R/ui/package.json"
 OUT="$("$DETECT" "$R")"
 expect "unparsable manifest: no command, still read" "$OUT" '"\(.commands.lint.value) \(.stacks | length) \(.topology.value)"' "null 1 monorepo"
@@ -480,6 +480,69 @@ touch "$RJ5/server/mvnw"
 expect "run: maven server/, wrapper"  "$("$DETECT" "$RJ5")" "$RUNS" "server/mvnw -f server/pom.xml -B -ntp"
 subrepo trio; scripts a '{}'; scripts b '{}'; scripts c '{}'; touch "$R/b/yarn.lock" "$R/c/pnpm-lock.yaml"
 expect "run: npm, yarn and pnpm, with no script" "$("$DETECT" "$R")" "$RUNS" "npm --prefix a run|yarn --cwd b|pnpm -C c"
+
+# A pinned yarn or pnpm version, with a stub `corepack` that prints its words
+COREPACK_STUB="$TMP/corepack-stub"; mkdir -p "$COREPACK_STUB"; cp "$STUBS/npm" "$COREPACK_STUB/corepack"
+corepack_detect() { PATH="$COREPACK_STUB:$PATH" DETECT_SKIP_COREPACK='' "$DETECT" "$R"; }
+ALL_SCRIPTS='{"lint":"eslint .","typecheck":"tsc","test":"vitest run","build":"vite build","format":"prettier --check ."}'
+COMMANDS='.commands | [.lint, .typecheck, .test, .build, .format] | map(.value) | join("|")'
+NOTE_NEW=': each machine that runs this command needs Corepack, and the command must change when the pin changes, which /second-shift:doctor reports)'
+
+subrepo pinned; scripts ui "$ALL_SCRIPTS" '{"packageManager":"pnpm@9.12.3+sha512.abc123"}'; touch "$R/ui/pnpm-lock.yaml"
+PNPM_UI="corepack pnpm@9.12.3+sha512.abc123 -C ui"
+OUT="$(corepack_detect)"
+expect "pnpm pin with a hash: each command" "$OUT" "$COMMANDS" "$PNPM_UI lint|$PNPM_UI typecheck|$PNPM_UI test|$PNPM_UI build|$PNPM_UI format"
+expect "pnpm pin with a hash: run"          "$OUT" "$RUNS" "$PNPM_UI"
+expect "pnpm pin with a hash: the source has no hash" "$OUT" '.commands.test.source' "ui/package.json scripts.test (ui/package.json pins pnpm@9.12.3$NOTE_NEW"
+expect "pnpm pin with a hash: the manager stays pnpm" "$OUT" '"\(.packageManager.value) \(.stacks[0].buildTool)"' "pnpm pnpm"
+
+scripts web '{"lint":"eslint . --fix","lint:check":"eslint .","typecheck":"tsc","test":"jest","build":"vite build","format":"prettier --write ."}' '{"packageManager":"yarn@4.10.3"}'
+touch "$R/web/yarn.lock"
+YARN_WEB="corepack yarn@4.10.3 --cwd web"
+OUT="$(corepack_detect)"
+expect "two pinned directories: each joined command, as exact text" "$OUT" "$COMMANDS" \
+  "$PNPM_UI lint && $YARN_WEB lint:check|$PNPM_UI typecheck && $YARN_WEB typecheck|$PNPM_UI test && $YARN_WEB test|$PNPM_UI build && $YARN_WEB build|$PNPM_UI format && $YARN_WEB format"
+expect "two pinned directories: run" "$OUT" "$RUNS" "$PNPM_UI|$YARN_WEB"
+expect "yarn pin: the source, beside the --fix part"   "$OUT" '.commands.lint.source | split(" + ")[1]' "web/package.json scripts.lint:check (scripts.lint runs --fix) (web/package.json pins yarn@4.10.3$NOTE_NEW"
+expect "yarn pin: the source, beside the --write flag" "$OUT" '.commands.format.source | split(" + ")[1]' "web/package.json scripts.format — it runs --write; give format a non-mutating command (web/package.json pins yarn@4.10.3$NOTE_NEW"
+GOT="$(cd "$R" && PATH="$COREPACK_STUB:$PATH" bash -c "$(jq -r '.commands.test.value' <<< "$OUT")" 2>&1)" || true
+check "two pinned directories: a shell gives corepack the pin, the directory and the script (got '$GOT')" \
+  "$([[ "$GOT" == "[pnpm@9.12.3+sha512.abc123][-C][ui][test][yarn@4.10.3][--cwd][web][test]" ]] && echo 0 || echo 1)"
+
+mkdir -p "$R/backend"; cp "$FIX/build-plain.gradle" "$R/backend/build.gradle"; touch "$R/backend/gradlew"
+expect "gradle beside two pinned directories" "$(corepack_detect)" '.commands.test.value' "backend/gradlew -p backend test && $PNPM_UI test && $YARN_WEB test"
+rm -r "$R/backend"; mkdir -p "$R/server"; cp "$FIX/pom-plain.xml" "$R/server/pom.xml"; touch "$R/server/mvnw"
+expect "maven beside two pinned directories" "$(corepack_detect)" '.commands.test.value' "server/mvnw -f server/pom.xml -B -ntp test && $PNPM_UI test && $YARN_WEB test"
+
+subrepo pinnedspace; scripts "my web" '{"test":"jest"}' '{"packageManager":"yarn@4.0.0-rc.42"}'; touch "$R/my web/yarn.lock"
+expect "a prerelease pin and a quoted directory" "$(corepack_detect)" '.commands.test.value' 'corepack yarn@4.0.0-rc.42 --cwd "my web" test'
+
+subrepo unpinned; touch "$R/README.md"
+scripts a '{"test":"jest"}' '{"packageManager":"npm@10.2.0"}'; touch "$R/a/package-lock.json"
+scripts b '{"test":"jest"}'; touch "$R/b/yarn.lock"; scripts c '{"test":"jest"}'; touch "$R/c/pnpm-lock.yaml"
+OUT="$(corepack_detect)"
+expect "an npm pin, and yarn and pnpm with no pin: the plain commands" "$OUT" '.commands.test.value' "npm --prefix a run test && yarn --cwd b test && pnpm -C c test"
+expect "an npm pin, and yarn and pnpm with no pin: run" "$OUT" "$RUNS" "npm --prefix a run|yarn --cwd b|pnpm -C c"
+expect "an npm pin, and yarn and pnpm with no pin: no note" "$OUT" '.commands.test.source' "a/package.json scripts.test + b/package.json scripts.test + c/package.json scripts.test"
+
+unused_pin() { # $1 lockfile, $2 pin, $3 the pin in the source, $4 the reason, $5 yes when Corepack is skipped
+  local call="pnpm -C ui"
+  subrepo unused; scripts ui '{"test":"jest"}' "$(jq -n --arg p "$2" '{packageManager: $p}')"; touch "$R/ui/$1"
+  [[ "$1" == yarn.lock ]] && call="yarn --cwd ui"
+  if [[ -n "${5:-}" ]]; then OUT="$(PATH="$COREPACK_STUB:$PATH" "$DETECT" "$R")"; else OUT="$(corepack_detect)"; fi
+  rm -rf "$R"
+  expect "unused pin $2 beside $1${5:+, no Corepack}: the plain command and run" "$OUT" '"\(.commands.test.value)|\(.stacks[0].run)"' "$call test|$call"
+  expect "unused pin $2 beside $1${5:+, no Corepack}: the reason" "$OUT" '.commands.test.source' \
+    "ui/package.json scripts.test (ui/package.json pins $3, which is not used: $4)"
+}
+unused_pin pnpm-lock.yaml "pnpm@9.12.3+sha512.abc" "pnpm@9.12.3" "Corepack is not installed here" yes
+for p in "pnpm@^9" "pnpm@9" "pnpm@latest" "pnpm" "9.12.3" "pnpm@9.12.3;id" "pnpm@09.1.2"; do
+  unused_pin pnpm-lock.yaml "$p" "$p" "it is not an exact version"
+done
+unused_pin pnpm-lock.yaml "pnpm@^9" "pnpm@^9" "it is not an exact version" yes
+unused_pin yarn.lock "pnpm@9.12.3+sha512.abc" "pnpm@9.12.3" "ui/yarn.lock gives yarn"
+unused_pin yarn.lock "pnpm@^9" "pnpm@^9" "ui/yarn.lock gives yarn"
+unused_pin yarn.lock "pnpm@9.12.3" "pnpm@9.12.3" "ui/yarn.lock gives yarn" yes
 
 # A JS-only repo carries no stacks entry
 expect "JS-only repo: no stacks" "$OUT2" '.stacks | length' 0
