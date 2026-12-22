@@ -122,17 +122,13 @@ const CODEBASE_EXPLORER_SCHEMA = {
   },
 }
 
-// args (assembled in-session by the intake caller):
+// args (assembled in-session by the intake caller). The agents read the session's current
+// checkout, with its branch and its uncommitted changes:
 //   issue        — GitHub issue number (drives the prompts)
 //   issueBody    — the full issue body text (so the sub-agents don't re-fetch)
 //   referencedDocs — optional array of {path, content} the orchestrator pre-read (max 5)
 //   agents       — optional subset to dispatch (default both). Requirements passes
 //                  ['spec-reviewer'] on a written ticket; Split passes ['codebase-explorer'].
-//   readRoot     — optional ABSOLUTE path to the pinned read surface (the
-//                  detached origin/<base> worktree). When set, every
-//                  sub-agent is instructed to perform ALL codebase reads under it and
-//                  never the main checkout (whose branch/dirty state must not inform
-//                  intake). Empty = unpinned (reads resolve against the session CWD).
 // `args` arrives as the value passed to Workflow's `args` input. Defensive: it may
 // be an object, or (per the Workflow contract's stringified-args caveat) a JSON string.
 const a = typeof args === 'string' ? JSON.parse(args) : args || {}
@@ -141,7 +137,6 @@ const {
   issueBody = '',
   referencedDocs = [],
   agents = ['review-toolkit:spec-reviewer', 'review-toolkit:codebase-explorer'],
-  readRoot = '',
   config = {},
 } = a
 const modelOverrides = (config && config.reviewers && config.reviewers.modelOverrides) || {}
@@ -171,15 +166,6 @@ const docsNote = referencedDocs.length
   : ''
 const docsBlock = referencedDocs.length
   ? '\n\n' + referencedDocs.map((d) => `--- REFERENCED DOC: ${d.path} ---\n${d.content}`).join('\n\n') + '\n'
-  : ''
-
-// Read-surface pin: prefixed to EVERY dispatch prompt so the
-// sub-agents ground against origin/<base>, not the operator's checkout. Leads the
-// prompt (not appended) so it is the first instruction the agent reads.
-const readRootNote = readRoot
-  ? `PINNED READ SURFACE (read first): perform ALL codebase reads (Read/Grep/Glob/Bash) inside ${readRoot} — ` +
-    `a pinned checkout of the configured base branch. Do NOT read from the main repo checkout: its branch and ` +
-    `working-tree state are unrelated to this analysis and must not inform it. `
   : ''
 
 log(`intake-review: ${agents.join(' + ')} for issue #${issue}`)
@@ -279,7 +265,6 @@ const DISPATCH = [
     agentType: 'review-toolkit:spec-reviewer',
     schema: SPEC_REVIEW_SCHEMA,
     prompt:
-      readRootNote +
       `Review the spec for GitHub issue #${issue} for implementability.${docsNote} ` +
       `Issue body:\n\n${issueBody}\n` +
       docsBlock +
@@ -300,7 +285,6 @@ const DISPATCH = [
     agentType: 'review-toolkit:codebase-explorer',
     schema: CODEBASE_EXPLORER_SCHEMA,
     prompt:
-      readRootNote +
       `Map the impact surface for GitHub issue #${issue}.${docsNote} ` +
       `Issue body:\n\n${issueBody}\n` +
       docsBlock +

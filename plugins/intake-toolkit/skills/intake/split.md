@@ -143,11 +143,11 @@ cp "$SRC" "$SCRATCHPAD/intake-review.mjs"
 ```
 
 `Workflow({ scriptPath: <the staged copy>, args: { issue, issueBody, referencedDocs, agents:
-['codebase-explorer'], readRoot, config: { reviewers: CONFIG.reviewers } } })` — `issueBody` is the
-brief when Step 1 wrote one, else the body; `readRoot` is the optional pinned read surface (the
-detached `origin/<base>` worktree); `config` carries **only** `reviewers` (the parsed
+['codebase-explorer'], config: { reviewers: CONFIG.reviewers } } })` — `issueBody` is the
+brief when Step 1 wrote one, else the body; `config` carries **only** `reviewers` (the parsed
 `second-shift.config.json`'s), never the whole config (its `commands.*` strings kill the dispatch)
-and never `{ reviewers: {} }` (it silently disables every model override). It returns
+and never `{ reviewers: {} }` (it silently disables every model override). The agents read the
+session's current checkout, with its branch and its uncommitted changes. The workflow returns
 `{ codebaseExplorer }` with `modulesAffected`, `crossModuleDependencies`, `estimatedScope` and
 `findings[]`. A session with no `Workflow` tool dispatches the agent with `Task` instead.
 
