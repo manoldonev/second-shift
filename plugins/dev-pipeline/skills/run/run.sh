@@ -1290,9 +1290,9 @@ review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt
     echo "### Existing test or snapshot expectations changed (removed lines)"
     expectations_changed "$ns"; echo
     echo "### Added skips / forced-green lines"
-    grep -nE '^\+.*(\.skip\(|\.only\(|\|\| *true|xit\(|xdescribe\(|(^|[^[:alnum:]_.])fit\(|test\.todo\(|@pytest\.mark\.(skip|skipif|xfail)|t\.Skipf?\(|@Disabled|#\[ignore)' <<<"$full" || echo "(none)"; echo
+    grep -nE '^\+.*(\.skip\(|\.only\(|\|\| *true|xit\(|xdescribe\(|(^|[^[:alnum:]_.])fit\(|test\.todo\(|@pytest\.mark\.(skip|skipif|xfail)|t\.Skipf?\(|@Disabled|@Ignore([^[:alnum:]_]|$)|#\[ignore)' <<<"$full" || echo "(none)"; echo
     echo "### CI or check configuration edited"
-    grep -E '^\.github/|^\.gitlab|\.ya?ml$|(^|/)package\.json$|vitest\.config|jest\.config|\.eslintrc|eslint\.config\.|tsconfig|(^|/)(pyproject\.toml|pytest\.ini|setup\.cfg|\.coveragerc|Makefile)$' <<<"$names" || echo "(none)"; echo
+    grep -E '^\.github/|^\.gitlab|\.ya?ml$|(^|/)package\.json$|vitest\.config|jest\.config|\.eslintrc|eslint\.config\.|tsconfig|(^|/)(pyproject\.toml|pytest\.ini|setup\.cfg|\.coveragerc|Makefile|pom\.xml|(build|settings)\.gradle(\.kts)?|gradle\.properties|gradle/libs\.versions\.toml|checkstyle[^/]*\.xml)$|(^|/)(\.mvn|gradle/wrapper|config/checkstyle)/' <<<"$names" || echo "(none)"; echo
     echo "### Review policy edited (the config, the review context and the session files the review loads from this head)"
     policy_edited "$ns"; echo
     echo "### Configured lanes not run on this diff (when-scoped; no changed file matched their globs)"

@@ -252,10 +252,20 @@ grep -q '^### Existing test or snapshot expectations changed' "$(SD)/review-1.1.
 
 # I10: the detectors are stack-neutral, and a when-skipped lane is named even when another lane ran
 FIXTURE_FILES="tests/test_x.py src/__tests__/b.js pyproject.toml" FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"extraLanes":[{"name":"unit","when":["src/**"],"commands":["true"]},{"name":"docs-lint","when":["docs/**"],"commands":["true"]}]}}}' fixture rp2 ""
-printf 'build-polyglot\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] polyglot run"
+jvm="pom.xml build.gradle settings.gradle.kts gradle.properties gradle/libs.versions.toml .mvn/maven.config gradle/wrapper/gradle-wrapper.properties checkstyle.xml config/checkstyle/suppressions.xml
+  backend/pom.xml backend/build.gradle.kts backend/settings.gradle backend/gradle.properties backend/gradle/libs.versions.toml backend/.mvn/wrapper/maven-wrapper.properties backend/gradle/wrapper/gradle-wrapper.properties backend/checkstyle-main.xml backend/config/checkstyle/header.txt"
+near="pom.xml.bak mypom.xml build.gradle.old mybuild.gradle my.mvn/maven.config mygradle/wrapper/a.properties myconfig/checkstyle/a.txt checkstyle/notes.xml"
+ignores=$'@Ignore\n  @Ignore("reason")\n  @Ignore @Test'
+java="$ignores"$'\nimport org.junit.Ignore;\n@org.junit.Ignore\n@IgnoreX\n@IgnoreIf({ true })\n@JsonIgnore\n@IgnoreExtraProperties'
+printf 'build-polyglot\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_ADD="$jvm $near" FAKE_JAVA="$java" run_case "$d"; expect approved "[I10] polyglot run"
 s="$(rsec 'Deleted or renamed test files')"; grep -qE '^D[[:space:]]+tests/test_x\.py$' <<<"$s" && grep -qE '^D[[:space:]]+src/__tests__/b\.js$' <<<"$s" && ok "[I10] a top-level tests/ and a __tests__/ deletion are listed" || bad "[I10] deleted section: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Added skips')"; grep -q '@pytest.mark.skip' <<<"$s" && grep -q 't.Skip("later")' <<<"$s" && ok "[I10] a pytest skip and a Go t.Skip( are listed" || bad "[I10] skips section: $(tr '\n' '|' <<<"$s")"
+[ "$(sed -n '/Ignore/s/^[0-9]*:+//p' <<<"$s")" = "$ignores" ] && ok "[I10] @Ignore is listed with and without a reason; a longer annotation, the import and the qualified name are not" || bad "[I10] @Ignore lines: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'CI or check configuration edited')"; grep -qx 'pyproject.toml' <<<"$s" && grep -qx 'eslint.config.mjs' <<<"$s" && ! grep -q 'test_y.py' <<<"$s" && ok "[I10] the pyproject.toml coverage edit and eslint.config.mjs are listed" || bad "[I10] config section: $(tr '\n' '|' <<<"$s")"
+# shellcheck disable=SC2086 # one path per word
+want="$(printf '%s\n' $jvm | LC_ALL=C sort)"
+[ "$(grep -vxE 'pyproject\.toml|eslint\.config\.mjs' <<<"$s" | LC_ALL=C sort)" = "$want" ] && [ "$(git -C "$d/origin.git" ls-tree -r --name-only second-shift/42 | grep -cx 'pom.xml.bak')" -eq 1 ] \
+  && ok "[I10] each JVM build file is listed at the root and in a module; a name that only contains one is not" || bad "[I10] JVM files: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Configured lanes not run')"; [ "$s" = "docs-lint" ] && grep -q 'ok: true' "$(SD)/checks-1.1.log" && ok "[I10] the when-skipped lane is named while the matched one ran" || bad "[I10] lanes section: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Deleted or renamed paths still named at the head')"; [ "$s" = "(none)" ] && ok "[I10] deleted paths that no file names say (none)" || bad "[I10] deleted paths: $(tr '\n' '|' <<<"$s")"
 
