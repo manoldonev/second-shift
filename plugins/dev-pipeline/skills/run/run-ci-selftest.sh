@@ -120,6 +120,15 @@ fixture ci12; printf 'build-pr\nreview-needs-work\nbuild-nothing\nreview-approve
 mac_red; run_case "$d" --resume; expect no-progress "(ci12) the relaunch stops after its first review"
 [ "$(cat "$FAKE_GH/calls" 2>/dev/null)" = 5 ] && grep -qF '## CI on the PR' <<<"$(p 4)" && ok "(ci12) round 1 was reviewed before the stop" || bad "(ci12) calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
 
+# (ci13) a gh that does not know --allow-escape-sequences still gets the build the log, and its failed download logs the HTTP error
+fixture ci13; touch "$FAKE_GH/gh-old"; mac_red; check optional-lint FAILURE fail 'https://github.com/o/r/actions/runs/9/job/556'
+printf 'build-pr\nreview-needs-work\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect no-progress "(ci13) a CI-red head on an older gh"
+P="$(p 3)"; L="$(ci_log_path "$P")"; FULL="$(tar -xOf "$(SD)/scratch.tar" "./${L##*/}" 2>/dev/null)"
+grep -qF 'log line 400.' <<<"$P" && [ -n "$L" ] && grep -qF 'log line 1.' <<<"$FULL" \
+  && ok "(ci13) the prompt carries the log's end and names the full log" || bad "(ci13) log: '$L' $(grep 'ci: ' <<<"$OUT")"
+grep -qF 'ci: no log for optional-lint (job 556): gh: Not Found (HTTP 404)' <<<"$OUT" && ! grep -qF 'unknown flag' <<<"$OUT" \
+  && ok "(ci13) a failed download logs the HTTP error, not the unknown flag" || bad "(ci13) download log: $(grep 'ci: ' <<<"$OUT")"
+
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
 exit $?

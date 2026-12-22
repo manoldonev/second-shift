@@ -1957,6 +1957,12 @@ ci_read() { # ci_read <pr>: the PR's checks, read once and never waited on (row 
 }
 ci_red_names() { awk -F'\t' '{ printf "%s%s", (NR > 1 ? "; " : ""), $1 }' <<<"$CI_RED"; }
 ci_red_list() { awk -F'\t' '{ print "- " $1 ($2 == "" ? "" : " — " $2) }' <<<"$CI_RED"; }
+ci_job_log() { # ci_job_log <endpoint> <out>: gh 2.97.0 and newer refuse a log's escape sequences without the flag, and an older gh does not know the flag
+  local err
+  err="$("$GH_READ" api --allow-escape-sequences "$1" < /dev/null 2>&1 > "$2")" && return 0
+  if [[ "$err" == *"unknown flag: --allow-escape-sequences"* ]]; then "$GH_READ" api "$1" < /dev/null > "$2"; return; fi
+  printf '%s\n' "$err" >&2; return 1
+}
 ci_before_build() { # ci_before_build <attempt>: the CI read the build's prompt carries -> CI_RED, and CI_LOG, the failing jobs' logs ('' when none could be downloaded)
   local pr="$PR" prs n name link id repo="" tmp
   CI_LOG=""
@@ -1978,9 +1984,8 @@ ci_before_build() { # ci_before_build <attempt>: the CI read the build's prompt 
   repo="$(repo_slug)" || repo=""
   while IFS=$'\t' read -r name link; do
     [[ "$link" =~ /actions/runs/[0-9]+/job/([0-9]+) ]] || continue; id="${BASH_REMATCH[1]}"
-    # gh 2.97.0 and newer refuse a log's escape sequences without the flag. On an HTTP error gh prints the
-    # response body to stdout, so a failed download's file is dropped, never read as the log
-    if [ -n "$repo" ] && "$GH_READ" api --allow-escape-sequences "repos/$repo/actions/jobs/$id/logs" < /dev/null > "$tmp" 2>"$STATE/ci-log.err" && [ -s "$tmp" ]; then
+    # On an HTTP error gh prints the response body to stdout, so a failed download's file is dropped, never read as the log
+    if [ -n "$repo" ] && ci_job_log "repos/$repo/actions/jobs/$id/logs" "$tmp" 2>"$STATE/ci-log.err" && [ -s "$tmp" ]; then
       { echo "RED (CI): $name"; cat "$tmp"; echo; } >> "$CI_LOG"   # the marker findings_excerpt splits on
     else say "ci: no log for $name (job $id): $(first_err_line "$(cat "$STATE/ci-log.err" 2>/dev/null)")"; fi
   done <<<"$CI_RED"

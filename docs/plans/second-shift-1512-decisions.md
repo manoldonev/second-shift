@@ -6,7 +6,7 @@ Receipt: v6
 
 The scheduler reads the PR's CI status before each build and before the review session. It hands every failing check to the next build, with its log. An approve on a head with a failing check starts another round and does not end the run. The scheduler never waits for CI.
 
-Open regions: OR-1, the CI word in the report keeps its values. OR-2, an old gh gives the build no log. OR-3, a failed early PR lookup means no CI read.
+Open regions: OR-1, the CI word in the report keeps its values. OR-2, an old gh gets the log through a second call. OR-3, a failed early PR lookup means no CI read.
 
 Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a fact from the code or the docs, with its proof.
 
@@ -34,6 +34,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-16 | Which read decides an approve, and what the next build gets | The scheduler reads CI again right after an approve binds. A failing check in that read holds the approve back, and the next build gets that same read. No second read replaces it. Added in build: a second read before the build can fail or show a re-run as pending, and the build would then get an approve with no failing check, so the scheduler keeps the read behind one internal flag. | user-delegated | intent |
 | D-17 | How many log files a build gets | One file for each build, `ci-<build>.log`. It holds the full log of each failing job, each under a line that names the check. Added in build: one file lets the existing 200 KB cap of `findings_excerpt` cover all failing jobs together. | user-delegated | intent |
 | D-18 | A held approve when the cost ceiling is passed | The run ends `cost-spent`, as after a needs-work. The message says that the head is approved and names the failing check. Added in build: the next round needs a paid build, and the ceiling is checked before every paid round. | user-delegated | intent |
+| D-19 | The log download on a gh that does not know `--allow-escape-sequences` | The scheduler asks with the flag first. When gh answers that the flag is unknown, it asks once more without the flag. Any other failure is not retried. This reverses the OR-2 default. Added in build: AC-1 asks for the log whenever it can be downloaded, and gh 2.96.0 can download it without the flag, so the unit is one fallback call. | user-delegated | intent |
 
 Options weighed:
 
@@ -52,6 +53,7 @@ Options weighed:
 - D-16: (a) keep the read that held the approve — one internal flag, and the build always gets the failing check; (b) No new mechanism: read again before the build, as every build does at `plugins/dev-pipeline/skills/run/run.sh:2539` — a failed read or a re-run job leaves the build with nothing to fix. the build chose (a) because AC-4 says that the next build gets the failing check.
 - D-17: (a) one file for all failing jobs — one cap covers them, and a reader searches for the check's line; (b) one file for each job — easier to open alone, but the prompt grows by up to 200 KB for each job. the build chose (a) because it reuses the existing excerpt and its cap.
 - D-18: (a) end `cost-spent` — the ceiling keeps its meaning, and a red caused by a runner needs a relaunch; (b) end `approved` — contradicts D-1; (c) run the next round anyway — spends past the ceiling. the build chose (a) because the ceiling already stops every round that is not an approved end.
+- D-19: (a) one more call without the flag, only when gh does not know the flag — an older gh gets the log, and a newer gh makes no extra call; (b) No new mechanism: keep the one flagged call at `plugins/dev-pipeline/skills/run/run.sh:1962` — a build on an older gh gets no log that AC-1 promises; (c) read the gh version first — adds a call to every read and a version number to maintain. the build chose (a) because it delivers the log on both kinds of gh with one call more on the older one.
 
 ## Open Regions
 
@@ -63,7 +65,7 @@ Options weighed:
 
 OR-1 default: the report keeps its five words (`red`, `green`, `pending`, `none`, `unavailable`). `red` covers the same checks as D-3. A cancelled check keeps reading `pending`. The agent chose this default. Reversing it costs a few lines in `ci_status`, because nothing parses the word.
 
-OR-2 default: the scheduler always passes `--allow-escape-sequences`. An older gh does not know the flag, so the download fails and the build gets the name and the link. The agent chose this default. Reversing it costs one fallback call without the flag.
+OR-2 default: the scheduler passes `--allow-escape-sequences`, and asks once more without it when gh does not know the flag (D-19). The build changed the first default, which gave the build no log on an older gh. Reversing it costs one line.
 
 OR-3 default: the scheduler logs the problem, reads no CI and starts the build. The lookup after the build keeps its stops. The agent chose this default. Reversing it costs one stop before the build.
 

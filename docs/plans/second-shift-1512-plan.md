@@ -10,6 +10,8 @@
 - [ ] 2.2 A needs-work round on a CI-red head with green local checks puts the failing check in the next build prompt (plugins/dev-pipeline/skills/run/run-ci-selftest.sh) [AC-3]
 - [ ] 2.3 Pending, cancelled and own-status checks never reach the build or hold an approve, and a failed read is logged and the run goes on (plugins/dev-pipeline/skills/run/run-ci-selftest.sh) [AC-5]
 - [ ] 2.4 One CI read gives the word and the failing checks, and the build prompt gets a section with them and their logs (plugins/dev-pipeline/skills/run/run.sh)
+- [ ] 2.5 On a gh that does not know `--allow-escape-sequences`, the build prompt still carries the log excerpt and the full log path (plugins/dev-pipeline/skills/run/run-ci-selftest.sh) [AC-1]
+- [ ] 2.6 The log download falls back to the call without the flag when gh does not know it (plugins/dev-pipeline/skills/run/run.sh)
 
 ## 3. The review sees the CI state
 

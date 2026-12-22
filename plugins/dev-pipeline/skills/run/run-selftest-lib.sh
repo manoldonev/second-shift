@@ -83,10 +83,15 @@ case "$sub" in
                    [ -f "$S/statuses" ] && awk '{ c = ""; s = ""; for (i = 2; i <= NF; i++) if ($(i-1) == "-f") { if ($i ~ /^context=/) c = substr($i, 9); if ($i ~ /^state=/) s = toupper(substr($i, 7)) }
                                                   if (c != "") st[c] = s } END { for (k in st) printf "{\"name\":\"%s\",\"state\":\"%s\",\"bucket\":\"%s\",\"link\":\"\"}\n", k, st[k], (st[k] == "SUCCESS" ? "pass" : "fail") }' "$S/statuses"; } \
                    | jq -s --arg f "$fields" 'map(with_entries(select(.key | IN($f | split(",")[]))))' ;;
-  # a job's log, $S/job-log-<id>; without the flag real gh 2.97.0 prints none ("pass --allow-escape-sequences to output it
-  # anyway"), so only this form serves one. With no log: the REST error body on stdout and exit 1, as `gh api` ends any
-  # HTTP error (https://cli.github.com/manual/gh_help_exit-codes)
-  "api --allow-escape-sequences") id="${1#*/actions/jobs/}"; id="${id%/logs}"
+  # a job's log, $S/job-log-<id>, in the one form each gh serves it. Without the flag a newer gh refuses it, exit 1 (cli/cli
+  # pkg/cmd/api/api.go, processResponse). $S/gh-old is gh 2.96.0, whose api.go defines no such flag: the message is spf13/pflag
+  # errors.go's, on stderr with the usage, exit 1 (cli/cli internal/ghcmd/cmd.go, printError). With no log: the REST error
+  # body on stdout and exit 1, as `gh api` ends any HTTP error (https://cli.github.com/manual/gh_help_exit-codes)
+  "api --allow-escape-sequences"|"api repos/"*"/actions/jobs/"*"/logs")
+                 if [ "$path" = --allow-escape-sequences ]; then
+                   [ -f "$S/gh-old" ] && { printf 'unknown flag: --allow-escape-sequences\n\nUsage:  gh api <endpoint> [flags]\n' >&2; exit 1; }; path="$1"
+                 elif [ ! -f "$S/gh-old" ]; then echo "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2; exit 1; fi
+                 id="${path#*/actions/jobs/}"; id="${id%/logs}"
                  [ -f "$S/job-log-$id" ] || { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; cat "$S/job-log-$id" ;;
   "pr comment")  echo "$*" >> "$S/cost-comments"   # a --body-file's text goes to pr-comment-bodies, one comment after another
                  prev=""; for a in "$@"; do [ "$prev" = --body-file ] && { cat "$a"; echo '<!-- end of comment -->'; } >> "$S/pr-comment-bodies"; prev="$a"; done
