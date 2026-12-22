@@ -38,6 +38,7 @@ run_suite() {
 echo "[design-lib-selftest]"
 run_suite extractor.test.mjs
 run_suite emit.test.mjs
+run_suite sanitize-selftest.mjs
 
 echo "[design-lib-selftest] $([[ $FAILS -eq 0 ]] && echo 'all green' || echo "$FAILS FAILURE(S)")"
 exit $FAILS

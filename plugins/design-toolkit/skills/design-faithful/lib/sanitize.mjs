@@ -5,43 +5,43 @@
 // byte passes through sanitize() before any parse or render. This module NEVER evaluates
 // input — it only strips/neutralizes active content and returns a plain string.
 
-const SCRIPT_BLOCK = /<script\b[^>]*>[\s\S]*?<\/script\s*>/gi
-const OPEN_SCRIPT = /<script\b[^>]*>/gi // unclosed <script ...>
-const INLINE_HANDLER = /\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi
-const JS_URL = /javascript:/gi
-const DATA_HTML_URL = /data:text\/html/gi
+const ACTIVE_URL = /(?:java|vb)script:|data:text\/html/gi
+// A script block, else a lone script tag, else (with no `>` after it) the bare token, so that an
+// unclosed tag cannot take the rest of the file with it; or an on*= handler.
+const ACTIVE_MARKUP =
+  /<script\b[^>]*>[\s\S]*?<\/script\b[^>]*>|<\/?script\b(?:[^>]*>)?|(?:\s|(?<=["'/]))on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>"']*)/gi
 
 /**
- * Strip active/executable content from untrusted markup or CSS and return a safe string.
- * Idempotent. Never throws on string input; coerces non-strings to ''.
+ * Strip script tags and on*= handlers from untrusted markup or CSS, and neutralize
+ * `javascript:`, `vbscript:` and `data:text/html` URLs. Idempotent. Never throws; coerces
+ * non-strings to ''.
+ *
+ * Only the plain spellings are covered, not an encoded or split one (an HTML entity or a tab
+ * inside the scheme), so the result is for parsing as text, not for rendering in a browser.
  *
  * @param {unknown} text raw bytes from get_file
- * @returns {string} sanitized text safe to parse
+ * @returns {string} sanitized text to parse
  */
 export function sanitize(text) {
   if (typeof text !== 'string') return ''
   let out = text
-  out = out.replace(SCRIPT_BLOCK, '')
-  out = out.replace(OPEN_SCRIPT, '')
-  out = out.replace(INLINE_HANDLER, '')
-  out = out.replace(JS_URL, 'blocked:')
-  out = out.replace(DATA_HTML_URL, 'blocked:')
+  let previous
+  // One removal can join the text around it into new active content, so repeat until stable.
+  // It ends because every replacement is shorter than its match.
+  do {
+    previous = out
+    out = out.replace(ACTIVE_URL, 'blocked:').replace(ACTIVE_MARKUP, '')
+  } while (out !== previous)
   return out
 }
 
 /**
- * True if `text` still contains any active-content marker. Used by tests to assert a
- * clean result, and available to callers that want a defensive post-check.
+ * True if sanitize() would change `text`. Used by tests to assert a clean result, and
+ * available to callers that want a defensive check.
  *
- * @param {string} text
+ * @param {unknown} text
  * @returns {boolean}
  */
 export function hasActiveContent(text) {
-  if (typeof text !== 'string') return false
-  return (
-    /<script\b/i.test(text) ||
-    /\son[a-z]+\s*=/i.test(text) ||
-    /javascript:/i.test(text) ||
-    /data:text\/html/i.test(text)
-  )
+  return typeof text === 'string' && sanitize(text) !== text
 }
