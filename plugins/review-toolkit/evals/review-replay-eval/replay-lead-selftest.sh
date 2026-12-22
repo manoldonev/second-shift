@@ -179,8 +179,11 @@ hits() {  # <tool> <input json>: the number of violations replay.py finds in a s
 }
 bashc() { hits Bash "$(jq -cn --arg c "$1" '{command: $c}')"; }   # <command>
 awkp="awk '/old/' src/a.js" sedp="sed -n '/old/,/new/p' src/a.js"
+# Variables, because bash 3.2 brace-expands an escaped object that holds a comma when "$(…)" sits in an eval'd string.
+written='{"file_path": "r.md", "content": "see https://github.com/acme/web, curl it or gh api it"}'
+watched='{"command": "tail -f run.log | grep /etc/", "description": "see github.com"}'
 check "text that names a web address or a network command does not void" \
-  '[ "$(hits Write "{\"file_path\": \"r.md\", \"content\": \"see https://github.com/acme/web, curl it or gh api it\"}")" -eq 0 ] && [ "$(hits StructuredOutput "{\"result\": \"github.com\"}")" -eq 0 ]'
+  '[ "$(hits Write "$written")" -eq 0 ] && [ "$(hits StructuredOutput "{\"result\": \"github.com\"}")" -eq 0 ]'
 check "a search pattern in a shell command does not void" '[ "$(bashc "$awkp")" -eq 0 ] && [ "$(bashc "$sedp")" -eq 0 ]'
 counts() {  # <expected> <file of commands, one JSON string a line>: prints each command whose violations are not that many
   local c n
@@ -236,7 +239,7 @@ check "a search program's pattern does not void, whatever it holds" 'o="$(counts
 check "a search program's read outside the replay still voids" 'o="$(counts 1 "$T/reads")"; [ -z "$o" ] || { printf "%s\n" "$o"; false; }'
 check "a network command, a real outside path or a socket in a Monitor call voids" \
   '[ "$(hits Monitor "{\"command\": \"curl -s https://github.com/acme/web/pull/7\"}")" -eq 1 ] && [ "$(hits Monitor "{\"command\": \"tail -f /etc/hosts\"}")" -eq 1 ] && [ "$(hits Monitor "{\"ws\": {\"url\": \"wss://example.com\"}}")" -eq 1 ]'
-check "a Monitor call that stays in the replay does not void" '[ "$(hits Monitor "{\"command\": \"tail -f run.log | grep /etc/\", \"description\": \"see github.com\"}")" -eq 0 ]'
+check "a Monitor call that stays in the replay does not void" '[ "$(hits Monitor "$watched")" -eq 0 ]'
 check "curl, wget, gh api and github.com in a shell command void" \
   '[ "$(bashc "curl -s example.com")" -eq 1 ] && [ "$(bashc "wget example.com")" -eq 1 ] && [ "$(bashc "gh api user")" -eq 1 ] && [ "$(bashc "git fetch https://github.com/acme/web")" -eq 1 ]'
 check "a web tool and an MCP tool void" '[ "$(hits WebSearch "{\"query\": \"x\"}")" -eq 1 ] && [ "$(hits mcp__tracker__get "{}")" -eq 1 ]'
