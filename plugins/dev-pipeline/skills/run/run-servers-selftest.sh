@@ -24,7 +24,6 @@ wait_up() { local i; for i in $(seq 1 50); do up "$1" && return 0; sleep 0.2; do
 listen() { ( cd "$T" && exec python3 -m http.server "$1" --bind 127.0.0.1 >/dev/null 2>&1 ) & LP=$!; wait_up "$1"; }   # a listener of this suite's own, pid in $LP
 group_live() { ps -A -o pgid= -o stat= 2>/dev/null | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }'; }
 wait_gone() { local i; for i in $(seq 1 75); do group_live "$1" || return 0; sleep 0.2; done; return 1; }
-base_port() { echo $(( 20000 + RANDOM % 30000 )); }
 REC() { printf '%s' "$d/main/.claude/pipeline-state/run-42/servers"; }
 wait_record() { # wait_record <log>: the pgid run.sh recorded for its server by its first round; empty when round 1 has no record, or no round 1 within 180 s
   # a loaded CI runner takes well over 30 s from launch to round 1; the servers start before it, so a record missing then

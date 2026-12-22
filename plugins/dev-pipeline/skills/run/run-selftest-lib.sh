@@ -401,6 +401,34 @@ run_case() { # run_case <dir> <args...> -> stdout in $OUT, terminal in $TERM_SLU
 }
 expect() { [ "$CASE_ON" -eq 1 ] || return 0; [ "$TERM_SLUG" = "$1" ] && ok "$2 -> $1" || { bad "$2: expected terminal $1, got '$TERM_SLUG'"; printf '%s\n' "$OUT" | tail -n 6 | sed 's/^/       /'; }; }
 
+base_port() { # base_port [<first> <last>] -> a random base port in the range; it and the next port were free when it chose
+  # no SO_REUSEADDR: with it, macOS lets a bind succeed beside a listener on another address of the same port.
+  # the default range ends below the ports Linux (32768) and macOS (49152) give outgoing connections
+  python3 - "${1:-20000}" "${2:-31999}" <<'PY'
+import errno, random, socket, sys
+
+def free(port):
+    for family, host in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                if family == socket.AF_INET6:
+                    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                s.bind((host, port))
+        except OSError as e:  # any other error, such as a host without IPv6, does not mean taken
+            if e.errno == errno.EADDRINUSE:
+                return False
+    return True
+
+first, last = int(sys.argv[1]), int(sys.argv[2])
+for _ in range(100):
+    base = random.randint(first, last)
+    if free(base) and free(base + 1):
+        print(base)
+        sys.exit(0)
+sys.exit(f"base_port: no free pair of ports from {first} to {last} after 100 tries")
+PY
+}
+
 # fixture inputs more than one suite reads
 printf 'x' > "$T/px.png"
 RTCFG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans","runtimeData":[".claude/storage","apps/api/uploads"]}}'
