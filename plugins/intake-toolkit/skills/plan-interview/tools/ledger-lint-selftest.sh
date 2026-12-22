@@ -1555,6 +1555,25 @@ done
 # (ll-ex5) an id inside a longer token is no citation
 ex_case 'a row id inside a longer token' exempt " (BOARD-$EX_ANSWERED)" 1
 
+# (ll-ex6) a citation is no reason: with only ids after the dash the line is refused at v7, and v6 lints as before
+bare_case() { # bare_case <form> <text after the dash> <expected rc> <receipt version>
+  local ac missing=reason
+  [[ "$1" != holds ]] || missing=behavior
+  ac="$(sed -n "s/^\(AC-[0-9]*\): $1 — .*/\1/p" "$V7")"
+  sed -e "s/^\(AC-[0-9]*: $1 — \).*/\1$2/" -e "s/^Receipt: v7\$/Receipt: $4/" "$V7" > "$TMP/ex-bare.md"
+  ck_lint "$TMP/ex-bare.md"
+  if [[ -n "$ac" && "$rc" -eq "$3" ]] && { [[ "$3" -eq 0 ]] || { grep -qE "Test intent .*$ac .*with no $missing" <<< "$err" && [[ "$(grep -c VIOLATION <<< "$err")" -eq 1 ]]; }; }; then
+    pass "(ll-ex6) $1 — $2, as $4 → $3"
+  else
+    fail "(ll-ex6) $1 — $2, as $4 — rc=$rc err=$err"
+  fi
+}
+for form in exempt holds unchecked; do
+  bare_case "$form" "($EX_ANSWERED)" 1 v7
+  bare_case "$form" "$EX_ANSWERED, $EX_DELEGATED" 1 v7
+  bare_case "$form" "($EX_ANSWERED)" 0 v6
+done
+
 echo
 echo "[ledger-lint-selftest] summary: $PASS passed, $FAIL failed"
 exit $FAIL

@@ -3,7 +3,7 @@
 ## 1. The lint rule
 
 - [ ] 1.1 Add a v7 receipt fixture in the shape of the receipt template, with one exempt, one holds and one unchecked line that each cite an intent row (valid-receipt-v7.md)
-- [ ] 1.2 Test that at v7 each of the three forms is refused, naming the criterion, when it cites no id, an undeclared id or only a fact or open row, that each intent provenance passes, and that the same uncited lines pass at v6 (plugins/intake-toolkit/skills/plan-interview/tools/ledger-lint-selftest.sh) [AC-1]
+- [ ] 1.2 Test that at v7 each of the three forms is refused, naming the criterion, when it cites no id, an undeclared id or only a fact or open row, or gives only a citation after the dash, that each intent provenance passes, and that the same lines pass at v6 (plugins/intake-toolkit/skills/plan-interview/tools/ledger-lint-selftest.sh) [AC-1]
 - [ ] 1.3 Add the rule and its version row, and correct the header comment (ledger-lint.sh)
 
 ## 2. The exemption rule in the intake instructions

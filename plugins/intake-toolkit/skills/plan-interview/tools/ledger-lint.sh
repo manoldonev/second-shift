@@ -119,7 +119,8 @@
 #
 #   `Exemption rows`, from v7 (no section of its own: the exempt, holds and unchecked lines of
 #   `## Test intent`). Each such line names at least one `D-n`, anywhere on it, that the ledger
-#   declares with Kind `intent`. Whether the line covers wording or behavior is a judgment this lint
+#   declares with Kind `intent`. The ids are no reason: a line with only ids after its dash is
+#   refused as one with no reason. Whether the line covers wording or behavior is a judgment this lint
 #   does not make: the intake session and the implementability probe do.
 #
 #   `## Fan-out`, v5 form (the `Fan-out (v5 form)` row). The section carries no `Refuter:` line, and
@@ -1151,21 +1152,23 @@ if (( RECEIPT == 1 )); then
           continue
         fi
         line_ids="$line_ids$id "
+        reason="$rest"
+        (( cite_rows == 0 )) || reason="$(sed -E 's/D-[0-9]+//g' <<< "$rest")"
         if [[ -z "$rest" ]]; then
           violate "Test intent line for $id states no behavior — say what its test must prove, or 'exempt — <reason>'"
         elif [[ "$rest" =~ ^[Ee]xempt([^[:alnum:]_]|$) ]]; then
           n_exempt=$((n_exempt + 1))
-          [[ "$rest" =~ ^[Ee]xempt[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
+          [[ "$reason" =~ ^[Ee]xempt[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
             violate "Test intent exempts $id with no reason — the form is '$id: exempt — <why no test can prove it>'"
           (( cite_rows == 0 )) || check_exemption_row "$id" exempt "$rest"
         elif [[ "$rest" =~ ^[Hh]olds([^[:alnum:]_]|$) ]]; then
           n_holds=$((n_holds + 1))
-          [[ "$rest" =~ ^[Hh]olds[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
+          [[ "$reason" =~ ^[Hh]olds[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
             violate "Test intent marks $id holds with no behavior — the form is '$id: holds — <the existing behavior its test keeps>'"
           (( cite_rows == 0 )) || check_exemption_row "$id" holds "$rest"
         elif [[ "$rest" =~ ^[Uu]nchecked([^[:alnum:]_]|$) ]]; then
           n_unchecked=$((n_unchecked + 1))
-          [[ "$rest" =~ ^[Uu]nchecked[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
+          [[ "$reason" =~ ^[Uu]nchecked[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
             violate "Test intent marks $id unchecked with no reason — the form is '$id: unchecked — <the tier, and why the scheduler cannot run it>'"
           (( cite_rows == 0 )) || check_exemption_row "$id" unchecked "$rest"
         fi

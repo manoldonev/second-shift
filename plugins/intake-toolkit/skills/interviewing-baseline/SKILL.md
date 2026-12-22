@@ -580,7 +580,8 @@ AC-8: run.sh's checks phase runs the coverage check (a run-selftest case)
   holds or unchecked AC must still be tagged on a test task.
 - **An exempt, holds or unchecked line rests on the operator's decision.** The line cites the `D-n`
   row of Kind `intent` that records it: `user-answered`, `user-delegated`, or `ticket-sourced` when
-  the operator answered in a ticket comment. From v7 the lint refuses a line that cites no such row.
+  the operator answered in a ticket comment. From v7 the lint refuses a line that cites no such row,
+  or that gives only the citation.
   An intake that can ask puts each one to the operator as a question.
 - **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
   operator to answer. It may exempt a criterion that is only docs or instruction text. It records a

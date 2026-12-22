@@ -216,7 +216,7 @@ The interview resolved 2 gaps."
   fails-without-the-change check), and `AC-n: unchecked — <tier and
   reason> (D-n)` for one whose test sits on a tier the scheduler cannot run (a black-box API suite
   that needs the running app). Both must still be tagged on a test task. The lint refuses a line in
-  one of these three forms that cites no declared `intent` row.
+  one of these three forms that cites no declared `intent` row, or that gives only the citation.
   The build's test-first plan is held to these ids (`interviewing-baseline`, "Test intent").
   **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
   operator to answer. The operator has delegated one exemption to it: a criterion that is only docs
