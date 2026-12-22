@@ -72,7 +72,8 @@ answerable; without it you have written a complaint.
   gap.
 - Anything the repo's conventions settle and you did not check.
 - Spec prose you find imprecise but could implement anyway without a fork.
-- Testing strategy, unless the spec's own acceptance criteria are untestable as written.
+- Testing strategy, unless the spec's own acceptance criteria are untestable as written, or a
+  delegated line skips a test of behavior ("The record and the ticket's criteria" below).
 
 Padding the list is not thoroughness. A probe that reports thirty guess-points on a
 well-specified spec teaches its reader to ignore the probe.
@@ -88,6 +89,12 @@ ticket: the record covers it, departs from it in a `D-n` row, or leaves it absen
 the operator chose is still a departure. Report it; do not judge or overrule it. A departure that
 an `intent` row records (`user-answered`, `user-delegated` or `ticket-sourced`) is settled, so it
 is not a guess-point: do not list it under Guess-points or count it as blocking.
+
+Then read each `exempt`, `holds` and `unchecked` line of the record's `## Test intent` beside the
+ticket's criterion and the `D-n` row the line cites. Report the line as a `[human]` guess-point when
+the criterion is about behavior, not only docs or instruction text, and the cited row is
+`user-delegated`. The fork: a test proves this behavior, or the operator agrees that none does. Do
+not report it when the row says that the operator gave this very choice to the agent.
 
 ## Output
 

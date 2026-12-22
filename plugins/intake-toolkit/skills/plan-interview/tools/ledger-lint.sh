@@ -116,7 +116,11 @@
 #   no reason, and any other line are each refused, naming it. dev-pipeline's plan-coverage.sh
 #   reads the same section from the committed record and holds the build's plan to its ids; the
 #   scheduler keeps holds files off its fails-without-the-change leg and notes unchecked ones unrun.
-#   The holds and unchecked forms are additive inside v4's section: no version bump.
+#
+#   `Exemption rows`, from v7 (no section of its own: the exempt, holds and unchecked lines of
+#   `## Test intent`). Each such line names at least one `D-n`, anywhere on it, that the ledger
+#   declares with Kind `intent`. Whether the line covers wording or behavior is a judgment this lint
+#   does not make: the intake session and the implementability probe do.
 #
 #   `## Fan-out`, v5 form (the `Fan-out (v5 form)` row). The section carries no `Refuter:` line, and
 #   its empty pool reads FANOUT_EMPTY_POOL_V5. The tally and the row links are checked: a `became D-n`
@@ -163,6 +167,7 @@ RECEIPT_SECTIONS="$(grep -v 'LOCKSTEP-' <<'TABLE'
 | Test intent | v4 |
 | Fan-out (v5 form) | v5 |
 | Options weighed | v6 |
+| Exemption rows | v7 |
 # LOCKSTEP-END receipt-versions
 TABLE
 )"
@@ -383,6 +388,16 @@ check_options_weighed() {
     (( n == 1 )) && grep -qi 'only viable option' <<< "$body" && continue
     violate "$id row: its '- $id:' bullet names $n lettered option(s) — a decision bullet names at least two, '(a)' and '(b)'; a single confirmed option says 'only viable option'; a fact answer is '- $id: fact question — <answer>': $line"
   done
+}
+
+check_exemption_row() { # check_exemption_row <AC id> <exempt|holds|unchecked> <the line's text after the id>
+  local cited d idx
+  cited="$({ grep -oE "${EVIDENCE_EDGE}D-[0-9]+" <<< "$3" || true; } | { grep -oE 'D-[0-9]+' || true; } | tr '\n' ' ')"
+  for d in $cited; do
+    idx="$(row_index "$d")" || continue
+    [[ "${ROW_KINDS[$idx]}" == intent ]] && return 0
+  done
+  violate "Test intent marks $1 $2, but the line cites ${cited:+only ${cited% }, which is }no declared row of Kind 'intent' — name the row that records the operator's decision, '$1: $2 — <reason> (D-n)'; with no such decision, ask the operator and record the answer, or state the behavior the test must prove"
 }
 
 check_fanout_tally() { # check_fanout_tally <the Tally: line>
@@ -1102,6 +1117,8 @@ if (( RECEIPT == 1 )); then
     fi
   else
     n_acs=0; acs_none=0; acs_ids=" "; line_ids=" "; n_exempt=0; n_holds=0; n_unchecked=0
+    cite_rows=0
+    mandated 'Exemption rows' && cite_rows=1
     while IFS= read -r line; do
       line="${line%$'\r'}"
       [[ "$line" =~ ^[[:space:]]*$ ]] && continue
@@ -1140,14 +1157,17 @@ if (( RECEIPT == 1 )); then
           n_exempt=$((n_exempt + 1))
           [[ "$rest" =~ ^[Ee]xempt[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
             violate "Test intent exempts $id with no reason — the form is '$id: exempt — <why no test can prove it>'"
+          (( cite_rows == 0 )) || check_exemption_row "$id" exempt "$rest"
         elif [[ "$rest" =~ ^[Hh]olds([^[:alnum:]_]|$) ]]; then
           n_holds=$((n_holds + 1))
           [[ "$rest" =~ ^[Hh]olds[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
             violate "Test intent marks $id holds with no behavior — the form is '$id: holds — <the existing behavior its test keeps>'"
+          (( cite_rows == 0 )) || check_exemption_row "$id" holds "$rest"
         elif [[ "$rest" =~ ^[Uu]nchecked([^[:alnum:]_]|$) ]]; then
           n_unchecked=$((n_unchecked + 1))
           [[ "$rest" =~ ^[Uu]nchecked[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
             violate "Test intent marks $id unchecked with no reason — the form is '$id: unchecked — <the tier, and why the scheduler cannot run it>'"
+          (( cite_rows == 0 )) || check_exemption_row "$id" unchecked "$rest"
         fi
       else
         violate "Test intent line is neither the 'ACs:' line nor an 'AC-n: …' line at the start of the line: $line"

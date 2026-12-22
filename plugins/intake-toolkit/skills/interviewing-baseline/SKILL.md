@@ -485,7 +485,7 @@ A receipt names its version once, on a line of its own before its first `##` hea
 ```
 # Decision record — #1039 <title>
 
-Receipt: v6
+Receipt: v7
 
 ## Summary
 ```
@@ -506,6 +506,7 @@ version instead of failing every receipt written before it:
 | Test intent | v4 |
 | Fan-out (v5 form) | v5 |
 | Options weighed | v6 |
+| Exemption rows | v7 |
 <!-- LOCKSTEP-END receipt-versions -->
 
 The lint (`ledger-lint.sh`) holds the same table and is what enforces it.
@@ -558,9 +559,9 @@ ACs: AC-1 AC-2 AC-3 AC-8
 
 AC-1: a second import of one document answers 409 and writes no row
 AC-2: an upload above 50 MB is refused before the worker runs
-AC-3: exempt — the README's import section is prose; no test can prove it
-AC-4: holds — an import under 50 MB still lands in one row
-AC-5: unchecked — the black-box API tier needs the running app and live upstreams
+AC-3: exempt — the README's import section is prose; no test can prove it (D-n)
+AC-4: holds — an import under 50 MB still lands in one row (D-n)
+AC-5: unchecked — the black-box API tier needs the running app and live upstreams (D-n)
 AC-8: run.sh's checks phase runs the coverage check (a run-selftest case)
 ```
 
@@ -575,9 +576,19 @@ AC-8: run.sh's checks phase runs the coverage check (a run-selftest case)
   without the change, so the scheduler keeps its files off the fails-without-the-change check and
   the checks at the head prove it); or
   `unchecked — <tier and reason>` (its test sits on a tier the scheduler cannot run, such as a
-  black-box API suite that needs the running app: its files are noted, not run). An exempt,
-  holds or unchecked line is the operator's answer to a question, recorded as a `user-answered`
-  row; a holds or unchecked AC must still be tagged on a test task.
+  black-box API suite that needs the running app: its files are noted, not run). A
+  holds or unchecked AC must still be tagged on a test task.
+- **An exempt, holds or unchecked line rests on the operator's decision.** The line cites the `D-n`
+  row of Kind `intent` that records it: `user-answered`, `user-delegated`, or `ticket-sourced` when
+  the operator answered in a ticket comment. From v7 the lint refuses a line that cites no such row.
+  An intake that can ask puts each one to the operator as a question.
+- **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
+  operator to answer. It may exempt a criterion that is only docs or instruction text. It records a
+  `user-delegated` row and lists the exemption in its report. It never writes an exempt, holds or
+  unchecked line about behavior. The criterion's line states the behavior, a `deferred` row under a
+  `pause-and-ask` region holds the question, and the report names the question.
+- **The lint cannot tell wording from behavior.** The intake session judges each line, and the
+  implementability probe checks it cold.
 
 `ledger-lint.sh --receipt` is offline: an id dropped from `ACs:` is invisible to it. The scheduler reads the
 section from the record's first commit and runs `plan-coverage.sh` (dev-pipeline) on the build's
@@ -590,7 +601,7 @@ commit's tree and runs them: every named test of a behavior AC must fail there. 
 whose format reports per test (`cases`, `vitest-json`, `jest-json`, `junit-xml`), the plan names each test as
 `file::case`, and the scheduler judges that test, not its file; under the `exit` format the file is
 the unit. So a Test intent line states the behavior one named test proves, not what a whole file
-does. The holds and unchecked forms are additive inside v4: no receipt version names them.
+does.
 
 ### Departures
 

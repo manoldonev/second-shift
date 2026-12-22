@@ -174,7 +174,8 @@ The handoff is the input. Its link picks the design-toolkit spec skill to run on
 
 A `figma.com` link on a repo whose `design.provider` is not `figma` runs no spec skill:
 `figma-faithful-spec` needs that provider. Say so, and take the rough-input route with the link
-beside the input.
+beside the input. Do the same for either link when design-toolkit is not installed: the Skill tool
+finds no such skill.
 
 Either skill's Open Questions become `deferred` rows (each mapped to an `OR-n` at the Receipt), and
 the facts it reads off the handoff enter as `codebase-derived` rows whose evidence is the read of
