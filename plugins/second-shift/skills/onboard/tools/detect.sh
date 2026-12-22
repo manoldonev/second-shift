@@ -199,11 +199,13 @@ else
   done
 fi
 STACKS="[]"
+add_stack() { # $1 kind, $2 dir, $3 build tool, $4 the start of each command that reaches it from the repo root, shell-escaped
+  STACKS="$(jq -c --arg k "$1" --arg d "$2" --arg t "$3" --arg r "$4" '. + [{kind:$k, dir:$d, buildTool:$t, run:$r}]' <<< "$STACKS")"
+}
 J_LINT=""; J_LINT_SRC=""; J_TC=""; J_TC_SRC=""; J_TEST=""; J_TEST_SRC=""
 J_BUILD=""; J_BUILD_SRC=""; J_FMT=""; J_FMT_SRC=""; J_IT=""; NPM_IN_JVM_TEST=""; READ_FILES=""
 for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
   tool="$(jvm_tool "$d")"
-  STACKS="$(jq -c --arg d "$d" --arg t "$tool" '. + [{kind:"jvm", dir:$d, buildTool:$t}]' <<< "$STACKS")"
   rel=""; [[ "$d" == . ]] || rel="$d/"
   printf -v q '%q' "$d"; qrel="${rel:+$q/}"
   if [[ "$tool" == maven ]]; then
@@ -246,6 +248,7 @@ for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
       [[ -n "$t" ]] && NPM_IN_JVM_TEST="$bf hooks the node-gradle task $t to the test task"
     fi
   fi
+  add_stack jvm "$d" "$tool" "$inv"
   READ_FILES="${READ_FILES:+$READ_FILES + }$bf"
 done
 
@@ -270,13 +273,13 @@ for d in */; do
   js_manager "$d/"
   [[ "$JS_READ" -eq 0 ]] && { FIRST_PM="$PM"; FIRST_PM_SRC="$PM_SRC"; }
   JS_READ=$((JS_READ + 1)); READ_FILES="${READ_FILES:+$READ_FILES + }$pj"
-  STACKS="$(jq -c --arg d "$d" --arg t "$PM" '. + [{kind:"js", dir:$d, buildTool:$t}]' <<< "$STACKS")"
   printf -v q '%q' "$d"
   case "$PM" in
     yarn) run="yarn --cwd $q " ;;
     pnpm) run="pnpm -C $q " ;;
     *)    run="npm --prefix $q run " ;;
   esac
+  add_stack js "$d" "$PM" "${run% }"
   note=""
   if [[ "$PM" != npm ]]; then
     pin="$(jq -r '.packageManager // empty' "$pj" 2>/dev/null || true)"

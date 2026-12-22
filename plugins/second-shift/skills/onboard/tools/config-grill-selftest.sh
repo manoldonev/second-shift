@@ -803,6 +803,379 @@ if [[ -z "$(jq -r '(.findings + .notEvaluated)[] | select(.id | startswith("T6."
   check "t6 no commands entry the lane reads → no T6 line" 0
 else check "t6 no commands entry the lane reads → no T6 line" 1; fi
 
+# --- trigger 6: one finding for each JVM build and each subdirectory frontend ----------------
+# These run the real detect.sh beside the grill on scratch repos, except the cases where it fails.
+T2_ROOT="$R"   # the waiver cases below still read it
+MVN_FLAGS="clean test -Dtest={classes} -Dmaven.test.failure.ignore=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false"
+GRADLE_FLAGS="cleanTest test {classes} --continue"
+VITEST_FLAGS="--reporter=json --outputFile={report} --bail=0 {files}"
+JEST_FLAGS="--json --outputFile={report} --runTestsByPath --bail=0 {files}"
+stack_repo() { # $1 label, $2.. tracked files → sets R, with a config that sets no command
+  R="$(mkrepo "$@")"
+  printf '{ %s, "commands": {"app":{}} }\n' "$STD_HEAD" > "$R/c.json"
+}
+manifest() { # $1 path under $R, $2 runners, $3 (optional) scripts.test → writes a package.json
+  mkdir -p "$R/$(dirname "$1")"
+  jq -n --arg r "$2" --arg t "${3:-}" '{devDependencies: ($r | split(" ") | map({(.): "^1.0.0"}) | add // {}),
+    scripts: (if $t == "" then {} else {test: $t} end)}' > "$R/$1"
+  git -C "$R" add -- "$1"
+}
+expect_matches() { # $1 label, $2 id, $3.. exactly the tracked files the value's globs match
+  local label="$1" id="$2" f g got="" want; shift 2
+  want="$(printf '%s\n' "$@")"
+  while IFS= read -r f; do
+    while IFS= read -r g; do
+      # shellcheck disable=SC2254  # $g IS a glob, matched as run.sh matches `when`
+      case "$f" in $g) got="${got:+$got$'\n'}$f"; break ;; esac
+    done < <(jq -r '.when[]' <<< "$(_val "$id")")
+  done < <(git -C "$R" ls-files)
+  if [[ "$got" == "$want" ]]; then check "$label" 0; else check "$label (matched: $(tr '\n' ' ' <<< "$got"))" 1; fi
+}
+expect_no_values() { # $1 label, $2 the ids of the T6 findings, sorted, $3 the count of files without a runner
+  local got; got="$(jq -r '[.findings[] | select(.id | startswith("T6."))] | sort_by(.id)
+    | "\(map(.id) | join(" "))|\(map(has("value")) | any)"' <<< "$OUT")"
+  if [[ "$got" != "$2|false" ]]; then check "$1 (got: $got)" 1; return; fi
+  if jq -e --arg n "$3 tracked test file(s) of this repo match no proposed entry" '[.findings[] | select(.id | startswith("T6.")) | .proposal
+      | contains($n) and contains("is red on every run") and contains("\"command\":")] | all' <<< "$OUT" >/dev/null; then check "$1" 0
+  else check "$1 (a proposal lacks its entry, the count $3 or the red)" 1; jq -r '.findings[] | .proposal' <<< "$OUT" | cut -c1-900; fi
+}
+
+# A Maven build at the root, with no wrapper, and one in server/ with its own.
+stack_repo t6-mvn-root pom.xml src/test/java/A.java orders/src/test/java/com/x/B.java src/main/java/C.java
+run_grill "$R" "$R/c.json"
+expect_value "t6 maven root: the entry through the system mvn" T6.testRunners.app.jvm junit-xml "mvn -B -ntp $MVN_FLAGS"
+expect_matches "t6 maven root: the globs match the build's and a module's tests" T6.testRunners.app.jvm \
+  orders/src/test/java/com/x/B.java src/test/java/A.java
+check "t6 maven root: 900 seconds" "$([[ "$(jq '.timeoutSeconds' <<< "$(_val T6.testRunners.app.jvm)")" == 900 ]] && echo 0 || echo 1)"
+expect_finding "t6 maven root: the evidence names the build and the count" T6.testRunners.app.jvm \
+  "Maven build at the root" "match 2 tracked .java file(s)"
+stack_repo t6-mvn-server server/pom.xml server/mvnw server/src/test/java/A.java server/orders/src/test/java/B.java tools/src/test/java/C.java
+run_grill "$R" "$R/c.json"
+expect_value "t6 maven server/: the entry through its wrapper" T6.testRunners.app.jvm.server junit-xml \
+  "server/mvnw -f server/pom.xml -B -ntp $MVN_FLAGS"
+expect_matches "t6 maven server/: the globs match nothing outside server/" T6.testRunners.app.jvm.server \
+  server/orders/src/test/java/B.java server/src/test/java/A.java
+
+# Gradle at the root and in backend/, with and without a wrapper.
+stack_repo t6-gradle-root build.gradle gradlew src/test/java/A.java api/src/test/java/B.java
+run_grill "$R" "$R/c.json"
+expect_value "t6 gradle root: the entry through its wrapper" T6.testRunners.app.jvm junit-xml "./gradlew $GRADLE_FLAGS"
+expect_matches "t6 gradle root: the globs match the build's and a module's tests" T6.testRunners.app.jvm \
+  api/src/test/java/B.java src/test/java/A.java
+rm "$R/gradlew"
+run_grill "$R" "$R/c.json"
+expect_value "t6 gradle root: the entry through the system gradle" T6.testRunners.app.jvm junit-xml "gradle $GRADLE_FLAGS"
+stack_repo t6-gradle-backend backend/settings.gradle.kts backend/gradlew backend/src/test/java/A.java backend/api/src/test/java/B.java tools/src/test/java/C.java
+run_grill "$R" "$R/c.json"
+expect_value "t6 gradle backend/: the entry through its wrapper" T6.testRunners.app.jvm.backend junit-xml \
+  "backend/gradlew -p backend $GRADLE_FLAGS"
+expect_matches "t6 gradle backend/: the globs match nothing outside backend/" T6.testRunners.app.jvm.backend \
+  backend/api/src/test/java/B.java backend/src/test/java/A.java
+rm "$R/backend/gradlew"
+run_grill "$R" "$R/c.json"
+expect_value "t6 gradle backend/: the entry through the system gradle" T6.testRunners.app.jvm.backend junit-xml \
+  "gradle -p backend $GRADLE_FLAGS"
+
+# A frontend in frontend/, with no root package.json: the script is extended when it is one plain
+# run of the runner, and otherwise the runner starts in frontend/.
+stack_repo t6-fe frontend/src/a.test.ts frontend/src/b.spec.tsx tools/c.test.ts
+T6_FE=T6.testRunners.app.js.frontend
+while IFS='|' read -r fe_lock fe_ext_v fe_dir_v fe_dir_j; do
+  rm -f "$R"/frontend/*lock*; [[ "$fe_lock" == none ]] || : > "$R/frontend/$fe_lock"
+  manifest frontend/package.json vitest "vitest run"
+  run_grill "$R" "$R/c.json"
+  expect_value "t6 frontend, $fe_lock: a plain test script is extended" "$T6_FE" vitest-json "$fe_ext_v $VITEST_FLAGS" "frontend/*.test.ts"
+  manifest frontend/package.json vitest "tsc && vitest run"
+  run_grill "$R" "$R/c.json"
+  expect_value "t6 frontend, $fe_lock: any other script gives the direct call" "$T6_FE" vitest-json "$fe_dir_v $VITEST_FLAGS" "frontend/*.spec.tsx"
+  manifest frontend/package.json jest
+  run_grill "$R" "$R/c.json"
+  expect_value "t6 frontend, $fe_lock: jest with no test script" "$T6_FE" jest-json "$fe_dir_j $JEST_FLAGS" "frontend/*__tests__/*.js"
+done <<'EOF'
+none|npm --prefix frontend run test --|cd frontend && npx vitest run|cd frontend && npx jest
+package-lock.json|npm --prefix frontend run test --|cd frontend && npx vitest run|cd frontend && npx jest
+yarn.lock|yarn --cwd frontend test|yarn --cwd frontend vitest run|yarn --cwd frontend jest
+pnpm-lock.yaml|pnpm -C frontend test|pnpm -C frontend exec vitest run|pnpm -C frontend exec jest
+EOF
+expect_matches "t6 frontend: the globs match nothing outside frontend/" "$T6_FE" frontend/src/a.test.ts frontend/src/b.spec.tsx
+if jq -e '.when | all(startswith("frontend/"))' <<< "$(_val "$T6_FE")" >/dev/null; then check "t6 frontend: each glob starts with frontend/" 0
+else check "t6 frontend: each glob starts with frontend/" 1; fi
+# The version, the runner config and the second suites come from frontend/, not from the root.
+rm -f "$R"/frontend/*lock*
+printf '{ "packages": { "node_modules/vitest": { "version": "3.2.4" } } }\n' > "$R/frontend/package-lock.json"
+printf '{ "packages": { "node_modules/vitest": { "version": "9.9.9" } } }\n' > "$R/package-lock.json"
+: > "$R/frontend/vitest.config.ts"; : > "$R/vitest.workspace.ts"
+manifest frontend/package.json vitest "vitest run"
+jq '.scripts.e2e = "vitest run -c e2e.config.ts"' "$R/frontend/package.json" > "$TMP/pj.json"; cp "$TMP/pj.json" "$R/frontend/package.json"
+run_grill "$R" "$R/c.json"
+expect_finding "t6 frontend: the evidence is read in frontend/" "$T6_FE" \
+  "frontend/package.json depends on vitest, 3.2.4 (frontend/package-lock.json)" \
+  "Runner config: frontend/vitest.config.ts —" "Not covered by the proposed entry: scripts.e2e"
+printf '\nvitest@^3.0.0:\n  version "3.1.0"\n' > "$R/frontend/yarn.lock"
+run_grill "$R" "$R/c.json"
+expect_finding "t6 frontend: the version from frontend/yarn.lock" "$T6_FE" "depends on vitest, 3.1.0 (frontend/yarn.lock)"
+rm "$R/frontend/yarn.lock"; printf 'packages:\n\n  vitest@2.1.8:\n' > "$R/frontend/pnpm-lock.yaml"
+run_grill "$R" "$R/c.json"
+expect_finding "t6 frontend: the version from frontend/pnpm-lock.yaml" "$T6_FE" "depends on vitest, 2.1.8 (frontend/pnpm-lock.yaml)"
+# A root package.json that depends on neither gives the frontend its turn, and no line of its own.
+manifest package.json ""
+run_grill "$R" "$R/c.json"
+check "t6 frontend: judged beside a root package.json with no runner" "$([[ -n "$(_val "$T6_FE")" && "$(_nids)" != *"T6."* ]] && echo 0 || echo 1)"
+# One that depends on a runner is judged alone, and its globs reach frontend/ already.
+manifest package.json vitest
+run_grill "$R" "$R/c.json"
+expect_value "t6 root runner: only the root one is judged" T6.testRunners.app vitest-json "npx vitest run $VITEST_FLAGS"
+expect_noteval "t6 root runner: the frontend gets one line" "$T6_FE" "only the root one is judged"
+expect_no_finding "t6 root runner: the frontend gets no finding" "$T6_FE"
+# A frontend whose tests sit outside the default pattern: no value, as at the root.
+stack_repo t6-fe-zero frontend/test/foo_test.ts src/a.test.ts
+manifest frontend/package.json vitest
+run_grill "$R" "$R/c.json"
+expect_finding "t6 frontend, zero matches: the globs come from the operator" "$T6_FE" "match 0 tracked file(s)" "its when globs have to come from you"
+check "t6 frontend, zero matches: no value" "$([[ -z "$(_val "$T6_FE")" ]] && echo 0 || echo 1)"
+
+# A JVM build beside a frontend: both values in one run, a config that holds both passes the lint,
+# and the next run is silent.
+for t6b in "server pom.xml" "backend build.gradle"; do
+  read -r t6dir t6file <<< "$t6b"
+  stack_repo "t6-both-$t6dir" "$t6dir/$t6file" "$t6dir/src/test/java/A.java" frontend/src/a.test.ts
+  manifest frontend/package.json vitest "vitest run"
+  run_grill "$R" "$R/c.json"
+  jq --argjson o "$OUT" '.commands.app.testRunners = [$o.findings[] | select(.id | startswith("T6.")) | .value // empty]' "$R/c.json" > "$R/both.json"
+  check "t6 $t6file + frontend: the build's entry, then the frontend's" \
+    "$([[ "$(jq -r '.commands.app.testRunners | map(.format) | join(" ")' "$R/both.json")" == "junit-xml vitest-json" ]] && echo 0 || echo 1)"
+  bash "$LINT" "$R/both.json" >/dev/null 2>&1; check "t6 $t6file + frontend: config-lint accepts both together" $?
+  run_grill "$R" "$R/both.json"
+  check "t6 $t6file + frontend: the next run has no T6 line" "$([[ "$(_ids)$(_nids)" != *"T6."* ]] && echo 0 || echo 1)"
+done
+
+# Test files without a runner: every finding keeps its entry and its count, and none carries a value.
+for t6file in pom.xml build.gradle; do
+  stack_repo "t6-mixed-$t6file" "$t6file" src/test/java/A.java src/test/kotlin/B.kt src/test/java/C.kt api/src/test/groovy/D.groovy src/main/kotlin/E.kt
+  run_grill "$R" "$R/c.json"
+  expect_no_values "t6 $t6file with Kotlin and Groovy beside Java: no value" T6.testRunners.app.jvm 3
+done
+stack_repo t6-undecided server/pom.xml server/src/test/java/A.java frontend/src/a.test.ts frontend/__tests__/b.js web/src/c.test.ts
+manifest frontend/package.json "jest vitest"; manifest web/package.json vitest
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 undecided frontend with tests: no value in any finding" "T6.testRunners.app.js.web T6.testRunners.app.jvm.server" 2
+# Both runners at the root: the files of the root and of web/ have no entry, each counted once.
+manifest package.json "jest vitest"
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 undecided root: its files and the frontends' are counted once" T6.testRunners.app.jvm.server 3
+stack_repo t6-unread pom.xml src/test/java/A.java frontend/src/a.test.ts
+manifest package.json "" "npm --prefix frontend run test"; manifest frontend/package.json vitest "vitest run"
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 a frontend the root scripts reach, left unread: no value" T6.testRunners.app.jvm 1
+stack_repo t6-root-kotlin pom.xml src/test/kotlin/A.kt web/a.test.ts
+manifest package.json vitest
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 Kotlin-only build beside a root runner: the root finding has no value" T6.testRunners.app 1
+# A root vitest entry does not match the files that only jest would run. With a root test script,
+# detect.sh does not list the frontend.
+for t6s in "" "vitest run"; do
+  stack_repo "t6-root-vitest-fe-jest${t6s:+-unread}" src/a.test.ts frontend/src/c.test.ts frontend/__tests__/b.js
+  manifest package.json vitest "$t6s"
+  for t6b in jest "jest vitest"; do
+    manifest frontend/package.json "$t6b"
+    run_grill "$R" "$R/c.json"
+    expect_no_values "t6 a root vitest (script '$t6s') beside a frontend with $t6b: its __tests__ file has no runner" T6.testRunners.app 1
+  done
+  manifest frontend/package.json vitest
+  run_grill "$R" "$R/c.json"
+  check "t6 a root vitest (script '$t6s') beside a vitest frontend: the value stays" "$([[ -n "$(_val T6.testRunners.app)" ]] && echo 0 || echo 1)"
+done
+stack_repo t6-unread-jvm pom.xml src/test/java/A.java web/a.test.ts frontend/__tests__/b.js packages/api/__tests__/c.js packages/ui/__tests__/d.js
+manifest package.json vitest "vitest run"; manifest frontend/package.json jest
+manifest packages/api/package.json jest; manifest packages/ui/package.json vitest
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 unread packages at any depth, beside a build: each is counted" "T6.testRunners.app T6.testRunners.app.jvm" 3
+# A package whose tests all sit outside the default pattern has a finding with no value of its own.
+# Drafting the build's entry alone would leave those tests red and silence that finding.
+expect_outside() { # $1 label, $2 the count, $3 the id of the build's finding, $4 the id of the package's
+  expect_finding "$1: the build's finding gives the count" "$3" "$2 tracked test file(s) of this repo match no proposed entry"
+  check "$1: neither finding has a value" "$([[ -z "$(_val "$3")$(_val "$4")" ]] && echo 0 || echo 1)"
+}
+T6_SERVER=T6.testRunners.app.jvm.server
+for t6b in "vitest|test/foo_test.ts" "jest|test/foo.ts" "vitest|src/fooSpec.js" "jest|specs/app.e2e-spec.ts" "vitest|src/__tests__/a.ts"; do
+  t6r="${t6b%%|*}"; t6file="${t6b#*|}"
+  stack_repo "t6-outside-$t6r-$(basename "$t6file")" server/pom.xml server/src/test/java/A.java "frontend/$t6file" frontend/src/a.ts
+  manifest frontend/package.json "$t6r"
+  run_grill "$R" "$R/c.json"
+  expect_outside "t6 a build beside a $t6r frontend with only $t6file" 1 "$T6_SERVER" "$T6_FE"
+done
+stack_repo t6-outside-root server/pom.xml server/src/test/java/A.java test/foo_test.ts src/a.ts
+manifest package.json vitest "vitest run"
+run_grill "$R" "$R/c.json"
+expect_outside "t6 a build beside a root vitest with only test/foo_test.ts" 1 "$T6_SERVER" T6.testRunners.app
+stack_repo t6-outside-undecided server/pom.xml server/src/test/java/A.java frontend/test/foo.ts
+for t6b in "jest vitest" mocha; do
+  manifest frontend/package.json "$t6b"
+  run_grill "$R" "$R/c.json"
+  expect_outside "t6 a build beside a frontend with $t6b and only test/foo.ts" 1 "$T6_SERVER" "$T6_FE"
+done
+# A frontend with some tests in the default pattern: a file whose name says it is a test still counts.
+stack_repo t6-outside-mixed server/pom.xml server/src/test/java/A.java frontend/src/a.test.ts frontend/test/foo_test.ts frontend/test/render.ts
+manifest frontend/package.json vitest
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 a frontend with foo_test.ts beside a.test.ts: no value" "T6.testRunners.app.js.frontend $T6_SERVER" 1
+# The root's second suite is named in the evidence, as before, and holds nothing back.
+stack_repo t6-outside-second-suite src/a.spec.ts test/app.e2e-spec.ts
+manifest package.json jest "jest"
+run_grill "$R" "$R/c.json"
+check "t6 a root jest with app.e2e-spec.ts beside a.spec.ts: the value stays" "$([[ -n "$(_val T6.testRunners.app)" ]] && echo 0 || echo 1)"
+# Setup files, mocks, fixtures and types are not tests.
+stack_repo t6-outside-none server/pom.xml server/src/test/java/A.java frontend/src/test/setup.ts frontend/test/mocks/api.ts \
+  frontend/test/fixtures/a.js frontend/test/globals.d.ts frontend/src/latest.ts frontend/src/contest.js
+manifest frontend/package.json vitest
+run_grill "$R" "$R/c.json"
+check "t6 a build beside a frontend with only test support files: the build keeps its value" "$([[ -n "$(_val "$T6_SERVER")" ]] && echo 0 || echo 1)"
+# A listed frontend, a nested jest package in it, and one in a directory that detect.sh skips by name.
+stack_repo t6-nested frontend/src/a.test.ts frontend/packages/x/__tests__/b.js e2e/c.test.ts
+manifest frontend/package.json vitest; manifest frontend/packages/x/package.json jest; manifest e2e/package.json jest
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 a nested jest package and a skipped one beside a vitest frontend: both are counted" "$T6_FE" 2
+# A package that names no runner says nothing about its files, and neither does a fixture project.
+stack_repo t6-not-packages frontend/src/a.test.ts e2e/login.spec.ts frontend/__fixtures__/app/__tests__/b.js
+manifest frontend/package.json vitest; manifest e2e/package.json playwright; manifest frontend/__fixtures__/app/package.json jest
+run_grill "$R" "$R/c.json"
+check "t6 a playwright package and a fixture project beside a vitest frontend: the value stays" "$([[ -n "$(_val "$T6_FE")" ]] && echo 0 || echo 1)"
+# The proposed globs reach src/test/java/ only, so the tests of another source set have no runner.
+for t6file in pom.xml build.gradle; do
+  stack_repo "t6-source-sets-$t6file" "backend/$t6file" backend/src/test/java/A.java backend/src/integrationTest/java/OrderIT.java \
+    backend/api/src/functional-test/kotlin/F.kt backend/src/it/java/G.java
+  run_grill "$R" "$R/c.json"
+  expect_no_values "t6 $t6file with other test source sets: no value" T6.testRunners.app.jvm.backend 3
+  stack_repo "t6-source-sets-only-$t6file" "$t6file" src/integrationTest/java/OrderIT.java
+  run_grill "$R" "$R/c.json"
+  expect_noteval "t6 $t6file with only an integrationTest source set: not evaluated, with the count" T6.testRunners.app.jvm "has 1 tracked test file(s)"
+  stack_repo "t6-not-test-sets-$t6file" "$t6file" src/test/java/A.java src/testFixtures/java/Fix.java src/integrationTest/resources/logback.groovy \
+    src/it/sample/src/main/java/S.java src/latest/java/L.java src/jmh/java/J.java
+  run_grill "$R" "$R/c.json"
+  check "t6 $t6file with fixtures, resources, sample projects and non-test sets: the value stays" \
+    "$([[ -n "$(_val T6.testRunners.app.jvm)" ]] && echo 0 || echo 1)"
+done
+# Resources are not test files, a fixture project with its own src/test/java included.
+for t6file in pom.xml build.gradle; do
+  stack_repo "t6-resources-$t6file" "server/$t6file" server/src/test/java/A.java server/src/test/resources/logback-test.groovy \
+    server/api/src/test/resources/fixtures/src/test/java/Input.java frontend/src/a.test.ts
+  manifest frontend/package.json vitest
+  run_grill "$R" "$R/c.json"
+  check "t6 $t6file with resources beside Java: both values stay" \
+    "$([[ -n "$(_val "$T6_FE")" && -n "$(_val T6.testRunners.app.jvm.server)" ]] && echo 0 || echo 1)"
+  expect_finding "t6 $t6file with resources beside Java: only the test is counted" T6.testRunners.app.jvm.server "match 1 tracked .java file(s) of its 1 "
+  stack_repo "t6-resources-kotlin-$t6file" "$t6file" src/test/java/A.java src/test/kotlin/B.kt src/test/resources/fixtures/src/test/java/Input.java
+  run_grill "$R" "$R/c.json"
+  expect_no_values "t6 $t6file with resources beside Kotlin: only the Kotlin test is counted" T6.testRunners.app.jvm 1
+  stack_repo "t6-resources-only-$t6file" "$t6file" src/test/resources/logback-test.groovy
+  run_grill "$R" "$R/c.json"
+  expect_noteval "t6 $t6file with only resources: no test file" T6.testRunners.app.jvm "has no tracked test file"
+done
+# A file only jest would run does not count against a vitest frontend.
+stack_repo t6-vitest-tests-dir server/pom.xml server/src/test/java/A.java frontend/src/a.test.ts frontend/__tests__/helper.ts
+manifest frontend/package.json vitest
+run_grill "$R" "$R/c.json"
+check "t6 a __tests__ file with no suffix beside vitest: both values stay" \
+  "$([[ -n "$(_val "$T6_FE")" && -n "$(_val T6.testRunners.app.jvm.server)" ]] && echo 0 || echo 1)"
+
+# No entry to propose: one line each, and the other stack still gets its finding.
+for t6file in pom.xml build.gradle; do
+  stack_repo "t6-kotlin-$t6file" "server/$t6file" server/src/test/kotlin/A.kt server/src/test/kotlin/B.kt frontend/src/a.test.ts
+  manifest frontend/package.json vitest
+  run_grill "$R" "$R/c.json"
+  expect_noteval "t6 $t6file with only Kotlin tests: not evaluated, with the count" T6.testRunners.app.jvm.server "has 2 tracked test file(s)"
+  expect_noteval "t6 $t6file with only Kotlin tests: says who runs them" T6.testRunners.app.jvm.server "stay on an exit runner that you write"
+  expect_no_finding "t6 $t6file with only Kotlin tests: no finding" T6.testRunners.app.jvm.server
+  expect_finding "t6 $t6file with only Kotlin tests: the frontend still gets its finding" "$T6_FE" "match 1 tracked file(s)"
+  stack_repo "t6-untested-$t6file" "server/$t6file" server/src/main/java/A.java frontend/src/a.test.ts
+  manifest frontend/package.json vitest
+  run_grill "$R" "$R/c.json"
+  expect_noteval "t6 $t6file with no tests: not evaluated, and says so" T6.testRunners.app.jvm.server "has no tracked test file"
+  check "t6 $t6file with no tests: the frontend keeps its value" "$([[ -n "$(_val "$T6_FE")" ]] && echo 0 || echo 1)"
+done
+stack_repo t6-fe-undecided server/pom.xml server/src/test/java/A.java
+for t6b in "jest vitest|depends on both vitest and jest" "mocha|depends on neither vitest nor jest"; do
+  manifest frontend/package.json "${t6b%%|*}"
+  run_grill "$R" "$R/c.json"
+  expect_noteval "t6 frontend with ${t6b%%|*}: one line with the reason" "$T6_FE" "frontend/package.json ${t6b#*|}"
+  expect_no_finding "t6 frontend with ${t6b%%|*}: no finding" "$T6_FE"
+  check "t6 frontend with ${t6b%%|*}, no tests: the build keeps its value" "$([[ -n "$(_val T6.testRunners.app.jvm.server)" ]] && echo 0 || echo 1)"
+done
+
+# When detection does not work, the root proposal stays and one line says what was not inspected.
+mkdir -p "$TMP/alone" "$TMP/broken" "$TMP/garbled"
+for t6d in alone broken garbled; do cp "$GRILL" "$TMP/$t6d/config-grill.sh"; done
+printf '#!/bin/sh\nexit 3\n' > "$TMP/broken/detect.sh"
+printf '#!/bin/sh\necho "not json"\n' > "$TMP/garbled/detect.sh"
+stack_repo t6-no-detect src/a.test.ts server/pom.xml server/src/test/kotlin/A.kt
+manifest package.json vitest "vitest run"
+for t6b in "alone|there is no detect.sh" "broken|detect.sh exited 3" "garbled|could not be read"; do
+  GRILL="$TMP/${t6b%%|*}/config-grill.sh" run_grill "$R" "$R/c.json"
+  check "t6 detection ${t6b%%|*}: exits 0 (rc=$RC)" "$RC"
+  expect_noteval "t6 detection ${t6b%%|*}: one line names what was not inspected" T6.testRunners.app.stacks "${t6b#*|}"
+  expect_value "t6 detection ${t6b%%|*}: the root proposal keeps its value" T6.testRunners.app vitest-json "npx vitest run $VITEST_FLAGS"
+done
+stack_repo t6-below sub/src/a.test.ts sub/server/pom.xml sub/server/src/test/kotlin/A.kt
+manifest sub/package.json vitest "vitest run"
+run_grill "$R/sub" "$R/c.json"
+check "t6 a root below the git top level: exits 0 (rc=$RC)" "$RC"
+expect_noteval "t6 a root below the git top level: one line" T6.testRunners.app.stacks "which is not this root"
+expect_value "t6 a root below the git top level: the root proposal keeps its value" T6.testRunners.app vitest-json "npx vitest run $VITEST_FLAGS"
+
+# No call leaves the machine: gh, claude and git are recorded, and git still runs. The origin has no
+# local HEAD ref, which is where detect.sh would ask the remote.
+mkdir -p "$TMP/calls"; REAL_GIT="$(command -v git)"
+for t6b in gh claude; do printf '#!/bin/sh\necho "%s $*" >> "%s"\n' "$t6b" "$TMP/calls.log" > "$TMP/calls/$t6b"; done
+printf '#!/bin/sh\necho "git $*" >> "%s"\nexec "%s" "$@"\n' "$TMP/calls.log" "$REAL_GIT" > "$TMP/calls/git"
+chmod +x "$TMP"/calls/*
+stack_repo t6-offline pom.xml src/test/java/A.java
+git -C "$R" remote add origin https://github.invalid/acme/x.git
+: > "$TMP/calls.log"
+PATH="$TMP/calls:$PATH" run_grill "$R" "$R/c.json"
+check "t6 offline: the build is still proposed" "$([[ -n "$(_val T6.testRunners.app.jvm)" ]] && echo 0 || echo 1)"
+check "t6 offline: git was recorded" "$(grep -q '^git ' "$TMP/calls.log"; echo $?)"
+if grep -E '^(gh|claude) |ls-remote' "$TMP/calls.log"; then check "t6 offline: no gh, claude or git ls-remote call" 1
+else check "t6 offline: no gh, claude or git ls-remote call" 0; fi
+
+# A directory name with a space: a shell runs the command there, and the globs hold the plain name.
+stack_repo t6-space "my api/build.gradle" "my api/src/test/java/A.java" "my server/pom.xml" "my server/src/test/java/B.java" "my app/src/a.test.ts"
+manifest "my app/package.json" vitest "vitest run"
+mkdir -p "$TMP/say"
+# shellcheck disable=SC2016  # the stub's own text
+printf '#!/bin/sh\nprintf "%%s:" "${PWD##*/}"\nprintf "[%%s]" "$@"\n' > "$TMP/say/npm"
+chmod +x "$TMP/say/npm"; cp "$TMP/say/npm" "$TMP/say/npx"
+cp "$TMP/say/npm" "$R/my api/gradlew"; cp "$TMP/say/npm" "$R/my server/mvnw"
+expect_shell() { # $1 label, $2 id, $3 the start of what the called program says: its directory and its words
+  local got; got="$(cd "$R" && PATH="$TMP/say:$PATH" bash -c "$(jq -r '.command // "echo none"' <<< "$(_val "$2")")" 2>&1)"
+  if [[ "$got" == "$3"* ]]; then check "$1" 0; else check "$1 (got: $got)" 1; fi
+}
+run_grill "$R" "$R/c.json"
+expect_shell "t6 my api: a shell gives gradle the directory as one word" "T6.testRunners.app.jvm.my api" "t6-space:[-p][my api][cleanTest][test]"
+expect_shell "t6 my server: a shell gives maven the pom as one word" "T6.testRunners.app.jvm.my server" "t6-space:[-f][my server/pom.xml][-B][-ntp][clean][test]"
+expect_shell "t6 my app: a shell gives npm the directory as one word" "T6.testRunners.app.js.my app" "t6-space:[--prefix][my app][run][test][--][--reporter=json]"
+expect_matches "t6 my api: the globs match its test" "T6.testRunners.app.jvm.my api" "my api/src/test/java/A.java"
+expect_matches "t6 my server: the globs match its test" "T6.testRunners.app.jvm.my server" "my server/src/test/java/B.java"
+expect_matches "t6 my app: the globs match its test" "T6.testRunners.app.js.my app" "my app/src/a.test.ts"
+manifest "my app/package.json" vitest
+run_grill "$R" "$R/c.json"
+expect_shell "t6 my app: the direct call starts in the directory" "T6.testRunners.app.js.my app" "my app:[vitest][run][--reporter=json]"
+
+# A configured test command that joins commands: the flags would land on the last one.
+stack_repo t6-joined src/a.test.ts
+manifest package.json vitest "vitest run"; : > "$R/yarn.lock"
+while IFS= read -r t6cmd; do
+  jq --arg t "$t6cmd" '.commands.app.test = $t' "$R/c.json" > "$R/joined.json"
+  run_grill "$R" "$R/joined.json"
+  expect_value "t6 joined, $t6cmd: the runner is called directly" T6.testRunners.app vitest-json "yarn vitest run $VITEST_FLAGS"
+  expect_finding "t6 joined, $t6cmd: the evidence says why" T6.testRunners.app "joins several commands, so it is not extended"
+done <<'EOF'
+yarn test && ./mvnw test
+yarn test || true
+yarn test; ./mvnw test
+yarn test | tee out.log
+EOF
+R="$T2_ROOT"
+
 # --- findings are advisory: nothing in the config suppresses one -----------------------------
 # The opt-out key left the config, so a leftover `grillWaivers` entry is inert — it must neither
 # error nor silence the finding it names — and no proposal may point a consumer at it.

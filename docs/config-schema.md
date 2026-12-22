@@ -120,12 +120,28 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
 - A report is no weaker than the exit code it replaces: a test can print a false line or rewrite
   the report, as it can `exit 1` today. Deliberate forgery is the review's to catch.
 - No `testRunners`: the check is not-applicable, a line in the run log and the run block. The key
-  is optional and needs no `configVersion` bump. On a repo whose root `package.json` depends on
-  vitest or jest (one, not both), the config grill's `T6.testRunners.<id>` finding proposes the
-  entry: the `vitest-json` or `jest-json` format, the runner's default test-file pattern as `when`,
-  and a command built on `commands.<id>.test` when its script is one plain run of the runner, else
-  the runner called through the package manager. `/second-shift:doctor` reports it as a WARN, and
-  `/second-shift:onboard` drafts it when the pattern matches a tracked file.
+  is optional and needs no `configVersion` bump. The config grill proposes the entries it can tell,
+  one finding for each runner. `/second-shift:doctor` reports each as a WARN, and
+  `/second-shift:onboard` drafts each one that carries a `value`.
+  - `T6.testRunners.<id>`: the root `package.json` depends on vitest or jest (one, not both). The
+    entry has the `vitest-json` or `jest-json` format and the runner's default test-file pattern as
+    `when`. Its command extends `commands.<id>.test` when its script is one plain run of the runner,
+    else it calls the runner through the package manager. A command that joins several commands is
+    never extended.
+  - `T6.testRunners.<id>.js.<dir>`: the same for a `package.json` in an immediate subdirectory, when
+    the root one is absent or depends on neither runner, and has no scripts of its own that onboard
+    drafts. Each glob starts with `<dir>/`. The command extends that directory's `test` script, or
+    starts the runner in that directory.
+  - `T6.testRunners.<id>.jvm`, or `.jvm.<dir>` in a subdirectory: a Maven or Gradle build with a
+    `.java` file under `src/test/java/`. The entry has the `junit-xml` format, with `clean` for Maven
+    and `cleanTest` for Gradle.
+  - A tagged file that no entry matches is red. So when some test files have no runner among the
+    proposed entries (Kotlin or Groovy tests, a test source set such as `src/integrationTest/`, a
+    frontend whose runner cannot be told, the `__tests__/` files of a jest package beside a root
+    vitest, or a frontend whose tests sit outside the runner's default pattern, such as
+    `test/foo_test.ts`), no finding carries a `value`. Each still shows its entry and the number of
+    those files. Test resources and fixtures are not counted. A second suite beside a root vitest or
+    jest, such as `test/app.e2e-spec.ts`, holds nothing back: add its entry by hand.
 - The runners are read once, at launch, so a build cannot change them mid-run. The record commit's
   own package and runner config is what runs on that tree.
 - `/dev-pipeline:build` (the handoff path) does not run it: its review notes the check as not run.

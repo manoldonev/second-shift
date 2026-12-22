@@ -34,6 +34,7 @@ ROOT_ABS="$(cd "$ROOT" && pwd -P)" || { echo "config-grill: cannot enter: $ROOT"
 CONFIG="${2:-$ROOT_ABS/.claude/second-shift.config.json}"
 [[ -f "$CONFIG" ]] || { echo "config-grill: no such file: $CONFIG" >&2; exit 3; }
 jq empty "$CONFIG" 2>/dev/null || { echo "config-grill: not valid JSON: $CONFIG" >&2; exit 3; }
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_ABS" || exit 3
 
 FINDINGS=()
@@ -348,24 +349,61 @@ if [[ -n "$REPO_ID" ]]; then
   fi
 fi
 
-# --- trigger 6: the fails-without-the-change check is off on a vitest or jest repo ---
+# --- trigger 6: the fails-without-the-change check is off on a repo whose runners can be told ---
 # /dev-pipeline:run runs that check only through commands.<id>.testRunners, and reads it as
-# `.testRunners[]? | objects`: unset or empty, every run reports the check not-applicable. A root
-# manifest that depends on exactly one of vitest and jest makes the entry mechanical — config-lint
-# fixes the format's flags — so the finding carries the whole entry as its `value`.
+# `.testRunners[]? | objects`: unset or empty, every run reports the check not-applicable. A
+# manifest that depends on exactly one of vitest and jest, or a Maven or Gradle build with Java
+# tests, makes the entry mechanical — config-lint fixes the format's flags — so each runner gets a
+# finding that carries its whole entry as its `value`. The JVM builds and the subdirectory
+# manifests are the `stacks` of detect.sh.
+#
+# A tagged test file that no entry matches is red on every run. So while some test files would have
+# no runner, no finding carries a `value`: a check that is off costs less than a run that cannot pass.
 #
 # `when` is the runner's DEFAULT test-file pattern written as run.sh matches `when`: a bash `case`
 # pattern, `*` crossing `/`, no braces — one pattern per suffix. The suffixes are the extensions
 # the defaults' `?([mc])[jt]s?(x)` names that exist (the cjsx/mjsx/ctsx/mtsx spellings it also
 # admits are not files anyone writes). Runner config files are named, never parsed into globs.
 T6_EXTS="js jsx ts tsx mjs cjs mts cts"
+T6_JS_FILES='\.[cm]?[jt]sx?$'
+# The default source set, or another one whose name says it tests: integrationTest, functional-test, it.
+# Only the latter needs a language directory, because Maven keeps whole sample projects under src/it/.
+T6_JVM_FILES='(^|/)src/(test|(test[^/]*|[^/]*(Test|[-_]test)[^/]*|it|e2e)/(java|kotlin|groovy))/.*\.(java|kt|groovy)$'
+# A fixture or a logback-test.groovy is not a test file.
+T6_JVM_RESOURCES='(^|/)src/([^/]+/resources|[^/]*[Ff]ixtures)/'
+T6_FIXTURE_DIRS='(^|/)([^/]*fixtures?[^/]*|src/test/resources)/'
+# Tests that a runner config can point at and no default pattern matches. NAMED is a test wherever it
+# is; LOOSE is only a guess, because a test directory also holds helpers.
+T6_JS_NAMED='[_-](test|spec)\.[cm]?[jt]sx?$'
+T6_JS_LOOSE='__tests__/|(^|/)(tests?|specs?|e2e)/|((^|/)([Tt]est|[Ss]pec)|[a-z0-9](Test|Spec))\.[cm]?[jt]sx?$'
+T6_JS_SUPPORT='[Ss]etup|[Mm]ock|\.d\.[cm]?ts$'
 
-t6_lock_version() { # $1 runner → "<version>[, <version>…] (<lockfile>)", or "version unresolved: <why>"
-  local r="$1" lock="" v=""
+t6_js_globs() { # $1 runner, $2 path prefix, empty at the root → sets T6_GLOBS; jest's set holds vitest's
+  local pat ext
+  T6_GLOBS=()
+  for pat in "*.test." "*.spec."; do
+    for ext in $T6_EXTS; do T6_GLOBS+=("$2$pat$ext"); done
+  done
+  if [[ "$1" == jest ]]; then
+    for ext in $T6_EXTS; do T6_GLOBS+=("$2*__tests__/*.$ext"); done
+  fi
+}
+
+t6_jvm_globs() { # $1 path prefix, empty at the root → sets T6_GLOBS
+  T6_GLOBS=("${1}src/test/java/*.java" "${1}*/src/test/java/*.java")
+}
+
+t6_runners() { # $1 package.json → "vitest", "jest", "jest vitest" or nothing
+  jq -r '[(.dependencies, .devDependencies) | objects | keys[]
+    | select(. == "vitest" or . == "jest")] | unique | join(" ")' "$1" 2>/dev/null
+}
+
+t6_lock_version() { # $1 runner, $2 path prefix → "<version>[, <version>…] (<lockfile>)", or "version unresolved: <why>"
+  local r="$1" p="$2" lock="" v=""
   # detect.sh's precedence (yarn, then pnpm, then npm), so the version is read from the lockfile
   # the package manager the entry calls through also reads.
-  if [[ -f yarn.lock ]]; then
-    lock=yarn.lock
+  if [[ -f "${p}yarn.lock" ]]; then
+    lock="${p}yarn.lock"
     # v1: `vitest@^1.6.0, vitest@^1.0.0:` then `  version "1.6.1"`; berry: `"vitest@npm:^3.2.4":`
     # then `  version: 3.2.4`. A spec must START with `<runner>@`, so `@vitest/ui@…` and
     # `jest-cli@…` are not the runner.
@@ -373,17 +411,17 @@ t6_lock_version() { # $1 runner → "<version>[, <version>…] (<lockfile>)", or
       /^[^ #]/ { want = 0; n = split($0, s, /, */)
                  for (i = 1; i <= n; i++) { x = s[i]; gsub(/"/, "", x); if (index(x, r "@") == 1) want = 1 }
                  next }
-      want && /^  version:? / { x = $2; gsub(/"/, "", x); print x; want = 0 }' yarn.lock)"
-  elif [[ -f pnpm-lock.yaml ]]; then
-    lock=pnpm-lock.yaml
+      want && /^  version:? / { x = $2; gsub(/"/, "", x); print x; want = 0 }' < "$lock")"
+  elif [[ -f "${p}pnpm-lock.yaml" ]]; then
+    lock="${p}pnpm-lock.yaml"
     # The packages keys: `  vitest@2.1.8:` (v9), `  /vitest@1.0.0(…):` (v6), `  /vitest/0.34.6:` (v5).
-    v="$(grep -oE "^  ['\"]?/?${r}[@/][0-9][^:('\" ]*" pnpm-lock.yaml | sed -E "s|^  ['\"]?/?${r}[@/]||")"
-  elif [[ -f package-lock.json ]]; then
-    lock=package-lock.json
+    v="$(grep -oE "^  ['\"]?/?${r}[@/][0-9][^:('\" ]*" "$lock" | sed -E "s|^  ['\"]?/?${r}[@/]||")"
+  elif [[ -f "${p}package-lock.json" ]]; then
+    lock="${p}package-lock.json"
     v="$(jq -r --arg r "$r" '(.packages["node_modules/" + $r].version // .dependencies[$r].version // empty)' \
-      package-lock.json 2>/dev/null)"
+      "$lock" 2>/dev/null)"
   else
-    printf 'version unresolved: no yarn.lock, pnpm-lock.yaml or package-lock.json'; return 0
+    printf 'version unresolved: no yarn.lock, pnpm-lock.yaml or package-lock.json%s' "${p:+ in $p}"; return 0
   fi
   v="$(printf '%s\n' "$v" | awk 'NF' | sort -u | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')"
   if [[ -n "$v" ]]; then printf '%s (%s)' "$v" "$lock"; else printf 'version unresolved: %s names no %s package' "$lock" "$r"; fi
@@ -421,112 +459,301 @@ t6_body_is_runner() { # $1 script body, $2 runner → 0 when the body IS one exi
   return 0
 }
 
-t6_count() { # $@ globs → the tracked files at least one of them matches, as run.sh's runner_for matches `when`
-  local f g n=0
+t6_match() { # $1 file, $2.. globs → 0 when at least one matches, as run.sh's runner_for matches `when`
+  local f="$1" g; shift
+  for g in "$@"; do
+    # shellcheck disable=SC2254  # $g IS a glob, matched as run.sh matches `when`
+    case "$f" in $g) return 0 ;; esac
+  done
+  return 1
+}
+
+t6_count() { # $1 js | jvm, $2.. globs → the tracked files of that kind at least one glob matches
+  local kind="$1" files f n=0; shift
+  if [[ "$kind" == js ]]; then files="$(grep -E "$T6_JS_FILES" <<< "$TRACKED")"
+  else files="$(grep -E "$T6_JVM_FILES" <<< "$TRACKED" | grep -vE "$T6_JVM_RESOURCES")"; fi
+  while IFS= read -r f; do
+    [[ -n "$f" ]] && t6_match "$f" "$@" && n=$((n + 1))
+  done <<< "$files"
+  printf '%s' "$n"
+}
+
+t6_js_bare() { # → the tracked JS test files that no proposed entry matches
+  # The nearest package.json that names a runner says what a test file is, whether or not detect.sh
+  # lists it: it lists no subdirectory once the root package.json has scripts or workspaces.
+  local i d r f own files named_counts=1 n=0
+  # For each package: does its default pattern match a file, do its NAMED files always count, and how
+  # many files count only when that pattern matches none.
+  local -a proposed=() either=() vitest_only=() dirs=() runners=() hit=() named=() outside=()
+  if [[ -n "$T6_RUNNERS" && "$T6_RUNNERS" != *" "* ]]; then
+    t6_js_globs "$T6_RUNNERS" ""; proposed=("${T6_GLOBS[@]}")
+  elif [[ -z "$T6_RUNNERS" ]]; then
+    for ((i = 0; i < T6_N; i++)); do
+      [[ "${T6_KINDS[$i]}" == js ]] || continue
+      r="$(t6_runners "${T6_DIRS[$i]}/package.json")"
+      [[ -n "$r" && "$r" != *" "* ]] || continue
+      t6_js_globs "$r" "${T6_DIRS[$i]}/"; proposed+=("${T6_GLOBS[@]}")
+    done
+  fi
+  # The jest globs hold the vitest ones, so they stand for "either" where the runner is not decided.
+  t6_js_globs jest ""; either=("${T6_GLOBS[@]}")
+  t6_js_globs vitest ""; vitest_only=("${T6_GLOBS[@]}")
+  files="$(grep -E "$T6_JS_FILES" <<< "$TRACKED" | grep -E "\.(test|spec)\.|$T6_JS_NAMED|$T6_JS_LOOSE")"
+  [[ -n "$files" ]] || { printf 0; return 0; }
+
+  # A root with one runner keeps its value beside a second suite such as Nest's app.e2e-spec.ts, in
+  # the root and in the packages below it that detect.sh does not list.
+  [[ -n "$T6_RUNNERS" && "$T6_RUNNERS" != *" "* ]] && named_counts=0
+  # The root's files count unless it names no runner and a listed frontend is judged instead.
+  if [[ -n "$SCRIPTS" ]] && [[ -n "$T6_RUNNERS" || "$T6_JS_N" -eq 0 ]]; then
+    dirs+=(""); runners+=("${T6_RUNNERS:-undecided}"); named+=("$named_counts")
+  fi
+  # A listed frontend with no runner takes the root's one, or is undecided when the root has none.
+  for ((i = 0; i < T6_N; i++)); do
+    [[ "${T6_KINDS[$i]}" == js ]] || continue
+    r="$(t6_runners "${T6_DIRS[$i]}/package.json")"
+    dirs+=("${T6_DIRS[$i]}/"); runners+=("${r:-${T6_RUNNERS:-undecided}}"); named+=(1)
+  done
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
-    for g in "$@"; do
-      # shellcheck disable=SC2254  # $g IS a glob, matched as run.sh matches `when`
-      case "$f" in $g) n=$((n + 1)); break ;; esac
+    r="$(t6_runners "$f")"
+    [[ -n "$r" ]] && { dirs+=("${f%package.json}"); runners+=("$r"); named+=("$named_counts"); }
+  done <<< "$(grep -E '/package\.json$' <<< "$TRACKED" | grep -vE "$T6_FIXTURE_DIRS")"
+  for ((i = 0; i < ${#dirs[@]}; i++)); do hit+=(0); outside+=(0); done
+
+  while IFS= read -r f; do
+    own=-1; d=""
+    for ((i = 0; i < ${#dirs[@]}; i++)); do
+      [[ "$f" == "${dirs[$i]}"* ]] && [[ "$own" -lt 0 || "${#dirs[$i]}" -gt "${#d}" ]] && { own="$i"; d="${dirs[$i]}"; }
     done
-  done <<< "$(printf '%s\n' "$TRACKED" | grep -E '\.[cm]?[jt]sx?$')"
+    [[ "$own" -ge 0 ]] || continue
+    if [[ "${runners[$own]}" == vitest ]]; then t6_match "$f" "${vitest_only[@]}"; else t6_match "$f" "${either[@]}"; fi && {
+      hit[own]=1
+      t6_match "$f" ${proposed[@]+"${proposed[@]}"} || n=$((n + 1))
+      continue
+    }
+    t6_match "$f" ${proposed[@]+"${proposed[@]}"} && continue
+    [[ "$f" =~ $T6_FIXTURE_DIRS ]] && continue
+    if [[ "$f" =~ $T6_JS_NAMED ]]; then
+      if [[ "${named[$own]}" -eq 1 ]]; then n=$((n + 1)); else outside[own]=$((outside[own] + 1)); fi
+    elif [[ ! "$f" =~ $T6_JS_SUPPORT ]]; then outside[own]=$((outside[own] + 1)); fi
+  done <<< "$files"
+  for ((i = 0; i < ${#dirs[@]}; i++)); do
+    [[ "${hit[$i]}" -eq 1 ]] || n=$((n + outside[i]))
+  done
   printf '%s' "$n"
+}
+
+T6_BENEFIT="With it, each run applies the build's tagged test files onto the record commit's tree and proves every named test fails there; a test that passes without the change does not test it. The plan then names each tagged test as"
+
+t6_js() { # $1 finding id, $2 runner, then for a subdirectory: $3 dir, $4 package manager, $5 its stacks `run`
+  local id="$1" r="$2" dir="${3:-}" t6_pm="${4:-}" run="${5:-}" p="" pj scripts="$SCRIPTS" t6_who="The root package.json"
+  local t6_fmt t6_flags t6_test t6_script="" t6_body="" t6_cmd t6_how t6_why t6_sep="" t6_sub="" t6_n t6_val t6_ev t6_benefit
+  local f name sbody w has_r has_c q
+  [[ -n "$dir" ]] && p="$dir/"
+  pj="${p}package.json"
+  if [[ "$r" == vitest ]]; then
+    t6_fmt=vitest-json; t6_flags="--reporter=json --outputFile={report} --bail=0 {files}"; t6_sub=" run"
+  else
+    t6_fmt=jest-json; t6_flags="--json --outputFile={report} --runTestsByPath --bail=0 {files}"
+  fi
+  # The command: the test command when the script it calls IS the runner, else the runner through
+  # the package manager — detect.sh's precedence, npm (npx) without a lockfile. At the root the test
+  # command is the configured one; a subdirectory's own scripts.test is read instead, because the
+  # configured one usually joins several commands.
+  if [[ -z "$dir" ]]; then
+    t6_test="$(jq -r --arg r "$REPO_ID" '.commands[$r].test // "" | strings' "$CONFIG" 2>/dev/null)"
+    # Appended flags would reach the last command only, which need not be the runner.
+    case "$t6_test" in
+      *'&&'*|*'|'*|*';'*) t6_why="commands.$REPO_ID.test (\"$t6_test\") joins several commands, so it is not extended" ;;
+      "") t6_why="commands.$REPO_ID.test is not set" ;;
+      *) t6_script="$(t6_script_of "$t6_test")"
+         if [[ -z "$t6_script" ]]; then t6_why="commands.$REPO_ID.test (\"$t6_test\") calls no root package.json script"
+         else
+           t6_body="$(jq -r --arg s "$t6_script" '.[$s]' <<< "$SCRIPTS")"
+           t6_why="commands.$REPO_ID.test (\"$t6_test\") calls scripts.$t6_script = \"$t6_body\", which is not one plain run of $r"
+         fi ;;
+    esac
+    t6_how="The proposed command extends commands.$REPO_ID.test (\"$t6_test\"), whose scripts.$t6_script = \"$t6_body\" is one run of $r."
+    if [[ -f yarn.lock ]]; then t6_pm=yarn; t6_cmd="yarn $r"
+    elif [[ -f pnpm-lock.yaml ]]; then t6_pm=pnpm; t6_cmd="pnpm exec $r"
+    else t6_pm=npm; t6_cmd="npx $r"; fi
+  else
+    t6_who="$pj"
+    scripts="$(jq -c '.scripts // {}' "$pj" 2>/dev/null)"
+    t6_body="$(jq -r '.test // "" | strings' <<< "$scripts" 2>/dev/null)"
+    t6_test="$run test"
+    if [[ -n "$t6_body" ]]; then t6_script="test"; t6_why="its scripts.test = \"$t6_body\" is not one plain run of $r"
+    else t6_why="it has no scripts.test"; fi
+    t6_how="The proposed command extends its scripts.test = \"$t6_body\", which is one run of $r."
+    printf -v q '%q' "$dir"
+    case "$t6_pm" in
+      yarn) t6_cmd="$run $r" ;;
+      pnpm) t6_cmd="$run exec $r" ;;
+      # npx --prefix starts the runner in the repo root, where it does not read the subdirectory's config
+      *) t6_cmd="cd $q && npx $r" ;;
+    esac
+  fi
+  if [[ -n "$t6_body" ]] && t6_body_is_runner "$t6_body" "$r"; then
+    if [[ "$t6_test" == npm\ * ]] && [[ " $t6_test " != *" -- "* ]]; then t6_sep="-- "; fi
+    t6_cmd="$t6_test $t6_sep$t6_flags"
+  else
+    t6_cmd="$t6_cmd$t6_sub $t6_flags"
+    t6_how="The proposed command calls $r through $t6_pm: $t6_why."
+  fi
+  t6_js_globs "$r" "$p"
+  t6_n="$(t6_count js "${T6_GLOBS[@]}")"
+  t6_val="$(printf '%s\n' "${T6_GLOBS[@]}" | jq -R . | jq -sc --arg f "$t6_fmt" --arg c "$t6_cmd" \
+    '{when: ., format: $f, command: $c}')"
+  # A runner config can move the test files away from the default pattern; it is named, not read.
+  local -a cfgs=() suites=() toks=()
+  if [[ "$r" == jest ]]; then
+    for f in "$p"jest.config.*; do [[ -f "$f" ]] && cfgs+=("$f"); done
+    jq -e 'has("jest")' "$pj" >/dev/null 2>&1 && cfgs+=("the \"jest\" key in $pj")
+  else
+    for f in "$p"vitest.config.* "$p"vitest.workspace.*; do [[ -f "$f" ]] && cfgs+=("$f"); done
+    for f in "$p"vite.config.*; do
+      [[ -f "$f" ]] && grep -qE '(^|[^A-Za-z0-9_$.])test[[:space:]]*:' "$f" && cfgs+=("$f (a test: block)")
+    done
+  fi
+  # A second suite — another script running the same runner with its own config — keeps its own
+  # test files, which the single proposed entry does not reach.
+  while IFS=$'\t' read -r name sbody; do
+    [[ -n "$name" && "$name" != "$t6_script" ]] || continue
+    toks=()
+    read -ra toks <<< "$sbody"
+    has_r=0; has_c=0
+    for w in ${toks[@]+"${toks[@]}"}; do
+      [[ "$w" == "$r" ]] && has_r=1
+      case "$w" in --config|--config=*|-c) has_c=1 ;; esac
+    done
+    [[ "$has_r" -eq 1 && "$has_c" -eq 1 ]] && suites+=("scripts.$name (\"$sbody\")")
+  done < <(jq -r 'to_entries[] | select(.value | type == "string") | [.key, .value] | @tsv' <<< "$scripts" 2>/dev/null)
+  t6_ev="$T6_OFF $t6_who depends on $r, $(t6_lock_version "$r" "$p"). $t6_how The when globs ($r's default test-file pattern${p:+ under $p}) match $t6_n tracked file(s)."
+  if [[ "${#cfgs[@]}" -gt 0 ]]; then
+    t6_ev="$t6_ev Runner config: $(join_c "${cfgs[@]}") — the globs assume $r's default test-file pattern, so check them against it."
+  fi
+  if [[ "${#suites[@]}" -gt 0 ]]; then
+    t6_ev="$t6_ev Not covered by the proposed entry: $(join_c "${suites[@]}") — each runs $r with its own config, so its test files may sit outside the default pattern."
+  fi
+  t6_benefit="$T6_BENEFIT file::case.$T6_SHORT"
+  if [[ "$t6_n" -gt 0 ]]; then
+    add_finding "$id" "$T6_KEY" "$t6_ev" "Add this entry to $T6_KEY: $t6_val. $t6_benefit" "$([[ -n "$T6_SHORT" ]] || printf '%s' "$t6_val")"
+  else
+    add_finding "$id" "$T6_KEY" "$t6_ev" \
+      "Add a $t6_fmt entry to $T6_KEY with the command \"$t6_cmd\" — its when globs have to come from you: $r's default test-file pattern matches no tracked file, and an entry whose globs match no test file leaves every tagged test file red. $t6_benefit"
+  fi
+}
+
+t6_jvm() { # $1 finding id, $2 dir, $3 maven | gradle, $4 its stacks `run`
+  local id="$1" p="" t6_tool=Maven t6_where="at the root" t6_n t6_all t6_cmd t6_val t6_ev t6_benefit
+  [[ "$2" == . ]] || { p="$2/"; t6_where="in $p"; }
+  # Without clean or cleanTest, what the head left in the build directory can answer for the record
+  # commit's tree. The --tests options that {classes} writes must follow the test task.
+  if [[ "$3" == maven ]]; then
+    t6_cmd="$4 clean test -Dtest={classes} -Dmaven.test.failure.ignore=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false"
+  else
+    t6_tool=Gradle; t6_cmd="$4 cleanTest test {classes} --continue"
+  fi
+  t6_jvm_globs "$p"
+  t6_n="$(t6_count jvm "${T6_GLOBS[@]}")"
+  t6_all="$(t6_count jvm "$p*")"
+  if [[ "$t6_all" -eq 0 ]]; then
+    add_noteval "$id" "$T6_KEY" \
+      "the $t6_tool build $t6_where has no tracked test file — no testRunners entry is proposed for it"
+    return 0
+  elif [[ "$t6_n" -eq 0 ]]; then
+    add_noteval "$id" "$T6_KEY" \
+      "the $t6_tool build $t6_where has $t6_all tracked test file(s) and no .java file under src/test/java/ — junit-xml takes .java files only and the test task runs src/test/ only, so .kt tests, .groovy tests and the tests of another source set stay on an exit runner that you write, and no testRunners entry is proposed for it"
+    return 0
+  fi
+  t6_val="$(printf '%s\n' "${T6_GLOBS[@]}" | jq -R . | jq -sc --arg c "$t6_cmd" \
+    '{when: ., format: "junit-xml", timeoutSeconds: 900, command: $c}')"
+  t6_ev="$T6_OFF There is a $t6_tool build $t6_where. The when globs match $t6_n tracked .java file(s) of its $t6_all test file(s)."
+  t6_benefit="$T6_BENEFIT file::method.$T6_SHORT"
+  add_finding "$id" "$T6_KEY" "$t6_ev" "Add this entry to $T6_KEY: $t6_val. $t6_benefit" "$([[ -n "$T6_SHORT" ]] || printf '%s' "$t6_val")"
 }
 
 if [[ -n "$REPO_ID" ]] && ! jq -e --arg r "$REPO_ID" '[.commands[$r].testRunners[]? | objects] | length > 0' "$CONFIG" >/dev/null 2>&1; then
   T6_ID="T6.testRunners.$REPO_ID"; T6_KEY="commands.$REPO_ID.testRunners"
+  T6_OFF="$T6_KEY has no entry, so /dev-pipeline:run reports the fails-without-the-change check not-applicable on every run."
   T6_RUNNERS=""
-  [[ -n "$SCRIPTS" ]] && T6_RUNNERS="$(jq -r '[(.dependencies, .devDependencies) | objects | keys[]
-      | select(. == "vitest" or . == "jest")] | unique | join(" ")' "$MANIFEST" 2>/dev/null)"
+  [[ -n "$SCRIPTS" ]] && T6_RUNNERS="$(t6_runners "$MANIFEST")"
+
+  T6_N=0; T6_JS_N=0; T6_UNREAD=""
+  T6_KINDS=(); T6_DIRS=(); T6_TOOLS=(); T6_RUNS=()
+  if [[ "$TRACKED_OK" -eq 1 ]]; then
+    if [[ ! -f "$HERE/detect.sh" ]]; then T6_UNREAD="there is no detect.sh beside config-grill.sh"
+    else
+      t6_out="$(DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1 bash "$HERE/detect.sh" "$ROOT_ABS" 2>/dev/null)"; t6_rc=$?
+      if [[ "$t6_rc" -ne 0 ]]; then T6_UNREAD="detect.sh exited $t6_rc"
+      elif ! jq -e '(.repoRoot | type) == "string" and (.stacks | type) == "array"' <<< "$t6_out" >/dev/null 2>&1; then
+        T6_UNREAD="the output of detect.sh could not be read"
+      else
+        t6_root="$(jq -r '.repoRoot' <<< "$t6_out")"
+        if [[ ! "$t6_root" -ef "$ROOT_ABS" ]]; then T6_UNREAD="detect.sh reads the git top level, $t6_root, which is not this root"; fi
+      fi
+    fi
+    if [[ -z "$T6_UNREAD" ]]; then
+      # One field a line, because @tsv would double the backslashes of an escaped `run`.
+      while IFS= read -r t6_kind && IFS= read -r t6_dir && IFS= read -r t6_tool && IFS= read -r t6_run; do
+        T6_KINDS+=("$t6_kind"); T6_DIRS+=("$t6_dir"); T6_TOOLS+=("$t6_tool"); T6_RUNS+=("$t6_run"); T6_N=$((T6_N + 1))
+        [[ "$t6_kind" == js ]] && T6_JS_N=$((T6_JS_N + 1))
+      done < <(jq -r '.stacks[] | .kind, .dir, .buildTool, .run' <<< "$t6_out")
+    fi
+  fi
+
+  T6_BARE=0; T6_SHORT=""
+  if [[ "$TRACKED_OK" -eq 1 && -z "$T6_UNREAD" ]]; then
+    T6_BARE="$(t6_js_bare)"
+    for ((i = 0; i < T6_N; i++)); do
+      [[ "${T6_KINDS[$i]}" == jvm ]] || continue
+      t6_p=""; [[ "${T6_DIRS[$i]}" == . ]] || t6_p="${T6_DIRS[$i]}/"
+      t6_jvm_globs "$t6_p"
+      T6_BARE=$((T6_BARE + $(t6_count jvm "$t6_p*") - $(t6_count jvm "${T6_GLOBS[@]}")))
+    done
+    if [[ "$T6_BARE" -gt 0 ]]; then
+      T6_SHORT=" Onboard drafts no entry here: $T6_BARE tracked test file(s) of this repo match no proposed entry, and with any entry set, a tagged one of them is red on every run until an entry matches it or the record marks its criterion unchecked."
+    fi
+  fi
+
   if [[ -z "$SCRIPTS" ]]; then
-    add_noteval "$T6_ID" "$T6_KEY" \
+    [[ "$T6_N" -gt 0 ]] || add_noteval "$T6_ID" "$T6_KEY" \
       "no readable root package.json — there is no vitest or jest dependency to read, so no testRunners entry is proposed"
   elif [[ -z "$T6_RUNNERS" ]]; then
-    add_noteval "$T6_ID" "$T6_KEY" \
-      "the root package.json depends on neither vitest nor jest (dependencies, devDependencies; workspace packages are not read) — no testRunners entry is proposed"
+    [[ "$T6_JS_N" -gt 0 ]] || add_noteval "$T6_ID" "$T6_KEY" \
+      "the root package.json depends on neither vitest nor jest (dependencies, devDependencies; workspace packages are not read) — no testRunners entry is proposed for it"
   elif [[ "$T6_RUNNERS" == *" "* ]]; then
     add_noteval "$T6_ID" "$T6_KEY" \
-      "the root package.json depends on both vitest and jest — which one runs a tagged test file cannot be told from the manifest, so no testRunners entry is proposed"
+      "the root package.json depends on both vitest and jest — which one runs a tagged test file cannot be told from the manifest, so no testRunners entry is proposed for it"
   elif [[ "$TRACKED_OK" -ne 1 ]]; then
     add_noteval "$T6_ID" "$T6_KEY" \
       "not a git work tree — tracked files cannot be counted against the proposed when globs, so no testRunners entry is proposed"
   else
-    r="$T6_RUNNERS"
-    if [[ "$r" == vitest ]]; then
-      t6_fmt=vitest-json; t6_flags="--reporter=json --outputFile={report} --bail=0 {files}"
-    else
-      t6_fmt=jest-json; t6_flags="--json --outputFile={report} --runTestsByPath --bail=0 {files}"
-    fi
-    # The command: the configured test command when the script it calls IS the runner, else the
-    # runner through the package manager — detect.sh's precedence, npm (npx) without a lockfile.
-    t6_test="$(jq -r --arg r "$REPO_ID" '.commands[$r].test // "" | strings' "$CONFIG" 2>/dev/null)"
-    t6_script=""; [[ -n "$t6_test" ]] && t6_script="$(t6_script_of "$t6_test")"
-    t6_body=""; [[ -n "$t6_script" ]] && t6_body="$(jq -r --arg s "$t6_script" '.[$s]' <<< "$SCRIPTS")"
-    if [[ -n "$t6_body" ]] && t6_body_is_runner "$t6_body" "$r"; then
-      t6_sep=""
-      if [[ "$t6_test" == npm\ * ]] && [[ " $t6_test " != *" -- "* ]]; then t6_sep="-- "; fi
-      t6_cmd="$t6_test $t6_sep$t6_flags"
-      t6_how="The proposed command extends commands.$REPO_ID.test (\"$t6_test\"), whose scripts.$t6_script = \"$t6_body\" is one run of $r."
-    else
-      t6_sub=""; [[ "$r" == vitest ]] && t6_sub=" run"
-      if [[ -f yarn.lock ]]; then t6_pm=yarn; t6_cmd="yarn $r$t6_sub $t6_flags"
-      elif [[ -f pnpm-lock.yaml ]]; then t6_pm=pnpm; t6_cmd="pnpm exec $r$t6_sub $t6_flags"
-      else t6_pm=npm; t6_cmd="npx $r$t6_sub $t6_flags"; fi
-      if [[ -z "$t6_test" ]]; then t6_why="commands.$REPO_ID.test is not set"
-      elif [[ -z "$t6_script" ]]; then t6_why="commands.$REPO_ID.test (\"$t6_test\") calls no root package.json script"
-      else t6_why="commands.$REPO_ID.test (\"$t6_test\") calls scripts.$t6_script = \"$t6_body\", which is not one plain run of $r"; fi
-      t6_how="The proposed command calls $r through $t6_pm: $t6_why."
-    fi
-    t6_globs=()
-    for t6_pat in "*.test." "*.spec."; do
-      for t6_ext in $T6_EXTS; do t6_globs+=("$t6_pat$t6_ext"); done
-    done
-    if [[ "$r" == jest ]]; then
-      for t6_ext in $T6_EXTS; do t6_globs+=("*__tests__/*.$t6_ext"); done
-    fi
-    t6_n="$(t6_count "${t6_globs[@]}")"
-    t6_val="$(printf '%s\n' "${t6_globs[@]}" | jq -R . | jq -sc --arg f "$t6_fmt" --arg c "$t6_cmd" \
-      '{when: ., format: $f, command: $c}')"
-    # A runner config can move the test files away from the default pattern; it is named, not read.
-    t6_cfgs=()
-    if [[ "$r" == jest ]]; then
-      for t6_f in jest.config.*; do [[ -f "$t6_f" ]] && t6_cfgs+=("$t6_f"); done
-      jq -e 'has("jest")' "$MANIFEST" >/dev/null 2>&1 && t6_cfgs+=("the \"jest\" key in package.json")
-    else
-      for t6_f in vitest.config.* vitest.workspace.*; do [[ -f "$t6_f" ]] && t6_cfgs+=("$t6_f"); done
-      for t6_f in vite.config.*; do
-        [[ -f "$t6_f" ]] && grep -qE '(^|[^A-Za-z0-9_$.])test[[:space:]]*:' "$t6_f" && t6_cfgs+=("$t6_f (a test: block)")
-      done
-    fi
-    # A second suite — another script running the same runner with its own config — keeps its own
-    # test files, which the single proposed entry does not reach.
-    t6_suites=()
-    while IFS=$'\t' read -r t6_name t6_sbody; do
-      [[ -n "$t6_name" && "$t6_name" != "$t6_script" ]] || continue
-      t6_toks=()
-      read -ra t6_toks <<< "$t6_sbody"
-      t6_has_r=0; t6_has_c=0
-      for t6_w in ${t6_toks[@]+"${t6_toks[@]}"}; do
-        [[ "$t6_w" == "$r" ]] && t6_has_r=1
-        case "$t6_w" in --config|--config=*|-c) t6_has_c=1 ;; esac
-      done
-      [[ "$t6_has_r" -eq 1 && "$t6_has_c" -eq 1 ]] && t6_suites+=("scripts.$t6_name (\"$t6_sbody\")")
-    done < <(jq -r 'to_entries[] | select(.value | type == "string") | [.key, .value] | @tsv' <<< "$SCRIPTS" 2>/dev/null)
-    t6_ev="$T6_KEY has no entry, so /dev-pipeline:run reports the fails-without-the-change check not-applicable on every run. The root package.json depends on $r, $(t6_lock_version "$r"). $t6_how The when globs ($r's default test-file pattern) match $t6_n tracked file(s)."
-    if [[ "${#t6_cfgs[@]}" -gt 0 ]]; then
-      t6_ev="$t6_ev Runner config: $(join_c "${t6_cfgs[@]}") — the globs assume $r's default test-file pattern, so check them against it."
-    fi
-    if [[ "${#t6_suites[@]}" -gt 0 ]]; then
-      t6_ev="$t6_ev Not covered by the proposed entry: $(join_c "${t6_suites[@]}") — each runs $r with its own config, so its test files may sit outside the default pattern."
-    fi
-    t6_benefit="With it, each run applies the build's tagged test files onto the record commit's tree and proves every named test fails there; a test that passes without the change does not test it. The plan then names each tagged test as file::case."
-    if [[ "$t6_n" -gt 0 ]]; then
-      add_finding "$T6_ID" "$T6_KEY" "$t6_ev" "Add this entry to $T6_KEY: $t6_val. $t6_benefit" "$t6_val"
-    else
-      add_finding "$T6_ID" "$T6_KEY" "$t6_ev" \
-        "Add a $t6_fmt entry to $T6_KEY with the command \"$t6_cmd\" — its when globs have to come from you: $r's default test-file pattern matches no tracked file, and an entry whose globs match no test file leaves every tagged test file red. $t6_benefit"
-    fi
+    t6_js "$T6_ID" "$T6_RUNNERS"
   fi
+  if [[ -n "$T6_UNREAD" ]]; then
+    add_noteval "$T6_ID.stacks" "$T6_KEY" \
+      "the Maven and Gradle builds and the subdirectory package.json files were not inspected, so no testRunners entry is proposed for them: $T6_UNREAD"
+  fi
+  for ((i = 0; i < T6_N; i++)); do
+    t6_dir="${T6_DIRS[$i]}"; t6_id="$T6_ID.${T6_KINDS[$i]}"
+    [[ "$t6_dir" == . ]] || t6_id="$t6_id.$t6_dir"
+    if [[ "${T6_KINDS[$i]}" == jvm ]]; then t6_jvm "$t6_id" "$t6_dir" "${T6_TOOLS[$i]}" "${T6_RUNS[$i]}"; continue; fi
+    t6_r="$(t6_runners "$t6_dir/package.json")"
+    if [[ -n "$T6_RUNNERS" ]]; then
+      add_noteval "$t6_id" "$T6_KEY" \
+        "the root package.json depends on ${T6_RUNNERS/ / and }, so only the root one is judged, not $t6_dir/package.json"
+    elif [[ -z "$t6_r" ]]; then
+      add_noteval "$t6_id" "$T6_KEY" \
+        "$t6_dir/package.json depends on neither vitest nor jest (dependencies, devDependencies) — no testRunners entry is proposed for it"
+    elif [[ "$t6_r" == *" "* ]]; then
+      add_noteval "$t6_id" "$T6_KEY" \
+        "$t6_dir/package.json depends on both vitest and jest — which one runs a tagged test file cannot be told from the manifest, so no testRunners entry is proposed for it"
+    else
+      t6_js "$t6_id" "$t6_r" "$t6_dir" "${T6_TOOLS[$i]}" "${T6_RUNS[$i]}"
+    fi
+  done
 fi
 
 # --- trigger 7: a JVM build that no configured check runs -----------------------------------

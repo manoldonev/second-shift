@@ -67,10 +67,11 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   `topology.siblingCandidates` means a sibling checkout (e.g. the frontend of this backend) sits
   next door: say so on the review screen and offer its own onboard at Step 8. Every checkout
   carries its own config.
-- `stacks` lists what detection found (`{kind, dir, buildTool}`): a `jvm` entry for each Maven or
+- `stacks` lists what detection found (`{kind, dir, buildTool, run}`): a `jvm` entry for each Maven or
   Gradle build, at the root or in an immediate subdirectory, then a `js` entry for each
-  subdirectory `package.json` it read. A root `package.json` has no entry; `packageManager` stays
-  the JS one. The commands are already in `commands`, the JVM ones ahead of the `package.json`
+  subdirectory `package.json` it read. `run` is the start of each command that reaches that stack
+  from the repo root; the grill builds the `testRunners` entries from it. A root `package.json` has
+  no entry; `packageManager` stays the JS one. The commands are already in `commands`, the JVM ones ahead of the `package.json`
   scripts and joined with `&&`, and each lane's provenance names every part, a test part or script
   left out, a pinned yarn or pnpm version that Corepack does not pick, and any integration task not
   drafted. Show those provenance lines on the review screen. The grill's `T7.jvm-build.<key>`
@@ -159,13 +160,16 @@ Build the draft config from detection — the configVersion 3 shape, and only th
   reviewer runs on a record with design frames. The shipped default (`**/*.{tsx,jsx,vue,svelte,css,scss,less}`) is repo-wide, so
   the finding fires only on a surface it does not list, such as an Angular `.html` + `.ts` tree.
   A repo with no rendering surface gets no key.
-- **`commands.<key>.testRunners` when detected.** When the grill's `T6.testRunners.<key>` finding
-  carries a `value`, draft that object as the one entry of `commands.<key>.testRunners`
-  (provenance: the finding's evidence — the runner, its lockfile version and the tracked-file
-  count) and re-run the grill. It is the runner the fails-without-the-change check needs; without
-  it every run reports that check not-applicable. The human can remove it on the accept-or-edit
-  screen. A finding with no `value` (the default test-file pattern matches no tracked file) drafts
-  nothing: its proposal asks for the `when` globs.
+- **`commands.<key>.testRunners` when detected.** The grill gives one finding for each runner it can
+  propose: `T6.testRunners.<key>` for the root `package.json`, `T6.testRunners.<key>.jvm[.<dir>]` for
+  a Maven or Gradle build, `T6.testRunners.<key>.js.<dir>` for a subdirectory frontend. Draft the
+  `value` of every one that carries it as an entry of `commands.<key>.testRunners`, in the order of
+  the findings and in one pass (provenance: each finding's evidence), then re-run the grill. Once one
+  entry is set, the grill proposes no other, so an entry left out of this pass is lost. These are the
+  runners the fails-without-the-change check needs; without them every run reports that check
+  not-applicable. The human can remove an entry on the accept-or-edit screen. A finding with no
+  `value` drafts nothing. Its proposal says why: the `when` globs have to come from the human, or
+  some test files of the repo have no runner, and a tagged one would be red on every run.
 - **When detection returned no command lanes at all** (every one `null` — the normal
   outcome for a stack `detect.sh` does not cover: Python/pip/poetry/uv, bun, cargo, go),
   say so plainly on the review screen rather than presenting the empty table as done:
