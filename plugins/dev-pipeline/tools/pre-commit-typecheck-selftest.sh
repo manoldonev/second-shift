@@ -175,6 +175,111 @@ new_repo passing
 echo 'fine' >> "$REPO/a.ts"
 tree_allowed "passing typecheck that prints" "$REPO"
 
+echo "[self-test] linked worktree whose config is only in the main checkout"
+# worktree_repo <name> [package.json content]: a main checkout with an untracked config, and
+# a linked worktree of it with none. Both start clean.
+worktree_repo() {
+  REPO="$TMP/$1"; WT="$TMP/$1-wt"
+  mkdir -p "$REPO/.claude" "$REPO/sub"
+  git -C "$REPO" init -q
+  jq -n --arg t "$TYPECHECK" '{commands:{app:{typecheck:$t}}}' > "$REPO/.claude/second-shift.config.json"
+  printf '%s\n' '.claude/' 'node_modules/' > "$REPO/.gitignore"
+  echo 'export {}' > "$REPO/a.ts"
+  echo root > "$REPO/root-only.txt"
+  echo docs > "$REPO/sub/notes.md"
+  [ -z "${2:-}" ] || printf '%s' "$2" > "$REPO/package.json"
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.email=t@t -c user.name=t commit -q -m init
+  git -C "$REPO" worktree add -q "$WT" -b wt 2>/dev/null
+}
+
+TYPECHECK='! grep -q broken a.ts'
+worktree_repo wt-config
+echo 'broken' >> "$WT/a.ts"
+run_hook "broken change only in the worktree" "$WT"
+tree_allowed "main checkout, broken change only in the worktree" "$REPO"
+out=$(jq -n --arg c "$WT" '{cwd:$c, tool_input:{command:"git commit -m x"}}' \
+  | SECOND_SHIFT_CONFIG="$TMP/no-such-config.json" bash "$HOOK" 2>/dev/null)
+if is_deny <<<"$out"; then ok "SECOND_SHIFT_CONFIG names a missing file -> skipped, deny"; else bad "missing SECOND_SHIFT_CONFIG file: no deny in: $out"; fi
+
+jq -n '{commands:{app:{typecheck:"echo from-env; exit 1"}}}' > "$TMP/env-config.json"
+mkdir "$WT/.claude"
+jq -n '{commands:{app:{typecheck:"echo from-worktree; exit 1"}}}' > "$WT/.claude/second-shift.config.json"
+deny_names() {
+  if jq -e --arg t "$2" '.hookSpecificOutput.permissionDecisionReason | contains($t)' <<<"$out" >/dev/null 2>&1; then
+    ok "$1"
+  else
+    bad "$1: the reason does not name '$2': $out"
+  fi
+}
+out=$(hook_out "$WT" "git commit -m x")
+deny_names "the worktree's own config wins over the main checkout's" "from-worktree"
+deny_names "the deny reason names the directory" "$(git -C "$WT" rev-parse --show-toplevel)"
+out=$(jq -n --arg c "$WT" '{cwd:$c, tool_input:{command:"git commit -m x"}}' \
+  | SECOND_SHIFT_CONFIG="$TMP/env-config.json" bash "$HOOK" 2>/dev/null)
+deny_names "SECOND_SHIFT_CONFIG wins over the worktree's own config" "from-env"
+
+echo "[self-test] the typecheck runs at the root of the checkout"
+TYPECHECK='test -f root-only.txt'
+worktree_repo at-root
+echo '// more' >> "$REPO/a.ts"; echo '// more' >> "$WT/a.ts"
+tree_allowed "main checkout subdirectory" "$REPO/sub"
+tree_allowed "linked worktree subdirectory" "$WT/sub"
+
+echo "[self-test] a typecheck that could not run"
+# told <desc> <cwd>: one JSON object, a message with the command and the directory, no decision.
+told() {
+  local out root
+  root=$(git -C "$2" rev-parse --show-toplevel)
+  out=$(hook_out "$2" "git commit -m x")
+  if jq -es --arg t "$TYPECHECK" --arg d "$root" 'length == 1 and (.[0]
+      | (has("hookSpecificOutput") or has("decision") | not)
+        and (.systemMessage | contains("did not run") and contains($t) and contains($d)))' <<<"$out" >/dev/null 2>&1; then
+    ok "$1 -> allowed, the user is told"
+  else
+    bad "$1: expected only a message with the command and $root: $out"
+  fi
+}
+DEPS='{"devDependencies":{"typescript":"5"}}'
+
+TYPECHECK='no-such-typecheck-tool --noEmit'
+worktree_repo no-tool
+echo '// more' >> "$REPO/a.ts"; echo '// more' >> "$WT/a.ts"
+told "tool not installed, main checkout" "$REPO"
+told "tool not installed, linked worktree" "$WT"
+
+TYPECHECK='./tool.txt'
+new_repo not-executable
+echo tool > "$REPO/tool.txt"; echo '// more' >> "$REPO/a.ts"
+told "tool not executable" "$REPO"
+
+# npx and yarn 4 exit 1 when the tool is missing, the same as a type error.
+TYPECHECK='echo cannot find the tool; exit 1'
+worktree_repo no-install "$DEPS"
+echo '// more' >> "$REPO/a.ts"; echo '// more' >> "$WT/a.ts"
+told "dependencies not installed, main checkout" "$REPO"
+told "dependencies not installed, linked worktree" "$WT"
+mkdir "$REPO/node_modules"
+run_hook "dependencies installed, main checkout" "$REPO"
+told "dependencies installed only in the main checkout, linked worktree" "$WT"
+mkdir "$WT/node_modules"
+run_hook "dependencies installed, linked worktree" "$WT"
+
+worktree_repo pnp "$DEPS"
+echo '// more' >> "$REPO/a.ts"; : > "$REPO/.pnp.cjs"
+run_hook "Plug'n'Play install, no node_modules" "$REPO"
+worktree_repo no-deps '{"name":"x","devDependencies":{}}'
+echo '// more' >> "$REPO/a.ts"
+run_hook "package.json declares no dependencies" "$REPO"
+
+worktree_repo nested
+mkdir -p "$REPO/packages/web"; printf '%s' "$DEPS" > "$REPO/packages/web/package.json"
+run_hook "untracked package.json" "$REPO"
+git -C "$REPO" add packages
+told "nested package, dependencies not installed" "$REPO"
+mkdir "$REPO/packages/web/node_modules"
+run_hook "nested package, dependencies installed" "$REPO"
+
 echo "[self-test] carve-out literal"
 
 # The hook carves out exactly .claude/**/*.(mjs|cjs). The exact `(mjs|cjs)` literal

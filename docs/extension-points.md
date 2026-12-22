@@ -353,9 +353,13 @@ effective_registry = plugin_registry (review-lead SKILL.md, plugin root)
 
 Failures: registry entry with no agent file (either root); consumer agent file registered nowhere; `reviewers.remove` naming a nonexistent plugin reviewer; a consumer repo file **shadowing** a plugin-shipped agent name (the drift tripwire). Fixtures cover all four.
 
+**Which checkout it judges.** The one that holds the hook's `cwd`, a linked worktree included. Agent files come from that checkout, never from the main checkout. The config is the first file that exists of the checkout's own config, `SECOND_SHIFT_CONFIG` and the main checkout's config. The checkout's own comes first because one commit changes the registry and the agent file together. In a linked worktree judged with a config that is not its own, a `reviewers.add` name with no agent file there is a notice on stderr, not a denial; with the worktree's own config it denies. `SECOND_SHIFT_REPO_ROOT` replaces the checkout, and there is then no main-checkout config. A commit into another directory than `cwd` is not judged there: for `cd <dir> && git commit` the gate judges the directory where the session was, and for `git -C <dir> commit` the hook does not run.
+
 ### `check-model-tiers.sh` (config-aware)
 
 Asserts the `.mjs` workflow model tables ↔ agent frontmatter agreement, now with a third input: config `reviewers.modelOverrides`. Precedence: `modelOverrides` > agent frontmatter default. The observed need: security-reviewer runs `opus` in one repo and `sonnet` in another from the same plugin-shipped agent file.
+
+**Which checkout it judges.** The one that holds the hook's `cwd`, with the same limit for a commit into another directory as `check-reviewer-references.sh`. Repo-local agent files come from that checkout only. The config is the first file that exists of `SECOND_SHIFT_CONFIG`, the checkout's own config and the main checkout's config; with none, there are no overrides. `SECOND_SHIFT_REPO_ROOT` works as above.
 
 **EP-4 covers named workflow agents too, not just panel reviewers.** `modelOverrides` keys
 accept any agent the `.mjs` dispatch tables model — including the `structured-emitter`
