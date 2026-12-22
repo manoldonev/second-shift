@@ -67,12 +67,19 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   `topology.siblingCandidates` means a sibling checkout (e.g. the frontend of this backend) sits
   next door: say so on the review screen and offer its own onboard at Step 8. Every checkout
   carries its own config.
-- `stacks` lists each Maven or Gradle build detection found (`{kind, dir, buildTool}`), at the
-  root or in an immediate subdirectory; `packageManager` stays the JS one. Its commands are
-  already in `commands`, ahead of the root `package.json` scripts and joined with `&&`, and each
-  lane's provenance names every part, a test part left out and any integration task not drafted.
-  Show those provenance lines on the review screen. The grill's `T7.jvm-build.<key>` finding names
-  a JVM build that no drafted check runs.
+- `stacks` lists what detection found (`{kind, dir, buildTool}`): a `jvm` entry for each Maven or
+  Gradle build, at the root or in an immediate subdirectory, then a `js` entry for each
+  subdirectory `package.json` it read. A root `package.json` has no entry; `packageManager` stays
+  the JS one. The commands are already in `commands`, the JVM ones ahead of the `package.json`
+  scripts and joined with `&&`, and each lane's provenance names every part, a test part or script
+  left out, a pinned yarn or pnpm version that Corepack does not pick, and any integration task not
+  drafted. Show those provenance lines on the review screen. The grill's `T7.jvm-build.<key>`
+  finding names a JVM build that no drafted check runs.
+- A `js` entry with no `jvm` entry: say on the review screen that detection found no backend build,
+  and name the directories that the drafted checks cover. A Python or Go backend beside the frontend
+  is the human's to add.
+- `topology.source` names each subdirectory `package.json` that was not read, and why. Show it on
+  the review screen.
 - `git.baseBranch` is the remote default branch (`origin/HEAD`, falling back to `origin/main`, then
   `origin/master`), which the lane forks from and targets when the config sets no `baseBranch`.
   Detection cannot prove the repo integrates there: show it on the review screen, and when the
@@ -188,7 +195,8 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      text size — instead of a reviewer's opinion of a diff** (docs/extending.md
      §3.5; docs/live-render.md).
      (only if detection saw a UI-shaped repo — sibling FE candidate,
-     or framework deps like react/vue/svelte in package.json — or a design MCP in
+     or framework deps like react/vue/svelte in the root package.json or in the package.json of a
+     `js` stack's directory — or a design MCP in
      `claude mcp list`): include design-toolkit? If yes, WHICH provider — emit top-level
      `design: { "provider": "figma" }` or `{ "provider": "claude-design" }`.
      Declined or not UI-shaped → NO `design` key at all (absent = no provider, which
@@ -288,7 +296,12 @@ line carries a provenance comment, e.g.
 Render that `lanes` line with the install command of the package manager detection actually
 found — `yarn install --immutable` for yarn, `pnpm install --frozen-lockfile` for pnpm, `npm ci`
 for npm — rather than the `npm ci` literal above; showing a pnpm adopter an npm command is a
-wrong-but-plausible suggestion. When `packageManager` is null, omit the example command; when
+wrong-but-plausible suggestion. That root entry is shown only when a root `package.json` exists.
+For each `js` stack show one entry of its own, with `cwd` set to its `dir` and the install command
+of its `buildTool`, for example
+`{"name": "install-frontend", "cwd": "frontend", "commands": ["npm ci"]}`. When that directory has
+no lockfile the command is `npm install`, because `npm ci` needs one.
+When `packageManager` is null, omit the example command; when
 `stacks` is empty too (a stack detection does not cover), point at the onboarding guide instead of
 guessing one.
 The `lanes` line is review-screen guidance only: it is shown commented, and Step 4 emits the

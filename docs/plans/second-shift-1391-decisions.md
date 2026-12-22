@@ -29,6 +29,7 @@ Provenance legend: `user-delegated` = the operator gave the choice to the agent.
 | D-13 | The guards on scripts that rewrite files | They sit outside `script_cmd` and read the root path, so both need a directory. run: `grep -c "jq -r '.scripts.[a-z]* // \"\"' package.json" plugins/second-shift/skills/onboard/tools/detect.sh` → 2 | codebase-derived | fact |
 | D-14 | dev-pipeline files | None change. The build's grants accept the new forms today. run: `cmd_grants 'backend/gradlew -p backend test && npm --prefix frontend run test' xargs` → `,Bash(backend/gradlew*),Bash(npm --prefix frontend run test)` | codebase-derived | fact |
 | D-15 | The design question for a subdirectory frontend | Onboard asks it when a `js` stack's `package.json` depends on a UI framework, as it does for the root one. The search for a render harness does not change. | user-delegated | intent |
+| D-16 | A root `package.json` with an empty `workspaces` | An empty list counts as no `workspaces`, so D-1 still reads the subdirectories. Added in build: D-1 does not name this case, and the topology check already treats an empty list as none. | user-delegated | intent |
 
 Options weighed:
 
@@ -43,6 +44,7 @@ Options weighed:
 - D-9: (a) No new mechanism: the `cwd` that `lanes` already takes (`config-lint.sh`) — loses nothing; (b) keep the root hint — `npm ci` at the root fails with no lockfile there. user-delegated chose (a) because every drafted frontend check needs an install first.
 - D-10: (a) leave the grill to its own ticket — a watch-mode script goes unflagged until then; (b) extend T5 here — a second script and its suite in this change. user-delegated chose (a) because #1392 changes the same file.
 - D-15: (a) one phrase in the onboard skill — a detected frontend gets the question; (b) No new mechanism: leave the skill's "in package.json" test (`onboard/SKILL.md`, Step 3) — the design checks stay off with no question asked. user-delegated chose (a) because a sibling frontend already gets the question.
+- D-16: (a) an empty list counts as none — the frontend is drafted, as with no key; (b) the key alone counts — a list that names no package hides the frontend. user-delegated chose (a) because it matches the topology check.
 
 ## Open Regions
 
