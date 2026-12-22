@@ -519,12 +519,35 @@ review screen for deletion: they read a verdict record the lane no longer writes
      the marketplace copy is the one the lockfile pins, and the other copy updates outside that
      pin. On a `project`-scope row, add that the uninstall also edits the committed
      `.claude/settings.json`, so review `git diff -- .claude/settings.json` before committing.
-3. Print the paste-ready CONTRIBUTING snippet:
-       ## second-shift toolkit
-       This repo uses the second-shift plugins (see .claude/second-shift.lock.json for
-       the plugin list). On first open, trust the workspace, then install each plugin at
-       user scope: `claude plugin install dev-pipeline@second-shift` (repeat per plugin).
-       Health check: `/second-shift:doctor`.
+3. Print the paste-ready CONTRIBUTING snippet below, word for word: it is the same text in every
+   repo, so fill in nothing. `<repo>`, `<ref>` and `<plugin>` stay as they are, because the
+   teammate's session reads them from the lockfile. Print it inside a fence of five backticks, as
+   here, so that the inner fence survives the copy:
+
+   `````markdown
+   ## second-shift toolkit
+
+   This repo uses the second-shift plugins. Read `.claude/SECOND-SHIFT.md` first: it says what installs
+   and which hooks run. Then open Claude Code in this repo, trust the folder, and paste this message:
+
+   ```text
+   Set up this machine for the second-shift plugins that this repo uses.
+
+   1. Read .claude/SECOND-SHIFT.md. Tell me in a few lines what installs and which hooks run. Install nothing yet.
+   2. Compare .claude/second-shift.lock.json with `claude plugin list --json` and `claude plugin marketplace list --json`. Show me the commands that this machine needs:
+      - If the second-shift marketplace is not registered: `claude plugin marketplace add <repo>@<ref>`, with the repo and the ref from the lockfile. Leave out `@<ref>` only when the lockfile has no ref.
+      - For each plugin in the lockfile that is not installed as `<plugin>@second-shift`, at user scope or for this repo: `claude plugin install <plugin>@second-shift`. Never add `--scope project`.
+      - No command for a plugin that .claude/settings.json, .claude/settings.local.json or my user settings turn off.
+      - No command for a plugin that is installed at another version. Tell me about the difference. `latest` in the lockfile means that any installed version is fine.
+      - No command for a marketplace that is registered at another ref, or with no ref when the lockfile has one. Tell me that these installs come from that ref and not from the repo's.
+   3. Wait for my yes. Then run the commands.
+   4. Tell me what is left: restart Claude Code, then run /second-shift:doctor and fix what it reports.
+   ```
+   `````
+
+   When `CONTRIBUTING.md` at the root, in `.github/` or in `docs/` already has a
+   `## second-shift toolkit` section, name that file and tell the human to replace the section with
+   this snippet. Never write the file yourself.
 4. State the restart verdict plainly: "Restart this Claude Code session after installing
    plugins — component registration happens at session start."
 5. **Print the first-run path — the onboarding finish line.** Print, in order, as post-restart
