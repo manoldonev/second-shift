@@ -11,9 +11,8 @@ of the scheduler, [`run.sh`](../../../skills/run/run.sh). It
 has no scripts of its own in this directory — see [`../README.md`](../README.md) ("Why
 the github tools live in `../`").
 
-Since #348 the **implementation is the contract**: the prose that used to state the
-label-swap ordering and the bot-identity rules lived in the deleted staged `SKILL.md`,
-and the surviving statement of each is the script that enforces it. The rows below point
+The **implementation is the contract**: the statement of the label-swap ordering and of the
+bot-identity rules is the script that enforces each. The rows below point
 at the enforcing script rather than at a doc restating it.
 
 | Concern | Where |

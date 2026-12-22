@@ -44,12 +44,12 @@
             "envVar": { "type": "string", "default": "GH_BOT" },
             "wrapperPath": {
               "type": "string",
-              "description": "Explicit path to the gh-as-bot wrapper script. When set, install-gh-bot.sh writes it here and claim-issue.sh's GH_BOT default resolves to it, instead of the $HOME/.config/<repo-basename>/gh-as-bot.sh derivation (which was derived wrong once — a canary catch). Supports $HOME/~ expansion."
+              "description": "Explicit path to the gh-as-bot wrapper script. When set, install-gh-bot.sh writes it here and claim-issue.sh's GH_BOT default resolves to it, instead of the $HOME/.config/<repo-basename>/gh-as-bot.sh derivation. Supports $HOME/~ expansion."
             },
             "app": {
               "type": "object",
               "additionalProperties": false,
-              "description": "GitHub App identity for the bot (previously hardcoded in install-gh-bot.sh with no config home). Onboarding a different repo's bot app sets these instead of editing script constants. A repo that must not publish its app's ids may leave this block out and put the same keys in the main checkout's gitignored .claude/second-shift.config.local.json; each local key overrides the committed one.",
+              "description": "GitHub App identity for the bot. Onboarding a different repo's bot app sets these instead of editing script constants. A repo that must not publish its app's ids may leave this block out and put the same keys in the main checkout's gitignored .claude/second-shift.config.local.json; each local key overrides the committed one.",
               "properties": {
                 "clientId": { "type": "string", "description": "GitHub App client ID (JWT issuer)." },
                 "appName": { "type": "string", "description": "GitHub App slug, e.g. \"acme-dev-pipeline\" (used in settings-page URLs and messages)." },
@@ -123,7 +123,7 @@
           },
           "testRunners": {
             "type": "array",
-            "description": "Optional (#1040, #1053). How /dev-pipeline:run runs the tagged tests on its fails-without-the-change check: after the checks and the plan coverage pass, it applies the head's tagged test files onto the record commit's tree and runs them through the first entry whose `when` glob matches each file; every named test must fail there. A tagged file no entry matches is red unless the record marks its AC `unchecked`. Absent = the check is not-applicable, noted in the run block. Read once at launch: a build cannot change it mid-run. config-lint checks each format's placeholders and flags.",
+            "description": "Optional. How /dev-pipeline:run runs the tagged tests on its fails-without-the-change check: after the checks and the plan coverage pass, it applies the head's tagged test files onto the record commit's tree and runs them through the first entry whose `when` glob matches each file; every named test must fail there. A tagged file no entry matches is red unless the record marks its AC `unchecked`. Absent = the check is not-applicable, noted in the run block. Read once at launch: a build cannot change it mid-run. config-lint checks each format's placeholders and flags.",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -140,7 +140,7 @@
             "type": "array",
             "items": { "type": "string", "minLength": 1 },
             "minItems": 1,
-            "description": "Optional (#1053). Globs of helper files, matched as `when` is. On the fails-without-the-change check, a file changed since the record commit that matches one and exists at the head goes onto the record commit's tree from the head, beside the tagged files; it is never run. A matching file the head deleted is left as the record commit has it. A repo with snapshots lists its .snap files here."
+            "description": "Optional. Globs of helper files, matched as `when` is. On the fails-without-the-change check, a file changed since the record commit that matches one and exists at the head goes onto the record commit's tree from the head, beside the tagged files; it is never run. A matching file the head deleted is left as the record commit has it. A repo with snapshots lists its .snap files here."
           }
         }
       }

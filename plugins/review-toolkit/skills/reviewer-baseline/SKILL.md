@@ -134,7 +134,7 @@ Every reviewer follows this general flow:
 
 ## Tool Discipline
 
-How you reach for tools when gathering evidence. This is a **documented contract**, not a dispatch-time nudge — it steers nothing at runtime; it sets the standard your review is held to.
+How you reach for tools when gathering evidence. It sets the standard your review is held to.
 
 **Prefer the structured tools where the harness provides them.** When `Grep`, `Glob`, and `Read` are available to you, use them to locate and read code — they are statically analyzable and produce no permission friction. Where the harness does **not** expose them (a condition observed on at least one harness: with `Bash` present, `Grep`/`Glob` are not offered to reviewer agents, and the harness's own error redirects you to Bash `grep`/`find`), **batched Bash search is sanctioned** — a compound `grep`/`find` (or a small `;`/newline/pipe batch) is the rational, turn-budget-respecting way to search, and is explicitly **NOT** to be broken into one analyzable command per call. There is no one-command-per-call rule; batching is expected.
 

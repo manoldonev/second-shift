@@ -86,6 +86,25 @@ out="$(run_lint "$D")"; rc=$?
 [[ $rc -eq 2 ]] && ok "(n7) the exit code is the number of violating files" || bad "(n7) two violating files exited $rc:
 $out"
 
+D="$(new_fixture skill)"; mkdir -p "$D/plugins/kit/skills/plan"; echo 'Moved here in #412.' > "$D/plugins/kit/skills/plan/SKILL.md"
+expect_red "(n8) an issue number in a plugin's skill markdown" "$D" "plugins/kit/skills/plan/SKILL.md: 1 line(s)"
+
+D="$(new_fixture schema)"; mkdir -p "$D/schema"; echo '{"description": "Optional (#412)."}' > "$D/schema/config.schema.json"
+expect_red "(n9) an issue number in a schema description" "$D" "schema/config.schema.json: 1 line(s)"
+
+D="$(new_fixture template)"; mkdir -p "$D/plugins/kit/templates/consumer"; echo '# emitted by the kit (#412)' > "$D/plugins/kit/templates/consumer/flow.yml"
+expect_red "(n10) an issue number in a workflow template" "$D" "plugins/kit/templates/consumer/flow.yml: 1 line(s)"
+
+D="$(new_fixture eval-script)"; mkdir -p "$D/plugins/kit/evals"; echo '# guard the retry (#412)' > "$D/plugins/kit/evals/run.sh"
+expect_red "(n11) an issue number in a script under evals/" "$D" "plugins/kit/evals/run.sh: 1 line(s)"
+
+D="$(new_fixture near-names)"; mkdir -p "$D/plugins/kit/skills/my-examples"
+echo 'Moved in #412.' > "$D/plugins/kit/skills/my-examples/a.md"
+echo 'Moved in #412.' > "$D/plugins/kit/skills/evals.md"
+out="$(run_lint "$D")"; rc=$?
+[[ $rc -eq 2 ]] && ok "(n12) markdown is excluded by a whole directory name, not by part of one or a file name" || bad "(n12) rc=$rc:
+$out"
+
 echo "== what is not an id, and what is not read =="
 
 D="$(new_fixture shapes)"
@@ -103,7 +122,14 @@ echo 'See #569.' > "$D/docs/migrations/v3.md"
 echo '{"ticket": "#412"}' > "$D/fixtures/case.json"
 echo 'Shipped in #412.' > "$D/CHANGELOG.md"
 echo 'Shipped in #412.' > "$D/README.md"
-expect_green "(s2) docs/plans, docs/migrations, the changelog, json and root markdown are out of scope" "$D"
+expect_green "(s2) docs/plans, docs/migrations, the changelog, json outside schema/ and root markdown are out of scope" "$D"
+
+D="$(new_fixture excluded)"
+for sub in evals/results examples skills/plan/fixtures skills/plan/plan-fixtures; do
+  mkdir -p "$D/plugins/kit/$sub"
+  echo 'Moved here in #412.' > "$D/plugins/kit/$sub/case.md"
+done
+expect_green "(s4) plugin markdown under evals, examples, fixtures and *-fixtures is out of scope" "$D"
 
 D="$(new_fixture binary)"; printf '#!/bin/sh\n\000\001 # (#412)\n' > "$D/tools/blob.sh"
 expect_green "(s3) a binary file is skipped whatever its name" "$D"
