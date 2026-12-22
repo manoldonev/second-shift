@@ -32,7 +32,9 @@ Repo-specific performance thresholds (per-operation latency budgets by layer) ar
 
 ---
 
-## Critical Rules (block merge if violated)
+## Critical or Warning Rules
+
+**Severity of the first four rules** (N+1 access patterns, missing indexes, unbounded queries, O(n²) on large arrays): Critical only when the problem hurts at today's data size, otherwise a Warning. Take today's size from evidence you can cite: the repo's `## Performance budgets`, a limit or a count in the code, or a caller that can send a large request today. With no such evidence, the finding is a Warning and says that the size is unknown. Cite the diff line and state the cost and how it grows. Do not drop such a finding because it has no failure today. The other two rules state their own severity. A rule that the repo's own review rules make Critical stays Critical.
 
 ### N+1 Access Patterns
 
