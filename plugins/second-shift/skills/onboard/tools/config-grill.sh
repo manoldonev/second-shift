@@ -367,6 +367,8 @@ fi
 T6_EXTS="js jsx ts tsx mjs cjs mts cts"
 T6_JS_FILES='\.[cm]?[jt]sx?$'
 T6_JVM_FILES='\.(java|kt|groovy)$'
+# A fixture or a logback-test.groovy is not a test file.
+T6_JVM_RESOURCES='(^|/)src/test/resources/'
 
 t6_js_globs() { # $1 runner, $2 path prefix, empty at the root → sets T6_GLOBS; jest's set holds vitest's
   local pat ext
@@ -449,15 +451,17 @@ t6_body_is_runner() { # $1 script body, $2 runner → 0 when the body IS one exi
   return 0
 }
 
-t6_count() { # $1 ERE of the runner's file extensions, $2.. globs → the tracked files at least one glob matches, as run.sh's runner_for matches `when`
-  local re="$1" f g n=0; shift
+t6_count() { # $1 js | jvm, $2.. globs → the tracked files of that kind at least one glob matches, as run.sh's runner_for matches `when`
+  local kind="$1" files f g n=0; shift
+  if [[ "$kind" == js ]]; then files="$(grep -E "$T6_JS_FILES" <<< "$TRACKED")"
+  else files="$(grep -E "$T6_JVM_FILES" <<< "$TRACKED" | grep -vE "$T6_JVM_RESOURCES")"; fi
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
     for g in "$@"; do
       # shellcheck disable=SC2254  # $g IS a glob, matched as run.sh matches `when`
       case "$f" in $g) n=$((n + 1)); break ;; esac
     done
-  done <<< "$(printf '%s\n' "$TRACKED" | grep -E "$re")"
+  done <<< "$files"
   printf '%s' "$n"
 }
 
@@ -519,7 +523,7 @@ t6_js() { # $1 finding id, $2 runner, then for a subdirectory: $3 dir, $4 packag
     t6_how="The proposed command calls $r through $t6_pm: $t6_why."
   fi
   t6_js_globs "$r" "$p"
-  t6_n="$(t6_count "$T6_JS_FILES" "${T6_GLOBS[@]}")"
+  t6_n="$(t6_count js "${T6_GLOBS[@]}")"
   t6_val="$(printf '%s\n' "${T6_GLOBS[@]}" | jq -R . | jq -sc --arg f "$t6_fmt" --arg c "$t6_cmd" \
     '{when: ., format: $f, command: $c}')"
   # A runner config can move the test files away from the default pattern; it is named, not read.
@@ -573,8 +577,8 @@ t6_jvm() { # $1 finding id, $2 dir, $3 maven | gradle, $4 its stacks `run`
     t6_tool=Gradle; t6_cmd="$4 cleanTest test {classes} --continue"
   fi
   t6_jvm_globs "$p"
-  t6_n="$(t6_count "$T6_JVM_FILES" "${T6_GLOBS[@]}")"
-  t6_all="$(t6_count "$T6_JVM_FILES" "${p}src/test/*" "${p}*/src/test/*")"
+  t6_n="$(t6_count jvm "${T6_GLOBS[@]}")"
+  t6_all="$(t6_count jvm "${p}src/test/*" "${p}*/src/test/*")"
   if [[ "$t6_all" -eq 0 ]]; then
     add_noteval "$id" "$T6_KEY" \
       "the $t6_tool build $t6_where has no tracked test file under src/test/ — no testRunners entry is proposed for it"
@@ -626,22 +630,24 @@ if [[ -n "$REPO_ID" ]] && ! jq -e --arg r "$REPO_ID" '[.commands[$r].testRunners
   if [[ "$T6_N" -gt 0 ]]; then
     t6_root_bare=0
     if [[ -n "$SCRIPTS" ]] && { [[ "$T6_RUNNERS" == *" "* ]] || [[ -z "$T6_RUNNERS" && "$T6_JS_N" -eq 0 ]]; }; then t6_root_bare=1; fi
-    if [[ "$t6_root_bare" -eq 1 ]]; then t6_js_globs jest ""; T6_BARE="$(t6_count "$T6_JS_FILES" "${T6_GLOBS[@]}")"; fi
+    if [[ "$t6_root_bare" -eq 1 ]]; then t6_js_globs jest ""; T6_BARE="$(t6_count js "${T6_GLOBS[@]}")"; fi
     for ((i = 0; i < T6_N; i++)); do
       t6_dir="${T6_DIRS[$i]}"
       if [[ "${T6_KINDS[$i]}" == jvm ]]; then
         t6_p=""; [[ "$t6_dir" == . ]] || t6_p="$t6_dir/"
         t6_jvm_globs "$t6_p"
-        T6_BARE=$((T6_BARE + $(t6_count "$T6_JVM_FILES" "${t6_p}src/test/*" "${t6_p}*/src/test/*") - $(t6_count "$T6_JVM_FILES" "${T6_GLOBS[@]}")))
+        T6_BARE=$((T6_BARE + $(t6_count jvm "${t6_p}src/test/*" "${t6_p}*/src/test/*") - $(t6_count jvm "${T6_GLOBS[@]}")))
         continue
       fi
-      t6_js_globs jest "$t6_dir/"; t6_either="$(t6_count "$T6_JS_FILES" "${T6_GLOBS[@]}")"
+      t6_js_globs jest "$t6_dir/"; t6_either="$(t6_count js "${T6_GLOBS[@]}")"
       # the root count above took this directory's files too, and they are judged here
       [[ "$t6_root_bare" -eq 1 ]] && T6_BARE=$((T6_BARE - t6_either))
       t6_r="$(t6_runners "$t6_dir/package.json")"
       case "$T6_RUNNERS|$t6_r" in
+        # the root vitest globs do not match the files that only jest would run
+        vitest\|*jest*) t6_js_globs vitest "$t6_dir/"; T6_BARE=$((T6_BARE + t6_either - $(t6_count js "${T6_GLOBS[@]}"))) ;;
         vitest\|*|jest\|*|\|vitest|\|jest) : ;;
-        *\|vitest) t6_js_globs vitest "$t6_dir/"; T6_BARE=$((T6_BARE + $(t6_count "$T6_JS_FILES" "${T6_GLOBS[@]}"))) ;;
+        *\|vitest) t6_js_globs vitest "$t6_dir/"; T6_BARE=$((T6_BARE + $(t6_count js "${T6_GLOBS[@]}"))) ;;
         *) T6_BARE=$((T6_BARE + t6_either)) ;;
       esac
     done

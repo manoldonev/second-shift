@@ -970,6 +970,33 @@ stack_repo t6-root-kotlin pom.xml src/test/kotlin/A.kt web/a.test.ts
 manifest package.json vitest
 run_grill "$R" "$R/c.json"
 expect_no_values "t6 Kotlin-only build beside a root runner: the root finding has no value" T6.testRunners.app 1
+# A root vitest entry does not match the files that only jest would run.
+stack_repo t6-root-vitest-fe-jest src/a.test.ts frontend/src/c.test.ts frontend/__tests__/b.js
+manifest package.json vitest
+for t6b in jest "jest vitest"; do
+  manifest frontend/package.json "$t6b"
+  run_grill "$R" "$R/c.json"
+  expect_no_values "t6 a root vitest beside a frontend with $t6b: its __tests__ file has no runner" T6.testRunners.app 1
+done
+manifest frontend/package.json vitest
+run_grill "$R" "$R/c.json"
+check "t6 a root vitest beside a vitest frontend: the value stays" "$([[ -n "$(_val T6.testRunners.app)" ]] && echo 0 || echo 1)"
+# Resources are not test files, a fixture project with its own src/test/java included.
+for t6file in pom.xml build.gradle; do
+  stack_repo "t6-resources-$t6file" "server/$t6file" server/src/test/java/A.java server/src/test/resources/logback-test.groovy \
+    server/api/src/test/resources/fixtures/src/test/java/Input.java frontend/src/a.test.ts
+  manifest frontend/package.json vitest
+  run_grill "$R" "$R/c.json"
+  check "t6 $t6file with resources beside Java: both values stay" \
+    "$([[ -n "$(_val "$T6_FE")" && -n "$(_val T6.testRunners.app.jvm.server)" ]] && echo 0 || echo 1)"
+  expect_finding "t6 $t6file with resources beside Java: only the test is counted" T6.testRunners.app.jvm.server "match 1 tracked .java file(s) of its 1 "
+  stack_repo "t6-resources-kotlin-$t6file" "$t6file" src/test/java/A.java src/test/kotlin/B.kt src/test/resources/fixtures/src/test/java/Input.java
+  run_grill "$R" "$R/c.json"
+  expect_no_values "t6 $t6file with resources beside Kotlin: only the Kotlin test is counted" T6.testRunners.app.jvm 1
+  stack_repo "t6-resources-only-$t6file" "$t6file" src/test/resources/logback-test.groovy
+  run_grill "$R" "$R/c.json"
+  expect_noteval "t6 $t6file with only resources: no test file" T6.testRunners.app.jvm "has no tracked test file"
+done
 # A file only jest would run does not count against a vitest frontend.
 stack_repo t6-vitest-tests-dir server/pom.xml server/src/test/java/A.java frontend/src/a.test.ts frontend/__tests__/helper.ts
 manifest frontend/package.json vitest
