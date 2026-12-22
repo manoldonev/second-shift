@@ -142,9 +142,13 @@ review.
    - Deleted or renamed test files. A top-level `tests/`, `__tests__/`, `test_*.py`,
      `conftest.py`, `_spec.` and `*-selftest.*` count too.
    - Added skips or forced-green lines: `.skip(`, `.only(`, `|| true`, pytest
-     `skip`/`skipif`/`xfail`, Go `t.Skip(`, JUnit `@Disabled`, Rust `#[ignore]`, and similar.
+     `skip`/`skipif`/`xfail`, Go `t.Skip(`, JUnit `@Disabled` and `@Ignore`, Rust `#[ignore]`,
+     and similar.
    - Edits to CI or check configuration. `pyproject.toml`, `pytest.ini`, `setup.cfg`,
-     `.coveragerc`, `Makefile` and a nested `package.json` count too.
+     `.coveragerc`, `Makefile` and a nested `package.json` count too. So do these JVM build files,
+     at the root or in a module: `pom.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`,
+     `gradle.properties`, `gradle/libs.versions.toml`, `checkstyle*.xml`, and anything under
+     `.mvn/`, `gradle/wrapper/` or `config/checkstyle/`.
    - Modified existing test or snapshot files (`__snapshots__/` or `.snap`), and their removed
      expectations. Trace each one to an acceptance criterion or a record row. An untraced one is
      a `[blocker]` that requires the citation.

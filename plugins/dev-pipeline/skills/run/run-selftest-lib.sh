@@ -241,7 +241,8 @@ case "$plan" in
   build-skip-test) printf 'it.skip("x", () => {});\n' >> src/a.spec.ts; mkdir -p .github/workflows; echo 'on: push' > .github/workflows/ci.yml; push; openpr ;;
   build-polyglot)  git rm -q tests/test_x.py src/__tests__/b.js; mkdir -p tests; printf '@pytest.mark.skip\ndef test_y(): pass\n' > tests/test_y.py   # a non-JS weakening
                    printf 'func TestZ(t *testing.T) { t.Skip("later") }\n' > src/z_test.go; printf 'addopts = "--cov-fail-under=10"\n' > pyproject.toml
-                   echo 'export default []' > eslint.config.mjs; push; openpr ;;
+                   echo 'export default []' > eslint.config.mjs; printf '%s\n' "${FAKE_JAVA:-}" > src/OrderTest.java
+                   for f in ${FAKE_ADD:-}; do mkdir -p "$(dirname "$f")"; echo "added $f" > "$f"; git add -f "$f"; done; push; openpr ;;   # own content, or git pairs it with a deletion as a rename; forced: a global gitignore can name *.bak
   build-edit-expectation) sed '1s/1999/2000/' src/b.test.ts > b.tmp && mv b.tmp src/b.test.ts   # one assertion moved with the code,
                    sed 's/1999/2000/' src/__snapshots__/price.snap > s.tmp && mv s.tmp src/__snapshots__/price.snap   # a snapshot regenerated whole,
                    printf 'it("more", () => {});\n' >> src/a.spec.ts; printf 'it("new", () => {});\n' > src/c.spec.ts; push; openpr ;;   # an additive edit and a new spec
