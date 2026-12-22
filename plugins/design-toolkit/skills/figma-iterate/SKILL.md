@@ -122,7 +122,8 @@ the sequence:
 Everything figma-faithful would surface as an **Open Question** (unresolved component, TBD copy,
 off-scale value that became a named constant, stale-looking Figma vs code) lands here as a row —
 **nothing is deferred past this checkpoint**. Resolve each row per-item — *follow Figma / follow
-my note / skip this element* — via `AskUserQuestion`.
+my note / skip this element* — via `AskUserQuestion`. The plan carries no `## Decision Ledger`: no
+plan reviewer reads this plan, and the discrepancy table holds the choices.
 
 Batching mechanics: per-item discrepancy confirmations are lightweight picks, **not** material
 design decisions. The tool's native cap of 4 questions per call governs; chunk into multiple calls

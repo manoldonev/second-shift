@@ -38,8 +38,8 @@ does not list handoff bundles — open by id only.
 
 Before writing any code, write the **translation plan** as a file: the resolved-component list
 with a stated reason per component, the per-node dimensions, the chosen analog screen (below), the
-**placement decision** (which container each node mounts under, and at what level), and the file
-list you will create/edit. This is the cheapest place to catch a wrong control — one line to fix
+**placement decision** (which container each node mounts under, and at what level), the file
+list you will create/edit, and the **Decision Ledger** (below). This is the cheapest place to catch a wrong control — one line to fix
 here vs. the same component spread across call-sites after the build.
 
 <!-- LOCKSTEP-BEGIN plan-table-columns -->
@@ -76,13 +76,41 @@ screen at the head and compares it with its frame.
 the repo's token roles is graded on the diff by
 [`design-toolkit:design-faithful-reviewer`](../../agents/design-faithful-reviewer.md), not here.
 A table nobody reads is a cell nobody fills — do not add one, and do not copy the figma-faithful
-token table across: of the two families' plan steps, only the two tables above are held in
-lockstep.
+token table across: of the two families' plan steps, only the two tables above and the Decision
+Ledger rule below are held in lockstep.
+
+<!-- LOCKSTEP-BEGIN plan-decision-ledger -->
+**Decision Ledger.** The plan has a `## Decision Ledger` section with four columns:
+`ID | Decision | Resolution | Provenance`. Take its rows from every source that exists:
+
+- **A committed decision record** (a lane build has one): carry each row that the plan relies on,
+  except a `codebase-derived` row that answers no Open Question of the spec. Keep the row's id and
+  provenance, write a short Resolution, and drop the `Kind` cell. A `ticket-sourced` row keeps its
+  URL. Name the record's path in the section.
+- **A spec**: each ambiguity that the user resolved is a `user-answered` row with the answer. Each
+  Open Question that the plan relies on always has a row. When the code settles it, it is a
+  `codebase-derived` row that names the answer and the file that proves it. Otherwise it is an
+  unsettled choice: handle it as below first. While it stays open, it is a `deferred` row.
+- **This session**: each choice that the user settles is a `user-answered` row, or a
+  `user-delegated` row when the user leaves the choice to you.
+
+When a record row and a spec item cover the same decision, the record's row wins. Number the rows
+that come from no record from `D-1`; beside a record, continue after its highest `D-n`.
+
+**A choice that no source and no code settles** is never left silent. With a decision record, write
+the choice into the record first, then carry that row into the plan. With no record, ask the user;
+when nobody answers, write a `deferred` row. Every `deferred` row names the owner and when the
+choice must be resolved. Any other choice that the code settles, one that answers no Open Question of
+the spec, gets no row: the plan's own tables already give its reason.
+
+When there is no row to carry, the section holds this exact line:
+`No decisions to record. The code settles every choice.`
+<!-- LOCKSTEP-END plan-decision-ledger -->
 
 **Dispatch
 [`design-toolkit:design-faithful-plan-reviewer`](../../agents/design-faithful-plan-reviewer.md) on
-this artifact yourself**, before implementing, and act on its verdict: `block` → fix the table and
-re-emit; `fix-and-go` / `pass` → proceed. On the lane the build prompt asks for a subagent read of the plan before UI
+this artifact yourself**, before implementing, and act on its verdict: `block` → fix what each
+Blocker names and emit the plan again; `fix-and-go` / `pass` → proceed. On the lane the build prompt asks for a subagent read of the plan before UI
 code but names no agent — this one is the natural pick; nothing else runs it for you.
 
 ## Implement path (the repo's FE app)
