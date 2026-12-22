@@ -19,7 +19,6 @@ ss_config() { # ss_config <port> <storageState> -> an armed config with that sto
         servers: [{name: "web", start: $s, port: $p, readyUrl: "http://127.0.0.1:{port}/"}]}}}'
 }
 state_file() { mkdir -p "$(dirname "$1")"; printf '{"cookies":[{"name":"sid","value":"%s","domain":"localhost","path":"/"}],"origins":[]}\n' "$SECRET" > "$1"; }
-base_port() { echo $(( 20000 + RANDOM % 30000 )); }
 # each review spawn's --mcp-config is copied under its session name before the session runs; with SS_RESTORE set, the
 # first review spawn then writes the state file there, so the next spawn finds it
 # shellcheck disable=SC2016  # the wrapper's own variables expand when it runs, not here
