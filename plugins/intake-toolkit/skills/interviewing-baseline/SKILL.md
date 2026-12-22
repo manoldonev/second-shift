@@ -586,8 +586,12 @@ AC-8: run.sh's checks phase runs the coverage check (a run-selftest case)
 - **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
   operator to answer. It may exempt a criterion that is only docs or instruction text. It records a
   `user-delegated` row and lists the exemption in its report. It never writes an exempt, holds or
-  unchecked line about behavior. The criterion's line states the behavior, a `deferred` row under a
-  `pause-and-ask` region holds the question, and the report names the question.
+  unchecked line about behavior. When a criterion would need one, its line states the behavior, a
+  `deferred` row under a `pause-and-ask` region holds the question, and the report names the question.
+  The operator must settle that question in the receipt before the launch: the row becomes
+  `user-answered` with Kind `intent`, the region goes, and the criterion's line takes the form that
+  the answer gives. After the launch it is too late, because the scheduler reads each line's form
+  from the record's first commit.
 - **The lint cannot tell wording from behavior.** The intake session judges each line, and the
   implementability probe checks it cold.
 

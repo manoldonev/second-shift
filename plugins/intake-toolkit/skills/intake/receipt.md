@@ -222,8 +222,12 @@ The interview resolved 2 gaps."
   operator to answer. The operator has delegated one exemption to it: a criterion that is only docs
   or instruction text. Record a `user-delegated` row, cite it on the `exempt` line, and list the
   exemption in the report. For any other criterion write no `exempt`, `holds` or `unchecked` line.
-  Write the behavior on its `AC-n` line, add a `deferred` row under a `pause-and-ask` region that
-  holds the question, and name the question in the report.
+  When one would need such a line, write the behavior on its `AC-n` line, add a `deferred` row under
+  a `pause-and-ask` region that holds the question, and name the question in the report. **The
+  operator must settle that question in this receipt before the launch.** The scheduler reads the
+  form of each line from the record's first commit, so an answer written on the branch later cannot
+  make the line `exempt`, `holds` or `unchecked`. To settle it, make the row `user-answered` with
+  Kind `intent`, remove the region, write the `AC-n` line that the answer gives, and lint again.
 
 ## Probe the record
 
@@ -345,4 +349,6 @@ sizes and queues):
 
 Then hand off: name the receipt's path, its lint result, each ticket text you amended, each
 criterion with an `exempt`, `holds` or `unchecked` line and the row it cites, each question an
-unattended intake left under a `pause-and-ask` region, and the command that launches the run.
+unattended intake left under a `pause-and-ask` region, and the command that launches the run. When
+such a question is about an `exempt`, `holds` or `unchecked` line, say that the operator must settle
+it in the receipt before they launch, and how ("Test intent" above).

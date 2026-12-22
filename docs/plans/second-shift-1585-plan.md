@@ -8,7 +8,7 @@
 
 ## 2. The exemption rule in the intake instructions
 
-- [ ] 2.1 State who may exempt what, what an unattended intake does, and the hand-off list (receipt.md)
+- [ ] 2.1 State who may exempt what, what an unattended intake does, that its questions are settled before the launch, and the hand-off list (receipt.md)
 - [ ] 2.2 State the same rule in the receipt contract, with the version row and cited example lines (interviewing-baseline/SKILL.md)
 - [ ] 2.3 Report a Test intent line on behavior as a human guess-point unless a cited row records the operator's decision on it (implementability-probe.md)
 
