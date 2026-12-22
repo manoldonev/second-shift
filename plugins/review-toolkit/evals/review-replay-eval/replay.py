@@ -1,12 +1,12 @@
-"""Replays past PRs at the head a review saw, reviews each with today's lane review and with blind arms, grades
+"""Replays past PRs at the head a review saw, reviews each with today's lane review, review-lead and blind arms, grades
 the verdicts blind against each case's key, and scores per item. Operator-run and model-billed; see README.md.
 
   replay.py check <cases>
-  REVIEWER_MODEL=<m> replay.py run <cases> <out> [--arms lane,plain,blind,<arm.md>] [--lane-at <sha>] [--runs 8]
-                [--start 1] [--only id,...] [--jobs 3] [--timeout 3600]
+  REVIEWER_MODEL=<m> replay.py run <cases> <out> [--arms lane,review-lead,plain,blind,<arm.md>] [--lane-at <sha>]
+                [--runs 8] [--start 1] [--only id,...] [--jobs 3] [--timeout 3600]
   JUDGE_MODEL=<m> replay.py grade <cases> <out>
-  replay.py score <cases> <out> [--tag library|cross-repo]
-  replay.py compare <old-out> <new-out> [--arm lane] [--old-arm <a>] [--new-arm <b>] [--tag library|cross-repo]
+  replay.py score <cases> <out> [--tag <tag>]
+  replay.py compare <old-out> <new-out> [--arm lane] [--old-arm <a>] [--new-arm <b>] [--tag <tag>]
                 [--no-record] [--alpha 0.05] [--trials 4000] [--seed 1]
   JUDGE_MODEL=<m> replay.py calibrate <cases> <grade-dir> <out>
   replay.py run-functions <file>
@@ -38,6 +38,12 @@ RUN_SH = REPO / "plugins/dev-pipeline/skills/run/run.sh"
 PLAIN_REVIEW = REPO / "plugins/dev-pipeline/tools/plain-review.sh"
 ARM_PROMPTS = {"plain": REPO / "plugins/dev-pipeline/skills/run/plain-review.md",
                "blind": REPO / "plugins/dev-pipeline/skills/run/pass-1-review.md"}
+LEAD = "review-lead"
+LEAD_ARM = HERE / "arms" / "review-lead.md"
+LEAD_PLUGINS = ("review-toolkit", "design-toolkit")
+BUILT_IN = ("lane", LEAD, *ARM_PROMPTS)
+SEES_RECORD = ("lane", LEAD)
+SERVED = ("lane", "header")
 LANE_REVIEW = HERE.relative_to(REPO) / "lane-review.sh"
 KIT = HERE.parent / "agent-eval-kit" / "run-eval.py"
 SHIM = HERE / "claude-shim.sh"
@@ -55,19 +61,48 @@ RUN_NEEDS = ("review_input", "review_prompt", "review_allowlist", "inner_ms", "b
 FLAGS_FROM, FLAGS_TO = 'DISALLOWED="AskUserQuestion', "SPAWN_COMMON=("
 GIT_ENV = {"GIT_AUTHOR_NAME": "replay", "GIT_AUTHOR_EMAIL": "replay@example.invalid",
            "GIT_COMMITTER_NAME": "replay", "GIT_COMMITTER_EMAIL": "replay@example.invalid"}
-VIOLATION_RE = re.compile(r'"name":\s*"(WebFetch|WebSearch|mcp__[^"]*)"|github\.com|\bgh api\b|\bcurl |\bwget ')
+NETWORK_TOOL_RE = re.compile(r"WebFetch$|WebSearch$|mcp__")
+NETWORK_COMMAND_RE = re.compile(r"github\.com|\bgh api\b|\bcurl\s|\bwget\s")
 CASE_KEYS = {"id", "store", "head", "base", "base_branch", "branch", "issue", "pr", "pr_title", "record", "plans_dir",
              "control", "items", "accepted", "install", "siblings", "tags"}
 SIBLING_KEYS = ("slug", "store", "default_branch", "sha")
-TAGS = ("library", "cross-repo")
+TAGS = ("library", "cross-repo", "naming", "layout", "comment")
 SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 URL_RE = re.compile(r"^(?:[a-z+]+://(?:[^@/\s]+@)?[^/\s]+/|[^@/\s]+@[^:/\s]+:)([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/.*)?$")
 SOURCES_FILE = ".claude/second-shift/qa-context.md"
+CONFIG_FILE = ".claude/second-shift.config.json"
 PATH_KEYS = ("file_path", "path", "notebook_path")
 HOME_RE = re.compile(r"^~($|/|[A-Za-z_])|\$HOME\b|\$\{HOME\}")
+BRACE_LIST_RE = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
+BRACE_RANGE_RE = re.compile(r"(?<!\$)\{[\w-]+\.\.[\w.-]+\}")
+VARIABLE_RE = re.compile(r"\$\{[^{}]*\}|\$\w+")
+BRACKET_RE = re.compile(r"\[(?:\[:\w+:\]|[^\]])+\]")
+
+
+def option_roles(**names: str) -> dict:
+    return {n: role for role, ns in names.items() for n in ns.split()}
+
+
+GREP_ROLES = option_roles(pattern="e regexp", file="f file", data="A B C m d D after-context before-context context max-count "
+                          "directories devices include exclude exclude-dir label")
+AWK_ROLES = option_roles(pattern="e source", file="f file", data="F v field-separator assign")
+SCRIPT_ROLES = option_roles(pattern="e E", attached="F I M i r")
+# Each search program: whether its first plain argument is its pattern, and what its options hold.
+SEARCH = {
+    **dict.fromkeys(("grep", "egrep", "fgrep", "zgrep"), (True, GREP_ROLES)),
+    "rg": (True, option_roles(
+        pattern="e regexp", file="f file", listing="files type-list",
+        data="A B C E M T d g j m r t after-context before-context context encoding max-columns type-not max-depth glob "
+             "iglob threads max-count replace type sort sortr engine colors color context-separator")),
+    **dict.fromkeys(("awk", "gawk", "mawk"), (True, AWK_ROLES)),
+    "sed": (True, option_roles(pattern="e expression", file="f file", suffix="i")),
+    **dict.fromkeys(("perl", "ruby"), (False, SCRIPT_ROLES)),
+    "git": (False, option_roles(pattern="G L S grep")),
+}
 GAIN_TAIL = 0.05
 WORK_ENTRIES = {"origin.git", "checkout", "siblings", "gh", "state", "scratch", "blind", "blind-out", "ticket.md",
-                "lane.log", "lane.status", "plain.log", "install.log"}
+                "lane.log", "lane.status", "plain.log", "install.log", "tmp", "arm.prompt", "arm.json", "arm.log",
+                "sessions.txt"}
 
 
 class KitError(Exception):
@@ -267,9 +302,10 @@ def git(args: list[str], cwd: Path, env: dict | None = None) -> str:
     return r.stdout.strip()
 
 
-def build(c: dict, lane: bool, work: Path) -> dict:
+def build(c: dict, kind: str, work: Path) -> dict:
     """A fresh checkout of the PR head on its branch. Its origin is a bare repo of its own holding only the branch and
     the base, so a fetch reaches nothing later. The store may be shallow. A lane checkout of a case with no record gets a stub record commit."""
+    lane = kind == "lane"
     origin, co = work / "origin.git", work / "checkout"
     git(["init", "-q", "--bare", str(origin)], work)
     keep = [f"refs/keep/{c['head']}:refs/heads/{c['branch']}", f"refs/keep/{c['base']}:refs/heads/{c['base_branch']}"]
@@ -282,13 +318,45 @@ def build(c: dict, lane: bool, work: Path) -> dict:
         (co / record).write_text(STUB_RECORD)
         git(["add", "-f", record], co)
         git(["commit", "-q", "-m", "docs: add an empty decision record"], co, GIT_ENV)
-    if lane:
+    if kind in SERVED:
         serve_siblings(c, work)
+    if kind == "header":
+        fit_config(c, co)
     return {"checkout": co, "record": record, "head": git(["rev-parse", "HEAD"], co)}
 
 
+def fit_config(c: dict, co: Path) -> None:
+    """The checkout's config as a header arm's session can use it: the local gh as its tracker, and the record's
+    directory as its plans dir, so review-lead finds the record and its blind review does not. git reports no change."""
+    path = co / CONFIG_FILE
+    made = not path.exists()
+    try:
+        cfg = {} if made else json.loads(path.read_text())
+    except ValueError:
+        return
+    if not isinstance(cfg, dict):
+        return
+    tracker, paths, new = cfg.get("tracker"), cfg.get("paths"), dict(cfg)
+    if isinstance(tracker, dict) and tracker.get("type", "github") != "github":
+        new["tracker"] = {"type": "github"}
+    paths = paths if isinstance(paths, dict) else {}
+    if c.get("record") and (paths.get("plansDir") or "docs/plans") != plans_dir(c, co):
+        new["paths"] = {**paths, "plansDir": plans_dir(c, co)}
+    if new == cfg:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(new, indent=2) + "\n")
+    if made:
+        exclude = co / ".git/info/exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        with exclude.open("a") as f:
+            f.write(f"/{CONFIG_FILE}\n")
+    else:
+        git(["update-index", "--skip-worktree", CONFIG_FILE], co)
+
+
 def serve_siblings(c: dict, work: Path) -> None:
-    """Each sibling as the lane review finds one: a clone beside the checkout whose origin names the github repo, read
+    """Each sibling as a review that reads one finds it: a clone beside the checkout whose origin names the github repo, read
     through insteadOf from a bare copy that holds only the default branch at the pinned sha."""
     for s in c.get("siblings", []):
         owner, repo = s["slug"].split("/")
@@ -343,16 +411,22 @@ def plans_dir(c: dict, co: Path) -> str:
     if c.get("plans_dir"):
         return c["plans_dir"]
     try:
-        return json.loads((co / ".claude/second-shift.config.json").read_text())["paths"]["plansDir"]
+        return json.loads((co / CONFIG_FILE).read_text())["paths"]["plansDir"]
     except (OSError, ValueError, KeyError, TypeError):
         return str(Path(c["record"]).parent) if c.get("record") else "docs/plans"
 
 
-def write_gh(c: dict, b: dict, ghdir: Path) -> None:
+def issue_number(c: dict) -> str:
+    """The digits a case's issue ends in, the form of a GitHub issue number: a header arm's tracker is the local gh."""
+    m = re.search(r"\d+$", str(c["issue"]))
+    return m[0] if m else str(c["issue"])
+
+
+def write_gh(c: dict, b: dict, ghdir: Path, issue: str) -> None:
     title, body = ticket_parts(c)
     ghdir.mkdir(parents=True, exist_ok=True)
     (ghdir / "issue.json").write_text(json.dumps({
-        "number": c["issue"], "title": title, "body": body, "comments": [], "state": "OPEN", "labels": [],
+        "number": issue, "title": title, "body": body, "comments": [], "state": "OPEN", "labels": [],
         "url": f"https://tracker.invalid/{c['issue']}"}))
     (ghdir / "pr.json").write_text(json.dumps({
         "number": c["pr"], "title": c.get("pr_title", ""), "body": "", "state": "OPEN", "isDraft": False,
@@ -369,16 +443,17 @@ def arm_prompt(arm: str) -> Path:
     p = Path(arm)
     if p.suffix == ".md" and p.is_file():
         return p.resolve()
-    raise KitError(f"arm {arm!r} is not lane, plain, blind or an arm file")
+    raise KitError(f"arm {arm!r} is not {', '.join(BUILT_IN)} or an arm file")
 
 
 def load_arm(arm: str) -> dict:
-    """An arm of the batch: the lane, a prompt through plain-review.sh, or a file whose header says `spawn: claude`."""
+    """An arm of the batch: the lane, a prompt through plain-review.sh, or a file whose header says `spawn: claude`,
+    review-lead's own among them."""
     if arm == "lane":
         return {"name": arm, "kind": "lane", "source": {"arm_file": None, "arm_sha256": None, "upstream_sha": None}}
-    path = arm_prompt(arm)
-    name = arm if arm in ARM_PROMPTS else path.stem
-    if arm not in ARM_PROMPTS and name.lower() in ("lane", *ARM_PROMPTS):
+    path = LEAD_ARM if arm == LEAD else arm_prompt(arm)
+    name = arm if arm in BUILT_IN else path.stem
+    if arm not in BUILT_IN and name.lower() in BUILT_IN:
         raise KitError(f"arm file {path} takes the name of the built-in arm {name.lower()}: rename the file")
     raw = path.read_bytes()
     source = {"arm_file": str(path), "arm_sha256": hashlib.sha256(raw).hexdigest(), "upstream_sha": None}
@@ -388,12 +463,14 @@ def load_arm(arm: str) -> dict:
         return {"name": name, "kind": "prompt", "source": source}
     if not prompt.strip():
         raise KitError(f"arm file {path} has no prompt after its header")
-    plugin_dir, allow = None, header.get("allow") or HEADER_ALLOW
+    plugin_dirs, allow = [], header.get("allow") or HEADER_ALLOW
     if header.get("plugin-dir") or header.get("upstream"):
         plugin_dir, source["upstream_sha"] = pinned_plugin(path, header.get("plugin-dir"), header.get("upstream"))
+        plugin_dirs = [plugin_dir]
         if not re.search(r"(^|,)\s*Skill\b", allow):
             allow += ",Skill"
-    return {"name": name, "kind": "header", "source": source, "prompt": prompt, "allow": allow, "plugin_dir": plugin_dir}
+    return {"name": name, "kind": "header", "source": source, "prompt": prompt, "allow": allow, "plugin_dirs": plugin_dirs,
+            "roots": plugin_dirs}
 
 
 def pinned_plugin(path: Path, plugin: str | None, upstream: str | None) -> tuple[Path, str]:
@@ -450,23 +527,116 @@ def transcript_of(sid: str, dirs: list[Path]) -> Path | None:
     return None
 
 
-def bash_words(cmd: str) -> list[str]:
-    lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+def shell_words(cmd: str) -> list[str]:
+    # a newline ends a command, so it is a token of its own; an escaped one is no newline
+    lex = shlex.shlex(cmd.replace("\\\n", ""), posix=True, punctuation_chars="();<>|&\n")
+    lex.whitespace = " \t\r"
     lex.whitespace_split = True
     try:
-        words = list(lex)
+        return list(lex)
     except ValueError:
-        words = cmd.split()
-    return words + [w.split("=", 1)[1] for w in words if "=" in w]
+        return cmd.split()
+
+
+def path_words(cmd: str) -> list[str]:
+    """The words of a shell command that can name a path: all but the pattern of a search program (SEARCH) and the
+    options of it that hold data. Its file arguments, its -f file and each redirect target stay."""
+    words, out, i = shell_words(cmd), [], 0
+    roles, pending, options = {}, False, False
+
+    def keep(w: str) -> None:
+        out.append(w)
+        if "=" in w:
+            out.append(w.split("=", 1)[1])
+
+    while i < len(words):
+        w = words[i]
+        i += 1
+        if w and set(w) <= set("();<>|&\n"):
+            if set(w) & set("();\n") or not set(w) & set("<>"):
+                roles, pending = {}, False
+            elif i < len(words):
+                keep(words[i])
+                i += 1
+            continue
+        if w.isdigit() and i < len(words) and words[i][:1] in ("<", ">"):
+            continue
+        if not pending and w.lstrip("`") in SEARCH:
+            pending, roles = SEARCH[w.lstrip("`")]
+            options = True
+            continue
+        if not roles:
+            keep(w)
+            continue
+        if options and w == "--":
+            options = False
+            continue
+        if options and w.startswith("-") and len(w) > 1:
+            if w.startswith("--"):
+                key, eq, value = w[2:].partition("=")
+                role, attached = roles.get(key) if len(key) > 1 else None, bool(eq)
+            else:
+                at = next((n for n, ch in enumerate(w) if n and ch in roles), None)
+                role, value = (roles[w[at]], w[at + 1:]) if at else (None, "")
+                attached = bool(value)
+            if role == "suffix":
+                # BSD sed's -i takes its suffix as the next word, GNU's only attached
+                if not attached and i < len(words) and (not words[i] or words[i].startswith(".")):
+                    i += 1
+                continue
+            if role in ("pattern", "file", "listing"):
+                pending = False
+            if role in (None, "attached", "listing"):
+                keep(w)
+                continue
+            if not attached and i < len(words):
+                value = words[i]
+                i += 1
+            if role == "file":
+                keep(value)
+            continue
+        if pending:
+            pending = False
+            continue
+        keep(w)
+    return out
 
 
 def named_paths(name: str, inp: dict) -> list[str]:
     out = [inp[k] for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
     if name == "Glob" and isinstance(inp.get("pattern"), str) and inp["pattern"].startswith("/"):
         out.append(inp["pattern"])
-    if name == "Bash" and isinstance(inp.get("command"), str):
-        out += [w for w in bash_words(inp["command"]) if w.startswith("/") or ".." in Path(w).parts or HOME_RE.search(w)]
+    out += [w for word in path_words(shell_command(inp)) for w in brace_words(word)
+            if on_disk(w) or ".." in Path(w).parts or HOME_RE.search(w)]
     return out
+
+
+def brace_words(word: str) -> list[str]:
+    """The words a shell expands the brace lists of a word to. A sequence such as {a..z} becomes a glob."""
+    done, todo = [], [BRACE_RANGE_RE.sub("*", word)]
+    # the bound is for minified JSON, whose nested objects read as brace lists
+    while todo and len(done) + len(todo) < 1000:
+        w = todo.pop()
+        m = BRACE_LIST_RE.search(w)
+        if m:
+            todo += [w[:m.start()] + part + w[m.end():] for part in m[1].split(",")]
+        else:
+            done.append(w)
+    return list(dict.fromkeys(done + todo))
+
+
+def shell_command(inp: dict) -> str:
+    """The shell command a tool call runs. Bash is not the only tool that runs one: Monitor does too."""
+    return inp["command"] if isinstance(inp.get("command"), str) else ""
+
+
+def on_disk(word: str) -> bool:
+    """Whether an absolute word can be a path: its first directory exists, or can once the shell expands it."""
+    if not word.startswith("/"):
+        return False
+    first = VARIABLE_RE.sub("*", word).lstrip("/").split("/")[0]
+    # Python's glob has no [^...] and no [[:class:]]
+    return not first or os.path.exists(f"/{first}") or bool(glob.glob("/" + BRACKET_RE.sub("?", first)))
 
 
 def outside(raw: str, cwd: str, roots: list[str]) -> bool:
@@ -486,9 +656,32 @@ def without_served(cmd: str, slugs: list[str]) -> str:
     return "".join(url.sub("", p) if p.split()[:1] == ["git"] else p for p in parts)
 
 
+def tool_calls(transcript: Path) -> list[tuple[str, dict, str | None]]:
+    """Each tool call of a transcript: its name, its input and the cwd it ran in."""
+    out = []
+    for line in transcript.read_text(errors="replace").splitlines():
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict) or ev.get("type") != "assistant":
+            continue
+        for part in (ev.get("message") or {}).get("content") or []:
+            if isinstance(part, dict) and part.get("type") == "tool_use":
+                inp = part.get("input")
+                out.append((str(part.get("name")), inp if isinstance(inp, dict) else {}, ev.get("cwd")))
+    return out
+
+
+def network(name: str, inp: dict, slugs: list[str]) -> bool:
+    return bool(NETWORK_TOOL_RE.match(name) or (name == "Monitor" and inp.get("ws"))
+                or NETWORK_COMMAND_RE.search(without_served(shell_command(inp), slugs)))
+
+
 def violations(session_ids: list[str], work: Path, slugs: list[str] = (), extra: list[Path] = ()) -> list[str]:
     """A session's reach past the replay: a web, MCP or network call, or a path outside the run's work dir, the
-    lane's tools, the plugin caches and the arm's own extra dirs. A session whose transcript is not found is a hit too: unseen is not clean."""
+    lane's tools, the plugin caches and the arm's own extra dirs. Text that a tool call only carries is no reach. A
+    session whose transcript is not found is a hit too: unseen is not clean."""
     dirs = config_dirs()
     base = [os.path.realpath(work), os.path.realpath(REPO / "plugins/dev-pipeline/tools"),
             *(os.path.realpath(d / "plugins" / "cache") for d in dirs), *(os.path.realpath(d) for d in extra)]
@@ -500,57 +693,99 @@ def violations(session_ids: list[str], work: Path, slugs: list[str] = (), extra:
             continue
         own = t.parent / sid
         roots = [*base, os.path.realpath(own)]
-        for f in [t, *sorted(own.glob("subagents/*.jsonl"))]:
-            for line in f.read_text(errors="replace").splitlines():
-                try:
-                    ev = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(ev, dict) or ev.get("type") != "assistant":
-                    continue
-                cwd = ev.get("cwd") or str(work)
-                for part in (ev.get("message") or {}).get("content") or []:
-                    if not (isinstance(part, dict) and part.get("type") == "tool_use"):
-                        continue
-                    name, inp = part.get("name"), part.get("input")
-                    s = json.dumps({"name": name, "input": inp})
-                    if not isinstance(inp, dict):
-                        out += [s[:300]] if VIOLATION_RE.search(s) else []
-                        continue
-                    seen = dict(inp, command=without_served(inp["command"], slugs)) if isinstance(inp.get("command"), str) else inp
-                    if VIOLATION_RE.search(json.dumps({"name": name, "input": seen})):
-                        out.append(s[:300])
-                    out += [f"outside the replay: {p} ({name})"[:300] for p in named_paths(name, inp) if outside(p, cwd, roots)]
+        for f in [t, *sorted((own / "subagents").rglob("*.jsonl"))]:
+            for name, inp, cwd in tool_calls(f):
+                if network(name, inp, slugs):
+                    out.append(json.dumps({"name": name, "input": inp})[:300])
+                out += [f"outside the replay: {p} ({name})"[:300] for p in named_paths(name, inp) if outside(p, cwd or str(work), roots)]
     return out
 
 
+def lead_env(work: Path, a) -> dict:
+    """What a review-lead session's env adds: its blind review runs through the shim, on the batch's model, and it and
+    the CLI's own task files stay in this run's dir."""
+    tmp = work / "tmp"
+    tmp.mkdir()
+    return {"PLAIN_CLAUDE": str(SHIM), "TMPDIR": str(tmp), "CLAUDE_CODE_TMPDIR": str(tmp), "REPLAY_MODEL": a.model,
+            "REPLAY_SESSIONS": str(work / "sessions.txt")}
+
+
+def lead_evidence(work: Path, head: str, sid: str, priced: list[str], repo: Path) -> dict:
+    """What files and transcripts show of a review-lead run, never the review's own words: the steps that ran, the seats,
+    and its sessions, `unpriced` those with no result file and `unseen` those of them with no transcript either."""
+    dirs = config_dirs()
+    ids = work / "sessions.txt"
+    nested = ids.read_text().split() if ids.is_file() else []
+    lead = transcript_of(sid, dirs)
+    sessions = list(dict.fromkeys([*([sid] if lead or sid in priced else []), *nested, *priced]))
+    unpriced = [s for s in sessions if s not in priced]
+    report, status = work / "scratch/report.md", work / f"tmp/plain-review-{head}/status"
+    checker = repo / "plugins/dev-pipeline/tools/verdict-check.sh"
+    called = lead is not None and any(
+        name == "Bash" and "verdict-check.sh" in str(inp.get("command")) and f"{repo}/" in str(inp.get("command"))
+        for name, inp, _ in tool_calls(lead))
+    seats = set()
+    for m in ((lead.parent / sid / "subagents").rglob("agent-*.meta.json") if lead else ()):
+        if m.with_name(m.name.replace(".meta.json", ".jsonl")).is_file():
+            try:
+                seats.add(str(json.loads(m.read_text()).get("agentType")))
+            except (ValueError, AttributeError):
+                continue
+    return {"sessions": sessions, "unpriced": unpriced, "unseen": [s for s in unpriced if not transcript_of(s, dirs)],
+            "seats": sorted(s for s in seats if s.endswith("-reviewer")),
+            "steps": {"blind": status.is_file() and status.read_text().strip() == "ok",
+                      "join": report.is_file() and re.search(r"^<!-- plain-vs-lane:", report.read_text(errors="replace"), re.M) is not None,
+                      "format": called and subprocess.run(["bash", str(checker), str(report)], capture_output=True).returncode == 0}}
+
+
 def header_session(c: dict, arm: dict, b: dict, work: Path, bindir: Path, a) -> dict:
-    """One session of a `spawn: claude` arm. Its verdict is the file it writes at {out}, whatever its final message says."""
-    scratch = work / "scratch"
+    """One session of a `spawn: claude` arm. Its verdict is the file it writes at {out}, and review-lead's the report it
+    joins, whatever its final message says."""
+    scratch, lead = work / "scratch", arm["name"] == LEAD
     scratch.mkdir()
-    out, ticket = scratch / "verdict.md", scratch / "ticket.md"
+    out, ticket = scratch / ("report.md" if lead else "verdict.md"), scratch / "ticket.md"
     shutil.copyfile(c["dir"] / "ticket.md", ticket)
+    issue = issue_number(c)
+    write_gh(c, b, work / "gh", issue)
     prompt = arm["prompt"]
     for k, v in (("{checkout}", b["checkout"]), ("{base}", c["base"]), ("{head}", b["head"]), ("{out}", out), ("{ticket}", ticket),
-                 ("{effort}", os.environ["REPLAY_EFFORT"])):
+                 ("{effort}", os.environ["REPLAY_EFFORT"]), ("{pr}", c["pr"]), ("{issue}", issue),
+                 ("{base_branch}", c["base_branch"]), ("{scratch}", scratch)):
         prompt = prompt.replace(k, str(v))
     (work / "arm.prompt").write_text(prompt)
     ms = str(max(a.timeout - 300, 120) * 1000)
-    # under -p a turn that ends waiting on a background task ends the session, so its subagents run in the foreground
-    settings = {"env": {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1", "BASH_DEFAULT_TIMEOUT_MS": ms, "BASH_MAX_TIMEOUT_MS": ms}}
+    env = {**session_env(bindir, work / "gh"), **served_git_env(c, work)}
+    if lead:
+        for k in ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "SECOND_SHIFT_DEV_PIPELINE_ROOT"):
+            env.pop(k, None)
+        env.update(lead_env(work, a))
+        # review-lead starts its blind review and its seats in the background, and -p drops a task it stops waiting for
+        background = {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": str(a.timeout * 1000)}
+    else:
+        # under -p a turn that ends waiting on a background task ends the session, so its subagents run in the foreground
+        background = {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
+    settings = {"env": {**background, "BASH_DEFAULT_TIMEOUT_MS": ms, "BASH_MAX_TIMEOUT_MS": ms}}
     sid = str(uuid.uuid4())
     argv = [str(SHIM), "-p", "--session-id", sid, "--model", a.model, "--permission-mode", "acceptEdits", "--permission-prompts", "none",
             "--disallowedTools", "AskUserQuestion,EnterWorktree,ExitWorktree,WebFetch,WebSearch", "--setting-sources", "project",
             "--add-dir", str(scratch), "--settings", json.dumps(settings), "--allowedTools", arm["allow"], "--max-turns", "150",
             "--output-format", "json"]
-    if arm["plugin_dir"]:
-        argv += ["--plugin-dir", str(arm["plugin_dir"])]
+    for d in arm["plugin_dirs"]:
+        argv += ["--plugin-dir", str(d)]
     why = "no verdict file"
     with (work / "arm.prompt").open("rb") as i, (work / "arm.json").open("wb") as o, (work / "arm.log").open("wb") as e:
+        p = subprocess.Popen(argv, stdin=i, stdout=o, stderr=e, cwd=b["checkout"], env=env)
         try:
-            subprocess.run(argv, stdin=i, stdout=o, stderr=e, cwd=b["checkout"], env=session_env(bindir), timeout=a.timeout)
+            p.wait(a.timeout)
         except subprocess.TimeoutExpired:
             why = f"no verdict file: the session ran past {a.timeout}s"
+            # the CLI ends its own commands on SIGTERM; a kill at once would leave a nested review running
+            p.terminate()
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
     text = out.read_text(errors="replace") if out.is_file() else None
     if text is not None and not re.search(r"^verdict:", text, re.M):
         text, why = None, "the verdict file has no verdict: line"
@@ -566,26 +801,28 @@ def review_one(c: dict, arm: dict, k: int, root: Path, funcs: Path, bindir: Path
     work.mkdir(parents=True)
     rec = {"case": c["id"], "arm": name, "run": k, "cli": a.cli, "setting_sources": os.environ.get("REPLAY_SETTING_SOURCES", "project"),
            "effort": os.environ.get("REPLAY_EFFORT") or None, **arm["source"]}
+    if arm["kind"] == "header":
+        rec["served"] = True
     sid, roots = "", [a.lane_repo / "plugins/dev-pipeline/tools"] if name == "lane" else []
     t0 = time.time()
     try:
-        b = build(c, name == "lane", work)
+        b = build(c, arm["kind"], work)
     except KitError as e:
         rec.update(status="build-failed", detail=str(e))
         (root / "runs" / f"{c['id']}-{name}-{k}.json").write_text(json.dumps(rec, indent=1))
         return rec
-    lane = name == "lane"
-    why = run_install(c["install"], b["checkout"], work) if lane and c.get("install") else ""
+    served = arm["kind"] in SERVED
+    why = run_install(c["install"], b["checkout"], work) if served and c.get("install") else ""
     if why:
         rec.update(status="install-failed", detail=why)
         (root / "runs" / f"{c['id']}-{name}-{k}.json").write_text(json.dumps(rec, indent=1))
         print(f"[replay] {c['id']} {name} {k}: install-failed ({why}), counted void", flush=True)
         return rec
-    slugs = [s["slug"] for s in c.get("siblings", [])] if lane else []
+    slugs = [s["slug"] for s in c.get("siblings", [])] if served else []
     pd = plans_dir(c, b["checkout"])
     if name == "lane":
         ghdir = work / "gh"
-        write_gh(c, b, ghdir)
+        write_gh(c, b, ghdir, c["issue"])
         r = subprocess.run(["bash", str(a.lane_repo / LANE_REVIEW), str(funcs), str(b["checkout"]), str(work), c["issue"],
                             str(c["pr"]), c["base_branch"], b["record"], pd, a.model],
                            env={**session_env(bindir, ghdir), **served_git_env(c, work), "REPLAY_REVIEW_TIMEOUT": str(a.timeout)},
@@ -597,7 +834,7 @@ def review_one(c: dict, arm: dict, k: int, root: Path, funcs: Path, bindir: Path
     elif arm["kind"] == "header":
         s = header_session(c, arm, b, work, bindir, a)
         text, status, sid = s["text"], s["status"], s["sid"]
-        roots = [arm["plugin_dir"]] if arm["plugin_dir"] else []
+        roots = arm["roots"]
         if s["level"]:
             rec["code_review_level"] = s["level"]
     else:
@@ -616,13 +853,23 @@ def review_one(c: dict, arm: dict, k: int, root: Path, funcs: Path, bindir: Path
         status = "posted" if text else f"miss: {(out / 'why').read_text().strip() if (out / 'why').exists() else r.returncode}"
     results = results_of(work, {s.split("/")[1] for s in slugs})
     sids = [j["session_id"] for j in results]
-    if sid and text and not sids:
+    verdict, unseen = "ok" if text and status.startswith("posted") else "no-verdict", []
+    if name == LEAD:
+        ev = lead_evidence(work, b["head"], sid, sids, a.lane_repo)
+        sids, unseen = ev["sessions"], ev["unseen"]
+        rec.update(steps=ev["steps"], seats=ev["seats"], unpriced=ev["unpriced"])
+        gaps = [f"{k} did not run" for k, ran in ev["steps"].items() if not ran]
+        gaps += ["a session left no result file and no transcript"] if unseen else []
+        if verdict == "ok" and gaps:
+            verdict, status = "incomplete", ", ".join(gaps)
+    elif sid and text and not sids:
         # a session killed after it wrote its verdict left no envelope, and its transcript is still to be scanned
         sids = [sid]
-    rec.update(status="ok" if text and status.startswith("posted") else "no-verdict", detail=status, text=text,
+    rec.update(status=verdict, detail=status, text=text,
                models=sorted({m for j in results for m in (j.get("modelUsage") or {})}),
                cost_usd=round(sum(j.get("total_cost_usd") or 0 for j in results), 4), sessions=sids,
-               wall_s=round(time.time() - t0), violations=violations(sids, work, slugs, roots), work=str(work))
+               wall_s=round(time.time() - t0),
+               violations=violations([s for s in sids if s not in unseen], work, slugs, roots), work=str(work))
     (root / "runs" / f"{c['id']}-{name}-{k}.json").write_text(json.dumps(rec, indent=1))
     print(f"[replay] {c['id']} {name} {k}: {rec['status']} ({status}) models={rec['models']} "
           f"cost={rec['cost_usd']} wall={rec['wall_s']}s violations={len(rec['violations'])}", flush=True)
@@ -705,6 +952,10 @@ def cmd_run(a) -> int:
     if a.lane_at:
         a.lane_repo = Path(tempfile.mkdtemp(prefix="lane-at-", dir=root))
         git(["worktree", "add", "-q", "--detach", str(a.lane_repo), run_sh], REPO)
+    for arm in arms:
+        if arm["name"] == LEAD:
+            arm["source"]["upstream_sha"] = run_sh
+            arm.update(plugin_dirs=[a.lane_repo / "plugins" / p for p in LEAD_PLUGINS], roots=[a.lane_repo / "plugins"])
     meta = {"cli": cli_version(), "reviewer_model": a.model, "arms": names,
             "setting_sources": os.environ.get("REPLAY_SETTING_SOURCES", "project"), "effort": os.environ.get("REPLAY_EFFORT") or None,
             "run_sh": run_sh, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
@@ -885,7 +1136,7 @@ def tally(cases: dict, graded: list[tuple[dict, dict, dict]], attempted: dict | 
             row[cls] += 1
             run["score"] += item_score(it["weight"], cls)
             v["score"] += item_score(it["weight"], cls)
-        v["against"] = against(c, g, m["arm"] == "lane")
+        v["against"] = against(c, g, m["arm"] in SEES_RECORD)
         for k, n in v["against"].items():
             a["against"][k] += n
         removed = g.get("removed") or {}
@@ -1135,7 +1386,20 @@ def batch_source(out: Path, arm: str) -> dict:
     recs = [r for r in (json.loads(f.read_text()) for f in sorted((out / "runs").glob("*.json"))) if r.get("arm") == arm]
     return {"effort": [m.get("effort") for m in metas], "reviewer_model": [m.get("reviewer_model") for m in metas],
             "cli": sorted({m.get("cli") or "unrecorded" for m in metas}), "run_sh": sorted({m.get("run_sh") or "unrecorded" for m in metas}),
-            "models": sorted({x for r in recs for x in r.get("models") or []}), "cost_usd": sum(r.get("cost_usd") or 0 for r in recs)}
+            "models": sorted({x for r in recs for x in r.get("models") or []}), "cost_usd": sum(r.get("cost_usd") or 0 for r in recs),
+            "served": sorted({r.get("served") is True for r in recs})}
+
+
+def check_served(sources: list[tuple[Path, str, dict]]) -> None:
+    """Refuses an arm whose runs are partly served and partly not: a header arm's older runs had no installs, no
+    siblings and no local gh, so they are another arm under one name."""
+    for out, arm, src in sources:
+        if len(src["served"]) > 1:
+            raise KitError(f"{out}: some runs of arm {arm} are served and some are not: run the arm again in that out")
+    (_, old_arm, old), (_, new_arm, new) = sources
+    if old_arm == new_arm and old["served"] != new["served"]:
+        stale = next(out for out, _, src in sources if src["served"] != [True])
+        raise KitError(f"{stale}: the runs of arm {old_arm} are not served, and the other out's are: run the arm again in that out")
 
 
 def check_parity(old: dict, new: dict) -> None:
@@ -1185,6 +1449,7 @@ def cmd_compare(a) -> int:
     old, new = batch_arm(od, old_arm), batch_arm(nd, new_arm)
     old_src, new_src = batch_source(od, old_arm), batch_source(nd, new_arm)
     check_parity(old_src, new_src)
+    check_served([(od, old_arm, old_src), (nd, new_arm, new_src)])
     label = f"Arm {old_arm}" if old_arm == new_arm else f"Arm {old_arm} in old, {new_arm} in new"
     if a.tag:
         t_old, t_new = tagged(old, a.tag, od), tagged(new, a.tag, nd)
