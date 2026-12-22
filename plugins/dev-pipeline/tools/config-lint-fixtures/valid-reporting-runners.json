@@ -30,6 +30,12 @@
           "command": "yarn jest --ci --json --outputFile={report} --runTestsByPath --bail=0 {files}"
         },
         {
+          "when": ["*/src/test/java/*.java", "src/test/java/*.java"],
+          "format": "junit-xml",
+          "command": "mvn -B clean test -Dtest={classes} -Dmaven.test.failure.ignore=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false",
+          "timeoutSeconds": 900
+        },
+        {
           "when": ["*-selftest.mjs"],
           "format": "exit",
           "command": "node {file}"

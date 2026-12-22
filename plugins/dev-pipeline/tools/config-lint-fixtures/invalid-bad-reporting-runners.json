@@ -41,6 +41,44 @@
           "when": ["*-selftest.sh"],
           "format": "cases",
           "command": "bash {files}"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "mvn test"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "mvn test '-Dtest={classes}' \"-Dmaven.test.failure.ignore=true\" -DfailIfNoTests=true -Dsurefire.failIfNoSpecifiedTests=false"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "mvn test -Dtest={classes} -Dmaven.test.failure.ignore=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.skipAfterFailureCount=0 {file} {files} {cases} -Dout={report}"
+        },
+        {
+          "when": ["*.java"],
+          "command": "mvn test -Dtest={classes} {file}"
+        },
+        {
+          "when": ["*.java"],
+          "format": "cases",
+          "command": "mvn test -Dtest={classes} {file}"
+        },
+        {
+          "when": ["*.test.ts"],
+          "format": "vitest-json",
+          "command": "yarn vitest run --reporter=json --outputFile={report} --bail=0 {files} {classes}"
+        },
+        {
+          "when": ["*.spec.ts"],
+          "format": "jest-json",
+          "command": "yarn jest --json --outputFile={report} --runTestsByPath --bail=0 {files} {classes}"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml"
         }
       ]
     },

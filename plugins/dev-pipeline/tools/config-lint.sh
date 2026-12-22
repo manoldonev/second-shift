@@ -225,7 +225,8 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
         # testRunners: which command runs the tagged tests on the fails-without-the-change leg —
         # the first entry whose `when` glob matches the file. `format` says what the leg reads: exit (the default; one file,
         # its exit code), cases (one file, its `case<TAB><passed|failed><TAB><id>` lines; {cases} optional), vitest-json and
-        # jest-json (one call over all the files of the runner, its JSON report). Each placeholder belongs to its formats only,
+        # jest-json (one call over all the files of the runner, its JSON report), junit-xml (one Maven call over all the
+        # classes of the runner, the Surefire XML reports). Each placeholder belongs to its formats only,
         # and a reporting command must carry the flags that keep the report whole, each in --flag=value form: a space form, a
         # second --reporter or an --outputFile.<x> lets the own config of the runner move or cut the report
         + ((.testRunners // []) | if type != "array" then ["commands." + $repo + ".testRunners: must be array"] else (to_entries | map(
@@ -239,7 +240,8 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
               | err(((keys) - ["when","command","format","timeoutSeconds"]) != []; $p + ": unknown keys")
               + err(has("timeoutSeconds") and (((.timeoutSeconds | type) != "number") or (.timeoutSeconds < 1) or (.timeoutSeconds != (.timeoutSeconds | floor))); $p + ".timeoutSeconds: must be a whole number of seconds, 1 or more")
               + err(((.when | type) != "array") or ((.when | length) < 1) or any(.when[]?; type != "string" or . == ""); $p + ".when: required, a non-empty array of file globs")
-              + err(($f | IN("exit","cases","vitest-json","jest-json")) | not; $p + ".format: unknown format " + ($f | tojson) + " — one of exit, cases, vitest-json, jest-json")
+              + err(($f | IN("exit","cases","vitest-json","jest-json","junit-xml")) | not; $p + ".format: unknown format " + ($f | tojson) + " — one of exit, cases, vitest-json, jest-json, junit-xml")
+              + err(($f != "junit-xml") and ($c | contains("{classes}")); $p + ".command: {classes} belongs to the junit-xml format")
               + if ($f | IN("exit","cases")) then
                   err(((.command | type) != "string") or ($c | contains("{file}") | not); $p + ".command: required, a string that takes the test file as {file}")
                   + err($c | contains("{files}"); $p + ".command: {files} belongs to the vitest-json and jest-json formats; format " + $f + " runs one file, as {file}")
@@ -258,6 +260,14 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
                       [("--json","--outputFile={report}","--runTestsByPath","--bail=0") as $r | select($tok | index([$r]) | not) | $p + ".command: format jest-json requires " + $r]
                       + err(any($tok[]; IN("--outputFile","--bail")); $p + ".command: write --outputFile and --bail as --flag=value; a space form is refused")
                     end)
+                elif $f == "junit-xml" then
+                  # {classes} arrives shell-quoted, so a word inside the quotes of the command does not count
+                  ($c | gsub("\u0027[^\u0027]*\u0027|\"[^\"]*\""; "_") | [splits("[[:space:]]+")]) as $words
+                  | err((.command | type) != "string"; $p + ".command: required, a string")
+                  + [("-Dtest={classes}","-Dmaven.test.failure.ignore=true","-DfailIfNoTests=false","-Dsurefire.failIfNoSpecifiedTests=false") as $r | select($words | index([$r]) | not) | $p + ".command: format junit-xml requires " + $r + " as its own unquoted word"]
+                  + err($c | contains("surefire.skipAfterFailureCount"); $p + ".command: -Dsurefire.skipAfterFailureCount is refused, with any value — it cuts the report")
+                  + [("{file}","{files}","{cases}") as $r | select($c | contains($r)) | $p + ".command: format junit-xml selects tests by class, as {classes}; " + $r + " is refused"]
+                  + err($c | contains("{report}"); $p + ".command: {report} is refused under format junit-xml — no Maven flag moves the Surefire reports, so they are read from target/surefire-reports of each module")
                 else [] end
               end
             )
