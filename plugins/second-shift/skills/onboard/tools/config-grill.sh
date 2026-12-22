@@ -334,7 +334,7 @@ t5_split() { # $1 command → sets T5_PARTS (text), T5_WORDS and T5_FROM (index 
 }
 
 t5_call() { # $1.. the words of one part → 0 when it calls a script in a subdirectory; sets C_PM, C_DIR, C_RUN, C_NAME, C_ARGS
-  local w dashed=0
+  local w dashed=0 kept=0
   [[ "${1:-}" == corepack ]] && shift
   C_PM="${1:-}"; C_PM="${C_PM%%@*}"; C_DIR="${3:-}"; C_RUN=0; C_ARGS=""
   case "$C_PM ${2:-}" in "npm --prefix"|"yarn --cwd"|"pnpm -C") ;; *) return 1 ;; esac
@@ -348,13 +348,51 @@ t5_call() { # $1.. the words of one part → 0 when it calls a script in a subdi
   # pnpm reads a name that starts with a slash as a pattern.
   case "$C_NAME" in ''|-*|/*|*[]~\$\`*?[{}]*) return 1 ;; esac
   shift
+  # pnpm hands the script every word after its name, `--` included. Its `test` shorthand is a command
+  # of its own, and that one drops the `--` (pnpm 9.6.0, parse-cli-args and @pnpm/nopt).
+  [[ "$C_PM" == pnpm ]] && [[ "$C_RUN" -eq 1 || "$C_NAME" != test ]] && kept=1
   for w in "$@"; do
-    if [[ "$w" == -- && "$dashed" -eq 0 ]]; then dashed=1; continue; fi
+    if [[ "$w" == -- ]]; then
+      # The runner reads no option after a `--` that reaches it.
+      [[ "$dashed" -eq 0 && "$kept" -eq 0 ]] || break
+      dashed=1; continue
+    fi
     # npm takes a flag before `--` for itself, and passes on the other words.
     [[ "$C_PM" == npm && "$dashed" -eq 0 && "$w" == -* ]] && continue
     # is_watcher splits on spaces, so an argument that holds one must not read as several words.
     C_ARGS="$C_ARGS ${w//[[:space:]]/_}"
   done
+}
+
+# is_watcher does not know the settings that turn watch mode off. They are read here only, because
+# the root findings keep their present result.
+t5_watches() { # $1 script body with the call's arguments → 0 when it never exits
+  local i w watch="" all="" text=""
+  local -a t=()
+  read -ra t <<< "$1"
+  # The last setting of an option wins, so an argument overrides the body.
+  for ((i = 0; i < ${#t[@]}; i++)); do
+    case "${t[$i]} ${t[$((i + 1))]:-}" in
+      "--watch false"|"--watch=false "*|"--no-watch "*) watch=off ;;
+      "--watch "*|"--watch=true "*) watch="" ;;
+      "--watchAll false"|"--watchAll=false "*|"--no-watchAll "*) all=off ;;
+      "--watchAll "*) all="" ;;
+    esac
+  done
+  [[ -n "$watch$all" ]] || { is_watcher "$1"; return; }
+  for w in "${t[@]}"; do
+    case "$w" in
+      --watch|--watch=true|-w) [[ -z "$watch" ]] || continue ;;
+      --watchAll) [[ -z "$all" ]] || continue ;;
+    esac
+    text="${text:+$text }$w"
+  done
+  # Vitest watches by default. Its `watch` and `dev` commands set the option again after it is parsed.
+  if [[ -n "$watch" ]]; then
+    w="${text#npx }"; w="${w#bunx }"
+    case "$w " in "vitest watch "*|"vitest dev "*) ;; "vitest "*) return 1 ;; esac
+  fi
+  is_watcher "$text"
 }
 
 T5_LOOKED=0
@@ -379,7 +417,7 @@ t5_subdirs() { # $1 slot, $2 command → reports its subdirectory calls; 1 when 
       T5_LOOKED=$((T5_LOOKED + 1))
       if jq -e --arg s "$C_NAME" 'has($s)' <<< "$scripts" >/dev/null 2>&1; then
         body="$(jq -r --arg s "$C_NAME" '.[$s]' <<< "$scripts")"
-        if is_watcher "$body$C_ARGS"; then kind=5; else kind=0; fi
+        if t5_watches "$body$C_ARGS"; then kind=5; else kind=0; fi
       elif [[ "$C_RUN" -eq 0 ]]; then kind=3
       elif [[ "$C_PM" == yarn ]]; then kind=2
       else kind=4; fi

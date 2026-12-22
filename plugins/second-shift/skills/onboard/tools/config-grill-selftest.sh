@@ -494,7 +494,9 @@ PRESENT_NOTE="no configured command was checked for a missing script or a watche
 SUB_ONLY_NOTE="only the scripts that a command calls in a subdirectory were checked"
 
 # With no root package.json, so T5.app is always there.
-sub_scripts frontend '{"test": "vitest", "once": "vitest run", "lint": "eslint . --watch", "unit": "jest"}'
+sub_scripts frontend '{"test": "vitest", "once": "vitest run", "lint": "eslint . --watch", "unit": "jest",
+  "npx": "npx vitest", "off": "vitest --watch=false", "vwatch": "vitest watch", "vite": "vite",
+  "jestwatch": "jest --watch", "jestall": "jest --watchAll", "tsc": "tsc -w"}'
 while IFS= read -r c; do
   sub_run "$c"
   expect_t5 "t5 sub: \`$c\` is a watcher" "$SUB_W" T5.app
@@ -544,6 +546,36 @@ yarn --cwd frontend run test -- --run
 pnpm -C frontend run test run
 npm --prefix frontend run unit --watch
 npm --prefix frontend run unit -- -t "next dev"
+npm --prefix frontend run test -- --watch=false
+npm --prefix frontend run test -- --no-watch
+yarn --cwd frontend test --watch=false
+yarn --cwd frontend test --watch false
+pnpm -C frontend run test --no-watch
+pnpm -C frontend run test --run
+pnpm -C frontend test -- --run
+npm --prefix frontend run npx -- --watch=false
+npm --prefix frontend run off
+npm --prefix frontend run jestwatch -- --watch=false
+npm --prefix frontend run jestall -- --watchAll=false
+yarn --cwd frontend run tsc --watch false
+EOF
+# A call that still watches: an option after a `--` that reaches the runner is not read, and turning
+# off one option does not turn off another one or a server.
+while IFS='|' read -r s c; do
+  sub_run "$c"
+  expect_t5 "t5 sub: \`$c\` still watches" "T5.watcher.app.test.frontend.$s" T5.app
+done <<'EOF'
+test|pnpm -C frontend run test -- --run
+test|pnpm -C frontend run test -- --watch=false
+test|pnpm -C frontend run test -- run
+test|npm --prefix frontend run test -- -- --run
+npx|pnpm -C frontend npx -- --run
+jestwatch|pnpm -C frontend run jestwatch -- --watch=false
+jestwatch|npm --prefix frontend run jestwatch -- --watchAll=false
+jestall|npm --prefix frontend run jestall -- --watch=false
+off|npm --prefix frontend run off -- --watch
+vwatch|npm --prefix frontend run vwatch -- --watch=false
+vite|npm --prefix frontend run vite -- --watch=false
 EOF
 sub_run "npm --prefix frontend run test --run"
 expect_t5 "t5 sub: npm keeps a flag before -- for itself, so vitest still watches" "$SUB_W" T5.app
@@ -622,7 +654,9 @@ for c in "yarn --cwd frontend test --run && yarn --cwd frontend test" "yarn --cw
 done
 
 # A command whose directory or exit is not known keeps the present result, beside the same call alone.
-sub_scripts . '{"test": "vitest", "once": "vitest run"}'
+sub_scripts . '{"test": "vitest", "once": "vitest run", "off": "vitest --watch=false"}'
+sub_run "npm run off"
+expect_t5 "t5 sub: a root script with --watch=false keeps the present finding" T5.watcher.app.test ""
 while IFS= read -r c; do
   sub_run "$c"
   expect_t5 "t5 sub: \`$c\` keeps the present result" "" T5.app.test
