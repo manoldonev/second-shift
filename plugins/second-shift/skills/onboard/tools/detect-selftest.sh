@@ -423,6 +423,22 @@ OUT="$("$DETECT" "$R")"
 GOT="$(PATH="$STUBS:$PATH" bash -c "$(jq -r '.commands.lint.value // "echo null"' <<< "$OUT")")"
 check "quoted directory name (got '$GOT')" "$([[ "$GOT" == "[--prefix][my app][run][lint]" ]] && echo 0 || echo 1)"
 expect "quoted directory name: stacks keeps it plain" "$OUT" '.stacks[0].dir' "my app"
+subrepo harbor; mkdir -p "$R/my api" "$R/my server"
+cp "$FIX/build-plain.gradle" "$R/my api/build.gradle"; cp "$FIX/pom-plain.xml" "$R/my server/pom.xml"
+cp "$STUBS/npm" "$R/my api/gradlew"; cp "$STUBS/npm" "$R/my server/mvnw"
+scripts "my app" '{"test":"vitest run","typecheck":"tsc","build":"vite build"}'
+quoted_run() { # $1 lane → what the wrappers and npm receive when a shell runs its command at the repo root
+  (cd "$R" && PATH="$STUBS:$PATH" bash -c "$(jq -r --arg l "$1" '.commands[$l].value // "echo null"' <<< "$OUT")" 2>&1) || true
+}
+OUT="$("$DETECT" "$R")"
+GOT="$(quoted_run test)"
+check "quoted JVM directory names: test (got '$GOT')" "$([[ "$GOT" == "[-p][my api][test][-f][my server/pom.xml][-B][-ntp][test][--prefix][my app][run][test]" ]] && echo 0 || echo 1)"
+GOT="$(quoted_run typecheck)"
+check "quoted JVM directory names: typecheck (got '$GOT')" "$([[ "$GOT" == "[-p][my api][compileJava][compileTestJava][-f][my server/pom.xml][-B][-ntp][test-compile][--prefix][my app][run][typecheck]" ]] && echo 0 || echo 1)"
+GOT="$(quoted_run build)"
+check "quoted JVM directory names: build (got '$GOT')" "$([[ "$GOT" == "[-p][my api][assemble][-f][my server/pom.xml][-B][-ntp][-DskipTests][package][--prefix][my app][run][build]" ]] && echo 0 || echo 1)"
+expect "quoted JVM directory names: stacks keeps them plain" "$OUT" "$STACK_LIST" "jvm my api gradle,jvm my server maven,js my app npm"
+expect "quoted JVM directory names: the source keeps them plain" "$OUT" '.commands.test.source' "my api/build.gradle test task (wrapper my api/gradlew) + my server/pom.xml test lifecycle (wrapper my server/mvnw) + my app/package.json scripts.test"
 
 # A JS-only repo carries no stacks entry
 expect "JS-only repo: no stacks" "$OUT2" '.stacks | length' 0

@@ -6,7 +6,7 @@
 - [ ] 1.2 Test Maven `server/` beside yarn `web/`: the joined `test` and the `--fix` and `--write` guards on `web/package.json`; test a pnpm `ui/` (plugins/second-shift/skills/onboard/tools/detect-selftest.sh) [AC-2]
 - [ ] 1.3 Test which manifests are read: a root with a read script, with `workspaces`, and with neither (plugins/second-shift/skills/onboard/tools/detect-selftest.sh) [AC-5]
 - [ ] 1.4 Test two manifests in directory order, and an ignored, a hidden and a test-only directory (plugins/second-shift/skills/onboard/tools/detect-selftest.sh) [AC-6]
-- [ ] 1.5 Test that a shell runs the command drafted for `my app` in that directory, and that a yarn and a pnpm pin are in the source (plugins/second-shift/skills/onboard/tools/detect-selftest.sh) [AC-9]
+- [ ] 1.5 Test that a shell runs the command drafted for `my app`, `my api` (Gradle) and `my server` (Maven) in those directories, and that a yarn and a pnpm pin are in the source (plugins/second-shift/skills/onboard/tools/detect-selftest.sh) [AC-9]
 - [ ] 1.6 Give the script reader and its guards a directory, scan the subdirectories, and join their parts (plugins/second-shift/skills/onboard/tools/detect.sh)
 
 ## 2. Merge with the Makefile and the JVM build

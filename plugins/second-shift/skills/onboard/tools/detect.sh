@@ -205,16 +205,17 @@ for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
   tool="$(jvm_tool "$d")"
   STACKS="$(jq -c --arg d "$d" --arg t "$tool" '. + [{kind:"jvm", dir:$d, buildTool:$t}]' <<< "$STACKS")"
   rel=""; [[ "$d" == . ]] || rel="$d/"
+  printf -v q '%q' "$d"; qrel="${rel:+$q/}"
   if [[ "$tool" == maven ]]; then
     bf="${rel}pom.xml"; decl="$(cat "$bf" 2>/dev/null || true)"
-    if [[ -f "${rel}mvnw" ]]; then how="wrapper ${rel:-./}mvnw"; inv="${rel:-./}mvnw"; else how="no wrapper: system mvn"; inv="mvn"; fi
+    if [[ -f "${rel}mvnw" ]]; then how="wrapper ${rel:-./}mvnw"; inv="${qrel:-./}mvnw"; else how="no wrapper: system mvn"; inv="mvn"; fi
     # A wrapper older than maven-wrapper 3.1.1 finds .mvn/ from the working directory, so from the
     # repo root it cannot find a subdirectory's pinned Maven.
     # shellcheck disable=SC2016  # the literal text of the old wrapper's call
     if [[ -n "$rel" && -f "${rel}mvnw" ]] && grep -qF 'find_maven_basedir "$(pwd)"' "${rel}mvnw"; then
       how="system mvn: ${rel}mvnw finds .mvn/ from the working directory, so it cannot run from the repo root"; inv="mvn"
     fi
-    [[ -n "$rel" ]] && inv="$inv -f $bf"
+    [[ -n "$rel" ]] && inv="$inv -f ${qrel}pom.xml"
     inv="$inv -B -ntp"
     add_part J_TEST J_TEST_SRC "$inv test" "$bf test lifecycle ($how)"
     add_part J_TC J_TC_SRC "$inv test-compile" "$bf test-compile ($how)"
@@ -232,8 +233,8 @@ for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
       bf="${bf:-$rel$f}"; decl="$decl$(cat "$rel$f" 2>/dev/null || true)"$'\n'
     done
     if [[ -z "$bf" ]]; then for f in settings.gradle settings.gradle.kts; do [[ -f "$rel$f" ]] && { bf="$rel$f"; break; }; done; fi
-    if [[ -f "${rel}gradlew" ]]; then how="wrapper ${rel:-./}gradlew"; inv="${rel:-./}gradlew"; else how="no wrapper: system gradle"; inv="gradle"; fi
-    [[ -n "$rel" ]] && inv="$inv -p $d"
+    if [[ -f "${rel}gradlew" ]]; then how="wrapper ${rel:-./}gradlew"; inv="${qrel:-./}gradlew"; else how="no wrapper: system gradle"; inv="gradle"; fi
+    [[ -n "$rel" ]] && inv="$inv -p $q"
     add_part J_TEST J_TEST_SRC "$inv test" "$bf test task ($how)"
     add_part J_TC J_TC_SRC "$inv compileJava compileTestJava" "$bf compileJava compileTestJava ($how)"
     [[ "$decl" == *"com.diffplug.spotless"* ]] && add_part J_FMT J_FMT_SRC "$inv spotlessCheck" "$bf applies com.diffplug.spotless ($how)"
