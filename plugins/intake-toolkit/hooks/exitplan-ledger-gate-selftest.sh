@@ -179,14 +179,22 @@ assert_rc "(t2e) tier 1 precedence — inline wins over planFilePath" 0 "payload
 # ---------------------------------------------------------------------------
 # Tier 3 — session-fresh plan files under the consumer repo's plans dir.
 #
-# The tier-3 candidate scan prefers BSD `find -newermB` (birth time) and falls back
-# to `-newer` (mtime) when the platform's find rejects it (GNU find has no
-# -newermB) — probed once per hook invocation (#228 fix). Both platforms therefore
-# get the SAME live behavior below; there is no per-platform degrade branch left.
+# The tier-3 candidate scan needs `find -newermB`, which GNU find does not have.
+# Without it the hook lints no file, warns and allows, so a case that depends on the
+# scan's result goes through assert_scan, which expects that warning on such a find.
 # ---------------------------------------------------------------------------
 NEWERMB=0
 if find "$WORK" -maxdepth 0 -newermB "$WORK" >/dev/null 2>&1; then NEWERMB=1; fi
-echo "  info: find -newermB supported: $NEWERMB (0 = GNU find; hook falls back to -newer mtime)"
+echo "  info: find -newermB supported: $NEWERMB (0 = GNU find; tier 3 is unavailable, the hook warns and allows)"
+
+NO_NEWERMB_WARNING="this find has no -newermB"
+assert_scan() { # assert_scan <label> <want-rc with -newermB> <needle with -newermB>
+  if (( NEWERMB )); then
+    assert_rc "$1" "$2" "$3"
+  else
+    assert_rc "$1 [find has no -newermB: allow with the warning]" 0 "$NO_NEWERMB_WARNING"
+  fi
+}
 
 TRANSCRIPT="$WORK/transcript.jsonl"
 payload_t3() { jq -n --arg t "$TRANSCRIPT" '{transcript_path: $t, tool_input: {}}'; }
@@ -219,13 +227,13 @@ new_plan stale.md "$VALID_LEDGER"
 sleep 1
 new_transcript
 run_hook "$(payload_t3)"
-assert_rc "(t3c) no plan newer than the transcript → allow without linting" 0 "no plan file newer"
+assert_scan "(t3c) no plan newer than the transcript → allow without linting" 0 "no plan file newer"
 
 # Exactly one session-fresh candidate, invalid → lint it and BLOCK.
 sleep 1
 new_plan fresh.md "$INVALID_LEDGER"
 run_hook "$(payload_t3)"
-assert_rc "(t3d) one session-fresh plan, invalid ledger → BLOCK" 2 "BLOCKED"
+assert_scan "(t3d) one session-fresh plan, invalid ledger → BLOCK" 2 "BLOCKED"
 
 # Exactly one session-fresh candidate, valid → allow, and say which file.
 reset_plans
@@ -233,17 +241,17 @@ new_transcript
 sleep 1
 new_plan fresh-ok.md "$VALID_LEDGER"
 run_hook "$(payload_t3)"
-assert_rc "(t3e) one session-fresh plan, valid ledger → allow, names the file" 0 "session-fresh plan"
+assert_scan "(t3e) one session-fresh plan, valid ledger → allow, names the file" 0 "session-fresh plan"
 
 # Ambiguous: two session-fresh candidates → warn-and-allow, never lint one at random.
 new_plan fresh-2.md "$INVALID_LEDGER"
 run_hook "$(payload_t3)"
-assert_rc "(t3f) two session-fresh plans → ambiguous, allow without linting" 0 "ambiguous"
+assert_scan "(t3f) two session-fresh plans → ambiguous, allow without linting" 0 "ambiguous"
 
-# (t3h) proves the #228 fix on EVERY platform rather than only where GNU find
-# happens to be the userland: with a `find` that rejects -newermB, the hook probes
-# once, falls back to `-newer` (mtime), and correctly BLOCKS a session-fresh plan
-# with an INVALID ledger — instead of the old silent allow.
+# (t3h) covers the unavailable tier on EVERY platform rather than only where GNU find
+# happens to be the userland. The transcript is appended after the plan write, as in
+# a real session, where every tool result appends to it. The warning text is the
+# proof: an allow with the zero-candidates text would claim a scan that never ran.
 FIND_SHIM="$WORK/find-shim"
 mkdir -p "$FIND_SHIM"
 for c in bash cat dirname jq mktemp basename; do
@@ -268,16 +276,18 @@ reset_plans
 new_transcript
 sleep 1
 new_plan fresh-invalid.md "$INVALID_LEDGER"
+sleep 1
+printf '{}\n' >> "$TRANSCRIPT"
 OUT="$(printf '%s' "$(payload_t3)" \
   | env -u SECOND_SHIFT_CONFIG -u PLAN_INTERVIEW_SKIP SECOND_SHIFT_REPO_ROOT="$REPO" \
     PATH="$FIND_SHIM:$PATH" bash "$HOOK" 2>&1)"; RC=$?
-assert_rc "(t3h) no -newermB support → falls back to mtime, blocks an invalid fresh plan (#228 fix)" 2 "BLOCKED"
+assert_rc "(t3h) no -newermB support, transcript appended after the plan → allow, warning names -newermB" 0 "$NO_NEWERMB_WARNING"
 
 # ---------------------------------------------------------------------------
-# AC-2 (#228): a scan that genuinely ERRORS — not just "predicate unsupported,
-# retry with -newer" — must be distinguishable from "legitimately found nothing"
+# AC-2 (#228): a scan that genuinely ERRORS — not just "predicate unsupported" —
+# must be distinguishable from "legitimately found nothing"
 # and must fail CLOSED (block), not warn-and-allow. Simulated with a find shim
-# that fails unconditionally, regardless of which newer-flag the hook tries.
+# that fails unconditionally, with or without -newermB.
 # ---------------------------------------------------------------------------
 BROKEN_FIND_SHIM="$WORK/broken-find-shim"
 mkdir -p "$BROKEN_FIND_SHIM"
@@ -343,7 +353,7 @@ new_transcript
 sleep 1
 printf '%s' "$INVALID_LEDGER" > "$REPO/docs/plans/fresh.md"
 run_hook "$(payload_t3)"
-assert_rc "(t3p) a session-fresh invalid plan in the configured plansDirectory → BLOCK" 2 "BLOCKED"
+assert_scan "(t3p) a session-fresh invalid plan in the configured plansDirectory → BLOCK" 2 "BLOCKED"
 rm -f "$REPO/.claude/settings.json"
 mv "$PLANS-hidden" "$PLANS"
 

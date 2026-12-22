@@ -12,4 +12,4 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Run the suite as is, and with a `find` that rejects `-newermB` first on `PATH` (plugins/intake-toolkit/hooks/exitplan-ledger-gate-selftest.sh)
+- [ ] 3.1 Run the suite with the macOS `find`, and read its result with GNU `find` from the Ubuntu CI shards (plugins/intake-toolkit/hooks/exitplan-ledger-gate-selftest.sh)
