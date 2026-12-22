@@ -29,7 +29,7 @@ plugins/dev-pipeline/tools/plan-coverage.sh	3	data	the AC syntax the tool docume
 plugins/dev-pipeline/tools/post-review-status-selftest.sh	11	debt	selftest labels; fixture ids among them become data rows when swept
 plugins/dev-pipeline/tools/pre-commit-typecheck-selftest.sh	1	debt	selftest labels; fixture ids among them become data rows when swept
 plugins/dev-pipeline/tools/verdict-check-selftest.sh	38	data	fixture record rows and the row ids verdict-check prints
-plugins/intake-toolkit/hooks/exitplan-ledger-gate-selftest.sh	5	debt	selftest labels; fixture ids among them become data rows when swept
+plugins/intake-toolkit/hooks/exitplan-ledger-gate-selftest.sh	2	debt	selftest labels; fixture ids among them become data rows when swept
 plugins/intake-toolkit/skills/plan-interview/tools/dup-scan-selftest.sh	24	debt	selftest labels; fixture ids among them become data rows when swept
 plugins/intake-toolkit/skills/plan-interview/tools/dup-scan.sh	4	data	the calibration table: the selftest's input pairs
 plugins/intake-toolkit/skills/plan-interview/tools/ledger-lint-selftest.sh	64	debt	selftest labels; fixture ids among them become data rows when swept
