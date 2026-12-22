@@ -97,9 +97,13 @@ This path does not do the steps that the scheduler does after its build:
    `bash <this skill's base directory>/../../tools/gh-bot.sh --status` prints its status, and
    `bash <this skill's base directory>/../../tools/gh-bot.sh pr comment <pr> --body-file <file>`
    posts through it. Pass every body with `--body-file`.
-   While your handoff is the latest run comment on the ticket, `/dev-pipeline:run <ticket>` refuses
-   the ticket with `claimed-elsewhere`. This stops it from building into your worktree. `--resume`
-   gives the ticket back to the lane.
+   On github, while your handoff is the latest run comment on the ticket, `/dev-pipeline:run <ticket>`
+   refuses the ticket with `claimed-elsewhere`. This stops it from building into your worktree.
+   `--resume` gives the ticket back to the lane. Under jira there is no comment. The handoff writes
+   the file `.claude/pipeline-state/run-<ticket>/handoff` in the main checkout, and a run refuses
+   while that file exists. Only `--resume` removes it, also after the PR is merged or the worktree is
+   gone. The file covers only the checkout that made the handoff. A run in another clone or on
+   another machine does not see it, and pushes to the same branch.
 
 ## Rules that are not negotiable
 

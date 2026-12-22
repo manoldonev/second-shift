@@ -10,8 +10,12 @@
 #   that tier — no model id is written here, so a new release needs no edit.
 #   --handoff (/dev-pipeline:build): claim, worktree and record as usual, then write the round-1
 #   build prompt and stop with `terminal: build-handoff` instead of spawning BUILD; the calling
-#   session builds. No model is resolved: the calling session is the build. While that handoff is
-#   the lane's latest closing comment, a run refuses the claim (claimed-elsewhere) unless --resume.
+#   session builds. No model is resolved: the calling session is the build. On github, while that
+#   handoff is the lane's latest closing comment, a run refuses the claim (claimed-elsewhere) unless
+#   --resume. Under any other tracker the hold is a file, <state dir>/run-<issue>/handoff in the main
+#   checkout: while it exists, a run refuses in the same way, and only --resume without --handoff
+#   removes it. The file holds this checkout only: a run in another clone or on another machine does
+#   not see it.
 #
 # env:  SECOND_SHIFT_CONFIG   config path (default <main>/.claude/second-shift.config.json)
 #       RUN_CLAUDE, RUN_GH (alias GH)   the binaries (tests inject fakes)
@@ -761,6 +765,7 @@ bounded_group() { # bounded_group <secs> <out> <command> [keep] — the command 
   wait "$CHILD"; rc=$?; [ "${4:-}" = keep ] || kill -KILL -- "-$CHILD" 2>/dev/null; CHILD=""; CHILD_GROUP=0; return "$rc"
 }
 RED_TREE_MARK="$LOG_DIR/run-$ISSUE/red-tree"
+HANDOFF_MARK="$LOG_DIR/run-$ISSUE/handoff"   # 'run=<id> worktree=<path>'; it holds by existing, whatever it contains. Never read or written on github
 test_runners() { local key; key="$(commands_key)"; [ -n "$key" ] || return 0; jq -c --arg k "$key" '.commands[$k].testRunners[]? | objects' <<<"$CONFIG_JSON" 2>/dev/null; }
 runner_for() { # runner_for <file> -> '<index>\t<timeoutSeconds>\t<format>\t<command>' of the first testRunners entry a `when` glob of which matches the file; 1 when none does
   local r g i=0
@@ -2440,7 +2445,14 @@ if servers_wanted; then
 fi
 
 # ============================ 4. claim (rows D1-D12, D14-D16, K1-K4, K10) ============================
-if [ "$TRACKER" != github ]; then say "claim: $TRACKER tracker — operator-attested, nothing written"
+if [ "$TRACKER" != github ]; then
+  if [ "$HANDOFF" -eq 0 ] && [ -e "$HANDOFF_MARK" ]; then
+    held="$(cat "$HANDOFF_MARK" 2>/dev/null)"; held="${held:-run=unknown worktree=$WT}"
+    [ "$RESUME" -eq 1 ] || terminal claimed-elsewhere "$ISSUE was handed to an in-session build (/dev-pipeline:build; $held) that may still be writing to that worktree; when that session is finished or its worktree is gone, pass --resume to hand the ticket back to the lane"
+    rm -f "$HANDOFF_MARK" || terminal env-state-dir "cannot remove $HANDOFF_MARK, so the handoff would still hold $ISSUE after this run"
+    say "claim: --resume ended the handoff's hold ($held)"
+  fi
+  say "claim: $TRACKER tracker — operator-attested, nothing written"
 elif has_label "$L_CLAIMED"; then
   # re-entry, as the old lane read it: the claimed label AND a lane-posted marker; a claim with no marker was made by someone else
   if [ "$RESUME" -eq 0 ] && ! lane_marker_present; then terminal claimed-elsewhere "#$ISSUE carries $L_CLAIMED with no lane claim marker; pass --resume to take it over"; fi
@@ -2655,6 +2667,10 @@ while :; do
       if [ "$HANDOFF" -eq 1 ]; then # the calling session builds; nothing after this is the scheduler's
         echo "worktree: $WT"; echo "baseline: $FIRST"; echo "prompt: $STATE/build-$A.prompt"
         UNPRICED="build-in-calling-session"
+        # before the terminal: the calling session builds only on build-handoff, so no build can start without its hold
+        if [ "$TRACKER" != github ]; then
+          printf 'run=%s worktree=%s\n' "$RUN_ID" "$WT" > "$HANDOFF_MARK" || terminal env-state-dir "cannot write $HANDOFF_MARK, so nothing would stop a run from building into $WT; the build is not handed over"
+        fi
         terminal build-handoff "BUILD handed to the calling session in $WT; review with /dev-pipeline:review <pr> in a fresh session"
       fi
       spawn build "$BUILD_MODEL" "$A" "$(build_allowlist)" 400 "$STATE/build-$A.prompt"; brc=$?

@@ -138,6 +138,49 @@ fixture ho8; commit_record; rm "$d/main/.claude/pipeline-state/42-ledger.md"; pr
 expect build-handoff "(ho8) a re-entered handoff with its receipt gone reads the committed record's checks"
 fixture ho2; OUT="$( cd "$d/main" && bash "$RUN" 42 --handoff --detach 2>&1 )"; RC=$?
 grep -q '^terminal: usage-handoff-detach$' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "(ho2) --handoff with --detach is a usage refusal" || bad "(ho2) rc=$RC: $(tail -n 1 <<<"$OUT")"
+# (ho9) under jira no comment exists to read, so a marker file in the main checkout holds a handed-off ticket until --resume
+HOJIRA='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/","keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}'
+jira_case() { # jira_case <args...>: run_case under the jira key GH-42
+  [ "$CASE_ON" -eq 1 ] || { OUT=""; RC=0; TERM_SLUG=""; return 0; }
+  OUT="$( cd "$d/main" && bash "$RUN" GH-42 "$@" 2>&1 )"; RC=$?
+  TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
+}
+jira_fixture() { # jira_fixture <case>: sets $hf, the marker file's path
+  FIXTURE_CONFIG="$HOJIRA" fixture "$1"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+  mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"; hf="$d/main/.claude/pipeline-state/run-GH-42/handoff"
+}
+jira_fixture ho9; jira_case --handoff; expect build-handoff "(ho9) a jira handoff"
+hw="$(sed -n 's/^worktree: //p' <<<"$OUT")"; hr="$(sed -n 's/^prompt: .*\/\([^/]*\)\/build-[^/]*$/\1/p' <<<"$OUT")"
+[ -n "$hr" ] && [ "$(cat "$hf" 2>/dev/null)" = "run=$hr worktree=$hw" ] && ok "(ho9) the marker is one line with the handoff's run id and its worktree" || bad "(ho9) marker: $(cat "$hf" 2>&1)"
+jira_case --build-model opus; expect claimed-elsewhere "(ho9) a plain jira run refuses a ticket handed to /dev-pipeline:build"
+[ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && [ -f "$hf" ] && ok "(ho9) the refusal exits 2, spawns no second writer and keeps the marker" || bad "(ho9) rc=$RC, claude calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
+hl="$(grep 'terminal: claimed-elsewhere — ' <<<"$OUT")"
+[ -n "$hr" ] && grep -qF 'GH-42' <<<"$hl" && grep -qF "$hr" <<<"$hl" && grep -qF "$hw" <<<"$hl" && grep -qF -- '--resume' <<<"$hl" \
+  && ok "(ho9) the refusal names the ticket, the handoff's run, its worktree and --resume" || bad "(ho9) refusal: $hl"
+jira_case --handoff; expect build-handoff "(ho9) a second jira handoff is not refused"
+hr2="$(sed -n 's/^prompt: .*\/\([^/]*\)\/build-[^/]*$/\1/p' <<<"$OUT")"
+jira_case --handoff --resume; expect build-handoff "(ho9) a jira handoff with --resume"
+hr3="$(sed -n 's/^prompt: .*\/\([^/]*\)\/build-[^/]*$/\1/p' <<<"$OUT")"
+[ -n "$hr3" ] && [ "$hr2" != "$hr" ] && [ "$hr3" != "$hr2" ] && grep -qF "run=$hr3 " "$hf" && ok "(ho9) each handoff writes the marker again with its own run id" || bad "(ho9) runs $hr / $hr2 / $hr3, marker: $(cat "$hf" 2>&1)"
+jira_case --resume; expect usage-model "(ho9) a --resume that preflight refuses"
+[ -f "$hf" ] && ok "(ho9) a preflight refusal keeps the hold" || bad "(ho9) the marker is gone after a preflight refusal"
+[ "$CASE_ON" -eq 0 ] || : > "$hf"
+jira_case --build-model opus; expect claimed-elsewhere "(ho9) an empty marker still holds"
+jira_case --build-model opus --resume; expect approved "(ho9) --resume hands a jira ticket back to the lane"
+[ ! -e "$hf" ] && ok "(ho9) --resume removed the marker" || bad "(ho9) the marker outlived --resume"
+# (ho10) on github the closing comment is the only signal: the same file is neither written nor read
+fixture ho10; run_case "$d" --handoff; expect build-handoff "(ho10) a github handoff"
+hf="$d/main/.claude/pipeline-state/run-42/handoff"
+[ ! -e "$hf" ] && ok "(ho10) a github handoff leaves no marker file" || bad "(ho10) marker: $(cat "$hf")"
+fixture ho10b; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; hf="$d/main/.claude/pipeline-state/run-42/handoff"
+mkdir -p "${hf%/*}"; echo "run=h1 worktree=$d/wt/42" > "$hf"
+run_case "$d"; expect approved "(ho10) a marker file does not hold a github ticket"
+# (ho11) a directory at the marker's path can be neither written nor removed as a file, under any user
+jira_fixture ho11; mkdir -p "$hf"
+jira_case --handoff; expect env-state-dir "(ho11) a handoff whose marker cannot be written is not handed over"
+[ "$RC" -eq 2 ] && ok "(ho11) the failed write exits 2" || bad "(ho11) rc=$RC"
+jira_case --build-model opus --resume; expect env-state-dir "(ho11) a marker that cannot be removed stops the run"
+[ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && ok "(ho11) the failed removal exits 2 and spawns no session" || bad "(ho11) rc=$RC, claude calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
 
 # (b) needs-work then approve: two rounds, findings reach the round-2 build prompt
 fixture b; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"

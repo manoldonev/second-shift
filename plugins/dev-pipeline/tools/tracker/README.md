@@ -44,7 +44,7 @@ verdict comment — is adapter-insensitive.
 | Operation | github | jira |
 | --- | --- | --- |
 | **entry** — the queue-label confirm | the queue label, or a claim this run can re-enter; neither stops the run (`not-queued`, exit 3), no prompting. A claimed label with no lane claim marker stops as `claimed-elsewhere` (exit 2) unless `--resume` is passed, which posts the missing marker | *not applicable* — no queue, no label; the operator supplies the key |
-| **claim** | two writes: the label swap plus a `lean-claimed` marker comment | *no tracker write* — operator-attested |
+| **claim** | two writes: the label swap plus a `lean-claimed` marker comment | *no tracker write* — operator-attested. A `/dev-pipeline:build` handoff holds the ticket with a file, `.claude/pipeline-state/run-<KEY>/handoff` in the main checkout: while it exists, a run stops as `claimed-elsewhere` (exit 2) unless `--resume` is passed, which removes it. It covers only the checkout that made the handoff, not another clone or machine |
 | **build model** | the ticket's `opus` / `sonnet` label | `--build-model` is required: there is no label to read |
 | **exit** | a PR carrying `Closes #<key>` + the record link, held as a draft for the operator to mark ready; a closing comment on the issue with the terminal and the cost | a PR, held as a draft the same way, carrying `Closes [<KEY>]` under a `### Jira Items` heading + the record link; nothing is written to the ticket |
 
