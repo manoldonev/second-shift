@@ -369,7 +369,9 @@ UPGRADE_RECIPE="$SCRATCH/recipe.md"
 cat > "$UPGRADE_RECIPE" <<EOF
 ## Upgrade recipe
 
-One PR per consumer repo: bump the settings \`ref\` AND \`.claude/second-shift.lock.json\` together to \`v$RELEASE_VERSION\`, then:
+**A repo that follows \`stable\` with auto-update** needs no upgrade PR. The plugins update in the background, and \`/reload-plugins\` applies them to a running session.
+
+**A repo pinned to a release** takes one PR: bump the settings \`ref\` AND \`.claude/second-shift.lock.json\` together to \`v$RELEASE_VERSION\`, then:
 
 \`\`\`bash
 claude plugin marketplace update second-shift

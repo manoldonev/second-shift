@@ -40,7 +40,12 @@ personal preference. Doctor notes what you opted out of, once.
 
 A repo that follows `stable` with auto-update, the onboard default, needs no upgrade PR: each
 engineer's plugins update in the background within minutes of a release, and `/reload-plugins`
-applies them to a running session. The rest of this section is for a pinned repo. Plugins install at user scope, so a pin holds per machine, not per repo: one machine has one copy of each plugin, and two repos pinned to different releases cannot both match it.
+applies them to a running session. In such a repo `/second-shift:doctor` says whether auto-update is
+on for second-shift on this machine and which file or environment variable decides it, and warns
+about each installed plugin that is older than the newest release, with the commands that update it.
+Neither changes its exit code.
+
+The rest of this section is for a pinned repo. Plugins install at user scope, so a pin holds per machine, not per repo: one machine has one copy of each plugin, and two repos pinned to different releases cannot both match it.
 
 One PR bumps the `ref` in `.claude/settings.json` **and** `.claude/second-shift.lock.json`
 together; doctor flags a PR that bumps only one. After it merges, each engineer runs

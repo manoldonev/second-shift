@@ -4,7 +4,7 @@
 # unshadowed, with a config the installed lane accepts?".
 # Exit code = number of FAILs; WARNs are informational. Every FAIL prints its remediation.
 # Env injection (selftest): DOCTOR_REPO_ROOT, DOCTOR_PLUGIN_LIST_FILE,
-# DOCTOR_MARKETPLACE_LIST_FILE, DOCTOR_USER_SETTINGS.
+# DOCTOR_MARKETPLACE_LIST_FILE, DOCTOR_USER_SETTINGS, DOCTOR_KNOWN_MARKETPLACES, DOCTOR_GH.
 set -uo pipefail
 
 # --- arg parsing ----------------------------------------------------------
@@ -28,7 +28,10 @@ ROOT="${DOCTOR_REPO_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}"
 LOCK="$ROOT/.claude/second-shift.lock.json"
 SETTINGS="$ROOT/.claude/settings.json"
 LOCAL_SETTINGS="$ROOT/.claude/settings.local.json"
-USER_SETTINGS="${DOCTOR_USER_SETTINGS:-$HOME/.claude/settings.json}"
+CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+USER_SETTINGS="${DOCTOR_USER_SETTINGS:-$CLAUDE_HOME/settings.json}"
+# Despite its name, CLAUDE_CODE_PLUGIN_CACHE_DIR is the plugins root, not the cache/ under it.
+KNOWN_MARKETPLACES="${DOCTOR_KNOWN_MARKETPLACES:-${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$CLAUDE_HOME/plugins}/known_marketplaces.json}"
 MKT="second-shift"
 FAILS=0
 ok()   { echo "[doctor] OK    $1"; }
@@ -226,8 +229,13 @@ fi
 # A release tag or a commit sha never moves, so auto-update cannot lift a repo off it.
 FROZEN_REF=0
 [[ "$SET_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ || "$SET_REF" =~ ^[0-9a-f]{40}$ ]] && FROZEN_REF=1
+# Wider than §4's FOLLOW: a repo on stable that never turned auto-update on still means to follow it.
+# Without auto-update, a repo on main updates by hand, and a repo with no ref already FAILs above.
+MOVING_REPO=0
 if [[ "$SETTINGS_OK" -eq 1 ]] && { [[ "$FROZEN_REF" -eq 1 ]] || { [[ "$SET_AUTO" != "true" ]] && jq -e '[.plugins[] | select(. != "latest")] | length > 0' "$LOCK" >/dev/null 2>&1; }; }; then
   warn "this repo is pinned to ${LOCK_REF:-a release}: teammates stay on it until someone opens an upgrade PR, and with user-scope installs it holds per machine, not per repo. Recommended: follow stable with auto-update — re-run /second-shift:onboard and choose it"
+elif [[ "$SETTINGS_OK" -eq 1 ]] && [[ "$SET_AUTO" == "true" || ( -n "$SET_REF" && "$SET_REF" != "main" ) ]]; then
+  MOVING_REPO=1
 fi
 LISTED="$([[ "$SETTINGS_OK" -eq 1 ]] && jq -r --arg m "@$MKT" '(.enabledPlugins // {}) | to_entries[] | select(.value == true and (.key | endswith($m))) | .key' "$SETTINGS" 2>/dev/null | paste -sd, - | sed 's/,/, /g')"
 if [[ -n "$LISTED" ]]; then
@@ -271,6 +279,7 @@ reinstall_fix() { # $1 plugin, $2 record scope
   [[ "$2" == "local" ]] && to="local"
   printf 'claude plugin uninstall %s@%s --scope %s && claude plugin install %s@%s --scope %s' "$1" "$MKT" "$2" "$1" "$MKT" "$to"
 }
+LATEST_ROWS=""
 for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
   want="$(jq -r --arg p "$p" '.plugins[$p]' "$LOCK")"
   entry="$(jq -c --arg id "$p@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD" <<< "$PLUGLIST")"
@@ -297,9 +306,13 @@ for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
   fi
   have="$(jq -r '.version' <<< "$entry")"
   scope="$(jq -r '.scope // ""' <<< "$entry")"
-  # "latest" = the canary form (the marketplace repo consuming itself, lockfile ref
-  # "main"): presence-only — any installed version is correct by definition.
-  if [[ "$want" == "latest" ]]; then ok "$p @ $have installed (lockfile tracks latest)"; continue; fi
+  # "latest" is presence-only, except in a repo that follows a moving ref: §4.2 grades those
+  # installs, because the fix depends on the registration §4 reads.
+  if [[ "$want" == "latest" ]]; then
+    if [[ "$MOVING_REPO" -eq 1 ]]; then LATEST_ROWS+="$p"$'\t'"$have"$'\t'"$scope"$'\n'
+    else ok "$p @ $have installed (lockfile tracks latest)"; fi
+    continue
+  fi
   # Both drift branches name the scope of the record they just graded. On a USER-scope record the
   # ahead branch has no project pin behind it for a reinstall to resolve against, so a reinstall
   # re-serves the same newer version — a no-op that reads as a fix.
@@ -390,6 +403,79 @@ elif [[ "$FOLLOW" -eq 1 ]]; then
   bad "this machine's marketplace registration is on ${mkt_ref:-the default branch}, but the repo follows ${SET_REF:-the default branch} — the plugins here will not follow it. Fix: claude plugin marketplace add $LOCK_REPO${SET_REF:+@$SET_REF} (in-place replace, no uninstalls), then turn on its auto-update (/plugin → Marketplaces → $MKT), then claude plugin marketplace update $MKT"
 elif [[ -n "$mkt_ref" ]]; then ok "marketplace registration carries a ref ($mkt_ref)"
 else warn "a ref-less registration of '$MKT' shadows the project pin ON THIS MACHINE (typical on the maintainer's machine). Teammates are protected by the project ref. To align: claude plugin marketplace remove $MKT && claude plugin marketplace add $LOCK_REPO — CAUTION: removing a marketplace from its last scope uninstalls ALL its plugins; reinstall right after"
+fi
+REG_MOVES=0
+[[ "$mkt_found" -eq 1 && ! "$mkt_ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ && ! "$mkt_ref" =~ ^[0-9a-f]{40}$ ]] && REG_MOVES=1
+
+# --- 4.1 is auto-update on for this marketplace on this machine? ---------------
+# Claude Code's order: the highest-precedence settings file with an entry decides whole, so its
+# missing autoUpdate hides a lower file's; only then known_marketplaces.json; then off. The user
+# settings come after the project ones, and a MOVING_REPO always has a project entry, so the user
+# file can never decide here and is not read.
+if [[ "$MOVING_REPO" -eq 1 && "$REG_MOVES" -eq 1 ]]; then
+  auto_env=""
+  if [[ "${FORCE_AUTOUPDATE_PLUGINS:-}" != "1" ]]; then
+    [[ "${DISABLE_UPDATES:-}" == "1" ]] && auto_env="DISABLE_UPDATES"
+    [[ "${DISABLE_AUTOUPDATER:-}" == "1" ]] && auto_env="${auto_env:+$auto_env, }DISABLE_AUTOUPDATER"
+    # Any non-empty value counts for this one, 0 and false included.
+    [[ -n "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-}" ]] && auto_env="${auto_env:+$auto_env, }CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
+  fi
+  auto=""; auto_from=""; auto_hidden=""; auto_why=""
+  for f in "$LOCAL_SETTINGS" "$SETTINGS"; do
+    [[ -f "$f" ]] || continue
+    auto_entry="$(jq -c --arg m "$MKT" '.extraKnownMarketplaces[$m] | objects' "$f" 2>/dev/null)"
+    [[ -n "$auto_entry" ]] || continue
+    auto_from="the project settings (.claude/settings.json)"
+    [[ "$f" == "$LOCAL_SETTINGS" ]] && auto_from="the local settings (.claude/settings.local.json)"
+    auto="$(jq -r '.autoUpdate | booleans' <<< "$auto_entry")"
+    break
+  done
+  if [[ -z "$auto" ]]; then
+    auto_hidden="; the entry in $auto_from does not set it"
+    auto_from="$KNOWN_MARKETPLACES"
+    if [[ ! -f "$KNOWN_MARKETPLACES" ]]; then auto_why="$KNOWN_MARKETPLACES does not exist"
+    else
+      auto="$(jq -r --arg m "$MKT" '(objects | .[$m] | objects) // null
+        | if . == null then "no-entry" elif has("autoUpdate") | not then "false"
+          elif (.autoUpdate | type) == "boolean" then .autoUpdate else "not-boolean" end' "$KNOWN_MARKETPLACES" 2>/dev/null)" || auto=""
+      case "$auto" in
+        true|false)  : ;;
+        no-entry)    auto_why="$KNOWN_MARKETPLACES has no $MKT entry" ;;
+        not-boolean) auto_why="autoUpdate of $MKT in $KNOWN_MARKETPLACES is not true or false" ;;
+        *)           auto_why="$KNOWN_MARKETPLACES is not valid JSON" ;;
+      esac
+    fi
+  fi
+  if [[ -n "$auto_env" ]]; then
+    warn "auto-update is off for every marketplace on this machine: $auto_env is set in the environment. Fix: unset it, or set FORCE_AUTOUPDATE_PLUGINS=1"
+  elif [[ -n "$auto_why" ]]; then
+    echo "[doctor] note  whether auto-update is on for the $MKT marketplace is unknown: $auto_why$auto_hidden"
+  elif [[ "$auto" == "true" ]]; then
+    ok "auto-update is on for the $MKT marketplace: $auto_from decides"
+  else
+    warn "auto-update is off for the $MKT marketplace on this machine: $auto_from decides$auto_hidden. Fix: /plugin → Marketplaces → $MKT → Enable auto-update; when that changes .claude/settings.json, commit it"
+  fi
+fi
+
+# --- 4.2 installed plugins against the newest release --------------------------
+if [[ -n "$LATEST_ROWS" ]]; then
+  newest=""
+  # shellcheck disable=SC2046 # plugin names are one word each, and each is its own argument
+  newest="$(PIN_RESOLVE_GH="${DOCTOR_GH:-gh}" bash "$DOCTOR_TOOLS/../../onboard/tools/pin-resolve.sh" \
+    "$LOCK_REPO" $(cut -f1 <<< "$LATEST_ROWS") 2>/dev/null)" || newest=""
+  [[ -n "$newest" ]] || echo "[doctor] note  the newest release could not be read, so no installed version is compared with it — check gh auth status and the network"
+  repoint=""
+  [[ "$REG_MOVES" -eq 1 ]] || repoint="claude plugin marketplace add $LOCK_REPO${SET_REF:+@$SET_REF} && "
+  while IFS=$'\t' read -r p have scope; do
+    [[ -n "$p" ]] || continue
+    want=""
+    [[ -z "$newest" ]] || want="$(jq -r --arg p "$p" '.plugins[$p]' <<< "$newest")"
+    if [[ -n "$want" ]] && semver_lt "$have" "$want"; then
+      if [[ "$scope" == "user" ]]; then fix="claude plugin update $p@$MKT"
+      else fix="$(reinstall_fix "$p" "$scope")"; fi
+      warn "$p: installed $have is older than $want, its version at the newest release ($(jq -r '.ref' <<< "$newest")). Fix: ${repoint}claude plugin marketplace update $MKT && $fix, then /reload-plugins. If this WARN comes back, auto-update does not reach this machine"
+    else ok "$p @ $have installed (lockfile tracks latest)"; fi
+  done <<< "$LATEST_ROWS"
 fi
 
 # --- 5. shadow scan: repo-local names colliding with plugin-shipped names ------
