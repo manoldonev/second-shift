@@ -195,7 +195,7 @@ Before writing any code, write the **translation plan** as a file: the completed
 (steps 3–4, all columns filled, **including the step-3b inter-block gap rows**), the
 resolved-component list (step 5), the **placement decision** from step 3b (which container each
 node mounts under, and at what level), the **per-node dimensions** from step 3b, the chosen analog
-(step 6), and the file list you will create/edit. This is the cheapest place to catch a wrong
+(step 6), the file list you will create/edit, and the **Decision Ledger** (below). This is the cheapest place to catch a wrong
 token row — one line to fix here vs. the same value spread across call-sites after the build.
 
 <!-- LOCKSTEP-BEGIN plan-table-columns -->
@@ -228,10 +228,36 @@ Whether a recorded value is the *design's* is the REVIEW session's call, which r
 screen at the head and compares it with its frame.
 <!-- LOCKSTEP-END plan-table-rule -->
 
+<!-- LOCKSTEP-BEGIN plan-decision-ledger -->
+**Decision Ledger.** The plan has a `## Decision Ledger` section with four columns:
+`ID | Decision | Resolution | Provenance`. Take its rows from every source that exists:
+
+- **A committed decision record** (a lane build has one): carry each row that the plan relies on,
+  except a `codebase-derived` row. Keep the row's id and provenance, write a short Resolution, and
+  drop the `Kind` cell. A `ticket-sourced` row keeps its URL. Name the record's path in the section.
+- **A spec**: each ambiguity that the user resolved is a `user-answered` row with the answer. Each
+  Open Question that the plan relies on is an unsettled choice: handle it as below first. While it
+  stays open, it is a `deferred` row.
+- **This session**: each choice that the user settles is a `user-answered` row, or a
+  `user-delegated` row when the user leaves the choice to you.
+
+When a record row and a spec item cover the same decision, the record's row wins. Number the rows
+that come from no record from `D-1`; beside a record, continue after its highest `D-n`.
+
+**A choice that no source and no code settles** is never left silent. With a decision record, write
+the choice into the record first, then carry that row into the plan. With no record, ask the user;
+when nobody answers, write a `deferred` row. Every `deferred` row names the owner and when the
+choice must be resolved. A choice that the code settles gets no row: the plan's own tables already
+give its reason.
+
+When there is no row to carry, the section holds this exact line:
+`No decisions to record. The code settles every choice.`
+<!-- LOCKSTEP-END plan-decision-ledger -->
+
 **Dispatch
 [`design-toolkit:figma-faithful-plan-reviewer`](../../agents/figma-faithful-plan-reviewer.md) on
-this artifact yourself**, before step 8, and act on its verdict: `block` → fix the table and
-re-emit; `fix-and-go` / `pass` → proceed. On the lane the build prompt asks for a subagent read of the plan before UI
+this artifact yourself**, before step 8, and act on its verdict: `block` → fix what each Blocker
+names and emit the plan again; `fix-and-go` / `pass` → proceed. On the lane the build prompt asks for a subagent read of the plan before UI
 code but names no agent — this one is the natural pick; nothing else runs it for you.
 `design-toolkit:figma-iterate` replaces it with a user checkpoint by design.
 
