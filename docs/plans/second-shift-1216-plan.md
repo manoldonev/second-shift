@@ -8,6 +8,7 @@ Every AC is exempt from a test in the decision record, so no task carries an AC 
 - [ ] 1.2 Bring the process steps, the depth table and the plan, record and OpenSpec sections in line with that order (plugins/review-toolkit/skills/review-lead/SKILL.md)
 - [ ] 1.3 Limit the frame comparison to the record's frames section, and finish it after the lead pass (plugins/review-toolkit/skills/review-lead/SKILL.md)
 - [ ] 1.4 State in the triage step that a recorded decision does not dismiss a finding about a name, a structure, a layout or a comment (plugins/review-toolkit/skills/review-lead/SKILL.md)
+- [ ] 1.5 Apply the security section to the plan files after the lead pass, when the lead pass owns security (plugins/review-toolkit/skills/review-lead/SKILL.md)
 
 ## 2. Lead-pass checklist
 

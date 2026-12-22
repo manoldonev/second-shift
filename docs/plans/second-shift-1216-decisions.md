@@ -33,6 +33,7 @@ Provenance legend: `user-answered` = the operator answered this question. `user-
 | D-17 | The lane review's first pass | It is already blind. run: `git show origin/main:plugins/dev-pipeline/skills/run/pass-1-review.md \| grep -cF 'in a copy of the head with no .git and no plans directory'` → 1 | codebase-derived | fact |
 | D-18 | The rows that proposal 4 describes | They are gone from the report. run: `git show origin/main:plugins/review-toolkit/skills/review-lead/SKILL.md \| grep -cF 'Lead pass ✅'` → 0 | codebase-derived | fact |
 | D-19 | Where the end read stands | #1565 has a review-lead read since 2026-12-22. run: `gh issue view 1565 --json body -q .body \| grep -cF 'The review-lead read'` → 1 | codebase-derived | fact |
+| D-20 | Who checks the held-back files for security | The session, after the lead pass and before the fan-out, on a round where the lead pass owns security. It applies the checklist's security section to the lines that the diff adds in the plan files. A dispatched `security-reviewer` covers them itself, because it reads the full diff. Added in build: the diff of the lead pass leaves these files out, so no step checked them for a committed secret. | user-delegated | intent |
 
 Options weighed:
 
@@ -50,6 +51,7 @@ Options weighed:
 - D-12: (a) add it to the end read — one measurement, and it adds runs; (b) a small test before the build — sooner, but a small test can miss the difference; (c) ship unmeasured. The operator chose (a): "Add it to #1565".
 - D-13: (a) exempt all — only the review checks the text; (b) a selftest that greps the two files — the repo forbids it and it proves nothing about a review. The agent chose (a) because the operator delegated wording-only skips.
 - D-14: (a) #1327 first — this build extends a settled sentence; (b) any order — the second build resolves a text conflict in the same sentence. The agent chose (a) because the receipt of #1327 is ready and smaller.
+- D-20: (a) one more step in the after-pass list — the files stay closed during the pass and are still checked; (b) let the lead pass read the plan files for security only — it opens the record before the pass is done, against AC-1; (c) dispatch `security-reviewer` on each PR that adds a plan file — a seat on almost every PR with a record, against the ticket's Out list. The build chose (a) because it restores the check and keeps the order.
 
 ## Open Regions
 

@@ -429,6 +429,9 @@ only when "The OpenSpec change" says so. Then:
 4. Go back over the lead-pass findings, and apply the checklist's "A recorded decision is not an excuse". A finding
    about a name, a structure, a layout or a comment that a decision prescribes stays, and now quotes the decision's
    words. Drop only what that rule says not to reopen.
+5. When the lead pass owns security, apply the checklist's security section to the lines that the diff adds in every
+   plan file, an OpenSpec change that does not count as the plan included. A live-looking secret in one is a finding,
+   as it is in source or config. A dispatched `security-reviewer` reads the full diff, so it covers these lines itself.
 
 ## Spawning Reviewers
 
