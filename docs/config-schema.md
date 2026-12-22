@@ -7,7 +7,7 @@ Required: `configVersion`, `tracker`, `commands`. Everything else is optional.
 | Group | What goes here | Who reads it |
 | --- | --- | --- |
 | `tracker` | `type`: `github` or `jira`; `writes` (default true for github, false otherwise — under `false` the sessions start without Atlassian write tools; on github the scheduler still swaps the claim labels and posts the claim marker and the closing comment); `branchPrefix` (the work branch is `<branchPrefix><key>`, a jira key lowercased); `keyPattern` (a key that does not match is refused); `labels` (github only: `queue`, `claimed`, `blockers` roles); `bot` (a bot identity for the lane's GitHub writes — the claim and closing comment, commits, the review's verdict comment and the run block on the PR; the build session opens the PR itself with plain `gh`) | `/dev-pipeline:run` (`run.sh`); `tools/branch-prefix.sh` for `branchPrefix`; `claim-issue.sh` for the labels; `gh-bot.sh` / `bot-commit.sh` for `bot` |
-| `commands` | The check truth table, a map keyed by an id. The scheduler uses the sole key, else the key equal to the main checkout's directory name (also from a linked worktree); the ids are not checked against anything. Per id: `lint`, `typecheck`, `test`, `format` (`null` = not available); `lanes` (SETUP-only steps, run first and fail-fast, each `cwd` a path under the worktree); `extraLanes` (additive checks, gated by `when` changed-file globs; `failureClass` is still required but changes nothing); `testRunners` (optional: `[{ "when": [<file globs>], "format"?: "exit" \| "cases" \| "vitest-json" \| "jest-json", "command": "…", "timeoutSeconds"?: <n> }]`, how the tagged tests are run on the fails-without-the-change check, below); `testSupport` (optional: `[<file globs>]`, helper files that check brings from the head, never runs); `allowUnverified` (declares a repo with no check at all) | `/dev-pipeline:run` runs every configured check after every build, plus the ticket record's `## Checks`, and every one blocks. Lane commands run with `SECOND_SHIFT_CONFIG` and the other seam vars scrubbed from their environment |
+| `commands` | The check truth table, a map keyed by an id. The scheduler uses the sole key, else the key equal to the main checkout's directory name (also from a linked worktree); the ids are not checked against anything. Per id: `lint`, `typecheck`, `test`, `format` (`null` = not available); `lanes` (SETUP-only steps, run first and fail-fast, each `cwd` a path under the worktree); `extraLanes` (additive checks, gated by `when` changed-file globs; `failureClass` is still required but changes nothing); `testRunners` (optional: `[{ "when": [<file globs>], "format"?: "exit" \| "cases" \| "vitest-json" \| "jest-json" \| "junit-xml", "command": "…", "timeoutSeconds"?: <n> }]`, how the tagged tests are run on the fails-without-the-change check, below); `testSupport` (optional: `[<file globs>]`, helper files that check brings from the head, never runs); `allowUnverified` (declares a repo with no check at all) | `/dev-pipeline:run` runs every configured check after every build, plus the ticket record's `## Checks`, and every one blocks. Lane commands run with `SECOND_SHIFT_CONFIG` and the other seam vars scrubbed from their environment |
 | `reviewers` | Registry deltas (`add`/`remove`); `webComponentGlobs` (the paths that route `a11y-reviewer` and the design-fidelity dimension; default the repo-wide `**/*.{tsx,jsx,vue,svelte,css,scss,less}`; `[]` declares no web-component surface); `tierMap` (retarget an abstract model tier); per-agent `modelOverrides` (`haiku` \| `sonnet` \| `opus` \| `fable`, or a tier name; Fable also ships as the `cross` tier — see [`model-tiering.md`](../plugins/review-toolkit/model-tiering.md)). The lane's review is one session and reads none of these keys: it dispatches only a design-fidelity reviewer, on a record with design frames, picked by `design.provider` | the ad hoc `/review-toolkit:review-lead`; `check-model-tiers.sh` and `check-reviewer-references.sh` |
 | `paths` | `plansDir` (default `docs/plans`: the committed intake record `<plansDir>/<repo>-<key>-decisions.md`, and the build's task plan beside it; the plan-mode plans directory is Claude Code's own `plansDirectory` setting, not this key); `runtimeData` (opt-in, no default: git pathspecs relative to the repo root where the app writes gitignored runtime data, e.g. `["apps/api/storage"]`. `git worktree remove` deletes ignored files, so when `git status --porcelain --ignored -- <paths>` shows anything, close-out keeps the worktree, prints the paths, and the run still ends `approved`) | `/dev-pipeline:run`; `/review-toolkit:shakedown` reads `plansDir` to find the record |
 | `design` | `provider`: `figma` \| `claude-design` — the design-fidelity axis. The provider picks the design-fidelity reviewer, in `/dev-pipeline:run`'s review and in the ad hoc `/review-toolkit:review-lead` alike: `claude-design` picks `design-faithful-reviewer`, and `figma` or no provider picks `figma-faithful-reviewer`; a handoff URL in the record does not change the pick. Key absent = no provider declared, not off: `/dev-pipeline:run` requires no design section in the record, and review-lead still routes `figma-faithful-reviewer` on a diff that matches `reviewers.webComponentGlobs`; `webComponentGlobs: []` or `reviewers.remove` turns it off. Optional `liveRender` `{ command, smokeCommand?, readyProbe?, servers?, storageState? }`: after every build the scheduler renders each `## Design frames` row of the record with `command` (`{route}`, `{state}`, `{out}`), then runs `smokeCommand` (`{route}`, `{mustShow}`, optional `{textScale}`), which must fail unless the route shows the row's must-show value; with `{textScale}` it runs at `1` and at `2` and must also fail when any text overflows or is clipped (without it, the run notes `scaled smoke: not configured`). `readyProbe` is curl-checked first. `servers[]` `{ name, start, port, readyUrl, envFile?, envTemplate? }`: on a ticket with frames the scheduler starts each server once per run, on its one fixed `port` (`{port}` in `start` and `readyUrl`; a port another process holds ends the run `env-not-ready`, and no other port is tried), each in its own process group, checks before the smoke and each review that the group holds the port, and stops it at every exit; a missing `envFile` is copied from `envTemplate` before the claim, else the run ends `env-not-ready`. `storageState`: the path of the Playwright storage-state file the harness keeps, absolute or relative to the main checkout (as `envFile`); when the review's headless browser is armed and the file exists, each review spawn passes it to that browser with `--storage-state`; a missing file logs one line per review spawn and the run goes on; doctor warns when it is missing. A provider repo's record carries frames rows or `Design: none — <reason>`. See [`live-render.md`](live-render.md) | `/dev-pipeline:run` (the route smoke); the build and review sessions (the review picks its design-fidelity reviewer by `provider`); the design-toolkit skills |
@@ -62,6 +62,7 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
 | `cases` | one per file | `{file}`, optional `{cases}` | the line `case<TAB><passed\|failed><TAB><id>` the test prints for its case at exit |
 | `vitest-json` | one per runner, over all its files | `{files}`, `{report}` | the test's row in the JSON report |
 | `jest-json` | one per runner, over all its files | `{files}`, `{report}` | the test's row in the JSON report |
+| `junit-xml` | one per runner, over all its classes | `{classes}` | the method's rows in the Surefire XML reports ([below](#junit-through-maven-junit-xml)) |
 
 - `{file}` becomes the file's repo-relative path, shell-quoted; `{files}` each file's realpath under
   the worktree, each shell-quoted; `{report}` a path the scheduler owns, deleted before the call and
@@ -89,8 +90,8 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
   message (it does not load), and, on vitest, a skipped row in a file that failed with an empty
   message and no failed row (a `beforeAll` failure; jest reports those rows `failed`). A `cases`
   file that prints no case line at all is red, naming `testSupport`.
-- **The head leg.** After the restore, at the head — one call per json runner, one per file for
-  `cases` — every pending test, and each selected test of a `{cases}` runner that failed on the
+- **The head leg.** After the restore, at the head — one call per json or `junit-xml` runner, one
+  per file for `cases` — every pending test, and each selected test of a `{cases}` runner that failed on the
   record commit's tree, must report `passed`; anything else is red. A selected test that passed
   there is already red and is not run again. A pending test that passes is labeled `file-level` in the run
   block.
@@ -99,7 +100,7 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
   head, beside the tagged files, and is never run. A matching file the head deleted is left as the
   record commit has it.
 - Each call is bounded by `timeoutSeconds` (default 600): one file for `exit` and `cases`, the
-  batch for a json format. The command leads its own process group, so the bound reaches every
+  batch for a json format or `junit-xml`. The command leads its own process group, so the bound reaches every
   process a test starts: past it the group gets TERM, then KILL 10 s later, and its tests are red
   ("did not finish"), never counted as failing — a runner that hangs on every tree would otherwise
   pass every proof. A clean exit kills whatever the group left running, so nothing it backgrounded
@@ -128,6 +129,43 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
 - The runners are read once, at launch, so a build cannot change them mid-run. The record commit's
   own package and runner config is what runs on that tree.
 - `/dev-pipeline:build` (the handoff path) does not run it: its review notes the check as not run.
+
+### JUnit through Maven: `junit-xml`
+
+```json
+{ "when": ["*/src/test/java/*.java", "src/test/java/*.java"], "format": "junit-xml", "timeoutSeconds": 900,
+  "command": "mvn -B clean test -Dtest={classes} -Dmaven.test.failure.ignore=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false" }
+```
+
+- **Selection.** `{classes}` becomes the fully qualified class names of the tagged files, joined by
+  commas, each once, as one shell-quoted word. The class comes from the path after
+  `src/test/java/`. A tagged file that is not a `.java` file under `src/test/java/` is red and is
+  not run: a Kotlin file name need not match its class, so keep Kotlin on `exit`.
+- **Flags.** config-lint requires each of the four `-D` words above, unquoted. One call covers every
+  module: `-Dmaven.test.failure.ignore=true` lets the modules after a failing one run, so failed
+  rows with exit 0 are judged by the rows. `-Dsurefire.skipAfterFailureCount` is refused with any
+  value, because it cuts the report. `clean` is not required. Without it, a class that the head
+  left in `target/` can make a tagged test pass on the record commit's tree, which is a red.
+- **Reports.** No Maven flag moves the Surefire reports, so `{report}` is refused. In the module of
+  each tagged file (the path before `src/test/java/`), the scheduler deletes
+  `target/surefire-reports/TEST-*.xml` before the call and copies those files to the run's state
+  (`fails-without-<attempt>-<leg>-<n>/<module>/`) after it. A POM that moves the directory is not
+  supported: the runner is red with "left no readable report".
+- **Naming a case.** `OrderTest.java::rejectsDuplicate`, or
+  ``OrderTest.java::`WhenPaid > refunds` `` for a method of a `@Nested` class, at any depth. A bare
+  method is looked up in the top-level class only. The case is the method name alone. All
+  invocations of a parameterized test, and all overloads, fold into one result: any failure or
+  error fails it, else any skip makes it skipped. A test that passed on a Surefire rerun is passed.
+- **Test code that does not compile.** One tagged test that calls new code stops the whole module
+  from compiling on the record commit's tree. The runner's tests that have no row are then pending,
+  and must pass at the head. This needs a non-zero exit inside the time bound, and a compiler error
+  that names a file the check applied: a tagged file or a `testSupport` file. The run log quotes
+  that error. A warning does not count. Without such an error, a call that leaves no report is one
+  red that names the runner.
+- **Limits.** Selecting a class runs its `@Nested` tests from Surefire 3.0.0-M6; an older version
+  leaves them out, and they are red as not run. A test behind a failing `@BeforeAll` is red as
+  "did not run", because Surefire reports that failure with no method name. Failsafe, Gradle and
+  reporters that write display names are not supported.
 
 ## Per-engineer override
 

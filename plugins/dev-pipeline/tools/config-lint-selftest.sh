@@ -119,6 +119,25 @@ expect_violation "$R" "commands.app.testRunners[6].command: {files} belongs to t
 expect_violation "$R" "commands.web.testSupport: a non-empty array of file globs"
 expect_violation "$R" "commands.api.testSupport: a non-empty array of file globs"
 expect_no_violation "$R" "commands.app.testRunners[3].command: format vitest-json requires"
+expect_violation "$R" "one of exit, cases, vitest-json, jest-json, junit-xml"
+for w in "-Dtest={classes}" "-Dmaven.test.failure.ignore=true" "-DfailIfNoTests=false" "-Dsurefire.failIfNoSpecifiedTests=false"; do
+  expect_violation "$R" "commands.app.testRunners[7].command: format junit-xml requires $w as its own unquoted word"
+  expect_no_violation "$R" "commands.app.testRunners[9].command: format junit-xml requires $w"
+done
+# a quoted word and a flag with another value do not count
+expect_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -Dtest={classes}"
+expect_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -Dmaven.test.failure.ignore=true"
+expect_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -DfailIfNoTests=false"
+expect_no_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -Dsurefire.failIfNoSpecifiedTests=false"
+expect_violation "$R" "commands.app.testRunners[9].command: -Dsurefire.skipAfterFailureCount is refused"
+for w in "{file}" "{files}" "{cases}"; do
+  expect_violation "$R" "commands.app.testRunners[9].command: format junit-xml selects tests by class, as {classes}; $w is refused"
+done
+expect_violation "$R" "commands.app.testRunners[9].command: {report} is refused under format junit-xml"
+for i in 10 11 12 13; do
+  expect_violation "$R" "commands.app.testRunners[$i].command: {classes} belongs to the junit-xml format"
+done
+expect_violation "$R" "commands.app.testRunners[14].command: required, a string"
 expect_no_violation "$R" "commands.app: unknown keys"
 
 # --- configVersion. The PRIOR version is the case a real consumer hits at the bump; it must be
