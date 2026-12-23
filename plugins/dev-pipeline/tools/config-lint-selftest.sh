@@ -80,7 +80,6 @@ expect_violation invalid-unknown-repo-and-tier.json "reviewers.modelOverrides.se
 expect_violation invalid-override-unknown-tier.json  "reviewers.modelOverrides.security-reviewer: must name a dispatch model"
 expect_violation invalid-bad-tiermap-value.json      "reviewers.tierMap.code: must be haiku|sonnet|opus|fable"
 expect_violation invalid-tracker-unknown-key.json   "tracker: unknown keys"
-expect_violation invalid-bot-app-unknown-key.json   "tracker.bot.app: unknown keys"
 expect_violation invalid-bad-design-provider.json   "design.provider must be figma|claude-design"
 expect_violation invalid-bad-liverender.json        "design.liveRender: unknown keys"
 expect_violation invalid-bad-liverender.json        "design.liveRender.command: required"
@@ -241,6 +240,16 @@ expect_no_violation invalid-removed-reviewers-default-empty.json "reviewers: unk
 expect_violation invalid-removed-pipelinestatedir.json "paths.pipelineStateDir was removed"
 expect_violation invalid-removed-pipelinestatedir.json "Delete the key (docs/migrations/v2-to-v3.md)"
 expect_no_violation invalid-removed-pipelinestatedir.json "paths: unknown keys"
+# tracker.bot: rejected by name whatever its value and tracker, with one violation and no generic one
+BOT_MSG="tracker.bot was removed — second-shift writes as your own gh and git login. Delete the block (docs/migrations/v2-to-v3.md)"
+for t in github jira; do
+  for v in null '{}' '{"enabled":false}' '{"enabled":true,"wrapperPath":"~/w.sh","app":{"appName":"acme"}}' '"x"'; do
+    jq --arg t "$t" --argjson v "$v" '.tracker = {type: $t, bot: $v}' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/bot.json"
+    bot_out=$("$LINT" "$TMPROOT/bot.json" 2>&1) && bot_rc=0 || bot_rc=$?
+    if [[ "$bot_rc" -eq 1 && "$(grep '✗' <<< "$bot_out")" == "  ✗ $BOT_MSG" ]]; then check "$t: tracker.bot = $v is rejected by name, once" 0
+    else check "$t: tracker.bot = $v is rejected by name, once (rc=$bot_rc, got: $(tr '\n' ' ' <<< "$bot_out"))" 1; fi
+  done
+done
 
 # --- the config-lint type-check gaps. One packed fixture, one assertion per mutant class it
 # must KILL.
@@ -251,7 +260,6 @@ expect_violation invalid-type-gaps.json             "implementDelegates was remo
 expect_violation invalid-type-gaps.json             "commands.host.lanes[0].cwd: must be string"
 expect_violation invalid-type-gaps.json             "commands.host.lanes[0].commands: must be array"
 expect_violation invalid-type-gaps.json             "commands.host.lanes[1].commands: at least one required"
-expect_violation invalid-type-gaps.json             "tracker.bot.enabled: must be boolean"
 expect_violation invalid-type-gaps.json             "reviewers.webComponentGlobs: must be array"
 
 # --- a non-object lanes[]/extraLanes[] entry must be a CLEAN violation. Without the entry-shape
@@ -267,7 +275,7 @@ expect_violation invalid-bad-lane-shape.json        "commands.host.extraLanes[0]
 # --- a non-object group is a named violation, and the rest of the config is still linted: each fixture
 # also carries an unknown top-level key that must still be reported.
 for g in tracker:tracker commands:commands commands-entry:commands.web tracker-labels:tracker.labels \
-    tracker-bot:tracker.bot tracker-bot-app:tracker.bot.app reviewers:reviewers \
+    reviewers:reviewers \
     reviewers-add-entry:'reviewers.add[0]' reviewers-modeloverrides:reviewers.modelOverrides \
     reviewers-tiermap:reviewers.tierMap paths:paths run:run design:design design-liverender:design.liveRender; do
   f="invalid-non-object-${g%%:*}.json"
@@ -472,17 +480,15 @@ lint_local() { # $1 = label, $2 = local file content, $3 = expected substring ("
   fi
 }
 lint_local "local branchPrefix override" '{"tracker":{"branchPrefix":"jdoe/"}}' ""
-lint_local "local file setting a team key" '{"tracker":{"branchPrefix":"jdoe/"},"run":{"maxRounds":9}}' "run.maxRounds: the per-engineer file may set tracker.branchPrefix and tracker.bot.app"
-lint_local "local file setting another tracker key" '{"tracker":{"type":"jira"}}' "tracker.type: the per-engineer file may set tracker.branchPrefix and tracker.bot.app"
+lint_local "local file setting a team key" '{"tracker":{"branchPrefix":"jdoe/"},"run":{"maxRounds":9}}' "run.maxRounds: the per-engineer file may set tracker.branchPrefix only"
+lint_local "local file setting another tracker key" '{"tracker":{"type":"jira"}}' "tracker.type: the per-engineer file may set tracker.branchPrefix only"
 lint_local "local empty branchPrefix" '{"tracker":{"branchPrefix":""}}' "tracker.branchPrefix: must be a non-empty string"
 lint_local "local non-JSON file" 'jdoe/' "not valid JSON"
-# #1059: the bot's GitHub App identity may sit here too, so a repo can commit its config without it.
-# Key names only, any value type, as the committed block is linted; every other key is still refused.
-lint_local "local app keys beside branchPrefix" '{"tracker":{"branchPrefix":"jdoe/","bot":{"app":{"clientId":"Iv1-test","appName":"acme-bot","privateKeyFilename":"acme-bot.pem","installationId":7}}}}' ""
-lint_local "local app keys alone" '{"tracker":{"bot":{"app":{"appName":"acme-bot"}}}}' ""
-lint_local "local file setting tracker.bot.enabled" '{"tracker":{"bot":{"enabled":true,"app":{"appName":"acme-bot"}}}}' "tracker.bot.enabled: the per-engineer file may set tracker.branchPrefix and tracker.bot.app"
-lint_local "local file setting tracker.bot.enabled to false" '{"tracker":{"bot":{"enabled":false}}}' "tracker.bot.enabled: the per-engineer file may set tracker.branchPrefix and tracker.bot.app"
-lint_local "local unknown app key" '{"tracker":{"bot":{"app":{"appName":"acme-bot","secret":"x"}}}}' "tracker.bot.app.secret: the per-engineer file may set tracker.branchPrefix and tracker.bot.app"
+for v in null '{}' '{"app":{}}' '{"app":{"clientId":"Iv1-test","appName":"acme-bot","privateKeyFilename":"acme-bot.pem","installationId":7}}'; do
+  lint_local "local tracker.bot = $v" "{\"tracker\":{\"branchPrefix\":\"jdoe/\",\"bot\":$v}}" "$BOT_MSG"
+  bot_out=$("$LINT" "$LC/second-shift.config.json" 2>&1) || true
+  check "local tracker.bot = $v is one violation" "$([[ "$(grep -c '✗' <<< "$bot_out")" -eq 1 ]] && echo 0 || echo 1)"
+done
 git -C "$LC" init -q && git -C "$LC" add second-shift.config.local.json
 lint_local "committed local file" '{"tracker":{"branchPrefix":"jdoe/"}}' "committed to git"
 

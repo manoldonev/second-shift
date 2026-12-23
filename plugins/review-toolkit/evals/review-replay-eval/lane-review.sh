@@ -25,7 +25,7 @@ STATE="$WORK/state"; SCRATCH="$WORK/scratch"; PLAIN_ROOT="$WORK/blind"; LOG_DIR=
 mkdir -p "$STATE" "$SCRATCH" "$PLAIN_ROOT" || exit 2
 WT="$(cd "$WT" && pwd -P)"; SCRATCH="$(cd "$SCRATCH" && pwd -P)"; PLAIN_ROOT="$(cd "$PLAIN_ROOT" && pwd -P)"
 MAIN_ROOT="$WT"; RECORD="$WT/$RECORD_REL"; BRANCH="$(git -C "$WT" branch --show-current)"
-TRACKER=github; TRACKER_WRITES=false; GH=gh; GH_READ=gh; BOT_OK=0; RENDER_CMD=""; DESIGN_PROVIDER=""; SERVERS=""
+TRACKER=github; TRACKER_WRITES=false; GH=gh; RENDER_CMD=""; DESIGN_PROVIDER=""; SERVERS=""
 CONFIG="$WT/.claude/second-shift.config.json"; CONFIG_JSON="$(cat "$CONFIG" 2>/dev/null)" || { CONFIG=""; CONFIG_JSON="{}"; }
 CLAUDE="${REPLAY_CLAUDE_SHIM:?REPLAY_CLAUDE_SHIM is not set}"
 REVIEW_TO="${REPLAY_REVIEW_TIMEOUT:-3600}"; REVIEW_BASH_MS="$(inner_ms "$REVIEW_TO" 120)"

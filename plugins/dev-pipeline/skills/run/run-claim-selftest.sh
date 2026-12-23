@@ -1,26 +1,26 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
-# run-claim-selftest.sh — run.sh scenario slice: labels and claims, the bot path, PR conventions,
-# signals, design-provider tickets, session bounds.
+# run-claim-selftest.sh — run.sh scenario slice: labels and claims, PR conventions, signals,
+# design-provider tickets, session bounds.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
 
-echo "[run-claim-selftest] labels and claims, the bot path, PR conventions, signals, design-provider tickets, session bounds"
+echo "[run-claim-selftest] labels and claims, PR conventions, signals, design-provider tickets, session bounds"
 
-# (t) round-five parity: configured label names are WRITTEN, not just read; the no-bot claim path;
+# (t) round-five parity: configured label names are WRITTEN, not just read; gh found on PATH;
 #     an unreadable tracker fails closed; every usage slug
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","labels":{"queue":"todo","claimed":"doing"}},"paths":{"plansDir":"docs/plans"}}' fixture t1
 printf 'todo\nopus\n' > "$FAKE_GH/labels"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(t1) run with configured label names"
 grep -qx doing "$FAKE_GH/labels" && ! grep -qx todo "$FAKE_GH/labels" && ok "(t1) the configured queue label was removed and the configured claimed label applied" || bad "(t1) labels after claim: $(tr '\n' ' ' < "$FAKE_GH/labels")"
 fixture t2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
-# no bot configured, RUN_GH unset: the plain-gh swap must be taken (the fake sits on PATH as `gh`)
+# RUN_GH unset, as in a consumer's shell: the fake sits on PATH as `gh`
 OUT="$( cd "$d/main" && PATH="$T/bin:$PATH" env -u RUN_GH bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
-expect approved "(t2) a consumer with no bot configured can run (plain gh claim swap)"
+expect approved "(t2) a run that finds gh on PATH"
 dis=$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/args-1.txt")
 [[ ",$dis," == *',Bash(gh pr comment *--edit-last*),'* && ",$dis," == *',Bash(gh pr comment *--delete-last*),'* ]] \
-  && ok "(t2) with no bot the build is denied gh pr comment --edit-last and --delete-last" || bad "(t2) build --disallowedTools: $dis"
+  && ok "(t2) the build is denied gh pr comment --edit-last and --delete-last" || bad "(t2) build --disallowedTools: $dis"
 fixture t3; : > "$FAKE_GH/state"; cat > "$T/bin/gh-dead" <<EOF
 #!/usr/bin/env bash
 if [ "\$1 \$2" = "issue view" ] && [[ "\$*" == *state* ]]; then exit 1; fi; exec "$T/bin/gh" "\$@"
@@ -30,8 +30,8 @@ fixture t4; OUT="$( cd "$d/main" && bash "$RUN" 2>&1 )"; grep -q '^terminal: usa
 OUT="$( cd "$d/main" && bash "$RUN" 42 --max-rounds 0 2>&1 )"; grep -q '^terminal: usage-max-rounds$' <<<"$OUT" && ok "(t4) usage-max-rounds slug" || bad "(t4) max-rounds slug absent"
 OUT="$( cd "$d/main" && bash "$RUN" 42 --review-model sonnet 2>&1 )"; grep -q '^terminal: usage-review-model-basis$' <<<"$OUT" && ok "(t4) usage-review-model-basis slug" || bad "(t4) review-model-basis slug absent"
 
-# (u) round-six parity: no blind body replace, a broken enabled bot refuses, staleness anchored at
-#     the branch point on re-entry, a dead review session, a failed marker post
+# (u) round-six parity: no blind body replace, staleness anchored at the branch point on re-entry,
+# a dead review session, a failed marker post
 fixture u1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 cat > "$T/bin/gh-nobody" <<EOF
 #!/usr/bin/env bash
@@ -39,9 +39,6 @@ if [ "\$1 \$2" = "api repos/o/r/pulls/7" ]; then exit 1; fi; exec "$T/bin/gh" "\
 EOF
 chmod +x "$T/bin/gh-nobody"; RUN_GH="$T/bin/gh-nobody" run_case "$d"; expect approved "(u1) run whose PR-body read fails"
 [ ! -f "$FAKE_GH/pr-body.md" ] && grep -q 'NOT written' <<<"$OUT" && ok "(u1) an unreadable PR body is never replaced blind" || bad "(u1) body was PATCHed over an unread body"
-FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","bot":{"enabled":true,"wrapperPath":"/nonexistent/gh-as-bot.sh"}},"paths":{"plansDir":"docs/plans"}}' fixture u2
-OUT="$( cd "$d/main" && PATH="$T/bin:$PATH" env -u RUN_GH -u GH_BOT bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
-expect env-bot "(u2) bot enabled but its wrapper missing is a refusal, never a silent write as the operator"
 fixture u3; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(u3) first run"
 ( cd "$d/main" && git fetch -q origin && git reset -q --hard origin/main && echo moved >> work.txt && git add work.txt && git commit -qm "base moves onto the branch's file" && git push -q origin main ) 2>/dev/null
 u3_head="$(git -C "$d/origin.git" rev-parse second-shift/42)"
@@ -75,17 +72,15 @@ EOF
 chmod +x "$T/bin/gh-nocomment"; RUN_GH="$T/bin/gh-nocomment" run_case "$d"; expect env-claim-failed "(u5) a claim marker that could not be posted is a refusal"
 [[ "$OUT" == *'[run] terminal: env-claim-failed — labels swapped but the claim marker could not be posted on #'*' (Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout) — re-entry would refuse'* ]] && [ "$RC" -eq 2 ] \
   && ok "(u5) the detail line names the first line of the failed comment's error output, exit 2" || bad "(u5) rc=$RC detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
-# (u5b) the bot path: claim-issue.sh's failed label add is named on the detail line
-FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","bot":{"enabled":true,"envVar":"FAKE_BOT","app":{"appName":"second-shift-bot"}}},"paths":{"plansDir":"docs/plans"}}' fixture u5b
-cat > "$T/bin/bot-noadd" <<EOF
+# (u5b) a failed label swap is named on the detail line. The error shape is GitHub's documented 403 for a token
+#       without the permission (https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api)
+fixture u5b; cat > "$T/bin/gh-noswap" <<EOF
 #!/usr/bin/env bash
-if [ "\$1 \$2 \$3" = "api -X POST" ] && [[ "\$4" == */labels ]]; then echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; fi; exec "$T/bin/gh" "\$@"
+if [ "\$1 \$2" = "issue edit" ]; then echo 'HTTP 403: Resource not accessible by personal access token' >&2; exit 1; fi; exec "$T/bin/gh" "\$@"
 EOF
-chmod +x "$T/bin/bot-noadd"
-OUT="$( cd "$d/main" && PATH="$T/bin:$PATH" FAKE_BOT="$T/bin/bot-noadd" env -u RUN_GH bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
-expect env-claim-failed "(u5b) a bot label add that fails is a refusal"
-[[ "$OUT" == *'[run] terminal: env-claim-failed — claim-issue.sh could not swap ready-for-dev -> in-progress on #'*' (HTTP 403: Resource not accessible by integration); the queue label is left in place'* ]] \
-  && ok "(u5b) the detail line names the bot write's error" || bad "(u5b) detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
+chmod +x "$T/bin/gh-noswap"; RUN_GH="$T/bin/gh-noswap" run_case "$d"; expect env-claim-failed "(u5b) a label swap that fails is a refusal"
+[[ "$OUT" == *'[run] terminal: env-claim-failed — could not swap ready-for-dev -> in-progress on #'*' (HTTP 403: Resource not accessible by personal access token); the queue label is left in place'* ]] \
+  && ok "(u5b) the detail line names the write's error" || bad "(u5b) detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
 # (u6) a --resume that finds the claimed label but no lane marker posts one; a later launch without --resume re-enters on it
 fixture u6; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 cat > "$T/bin/gh-keeps-comments" <<EOF
@@ -113,17 +108,12 @@ fixture u6f; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; RUN_GH="$T/bin/gh
 [[ "$OUT" == *'[run] terminal: env-claim-failed — --resume found no lane claim marker on #'*' and could not post one (Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout)'* ]] && [ ! -f "$FAKE_GH/calls" ] \
   && ok "(u6f) the detail names the comment's error and nothing was spawned" || bad "(u6f) detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
 
-# (v) round-seven parity: the working-bot path end to end, jira keys lowercased in the branch, the
-#     marker's author filter, must-show absent is red, every lane named before the first diff
-FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","bot":{"enabled":true,"envVar":"FAKE_BOT","app":{"appName":"second-shift-bot"}}},"paths":{"plansDir":"docs/plans"}}' fixture v1
-printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
-git -C "$d/main" config user.name t; git -C "$d/main" config user.email t@x   # the build's own commits; the record commit must carry the bot's identity instead
-OUT="$( cd "$d/main" && PATH="$T/bin:$PATH" FAKE_BOT="$T/bin/gh" env -u RUN_GH -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
-expect approved "(v1) a consumer WITH a bot: claim through claim-issue.sh, marker and body through the wrapper"
-grep -qx in-progress "$FAKE_GH/labels" && ! grep -qx ready-for-dev "$FAKE_GH/labels" && ok "(v1) claim-issue.sh swapped the labels through the bot" || bad "(v1) labels: $(tr '\n' ' ' < "$FAKE_GH/labels")"
-grep -q 'stage: lean-claimed' "$FAKE_GH/issue-comments" && ok "(v1) marker posted through the bot" || bad "(v1) no marker"
-# #985: the bot-commit call the prompt names, and the 'bash <helper>' form the scheduler itself uses, both match a granted prefix
-bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); bcall=$(grep -o "'[^']*/bot-commit\.sh -C [^']*'" "$FAKE_GH/prompt-1.txt" | tr -d "'" | sed 's/<[^>]*>/msg.txt/')
+# (v) round-seven parity: the build's gh grants, jira keys lowercased in the branch, the marker's
+#     author filter, must-show absent is red, every lane named before the first diff
+fixture v1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(v1) the build's gh grants"
+grep -qx in-progress "$FAKE_GH/labels" && ! grep -qx ready-for-dev "$FAKE_GH/labels" && ok "(v1) the labels are swapped" || bad "(v1) labels: $(tr '\n' ' ' < "$FAKE_GH/labels")"
+grep -q 'stage: lean-claimed' "$FAKE_GH/issue-comments" && ok "(v1) the claim marker is posted" || bad "(v1) no marker"
+bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1)
 granted() { # granted <command> [<allowlist>, default $bal]: a 'Bash(x)' rule matches exactly; each * in one matches any run
   # of characters, so 'Bash(x*)' matches by prefix and 'Bash(x * y *)' (#1048 D-3) by its words in order
   local r p s lit; IFS=, read -r -a r <<<"${2-$bal}"
@@ -136,14 +126,13 @@ granted() { # granted <command> [<allowlist>, default $bal]: a 'Bash(x)' rule ma
       *) [[ "$s" == *"$p" ]] && return 0; continue 2 ;;
     esac; done
   done; return 1; }
-[ -n "$bcall" ] && granted "$bcall" && granted "bash $bcall" && ok "(v1) the prompt's bot-commit call and its bash form are both granted" || bad "(v1) bot-commit call '${bcall:-none}' not granted, bare or through bash"
-w="$T/bin/gh"; dis=$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/args-1.txt")
-granted "$w pr comment 12 --body-file f.md" && ok "(v1) the build is granted the wrapper's reply, pr comment --body-file" || bad "(v1) wrapper reply not granted: $bal"
-miss=""; for c in "$w api -X DELETE x" "$w pr merge 12" "$w issue edit 3 --add-label x"; do granted "$c" && miss="$miss [$c]"; done
-[ -z "$miss" ] && ok "(v1) the build is granted no other wrapper subcommand" || bad "(v1) wrapper granted:$miss"
-miss=""; for r in gh "$w"; do for f in edit-last delete-last; do [[ ",$dis," == *",Bash($r pr comment *--$f*),"* ]] || miss="$miss [$r --$f]"; done; done
-[ -z "$miss" ] && ok "(v1) the build is denied pr comment --edit-last and --delete-last through plain gh and the wrapper" || bad "(v1) deny rules missing:$miss · $dis"
-[ "$(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)" = 'second-shift-bot[bot]' ] && ok "(v1) [E3] the record commit carries the bot's identity" || bad "(v1) [E3] record commit author: $(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)"
+dis=$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/args-1.txt")
+granted "gh pr comment 12 --body-file f.md" && ok "(v1) the build is granted its reply, gh pr comment --body-file" || bad "(v1) reply not granted: $bal"
+miss=""; for c in "gh api -X DELETE x" "gh pr merge 12" "gh issue edit 3 --add-label x"; do granted "$c" && miss="$miss [$c]"; done
+[ -z "$miss" ] && ok "(v1) the build is granted no gh api, merge or issue edit" || bad "(v1) granted:$miss"
+miss=""; for f in edit-last delete-last; do [[ ",$dis," == *",Bash(gh pr comment *--$f*),"* ]] || miss="$miss [--$f]"; done
+[ -z "$miss" ] && ok "(v1) the build is denied gh pr comment --edit-last and --delete-last" || bad "(v1) deny rules missing:$miss · $dis"
+[ "$(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)" = t ] && ok "(v1) [E3] the record commit carries the operator's git identity" || bad "(v1) [E3] record commit author: $(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)"
 # every command of a piped or chained check is granted (each is checked on its own), a later one by its own text only,
 # never one led by rm; the build may run its worktree's scripts, the review jq but not shasum
 fixture vg $'- printf x | xargs -0 echo -e a,b\n- true && cat /dev/null\n- true && rm -rf a,b'; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(vg) piped and chained checks"
@@ -172,9 +161,6 @@ git -C "$d/origin.git" rev-parse -q --verify refs/heads/jdoe/gh-42 >/dev/null &&
 fixture v3; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
 jq '. + [{body:"<!-- run_id: x -->\n<!-- stage: lean-claimed -->",user:{login:"stranger",type:"User"},created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"}]' "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"
 run_case "$d"; expect claimed-elsewhere "(v3) a marker posted by another account is not the lane's claim"
-fixture v4; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
-jq '. + [{body:"<!-- run_id: x -->\n<!-- stage: lean-claimed -->",user:{login:"some-app[bot]",type:"Bot"},created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"}]' "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"
-run_case "$d"; expect approved "(v4) a Bot-authored marker re-enters"
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"test {mustShow} = ok\"}}}" fixture v5 "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(v5) route smoke: render, non-empty image, must-show satisfied"
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture v6 "- true" $'\n## Design frames\n\n| RS | route | state | frame |\n| --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 |\n'

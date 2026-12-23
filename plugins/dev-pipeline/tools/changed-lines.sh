@@ -5,18 +5,17 @@
 # not gate.
 #
 # Usage:
-#   GH=<the gh the verdict is posted through> [GH_READ=<the gh that reads>] \
-#     changed-lines.sh [--repo <owner/name>] [--reviewed <40-hex sha>] -C <worktree> <pr> <head-sha> <out-file>
+#   [GH=<gh binary>] changed-lines.sh [--repo <owner/name>] [--reviewed <40-hex sha>] -C <worktree> <pr> <head-sha> <out-file>
 #
 # --reviewed names the last reviewed head, and no PR comment is read: run.sh passes the verdict its launch bound, else
 # the one an earlier launch's verdict.tsv holds, because the build can post a comment shaped like a verdict. A value
 # that is not a 40-hex sha is usage.
 #
-# Without --reviewed, the last reviewed head is line 2 of the latest lane verdict on the PR: a comment by a Bot or by the account $GH
+# Without --reviewed, the last reviewed head is line 2 of the latest lane verdict on the PR: a comment by the account $GH
 # writes as, never edited, whose line 1 is `verdict: approve` or `verdict: needs-work` and whose line 2 is
 # `reviewed: <40-hex sha>`. That is run.sh verdict()'s filter without its review window and without its match on the
 # current head: a verdict that a moved head voided still reviewed its own sha in full. A verdict whose line 3 is a
-# `reason:` line is skipped, because that review did not finish. The comments are read through $GH_READ (default $GH).
+# `reason:` line is skipped, because that review did not finish.
 #
 # A changed line is a line of the head within 3 lines of a hunk of `git diff -U0 <reviewed> <head>`, new side: the
 # join's proximity rule. The two-dot content diff survives a rebase, and it also marks the base's own edits as changed.
@@ -25,7 +24,7 @@
 # Exit: 0 a later review: the set is in <out-file>, and stdout is `reviewed: <sha>` · 3 a full review: no set, the
 # out file is removed, and stdout says why · 2 usage.
 set -uo pipefail
-GH="${GH:-gh}"; GH_READ="${GH_READ:-$GH}"
+GH="${GH:-gh}"
 usage() { echo "usage: changed-lines.sh [--repo <owner/name>] [--reviewed <40-hex sha>] -C <worktree> <pr> <head-sha> <out-file>" >&2; exit 2; }
 REPO="" WT="" REVIEWED="" HAS_REVIEWED=0
 while [ $# -gt 0 ]; do
@@ -47,15 +46,15 @@ if [ "$HAS_REVIEWED" -eq 1 ]; then
   sha="$REVIEWED"
 else
   if [ -z "$REPO" ]; then
-    REPO="$(cd "$WT" 2>/dev/null && "$GH_READ" repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)" || REPO=""
+    REPO="$(cd "$WT" 2>/dev/null && "$GH" repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null)" || REPO=""
     [ -n "$REPO" ] || full "the repo slug could not be read"
   fi
   me="$("$GH" api user --jq .login 2>/dev/null)" || me=""
-  raw="$("$GH_READ" api "repos/$REPO/issues/$PR/comments" --paginate 2>/dev/null)" || full "the comments of PR #$PR could not be read"
+  raw="$("$GH" api "repos/$REPO/issues/$PR/comments" --paginate 2>/dev/null)" || full "the comments of PR #$PR could not be read"
   # --paginate prints one array per page
   sha="$(printf '%s' "$raw" | jq -rs --arg me "$me" '
     [.[][] | select(.created_at == .updated_at)
-      | select((.user.type // "") == "Bot" or (($me != "") and ((.user.login // "") == $me)))
+      | select(($me != "") and ((.user.login // "") == $me))
       | ((.body // "") | split("\n") | map(sub("\r$"; ""))) as $l
       | select($l[0] | test("^verdict: (approve|needs-work)$"))
       | select(($l[1] // "") | test("^reviewed: [0-9a-f]{40}$"))

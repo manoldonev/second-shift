@@ -55,7 +55,7 @@ In Claude Code, turn on auto-update for it: `/plugin` → Marketplaces → secon
 /second-shift:onboard
 ```
 
-It detects your tracker and commands, asks its questions in one batch (the team's branch prefix and your own, creating the GitHub labels, an optional bot identity, design support if the repo has a UI, and a few optional extras), and shows you the whole config on one screen to accept or edit. Say yes to the labels, say yes to design support only if this repo renders a UI, and take the default on everything else. Then it writes:
+It detects your tracker and commands, asks its questions in one batch (the team's branch prefix and your own, creating the GitHub labels, design support if the repo has a UI, and a few optional extras), and shows you the whole config on one screen to accept or edit. Say yes to the labels, say yes to design support only if this repo renders a UI, and take the default on everything else. Then it writes:
 
 - `.claude/second-shift.config.json`: your tracker and commands
 - `.claude/settings.json` and `.claude/second-shift.lock.json`: the marketplace, following `stable` with auto-update, and the plugin list
@@ -148,7 +148,7 @@ An approve leaves the PR a draft; you mark it ready for review. What you give up
 | `terminal: not-queued` | No `ready-for-dev` label (GitHub) | `gh issue edit 42 --add-label ready-for-dev` |
 | `terminal: not-queued`, naming a blocker label such as `epic` | Someone marked the ticket not ready | Ask whoever added the label; don't just remove it |
 | `terminal: env-branch-prefix` | No branch prefix configured, and none to derive from the remote | Set `tracker.branchPrefix` in the config (onboard normally does) |
-| `terminal: env-config-local` | Your `.claude/second-shift.config.local.json` sets a key other than `tracker.branchPrefix` and the `tracker.bot.app` keys, is not valid JSON, or is committed | Keep only `tracker.branchPrefix` and `tracker.bot.app.*` in it, and keep it gitignored |
+| `terminal: env-config-local` | Your `.claude/second-shift.config.local.json` sets a key other than `tracker.branchPrefix`, is not valid JSON, or is committed | Keep only `tracker.branchPrefix` in it, and keep it gitignored |
 | `terminal: env-design-undeclared` | Design support is on and the record lists no screens | Run intake again so the record says `Design: none — <reason>`, or drop `design.provider` from a repo without a UI |
 | `terminal: env-shallow-history` | Your checkout is a shallow clone, so the run cannot find the record's commit in the history as pushed | `git fetch --unshallow origin`, then re-launch |
 | `terminal: checks-red-spent` | Your checks kept failing | Read the failing check's log under `.claude/pipeline-state/run-42/`. Usually a missing setup step (the install, or a monorepo's package build), a wrong command, every command still `null`, or a format check that also scans the committed record under `docs/plans/` |

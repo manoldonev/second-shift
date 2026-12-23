@@ -143,13 +143,11 @@ grep -qF "A \`user-answered\` or \`ticket-sourced\` row can say where or to what
   && ! grep -q 'LOCKSTEP-' "$FAKE_GH/prompt-2.txt" \
   && ok "[row-reach] the review prompt checks a where-the-rule-applies row against every caller" || bad "[row-reach] the reach clause is missing from the review prompt"
 
-# B10: a verdict binds only from a Bot or the account the scheduler writes with — on a public repo anyone can
+# B10: a verdict binds only from the account the scheduler writes with — on a public repo anyone can
 # comment, and a needs-work body is pasted into the next BUILD prompt. The fake gh posts the verdict as FAKE_VERDICT_AUTHOR
 fixture rauth; printf 'build-pr\nreview-approve\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_VERDICT_AUTHOR=stranger run_case "$d"
 expect review-unbound "[B10] a verdict posted by a stranger's account"
 [ ! -f "$FAKE_GH/prompt-4.txt" ] && ok "[B10] no BUILD spawned on a stranger's verdict" || bad "[B10] a stranger's verdict drove another round"
-fixture rauthb; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_VERDICT_AUTHOR='second-shift-bot[bot]' FAKE_VERDICT_AUTHOR_TYPE=Bot run_case "$d"
-expect approved "[B10] a verdict posted by a Bot account"
 
 # H13: a review that could not render stops the run as env-not-ready; it does not spend a round
 fixture rru; printf 'build-pr\nreview-render-unavailable\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"

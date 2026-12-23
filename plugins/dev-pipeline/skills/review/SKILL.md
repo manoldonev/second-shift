@@ -41,11 +41,10 @@ review.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
    sha, and you name it.
 
-   **Find the last reviewed head.** Use the `gh` that step 8 posts through: the path that
-   `gh-bot.sh --path` prints when its `--status` is `ok`, and plain `gh` otherwise.
+   **Find the last reviewed head.**
 
    ```bash
-   GH=<that gh> GH_READ=gh bash <this skill's base directory>/../../tools/changed-lines.sh -C "$(git rev-parse --show-toplevel)" <pr> <headRefOid> <your scratch dir>/changed-lines.txt
+   bash <this skill's base directory>/../../tools/changed-lines.sh -C "$(git rev-parse --show-toplevel)" <pr> <headRefOid> <your scratch dir>/changed-lines.txt
    ```
 
    ([the script](../../tools/changed-lines.sh)). Exit 0 prints `reviewed: <sha>`: the PR already
@@ -291,7 +290,7 @@ review.
    `git diff <sha> HEAD`. An empty file means that nothing changed. Then:
 
    <!-- LOCKSTEP-BEGIN review-later-round -->
-   In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the bot or the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
+   In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
    - Check each finding of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Raise again a finding that is neither fixed nor validly rebutted. It gates, on a changed or an unchanged line.
    - A finding that offered `accept the gap, or add <unit>`, in its `Fix:` line or in its text, is validly rebutted by a build reply that leaves that choice to the requester, with the choice in the PR body's `## Before you merge` section.
    - Do not raise again a finding that an earlier verdict accepted, unless the code it points at changed since that verdict. A verdict accepted a finding when it agreed with the build's rebuttal or turned the finding into a ticket edit.
@@ -305,8 +304,7 @@ review.
    - The join adds a blind finding that no dropped or decided line names only when its file:line is on a changed line, or when it names no file:line.
    <!-- LOCKSTEP-END review-later-round -->
 
-   **Post ONE PR comment.** Post it through [`gh-bot.sh`](../../tools/gh-bot.sh) when its
-   `--status` is `ok`, and through plain `gh` otherwise. Pass the body with `--body-file`. The body
+   **Post ONE PR comment** with `gh pr comment <pr> --body-file <body file>`. The body
    follows this grammar exactly. The review prompt of `run.sh` states the same grammar.
 
    Your `reviewed-by:` line is exactly `reviewed-by: second-shift review (v<release>)`. `<release>` is the content of `<this skill's base directory>/../../.claude-plugin/release`. When that file is absent, the line is `reviewed-by: second-shift review`.
@@ -400,23 +398,20 @@ review.
    The format matches the lane's own verdicts, but no scheduler reads this comment. A finished run
    has exited, and a re-launch builds before it reviews. The comment is for the human who decides
    the merge. Never edit it.
-   Whoever edits a posted verdict in place later re-checks it with `GH=<that gh> bash <this skill's base directory>/../../tools/post-review-status.sh --recheck <comment id> <pr> <sha> <record at the head> <record at FIRST> <the comment's URL>`, which posts the status the edited comment implies, or `error` when it breaks a rule.
+   Whoever edits a posted verdict in place later re-checks it with `bash <this skill's base directory>/../../tools/post-review-status.sh --recheck <comment id> <pr> <sha> <record at the head> <record at FIRST> <the comment's URL>`, which posts the status the edited comment implies, or `error` when it breaks a rule.
 
-   Then collapse the earlier verdicts and build replies of the PR as outdated. Use the same `gh`
-   that you posted through:
-   `GH=<that gh> bash <this skill's base directory>/../../tools/minimize-verdicts.sh <pr> <comment id>`
+   Then collapse the earlier verdicts and build replies of the PR as outdated:
+   `bash <this skill's base directory>/../../tools/minimize-verdicts.sh <pr> <comment id>`
    ([the script](../../tools/minimize-verdicts.sh)). The id is the number after `#issuecomment-`
    in the URL that your post printed. The script minimizes only lane-authored comments posted
    before yours whose first line is a `verdict:` line or exactly `build: reply`. It never
    minimizes a notice or a comment by anyone else. If it fails, say
-   so in your session output, not in a PR comment, and continue. Never retry it as yourself in
-   the place of the bot.
+   so in your session output, not in a PR comment, and continue.
 
    Then check `headRefOid` again. If it is no longer the sha on your `reviewed:` line, the head
    moved during your review. Post no status, and say so in a plain PR comment. Otherwise, post the
-   same verdict as a commit status on that sha. Use the same `gh` (the bot when `--status` is
-   `ok`). Never use a raw `gh api` call:
-   `GH=<that gh> bash <this skill's base directory>/../../tools/post-review-status.sh <pr> <sha> <body file> <record at the head> <record at FIRST> <your comment's URL>`
+   same verdict as a commit status on that sha. Never use a raw `gh api` call:
+   `bash <this skill's base directory>/../../tools/post-review-status.sh <pr> <sha> <body file> <record at the head> <record at FIRST> <your comment's URL>`
    ([the script](../../tools/post-review-status.sh)). The script runs the checker again on the
    body you posted. Under `second-shift/review` it posts `success` for approve and `failure` for
    needs-work. An approve with red plan coverage posts nothing. A consumer that requires
@@ -424,9 +419,7 @@ review.
    - Exit 1: the body breaks a rule, or the plan coverage of the approve is red. No status was
      posted. Say so in a plain PR comment that names the failed rules or the coverage lines that
      the script printed. Never put a `verdict:` line in that comment.
-   - Exit 3: the post failed. Say so in a plain PR comment. A 403 or 404 through the bot means
-     that its GitHub App does not have "Commit statuses: write". Never retry it as yourself in
-     the place of the bot.
+   - Exit 3: the post failed. Say so in a plain PR comment.
 
    Leave a draft PR a draft, approve included: the operator marks it ready for review.
 9. **Offer the frame findings as inline comments.** Do this last, after the verdict and its status.
@@ -495,7 +488,7 @@ review.
    bash "<the script that the search printed>" [--crops "<the folder that holds the crops>"] [--skip <ids>] --worktree "$(git rev-parse --show-toplevel)" <pr> <report file>
    ```
 
-   Never post it through `gh-bot.sh`, and never retry it. On a no, when the script fails, or when it
+   Never retry it. On a no, when the script fails, or when it
    says `nothing was added`, name the folder that holds the crops, if there is one. A no uploads
    nothing. Then stop.
 

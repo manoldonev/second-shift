@@ -110,5 +110,5 @@ for needs-work, linking the verdict comment. A commit pushed after the review ha
 require it, add `second-shift/review` to the default branch's required status checks (branch
 protection or a ruleset); it appears in the picker once a run has posted it. Onboard never writes
 protection rules, and `/second-shift:doctor` reports whether the default branch requires it.
-Whoever holds the posting identity (the bot, or your own `gh`) can post it, so treat it as a
-signal, not proof.
+The run posts it with your own `gh` login, and anyone with write access to the repo can post it
+too, so treat it as a signal, not proof.

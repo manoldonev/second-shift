@@ -52,16 +52,6 @@ for r in ticket-unreadable seat-unavailable frames-unlocatable; do
 done
 grep -qF 'no single design file for a bare node id, or a frame that cannot be opened' <<<"$OUT" && grep -qF "add the design file's link to the ticket or a comment, or fix the Figma access, then --resume" <<<"$OUT" \
   && ok "(er) frames-unlocatable: the stop message names both causes and sends the operator to the ticket's link or the access, then --resume" || bad "(er) frames-unlocatable message: $(grep 'frames-unlocatable' <<<"$OUT" | tail -n 1)"
-# through the bot when one is configured; a bot the App denies statuses is named, never retried as the operator
-printf '#!/usr/bin/env bash\nFAKE_GH_AS=bot exec %s "$@"\n' "$T/bin/gh" > "$T/bin/gh-asbot"; chmod +x "$T/bin/gh-asbot"
-cs_bot() { OUT="$( cd "$d/main" && PATH="$T/bin:$PATH" FAKE_BOT="$T/bin/gh-asbot" env -u RUN_GH bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"; }
-CS_BOT_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","bot":{"enabled":true,"envVar":"FAKE_BOT","app":{"appName":"second-shift-bot"}}},"paths":{"plansDir":"docs/plans"}}'
-FIXTURE_CONFIG="$CS_BOT_CONFIG" fixture cs7; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; cs_bot; expect approved "(cs7) a run with a bot"
-grep -q "^bot $(git -C "$d/origin.git" rev-parse second-shift/42) .*state=success" "$FAKE_GH/statuses" 2>/dev/null && ! grep -q '^operator ' "$FAKE_GH/statuses" && ok "(cs7) [D-5] the status is posted through the bot" || bad "(cs7) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
-FIXTURE_CONFIG="$CS_BOT_CONFIG" fixture cs8; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; echo 'gh: Resource not accessible by integration (HTTP 403)' > "$FAKE_GH/status-fail"; cs_bot
-expect approved "(cs8) a bot the App denies statuses"
-grep -q "^status: NOT posted .*(HTTP 403) — the bot's GitHub App needs the 'Commit statuses: write' permission$" "$FAKE_GH/pr-body.md" && ok "(cs8) [D-7] the run block names the missing App permission" || bad "(cs8) run block: $(grep status "$FAKE_GH/pr-body.md")"
-grep -q '(HTTP 422)$' "$T/cs5/gh/pr-body.md" 2>/dev/null && ! grep -q 'Commit statuses' "$T/cs5/gh/pr-body.md" && ok "(cs5) [D-7] no App hint without a bot or a 403/404" || bad "(cs5) [D-7] hint leaked: $(grep status "$T/cs5/gh/pr-body.md")"
 
 # (mv) #946: once a verdict binds, the PR's earlier lane verdicts are minimized as outdated — never a notice, never a stranger's
 mv_seed() { # a stranger's verdict-shaped comment and a lane notice, posted before the run
@@ -81,13 +71,6 @@ expect approved "(mv4) [D-7] a failed minimize leaves the terminal unchanged"
 grep -q "state=success" "$FAKE_GH/statuses" 2>/dev/null && ok "(mv4) [D-7] the commit status still posts" || bad "(mv4) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
 grep -q "^verdicts: earlier ones NOT all minimized — comment 1 NOT minimized — gh: Resource not accessible by integration (HTTP 403)" "$FAKE_GH/pr-body.md" \
   && ok "(mv4) [D-7] the failed minimize is one run-block line" || bad "(mv4) run block: $(grep verdicts "$FAKE_GH/pr-body.md")"
-FIXTURE_CONFIG="$CS_BOT_CONFIG" fixture mv5; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; cs_bot; expect approved "(mv5) a run with a bot"
-[ "$(cat "$FAKE_GH/minimized" 2>/dev/null)" = "bot N1" ] && ok "(mv5) [D-6] the minimize is written through the bot" || bad "(mv5) minimized: $(tr '\n' '|' < "$FAKE_GH/minimized" 2>/dev/null)"
-grep -qF "Its first line is exactly \`build: reply\`, alone on that line." "$FAKE_GH/prompt-3.txt" \
-  && grep -qxF "Here the bot wrapper's status is ok: post each reply with '$T/bin/gh-asbot pr comment <pr> --body-file <a file you wrote with Write>'." "$FAKE_GH/prompt-3.txt" \
-  && ! grep -qF "'gh pr comment" "$FAKE_GH/prompt-3.txt" && grep -qF "section. When the body has no such section, create it" "$FAKE_GH/prompt-3.txt" \
-  && ok "(mv5) with the bot on, the round-2 build posts each marked reply through the wrapper the scheduler resolved, and routes asks to '## Before you merge'" \
-  || bad "(mv5) reply rule: $(grep -n 'build: reply\|post each reply' "$FAKE_GH/prompt-3.txt" | cut -c1-200 | tr '\n' '|')"
 # (mv6) a lane build reply posted before the bound verdict is minimized with the earlier verdict
 fixture mv6; mv_seed
 jq '. + [{id:3,node_id:"N3",body:"build: reply\nB1 is fixed; N1 is wrong",user:{login:"tester",type:"User"},created_at:"2020-01-02T00:00:00Z",updated_at:"2020-01-02T00:00:00Z"}]' \

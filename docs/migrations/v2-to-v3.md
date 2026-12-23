@@ -173,6 +173,61 @@ reports it as a FAIL. Delete the key:
 If you had set it to another directory, move any run logs you want to keep into
 `.claude/pipeline-state`, and keep that directory in `.gitignore`.
 
+### Dead-key removal — `tracker.bot`
+
+The lane no longer has an identity of its own. Every claim, commit, comment, verdict and commit
+status is written through the `gh` and git login of whoever launches the run. A major release
+removed the key, and `configVersion` stays 3. config-lint rejects a config that carries
+`tracker.bot`, whatever its value, and `/second-shift:doctor` reports it as a FAIL. Delete the
+block in both files:
+
+```jsonc
+// .claude/second-shift.config.json, before
+"tracker": {
+  "type": "github",
+  "branchPrefix": "claude/acme-",
+  "bot": { "enabled": true, "envVar": "GH_BOT", "wrapperPath": "~/.config/acme/gh-as-bot.sh" }
+}
+// after
+"tracker": { "type": "github", "branchPrefix": "claude/acme-" }
+```
+
+```jsonc
+// .claude/second-shift.config.local.json, before
+{ "tracker": { "branchPrefix": "jdoe/", "bot": { "app": { "appName": "acme-dev-pipeline" } } } }
+// after
+{ "tracker": { "branchPrefix": "jdoe/" } }
+```
+
+`/dev-pipeline:run` does not wait for this. With the old block still in place it writes as the
+operator and says nothing about it.
+
+**Before you update,** let the runs in progress end. The lane recognizes only comments by the
+account `gh` is logged in as, so it does not see a claim or a verdict that the bot posted:
+
+- A plain launch on such a ticket ends `claimed-elsewhere`. Launch it with `--resume`, which posts
+  a new claim marker and goes on. The bot's old verdicts stay expanded on the PR.
+- The same holds between two engineers: the second one needs `--resume` to take over a run.
+- `gh` must be logged in as a user, not as an App. An App's token cannot read `gh api user`, and
+  then no comment counts.
+
+**What else changes:**
+
+- The type-check hook now runs on the build's commits, because they are plain `git commit` calls.
+  A commit whose type-check fails is denied.
+- The slug `env-bot` is gone. Remove it from a wrapper that reads the `terminal:` line.
+
+**Delete by hand,** on each machine that had the bot:
+
+- the wrapper script (`gh-as-bot.sh`, at `wrapperPath` or in `~/.config/<repo>/`) and the App's
+  private key beside it
+- the exported wrapper variable (`GH_BOT`, or the name in `envVar`), for example in the `env` block
+  of `.claude/settings.local.json`
+- the cache files `second-shift-bot-user-id` and `second-shift-bot-user-name` in the main
+  checkout's `.git` directory
+
+Uninstall the GitHub App only when nothing else uses it.
+
 ## Part 2 — outside the config
 
 - **Delete the merge-boundary CI job.** It checked the committed verdict record, which the lane

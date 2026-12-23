@@ -150,7 +150,7 @@ any other case the npm test stays. A config whose checks run no Maven or Gradle 
 repo that tracks a build file gets a warning from the grill, in onboard and in doctor; when a check
 runs `make` or a script instead, the grill reports it as not evaluated.
 
-## GitHub: labels and an optional bot
+## GitHub: labels
 
 Onboard offers to create the labels. If you skipped that, create them now:
 
@@ -171,19 +171,10 @@ done
 The queue, claimed and blocker labels can be renamed under `tracker.labels`; `opus` and `sonnet`
 are fixed names.
 
-**Optional bot identity.** By default the run's claim, commits and PR are written as your own
-`gh` identity. To have a GitHub App write them instead, create an App with issues, contents and
-commit statuses write access, then:
+The run writes its claim, commits, comments and PR as you, through your own `gh` and git login.
+Log `gh` in as a user, not as a GitHub App: the run reads the login to recognize its own comments.
 
-1. Put the App's details under `tracker.bot.app`: `clientId` (required; or pass `--client-id`),
-   plus `appName` and `privateKeyFilename`, whose defaults are placeholders.
-2. Run the dev-pipeline plugin's `tools/install-gh-bot.sh <path-to-private-key>`. Find the plugin
-   root with `claude plugin list --json` (`installPath`).
-3. Set `tracker.bot.enabled: true`.
-
-Once enabled, a broken bot stops the run (`env-bot`) rather than writing as you.
-
-On JIRA none of this applies: intake and the run's sessions read tickets through the Atlassian
+On JIRA there are no labels: intake and the run's sessions read tickets through the Atlassian
 MCP, and since there is no sizing label `/dev-pipeline:run` sizes the ticket itself and notes that
 the choice was its own (`--build-model` overrides). See
 [the JIRA tracker README](../plugins/dev-pipeline/tools/tracker/jira/README.md).

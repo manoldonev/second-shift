@@ -3,12 +3,7 @@
   "configVersion": 3,
   "tracker": {
     "type": "github",
-    "branchPrefix": "claude/second-shift-",
-    "bot": {
-      "enabled": true,
-      "envVar": "GH_BOT",
-      "wrapperPath": "~/.config/second-shift/gh-as-bot.sh"
-    }
+    "branchPrefix": "claude/second-shift-"
   },
   "commands": {
     "second-shift": {
