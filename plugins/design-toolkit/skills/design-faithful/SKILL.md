@@ -7,8 +7,7 @@ You implement a screen/component in the repo's FE app that is **visually faithfu
 Claude Design handoff, then commit it. You read the handoff via `DesignSync` + the contract lib
 (same read path as [`design-faithful-spec`](../design-faithful-spec/SKILL.md)), prefer a
 `design-faithful-spec` artifact as your primary input when one exists, implement onto the
-repo's **real** stack, self-verify against the bundled screenshot, and commit via bot
-identity.
+repo's **real** stack, self-verify against the bundled screenshot, and commit.
 
 **Load the repo's design-system reference from `.claude/second-shift/design-tokens/*.md`** —
 it declares the FE app dir, the primitives package and its component inventory, the global
@@ -167,36 +166,22 @@ silently pass.
 
 ## Output contract
 
-Commit the change through dev-pipeline's `bot-commit.sh`, which owns the bot's git identity
-(config `tracker.bot`) and commits as the repo default when no bot is configured. Toolkits never
-hard-path into dev-pipeline's layout: resolve one install record (the project-scope record of this
-worktree, else the one of the main checkout, else the newest user- or local-scope one), then find the
-helper by name under its install path:
+Commit the change with plain `git commit`, run from inside the repo or worktree. Do not use `git -C`:
+the commit hooks do not match that form, and they judge the checkout of the current directory.
 
 ```bash
-ROOT=$(git -C "<repo or worktree>" rev-parse --show-toplevel)
-MAIN_ROOT=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)/.." && pwd)
-DEV_PIPELINE_ROOT=$(claude plugin list --json | jq -r --arg id dev-pipeline@second-shift \
-    --arg root "$ROOT" --arg main "$MAIN_ROOT" \
-    '[.[] | select(.id==$id)] as $records
-     | def newest(f): $records | map(select(f)) | sort_by(.lastUpdated // "") | last;
-       (newest(.scope=="project" and .projectPath==$root)
-        // newest(.scope=="project" and .projectPath==$main)
-        // newest(.scope=="user" or .scope=="local"))
-     | .installPath // empty')
-BOT_COMMIT_SH=$(find "$DEV_PIPELINE_ROOT" -name bot-commit.sh | head -1)
-bash "$BOT_COMMIT_SH" -C "<repo or worktree>" \
-    -m "feat(<fe-scope>): <screen> — faithful implementation of Claude Design handoff"
+git commit -m "feat(<fe-scope>): <screen> — faithful implementation of Claude Design handoff"
 ```
 
-When dev-pipeline is not installed (no install path, or no `bot-commit.sh` under it), make a plain
-`git commit` with the same message.
+When a hook denies the commit (a red type-check, for example), fix what it names in your own change
+and commit again. When the fault is not in your change, leave the change uncommitted and return
+`"committed": false` with the reason in `summary`.
 
 Then return:
 
 ```
-{ "summary": "<one-line: screen, analog mirrored, self-verify result>",
-  "committed": true,
+{ "summary": "<one-line: screen, analog mirrored, self-verify result; the reason when not committed>",
+  "committed": <true | false>,
   "changedFiles": ["<fe-app>/src/..."] }
 ```
 

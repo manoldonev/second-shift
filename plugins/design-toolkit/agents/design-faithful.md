@@ -1,6 +1,6 @@
 ---
 name: design-faithful
-description: 'Implements a screen/component in the repo''s FE app with high visual fidelity to a Claude Design handoff (mirror analog, reuse the repo''s primitives, live-render self-verify) and commits via bot identity. Dispatched by a session''s choice under the outcome-gated lane; not a review-lead specialist.'
+description: 'Implements a screen/component in the repo''s FE app with high visual fidelity to a Claude Design handoff (mirror analog, reuse the repo''s primitives, live-render self-verify) and commits. Dispatched by a session''s choice under the outcome-gated lane; not a review-lead specialist.'
 tools: '*'
 model: sonnet
 effort: high
@@ -29,9 +29,10 @@ re-implement or paraphrase it here; if this wrapper and the skill disagree, the 
 The dispatch prompt supplies `projectId` (open the handoff **by id**) and `screen`;
 a `design-faithful-spec` artifact, when present, is your authoritative input. Implement the
 screen in the repo's FE app, run the self-verify checklist (record the result in the commit +
-PR), **commit through dev-pipeline's `bot-commit.sh`**, located and called as the skill's
-output contract shows (a plain `git commit` when dev-pipeline is not installed), and return the skill's output contract: `{ summary, committed: true, changedFiles }`
-on success, or `{ summary, failClosed: { reason } }` (four-member `FAIL_CLOSED` enum) if the
+PR), **commit with plain `git commit`** from inside the repo or worktree, as the skill's output
+contract shows, and return that contract: `{ summary, committed: true, changedFiles }` on success,
+`committed: false` with the reason in `summary` when a hook denies the commit for a fault outside
+your change, or `{ summary, failClosed: { reason } }` (four-member `FAIL_CLOSED` enum) if the
 source is unreachable / over a DesignSync limit.
 
 This is a sonnet session that self-judges visual fidelity and then commits, so the self-verify

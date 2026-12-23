@@ -28,7 +28,7 @@ pipeline; the scheduler's own tracker-sensitive operations follow it.
 | --- | --- | --- |
 | **pickup** — select the next unit of work | queue query (`gh issue list --label ready-for-dev`) then the claim (one `gh issue edit`, label swap `ready-for-dev`→`in-progress`) | operator supplies the JIRA key; no queue, no claim |
 | **fetch-ticket** — load body + comments | `gh api repos/{o}/{r}/issues/$KEY` (+ `/comments`) | `getJiraIssue` (+ remote links → `getConfluencePage`), under whichever Atlassian namespace the session exposes — see the note below |
-| **set-status** — advance the tracker’s own status | label swaps via `bash "${CLAUDE_PLUGIN_ROOT}/tools/gh-bot.sh"` | *no-op* — operator moves the ticket manually |
+| **set-status** — advance the tracker’s own status | label swaps via `gh issue edit` | *no-op* — operator moves the ticket manually |
 | **create-sub-tickets** — decomposition into `sub-issues` | auto-create ≤5 sub-issues with `ready-for-dev`; parent → `epic` | present ≤5 sub-ticket specs to the operator; no JIRA writes |
 | **close-out** — release the work item | the pipeline removes nothing — the optional `second-shift-unclaim` workflow releases the claimed and queue labels when the issue closes | *no-op* |
 | **branch name** — the work branch | `<branchPrefix><key>` (`claude/acme-42`) | `<branchPrefix><key>` (`jdoe/gh-540`) |
@@ -71,10 +71,3 @@ The **draft-PR** hold is adapter-independent: on either adapter only the operato
 - `tracker.branchPrefix` — the branch namespace prepended to the key (`claude/acme-`
   github, a per-user `jdoe/` jira). Consumed by the scheduler's branch derivation
   ([`../branch-prefix.sh`](../branch-prefix.sh)).
-
-## Why the github tools live in `../`, not `github/`
-
-`claim-issue.sh`, `install-gh-bot.sh`, and `claim-selftest.sh` are the github
-adapter’s implementation and stay at `../` (the tools root) because
-`claim-selftest.sh` pins their paths. `github/README.md` points at them; this directory is
-the adapter *contract*, not a second copy of the scripts.

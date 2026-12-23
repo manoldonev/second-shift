@@ -39,11 +39,11 @@ o_ids="$(git -C "$d/origin.git" log --format='%an <%ae> / %cn <%ce>' main..mine/
 grep -q '^verdict: approve$' "$FAKE_GH/pr-comment-bodies" 2>/dev/null && ok "(o1) the scheduler posts the verdict through gh" || bad "(o1) no verdict among the PR comments"
 ! grep -qi 'tracker\.bot' <<<"$OUT" && ok "(o1) the run says nothing about the old block" || bad "(o1) $(grep -i 'tracker\.bot' <<<"$OUT" | head -n 2 | tr '\n' '|')"
 
-grep -qF "\`gh pr comment <pr> --body-file <a file you wrote with Write>\`" "$FAKE_GH/prompt-3.txt" && ! grep -qiE 'wrapper|bot-commit' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-3.txt" \
-  && ok "(o1) the round-2 build is told to reply with gh pr comment, and no build prompt names a wrapper" || bad "(o1) reply rule: $(grep -n 'pr comment\|wrapper\|bot-commit' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-3.txt" | cut -c1-200 | tr '\n' '|')"
+grep -qF "\`gh pr comment <pr> --body-file <a file you wrote with Write>\`" "$FAKE_GH/prompt-3.txt" && ! grep -qi 'wrapper' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-3.txt" \
+  && ok "(o1) the round-2 build is told to reply with gh pr comment, and no build prompt names a wrapper" || bad "(o1) reply rule: $(grep -n 'pr comment\|wrapper' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-3.txt" | cut -c1-200 | tr '\n' '|')"
 o_miss=""; for n in 1 3; do case ",$(allowed "$FAKE_GH/args-$n.txt")," in *',Bash(gh pr comment*),'*) ;; *) o_miss="$o_miss [build $n: no gh pr comment]" ;; esac; done
 for n in 1 2 3 4; do
-  ! grep -qE 'gh-wrapper|bot-commit' "$FAKE_GH/args-$n.txt" || o_miss="$o_miss [session $n: a wrapper rule]"
+  ! grep -q 'gh-wrapper'"$FAKE_GH/args-$n.txt" || o_miss="$o_miss [session $n: a wrapper rule]"
   for f in edit-last delete-last; do case ",$(denied "$FAKE_GH/args-$n.txt")," in *",Bash(gh pr comment *--$f*),"*) ;; *) o_miss="$o_miss [session $n: --$f not denied]" ;; esac; done
 done
 [ -z "$o_miss" ] && ok "(o1) both builds are granted gh pr comment, no session has a wrapper rule, and every session is denied --edit-last and --delete-last" || bad "(o1) tool rules:$o_miss"

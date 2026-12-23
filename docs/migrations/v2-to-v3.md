@@ -215,6 +215,14 @@ account `gh` is logged in as, so it does not see a claim or a verdict that the b
 
 - The type-check hook now runs on the build's commits, because they are plain `git commit` calls.
   A commit whose type-check fails is denied.
+- dev-pipeline no longer ships `gh-bot.sh`, `bot-commit.sh`, `install-gh-bot.sh` and
+  `claim-issue.sh`. When a script or a permission rule of yours calls one, use plain `gh` instead,
+  or plain `git commit` for `bot-commit.sh`.
+- `/intake-toolkit:intake` writes to the tracker, and `design-toolkit:design-faithful` commits, as
+  the operator.
+- The commit hooks now see the commits of `design-faithful`. In a repo that configures a type-check,
+  a red type-check denies the commit. The type-check judges the checkout of the session's current
+  directory, as it does for every commit.
 - The slug `env-bot` is gone. Remove it from a wrapper that reads the `terminal:` line.
 
 **Delete by hand,** on each machine that had the bot:

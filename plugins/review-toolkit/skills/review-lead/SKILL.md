@@ -740,7 +740,7 @@ The post keeps the hidden machine line as its last line, with no finding's path 
 `<scratch dir>/report.md` and the terminal keep everything. Give
 everything it printed, as it printed it. On exit 0, the review is posted; its output names the review, the inline
 comments, and a PR that has moved on past the reviewed head. On any other exit, say `The report was not posted:` and the reason the script
-printed. When it names comments that were added before the failure, give them too. Never run it again, and never post the report another way: not through `gh-bot.sh`, not as an issue
+printed. When it names comments that were added before the failure, give them too. Never run it again, and never post the report another way: not as an issue
 comment, not under another account. With `--crops`, each picture that was not uploaded leaves its reason in the finding, and the output counts both kinds. The script adds to
 a pending review that already exists: the inline findings as new comments, and the rest of the report below the review's own text. Only the reviewer submits or
 deletes it, in the GitHub UI.

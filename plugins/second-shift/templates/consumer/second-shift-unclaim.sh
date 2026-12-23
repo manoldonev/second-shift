@@ -3,7 +3,7 @@
 # closes. Committed into a consumer repo by /second-shift:onboard, and run by this
 # repo's own `issues: [closed]` workflow straight out of the marketplace checkout.
 #
-# THE GAP THIS FILLS. The claimed label is added at claim (claim-issue.sh) and was
+# THE GAP THIS FILLS. The claimed label is added at claim (run.sh) and was
 # removed by nothing. The lane's step-9 prose said the session drops it, and no session can
 # reliably be there to: the label goes stale when the ITEM CLOSES, and nothing guarantees a
 # lane session is running at that moment — the pr's closing reference can close the item long

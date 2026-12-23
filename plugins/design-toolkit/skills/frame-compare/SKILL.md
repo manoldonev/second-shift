@@ -516,7 +516,7 @@ Only an explicit choice posts, and only to that place. `Do not post`, or a dialo
 bash "<the script>" --crops "<the scratchpad>" [--skip <ids>] --repo <owner>/<repo> --worktree "<checkout>" <PR number> "<report file>"
 ```
 
-Never run it through `gh-bot.sh`, never run it again after a failure, and never submit or delete a review: only the operator does that, in the GitHub UI. Give everything the script printed, as it printed it. A picture that could not be uploaded leaves its reason in the comment, and the post goes on. Then give the chat list. Add to it each finding that the script printed as not added, and after a non-zero exit every finding of the report. The counts and the Differences table stay in the chat.
+Never run it again after a failure, and never submit or delete a review: only the operator does that, in the GitHub UI. Give everything the script printed, as it printed it. A picture that could not be uploaded leaves its reason in the comment, and the post goes on. Then give the chat list. Add to it each finding that the script printed as not added, and after a non-zero exit every finding of the report. The counts and the Differences table stay in the chat.
 
 **The comment.** This is the PR comment, after that choice. Line 1 is exactly `compared-by: second-shift frame-compare (v<release>)`. `<release>` is the content of `<this skill's base directory>/../../.claude-plugin/release`. When that file is absent, the line is `compared-by: second-shift frame-compare`.
 
@@ -547,7 +547,7 @@ Rows: <the Differences rows this pair backs, by property>
 
 **The size check.** Before any upload, measure each part's body. When one is longer than 65,536 characters, GitHub's limit for a comment, post nothing and report it as an attach failure.
 
-**Posting the comment.** Write each part's body to a file in the scratchpad. Run gh from the scratchpad directory, under the operator's own `gh` login, never through `gh-bot.sh` or a bot token: `gh pr comment <PR URL from the preflight's step 1> --body-file <file> --attach './<file name>' …`, one `--attach` for each file of the part, with no `#` part. gh rewrites each `![…](./<file name>)` reference to the uploaded file. Post the parts in order. After the last one, give the URL of each comment posted.
+**Posting the comment.** Write each part's body to a file in the scratchpad. Run gh from the scratchpad directory, under the operator's own `gh` login: `gh pr comment <PR URL from the preflight's step 1> --body-file <file> --attach './<file name>' …`, one `--attach` for each file of the part, with no `#` part. gh rewrites each `![…](./<file name>)` reference to the uploaded file. Post the parts in order. After the last one, give the URL of each comment posted.
 
 **An attach failure of the comment.** A `gh` without `--attach` (older than 2.99), no push access, a failed upload and the size check each stop the posting: post no further part. When gh exits non-zero after it printed a comment URL, it posted that part with only some crops uploaded: delete that comment by its URL (`gh api -X DELETE repos/<owner>/<repo>/issues/comments/<id>`, the id from `#issuecomment-<id>`) before you stop. Then say, after the report, the error's first line, the `gh --version` line, the URL of each part posted, and the scratchpad path of each crop file.
 
