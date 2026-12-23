@@ -73,6 +73,8 @@ def parse_arm(path: Path) -> dict:
             k, v = line.split(":", 1)
             arm[k.strip()] = v.strip()
     arm.setdefault("spawn", "claude")
+    if arm.get("plain-review", "off") != "off":
+        sys.exit(f"[bench] arm {arm['name']}: plain-review: {arm['plain-review']} is not supported; the only value is off")
     return arm
 
 
@@ -214,6 +216,9 @@ async def review_once(cfg, arm, pr, run_no, sem) -> dict:
         if arm.get("bgwait"):
             args += ["--settings", json.dumps({"env": {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": str(cfg["reviewer_timeout_s"] * 1000)}})]
             env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = ""
+        if arm.get("plain-review"):
+            # review-lead has no switch for its plain review: a root that does not exist makes its plain-review-tools.sh fail
+            env["SECOND_SHIFT_DEV_PIPELINE_ROOT"] = str(scratch / "no-dev-pipeline")
         started = dt.datetime.now(dt.timezone.utc)
         proc = await asyncio.create_subprocess_exec(
             *args, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -410,7 +415,8 @@ async def main_async(args):
             print(f"\n=== arm {arm_name}: rescored from {Path(args.rescore).name} ===", flush=True)
             # the prior run's source is what was measured, whatever the arm file says now
             results_doc["arms"][arm_name] = await report_arm(cfg, args, arm_name, arm, runs, prs, cal, judge_fams, judge_sem, started, sha,
-                                                             src=prior_arm.get("src", "installed"))
+                                                             src=prior_arm.get("src", "installed"),
+                                                             plain_review=prior_arm.get("plain-review") or (arm.get("plain-review") and "unrecorded"))
     for arm_name in args.arm:
         arm = parse_arm(HERE / "arms" / f"{arm_name}.md")
         if arm.get("spawn") != "claude":
@@ -419,9 +425,10 @@ async def main_async(args):
         print(f"\n=== arm {arm_name}: {len(prs)} PRs x {args.runs} runs ===", flush=True)
         runs = await asyncio.gather(*(review_once(cfg, arm, pr, n, rev_sem) for pr in prs for n in range(1, args.runs + 1)))
         # the reviews are paid for before the judge runs: keep their detail even if judging aborts
-        results_doc["arms"][arm_name] = {"runs": list(runs), "unjudged": True}
+        results_doc["arms"][arm_name] = {"runs": list(runs), "unjudged": True, **plain_review_field(arm.get("plain-review"))}
         write_results(results_doc, started)
-        results_doc["arms"][arm_name] = await report_arm(cfg, args, arm_name, arm, list(runs), prs, cal, judge_fams, judge_sem, started, sha)
+        results_doc["arms"][arm_name] = await report_arm(cfg, args, arm_name, arm, list(runs), prs, cal, judge_fams, judge_sem, started, sha,
+                                                         plain_review=arm.get("plain-review"))
         write_results(results_doc, started)
 
     out = write_results(results_doc, started)
@@ -434,7 +441,11 @@ def write_results(results_doc, started) -> Path:
     return out
 
 
-async def report_arm(cfg, args, arm_name, arm, runs, prs, cal, judge_fams, judge_sem, started, sha, src=None):
+def plain_review_field(form) -> dict:
+    return {"plain-review": form} if form else {}
+
+
+async def report_arm(cfg, args, arm_name, arm, runs, prs, cal, judge_fams, judge_sem, started, sha, src=None, plain_review=None):
     src = src or ("checkout" if arm.get("plugin-dir") and not cfg["installed"] else "installed")
     resolved = {r.get("resolved_model") for r in runs if r.get("resolved_model")}
     rev_fams = {family(m) for m in resolved}
@@ -456,6 +467,7 @@ async def report_arm(cfg, args, arm_name, arm, runs, prs, cal, judge_fams, judge
     voided = [r for r in runs if r["status"] != "ok"]
     line = kit.changelog_row(started, [
         f"agent={arm_name}", f"sha={sha}", f"src={src}",
+        *(f"{k}={v}" for k, v in plain_review_field(plain_review).items()),
         f"model={'+'.join(sorted(resolved)) or cfg['reviewer_model']}",
         f"judge={'+'.join(cal['judge_resolved']) or cfg['judge_model']}", f"set={args.set}", f"prs={len(prs)}", f"runs={n_runs}",
         f"prec={p:.2f}", f"recall={rc:.2f}", f"f1={f1:.2f}", f"hc={agg['hc_tp']:.0f}/{agg['hc_tot']:.0f}",
@@ -468,7 +480,7 @@ async def report_arm(cfg, args, arm_name, arm, runs, prs, cal, judge_fams, judge
     print(line.strip(), flush=True)
     for r in voided:
         print(f"  voided: {r['pr']} run {r['run']}: {r['status']} {r.get('violations', [])[:2]}")
-    return {"runs": runs, "src": src, "aggregate": agg, "precision": p, "recall": rc, "f1": f1, "row": line.strip()}
+    return {"runs": runs, "src": src, **plain_review_field(plain_review), "aggregate": agg, "precision": p, "recall": rc, "f1": f1, "row": line.strip()}
 
 
 def main():
