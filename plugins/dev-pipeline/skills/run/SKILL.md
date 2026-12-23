@@ -61,6 +61,7 @@ env, phases and the exit table. It is the truth; this file only says what is you
    - no exit line and `pgrep -g <pid>` exits 1 → the process group is gone: report the run as interrupted, citing any bare
      `terminal:` slug the log carries, and stop. The wrapper writes the exit line even on a
      forwarded TERM/INT/HUP, so only an uncatchable kill leaves it out, and that is a human's read.
+     After such a kill a session can still run: it leads its own group, which `pgrep -g <pid>` does not check.
    The operator may have exported `RUN_WATCH_CMD` (e.g. `herdr-adapter.sh` beside `R`, a herdr workspace per ticket); its one `watch:` log line is never a signal to act on.
 4. **Read the terminal and nothing else.** The log's `terminal: <slug>` line and `rc` are the whole
    signal:

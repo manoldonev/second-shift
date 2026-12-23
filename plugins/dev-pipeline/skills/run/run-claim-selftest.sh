@@ -309,9 +309,10 @@ printf 'ready-for-dev\nopus\n' > "$FAKE_GH/labels"; run_case "$d"; expect not-qu
 
 # (x) round-ten parity: TERM exits 143 and kills the session, the ready probe gates only a render,
 #     a PR-only fix does not dead-end, jira Closes outside its heading, ci red reported
+session_sleep_wait() { local i; for ((i = 0; i < 240; i++)); do session_sleep_alive && return 0; sleep 0.5; done; return 1; }
 fixture x1; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"
 ( cd "$d/main" && exec bash "$RUN" 42 > "$d/x1.log" 2>&1 ) & rp=$!
-until grep -q 'round 1 of' "$d/x1.log" 2>/dev/null; do sleep 0.5; done; sleep 1.5
+session_sleep_wait || bad "(x1) the build session never started"
 kill -TERM "$rp"; wait "$rp"; xrc=$?
 [ "$xrc" -eq 143 ] && ok "(x1) TERM exits 143" || bad "(x1) TERM exit $xrc"
 sleep 1; if pgrep -f "$T/bin/claude" >/dev/null 2>&1 || session_sleep_alive; then bad "(x1) the session outlived the scheduler"; pkill -f "$T/bin/claude" 2>/dev/null; session_sleep_reap; else ok "(x1) the session and its children were killed with the scheduler"; fi
@@ -321,7 +322,7 @@ scr="$(sed -n 's/^.* \[run\] scratch: \(.*\) (both sessions.*$/\1/p' "$d/x1.log"
   && ok "(x1) #964 D-2: on TERM the scratch dir is archived into \$STATE and removed" || bad "(x1) #964 D-2: scratch '${scr:-none}' $([ -e "$scr" ] && echo kept), archive: $(tr '\n' ' ' <<<"$toc")"
 fixture x1b; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"
 ( cd "$d/main" && exec perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' -- bash "$RUN" 42 > "$d/x1b.log" 2>&1 ) & rp=$!
-until grep -q 'round 1 of' "$d/x1b.log" 2>/dev/null; do sleep 0.5; done; sleep 1.5
+session_sleep_wait || bad "(x1b) the build session never started"
 kill -INT "$rp"; wait "$rp"; xrc=$?
 [ "$xrc" -eq 130 ] && grep -q 'interrupted; claim left in place' "$d/x1b.log" && ok "(x1b) [B18] INT exits 130" || bad "(x1b) INT exit $xrc"
 sleep 1; if session_sleep_alive; then bad "(x1b) [B18] the session outlived the scheduler on INT"; session_sleep_reap; else ok "(x1b) [B18] the session was reaped on INT"; fi
