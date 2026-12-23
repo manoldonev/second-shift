@@ -1,6 +1,6 @@
 ---
 name: library-conformance
-description: 'Shared procedure for the design-fidelity reviewers: how an override, a wrapper prop or a justification comment in a diff is checked against the UI library the repo has installed — the bounded reads, which theme applies, the dispositions, the evidence rule, severities and the summary lines. Loaded by figma-faithful-reviewer and design-faithful-reviewer through their skills: frontmatter.'
+description: 'Shared procedure for the design-fidelity reviewers: how an override, a wrapper prop or a justification comment in a diff is checked against the UI library the repo has installed — the bounded reads, which theme applies, the dispositions, the evidence rule, severities and the summary lines. It also holds the severity that both reviewers give their token and component rules. Loaded by figma-faithful-reviewer and design-faithful-reviewer through their skills: frontmatter.'
 ---
 
 # Library conformance
@@ -9,7 +9,8 @@ An override, a wrapper prop and a justification comment are each a claim about t
 repo has installed. Check each claim against the installed source. The design-system reference and
 your memory of the library are not evidence: the installed version is what renders. Each reviewer
 that loads this skill names its own stack's override forms; everything else about the check is
-here.
+here. The last section is not about the library: it holds the severity that both reviewers give
+their token and component rules.
 
 ## Reads, bounded
 
@@ -103,3 +104,11 @@ against the verdict. A redundant or prop-exists override also gets its Warning f
 The source-absent line, each gap line and the per-override lines go in the prose **and** in
 `summary`. A line that sits only in the prose never reaches the lead: review-lead carries
 `summary` into its Review Summary.
+
+## Severity of the token and component rules
+
+A physical style prop or utility where a logical one exists, a raw or arbitrary value that
+duplicates an existing token or scale step, and a hand-rolled primitive the component catalog
+already ships are each a **Warning**, on every surface and in both design-fidelity reviewers. The
+seat is design-blind: it informs the verdict and never blocks merge on these three; the human who
+reads the verdict decides.

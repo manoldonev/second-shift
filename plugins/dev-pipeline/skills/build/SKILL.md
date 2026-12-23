@@ -83,15 +83,9 @@ This path does not do the steps that the scheduler does after its build:
    finding, there is nothing to push: tell the operator to run the fresh review, which accepts
    the reply as a rebuttal.
 
-   <!-- LOCKSTEP-BEGIN build-reply -->
-   Each reply to the review is a PR comment. Its first line is exactly `build: reply`, alone on
-   that line. The rest of the comment is free text. Post the reply with
-   `gh pr comment <pr> --body-file <a file you wrote with Write>`. Once a later verdict binds, the
-   reply is collapsed as outdated. When a reply asks the operator for something, such as a ticket
-   edit or a row confirmation, also add that request to the PR body's `## Before you merge`
-   section. When the body has no such section, create it after the template or
-   `## What this changes` sections, before the Closes line, outside the second-shift fold.
-   <!-- LOCKSTEP-END build-reply -->
+   <!-- SHARED-BEGIN build-reply -->
+   Each reply to the review is a PR comment. Its first line is exactly `build: reply`, alone on that line. The rest of the comment is free text. Post the reply with `gh pr comment <pr> --body-file <a file you wrote with Write>`. Once a later verdict binds, the reply is collapsed as outdated. When a reply asks the operator for something, such as a ticket edit or a row confirmation, also add that request to the PR body's `## Before you merge` section. When the body has no such section, create it after the template or `## What this changes` sections, before the Closes line, outside the second-shift fold.
+   <!-- SHARED-END build-reply -->
 
    On github, while your handoff is the latest run comment on the ticket, `/dev-pipeline:run <ticket>`
    refuses the ticket with `claimed-elsewhere`. This stops it from building into your worktree.

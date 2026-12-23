@@ -59,6 +59,7 @@ for RA in 1 2; do
   fi
   if [ -z "$miss" ]; then
     review_prompt "$PR" "$STATE/review-input-$RA.md" "$STATE/pass1-verdict-$RA.md" "$blind" "$REJECTED" > "$STATE/review-$RA.prompt"
+    [ -z "$SHARED_MISS" ] || terminal env-shared-text "$SHARED_MISS"
     date +%s > "$STATE/review-$RA.start"
     spawn review "$REVIEW_MODEL" "$RA" "$(review_allowlist)" 300 "$STATE/review-$RA.prompt"; rrc=$?
     date +%s > "$STATE/review-$RA.end"
