@@ -157,9 +157,9 @@ Load review-toolkit's `pr-preflight` skill with the Skill tool and run its steps
 **A server that is down** stops the run in step 3 of `pr-preflight`, before step 4 and before any code is read for the plan.
 
 - A repo's server is down when the repo ends at the row "No server runs for this repo" and has a server to start. It has one when a loaded `## Targets` declares a target of the repo, or when its package scripts, entry module, compose file or docs show a command that starts an app that answers requests. Read no other code for this. A worker that only takes jobs from a queue is not a server, also when it opens a port for health checks.
-- Stop when the server of the repo of the PR that the operator gave is down. For a ticket key with PRs in two or more repos, stop only when the server of each of these repos is down.
-- A repo with no server to start does not stop the run. Name that in preflight, in place of a start command, and go on with the scenarios that an in-process boot can run (section 5).
-- The last line of the stop names the repo, the checkout and the command that starts the server from it. It also says that a prompt with "without the server" runs what a boot can run.
+- Stop when the server of the repo of the PR that the operator gave is down. For a ticket key, look only at the repos of its PRs that have a server to start: stop when there is at least one and the server of each of them is down.
+- A repo with no server to start neither stops the run nor keeps it going when the rule above stops it. Name that in preflight, in place of a start command. When the run goes on, run its scenarios that an in-process boot can run (section 5).
+- The last line of the stop names each repo whose server is down, its checkout and the command that starts the server from it. It also says that a prompt with "without the server" runs what a boot can run.
 - When the operator's prompt asks for a run without the server, go on with the scenarios that an in-process boot can run (section 5).
 - A sibling repo with no server does not stop the run. Its scenarios go under "Not run live".
 
