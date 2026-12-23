@@ -582,7 +582,7 @@ fi
 # matters"), and the point of the section is to make that claim explicit rather
 # than implicit. The lint requires the section and the shape; whether ZERO open
 # regions is honest for the scope at hand is a reviewer judgment, not a script's
-# — spec-reviewer's discovery-coverage checklist owns it.
+# — the Receipt stage's implementability probe catches over-claimed completeness.
 OPEN_ROW_COUNT=0
 SURFACE_ROW_COUNT=0
 CHECK_COUNT=0
