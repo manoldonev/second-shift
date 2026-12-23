@@ -69,7 +69,7 @@ R3="$TMP/shop-api"; mkdir -p "$R3" "$TMP/shop-ui/.git"; mkrepo "$R3" "git@github
 OUT3="$("$DETECT" "$R3")"
 expect "sibling candidate" "$OUT3" '.topology.siblingCandidates[0]' "../shop-ui"
 
-# Case 3b: name-unrelated be/fe sibling pair (#107) — the same-base-name loop above
+# Case 3b: name-unrelated be/fe sibling pair — the same-base-name loop above
 # cannot find this (fastapi-be shares no base name with vue-fe), so this proves the
 # broadened suffix-counterpart scan independently. Nested under its own PAIR107 dir so its
 # adjacency scan doesn't pick up the OTHER cases' fixtures sharing $TMP (e.g. Case 3's
@@ -138,7 +138,7 @@ OUT5="$("$DETECT" "$R5")"
 expect "undetected baseBranch is empty" "$OUT5" '.git.baseBranch.value' ""
 expect "undetected provenance"          "$OUT5" '.git.baseBranch.source' undetected
 
-# Case 6 (#532): `claude mcp list` FAILING is not evidence of "no Atlassian MCP". A github
+# Case 6: `claude mcp list` FAILING is not evidence of "no Atlassian MCP". A github
 # origin plus an empty evidence array elects `github`, so a blip in a non-interactive shell
 # used to MISDETECT the tracker and there was no third answer to give. Both directions matter,
 # hence two sub-cases over the SAME repo — only the stub's exit status differs.

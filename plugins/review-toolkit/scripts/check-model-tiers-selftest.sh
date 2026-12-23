@@ -39,7 +39,7 @@
 #   unknown in MAP       'gpt-4' as a shipped REVIEWER_MODEL value      -> exit 1 + UNKNOWN-MODEL
 #   unknown inline/MAP   map file, inline 'gpt-4' on an agentType line  -> exit 1 + UNKNOWN-MODEL
 #
-# MAP-file inline literal MISMATCH case (#247 — the in-enum counterpart to the
+# MAP-file inline literal MISMATCH case (the in-enum counterpart to the
 # unknown-inline/MAP case above; both fixtures are written so the PRE-FIX script
 # exits 0, since this class was invisible rather than merely wrong):
 #   map inline mismatch  map file, inline 'opus' vs structured-emitter's 'haiku'
@@ -166,13 +166,6 @@ run_cli "$QUAL"
 [ $? -eq 0 ] && ok "qualified name: 'review-toolkit:security-reviewer' parsed bare -> exit 0" \
   || fail "qualified name expected exit 0 (stderr: $(cat "$TMP/.stderr"))"
 
-# --- scalar-table files: RETIRED (#574) ----------------------------------------
-# The inline-honored / inline-drift pair and the unknown-inline-scalar case drove the
-# scalar loop (`const UNIT_TEST_MODEL = ...` in unit-tests.mjs); the loop left with its
-# last carrier, and a case exercising a loop that no longer iterates would pass for
-# the wrong reason. The MAP-file inline cases below carry the same three properties
-# (honored-over-nothing, in-enum lockstep, out-of-enum guard) on the surviving loop.
-
 # --- UNKNOWN-MODEL: model tokens outside opus|sonnet|haiku --------------------
 # The pre-fix script baked the enum into its EXTRACTION regexes, so an unknown token
 # was not "wrong", it was invisible: the MAP grep never matched the entry, and the
@@ -242,10 +235,9 @@ if [ $? -eq 0 ]; then fail "unknown inline literal (MAP file) expected exit 1"; 
 fi
 
 # --- MAP-file inline literal MISMATCH (in-enum drift) --------------------------
-# The gap #247 closes: an IN-ENUM inline literal in a MAP file used to reach neither
-# loop's lockstep check (the MAP grep can't see it; the scalar loop's inline handling
-# never iterates the MAP files) — only OUT-OF-ENUM tokens were caught, by
-# scan_unknown_inline_literals. This fixture uses 'opus', a KNOWN tier, against
+# The MAP grep can't see an IN-ENUM inline literal in a MAP file, and
+# scan_unknown_inline_literals catches only OUT-OF-ENUM tokens, so the inline literal needs
+# its own lockstep check. This fixture uses 'opus', a KNOWN tier, against
 # structured-emitter's 'haiku' frontmatter ('reasoning' resolves to opus), so
 # UNKNOWN-MODEL cannot fire and the pre-fix script is genuinely silent (exit 0) —
 # reverting the guard turns this case green again.
@@ -446,7 +438,7 @@ mv "$WT/.claude/agents/orders-reviewer.md" "$WT_MAIN/.claude/agents/"
 run_git_hook "$LOCAL_ROW" "$WT"
 hook_denies "worktree: the row's agent file is only in the main checkout" "DANGLING: code-review.mjs declares 'orders-reviewer'"
 
-# --- #351: the alphabet is PARSED, so it is variable ---------------------------
+# --- the alphabet is PARSED, so it is variable ---------------------------------
 # Every case below would pass vacuously against a guard with a hardcoded
 # opus|sonnet|haiku constant, because that guard never reads the doc at all. Each is
 # written so breaking the specific new mechanism it names turns it red.
@@ -550,7 +542,7 @@ if [ $? -eq 0 ]; then fail "out-of-alphabet token under a custom alphabet expect
     || fail "custom-alphabet counter-scan: exit 1 but no UNKNOWN-MODEL line (stderr: $(cat "$TMP/.stderr"))"
 fi
 
-# a consumer tierMap is NEVER drift (D-18). Clean shipped tables, frontmatter 'opus',
+# a consumer tierMap is NEVER drift. Clean shipped tables, frontmatter 'opus',
 # and a config retargeting 'reasoning' to haiku. Lockstep is held against the SHIPPED
 # default, so this must stay silent — a guard resolving the table through the EFFECTIVE
 # map reports MISMATCH here and makes tierMap unusable.

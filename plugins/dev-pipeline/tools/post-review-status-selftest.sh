@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# post-review-status-selftest.sh — behavioral selftest for tools/post-review-status.sh (#991 AC-3).
+# post-review-status-selftest.sh — behavioral selftest for tools/post-review-status.sh.
 #
 # INVARIANTS GUARDED: a body that breaks the verdict grammar posts no status (above all, never `success`)
 # and prints its failed rules; a body the checker cannot evaluate posts nothing; a passing approve posts
@@ -87,7 +87,7 @@ run p8 7 "$SHA" "$T/approve-ok.md" "$T/rec.md" "$T/rec.md"; rc1=$?
 run p8 x "$SHA" "$T/approve-ok.md" "$T/rec.md" "$T/rec.md" https://x; rc2=$?
 [ "$rc1" -eq 2 ] && [ "$rc2" -eq 2 ] && [ -z "$(posts)" ] && ok "(p8) a missing or malformed argument is usage (exit 2)" || bad "(p8) rc=$rc1/$rc2"
 
-# (p9) #1039 AC-5 / D-10: on the handoff path an approve is held to the plan's AC coverage — the record at FIRST names
+# (p9) on the handoff path an approve is held to the plan's AC coverage — the record at FIRST names
 # AC-1 and AC-8, the plan beside the record at the head tags only AC-1 (and the head's record exempts AC-8, which is not
 # what the check reads): nothing posted, exit 1, the coverage report printed
 mkdir -p "$T/head/docs/plans"
@@ -113,14 +113,14 @@ printf '## Test intent\n\nAC-1: x\n' > "$T/first-noacs.md"
 run p9e 7 "$SHA" "$T/approve-ok.md" "$T/head/docs/plans/r-42-decisions.md" "$T/first-noacs.md" https://x/pr/7#c1; rc=$?
 [ "$rc" -eq 2 ] && [ -z "$(posts)" ] && ok "(p9) an uncheckable coverage: nothing posted, exit 2" || bad "(p9e) rc=$rc posts='$(posts)'"
 
-# (p10) #1085: an AC the operator added after the baseline — the head's record lists AC-9 and carries a D-2 row with
+# (p10) an AC the operator added after the baseline — the head's record lists AC-9 and carries a D-2 row with
 # user-answered provenance the first commit lacks, and the plan tags it — is covered: the approve posts success
 LEDGER=$'| ID | Decision | Resolution | Provenance | Kind |\n| --- | --- | --- | --- | --- |\n| D-1 | a | b | user-answered | intent |\n'
 printf '%s\n## Test intent\n\nACs: AC-1 AC-8\n\nAC-1: x\nAC-8: y\n' "$LEDGER" > "$T/first-dep.md"
 printf '%s| D-2 | the guard | restored | user-answered | intent |\n\n## Test intent\n\nACs: AC-1 AC-8 AC-9\n\nAC-1: x\nAC-8: y\nAC-9: the guard\n' "$LEDGER" > "$T/head/docs/plans/r-42-decisions.md"
 printf '%s\n' '- [ ] 1.1 a (a.spec.ts) [AC-1] [AC-8]' '- [ ] 1.2 the guard (g.spec.ts) [AC-9]' > "$T/head/docs/plans/r-42-plan.md"
 run p10 7 "$SHA" "$T/approve-ok.md" "$T/head/docs/plans/r-42-decisions.md" "$T/first-dep.md" https://x/pr/7#c1; rc=$?
-[ "$rc" -eq 0 ] && grep -q 'state=success' "$S/posts" && ok "(p10) #1085: an operator-added AC the head defines and the plan tags: the approve posts success" || bad "(p10) rc=$rc posts='$(posts)' out=$(cat "$S/out" "$S/err" | tr '\n' '|')"
+[ "$rc" -eq 0 ] && grep -q 'state=success' "$S/posts" && ok "(p10) an operator-added AC the head defines and the plan tags: the approve posts success" || bad "(p10) rc=$rc posts='$(posts)' out=$(cat "$S/out" "$S/err" | tr '\n' '|')"
 # the same AC with no operator row at the head stays red
 printf '%s\n## Test intent\n\nACs: AC-1 AC-8 AC-9\n\nAC-1: x\nAC-8: y\nAC-9: the guard\n' "$LEDGER" > "$T/head/docs/plans/r-42-decisions.md"
 run p10b 7 "$SHA" "$T/approve-ok.md" "$T/head/docs/plans/r-42-decisions.md" "$T/first-dep.md" https://x/pr/7#c1; rc=$?

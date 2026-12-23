@@ -68,8 +68,8 @@ STD_HEAD='"configVersion": 3, "tracker": {"type":"github"}'
 
 echo "config-grill selftest:"
 
-# --- AC-2/AC-3: trigger 2, webComponentGlobs -----------------------------------------------
-# An absent key resolves to the repo-wide default (#1076 AC-7), so it fires only where the repo's
+# --- trigger 2, webComponentGlobs ----------------------------------------------------------
+# An absent key resolves to the repo-wide default, so it fires only where the repo's
 # components carry an extension the default does not list: here an Angular tree of .html + .ts.
 # The RESOLVED DEFAULT must be quoted (never the schema default, which nothing injects), and a
 # detected alternative must be offered with its own count.
@@ -83,9 +83,9 @@ expect_finding "t2 webComponentGlobs: absent key, default matches nothing" \
   "matches 0 of the repo's tracked files" "src/app/**/*.{html,ts}" "matches 2 tracked file(s)"
 check "t2 exits 0 with findings present (rc=$RC)" "$([[ "$RC" -eq 0 ]] && echo 0 || echo 1)"
 
-# #1076 AC-7: the default is repo-wide. The motivating case B: a repo whose FE lives under src/
-# and that never set the key. The old apps/web default matched nothing there and un-routed a11y
-# and the whole design-fidelity dimension; the absent key now covers it. One repo PER extension,
+# The default is repo-wide, so a repo whose FE lives under src/ and that never set the key is
+# covered: a default that matched nothing there would un-route a11y and the whole
+# design-fidelity dimension. One repo PER extension,
 # each component nested where no shipped candidate reaches it, so dropping any one extension from
 # the default fails exactly its own case.
 for ext in tsx jsx vue svelte css scss less; do
@@ -128,7 +128,7 @@ EOF
 run_grill "$R" "$R/moved.json"
 expect_no_finding "t2 webComponentGlobs: reviewers.webComponentGlobs matching → silent" T2.webComponentGlobs
 
-# An explicit [] is a declaration, not an omission (#1076 follow-up D-22): the repo says it has
+# An explicit [] is a declaration, not an omission: the repo says it has
 # no web-component surface, review-lead routes neither reviewer on an unarmed diff, and the grill
 # has nothing to propose. It lands in notEvaluated[] whether or not the tree holds a UI file —
 # the UI-present shape is the one that used to read as "unset" and silently take the default.
@@ -225,7 +225,7 @@ EOF
   expect_no_finding "probe non-member .$ext emits no finding" T2.webComponentGlobs
 done
 
-# --- AC-4: the deleted ids are GONE from every envelope array -------------------------------
+# --- the deleted ids are GONE from every envelope array -------------------------------------
 # Deleted outright, not merely silenced: each id's subject key has left the config. This fixture
 # deliberately KEEPS the retired keys — it replays the exact shape that made every id fire
 # before (a hand-set triggerGlobs and a formatGlob matching nothing, plus a unitTestScope with a
@@ -246,7 +246,7 @@ for gone in T2.visualCaptureTriggerGlobs T4.testfile-plumbing.app T2.formatGlob;
   fi
 done
 
-# --- AC-2: the DROPPED rows are dropped, not silently implemented --------------------------
+# --- the DROPPED rows are dropped, not silently implemented --------------------------------
 # planFilePattern names a file the run CREATES and paths.* name dirs a fresh repo lacks, so a
 # "zero matches" rule on them would fire universally. Nothing may emit a finding for them.
 cfg "$R3/dropped.json" <<EOF
@@ -260,7 +260,7 @@ for dropped in T2.planFilePattern T2.plansDir T2.pipelineStateDir T2.inertPatter
   expect_no_finding "t2 dropped row stays dropped: $dropped" "$dropped"
 done
 
-# --- AC-4: trigger 4, design.liverender -----------------------------------------------------
+# --- trigger 4, design.liverender -----------------------------------------------------------
 R6="$(mkrepo t4 apps/web/App.tsx apps/web/src/app/P.tsx a.ts)"
 
 cfg "$R6/design-bare.json" <<EOF
@@ -328,7 +328,7 @@ else
   check "reviewers.default set → no grill finding on the key (rc=$RC, got: $(_ids))" 1
 fi
 
-# --- AC-5: trigger 5 -----------------------------------------------------------------------
+# --- trigger 5 -----------------------------------------------------------------------------
 # Case C: `yarn test {file}` LOOKS fine; scripts.test = "vitest" underneath is what hangs. The
 # watcher test therefore runs on the manifest script BODY, never the configured string.
 R7="$(mkrepo t5-watch apps/web/App.tsx apps/web/src/app/P.tsx a.ts)"
@@ -358,9 +358,8 @@ cfg "$R7/c.json" <<EOF
     "extraLanes": [{"name":"extra","commands":["pnpm dev","bun serve","npm run wrapped"],"failureClass":"TYPE_ERROR"}]}} }
 EOF
 run_grill "$R7" "$R7/c.json"
-# Case C's oracle rode the testFile slot until #574 retired the key: `yarn test` LOOKS
-# fine and scripts.test = "vitest" underneath is what hangs, so the probe now rides a
-# lanes command — same manifest-body resolution, different slot.
+# Case C in the lanes slot: `yarn test` LOOKS fine and scripts.test = "vitest" underneath is
+# what hangs — same manifest-body resolution as the test command.
 expect_finding "t5 watcher: bare vitest behind a fine-looking yarn alias (lanes slot)" \
   T5.watcher.app.lanes.0.5 'scripts.test = "vitest"' "never exits"
 expect_no_finding "t5 non-watcher: vitest run" T5.watcher.app.test
@@ -372,7 +371,7 @@ expect_finding "t5 watcher: next dev (extraLanes slot)"       T5.watcher.app.ext
 expect_finding "t5 watcher: webpack serve (extraLanes slot)"  T5.watcher.app.extraLanes.0.1 "webpack serve"
 expect_finding "t5 watcher: npx-wrapped vitest"               T5.watcher.app.extraLanes.0.2 "npx vitest"
 
-# The two shapes the AC-5 narrowings exclude. Each is a script a mainstream repo really ships,
+# The two shapes the watcher test excludes. Each is a script a mainstream repo really ships,
 # and each was a finding on a valid config before the qualification: prettier's `-w` is
 # `--write`, and vitest's `--run` is the flag spelling of the exiting `run` subcommand. A false
 # finding is worse than a missed warning here: the consumer can do nothing about it.
@@ -929,7 +928,7 @@ sub_run "" "$PINNED_APP"
 expect_finding "t8: the same draft is stale once the pin changes" "$T8_WEB" "yarn@4.10.3 in test, lint, testRunners.0."
 expect_t5 "t8: the watcher in the same command is still found" T5.watcher.app.test.web.test T5.app
 
-# --- AC-1: which commands entry is evaluated ------------------------------------------------
+# --- which commands entry is evaluated ------------------------------------------------------
 # /dev-pipeline:run reads the sole `commands` key, else the key named after the checkout's
 # directory. The grill inspects exactly that entry; every other one is REPORTED, never reached.
 RP="$(mkrepo scoping-be apps/web/App.tsx apps/web/src/app/P.tsx a.ts)"
@@ -973,7 +972,7 @@ cp "$RP/c.json" "$TMP/scoping-wt-elsewhere/c.json"
 run_grill "$TMP/scoping-wt-elsewhere" "$TMP/scoping-wt-elsewhere/c.json"
 expect_finding "scoping: a linked worktree reads its main checkout's entry" T5.missing-script.scoping-be.lint "no scripts.lint"
 
-# --- #1063: trigger 6, testRunners on a vitest or jest repo ----------------------------------
+# --- trigger 6, testRunners on a vitest or jest repo -----------------------------------------
 # The proposed entry is only worth drafting if the lint the config must pass accepts it, so each
 # `value` goes through dev-pipeline's config-lint.sh inside a real config, never a stub. The lockfile
 # shapes are the three package managers' own: yarn berry and v1 entry headers, pnpm's packages
@@ -1004,7 +1003,7 @@ expect_value() { # $1 label, $2 id, $3 format, $4 command, $5.. globs the `when`
   else check "$label (config-lint refuses the value: $(head -3 "$TMP/lint-value.err" | tr '\n' ' '))" 1; fi
 }
 
-# AC-1: vitest behind yarn berry, the configured form. scripts.test IS one run of vitest, so the
+# vitest behind yarn berry, the configured form. scripts.test IS one run of vitest, so the
 # entry extends `yarn test`. `@vitest/ui` sits in the lockfile with another version: a parse that
 # reads it as vitest names the wrong version.
 RV="$(mkrepo t6-vitest-berry src/a.test.ts src/b.spec.tsx src/c.ts README.md)"
@@ -1041,7 +1040,7 @@ expect_value "t6 vitest: the value is a vitest-json entry config-lint accepts, e
 if jq -e '.when | index(["*__tests__/*.ts"])' <<< "$(_val T6.testRunners.app)" >/dev/null; then
   check "t6 vitest: when holds no jest-only __tests__ pattern" 1
 else check "t6 vitest: when holds no jest-only __tests__ pattern" 0; fi
-# AC-5: the two other scripts run vitest with their own config; scripts.test is the entry itself.
+# The two other scripts run vitest with their own config; scripts.test is the entry itself.
 expect_finding "t6 vitest: second suites are named as not covered" T6.testRunners.app \
   "Not covered by the proposed entry: scripts.test:e2e (\"vitest run -c vitest.e2e.config.ts\"), scripts.test:int (\"vitest --config=vitest.int.ts run\")"
 if grep -qF 'scripts.test ("vitest run")' <<< "$(_hit T6.testRunners.app)"; then
@@ -1052,7 +1051,7 @@ if [[ -z "$(jq -r '.findings[] | select(.id != "T6.testRunners.app") | select(ha
   check "t6: no other finding carries a value" 0
 else check "t6: no other finding carries a value" 1; fi
 
-# AC-3: the drafted value itself silences the finding — what onboard's re-run sees once it drafts
+# The drafted value itself silences the finding — what onboard's re-run sees once it drafts
 # it — while an empty array leaves the check off, as run.sh reads it, so the finding stands.
 jq --argjson v "$(_val T6.testRunners.app)" '.commands.app.testRunners = [$v]' "$RV/c.json" > "$RV/drafted.json"
 run_grill "$RV" "$RV/drafted.json"
@@ -1072,7 +1071,7 @@ EOF
 run_grill "$RV" "$RV/empty.json"
 expect_finding "t6 an empty testRunners array is off → the finding fires" T6.testRunners.app "has no entry"
 
-# AC-1, the direct form under yarn v1: scripts.test is the bare `vitest` watcher, so the entry
+# The direct form under yarn v1: scripts.test is the bare `vitest` watcher, so the entry
 # calls `yarn vitest run` itself. A v1 lockfile quotes its version.
 RV1="$(mkrepo t6-vitest-v1 src/a.test.ts)"
 cat > "$RV1/package.json" <<'EOF'
@@ -1116,7 +1115,7 @@ EOF
     "yarn vitest run --reporter=json --outputFile={report} --bail=0 {files}"
 done
 
-# AC-1 under pnpm (a v9 lockfile), with no configured test command: the direct form through
+# vitest under pnpm (a v9 lockfile), with no configured test command: the direct form through
 # `pnpm exec`. A vitest.config.ts and a vite.config.ts with a test: block raise the caveat.
 RVP="$(mkrepo t6-vitest-pnpm src/x.test.mts)"
 cat > "$RVP/package.json" <<'EOF'
@@ -1160,7 +1159,7 @@ if grep -qF "Runner config" <<< "$(_hit T6.testRunners.app)"; then
   check "t6 vitest: a vite.config with no test: block raises no caveat" 1
 else check "t6 vitest: a vite.config with no test: block raises no caveat" 0; fi
 
-# D-6: the default pattern matches no tracked file → the finding fires with NO value, and says the
+# The default pattern matches no tracked file → the finding fires with NO value, and says the
 # globs must come from the operator. No lockfile → npx, and the version is unresolved.
 RVZ="$(mkrepo t6-vitest-zero test/foo_test.ts src/a.ts)"
 cat > "$RVZ/package.json" <<'EOF'
@@ -1176,9 +1175,9 @@ expect_finding "t6 zero matches: fires, the globs come from the operator" T6.tes
 if [[ -z "$(_val T6.testRunners.app)" ]]; then check "t6 zero matches: the finding carries no value" 0
 else check "t6 zero matches: the finding carries no value" 1; fi
 
-# AC-2: jest behind npm with a v3 package-lock.json. `npm test` runs scripts.test, which IS jest,
+# jest behind npm with a v3 package-lock.json. `npm test` runs scripts.test, which IS jest,
 # so the entry extends it with `--`. jest-cli sits beside it with another version. The "jest" key
-# in package.json raises the caveat, and scripts.test:it runs jest with -c (AC-5).
+# in package.json raises the caveat, and scripts.test:it runs jest with -c.
 RJ="$(mkrepo t6-jest src/__tests__/a.ts src/b.spec.js src/c.test.jsx lib/d.js)"
 cat > "$RJ/package.json" <<'EOF'
 { "name": "j", "scripts": { "test": "jest --ci", "test:it": "jest -c jest.it.config.js", "build": "tsc" },
@@ -1203,7 +1202,7 @@ expect_value "t6 jest: the value is a jest-json entry config-lint accepts, with 
 expect_finding "t6 jest: a -c suite is named as not covered" T6.testRunners.app \
   "Not covered by the proposed entry: scripts.test:it (\"jest -c jest.it.config.js\")"
 
-# AC-2 with a v1 package-lock.json, a jest.config.js, and a --watchAll script → the direct form.
+# jest with a v1 package-lock.json, a jest.config.js, and a --watchAll script → the direct form.
 RJ1="$(mkrepo t6-jest-v1 src/a.test.js)"
 cat > "$RJ1/package.json" <<'EOF'
 { "name": "j1", "scripts": { "test": "jest --watchAll" }, "devDependencies": { "jest": "^27.0.0" } }
@@ -1221,7 +1220,7 @@ expect_finding "t6 jest v1 lock: version and the jest.config.js caveat" T6.testR
 expect_value "t6 jest: a watcher script gives the direct form through npx" T6.testRunners.app jest-json \
   "npx jest --json --outputFile={report} --runTestsByPath --bail=0 {files}" "*.test.js"
 
-# AC-4: neither runner, both runners, no manifest, and a tree outside git — no finding, and a
+# Neither runner, both runners, no manifest, and a tree outside git — no finding, and a
 # notEvaluated line naming what the grill saw.
 RN="$(mkrepo t6-neither src/a.test.ts)"
 cat > "$RN/package.json" <<'EOF'
@@ -1251,7 +1250,7 @@ EOF
 run_grill "$RNG" "$RNG/c.json"
 expect_no_finding "t6 outside a git work tree → no finding" T6.testRunners.app
 expect_noteval "t6 outside a git work tree → not evaluated" T6.testRunners.app "not a git work tree"
-# D-14: no commands entry the lane reads → no T6 line at all; the entries are reported already.
+# No commands entry the lane reads → no T6 line at all; the entries are reported already.
 cfg "$RV/none.json" <<'EOF'
 { "configVersion": 3, "tracker": {"type":"github"}, "commands": {"be":{}, "fe":{}} }
 EOF
@@ -1729,7 +1728,7 @@ EOF
 run_grill "$R" "$R/c.json"
 expect_no_finding "t7: a repo with no JVM build file" T7.jvm-build.app
 
-# --- AC-1: exit codes ----------------------------------------------------------------------
+# --- exit codes ----------------------------------------------------------------------------
 run_grill "$R" "$R/nope.json"
 check "exit 3 on a missing config path (rc=$RC)" "$([[ "$RC" -eq 3 ]] && echo 0 || echo 1)"
 printf 'not json' > "$R/bad.json"
@@ -1751,7 +1750,7 @@ else
   check "envelope: unadopted key still present" 1
 fi
 
-# --- AC-1: no emitted string names a mechanism the default lane does not execute ------------
+# --- no emitted string names a mechanism the default lane does not execute ------------------
 # The oracle for the whole envelope, and a lint over shell SOURCE rather than a prose-presence
 # guard: it enumerates the strings that can reach findings[]/notEvaluated[] and
 # denies a fixed token list in them. Per-check assertions cannot do this job — they can only
@@ -1831,9 +1830,9 @@ done
 # The assertion itself.
 deny_hits="$(grep -nE "$DENY_RE" <<< "$CORPUS")"
 if [[ -z "$deny_hits" ]]; then
-  check "AC-1: no emitted string names a mechanism the default lane does not execute" 0
+  check "no emitted string names a mechanism the default lane does not execute" 0
 else
-  check "AC-1: an emitted string names a non-default-lane mechanism" 1
+  check "an emitted string names a non-default-lane mechanism" 1
   awk '{print "      " $0}' <<< "$deny_hits" | head -5
 fi
 

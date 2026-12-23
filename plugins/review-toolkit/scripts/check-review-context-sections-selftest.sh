@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Selftest for check-review-context-sections.sh + section-catalog.txt.
-# Covers the #67 acceptance: the acme 5-H2 fixture (only the alias flagged, 7 H1s
+# Covers: the acme 5-H2 fixture (only the alias flagged, 7 H1s
 # silent), the M1 / empty-body / M4 mutation outcomes at the preflight venue, the
 # coverage-cannot-fail-exit invariant, the .known-sections escape hatch, and the
 # catalog<->extension-points.md template lockstep.
@@ -85,7 +85,7 @@ MD
     done
 }
 
-# ---- (1) AC-1: acme fixture, DEFAULT venue -> exactly the alias flagged --------------
+# ---- (1) acme fixture, DEFAULT venue -> exactly the alias flagged --------------------
 build_acme "$TMP/r1"
 RC=0; OUT="$(bash "$CHECK" "$TMP/r1" 2>&1)" || RC=$?
 n_alias=$(printf '%s\n' "$OUT" | grep -c 'ALIAS:' || true)
@@ -93,27 +93,26 @@ n_offcat=$(printf '%s\n' "$OUT" | grep -c 'OFF-CATALOG:' || true)
 n_empty=$(printf '%s\n' "$OUT" | grep -c 'EMPTY-SECTION:' || true)
 if [ "$RC" -eq 0 ] && [ "$n_alias" -eq 1 ] && [ "$n_offcat" -eq 0 ] && [ "$n_empty" -eq 0 ] \
    && grep -q 'Maturity calibration (MVP stage)' <<<"$OUT"; then
-    ok "AC-1: acme fixture (default) -> exactly the alias flagged; 4 other H2s + 7 H1s silent"
+    ok "acme fixture (default) -> exactly the alias flagged; 4 other H2s + 7 H1s silent"
 else
-    bad "AC-1: expected exactly 1 alias finding at default (rc=$RC alias=$n_alias offcat=$n_offcat empty=$n_empty)"
+    bad "acme fixture: expected exactly 1 alias finding at default (rc=$RC alias=$n_alias offcat=$n_offcat empty=$n_empty)"
 fi
 
-# ---- (2) AC-2: M1 (rename alias -> novel) at --preflight -> NOT red, coverage discloses --
+# ---- (2) M1 (rename alias -> novel) at --preflight -> NOT red, coverage discloses --------
 build_acme "$TMP/r2" "## Historical notes"
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/r2" 2>&1)" || RC=$?
 # The "preflight OK" line is asserted on BOTH sides of its condition — here on the green
-# side and on the red side in (3). Its guard (`[ "$RC" -eq 0 ]`) is a live mutation site that
-# entered the swept window when comment lines stopped enumerating (#579); asserting only that
+# side and on the red side in (3): asserting only that
 # preflight is green cannot see the line move to the wrong branch.
 if [ "$RC" -eq 0 ] && grep -q 'context-coverage:' <<<"$OUT" \
    && grep -q 'security-reviewer' <<<"$OUT" \
    && grep -q 'preflight OK' <<<"$OUT"; then
-    ok "AC-2 (M1): rename-to-novel is WARN + coverage-disclosed (security-reviewer degraded), NOT red"
+    ok "(M1): rename-to-novel is WARN + coverage-disclosed (security-reviewer degraded), NOT red"
 else
-    bad "AC-2 (M1): expected exit 0 + coverage line naming security-reviewer + the preflight-OK line (rc=$RC)"
+    bad "(M1): expected exit 0 + coverage line naming security-reviewer + the preflight-OK line (rc=$RC)"
 fi
 
-# ---- (3) AC-2: present-but-empty catalog section at --preflight -> RED -------------------
+# ---- (3) present-but-empty catalog section at --preflight -> RED -------------------------
 mkdir -p "$TMP/r3/.claude/second-shift"
 cat > "$TMP/r3/.claude/second-shift/review-context.md" <<'MD'
 # Review context — Repo
@@ -126,32 +125,32 @@ MD
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/r3" 2>&1)" || RC=$?
 if [ "$RC" -ne 0 ] && grep -q 'EMPTY-SECTION:.*Stack' <<<"$OUT" \
    && ! grep -q 'preflight OK' <<<"$OUT"; then
-    ok "AC-2 (empty-body): a present-but-empty catalog section is RED at --preflight, and says nothing about being OK"
+    ok "(empty-body): a present-but-empty catalog section is RED at --preflight, and says nothing about being OK"
 else
-    bad "AC-2 (empty-body): expected non-zero exit + EMPTY-SECTION for Stack + NO preflight-OK line (rc=$RC)"
+    bad "(empty-body): expected non-zero exit + EMPTY-SECTION for Stack + NO preflight-OK line (rc=$RC)"
 fi
 
-# ---- (4) AC-2: M4 empty file -> NOT red; coverage discloses -----------------------------
+# ---- (4) M4 empty file -> NOT red; coverage discloses -----------------------------------
 mkdir -p "$TMP/r4/.claude/second-shift"
 : > "$TMP/r4/.claude/second-shift/review-context.md"
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/r4" 2>&1)" || RC=$?
 RC_REP=0; REP="$(bash "$CHECK" --report "$TMP/r4" 2>&1)" || RC_REP=$?
 if [ "$RC" -eq 0 ] && [ "$RC_REP" -eq 0 ] && grep -q '0/12 catalog sections present' <<<"$REP" \
    && ! grep -q 'intake' <<<"$REP"; then
-    ok "AC-2 (M4 empty-file): NOT red; coverage line discloses 0/12 sections present (no intake-context.md: its section neither counts nor degrades)"
+    ok "(M4 empty-file): NOT red; coverage line discloses 0/12 sections present (no intake-context.md: its section neither counts nor degrades)"
 else
-    bad "AC-2 (M4): expected exit 0 (preflight=$RC report=$RC_REP) + '0/12 ... present' coverage, no intake reader: $REP"
+    bad "(M4): expected exit 0 (preflight=$RC report=$RC_REP) + '0/12 ... present' coverage, no intake reader: $REP"
 fi
 
-# ---- (5) AC-3: coverage cannot contribute to exit (--report always 0) -------------------
+# ---- (5) coverage cannot contribute to exit (--report always 0) -------------------------
 r5_ok=1
 for d in "$TMP/r1" "$TMP/r3"; do
     bash "$CHECK" --report "$d" >/dev/null 2>&1 || r5_ok=0
 done
-[ "$r5_ok" -eq 1 ] && ok "AC-3: --report exits 0 even over alias/empty-body fixtures" \
-    || bad "AC-3: --report must never contribute to the exit code"
+[ "$r5_ok" -eq 1 ] && ok "--report exits 0 even over alias/empty-body fixtures" \
+    || bad "--report must never contribute to the exit code"
 
-# ---- (6) AC-3: escape hatch (.known-sections AND section: in .known-extensions) ----------
+# ---- (6) escape hatch (.known-sections AND section: in .known-extensions) ----------------
 mkdir -p "$TMP/r6/.claude/second-shift"
 cat > "$TMP/r6/.claude/second-shift/review-context.md" <<'MD'
 # Review context — Repo
@@ -166,12 +165,12 @@ printf 'Services stack\n' > "$TMP/r6/.claude/second-shift/.known-sections"
 printf 'section:Feature flags\n' > "$TMP/r6/.claude/second-shift/.known-extensions"
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/r6" 2>&1)" || RC=$?
 if [ "$RC" -eq 0 ] && ! grep -q 'OFF-CATALOG:' <<<"$OUT"; then
-    ok "AC-3: .known-sections + section: in .known-extensions silence off-catalog headings"
+    ok ".known-sections + section: in .known-extensions silence off-catalog headings"
 else
-    bad "AC-3: escape hatch should silence both novel headings (rc=$RC): $(printf '%s' "$OUT" | grep OFF-CATALOG || true)"
+    bad "escape hatch should silence both novel headings (rc=$RC): $(printf '%s' "$OUT" | grep OFF-CATALOG || true)"
 fi
 
-# ---- (7) AC-3: catalog <-> extension-points.md template lockstep ------------------------
+# ---- (7) catalog <-> extension-points.md template lockstep ------------------------------
 # Template section names = the `^## ` lines inside the ```markdown fence under
 # "## Authoring the review-context surface". Catalog active names = status active rows.
 if [ -f "$DOCS" ]; then
@@ -194,13 +193,13 @@ if [ -f "$DOCS" ]; then
     }
     catalog_active="$(catalog_active_of review-context.md)"
     if [ "$tmpl" = "$catalog_active" ] && [ -n "$tmpl" ]; then
-        ok "AC-3: catalog active names == extension-points.md template H2s (lockstep)"
+        ok "catalog active names == extension-points.md template H2s (lockstep)"
     else
-        bad "AC-3: lockstep drift between catalog and docs template"
+        bad "lockstep drift between catalog and docs template"
         echo "    --- template ---"; printf '%s\n' "$tmpl" | sed 's/^/      /'
         echo "    --- catalog ----"; printf '%s\n' "$catalog_active" | sed 's/^/      /'
     fi
-    # #1032: the intake-context.md rows against their own docs template
+    # the intake-context.md rows against their own docs template
     itmpl="$(awk '
         /^## Authoring the intake-context surface/ {inSec=1}
         inSec && /^```/ {fence=!fence; next}
@@ -209,9 +208,9 @@ if [ -f "$DOCS" ]; then
     ' "$DOCS" | sort -u)"
     icatalog="$(catalog_active_of intake-context.md)"
     if [ "$itmpl" = "$icatalog" ] && [ -n "$itmpl" ]; then
-        ok "#1032: catalog intake-context.md names == extension-points.md intake-context template H2s (lockstep)"
+        ok "catalog intake-context.md names == extension-points.md intake-context template H2s (lockstep)"
     else
-        bad "#1032: lockstep drift between the catalog's intake-context.md rows and the docs template"
+        bad "lockstep drift between the catalog's intake-context.md rows and the docs template"
         echo "    --- template ---"; printf '%s\n' "$itmpl" | sed 's/^/      /'
         echo "    --- catalog ----"; printf '%s\n' "$icatalog" | sed 's/^/      /'
     fi
@@ -238,10 +237,10 @@ if [ -f "$DOCS" ]; then
             printf '%s\n' "$catalog_active" | grep -Fxq "$tgt" || { bad_alias=1; echo "    alias -> unknown target: $tgt"; }
         esac
     done < "$CATALOG"
-    [ "$bad_alias" -eq 0 ] && ok "AC-3: every deprecated-alias-of target is an active catalog section" \
-        || bad "AC-3: an alias points at a non-active target"
+    [ "$bad_alias" -eq 0 ] && ok "every deprecated-alias-of target is an active catalog section" \
+        || bad "an alias points at a non-active target"
 elif [ "$IN_MONOREPO" -eq 1 ]; then
-    bad "AC-3: docs/extension-points.md not found at $DOCS (lockstep cannot run)"
+    bad "docs/extension-points.md not found at $DOCS (lockstep cannot run)"
 else
     SKIP_REASON="SKIP: docs/extension-points.md is a repo-only artifact, unreachable from an install — the catalog/docs-template lockstep did not run"
 fi
@@ -314,7 +313,7 @@ else
     bad "a TODO:-prefixed body must be EMPTY-SECTION red at preflight (rc=$RC)"
 fi
 
-# ---- (12) #1032 AC-11: intake-context.md is a second target --------------------------------
+# ---- (12) intake-context.md is a second target ---------------------------------------------
 # A misspelled section is flagged, an empty one is red at --preflight, a filled one is covered —
 # as for review-context.md. Headings are checked against their own file's sections only.
 ic() {  # ic <root> <intake-context body> — writes .claude/second-shift/intake-context.md
@@ -328,9 +327,9 @@ Question: What does the knowledge base say about {title}?'
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/i1" 2>&1)" || RC=$?
 if [ "$RC" -eq 0 ] && grep -q 'preflight OK' <<<"$OUT" && grep -q 'context-coverage: 1/1 catalog sections present; no degraded readers' <<<"$OUT" \
    && ! grep -q 'OFF-CATALOG' <<<"$OUT"; then
-    ok "#1032: an intake-context.md-only repo is linted: a filled '## Knowledge source' is covered (1/1), preflight OK"
+    ok "an intake-context.md-only repo is linted: a filled '## Knowledge source' is covered (1/1), preflight OK"
 else
-    bad "#1032: a filled intake-context.md should be clean and covered (rc=$RC): $OUT"
+    bad "a filled intake-context.md should be clean and covered (rc=$RC): $OUT"
 fi
 
 ic "$TMP/i2" '# Intake context — Repo
@@ -340,9 +339,9 @@ Provider: <plugin>:<provider-agent>'
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/i2" 2>&1)" || RC=$?
 if grep -q 'OFF-CATALOG: "## Knowledge sources" in .claude/second-shift/intake-context.md' <<<"$OUT" \
    && grep -q 'degraded readers: intake' <<<"$OUT"; then
-    ok "#1032: a misspelled section in intake-context.md is flagged, and its absence names the /intake reader"
+    ok "a misspelled section in intake-context.md is flagged, and its absence names the /intake reader"
 else
-    bad "#1032: a misspelled intake-context.md section should be flagged with the intake reader degraded (rc=$RC): $OUT"
+    bad "a misspelled intake-context.md section should be flagged with the intake reader degraded (rc=$RC): $OUT"
 fi
 
 ic "$TMP/i3" '# Intake context — Repo
@@ -354,19 +353,19 @@ Kept by the platform team.'
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/i3" 2>&1)" || RC=$?
 if [ "$RC" -ne 0 ] && grep -q 'EMPTY-SECTION: "## Knowledge source" in .claude/second-shift/intake-context.md' <<<"$OUT" \
    && ! grep -q 'preflight OK' <<<"$OUT"; then
-    ok "#1032: an empty '## Knowledge source' in intake-context.md is RED at --preflight"
+    ok "an empty '## Knowledge source' in intake-context.md is RED at --preflight"
 else
-    bad "#1032: an empty intake-context.md section should be EMPTY-SECTION red (rc=$RC): $OUT"
+    bad "an empty intake-context.md section should be EMPTY-SECTION red (rc=$RC): $OUT"
 fi
 
-# F-19: the reader of an absent intake-context section is reported, not filtered out as an unknown
+# the reader of an absent intake-context section is reported, not filtered out as an unknown
 # reviewer. The hermetic registry above is known (non-empty), so an undeclared token would be dropped.
 ic "$TMP/i4" '# Intake context — Repo'
 RC=0; REP="$(bash "$CHECK" --report "$TMP/i4" 2>&1)" || RC=$?
 if [ "$RC" -eq 0 ] && grep -q 'context-coverage: 0/1 catalog sections present; degraded readers: intake' <<<"$REP"; then
-    ok "#1032 (F-19): a missing '## Knowledge source' reports its real reader, the declared 'intake' token"
+    ok "a missing '## Knowledge source' reports its real reader, the declared 'intake' token"
 else
-    bad "#1032 (F-19): expected 'degraded readers: intake' (rc=$RC): $REP"
+    bad "a missing '## Knowledge source': expected 'degraded readers: intake' (rc=$RC): $REP"
 fi
 
 # Target isolation: a review-context section in intake-context.md, and the reverse, are off-catalog
@@ -380,36 +379,36 @@ RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/i5" 2>&1)" || RC=$?
 if grep -q 'OFF-CATALOG: "## Knowledge source" in .claude/second-shift/review-context.md' <<<"$OUT" \
    && grep -q 'OFF-CATALOG: "## Stack" in .claude/second-shift/intake-context.md' <<<"$OUT" \
    && grep -q 'degraded readers:.*intake' <<<"$OUT"; then
-    ok "#1032: each file's headings are checked against its own sections only"
+    ok "each file's headings are checked against its own sections only"
 else
-    bad "#1032: a section in the other file should be off-catalog (rc=$RC): $OUT"
+    bad "a section in the other file should be off-catalog (rc=$RC): $OUT"
 fi
 
-# ---- (13) #1033 D-9: the knowledge-base sink is a review-context.md section read by review-lead ----
+# ---- (13) the knowledge-base sink is a review-context.md section read by review-lead ----
 # review-lead is no effective-registry member, so without its declared `reader:` token its absent
-# section would be filtered out of the degraded readers silently (#1032 F-19's failure, one file over).
+# section would be filtered out of the degraded readers silently.
 mkdir -p "$TMP/k1/.claude/second-shift"
 printf '# Review context — Repo\n\n## Stack\nRails.\n' > "$TMP/k1/.claude/second-shift/review-context.md"
 RC=0; REP="$(bash "$CHECK" --report "$TMP/k1" 2>&1)" || RC=$?
 if [ "$RC" -eq 0 ] && grep -q 'context-coverage: 1/12 catalog sections present; degraded readers: .*review-lead' <<<"$REP"; then
-    ok "#1033 D-9: a review-context.md without '## Knowledge-base contributions' names review-lead among the degraded readers"
+    ok "a review-context.md without '## Knowledge-base contributions' names review-lead among the degraded readers"
 else
-    bad "#1033 D-9: expected review-lead among the degraded readers (rc=$RC): $REP"
+    bad "no sink section: expected review-lead among the degraded readers (rc=$RC): $REP"
 fi
 printf '\n## Knowledge-base contributions\nTarget: <the knowledge base>\nInclusion test: a fact a newcomer would otherwise ask a teammate for.\n' >> "$TMP/k1/.claude/second-shift/review-context.md"
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/k1" 2>&1)" || RC=$?
 if [ "$RC" -eq 0 ] && grep -q 'preflight OK' <<<"$OUT" && ! grep -q 'OFF-CATALOG' <<<"$OUT" && ! grep -q 'degraded readers: .*review-lead' <<<"$OUT"; then
-    ok "#1033 D-9: a filled '## Knowledge-base contributions' is a catalog section, and review-lead reads it"
+    ok "a filled '## Knowledge-base contributions' is a catalog section, and review-lead reads it"
 else
-    bad "#1033 D-9: a filled sink section should be clean and covered (rc=$RC): $OUT"
+    bad "a filled sink section should be clean and covered (rc=$RC): $OUT"
 fi
 mkdir -p "$TMP/k2/.claude/second-shift"
 printf '# Review context — Repo\n\n## Knowledge-base contributions\nTODO: name the knowledge base\n' > "$TMP/k2/.claude/second-shift/review-context.md"
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/k2" 2>&1)" || RC=$?
 if [ "$RC" -ne 0 ] && grep -q 'EMPTY-SECTION: "## Knowledge-base contributions" in .claude/second-shift/review-context.md' <<<"$OUT"; then
-    ok "#1033 D-10: a TODO-bodied sink section is absent — RED at --preflight"
+    ok "a TODO-bodied sink section is absent — RED at --preflight"
 else
-    bad "#1033 D-10: a TODO-bodied sink section should be EMPTY-SECTION red (rc=$RC): $OUT"
+    bad "a TODO-bodied sink section should be EMPTY-SECTION red (rc=$RC): $OUT"
 fi
 
 # ---- (14) the skip path must be UNREACHABLE in the monorepo -----------------------------
