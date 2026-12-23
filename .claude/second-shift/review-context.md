@@ -25,16 +25,15 @@
 - `scripts/check-fail-open-shapes.sh` is the remaining cover for fail-open and comparison lines; a new fail-open shape is a real finding.
 - `run.sh`: the header's "Rules every line below keeps" bind every change. Every exit prints `terminal: <slug>` and wrappers route on it, so renaming a slug or moving it to another exit code is a consumer-visible break, not a refactor.
 - Config reads fail closed: a present but unparseable config refuses (`env-config-unparseable`), never falls back to defaults. Zero configured checks is red unless `commands.<key>.allowUnverified` declares it.
-- Anyone can comment on a public issue, so a claim marker is trusted only from a Bot or the scheduler's own account. A configured bot that cannot be resolved refuses (`env-bot`); it never writes as the operator.
+- Anyone can comment on a public issue, so a claim marker is trusted only from the account the scheduler writes with, which is the operator's.
 - The lane never releases the claimed label; the unclaim workflow does, on close.
-- Release artifacts are derived at release time, every `plugins/**` change carries a `Changelog:` trailer, every checked-in script is exercised by a selftest, and a `run.sh` behavior change lands with a `run*-selftest.sh` case that fails without it: `CLAUDE.md`.
+- Release artifacts are derived at release time, every `plugins/**` change carries a `Changelog:` trailer, and a change that a user or a run would notice lands with a test (for `run.sh`, a `run*-selftest.sh` case that fails without it): `CLAUDE.md`. Wording and small helper changes need no test; do not ask for one.
 - Plugin content is never vendored into consumer repos; the presence check is the only exception.
 
 
 ## Intentional complexity
 - Reviewer transport (schema-free explorer, sentinel, in-script parse, the `structured-emitter` fallback, the emit deadline) is kept on measured evidence. Do not re-propose schema-forced single dispatch; remove a mitigation only with an ablation showing it is no longer needed.
 - Reviewer agent files stay even when rarely dispatched: their names are reader keys in `plugins/review-toolkit/scripts/section-catalog.txt`, which consumers' review-context files are written against.
-- The bot claim swap is three steps (add, confirm, remove) so there is never a moment with no label.
 - `run.sh`'s slug and exit-code taxonomy and its env seams (`RUN_CLAUDE`, `RUN_GH`, `RUN_WORKTREE_ROOT`) exist for wrapper routing and fake injection in tests.
 - Canary/template file pairs carry LOCKSTEP markers checked by `scripts/check-lockstep-pairs.sh`; the duplication is deliberate.
 - `runtime-shim-lib.mjs` is named off the selftest discovery glob on purpose.
@@ -43,7 +42,7 @@
 ## Convention-required structure
 - Plugin layout: `plugins/<name>/.claude-plugin/plugin.json`, `skills/<name>/SKILL.md`, `agents/*.md`.
 - Selftests are discovered by the `*-selftest.sh` glob; no registration.
-- Some scripts are covered under a differently-named suite (`claim-issue.sh` by `claim-selftest.sh`, `check-frozen-files.sh` by `derive-release-selftest.sh`); do not flag a missing same-named suite.
+- Some scripts are covered under a differently-named suite (`check-frozen-files.sh` by `derive-release-selftest.sh`); do not flag a missing same-named suite.
 
 
 ## Naming & structure conventions
