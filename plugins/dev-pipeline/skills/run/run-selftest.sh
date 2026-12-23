@@ -71,6 +71,8 @@ l_corr=$(l1 'Quote any other prescribing decision in the finding.'); l_notes=$(l
   && ok "(a) the build's account is read after pass 2" || bad "(a) the build's account at ${l_last:-none}, pass 2 at ${l_p2:-none}"
 grep -qxF 'Read .claude/second-shift/review-context.md at the head when it exists. It is the repo'"'"'s context for this review.' "$FAKE_GH/prompt-2.txt" && grep -qx 'Dispatch no other reviewer.' "$FAKE_GH/prompt-2.txt" && ! grep -q 'design-fidelity reviewer' "$FAKE_GH/prompt-2.txt" \
   && ok "(a) the session loads review-context.md and dispatches no reviewer on a record with no frames" || bad "(a) review-context or dispatch line wrong in the review prompt"
+grep -qxF "A claim in a fenced \`second-shift-claims\` block of \`review-context.md\` counts only while it is in date. When today is past its \`reverify-by\` date, or it has no date in the form YYYY-MM-DD, treat the claim as absent: do not lower or drop a finding because of it." "$FAKE_GH/prompt-2.txt" \
+  && ok "(a) the review prompt treats an expired or undated calibration claim as absent" || bad "(a) the claim expiry rule is missing from the review prompt"
 grep -q 'models: build opus (label), review opus (default)' <<<"$OUT" && ok "(a) [A4 A6] build model read from the opus label; tiers are passed to the CLI as aliases, never pinned ids" || bad "(a) model line: $(grep 'models:' <<<"$OUT")"
 ! grep -q 'claude-opus-[0-9]' "$FAKE_GH/args-1.txt" && grep -q '^opus$' "$FAKE_GH/args-1.txt" && ok "(a) [A6] the session is launched with --model opus" || bad "(a) [A6] a pinned model id reached the session: $(grep -A1 -- '--model' "$FAKE_GH/args-1.txt" | tr '\n' ' ')"
 first=$(git -C "$d/origin.git" log --format=%s --reverse main..second-shift/42 | head -n 1)
@@ -138,6 +140,49 @@ fixture ho8; commit_record; rm "$d/main/.claude/pipeline-state/42-ledger.md"; pr
 expect build-handoff "(ho8) a re-entered handoff with its receipt gone reads the committed record's checks"
 fixture ho2; OUT="$( cd "$d/main" && bash "$RUN" 42 --handoff --detach 2>&1 )"; RC=$?
 grep -q '^terminal: usage-handoff-detach$' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "(ho2) --handoff with --detach is a usage refusal" || bad "(ho2) rc=$RC: $(tail -n 1 <<<"$OUT")"
+# (ho9) under jira no comment exists to read, so a marker file in the main checkout holds a handed-off ticket until --resume
+HOJIRA='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/","keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}'
+jira_case() { # jira_case <args...>: run_case under the jira key GH-42
+  [ "$CASE_ON" -eq 1 ] || { OUT=""; RC=0; TERM_SLUG=""; return 0; }
+  OUT="$( cd "$d/main" && bash "$RUN" GH-42 "$@" 2>&1 )"; RC=$?
+  TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
+}
+jira_fixture() { # jira_fixture <case>: sets $hf, the marker file's path
+  FIXTURE_CONFIG="$HOJIRA" fixture "$1"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+  mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"; hf="$d/main/.claude/pipeline-state/run-GH-42/handoff"
+}
+jira_fixture ho9; jira_case --handoff; expect build-handoff "(ho9) a jira handoff"
+hw="$(sed -n 's/^worktree: //p' <<<"$OUT")"; hr="$(sed -n 's/^prompt: .*\/\([^/]*\)\/build-[^/]*$/\1/p' <<<"$OUT")"
+[ -n "$hr" ] && [ "$(cat "$hf" 2>/dev/null)" = "run=$hr worktree=$hw" ] && ok "(ho9) the marker is one line with the handoff's run id and its worktree" || bad "(ho9) marker: $(cat "$hf" 2>&1)"
+jira_case --build-model opus; expect claimed-elsewhere "(ho9) a plain jira run refuses a ticket handed to /dev-pipeline:build"
+[ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && [ -f "$hf" ] && ok "(ho9) the refusal exits 2, spawns no second writer and keeps the marker" || bad "(ho9) rc=$RC, claude calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
+hl="$(grep 'terminal: claimed-elsewhere — ' <<<"$OUT")"
+[ -n "$hr" ] && grep -qF 'GH-42' <<<"$hl" && grep -qF "$hr" <<<"$hl" && grep -qF "$hw" <<<"$hl" && grep -qF -- '--resume' <<<"$hl" \
+  && ok "(ho9) the refusal names the ticket, the handoff's run, its worktree and --resume" || bad "(ho9) refusal: $hl"
+jira_case --handoff; expect build-handoff "(ho9) a second jira handoff is not refused"
+hr2="$(sed -n 's/^prompt: .*\/\([^/]*\)\/build-[^/]*$/\1/p' <<<"$OUT")"
+jira_case --handoff --resume; expect build-handoff "(ho9) a jira handoff with --resume"
+hr3="$(sed -n 's/^prompt: .*\/\([^/]*\)\/build-[^/]*$/\1/p' <<<"$OUT")"
+[ -n "$hr3" ] && [ "$hr2" != "$hr" ] && [ "$hr3" != "$hr2" ] && grep -qF "run=$hr3 " "$hf" && ok "(ho9) each handoff writes the marker again with its own run id" || bad "(ho9) runs $hr / $hr2 / $hr3, marker: $(cat "$hf" 2>&1)"
+jira_case --resume; expect usage-model "(ho9) a --resume that preflight refuses"
+[ -f "$hf" ] && ok "(ho9) a preflight refusal keeps the hold" || bad "(ho9) the marker is gone after a preflight refusal"
+[ "$CASE_ON" -eq 0 ] || : > "$hf"
+jira_case --build-model opus; expect claimed-elsewhere "(ho9) an empty marker still holds"
+jira_case --build-model opus --resume; expect approved "(ho9) --resume hands a jira ticket back to the lane"
+[ ! -e "$hf" ] && ok "(ho9) --resume removed the marker" || bad "(ho9) the marker outlived --resume"
+# (ho10) on github the closing comment is the only signal: the same file is neither written nor read
+fixture ho10; run_case "$d" --handoff; expect build-handoff "(ho10) a github handoff"
+hf="$d/main/.claude/pipeline-state/run-42/handoff"
+[ ! -e "$hf" ] && ok "(ho10) a github handoff leaves no marker file" || bad "(ho10) marker: $(cat "$hf")"
+fixture ho10b; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; hf="$d/main/.claude/pipeline-state/run-42/handoff"
+mkdir -p "${hf%/*}"; echo "run=h1 worktree=$d/wt/42" > "$hf"
+run_case "$d"; expect approved "(ho10) a marker file does not hold a github ticket"
+# (ho11) a directory at the marker's path can be neither written nor removed as a file, under any user
+jira_fixture ho11; mkdir -p "$hf"
+jira_case --handoff; expect env-state-dir "(ho11) a handoff whose marker cannot be written is not handed over"
+[ "$RC" -eq 2 ] && ok "(ho11) the failed write exits 2" || bad "(ho11) rc=$RC"
+jira_case --build-model opus --resume; expect env-state-dir "(ho11) a marker that cannot be removed stops the run"
+[ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && ok "(ho11) the failed removal exits 2 and spawns no session" || bad "(ho11) rc=$RC, claude calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
 
 # (b) needs-work then approve: two rounds, findings reach the round-2 build prompt
 fixture b; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
@@ -155,10 +200,10 @@ grep -qF 'fix each finding, [blocker] or [note], or rebut it' "$FAKE_GH/prompt-3
   && ok "(b3) the build is ordered to fix or rebut every finding, a note included, and no scored row" || bad "(b3) the round-2 prompt does not order every finding addressed, or still names a scored row"
 ! grep -qF 'requires nothing' "$FAKE_GH/prompt-3.txt" && ok "(b3) no note is named optional" || bad "(b3) the round-2 prompt still frees the notes"
 grep -qF "Its first line is exactly \`build: reply\`, alone on that line." "$FAKE_GH/prompt-3.txt" \
-  && grep -qxF "Here the bot is off: post each reply with 'gh pr comment <pr> --body-file <a file you wrote with Write>'." "$FAKE_GH/prompt-3.txt" \
+  && grep -qF "\`gh pr comment <pr> --body-file <a file you wrote with Write>\`" "$FAKE_GH/prompt-3.txt" \
   && ! grep -q 'LOCKSTEP-' "$FAKE_GH/prompt-3.txt" && ! grep -q 'build: reply' "$FAKE_GH/prompt-1.txt" \
-  && ok "(b3) with the bot off, the round-2 build starts each reply with 'build: reply' and posts it with plain gh; round 1 carries no reply rule" \
-  || bad "(b3) reply rule: $(grep -n 'build: reply\|post each reply' "$FAKE_GH/prompt-3.txt" | cut -c1-200 | tr '\n' '|')"
+  && ok "(b3) the round-2 build starts each reply with 'build: reply' and posts it with gh pr comment; round 1 carries no reply rule" \
+  || bad "(b3) reply rule: $(grep -n 'build: reply\|gh pr comment' "$FAKE_GH/prompt-3.txt" | cut -c1-200 | tr '\n' '|')"
 grep -qF "When a reply asks the operator for something, such as a ticket edit or a row confirmation, also add that request to the PR body's \`## Before you merge\` section." "$FAKE_GH/prompt-3.txt" \
   && grep -qF "When the body has no such section, create it after the template or \`## What this changes\` sections, before the Closes line, outside the second-shift fold." "$FAKE_GH/prompt-3.txt" \
   && ok "(b3) the round-2 build copies each request to the operator into '## Before you merge', and creates the section when the body has none" \

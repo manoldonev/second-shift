@@ -12,7 +12,6 @@
     "dev-pipeline@second-shift": false,
     "review-toolkit@second-shift": true,
     "intake-toolkit@second-shift": true,
-    "audit-toolkit@second-shift": true,
     "second-shift@second-shift": true
   }
 }

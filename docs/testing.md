@@ -61,8 +61,7 @@ label also keeps the shards from queuing at all: they skip, and the aggregate pa
 **Why a script and not a `-P` flag.** Bolting `-P 4` onto a `find … | xargs` loop fixes the clock
 and destroys the log: at four concurrent suites the raw streams braid, and a FAIL line no longer
 belongs to any identifiable suite. Per-suite capture and ordered replay is the whole reason this is
-a file — and being a checked-in script it then owes a selftest under the repo's coverage rule,
-which is where the guarantees below are asserted rather than merely described.
+a file. Its selftest is where the guarantees below are asserted rather than merely described.
 
 **What it refuses to call green.** Each is a rejection the runner makes, not a convention it
 follows:
@@ -174,6 +173,19 @@ A row naming no discovered suite is a hard error; a suite absent from the file i
 | both CI selftest jobs | `--full` | everything |
 | the nightly wholesale lane | `--full` | everything |
 | CLAUDE.md's contributor recipe | `--full` | everything |
+| the lane, through this repo's `commands.test` | `SELFTEST_BASH=/bin/bash SELFTEST_CHANGED_FROM=origin/main`, no `--full` | the fast set, and each slow suite that the branch changed, under `/bin/bash` |
+
+**Two environment variables serve the lane.** `SELFTEST_BASH` is the absolute path of the `bash`
+that runs every suite, and every `bash` that a suite calls by name. On a Mac `/bin/bash` is 3.2, so
+a lane run there covers bash 3.2 also when the PR carries `ci:skip-macos`. Where `/bin/bash` is
+newer, the suites run under that one. `SELFTEST_CHANGED_FROM` is a git ref: a slow suite that
+differs between the merge base with it and the working tree runs in the sweep. `--exclude` wins
+over it, and `--full` leaves it nothing to do. A `SELFTEST_BASH` that is no bash, or a ref that git
+cannot compare with, is exit 2. No suite inherits either variable. They are variables and not
+flags because an older branch's runner ignores a variable and rejects a flag.
+
+The limit: a slow suite that the branch did not change stays with CI, also when the script that it
+tests changed.
 
 **Default-on, with an explicit opt-out, and the direction is load-bearing.** Every sweep of record
 carries `--full` in a **committed** file, where a missing opt-out shows up in the diff. A bounded
@@ -199,8 +211,9 @@ record. Cases: `run-selftests-selftest.sh`'s `slow-table:` block.
 `SKIP_STRESS` is never set by the runner. The ubuntu lane omits it and the macos lane sets it.
 
 Discovery is `*-selftest.sh` only. The `*-selftest.mjs` files are executed by
-`plugins/review-toolkit/workflows/workflows-mjs-selftest.sh`, which is itself in the glob; widening
-discovery would run them twice.
+`plugins/review-toolkit/workflows/workflows-mjs-selftest.sh` and
+`plugins/design-toolkit/skills/design-faithful/lib/design-lib-selftest.sh`, which are themselves in
+the glob; widening discovery would run them twice.
 
 **Worker mode is keyed on an argv sentinel (`--run-one`), never on an environment variable**, and
 that is a correctness property rather than a style choice. An env flag is inherited by everything
@@ -241,15 +254,15 @@ reads as the sequence of sessions it stages. Assertions land on the terminal slu
 and what the fakes recorded: labels, the claim marker, the spawn flags, the prompts, the PR body
 and its cost block.
 
-Some cases carry the id of a contract row (`[F2]`, `[D4]`, …) that `run.sh`'s section headers
-also cite. The row inventory lives outside this repo, so read a case by what it asserts, not by its
-id. The invariants the suite exists for are the three adjudication properties: the checks are run
+The invariants the suite exists for are the three adjudication properties: the checks are run
 by the scheduler from the record's first commit, the build's work is collected on exactly one open
 PR before any check runs, and a verdict counts only as an unedited comment naming the current head,
-posted inside the review session's window by a Bot or the account the scheduler writes with.
+posted inside the review session's window by the account the scheduler writes with.
 
-**A behavior change to `run.sh` lands with a case that fails without it.** A new terminal, refusal or outward write
-that no case reaches is untested by construction — the suite is the only place the scheduler runs.
+**A change to `run.sh` that a user or a run would notice lands with a case that fails without it.** A new
+terminal, refusal or outward write that no case reaches is untested by construction — the suite is the
+only place the scheduler runs. Wording and small helper changes need no case. The list of what is noticed is
+in [`CLAUDE.md`](../CLAUDE.md#a-change-that-people-notice-lands-with-a-test).
 
 ## The rules that matter
 
@@ -558,10 +571,6 @@ does not owe this list a new entry.
   (`intake/split.md`, Step 5) — the decomposition and the review of the slices as a set
   share that one file, so the `decomposition-economy` group that held `intake-orchestrator`'s and
   `decomposition-reviewer`'s copies together was removed with them.
-- **The audit ledger's THIRD copy** — the hook's jq object literal in `audit-tool-calls.sh`, beside
-  the live `audit-row-fields` group. A jq construction expression and a prose field list share no
-  anchorable bytes. Not reviewer-guarded either: `audit-selftest.sh` Test 9 asserts a real emitted
-  row's `keys_unsorted` equals the documented field list exactly.
 - **figma node-resolution discipline** (`figma-faithful/SKILL.md` ↔ `figma-faithful-spec/SKILL.md`).
   Removed rather than guarded: figma-faithful is the canonical home and the spec skill carries the
   operative one-liner plus a by-name pointer, so there is no second copy to anchor. The deltas

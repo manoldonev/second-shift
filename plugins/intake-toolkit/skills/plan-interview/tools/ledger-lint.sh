@@ -116,7 +116,12 @@
 #   no reason, and any other line are each refused, naming it. dev-pipeline's plan-coverage.sh
 #   reads the same section from the committed record and holds the build's plan to its ids; the
 #   scheduler keeps holds files off its fails-without-the-change leg and notes unchecked ones unrun.
-#   The holds and unchecked forms are additive inside v4's section: no version bump.
+#
+#   `Exemption rows`, from v7 (no section of its own: the exempt, holds and unchecked lines of
+#   `## Test intent`). Each such line names at least one `D-n`, anywhere on it, that the ledger
+#   declares with Kind `intent`. The ids are no reason: a line with only ids after its dash is
+#   refused as one with no reason. Whether the line covers wording or behavior is a judgment this lint
+#   does not make: the intake session and the implementability probe do.
 #
 #   `## Fan-out`, v5 form (the `Fan-out (v5 form)` row). The section carries no `Refuter:` line, and
 #   its empty pool reads FANOUT_EMPTY_POOL_V5. The tally and the row links are checked: a `became D-n`
@@ -163,6 +168,7 @@ RECEIPT_SECTIONS="$(grep -v 'LOCKSTEP-' <<'TABLE'
 | Test intent | v4 |
 | Fan-out (v5 form) | v5 |
 | Options weighed | v6 |
+| Exemption rows | v7 |
 # LOCKSTEP-END receipt-versions
 TABLE
 )"
@@ -385,6 +391,16 @@ check_options_weighed() {
   done
 }
 
+check_exemption_row() { # check_exemption_row <AC id> <exempt|holds|unchecked> <the line's text after the id>
+  local cited d idx
+  cited="$({ grep -oE "${EVIDENCE_EDGE}D-[0-9]+" <<< "$3" || true; } | { grep -oE 'D-[0-9]+' || true; } | tr '\n' ' ')"
+  for d in $cited; do
+    idx="$(row_index "$d")" || continue
+    [[ "${ROW_KINDS[$idx]}" == intent ]] && return 0
+  done
+  violate "Test intent marks $1 $2, but the line cites ${cited:+only ${cited% }, which is }no declared row of Kind 'intent' — name the row that records the operator's decision, '$1: $2 — <reason> (D-n)'; with no such decision, ask the operator and record the answer, or state the behavior the test must prove"
+}
+
 check_fanout_tally() { # check_fanout_tally <the Tally: line>
   local tally="$1" link tag d added=" " n_added n_over=0 want body tok listed=" " n_listed=0 named=" "
   for link in ${FANOUT_LINKS[@]+"${FANOUT_LINKS[@]}"}; do
@@ -566,7 +582,7 @@ fi
 # matters"), and the point of the section is to make that claim explicit rather
 # than implicit. The lint requires the section and the shape; whether ZERO open
 # regions is honest for the scope at hand is a reviewer judgment, not a script's
-# — spec-reviewer's discovery-coverage checklist owns it.
+# — the Receipt stage's implementability probe catches over-claimed completeness.
 OPEN_ROW_COUNT=0
 SURFACE_ROW_COUNT=0
 CHECK_COUNT=0
@@ -1102,6 +1118,8 @@ if (( RECEIPT == 1 )); then
     fi
   else
     n_acs=0; acs_none=0; acs_ids=" "; line_ids=" "; n_exempt=0; n_holds=0; n_unchecked=0
+    cite_rows=0
+    mandated 'Exemption rows' && cite_rows=1
     while IFS= read -r line; do
       line="${line%$'\r'}"
       [[ "$line" =~ ^[[:space:]]*$ ]] && continue
@@ -1134,20 +1152,25 @@ if (( RECEIPT == 1 )); then
           continue
         fi
         line_ids="$line_ids$id "
+        reason="$rest"
+        (( cite_rows == 0 )) || reason="$(sed -E 's/D-[0-9]+//g' <<< "$rest")"
         if [[ -z "$rest" ]]; then
           violate "Test intent line for $id states no behavior — say what its test must prove, or 'exempt — <reason>'"
         elif [[ "$rest" =~ ^[Ee]xempt([^[:alnum:]_]|$) ]]; then
           n_exempt=$((n_exempt + 1))
-          [[ "$rest" =~ ^[Ee]xempt[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
+          [[ "$reason" =~ ^[Ee]xempt[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
             violate "Test intent exempts $id with no reason — the form is '$id: exempt — <why no test can prove it>'"
+          (( cite_rows == 0 )) || check_exemption_row "$id" exempt "$rest"
         elif [[ "$rest" =~ ^[Hh]olds([^[:alnum:]_]|$) ]]; then
           n_holds=$((n_holds + 1))
-          [[ "$rest" =~ ^[Hh]olds[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
+          [[ "$reason" =~ ^[Hh]olds[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
             violate "Test intent marks $id holds with no behavior — the form is '$id: holds — <the existing behavior its test keeps>'"
+          (( cite_rows == 0 )) || check_exemption_row "$id" holds "$rest"
         elif [[ "$rest" =~ ^[Uu]nchecked([^[:alnum:]_]|$) ]]; then
           n_unchecked=$((n_unchecked + 1))
-          [[ "$rest" =~ ^[Uu]nchecked[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
+          [[ "$reason" =~ ^[Uu]nchecked[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] || \
             violate "Test intent marks $id unchecked with no reason — the form is '$id: unchecked — <the tier, and why the scheduler cannot run it>'"
+          (( cite_rows == 0 )) || check_exemption_row "$id" unchecked "$rest"
         fi
       else
         violate "Test intent line is neither the 'ACs:' line nor an 'AC-n: …' line at the start of the line: $line"

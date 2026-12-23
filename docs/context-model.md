@@ -7,11 +7,11 @@ The layered taxonomy of everything the toolkit and its agents consume. A piece o
 | # | Layer | Home | Consumer | Cadence |
 | --- | --- | --- | --- | --- |
 | 0 | **Generic tooling** — pipeline machinery, review/intake protocols, this repo's docs | second-shift plugins (public) | tools + agents | versioned releases |
-| 1 | **Static config** — tracker, command truth table, reviewer deltas, design render commands, run caps | `.claude/second-shift.config.json` per consumer repo | tools first, agents second | onboarding-time |
+| 1 | **Static config** — tracker, command truth table, reviewer deltas, design render commands | `.claude/second-shift.config.json` per consumer repo | tools first, agents second | onboarding-time |
 | 2 | **Org/platform overlay** *(future — see below)* — knowledge shared across an organization's repos but not the world | a private plugin/skills repo | agents | slow accretive |
 | 3 | **Repo dynamic context** — the repo's own knowledge (four sub-kinds below) | consumer repo; `CLAUDE.md` routes | agents | accretive |
 | 4 | **Operator context** — personal memory, billing posture, permission mode, model config | `~/.claude` (user level) | harness | personal |
-| 5 | **Run state** — intake receipts, the scheduler's per-run logs, audit ledgers, committed intake records | `.claude/pipeline-state/`, `.claude/audit/`, plans dir | tools | per-run |
+| 5 | **Run state** — intake receipts, the scheduler's per-run logs, committed intake records | `.claude/pipeline-state/`, plans dir | tools | per-run |
 
 **The direction rule:** each layer may read downward (toward 5), never write upward. A run may cite an ADR; a plugin release never embeds one. (Historical example: agent-eval kits once lived under a consumer repo's `pipeline-state/` — layer 5's home — but are layer-0 tooling; they ship in plugin `evals/` dirs.)
 

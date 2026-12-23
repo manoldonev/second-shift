@@ -24,7 +24,7 @@
 #                        prefix naming the wrong plugin                         -> exit 1
 #                        prefixed reviewers.add name                            -> exit 1
 #                        plugin root with no readable manifest                  -> exit 0 + notice
-#                        REAL panel de-qualified (the #434 reproduction)        -> exit 1
+#                        REAL panel de-qualified                                -> exit 1
 #
 # The design-* cases are what make the THREE-root contract falsifiable, and they only
 # work as a pair-plus-scope: design-present asserts the sibling root RESOLVED (exit 0
@@ -263,7 +263,7 @@ fi
 # Nothing downstream reds. Each case below therefore asserts the QUALIFY line itself,
 # not merely a non-zero exit — several other classes also exit 1 on these fixtures.
 
-# qualify-bare-plugin-entry — the #434 shape, on a fixture: a panel entry whose agent file
+# qualify-bare-plugin-entry — on a fixture: a panel entry whose agent file
 # sits in the plugin root, named bare.
 QUALIFY_BARE="$TMP/plugin-bare-panel"
 cp -R "$FX/plugin" "$QUALIFY_BARE"
@@ -332,7 +332,7 @@ else
   ok "(e) QUALIFY: underivable prefix -> exit 0 + notice, no denial"
 fi
 
-# qualify-real-panel — the production cell, and the direct reproduction of #434: the REAL
+# qualify-real-panel — the production cell: the REAL
 # shipped SKILL.md with its panel de-qualified. The fixture cases above run on a two-entry
 # panel; this one proves the class fires on the artifact that actually ships. Its green
 # counterpart is the shipped-SKILL lockstep case above, which now also asserts the real
@@ -345,12 +345,91 @@ sed -E 's/review-toolkit:([a-z0-9-]+-reviewer)/\1/g' "$REAL_PLUGIN/skills/review
   > "$QUALIFY_REAL/skills/review-lead/SKILL.md"
 run_cli "$QUALIFY_REAL" "$EMPTY_CONSUMER" "" "$FX/design-toolkit"
 if [ $? -eq 0 ]; then
-  fail "(e) qualify-real-panel expected exit 1 — the #434 regression on the SHIPPED panel went undetected"
+  fail "(e) qualify-real-panel expected exit 1 — a bare entry on the SHIPPED panel went undetected"
 else
   grep -q "QUALIFY:.*is named BARE" "$TMP/.stderr" \
-    && ok "(e) QUALIFY: shipped panel de-qualified -> exit 1 (the #434 reproduction)" \
+    && ok "(e) QUALIFY: shipped panel de-qualified -> exit 1" \
     || fail "(e) qualify-real-panel: exit 1 but no QUALIFY line (stderr: $(cat "$TMP/.stderr"))"
 fi
+
+# --- a commit from a linked worktree, hook mode -------------------------------
+WT_MAIN="$TMP/wt-main"; WT="$TMP/wt-linked"
+git init -q "$WT_MAIN"
+git -C "$WT_MAIN" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$WT_MAIN" worktree add -q "$WT" -b wt 2>/dev/null
+printf '%s' '{"reviewers":{}}' > "$TMP/none.json"
+printf '%s' '{"reviewers":{"add":[{"name":"foo-reviewer"}]}}' > "$TMP/registers-foo.json"
+
+# Args: <cwd> [SECOND_SHIFT_CONFIG]
+run_git_hook() {
+  jq -n --arg cwd "$1" '{cwd: $cwd, tool_input: {command: "git commit -m x"}}' \
+    | env -u SECOND_SHIFT_REPO_ROOT -u SECOND_SHIFT_CONFIG ${2:+"SECOND_SHIFT_CONFIG=$2"} \
+      SECOND_SHIFT_PLUGIN_ROOT="$PLUGIN" bash "$CHECK" >"$TMP/.stdout" 2>"$TMP/.stderr"
+}
+hook_allows() {
+  if [ ! -s "$TMP/.stdout" ]; then ok "$1 -> allowed"; else fail "$1: expected an empty stdout (stderr: $(cat "$TMP/.stderr"))"; fi
+}
+hook_denies() {
+  if jq -e '.hookSpecificOutput.permissionDecision == "deny"' "$TMP/.stdout" >/dev/null 2>&1 && grep -q "$2" "$TMP/.stderr"; then
+    ok "$1 -> hook denies with $2"
+  else
+    fail "$1: expected a deny with $2 (stdout: $(cat "$TMP/.stdout"); stderr: $(cat "$TMP/.stderr"))"
+  fi
+}
+hook_notices() {
+  if [ ! -s "$TMP/.stdout" ] && grep -q "notice:.*foo-reviewer" "$TMP/.stderr"; then
+    ok "$1 -> allowed with a notice"
+  else
+    fail "$1: expected an empty stdout and a notice naming foo-reviewer (stdout: $(cat "$TMP/.stdout"); stderr: $(cat "$TMP/.stderr"))"
+  fi
+}
+# Args: <main config> <worktree config> <checkouts that hold foo-reviewer.md...>; empty config = none
+stage_worktree() {
+  local main_cfg="$1" wt_cfg="$2" d
+  shift 2
+  rm -rf "$WT_MAIN/.claude" "$WT/.claude"
+  mkdir -p "$WT_MAIN/.claude/agents" "$WT/.claude/agents" "$WT/sub"
+  [ -z "$main_cfg" ] || cp "$main_cfg" "$WT_MAIN/.claude/second-shift.config.json"
+  [ -z "$wt_cfg" ] || cp "$wt_cfg" "$WT/.claude/second-shift.config.json"
+  for d in "$@"; do
+    printf -- '---\nname: foo-reviewer\n---\n' > "$d/.claude/agents/foo-reviewer.md"
+  done
+}
+
+stage_worktree "$TMP/none.json" "" "$WT"
+run_git_hook "$WT"
+hook_denies "worktree: unregistered reviewer only in the worktree" "ORPHAN:.*foo-reviewer"
+run_git_hook "$WT/sub"
+hook_denies "worktree subdirectory: unregistered reviewer only in the worktree" "ORPHAN:.*foo-reviewer"
+run_git_hook "$WT_MAIN"
+hook_allows "main checkout: unregistered reviewer only in the worktree"
+run_git_hook "$WT" "$TMP/no-such-config.json"
+hook_denies "worktree: SECOND_SHIFT_CONFIG names a missing file, so the main checkout's config is used" "ORPHAN:.*foo-reviewer"
+
+stage_worktree "$TMP/none.json" "" "$WT_MAIN"
+run_git_hook "$WT"
+hook_allows "worktree: unregistered reviewer only in the main checkout"
+
+stage_worktree "$TMP/none.json" "$TMP/registers-foo.json" "$WT"
+run_git_hook "$WT" "$TMP/none.json"
+hook_allows "worktree: its own config registers the reviewer, SECOND_SHIFT_CONFIG does not"
+stage_worktree "$TMP/none.json" "" "$WT"
+run_git_hook "$WT" "$TMP/registers-foo.json"
+hook_allows "worktree with no config: SECOND_SHIFT_CONFIG wins over the main checkout's config"
+
+stage_worktree "$TMP/registers-foo.json" "" "$WT_MAIN"
+run_git_hook "$WT"
+hook_notices "worktree with no config: registered name with no agent file there"
+run_git_hook "$WT" "$TMP/registers-foo.json"
+hook_notices "worktree with no config, SECOND_SHIFT_CONFIG registers the name: no agent file there"
+stage_worktree "" "$TMP/registers-foo.json"
+run_git_hook "$WT"
+hook_denies "worktree with its own config: registered name with no agent file" "DANGLING:.*foo-reviewer"
+stage_worktree "" ""
+run_git_hook "$WT_MAIN" "$TMP/registers-foo.json"
+hook_denies "main checkout: registered name with no agent file" "DANGLING:.*foo-reviewer"
+run_git_hook "$WT"
+hook_allows "worktree, no config in either checkout"
 
 echo
 echo "[check-reviewer-references-selftest] $PASS passed, $FAIL failed"

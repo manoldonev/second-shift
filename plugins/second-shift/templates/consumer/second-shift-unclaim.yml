@@ -1,5 +1,5 @@
 # second-shift unclaim — emitted (on request) into a consumer repo by
-# /second-shift:onboard (#423). Releases the pipeline's run-state labels at the moment a
+# /second-shift:onboard. Releases the pipeline's run-state labels at the moment a
 # tracker item closes, which is the only deterministic, session-free point at which they
 # are known to be stale: a session-side drop would have to fire at a moment no lane session
 # is guaranteed to be running, and a hand-closed item has no session at all.

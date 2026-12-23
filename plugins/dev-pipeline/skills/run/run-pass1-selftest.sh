@@ -79,7 +79,7 @@ run_case "$d"; expect review-unbound "(p4) pass 1 returned no verdict, twice"
 fixture p5; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'pass1-slow\npass1-none\n' > "$FAKE_PASS1_PLAN"; : > "$FAKE_PLAIN_PLAN"
 RUN_REVIEW_TIMEOUT=3 run_case "$d"; expect approved "(p5) a pass 1 past the review time limit, then one in time"
 [ "$(cat "$FAKE_GH/calls")" = 2 ] && grep -q 'pass 1 ran past 3s — re-spawning REVIEW (1 of 1)' <<<"$OUT" && [ "$(cat "$FAKE_GH/pass1-calls")" = 2 ] \
-  && ok "(p5) the slow pass 1 is stopped at run.reviewTimeoutSeconds and no review session starts on it" \
+  && ok "(p5) the slow pass 1 is stopped at RUN_REVIEW_TIMEOUT and no review session starts on it" \
   || bad "(p5) calls=$(cat "$FAKE_GH/calls") $(grep 'pass 1' <<<"$OUT" | tail -n 2)"
 
 # (p6) the review approves and never mentions the pass-1 blocker: the posted verdict is a needs-work that lists it, and the

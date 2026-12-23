@@ -17,7 +17,9 @@
 # the verdict stands, its Notes say why, and the line says the blind review did not return. An added finding drops the
 # lane's `None open. <n> resolved` line as it drops `None.`. With a changed-line set
 # (a later review), a plain finding sited outside it is left out and counted; one inside it, or with no site, is added;
-# an unreadable set is exit 2. A pass-1 finding that the lane draft neither marks on an open finding nor names on a
+# an unreadable set is exit 2. With --demoted, a later-round note takes out each blind finding in a markdown file that it
+# names, and is printed without the ids; a named finding in any other file, or a join without the flag, adds the finding.
+# A pass-1 finding that the lane draft neither marks on an open finding nor names on a
 # dropped, decided or later-round line is added back as a lane finding, on an unchanged line too, before the blind join.
 # --format verdict refuses to join without a readable pass-1 draft.
 #
@@ -411,6 +413,56 @@ OUT="$(bash "$TOOL" "$T/lane-approve.md" "$T/plain-longer.md" --changed "$T/chan
   && ok "(r41) a site whose path is longer than the range's path, after a /, is on the changed line; a path that only ends with the same letters is not" \
   || bad "(r41) json=$RJ findings=$(tr '\n' '|' <<<"$F")"
 
+# ---- --demoted: the lane's later-round notes name the plain findings it demoted ----
+printf '%s\n' 'docs/a.md:1-20' 'docs/b.md:1-20' 'src/a.ts:1-20' > "$T/changed-demoted.txt"
+# lane_notes <later-round note lines...>: an approve draft whose Notes hold them
+lane_notes() { printf '%s\n' 'verdict: approve' "$RB" "$LBY" '' '## Summary' '' 'Mergeable as it is.' 'Read the later-round notes in ## Notes.' '' '## Findings' '' 'None.' '' '## Notes' '' "$@"; }
+notes() { printf '%s\n' "$1" | grep '^- later-round note:'; }
+fates() { jq -c '[.f[] | select(.src == "blind") | [.id, .fate]] | sort' <<<"$(devjs "$1")"; }
+printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 docs/a.md:7 — the table lacks a row' '  Scenario: no config → no check' \
+  '- [blocker] B2 docs/b.md:3 — the step names no owner' '- [note] N1 docs/b.md:4 — the step repeats a word' > "$T/plain-md.md"
+lane_notes '- later-round note: docs/a.md:7 blind B1 — the table lacks a row (a [blocker] on fix line docs/a.md:7, demoted in round 3)' \
+  '- later-round note: docs/b.md:3 blind B2, blind N1 — the step is unclear, as blind B9 — said (a [blocker] on fix line docs/b.md:3, demoted in round 3)' > "$T/lane-demoted.md"
+OUT="$(bash "$TOOL" "$T/lane-demoted.md" "$T/plain-md.md" --changed "$T/changed-demoted.txt" --demoted)"; RC=$?
+printf '%s\n' "$OUT" > "$T/joined-demoted.md"; CHECK="$(bash "$HERE/verdict-check.sh" "$T/joined-demoted.md")"; RC2=$?
+[ "$RC" -eq 0 ] && [ "$RC2" -eq 0 ] && [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] && ! grep -q '\[blind' <<<"$OUT" && [ "$(findings "$OUT" | grep -v '^$')" = None. ] \
+  && [ "$(fates "$OUT")" = '[["B1","demoted"],["B2","demoted"],["N1","demoted"]]' ] && jq -e '.v == 6' <<<"$(devjs "$OUT")" >/dev/null \
+  && grep -qxF 'lane vs blind: 0 agreed, 0 rated differently, 0 lane alone, 3 blind alone' <<<"$OUT" \
+  && ok "(r64) with --demoted, later-round notes that name blind findings in markdown files, one on a line and two on one line, leave them out: the approve stands, their fate is demoted and they are counted" \
+  || bad "(r64) rc=$RC check=$CHECK fates=$(fates "$OUT") findings=$(findings "$OUT" | tr '\n' '|')"
+[ "$(notes "$OUT")" = "$(printf '%s\n' '- later-round note: docs/a.md:7 — the table lacks a row (a [blocker] on fix line docs/a.md:7, demoted in round 3)' \
+    '- later-round note: docs/b.md:3 — the step is unclear, as blind B9 — said (a [blocker] on fix line docs/b.md:3, demoted in round 3)')" ] \
+  && ok "(r65) with --demoted, the printed later-round notes lose each blind id before their first dash and keep the rest as written" || bad "(r65) $(notes "$OUT")"
+
+lane_notes '- later-round note: `docs/a.md:7` (blind B1) — one' '- later-round note: `docs/b.md:3` `blind B2` — two' '- later-round note: docs/b.md:4 blind N1 blind N7 — three' \
+  '- later-round note: docs/c.md:9 — four, no id' > "$T/lane-forms.md"
+OUT="$(bash "$TOOL" "$T/lane-forms.md" "$T/plain-md.md" --demoted)"
+[ "$(notes "$OUT")" = "$(printf '%s\n' '- later-round note: `docs/a.md:7` — one' '- later-round note: `docs/b.md:3` — two' '- later-round note: docs/b.md:4 — three' '- later-round note: docs/c.md:9 — four, no id')" ] \
+  && [ "$(fates "$OUT")" = '[["B1","demoted"],["B2","demoted"],["N1","demoted"]]' ] \
+  && ok "(r66) an id in parentheses, in backticks or after a space is read and removed with its marks, an id the blind review never gave is removed too, and a note with no id is printed as written" \
+  || bad "(r66) $(notes "$OUT") fates=$(fates "$OUT")"
+
+lane_notes '- later-round note: `docs/a.md:7` blind B1, `docs/b.md:3` blind N1 — one' '- later-round note: `docs/a.md:7` (blind B1), `docs/b.md:3` (`blind B2`, `blind N1`) — two' \
+  '- later-round note: `docs/a.md:7 blind B1`, `docs/b.md:3 blind N1` — three' '- later-round note: blind B1, `docs/a.md:7`, blind N1, `docs/b.md:3` — four' \
+  '- later-round note: [docs/a.md:7] [blind B1] [docs/b.md:3] [blind N1] — five' > "$T/lane-sites.md"
+OUT="$(bash "$TOOL" "$T/lane-sites.md" "$T/plain-md.md" --demoted)"
+[ "$(notes "$OUT")" = "$(printf '%s\n' '- later-round note: `docs/a.md:7`, `docs/b.md:3` — one' '- later-round note: `docs/a.md:7`, `docs/b.md:3` — two' \
+    '- later-round note: `docs/a.md:7`, `docs/b.md:3` — three' '- later-round note: `docs/a.md:7`, `docs/b.md:3` — four' '- later-round note: [docs/a.md:7] [docs/b.md:3] — five')" ] \
+  && ok "(r69) a note that names two marked sites keeps both as written, with the separator between them, wherever its ids stand" || bad "(r69) $(notes "$OUT")"
+
+printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/a.ts:7 — the guard in docs/a.md:7 is not applied' '- [note] N1 docs/a.md:9 — a word is repeated' > "$T/plain-code.md"
+lane_notes '- later-round note: docs/a.md:7 blind B1, blind N1 — the guard (a [blocker] on fix line docs/a.md:7, demoted in round 3)' > "$T/lane-code.md"
+OUT="$(bash "$TOOL" "$T/lane-code.md" "$T/plain-code.md" --changed "$T/changed-demoted.txt" --demoted)"
+[ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] && grep -qxF -- '- [blocker] B1 [blind] src/a.ts:7 — the guard in docs/a.md:7 is not applied' <<<"$OUT" \
+  && [ "$(fates "$OUT")" = '[["B1","B1"],["N1","demoted"]]' ] && ! grep -q 'blind [BN]' <<<"$(notes "$OUT")" \
+  && ok "(r67) with --demoted, a named blind blocker whose first path:line is in a code file is added and flips the approve, the named markdown note beside it is left out" \
+  || bad "(r67) fates=$(fates "$OUT") $(above "$OUT" | tr '\n' '|')"
+
+OUT="$(bash "$TOOL" "$T/lane-demoted.md" "$T/plain-md.md" --changed "$T/changed-demoted.txt")"
+[ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] && grep -qxF -- '- [blocker] B1 [blind] docs/a.md:7 — the table lacks a row' <<<"$OUT" \
+  && [ "$(fates "$OUT")" = '[["B1","B1"],["B2","B2"],["N1","N1"]]' ] && [ "$(notes "$OUT")" = "$(notes "$(cat "$T/lane-demoted.md")")" ] \
+  && ok "(r68) without --demoted, a later-round note takes no blind finding out and is printed as written" || bad "(r68) fates=$(fates "$OUT") $(notes "$OUT")"
+
 # ---- --telemetry: the caller's facts, and what the join computes from them ----
 G="$T/repo"; mkdir -p "$G"; git -C "$G" init -q; git -C "$G" config user.email t@example.invalid; git -C "$G" config user.name t
 git -C "$G" config commit.gpgsign false
@@ -596,6 +648,14 @@ OUT="$(bash "$JOIN" "$T/lane-approve.md" "$T/blind-near.md" --pass1 "$T/p1-one.m
 checked "$OUT" && [ "$(findings "$OUT" | sed '/^$/d')" = "$(printf '%s\n' '- [blocker] B1 [lane+blind] [pass-1] src/a.ts:12 — a pass-1 defect' '  blind B1: src/a.ts:14 — the blind wording')" ] \
   && grep -qxF 'lane vs blind: 1 agreed, 0 rated differently, 0 lane alone, 0 blind alone' <<<"$OUT" \
   && ok "(r63) a blind blocker 2 lines from an added pass-1 blocker merges into it and keeps its text: one finding" || bad "(r63) check=$CHECK $(tr '\n' '|' <<<"$OUT")"
+
+p1draft '- [blocker] B1 docs/a.md:7 — the table lacks a row' > "$T/p1-md.md"
+lane_notes '- later-round note: docs/a.md:7 pass-1 B1, blind B1 — the table lacks a row (a [blocker] on fix line docs/a.md:7, demoted in round 3)' > "$T/lane-both.md"
+OUT="$(bash "$JOIN" "$T/lane-both.md" "$T/p1-md.md" --pass1 "$T/p1-md.md" --changed "$T/changed-demoted.txt" --demoted)"
+checked "$OUT" && [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] && [ "$(fates "$OUT")" = '[["B1","demoted"]]' ] \
+  && [ "$(notes "$OUT")" = '- later-round note: docs/a.md:7 pass-1 B1 — the table lacks a row (a [blocker] on fix line docs/a.md:7, demoted in round 3)' ] \
+  && ok "(r70) one later-round note that names a pass-1 id and a blind id accounts for both: neither is added, and only the blind id leaves the printed note" \
+  || bad "(r70) check=$CHECK fates=$(fates "$OUT") $(tr '\n' '|' <<<"$OUT")"
 
 echo "verdict-join-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"

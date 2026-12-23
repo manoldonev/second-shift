@@ -6,7 +6,7 @@
   },
   "metadata": {
     "description": "The dev team that works while you’re away. It asks before it builds, and writes down who decided what: each open decision goes to you as its own question and is recorded, and a separate session reviews the result and posts its verdict on the PR. Generic tooling only; each consumer repo supplies one config file and optional knowledge files.",
-    "version": "19.16.0"
+    "version": "19.17.0"
   },
   "plugins": [
     {
@@ -30,14 +30,12 @@
       "description": "Design-fidelity toolkit: design-faithful translation/review skills and agents, with a config-selected design provider (figma or claude-design)."
     },
     {
-      "name": "audit-toolkit",
-      "source": "./plugins/audit-toolkit",
-      "description": "Session tool-call audit ledger: audit hooks, /audit and /audit-history query skills, self-tests."
-    },
-    {
       "name": "second-shift",
       "source": "./plugins/second-shift",
       "description": "Onboarding + health for this marketplace: provenance-first /second-shift:onboard (writes consumer config, settings pin, lockfile), /second-shift:doctor (install-state verification), /second-shift:local-dev-refresh (machine-level plugin refresh). Install at user scope; it bootstraps everything else."
     }
-  ]
+  ],
+  "renames": {
+    "audit-toolkit": null
+  }
 }

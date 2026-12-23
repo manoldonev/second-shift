@@ -2,15 +2,18 @@
 
 The calibration content for the review dimensions `review-lead` reviews **in-session** rather than
 dispatching: performance, maintainability, complexity, test coverage, and — on the rounds its
-conditional did not fire — security. Read this before the pass; apply it dimension by dimension.
+conditional did not fire — security. Performance has one exception: when `performance-reviewer` is
+dispatched, as the measure trigger in the SKILL's Reviewer Routing does, that seat owns the
+dimension. Read this before the pass; apply it dimension by dimension.
 
 It is folded from the five agent contracts of the same names, which still ship and are still
 dispatchable. Where a rule below is thinner than you need, the agent file is the long form.
 
 ## How to run the pass
 
-**One read of the diff, then per-dimension sections.** Read `git diff origin/<base>...HEAD` once,
-end to end, and hold it. Then walk the dimensions below in order, against that one read. Do not
+**One read of the diff, then per-dimension sections.** Read the diff without the plan files (the
+command is in the SKILL's "Before the pass: the plan files stay closed") once, end to end, and hold
+it. Then walk the dimensions below in order, against that one read. Do not
 re-read the diff per dimension; do not review a dimension by skimming for its keywords.
 
 **Out-of-diff reads only against a named risk.** Open an unchanged file when a specific finding
@@ -29,11 +32,16 @@ It also **always includes** a queue-payload or persisted field the diff renames,
 (see Items in flight below). Open its unchanged readers, including a tolerant reader outside the
 hunk: whether one accepts the base shape decides whether there is a finding at all.
 
-It also **always includes** a cost, load or performance risk the decision record names — a `D-n`
-row or an `OR-n` Open Region recording a deferred, unmeasured or inherited cost (see "A
-record-named cost risk" under Performance). Trace the new entry point that reaches it through the
-unchanged code that does the work, as far as the worst-case bound needs: the operator wrote the
-concern down, so checking it is not proving a negative.
+At every change size, it also **always includes** the search for the closest existing one of a new
+thing, and the comments of a file the diff touches (see The closest existing one and Comments the
+diff makes false below).
+
+Once the pass is done and the record is read, it also **always includes** a cost, load or
+performance risk the decision record names — a `D-n` row or an `OR-n` Open Region recording a
+deferred, unmeasured or inherited cost (see "A record-named cost risk" under Performance). Trace
+the new entry point that reaches it through the unchanged code that does the work, as far as the
+worst-case bound needs: the operator wrote the concern down, so checking it is not proving a
+negative.
 
 **Findings out are ordinary findings.** They go into Synthesis Step 1 with the subagents' and are
 deduplicated, confidence-filtered and triaged identically. Being found in-session buys a finding
@@ -78,6 +86,42 @@ For each finding, decide which it is before you decide its severity:
    cost; it does not reach correctness defects, which rule 4 governs.
 
 **A change that follows existing codebase patterns is CONSISTENT, not broken.**
+
+### The closest existing one
+
+For each new prop, component, exported name and layout in the diff, find the closest existing one in
+the repo and compare the two. Local variables are out of scope. When the new surface replaces,
+extends or is extracted from another surface, that surface is the neighbor, always. For a layout,
+compare the code of the two screens.
+
+- A mismatch is a finding only when it cites the neighbor at `path:line`. For a name, it also cites
+  a search that shows the form that prevails in the repo, such as how the other booleans are named.
+- A value that a compared design frame sets is not a mismatch. A frame that was not compared sets no
+  value.
+- One cause is one finding. A match is not reported.
+
+### Comments the diff makes false
+
+For each comment in a touched file that describes behavior the diff changes, unchanged comments
+included, check that it is still true. A false one is a finding that quotes the comment and cites
+the diff line that made it false. A comment that was already false before the diff is
+`[Pre-existing]`.
+
+A finding under this rule or under "The closest existing one" is a **Warning** at most. A repo's own
+review rule that makes it Critical keeps its severity. An instance with a wrong result or a failure
+today is reported as a correctness finding, at its own severity.
+
+### A recorded decision is not an excuse
+
+In every dimension, a decision in the PR's own ticket, record or plan does not excuse a finding about
+a name, a structure, a layout or a comment, whoever made the decision. Raise the finding as if the
+decision were absent, and quote the words of the decision in it, never its id.
+
+This rule does not reopen:
+
+- a behavior that the ticket or an operator's answer chose;
+- a value that a compared design frame sets;
+- the name of an external surface that the ticket states.
 
 ### Duplicate delivery
 
@@ -148,6 +192,10 @@ A finding is Critical only when **both** hold:
 One condition without the other is a Warning at most. "The PR makes an existing weakness slightly
 more visible" is neither.
 
+**One exception: a missing test.** The three Critical items under Test coverage have no failure
+today, so condition 2 does not apply to them. Condition 1 holds when the diff adds or changes the
+code that the item names, and a test that the item asks for is missing. Then the finding is Critical.
+
 **A new entry point onto an inherited expensive path meets condition 1.** The cost is inherited;
 the exposure is not (New vs pre-existing, rule 5). Condition 2 holds when a caller that ships
 today can send the worst request the validation admits. Without one, the finding is a Warning,
@@ -165,7 +213,22 @@ Before emitting any Critical or Warning, answer three questions to yourself. A f
    the diff removes or fails to apply, **as the code stands**? "If X ever happens" reasoning fails
    this gate. An over-engineering finding (Complexity) meets it by citing the callers of the
    structure, or by showing that there are none. It has no failure today, so it stays a Warning
-   at most (the two-condition trigger) and is never dropped for that.
+   at most (the two-condition trigger) and is never dropped for that. A finding on naming that
+   needs context to decode, dead code or a long signature (Maintainability) meets it by quoting
+   the diff line and saying what a reader would misread or miss, or by citing the repo convention
+   that the line breaks. It too stays a Warning at most, unless the repo's own review rules make
+   it Critical. The other Maintainability items get no such exception. A finding under "The closest
+   existing one" meets it by citing the neighbor, and for a name also the search. A finding under
+   "Comments the diff makes false" meets it by quoting the comment and citing the diff line that made
+   it false. Neither is dropped for having no failure today. A finding under the first four
+   Performance items or under "Amplification through a new entry point" meets it by citing the diff
+   line and stating the cost and how it grows. It is then a Warning, unless its own rule makes it
+   Critical. A finding under "A record-named cost risk" meets it by citing the record row or region
+   and the diff line that carries the cost, and stating the worst-case bound. Its severity is the one
+   that item gives. The Performance Warning list gets no such exception, except for a cost that the
+   record names. A finding under the three Critical
+   items of Test coverage meets it by citing the unit in the diff and what shows the gap: the search
+   that found no test for it, or the tests it has and the case that they miss. It stays Critical.
 3. **Distinct from the surrounding pattern?** If every sibling does the same thing, the diff doing
    it is consistent — `[Pre-existing]` at most, never a new Critical. Sibling consistency does not
    apply when the diff is the first consumer of the defect: a pattern nobody depended on is not an
@@ -190,7 +253,10 @@ source is not in the repo under review: a third-party SDK, an external API, anot
 even in the same org (a workspace package in the same repo is owned) — the defining artifact is its
 published types, its docs or a recorded real response, never a mock, stub or fake of it. A double
 is built from the same belief as the code under test, so a finding or a clean claim about what the
-dependency returns, throws or leaves empty that rests on the double proves nothing. When none of
+dependency returns, throws or leaves empty that rests on the double proves nothing. For a service
+whose checkout the loaded CLAUDE.md files or `## Sources` in `.claude/second-shift/qa-context.md`
+name, the handler and validation source in that checkout is a defining artifact too. A test double in
+it still is not one. Read that source with the fetch rule of the block below. When none of
 those can be opened, the output is the question form above (`unable to verify — pointer needed:
 <the dependency's types, docs or a recorded response>`).
 
@@ -279,7 +345,13 @@ an empty section back as an exemption.
 Stack-agnostic. Apply each rule in the vocabulary of the repo's actual stack (`## Stack`,
 `## Performance budgets`), and never flag the absence of a mechanic the stack does not have.
 
-**Critical**
+**Critical or Warning, by today's data size**
+
+The first four items below are Critical only when they hurt at today's data size. Otherwise they are
+a Warning. Take today's size from evidence you can cite: the repo's `## Performance budgets`, a limit
+or a count in the code, or a caller that can send a large request today. With no such evidence, the
+finding is a Warning and says that the size is unknown. The last two items state their own severity.
+A rule that the repo's own review rules make Critical stays Critical.
 
 - **N+1 access.** A per-item query/fetch inside a loop over a collection, where a single batched
   load (join, set lookup, batch API) would do. Any data-access layer.
@@ -315,7 +387,7 @@ Stack-agnostic. Apply each rule in the vocabulary of the repo's actual stack (`#
   cost, load or performance risk — deferred, unmeasured or inherited — that risk is required work
   for this dimension, not a row to match. Whoever owns performance this round (this pass, or the
   dispatched seat) states the worst-case bound as a finding at the severity the rules above give
-  it. A bound the trace shows is small is still stated — in one `## Notes` line, with the citation
+  it, or as a Warning when none of them fits. A bound the trace shows is small is still stated — in one `## Notes` line, with the citation
   that bounds it — so the reader can see the named risk was checked rather than matched. The row's own
   score is still whether the code matches the row: a score never
   overrides the operator's decision, and a bound never stands in for a score.
@@ -353,7 +425,12 @@ Stack-neutral, and the reader is as often an AI assistant as a human: intent mus
 without ambiguity. Apply in the repo's declared conventions (`## Convention-required structure`,
 `## Naming & structure conventions`).
 
-**Critical**
+Every item below is a Warning at most: a readability problem has no failure today, so it never meets
+the two-condition Critical trigger. An instance with a wrong result or a failure today is reported
+as a correctness finding, at the severity that trigger gives it. The cap covers the items below
+only: a rule that the repo's own review rules make Critical stays Critical.
+
+**Warning**
 
 - **Naming that needs context to decode** — `res`, `flag`, `proc(r, cfg)`, `calc(d, p)`. Names
   convey intent, in the casing convention of their language, with the language's boolean and
@@ -361,9 +438,6 @@ without ambiguity. Apply in the repo's declared conventions (`## Convention-requ
 - **Dead code** — commented-out code, unused imports, unreachable branches. It actively misleads.
 - **Function signatures past ~3 parameters** where the language has an options object, dataclass,
   or struct.
-
-**Warning**
-
 - **Magic numbers** — domain thresholds must be named constants with the reason attached.
 - **A second way to do the same thing** — new code diverging from the repo's prevailing pattern
   for its language: throwing where the codebase returns a not-found sentinel, an ad-hoc import
@@ -389,7 +463,8 @@ without ambiguity. Apply in the repo's declared conventions (`## Convention-requ
 - Declarative framework boilerplate (schema definitions, DI/route decorators, typed model fields).
 - Short names in tight scopes (`i` in a 3-line loop).
 - Code that follows existing patterns you would personally have written differently.
-- Documented architectural decisions.
+- Architectural decisions that the repo documented before this PR, such as an ADR. A decision that the
+  PR's own record or plan holds is not one. Do not search `<plansDir>` for older records.
 
 ---
 
@@ -457,17 +532,18 @@ positive that fails every PR in a workspace with zero tests.
 Then, for each changed source file, find its tests using the repo's convention (declared, or
 inferred from where existing tests live) and read them.
 
-**Critical**
+**Critical** — with no failure today, as the exception that the two-condition trigger names. A rule
+that the repo's own review rules make Critical stays Critical too.
 
 - **New public behavior needs a covering test**: a happy path asserting the real result (not that
   it ran), the documented failure mode, and the edge cases the unit's domain demands. For
   foundational shared code the blast radius makes an untested change Critical on its own.
-- **Deferred/background work needs both outcomes**: the successful path and the failure/edge cases
-  its domain demands (empty input, absent optional data, retry/failure handling).
-- **Correctness-bearing computation needs correctness and boundary tests**: a known-input fixture
-  with an expected output plus any error bounds; degenerate cases (too few samples, empty or
-  single-element input, uniform data that should yield nothing); and the fallback path when a
-  required resource is unavailable.
+- **New or changed deferred/background work needs both outcomes**: the successful path and the
+  failure/edge cases its domain demands (empty input, absent optional data, retry/failure handling).
+- **New or changed correctness-bearing computation needs correctness and boundary tests**: a
+  known-input fixture with an expected output plus any error bounds; degenerate cases (too few
+  samples, empty or single-element input, uniform data that should yield nothing); and the fallback
+  path when a required resource is unavailable.
 
 **Warning**
 
@@ -480,9 +556,11 @@ inferred from where existing tests live) and read them.
   edit can ever fail. A raised per-file timeout in the diff is a symptom, not a fix.
 - **Composed contracts** — when the diff changes a contract several components compose against,
   require it to name the affected paths and say how the end-to-end test was extended for each.
-- Changed behavior (new branch, different return, added parameter) with no test update.
-- Missing edge cases: empty or single-element input, zero/negative/out-of-range values, inputs
-  producing no result, missing optional fields, and values exactly at a decision threshold.
+- Changed behavior (new branch, different return, added parameter) with no test update, when no
+  Critical item above names the changed code.
+- Missing edge cases that no Critical item above asks for: empty or single-element input,
+  zero/negative/out-of-range values, inputs producing no result, missing optional fields, and values
+  exactly at a decision threshold.
 - Test-quality issues: existence-only assertions, mocking the unit under test, no meaningful
   assertion, duplicate paths, copy-pasted variations where the framework offers a table form.
 - Cross-boundary contract drift — a new field on one side of a service or language boundary that

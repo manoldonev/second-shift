@@ -112,6 +112,14 @@ has_line "RED: AC-9 AC-11 — testRunners[0] (*-selftest.sh) did not finish with
   && [ "$(CS_LOG | grep -c '^RED: ')" -eq 1 ] && ! has_line 'printed no case lines' && ! has_line 'the head leg' \
   && ok "(cs4) AC-9 D-11: a timed-out cases call is one red naming the runner, not a testSupport red" || bad "(cs4) log: $(CS_LOG | grep -E 'RED|ok:' | tr '\n' '|')"
 
+# (cs5) run-claim-selftest.sh runs its last block alone to the end under the system bash, which is 3.2 on a Mac: a helper
+# that a muted block leaves with an empty array must not end the suite there
+fixture cs5
+claim="$SCRIPT_DIR/run-claim-selftest.sh"; last="$(sed -n 's/^\(FIXTURE_.* \)\{0,1\}fixture \([a-z0-9]*\).*/\2/p' "$claim" | tail -n 1)"
+one="$(env -u CLAUDE_CODE_SESSION_ID SELFTEST_CASES="$last" /bin/bash "$claim" 2>&1)"; rc=$?
+[ -n "$last" ] && [ "$rc" -eq 0 ] && [ "$(grep '^case' <<<"$one")" = $'case\tpassed\t'"$last" ] \
+  && ok "(cs5) the claim suite runs its last case, $last, alone under /bin/bash" || bad "(cs5) last='$last' rc=$rc: $(tail -n 3 <<<"$one" | tr '\n\t' '|^')"
+
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
 exit $?

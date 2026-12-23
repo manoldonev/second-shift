@@ -19,7 +19,7 @@ mkrepo() { # $1 dir, $2 origin-url, $3 default-branch
   git -C "$1" update-ref "refs/remotes/origin/$3" HEAD
   git -C "$1" symbolic-ref refs/remotes/origin/HEAD "refs/remotes/origin/$3"
 }
-export DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1
+export DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1 DETECT_SKIP_COREPACK=1
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 
 echo "detect selftest:"
@@ -69,7 +69,7 @@ R3="$TMP/shop-api"; mkdir -p "$R3" "$TMP/shop-ui/.git"; mkrepo "$R3" "git@github
 OUT3="$("$DETECT" "$R3")"
 expect "sibling candidate" "$OUT3" '.topology.siblingCandidates[0]' "../shop-ui"
 
-# Case 3b: name-unrelated be/fe sibling pair (#107) — the same-base-name loop above
+# Case 3b: name-unrelated be/fe sibling pair — the same-base-name loop above
 # cannot find this (fastapi-be shares no base name with vue-fe), so this proves the
 # broadened suffix-counterpart scan independently. Nested under its own PAIR107 dir so its
 # adjacency scan doesn't pick up the OTHER cases' fixtures sharing $TMP (e.g. Case 3's
@@ -138,7 +138,7 @@ OUT5="$("$DETECT" "$R5")"
 expect "undetected baseBranch is empty" "$OUT5" '.git.baseBranch.value' ""
 expect "undetected provenance"          "$OUT5" '.git.baseBranch.source' undetected
 
-# Case 6 (#532): `claude mcp list` FAILING is not evidence of "no Atlassian MCP". A github
+# Case 6: `claude mcp list` FAILING is not evidence of "no Atlassian MCP". A github
 # origin plus an empty evidence array elects `github`, so a blip in a non-interactive shell
 # used to MISDETECT the tracker and there was no third answer to give. Both directions matter,
 # hence two sub-cases over the SAME repo — only the stub's exit status differs.
@@ -302,6 +302,250 @@ OUT="$("$DETECT" "$RJ6")"
 expect "api/ui pair: maven stack" "$OUT" '.stacks[0].buildTool' maven
 expect "api/ui pair: test"        "$OUT" '.commands.test.value' "./mvnw -B -ntp test"
 expect "api/ui pair: ui candidate" "$OUT" '.topology.siblingCandidates[0]' "../invoices-ui"
+
+# A frontend in a subdirectory. Each repo sits alone in its own dir, so the sibling scan sees no other.
+SD="$TMP/subdir"
+STACK_LIST='.stacks | map("\(.kind) \(.dir) \(.buildTool)") | join(",")'
+subrepo() { # $1 name → makes $SD/<name>/<name> and sets R
+  R="$SD/$1/$1"; mkdir -p "$R"; mkrepo "$R" "git@github.com:acme/$1.git" main
+}
+scripts() { # $1 dir under $R, $2 scripts object, $3 other fields → writes its package.json
+  mkdir -p "$R/$1"; jq -n --argjson s "$2" --argjson o "${3:-"{}"}" '{scripts: $s} + $o' > "$R/$1/package.json"
+}
+
+# Gradle backend/ beside npm frontend/
+subrepo clinic; mkdir -p "$R/backend"
+cp "$FIX/build-plain.gradle" "$R/backend/build.gradle"; touch "$R/backend/gradlew"
+scripts frontend '{"test":"vitest run","lint":"eslint ."}'; touch "$R/frontend/package-lock.json"
+OUT="$("$DETECT" "$R")"
+expect "gradle + npm: test composed" "$OUT" '.commands.test.value' "backend/gradlew -p backend test && npm --prefix frontend run test"
+expect "gradle + npm: test source"   "$OUT" '.commands.test.source' "backend/build.gradle test task (wrapper backend/gradlew) + frontend/package.json scripts.test"
+expect "gradle + npm: lint is the frontend alone" "$OUT" '.commands.lint.value' "npm --prefix frontend run lint"
+expect "gradle + npm: stacks"        "$OUT" "$STACK_LIST" "jvm backend gradle,js frontend npm"
+expect "gradle + npm: packageManager" "$OUT" '.packageManager | "\(.value) \(.source)"' "npm frontend/package-lock.json"
+expect "gradle + npm: monorepo"      "$OUT" '.topology.value' monorepo
+expect "gradle + npm: topology source" "$OUT" '.topology.source' "backend/build.gradle + frontend/package.json"
+rm "$R/frontend/package-lock.json"
+OUT="$("$DETECT" "$R")"
+expect "no lockfile: npm"            "$OUT" '.packageManager | "\(.value) \(.source)"' "npm frontend/package.json (no lockfile)"
+expect "no lockfile: stacks"         "$OUT" "$STACK_LIST" "jvm backend gradle,js frontend npm"
+mkdir -p "$SD/clinic/clinic-api"; cp -R "$R/." "$SD/clinic/clinic-api"; mkdir -p "$SD/clinic/clinic-ui/.git"
+OUT="$("$DETECT" "$SD/clinic/clinic-api")"
+expect "sibling checkout wins over the subdirectory frontend" "$OUT" '.topology.value' "be-fe-pair-candidate"
+expect "sibling checkout: the frontend is still drafted" "$OUT" '.commands.lint.value' "npm --prefix frontend run lint"
+
+# Maven server/ beside yarn web/, with scripts that rewrite files
+subrepo depot; mkdir -p "$R/server"; cp "$FIX/pom-plain.xml" "$R/server/pom.xml"; touch "$R/server/mvnw"
+scripts web '{"test":"jest","lint":"eslint . --fix","lint:check":"eslint .","format":"prettier --write .","format:check":"prettier --check ."}'
+touch "$R/web/yarn.lock"
+OUT="$("$DETECT" "$R")"
+expect "maven + yarn: test composed" "$OUT" '.commands.test.value' "server/mvnw -f server/pom.xml -B -ntp test && yarn --cwd web test"
+expect "maven + yarn: lint:check"    "$OUT" '.commands.lint | "\(.value) \(.source)"' "yarn --cwd web lint:check web/package.json scripts.lint:check (scripts.lint runs --fix)"
+expect "maven + yarn: format:check"  "$OUT" '.commands.format | "\(.value) \(.source)"' "yarn --cwd web format:check web/package.json scripts.format:check (scripts.format runs --write)"
+expect "maven + yarn: packageManager" "$OUT" '.packageManager | "\(.value) \(.source)"' "yarn web/yarn.lock"
+scripts web '{"lint":"eslint . --fix","format":"prettier --write ."}'
+OUT="$("$DETECT" "$R")"
+expect "subdirectory --fix is flagged"   "$OUT" '.commands.lint.source' "web/package.json scripts.lint — it runs --fix; give lint a non-mutating command"
+expect "subdirectory --write is flagged" "$OUT" '.commands.format.source' "web/package.json scripts.format — it runs --write; give format a non-mutating command"
+
+# A pnpm ui/ with no JVM build
+subrepo studio; scripts ui '{"lint":"eslint ."}'; touch "$R/ui/pnpm-lock.yaml"
+OUT="$("$DETECT" "$R")"
+expect "pnpm ui/: lint"   "$OUT" '.commands.lint.value' "pnpm -C ui lint"
+expect "pnpm ui/: stacks" "$OUT" "$STACK_LIST" "js ui pnpm"
+expect "pnpm ui/: topology source" "$OUT" '.topology.source' "ui/package.json"
+scripts ui '{"lint":"eslint ."}' '{"packageManager":"pnpm@9.12.3"}'
+OUT="$("$DETECT" "$R")"
+expect "pnpm pin in the source" "$OUT" '.commands.lint.source | test("pins pnpm@9.12.3, which is not used: Corepack is not installed here")' true
+rm "$R/ui/pnpm-lock.yaml"; touch "$R/ui/yarn.lock"
+scripts ui '{"lint":"eslint . --fix"}' '{"packageManager":"yarn@4.10.3"}'
+OUT="$("$DETECT" "$R")"
+expect "yarn pin in the source, beside the --fix flag" "$OUT" '.commands.lint.source | test("it runs --fix.*pins yarn@4.10.3, which is not used: Corepack is not installed here")' true
+printf 'not json' > "$R/ui/package.json"
+OUT="$("$DETECT" "$R")"
+expect "unparsable manifest: no command, still read" "$OUT" '"\(.commands.lint.value) \(.stacks | length) \(.topology.value)"' "null 1 monorepo"
+
+# The root package.json decides whether the subdirectories are read
+subrepo hub; scripts frontend '{"lint":"eslint .","test":"vitest run"}'
+scripts . '{"lint":"eslint ."}'
+OUT="$("$DETECT" "$R")"
+expect "root with a read script: root alone" "$OUT" '"\(.commands.lint.value) \(.commands.test.value) \(.stacks | length) \(.topology.value)"' "npm run lint null 0 standalone"
+expect "root with a read script: the other is named" "$OUT" '.topology.source | test("not read, because the root package.json is read alone: frontend/package.json")' true
+scripts . '{"prepare":"husky"}' '{"workspaces":["frontend"]}'
+OUT="$("$DETECT" "$R")"
+expect "root with workspaces: root alone" "$OUT" '"\(.commands.lint.value) \(.stacks | length) \(.topology.value)"' "null 0 monorepo"
+expect "root with workspaces: the other is named" "$OUT" '.topology.source | test("not read, because the root package.json is read alone: frontend/package.json")' true
+scripts . '{"prepare":"husky","test":"echo \"Error: no test specified\" && exit 1"}'; touch "$R/yarn.lock"
+OUT="$("$DETECT" "$R")"
+expect "root with neither: frontend drafted" "$OUT" '.commands.test.value' "npm --prefix frontend run test"
+expect "root with neither: monorepo"         "$OUT" '.topology.value' monorepo
+expect "root with neither: packageManager stays the root's" "$OUT" '.packageManager | "\(.value) \(.source)"' "yarn yarn.lock"
+scripts . '{"prepare":"husky"}' '{"workspaces":[]}'
+OUT="$("$DETECT" "$R")"
+expect "root with an empty workspaces list: frontend drafted" "$OUT" '.commands.test.value' "npm --prefix frontend run test"
+
+# Several manifests, and the directories that do not count
+subrepo suite; scripts admin '{"test":"jest"}'; scripts web '{"test":"vitest run"}'; touch "$R/web/yarn.lock"
+scripts dist '{"test":"x"}'; scripts .cache '{"test":"x"}'; scripts e2e '{"test":"playwright test"}'; printf 'dist/\n' > "$R/.gitignore"
+OUT="$("$DETECT" "$R")"
+expect "two manifests: joined in directory order" "$OUT" '.commands.test.value' "npm --prefix admin run test && yarn --cwd web test"
+expect "two manifests: stacks"         "$OUT" "$STACK_LIST" "js admin npm,js web yarn"
+expect "two manifests: packageManager" "$OUT" '.packageManager | "\(.value) \(.source)"' "npm admin/package.json (no lockfile)"
+expect "two manifests: e2e/ is named, the others are not" "$OUT" '.topology.source' "admin/package.json + web/package.json; not read, because the directory name is test-only: e2e/package.json"
+
+# A root Makefile
+subrepo kiosk; scripts frontend '{"test":"vitest run","lint":"eslint ."}'; printf 'test:\n\tpytest\n' > "$R/Makefile"
+OUT="$("$DETECT" "$R")"
+expect "Makefile: its target keeps the check" "$OUT" '.commands.test.value' "make test"
+expect "Makefile: the script left out is named" "$OUT" '.commands.test.source' "Makefile target test; not drafted, because the Makefile target runs instead: frontend/package.json scripts.test"
+expect "Makefile: a check with no target"  "$OUT" '.commands.lint | "\(.value) \(.source)"' "npm --prefix frontend run lint frontend/package.json scripts.lint"
+expect "Makefile: packageManager"          "$OUT" '.packageManager | "\(.value) \(.source)"' "make Makefile"
+mkdir "$R/backend"; cp "$FIX/build-plain.gradle" "$R/backend/build.gradle"; touch "$R/backend/gradlew"
+OUT="$("$DETECT" "$R")"
+expect "Makefile + JVM: the script joins the JVM command" "$OUT" '.commands.test.value' "backend/gradlew -p backend test && npm --prefix frontend run test"
+expect "Makefile + JVM: the target is named" "$OUT" '.commands.test.source | test("Makefile target test exists, not drafted: the JVM command runs instead")' true
+
+# A root pom that already runs the npm tests
+subrepo portal; cp "$FIX/pom-frontend-test-phase.xml" "$R/pom.xml"; touch "$R/mvnw"
+scripts frontend '{"test":"vitest run","lint":"eslint ."}'; scripts admin '{"lint":"eslint ."}'
+OUT="$("$DETECT" "$R")"
+expect "npm in the pom's test phase, one test script: left out" "$OUT" '.commands.test.value' "./mvnw -B -ntp test"
+expect "npm in the pom's test phase, one test script: source"   "$OUT" '.commands.test.source | test("frontend/package.json scripts.test left out: pom.xml binds frontend-maven-plugin to the test phase")' true
+expect "npm in the pom's test phase: lint stays" "$OUT" '.commands.lint.value' "npm --prefix admin run lint && npm --prefix frontend run lint"
+scripts admin '{"test":"jest"}'
+OUT="$("$DETECT" "$R")"
+expect "npm in the pom's test phase, two test scripts: both stay" "$OUT" '.commands.test.value' "./mvnw -B -ntp test && npm --prefix admin run test && npm --prefix frontend run test"
+
+# A directory name that needs quoting reaches the package manager as one argument
+subrepo atlas; scripts "my app" '{"lint":"eslint ."}'
+printf '#!/bin/sh\nprintf "[%%s]" "$@"\n' > "$STUBS/npm"; chmod +x "$STUBS/npm"
+OUT="$("$DETECT" "$R")"
+GOT="$(PATH="$STUBS:$PATH" bash -c "$(jq -r '.commands.lint.value // "echo null"' <<< "$OUT")")"
+check "quoted directory name (got '$GOT')" "$([[ "$GOT" == "[--prefix][my app][run][lint]" ]] && echo 0 || echo 1)"
+expect "quoted directory name: stacks keeps it plain" "$OUT" '.stacks[0].dir' "my app"
+subrepo harbor; mkdir -p "$R/my api" "$R/my server"
+cp "$FIX/build-plain.gradle" "$R/my api/build.gradle"; cp "$FIX/pom-plain.xml" "$R/my server/pom.xml"
+cp "$STUBS/npm" "$R/my api/gradlew"; cp "$STUBS/npm" "$R/my server/mvnw"
+scripts "my app" '{"test":"vitest run","typecheck":"tsc","build":"vite build"}'
+quoted_run() { # $1 lane → what the wrappers and npm receive when a shell runs its command at the repo root
+  (cd "$R" && PATH="$STUBS:$PATH" bash -c "$(jq -r --arg l "$1" '.commands[$l].value // "echo null"' <<< "$OUT")" 2>&1) || true
+}
+OUT="$("$DETECT" "$R")"
+GOT="$(quoted_run test)"
+check "quoted JVM directory names: test (got '$GOT')" "$([[ "$GOT" == "[-p][my api][test][-f][my server/pom.xml][-B][-ntp][test][--prefix][my app][run][test]" ]] && echo 0 || echo 1)"
+GOT="$(quoted_run typecheck)"
+check "quoted JVM directory names: typecheck (got '$GOT')" "$([[ "$GOT" == "[-p][my api][compileJava][compileTestJava][-f][my server/pom.xml][-B][-ntp][test-compile][--prefix][my app][run][typecheck]" ]] && echo 0 || echo 1)"
+GOT="$(quoted_run build)"
+check "quoted JVM directory names: build (got '$GOT')" "$([[ "$GOT" == "[-p][my api][assemble][-f][my server/pom.xml][-B][-ntp][-DskipTests][package][--prefix][my app][run][build]" ]] && echo 0 || echo 1)"
+expect "quoted JVM directory names: stacks keeps them plain" "$OUT" "$STACK_LIST" "jvm my api gradle,jvm my server maven,js my app npm"
+expect "quoted JVM directory names: the source keeps them plain" "$OUT" '.commands.test.source' "my api/build.gradle test task (wrapper my api/gradlew) + my server/pom.xml test lifecycle (wrapper my server/mvnw) + my app/package.json scripts.test"
+
+expect "quoted JVM directory names: double quotes" "$OUT" '.commands.test.value' '"my api/gradlew" -p "my api" test && "my server/mvnw" -f "my server/pom.xml" -B -ntp test && npm --prefix "my app" run test'
+expect "quoted JVM directory names: no backslash in a command" "$OUT" '[.commands[].value | strings | select(contains("\\"))] | length' 0
+
+# `run`: the start of each command that reaches a stack from the repo root, quoted as the drafted commands are
+RUNS='.stacks | map(.run) | join("|")'
+expect "run: quoted directory names" "$OUT" "$RUNS" '"my api/gradlew" -p "my api"|"my server/mvnw" -f "my server/pom.xml" -B -ntp|npm --prefix "my app" run'
+subrepo quay; scripts "my web" '{"test":"vitest run"}'; scripts "my zone" '{"test":"vitest run"}'; touch "$R/my web/yarn.lock" "$R/my zone/pnpm-lock.yaml"
+OUT="$("$DETECT" "$R")"
+expect "yarn and pnpm: double quotes" "$OUT" '.commands.test.value' 'yarn --cwd "my web" test && pnpm -C "my zone" test'
+expect "run: yarn and pnpm, double quotes" "$OUT" "$RUNS" 'yarn --cwd "my web"|pnpm -C "my zone"'
+
+# Double quotes protect the first group of names and not the second, which keeps the escaped form.
+odd_name() { # $1 directory name → what gradlew receives when a shell runs the drafted test command; sets CMD
+  subrepo odd; mkdir -p "$R/$1"; cp "$FIX/build-plain.gradle" "$R/$1/build.gradle"; cp "$STUBS/npm" "$R/$1/gradlew"
+  OUT="$("$DETECT" "$R")"; CMD="$(jq -r '.commands.test.value // "echo null"' <<< "$OUT")"
+  GOT="$(cd "$R" && bash -c "$CMD" 2>&1)" || true
+  rm -rf "$R"
+}
+for n in "it's" "a & b" "hi!" "a (b), c"; do
+  odd_name "$n"
+  check "odd name $n: double quotes, one word (got '$CMD' '$GOT')" "$([[ "$CMD" == "\"$n/gradlew\" -p \"$n\" test" && "$GOT" == "[-p][$n][test]" ]] && echo 0 || echo 1)"
+done
+# shellcheck disable=SC2016  # literal directory names
+for n in 'my $HOME' 'a `b`' 'a "b"' 'a\b' $'a\tb'; do
+  odd_name "$n"; printf -v q '%q' "$n"
+  check "odd name $q: escaped, one word (got '$CMD' '$GOT')" "$([[ "$CMD" == "$q/gradlew -p $q test" && "$GOT" == "[-p][$n][test]" ]] && echo 0 || echo 1)"
+done
+expect "run: maven root, wrapper"     "$("$DETECT" "$RJ1")" "$RUNS" "./mvnw -B -ntp"
+expect "run: gradle root, wrapper"    "$("$DETECT" "$RJ2")" "$RUNS" "./gradlew"
+expect "run: gradle backend/, wrapper" "$("$DETECT" "$RJ3")" "$RUNS" "backend/gradlew -p backend"
+expect "run: maven server/, no wrapper" "$("$DETECT" "$RJ5")" "$RUNS" "mvn -f server/pom.xml -B -ntp"
+expect "run: maven server/, old wrapper" "$("$DETECT" "$RJ8")" "$RUNS" "mvn -f server/pom.xml -B -ntp"
+rm "$RJ1/mvnw" "$RJ2/gradlew" "$RJ3/backend/gradlew"
+expect "run: maven root, no wrapper"  "$("$DETECT" "$RJ1")" "$RUNS" "mvn -B -ntp"
+expect "run: gradle root, no wrapper" "$("$DETECT" "$RJ2")" "$RUNS" "gradle"
+expect "run: gradle backend/, no wrapper" "$("$DETECT" "$RJ3")" "$RUNS" "gradle -p backend"
+touch "$RJ5/server/mvnw"
+expect "run: maven server/, wrapper"  "$("$DETECT" "$RJ5")" "$RUNS" "server/mvnw -f server/pom.xml -B -ntp"
+subrepo trio; scripts a '{}'; scripts b '{}'; scripts c '{}'; touch "$R/b/yarn.lock" "$R/c/pnpm-lock.yaml"
+expect "run: npm, yarn and pnpm, with no script" "$("$DETECT" "$R")" "$RUNS" "npm --prefix a run|yarn --cwd b|pnpm -C c"
+
+# A pinned yarn or pnpm version, with a stub `corepack` that prints its words
+COREPACK_STUB="$TMP/corepack-stub"; mkdir -p "$COREPACK_STUB"; cp "$STUBS/npm" "$COREPACK_STUB/corepack"
+corepack_detect() { PATH="$COREPACK_STUB:$PATH" DETECT_SKIP_COREPACK='' "$DETECT" "$R"; }
+ALL_SCRIPTS='{"lint":"eslint .","typecheck":"tsc","test":"vitest run","build":"vite build","format":"prettier --check ."}'
+COMMANDS='.commands | [.lint, .typecheck, .test, .build, .format] | map(.value) | join("|")'
+NOTE_NEW=': each machine that runs this command needs Corepack, and the command must change when the pin changes, which /second-shift:doctor reports)'
+
+subrepo pinned; scripts ui "$ALL_SCRIPTS" '{"packageManager":"pnpm@9.12.3+sha512.abc123"}'; touch "$R/ui/pnpm-lock.yaml"
+PNPM_UI="corepack pnpm@9.12.3+sha512.abc123 -C ui"
+OUT="$(corepack_detect)"
+expect "pnpm pin with a hash: each command" "$OUT" "$COMMANDS" "$PNPM_UI lint|$PNPM_UI typecheck|$PNPM_UI test|$PNPM_UI build|$PNPM_UI format"
+expect "pnpm pin with a hash: run"          "$OUT" "$RUNS" "$PNPM_UI"
+expect "pnpm pin with a hash: the source has no hash" "$OUT" '.commands.test.source' "ui/package.json scripts.test (ui/package.json pins pnpm@9.12.3$NOTE_NEW"
+expect "pnpm pin with a hash: the manager stays pnpm" "$OUT" '"\(.packageManager.value) \(.stacks[0].buildTool)"' "pnpm pnpm"
+
+scripts web '{"lint":"eslint . --fix","lint:check":"eslint .","typecheck":"tsc","test":"jest","build":"vite build","format":"prettier --write ."}' '{"packageManager":"yarn@4.10.3"}'
+touch "$R/web/yarn.lock"
+YARN_WEB="corepack yarn@4.10.3 --cwd web"
+OUT="$(corepack_detect)"
+expect "two pinned directories: each joined command, as exact text" "$OUT" "$COMMANDS" \
+  "$PNPM_UI lint && $YARN_WEB lint:check|$PNPM_UI typecheck && $YARN_WEB typecheck|$PNPM_UI test && $YARN_WEB test|$PNPM_UI build && $YARN_WEB build|$PNPM_UI format && $YARN_WEB format"
+expect "two pinned directories: run" "$OUT" "$RUNS" "$PNPM_UI|$YARN_WEB"
+expect "yarn pin: the source, beside the --fix part"   "$OUT" '.commands.lint.source | split(" + ")[1]' "web/package.json scripts.lint:check (scripts.lint runs --fix) (web/package.json pins yarn@4.10.3$NOTE_NEW"
+expect "yarn pin: the source, beside the --write flag" "$OUT" '.commands.format.source | split(" + ")[1]' "web/package.json scripts.format — it runs --write; give format a non-mutating command (web/package.json pins yarn@4.10.3$NOTE_NEW"
+GOT="$(cd "$R" && PATH="$COREPACK_STUB:$PATH" bash -c "$(jq -r '.commands.test.value' <<< "$OUT")" 2>&1)" || true
+check "two pinned directories: a shell gives corepack the pin, the directory and the script (got '$GOT')" \
+  "$([[ "$GOT" == "[pnpm@9.12.3+sha512.abc123][-C][ui][test][yarn@4.10.3][--cwd][web][test]" ]] && echo 0 || echo 1)"
+
+mkdir -p "$R/backend"; cp "$FIX/build-plain.gradle" "$R/backend/build.gradle"; touch "$R/backend/gradlew"
+expect "gradle beside two pinned directories" "$(corepack_detect)" '.commands.test.value' "backend/gradlew -p backend test && $PNPM_UI test && $YARN_WEB test"
+rm -r "$R/backend"; mkdir -p "$R/server"; cp "$FIX/pom-plain.xml" "$R/server/pom.xml"; touch "$R/server/mvnw"
+expect "maven beside two pinned directories" "$(corepack_detect)" '.commands.test.value' "server/mvnw -f server/pom.xml -B -ntp test && $PNPM_UI test && $YARN_WEB test"
+
+subrepo pinnedspace; scripts "my web" '{"test":"jest"}' '{"packageManager":"yarn@4.0.0-rc.42"}'; touch "$R/my web/yarn.lock"
+expect "a prerelease pin and a quoted directory" "$(corepack_detect)" '.commands.test.value' 'corepack yarn@4.0.0-rc.42 --cwd "my web" test'
+
+subrepo unpinned; touch "$R/README.md"
+scripts a '{"test":"jest"}' '{"packageManager":"npm@10.2.0"}'; touch "$R/a/package-lock.json"
+scripts b '{"test":"jest"}'; touch "$R/b/yarn.lock"; scripts c '{"test":"jest"}'; touch "$R/c/pnpm-lock.yaml"
+OUT="$(corepack_detect)"
+expect "an npm pin, and yarn and pnpm with no pin: the plain commands" "$OUT" '.commands.test.value' "npm --prefix a run test && yarn --cwd b test && pnpm -C c test"
+expect "an npm pin, and yarn and pnpm with no pin: run" "$OUT" "$RUNS" "npm --prefix a run|yarn --cwd b|pnpm -C c"
+expect "an npm pin, and yarn and pnpm with no pin: no note" "$OUT" '.commands.test.source' "a/package.json scripts.test + b/package.json scripts.test + c/package.json scripts.test"
+
+unused_pin() { # $1 lockfile, $2 pin, $3 the pin in the source, $4 the reason, $5 yes when Corepack is skipped
+  local call="npm --prefix ui run"
+  subrepo unused; scripts ui '{"test":"jest"}' "$(jq -n --arg p "$2" '{packageManager: $p}')"; touch "$R/ui/$1"
+  case "$1" in yarn.lock) call="yarn --cwd ui" ;; pnpm-lock.yaml) call="pnpm -C ui" ;; esac
+  if [[ -n "${5:-}" ]]; then OUT="$(PATH="$COREPACK_STUB:$PATH" "$DETECT" "$R")"; else OUT="$(corepack_detect)"; fi
+  rm -rf "$R"
+  expect "unused pin $2 beside $1${5:+, no Corepack}: the plain command and run" "$OUT" '"\(.commands.test.value)|\(.stacks[0].run)"' "$call test|$call"
+  expect "unused pin $2 beside $1${5:+, no Corepack}: the reason" "$OUT" '.commands.test.source' \
+    "ui/package.json scripts.test (ui/package.json pins $3, which is not used: $4)"
+}
+unused_pin pnpm-lock.yaml "pnpm@9.12.3+sha512.abc" "pnpm@9.12.3" "Corepack is not installed here" yes
+for p in "pnpm@^9" "pnpm@9" "pnpm@latest" "pnpm" "9.12.3" "pnpm@9.12.3;id" "pnpm@09.1.2"; do
+  unused_pin pnpm-lock.yaml "$p" "$p" "it is not an exact version"
+done
+unused_pin pnpm-lock.yaml "pnpm@^9" "pnpm@^9" "it is not an exact version" yes
+unused_pin yarn.lock "pnpm@9.12.3+sha512.abc" "pnpm@9.12.3" "ui/yarn.lock gives yarn"
+unused_pin yarn.lock "pnpm@^9" "pnpm@^9" "ui/yarn.lock gives yarn"
+unused_pin yarn.lock "pnpm@9.12.3" "pnpm@9.12.3" "ui/yarn.lock gives yarn" yes
+unused_pin package-lock.json "yarn@4.10.3+sha512.abc" "yarn@4.10.3" "ui/package-lock.json gives npm"
+unused_pin package-lock.json "pnpm@^9" "pnpm@^9" "ui/package-lock.json gives npm" yes
+unused_pin no-lockfile "yarn@4.10.3" "yarn@4.10.3" "ui/package.json (no lockfile) gives npm"
 
 # A JS-only repo carries no stacks entry
 expect "JS-only repo: no stacks" "$OUT2" '.stacks | length' 0

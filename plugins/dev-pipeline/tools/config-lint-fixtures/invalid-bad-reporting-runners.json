@@ -41,6 +41,64 @@
           "when": ["*-selftest.sh"],
           "format": "cases",
           "command": "bash {files}"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "mvn test"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "mvn test '-Dtest={classes}' \"-Dmaven.test.failure.ignore=true\" -DfailIfNoTests=true -Dsurefire.failIfNoSpecifiedTests=false"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "mvn test -Dtest={classes} -Dmaven.test.failure.ignore=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false -Dsurefire.skipAfterFailureCount=0 {file} {files} {cases} -Dout={report}"
+        },
+        {
+          "when": ["*.java"],
+          "command": "mvn test -Dtest={classes} {file}"
+        },
+        {
+          "when": ["*.java"],
+          "format": "cases",
+          "command": "mvn test -Dtest={classes} {file}"
+        },
+        {
+          "when": ["*.test.ts"],
+          "format": "vitest-json",
+          "command": "yarn vitest run --reporter=json --outputFile={report} --bail=0 {files} {classes}"
+        },
+        {
+          "when": ["*.spec.ts"],
+          "format": "jest-json",
+          "command": "yarn jest --json --outputFile={report} --runTestsByPath --bail=0 {files} {classes}"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "gradle test"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "backend/gradlew -p backend test '{classes}' \"--continue\" --rerun-tasks"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "./gradlew test --rerun {classes} --continue --tests com.x.OrderTest --fail-fast {file} {files} {cases} -Pout={report}"
+        },
+        {
+          "when": ["*.java"],
+          "format": "junit-xml",
+          "command": "bash ci/test.sh :api:cleanTest :api:test {classes} --tests=com.x.OrderTest"
         }
       ]
     },

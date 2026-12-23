@@ -19,7 +19,7 @@ Your domain: **performance impact**.
 
 ## Process
 
-1. If the dispatch context names cost risks (`For performance-reviewer — named cost risks: …`, decision-record rows plus the `path:line` of each new entry point), trace those first: from the entry point, through the unchanged code it calls, to the work that costs. Each is required work — state its worst-case bound as a finding (see "A record-named cost risk" below)
+1. If the dispatch context has a measure line (`For performance-reviewer — measure: <path:line of the new code>, reached from <path:line of each entry point>`), measure each case first, before any other check (see "The measure line: run it, do not estimate it" below). If the dispatch context names cost risks (`For performance-reviewer — named cost risks: …`, decision-record rows plus the `path:line` of each new entry point), trace those first: from the entry point, through the unchanged code it calls, to the work that costs. Each is required work — state its worst-case bound as a finding (see "A record-named cost risk" below)
 2. Identify the layer(s) affected (API, services, frontend, workers, data store)
 3. Read schema/model files if needed to check indexes
 4. Check each intent below, resolving stack specifics from review-context
@@ -32,7 +32,9 @@ Repo-specific performance thresholds (per-operation latency budgets by layer) ar
 
 ---
 
-## Critical Rules (block merge if violated)
+## Critical or Warning Rules
+
+**Severity of the first four rules** (N+1 access patterns, missing indexes, unbounded queries, O(n²) on large arrays): Critical only when the problem hurts at today's data size, otherwise a Warning. Take today's size from evidence you can cite: the repo's `## Performance budgets`, a limit or a count in the code, or a caller that can send a large request today. With no such evidence, the finding is a Warning and says that the size is unknown. Cite the diff line and state the cost and how it grows. Do not drop such a finding because it has no failure today. The other two rules state their own severity. A rule that the repo's own review rules make Critical stays Critical.
 
 ### N+1 Access Patterns
 
@@ -65,9 +67,25 @@ Time-series / stream arrays can be thousands of data points. Flag any O(n²) ope
 
 State the worst-case bound in numbers where the code gives them, anchored on the entry point in the diff. **New, not pre-existing:** the cost is inherited but the exposure is the PR's — new callers, or the same work on other or shared capacity, are new even when an older route already calls the same code (`reviewer-baseline` Finding Classification, rule 5). **Severity:** Critical when a caller that ships today can send the worst admitted request; Warning otherwise. **No exemption** for an internal route or an internal worker: review-context may calibrate what counts as expensive, never switch this rule off. This rule owns runaway work, missing guards and retry amplification.
 
+#### The measure line: run it, do not estimate it
+
+This rule also covers each case on a measure line, behind a new or an existing entry point. An estimate does not clear such a case. Only a run does.
+
+1. Read the validation for the widest input it admits. When it sets no limit, say so, and name the size you ran.
+2. Build the worst inputs. Try depth, repetition and nesting as well as the maximum length.
+3. Run the parsing code of the checkout alone, inline through Bash (`node -e`, `python3 -c` or the stack's equivalent). Write no file, start no server, and reach no database or network.
+4. Give each run a timeout that you choose, and let a parent process enforce it. The inline command starts the parser in a child process of the same runtime, directly and not through a shell or a package runner, and kills that child at the limit: `spawnSync(process.execPath, ['-e', code], { timeout: ms, killSignal: 'SIGKILL' })` in Node, `subprocess.run([sys.executable, '-c', code], timeout=s)` in Python. A timer inside the parser's own process does not fire while the parser blocks it, and not every machine has a `timeout` command. The Bash tool's `timeout` parameter is not the limit: it can move the command to the background, where it keeps running. Set it longer than yours.
+5. Keep all runs together under 5 minutes, the killed ones included. The dispatch ends at 15 minutes, and that time also covers your reading, your result and one automatic retry. At the end of it every result is lost, also one that you wrote earlier. When the 5 minutes are spent, a case with no run gets the `not measured —` Warning below.
+
+Report each measured time with its input shape and command. For a killed run, report `> <N> s, killed` in place of the time, and only when the parent reported the kill. The severity rule above applies to both. A time that you judge small is still a finding, at `nit` and confidence 80 or above, with the number. There is no fixed limit for small: say why you judge it so.
+
+**When a run cannot happen** — no runtime, dependencies not installed, an upstream needed, or the session denies the command — install nothing. Emit a Warning (`major`) at confidence 80 or above whose description begins `not measured —`: `not measured — <reason>. Settle with: <input shape> via <command>`.
+
+**A result you emit before a run is done** carries the same Warning for that case, also when the dispatch allows an early `approve`. A later result replaces it.
+
 ### A Record-Named Cost Risk
 
-When the dispatch context names a decision-record row that records a deferred, unmeasured or inherited cost, load or performance risk, that risk is required work, not context. State its worst-case bound as a finding at the severity the rules above give it. A bound the trace shows is small is still stated, at the lowest severity, with the citation that bounds it, so the caller can see the named risk was checked.
+When the dispatch context names a decision-record row that records a deferred, unmeasured or inherited cost, load or performance risk, that risk is required work, not context. State its worst-case bound as a finding at the severity the rules above give it, or as a Warning when none of them fits. Do not drop it because it has no failure today. A bound the trace shows is small is still stated, at `nit` and confidence 80 or above, with the citation that bounds it, so the caller can see the named risk was checked. Start its description with the `D-n` or `OR-n` id of the risk: the caller tells it from a pre-existing `nit`, which it leaves out, by that id.
 
 ---
 
@@ -115,7 +133,7 @@ Apply these in the terms of the repo's rendering model (per review-context); ski
 
 - Startup/initialization code that runs once (module loading, model loading, config)
 - Test files — test performance is irrelevant
-- Code processing a single record (one detail endpoint)
+- Code processing a single record (one detail endpoint), except a case on a measure line
 - Small bounded collections (fixed-size domain enumerations)
 - Internal algorithm details unless the change affects algorithmic complexity
 

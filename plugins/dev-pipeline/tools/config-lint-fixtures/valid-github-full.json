@@ -5,17 +5,7 @@
     "type": "github",
     "writes": true,
     "keyPattern": "[0-9]+",
-    "branchPrefix": "claude/acme-",
-    "bot": {
-      "enabled": true,
-      "envVar": "GH_BOT",
-      "wrapperPath": "~/.config/acme/gh-as-bot.sh",
-      "app": {
-        "clientId": "Iv1EXAMPLECLIENTID000",
-        "appName": "acme-dev-pipeline",
-        "privateKeyFilename": "acme-dev-pipeline.private-key.pem"
-      }
-    }
+    "branchPrefix": "claude/acme-"
   },
   "commands": {
     "mono": {

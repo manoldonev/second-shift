@@ -54,7 +54,7 @@ be the first thing it forbids.
 every check itself after each build, and reads the record's rows and checks from that first commit,
 never from the head the build controls. P10 is mechanically enforced rather than owed: the verdict
 comes from a fresh review session, and the scheduler accepts a verdict comment only if it was
-posted inside that session's window by a Bot or the account the scheduler writes with, never
+posted inside that session's window by the account the scheduler writes with, never
 edited, and names the current head. The build session
 is told never to post one, and it has exited before the review starts.
 
@@ -101,7 +101,7 @@ correctness regression enters through a velocity door.
 ## The trust boundary
 
 Nothing inside the session is proof. The agent executes with file access, so local artifacts — state
-files, receipts, even the hook-written audit ledger — are at best tamper-*evident*. The
+files, receipts — are at best tamper-*evident*. The
 tamper-*proof* line is the merge: the consumer's own required CI checks, branch protection, and a
 human who merges — the lane never merges its own work.
 
@@ -110,8 +110,7 @@ record at the branch's first commit, each session's result and log, and the run 
 the PR; (b) the tracker trail and PR artifacts, the verdict comment among them. The scheduler
 reconciles what it can mechanically — the verdict against the review window and the head, the
 checks it ran itself — and the review scores the record's rows against the code. Forging one
-record is possible; forging both consistently is what reconciliation makes detectable. The
-hook-written tool ledger is observability for a human reading a run; nothing in the lane reads it.
+record is possible; forging both consistently is what reconciliation makes detectable.
 
 ### Nothing yields to a present human mid-run
 

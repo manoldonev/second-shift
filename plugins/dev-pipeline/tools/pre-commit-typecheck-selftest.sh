@@ -3,15 +3,13 @@
 # Self-test for the pre-commit type-check hook (hooks/pre-commit-typecheck.sh): its
 # inert carve-out, and the commands-key resolution the executed gate body does.
 #
-# A self-test in the style of claim-selftest.sh:
-# pure-local, no Claude CLI, no network, no yarn. It SOURCES the hook to obtain its
+# Pure-local, no Claude CLI, no network, no yarn. It SOURCES the hook to obtain its
 # `needs_typecheck` predicate (the hook's sourcing guard returns before the gate
 # body, so no /dev/stdin read or `yarn type-check` runs) and drives it with
 # synthetic staged-path lists, asserting gate (rc 0) vs skip (rc 1) for each.
 #
-# WHY this exists (#228): the hook gated every staged .mjs/.cjs unconditionally,
-# but .claude/**/*.{mjs,cjs} Workflow scripts have zero tsconfig/eslint/jest
-# coverage. The hook carves them out. This test locks the predicate AND that the
+# .claude/**/*.{mjs,cjs} Workflow scripts have zero tsconfig/eslint/jest
+# coverage, so the hook carves them out. This test locks the predicate AND that the
 # hook's .claude carve-out is exactly .claude/**/*.(mjs|cjs).
 
 set -uo pipefail
@@ -91,7 +89,10 @@ mkdir -p "$TMP/wt/.claude" "$TMP/wt/sub"
 cp "$MAIN/.claude/second-shift.config.json" "$TMP/wt/.claude/"
 : > "$TMP/wt/sub/a.ts"; git -C "$TMP/wt" add sub/a.ts
 hook_out() { jq -n --arg c "$1" --arg cmd "$2" '{cwd:$c, tool_input:{command:$cmd}}' | env -u SECOND_SHIFT_CONFIG bash "$HOOK" 2>/dev/null; }
-run_hook() { hook_out "$2" "git commit -m x" | grep -q '"permissionDecision": "deny"' && ok "$1 -> deny" || bad "$1: typecheck did not run or did not deny"; }
+# Claude Code honors a deny only when stdout is one JSON object and nothing else, so
+# parse all of it: a search for the deny text passes on output that has no effect.
+is_deny() { jq -es 'length == 1 and .[0].hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1; }
+run_hook() { hook_out "$2" "git commit -m x" | is_deny && ok "$1 -> deny" || bad "$1: typecheck did not run or did not deny"; }
 run_hook "main checkout root cwd"      "$MAIN"
 run_hook "main checkout subdirectory"  "$MAIN/sub"
 run_hook "linked worktree subdirectory" "$TMP/wt/sub"
@@ -104,8 +105,178 @@ allow_hook() {
 }
 allow_hook "non-commit heredoc command" $'cat > notes.txt <<\'EOF\'\ncommit later\nEOF'
 allow_hook "git subcommand other than commit" "git -C $MAIN rev-parse HEAD"
-deny_cmd() { hook_out "$MAIN" "$2" | grep -q '"permissionDecision": "deny"' && ok "$1 -> deny" || bad "$1: typecheck did not run or did not deny"; }
+deny_cmd() { hook_out "$MAIN" "$2" | is_deny && ok "$1 -> deny" || bad "$1: typecheck did not run or did not deny"; }
 deny_cmd "git -c k=v commit after a cd" "cd $MAIN && git -c user.name=t commit -m x"
+
+echo "[self-test] changes in the working tree (typecheck prints a line and fails)"
+TYPECHECK='echo a.ts: error; exit 1'
+# The config is committed: as an untracked .json it would trigger the typecheck itself.
+new_repo() {
+  REPO="$TMP/$1"
+  mkdir -p "$REPO/.claude" "$REPO/sub"
+  git -C "$REPO" init -q
+  jq -n --arg t "$TYPECHECK" '{commands:{app:{typecheck:$t}}}' > "$REPO/.claude/second-shift.config.json"
+  echo 'ignored/' > "$REPO/.gitignore"
+  echo 'export {}' > "$REPO/a.ts"
+  echo docs > "$REPO/README.md"
+  echo docs > "$REPO/sub/notes.md"
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.email=t@t -c user.name=t commit -q -m init
+}
+tree_allowed() {
+  local out rc
+  out=$(hook_out "$2" "git commit -m x"); rc=$?
+  if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok "$1 -> allowed, empty stdout"; else bad "$1: rc=$rc, stdout: $out"; fi
+}
+
+new_repo unstaged
+echo 'broken' >> "$REPO/a.ts"
+for cmd in "git add a.ts && git commit -m x" "git commit -am x" "git commit a.ts -m x"; do
+  out=$(hook_out "$REPO" "$cmd")
+  if is_deny <<<"$out"; then ok "unstaged a.ts, $cmd -> deny"; else bad "unstaged a.ts, $cmd: no deny in: $out"; fi
+  if jq -e --arg t "$TYPECHECK" '.hookSpecificOutput.permissionDecisionReason
+      | contains($t) and contains("whole working tree")' <<<"$out" >/dev/null 2>&1; then
+    ok "unstaged a.ts, $cmd: the reason names the command and the scope"
+  else
+    bad "unstaged a.ts, $cmd: the reason misses the command or the scope: $out"
+  fi
+done
+
+new_repo deleted
+rm "$REPO/a.ts"
+run_hook "unstaged deletion of a.ts" "$REPO"
+new_repo renamed
+git -C "$REPO" mv a.ts a.txt
+run_hook "a.ts renamed to a.txt" "$REPO"
+new_repo untracked-root
+echo 'broken' > "$REPO/a b.ts"
+run_hook "untracked root file, subdirectory cwd" "$REPO/sub"
+new_repo untracked-dir
+mkdir "$REPO/new"; echo 'broken' > "$REPO/new/b.ts"
+run_hook "untracked file in an untracked directory" "$REPO"
+new_repo no-commits
+rm -rf "$REPO/.git"; git -C "$REPO" init -q
+run_hook "repo with no commits" "$REPO"
+new_repo bad-index
+echo garbage > "$REPO/.git/index"
+run_hook "unreadable git index" "$REPO"
+
+new_repo clean
+tree_allowed "clean tree" "$REPO"
+echo more >> "$REPO/README.md"; echo new > "$REPO/new.md"
+tree_allowed "docs changes only" "$REPO"
+mkdir "$REPO/ignored"; echo 'broken' > "$REPO/ignored/b.ts"
+tree_allowed "ignored .ts file" "$REPO"
+
+TYPECHECK='echo all good'
+new_repo passing
+echo 'fine' >> "$REPO/a.ts"
+tree_allowed "passing typecheck that prints" "$REPO"
+
+echo "[self-test] linked worktree whose config is only in the main checkout"
+# worktree_repo <name> [package.json content]: a main checkout with an untracked config, and
+# a linked worktree of it with none. Both start clean.
+worktree_repo() {
+  REPO="$TMP/$1"; WT="$TMP/$1-wt"
+  mkdir -p "$REPO/.claude" "$REPO/sub"
+  git -C "$REPO" init -q
+  jq -n --arg t "$TYPECHECK" '{commands:{app:{typecheck:$t}}}' > "$REPO/.claude/second-shift.config.json"
+  printf '%s\n' '.claude/' 'node_modules/' > "$REPO/.gitignore"
+  echo 'export {}' > "$REPO/a.ts"
+  echo root > "$REPO/root-only.txt"
+  echo docs > "$REPO/sub/notes.md"
+  [ -z "${2:-}" ] || printf '%s' "$2" > "$REPO/package.json"
+  git -C "$REPO" add -A
+  git -C "$REPO" -c user.email=t@t -c user.name=t commit -q -m init
+  git -C "$REPO" worktree add -q "$WT" -b wt 2>/dev/null
+}
+
+TYPECHECK='! grep -q broken a.ts'
+worktree_repo wt-config
+echo 'broken' >> "$WT/a.ts"
+run_hook "broken change only in the worktree" "$WT"
+tree_allowed "main checkout, broken change only in the worktree" "$REPO"
+out=$(jq -n --arg c "$WT" '{cwd:$c, tool_input:{command:"git commit -m x"}}' \
+  | SECOND_SHIFT_CONFIG="$TMP/no-such-config.json" bash "$HOOK" 2>/dev/null)
+if is_deny <<<"$out"; then ok "SECOND_SHIFT_CONFIG names a missing file -> skipped, deny"; else bad "missing SECOND_SHIFT_CONFIG file: no deny in: $out"; fi
+
+jq -n '{commands:{app:{typecheck:"echo from-env; exit 1"}}}' > "$TMP/env-config.json"
+mkdir "$WT/.claude"
+jq -n '{commands:{app:{typecheck:"echo from-worktree; exit 1"}}}' > "$WT/.claude/second-shift.config.json"
+deny_names() {
+  if jq -e --arg t "$2" '.hookSpecificOutput.permissionDecisionReason | contains($t)' <<<"$out" >/dev/null 2>&1; then
+    ok "$1"
+  else
+    bad "$1: the reason does not name '$2': $out"
+  fi
+}
+out=$(hook_out "$WT" "git commit -m x")
+deny_names "the worktree's own config wins over the main checkout's" "from-worktree"
+deny_names "the deny reason names the directory" "$(git -C "$WT" rev-parse --show-toplevel)"
+out=$(jq -n --arg c "$WT" '{cwd:$c, tool_input:{command:"git commit -m x"}}' \
+  | SECOND_SHIFT_CONFIG="$TMP/env-config.json" bash "$HOOK" 2>/dev/null)
+deny_names "SECOND_SHIFT_CONFIG wins over the worktree's own config" "from-env"
+
+echo "[self-test] the typecheck runs at the root of the checkout"
+TYPECHECK='test -f root-only.txt'
+worktree_repo at-root
+echo '// more' >> "$REPO/a.ts"; echo '// more' >> "$WT/a.ts"
+tree_allowed "main checkout subdirectory" "$REPO/sub"
+tree_allowed "linked worktree subdirectory" "$WT/sub"
+
+echo "[self-test] a typecheck that could not run"
+# told <desc> <cwd>: one JSON object, a message with the command and the directory, no decision.
+told() {
+  local out root
+  root=$(git -C "$2" rev-parse --show-toplevel)
+  out=$(hook_out "$2" "git commit -m x")
+  if jq -es --arg t "$TYPECHECK" --arg d "$root" 'length == 1 and (.[0]
+      | (has("hookSpecificOutput") or has("decision") | not)
+        and (.systemMessage | contains("did not run") and contains($t) and contains($d)))' <<<"$out" >/dev/null 2>&1; then
+    ok "$1 -> allowed, the user is told"
+  else
+    bad "$1: expected only a message with the command and $root: $out"
+  fi
+}
+DEPS='{"devDependencies":{"typescript":"5"}}'
+
+TYPECHECK='no-such-typecheck-tool --noEmit'
+worktree_repo no-tool
+echo '// more' >> "$REPO/a.ts"; echo '// more' >> "$WT/a.ts"
+told "tool not installed, main checkout" "$REPO"
+told "tool not installed, linked worktree" "$WT"
+
+TYPECHECK='./tool.txt'
+new_repo not-executable
+echo tool > "$REPO/tool.txt"; echo '// more' >> "$REPO/a.ts"
+told "tool not executable" "$REPO"
+
+# npx and yarn 4 exit 1 when the tool is missing, the same as a type error.
+TYPECHECK='echo cannot find the tool; exit 1'
+worktree_repo no-install "$DEPS"
+echo '// more' >> "$REPO/a.ts"; echo '// more' >> "$WT/a.ts"
+told "dependencies not installed, main checkout" "$REPO"
+told "dependencies not installed, linked worktree" "$WT"
+mkdir "$REPO/node_modules"
+run_hook "dependencies installed, main checkout" "$REPO"
+told "dependencies installed only in the main checkout, linked worktree" "$WT"
+mkdir "$WT/node_modules"
+run_hook "dependencies installed, linked worktree" "$WT"
+
+worktree_repo pnp "$DEPS"
+echo '// more' >> "$REPO/a.ts"; : > "$REPO/.pnp.cjs"
+run_hook "Plug'n'Play install, no node_modules" "$REPO"
+worktree_repo no-deps '{"name":"x","devDependencies":{}}'
+echo '// more' >> "$REPO/a.ts"
+run_hook "package.json declares no dependencies" "$REPO"
+
+worktree_repo nested
+mkdir -p "$REPO/packages/web"; printf '%s' "$DEPS" > "$REPO/packages/web/package.json"
+run_hook "untracked package.json" "$REPO"
+git -C "$REPO" add packages
+told "nested package, dependencies not installed" "$REPO"
+mkdir "$REPO/packages/web/node_modules"
+run_hook "nested package, dependencies installed" "$REPO"
 
 echo "[self-test] carve-out literal"
 

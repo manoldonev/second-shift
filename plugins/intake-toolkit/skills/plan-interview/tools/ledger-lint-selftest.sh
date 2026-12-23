@@ -148,8 +148,8 @@ rc=$(lint_rc "$TMP/quoting.md")
 # (ll-n) the widened guard must still DISCRIMINATE. Surviving exotic quoting is not
 # the same as parsing it correctly: a trim that swallowed the cell would also pass
 # (ll-m). The same row with an illegal provenance must still be rejected, which is
-# only possible if the Provenance cell was actually parsed out. `assumed` remains
-# outside the enum after main widened it with `ticket-sourced` (#152).
+# only possible if the Provenance cell was actually parsed out. `assumed` is
+# outside the enum.
 printf '%s\n' \
   '# P' \
   '## Decision Ledger' \
@@ -693,7 +693,7 @@ rc=$(lint_rc --recipe "$FIX/valid-receipt.md")
   && pass "(ll-z) unknown option → 2" \
   || fail "(ll-z) unknown option — got rc=$rc"
 
-echo "[ledger-lint-selftest] receipt mode: ## Checks (#886)"
+echo "[ledger-lint-selftest] receipt mode: ## Checks"
 
 # The scheduler runs these commands against the pushed head, read from the record's first
 # commit — so the lint must read the section the way the scheduler reads it.
@@ -743,7 +743,7 @@ for bad in '- run `yarn test` then `yarn lint`' '  - yarn test' '* yarn test' '-
     || fail "(ll-ck5) unreadable check line '$bad' — rc=$rc err=$err"
 done
 
-# (ll-ck6) THE HEADING RULE, the scheduler's (AC-3). Any depth and any case open the section;
+# (ll-ck6) THE HEADING RULE, the scheduler's. Any depth and any case open the section;
 # a longer title does not; any heading closes it; the first section decides.
 receipt_with "$TMP/ck-row.md" "$OPEN_EMPTY" > "$TMP/ck-base.md"
 sed 's/^## Checks$/#### CHECKS/' "$TMP/ck-base.md" > "$TMP/ck-depth.md"
@@ -773,7 +773,7 @@ ck_lint "$TMP/ck-first.md"
   && pass "(ll-ck6d) the FIRST Checks section decides; a second one is not read → 1" \
   || fail "(ll-ck6d) first section decides — rc=$rc err=$err"
 
-echo "[ledger-lint-selftest] receipt mode: ## Design frames (#886)"
+echo "[ledger-lint-selftest] receipt mode: ## Design frames"
 
 # (ll-df1) a provider repo, frames table with every cell filled → 0, rows counted
 SECOND_SHIFT_CONFIG="$TMP/config-design.json" ck_lint "$FIX/valid-receipt-design.md"
@@ -794,7 +794,7 @@ SECOND_SHIFT_CONFIG="$TMP/config-design.json" ck_lint "$TMP/df-none.md"
   && pass "(ll-df2) design.provider set, no Design frames section → 1, named" \
   || fail "(ll-df2) missing frames — rc=$rc err=$err"
 
-# (ll-df3) ...and WITHOUT a provider the same receipt is clean: the section is optional (AC-2)
+# (ll-df3) ...and WITHOUT a provider the same receipt is clean: the section is optional
 ck_lint "$TMP/df-none.md"
 [[ "$rc" -eq 0 ]] \
   && pass "(ll-df3) no design.provider, no Design frames section → 0" \
@@ -864,7 +864,7 @@ SECOND_SHIFT_CONFIG="$TMP/config-design.json" ck_lint "$TMP/df-url.md"
   && pass "(ll-df7c) frame cells holding a node URL, a branch URL and a bare id → 0" \
   || fail "(ll-df7c) URL frame cells — rc=$rc out=$out err=$err"
 
-# (ll-df8) '## Design' is the section too, as the gate accepted it (AC-3); '## Design notes' is not
+# (ll-df8) '## Design' is the section too, as the gate accepted it; '## Design notes' is not
 df_with '### design' '| RS-1 | /imports | empty | 815:2201 | Nothing imported yet |' > "$TMP/df-short.md"
 SECOND_SHIFT_CONFIG="$TMP/config-design.json" ck_lint "$TMP/df-short.md"
 [[ "$rc" -eq 0 ]] && grep -q "1 design frame(s)" <<< "$out" \
@@ -895,7 +895,7 @@ rc=$(SECOND_SHIFT_CONFIG="$TMP/config-broken.json" lint_rc --receipt "$TMP/df-no
   && pass "(ll-df10) unparseable config → 2" \
   || fail "(ll-df10) unparseable config — rc=$rc"
 
-echo "[ledger-lint-selftest] receipt mode: ## Fan-out (#916)"
+echo "[ledger-lint-selftest] receipt mode: ## Fan-out"
 
 # What the intake fan-out achieved over plain intake, per ticket. Each case breaks one rule
 # of the section and leaves the rest of the receipt legal, so its failure names one cause.
@@ -928,7 +928,7 @@ fo_lint 'Fan-out: skipped'
   && pass "(ll-fo3) 'failed — <what>' → 0; a bare 'skipped' → 1, named" \
   || fail "(ll-fo3) explicit forms — reasoned rc=$rc_ok bare rc=$rc err=$err"
 
-# (ll-fo3b) #1023 AC-12: only the operator skips the fan-out. The operator's form, in any case and
+# (ll-fo3b) only the operator skips the fan-out. The operator's form, in any case and
 # at a word end, → 0; the skip lines stages and fixtures used to write → 1, under their own
 # violation, never the bare-skip one.
 for ok_line in \
@@ -1095,7 +1095,7 @@ awk '/^\| F-[0-9]|^\| ID \| Angle|^\| --- \| --- \| --- \| --- \| --- \|$/ {next
 f5_case "the v4 fixture with no F rows and the old empty-pool line" "$TMP/f5-v4-empty.md" 0
 f5_case "the v4 fixture as it stands: no From: links, an unlisted 'questions added 1'" "$VCUR_V4" 0
 
-echo "[ledger-lint-selftest] receipt mode: codebase-derived evidence (#982)"
+echo "[ledger-lint-selftest] receipt mode: codebase-derived evidence"
 
 # A receipt's codebase-derived row states the command it ran or why the fact is only cited.
 # Each case is a one-row receipt whose only variable is that row's Resolution cell.
@@ -1123,7 +1123,7 @@ ev_ok 'an escaped pipe in the command' 'class-validator — run: `grep -rl class
 ev_ok 'an escaped pipe in the output' 'class-validator — run: `ls src/dto` → a.dto.ts \| b.dto.ts'
 ev_ok "a 'cited (adr):' row" 'deletedAt timestamp — cited (adr): docs/adr/0007-soft-delete.md:12'
 ev_ok "a 'cited (convention):' row" 'class-validator — CITED (convention): CLAUDE.md:14'
-ev_ok "a 'cited (kb):' row (#1032 AC-5)" 'audit rows are retained — cited (kb): <kb-page>'
+ev_ok "a 'cited (kb):' row" 'audit rows are retained — cited (kb): <kb-page>'
 }
 
 # (ll-ev2) each refusal → 1, naming its own cause
@@ -1145,7 +1145,7 @@ ev_bad "a 'run:' with no arrow" 'class-validator — run: `grep -rl x src` 41' "
 ev_bad "'cited:' with no reason" 'class-validator — cited: CLAUDE.md:14' "'cited' names no reason"
 ev_bad "a reason outside the enum (design-intent)" 'class-validator — cited (design-intent): docs/design.md:3' "cited reason 'design-intent' not in {convention | adr | kb}"
 ev_bad "a reason outside the enum (external-doc)" 'class-validator — cited (external-doc): https://example.invalid/x' "cited reason 'external-doc' not in"
-ev_bad "a reason outside the enum (knowledge-base, #1032 AC-5)" 'audit rows are retained — cited (knowledge-base): <kb-page>' "cited reason 'knowledge-base' not in {convention | adr | kb}"
+ev_bad "a reason outside the enum (knowledge-base)" 'audit rows are retained — cited (knowledge-base): <kb-page>' "cited reason 'knowledge-base' not in {convention | adr | kb}"
 ev_bad "'cited (adr):' with no source" 'deletedAt timestamp — cited (adr):' 'names no source after the colon (a path:line)'
 ev_bad "'cited (kb):' with no page" 'audit rows are retained — cited (kb):' "names no source after the colon (the page, copied from the answer's Sources: list)"
 }
@@ -1175,9 +1175,9 @@ ck_lint "$TMP/ev-ticket.md"
   && pass "(ll-ev4) a receipt's ticket-sourced row with its URL and no evidence form → 0" \
   || fail "(ll-ev4) ticket-sourced row asked for evidence — rc=$rc err=$err"
 
-echo "[ledger-lint-selftest] receipt mode: the version line and ## Intake steps (#1022)"
+echo "[ledger-lint-selftest] receipt mode: the version line and ## Intake steps"
 
-# Each case is the current-version fixture (v4 since #1039) with one thing changed, so its failure
+# Each case is the v4 fixture with one thing changed, so its failure
 # names one cause.
 VCUR="$FIX/valid-receipt.md"
 rv_case() { # rv_case <label> <receipt> <expected rc> [expected stderr fragment]
@@ -1193,7 +1193,7 @@ ck_lint "$VCUR"
   && pass "(ll-rv1) v4 receipt with every intake step → 0, counted" \
   || fail "(ll-rv1) v4 receipt — rc=$rc out=$out err=$err"
 
-# (ll-rv2) AC-1 / AC-8: a v2-or-later receipt without the section → 1; the same receipt as v1 (no
+# (ll-rv2) a v2-or-later receipt without the section → 1; the same receipt as v1 (no
 # line, or 'Receipt: v1') → 0, since the section is mandated only from v2
 awk '/^## Intake steps/ {skip = 1; next} skip && /^## / {skip = 0} !skip' "$VCUR" > "$TMP/rv-nosteps.md"
 rv_case 'v4 receipt with no Intake steps section' "$TMP/rv-nosteps.md" 1 'missing mandated receipt section: Intake steps'
@@ -1204,7 +1204,7 @@ rv_case 'the same receipt with no Receipt line (v1)' "$TMP/rv-v1-bare.md" 0
 sed 's/^Receipt: v4$/Receipt: v1/' "$TMP/rv-nosteps.md" > "$TMP/rv-v1.md"
 rv_case "the same receipt as 'Receipt: v1'" "$TMP/rv-v1.md" 0
 
-# (ll-rv3) AC-2: a missing key, keys out of order, a key twice — each its own violation
+# (ll-rv3) a missing key, keys out of order, a key twice — each its own violation
 grep -v '^Split:' "$VCUR" > "$TMP/rv-nosplit.md"
 rv_case "no 'Split:' line" "$TMP/rv-nosplit.md" 1 "Intake steps has no 'Split:' line"
 awk '/^Split:/ {held = $0; next} {print} /^Explore:/ {print held}' "$VCUR" > "$TMP/rv-order.md"
@@ -1212,14 +1212,14 @@ rv_case 'Split after Explore' "$TMP/rv-order.md" 1 "Intake steps 'Split:' comes 
 awk '{print} /^Sizing:/ {print "Sizing: sonnet"}' "$VCUR" > "$TMP/rv-twice.md"
 rv_case "two 'Sizing:' lines" "$TMP/rv-twice.md" 1 "more than one 'Sizing:' line"
 
-# (ll-rv4) AC-2 / D-6: a section title used twice is named, at any depth and case — the record's
+# (ll-rv4) a section title used twice is named, at any depth and case — the record's
 # own evidence form, '## Checks' twice with the first empty, reported only "Checks has no command"
 awk '/^## Checks/ {print "## Checks"; print ""} {print}' "$VCUR" > "$TMP/rv-dup-checks.md"
 rv_case "'## Checks' twice, the first empty" "$TMP/rv-dup-checks.md" 1 "section title 'Checks' is used twice"
 printf '\n### CONTEXT\n\nagain.\n' > "$TMP/rv-ctx.md"; cat "$VCUR" "$TMP/rv-ctx.md" > "$TMP/rv-dup-ctx.md"
 rv_case "'### CONTEXT' after '## Context'" "$TMP/rv-dup-ctx.md" 1 "section title 'CONTEXT' is used twice"
 
-# (ll-rv5) OR-2's grammar: an empty or dash outcome, a bulleted or indented key, a sub-heading,
+# (ll-rv5) the step line's grammar: an empty or dash outcome, a bulleted or indented key, a sub-heading,
 # the 'Duplicate scan' spelling — each refused; CRLF line ends tolerated
 sed 's/^Explore: .*$/Explore:/' "$VCUR" > "$TMP/rv-empty.md"
 rv_case "an empty 'Explore:' outcome" "$TMP/rv-empty.md" 1 "Intake steps 'Explore:' records no outcome"
@@ -1236,7 +1236,7 @@ rv_case "'Duplicate scan:' for 'Dup-scan:'" "$TMP/rv-spelling.md" 1 "Intake step
 awk '/^## / {on = /^## Intake steps/} {printf (on ? "%s\r\n" : "%s\n"), $0}' "$VCUR" > "$TMP/rv-crlf.md"
 rv_case 'Intake steps with CRLF line ends, heading included' "$TMP/rv-crlf.md" 0
 
-# (ll-rv6) #1023 AC-12: the step line's skip names the operator, as the section's does — the same
+# (ll-rv6) the step line's skip names the operator, as the section's does — the same
 # named violation; the operator's form, any case, and the failure form pass
 for form in 'Fan-out: skipped — by the session' 'Fan-out: skipped — by the orchestrator: small scope' \
             'Fan-out: skipped by operatorless default'; do
@@ -1249,7 +1249,7 @@ for form in 'Fan-out: skipped — by the operator at the intake notice' "Fan-out
   rv_case "the step line '$form'" "$TMP/rv-fo-step.md" 0
 done
 
-# (ll-rv6) AC-10 / D-4: the version line is once, before the first '##' heading, in its form
+# (ll-rv6) the version line is once, before the first '##' heading, in its form
 awk '{print} /^Receipt:/ {print $0}' "$VCUR" > "$TMP/rv-two-lines.md"
 rv_case "two 'Receipt:' lines" "$TMP/rv-two-lines.md" 1 "carries 2 'Receipt:' lines"
 grep -v '^Receipt:' "$VCUR" | awk '{print} /^## Checks$/ {print ""; print "Receipt: v4"}' > "$TMP/rv-in-section.md"
@@ -1259,20 +1259,21 @@ for bad in 'Receipt: 4' 'Receipt: v0' 'receipt: v4' 'Receipt: v4 draft'; do
   rv_case "the version line '$bad'" "$TMP/rv-form.md" 1 'malformed version line'
 done
 
-# (ll-rv7) AC-11 / AC-12: --receipt-version prints the highest version the lint knows — a receipt
+# (ll-rv7) --receipt-version prints the highest version the lint knows — a receipt
 # at that version lints, one above it is refused as newer than the lint
 known="$(bash "$LINT" --receipt-version 2>/dev/null)" && rc=0 || rc=$?
 V6="$FIX/valid-receipt-v6.md"
-[[ "$rc" -eq 0 && "$known" == 6 ]] \
-  && pass "(ll-rv7) --receipt-version prints 6, the Options weighed check" \
+V7="$FIX/valid-receipt-v7.md"
+[[ "$rc" -eq 0 && "$known" == 7 ]] \
+  && pass "(ll-rv7) --receipt-version prints 7, the Exemption rows check" \
   || fail "(ll-rv7) --receipt-version — rc=$rc out=$known"
-[[ "$known" =~ ^[0-9]+$ ]] || known=6
-sed "s/^Receipt: v6\$/Receipt: v$known/" "$V6" > "$TMP/rv-known.md"
+[[ "$known" =~ ^[0-9]+$ ]] || known=7
+sed "s/^Receipt: v7\$/Receipt: v$known/" "$V7" > "$TMP/rv-known.md"
 rv_case "a receipt at the lint's highest version, v$known" "$TMP/rv-known.md" 0
-sed "s/^Receipt: v6\$/Receipt: v$((known + 1))/" "$V6" > "$TMP/rv-newer.md"
+sed "s/^Receipt: v7\$/Receipt: v$((known + 1))/" "$V7" > "$TMP/rv-newer.md"
 rv_case "a receipt at v$((known + 1)), above what the lint knows" "$TMP/rv-newer.md" 1 'newer than this lint knows'
 
-# (ll-rv8) D-15: the version line and the steps are receipt-mode only — the ExitPlanMode hook's
+# (ll-rv8) the version line and the steps are receipt-mode only — the ExitPlanMode hook's
 # default mode reads neither, so a plan carrying two version lines and a bulleted step lints clean
 printf '%s\n' '# P' 'Receipt: v2' '## Decision Ledger' \
   '| ID  | Decision | Resolution | Provenance |' \
@@ -1348,7 +1349,7 @@ ow_case "the receipt with no bullets, as v5" "$TMP/ow-v5.md" 0
 grep -vE '^- D-[0-9]+: ' "$V6" > "$TMP/ow-v6-bare.md"
 ow_case "the receipt with no bullets, as v6" "$TMP/ow-v6-bare.md" 1 "$OWES_ANSWERED"
 
-echo "[ledger-lint-selftest] receipt mode: ## Knowledge source (#1032)"
+echo "[ledger-lint-selftest] receipt mode: ## Knowledge source"
 
 # Each case is the v4 fixture with its Knowledge source section swapped for one body (moved to the
 # end of the receipt), so its failure names one cause.
@@ -1363,14 +1364,14 @@ ks_case() { # ks_case <label> <section body> <expected rc> [expected stderr frag
 }
 ANSWER=$'Provider: <plugin>:<provider-agent>\n\n    Import audit rows are retained.\n\n    Sources:\n    - <kb-page>'
 
-# (ll-ks1) D-8: the fixture's answer carries its own heading, a '| D-9 |' row and a 'Receipt: v1'
+# (ll-ks1) the fixture's answer carries its own heading, a '| D-9 |' row and a 'Receipt: v1'
 # line, indented — none of them is read as this receipt's: six ledger rows, v4, no violation
 ck_lint "$VCUR"
 [[ "$rc" -eq 0 ]] && grep -q "6 ledger row(s)" <<< "$out" && grep -q "knowledge source: provider" <<< "$out" && grep -q "receipt v4" <<< "$out" \
   && pass "(ll-ks1) an indented answer's heading, row and version line stay out of the receipt's own reads → 0" \
   || fail "(ll-ks1) the embedded answer leaked — rc=$rc out=$out err=$err"
 
-# (ll-ks2) AC-13: a v3-or-later receipt with no section → 1, naming the three forms; at v2 it is not mandated → 0
+# (ll-ks2) a v3-or-later receipt with no section → 1, naming the three forms; at v2 it is not mandated → 0
 cp "$TMP/ks-base.md" "$TMP/ks-absent.md"
 ck_lint "$TMP/ks-absent.md"
 [[ "$rc" -eq 1 ]] && grep -q "missing mandated receipt section: Knowledge source" <<< "$err" && grep -qF "Knowledge source: none declared" <<< "$err" \
@@ -1382,7 +1383,7 @@ ck_lint "$TMP/ks-absent-v2.md"
   && pass "(ll-ks2) the same receipt as v2 → 0: the section is mandated only from v3" \
   || fail "(ll-ks2) Knowledge source mandated below v3 — rc=$rc err=$err"
 
-# (ll-ks3) AC-13: each explicit form alone → 0, and the form is reported
+# (ll-ks3) each explicit form alone → 0, and the form is reported
 ks_case 'the provider answer' "$ANSWER" 0
 grep -q "knowledge source: provider" <<< "$out" || fail "(ll-ks3) provider form not reported — out=$out"
 ks_case "'Knowledge source: none declared'" 'Knowledge source: none declared' 0
@@ -1391,7 +1392,7 @@ ks_case "'Knowledge source: failed — <text>'" "Knowledge source: failed — Ag
 grep -q "knowledge source: failed" <<< "$out" || fail "(ll-ks3) failed form not reported — out=$out"
 ks_case 'a v2 receipt carrying a well-formed section' 'Knowledge source: none declared' 0 '' v2
 
-# (ll-ks4) D-9: each refusal → 1, naming its own cause
+# (ll-ks4) each refusal → 1, naming its own cause
 ks_case 'an empty section' '' 1 'Knowledge source is empty'
 ks_case 'prose in place of a form' 'The provider was not consulted.' 1 'Knowledge source line is not indented four spaces'
 ks_case "'Knowledge source: skipped'" 'Knowledge source: skipped — by the operator' 1 "Knowledge source line is neither 'Knowledge source: none declared'"
@@ -1404,9 +1405,9 @@ ks_case 'none declared and failed together' $'Knowledge source: none declared\nK
 ks_case 'none declared beside an answer' $'Knowledge source: none declared\n\n    an answer anyway' 1 'carries more than one form'
 ks_case 'an answer with no Provider line' $'    Import audit rows are retained.' 1 "carries an answer with no 'Provider: <plugin>:<agent>' line"
 ks_case 'answer text before the Provider line' $'    Import audit rows are retained.\nProvider: <plugin>:<provider-agent>\n    more' 1 'answer text before its'
-# F-1/F-12: an answer pasted unindented — its table row would be read as this receipt's own D-9
+# an answer pasted unindented — its table row would be read as this receipt's own D-9
 ks_case 'an answer pasted unindented' $'Provider: <plugin>:<provider-agent>\n\n| D-9 | a row from the knowledge base | x | user-answered | intent |' 1 'Knowledge source line is not indented four spaces'
-# F-3: an unindented heading inside the answer ends the section, leaving the provider with no answer
+# an unindented heading inside the answer ends the section, leaving the provider with no answer
 ks_case 'a heading in the answer pasted unindented' $'Provider: <plugin>:<provider-agent>\n\n## Answer\n\n    Import audit rows are retained.' 1 'names a provider but carries no answer'
 ks_case 'an answer indented two spaces' $'Provider: <plugin>:<provider-agent>\n\n  Import audit rows are retained.' 1 'Knowledge source line is not indented four spaces'
 ks_case 'CRLF line ends' "$(printf '%s\r\n' 'Provider: <plugin>:<provider-agent>' '' '    Import audit rows are retained.')" 0
@@ -1422,7 +1423,7 @@ rc=$(lint_rc "$TMP/ks-plan.md")
   && pass "(ll-ks5) a malformed Knowledge source in an in-plan ledger, default mode → 0" \
   || fail "(ll-ks5) knowledge-source rules leaked into default mode — rc=$rc"
 
-echo "[ledger-lint-selftest] receipt mode: ## Test intent (#1039)"
+echo "[ledger-lint-selftest] receipt mode: ## Test intent"
 
 # Each case is the v4 fixture with its Test intent section swapped for one body (moved to the end
 # of the receipt), so its failure names one cause.
@@ -1436,13 +1437,13 @@ ti_case() { # ti_case <label> <section body> <expected rc> [expected stderr frag
     || fail "(ll-ti) $1 — rc=$rc err=$err"
 }
 
-# (ll-ti1) the fixture: AC-1 AC-2 AC-5 (non-contiguous, D-13), one exempt → 0, counted
+# (ll-ti1) the fixture: AC-1 AC-2 AC-5 (non-contiguous), one exempt → 0, counted
 ck_lint "$VCUR"
 [[ "$rc" -eq 0 ]] && grep -q "test intent: 3 AC(s), 1 exempt" <<< "$out" \
   && pass "(ll-ti1) the fixture's test intent over AC-1 AC-2 AC-5, one exempt → 0, counted" \
   || fail "(ll-ti1) valid test intent — rc=$rc out=$out err=$err"
 
-# (ll-ti2) AC-1 / D-2: a v4 receipt with no section → 1, naming it; the same receipt as v3 → 0 (v1–v3 keep linting clean)
+# (ll-ti2) a v4 receipt with no section → 1, naming it; the same receipt as v3 → 0 (v1–v3 keep linting clean)
 cp "$TMP/ti-base.md" "$TMP/ti-absent.md"
 ck_lint "$TMP/ti-absent.md"
 [[ "$rc" -eq 1 ]] && grep -q "missing mandated receipt section: Test intent" <<< "$err" \
@@ -1454,13 +1455,13 @@ ck_lint "$TMP/ti-absent-v3.md"
   && pass "(ll-ti2) the same receipt as v3 → 0: the section is mandated only from v4" \
   || fail "(ll-ti2) Test intent mandated below v4 — rc=$rc err=$err"
 
-# (ll-ti3) AC-1: an AC with no intent and no exemption fails, naming it — every missing one, not the first
+# (ll-ti3) an AC with no intent and no exemption fails, naming it — every missing one, not the first
 ti_case 'AC-8 listed with no line' $'ACs: AC-1 AC-8\n\nAC-1: a duplicate import answers 409' 1 'Test intent has no line for AC-8'
 ti_case 'two ACs with no line' $'ACs: AC-1 AC-3 AC-4\n\nAC-1: a duplicate import answers 409' 1 'Test intent has no line for AC-4'
 grep -qF 'Test intent has no line for AC-3' <<< "$err" || fail "(ll-ti3) the first missing id was not named — err=$err"
-# D-1: a line for an id the 'ACs:' line does not list
+# a line for an id the 'ACs:' line does not list
 ti_case 'a line for an unlisted id' $'ACs: AC-1\n\nAC-1: a duplicate import answers 409\nAC-7: an upload above 50 MB is refused' 1 'Test intent has a line for AC-7, which the'
-# D-13: ids are exact strings — AC-01 is not AC-1
+# ids are exact strings — AC-01 is not AC-1
 ti_case 'AC-01 for AC-1' $'ACs: AC-1\n\nAC-01: a duplicate import answers 409' 1 'Test intent has no line for AC-1'
 
 # (ll-ti4) the explicit forms → 0: an exemption with a reason, any dash; no AC block with a reason; v3 carrying the section
@@ -1485,11 +1486,11 @@ ti_case 'an AC line before the ACs line' $'AC-1: x\nACs: AC-1' 1 "Test intent li
 ti_case 'a bulleted AC line' $'ACs: AC-1\n\n- AC-1: a duplicate import answers 409' 1 'Test intent line is neither'
 ti_case 'prose in the section' $'ACs: AC-1\n\nAC-1: x\nSee the ticket for the rest.' 1 'Test intent line is neither'
 
-# (ll-ti7) #1040 D-4 D-11: 'holds — <existing behavior>' and 'unchecked — <tier and reason>' lint clean, counted apart;
+# (ll-ti7) 'holds — <existing behavior>' and 'unchecked — <tier and reason>' lint clean, counted apart;
 # each with nothing after it is refused, naming the form
 ti_case 'a holds and an unchecked line' $'ACs: AC-1 AC-2 AC-3\n\nAC-1: a duplicate import answers 409\nAC-2: holds — an import under 50 MB still lands\nAC-3: Unchecked: api tier, needs the running app' 0
 grep -q "test intent: 3 AC(s), 0 exempt, 1 holds, 1 unchecked" <<< "$out" \
-  && pass "(ll-ti7) D-4 D-11: the holds and unchecked counts are reported" || fail "(ll-ti7) counts — out=$out"
+  && pass "(ll-ti7) the holds and unchecked counts are reported" || fail "(ll-ti7) counts — out=$out"
 ti_case 'a holds line with no behavior' $'ACs: AC-1\n\nAC-1: holds' 1 'Test intent marks AC-1 holds with no behavior'
 ti_case 'an unchecked line with no reason' $'ACs: AC-1\n\nAC-1: unchecked —' 1 'Test intent marks AC-1 unchecked with no reason'
 
@@ -1503,6 +1504,75 @@ rc=$(lint_rc "$TMP/ti-plan.md")
 [[ "$rc" -eq 0 ]] \
   && pass "(ll-ti6) a malformed Test intent in an in-plan ledger, default mode → 0" \
   || fail "(ll-ti6) test-intent rules leaked into default mode — rc=$rc"
+
+echo "[ledger-lint-selftest] receipt mode: the row an exempt, holds or unchecked line cites, from v7"
+
+# Each case is the v7 fixture with the citation on one form's line swapped, so its failure names one cause.
+row_with() { # row_with <provenance> <kind> — the fixture's row id with that provenance and kind
+  sed -n "s/^| \(D-[0-9]*\) | .* | $1 | $2 |\$/\1/p" "$V7"
+}
+EX_ANSWERED="$(row_with user-answered intent)"
+EX_DELEGATED="$(row_with user-delegated intent)"
+EX_TICKET="$(row_with ticket-sourced intent)"
+EX_FACT="$(row_with codebase-derived fact)"
+EX_OPEN="$(row_with deferred open)"
+EX_UNDECLARED="${EX_OPEN}9"
+ex_case() { # ex_case <label> <form> <citation text> <expected rc> [receipt version]
+  local ac
+  ac="$(sed -n "s/^\(AC-[0-9]*\): $2 — .*/\1/p" "$V7")"
+  awk -v ac="$ac: $2 — " -v cite="$3" 'index($0, ac) == 1 {sub(/ \(D-[0-9]+\)$/, cite)} {print}' "$V7" \
+    | sed "s/^Receipt: v7\$/Receipt: ${5:-v7}/" > "$TMP/ex.md"
+  ck_lint "$TMP/ex.md"
+  if [[ -n "$ac" && "$rc" -eq "$4" ]] && { [[ "$4" -eq 0 ]] || { grep -qF "Test intent marks $ac $2" <<< "$err" && [[ "$(grep -c VIOLATION <<< "$err")" -eq 1 ]]; }; }; then
+    pass "(ll-ex) $2, $1${5:+, as $5} → $4"
+  else
+    fail "(ll-ex) $2, $1${5:+, as $5} — rc=$rc err=$err"
+  fi
+}
+
+# (ll-ex1) the fixture: one line per form, each citing an intent row of another provenance → 0
+ck_lint "$V7"
+[[ "$rc" -eq 0 && -n "$EX_ANSWERED" && -n "$EX_DELEGATED" && -n "$EX_TICKET" && -n "$EX_FACT" && -n "$EX_OPEN" ]] \
+  && grep -q "receipt v7" <<< "$out" && grep -q "1 exempt, 1 holds, 1 unchecked" <<< "$out" \
+  && pass "(ll-ex1) the v7 fixture, every form citing an intent row → 0" \
+  || fail "(ll-ex1) v7 fixture — rc=$rc out=$out err=$err"
+
+for form in exempt holds unchecked; do
+  # (ll-ex2) no operator decision behind the line → 1, naming the criterion and the form
+  ex_case 'no row cited' "$form" '' 1
+  ex_case 'an undeclared row' "$form" " ($EX_UNDECLARED)" 1
+  ex_case 'only a fact row' "$form" " ($EX_FACT)" 1
+  ex_case 'only an open row' "$form" " ($EX_OPEN)" 1
+  # (ll-ex3) each provenance that names an operator decision → 0, a fact row beside it included
+  ex_case 'a user-answered row' "$form" " ($EX_ANSWERED)" 0
+  ex_case 'a user-delegated row' "$form" " ($EX_DELEGATED)" 0
+  ex_case 'a ticket-sourced row' "$form" " ($EX_TICKET)" 0
+  ex_case 'a fact row and an intent row' "$form" " ($EX_FACT, $EX_ANSWERED)" 0
+  # (ll-ex4) below v7 the same uncited line lints as before
+  ex_case 'no row cited' "$form" '' 0 v6
+done
+
+# (ll-ex5) an id inside a longer token is no citation
+ex_case 'a row id inside a longer token' exempt " (BOARD-$EX_ANSWERED)" 1
+
+# (ll-ex6) a citation is no reason: with only ids after the dash the line is refused at v7, and v6 lints as before
+bare_case() { # bare_case <form> <text after the dash> <expected rc> <receipt version>
+  local ac missing=reason
+  [[ "$1" != holds ]] || missing=behavior
+  ac="$(sed -n "s/^\(AC-[0-9]*\): $1 — .*/\1/p" "$V7")"
+  sed -e "s/^\(AC-[0-9]*: $1 — \).*/\1$2/" -e "s/^Receipt: v7\$/Receipt: $4/" "$V7" > "$TMP/ex-bare.md"
+  ck_lint "$TMP/ex-bare.md"
+  if [[ -n "$ac" && "$rc" -eq "$3" ]] && { [[ "$3" -eq 0 ]] || { grep -qE "Test intent .*$ac .*with no $missing" <<< "$err" && [[ "$(grep -c VIOLATION <<< "$err")" -eq 1 ]]; }; }; then
+    pass "(ll-ex6) $1 — $2, as $4 → $3"
+  else
+    fail "(ll-ex6) $1 — $2, as $4 — rc=$rc err=$err"
+  fi
+}
+for form in exempt holds unchecked; do
+  bare_case "$form" "($EX_ANSWERED)" 1 v7
+  bare_case "$form" "$EX_ANSWERED, $EX_DELEGATED" 1 v7
+  bare_case "$form" "($EX_ANSWERED)" 0 v6
+done
 
 echo
 echo "[ledger-lint-selftest] summary: $PASS passed, $FAIL failed"

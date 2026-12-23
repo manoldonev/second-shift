@@ -57,15 +57,6 @@ expect_no_violation() { # $1 = fixture, $2 = substring that must NOT appear in a
   fi
 }
 
-expect_violation invalid-bad-run-caps.json          "run: unknown keys"
-expect_violation invalid-bad-run-caps.json          "run.maxRounds: must be an integer >= 1"
-expect_violation invalid-bad-run-caps.json          "run.checksRedMax: must be an integer >= 1"
-expect_violation invalid-bad-run-caps.json          "run.costCeilingUsd: must be a number > 0"
-expect_violation invalid-bad-run-caps.json          "run.buildTimeoutSeconds: must be an integer >= 60"
-expect_violation invalid-bad-run-caps.json          "run.reviewTimeoutSeconds: must be an integer >= 60"
-expect_violation invalid-bad-run-caps.json          "run.laneTimeoutSeconds: must be an integer >= 60"
-# the plain review always runs: a config that still switches it is an unknown run key, like any other
-expect_violation invalid-run-joined-review.json     "run: unknown keys"
 expect_violation invalid-bad-smokecommand.json      "design.liveRender.smokeCommand: must be string"
 expect_violation invalid-bad-tracker.json           "tracker.type must be github|jira"
 expect_violation invalid-bad-basebranch.json        "baseBranch: must be a bare branch name on origin"
@@ -80,7 +71,6 @@ expect_violation invalid-unknown-repo-and-tier.json "reviewers.modelOverrides.se
 expect_violation invalid-override-unknown-tier.json  "reviewers.modelOverrides.security-reviewer: must name a dispatch model"
 expect_violation invalid-bad-tiermap-value.json      "reviewers.tierMap.code: must be haiku|sonnet|opus|fable"
 expect_violation invalid-tracker-unknown-key.json   "tracker: unknown keys"
-expect_violation invalid-bot-app-unknown-key.json   "tracker.bot.app: unknown keys"
 expect_violation invalid-bad-design-provider.json   "design.provider must be figma|claude-design"
 expect_violation invalid-bad-liverender.json        "design.liveRender: unknown keys"
 expect_violation invalid-bad-liverender.json        "design.liveRender.command: required"
@@ -119,6 +109,47 @@ expect_violation "$R" "commands.app.testRunners[6].command: {files} belongs to t
 expect_violation "$R" "commands.web.testSupport: a non-empty array of file globs"
 expect_violation "$R" "commands.api.testSupport: a non-empty array of file globs"
 expect_no_violation "$R" "commands.app.testRunners[3].command: format vitest-json requires"
+expect_violation "$R" "one of exit, cases, vitest-json, jest-json, junit-xml"
+for w in "-Dtest={classes}" "-Dmaven.test.failure.ignore=true" "-DfailIfNoTests=false" "-Dsurefire.failIfNoSpecifiedTests=false"; do
+  expect_violation "$R" "commands.app.testRunners[7].command: format junit-xml requires $w as its own unquoted word"
+  expect_no_violation "$R" "commands.app.testRunners[9].command: format junit-xml requires $w"
+done
+# a quoted word and a flag with another value do not count
+expect_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -Dtest={classes}"
+expect_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -Dmaven.test.failure.ignore=true"
+expect_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -DfailIfNoTests=false"
+expect_no_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -Dsurefire.failIfNoSpecifiedTests=false"
+expect_violation "$R" "commands.app.testRunners[9].command: -Dsurefire.skipAfterFailureCount is refused"
+for w in "{file}" "{files}" "{cases}"; do
+  expect_violation "$R" "commands.app.testRunners[9].command: format junit-xml selects tests by class, as {classes}; $w is refused"
+done
+expect_violation "$R" "commands.app.testRunners[9].command: {report} is refused under format junit-xml"
+for i in 10 11 12 13; do
+  expect_violation "$R" "commands.app.testRunners[$i].command: {classes} belongs to the junit-xml format"
+done
+expect_violation "$R" "commands.app.testRunners[14].command: required, a string"
+# Gradle: [15] and [16] name the tool and no selector, [17] is whole but carries each refused word, [18] is a wrapper script
+for i in 15 16; do
+  for w in "{classes} as its own" "--continue as its own" "--rerun (Gradle 7.6 or later) or cleanTest"; do
+    expect_violation "$R" "commands.app.testRunners[$i].command: format junit-xml with Gradle requires $w"
+  done
+done
+for i in 15 16 17 18; do
+  expect_no_violation "$R" "commands.app.testRunners[$i].command: format junit-xml requires -D"
+done
+expect_no_violation "$R" "commands.app.testRunners[17].command: format junit-xml with Gradle requires"
+expect_violation "$R" "commands.app.testRunners[17].command: --tests is refused"
+expect_violation "$R" "commands.app.testRunners[17].command: --fail-fast is refused"
+for w in "{file}" "{files}" "{cases}"; do
+  expect_violation "$R" "commands.app.testRunners[17].command: format junit-xml selects tests by class, as {classes}; $w is refused"
+done
+expect_violation "$R" "commands.app.testRunners[17].command: {report} is refused under format junit-xml — no Gradle flag moves the JUnit XML, so it is read from build/test-results/test"
+expect_violation "$R" "commands.app.testRunners[18].command: --tests is refused"
+expect_violation "$R" "commands.app.testRunners[18].command: format junit-xml with Gradle requires --continue"
+expect_no_violation "$R" "commands.app.testRunners[18].command: format junit-xml with Gradle requires --rerun"
+for i in 7 8 9; do
+  expect_no_violation "$R" "commands.app.testRunners[$i].command: format junit-xml with Gradle"
+done
 expect_no_violation "$R" "commands.app: unknown keys"
 
 # --- configVersion. The PRIOR version is the case a real consumer hits at the bump; it must be
@@ -171,10 +202,6 @@ expect_violation invalid-removed-liverender-keys.json "(docs/migrations/v2-to-v3
 # the reviewers allowlist; these pin the type checks it carried under stageParams.
 expect_no_violation valid-schema-key-standalone.json "reviewers: unknown keys"
 expect_violation invalid-webcomponentglobs-entry.json "reviewers.webComponentGlobs: every entry must be a string"
-# paths.runtimeData is a list of pathspecs: a bare string is not one pathspec by courtesy, and a
-# non-string entry would reach `git status -- <paths>` as a JSON literal.
-expect_violation invalid-runtimedata-type.json      "paths.runtimeData: must be array"
-expect_violation invalid-runtimedata-entry.json     "paths.runtimeData: every entry must be a string"
 
 # EP-6/7/8 retired earlier. Same mechanic: the key is the violation, the rejection names it, and
 # the generic rejection must NOT also fire.
@@ -200,6 +227,37 @@ expect_no_violation invalid-removed-reviewers-default-empty.json "reviewers: unk
 expect_violation invalid-removed-pipelinestatedir.json "paths.pipelineStateDir was removed"
 expect_violation invalid-removed-pipelinestatedir.json "Delete the key (docs/migrations/v2-to-v3.md)"
 expect_no_violation invalid-removed-pipelinestatedir.json "paths: unknown keys"
+# run and paths.runtimeData: rejected by name whatever the value, null included, with one violation and no generic one
+expect_one_removed() { # $1 = label, $2 = config, $3... = substrings the one violation carries
+  local out rc=0 violations s label="$1" file="$2"; shift 2
+  out=$("$LINT" "$file" 2>&1) || rc=$?
+  violations=$(grep '✗' <<< "$out" || true)
+  if [[ "$rc" -ne 1 || "$(grep -c '✗' <<< "$violations")" -ne 1 ]]; then check "$label is one violation (rc=$rc, got: $(tr '\n' ' ' <<< "$out"))" 1; return; fi
+  for s in "$@"; do grep -qF -- "$s" <<< "$violations" || { check "$label names '$s' (got: $violations)" 1; return; }; done
+  check "$label is rejected by name, once, with the migration step" 0
+}
+RUN_WANT=("run was removed —" RUN_BUILD_TIMEOUT RUN_REVIEW_TIMEOUT RUN_LANE_TIMEOUT RUN_CHECKS_RED_MAX RUN_COST_CEILING --max-rounds "Delete the key (docs/migrations/v2-to-v3.md)")
+RTD_WANT=("paths.runtimeData was removed —" "no longer keeps a worktree for ignored data" "Delete the key (docs/migrations/v2-to-v3.md)")
+expect_one_removed invalid-removed-run.json "$FIX/invalid-removed-run.json" "${RUN_WANT[@]}"
+expect_one_removed invalid-removed-runtimedata.json "$FIX/invalid-removed-runtimedata.json" "${RTD_WANT[@]}"
+for v in null '{}' '"x"'; do
+  jq --argjson v "$v" '.run = $v' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/removed.json"
+  expect_one_removed "run = $v" "$TMPROOT/removed.json" "${RUN_WANT[@]}"
+done
+for v in null '[]' '"x"'; do
+  jq --argjson v "$v" '.paths = {runtimeData: $v}' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/removed.json"
+  expect_one_removed "paths.runtimeData = $v" "$TMPROOT/removed.json" "${RTD_WANT[@]}"
+done
+# tracker.bot: rejected by name whatever its value and tracker, with one violation and no generic one
+BOT_MSG="tracker.bot was removed — second-shift writes as your own gh and git login. Delete the block (docs/migrations/v2-to-v3.md)"
+for t in github jira; do
+  for v in null '{}' '{"enabled":false}' '{"enabled":true,"wrapperPath":"~/w.sh","app":{"appName":"acme"}}' '"x"'; do
+    jq --arg t "$t" --argjson v "$v" '.tracker = {type: $t, bot: $v}' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/bot.json"
+    bot_out=$("$LINT" "$TMPROOT/bot.json" 2>&1) && bot_rc=0 || bot_rc=$?
+    if [[ "$bot_rc" -eq 1 && "$(grep '✗' <<< "$bot_out")" == "  ✗ $BOT_MSG" ]]; then check "$t: tracker.bot = $v is rejected by name, once" 0
+    else check "$t: tracker.bot = $v is rejected by name, once (rc=$bot_rc, got: $(tr '\n' ' ' <<< "$bot_out"))" 1; fi
+  done
+done
 
 # --- the config-lint type-check gaps. One packed fixture, one assertion per mutant class it
 # must KILL.
@@ -210,7 +268,6 @@ expect_violation invalid-type-gaps.json             "implementDelegates was remo
 expect_violation invalid-type-gaps.json             "commands.host.lanes[0].cwd: must be string"
 expect_violation invalid-type-gaps.json             "commands.host.lanes[0].commands: must be array"
 expect_violation invalid-type-gaps.json             "commands.host.lanes[1].commands: at least one required"
-expect_violation invalid-type-gaps.json             "tracker.bot.enabled: must be boolean"
 expect_violation invalid-type-gaps.json             "reviewers.webComponentGlobs: must be array"
 
 # --- a non-object lanes[]/extraLanes[] entry must be a CLEAN violation. Without the entry-shape
@@ -226,9 +283,9 @@ expect_violation invalid-bad-lane-shape.json        "commands.host.extraLanes[0]
 # --- a non-object group is a named violation, and the rest of the config is still linted: each fixture
 # also carries an unknown top-level key that must still be reported.
 for g in tracker:tracker commands:commands commands-entry:commands.web tracker-labels:tracker.labels \
-    tracker-bot:tracker.bot tracker-bot-app:tracker.bot.app reviewers:reviewers \
+    reviewers:reviewers \
     reviewers-add-entry:'reviewers.add[0]' reviewers-modeloverrides:reviewers.modelOverrides \
-    reviewers-tiermap:reviewers.tierMap paths:paths run:run design:design design-liverender:design.liveRender; do
+    reviewers-tiermap:reviewers.tierMap paths:paths design:design design-liverender:design.liveRender; do
   f="invalid-non-object-${g%%:*}.json"
   case "${g#*:}" in tracker|commands) msg="${g#*:}: required object" ;; *) msg="${g#*:}: must be object" ;; esac
   expect_violation "$f" "$msg"
@@ -431,17 +488,15 @@ lint_local() { # $1 = label, $2 = local file content, $3 = expected substring ("
   fi
 }
 lint_local "local branchPrefix override" '{"tracker":{"branchPrefix":"jdoe/"}}' ""
-lint_local "local file setting a team key" '{"tracker":{"branchPrefix":"jdoe/"},"run":{"maxRounds":9}}' "run.maxRounds: the per-engineer file may set tracker.branchPrefix and tracker.bot.app"
-lint_local "local file setting another tracker key" '{"tracker":{"type":"jira"}}' "tracker.type: the per-engineer file may set tracker.branchPrefix and tracker.bot.app"
+lint_local "local file setting a team key" '{"tracker":{"branchPrefix":"jdoe/"},"run":{"maxRounds":9}}' "run.maxRounds: the per-engineer file may set tracker.branchPrefix only"
+lint_local "local file setting another tracker key" '{"tracker":{"type":"jira"}}' "tracker.type: the per-engineer file may set tracker.branchPrefix only"
 lint_local "local empty branchPrefix" '{"tracker":{"branchPrefix":""}}' "tracker.branchPrefix: must be a non-empty string"
 lint_local "local non-JSON file" 'jdoe/' "not valid JSON"
-# #1059: the bot's GitHub App identity may sit here too, so a repo can commit its config without it.
-# Key names only, any value type, as the committed block is linted; every other key is still refused.
-lint_local "local app keys beside branchPrefix" '{"tracker":{"branchPrefix":"jdoe/","bot":{"app":{"clientId":"Iv1-test","appName":"acme-bot","privateKeyFilename":"acme-bot.pem","installationId":7}}}}' ""
-lint_local "local app keys alone" '{"tracker":{"bot":{"app":{"appName":"acme-bot"}}}}' ""
-lint_local "local file setting tracker.bot.enabled" '{"tracker":{"bot":{"enabled":true,"app":{"appName":"acme-bot"}}}}' "tracker.bot.enabled: the per-engineer file may set tracker.branchPrefix and tracker.bot.app"
-lint_local "local file setting tracker.bot.enabled to false" '{"tracker":{"bot":{"enabled":false}}}' "tracker.bot.enabled: the per-engineer file may set tracker.branchPrefix and tracker.bot.app"
-lint_local "local unknown app key" '{"tracker":{"bot":{"app":{"appName":"acme-bot","secret":"x"}}}}' "tracker.bot.app.secret: the per-engineer file may set tracker.branchPrefix and tracker.bot.app"
+for v in null '{}' '{"app":{}}' '{"app":{"clientId":"Iv1-test","appName":"acme-bot","privateKeyFilename":"acme-bot.pem","installationId":7}}'; do
+  lint_local "local tracker.bot = $v" "{\"tracker\":{\"branchPrefix\":\"jdoe/\",\"bot\":$v}}" "$BOT_MSG"
+  bot_out=$("$LINT" "$LC/second-shift.config.json" 2>&1) || true
+  check "local tracker.bot = $v is one violation" "$([[ "$(grep -c '✗' <<< "$bot_out")" -eq 1 ]] && echo 0 || echo 1)"
+done
 git -C "$LC" init -q && git -C "$LC" add second-shift.config.local.json
 lint_local "committed local file" '{"tracker":{"branchPrefix":"jdoe/"}}' "committed to git"
 

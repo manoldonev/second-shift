@@ -47,6 +47,81 @@ printf 'spawn: claude\n---\n{rules}\n\nA JSON example: {"a": 1}\n' > "$T/braced.
 out="$(load "$T")"
 [ "$(cut -f1,2 <<<"$out")" = "$(printf 'ERR\tbraced')" ] && ok "an arm with a literal brace is reported, not loaded" || bad "braced arm: [$(tr '\t' ' ' <<<"$out")]"
 
+rm "$T/braced.md"
+printf 'spawn: claude\nplain-review: on\n---\n{rules}\n' > "$T/claims-on.md"
+out="$(load "$T" 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && grep -qF 'arm claims-on: plain-review: on' <<<"$out" \
+  && ok "an arm that declares its plain review on is refused by name" || bad "plain-review: on: rc=$rc [$(tr '\n\t' '| ' <<<"$out")]"
+
+echo "== an arm that declares its plain review off =="
+E="$T/evals/code-review-bench-eval"
+mkdir -p "$E/data/golden" "$E/data/calibration" "$T/bin" "$T/home" "$T/evals/agent-eval-kit"
+cp "$HERE/../agent-eval-kit/run-eval.py" "$T/evals/agent-eval-kit/"
+cp -R "$HERE/bench.py" "$HERE/rules.md" "$HERE/arms" "$E/"
+cp "$HERE/data/judge-prompt.md" "$E/data/"
+: > "$E/changelog.md"
+g() { HOME="$T/home" git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -C "$@"; }
+g "$T" init -q pr
+g "$T/pr" commit -q --allow-empty -m base; base="$(g "$T/pr" rev-parse HEAD)"
+g "$T/pr" commit -q --allow-empty -m head; head="$(g "$T/pr" rev-parse HEAD)"
+g "$T/evals" init -q
+g "$T/evals" commit -q --allow-empty -m bench
+printf 'id\tproject\toriginal_url\tclone_url\tbase\thead\tset\nx-1\tx\tu1\t%s\t%s\t%s\tdev\n' "$T/pr" "$base" "$head" > "$E/data/prs.tsv"
+for f in cal_dot_com discourse grafana keycloak; do echo '[]' > "$E/data/golden/$f.json"; done
+echo '[{"url": "u1", "comments": [{"comment": "KNOWN-BUG", "severity": "High"}]}]' > "$E/data/golden/sentry.json"
+echo '{"x-1": {"golden": ["KNOWN-BUG"], "candidates": ["CALIBRATION-COMMENT"], "golden_matched": [0]}}' > "$E/data/calibration/tool.json"
+# A review session runs the shipped plain-review-tools.sh, as review-lead does, and logs its exit code. The first
+# judge call on a review keeps the results file that the bench wrote before it.
+cat > "$T/bin/claude" <<'SH'
+#!/usr/bin/env bash
+set -uo pipefail
+name="" scratch="" model="" prev="" last=""
+for a in "$@"; do
+  case "$prev" in -n) name="$a" ;; --add-dir) scratch="$a" ;; --model) model="$a" ;; esac
+  prev="$a" last="$a"
+done
+if [ -n "$name" ]; then
+  cat > /dev/null
+  bash "$FAKE_TOOLS" > /dev/null 2>&1; echo "$name $?" >> "$FAKE_DIR/sessions"
+  echo "1. REVIEW-COMMENT" > "$scratch/findings.md"
+  result="done"
+else
+  case "$last" in *REVIEW-COMMENT*) [ -f "$FAKE_DIR/unjudged.json" ] || cp results-*.json "$FAKE_DIR/unjudged.json" ;; esac
+  result='{"reasoning": "same", "match": true, "confidence": 0.9}'
+fi
+jq -n --arg r "$result" --arg m "$model" '{type: "result", subtype: "success", result: $r, num_turns: 1, total_cost_usd: 0, modelUsage: {($m): {}}}'
+SH
+chmod +x "$T/bin/claude"
+bench() {
+  env -u SECOND_SHIFT_DEV_PIPELINE_ROOT HOME="$T/home" PATH="$T/bin:$PATH" FAKE_DIR="$T" FAKE_TOOLS="$HERE/../../scripts/plain-review-tools.sh" \
+    python3 -I "$E/bench.py" --reviewer-model fake-reviewer --judge-model fake-judge --cache-dir "$T/cache" "$@" > "$T/bench.log" 2>&1 \
+    || { bad "bench $*: $(tail -n 3 "$T/bench.log" | tr '\n' '|')"; return 1; }
+}
+# row <arm> -> the src= field of the arm's last row and the field after it, up to model=
+row() { awk -F' [|] ' -v a="agent=$1" '$2 == a {r = $4 ($5 ~ /^model=/ ? "" : " " $5)} END {print r}' "$E/changelog.md"; }
+bench --arm review-lead-standalone --arm plain
+cp "$E"/results-*.json "$T/judged.json"
+[ "$(grep -c . "$T/sessions")" = 2 ] && grep -qx 'bench-review-lead-standalone-x-1 1' "$T/sessions" \
+  && ok "the review-lead arm's session finds no plain review" || bad "review-lead session: [$(tr '\n' '|' < "$T/sessions")]"
+grep -qx 'bench-plain-x-1 0' "$T/sessions" \
+  && ok "the plain arm's session still finds it" || bad "plain session: [$(tr '\n' '|' < "$T/sessions")]"
+[ "$(row review-lead-standalone)" = 'src=checkout plain-review=off' ] && [ "$(row plain)" = 'src=installed' ] \
+  && ok "the review-lead row says plain-review=off, the plain row has no such field" || bad "rows: [$(row review-lead-standalone)] [$(row plain)]"
+
+jq 'del(.arms[]["plain-review"])' "$T/judged.json" > "$T/unrecorded.json"
+bench --rescore "$T/unrecorded.json"
+[ "$(row review-lead-standalone)" = 'src=checkout plain-review=unrecorded' ] && [ "$(row plain)" = 'src=installed' ] \
+  && ok "a results file with no stored form is rescored as unrecorded, for the declaring arm only" || bad "unrecorded: [$(row review-lead-standalone)] [$(row plain)]"
+
+grep -v '^plain-review:' "$HERE/arms/review-lead-standalone.md" > "$E/arms/review-lead-standalone.md"
+for f in judged unjudged; do
+  : > "$E/changelog.md"
+  bench --rescore "$T/$f.json"
+  r="$(row review-lead-standalone)"
+  [ "${r#* }" = 'plain-review=off' ] \
+    && ok "the form stored in the $f results file wins over the arm file" || bad "$f: [$r]"
+done
+
 echo "== the kit's quota stop =="
 out="$(python3 -I - "$HERE" <<'PY'
 import importlib.util, sys

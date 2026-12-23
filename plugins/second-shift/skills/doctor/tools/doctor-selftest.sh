@@ -4,6 +4,9 @@
 set -euo pipefail
 # Hermetic: both are overrides doctor's helpers honor, and a caller's value would clobber the fixtures.
 unset SECOND_SHIFT_EXTENSION_MANIFEST SECOND_SHIFT_TIER_DOC
+# Doctor reads the same variables as Claude Code, so a caller's own account settings would leak in.
+unset CLAUDE_CONFIG_DIR CLAUDE_CODE_PLUGIN_CACHE_DIR DISABLE_UPDATES DISABLE_AUTOUPDATER \
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC FORCE_AUTOUPDATE_PLUGINS
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOCTOR="$HERE/doctor.sh"; FIX="$HERE/doctor-fixtures"; FAILS=0
 check() { if [[ "$2" -eq 0 ]]; then echo "  ✓ $1"; else echo "  ✗ $1"; FAILS=$((FAILS+1)); fi; }
@@ -35,6 +38,7 @@ scenario() { # $1 label, $2 plugin-list fixture, $3 settings fixture, $4 marketp
              # $9 (optional) SECOND_SHIFT_CONFIG_GRILL override. Empty is indistinguishable
              #    from unset — doctor reads it as `${SECOND_SHIFT_CONFIG_GRILL:-…}` — so every
              #    pre-existing call site keeps resolving the real checker unchanged.
+             # USER_FIXTURE (env): the DOCTOR_USER_SETTINGS value; empty = doctor's own path.
   local root="$TMP/$1"; mkdir -p "$root/.claude"
   cp "$FIX/${7:-lock-v1.json}" "$root/.claude/second-shift.lock.json"
   cp "$FIX/${8:-config-valid.json}" "$root/.claude/second-shift.config.json"
@@ -42,7 +46,7 @@ scenario() { # $1 label, $2 plugin-list fixture, $3 settings fixture, $4 marketp
   sed -e "s#__ROOT__#$root#g" -e "s#__INSTALL__#$INSTALL#g" "$FIX/$2" > "$TMP/$1-pluglist.json"
   local out rc=0
   out="$(DOCTOR_REPO_ROOT="$root" DOCTOR_PLUGIN_LIST_FILE="$TMP/$1-pluglist.json" \
-         DOCTOR_MARKETPLACE_LIST_FILE="$FIX/$4" DOCTOR_USER_SETTINGS="$TMP/empty-user-settings.json" \
+         DOCTOR_MARKETPLACE_LIST_FILE="$FIX/$4" DOCTOR_USER_SETTINGS="${USER_FIXTURE-$TMP/empty-user-settings.json}" \
          SECOND_SHIFT_CONFIG_GRILL="${9:-}" \
          bash "$DOCTOR" 2>&1)" || rc=$?
   LAST_OUT="$out"
@@ -72,17 +76,26 @@ report() { # $1 label, $2 config fixture, $3 extra-present (optional), $4 extra-
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 echo '{}' > "$TMP/empty-user-settings.json"
-# Hermetic: doctor's one gh read (is second-shift/review required?) goes to a fake. The default
-# fake is offline; the review-status scenarios below swap in one that answers.
+# Hermetic: doctor's gh reads (is second-shift/review required? what is the newest release?) go to
+# a fake. The default fake is offline; the scenarios that need an answer swap in one that has it.
 printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/gh-offline"; chmod +x "$TMP/gh-offline"
 export DOCTOR_GH="$TMP/gh-offline"
+# The shape is a known_marketplaces.json that Claude Code wrote, which leaves autoUpdate out until
+# the toggle sets it.
+known_marketplaces() { # $1 file, $2 autoUpdate as JSON (empty = no key)
+  mkdir -p "$(dirname "$1")"
+  jq -n --argjson auto "${2:-null}" '{"second-shift": ({source: {source: "github", repo: "manoldonev/second-shift", ref: "stable"},
+    installLocation: "/home/acme/.claude/plugins/marketplaces/second-shift", lastUpdated: "2026-12-22T17:17:56.183Z"}
+    + if $auto == null then {} else {autoUpdate: $auto} end)}' > "$1"
+}
+known_marketplaces "$TMP/known-unset.json"
+export DOCTOR_KNOWN_MARKETPLACES="$TMP/known-unset.json"
 # Fake install tree mirroring the cache layout. Skill dir names are REAL plugin skill names —
 # the shadow scan compares against these basenames.
 INSTALL="$TMP/cache"
 mkdir -p "$INSTALL/dev-pipeline/2.1.0/skills/run" "$INSTALL/dev-pipeline/2.1.0/tools" \
          "$INSTALL/review-toolkit/2.0.2/skills/review-lead" \
          "$INSTALL/intake-toolkit/2.0.0/skills/intake" \
-         "$INSTALL/audit-toolkit/2.0.0/skills/audit" \
          "$INSTALL/second-shift/1.0.0/skills/onboard" \
          "$INSTALL/second-shift/1.0.0/skills/doctor" \
          "$INSTALL/review-toolkit/2.0.2/workflows"
@@ -250,13 +263,13 @@ else check "settings that list no plugin add no listed WARN" 0; fi
 # colliding name: dev-pipeline ships skills/run.
 mkdir -p "$TMP/shadow-skill/.claude/skills/run"
 scenario shadow-skill     plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "shadows plugin-shipped"
-# An opt-out is informational for every plugin: audit-toolkit off with dev-pipeline on (both
-# fixtures leave it on) warns and exits 0, since nothing in the lane reads the audit ledger.
+# An opt-out is informational for every plugin: intake-toolkit off with dev-pipeline on (both
+# fixtures leave it on) warns and exits 0.
 mkdir -p "$TMP/opt-out/.claude"; cp "$FIX/settings-optout.local.json" "$TMP/opt-out/.claude/settings.local.json"
-scenario opt-out          plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "audit-toolkit disabled in settings.local.json — you're opting out"
+scenario opt-out          plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "intake-toolkit disabled in settings.local.json — you're opting out"
 # ...and the SAME flip in the COMMITTED settings.json — the file onboard writes and therefore
 # where a hand edit actually lands; a scan of the local/user pair alone says nothing here.
-scenario opt-out-committed plugin-list-green.json  settings-optout-committed.json marketplace-list-pinned.json 0 "audit-toolkit disabled in settings.json — you're opting out"
+scenario opt-out-committed plugin-list-green.json  settings-optout-committed.json marketplace-list-pinned.json 0 "intake-toolkit disabled in settings.json — you're opting out"
 # An opted-out plugin need not be installed: the review-only downgrade installs one plugin.
 scenario opt-out-missing  plugin-list-missing.json settings-optout-dev.json marketplace-list-pinned.json 0 "dev-pipeline: not installed, and turned off for this repo"
 # --- config grill ---------------------------------------------------------------------------
@@ -465,5 +478,191 @@ scenario rs-not-required  plugin-list-green.json   settings-green.json     marke
 DOCTOR_GH="$TMP/gh-protect" GH_CLASSIC="second-shift/review" GH_RULES=FAIL \
 scenario rs-unreadable    plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "status is unknown: the protection of main could not be read"
 
+# --- auto-update and the newest release, in a repo that follows a moving ref -----------------
+says()  { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1" 0; else check "$1 (no '$2')" 1; grep -iE 'auto-update|release|latest' <<< "$LAST_OUT" | sed 's/^/      /'; fi; }
+quiet() { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1 (found '$2')" 1; else check "$1" 0; fi; }
+local_settings() { # $1 scenario label, $2 the second-shift entry
+  mkdir -p "$TMP/$1/.claude"
+  printf '{"extraKnownMarketplaces":{"second-shift":%s}}\n' "$2" > "$TMP/$1/.claude/settings.local.json"
+}
+known_marketplaces "$TMP/known-on.json" true
+known_marketplaces "$TMP/known-off.json" false
+known_marketplaces "$TMP/known-string.json" '"true"'
+printf 'not json\n' > "$TMP/known-malformed.json"
+printf '{"scout-ahead":{"autoUpdate":true}}\n' > "$TMP/known-other.json"
+AUTO_OFF="WARN  auto-update is off for the second-shift marketplace"
+AUTO_ON="OK    auto-update is on for the second-shift marketplace"
+AUTO_UNKNOWN="note  whether auto-update is on for the second-shift marketplace is unknown"
+follows() { scenario "$1" plugin-list-behind.json settings-follow-stable.json marketplace-list-stable.json 0 "$2" lock-follow-stable.json; }
+no_auto() { scenario "$1" plugin-list-behind.json settings-stable-no-auto.json marketplace-list-stable.json 0 "$2" lock-follow-stable.json; }
+
+no_auto auto-unset "$AUTO_OFF on this machine: $TMP/known-unset.json decides"
+says "auto-unset names the toggle" "Fix: /plugin → Marketplaces → second-shift → Enable auto-update; when that changes .claude/settings.json, commit it"
+
+follows auto-project "$AUTO_ON: the project settings (.claude/settings.json) decides"
+quiet "auto-project adds no off WARN" "auto-update is off"
+local_settings auto-local-off '{"autoUpdate":false}'
+follows auto-local-off "$AUTO_OFF on this machine: the local settings (.claude/settings.local.json) decides"
+local_settings auto-local-hides '{"source":{"source":"github","repo":"manoldonev/second-shift","ref":"stable"}}'
+follows auto-local-hides "$AUTO_OFF on this machine: $TMP/known-unset.json decides; the entry in the local settings (.claude/settings.local.json) does not set it"
+# A local file with no second-shift entry decides nothing, and a non-boolean value counts as none.
+mkdir -p "$TMP/auto-local-other/.claude"; echo '{"permissions":{}}' > "$TMP/auto-local-other/.claude/settings.local.json"
+follows auto-local-other "$AUTO_ON: the project settings"
+local_settings auto-local-string '{"autoUpdate":"true"}'
+follows auto-local-string "$AUTO_OFF on this machine: $TMP/known-unset.json decides"
+DOCTOR_KNOWN_MARKETPLACES="$TMP/known-on.json"  no_auto auto-known-on  "$AUTO_ON: $TMP/known-on.json decides"
+DOCTOR_KNOWN_MARKETPLACES="$TMP/known-off.json" no_auto auto-known-off "$AUTO_OFF on this machine: $TMP/known-off.json decides"
+
+DISABLE_UPDATES=1      follows auto-env-updates "WARN  auto-update is off for every marketplace on this machine: DISABLE_UPDATES is set in the environment. Fix: unset it, or set FORCE_AUTOUPDATE_PLUGINS=1"
+quiet "an environment WARN does not name the hidden toggle" "Enable auto-update"
+DISABLE_AUTOUPDATER=1  follows auto-env-updater "on this machine: DISABLE_AUTOUPDATER is set"
+CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 follows auto-env-traffic "on this machine: CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is set"
+DISABLE_UPDATES=0 DISABLE_AUTOUPDATER=0 follows auto-env-zero "$AUTO_ON"
+DISABLE_UPDATES=1 DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0 FORCE_AUTOUPDATE_PLUGINS=1 \
+  follows auto-env-forced "$AUTO_ON"
+quiet "FORCE_AUTOUPDATE_PLUGINS=1 leaves no off WARN" "auto-update is off"
+
+DOCTOR_KNOWN_MARKETPLACES="$TMP/no-such-known.json" no_auto auto-known-absent "$AUTO_UNKNOWN: $TMP/no-such-known.json does not exist"
+quiet "an absent file adds no auto-update WARN" "auto-update is off"
+DOCTOR_KNOWN_MARKETPLACES="$TMP/known-malformed.json" no_auto auto-known-malformed "$AUTO_UNKNOWN: $TMP/known-malformed.json is not valid JSON"
+quiet "a malformed file adds no auto-update WARN" "auto-update is off"
+DOCTOR_KNOWN_MARKETPLACES="$TMP/known-other.json" no_auto auto-known-other "$AUTO_UNKNOWN: $TMP/known-other.json has no second-shift entry"
+quiet "a file with no second-shift entry adds no auto-update WARN" "auto-update is off"
+DOCTOR_KNOWN_MARKETPLACES="$TMP/known-string.json" no_auto auto-known-string "$AUTO_UNKNOWN: autoUpdate of second-shift in $TMP/known-string.json is not true or false"
+quiet "a string autoUpdate adds no auto-update WARN" "auto-update is off"
+
+known_marketplaces "$TMP/plugins-root/known_marketplaces.json" true
+known_marketplaces "$TMP/config-dir/plugins/known_marketplaces.json" false
+known_marketplaces "$TMP/home/.claude/plugins/known_marketplaces.json" true
+echo '{"enabledPlugins":{"intake-toolkit@second-shift":false}}' > "$TMP/config-dir/settings.json"
+DOCTOR_KNOWN_MARKETPLACES="" CLAUDE_CODE_PLUGIN_CACHE_DIR="$TMP/plugins-root" CLAUDE_CONFIG_DIR="$TMP/config-dir" \
+  no_auto known-in-plugins-root "$AUTO_ON: $TMP/plugins-root/known_marketplaces.json decides"
+DOCTOR_KNOWN_MARKETPLACES="" CLAUDE_CONFIG_DIR="$TMP/config-dir" \
+  no_auto known-in-config-dir "$AUTO_OFF on this machine: $TMP/config-dir/plugins/known_marketplaces.json decides"
+DOCTOR_KNOWN_MARKETPLACES="" HOME="$TMP/home" \
+  no_auto known-in-home "$AUTO_ON: $TMP/home/.claude/plugins/known_marketplaces.json decides"
+USER_FIXTURE="" CLAUDE_CONFIG_DIR="$TMP/config-dir" \
+  scenario user-settings-config-dir plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "intake-toolkit disabled in settings.json — you're opting out"
+
+# The fake serves v9.10.0, where dev-pipeline and second-shift are newer than the behind fixture's
+# installs, intake-toolkit is older and the rest are equal. It logs each call. A plugin named in
+# $GH_UNREADABLE fails with exit 1, gh's documented code for a failed command
+# (https://cli.github.com/manual/gh_help_exit-codes).
+cat > "$TMP/gh-newer" <<'EOF'
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG"
+case "$2" in
+  repos/manoldonev/second-shift/releases/latest) echo "v9.10.0" ;;
+  repos/manoldonev/second-shift/contents/plugins/*/.claude-plugin/plugin.json\?ref=v9.10.0)
+    p="${2#*/contents/plugins/}"; p="${p%%/*}"
+    [ "$p" = "${GH_UNREADABLE:-}" ] && exit 1
+    case "$p" in
+      dev-pipeline) v=2.1.0 ;; review-toolkit) v=2.0.2 ;; intake-toolkit) v=1.9.0 ;;
+      second-shift) v=1.1.0 ;; *) exit 1 ;;
+    esac
+    printf '{ "version": "%s" }' "$v" | base64 | fold -w 20 ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$TMP/gh-newer"
+export GH_LOG="$TMP/gh.log"
+COMES_BACK="then /reload-plugins. If this WARN comes back, auto-update does not reach this machine"
+no_lookup() { if grep -qF releases/latest "$GH_LOG" 2>/dev/null; then check "$1" 1; else check "$1" 0; fi; }
+
+DOCTOR_GH="$TMP/gh-newer" follows newest-project "WARN  dev-pipeline: installed 2.0.1 is older than 2.1.0, its version at the newest release (v9.10.0). Fix: claude plugin marketplace update second-shift && claude plugin uninstall dev-pipeline@second-shift --scope project && claude plugin install dev-pipeline@second-shift --scope user, $COMES_BACK"
+says  "a user record is updated in place" "WARN  second-shift: installed 1.0.0 is older than 1.1.0, its version at the newest release (v9.10.0). Fix: claude plugin marketplace update second-shift && claude plugin update second-shift@second-shift, $COMES_BACK"
+says  "an equal install keeps its OK line" "OK    review-toolkit @ 2.0.2 installed (lockfile tracks latest)"
+says  "a newer install keeps its OK line" "OK    intake-toolkit @ 2.0.0 installed (lockfile tracks latest)"
+quiet "an older install gets no OK line" "OK    dev-pipeline @"
+quiet "the older-install WARN sets no restart note" "RESTART the session"
+DOCTOR_GH="$TMP/gh-newer" scenario newest-reg-tag plugin-list-behind.json settings-stable-no-auto.json marketplace-list-pinned.json 0 \
+  "Fix: claude plugin marketplace add manoldonev/second-shift@stable && claude plugin marketplace update second-shift && claude plugin update second-shift@second-shift" lock-follow-stable.json
+quiet "a registration on a tag gets no auto-update line" "auto-update is o"
+DOCTOR_GH="$TMP/gh-newer" scenario newest-reg-none plugin-list-behind.json settings-follow-stable.json marketplace-list-empty.json 0 \
+  "Fix: claude plugin marketplace add manoldonev/second-shift@stable && claude plugin marketplace update second-shift && claude plugin update second-shift@second-shift" lock-follow-stable.json
+quiet "no registration gets no auto-update line" "auto-update is o"
+DOCTOR_GH="$TMP/gh-newer" scenario newest-reg-main plugin-list-behind.json settings-follow-stable.json marketplace-list-main.json 0 "registration follows main, not stable" lock-follow-stable.json
+says "a registration on main still gets the older-install WARN" "second-shift: installed 1.0.0 is older than 1.1.0"
+says "a registration on main still gets the auto-update line" "$AUTO_ON"
+
+UNREAD="note  the newest release could not be read, so no installed version is compared with it — check gh auth status and the network"
+follows newest-offline "$UNREAD"
+says  "a failed lookup keeps the OK lines" "OK    dev-pipeline @ 2.0.1 installed (lockfile tracks latest)"
+DOCTOR_GH="$TMP/gh-newer" GH_UNREADABLE=intake-toolkit follows newest-one-unreadable "$UNREAD"
+quiet "one unreadable plugin compares no version" "is older than"
+if [[ "$(grep -cF "could not be read, so no installed" <<< "$LAST_OUT")" -eq 1 ]]; then check "a failed lookup is one note" 0
+else check "a failed lookup is one note" 1; fi
+
+DOCTOR_GH="$TMP/gh-newer" no_auto both-warns "second-shift: installed 1.0.0 is older than 1.1.0"
+says "both-warns also reports auto-update off" "$AUTO_OFF"
+: > "$GH_LOG"
+DOCTOR_GH="$TMP/gh-newer" scenario pinned-no-lines plugin-list-behind.json settings-green.json marketplace-list-pinned.json 0 "OK    dev-pipeline @ 2.0.1 installed (lockfile tracks latest)" lock-latest.json
+quiet "a pinned repo gets no older-install WARN" "is older than"
+quiet "a pinned repo gets no auto-update line" "auto-update is o"
+DOCTOR_GH="$TMP/gh-newer" scenario main-no-lines plugin-list-behind.json settings-main-no-auto.json marketplace-list-main.json 0 "OK    dev-pipeline @ 2.0.1 installed (lockfile tracks latest)" lock-main.json
+quiet "a repo on main gets no older-install WARN" "is older than"
+quiet "a repo on main gets no auto-update line" "auto-update is o"
+DOCTOR_GH="$TMP/gh-newer" scenario refless-no-lines plugin-list-behind.json settings-refless.json marketplace-list-refless.json 1 "settings and lockfile carry no ref" lock-follow-default.json
+quiet "a repo with no ref and no autoUpdate gets no auto-update line" "auto-update is o"
+no_lookup "none of the three looks up the newest release"
+
+# --- a plugin the marketplace no longer ships --------------------------------------------------
+# The lockfile, a settings file and an installed record each earn the one WARN on their own. Its
+# steps are only those that apply, and no other line names the plugin.
+OLD=audit-toolkit; OLD_KEY="$OLD@second-shift"
+RFIX="$TMP/retired-fixtures"; cp -R "$FIX" "$RFIX"
+for l in lock-follow-stable lock-v1; do
+  jq --arg p "$OLD" '.plugins[$p] = "2.0.0"' "$FIX/$l.json" > "$RFIX/$l-old.json"
+done
+for s in settings-follow-stable settings-stable-no-auto settings-green; do
+  jq --arg k "$OLD_KEY" '.enabledPlugins[$k] = true' "$FIX/$s.json" > "$RFIX/$s-old.json"
+done
+old_list() { # $1 base list, $2 out, $3... scopes of the retired plugin's records
+  local base="$1" out="$2"; shift 2
+  jq --arg k "$OLD_KEY" 'map(select(.id != $k)) + [$ARGS.positional[] | {id: $k, version: "1.0.0", scope: ., enabled: true, installPath: "__INSTALL__/old-plugin"}
+    | if .scope == "user" then . else .projectPath = "__ROOT__" end]' --args "$@" < "$FIX/$base" > "$RFIX/$out"
+}
+old_list plugin-list-behind.json list-old-both.json project user
+old_list plugin-list-behind.json list-old-none.json
+old_list plugin-list-green.json  list-old-user.json user
+old_list plugin-list-green.json  list-green-none.json
+mkdir -p "$INSTALL/old-plugin/skills/audit"
+old_settings() { mkdir -p "$(dirname "$1")"; printf '{"enabledPlugins":{"%s":%s}}\n' "$OLD_KEY" "$2" > "$1"; }
+retired() { FIX="$RFIX" scenario "$@"; }
+one_line() { # $1 label, $2 the whole Fix text
+  local lines; lines="$(grep -F "$OLD" <<< "$LAST_OUT" || true)"
+  if [[ "$lines" == "[doctor] WARN  $OLD is retired: this marketplace no longer ships it. Fix: $2 (docs/migrations/v2-to-v3.md)" ]]; then check "$1" 0
+  else check "$1" 1; printf '%s\n' "${lines:-(no line)}" | sed 's/^/      /'; fi
+}
+
+mkdir -p "$TMP/retired-all/.claude/skills/audit"
+old_settings "$TMP/retired-all/.claude/settings.local.json" false
+old_settings "$TMP/old-user-settings.json" true
+DOCTOR_GH="$TMP/gh-newer" USER_FIXTURE="$TMP/old-user-settings.json" \
+  retired retired-all list-old-both.json settings-follow-stable-old.json marketplace-list-stable.json 0 "dev-pipeline: installed 2.0.1 is older than 2.1.0" lock-follow-stable-old.json
+D="$TMP/retired-all/.claude"
+one_line "named everywhere: one WARN with every step" "claude plugin uninstall $OLD_KEY --scope project; claude plugin uninstall $OLD_KEY --scope user; delete the \"$OLD\" line from $D/second-shift.lock.json; delete \"$OLD_KEY\" from enabledPlugins in $D/settings.json; delete \"$OLD_KEY\" from enabledPlugins in $D/settings.local.json; delete \"$OLD_KEY\" from enabledPlugins in $TMP/old-user-settings.json"
+quiet "a retired plugin alone does not make the settings list plugins" "steers installs to project scope"
+quiet "a retired plugin is no shadowed skill" "shadows plugin-shipped"
+
+retired retired-lock list-green-none.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed" lock-v1-old.json
+one_line "only the lockfile, plugin not installed" "delete the \"$OLD\" line from $TMP/retired-lock/.claude/second-shift.lock.json"
+retired retired-settings list-green-none.json settings-green-old.json marketplace-list-pinned.json 0 "summary: 0 failed"
+one_line "only the committed settings" "delete \"$OLD_KEY\" from enabledPlugins in $TMP/retired-settings/.claude/settings.json"
+old_settings "$TMP/retired-local/.claude/settings.local.json" false
+retired retired-local list-green-none.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed"
+one_line "only the local settings, turned off" "delete \"$OLD_KEY\" from enabledPlugins in $TMP/retired-local/.claude/settings.local.json"
+USER_FIXTURE="$TMP/old-user-settings.json" \
+  retired retired-user list-green-none.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed"
+one_line "only the user settings" "delete \"$OLD_KEY\" from enabledPlugins in $TMP/old-user-settings.json"
+retired retired-record list-old-user.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed"
+one_line "only an installed record" "claude plugin uninstall $OLD_KEY --scope user"
+
+retired retired-old-pin list-old-none.json settings-stable-no-auto.json marketplace-list-stable.json 0 "is retired" lock-follow-stable-old.json
+quiet "a retired plugin's old version pins nothing" "this repo is pinned to"
+retired retired-none list-green-none.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed"
+quiet "a repo that never names it gets no retired line" "is retired"
+
 if [[ "$FAILS" -gt 0 ]]; then echo "doctor selftest: $FAILS FAILURE(S)"; exit 1; fi
+
 echo "doctor selftest: all green"

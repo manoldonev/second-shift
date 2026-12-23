@@ -24,7 +24,6 @@ wait_up() { local i; for i in $(seq 1 50); do up "$1" && return 0; sleep 0.2; do
 listen() { ( cd "$T" && exec python3 -m http.server "$1" --bind 127.0.0.1 >/dev/null 2>&1 ) & LP=$!; wait_up "$1"; }   # a listener of this suite's own, pid in $LP
 group_live() { ps -A -o pgid= -o stat= 2>/dev/null | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }'; }
 wait_gone() { local i; for i in $(seq 1 75); do group_live "$1" || return 0; sleep 0.2; done; return 1; }
-base_port() { echo $(( 20000 + RANDOM % 30000 )); }
 REC() { printf '%s' "$d/main/.claude/pipeline-state/run-42/servers"; }
 wait_record() { # wait_record <log>: the pgid run.sh recorded for its server by its first round; empty when round 1 has no record, or no round 1 within 180 s
   # a loaded CI runner takes well over 30 s from launch to round 1; the servers start before it, so a record missing then
@@ -193,12 +192,12 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect
 grep -q "server api: its start command exited before" <<<"$OUT" && [ ! -e "$(REC)" ] && [ ! -e "$FAKE_GH/prompt-1.txt" ] \
   && ok "(sv12) the refusal names the server and its log, before any build" || bad "(sv12) $(grep 'terminal:' <<<"$OUT" | tail -n 1)"
 
-# (sv13) a server not ready within run.laneTimeoutSeconds ends the run env-not-ready, and its group is stopped
+# (sv13) a server not ready within RUN_LANE_TIMEOUT ends the run env-not-ready, and its group is stopped
 p="$(base_port)"
 FIXTURE_CONFIG="$(srv_config "$(srv api "echo \$\$ > $T/sv13/leader; exec sleep 300" "$p")")" fixture sv13 "- true" "$FRAMES"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_LANE_TIMEOUT=2 run_case "$d"; expect env-not-ready "(sv13) a server never ready"
 lp="$(cat "$T/sv13/leader" 2>/dev/null)"
-grep -q "was not ready within 2s" <<<"$OUT" && [ -n "$lp" ] && wait_gone "$lp" && [ ! -e "$(REC)" ] \
+grep -q "was not ready within 2s (RUN_LANE_TIMEOUT;" <<<"$OUT" && [ -n "$lp" ] && wait_gone "$lp" && [ ! -e "$(REC)" ] \
   && ok "(sv13) the refusal names the bound, and the started group is stopped" || bad "(sv13) leader ${lp:-none} $([ -n "$lp" ] && group_live "$lp" && echo is still alive); $(grep 'terminal:' <<<"$OUT" | tail -n 1)"
 [ -z "$lp" ] || kill -KILL -- "-$lp" 2>/dev/null
 

@@ -36,14 +36,14 @@ const BUILD_RULES = [
   'Keep by evidence, not consensus. A claim stays because it was measured or reproduced. One reproduced finding outweighs any number of agreeing agents, and two agents that disagree are settled by running the thing.',
 ].map((r, i) => `${i + 1}. ${r}`).join('\n')
 
-// args (assembled in-session by /intake's Explore stage):
+// args (assembled in-session by /intake's Explore stage). The agents read the session's current
+// checkout, with its branch and its uncommitted changes, and the repos in `checkouts`:
 //   issue      — the ticket id (drives the prompts)
 //   issueBody  — the full ticket text (lenses never re-fetch it); on a split, the parent's body
 //                plus its slice list, so the lenses see the seams
 //   knowledgeSource — optional: the consumer's knowledge provider's answer, as the receipt carries
 //                it. Threaded into the lens writer's prompt ONLY: the lenses stay blind to it and
 //                check their claims against the code.
-//   readRoot   — optional ABSOLUTE path of the checkout the ticket targets
 //   checkouts  — optional [{ path, role }]: ABSOLUTE paths of other repos the change meets (a
 //                frontend that calls this backend, a client, a sibling service), with what each is
 //   protocol   — optional ABSOLUTE paths of the protocol text every agent works under (the
@@ -52,7 +52,7 @@ const BUILD_RULES = [
 //   config     — the consumer config (reviewers.modelOverrides / reviewers.tierMap)
 //   ceilingMs  — whole-run wall-clock ceiling (default 30 min)
 const a = typeof args === 'string' ? JSON.parse(args) : args || {}
-const { issue, issueBody = '', knowledgeSource = '', readRoot = '', checkouts = [], protocol = [], probeDir = '', config = {}, ceilingMs = 30 * 60 * 1000 } = a
+const { issue, issueBody = '', knowledgeSource = '', checkouts = [], protocol = [], probeDir = '', config = {}, ceilingMs = 30 * 60 * 1000 } = a
 if (!issue) throw new Error('intake-fanout workflow: args.issue is required')
 if (!issueBody) throw new Error('intake-fanout workflow: args.issueBody is required (the lenses reason over it)')
 
@@ -80,9 +80,9 @@ if (typeof budget !== 'undefined' && budget && budget.total && budget.remaining(
 // What every agent is grounded in, as the measured replay grounded it: the checkouts it may read,
 // the protocol it works under, and where it may write.
 const ground = [
-  readRoot ? `The repo the ticket targets is the checkout ${readRoot}; perform its reads there, never in the main checkout.` : '',
+  'The repo the ticket targets is the checkout of your working directory.',
   ...checkouts.filter((c) => c && c.path).map((c) => `${c.role || 'A repo this change meets'} is the checkout ${c.path}.`),
-  readRoot ? 'Read code ONLY in those checkouts. Never modify them.' : '',
+  'Read code ONLY in those checkouts. Never modify them.',
   protocol.length ? `The protocol you operate under: ${protocol.join(' and ')}.` : '',
   probeDir ? `Probes that write files write only under ${probeDir}/ (mkdir -p it).` : 'Do not write files; probe with read-only commands.',
   'If anything in your context hints at how this ticket was eventually resolved, do not use it.',

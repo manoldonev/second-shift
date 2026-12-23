@@ -10,9 +10,10 @@
 #
 # PARALLEL SAFETY: the suites are independent, each allocating its own `mktemp` state dir.
 #
-# DISCOVERY IS `*-selftest.sh` ONLY, deliberately. The two `*-selftest.mjs` files are executed
-# by plugins/review-toolkit/workflows/workflows-mjs-selftest.sh, which is itself in this
-# glob. Widening discovery to `.mjs` would double-run them.
+# DISCOVERY IS `*-selftest.sh` ONLY, deliberately. The `*-selftest.mjs` files are executed
+# by plugins/review-toolkit/workflows/workflows-mjs-selftest.sh and
+# plugins/design-toolkit/skills/design-faithful/lib/design-lib-selftest.sh, which are themselves
+# in this glob. Widening discovery to `.mjs` would double-run them.
 #
 # DISPATCH IDIOM is lifted from tools/install-topology-selftest.sh: `xargs -P` over zero-padded
 # indices into a worklist file, each worker writing `<idx>.rc` and `<idx>.log`, the parent
@@ -35,8 +36,17 @@
 #                 post-exclusion list. CI runs every shard of a lane as a matrix, so the n shards
 #                 of one lane together are exactly the unsharded sweep, each suite in one shard.
 #
+# ENVIRONMENT (environment variables, because a runner that does not know them ignores them, and a
+# configured command also runs on branches with an older runner; no suite inherits either one)
+#   SELFTEST_BASH          absolute path to a bash. It is first on the PATH of every suite as `bash`,
+#                          so nested `bash` and `env bash` calls use it too.
+#   SELFTEST_CHANGED_FROM  a git ref. A slow-table suite that differs between the merge base with it
+#                          and the working tree runs in this sweep. --exclude still wins; --full
+#                          leaves nothing for it to do.
+#
 # EXIT: 0 iff every run suite passed. Non-zero names every failing suite. 2 for a usage error,
-# a stale exclusion, or a discovered/run count disagreement.
+# a stale exclusion, an unusable SELFTEST_BASH or SELFTEST_CHANGED_FROM, or a discovered/run count
+# disagreement.
 # 3 when there were failures and EVERY one of them is the no-verdict infrastructure class —
 # the workers died rather than the suites failing, so the sweep learned nothing about the tree.
 # Mixed infra-and-real is 1, because a red branch is still a red branch.
@@ -75,7 +85,8 @@ if [[ "${1:-}" == "--run-one" ]]; then
   W_SUITE="$(awk -F'\t' -v i="$W_IDX" '$1 == i { print $2 }' "$W_LIST")"
   [[ -n "$W_SUITE" ]] || exit 0
   # The parent's test-only seams are stripped for the same reason: a nested runner must not
-  # inherit an instruction to truncate its own worklist or to suppress its own verdicts.
+  # inherit an instruction to truncate its own worklist or to suppress its own verdicts. Nor may it
+  # inherit the caller's bash or ref: a fixture tree has no such ref. The PATH that names the bash stays.
   #
   # THE CLOCK BRACKETS THE SUITE AND NOTHING ELSE. Whole seconds from `date +%s`, which is
   # the one form both lanes agree on — a sub-second flag is GNU-only, and a dual form fails dirty
@@ -84,7 +95,8 @@ if [[ "${1:-}" == "--run-one" ]]; then
   # minute without the total moving. Over-stating is the safe direction, and the baseline is taken
   # through this same emitter, so the two are commensurable.
   W_T0="$(date +%s)"
-  ( cd "$W_ROOT" && env -u RUN_SELFTESTS_DROP_LAST -u RUN_SELFTESTS_DROP_RC bash "$W_SUITE" ) \
+  ( cd "$W_ROOT" && env -u RUN_SELFTESTS_DROP_LAST -u RUN_SELFTESTS_DROP_RC -u SELFTEST_BASH -u SELFTEST_CHANGED_FROM \
+      bash "$W_SUITE" ) \
     > "$W_OUT/$W_IDX.log" 2>&1
   W_RC=$?   # captured BEFORE anything else runs — a later test would overwrite $?
   W_SECS=$(( $(date +%s) - W_T0 ))
@@ -122,6 +134,24 @@ done
 [[ "$SHARD_N" -ge 1 && "$SHARD_I" -ge 1 && "$SHARD_I" -le "$SHARD_N" ]] || die "--shard needs 1 <= i <= n, got: $SHARD_I/$SHARD_N"
 [[ -d "$ROOT" ]] || die "--root is not a directory: $ROOT"
 ROOT="$(cd "$ROOT" && pwd)"
+if [[ -n "${SELFTEST_BASH:-}" ]]; then
+  [[ "$SELFTEST_BASH" == /* && -f "$SELFTEST_BASH" && -x "$SELFTEST_BASH" ]] \
+    || die "SELFTEST_BASH must be an absolute path to a bash, got: $SELFTEST_BASH"
+  # shellcheck disable=SC2016  # expanded by the bash that is asked
+  SUITE_BASH_VERSION="$("$SELFTEST_BASH" -c 'echo "${BASH_VERSION:-}"' 2>/dev/null)"
+  [[ -n "$SUITE_BASH_VERSION" ]] || die "SELFTEST_BASH is not a bash: $SELFTEST_BASH"
+fi
+
+# ---- the changed suites ----------------------------------------------------------------
+# A deleted suite is left out, so that its table row stays the stale row it is.
+CHANGED=""   # newline-separated suites that SELFTEST_CHANGED_FROM brings back from the table
+if [[ "$FULL" -eq 0 && -n "${SELFTEST_CHANGED_FROM:-}" ]]; then
+  CHANGED_BASE="$(git -C "$ROOT" merge-base "$SELFTEST_CHANGED_FROM" HEAD 2>/dev/null)" \
+    || die "SELFTEST_CHANGED_FROM: git cannot compare $ROOT with '$SELFTEST_CHANGED_FROM'"
+  CHANGED="$(git -C "$ROOT" -c core.quotePath=false diff --relative --no-renames --diff-filter=d --name-only "$CHANGED_BASE" -- '*-selftest.sh' \
+    && git -C "$ROOT" -c core.quotePath=false ls-files -o --exclude-standard -- '*-selftest.sh')" \
+    || die "SELFTEST_CHANGED_FROM: git cannot compare $ROOT with '$SELFTEST_CHANGED_FROM'"
+fi
 
 # ---- the slow-suite table -------------------------------------------------------
 # ON BY DEFAULT, and `--full` is the opt-out. The inverse — an opt-in `--quick` — was rejected
@@ -144,6 +174,7 @@ ROOT="$(cd "$ROOT" && pwd)"
 # THE THRESHOLD HAS ONE HOME: the table's own
 # `# threshold-seconds` directive. A row below it is filtered out here at read time.
 SLOW_SUITES="$ROOT/tools/selftest-suite-timings.tsv"
+KEPT=""   # newline-separated slow suites that run because they changed
 if [[ "$FULL" -eq 0 && -f "$SLOW_SUITES" ]]; then
   SLOW_THRESHOLD_S="$(sed -n "s/^# threshold-seconds${TAB}\\([0-9][0-9]*\\)[[:space:]]*\$/\\1/p" "$SLOW_SUITES" | head -1)"
   [[ -n "$SLOW_THRESHOLD_S" ]] \
@@ -155,6 +186,10 @@ if [[ "$FULL" -eq 0 && -f "$SLOW_SUITES" ]]; then
     [[ "$sl_secs" =~ ^[0-9]+$ ]] \
       || die "malformed row in $SLOW_SUITES: '$sl_suite' seconds must be a whole number, got '$sl_secs'"
     [[ "$sl_secs" -ge "$SLOW_THRESHOLD_S" ]] || continue
+    if grep -qxF -- "${sl_suite#./}" <<<"$CHANGED"; then
+      KEPT="$KEPT${sl_suite#./}"$'\n'
+      continue
+    fi
     DEFERRED="$DEFERRED$sl_suite$TAB${sl_secs}s (measured $sl_date)"$'\n'
   done < "$SLOW_SUITES"
 fi
@@ -234,6 +269,11 @@ if [[ -n "$DEFERRED" ]]; then
 $DEFERRED
 EOF
 fi
+while IFS= read -r kept; do
+  [[ -n "$kept" ]] || continue
+  grep -qxF -- "$kept" <<<"$EXCLUDES" && continue
+  echo "[run-selftests]   slow, and changed since $SELFTEST_CHANGED_FROM, so it runs here: $kept"
+done <<<"$KEPT"
 
 EXPECTED=$((DISCOVERED - EXCLUDED))
 [[ "$EXPECTED" -gt 0 ]] || die "every discovered suite is excluded — a sweep that runs nothing is never green"
@@ -286,6 +326,13 @@ else
 fi
 
 # ---- dispatch ------------------------------------------------------------------------
+if [[ -n "${SELFTEST_BASH:-}" ]]; then
+  # Made absolute: a suite runs from another directory, and a relative entry would fall back to the caller's bash.
+  mkdir "$BASE/bin" && ln -s "$SELFTEST_BASH" "$BASE/bin/bash" && SUITE_BIN="$(cd "$BASE/bin" && pwd)" \
+    || die "cannot link $SELFTEST_BASH under $BASE"
+  export PATH="$SUITE_BIN:$PATH"
+  echo "[run-selftests] suites run under $SELFTEST_BASH, bash $SUITE_BASH_VERSION"
+fi
 cut -f1 "$BASE/worklist" > "$BASE/dispatch"
 # shellcheck disable=SC2016  # the placeholders are for the inner sh -c, deliberately unexpanded
 xargs -P "$JOBS" -n1 -I{} \

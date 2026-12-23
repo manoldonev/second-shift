@@ -221,6 +221,8 @@ bash "$DERIVE" release-notes > "$NOTES" || bad "release-notes exited nonzero"
 assert_contains "What-breaks carries BREAKING prose" 'lanes[] entries must be objects' "$NOTES"
 assert_contains "What-breaks carries Migration trailer prose" 'Migration: rewrite' "$NOTES"
 assert_contains "upgrade recipe present" 'claude plugin marketplace update second-shift' "$NOTES"
+assert_contains "a repo that follows stable needs no upgrade PR" '**A repo that follows `stable` with auto-update** needs no upgrade PR.' "$NOTES"
+assert_contains "the ref and lockfile bump is for a pinned repo" '**A repo pinned to a release** takes one PR: bump the settings `ref` AND `.claude/second-shift.lock.json` together to `v2.0.0`' "$NOTES"
 
 echo "== release-notes: Nothing breaks. =="
 # A tag right here makes the remaining range empty -> the explicit no-breaks line.
@@ -344,6 +346,100 @@ for f in CHANGELOG.md "$PR_BODY" "$NOTES"; do
 done
 git checkout -q -f v2.0.0
 
+echo "== apply clears the finished records =="
+git checkout -qb records
+mkdir -p docs/plans/archive
+KEPT="docs/plans/README.md docs/plans/7-notes.md docs/plans/archive/7-decisions.md docs/plans/archive/7-plan.md docs/7-plan.md"
+for f in $KEPT docs/plans/app-7-decisions.md docs/plans/app-7-plan.md "docs/plans/app 8-decisions.md"; do echo record > "$f"; done
+git add -A
+git commit -qm "docs: records of finished tickets"
+echo untracked > docs/plans/app-9-decisions.md
+present() { for f in "$@"; do [[ -f "$f" ]] || return 1; done; }
+all_present() { # shellcheck disable=SC2086 # KEPT is a list of names without spaces
+  present $KEPT docs/plans/app-7-decisions.md docs/plans/app-7-plan.md "docs/plans/app 8-decisions.md" docs/plans/app-9-decisions.md; }
+RECORDS_OUT="$(bash "$DERIVE" apply)" || bad "apply (nothing to release) exited nonzero"
+[[ "$RECORDS_OUT" == NOTHING_TO_RELEASE ]] && all_present && ok "with nothing to release, apply deletes no record" || bad "nothing to release: '$RECORDS_OUT', $(printf '%s ' docs/plans/*)"
+touch_plugins alpha
+git reset -q docs/plans/app-9-decisions.md
+pr=51; git commit -qm "fix(alpha): a change to release (#$pr)" -m "Changelog: none"
+bash "$DERIVE" manifest > /dev/null || bad "manifest (records) exited nonzero"
+bash "$DERIVE" release-notes > /dev/null || bad "release-notes (records) exited nonzero"
+all_present && ok "manifest and release-notes delete no record" || bad "manifest or release-notes deleted a file: $(printf '%s ' docs/plans/*)"
+
+rm docs/plans/app-7-plan.md && mkdir -p docs/plans/app-7-plan.md/held   # rm -f refuses a directory for every user, root included
+if bash "$DERIVE" apply > /dev/null 2> "$WORK/undeletable.txt"; then bad "apply passed over a record it could not delete"; else ok "a record that cannot be deleted ends apply non-zero"; fi
+assert_contains "the error names the record" 'cannot delete docs/plans/app-7-plan.md' "$WORK/undeletable.txt"
+rm -r docs/plans/app-7-plan.md
+git checkout -q -f -- .
+
+bash "$DERIVE" apply > "$WORK/pr-body-records.md" || bad "apply (records) exited nonzero"
+[[ ! -e docs/plans/app-7-decisions.md && ! -e docs/plans/app-7-plan.md && ! -e "docs/plans/app 8-decisions.md" ]] \
+  && ok "apply deletes the tracked decision and plan files" || bad "records left: $(printf '%s ' docs/plans/*)"
+# shellcheck disable=SC2086 # KEPT is a list of names without spaces
+present $KEPT docs/plans/app-9-decisions.md && ok "apply keeps the README, other files, files in other folders and untracked files" || bad "apply deleted too much: $(git status --porcelain | tr '\n' ' ')"
+assert_not_contains "the release body does not list the records" 'docs/plans' "$WORK/pr-body-records.md"
+git status --porcelain > "$WORK/status-1"
+bash "$DERIVE" apply > /dev/null || bad "second apply (records) exited nonzero"
+git status --porcelain > "$WORK/status-2"
+cmp -s "$WORK/status-1" "$WORK/status-2" && ok "a second apply changes nothing more" || bad "second apply: $(diff "$WORK/status-1" "$WORK/status-2" | tr '\n' ' ')"
+rm docs/plans/app-9-decisions.md
+git checkout -q -f v2.0.0
+
+echo "== a removed plugin =="
+derive() { # derive <mode> <out> <label>
+  bash "$DERIVE" "$1" > "$2" 2> "$WORK/derive.err" || bad "$1 ($3) exited nonzero"
+  [[ ! -s "$WORK/derive.err" ]] && ok "$1 ($3) prints no error" || bad "$1 ($3) printed: $(head -2 "$WORK/derive.err")"
+}
+git checkout -qb plugin-removed v2.0.0
+touch_plugins gamma; pr=60; git commit -qm "fix(gamma): the last gamma fix (#$pr)" -m "Changelog: none"
+rm -r plugins/gamma
+touch_plugins alpha
+pr=61; git commit -qm "feat(alpha)!: gamma is gone (#$pr)" -m "BREAKING CHANGE: the gamma plugin is removed.
+
+Changelog: the gamma plugin is removed.
+  Migration: uninstall gamma."
+derive manifest "$MANIFEST" "plugin removed"
+check_jq '.plugins | keys == ["alpha"]' "the manifest gives a removed plugin no version"
+check_jq '[.prs[].plugins] == [["gamma"],["alpha","gamma"]]' "prs[] still names the removed plugin"
+check_jq '.releaseVersion == "3.0.0"' "the commits of the removal count for the release level"
+derive apply "$WORK/pr-body-removed.md" "plugin removed"
+plugin_section gamma "$WORK/sec-gamma"
+[[ "$(head -1 "$WORK/sec-gamma")" == '### `gamma` removed' ]] && ok "the changelog heads the section with the removal" || bad "gamma heading: $(head -1 "$WORK/sec-gamma")"
+assert_contains "the section keeps the plugin's last fix" 'the last gamma fix' "$WORK/sec-gamma"
+assert_contains "the section carries the removal commit" 'Migration: uninstall gamma.' "$WORK/sec-gamma"
+assert_not_contains "the version table has no row for the removed plugin" '| `gamma` |' "$WORK/pr-body-removed.md"
+[[ ! -e plugins/gamma ]] && ok "apply writes no file for the removed plugin" || bad "apply wrote $(find plugins/gamma -type f | tr '\n' ' ')"
+cp CHANGELOG.md "$WORK/changelog-removed"
+derive apply "$WORK/pr-body-removed-2.md" "plugin removed, second run"
+cmp -s CHANGELOG.md "$WORK/changelog-removed" && ok "a second apply keeps the removed section as it is" || bad "second apply: $(diff "$WORK/changelog-removed" CHANGELOG.md | head -5)"
+derive release-notes "$NOTES" "plugin removed"
+assert_contains "What-breaks names the removal" 'the gamma plugin is removed.' "$NOTES"
+
+git checkout -q -f v2.0.0
+git checkout -qb only-removal
+rm -r plugins/gamma
+git add -A
+pr=62; git commit -qm "chore(gamma): remove the plugin (#$pr)" -m "Changelog: none"
+derive manifest "$MANIFEST" "only a removal"
+check_jq '.plugins == {} and .releaseVersion == "2.0.1"' "a removal alone is a release with no plugin version"
+derive apply "$WORK/pr-body-removed.md" "only a removal"
+assert_contains "a removal alone gets its changelog section" '### `gamma` removed' CHANGELOG.md
+[[ "$(jq -r .metadata.version .claude-plugin/marketplace.json)" == 2.0.1 ]] && ok "a removal alone bumps the marketplace version" || bad "marketplace: $(jq -r .metadata.version .claude-plugin/marketplace.json)"
+
+git checkout -q -f v2.0.0
+git checkout -qb added-and-removed
+mkplugin delta 0.1.0; git add -A; pr=63; git commit -qm "feat(delta)!: a new plugin (#$pr)" -m "Changelog: none"
+rm -r plugins/delta; git add -A; pr=64; git commit -qm "chore(delta): drop it again (#$pr)" -m "Changelog: none"
+derive manifest "$MANIFEST" "added and removed"
+check_jq '.plugins == {} and .releaseVersion == null and .prs == []' "a plugin added and removed since the tag is no change"
+derive apply "$WORK/pr-body-removed.md" "added and removed"
+grep -qx NOTHING_TO_RELEASE "$WORK/pr-body-removed.md" && git diff --quiet && ok "with nothing else changed there is nothing to release" || bad "added and removed: $(head -1 "$WORK/pr-body-removed.md"), $(git status --porcelain | tr '\n' ' ')"
+derive release-notes "$NOTES" "added and removed"
+touch_plugins alpha; pr=65; git commit -qm "fix(alpha): a fix beside it (#$pr)" -m "Changelog: none"
+derive manifest "$MANIFEST" "added and removed beside a fix"
+check_jq '(.plugins | keys) == ["alpha"] and .releaseVersion == "2.0.1"' "its commits do not raise the level of a release"
+git checkout -q -f v2.0.0
+
 echo "== PR gates =="
 # Branch simulating a feature PR that (wrongly) bumps a version + touches CHANGELOG.
 git checkout -qb bad-pr v2.0.0
@@ -376,6 +472,22 @@ echo 9.9.9 > plugins/beta/.claude-plugin/release
 git add -A
 git commit -qm "fix(beta): hand-written release stamp" -m "Changelog: none"
 if bash "$FROZEN" v2.0.0 > /dev/null 2>&1; then bad "frozen-files gate passed a hand-edited release stamp"; else ok "frozen-files gate rejects a hand-edited release stamp"; fi
+
+removal_gate() { # removal_gate <branch> <pass|refuse> <label> <path to delete>
+  git checkout -q -f v2.0.0
+  git checkout -qb "$1"
+  rm -r "$4"
+  git add -A
+  git commit -qm "chore(beta): delete files" -m "Changelog: none"
+  local got=refuse
+  bash "$FROZEN" v2.0.0 > /dev/null 2>&1 && got=pass
+  [[ "$got" == "$2" ]] && ok "$3" || bad "$3 — the gate said $got"
+}
+present plugins/beta/.claude-plugin/release plugins/beta/.claude-plugin/plugin.json || bad "the beta fixture lacks a stamp or a manifest"
+removal_gate whole-plugin-pr  pass   "frozen-files gate passes the deletion of a whole plugin" plugins/beta
+removal_gate manifest-only-pr refuse "frozen-files gate rejects the deletion of only the manifest" plugins/beta/.claude-plugin/plugin.json
+removal_gate stamp-only-pr    refuse "frozen-files gate rejects the deletion of only the stamp" plugins/beta/.claude-plugin/release
+removal_gate both-files-pr    refuse "frozen-files gate rejects the deletion of both while other files stay" plugins/beta/.claude-plugin
 
 git checkout -q v2.0.0
 git checkout -qb marketplace-version-pr

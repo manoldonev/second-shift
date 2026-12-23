@@ -10,7 +10,7 @@ finish, and the manual path at the end.
 one batch, shows one accept-or-edit screen, and validates the config before anything lands. It
 writes:
 
-- `.claude/second-shift.config.json`: tracker, commands and caps. Its first key, `$schema`, points
+- `.claude/second-shift.config.json`: tracker and commands. Its first key, `$schema`, points
   at the pinned release, so editors validate it as you type.
 - `.claude/settings.json`: the marketplace, following the `stable` tag with auto-update by default
   or pinned to a release tag (merged into your existing settings). It lists no plugins: each
@@ -70,7 +70,10 @@ The JS equivalent of the setup step is `[{ "name": "install", "commands": ["npm 
 with several keys the run uses the one equal to the main checkout's directory name. A workspaces
 monorepo is still one entry: put the root scripts that cover every package in
 `lint`/`typecheck`/`test`, give a per-package setup step its own `cwd` under `lanes`, and scope a
-one-package check with an `extraLanes` entry and its `when` globs. Every field is in [`config-schema.md`](config-schema.md).
+one-package check with an `extraLanes` entry and its `when` globs. A repo with a frontend in a
+subdirectory and no root scripts is one entry too: onboard drafts its checks
+([below](#a-frontend-in-a-subdirectory)), and each directory needs its own install step, such as
+`{ "name": "install-frontend", "cwd": "frontend", "commands": ["npm ci"] }`. Every field is in [`config-schema.md`](config-schema.md).
 
 Three monorepo traps:
 
@@ -85,6 +88,32 @@ Three monorepo traps:
 
 The run does not lint the config at startup, so after editing it by hand run
 `/second-shift:doctor`.
+
+### A frontend in a subdirectory
+
+Onboard reads the `package.json` of each immediate subdirectory when the root has none, or when the
+root one declares no `workspaces` and has no `lint`, `typecheck`, `test`, `build` or `format`
+script. Otherwise it reads the root one alone. It skips a hidden directory, one that git ignores,
+and one with a test-only name such as `e2e/`. The topology line on the review screen names each
+`package.json` that it did not read, except the hidden and ignored ones.
+
+The directory's own lockfile picks the package manager, npm when it has none. Every command runs
+from the repo root: `npm --prefix frontend run test`, `yarn --cwd web test`, `pnpm -C ui test`.
+
+Corepack picks the version at the repo root, where the command starts, and not in the directory. So
+when a yarn or pnpm directory pins an exact version in `packageManager`, and Corepack is installed,
+the command names the pin: `corepack yarn@4.10.3 --cwd web test`, `corepack pnpm@9.12.3 -C ui test`.
+Each machine that runs such a command needs Corepack; without it the check fails with "command not
+found". The command holds a copy of the pin, so change it when the pin changes: until then the old
+version runs, and the grill warns about it in onboard and in doctor. A pin that is no exact version
+or that names another manager than the lockfile, and a machine without Corepack, keep the plain
+command, and the provenance says why the pin is not used.
+
+Several directories are joined with `&&` in directory order, after the Maven or Gradle command when
+there is one: `backend/gradlew -p backend test && npm --prefix frontend run test`. A root Makefile
+target keeps its check when no Maven or Gradle command fills it, and the provenance names the
+script left out. When onboard finds no backend build, the review screen says so: add the backend's
+commands yourself.
 
 ### Java: Maven and Gradle
 
@@ -113,14 +142,15 @@ task) are named in the provenance and never drafted, because they usually need D
 
 When the build sits beside a root `package.json`, as when the frontend is built into the Spring Boot
 jar, each check runs the JVM command first and then the `package.json` script, joined with `&&`.
-When the build already runs the npm tests in its own test phase (frontend-maven-plugin bound to
+When a root build already runs the npm tests in its own test phase (frontend-maven-plugin bound to
 `test`, or a node-gradle test task, such as `npm_run_test` or an `NpmTask`, hooked to the `test`
 task on one line), the npm test is left out so the frontend tests run once, and the provenance says
-so. In any other case the npm test stays. A config whose checks run no Maven or Gradle command on a
+so. That holds for a subdirectory's npm test too, when only one subdirectory has a `test` script. In
+any other case the npm test stays. A config whose checks run no Maven or Gradle command on a
 repo that tracks a build file gets a warning from the grill, in onboard and in doctor; when a check
 runs `make` or a script instead, the grill reports it as not evaluated.
 
-## GitHub: labels and an optional bot
+## GitHub: labels
 
 Onboard offers to create the labels. If you skipped that, create them now:
 
@@ -141,19 +171,10 @@ done
 The queue, claimed and blocker labels can be renamed under `tracker.labels`; `opus` and `sonnet`
 are fixed names.
 
-**Optional bot identity.** By default the run's claim, commits and PR are written as your own
-`gh` identity. To have a GitHub App write them instead, create an App with issues, contents and
-commit statuses write access, then:
+The run writes its claim, commits, comments and PR as you, through your own `gh` and git login.
+Log `gh` in as a user, not as a GitHub App: the run reads the login to recognize its own comments.
 
-1. Put the App's details under `tracker.bot.app`: `clientId` (required; or pass `--client-id`),
-   plus `appName` and `privateKeyFilename`, whose defaults are placeholders.
-2. Run the dev-pipeline plugin's `tools/install-gh-bot.sh <path-to-private-key>`. Find the plugin
-   root with `claude plugin list --json` (`installPath`).
-3. Set `tracker.bot.enabled: true`.
-
-Once enabled, a broken bot stops the run (`env-bot`) rather than writing as you.
-
-On JIRA none of this applies: intake and the run's sessions read tickets through the Atlassian
+On JIRA there are no labels: intake and the run's sessions read tickets through the Atlassian
 MCP, and since there is no sizing label `/dev-pipeline:run` sizes the ticket itself and notes that
 the choice was its own (`--build-model` overrides). See
 [the JIRA tracker README](../plugins/dev-pipeline/tools/tracker/jira/README.md).
@@ -240,7 +261,7 @@ What onboard automates. In the repo's `.claude/settings.json`:
 ```
 
 The settings list no plugins. Each engineer installs `second-shift`, `dev-pipeline`,
-`review-toolkit`, `intake-toolkit` and `audit-toolkit` at user scope:
+`review-toolkit` and `intake-toolkit` at user scope:
 `claude plugin install <plugin>@second-shift`, never `--scope project`.
 
 Add `design-toolkit` for a repo that renders a UI ([`live-render.md`](live-render.md)
@@ -269,6 +290,16 @@ The one documented downgrade is review-only: install just `review-toolkit`, and 
 off for the repo with `false` entries under `enabledPlugins`. It is not CI-tested. Any other
 plugin can be turned off the same way; doctor notes it as a warning.
 
+When the plugin cache holds no `dev-pipeline`, `/review-toolkit:review-lead` still reviews, but it loses
+three things:
+
+- the second, blind review: the report ends with a `## Notes` line that says it did not run;
+- the format check of the report: a `Format not checked:` line above the report says so;
+- the offer to post the report as a pending review on the PR.
+
+A `dev-pipeline` that is turned off for the repo but still in the plugin cache is used. A clone of the
+marketplace does not count: the installed review-toolkit does not search it.
+
 ### Pinning a release
 
 The opt-out from following `stable`: doctor warns on a pin, because teammates stay on that release
@@ -279,7 +310,7 @@ catalog cannot drift:
 {
   "extraKnownMarketplaces": {
     "second-shift": {
-      "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "v19.16.0" }
+      "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "v19.17.0" }
     }
   }
 }

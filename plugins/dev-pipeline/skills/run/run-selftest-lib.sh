@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2034  # RC, RTCFG and friends are read by the suites that source this file
+# shellcheck disable=SC2034  # RC and friends are read by the suites that source this file
 # run-selftest-lib.sh — the shared harness of the run.sh scenario suites (run*-selftest.sh beside
 # this file): a fake `claude`, a fake `gh` and a fake watch on the path, the fixture builder, and
 # run_case/expect. Each suite sources it and drives run.sh through its own slice of the terminals.
@@ -116,13 +116,14 @@ case "$sub" in
                                         shift 2; printf '%s %s %s\n' "${FAKE_GH_AS:-operator}" "${p##*/statuses/}" "$*" >> "$S/statuses" ;;
                    *) for a in "$@"; do case "$a" in body=@*) cp "${a#body=@}" "$S/pr-body.md" ;; esac; done ;;
                  esac ;;
-  "api user")    echo tester ;;
+  # $S/no-user holds the count of claude sessions from which the login is unreadable; the error is recorded from
+  # `gh api user` under an App installation token, which cannot read /user
+  "api user")    [ -f "$S/no-user" ] && [ "$(cat "$S/calls" 2>/dev/null || echo 0)" -ge "$(cat "$S/no-user")" ] && { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }
+                 echo tester ;;
   "api graphql") [ -f "$S/minimize-fail" ] && { cat "$S/minimize-fail" >&2; exit 1; }   # one line per minimize: who, the node id
                  for a in "$@"; do case "$a" in id=*) echo "${FAKE_GH_AS:-operator} ${a#id=}" >> "$S/minimized" ;; esac; done; echo '{}' ;;
-  # users/<login> is bot-commit.sh's `--jq .id` lookup: a numeric id, as real gh prints it. The '{}' default once
-  # passed for an id, which bot-commit.sh now refuses.
   api*)         case "$path" in
-                  *comments*) cat "$S/comments.json" ;; *pulls*) echo '{"body":"built-by: fake"}' ;; users/*) echo 4242 ;; *) echo '{}' ;; esac ;;
+                  *comments*) cat "$S/comments.json" ;; *pulls*) echo '{"body":"built-by: fake"}' ;; *) echo '{}' ;; esac ;;
   *) echo "fake gh: unhandled $sub $*" >&2; exit 1 ;;
 esac
 EOF
@@ -171,6 +172,7 @@ if [ -n "${PLAIN_SESSION:-}" ]; then
     plain-blocker-agree) r=$'```\nverdict: needs-work\n## Findings\n- [blocker] B1 src/a.ts:4 — the defect the lane saw\n- [note] N1 src/a.ts:9 — a plain note\n```' ;;
     plain-blocker-new)   r=$'verdict: needs-work\n## Findings\n- [blocker] B1 src/other.ts:20 — a defect only plain saw\n  Scenario: an empty list → a crash' ;;
     plain-note-new)      r=$'verdict: needs-work\n## Findings\n- [note] N1 src/other.ts:30 — a convention break only plain saw\n  Fix: follow the convention' ;;
+    plain-markdown)      r=$'verdict: needs-work\n## Findings\n- [blocker] B1 docs/c.md:1 — the step names no owner\n- [note] N1 docs/c.md:2 — the owner is unclear\n- [note] N2 docs/r.md:1 — a word is repeated' ;;
     plain-no-jira)       r=$'verdict: approve\n## Findings\n- [note] N0 ticket-unavailable — getJiraIssue could not fetch GH-42' ;;
     plain-no-jira-located) r=$'verdict: approve\n## Findings\n- [note] N0 src/a.ts:1 — ticket-unavailable — getJiraIssue could not fetch GH-42' ;;
     plain-makefile)      r=$'verdict: needs-work\n## Findings\n- [blocker] B1 Makefile:13 — the test target skips the new suite\n- [blocker] B2 the docs at https://ci.test:443 still name the old target' ;;
@@ -259,7 +261,8 @@ case "$plan" in
   build-skip-test) printf 'it.skip("x", () => {});\n' >> src/a.spec.ts; mkdir -p .github/workflows; echo 'on: push' > .github/workflows/ci.yml; push; openpr ;;
   build-polyglot)  git rm -q tests/test_x.py src/__tests__/b.js; mkdir -p tests; printf '@pytest.mark.skip\ndef test_y(): pass\n' > tests/test_y.py   # a non-JS weakening
                    printf 'func TestZ(t *testing.T) { t.Skip("later") }\n' > src/z_test.go; printf 'addopts = "--cov-fail-under=10"\n' > pyproject.toml
-                   echo 'export default []' > eslint.config.mjs; push; openpr ;;
+                   echo 'export default []' > eslint.config.mjs; printf '%s\n' "${FAKE_JAVA:-}" > src/OrderTest.java
+                   for f in ${FAKE_ADD:-}; do mkdir -p "$(dirname "$f")"; echo "added $f" > "$f"; git add -f "$f"; done; push; openpr ;;   # own content, or git pairs it with a deletion as a rename; forced: a global gitignore can name *.bak
   build-edit-expectation) sed '1s/1999/2000/' src/b.test.ts > b.tmp && mv b.tmp src/b.test.ts   # one assertion moved with the code,
                    sed 's/1999/2000/' src/__snapshots__/price.snap > s.tmp && mv s.tmp src/__snapshots__/price.snap   # a snapshot regenerated whole,
                    printf 'it("more", () => {});\n' >> src/a.spec.ts; printf 'it("new", () => {});\n' > src/c.spec.ts; push; openpr ;;   # an additive edit and a new spec
@@ -418,6 +421,33 @@ run_case() { # run_case <dir> <args...> -> stdout in $OUT, terminal in $TERM_SLU
 }
 expect() { [ "$CASE_ON" -eq 1 ] || return 0; [ "$TERM_SLUG" = "$1" ] && ok "$2 -> $1" || { bad "$2: expected terminal $1, got '$TERM_SLUG'"; printf '%s\n' "$OUT" | tail -n 6 | sed 's/^/       /'; }; }
 
+base_port() { # base_port [<first> <last>] -> a random base port in the range; it and the next port were free when it chose
+  # no SO_REUSEADDR: with it, macOS lets a bind succeed beside a listener on another address of the same port.
+  # the default range ends below the ports Linux (32768) and macOS (49152) give outgoing connections
+  python3 - "${1:-20000}" "${2:-31999}" <<'PY'
+import errno, random, socket, sys
+
+def free(port):
+    for family, host in ((socket.AF_INET, "0.0.0.0"), (socket.AF_INET6, "::")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                if family == socket.AF_INET6:
+                    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+                s.bind((host, port))
+        except OSError as e:  # any other error, such as a host without IPv6, does not mean taken
+            if e.errno == errno.EADDRINUSE:
+                return False
+    return True
+
+first, last = int(sys.argv[1]), int(sys.argv[2])
+for _ in range(100):
+    base = random.randint(first, last)
+    if free(base) and free(base + 1):
+        print(base)
+        sys.exit(0)
+sys.exit(f"base_port: no free pair of ports from {first} to {last} after 100 tries")
+PY
+}
+
 # fixture inputs more than one suite reads
 printf 'x' > "$T/px.png"
-RTCFG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans","runtimeData":[".claude/storage","apps/api/uploads"]}}'

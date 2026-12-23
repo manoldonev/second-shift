@@ -15,12 +15,12 @@ cat > "$TMP/repo/.claude/second-shift.lock.json" <<'EOF'
 {
   "lockfileVersion": 1,
   "marketplace": { "name": "second-shift", "repo": "manoldonev/second-shift", "ref": "v9.9.0" },
-  "plugins": { "dev-pipeline": "2.1.0", "audit-toolkit": "2.0.0" },
+  "plugins": { "dev-pipeline": "2.1.0", "review-toolkit": "2.0.0" },
   "generatedBy": "second-shift:onboard@1.0.0"
 }
 EOF
 CACHE="$TMP/cache"
-mkdir -p "$CACHE/dev-pipeline/2.1.0" "$CACHE/audit-toolkit/2.0.0"
+mkdir -p "$CACHE/dev-pipeline/2.1.0" "$CACHE/review-toolkit/2.0.0"
 export SECOND_SHIFT_USER_SETTINGS="$TMP/no-user-settings.json"
 
 echo "second-shift-doctor (thin check) selftest:"
@@ -47,13 +47,24 @@ out="$(cd "$TMP/repo" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"; rc=$?
 check "opted out in user settings: no nudge" "$([[ -z "$out" ]] && echo 0 || echo 1)"
 rm "$SECOND_SHIFT_USER_SETTINGS"
 
+# (f) a plugin the marketplace no longer ships: one line with the lockfile step, never a missing install
+mkdir -p "$TMP/repo-retired/.claude"
+jq '.plugins["audit-toolkit"] = "1.0.0"' "$TMP/repo/.claude/second-shift.lock.json" > "$TMP/repo-retired/.claude/second-shift.lock.json"
+mkdir -p "$CACHE/dev-pipeline/2.1.0"
+out="$(cd "$TMP/repo-retired" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"; rc=$?
+check "retired: exit stays 0"                "$([[ "$rc" -eq 0 ]] && echo 0 || echo 1)"
+check "retired: one line, the lockfile step" "$([[ "$out" == 'second-shift: audit-toolkit is retired: the marketplace no longer ships it. Delete its line from .claude/second-shift.lock.json' ]] && echo 0 || echo 1)"
+rm -rf "$CACHE/dev-pipeline/2.1.0"
+out="$(cd "$TMP/repo-retired" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"
+check "retired: another missing plugin is still named, alone" "$(grep -qF 'accelerators — dev-pipeline not installed' <<< "$out" && echo 0 || echo 1)"
+
 # (d) "latest" lockfile (canary form): any cached version satisfies the check
-mkdir -p "$TMP/repo-latest/.claude" "$CACHE/audit-toolkit/2.0.0"
+mkdir -p "$TMP/repo-latest/.claude" "$CACHE/review-toolkit/2.0.0"
 cat > "$TMP/repo-latest/.claude/second-shift.lock.json" <<'EOF'
 {
   "lockfileVersion": 1,
   "marketplace": { "name": "second-shift", "repo": "manoldonev/second-shift", "ref": "main" },
-  "plugins": { "dev-pipeline": "latest", "audit-toolkit": "latest" },
+  "plugins": { "dev-pipeline": "latest", "review-toolkit": "latest" },
   "generatedBy": "second-shift:onboard@1.2.0"
 }
 EOF

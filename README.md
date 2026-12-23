@@ -19,7 +19,7 @@ Setup takes about 10 minutes on a JS repo, where your commands are detected, and
 
 ### Joining a repo that already uses it
 
-A teammate already did steps 2 and 3. In each repo you work in:
+A teammate already did steps 2 and 3. If the repo's CONTRIBUTING file has a "second-shift toolkit" section with a message to paste, follow that section: Claude Code shows you the install commands and runs them after your yes. The restart and the rest of the last step below are still yours. Without that message, do these steps by hand in each repo you work in:
 
 - Read `.claude/SECOND-SHIFT.md` before you trust the folder. It says what installs and which hooks run, at the ref the repo follows.
 - Run `claude` there and trust the folder: the repo's settings register the marketplace. Then install each plugin in `.claude/second-shift.lock.json` at user scope: `claude plugin install <plugin>@second-shift`. Never `--scope project`, which writes into the shared settings.
@@ -38,7 +38,7 @@ To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignore
 
 ### 2. Install
 
-What this adds to your sessions: a log of every tool call under `.claude/audit/`, checks that run before `git commit` (your typecheck among them), and a check on plan-mode exits. The full list is in the note onboard writes, `.claude/SECOND-SHIFT.md`.
+What this adds to your sessions: checks that run before `git commit` (your typecheck among them), and a check on plan-mode exits. The full list is in the note onboard writes, `.claude/SECOND-SHIFT.md`.
 
 ```bash
 claude plugin marketplace add manoldonev/second-shift@stable
@@ -55,7 +55,7 @@ In Claude Code, turn on auto-update for it: `/plugin` → Marketplaces → secon
 /second-shift:onboard
 ```
 
-It detects your tracker and commands, asks its questions in one batch (the team's branch prefix and your own, creating the GitHub labels, an optional bot identity, design support if the repo has a UI, and a few optional extras), and shows you the whole config on one screen to accept or edit. Say yes to the labels, say yes to design support only if this repo renders a UI, and take the default on everything else. Then it writes:
+It detects your tracker and commands, asks its questions in one batch (the team's branch prefix and your own, creating the GitHub labels, design support if the repo has a UI, and a few optional extras), and shows you the whole config on one screen to accept or edit. Say yes to the labels, say yes to design support only if this repo renders a UI, and take the default on everything else. Then it writes:
 
 - `.claude/second-shift.config.json`: your tracker and commands
 - `.claude/settings.json` and `.claude/second-shift.lock.json`: the marketplace, following `stable` with auto-update, and the plugin list
@@ -66,7 +66,7 @@ It ends by printing one `claude plugin install <plugin>@second-shift` line (user
 
 Every run starts in a fresh checkout with no `node_modules` or `.venv`, so the config needs an install step. On the review screen it is a commented-out `lanes` line (for example `npm ci`): uncomment it before you accept. If your stack was not detected, the commands are all `null` too; fill them in. Both are a few lines: [onboarding.md → Finish the command table](docs/onboarding.md#finish-the-command-table-and-give-it-a-setup-step).
 
-Commit the files it wrote in one PR, and add `.claude/pipeline-state/` and `.claude/audit/` to `.gitignore` in it: that is where intake and the run keep their working files. Onboard already added `.claude/second-shift.config.local.json`, the file that holds your own branch prefix; never commit the file itself. **Merge the PR before step 8.** Each run works in a fresh checkout of your base branch (`baseBranch` when set, else the default branch), so the plugin settings must already be there.
+Commit the files it wrote in one PR, and add `.claude/pipeline-state/` to `.gitignore` in it: that is where intake and the run keep their working files. Onboard already added `.claude/second-shift.config.local.json`, the file that holds your own branch prefix; never commit the file itself. **Merge the PR before step 8.** Each run works in a fresh checkout of your base branch (`baseBranch` when set, else the default branch), so the plugin settings must already be there.
 
 ### 4. Check the install
 
@@ -110,7 +110,7 @@ The real run takes the ticket and works in a separate checkout at `../your-repo-
 
 The build and review sessions run without permission prompts, inside that checkout, with a fixed tool list: file edits, `git`, a few `gh` PR and issue commands, and the program each of your check commands starts with (for `yarn test`, that is `yarn`). Those checks run on your machine, in the shell that launched the run, not in CI: a database or service they need has to be up before you launch.
 
-By default a round's build is capped at 2 hours and its review at 1 hour. A run is capped at 3 rounds and 100 USD of session cost as Claude Code reports it; on a subscription that figure is accounting, not a bill (`run` in the config, or `RUN_COST_CEILING`, changes the caps).
+By default a round's build is capped at 2 hours and its review at 1 hour. A run is capped at 3 rounds and 100 USD of session cost as Claude Code reports it; on a subscription that figure is accounting, not a bill (`--max-rounds` and variables such as `RUN_COST_CEILING` change the caps).
 
 The run is detached: you can close Claude Code. It prints the path of its log, `.claude/pipeline-state/42-lean-run-<time>.log`. The log's `terminal: <reason>` line is the outcome, and `terminal: approved` means the PR is ready for you; the last line is `detached run exited rc=<n>`. Each session's own output is under `.claude/pipeline-state/run-42/`.
 
@@ -148,7 +148,7 @@ An approve leaves the PR a draft; you mark it ready for review. What you give up
 | `terminal: not-queued` | No `ready-for-dev` label (GitHub) | `gh issue edit 42 --add-label ready-for-dev` |
 | `terminal: not-queued`, naming a blocker label such as `epic` | Someone marked the ticket not ready | Ask whoever added the label; don't just remove it |
 | `terminal: env-branch-prefix` | No branch prefix configured, and none to derive from the remote | Set `tracker.branchPrefix` in the config (onboard normally does) |
-| `terminal: env-config-local` | Your `.claude/second-shift.config.local.json` sets a key other than `tracker.branchPrefix` and the `tracker.bot.app` keys, is not valid JSON, or is committed | Keep only `tracker.branchPrefix` and `tracker.bot.app.*` in it, and keep it gitignored |
+| `terminal: env-config-local` | Your `.claude/second-shift.config.local.json` sets a key other than `tracker.branchPrefix`, is not valid JSON, or is committed | Keep only `tracker.branchPrefix` in it, and keep it gitignored |
 | `terminal: env-design-undeclared` | Design support is on and the record lists no screens | Run intake again so the record says `Design: none — <reason>`, or drop `design.provider` from a repo without a UI |
 | `terminal: env-shallow-history` | Your checkout is a shallow clone, so the run cannot find the record's commit in the history as pushed | `git fetch --unshallow origin`, then re-launch |
 | `terminal: checks-red-spent` | Your checks kept failing | Read the failing check's log under `.claude/pipeline-state/run-42/`. Usually a missing setup step (the install, or a monorepo's package build), a wrong command, every command still `null`, or a format check that also scans the committed record under `docs/plans/` |
@@ -166,7 +166,6 @@ Any other stop explains itself on the line just above `terminal:`, and a claimed
 | **dev-pipeline** | `/dev-pipeline:run`: a ticket to a reviewed PR. `/dev-pipeline:build` and `/dev-pipeline:review`: the build and the review by hand. |
 | **review-toolkit** | The reviewers, and `/review-toolkit:review-lead` to run them on any PR. The lane's review is one session and runs none of them, except a design reviewer on a ticket with design frames. `/review-toolkit:shakedown` does manual QA of a PR against the stack you run. To set it up for a repo, ask `/second-shift:onboard` for `qa-context.md`. |
 | **design-toolkit** | Builds screens faithful to a Claude Design or Figma handoff (Figma needs a Dev or Full seat). Offered when the repo has a UI. |
-| **audit-toolkit** | A per-repo log of the tools the agent actually called, with `/audit-toolkit:audit`. |
 | **second-shift** | `/second-shift:onboard` and `/second-shift:doctor`. Installed once per machine. |
 
 ## Design principles

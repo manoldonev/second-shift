@@ -6,12 +6,12 @@ Required: `configVersion`, `tracker`, `commands`. Everything else is optional.
 
 | Group | What goes here | Who reads it |
 | --- | --- | --- |
-| `tracker` | `type`: `github` or `jira`; `writes` (default true for github, false otherwise — under `false` the sessions start without Atlassian write tools; on github the scheduler still swaps the claim labels and posts the claim marker and the closing comment); `branchPrefix` (the work branch is `<branchPrefix><key>`, a jira key lowercased); `keyPattern` (a key that does not match is refused); `labels` (github only: `queue`, `claimed`, `blockers` roles); `bot` (a bot identity for the lane's GitHub writes — the claim and closing comment, commits, the review's verdict comment and the run block on the PR; the build session opens the PR itself with plain `gh`) | `/dev-pipeline:run` (`run.sh`); `tools/branch-prefix.sh` for `branchPrefix`; `claim-issue.sh` for the labels; `gh-bot.sh` / `bot-commit.sh` for `bot` |
-| `commands` | The check truth table, a map keyed by an id. The scheduler uses the sole key, else the key equal to the main checkout's directory name (also from a linked worktree); the ids are not checked against anything. Per id: `lint`, `typecheck`, `test`, `format` (`null` = not available); `lanes` (SETUP-only steps, run first and fail-fast, each `cwd` a path under the worktree); `extraLanes` (additive checks, gated by `when` changed-file globs; `failureClass` is still required but changes nothing); `testRunners` (optional: `[{ "when": [<file globs>], "format"?: "exit" \| "cases" \| "vitest-json" \| "jest-json", "command": "…", "timeoutSeconds"?: <n> }]`, how the tagged tests are run on the fails-without-the-change check, below); `testSupport` (optional: `[<file globs>]`, helper files that check brings from the head, never runs); `allowUnverified` (declares a repo with no check at all) | `/dev-pipeline:run` runs every configured check after every build, plus the ticket record's `## Checks`, and every one blocks. Lane commands run with `SECOND_SHIFT_CONFIG` and the other seam vars scrubbed from their environment |
+| `tracker` | `type`: `github` or `jira`; `writes` (default true for github, false otherwise — under `false` the sessions start without Atlassian write tools; on github the scheduler still swaps the claim labels and posts the claim marker and the closing comment); `branchPrefix` (the work branch is `<branchPrefix><key>`, a jira key lowercased); `keyPattern` (a key that does not match is refused); `labels` (github only: `queue`, `claimed`, `blockers` roles). The lane has no identity setting: it writes through the `gh` and git login of whoever launches it | `/dev-pipeline:run` (`run.sh`); `tools/branch-prefix.sh` for `branchPrefix` |
+| `commands` | The check truth table, a map keyed by an id. The scheduler uses the sole key, else the key equal to the main checkout's directory name (also from a linked worktree); the ids are not checked against anything. Per id: `lint`, `typecheck`, `test`, `format` (`null` = not available); `lanes` (SETUP-only steps, run first and fail-fast, each `cwd` a path under the worktree); `extraLanes` (additive checks, gated by `when` changed-file globs; `failureClass` is still required but changes nothing); `testRunners` (optional: `[{ "when": [<file globs>], "format"?: "exit" \| "cases" \| "vitest-json" \| "jest-json" \| "junit-xml", "command": "…", "timeoutSeconds"?: <n> }]`, how the tagged tests are run on the fails-without-the-change check, below); `testSupport` (optional: `[<file globs>]`, helper files that check brings from the head, never runs); `allowUnverified` (declares a repo with no check at all) | `/dev-pipeline:run` runs every configured check after every build, plus the ticket record's `## Checks`, and every one blocks. Lane commands run with `SECOND_SHIFT_CONFIG` and the other seam vars scrubbed from their environment |
 | `reviewers` | Registry deltas (`add`/`remove`); `webComponentGlobs` (the paths that route `a11y-reviewer` and the design-fidelity dimension; default the repo-wide `**/*.{tsx,jsx,vue,svelte,css,scss,less}`; `[]` declares no web-component surface); `tierMap` (retarget an abstract model tier); per-agent `modelOverrides` (`haiku` \| `sonnet` \| `opus` \| `fable`, or a tier name; Fable also ships as the `cross` tier — see [`model-tiering.md`](../plugins/review-toolkit/model-tiering.md)). The lane's review is one session and reads none of these keys: it dispatches only a design-fidelity reviewer, on a record with design frames, picked by `design.provider` | the ad hoc `/review-toolkit:review-lead`; `check-model-tiers.sh` and `check-reviewer-references.sh` |
-| `paths` | `plansDir` (default `docs/plans`: the committed intake record `<plansDir>/<repo>-<key>-decisions.md`, and the build's task plan beside it; the plan-mode plans directory is Claude Code's own `plansDirectory` setting, not this key); `runtimeData` (opt-in, no default: git pathspecs relative to the repo root where the app writes gitignored runtime data, e.g. `["apps/api/storage"]`. `git worktree remove` deletes ignored files, so when `git status --porcelain --ignored -- <paths>` shows anything, close-out keeps the worktree, prints the paths, and the run still ends `approved`) | `/dev-pipeline:run`; `/review-toolkit:shakedown` reads `plansDir` to find the record |
+| `paths` | `plansDir` (default `docs/plans`: the committed intake record `<plansDir>/<repo>-<key>-decisions.md`, and the build's task plan beside it; the plan-mode plans directory is Claude Code's own `plansDirectory` setting, not this key) | `/dev-pipeline:run`; `/review-toolkit:shakedown` reads `plansDir` to find the record |
 | `design` | `provider`: `figma` \| `claude-design` — the design-fidelity axis. The provider picks the design-fidelity reviewer, in `/dev-pipeline:run`'s review and in the ad hoc `/review-toolkit:review-lead` alike: `claude-design` picks `design-faithful-reviewer`, and `figma` or no provider picks `figma-faithful-reviewer`; a handoff URL in the record does not change the pick. Key absent = no provider declared, not off: `/dev-pipeline:run` requires no design section in the record, and review-lead still routes `figma-faithful-reviewer` on a diff that matches `reviewers.webComponentGlobs`; `webComponentGlobs: []` or `reviewers.remove` turns it off. Optional `liveRender` `{ command, smokeCommand?, readyProbe?, servers?, storageState? }`: after every build the scheduler renders each `## Design frames` row of the record with `command` (`{route}`, `{state}`, `{out}`), then runs `smokeCommand` (`{route}`, `{mustShow}`, optional `{textScale}`), which must fail unless the route shows the row's must-show value; with `{textScale}` it runs at `1` and at `2` and must also fail when any text overflows or is clipped (without it, the run notes `scaled smoke: not configured`). `readyProbe` is curl-checked first. `servers[]` `{ name, start, port, readyUrl, envFile?, envTemplate? }`: on a ticket with frames the scheduler starts each server once per run, on its one fixed `port` (`{port}` in `start` and `readyUrl`; a port another process holds ends the run `env-not-ready`, and no other port is tried), each in its own process group, checks before the smoke and each review that the group holds the port, and stops it at every exit; a missing `envFile` is copied from `envTemplate` before the claim, else the run ends `env-not-ready`. `storageState`: the path of the Playwright storage-state file the harness keeps, absolute or relative to the main checkout (as `envFile`); when the review's headless browser is armed and the file exists, each review spawn passes it to that browser with `--storage-state`; a missing file logs one line per review spawn and the run goes on; doctor warns when it is missing. A provider repo's record carries frames rows or `Design: none — <reason>`. See [`live-render.md`](live-render.md) | `/dev-pipeline:run` (the route smoke); the build and review sessions (the review picks its design-fidelity reviewer by `provider`); the design-toolkit skills |
-| `run` | Per-ticket caps, every key optional: `maxRounds` (3), `checksRedMax` (3), `buildTimeoutSeconds` (7200), `reviewTimeoutSeconds` (3600, the bound on each session of a review round: pass 1, the plain review and the review session), `laneTimeoutSeconds` (1800, the bound on each setup lane, check and smoke command), `costCeilingUsd` (100). Env (`RUN_*`) beats config beats the default | `/dev-pipeline:run` |
+| *(launch only)* `--max-rounds` and the `RUN_*` limits | Per launch, never in the config: `--max-rounds` (3), `RUN_CHECKS_RED_MAX` (3), `RUN_BUILD_TIMEOUT` (7200 s), `RUN_REVIEW_TIMEOUT` (3600 s, the bound on each session of a review round: pass 1, the plain review and the review session), `RUN_LANE_TIMEOUT` (1800 s, the bound on each setup lane, check and smoke command, and the cap on all calls of one fails-without-the-change check together), `RUN_COST_CEILING` (100 USD) | `/dev-pipeline:run` |
 | *(env only)* `RUN_WATCH_CMD`, `RUN_WATCH_EDITOR` | Per machine, never in the committed config: a way to watch a `--detach` run. `RUN_WATCH_CMD` (unset = off) is a path to an executable the detached run calls once, when its worktree is first ready, as `<cmd> <issue> <repo> <detach-log> <worktree>`, under a 10 s bound; whatever it does is one `watch:` line in the run log and changes no outcome. The bundled `skills/run/herdr-adapter.sh` opens a herdr workspace `<repo>#<issue>` with a tab per launch: the log live with a sidebar state, and the current BUILD/REVIEW session's transcript below it. `RUN_WATCH_EDITOR` (`code` \| `cursor`) makes the adapter open the worktree in that editor too | `/dev-pipeline:run --detach` |
 
 Principles:
@@ -62,6 +62,7 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
 | `cases` | one per file | `{file}`, optional `{cases}` | the line `case<TAB><passed\|failed><TAB><id>` the test prints for its case at exit |
 | `vitest-json` | one per runner, over all its files | `{files}`, `{report}` | the test's row in the JSON report |
 | `jest-json` | one per runner, over all its files | `{files}`, `{report}` | the test's row in the JSON report |
+| `junit-xml` | one per runner, over all its classes | `{classes}` | the test's rows in the XML reports of [Maven](#junit-through-maven-junit-xml) or [Gradle](#junit-through-gradle-junit-xml) |
 
 - `{file}` becomes the file's repo-relative path, shell-quoted; `{files}` each file's realpath under
   the worktree, each shell-quoted; `{report}` a path the scheduler owns, deleted before the call and
@@ -89,22 +90,37 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
   message (it does not load), and, on vitest, a skipped row in a file that failed with an empty
   message and no failed row (a `beforeAll` failure; jest reports those rows `failed`). A `cases`
   file that prints no case line at all is red, naming `testSupport`.
-- **The head leg.** After the restore, at the head — one call per json runner, one per file for
-  `cases` — every pending test, and each selected test of a `{cases}` runner that failed on the
+- **The head leg.** After the restore, at the head — one call per json or `junit-xml` runner, one
+  per file for `cases` — every pending test, and each selected test of a `{cases}` runner that failed on the
   record commit's tree, must report `passed`; anything else is red. A selected test that passed
   there is already red and is not run again. A pending test that passes is labeled `file-level` in the run
   block.
 - `testSupport` (`commands.<id>.testSupport`): globs, matched as `when` is. A file changed since the
   record commit that matches one and exists at the head goes onto the record commit's tree from the
   head, beside the tagged files, and is never run. A matching file the head deleted is left as the
-  record commit has it.
+  record commit has it. These paths and the tagged ones are read literally, so a path such as
+  `app/[id]/page.test.ts` brings that one file.
+- **CI mode.** Every call on both legs runs with `CI=1`, also when the shell that launched the run
+  exports another value. The configured checks and the smoke do not get it. Outside CI mode, vitest
+  and jest write a missing snapshot. When the change adds that `.snap` file, the written copy stops
+  the worktree from going back to the branch. The runner's own command wins: start it with
+  `env -u CI` to remove the value, or with `CI=false` to replace it.
+  - A repo with snapshots lists them in `testSupport`, for example `"*.snap"`. The test is then
+    compared with the head's snapshot. Without the entry, a new snapshot test fails on the record
+    commit's tree only because its snapshot is absent, and that does not prove the change.
+  - A setup that refuses to start when `CI` is set exits non-zero, and a runner of format `exit`
+    counts that as failing. Remove or replace the value in that runner's command.
 - Each call is bounded by `timeoutSeconds` (default 600): one file for `exit` and `cases`, the
-  batch for a json format. The command leads its own process group, so the bound reaches every
+  batch for a json format or `junit-xml`. The command leads its own process group, so the bound reaches every
   process a test starts: past it the group gets TERM, then KILL 10 s later, and its tests are red
   ("did not finish"), never counted as failing — a runner that hangs on every tree would otherwise
   pass every proof. A clean exit kills whatever the group left running, so nothing it backgrounded
   writes on the tree afterwards. Set the bound well above the call's normal runtime; the build is
   told to tag files that finish inside it.
+- All calls of one check, over both legs, share one cap: `RUN_LANE_TIMEOUT` (default 1800 s),
+  counted from the start of the first call. Past it no further call starts, and each named test that did
+  not run is red, naming the cap. A call in flight keeps its own `timeoutSeconds`, and the results
+  already read stay.
 - Under `exit`, any non-zero exit but 126 and 127 counts as failing — an assertion, a missing
   import and a setup error alike — and one failing case in the file carries every AC tagged on it.
   126 and 127 say a command could not be executed or found, so they are red, naming the runner and
@@ -119,21 +135,119 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
 - A report is no weaker than the exit code it replaces: a test can print a false line or rewrite
   the report, as it can `exit 1` today. Deliberate forgery is the review's to catch.
 - No `testRunners`: the check is not-applicable, a line in the run log and the run block. The key
-  is optional and needs no `configVersion` bump. On a repo whose root `package.json` depends on
-  vitest or jest (one, not both), the config grill's `T6.testRunners.<id>` finding proposes the
-  entry: the `vitest-json` or `jest-json` format, the runner's default test-file pattern as `when`,
-  and a command built on `commands.<id>.test` when its script is one plain run of the runner, else
-  the runner called through the package manager. `/second-shift:doctor` reports it as a WARN, and
-  `/second-shift:onboard` drafts it when the pattern matches a tracked file.
+  is optional and needs no `configVersion` bump. The config grill proposes the entries it can tell,
+  one finding for each runner. `/second-shift:doctor` reports each as a WARN, and
+  `/second-shift:onboard` drafts each one that carries a `value`.
+  - `T6.testRunners.<id>`: the root `package.json` depends on vitest or jest (one, not both). The
+    entry has the `vitest-json` or `jest-json` format and the runner's default test-file pattern as
+    `when`. Its command extends `commands.<id>.test` when its script is one plain run of the runner,
+    else it calls the runner through the package manager. A command that joins several commands is
+    never extended.
+  - `T6.testRunners.<id>.js.<dir>`: the same for a `package.json` in an immediate subdirectory, when
+    the root one is absent or depends on neither runner, and has no scripts of its own that onboard
+    drafts. Each glob starts with `<dir>/`. The command extends that directory's `test` script, or
+    starts the runner in that directory.
+  - `T6.testRunners.<id>.jvm`, or `.jvm.<dir>` in a subdirectory: a Maven or Gradle build with a
+    `.java` file under `src/test/java/`. The entry has the `junit-xml` format, with `clean` for Maven
+    and `cleanTest` for Gradle.
+  - A tagged file that no entry matches is red. So when some test files have no runner among the
+    proposed entries (Kotlin or Groovy tests, a test source set such as `src/integrationTest/`, a
+    frontend whose runner cannot be told, the `__tests__/` files of a jest package beside a root
+    vitest, or a frontend whose tests sit outside the runner's default pattern, such as
+    `test/foo_test.ts`), no finding carries a `value`. Each still shows its entry and the number of
+    those files. Test resources and fixtures are not counted. A second suite beside a root vitest or
+    jest, such as `test/app.e2e-spec.ts`, holds nothing back: add its entry by hand.
 - The runners are read once, at launch, so a build cannot change them mid-run. The record commit's
   own package and runner config is what runs on that tree.
 - `/dev-pipeline:build` (the handoff path) does not run it: its review notes the check as not run.
 
+### JUnit through Maven: `junit-xml`
+
+```json
+{ "when": ["*/src/test/java/*.java", "src/test/java/*.java"], "format": "junit-xml", "timeoutSeconds": 900,
+  "command": "mvn -B clean test -Dtest={classes} -Dmaven.test.failure.ignore=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false" }
+```
+
+- **Selection.** `{classes}` becomes the fully qualified class names of the tagged files, joined by
+  commas, each once, as one shell-quoted word. The class comes from the path after
+  `src/test/java/`. A tagged file that is not a `.java` file under `src/test/java/` is red and is
+  not run: a Kotlin file name need not match its class, so keep Kotlin on `exit`.
+- **Flags.** config-lint requires each of the four `-D` words above, unquoted. One call covers every
+  module: `-Dmaven.test.failure.ignore=true` lets the modules after a failing one run, so failed
+  rows with exit 0 are judged by the rows. `-Dsurefire.skipAfterFailureCount` is refused with any
+  value, because it cuts the report. `clean` is not required. Without it, a class that the head
+  left in `target/` can make a tagged test pass on the record commit's tree, which is a red.
+- **Reports.** No Maven flag moves the Surefire reports, so `{report}` is refused. In the module of
+  each tagged file (the path before `src/test/java/`), the scheduler deletes
+  `target/surefire-reports/TEST-*.xml` before the call and copies those files to the run's state
+  (`fails-without-<attempt>-<leg>-<n>/<module>/`) after it. A POM that moves the directory is not
+  supported: the runner is red with "left no readable report".
+- **Naming a case.** `OrderTest.java::rejectsDuplicate`, or
+  ``OrderTest.java::`WhenPaid > refunds` `` for a method of a `@Nested` class, at any depth. A bare
+  method is looked up in the top-level class only. The case is the method name alone. All
+  invocations of a parameterized test, and all overloads, fold into one result: any failure or
+  error fails it, else any skip makes it skipped. A test that passed on a Surefire rerun is passed.
+- **Test code that does not compile.** One tagged test that calls new code stops the whole module
+  from compiling on the record commit's tree. The runner's tests that have no row are then pending,
+  and must pass at the head. This needs a non-zero exit inside the time bound, and a compiler error
+  that names a file the check applied: a tagged file or a `testSupport` file. The run log quotes
+  that error. A warning does not count. Without such an error, a call that leaves no report is one
+  red that names the runner.
+- **Limits.** Selecting a class runs its `@Nested` tests from Surefire 3.0.0-M6; an older version
+  leaves them out, and they are red as not run. A test behind a failing `@BeforeAll` is red as
+  "did not run", because Surefire reports that failure with no method name. Failsafe and
+  Surefire reporters that write display names are not supported.
+
+### JUnit through Gradle: `junit-xml`
+
+```json
+{ "when": ["*/src/test/java/*.java", "src/test/java/*.java"], "format": "junit-xml", "timeoutSeconds": 900,
+  "command": "./gradlew test --rerun {classes} --continue" }
+```
+
+Before Gradle 7.6, which has no `--rerun`: `./gradlew cleanTest test {classes} --continue`. For a
+build in a subdirectory: `backend/gradlew -p backend test --rerun {classes} --continue`.
+
+What the Maven section says about the class of a file, the module of a file and test code that does
+not compile holds here too. The differences:
+
+- **Which tool.** The command says it. `-Dtest={classes}` means Maven, and `{classes}` as its own word
+  means Gradle, also behind a wrapper script.
+- **Selection.** `{classes}` becomes `--tests <class>` once per class, each name shell-quoted. A
+  command that has its own `--tests` is refused. `--tests` and `--rerun` are options of the `test`
+  task: write them after it, with no other task between.
+- **Words.** config-lint requires `{classes}`, `--continue`, and one of `--rerun`, `cleanTest` or a
+  task path that ends in `:cleanTest`, each unquoted. Without `--continue`, a failing module stops
+  the modules after it. Without a rerun, an up-to-date `test` task writes no report. `--fail-fast` is
+  refused, because it cuts the report.
+- **Exit code.** Gradle fails a module that has no matching class, so a call over several modules
+  usually exits non-zero. The rows are judged all the same.
+- **Reports.** The scheduler reads `build/test-results/test/TEST-*.xml` in the module of each tagged
+  file, and deletes the old ones before the call. `{report}` is refused. A build that moves its build
+  directory, or that runs the tests in a task with another name, is not supported: the runner is red
+  with "left no readable report".
+- **Naming a case.** From 6.6, Gradle writes the display name of a test into the report.
+  - A test with no display name is named by its method: `OrderTest.java::rejectsDuplicate`. Its rows
+    are the name plus a parameter list, an index in brackets, or both, and nothing else. They fold
+    as for Maven.
+  - A test with a `@DisplayName` is named by that exact text:
+    ``OrderTest.java::`refunds a paid order` ``.
+  - An invocation of a parameterized test is named by its own text: ``OrderTest.java::`[1] amount=5` ``.
+  - The names of `@Nested` classes come first, as for Maven.
+  - Two rows with the named text, or one beside a row of a method with that name, are red as ambiguous.
+- **One case for all invocations.** Optional, from JUnit 5.8. Put this line in
+  `src/test/resources/junit-platform.properties`, in the repo before the run:
+  `junit.jupiter.params.displayname.default={displayName}[{index}]`. The rows are then
+  `refunds(int)[1]`, and the method name covers them all. A `name` on the annotation overrides it.
+- **Limits.** A name that holds ` > ` cannot be named. A Gradle daemon runs outside the process group
+  of the call, so the kill at the time bound reaches the client only; the tests of that call are red
+  in each case. Kotlin tests stay on `exit`.
+
 ## Per-engineer override
 
-The config is committed, so its values are the team's. Two values may be personal: the branch
-namespace, and the bot's GitHub App identity. They go in `.claude/second-shift.config.local.json`,
-beside the config, and the file stays out of git:
+The config is committed, so its values are the team's. One value may be personal: the branch
+namespace. It goes in `.claude/second-shift.config.local.json`, beside the config, and the file
+stays out of git:
 
 ```json
 { "tracker": { "branchPrefix": "jdoe/" } }
@@ -142,15 +256,7 @@ beside the config, and the file stays out of git:
 - `/dev-pipeline:run` and `/dev-pipeline:build` use its `tracker.branchPrefix` in place of the
   committed one, and the run log names the override and the prefix it replaced. With
   `SECOND_SHIFT_CONFIG` set, the prefix is read from the `.local.json` beside that file.
-- It may also carry `tracker.bot.app.{clientId, appName, privateKeyFilename, installationId}`.
-  A repo that must not publish its app's ids keeps them here and commits the rest of `tracker.bot`
-  (`enabled`, `envVar`, `wrapperPath`). Each local key overrides the same committed key, one key
-  at a time. `bot-commit.sh`, the run's launch check and `install-gh-bot.sh` read these keys from
-  the **main checkout's** `.local.json`, even with `SECOND_SHIFT_CONFIG` set: a lane worktree and
-  a session's scratch copy of the config have no local file beside them.
-- When `tracker.bot.enabled` is true and `appName` is in neither file, `/dev-pipeline:run` warns
-  at launch that the run's commits will land as the operator, and the run still starts.
-- It may set those keys and nothing else. A personal file must not change what the team's runs
+- It may set that key and nothing else. A personal file must not change what the team's runs
   check or how they claim, so any other key is refused (`env-config-local`), as are an empty
   prefix, a file that is not a JSON object, and a file that is committed.
 - `config-lint.sh` lints it beside the config, so doctor and onboard report the same problems

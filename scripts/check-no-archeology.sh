@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # check-no-archeology.sh — fails on an issue number (#123), an AC id (AC-1) or a decision id (D-1)
-# in a shell, mjs or python file, a workflow file or a top-level docs/*.md.
+# in a shell, mjs or python file, a workflow file, a top-level docs/*.md, a plugin's markdown, a
+# schema/*.json or a workflow template (a .yml under a plugin's templates/).
+#
+# Plugin markdown under a directory named evals, examples, fixtures or *-fixtures is not read: it is
+# recorded or sample data. A script in such a directory is.
 #
 # A line that carries one is a hit. A file with hits must have a row in
 # scripts/no-archeology-baseline.tsv:
@@ -21,10 +25,13 @@
 #   ACs: AC-1 AC-2        the id list
 #
 # Only the id itself is dropped: an issue number or a second id later in the row or line is still a
-# hit. Two more forms are data only where they belong: `decided (D-1)` or `contract (D-1)` in a line
-# that opens such a table row, and an [AC-1] tag in a line that opens a plan task (`- [ ] 1.1 …`). A line that calls ok,
-# bad, pass or fail with a string is a test title and is read whole, so an id in a title is a hit
-# whatever its shape.
+# hit. Two more forms are data only where they belong. `decided (D-n)` or `contract (D-n)` is data at
+# the start of a cell, in a line that opens such a table row. An [AC-n] tag is data inside a plan task
+# (`- [ ] 1.1 …`): up to the closing quote or the next literal \n when a string holds the task, and
+# anywhere on the line when the line itself is the task. In a comment after that, both are hits.
+#
+# A line that calls ok, bad, pass or fail with a string is a test title and is read whole, so an id in
+# a title is a hit whatever its shape.
 #
 # The patterns cannot tell `#333` the color from `#333` the issue, or an ordinal `#2` from a ticket:
 # those are `data` rows or get reworded. Tracker keys of other shapes, and an origin story that names
@@ -52,7 +59,8 @@ ROOT="${ROOT:-$(cd "$HERE/.." && pwd)}"
 BASELINE_REL="scripts/no-archeology-baseline.tsv"
 BASELINE="$ROOT/$BASELINE_REL"
 
-SCOPE='\.(sh|mjs|py)$|^\.github/workflows/[^/]+$|^docs/[^/]+\.md$'
+SCOPE='\.(sh|mjs|py)$|^\.github/workflows/[^/]+$|^docs/[^/]+\.md$|^plugins/.*\.md$|^schema/[^/]+\.json$|^plugins/(.*/)?templates/.*\.yml$'
+EXCLUDE='^plugins/(.*/)?(evals|examples|fixtures|[^/]*-fixtures)/.*\.md$'
 # `{` and `$` before the hash are bash's ${#1} and $#, `&` is an HTML entity; a letter after the
 # digits is a hex color.
 HIT='(^|[^[:alnum:]&{$])#[0-9]+([^[:alnum:]]|$)|(^|[^[:alnum:]])AC-[0-9]+|(^|[^[:alnum:]-])D-[0-9]+'
@@ -67,7 +75,7 @@ if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
 else
   FILES="$(cd "$ROOT" && find . -type f -not -path './.git/*' -not -path '*/node_modules/*' | sed 's#^\./##')"
 fi
-FILES="$(printf '%s\n' "$FILES" | grep -E -- "$SCOPE" | LC_ALL=C sort)"
+FILES="$(printf '%s\n' "$FILES" | grep -E -- "$SCOPE" | grep -vE -- "$EXCLUDE" | LC_ALL=C sort)"
 
 if [[ -z "$FILES" ]]; then
   fail "no file in scope under $ROOT — nothing was checked"
@@ -83,18 +91,37 @@ hits() {
   [[ -n "$cand" ]] || return 0
   # shellcheck disable=SC2016
   (cd "$ROOT" && printf '%s\n' "$cand" | tr '\n' '\0' | NA_HIT="$HIT" NA_MODE="$1" xargs -0 awk '
+    function opens_task(s) { return s ~ /^[ \t]*- \[[ xX]\] / }
+    # untag <line> — the line without the AC tags its plan tasks hold. q is the open quote; ansi is set
+    # inside $\047…\047, the one single-quoted form where a backslash escapes. The scan steps from one
+    # ASCII delimiter to the next: macOS awk aborts on a string cut inside a multibyte character.
+    function untag(s,   out, c, q, ansi, task, w) {
+      if (opens_task(s)) { gsub(/\[AC-[0-9]+\]/, " ", s); return s }
+      while (match(s, /[\\"\047[]/)) {
+        out = out substr(s, 1, RSTART - 1); s = substr(s, RSTART)
+        c = substr(s, 1, 1); w = 1
+        if (match(s, /^\\+n/)) { w = RLENGTH; task = opens_task(substr(s, w + 1)) }
+        else if (c == "\\") { if ((q != "\047" || ansi) && s ~ /^\\[\\"\047]/) w = 2 }
+        else if (c == q) { q = ""; task = 0 }
+        else if (c ~ /["\047]/ && (q == "" || opens_task(substr(s, 2)))) {
+          q = c; ansi = (out ~ /\$$/); task = opens_task(substr(s, 2))
+        }
+        else if (task && match(s, /^\[AC-[0-9]+\]/)) { s = " " substr(s, RLENGTH + 1) }
+        out = out substr(s, 1, w); s = substr(s, w + 1)
+      }
+      return out s
+    }
     BEGIN { hit = ENVIRON["NA_HIT"]; list = (ENVIRON["NA_MODE"] == "list") }
     FNR == 1 && prev != "" && !list && n > 0 { print prev "\t" n }
     FNR == 1 { prev = FILENAME; n = 0 }
     {
       t = $0
       if (t !~ /(^|[^[:alnum:]_-])(ok|bad|pass|fail)[ \t]+["\047]/) {
-        task = (t ~ /(^|["\047]|\\n)[ \t]*- \[[ xX]\] /)
+        if (t ~ /(^|["\047]|\\n)[ \t]*- \[[ xX]\] /) t = untag(t)
         row = gsub(/(^|["\047]|\\n)[ \t]*\|[ \t]*(D|OR|S|RS|PM|F)-[0-9]+[ \t]*\|/, " | ", t)
         gsub(/(^|["\047]|\\n)[ \t]*(- AC-[0-9]+|AC-[0-9]+:)/, " ", t)
         gsub(/(^|["\047]|\\n)[ \t]*\^?ACs:([ \t]+AC-[0-9]+)+/, " ", t)
-        if (task) gsub(/\[AC-[0-9]+\]/, " ", t)
-        if (row) gsub(/(decided|contract)[ \t]*\(D-[0-9]+\)/, " ", t)
+        if (row) gsub(/\|[ \t]*(decided|contract)[ \t]*\(D-[0-9]+\)/, " | ", t)
       }
       if (t ~ hit) { if (list) print FILENAME ":" FNR ":" $0; else n++ }
     }

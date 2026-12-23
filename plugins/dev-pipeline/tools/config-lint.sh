@@ -78,7 +78,8 @@ parse_tier_alphabet() { # parse_tier_alphabet <doc-path>
 # instead of calling the tier unknown.
 SHIPPED_TIERS_JSON=$(parse_tier_alphabet "$TIER_DOC" | cut -f1 | jq -R . | jq -s .)
 
-ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFound "$TIER_DOC_FOUND" \
+BOT_REMOVED="tracker.bot was removed — second-shift writes as your own gh and git login. Delete the block (docs/migrations/v2-to-v3.md)"
+ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFound "$TIER_DOC_FOUND" --arg botRemoved "$BOT_REMOVED" \
   --arg noAlphabet "cannot read the tier alphabet (review-toolkit's model-tiering.md not found)" '
   def err(cond; msg): if cond then [msg] else [] end;
   # A `+` operand that yields `empty` collapses every violation in the chain, and `.field?` on a
@@ -112,6 +113,7 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
   + err(has("gates"); "gates was removed in configVersion 3 — delete the block " + $v3doc)
   + err(has("stageParams"); "stageParams was removed in configVersion 3 — delete the block; webComponentGlobs moves to reviewers.webComponentGlobs " + $v3doc)
   + err(has("grillWaivers"); "grillWaivers was removed in configVersion 3 — config-grill findings are advisory now (doctor and onboard report them as WARN), so there is nothing to waive. Delete the key " + $v3doc)
+  + err(has("run"); "run was removed — each limit keeps its default, and you change one at launch with RUN_BUILD_TIMEOUT, RUN_REVIEW_TIMEOUT, RUN_LANE_TIMEOUT, RUN_CHECKS_RED_MAX, RUN_COST_CEILING or --max-rounds. Delete the key " + $v3doc)
   + err(
       (keys - ["$schema","configVersion","baseBranch","tracker","commands","reviewers","paths","design","run","topology","gates","stageParams","grillWaivers","stageWorkflows","implementDelegates","planGates"]) != [];
       "unknown top-level keys: " + ((keys - ["$schema","configVersion","baseBranch","tracker","commands","reviewers","paths","design","run","topology","gates","stageParams","grillWaivers","stageWorkflows","implementDelegates","planGates"]) | join(", "))
@@ -124,15 +126,7 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
       + err((.writes != null) and ((.writes | type) != "boolean"); "tracker.writes: must be boolean")
       + err((.branchPrefix != null) and ((.branchPrefix | type) != "string"); "tracker.branchPrefix: must be string")
       + err((.keyPattern != null) and ((.keyPattern | type) != "string"); "tracker.keyPattern: must be string")
-  # `labels` is tracker-gated and `bot` deliberately is NOT. A label vocabulary is queue
-  # machinery, and a JIRA repo has no queue — so that one really is github-only. The bot is a
-  # CODE-HOST capability that was modelled on the tracker axis by accident: every key the shape
-  # rules below allow (enabled / envVar / wrapperPath / app.*) configures write IDENTITY, and
-  # none is claim-specific. Source control is GitHub under both adapters, so a JIRA-tracked
-  # repo writes to GitHub on every run and needs the identity exactly as much as a github-
-  # tracked one. Rejecting it left those consumers permanently operator-attributed and
-  # permanently degraded at the identity arm of the merge boundary. Do not re-add this rule;
-  # if the parent name is the complaint, the fix is a configVersion migration, not a refusal.
+      + err(has("bot"); $botRemoved)
       + err((.labels != null) and (.type == "jira"); "tracker.labels is github-only (a JIRA repo has no queue/claim/label vocabulary)")
       + (.labels | group("tracker.labels";
           err(((keys) - ["queue","claimed","blockers"]) != []; "tracker.labels: unknown keys")
@@ -140,13 +134,6 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
           + err((.claimed != null) and ((.claimed | type) != "string"); "tracker.labels.claimed: must be string")
           + err((.blockers != null) and ((.blockers | type) != "array"); "tracker.labels.blockers: must be array")
           + (.blockers | strings("tracker.labels.blockers"))
-        ))
-      + (.bot | group("tracker.bot";
-          err(((keys) - ["enabled","envVar","wrapperPath","app"]) != []; "tracker.bot: unknown keys")
-          + err((.enabled != null) and ((.enabled | type) != "boolean"); "tracker.bot.enabled: must be boolean")
-          + err((.envVar != null) and ((.envVar | type) != "string"); "tracker.bot.envVar: must be string")
-          + err((.wrapperPath != null) and ((.wrapperPath | type) != "string"); "tracker.bot.wrapperPath: must be string")
-          + (.app | group("tracker.bot.app"; err(((keys) - ["clientId","appName","privateKeyFilename","installationId"]) != []; "tracker.bot.app: unknown keys")))
         ))
     ) else [] end)
 
@@ -225,7 +212,8 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
         # testRunners: which command runs the tagged tests on the fails-without-the-change leg —
         # the first entry whose `when` glob matches the file. `format` says what the leg reads: exit (the default; one file,
         # its exit code), cases (one file, its `case<TAB><passed|failed><TAB><id>` lines; {cases} optional), vitest-json and
-        # jest-json (one call over all the files of the runner, its JSON report). Each placeholder belongs to its formats only,
+        # jest-json (one call over all the files of the runner, its JSON report), junit-xml (one Maven or Gradle call over all the
+        # classes of the runner, the XML reports of that tool). Each placeholder belongs to its formats only,
         # and a reporting command must carry the flags that keep the report whole, each in --flag=value form: a space form, a
         # second --reporter or an --outputFile.<x> lets the own config of the runner move or cut the report
         + ((.testRunners // []) | if type != "array" then ["commands." + $repo + ".testRunners: must be array"] else (to_entries | map(
@@ -239,7 +227,8 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
               | err(((keys) - ["when","command","format","timeoutSeconds"]) != []; $p + ": unknown keys")
               + err(has("timeoutSeconds") and (((.timeoutSeconds | type) != "number") or (.timeoutSeconds < 1) or (.timeoutSeconds != (.timeoutSeconds | floor))); $p + ".timeoutSeconds: must be a whole number of seconds, 1 or more")
               + err(((.when | type) != "array") or ((.when | length) < 1) or any(.when[]?; type != "string" or . == ""); $p + ".when: required, a non-empty array of file globs")
-              + err(($f | IN("exit","cases","vitest-json","jest-json")) | not; $p + ".format: unknown format " + ($f | tojson) + " — one of exit, cases, vitest-json, jest-json")
+              + err(($f | IN("exit","cases","vitest-json","jest-json","junit-xml")) | not; $p + ".format: unknown format " + ($f | tojson) + " — one of exit, cases, vitest-json, jest-json, junit-xml")
+              + err(($f != "junit-xml") and ($c | contains("{classes}")); $p + ".command: {classes} belongs to the junit-xml format")
               + if ($f | IN("exit","cases")) then
                   err(((.command | type) != "string") or ($c | contains("{file}") | not); $p + ".command: required, a string that takes the test file as {file}")
                   + err($c | contains("{files}"); $p + ".command: {files} belongs to the vitest-json and jest-json formats; format " + $f + " runs one file, as {file}")
@@ -257,6 +246,24 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
                     else
                       [("--json","--outputFile={report}","--runTestsByPath","--bail=0") as $r | select($tok | index([$r]) | not) | $p + ".command: format jest-json requires " + $r]
                       + err(any($tok[]; IN("--outputFile","--bail")); $p + ".command: write --outputFile and --bail as --flag=value; a space form is refused")
+                    end)
+                elif $f == "junit-xml" then
+                  # {classes} arrives shell-quoted, so a word inside the quotes of the command does not count
+                  ($c | gsub("\u0027[^\u0027]*\u0027|\"[^\"]*\""; "_") | [splits("[[:space:]]+")]) as $words
+                  # the selector says which tool runs; a command with no selector is Gradle only when it calls gradle by name
+                  | (($words | index(["-Dtest={classes}"]) | not) and any($words[]; . == "{classes}" or test("(^|/)gradlew?$"))) as $gradle
+                  | err((.command | type) != "string"; $p + ".command: required, a string")
+                  + [("{file}","{files}","{cases}") as $r | select($c | contains($r)) | $p + ".command: format junit-xml selects tests by class, as {classes}; " + $r + " is refused"]
+                  + (if $gradle then
+                      [("{classes}","--continue") as $r | select($words | index([$r]) | not) | $p + ".command: format junit-xml with Gradle requires " + $r + " as its own unquoted word"]
+                      + err(any($words[]; . == "--rerun" or . == "cleanTest" or endswith(":cleanTest")) | not; $p + ".command: format junit-xml with Gradle requires --rerun (Gradle 7.6 or later) or cleanTest as its own unquoted word — an up-to-date test task writes no report")
+                      + err(any($words[]; . == "--tests" or startswith("--tests=")); $p + ".command: --tests is refused — {classes} already writes it, once per class")
+                      + err($words | index(["--fail-fast"]); $p + ".command: --fail-fast is refused — it cuts the report")
+                      + err($c | contains("{report}"); $p + ".command: {report} is refused under format junit-xml — no Gradle flag moves the JUnit XML, so it is read from build/test-results/test of each module")
+                    else
+                      [("-Dtest={classes}","-Dmaven.test.failure.ignore=true","-DfailIfNoTests=false","-Dsurefire.failIfNoSpecifiedTests=false") as $r | select($words | index([$r]) | not) | $p + ".command: format junit-xml requires " + $r + " as its own unquoted word"]
+                      + err($c | contains("surefire.skipAfterFailureCount"); $p + ".command: -Dsurefire.skipAfterFailureCount is refused, with any value — it cuts the report")
+                      + err($c | contains("{report}"); $p + ".command: {report} is refused under format junit-xml — no Maven flag moves the Surefire reports, so they are read from target/surefire-reports of each module")
                     end)
                 else [] end
               end
@@ -304,22 +311,12 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
         ) | add // []))
     ))
 
-  # ---- paths / run / design ------------------------------------------------
+  # ---- paths / design ------------------------------------------------------
   + (.paths | group("paths";
       err(has("pipelineStateDir"); "paths.pipelineStateDir was removed — the intake receipt and the run logs always live in .claude/pipeline-state. Delete the key " + $v3doc)
+      + err(has("runtimeData"); "paths.runtimeData was removed — close-out no longer keeps a worktree for ignored data: it removes the worktree with its ignored files. Delete the key " + $v3doc)
       + err(((keys) - ["plansDir","pipelineStateDir","runtimeData"]) != []; "paths: unknown keys")
       + err((.plansDir != null) and ((.plansDir | type) != "string"); "paths.plansDir: must be string")
-      + err((.runtimeData != null) and ((.runtimeData | type) != "array"); "paths.runtimeData: must be array")
-      + ((.runtimeData // []) | if type == "array" then (map(select((type) != "string")) | if length > 0 then ["paths.runtimeData: every entry must be a string"] else [] end) else [] end)
-    ))
-  + (.run | group("run";
-      err(((keys) - ["maxRounds","checksRedMax","buildTimeoutSeconds","reviewTimeoutSeconds","laneTimeoutSeconds","costCeilingUsd"]) != []; "run: unknown keys")
-      + err((.maxRounds? != null) and (((.maxRounds | type) != "number") or (.maxRounds != (.maxRounds | floor)) or (.maxRounds < 1)); "run.maxRounds: must be an integer >= 1")
-      + err((.checksRedMax? != null) and (((.checksRedMax | type) != "number") or (.checksRedMax != (.checksRedMax | floor)) or (.checksRedMax < 1)); "run.checksRedMax: must be an integer >= 1")
-      + err((.buildTimeoutSeconds? != null) and (((.buildTimeoutSeconds | type) != "number") or (.buildTimeoutSeconds != (.buildTimeoutSeconds | floor)) or (.buildTimeoutSeconds < 60)); "run.buildTimeoutSeconds: must be an integer >= 60")
-      + err((.reviewTimeoutSeconds? != null) and (((.reviewTimeoutSeconds | type) != "number") or (.reviewTimeoutSeconds != (.reviewTimeoutSeconds | floor)) or (.reviewTimeoutSeconds < 60)); "run.reviewTimeoutSeconds: must be an integer >= 60")
-      + err((.laneTimeoutSeconds? != null) and (((.laneTimeoutSeconds | type) != "number") or (.laneTimeoutSeconds != (.laneTimeoutSeconds | floor)) or (.laneTimeoutSeconds < 60)); "run.laneTimeoutSeconds: must be an integer >= 60")
-      + err((.costCeilingUsd? != null) and (((.costCeilingUsd | type) != "number") or (.costCeilingUsd <= 0)); "run.costCeilingUsd: must be a number > 0")
     ))
   + (.design | group("design";
       err(((keys) - ["provider","liveRender"]) != []; "design: unknown keys")
@@ -372,22 +369,20 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
   | .[]
 ' "$CONFIG")
 
-# The per-engineer override beside the config (run.sh C6a): it may set tracker.branchPrefix and the
-# bot's GitHub App keys, and nothing else, and it stays out of git. run.sh refuses the
-# same three shapes; linting them here surfaces them in doctor and onboard before a run trips on them.
-# The app keys are checked by name only, any value type, as the committed block is. Every leaf counts,
-# false and null included: paths(scalars) skips those, so a local `"enabled": false` went unnamed.
+# The per-engineer override beside the config (run.sh C6a): it may set tracker.branchPrefix and nothing
+# else, and it stays out of git. run.sh refuses the same shapes, except a removed tracker.bot block, which it
+# ignores; linting them here surfaces them in doctor and onboard before a run trips on them. Every leaf counts,
+# false and null included: paths(scalars) skips those.
 LOCAL="${CONFIG%.json}.local.json"
 LOCAL_ERRORS=""
 if [[ -f "$LOCAL" ]]; then
-  LOCAL_ERRORS=$(jq -r '
+  LOCAL_ERRORS=$(jq -r --arg botRemoved "$BOT_REMOVED" '
     if type != "object" then "not a JSON object"
     else
+      (if (.tracker | type) == "object" and (.tracker | has("bot")) then $botRemoved else empty end),
       (paths(type | IN("object","array") | not) | map(tostring)
-        | select(. != ["tracker","branchPrefix"])
-        | select(.[0:3] != ["tracker","bot","app"] or length < 4
-            or (.[3] | IN("clientId","appName","privateKeyFilename","installationId") | not))
-        | "\(join(".")): the per-engineer file may set tracker.branchPrefix and tracker.bot.app.{clientId,appName,privateKeyFilename,installationId} only; team settings belong in the committed config"),
+        | select(. != ["tracker","branchPrefix"] and .[0:2] != ["tracker","bot"])
+        | "\(join(".")): the per-engineer file may set tracker.branchPrefix only; team settings belong in the committed config"),
       ((try .tracker.branchPrefix catch null) as $bp
         | if $bp != null and ((($bp | type) != "string") or $bp == "") then "tracker.branchPrefix: must be a non-empty string" else empty end)
     end' "$LOCAL" 2>/dev/null) || LOCAL_ERRORS="not valid JSON"

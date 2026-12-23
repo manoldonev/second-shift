@@ -74,9 +74,5 @@ lane once per repo, and the split happens at intake: one ticket per target repo.
 }
 ```
 
-`tracker.bot` is **optional here, not forbidden**. JIRA repos don’t claim through a bot —
-there is no queue race, and the scheduler's claim writes nothing to the tracker either way. But
-the bot's other job is write identity on the **code host**, and source control is GitHub under
-this adapter too: the build's commits, the review's verdict comment and the run block on the PR
-are all GitHub writes that happen on every run. Configure a bot and they carry its identity;
-omit it and they land as the operator.
+Source control is GitHub under this adapter too: the build's commits, the review's verdict comment
+and the run block on the PR are GitHub writes, and they land as the operator.

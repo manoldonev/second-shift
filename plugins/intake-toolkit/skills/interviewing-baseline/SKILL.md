@@ -77,7 +77,7 @@ The ledger records every decision an interview makes, and who made it. It is a m
   Give every option that was shown, each with its letter, and name the chosen option by its letter. On a row whose options add a unit of mechanism, the bullet labels the "No new mechanism" option and says what it loses. When that path was not shown as an option, one unlettered clause follows the lettered options: `No new mechanism: in the question text — loses <x>` or `No new mechanism: none found — search <cmd>`. A fact row gets no bullet. The list does not bind the build: only the rows do.
 
   From receipt v6 the lint enforces the list. Every `intent` row with provenance `user-answered` or `user-delegated` needs a `- D-n:` bullet at the start of a line, inside the Decision Ledger section. The row's first bullet names at least two lettered options. Only a lowercase `(a)`, `(b)` marker counts as an option. Two other forms pass. A user's answer to a fact question is `- D-n: fact question — <answer>`. A confirmed single option has one lettered option and the words `only viable option`. A `ticket-sourced` row needs no bullet, because the comment it cites shows the options.
-- **Precedence when sources disagree:** a row hydrated from a pre-flight `.claude/pipeline-state/{issue}-ledger.md` wins over a ticket comment covering the same decision. Two comments that conflict, or one that is ambiguous, resolve to `deferred` naming the conflict in the Resolution cell — never to a `ticket-sourced` row that picks a side. The issue's own text ranks above its parent ticket's text. Where they conflict, recommend the issue's text and ask the operator, quoting the parent's sentence; never settle it with a `ticket-sourced` row.
+- **Precedence when sources disagree:** Two comments that conflict, or one that is ambiguous, resolve to `deferred` naming the conflict in the Resolution cell — never to a `ticket-sourced` row that picks a side. The issue's own text ranks above its parent ticket's text. Where they conflict, recommend the issue's text and ask the operator, quoting the parent's sentence; never settle it with a `ticket-sourced` row.
 - **Explicit empty form** for trivial work — the section must still exist, containing exactly this line instead of a table:
 
   ```
@@ -172,9 +172,10 @@ block for each such region. State the default, who chose it, and the cost to rev
 `open`-kind ledger row cites the `OR-n` it falls under; a citation the section does not declare
 is worse than none, because it reads as an owned gap everywhere downstream.
 
-Zero open regions is legal to the lint and a **finding** to `spec-reviewer` on non-trivial
-scope — over-claimed completeness is a judgment about scope size, not something a script can
-decide.
+Zero open regions is legal to the lint: over-claimed completeness is a judgment about scope size,
+not something a script can decide. The Receipt stage's `implementability-probe` is what catches it,
+and it runs only when the ticket has an AC block. The probe reports each point where an implementer
+would have to guess, and each becomes a question, a row or a declared `OR-n`.
 
 Explicit empty form, for genuinely trivial scope:
 
@@ -182,9 +183,10 @@ Explicit empty form, for genuinely trivial scope:
 No open regions. Every decision in scope is settled.
 ```
 
-**Put an `OR-n` on every region**, with its disposition token in the row. The scheduler does not
-read this section; the build and review sessions do, from the record, and a region with no id or
-a disposition stated in prose ("default **no**, flagged") is one neither can cite.
+**Put an `OR-n` on every region**, with its disposition token in the row. The scheduler
+reads the rows marked `pause-and-ask`, to put them in the build prompt and in the report of a
+paused run. The build and review sessions read the whole section from the record, and a region with
+no id or a disposition stated in prose ("default **no**, flagged") is one neither can cite.
 
 ### The Surface Inventory
 
@@ -485,7 +487,7 @@ A receipt names its version once, on a line of its own before its first `##` hea
 ```
 # Decision record — #1039 <title>
 
-Receipt: v6
+Receipt: v7
 
 ## Summary
 ```
@@ -506,6 +508,7 @@ version instead of failing every receipt written before it:
 | Test intent | v4 |
 | Fan-out (v5 form) | v5 |
 | Options weighed | v6 |
+| Exemption rows | v7 |
 <!-- LOCKSTEP-END receipt-versions -->
 
 The lint (`ledger-lint.sh`) holds the same table and is what enforces it.
@@ -558,9 +561,9 @@ ACs: AC-1 AC-2 AC-3 AC-8
 
 AC-1: a second import of one document answers 409 and writes no row
 AC-2: an upload above 50 MB is refused before the worker runs
-AC-3: exempt — the README's import section is prose; no test can prove it
-AC-4: holds — an import under 50 MB still lands in one row
-AC-5: unchecked — the black-box API tier needs the running app and live upstreams
+AC-3: exempt — the README's import section is prose; no test can prove it (D-n)
+AC-4: holds — an import under 50 MB still lands in one row (D-n)
+AC-5: unchecked — the black-box API tier needs the running app and live upstreams (D-n)
 AC-8: run.sh's checks phase runs the coverage check (a run-selftest case)
 ```
 
@@ -575,9 +578,24 @@ AC-8: run.sh's checks phase runs the coverage check (a run-selftest case)
   without the change, so the scheduler keeps its files off the fails-without-the-change check and
   the checks at the head prove it); or
   `unchecked — <tier and reason>` (its test sits on a tier the scheduler cannot run, such as a
-  black-box API suite that needs the running app: its files are noted, not run). An exempt,
-  holds or unchecked line is the operator's answer to a question, recorded as a `user-answered`
-  row; a holds or unchecked AC must still be tagged on a test task.
+  black-box API suite that needs the running app: its files are noted, not run). A
+  holds or unchecked AC must still be tagged on a test task.
+- **An exempt, holds or unchecked line rests on the operator's decision.** The line cites the `D-n`
+  row of Kind `intent` that records it: `user-answered`, `user-delegated`, or `ticket-sourced` when
+  the operator answered in a ticket comment. From v7 the lint refuses a line that cites no such row,
+  or that gives only the citation.
+  An intake that can ask puts each one to the operator as a question.
+- **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
+  operator to answer. It may exempt a criterion that is only docs or instruction text. It records a
+  `user-delegated` row and lists the exemption in its report. It never writes an exempt, holds or
+  unchecked line about behavior. When a criterion would need one, its line states the behavior, a
+  `deferred` row under a `pause-and-ask` region holds the question, and the report names the question.
+  The operator must settle that question in the receipt before the launch: the row becomes
+  `user-answered` with Kind `intent`, the region goes, and the criterion's line takes the form that
+  the answer gives. After the launch it is too late, because the scheduler reads each line's form
+  from the record's first commit.
+- **The lint cannot tell wording from behavior.** The intake session judges each line, and the
+  implementability probe checks it cold.
 
 `ledger-lint.sh --receipt` is offline: an id dropped from `ACs:` is invisible to it. The scheduler reads the
 section from the record's first commit and runs `plan-coverage.sh` (dev-pipeline) on the build's
@@ -587,10 +605,10 @@ a `D-n` row that is new or changed since the first commit with `user-answered` o
 provenance, which is a recorded departure and counts. Where the config maps test runners
 (`commands.<id>.testRunners`), it then applies the head's tagged test files onto the record
 commit's tree and runs them: every named test of a behavior AC must fail there. Under a runner
-whose format reports per test (`cases`, `vitest-json`, `jest-json`), the plan names each test as
+whose format reports per test (`cases`, `vitest-json`, `jest-json`, `junit-xml`), the plan names each test as
 `file::case`, and the scheduler judges that test, not its file; under the `exit` format the file is
 the unit. So a Test intent line states the behavior one named test proves, not what a whole file
-does. The holds and unchecked forms are additive inside v4: no receipt version names them.
+does.
 
 ### Departures
 

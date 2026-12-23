@@ -55,11 +55,14 @@ fixture rj; printf 'build-pr\nreview-approve-dirty\n' > "$FAKE_CLAUDE_PLAN"; run
 toc="$(tar -tf "$(SD)/quarantine-closeout.tar" 2>&1)"
 [ "$RC" -eq 0 ] && [ ! -d "$d/wt/42" ] && grep -qx review-scratch.txt <<<"$toc" && ok "[E20] exit 0, the file is in quarantine-closeout.tar and the worktree is removed" || bad "[E20] rc=$RC, worktree $([ -d "$d/wt/42" ] && echo kept || echo gone), archive: $(tr '\n' ' ' <<<"$toc")"
 
-# E20-rd: gitignored runtime data under a declared paths.runtimeData keeps the worktree — `worktree remove` would delete it — and the run still ends approved
-FIXTURE_CONFIG="$RTCFG" fixture rt1; printf 'build-pr\nreview-approve-runtime\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] runtime data under a declared path at close-out"
-[ "$RC" -eq 0 ] && [ -f "$d/wt/42/.claude/storage/upload-1.bin" ] && printf '%s\n' "$OUT" | grep -q "worktree $d/wt/42 left in place: runtime data under .claude/storage;" && ok "[E20-rd] exit 0, worktree and its data kept, the blocking path printed" || bad "[E20-rd] rc=$RC, data $([ -f "$d/wt/42/.claude/storage/upload-1.bin" ] && echo kept || echo gone): $(printf '%s\n' "$OUT" | grep 'worktree ' | tail -n 1)"
-FIXTURE_CONFIG="$RTCFG" fixture rt2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] declared runtime paths that hold nothing"
-[ ! -d "$d/wt/42" ] && ok "[E20-rd] an empty declared path does not block removal" || bad "[E20-rd] worktree kept with nothing under the declared paths"
+# E20-rd: an old config that still names paths.runtimeData changes nothing at close-out: ignored files go with the worktree,
+# and an untracked file under a named path is archived like any other
+OLD_RT='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans","runtimeData":[".claude/storage","review-scratch.txt"]}}'
+FIXTURE_CONFIG="$OLD_RT" fixture rt1; printf 'build-pr\nreview-approve-runtime\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] ignored data under a path the old config names"
+[ "$RC" -eq 0 ] && [ ! -d "$d/wt/42" ] && ! grep -qE 'runtimeData|runtime data|left in place' <<<"$OUT" && ok "[E20-rd] exit 0, the worktree is removed and the run says nothing about the key" || bad "[E20-rd] rc=$RC, worktree $([ -d "$d/wt/42" ] && echo kept || echo gone): $(grep 'worktree ' <<<"$OUT" | tail -n 1)"
+FIXTURE_CONFIG="$OLD_RT" fixture rt4; printf 'build-pr\nreview-approve-dirty\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] an untracked file under a path the old config names"
+toc="$(tar -tf "$(SD)/quarantine-closeout.tar" 2>&1)"
+[ ! -d "$d/wt/42" ] && grep -qx review-scratch.txt <<<"$toc" && ok "[E20-rd] the file is archived and the worktree is removed" || bad "[E20-rd] worktree $([ -d "$d/wt/42" ] && echo kept || echo gone), archive: $(tr '\n' ' ' <<<"$toc")"
 fixture rt3; printf 'build-pr\nreview-approve-runtime\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] no paths.runtimeData declared"
 [ ! -d "$d/wt/42" ] && ok "[E20-rd] key absent: close-out removes as before" || bad "[E20-rd] key absent but the worktree was kept"
 
@@ -143,13 +146,11 @@ grep -qF "A \`user-answered\` or \`ticket-sourced\` row can say where or to what
   && ! grep -q 'LOCKSTEP-' "$FAKE_GH/prompt-2.txt" \
   && ok "[row-reach] the review prompt checks a where-the-rule-applies row against every caller" || bad "[row-reach] the reach clause is missing from the review prompt"
 
-# B10: a verdict binds only from a Bot or the account the scheduler writes with — on a public repo anyone can
+# B10: a verdict binds only from the account the scheduler writes with — on a public repo anyone can
 # comment, and a needs-work body is pasted into the next BUILD prompt. The fake gh posts the verdict as FAKE_VERDICT_AUTHOR
 fixture rauth; printf 'build-pr\nreview-approve\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_VERDICT_AUTHOR=stranger run_case "$d"
 expect review-unbound "[B10] a verdict posted by a stranger's account"
 [ ! -f "$FAKE_GH/prompt-4.txt" ] && ok "[B10] no BUILD spawned on a stranger's verdict" || bad "[B10] a stranger's verdict drove another round"
-fixture rauthb; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_VERDICT_AUTHOR='second-shift-bot[bot]' FAKE_VERDICT_AUTHOR_TYPE=Bot run_case "$d"
-expect approved "[B10] a verdict posted by a Bot account"
 
 # H13: a review that could not render stops the run as env-not-ready; it does not spend a round
 fixture rru; printf 'build-pr\nreview-render-unavailable\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
@@ -252,10 +253,20 @@ grep -q '^### Existing test or snapshot expectations changed' "$(SD)/review-1.1.
 
 # I10: the detectors are stack-neutral, and a when-skipped lane is named even when another lane ran
 FIXTURE_FILES="tests/test_x.py src/__tests__/b.js pyproject.toml" FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"extraLanes":[{"name":"unit","when":["src/**"],"commands":["true"]},{"name":"docs-lint","when":["docs/**"],"commands":["true"]}]}}}' fixture rp2 ""
-printf 'build-polyglot\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] polyglot run"
+jvm="pom.xml build.gradle settings.gradle.kts gradle.properties gradle/libs.versions.toml .mvn/maven.config gradle/wrapper/gradle-wrapper.properties checkstyle.xml config/checkstyle/suppressions.xml
+  backend/pom.xml backend/build.gradle.kts backend/settings.gradle backend/gradle.properties backend/gradle/libs.versions.toml backend/.mvn/wrapper/maven-wrapper.properties backend/gradle/wrapper/gradle-wrapper.properties backend/checkstyle-main.xml backend/config/checkstyle/header.txt"
+near="pom.xml.bak mypom.xml build.gradle.old mybuild.gradle my.mvn/maven.config mygradle/wrapper/a.properties myconfig/checkstyle/a.txt checkstyle/notes.xml"
+ignores=$'@Ignore\n  @Ignore("reason")\n  @Ignore @Test'
+java="$ignores"$'\nimport org.junit.Ignore;\n@org.junit.Ignore\n@IgnoreX\n@IgnoreIf({ true })\n@JsonIgnore\n@IgnoreExtraProperties'
+printf 'build-polyglot\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_ADD="$jvm $near" FAKE_JAVA="$java" run_case "$d"; expect approved "[I10] polyglot run"
 s="$(rsec 'Deleted or renamed test files')"; grep -qE '^D[[:space:]]+tests/test_x\.py$' <<<"$s" && grep -qE '^D[[:space:]]+src/__tests__/b\.js$' <<<"$s" && ok "[I10] a top-level tests/ and a __tests__/ deletion are listed" || bad "[I10] deleted section: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Added skips')"; grep -q '@pytest.mark.skip' <<<"$s" && grep -q 't.Skip("later")' <<<"$s" && ok "[I10] a pytest skip and a Go t.Skip( are listed" || bad "[I10] skips section: $(tr '\n' '|' <<<"$s")"
+[ "$(sed -n '/Ignore/s/^[0-9]*:+//p' <<<"$s")" = "$ignores" ] && ok "[I10] @Ignore is listed with and without a reason; a longer annotation, the import and the qualified name are not" || bad "[I10] @Ignore lines: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'CI or check configuration edited')"; grep -qx 'pyproject.toml' <<<"$s" && grep -qx 'eslint.config.mjs' <<<"$s" && ! grep -q 'test_y.py' <<<"$s" && ok "[I10] the pyproject.toml coverage edit and eslint.config.mjs are listed" || bad "[I10] config section: $(tr '\n' '|' <<<"$s")"
+# shellcheck disable=SC2086 # one path per word
+want="$(printf '%s\n' $jvm | LC_ALL=C sort)"
+[ "$(grep -vxE 'pyproject\.toml|eslint\.config\.mjs' <<<"$s" | LC_ALL=C sort)" = "$want" ] && [ "$(git -C "$d/origin.git" ls-tree -r --name-only second-shift/42 | grep -cx 'pom.xml.bak')" -eq 1 ] \
+  && ok "[I10] each JVM build file is listed at the root and in a module; a name that only contains one is not" || bad "[I10] JVM files: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Configured lanes not run')"; [ "$s" = "docs-lint" ] && grep -q 'ok: true' "$(SD)/checks-1.1.log" && ok "[I10] the when-skipped lane is named while the matched one ran" || bad "[I10] lanes section: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Deleted or renamed paths still named at the head')"; [ "$s" = "(none)" ] && ok "[I10] deleted paths that no file names say (none)" || bad "[I10] deleted paths: $(tr '\n' '|' <<<"$s")"
 
@@ -275,6 +286,13 @@ s="$(rsec 'CI or check configuration edited')"; [ "$s" = ".github/workflows/$caf
 s="$(rsec 'Configured lanes not run')"; [ "$s" = "(none)" ] && grep -qx 'ok: true cafe' "$(SD)/checks-1.1.log" && ok "[I10] a when-glob naming the non-ASCII path runs its lane" || bad "[I10] lanes section: $(tr '\n' '|' <<<"$s"); log: $(tr '\n' '|' < "$(SD)/checks-1.1.log")"
 want="$(printf 'lib/%s.sh\n  paths.txt:1:run: lib/%s.sh\nlib/say"hi".sh\n  paths.txt:3:run: lib/say"hi".sh\nsrc/old dir/y.spec.ts\n  paths.txt:2:see src/old dir/y.spec.ts' "$cafe" "$cafe")"
 s="$(rsec 'Deleted or renamed paths still named at the head')"; [ "$s" = "$want" ] && ok "[I10] a deleted path that is non-ASCII, holds a quote or holds a space is grepped and listed as written" || bad "[I10] deleted paths: $(tr '\n' '|' <<<"$s")"
+
+# I10: a path with glob characters names its own file only, also when it matches another edited test as a pattern
+fixture rp5; for f in 'app/[id]' app/i; do mkdir -p "$d/main/$f" "$FAKE_GH/tree-1/$f"; printf 'expect("%s").toBe(1)\nkeep\n' "$f" > "$d/main/$f/page.test.ts"; echo keep > "$FAKE_GH/tree-1/$f/page.test.ts"; done
+git -C "$d/main" add -A; git -C "$d/main" commit -qm "a dynamic route"; git -C "$d/main" push -q origin main 2>/dev/null
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] run"
+want="$(printf '%s/page.test.ts\n  -expect("%s").toBe(1)\n' 'app/[id]' 'app/[id]' app/i app/i)"
+s="$(rsec 'Existing test or snapshot expectations changed')"; [ "$s" = "$want" ] && ok "[I10] app/[id]/page.test.ts lists its own removed lines, not those of app/i/page.test.ts" || bad "[I10] glob path section: $(tr '\n' '|' <<<"$s")"
 
 # I10: each path the PR deletes or renames away is grepped at the head in full, with a path boundary on both sides,
 # outside the plans dir; only pass 2 is given the hits

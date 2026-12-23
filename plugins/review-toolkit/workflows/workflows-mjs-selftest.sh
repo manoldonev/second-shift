@@ -42,10 +42,8 @@ run_mjs() {
 echo "[workflows-mjs-selftest]"
 run_mjs null-reviewer-selftest.mjs
 # runtime-shim-selftest.mjs executes the PRODUCTION .mjs bodies (meta-stripped, injected
-# fakes) instead of hand-maintained copies of them — the structural replacement for the
-# mirror-harness technique the suite above used to rely on (#214). It also carries the
-# meta literal-purity lint over every sibling workflow (relocated from the retired
-# design-sync-selftest.mjs Case I, #574).
+# fakes) instead of hand-maintained copies of them. It also carries the
+# meta literal-purity lint over every sibling workflow.
 run_mjs runtime-shim-selftest.mjs
 
 echo "[workflows-mjs-selftest] $([[ $FAILS -eq 0 ]] && echo 'all green' || echo "$FAILS FAILURE(S)")"

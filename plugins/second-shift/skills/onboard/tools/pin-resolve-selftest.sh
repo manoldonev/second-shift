@@ -44,7 +44,11 @@ OUT2="$("$TOOL" acme/second-shift dev-pipeline 2>/dev/null)"
 expect "$OUT2" '.ref' v2.0.1 "tag fallback picks highest semver"
 expect "$OUT2" '.refSource' tag-fallback "refSource=tag-fallback"
 
+cp "$TMP/bin/gh" "$TMP/other-gh"
 write_gh no-tags
+OUT3="$(PIN_RESOLVE_GH="$TMP/other-gh" "$TOOL" acme/second-shift dev-pipeline 2>/dev/null || true)"
+expect "$OUT3" '.ref + " " + .plugins."dev-pipeline"' "v2.0.1 2.1.0" "PIN_RESOLVE_GH replaces the gh on PATH for every read"
+
 if "$TOOL" acme/second-shift dev-pipeline >/dev/null 2>&1; then rc=0; else rc=$?; fi
 check "no tags at all exits 1" "$([[ "$rc" -eq 1 ]] && echo 0 || echo 1)"
 

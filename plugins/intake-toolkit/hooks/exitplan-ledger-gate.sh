@@ -18,12 +18,12 @@
 #   2. tool_input.planFilePath, the injected path of that plan file
 #   3. fallback: files in Claude Code's plans directory (the plansDirectory
 #      setting, relative to the project root; unset, or resolving outside the
-#      project root, ~/.claude/plans) with a timestamp newer than the session
-#      transcript's creation. Prefers birth time (`find -newermB`, BSD); GNU find has no
-#      -newermB, so the hook probes once and falls back to mtime (`-newer`) —
-#      a weaker signal, but a working tier instead of a permanently vacuous
-#      one. Exactly one candidate → lint it; zero → warn-and-allow;
-#      multiple → ambiguous, warn-and-allow. A scan that ERRORS is distinct
+#      project root, ~/.claude/plans) that were modified after the session
+#      transcript was created. This needs `find -newermB`, which macOS has and
+#      GNU find on Linux does not. Without it the tier is unavailable: the hook
+#      lints no file and warns-and-allows. With it, exactly one candidate →
+#      lint it; zero → warn-and-allow; multiple → ambiguous,
+#      warn-and-allow. Under either find, a scan that ERRORS is distinct
 #      from a scan that finds zero candidates: it fails CLOSED (block),
 #      because treating a broken scan as "found nothing" hides the
 #      break. Never lint a stale file silently: a single old plan with an
@@ -137,10 +137,13 @@ PLANS_DIR="$(resolve_plans_dir)"
 
 # Probe once: does this platform's find support birth-time comparison? GNU find
 # rejects -newermB outright, so a self-referential probe (a dir compared to itself)
-# is enough to detect it without touching real candidates.
-NEWER_FLAG=-newermB
-if ! find "$PLANS_DIR" -maxdepth 0 -newermB "$PLANS_DIR" >/dev/null 2>&1; then
-  NEWER_FLAG=-newer
+# is enough to detect it without touching real candidates. A broken find fails the
+# probe too, so the scan still runs without -newermB to tell the two apart.
+SCAN=("$PLANS_DIR" -maxdepth 1 -type f -name '*.md')
+HAS_NEWERMB=0
+if find "$PLANS_DIR" -maxdepth 0 -newermB "$PLANS_DIR" >/dev/null 2>&1; then
+  HAS_NEWERMB=1
+  SCAN+=(-newermB "$TRANSCRIPT")
 fi
 
 # A plain redirect, not `< <(find ...)`: with process substitution, `$?` after the
@@ -148,7 +151,7 @@ fi
 # closed on every scan, including successful ones.
 FIND_OUT="$(mktemp "${TMPDIR:-/tmp}/ledger-gate-find-out.XXXXXX")"
 FIND_ERR="$(mktemp "${TMPDIR:-/tmp}/ledger-gate-find-err.XXXXXX")"
-find "$PLANS_DIR" -maxdepth 1 -type f -name '*.md' "$NEWER_FLAG" "$TRANSCRIPT" >"$FIND_OUT" 2>"$FIND_ERR"
+find "${SCAN[@]}" >"$FIND_OUT" 2>"$FIND_ERR"
 FIND_RC=$?
 CANDIDATES=()
 while IFS= read -r f; do
@@ -158,8 +161,10 @@ FIND_STDERR="$(cat "$FIND_ERR" 2>/dev/null)"
 rm -f "$FIND_OUT" "$FIND_ERR"
 
 if (( FIND_RC != 0 )); then
-  block_scan_error "tier-3 candidate scan failed (find exit $FIND_RC, flag $NEWER_FLAG): ${FIND_STDERR:-no stderr}"
+  block_scan_error "tier-3 candidate scan failed (find exit $FIND_RC): ${FIND_STDERR:-no stderr}"
 fi
+
+(( HAS_NEWERMB )) || allow_warn "this find has no -newermB, so the plan cannot be tied to this session"
 
 if (( ${#CANDIDATES[@]} == 1 )); then
   run_lint "${CANDIDATES[0]}" "session-fresh plan ${CANDIDATES[0]}"

@@ -11,7 +11,7 @@
 # `Joined review:` line; the machine line posts last with no path or line in its f rows and no @-mention backticks, and is
 # left out, with a line saying so, above 60,000 bytes or inside an open code fence; [blind], [lane+blind] and [blind: blocker] are dropped and [Scope completeness] posts as [Completeness]; the
 # report file is left as it was; @-mentions outside code are backticked; a sha that is a PR commit but not the head
-# posts with a moved-on line, one outside the PR posts nothing; a failed create is reported once, never through gh-bot.sh; the head posts without
+# posts with a moved-on line, one outside the PR posts nothing; a failed create is reported once; the head posts without
 # the capped commit list; --check runs the same refusals and the moved-on line and writes nothing.
 # An existing pending review is added to, never submitted or deleted: the inline findings as new comments, a review-lead
 # body below its unchanged text, and a manual review's report as comments alone; a finding whose comment is refused, or
@@ -93,8 +93,7 @@ case "$1 $2" in
   *) echo "fake gh: unhandled $*" >&2; exit 1 ;;
 esac
 EOF
-printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$FAKE_GH/bot-calls"; exit 0' > "$T/bin/gh-bot.sh"
-chmod +x "$T/bin/gh" "$T/bin/gh-bot.sh"
+chmod +x "$T/bin/gh"
 
 G="$T/repo"
 git init -q "$G"; git -C "$G" config user.email selftest@example.invalid; git -C "$G" config user.name selftest
@@ -387,10 +386,10 @@ check "$T/frame-off.md" --crops "$C"; r2=$?
   || bad "(p46) rc=$r1 $r2 some=$(cat "$S/some.txt") none=$(cat "$S/out") err=$(cat "$S/err")"
 
 setup fail "$H1" "$BASE" "$H1"; echo 'gh: Validation Failed (HTTP 422)' > "$S/create-fail"
-GH="$T/bin/gh-bot.sh" run "$T/joined.md"; rc=$?
-[ "$rc" -ne 0 ] && [ "$(creates)" = 1 ] && grep -qF 'gh: Validation Failed (HTTP 422)' "$S/err" && [ ! -e "$S/bot-calls" ] \
-  && ok "(p9) a failed create prints gh's error, exits non-zero, is not retried and never goes through gh-bot.sh" \
-  || bad "(p9) rc=$rc creates=$(creates) err=$(cat "$S/err") bot=$(cat "$S/bot-calls" 2>/dev/null)"
+run "$T/joined.md"; rc=$?
+[ "$rc" -ne 0 ] && [ "$(creates)" = 1 ] && grep -qF 'gh: Validation Failed (HTTP 422)' "$S/err" \
+  && ok "(p9) a failed create prints gh's error, exits non-zero and is not retried" \
+  || bad "(p9) rc=$rc creates=$(creates) err=$(cat "$S/err")"
 
 setup nojoin "$H1" "$BASE" "$H1"; run "$T/lead.md"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(creates)" = 1 ] && [ "$(body | sed -n 1p)" = 'Reviewed by second-shift review-lead (v9).' ] \

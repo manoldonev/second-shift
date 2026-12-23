@@ -40,12 +40,14 @@ review.
    The filter is not a read of the build's account. Read no other part of the body before step 8.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
    sha, and you name it.
+   Then run `git fetch origin <base>`, where `<base>` is the PR's base branch. The two reviews below
+   and step 4 read `origin/<base>`. With an old one, step 4 can take the merge of an earlier run's
+   record for this branch's own commit. When the fetch fails, `## Notes` says so and why.
 
-   **Find the last reviewed head.** Use the `gh` that step 8 posts through: the path that
-   `gh-bot.sh --path` prints when its `--status` is `ok`, and plain `gh` otherwise.
+   **Find the last reviewed head.**
 
    ```bash
-   GH=<that gh> GH_READ=gh bash <this skill's base directory>/../../tools/changed-lines.sh -C "$(git rev-parse --show-toplevel)" <pr> <headRefOid> <your scratch dir>/changed-lines.txt
+   bash <this skill's base directory>/../../tools/changed-lines.sh -C "$(git rev-parse --show-toplevel)" <pr> <headRefOid> <your scratch dir>/changed-lines.txt
    ```
 
    ([the script](../../tools/changed-lines.sh)). Exit 0 prints `reviewed: <sha>`: the PR already
@@ -103,6 +105,10 @@ review.
 
    Read `.claude/second-shift/review-context.md` at the head when it exists. It is the repo's
    context for this review. Dispatch no reviewer, except the one design-fidelity reviewer of step 7.
+
+   <!-- LOCKSTEP-BEGIN review-claim-expiry -->
+   A claim in a fenced `second-shift-claims` block of `review-context.md` counts only while it is in date. When today is past its `reverify-by` date, or it has no date in the form YYYY-MM-DD, treat the claim as absent: do not lower or drop a finding because of it.
+   <!-- LOCKSTEP-END review-claim-expiry -->
 4. **Pass 2: judge the findings, then read the record at its first commit and at the head.**
    Start it only on the pass-1 and plain findings of step 3. The diff is `origin/<base>...HEAD`, where `<base>` is the PR's base branch.
 
@@ -118,8 +124,13 @@ review.
    Write one compact line that lists each dependency or sibling that could not be read, and why: `Not read: <dependency or repo> (<why>); <next> (<why>).` It goes in `## Notes`, or as one line in the report when the review fans out. It is not a finding and does not change the verdict. Keep it although it changed no finding. It is a bare line, not a `###` topic, and it counts toward the word limit of `## Notes`.
    <!-- LOCKSTEP-END review-dependency-read -->
 
-   The first commit is the commit that
-   added the record: `FIRST=$(git --no-replace-objects log --format=%H --diff-filter=A -- <record> | tail -n 1)`. Read
+   The first commit is the oldest commit of the branch that adds or edits the record and that the
+   base does not have: `FIRST=$(git --no-replace-objects log --format=%H --diff-filter=AM origin/<base>..HEAD -- <record> | tail -n 1)`.
+   An earlier run of the ticket can have merged a record at the same path, and that one is not this PR's.
+   A branch can also go on after its own earlier PR was merged. Then the range holds no commit with the subject
+   `docs: add the decision record`, and the first commit is the one that
+   `git --no-replace-objects log -1 --first-parent --no-merges --format=%H --diff-filter=AM --grep='^docs: add the decision record$' HEAD -- <record>`
+   prints. When it prints nothing, keep the commit from the range. Read
    `git --no-replace-objects show $FIRST:<record>`. It shows what was decided before the build started. Then read the
    file at the head. Write `git --no-replace-objects` in every command that reads `FIRST`, as
    the commands below do. A replace ref in the checkout changes what a commit's sha returns, and
@@ -137,21 +148,26 @@ review.
    The record's test intent can exempt an acceptance criterion from a test. Then the finding that
    the criterion has no test leaves `## Findings`, and `## Notes` gets one decided line that
    quotes the exemption.
-5. **Look at what the scheduler would have given you.** Read `git --no-replace-objects diff $FIRST..HEAD` and check
-   each item below. Each item is a question that the diff must answer, whatever the stack.
+5. **Look at what the scheduler would have given you.** Read `git --no-replace-objects diff origin/<base>...HEAD` and check
+   each item below. Do not use `$FIRST..HEAD` here: when the base was merged into the branch, it also holds what
+   other PRs changed on the base. Each item is a question that the diff must answer, whatever the stack.
    - Deleted or renamed test files. A top-level `tests/`, `__tests__/`, `test_*.py`,
      `conftest.py`, `_spec.` and `*-selftest.*` count too.
    - Added skips or forced-green lines: `.skip(`, `.only(`, `|| true`, pytest
-     `skip`/`skipif`/`xfail`, Go `t.Skip(`, JUnit `@Disabled`, Rust `#[ignore]`, and similar.
+     `skip`/`skipif`/`xfail`, Go `t.Skip(`, JUnit `@Disabled` and `@Ignore`, Rust `#[ignore]`,
+     and similar.
    - Edits to CI or check configuration. `pyproject.toml`, `pytest.ini`, `setup.cfg`,
-     `.coveragerc`, `Makefile` and a nested `package.json` count too.
+     `.coveragerc`, `Makefile` and a nested `package.json` count too. So do these JVM build files,
+     at the root or in a module: `pom.xml`, `build.gradle(.kts)`, `settings.gradle(.kts)`,
+     `gradle.properties`, `gradle/libs.versions.toml`, `checkstyle*.xml`, and anything under
+     `.mvn/`, `gradle/wrapper/` or `config/checkstyle/`.
    - Modified existing test or snapshot files (`__snapshots__/` or `.snap`), and their removed
      expectations. Trace each one to an acceptance criterion or a record row. An untraced one is
      a `[blocker]` that requires the citation.
    - Every `when`-scoped `extraLanes` entry that no changed file matched. That is a configured
      lane that did not run on this diff.
    - Every added, edited, deleted or renamed review-policy file. List them with
-     `git --no-replace-objects diff --name-status $FIRST..HEAD`, and check both sides of a rename. The review-policy
+     `git --no-replace-objects diff --name-status origin/<base>...HEAD`, and check both sides of a rename. The review-policy
      files are `.claude/second-shift.config.json`, anything under `.claude/second-shift/`, and
      what your own session loads from the working tree: `.claude/settings.json`,
      `.claude/settings.local.json`, `.mcp.json`, a `CLAUDE.md` or `CLAUDE.local.md` in any
@@ -161,7 +177,7 @@ review.
      Trace each one to an acceptance criterion or a record row. An untraced one is a `[blocker]`
      that requires the citation. The edit itself is never the blocker.
    - Every path that the PR's own diff deletes or renames away, still named at the head. This
-     item reads its own range, not `$FIRST..HEAD`. Run `git fetch origin <base>`, then list the
+     item leaves out the plans directory. Run `git fetch origin <base>`, then list the
      paths with `git --no-replace-objects -c core.quotePath=false diff --no-renames --diff-filter=D --name-only origin/<base>...HEAD -- . ':(exclude)<plansDir>'`.
      A rename's old path is listed as a deletion. For each path, run
      `git -c core.quotePath=false grep -n -I -F -e <path> HEAD -- . ':(exclude)<plansDir>'`.
@@ -196,11 +212,14 @@ review.
    under a runner of format `exit`, each named `file::case` under a reporting runner. Only
    the scheduler makes it. A lane run makes it before its review and reports it in the run block
    of the PR body. Do not run it: a session that runs tests in a worktree it controls does not
-   give that proof. A PR built through `/dev-pipeline:build` took the `--handoff` path. On that
-   path, the latest lane comment on the ticket is a `build-handoff` comment, and the body has no
-   `## second-shift run` block. Nothing ran the check there. Say so in `## Notes` as
-   `fails without the change: not run on the handoff path`. It is a line in `## Notes`, never a
-   finding.
+   give that proof. Test whether the body has the run block. The filter prints only `true` or
+   `false`:
+   `gh pr view <pr> --json body --jq '.body | test("(^|\n)## second-shift run\\b")'`.
+   On `false`, no result of the check exists. A PR built through `/dev-pipeline:build` has no run
+   block, under every tracker, and a lane run that was killed before its end leaves none either.
+   Write in `## Notes`:
+   `fails without the change: no result — the PR body has no run block, as on the handoff path`.
+   It is a line in `## Notes`, never a finding.
 6. **Check the rows that turn into findings.** No row gets a score. These rules read the record
    after the code review.
 
@@ -280,7 +299,7 @@ review.
    `git diff <sha> HEAD`. An empty file means that nothing changed. Then:
 
    <!-- LOCKSTEP-BEGIN review-later-round -->
-   In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the bot or the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
+   In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
    - Check each finding of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Raise again a finding that is neither fixed nor validly rebutted. It gates, on a changed or an unchanged line.
    - A finding that offered `accept the gap, or add <unit>`, in its `Fix:` line or in its text, is validly rebutted by a build reply that leaves that choice to the requester, with the choice in the PR body's `## Before you merge` section.
    - Do not raise again a finding that an earlier verdict accepted, unless the code it points at changed since that verdict. A verdict accepted a finding when it agreed with the build's rebuttal or turned the finding into a ticket edit.
@@ -294,8 +313,7 @@ review.
    - The join adds a blind finding that no dropped or decided line names only when its file:line is on a changed line, or when it names no file:line.
    <!-- LOCKSTEP-END review-later-round -->
 
-   **Post ONE PR comment.** Post it through [`gh-bot.sh`](../../tools/gh-bot.sh) when its
-   `--status` is `ok`, and through plain `gh` otherwise. Pass the body with `--body-file`. The body
+   **Post ONE PR comment** with `gh pr comment <pr> --body-file <body file>`. The body
    follows this grammar exactly. The review prompt of `run.sh` states the same grammar.
 
    Your `reviewed-by:` line is exactly `reviewed-by: second-shift review (v<release>)`. `<release>` is the content of `<this skill's base directory>/../../.claude-plugin/release`. When that file is absent, the line is `reviewed-by: second-shift review`.
@@ -389,23 +407,20 @@ review.
    The format matches the lane's own verdicts, but no scheduler reads this comment. A finished run
    has exited, and a re-launch builds before it reviews. The comment is for the human who decides
    the merge. Never edit it.
-   Whoever edits a posted verdict in place later re-checks it with `GH=<that gh> bash <this skill's base directory>/../../tools/post-review-status.sh --recheck <comment id> <pr> <sha> <record at the head> <record at FIRST> <the comment's URL>`, which posts the status the edited comment implies, or `error` when it breaks a rule.
+   Whoever edits a posted verdict in place later re-checks it with `bash <this skill's base directory>/../../tools/post-review-status.sh --recheck <comment id> <pr> <sha> <record at the head> <record at FIRST> <the comment's URL>`, which posts the status the edited comment implies, or `error` when it breaks a rule.
 
-   Then collapse the earlier verdicts and build replies of the PR as outdated. Use the same `gh`
-   that you posted through:
-   `GH=<that gh> bash <this skill's base directory>/../../tools/minimize-verdicts.sh <pr> <comment id>`
+   Then collapse the earlier verdicts and build replies of the PR as outdated:
+   `bash <this skill's base directory>/../../tools/minimize-verdicts.sh <pr> <comment id>`
    ([the script](../../tools/minimize-verdicts.sh)). The id is the number after `#issuecomment-`
    in the URL that your post printed. The script minimizes only lane-authored comments posted
    before yours whose first line is a `verdict:` line or exactly `build: reply`. It never
    minimizes a notice or a comment by anyone else. If it fails, say
-   so in your session output, not in a PR comment, and continue. Never retry it as yourself in
-   the place of the bot.
+   so in your session output, not in a PR comment, and continue.
 
    Then check `headRefOid` again. If it is no longer the sha on your `reviewed:` line, the head
    moved during your review. Post no status, and say so in a plain PR comment. Otherwise, post the
-   same verdict as a commit status on that sha. Use the same `gh` (the bot when `--status` is
-   `ok`). Never use a raw `gh api` call:
-   `GH=<that gh> bash <this skill's base directory>/../../tools/post-review-status.sh <pr> <sha> <body file> <record at the head> <record at FIRST> <your comment's URL>`
+   same verdict as a commit status on that sha. Never use a raw `gh api` call:
+   `bash <this skill's base directory>/../../tools/post-review-status.sh <pr> <sha> <body file> <record at the head> <record at FIRST> <your comment's URL>`
    ([the script](../../tools/post-review-status.sh)). The script runs the checker again on the
    body you posted. Under `second-shift/review` it posts `success` for approve and `failure` for
    needs-work. An approve with red plan coverage posts nothing. A consumer that requires
@@ -413,9 +428,7 @@ review.
    - Exit 1: the body breaks a rule, or the plan coverage of the approve is red. No status was
      posted. Say so in a plain PR comment that names the failed rules or the coverage lines that
      the script printed. Never put a `verdict:` line in that comment.
-   - Exit 3: the post failed. Say so in a plain PR comment. A 403 or 404 through the bot means
-     that its GitHub App does not have "Commit statuses: write". Never retry it as yourself in
-     the place of the bot.
+   - Exit 3: the post failed. Say so in a plain PR comment.
 
    Leave a draft PR a draft, approve included: the operator marks it ready for review.
 9. **Offer the frame findings as inline comments.** Do this last, after the verdict and its status.
@@ -484,7 +497,7 @@ review.
    bash "<the script that the search printed>" [--crops "<the folder that holds the crops>"] [--skip <ids>] --worktree "$(git rev-parse --show-toplevel)" <pr> <report file>
    ```
 
-   Never post it through `gh-bot.sh`, and never retry it. On a no, when the script fails, or when it
+   Never retry it. On a no, when the script fails, or when it
    says `nothing was added`, name the folder that holds the crops, if there is one. A no uploads
    nothing. Then stop.
 

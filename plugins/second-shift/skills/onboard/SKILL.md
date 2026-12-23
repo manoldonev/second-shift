@@ -67,12 +67,21 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   `topology.siblingCandidates` means a sibling checkout (e.g. the frontend of this backend) sits
   next door: say so on the review screen and offer its own onboard at Step 8. Every checkout
   carries its own config.
-- `stacks` lists each Maven or Gradle build detection found (`{kind, dir, buildTool}`), at the
-  root or in an immediate subdirectory; `packageManager` stays the JS one. Its commands are
-  already in `commands`, ahead of the root `package.json` scripts and joined with `&&`, and each
-  lane's provenance names every part, a test part left out and any integration task not drafted.
-  Show those provenance lines on the review screen. The grill's `T7.jvm-build.<key>` finding names
-  a JVM build that no drafted check runs.
+- `stacks` lists what detection found (`{kind, dir, buildTool, run}`): a `jvm` entry for each Maven or
+  Gradle build, at the root or in an immediate subdirectory, then a `js` entry for each
+  subdirectory `package.json` it read. `run` is the start of each command that reaches that stack
+  from the repo root; the grill builds the `testRunners` entries from it. A root `package.json` has
+  no entry; `packageManager` stays the JS one. The commands are already in `commands`, the JVM ones ahead of the `package.json`
+  scripts and joined with `&&`, and each lane's provenance names every part, a test part or script
+  left out, a yarn or pnpm version that a subdirectory pins, with what the `corepack` command needs or why the
+  pin is not used, and any integration task not
+  drafted. Show those provenance lines on the review screen. The grill's `T7.jvm-build.<key>`
+  finding names a JVM build that no drafted check runs.
+- A `js` entry with no `jvm` entry: say on the review screen that detection found no backend build,
+  and name the directories that the drafted checks cover. A Python or Go backend beside the frontend
+  is the human's to add.
+- `topology.source` names each subdirectory `package.json` that was not read, and why. Show it on
+  the review screen.
 - `git.baseBranch` is the remote default branch (`origin/HEAD`, falling back to `origin/main`, then
   `origin/master`), which the lane forks from and targets when the config sets no `baseBranch`.
   Detection cannot prove the repo integrates there: show it on the review screen, and when the
@@ -81,7 +90,7 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   existing `baseBranch` is kept, like every other existing value.
 
 ## Step 2 — Resolve the pin
-Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/pin-resolve.sh" manoldonev/second-shift dev-pipeline review-toolkit intake-toolkit audit-toolkit second-shift` — add `design-toolkit` if (and only if) the design question below is answered yes.
+Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/pin-resolve.sh" manoldonev/second-shift dev-pipeline review-toolkit intake-toolkit second-shift` — add `design-toolkit` if (and only if) the design question below is answered yes.
 `refSource == "tag-fallback"` → include one line in the review screen: "(pinned to tag
 <ref>; this marketplace has not cut a GitHub Release yet)". Resolution failure → ABORT
 with the stderr reason (likely offline or gh unauthenticated).
@@ -152,19 +161,24 @@ Build the draft config from detection — the configVersion 3 shape, and only th
   reviewer runs on a record with design frames. The shipped default (`**/*.{tsx,jsx,vue,svelte,css,scss,less}`) is repo-wide, so
   the finding fires only on a surface it does not list, such as an Angular `.html` + `.ts` tree.
   A repo with no rendering surface gets no key.
-- **`commands.<key>.testRunners` when detected.** When the grill's `T6.testRunners.<key>` finding
-  carries a `value`, draft that object as the one entry of `commands.<key>.testRunners`
-  (provenance: the finding's evidence — the runner, its lockfile version and the tracked-file
-  count) and re-run the grill. It is the runner the fails-without-the-change check needs; without
-  it every run reports that check not-applicable. The human can remove it on the accept-or-edit
-  screen. A finding with no `value` (the default test-file pattern matches no tracked file) drafts
-  nothing: its proposal asks for the `when` globs.
+- **`commands.<key>.testRunners` when detected.** The grill gives one finding for each runner it can
+  propose: `T6.testRunners.<key>` for the root `package.json`, `T6.testRunners.<key>.jvm[.<dir>]` for
+  a Maven or Gradle build, `T6.testRunners.<key>.js.<dir>` for a subdirectory frontend. Draft the
+  `value` of every one that carries it as an entry of `commands.<key>.testRunners`, in the order of
+  the findings and in one pass (provenance: each finding's evidence), then re-run the grill. Once one
+  entry is set, the grill proposes no other, so an entry left out of this pass is lost. These are the
+  runners the fails-without-the-change check needs; without them every run reports that check
+  not-applicable. The human can remove an entry on the accept-or-edit screen. A finding with no
+  `value` drafts nothing. Its proposal says why: the `when` globs have to come from the human, or
+  some test files of the repo have no runner, and a tagged one would be red on every run.
 - **When detection returned no command lanes at all** (every one `null` — the normal
   outcome for a stack `detect.sh` does not cover: Python/pip/poetry/uv, bun, cargo, go),
   say so plainly on the review screen rather than presenting the empty table as done:
   a run with no configured check (and no `## Checks` in its intake record) ends red on its
   checks. Offer the two honest exits — fill in the repo's real commands now, or set
   `commands.<key>.allowUnverified: true` to declare the zero-check opt-out deliberately.
+- **Say on the review screen that the lane writes as the operator:** its claim, commits, comments
+  and PR go through the operator's own `gh` and git login.
 Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection settled):
   0. updates (skip when an existing entry already follows with auto-update, Step 2): **follow
      `stable` with auto-update** (recommended: releases arrive on their own, nobody runs behind)
@@ -188,7 +202,8 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      text size — instead of a reviewer's opinion of a diff** (docs/extending.md
      §3.5; docs/live-render.md).
      (only if detection saw a UI-shaped repo — sibling FE candidate,
-     or framework deps like react/vue/svelte in package.json — or a design MCP in
+     or framework deps like react/vue/svelte in the root package.json or in the package.json of a
+     `js` stack's directory — or a design MCP in
      `claude mcp list`): include design-toolkit? If yes, WHICH provider — emit top-level
      `design: { "provider": "figma" }` or `{ "provider": "claude-design" }`.
      Declined or not UI-shaped → NO `design` key at all (absent = no provider, which
@@ -234,21 +249,14 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      Recommended default: none. Emit the reviewer deltas ONLY when the answer is non-empty
      (`reviewers.webComponentGlobs`, drafted above, is independent of this answer).
   5. **github tracker only — the first-run wall, absorbed here:**
-     a. Bot identity: "Use a GitHub-App bot identity for pipeline writes? (Needs an App +
-        private key.)" If yes, add `"bot": { "enabled": true }` under `tracker` in the draft —
-        the wrapper reads that key and defaults to off — and point at the dev-pipeline bot
-        bootstrap (`install-gh-bot.sh` in the dev-pipeline tools) as the follow-up. Say that
-        with `enabled: true` and no working bot the run refuses rather than writing as the
-        operator. If no, say the lane's claim, commits and PR are written as the operator's own
-        `gh` identity.
-     b. Queue labels: "Create the lane's eight labels now?" On yes, print AND run:
-        `gh label create ready-for-dev`, `in-progress`, `epic`, `needs-spec-work`,
-        `needs-plan-review`, `needs-intake-review`, `opus`, `sonnet` (skip ones that already
-        exist). The first six are the defaults of `tracker.labels.queue`,
-        `tracker.labels.claimed` and `tracker.labels.blockers`; a repo that sets those keys
-        creates its own names instead. `opus` and `sonnet` are the sizing labels intake applies
-        and the scheduler reads for the build model: launched with neither and no
-        `--build-model`, the scheduler stops before its first round.
+     "Create the lane's eight labels now?" On yes, print AND run:
+     `gh label create ready-for-dev`, `in-progress`, `epic`, `needs-spec-work`,
+     `needs-plan-review`, `needs-intake-review`, `opus`, `sonnet` (skip ones that already
+     exist). The first six are the defaults of `tracker.labels.queue`,
+     `tracker.labels.claimed` and `tracker.labels.blockers`; a repo that sets those keys
+     creates its own names instead. `opus` and `sonnet` are the sizing labels intake applies
+     and the scheduler reads for the build model: launched with neither and no
+     `--build-model`, the scheduler stops before its first round.
   6. **`review-context.md` scaffold (accept-or-edit, never mandatory; default "later").**
      Offer to scaffold a starter `.claude/second-shift/review-context.md` so reviewers key on
      named sections instead of inferring from the diff. **What it buys: the lane's review
@@ -288,7 +296,12 @@ line carries a provenance comment, e.g.
 Render that `lanes` line with the install command of the package manager detection actually
 found — `yarn install --immutable` for yarn, `pnpm install --frozen-lockfile` for pnpm, `npm ci`
 for npm — rather than the `npm ci` literal above; showing a pnpm adopter an npm command is a
-wrong-but-plausible suggestion. When `packageManager` is null, omit the example command; when
+wrong-but-plausible suggestion. That root entry is shown only when a root `package.json` exists.
+For each `js` stack show one entry of its own, with `cwd` set to its `dir` and the install command
+of its `buildTool`, for example
+`{"name": "install-frontend", "cwd": "frontend", "commands": ["npm ci"]}`. When that directory has
+no lockfile the command is `npm install`, because `npm ci` needs one.
+When `packageManager` is null, omit the example command; when
 `stacks` is empty too (a stack detection does not cover), point at the onboarding guide instead of
 guessing one.
 The `lanes` line is review-screen guidance only: it is shown commented, and Step 4 emits the
@@ -362,10 +375,8 @@ Then the per-engineer file, from Step 3 item 2(b):
    of git).
 2. When the operator chose their own prefix, write `.claude/second-shift.config.local.json` as
    `{ "tracker": { "branchPrefix": "<their prefix>" } }`. When they kept the team's,
-   write `{}`, which silences the session-start reminder. Besides the prefix it may hold only
-   `tracker.bot.app.*` — the bot's GitHub App keys, for a repo that keeps them out of the
-   committed config. run.sh refuses any other key (`env-config-local`). On a rerun, keep a
-   `tracker.bot.app` block the file already holds: change only `tracker.branchPrefix`.
+   write `{}`, which silences the session-start reminder. The file may hold nothing but the
+   prefix: run.sh refuses any other key (`env-config-local`).
 
 ## Step 5 — Validate in a loop
 Resolve config-lint and the tier alphabet it reads (review-toolkit's `model-tiering.md`) from the
@@ -501,12 +512,35 @@ review screen for deletion: they read a verdict record the lane no longer writes
      the marketplace copy is the one the lockfile pins, and the other copy updates outside that
      pin. On a `project`-scope row, add that the uninstall also edits the committed
      `.claude/settings.json`, so review `git diff -- .claude/settings.json` before committing.
-3. Print the paste-ready CONTRIBUTING snippet:
-       ## second-shift toolkit
-       This repo uses the second-shift plugins (see .claude/second-shift.lock.json for
-       the plugin list). On first open, trust the workspace, then install each plugin at
-       user scope: `claude plugin install dev-pipeline@second-shift` (repeat per plugin).
-       Health check: `/second-shift:doctor`.
+3. Print the paste-ready CONTRIBUTING snippet below, word for word: it is the same text in every
+   repo, so fill in nothing. `<repo>`, `<ref>` and `<plugin>` stay as they are, because the
+   teammate's session reads them from the lockfile. Print it inside a fence of five backticks, as
+   here, so that the inner fence survives the copy:
+
+   `````markdown
+   ## second-shift toolkit
+
+   This repo uses the second-shift plugins. Read `.claude/SECOND-SHIFT.md` first: it says what installs
+   and which hooks run. Then open Claude Code in this repo, trust the folder, and paste this message:
+
+   ```text
+   Set up this machine for the second-shift plugins that this repo uses.
+
+   1. Read .claude/SECOND-SHIFT.md. Tell me in a few lines what installs and which hooks run. Install nothing yet.
+   2. Compare .claude/second-shift.lock.json with `claude plugin list --json` and `claude plugin marketplace list --json`. Show me the commands that this machine needs:
+      - If the second-shift marketplace is not registered: `claude plugin marketplace add <repo>@<ref>`, with the repo and the ref from the lockfile. Leave out `@<ref>` only when the lockfile has no ref.
+      - For each plugin in the lockfile that is not installed as `<plugin>@second-shift`, at user scope or for this repo: `claude plugin install <plugin>@second-shift`. Never add `--scope project`.
+      - No command for a plugin that .claude/settings.json, .claude/settings.local.json or my user settings turn off.
+      - No command for a plugin that is installed at another version. Tell me about the difference. `latest` in the lockfile means that any installed version is fine.
+      - No command for a marketplace that is registered at another ref, or with no ref when the lockfile has one. Tell me that these installs come from that ref and not from the repo's.
+   3. Wait for my yes. Then run the commands.
+   4. Tell me what is left: restart Claude Code, then run /second-shift:doctor and fix what it reports.
+   ```
+   `````
+
+   When `CONTRIBUTING.md` at the root, in `.github/` or in `docs/` already has a
+   `## second-shift toolkit` section, name that file and tell the human to replace the section with
+   this snippet. Never write the file yourself.
 4. State the restart verdict plainly: "Restart this Claude Code session after installing
    plugins — component registration happens at session start."
 5. **Print the first-run path — the onboarding finish line.** Print, in order, as post-restart
@@ -524,7 +558,7 @@ review screen for deletion: they read a verdict record the lane no longer writes
    4. `/dev-pipeline:run <ticket>` — it checks the config, the record, the lane's commands and
       the design declaration before it claims anything.
 
-   `tracker.branchPrefix` is already set, and the bot/labels wall was handled in Step 3 for the
+   `tracker.branchPrefix` is already set, and the labels were handled in Step 3 for the
    github tracker.
 6. Remind: commit `.claude/settings.json`, `.claude/second-shift.config.json`,
    `.claude/second-shift.lock.json`, `.claude/tools/second-shift-doctor.sh`, and

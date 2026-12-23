@@ -73,7 +73,7 @@ The pixel-tolerance compare is replaced by the route smoke: after every build, `
 renders each `## Design frames` row of the ticket record with `command`, then runs `smokeCommand`
 (placeholders `{route}` and `{mustShow}`), which must exit non-zero unless the route shows the
 row's must-show value — a data-test id or a copy string, one per row. A red smoke spends
-one attempt on the checks-red counter (`run.checksRedMax`), never a round; its log goes to the
+one attempt on the checks-red counter (`RUN_CHECKS_RED_MAX`), never a round; its log goes to the
 next build session. A record that declares design frames on a repo without both `command` and
 `smokeCommand` stops the run as `env-smoke-unconfigured`.
 
@@ -173,6 +173,107 @@ reports it as a FAIL. Delete the key:
 If you had set it to another directory, move any run logs you want to keep into
 `.claude/pipeline-state`, and keep that directory in `.gitignore`.
 
+### Dead-key removal — `tracker.bot`
+
+The lane no longer has an identity of its own. Every claim, commit, comment, verdict and commit
+status is written through the `gh` and git login of whoever launches the run. A major release
+removed the key, and `configVersion` stays 3. config-lint rejects a config that carries
+`tracker.bot`, whatever its value, and `/second-shift:doctor` reports it as a FAIL. Delete the
+block in both files:
+
+```jsonc
+// .claude/second-shift.config.json, before
+"tracker": {
+  "type": "github",
+  "branchPrefix": "claude/acme-",
+  "bot": { "enabled": true, "envVar": "GH_BOT", "wrapperPath": "~/.config/acme/gh-as-bot.sh" }
+}
+// after
+"tracker": { "type": "github", "branchPrefix": "claude/acme-" }
+```
+
+```jsonc
+// .claude/second-shift.config.local.json, before
+{ "tracker": { "branchPrefix": "jdoe/", "bot": { "app": { "appName": "acme-dev-pipeline" } } } }
+// after
+{ "tracker": { "branchPrefix": "jdoe/" } }
+```
+
+`/dev-pipeline:run` does not wait for this. With the old block still in place it writes as the
+operator and says nothing about it.
+
+**Before you update,** let the runs in progress end. The lane recognizes only comments by the
+account `gh` is logged in as, so it does not see a claim or a verdict that the bot posted:
+
+- A plain launch on such a ticket ends `claimed-elsewhere`. Launch it with `--resume`, which posts
+  a new claim marker and goes on. The bot's old verdicts stay expanded on the PR.
+- The same holds between two engineers: the second one needs `--resume` to take over a run.
+- `gh` must be logged in as a user, not as an App. An App's token cannot read `gh api user`, and
+  the run then ends `env-tracker-unreadable` before it claims the ticket.
+
+**What else changes:**
+
+- The type-check hook now runs on the build's commits, because they are plain `git commit` calls.
+  A commit whose type-check fails is denied.
+- dev-pipeline no longer ships `gh-bot.sh`, `bot-commit.sh`, `install-gh-bot.sh` and
+  `claim-issue.sh`. When a script or a permission rule of yours calls one, use plain `gh` instead,
+  or plain `git commit` for `bot-commit.sh`.
+- `/intake-toolkit:intake` writes to the tracker, and `design-toolkit:design-faithful` commits, as
+  the operator.
+- The commit hooks now see the commits of `design-faithful`. In a repo that configures a type-check,
+  a red type-check denies the commit. The type-check judges the checkout of the session's current
+  directory, as it does for every commit.
+- The slug `env-bot` is gone. Remove it from a wrapper that reads the `terminal:` line.
+
+**Delete by hand,** on each machine that had the bot:
+
+- the wrapper script (`gh-as-bot.sh`, at `wrapperPath` or in `~/.config/<repo>/`) and the App's
+  private key beside it
+- the exported wrapper variable (`GH_BOT`, or the name in `envVar`), for example in the `env` block
+  of `.claude/settings.local.json`
+- the cache files `second-shift-bot-user-id` and `second-shift-bot-user-name` in the main
+  checkout's `.git` directory
+
+Uninstall the GitHub App only when nothing else uses it.
+
+### Dead-key removal — `run`
+
+A limit of a run is set when you launch it, not in the config. A major release removed the whole
+`run` block, and `configVersion` stays 3. config-lint rejects a config that carries `run`, whatever
+its value, and `/second-shift:doctor` reports it as a FAIL. Delete the block. If you had changed a
+limit, set the variable in the shell that launches the run, or pass the flag:
+
+| Key | Instead | Default |
+| --- | --- | --- |
+| `run.maxRounds` | `--max-rounds <n>` | 3 |
+| `run.checksRedMax` | `RUN_CHECKS_RED_MAX` | 3 |
+| `run.buildTimeoutSeconds` | `RUN_BUILD_TIMEOUT` | 7200 |
+| `run.reviewTimeoutSeconds` | `RUN_REVIEW_TIMEOUT` | 3600 |
+| `run.laneTimeoutSeconds` | `RUN_LANE_TIMEOUT` | 1800 |
+| `run.costCeilingUsd` | `RUN_COST_CEILING` | 100 |
+
+`/dev-pipeline:run` ignores an old `run` block and says nothing about it: the defaults apply until
+you set the variable or the flag.
+
+### Dead-key removal — `paths.runtimeData`
+
+Close-out no longer keeps a worktree because of ignored data. After an approve it removes the
+worktree, and `git worktree remove` deletes the ignored files in it. A major release removed the
+key, and `configVersion` stays 3. config-lint rejects a config that carries it, whatever its value,
+and `/second-shift:doctor` reports it as a FAIL. Delete the key:
+
+```jsonc
+// before
+"paths": { "plansDir": "docs/plans", "runtimeData": ["apps/api/storage"] }
+// after
+"paths": { "plansDir": "docs/plans" }
+```
+
+**Before you update,** point the app at a directory outside the worktree for any data that must
+survive a run. `/dev-pipeline:run` ignores an old key and says nothing about it, so the folders it
+names are deleted with the worktree. Untracked files that git does not ignore are still archived
+in the run's state directory first.
+
 ## Part 2 — outside the config
 
 - **Delete the merge-boundary CI job.** It checked the committed verdict record, which the lane
@@ -207,11 +308,26 @@ If you had set it to another directory, move any run logs you want to keep into
   | `RUN_BUILD_TIMEOUT`, `RUN_REVIEW_TIMEOUT` | 7200, 3600 | session ceilings, seconds |
   | `RUN_COST_CEILING` | 100 | USD, summed from each session's `total_cost_usd` |
   | `RUN_CHECKS_RED_MAX` | 3 | red check or smoke attempts |
+  | `RUN_LANE_TIMEOUT` | 1800 | bound on each setup lane, check and smoke command, seconds |
 
-  Env beats config `run.*`, which beats the default. The build model comes from the ticket's
+  The build model comes from the ticket's
   `opus` / `sonnet` label; `--build-model` overrides it.
 - **Delete `.claude/lane-overrides.tsv`** if you have one. The operator-override tool is gone: the
   queue label is the only go, and a design ticket that renders nothing says
   `Design: none — <reason>` in its record.
+- **audit-toolkit is retired.** Nothing replaces the plugin. A major release removed it, with its
+  hooks and the `/audit-toolkit:audit` and `/audit-toolkit:audit-history` skills.
+  `/second-shift:doctor` names each step below that still applies:
+
+  1. Delete the `audit-toolkit` line from `.claude/second-shift.lock.json` and commit it. Until
+     then, the copied session-start check, `.claude/tools/second-shift-doctor.sh`, goes on asking
+     for an install.
+  2. On each machine that has the plugin, run
+     `claude plugin uninstall audit-toolkit@second-shift --scope <scope>`, with the scope that
+     `claude plugin list` shows. The installed copy stays until you do.
+  3. Claude Code drops `audit-toolkit@second-shift` from the user and the project settings by
+     itself. When that changes a committed `.claude/settings.json`, commit the change. Delete the
+     key from `.claude/settings.local.json` by hand if it is there.
+  4. Delete the old logs: `rm -r .claude/audit`.
 - **Committed records from earlier runs stay.** Verdict records, render receipts and progress
   files under `docs/plans/` are history; nothing reads or rewrites them.

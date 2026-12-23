@@ -134,6 +134,51 @@ if [ "$CASE_ON" -eq 1 ]; then
     || bad "(lr5) review prompts: $(find "$(SD)" -name 'review-*.prompt' | tr '\n' ' ') demotion=$(grep -c 'From round 3, a new judgment finding' "$FAKE_GH/prompt-5.txt")"
 fi
 
+# (lr8) a launch saves two verdicts, then a resumed launch reaches round 3. Its rule covers the lines changed since the
+# first launch's first verdict, by round, attempt and retry, and since the last one. Three older launches hold bodies
+# that review main's head and are each unusable. The same approve draft names three markdown findings of the plain
+# review in rounds 2 and 3
+fixture lr8; printf 'build-pr\nreview-needs-work-mixed\nbuild-push-only\nreview-needs-work-mixed\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"
+mdtree() { mkdir -p "$FAKE_GH/tree-$1/docs"; printf '%s\n' "$3" > "$FAKE_GH/tree-$1/docs/$2.md"; }   # mdtree <call> <file> <text>: the call's build writes docs/<file>.md
+for f in a b c r; do mdtree 1 "$f" "$f one"; done; mdtree 3 a 'a two'
+run_case "$d"; expect no-progress "(lr8) the first launch reads two verdicts and stops"
+if [ "$CASE_ON" -eq 1 ]; then
+  s1="$(reviewed 1)"; s2="$(reviewed 2)"; runs="$d/main/.claude/pipeline-state/run-42"; base="$(git -C "$d/main" rev-parse main)"
+  g="$runs/20000105T000000Z-5"; mv "$(SD)" "$g"
+  body() { mkdir -p "$runs/$1"; printf 'verdict: needs-work\nreviewed: %s\n%s\n\n## Findings\n' "$3" "${4:-reviewed-by: second-shift run}" > "$runs/$1/verdict-body-$2.md"; : > "$runs/$1/verdict-check-$2.txt"; }   # body <run-id> <attempt> <sha> [<line 3>]
+  mv "$g/verdict-body-1.1.md" "$g/verdict-body-1.9.md"; mv "$g/verdict-check-1.1.txt" "$g/verdict-check-1.9.txt"
+  body 20000105T000000Z-5 1.9-retry1 "$s2"; body 20000105T000000Z-5 1.10 "$s2"
+  body 20000101T000000Z-1 1.1 "$base"; sed 's|pr/7#|pr/8#|' "$g/verdict.tsv" > "$runs/20000101T000000Z-1/verdict.tsv"
+  body 20000102T000000Z-2 1.1 "$base"; : > "$runs/20000102T000000Z-2/verdict.tsv"
+  body 20000103T000000Z-3 1.1 "$base" 'reason: render-unavailable'; cp "$g/verdict.tsv" "$runs/20000103T000000Z-3/verdict.tsv"
+  body 20000103T000000Z-3 2.2 "$base"; echo 'approve with a note: 1 [note] line(s)' > "$runs/20000103T000000Z-3/verdict-check-2.2.txt"
+  body 20000103T000000Z-3 3.3 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+fi
+rm -rf "$FAKE_GH"/tree-*; mdtree 3 b 'b two'; mdtree 3 c 'c two'; mdtree 3 r 'r two'; mdtree 5 c 'c three'; mdtree 5 r 'r one'
+printf 'build-nothing\nreview-needs-work-mixed\nbuild-push-only\nreview-body\nbuild-push-only\nreview-body\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
+export FAKE_PLAIN_PLAN="$d/plain-plan"; printf 'plain-approve\nplain-approve\nplain-approve\nplain-markdown\nplain-markdown\n' > "$FAKE_PLAIN_PLAN"
+export FAKE_REVIEW_BODY=$'verdict: approve\nreviewed: HEAD\nreviewed-by: second-shift run\n\n## Summary\n\nMergeable as it is.\nRead the 2 later-round notes in ## Notes.\n\n## Findings\n\nNone.\n\n## Notes\n\n- later-round note: docs/c.md:1 blind B1, blind N1 — the step names no owner (a [blocker] on fix line docs/c.md:1, demoted in round 3)\n- later-round note: docs/r.md:1 blind N2 — a word is repeated (a [note] on fix line docs/r.md:1, demoted in round 3)'
+run_case "$d" --resume; expect approved "(lr8) the resumed launch reaches round 3 and approves"
+unset FAKE_PLAIN_PLAN FAKE_REVIEW_BODY
+if [ "$CASE_ON" -eq 1 ]; then
+  fix="$(grep -o 'is in [^ ]*/fix-lines-[0-9.]*\.txt\. ' "$FAKE_GH/prompt-6.txt" | sed 's/^.*\///; s/\. $//')"
+  [ -n "$fix" ] && [ "$(grep '^docs/' "$(SD)/$fix")" = "$(printf '%s\n' docs/a.md:1-4 docs/b.md:1-4 docs/c.md:1-4 docs/r.md:1-4)" ] \
+    && [ "$(grep '^docs/' "$(SD)/${fix/fix-/changed-}")" = "$(printf '%s\n' docs/c.md:1-4 docs/r.md:1-4)" ] \
+    && ! grep -q 'fix-lines-' "$FAKE_GH/prompt-2.txt" "$FAKE_GH/prompt-4.txt" && [ "$(find "$(SD)" -name 'fix-lines-*' | wc -l | tr -d ' ')" -eq 1 ] \
+    && ok "(lr8) round 3's set holds the lines changed since the first verdict and a text restored since the last one; the join's set holds the lines changed since the last one alone; rounds 1 and 2 have no wider set" \
+    || bad "(lr8) set=$fix: $(tr '\n' ' ' < "$(SD)/$fix" 2>/dev/null) changed=$(tr '\n' ' ' < "$(SD)/${fix/fix-/changed-}" 2>/dev/null) sets=$(find "$(SD)" -name 'fix-lines-*' | tr '\n' ' ')"
+  [ -n "$s1" ] && [ "$s1" != "$s2" ] && grep -qF "the first (launch 20000105T000000Z-5, verdict-body-1.9.md) reviewed $s1; " <<<"$OUT" \
+    && ok "(lr8) the first verdict is the first body of the oldest usable launch: another PR's launch, an emptied verdict.tsv, a reason: line, a rejected draft and an absent head are skipped" \
+    || bad "(lr8) s1=$s1 s2=$s2 base=$base log=$(grep 'round-3 rule' <<<"$OUT")"
+  b4="$(above 4)"; b5="$(above 5)"
+  [ "$(head -n 1 <<<"$b4")" = 'verdict: needs-work' ] && jq -e '[.f[] | select(.src == "blind") | .fate] | sort == ["B1","N1","N2"]' <<<"$(devjson 4)" >/dev/null \
+    && grep -qF 'docs/c.md:1 blind B1, blind N1 — ' <<<"$b4" \
+    && ok "(lr8) round 2's join gets no --demoted: the named findings are added and flip the approve" || bad "(lr8) round 2: $(tr '\n' '|' <<<"$b4") dev=$(devjson 4)"
+  [ "$(head -n 1 <<<"$b5")" = 'verdict: approve' ] && jq -e '[.f[] | select(.src == "blind") | .fate] == ["demoted","demoted","demoted"]' <<<"$(devjson 5)" >/dev/null \
+    && grep -qxF -- '- later-round note: docs/c.md:1 — the step names no owner (a [blocker] on fix line docs/c.md:1, demoted in round 3)' <<<"$b5" && ! grep -q 'blind [BN]' <<<"$b5" \
+    && ok "(lr8) round 3's join gets --demoted: the same draft stays an approve, the findings' fate is demoted and the posted notes carry no blind id" || bad "(lr8) round 3: $(tr '\n' '|' <<<"$b5") dev=$(devjson 5)"
+fi
+
 # (lr1) round 1 is a full review. Round 2's build rewrites src/a.ts, so plain's findings there are on changed lines and
 # gate. Round 3's build touches work.txt alone, so plain's blocker in src/other.ts is on an unchanged line and does not
 # gate.
@@ -170,11 +215,18 @@ grep -q "The last verdict that a run\.sh launch read reviewed the head $s2\. " "
 
 demote='^This is round [0-9]* of this launch\. From round 3, a new judgment finding'
 [ "$(grep -c "$demote" "$FAKE_GH/prompt-6.txt")" -eq 1 ] && grep -q '^This is round 3 of this launch\. ' "$FAKE_GH/prompt-6.txt" \
-  && grep -qF "(a finding on fix line <path:line>, demoted in round 3)" "$FAKE_GH/prompt-6.txt" \
+  && grep -qF "(a [blocker] on fix line <path:line>, demoted in round 3)" "$FAKE_GH/prompt-6.txt" \
   && [ "$(sed -n '/^This is round 3 of this launch\. /,$p' "$FAKE_GH/prompt-6.txt" | grep -c '^In a later review, read the PR.s earlier lane verdicts last')" -eq 0 ] \
   && ! grep -q "$demote" "$FAKE_GH/prompt-2.txt" && ! grep -q "$demote" "$FAKE_GH/prompt-4.txt" \
   && ok "(lr1) round 3's review prompt carries the fix-line demotion block after the later-review rules, with round 3 in its note form; rounds 1 and 2 do not" \
   || bad "(lr1) demotion block: round3=$(grep -c "$demote" "$FAKE_GH/prompt-6.txt") round1=$(grep -c "$demote" "$FAKE_GH/prompt-2.txt") round2=$(grep -c "$demote" "$FAKE_GH/prompt-4.txt")"
+
+fixset() { grep -o 'is in [^ ]*/fix-lines-[0-9.]*\.txt\. ' "$FAKE_GH/prompt-$1.txt" | sed 's/^.*\///; s/\. $//'; }   # the wider set the k-th prompt names
+fix3="$(SD)/$(fixset 6)"
+[ "$(cat "$fix3" 2>/dev/null)" = "$(printf '%s\n' src/a.ts:1-9 work.txt:1-6)" ] \
+  && grep -qF "the first (launch $(basename "$(SD)"), verdict-body-1.1.md) reviewed $s1; " <<<"$OUT" \
+  && ok "(lr1) round 3's demotion block names the lines changed since round 1's verdict, this launch's first; the join's set stays the lines changed since round 2's" \
+  || bad "(lr1) wider set $fix3: $(tr '\n' ' ' < "$fix3" 2>/dev/null) log=$(grep 'round-3 rule' <<<"$OUT")"
 
 [ "$(head -n 1 <<<"$b3")" = 'verdict: approve' ] && ! grep -q 'src/other.ts\|\[blind\]' <<<"$b3" \
   && jq -e '[.f[] | select(.src == "blind") | [.class, .fate]] == [["b","dropped-unchanged"]]' <<<"$(devjson 3)" >/dev/null \

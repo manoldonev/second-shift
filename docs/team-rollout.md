@@ -26,6 +26,10 @@ marketplace. The settings list no plugins, so there are no install prompts. Two 
   the command for anything missing; `/second-shift:doctor` prints the full diagnosis. Restart the
   session after installing.
 
+When the repo's CONTRIBUTING file has a "second-shift toolkit" section with a message to paste, paste
+it into Claude Code instead of installing by hand: the session shows the install commands and runs
+them after your yes.
+
 The same path, step by step: [README](../README.md#joining-a-repo-that-already-uses-it).
 
 ## Personal opt-out (sanctioned)
@@ -40,7 +44,12 @@ personal preference. Doctor notes what you opted out of, once.
 
 A repo that follows `stable` with auto-update, the onboard default, needs no upgrade PR: each
 engineer's plugins update in the background within minutes of a release, and `/reload-plugins`
-applies them to a running session. The rest of this section is for a pinned repo. Plugins install at user scope, so a pin holds per machine, not per repo: one machine has one copy of each plugin, and two repos pinned to different releases cannot both match it.
+applies them to a running session. In such a repo `/second-shift:doctor` says whether auto-update is
+on for second-shift on this machine and which file or environment variable decides it, and warns
+about each installed plugin that is older than the newest release, with the commands that update it.
+Neither changes its exit code.
+
+The rest of this section is for a pinned repo. Plugins install at user scope, so a pin holds per machine, not per repo: one machine has one copy of each plugin, and two repos pinned to different releases cannot both match it.
 
 One PR bumps the `ref` in `.claude/settings.json` **and** `.claude/second-shift.lock.json`
 together; doctor flags a PR that bumps only one. After it merges, each engineer runs
@@ -101,5 +110,5 @@ for needs-work, linking the verdict comment. A commit pushed after the review ha
 require it, add `second-shift/review` to the default branch's required status checks (branch
 protection or a ruleset); it appears in the picker once a run has posted it. Onboard never writes
 protection rules, and `/second-shift:doctor` reports whether the default branch requires it.
-Whoever holds the posting identity (the bot, or your own `gh`) can post it, so treat it as a
-signal, not proof.
+The run posts it with your own `gh` login, and anyone with write access to the repo can post it
+too, so treat it as a signal, not proof.

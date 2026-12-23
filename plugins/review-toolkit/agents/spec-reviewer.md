@@ -127,10 +127,6 @@ what the document **did not discover**.
   calls wearing a label — **Warning**, one per row, naming the row.
 - **Are open regions declared, each with a disposition** (`pause-and-ask` or
   `reversible-default-and-flag`)? A region named without a disposition is an unowned gap.
-- **Zero open regions on non-trivial scope is a finding, not a merit** — **Warning**,
-  over-claimed completeness. One line of request carries dozens of unstated choices; a spec of
-  any size claiming it resolved all of them has usually resolved them silently. Calibrate to
-  scope: a one-file mechanical change legitimately has none.
 - **Where would an implementer have to guess?** Walk the spec as if you were about to write the
   code and mark each fork it does not settle. Report them as Warnings with the fork stated —
   "either X or Y, and they differ in Z" — not as "unclear". (A dedicated

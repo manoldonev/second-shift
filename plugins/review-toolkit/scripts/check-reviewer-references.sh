@@ -55,10 +55,21 @@
 #   PLUGIN root    = $SECOND_SHIFT_PLUGIN_ROOT   or  $SCRIPT_DIR/..
 #   DESIGN root    = $SECOND_SHIFT_DESIGN_TOOLKIT_ROOT  or the sibling design-toolkit
 #                                                    plugin dir (repo or cache layout)
-#   CONSUMER root  = $SECOND_SHIFT_REPO_ROOT     or  dirname of `git rev-parse
-#                                                    --git-common-dir` from $PWD
-#   config file    = $SECOND_SHIFT_CONFIG        or  <consumer>/.claude/second-shift.config.json
+#   CONSUMER root  = $SECOND_SHIFT_REPO_ROOT     or  the checkout that holds $PWD
+#                                                    (`git rev-parse --show-toplevel`), a
+#                                                    linked worktree included
+#   config file    = the first that exists of <consumer>/.claude/second-shift.config.json,
+#                    $SECOND_SHIFT_CONFIG and the main checkout's config (no main-checkout
+#                    candidate under $SECOND_SHIFT_REPO_ROOT). The checkout's own comes first
+#                    because one commit changes the registry and the agent file together.
 # Missing config = empty deltas (NOT an error). Missing consumer agents dir = fine.
+#
+# A linked worktree judged with a config that is not its own: a reviewers.add name with no
+# agent file there is a printed notice, not DANGLING. A gitignored .claude/ is never checked
+# out into a worktree, so the denial would block every commit in it.
+#
+# A commit into another directory than the hook's cwd (`cd <dir> && git commit`) is not
+# judged there: the command text is not parsed for one.
 #
 # Modes:
 #   - Standalone CLI: errors → stderr, exit 1 on drift, exit 0 if clean.
@@ -141,29 +152,30 @@ DESIGN_AGENTS="${DESIGN_TOOLKIT_ROOT:+$DESIGN_TOOLKIT_ROOT/agents}"
 DESIGN_TOOLKIT_PANEL='design-faithful-reviewer
 figma-faithful-reviewer'
 
-# Consumer root: env override, else the git repo containing $PWD.
+# Consumer root: env override, else the checkout containing $PWD.
+# MAIN_ROOT is set only when that checkout is a linked worktree.
+MAIN_ROOT=""
 if [ -n "${SECOND_SHIFT_REPO_ROOT:-}" ]; then
     REPO_ROOT="$SECOND_SHIFT_REPO_ROOT"
 else
-    gcd=$(git rev-parse --git-common-dir 2>/dev/null) || gcd=""
-    if [ -n "$gcd" ]; then
+    REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || REPO_ROOT=""
+    # Only a linked worktree's git dir holds a `commondir` file (gitrepository-layout).
+    if [ -n "$REPO_ROOT" ] && [ -f "$(git rev-parse --git-dir)/commondir" ]; then
+        gcd=$(git rev-parse --git-common-dir)
         case "$gcd" in /*) : ;; *) gcd="$PWD/$gcd" ;; esac
-        REPO_ROOT=$(cd "$(dirname "$gcd")" 2>/dev/null && pwd) || REPO_ROOT=""
-    else
-        REPO_ROOT=""
+        MAIN_ROOT=$(cd "$(dirname "$gcd")" 2>/dev/null && pwd) || MAIN_ROOT=""
     fi
 fi
 CONSUMER_AGENTS=""
 [ -n "$REPO_ROOT" ] && CONSUMER_AGENTS="$REPO_ROOT/.claude/agents"
 
-# Config: env override, else consumer default. Missing = empty deltas (not error).
-if [ -n "${SECOND_SHIFT_CONFIG:-}" ]; then
-    CONFIG="$SECOND_SHIFT_CONFIG"
-elif [ -n "$REPO_ROOT" ]; then
-    CONFIG="$REPO_ROOT/.claude/second-shift.config.json"
-else
-    CONFIG=""
-fi
+# Config: first existing candidate. None = empty deltas (not error).
+OWN_CONFIG="${REPO_ROOT:+$REPO_ROOT/.claude/second-shift.config.json}"
+CONFIG=""
+for cand in "$OWN_CONFIG" "${SECOND_SHIFT_CONFIG:-}" \
+    "${MAIN_ROOT:+$MAIN_ROOT/.claude/second-shift.config.json}"; do
+    if [ -n "$cand" ] && [ -f "$cand" ]; then CONFIG="$cand"; break; fi
+done
 
 # Nothing to check if the plugin's review-lead skill isn't present.
 [ -f "$SKILL" ] || exit 0
@@ -173,7 +185,7 @@ fi
 # review-toolkit alone (no dev-pipeline, no config) must not have its commits denied.
 # Fail OPEN (allow the commit); the orphan/shadow deny loops below apply only to
 # onboarded repos. The standalone CLI path still runs the checks (advisory).
-if [ "$HOOK_MODE" -eq 1 ] && { [ -z "$CONFIG" ] || [ ! -f "$CONFIG" ]; }; then
+if [ "$HOOK_MODE" -eq 1 ] && [ -z "$CONFIG" ]; then
     echo "[check-reviewer-references] no second-shift config — standalone repo, hook allows the commit (checks run only when onboarded)." >&2
     exit 0
 fi
@@ -235,7 +247,7 @@ plugin_registry=$(printf '%s\n%s\n' "$preflight" "$routing" | sort -u | grep -v 
 # --- Config deltas ---------------------------------------------------------
 adds=""
 removes=""
-if [ -n "$CONFIG" ] && [ -f "$CONFIG" ]; then
+if [ -n "$CONFIG" ]; then
     adds=$(jq -r '.reviewers.add[]?.name // empty' "$CONFIG" 2>/dev/null | grep -v '^$' | sort -u)
     removes=$(jq -r '.reviewers.remove[]? // empty' "$CONFIG" 2>/dev/null | grep -v '^$' | sort -u)
 fi
@@ -263,11 +275,16 @@ done <<< "$removes"
 #     must resolve in the CONSUMER root specifically. A design-toolkit-shipped
 #     panel name with design-toolkit NOT installed is exempt and noticed instead.
 exempt_design=()
+unverified_adds=()
 while IFS= read -r name; do
     [ -z "$name" ] && continue
     if grep -qx "$name" <<< "$adds"; then
         if [ -z "$CONSUMER_AGENTS" ] || [ ! -f "$CONSUMER_AGENTS/$name.md" ]; then
-            errors+=("DANGLING: reviewers.add registers '$name' but <consumer>/.claude/agents/$name.md does not exist")
+            if [ -n "$MAIN_ROOT" ] && [ "$CONFIG" != "$OWN_CONFIG" ]; then
+                unverified_adds+=("$name")
+            else
+                errors+=("DANGLING: reviewers.add registers '$name' but <consumer>/.claude/agents/$name.md does not exist")
+            fi
         fi
         continue
     fi
@@ -285,6 +302,10 @@ done <<< "$effective"
 
 if [ ${#exempt_design[@]} -gt 0 ]; then
     echo "[check-reviewer-references] notice: design-toolkit is not installed — the design-fidelity dimension will not run, and its panel entries (${exempt_design[*]}) are exempt from DANGLING." >&2
+fi
+
+if [ ${#unverified_adds[@]} -gt 0 ]; then
+    echo "[check-reviewer-references] notice: reviewers.add in $CONFIG registers ${unverified_adds[*]}, with no agent file in $CONSUMER_AGENTS. That config is not this worktree's own, so the commit is not denied." >&2
 fi
 
 # --- (e) QUALIFY: plugin-backed panel entries carry their plugin's prefix ----

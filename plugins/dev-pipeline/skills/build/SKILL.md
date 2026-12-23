@@ -14,9 +14,9 @@ This path does not do the steps that the scheduler does after its build:
 
 - It does not run the checks again from the first commit.
 - It does not check that each tagged test fails on the tree of the record commit
-  (`commands.<id>.testRunners`). Under a runner with format `cases`, `vitest-json` or
-  `jest-json`, the unit is the named test, `file::case`, not the file. It does not run the head
-  leg either, where a test whose file does not load on that tree must pass. The review notes that
+  (`commands.<id>.testRunners`). Under a runner with format `cases`, `vitest-json`,
+  `jest-json` or `junit-xml`, the unit is the named test, `file::case`, not the file. It does not run
+  the head leg either, where a test whose file does not load or compile on that tree must pass. The review notes that
   this check did not run on this path.
 - It does not run the route smoke, the PR-convention check or the in-flight check.
 - It does not apply the round and cost caps.
@@ -85,21 +85,21 @@ This path does not do the steps that the scheduler does after its build:
 
    <!-- LOCKSTEP-BEGIN build-reply -->
    Each reply to the review is a PR comment. Its first line is exactly `build: reply`, alone on
-   that line. The rest of the comment is free text. Post the reply through the bot wrapper when its
-   `--status` is `ok`, and through plain `gh` otherwise. Once a later verdict binds, the reply is
-   collapsed as outdated. When a reply asks the operator for something, such as a ticket edit or a
-   row confirmation, also add that request to the PR body's `## Before you merge` section. When the
-   body has no such section, create it after the template or `## What this changes` sections,
-   before the Closes line, outside the second-shift fold.
+   that line. The rest of the comment is free text. Post the reply with
+   `gh pr comment <pr> --body-file <a file you wrote with Write>`. Once a later verdict binds, the
+   reply is collapsed as outdated. When a reply asks the operator for something, such as a ticket
+   edit or a row confirmation, also add that request to the PR body's `## Before you merge`
+   section. When the body has no such section, create it after the template or
+   `## What this changes` sections, before the Closes line, outside the second-shift fold.
    <!-- LOCKSTEP-END build-reply -->
 
-   The bot wrapper is [`gh-bot.sh`](../../tools/gh-bot.sh).
-   `bash <this skill's base directory>/../../tools/gh-bot.sh --status` prints its status, and
-   `bash <this skill's base directory>/../../tools/gh-bot.sh pr comment <pr> --body-file <file>`
-   posts through it. Pass every body with `--body-file`.
-   While your handoff is the latest run comment on the ticket, `/dev-pipeline:run <ticket>` refuses
-   the ticket with `claimed-elsewhere`. This stops it from building into your worktree. `--resume`
-   gives the ticket back to the lane.
+   On github, while your handoff is the latest run comment on the ticket, `/dev-pipeline:run <ticket>`
+   refuses the ticket with `claimed-elsewhere`. This stops it from building into your worktree.
+   `--resume` gives the ticket back to the lane. Under jira there is no comment. The handoff writes
+   the file `.claude/pipeline-state/run-<ticket>/handoff` in the main checkout, and a run refuses
+   while that file exists. Only `--resume` removes it, also after the PR is merged or the worktree is
+   gone. The file covers only the checkout that made the handoff. A run in another clone or on
+   another machine does not see it, and pushes to the same branch.
 
 ## Rules that are not negotiable
 

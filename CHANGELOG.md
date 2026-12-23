@@ -4,6 +4,364 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v19.17.0
+
+### `audit-toolkit` 7.0.1 → 7.0.2
+
+- **fix(audit-toolkit,second-shift): the audit hook keeps its ledger out of git** (#1600)
+  the audit hook writes `.claude/audit/.gitignore`, so git ignores
+  the ledger in a repo with no rule of its own, also when the directory
+  already exists. The consent note and the privacy page now say that the
+  ledger records the first line of each Bash command, up to 200 characters,
+  and a credential typed there.
+  Migration: the ignore comes with the plugin update. An existing
+  `.claude/SECOND-SHIFT.md` keeps its old text until you run onboard again,
+  which rewrites it. A ledger that was committed earlier stays tracked:
+  run `git rm -r --cached .claude/audit`.
+
+### `design-toolkit` 9.5.0 → 9.5.1
+
+- **fix(design-toolkit): the faithful skills write a Decision Ledger in the translation plan** (#1588)
+  figma-faithful and design-faithful now write a Decision Ledger
+  section in the translation plan, so the plan reviewers no longer block a
+  plan for a missing ledger. On a block verdict, both skills fix what each
+  Blocker names. The figma-iterate plan carries no ledger.
+  Migration: none.
+  the figma-faithful and design-faithful translation plans carry a
+  ledger row for every spec Open Question they rely on, also when the code
+  settles it.
+  Migration: none.
+- **fix(design-toolkit): the handoff sanitizer leaves no active content and every ci job states its token permissions** (#1606)
+  the design handoff sanitizer now removes nested script tags and
+  handlers, script end tags with extra text, handlers after a quote or a slash,
+  and `vbscript:` URLs. Text in the form of a handler inside an attribute value,
+  such as `title="once=1"`, is removed too.
+  Migration: none.
+
+### `dev-pipeline` 19.10.0 → 19.11.0
+
+- **fix(dev-pipeline): the review blocks a pause-and-ask region that the build settles in any row or in the code** (#1571)
+  a lane review files one blocker for each pause-and-ask region whose
+  question the build settled without the requester's answer: in an added or
+  edited record row, in the code, or by changing the parked row. A region whose
+  condition did not occur gets none. The build prompt has the same rule, and
+  the PR body lists each region that is still to decide. The stop message of a
+  paused run says to add a user-answered row when no deferred row cites the
+  region, and names the Kind cell and the options bullet the record lint needs.
+  Migration: none.
+- **feat(dev-pipeline): the join adds back a pass-1 finding the review verdict leaves out** (#1569)
+  a pass-1 finding that a review leaves out of its verdict without
+  saying so now comes back as an open `[pass-1]` finding, and an approve
+  becomes a needs-work. A verdict marks each open pass-1 finding with
+  `[pass-1 <id>]` and names each other one by its id in `## Notes`.
+  Migration: a direct call of `verdict-join.sh` in the verdict format must
+  pass `--pass1 <file>`; without it the join exits 2.
+  `verdict-join.sh` exits 2 when the `--pass1` draft is empty or has
+  no `## Findings` line, so a failed pass 1 never joins as a clean one.
+  Migration: none.
+- **feat(dev-pipeline): the review input lists JVM build files and @Ignore** (#1574)
+  the review input lists an edit to a Maven, Gradle or Checkstyle
+  file under "CI or check configuration edited", and an added `@Ignore`
+  annotation under "Added skips / forced-green lines". Both stay advisory.
+  Migration: none.
+- **feat(dev-pipeline): the fails-without-the-change check judges JUnit tests by method** (#1575)
+  `testRunners` takes a new format, `junit-xml`, for JUnit through
+  Maven. The command selects tests with `-Dtest={classes}`, and a plan names
+  a test as `FooTest.java::method`, or with `Inner > method` in backticks
+  for a `@Nested` class. config-lint names each required flag that is
+  missing. Gradle and Kotlin stay on `exit`.
+  Migration: none.
+- **feat(dev-pipeline): the junit-xml runner format judges Gradle tests** (#1576)
+  a testRunners entry with format junit-xml can run Gradle:
+  ./gradlew test --rerun {classes} --continue. The scheduler reads
+  build/test-results/test in each module, and the plan names a test with a
+  display name by that text. Maven entries behave as before.
+  Migration: none.
+- **test(dev-pipeline): the server suites choose a base port that is free** (#1582)
+- **fix(dev-pipeline,second-shift): a check whose path holds a space keeps its whole path in the grant** (#1587)
+  a check that starts with a path holding a space, such as
+  "my api/gradlew" -p "my api" test, is granted by its whole path. Onboard
+  drafts a directory name that needs quoting in double quotes, not with
+  backslashes, unless it holds $, a backquote, ", \ or a control character.
+  Migration: none.
+- **fix(dev-pipeline,second-shift): the type-check commit gate judges every change in the tree** (#1589)
+  the type-check gate on `git commit` now checks every change in the
+  working tree that git does not ignore, staged or not, and its deny also blocks
+  the commit when the type-check prints errors. A commit of docs only is denied
+  when unrelated changes in the tree break the type-check. The hook description
+  and the consent inventory state that a type-check over 120 seconds does not
+  block the commit.
+  Migration: none.
+- **fix(dev-pipeline,review-toolkit,second-shift): the commit gates judge the checkout where the session works** (#1594)
+  the reviewer-reference, model-tier and type-check commit gates judge
+  the checkout that holds the session's working directory, a linked worktree
+  included. A worktree with no config of its own uses the main checkout's
+  config. The type-check runs at the root of the checkout. A type-check that
+  cannot run, because the tool or the dependencies are not installed, no longer
+  denies the commit: a message says that it did not run.
+  Migration: none.
+- **feat(dev-pipeline): cap the fails-without-the-change check and run it in CI mode** (#1595)
+  all calls of one fails-without-the-change check now share a cap,
+  run.laneTimeoutSeconds (default 1800). Past it no further call starts, and
+  each test that did not run is red and goes to the next build. Every call
+  runs with CI=1, so vitest and jest no longer write a missing snapshot
+  there. Tagged and testSupport paths are read literally. run.sh notices the
+  end of a short session sooner.
+  Migration: a repo with snapshots lists its .snap files in
+  commands.<id>.testSupport. A test runner that must not see CI=1 starts its
+  command with `env -u CI`.
+- **fix(dev-pipeline): under jira a run refuses a ticket that a build handoff still holds** (#1599)
+  under jira, a ticket handed to /dev-pipeline:build now stops a later
+  /dev-pipeline:run in the same checkout with claimed-elsewhere, until --resume
+  gives the ticket back to the lane. Another clone or machine does not see the
+  hold. github is unchanged.
+  Migration: none.
+- **fix: the no-archeology lint reads plugin markdown, the schema and workflow templates** (#1601)
+- **fix(dev-pipeline): the lane review treats an expired calibration claim as absent** (#1604)
+  the lane review ignores a calibration claim in `review-context.md`
+  that is past its `reverify-by` date, or that has no date in the form
+  YYYY-MM-DD. A finding that such a claim used to lower or drop now stays.
+  Migration: renew the `reverify-by` date of each claim that still holds, and
+  add a date to each claim that has none.
+- **fix(second-shift,dev-pipeline): checks report only what they established** (#1614)
+  the config grill reads a root script call in every part of an `&&`
+  chain. It reports a call that can run something else, and a lane command that
+  runs in another directory, as a note and not as a missing script. The review
+  recognizes a PR of the handoff path under every tracker, by the missing run
+  block. Its list of changed expectations no longer mixes test files whose path
+  holds glob characters.
+  Migration: none.
+  the config grill reports a missing script again when only a later
+  program in the command has an option, as in `npm run lint | tee -a log`.
+  Migration: none.
+
+### `intake-toolkit` 8.14.1 → 8.15.0
+
+- **feat(dev-pipeline): the fails-without-the-change check judges JUnit tests by method** (#1575)
+  `testRunners` takes a new format, `junit-xml`, for JUnit through
+  Maven. The command selects tests with `-Dtest={classes}`, and a plan names
+  a test as `FooTest.java::method`, or with `Inner > method` in backticks
+  for a `@Nested` class. config-lint names each required flag that is
+  missing. Gradle and Kotlin stay on `exit`.
+  Migration: none.
+- **fix(intake-toolkit): the plan gate says when it cannot tie a plan to the session** (#1592)
+  where `find` has no `-newermB` (GNU find on Linux), the ExitPlanMode
+  plan gate no longer searches the plans directory by modification time. It
+  warns that the plan cannot be tied to the session, and allows.
+  Migration: none.
+- **fix(intake-toolkit,review-toolkit): intake reads the session's current checkout** (#1598)
+  intake no longer describes a pinned base-branch worktree. Its
+  agents read the session's current checkout, with its branch and its
+  uncommitted changes. The intake workflows ignore a `readRoot` argument.
+  Migration: none.
+- **fix: the no-archeology lint reads plugin markdown, the schema and workflow templates** (#1601)
+- **feat(intake-toolkit,review-toolkit): test exemptions cite a decision, and review severity and toolkit rules agree** (#1609)
+  intake writes receipts at v7. The receipt lint refuses an `exempt`,
+  `holds` or `unchecked` line that cites no `D-n` row of Kind `intent`. An
+  unattended intake may exempt a docs-only criterion, and lists it in its
+  report. A design handoff takes the rough-input route when design-toolkit is
+  not installed.
+  Migration: none. Receipts below v7 lint as before.
+  review-lead and performance-reviewer report N+1 access, a missing
+  index, an unbounded result set or O(n²) work as Critical only when it hurts
+  at today's data size, otherwise as a Warning. A missing test for new public
+  behavior, background work or a correctness-bearing computation stays
+  Critical.
+  Migration: none.
+  a v7 receipt's exempt, holds or unchecked line needs a reason
+  beside its citation. A review keeps a missing test Critical for changed
+  shared code, background work and correctness-bearing computation, and for
+  a unit that is only partly tested.
+  Migration: none.
+  a review reports a cost risk that the decision record names even
+  when nothing fails today. The implementability probe asks the operator about
+  a test exemption of behavior whose cited row decides something else.
+  Migration: none.
+  intake tells the operator to settle an open question about a test
+  exemption in the receipt before the launch.
+  Migration: none.
+
+### `review-toolkit` 12.16.0 → 12.17.0
+
+- **fix(review-toolkit): the replay kit checks its out dir before it reads the arms** (#1567)
+- **fix(review-toolkit): cap naming, dead code and long signatures at Warning** (#1590)
+  unclear naming, dead code and long function signatures are now
+  Warnings at most in review-lead and maintainability-reviewer, unless the
+  repo's own review rules make them Critical. For every reviewer that loads
+  reviewer-baseline, a rule that names no severity is Critical only when the
+  violation has a concrete failure, exploit or breach today. An unlabeled
+  convention rule, such as the id strategy in db-reviewer, drops to Warning
+  when nothing fails today. A repo-local reviewer with unlabeled rules is
+  affected the same way.
+  Migration: label a repo-local rule Critical if a violation must stay
+  Critical without a failure today.
+- **fix(dev-pipeline,review-toolkit,second-shift): the commit gates judge the checkout where the session works** (#1594)
+  the reviewer-reference, model-tier and type-check commit gates judge
+  the checkout that holds the session's working directory, a linked worktree
+  included. A worktree with no config of its own uses the main checkout's
+  config. The type-check runs at the root of the checkout. A type-check that
+  cannot run, because the tool or the dependencies are not installed, no longer
+  denies the commit: a message says that it did not run.
+  Migration: none.
+- **fix(intake-toolkit,review-toolkit): intake reads the session's current checkout** (#1598)
+  intake no longer describes a pinned base-branch worktree. Its
+  agents read the session's current checkout, with its branch and its
+  uncommitted changes. The intake workflows ignore a `readRoot` argument.
+  Migration: none.
+- **feat(review-toolkit): review-lead judges the code before it reads the plan** (#1596)
+  review-lead runs its lead pass before it reads the decision
+  record, a plan or an OpenSpec change. It compares each new prop, component,
+  exported name and layout with the closest existing one, checks the comments
+  that the diff can make false, and no longer lets the PR's own record or plan
+  excuse a name, a structure, a layout or a comment. The new findings are
+  notes, and a note makes the verdict needs-work.
+  Migration: none.
+  when no security-reviewer is dispatched, review-lead checks the
+  plan files that a PR adds for committed secrets after its lead pass.
+  Migration: none.
+- **fix: the no-archeology lint reads plugin markdown, the schema and workflow templates** (#1601)
+- **feat(review-toolkit): the replay kit runs review-lead as an arm** (#1597)
+  the review replay kit runs `/review-toolkit:review-lead` as the built-in arm
+  `review-lead`, at this checkout or at the `--lane-at` commit. A run that skips the blind
+  review, the join or the format check is `incomplete` and is not graded. Every
+  `spawn: claude` arm now gets the case's installs, sibling repos and a local `gh`. Cases
+  can carry the tags `naming`, `layout` and `comment`. The reach check reads a Workflow's
+  agents too, and no longer voids a run for text that only names a URL or for a shell
+  search pattern.
+  Migration: `compare` refuses to mix a `spawn: claude` arm's runs from before this change
+  with new ones. Run that arm again in the older out. Rename an arm file named
+  `review-lead.md`.
+  the replay kit voids a run for a network command or an outside path
+  in a Monitor call, and no longer for a search pattern such as `//`.
+  Migration: none.
+  the replay kit voids a run that reads outside the replay through a
+  glob, a brace list or a variable, such as `ls /*`.
+  Migration: none.
+- **feat(intake-toolkit,review-toolkit): test exemptions cite a decision, and review severity and toolkit rules agree** (#1609)
+  intake writes receipts at v7. The receipt lint refuses an `exempt`,
+  `holds` or `unchecked` line that cites no `D-n` row of Kind `intent`. An
+  unattended intake may exempt a docs-only criterion, and lists it in its
+  report. A design handoff takes the rough-input route when design-toolkit is
+  not installed.
+  Migration: none. Receipts below v7 lint as before.
+  review-lead and performance-reviewer report N+1 access, a missing
+  index, an unbounded result set or O(n²) work as Critical only when it hurts
+  at today's data size, otherwise as a Warning. A missing test for new public
+  behavior, background work or a correctness-bearing computation stays
+  Critical.
+  Migration: none.
+  a v7 receipt's exempt, holds or unchecked line needs a reason
+  beside its citation. A review keeps a missing test Critical for changed
+  shared code, background work and correctness-bearing computation, and for
+  a unit that is only partly tested.
+  Migration: none.
+  a review reports a cost risk that the decision record names even
+  when nothing fails today. The implementability probe asks the operator about
+  a test exemption of behavior whose cited row decides something else.
+  Migration: none.
+  intake tells the operator to settle an open question about a test
+  exemption in the receipt before the launch.
+  Migration: none.
+
+### `second-shift` 14.10.1 → 14.11.0
+
+- **feat(second-shift): onboard drafts the checks of a frontend in a subdirectory** (#1572)
+  onboard reads the package.json of each immediate subdirectory when
+  the root one gives it nothing. It drafts their scripts through npm --prefix,
+  yarn --cwd or pnpm -C, after the Maven or Gradle command, and lists each
+  directory as a js entry in the detected stacks.
+  Migration: none.
+  onboard escapes a directory name that needs shell quoting in the
+  Maven and Gradle commands it drafts, as it does for npm, yarn and pnpm.
+  Migration: none.
+- **feat(second-shift): the config grill proposes test runners for JVM builds and subdirectory frontends** (#1577)
+  onboard drafts a testRunners entry for each Maven or Gradle
+  build with Java tests and for each vitest or jest frontend in a
+  subdirectory, and doctor names the ones that are missing. A configured
+  test command that joins several commands no longer gets the runner's
+  flags appended.
+  Migration: none.
+  the config grill holds back its test runner entries when a jest
+  package below a root vitest, or a JVM source set such as integrationTest, has
+  tests that no proposed entry matches.
+  Migration: none.
+  the config grill holds back its test runner entries when a package has
+  tests that its runner's default file pattern does not match, such as
+  test/foo_test.ts.
+  Migration: none.
+- **feat(second-shift): the config grill checks the scripts a command calls in a subdirectory** (#1583)
+  the config grill, in onboard and doctor, warns when a configured
+  command calls a watch-mode or missing script in a subdirectory through
+  `npm --prefix`, `yarn --cwd` or `pnpm -C`, also as one part of a command
+  joined with `&&`. The findings for root scripts do not change.
+  Migration: none.
+- **fix(dev-pipeline,second-shift): a check whose path holds a space keeps its whole path in the grant** (#1587)
+  a check that starts with a path holding a space, such as
+  "my api/gradlew" -p "my api" test, is granted by its whole path. Onboard
+  drafts a directory name that needs quoting in double quotes, not with
+  backslashes, unless it holds $, a backquote, ", \ or a control character.
+  Migration: none.
+- **fix(dev-pipeline,second-shift): the type-check commit gate judges every change in the tree** (#1589)
+  the type-check gate on `git commit` now checks every change in the
+  working tree that git does not ignore, staged or not, and its deny also blocks
+  the commit when the type-check prints errors. A commit of docs only is denied
+  when unrelated changes in the tree break the type-check. The hook description
+  and the consent inventory state that a type-check over 120 seconds does not
+  block the commit.
+  Migration: none.
+- **fix(dev-pipeline,review-toolkit,second-shift): the commit gates judge the checkout where the session works** (#1594)
+  the reviewer-reference, model-tier and type-check commit gates judge
+  the checkout that holds the session's working directory, a linked worktree
+  included. A worktree with no config of its own uses the main checkout's
+  config. The type-check runs at the root of the checkout. A type-check that
+  cannot run, because the tool or the dependencies are not installed, no longer
+  denies the commit: a message says that it did not run.
+  Migration: none.
+- **feat(second-shift): onboarding drafts the Yarn or pnpm version that a subdirectory pins** (#1593)
+  onboarding drafts `corepack <pin> …` for a yarn or pnpm subdirectory that pins an exact
+  version in `packageManager`, so its checks run under that version from the repo root. Each machine
+  that runs them needs Corepack. The config grill, in onboard and in doctor, warns when a configured
+  `corepack` command names another version than the directory pins.
+  Migration: none.
+  onboarding names a yarn or pnpm version that a subdirectory
+  pins beside an npm lockfile, and says why the pin is not used.
+  Migration: none.
+- **fix(audit-toolkit,second-shift): the audit hook keeps its ledger out of git** (#1600)
+  the audit hook writes `.claude/audit/.gitignore`, so git ignores
+  the ledger in a repo with no rule of its own, also when the directory
+  already exists. The consent note and the privacy page now say that the
+  ledger records the first line of each Bash command, up to 200 characters,
+  and a credential typed there.
+  Migration: the ignore comes with the plugin update. An existing
+  `.claude/SECOND-SHIFT.md` keeps its old text until you run onboard again,
+  which rewrites it. A ledger that was committed earlier stays tracked:
+  run `git rm -r --cached .claude/audit`.
+- **fix: the no-archeology lint reads plugin markdown, the schema and workflow templates** (#1601)
+- **feat(second-shift): doctor reports the auto-update state and installs older than the newest release** (#1602)
+  in a repo that follows `stable`, /second-shift:doctor reports
+  whether marketplace auto-update is on for this machine, and warns about
+  each installed plugin older than the newest release with the commands that
+  update it. Doctor reads the user settings under CLAUDE_CONFIG_DIR when it
+  is set. A pinned repo sees no new lines.
+  Migration: none.
+- **feat(second-shift): onboard's CONTRIBUTING snippet carries a message a new teammate pastes** (#1605)
+  the CONTRIBUTING snippet that `/second-shift:onboard` prints now
+  holds one message that a new teammate pastes into Claude Code to install the
+  repo's plugins.
+  Migration: none. To get the message in a repo that is already onboarded,
+  re-run onboard and replace the `## second-shift toolkit` section.
+- **fix(second-shift,dev-pipeline): checks report only what they established** (#1614)
+  the config grill reads a root script call in every part of an `&&`
+  chain. It reports a call that can run something else, and a lane command that
+  runs in another directory, as a note and not as a missing script. The review
+  recognizes a PR of the handoff path under every tracker, by the missing run
+  block. Its list of changed expectations no longer mixes test files whose path
+  holds glob characters.
+  Migration: none.
+  the config grill reports a missing script again when only a later
+  program in the command has an option, as in `npm run lint | tee -a log`.
+  Migration: none.
+
 ## v19.16.0
 
 ### `review-toolkit` 12.15.0 → 12.16.0
