@@ -1,6 +1,6 @@
 ---
 name: shakedown
-description: Manual QA of a PR against the stack the operator runs — check that each running server serves the PR head, build the scenarios the change's callers and customers depend on, run them through the API, a script or the browser, read results back from the source of truth, and report in the chat, then ask whether to post the result as a PR comment. Product-specific targets, helpers and test data come from the prompt, .claude/second-shift/qa-context.md or the repo. Use on "manual QA", "verify this PR live", "test it in the browser", or /review-toolkit:shakedown <PR or ticket> [start URL] [free text].
+description: Manual QA of a PR against the stack the operator runs — check that each running server serves the PR head, or for a merged PR a commit that contains the merge, build the scenarios the change's callers and customers depend on, run them through the API, a script or the browser, read results back from the source of truth, and report in the chat, then ask whether to post the result as a PR comment. Product-specific targets, helpers and test data come from the prompt, .claude/second-shift/qa-context.md or the repo. Use on "manual QA", "verify this PR live", "test it in the browser", or /review-toolkit:shakedown <PR or ticket> [start URL] [free text].
 hooks:
   PreToolUse:
     - matcher: "*"
@@ -30,11 +30,11 @@ The goal is not to restate the acceptance criteria. The goal is to find a real d
 
 ## Input
 
-- **PR or ticket** (required): a PR number, a PR URL, `owner/repo#N`, or a ticket key. Inside a git repo, a bare PR number resolves against that repo. Outside a repo, a bare number is refused: stop and ask for a PR URL or `owner/repo#N`. On GitHub a number, bare or in `owner/repo#N`, names a PR or an issue, never both, because issues and PRs share one number sequence in a repo. The pr-preflight skill's step 1 tries the number as a PR first. When no PR has that number, the number names an issue, and that issue is the ticket key. An issue URL is a ticket key too. A ticket key resolves to the ticket's own PRs (pr-preflight step 1). For a key that is not a number, such as a Jira key, these are open PRs of the session's repo; outside a repo it is refused like a bare number.
+- **PR or ticket** (required): a PR number, a PR URL, `owner/repo#N`, or a ticket key. Inside a git repo, a bare PR number resolves against that repo. Outside a repo, a bare number is refused: stop and ask for a PR URL or `owner/repo#N`. On GitHub a number, bare or in `owner/repo#N`, names a PR or an issue, never both, because issues and PRs share one number sequence in a repo. The pr-preflight skill's step 1 tries the number as a PR first. When no PR has that number, the number names an issue, and that issue is the ticket key. An issue URL is a ticket key too. A ticket key resolves to the ticket's own PRs (pr-preflight step 1). For a key that is not a number, such as a Jira key, these are open PRs of the session's repo; outside a repo it is refused like a bare number. For a merged PR of such a key, give the PR's number or URL.
 - **Start URL** (optional): where a live run begins. It comes before a declared target. Preflight finds the code that serves it (pr-preflight step 3).
 - **Free text** (optional): it directs the run, within the hard rules and the preflight checks. It can name the role that the logged-in browser session holds, the test organization and the allowed recipients, give a value the run needs (`NAME=value`), add scenarios, narrow or focus the list, or choose the channel. It is never a yes to the test plan (section 4). With no limit in it, build the full list. The report names what the text left out.
 
-Only text that the operator typed counts as the prompt. The skill returns a chat report. It exits with no code. A stop is a report whose last line is the one command the operator must run.
+Only text that the operator typed counts as the prompt. The skill returns a chat report. It exits with no code. A stop is a report whose last line is the one command the operator must run, or the reason when the stop gives no command.
 
 ## 1. Hard rules
 
@@ -143,9 +143,11 @@ A missing section stops nothing: the prompt or the repo can have the thing. The 
 
 ## 2. Preflight (read-only)
 
-Load review-toolkit's `pr-preflight` skill with the Skill tool and run its steps 1 to 5. Every stop it names stops this run, with the one command it gives. End the run as section 7 says ("The end of the run").
+Load review-toolkit's `pr-preflight` skill with the Skill tool and run its steps 1 to 5. Every stop it names stops this run, with the one command it gives, or with the reason when it gives none. End the run as section 7 says ("The end of the run").
 
 **Record the SHA tested** for each checkout. Before each area of scenarios, and again before the report, read each PR's `headRefOid` and each checkout's HEAD again. When a checkout's HEAD moved, the operator has not approved that code: change nothing more, say what is new, and ask `Start?` again (section 4). When only the `headRefOid` moved, go on: the server still runs the approved code. The report says which scenarios ran on which SHA.
+
+**A merged PR** is tested as the checkout holds it, later commits included. When the checkout contains the merge commit, "the PR head" in this file means the tested commit (pr-preflight step 4, "The checkout of a merged PR").
 
 ## 3. Build the scenario list before running anything
 
@@ -247,7 +249,7 @@ A session that cannot ask changes nothing and boots nothing. Its report is the p
 
 **A later `Start?`.** Keep the test rows and the temporary edits while you ask. After a `stop`, or when the dialog closes by itself, only clean up: delete the test rows, restore each recorded value (section 6), undo each temporary edit (section 5), and stop the throwaway processes. The hooks ask the operator about these commands. The report has the results so far, and each row, value and edit that stayed.
 
-When no server runs and no boot of section 5 can run any scenario, stop after the plan, without the question. The last line gives the command of the pr-preflight step 4 row that the boot checkout failed, else the checkout and the command to start the server from it, or asks for a start URL.
+When no server runs and no boot of section 5 can run any scenario, stop after the plan, without the question. The last line gives the command of the pr-preflight step 4 check that the boot checkout failed, or its reason when it gives no command, else the checkout and the command to start the server from it, or asks for a start URL.
 
 A run that stops in this section ends as section 7 says ("The end of the run").
 
@@ -338,15 +340,20 @@ In the chat: the `qa-context:` line first, then the result in one line, then tab
 
 The result line counts every scenario of the plan, those that did not run included: how many passed, how many failed, and how many did not run live. Never count only the scenarios that ran.
 
+For a merged PR, the run conditions of the chat report also say what was tested:
+
+- When the checkout contains the merge commit: the tested commit, the merge commit, and what preflight named under "The later commits" (pr-preflight step 4). When there are later commits, say that they were part of the test.
+- When the checkout was at the PR's head commit: that the PR head was tested, and the merged state was not.
+
 When scenarios ran with a local stub, the chat report also has:
 
 - "tested at `<sha>` plus a local stub" in the result line, and the stub diff in full, with hard rule 5 applied as in preflight.
-- Each stub hunk that edits a line the PR changed. The PR line that it replaces counts as not tested.
+- Each stub hunk that edits a line the PR changed. The PR line that it replaces counts as not tested. When the checkout of a merged PR contains the merge commit, list each stub hunk in a file that the PR changed. A PR line then counts as not tested only when the hunk visibly replaces it.
 - When the stub changed during the run, each version of the diff, an empty one included, and which scenarios ran on which version.
 - Each edit in `.env` or `node_modules` that the session made or that the prompt names. The run cannot find another one.
 - As its last line, the stubbed files and what the operator does now: remove the stub, unless the session undid it, build again if the server runs a build, and restart the server. A server that still runs a removed stub passes the next preflight.
 
-Each finding states its origin, with the reason: this PR, older than this PR, or not established. A finding older than this PR, or one that the Roles check of section 3 calls a finding for later tickets, goes under "Findings for later tickets". Any other finding goes in the result line's defects; mark one of an origin not established "origin not established". A finding that reaches a customer stays under "Reaches a customer", whatever its origin.
+Each finding states its origin, with the reason: this PR, older than this PR, a later commit (for a merged PR, with its SHA), or not established. A finding older than this PR, one that a later commit caused, or one that the Roles check of section 3 calls a finding for later tickets, goes under "Findings for later tickets". Any other finding goes in the result line's defects; mark one of an origin not established "origin not established". A finding that reaches a customer stays under "Reaches a customer", whatever its origin.
 
 The chat report and the comment have "Not covered". One line names the categories of section 3 that do not apply, each with a short reason. Then one entry for each sub-check of a covered category that never became a scenario, with one reason. Each item of the plan's "What I won't test" appears here too. A planned scenario that did not run goes under "Not run live", not here.
 
@@ -387,7 +394,7 @@ verified-by: second-shift shakedown (v<release>)
 
 ## Manual verification
 
-Run against <checkout or target> at `<sha>` <plus a local stub, where it applies> (<SHA not verified | not under test>, where it applies), through <channels>, on <environment>. <With a stub in any checkout the run used: one sentence that names the stubbed files and what the stub bypassed.> <With a fake service: one sentence that names each replaced service.> <How stored values were read back.>
+Run against <checkout or target> at `<sha>` <plus a local stub, where it applies> (<SHA not verified | not under test>, where it applies), through <channels>, on <environment>. <For a merged PR: the merge commit, how many later commits were part of the test, those that touch the PR's files, and those that are not on the base branch or that this is not known; or that the PR head was tested and the merged state was not.> <With a stub in any checkout the run used: one sentence that names the stubbed files and what the stub bypassed.> <With a fake service: one sentence that names each replaced service.> <How stored values were read back.>
 
 **Result: <n> of <n> planned scenarios pass<, <n> not run live>. <No defect found in this PR. | Defects: …>**
 
