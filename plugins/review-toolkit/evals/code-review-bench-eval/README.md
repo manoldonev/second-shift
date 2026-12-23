@@ -55,9 +55,17 @@ One file per arm under `arms/`: a short header, `---`, then the prompt. Header k
 (`claude`), `allow` (the `--allowedTools` list), `bgwait` (set when the arm runs a Workflow, so
 `-p` waits for it), `plugin-dir` (a path relative to this directory, passed as `--plugin-dir`, so
 the arm runs **this checkout's** plugin rather than the installed copy; the row then says
-`src=checkout`), `requires-plugin`, `upstream`. The review-lead arm carries `plugin-dir`, which
-is what lets a PR to review-lead measure itself before merge; `--installed` ignores it for the whole
-run, so the same arm measures the installed plugin — the before side of that comparison. The prompt may use `{rules}` (the shared
+`src=checkout`), `plain-review` (`off` is the only value: the session finds no dev-pipeline plugin, so
+review-lead skips its plain review and its format check), `requires-plugin`, `upstream`. The
+review-lead arm carries `plugin-dir`, which is what lets a PR to review-lead measure itself before
+merge, without its plain review; `--installed` ignores `plugin-dir` for the whole run, so the same arm
+measures the installed plugin — the before side of that comparison.
+
+The row of an arm with a `plain-review` header says `plain-review=off` after `src=`. A rescored row
+says what its results file recorded, or `plain-review=unrecorded` when that file has no such field. The
+rows of other arms have no such field.
+
+The prompt may use `{rules}` (the shared
 blindness and output contract in `rules.md`), `{checkout}`, `{base}`, `{head}`, `{scratch}` and
 `{out}`. The arm writes its comments to `{out}` as a numbered list; every item is scored.
 
@@ -65,7 +73,9 @@ Shipped arms: `plain` (a one-paragraph senior-engineer prompt), `lane-review` (t
 session: one session, no reviewer dispatched; its correctness instruction is a
 `LOCKSTEP-BEGIN review-correctness` block that `scripts/check-lockstep-pairs.sh` holds to
 `plugins/dev-pipeline/skills/run/pass-1-review.md`. The bench has no ticket or record, so it measures
-the correctness half only), `review-lead-standalone` (the skill with its full routing),
+the correctness half only), `review-lead-standalone` (the skill with its full routing but
+without its plain review; the `review-lead` arm of [`review-replay-eval`](../review-replay-eval/README.md)
+measures the joined review),
 `tob-differential-review` (Trail of Bits' skill; needs `differential-review@trailofbits` enabled,
 and the harness cannot verify the installed version against the commit the arm file names).
 
