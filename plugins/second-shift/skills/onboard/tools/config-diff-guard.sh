@@ -34,8 +34,8 @@
 #
 # An older config carries keys version 3 removed (`topology`, `gates`, `stageParams`,
 # `grillWaivers`, `commands.<id>.lintAutofixes`, `tracker.bot`, `reviewers.default`,
-# `paths.pipelineStateDir`, `design.liveRender.tolerancePx`, `design.liveRender.cwd`). The draft cannot
-# keep them — config-lint rejects each — so their leaves are listed in `retired[]` instead of
+# `paths.pipelineStateDir`, `paths.runtimeData`, `run`, `design.liveRender.tolerancePx`,
+# `design.liveRender.cwd`). The draft cannot keep them — config-lint rejects each — so their leaves are listed in `retired[]` instead of
 # `deltas[]`: shown to the human, never blocking, nothing to ack. The one key that MOVED rather
 # than left, `stageParams.webComponentGlobs`, is compared against the draft's
 # `reviewers.webComponentGlobs`, so a migration that drops its value is still a delta.
@@ -142,11 +142,12 @@ OUT="$(jq -n \
   def moved($p): if $p == ["stageParams","webComponentGlobs"] then ["reviewers","webComponentGlobs"] else $p end;
   def retired($p):
     ($p != ["stageParams","webComponentGlobs"])
-    and (($p[0] | IN("topology","gates","stageParams","grillWaivers"))
+    and (($p[0] | IN("topology","gates","stageParams","grillWaivers","run"))
          or ($p[0] == "commands" and ($p | length) >= 3 and $p[2] == "lintAutofixes")
          or $p[0:2] == ["tracker","bot"]
          or $p[0:2] == ["reviewers","default"]
          or $p[0:2] == ["paths","pipelineStateDir"]
+         or $p[0:2] == ["paths","runtimeData"]
          or $p[0:3] == ["design","liveRender","tolerancePx"]
          or $p[0:3] == ["design","liveRender","cwd"]);
 

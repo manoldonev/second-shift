@@ -28,7 +28,7 @@
 #                             and the cap on all calls of one fails-without-the-change check together
 #       SECOND_SHIFT_INTAKE_TOOLKIT_ROOT   the intake-toolkit whose ledger-lint.sh lints the receipt (default: the
 #                             installPath of the enabled intake-toolkit record in `claude plugin list --json`)
-#       Env beats config `run.*` beats these defaults; an explicit --max-rounds beats config.
+#       These variables and --max-rounds (3) are the only way to set a limit; the config has no key for one.
 #       RUN_WATCH_CMD         unset = off. A --detach run calls it ONCE, when its worktree is first ready, from the main
 #                             checkout in its own process group under a 10 s bound: `<cmd> <issue> <repo> <detach-log>
 #                             <worktree>`. Its output goes to <state>/watch.out; whatever it does is one `watch:` log line
@@ -105,7 +105,7 @@ set -uo pipefail
 usage_refusal() { echo "run.sh: $2" >&2; echo "terminal: $1"; exit 2; }
 CLAUDE="${RUN_CLAUDE:-claude}"; GH="${RUN_GH:-${GH:-gh}}"
 REVIEW_MODEL_DEFAULT="opus"
-ISSUE=""; MAX_ROUNDS=3; MAX_ROUNDS_SET=0; BUILD_MODEL=""; MODEL_BASIS=""
+ISSUE=""; MAX_ROUNDS=3; BUILD_MODEL=""; MODEL_BASIS=""
 REVIEW_MODEL="$REVIEW_MODEL_DEFAULT"; REVIEW_MODEL_BASIS=""; RESUME=0; DETACH=0; HANDOFF=0
 KEEP_ARGS=()   # what a detached run re-executes with: everything but --detach
 while [ $# -gt 0 ]; do
@@ -114,7 +114,7 @@ while [ $# -gt 0 ]; do
     --model-basis)          MODEL_BASIS="${2-}"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
     --review-model)         REVIEW_MODEL="${2-}"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
     --review-model-basis)   REVIEW_MODEL_BASIS="${2-}"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
-    --max-rounds)           MAX_ROUNDS="${2-}"; MAX_ROUNDS_SET=1; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
+    --max-rounds)           MAX_ROUNDS="${2-}"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
     --max-continuations)    usage_refusal usage-max-continuations "--max-continuations was removed along with the continuation budget it bounded: BUILD is spawned once per round, and a spawn that leaves no PR ends the run for a human to read. There is no value of this flag to pass." ;;
     --dry-run)              usage_refusal usage-dry-run "--dry-run was removed: the real run makes the same preflight checks before it claims anything, and stops on the first one that fails." ;;
     --resume)               RESUME=1; KEEP_ARGS+=("$1"); shift ;;
@@ -253,7 +253,6 @@ if [ "$TRACKER" = github ]; then TRACKER_WRITES="${TRACKER_WRITES:-true}"; else 
 KEY_PATTERN="$(cfg .tracker.keyPattern)"
 PLANS_DIR="$(cfg .paths.plansDir)"; PLANS_DIR="${PLANS_DIR:-docs/plans}"
 STATE_DIR=".claude/pipeline-state"
-RUNTIME_DATA="$(cfg '.paths.runtimeData[]?')"   # one pathspec per line; unset = close-out checks no ignored paths
 BASE_CFG="$(cfg .baseBranch)"   # the branch the lane forks from and targets; unset = the remote default (resolved in preflight)
 RENDER_CMD="$(cfg .design.liveRender.command)"; SMOKE_CMD="$(cfg .design.liveRender.smokeCommand)"
 READY_URL="$(cfg .design.liveRender.readyProbe)"; DESIGN_PROVIDER="$(cfg .design.provider)"
@@ -287,24 +286,23 @@ WT_ROOT="${RUN_WORKTREE_ROOT:-$(dirname "$MAIN_ROOT")/${REPO_SLUG}-worktrees}"; 
 RECORD_REL="$PLANS_DIR/$REPO_SLUG-$ISSUE-decisions.md"
 PLAN_REL="$PLANS_DIR/$REPO_SLUG-$ISSUE-plan.md"   # the build's test-first task plan, beside the record
 RECORD="$MAIN_ROOT/$STATE_DIR/$ISSUE-ledger.md"   # the receipt's one conventional path (/intake-toolkit:intake's Receipt stage writes it there)
-# caps — env, else config run.*, else the defaults; each must be a positive number, and a count or a
+# caps — env, else the defaults; each must be a positive number, and a count or a
 # bound a positive integer: bash arithmetic and `[ -lt ]` fail on a fraction, and a failed expansion abandons the round loop
-cap() { # cap <var> <env value> <config key> <default> [int] — sets <var> in this shell (a refusal must not sit inside a substitution)
-  local v="$2"; [ -n "$v" ] || v="$(cfg "$3")"; [ -n "$v" ] || v="$4"
-  if [ "${5:-}" = int ]; then
-    [[ "$v" =~ ^([0-9]+)\.0*$ ]] && v="${BASH_REMATCH[1]}"   # jq -r prints a config 7200.0 as written; config-lint accepts it
-    case "$v" in ''|*[!0-9]*) terminal env-config-run "${3#.} must be a positive integer, got '$v'" ;; esac
-    v=$((10#$v)); [ "$v" -gt 0 ] || terminal env-config-run "${3#.} must be a positive integer, got '$v'"
+cap() { # cap <var> <env name> <default> [int] — sets <var> in this shell (a refusal must not sit inside a substitution)
+  local v="${!2:-$3}"
+  if [ "${4:-}" = int ]; then
+    [[ "$v" =~ ^([0-9]+)\.0*$ ]] && v="${BASH_REMATCH[1]}"
+    case "$v" in ''|*[!0-9]*) terminal env-config-run "$2 must be a positive integer, got '$v'" ;; esac
+    v=$((10#$v)); [ "$v" -gt 0 ] || terminal env-config-run "$2 must be a positive integer, got '$v'"
   fi
-  case "$v" in ''|*[!0-9.]*|0|0.0) terminal env-config-run "${3#.} must be a positive number, got '$v'" ;; esac
+  case "$v" in ''|*[!0-9.]*|0|0.0) terminal env-config-run "$2 must be a positive number, got '$v'" ;; esac
   printf -v "$1" '%s' "$v"
 }
-[ "$MAX_ROUNDS_SET" -eq 1 ] || cap MAX_ROUNDS "" .run.maxRounds 3 int
-cap BUILD_TO "${RUN_BUILD_TIMEOUT:-}" .run.buildTimeoutSeconds 7200 int
-cap REVIEW_TO "${RUN_REVIEW_TIMEOUT:-}" .run.reviewTimeoutSeconds 3600 int
-cap COST_CEIL "${RUN_COST_CEILING:-}" .run.costCeilingUsd 100
-cap CHECKS_RED_MAX "${RUN_CHECKS_RED_MAX:-}" .run.checksRedMax 3 int
-cap LANE_TO "${RUN_LANE_TIMEOUT:-}" .run.laneTimeoutSeconds 1800 int
+cap BUILD_TO RUN_BUILD_TIMEOUT 7200 int
+cap REVIEW_TO RUN_REVIEW_TIMEOUT 3600 int
+cap COST_CEIL RUN_COST_CEILING 100
+cap CHECKS_RED_MAX RUN_CHECKS_RED_MAX 3 int
+cap LANE_TO RUN_LANE_TIMEOUT 1800 int
 # The two blind sessions of a review round, pass 1 and the plain review; under jira each fetches its own ticket
 # (plain_ticket, plain_args)
 PLAIN_PROMPT_FILE="$SKILL_DIR/plain-review.md"; PASS1_PROMPT_FILE="$SKILL_DIR/pass-1-review.md"
@@ -380,7 +378,7 @@ lane() { # lane <command>: its output on stdout; a lane past its bound is red
   local out="$STATE/lane.out" rc
   bounded_group "$LANE_TO" "$out" "$1" keep; rc=$?
   cat "$out" 2>/dev/null
-  [ "$FWC_TIMED_OUT" -eq 0 ] || { echo "TIMED OUT after ${LANE_TO}s (run.laneTimeoutSeconds)"; return 124; }
+  [ "$FWC_TIMED_OUT" -eq 0 ] || { echo "TIMED OUT after ${LANE_TO}s (RUN_LANE_TIMEOUT)"; return 124; }
   return "$rc"
 }
 # one piece of a shell word: a quoted run and an escaped character may hold a space. Kept in a variable: bash 3.2 reads a quoted =~ pattern as text
@@ -761,7 +759,7 @@ plan_coverage() { # plan_coverage <attempt> -> the script's exit: 0 pass · 1 re
 # the next launch when a mark outlives the process (red_tree_restore). The runners were read at launch: a build cannot
 # change them mid-run -- Each call runs bounded (bounded_group): one that has not finished within its runner's timeoutSeconds
 # is red, never a failure, since a runner that hangs on every tree would otherwise pass every proof (a batch is
-# one call). The calls of both legs share one deadline, run.laneTimeoutSeconds after the first starts: past it no call
+# one call). The calls of both legs share one deadline, RUN_LANE_TIMEOUT after the first starts: past it no call
 # starts and its tests are red, while a call in flight keeps its own bound. A report is no weaker than the exit code it
 # replaces: it is deleted before each call and copied to the run's state right after, and deliberate forgery is the review's to catch
 FWC_NOTES=""
@@ -996,7 +994,7 @@ fwc_capped() { # fwc_capped <tests: index\tfile\tcase lines> <where> -> 0 when t
   local f c rest
   [ -n "$deadline" ] && [ "$SECONDS" -ge "$deadline" ] || return 1
   while IFS=$'\t' read -r _ f c rest; do
-    [ -z "$f" ] || fwc_red "$f" "$c" "was not run $2: the calls of this check together ran past ${LANE_TO}s, their cap (run.laneTimeoutSeconds) — tag smaller files"
+    [ -z "$f" ] || fwc_red "$f" "$c" "was not run $2: the calls of this check together ran past ${LANE_TO}s, their cap (RUN_LANE_TIMEOUT) — tag smaller files"
   done <<<"$1"
 }
 fwc_record_verdict() { # fwc_record_verdict <index> <file> <case> <verdict> <1 when the runner takes {cases}>
@@ -1334,7 +1332,7 @@ servers_record() { # servers_record <pgid>: the ready servers' lines, then the s
   { printf '%s' "$SERVER_RECS"; printf '%s\t%s\n' "$1" "$(leader_id "$1")"; } > "$SERVERS_MARK.tmp" && mv -f "$SERVERS_MARK.tmp" "$SERVERS_MARK" \
     || terminal env-state-dir "cannot write $SERVERS_MARK"
 }
-servers_start() { # each server on its one fixed port, ready within run.laneTimeoutSeconds and holding that port;
+servers_start() { # each server on its one fixed port, ready within RUN_LANE_TIMEOUT and holding that port;
   # any failure ends the run env-not-ready, and terminal stops what started
   local s n start port ready ef log held pid end code crc reading stat
   SERVER_RECS=""
@@ -1359,7 +1357,7 @@ servers_start() { # each server on its one fixed port, ready within run.laneTime
       servers_record "$pid"
       code="$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$ready" 2>/dev/null)"; crc=$?
       case "$crc:$code" in 0:2??|0:3??) break ;; 0:*) reading="HTTP $code" ;; *) reading="curl exit $crc" ;; esac
-      [ "$SECONDS" -lt "$end" ] || terminal env-not-ready "server $n: $ready was not ready within ${LANE_TO}s (run.laneTimeoutSeconds; last reading: $reading) — its log is $log"
+      [ "$SECONDS" -lt "$end" ] || terminal env-not-ready "server $n: $ready was not ready within ${LANE_TO}s (RUN_LANE_TIMEOUT; last reading: $reading) — its log is $log"
       sleep 0.5
     done
     server_held "$pid" "$port" || terminal env-not-ready "server $n: $HELD_WHY — its log is $log"
@@ -1570,7 +1568,7 @@ REPLY
       echo "For a junit-xml runner, the case is the name of the test method, with no parameter list: (api/src/test/java/com/x/OrderTest.java::rejectsDuplicate). For a method of a @Nested class, put the names of the nested classes before it, joined with ' > ', and do not name the outer class: (api/src/test/java/com/x/OrderTest.java::\`WhenPaid > refunds\`).$fold Only a .java file under src/test/java/ can be named. When the runner's test code does not compile on the record commit's tree, each named test that has no result there must pass at the head instead."
       [ -z "$gradle" ] || echo "For the Gradle runners, $gradle, the report holds the display name of a test, not its method name. All overloads of a method with no display name count as one test, named by the method. Name a test that has a @DisplayName by that exact text: (api/src/test/java/com/x/OrderTest.java::\`refunds a paid order\`). Name an invocation of a parameterized test by its own exact text, which starts with its index by default: (api/src/test/java/com/x/OrderTest.java::\`[1] amount=5\`). The method name covers all invocations only when each one is written as the method name, its parameter list, its index in brackets, and nothing else, for example \`refunds(int)[1]\`. To see the exact text, run the test and read the name attribute of its testcase in build/test-results/test/TEST-*.xml, with &lt; &gt; &quot; and &amp; decoded. A name that holds ' > ' cannot be named, and two tests of one class with the same text are red."
     fi
-    [ -z "$(test_runners)" ] || echo "Then the scheduler puts the worktree on the record commit $FIRST. It applies the head's tagged test files on top, with the changed files that commands.$(commands_key).testSupport names, and runs the tagged tests through their configured test runner (commands.$(commands_key).testRunners). Without your change, every one must fail there. A runner with format exit judges the whole file by its exit code. A runner with format cases, vitest-json, jest-json or junit-xml judges each named test by the result that it reports for that test, and a vitest-json, jest-json or junit-xml runner runs all of its files in one call. A named test whose file does not load there, or that a failing vitest beforeAll skips there, must pass at the head instead. A cases runner that takes {cases} runs only the named cases, and each of them that fails there must also pass at the head. There are two exceptions. The scheduler does not run the files of an AC that the section marks 'holds'. That AC is existing behavior, and the checks at the head prove it. It notes the files of an AC that the section marks 'unchecked', but does not run them. A tagged test is red if it passes there, if it is skipped there, if its runner does not run it, if two tests match its name, if its runner cannot judge the form that you named it in, if no runner matches its file, or if the head does not carry its file. Each red test comes back to you as findings, and a red check spends one checks-red attempt. A test that passes without the change does not test the change. Each file must also finish there within its runner's time bound ($(test_runners | jq -r --argjson d "$FWC_TIMEOUT_DEFAULT" '"\(.when | join(", ")): \(.timeoutSeconds // $d)s\(if (.format // "exit") != "exit" then ", " + .format else "" end)"' | paste -sd ';' - | sed 's/;/; /g')), or it is red too. For a vitest-json, jest-json or junit-xml runner, the bound covers the one call over all of its files. All these calls together have a cap of ${LANE_TO}s (run.laneTimeoutSeconds), and a test whose call has not started by then is red. Tag a test file that contains the cases of this change, not a whole slow suite."
+    [ -z "$(test_runners)" ] || echo "Then the scheduler puts the worktree on the record commit $FIRST. It applies the head's tagged test files on top, with the changed files that commands.$(commands_key).testSupport names, and runs the tagged tests through their configured test runner (commands.$(commands_key).testRunners). Without your change, every one must fail there. A runner with format exit judges the whole file by its exit code. A runner with format cases, vitest-json, jest-json or junit-xml judges each named test by the result that it reports for that test, and a vitest-json, jest-json or junit-xml runner runs all of its files in one call. A named test whose file does not load there, or that a failing vitest beforeAll skips there, must pass at the head instead. A cases runner that takes {cases} runs only the named cases, and each of them that fails there must also pass at the head. There are two exceptions. The scheduler does not run the files of an AC that the section marks 'holds'. That AC is existing behavior, and the checks at the head prove it. It notes the files of an AC that the section marks 'unchecked', but does not run them. A tagged test is red if it passes there, if it is skipped there, if its runner does not run it, if two tests match its name, if its runner cannot judge the form that you named it in, if no runner matches its file, or if the head does not carry its file. Each red test comes back to you as findings, and a red check spends one checks-red attempt. A test that passes without the change does not test the change. Each file must also finish there within its runner's time bound ($(test_runners | jq -r --argjson d "$FWC_TIMEOUT_DEFAULT" '"\(.when | join(", ")): \(.timeoutSeconds // $d)s\(if (.format // "exit") != "exit" then ", " + .format else "" end)"' | paste -sd ';' - | sed 's/;/; /g')), or it is red too. For a vitest-json, jest-json or junit-xml runner, the bound covers the one call over all of its files. All these calls together have a cap of ${LANE_TO}s (RUN_LANE_TIMEOUT), and a test whose call has not started by then is red. Tag a test file that contains the cases of this change, not a whole slow suite."
   fi
   if [ -n "$(frames_rows)" ]; then
     if [ "$(design_family)" = claude-design ]; then
@@ -1946,20 +1944,11 @@ exec_bit_restore() { # a file whose index matches HEAD at 100755, and whose disk
   done < <(git -C "$WT" diff --name-only -z 2>/dev/null)
 }
 quarantine_untracked() { # quarantine_untracked <tag> -> 0 nothing left or archived · 1 not archived (INFLIGHT_REASON set; the originals stay)
-  # one entry per file, raw NUL-separated paths, whatever status.showUntrackedFiles says; ignored files are never listed,
-  # and an untracked path under a declared paths.runtimeData is left for runtime_data_held
-  local ar="$STATE/quarantine-$1.tar" list="$STATE/quarantine-$1.list" f p keep n err toc missing
-  git -C "$WT" ls-files -z --others --exclude-standard > "$list.all" 2> "$list.err" \
+  # one entry per file, raw NUL-separated paths, whatever status.showUntrackedFiles says; ignored files are never listed
+  local ar="$STATE/quarantine-$1.tar" list="$STATE/quarantine-$1.list" f n err toc missing
+  git -C "$WT" ls-files -z --others --exclude-standard > "$list" 2> "$list.err" \
     || { INFLIGHT_REASON="its untracked files could not be listed ($(tr '\n' ' ' < "$list.err"))"; return 1; }
-  : > "$list"
-  while IFS= read -r -d '' f; do
-    keep=1
-    while IFS= read -r p; do p="${p#./}"; p="${p%/}"; [ -n "$p" ] || continue; case "$f" in "$p"|"$p"/*) keep=0 ;; esac; done <<EOF
-$RUNTIME_DATA
-EOF
-    [ "$keep" -eq 0 ] || printf '%s\0' "$f" >> "$list"
-  done < "$list.all"
-  rm -f "$list.all" "$list.err"
+  rm -f "$list.err"
   [ -s "$list" ] || { rm -f "$list"; return 0; }
   n="$(tr -cd '\0' < "$list" | wc -c | tr -d ' ')"
   err="$(tar -C "$WT" -cf "$ar" --null -T - < "$list" 2>&1)" || { INFLIGHT_REASON="its $n untracked file(s) could not be archived to $ar ($err)"; return 1; }
@@ -1971,19 +1960,6 @@ EOF
     rm -rf -- "${WT:?}/$f" || { INFLIGHT_REASON="$f could not be deleted after it was archived to $ar"; return 1; }
   done < "$list"
   say "worktree: archived $n untracked file(s) left in $WT to $ar (in no commit; open the archive to recover one)"
-}
-runtime_data_held() { # 0 none · 8 held · 1 unreadable. `status --porcelain` never sees ignored files, and `worktree remove` deletes them
-  # one read per declared path: git folds an ignored directory into its ignored ancestor, so the operator is told the path they declared
-  local p out held=""; RUNTIME_REASON=""
-  while IFS= read -r p; do
-    [ -n "$p" ] || continue
-    out="$(git -C "$WT" status --porcelain --ignored -- "$p" 2>&1)" || { RUNTIME_REASON="the status of paths.runtimeData could not be read ($out)"; return 1; }
-    [ -z "$out" ] || held="$held${held:+ }$p"
-  done <<EOF
-$RUNTIME_DATA
-EOF
-  [ -n "$held" ] || return 0
-  RUNTIME_REASON="runtime data under $held"; return 8
 }
 worktree_ready() { # before a spawn: a detached tree is put back on the branch, a clean tree is fast-forwarded to origin; dirt is the build's own resume state and is left alone
   local ref dirty
@@ -2884,9 +2860,7 @@ done
 [ -z "$SERVER_PGIDS" ] || servers_stop   # before the worktree they run in is removed
 worktree_inflight closeout; ifrc=$?
 case "$ifrc" in
-  0) runtime_data_held; rdrc=$?
-     if [ "$rdrc" -ne 0 ]; then say "worktree $WT left in place: $RUNTIME_REASON; move what must survive, then remove it by hand"
-     else git -C "$MAIN_ROOT" worktree remove "$WT" >/dev/null 2>&1 && say "worktree $WT removed; the branch and PR #$PR stay" || say "worktree $WT left in place (a lock, or a removal that failed); remove it by hand"; fi ;;
+  0) git -C "$MAIN_ROOT" worktree remove "$WT" >/dev/null 2>&1 && say "worktree $WT removed; the branch and PR #$PR stay" || say "worktree $WT left in place (a lock, or a removal that failed); remove it by hand" ;;
   8) terminal closeout-inflight "approved, but $WT still holds work nothing else has a copy of ($INFLIGHT_REASON) — the ticket is still claimed and PR #$PR is still open" ;;
   *) terminal closeout-inflight-unreadable "approved, but whether $WT still holds work could not be evaluated ($INFLIGHT_REASON)" ;;
 esac

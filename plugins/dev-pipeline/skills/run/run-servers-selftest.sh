@@ -192,12 +192,12 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect
 grep -q "server api: its start command exited before" <<<"$OUT" && [ ! -e "$(REC)" ] && [ ! -e "$FAKE_GH/prompt-1.txt" ] \
   && ok "(sv12) the refusal names the server and its log, before any build" || bad "(sv12) $(grep 'terminal:' <<<"$OUT" | tail -n 1)"
 
-# (sv13) a server not ready within run.laneTimeoutSeconds ends the run env-not-ready, and its group is stopped
+# (sv13) a server not ready within RUN_LANE_TIMEOUT ends the run env-not-ready, and its group is stopped
 p="$(base_port)"
 FIXTURE_CONFIG="$(srv_config "$(srv api "echo \$\$ > $T/sv13/leader; exec sleep 300" "$p")")" fixture sv13 "- true" "$FRAMES"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_LANE_TIMEOUT=2 run_case "$d"; expect env-not-ready "(sv13) a server never ready"
 lp="$(cat "$T/sv13/leader" 2>/dev/null)"
-grep -q "was not ready within 2s" <<<"$OUT" && [ -n "$lp" ] && wait_gone "$lp" && [ ! -e "$(REC)" ] \
+grep -q "was not ready within 2s (RUN_LANE_TIMEOUT;" <<<"$OUT" && [ -n "$lp" ] && wait_gone "$lp" && [ ! -e "$(REC)" ] \
   && ok "(sv13) the refusal names the bound, and the started group is stopped" || bad "(sv13) leader ${lp:-none} $([ -n "$lp" ] && group_live "$lp" && echo is still alive); $(grep 'terminal:' <<<"$OUT" | tail -n 1)"
 [ -z "$lp" ] || kill -KILL -- "-$lp" 2>/dev/null
 

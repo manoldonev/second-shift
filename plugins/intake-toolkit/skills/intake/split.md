@@ -8,9 +8,7 @@ skipped, and the receipt's `Split:` line says why.
 It answers one question — **should this ticket be split, and how?** — and ends with either "not
 split" and its reason, or the slices, created on the operator's yes **without the queue label**.
 
-<!-- The audit (/audit-toolkit:audit, /audit-toolkit:audit-history) is a tool-truth ledger —
-     observability only, never a gate. Dispatch review-toolkit:codebase-explorer for real; do not
-     inline its work. -->
+<!-- Dispatch review-toolkit:codebase-explorer for real; do not inline its work. -->
 
 **Sub-agent output is advisory** (the Sub-Agent Trust Model in `review-toolkit:review-lead`). Read
 the ticket yourself before dispatching, evaluate every finding against your own reading, dismiss

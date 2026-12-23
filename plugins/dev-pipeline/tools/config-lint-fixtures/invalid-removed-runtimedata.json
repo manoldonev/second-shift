@@ -4,12 +4,13 @@
     "type": "github"
   },
   "commands": {
-    "host": {
+    "app": {
       "lint": "yarn lint",
       "test": "yarn test"
     }
   },
   "paths": {
-    "runtimeData": ["apps/api/storage", 5]
+    "plansDir": "docs/plans",
+    "runtimeData": ["apps/api/storage"]
   }
 }

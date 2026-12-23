@@ -15,12 +15,12 @@ cat > "$TMP/repo/.claude/second-shift.lock.json" <<'EOF'
 {
   "lockfileVersion": 1,
   "marketplace": { "name": "second-shift", "repo": "manoldonev/second-shift", "ref": "v9.9.0" },
-  "plugins": { "dev-pipeline": "2.1.0", "audit-toolkit": "2.0.0" },
+  "plugins": { "dev-pipeline": "2.1.0", "review-toolkit": "2.0.0" },
   "generatedBy": "second-shift:onboard@1.0.0"
 }
 EOF
 CACHE="$TMP/cache"
-mkdir -p "$CACHE/dev-pipeline/2.1.0" "$CACHE/audit-toolkit/2.0.0"
+mkdir -p "$CACHE/dev-pipeline/2.1.0" "$CACHE/review-toolkit/2.0.0"
 export SECOND_SHIFT_USER_SETTINGS="$TMP/no-user-settings.json"
 
 echo "second-shift-doctor (thin check) selftest:"
@@ -48,12 +48,12 @@ check "opted out in user settings: no nudge" "$([[ -z "$out" ]] && echo 0 || ech
 rm "$SECOND_SHIFT_USER_SETTINGS"
 
 # (d) "latest" lockfile (canary form): any cached version satisfies the check
-mkdir -p "$TMP/repo-latest/.claude" "$CACHE/audit-toolkit/2.0.0"
+mkdir -p "$TMP/repo-latest/.claude" "$CACHE/review-toolkit/2.0.0"
 cat > "$TMP/repo-latest/.claude/second-shift.lock.json" <<'EOF'
 {
   "lockfileVersion": 1,
   "marketplace": { "name": "second-shift", "repo": "manoldonev/second-shift", "ref": "main" },
-  "plugins": { "dev-pipeline": "latest", "audit-toolkit": "latest" },
+  "plugins": { "dev-pipeline": "latest", "review-toolkit": "latest" },
   "generatedBy": "second-shift:onboard@1.2.0"
 }
 EOF

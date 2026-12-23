@@ -7,7 +7,7 @@ description: 'The pipeline''s front door — one ticket in, a merge-ready PR out
 
 You drive `run.sh` (`R`, here — it sits beside this file, in this skill's base directory). It does
 the whole lane: claim → worktree on the lane branch → the intake record committed as the branch's
-first commit → up to `run.maxRounds` rounds of a fresh BUILD session, the scheduler's own checks
+first commit → up to `--max-rounds` rounds of a fresh BUILD session, the scheduler's own checks
 (config lanes plus the record's `## Checks`, read from that first commit) and route smoke, then a
 fresh REVIEW. A review round runs two sessions blind to the record side by side: pass 1, with the
 prompt in `pass-1-review.md` beside `R`, and a plain review, with the prompt in `plain-review.md`.

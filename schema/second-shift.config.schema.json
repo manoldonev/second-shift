@@ -80,7 +80,7 @@
           },
           "extraLanes": {
             "type": "array",
-            "description": "Additive checks, run by /dev-pipeline:run after lint/typecheck/test/format on every build. Every one blocks: a red one spends one attempt on the checks-red counter (run.checksRedMax), and its log goes to the next build session.",
+            "description": "Additive checks, run by /dev-pipeline:run after lint/typecheck/test/format on every build. Every one blocks: a red one spends one attempt on the checks-red counter (RUN_CHECKS_RED_MAX, default 3), and its log goes to the next build session.",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -166,8 +166,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "plansDir": { "type": "string", "default": "docs/plans", "description": "Directory (worktree-relative) holding the committed intake record, <plansDir>/<repo>-<key>-decisions.md, which /dev-pipeline:run commits as the branch's first commit. It is not the plan-mode plans directory: that is Claude Code's own plansDirectory setting." },
-        "runtimeData": { "type": "array", "items": { "type": "string" }, "description": "Git pathspecs, relative to the repo root, where the app writes gitignored runtime data (e.g. [\"apps/api/storage\"]). `git worktree remove` deletes ignored files, so at close-out /dev-pipeline:run keeps the worktree and names the paths when `git status --porcelain --ignored -- <paths>` shows anything under them; the run still ends approved. Unset = no ignored path is checked." }
+        "plansDir": { "type": "string", "default": "docs/plans", "description": "Directory (worktree-relative) holding the committed intake record, <plansDir>/<repo>-<key>-decisions.md, which /dev-pipeline:run commits as the branch's first commit. It is not the plan-mode plans directory: that is Claude Code's own plansDirectory setting." }
       }
     },
     "design": {
@@ -185,7 +184,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["command"],
-          "description": "The repo's render and smoke commands. After every build, /dev-pipeline:run runs the route smoke for each `## Design frames` row of the ticket record: command renders the row (a missing image, or two states rendering identically, is red), then smokeCommand checks the row's must-show value, and, when it takes {textScale}, that no text overflows or is clipped at text scale 1 and 2. A red smoke spends one attempt on the checks-red counter (run.checksRedMax), and its log goes to the next build session. The build and review sessions may run command too. See docs/live-render.md.",
+          "description": "The repo's render and smoke commands. After every build, /dev-pipeline:run runs the route smoke for each `## Design frames` row of the ticket record: command renders the row (a missing image, or two states rendering identically, is red), then smokeCommand checks the row's must-show value, and, when it takes {textScale}, that no text overflows or is clipped at text scale 1 and 2. A red smoke spends one attempt on the checks-red counter (RUN_CHECKS_RED_MAX, default 3), and its log goes to the next build session. The build and review sessions may run command too. See docs/live-render.md.",
           "properties": {
             "command": {
               "type": "string",
@@ -202,7 +201,7 @@
             },
             "servers": {
               "type": "array",
-              "description": "Servers /dev-pipeline:run starts for a ticket whose record has design frames: once per run, before the first build, each in the ticket worktree as the leader of its own process group, and stopped at every exit of the run. Before the smoke and before each review, each server's port must be held by the group the run started; a foreign listener is never reused or killed. A start command that exits early, a readyUrl not ready within run.laneTimeoutSeconds, or a foreign listener on the port ends the run as env-not-ready. The build and review prompts name each server's base URL and readyUrl. A --handoff run and the interactive skills start nothing. See docs/live-render.md.",
+              "description": "Servers /dev-pipeline:run starts for a ticket whose record has design frames: once per run, before the first build, each in the ticket worktree as the leader of its own process group, and stopped at every exit of the run. Before the smoke and before each review, each server's port must be held by the group the run started; a foreign listener is never reused or killed. A start command that exits early, a readyUrl not ready within RUN_LANE_TIMEOUT (default 1800 s), or a foreign listener on the port ends the run as env-not-ready. The build and review prompts name each server's base URL and readyUrl. A --handoff run and the interactive skills start nothing. See docs/live-render.md.",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
@@ -223,19 +222,6 @@
             }
           }
         }
-      }
-    },
-    "run": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "Per-ticket caps for /dev-pipeline:run. Every key optional; env overrides config overrides the default.",
-      "properties": {
-        "maxRounds": { "type": "integer", "minimum": 1, "description": "Build+review rounds before rounds-spent (default 3)." },
-        "checksRedMax": { "type": "integer", "minimum": 1, "description": "Red check or smoke attempts before checks-red-spent, on their own counter (default 3)." },
-        "buildTimeoutSeconds": { "type": "integer", "minimum": 60, "description": "Build session ceiling (default 7200)." },
-        "reviewTimeoutSeconds": { "type": "integer", "minimum": 60, "description": "Ceiling of each review-round session: pass 1, the plain review and the review session each run under it (default 3600)." },
-        "laneTimeoutSeconds": { "type": "integer", "minimum": 60, "description": "Bound on each setup lane, check and smoke command; past it the command is killed with every process it started and counts as red (default 1800). Also the cap on all calls of one fails-without-the-change check together: past it no further call starts, and each test that did not run is red." },
-        "costCeilingUsd": { "type": "number", "exclusiveMinimum": 0, "description": "Sum of the sessions' total_cost_usd before cost-spent (default 100)." }
       }
     }
   }

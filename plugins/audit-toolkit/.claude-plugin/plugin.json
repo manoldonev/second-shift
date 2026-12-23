@@ -1,8 +1,0 @@
-{
-  "name": "audit-toolkit",
-  "description": "Session tool-call audit ledger: PostToolUse audit hook, /audit and /audit-history query skills, audit self-test.",
-  "version": "7.0.2",
-  "author": {
-    "name": "Manol Donev"
-  }
-}

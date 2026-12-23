@@ -10,7 +10,7 @@
 #
 # ci.yml runs this on pull_request only, and skips it on the release branch
 # (github.head_ref == 'release/next') — the release PR is the one legitimate writer.
-# Non-version plugin.json edits (description, etc.) pass.
+# Non-version plugin.json edits (description, etc.) pass, and so does the deletion of a whole plugin.
 #
 # The script has TWO tiers, and the distinction is load-bearing:
 #
@@ -55,7 +55,13 @@ if ! git diff --quiet "$MERGE_BASE"..HEAD -- CHANGELOG.md 2>/dev/null; then
   fails=$((fails + 1))
 fi
 
+plugin_gone() { # plugin_gone <path under plugins/<name>/> -> 0 if HEAD holds no file of that plugin
+  local name="${1#plugins/}" left
+  left="$(git ls-tree -r --name-only HEAD -- "plugins/${name%%/*}/")" && [[ -z "$left" ]]
+}
+
 for manifest in $(git diff --name-only "$MERGE_BASE"..HEAD -- 'plugins/*/.claude-plugin/plugin.json' 2>/dev/null); do
+  plugin_gone "$manifest" && continue
   old_ver="$(git show "$MERGE_BASE:$manifest" 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)"
   new_ver="$(git show "HEAD:$manifest" 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)"
   if [[ -n "$old_ver" && "$old_ver" != "$new_ver" ]]; then
@@ -75,6 +81,7 @@ if ! git diff --quiet "$MERGE_BASE"..HEAD -- "$MARKETPLACE" 2>/dev/null; then
 fi
 
 for stamp in $(git diff --name-only "$MERGE_BASE"..HEAD -- 'plugins/*/.claude-plugin/release' 2>/dev/null); do
+  plugin_gone "$stamp" && continue
   echo "[frozen-files] ✗ $stamp is release-owned — scripts/derive-release.sh stamps it on the release PR. Revert the edit." >&2
   fails=$((fails + 1))
 done

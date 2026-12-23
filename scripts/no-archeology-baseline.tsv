@@ -2,7 +2,6 @@
 # path<TAB>allowed hits<TAB>class<TAB>why. Classes: data (stays), debt (to sweep).
 # A count only goes down.
 docs/review-panel-yield.md	72	data	row keys: the pull requests the yield table measures
-plugins/audit-toolkit/scripts/audit-selftest.sh	5	debt	selftest labels; fixture ids among them become data rows when swept
 plugins/design-toolkit/agents/design-faithful-reviewer.md	1	data	a hex color in an example
 plugins/design-toolkit/skills/design-faithful/SKILL.md	1	data	the row id a new ledger starts from
 plugins/design-toolkit/skills/design-faithful/lib/emit-card.mjs	2	data	hex colors

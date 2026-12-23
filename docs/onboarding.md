@@ -261,7 +261,7 @@ What onboard automates. In the repo's `.claude/settings.json`:
 ```
 
 The settings list no plugins. Each engineer installs `second-shift`, `dev-pipeline`,
-`review-toolkit`, `intake-toolkit` and `audit-toolkit` at user scope:
+`review-toolkit` and `intake-toolkit` at user scope:
 `claude plugin install <plugin>@second-shift`, never `--scope project`.
 
 Add `design-toolkit` for a repo that renders a UI ([`live-render.md`](live-render.md)

@@ -28,6 +28,9 @@
 #     plugin it touches takes the major. Its BREAKING line renders only under those plugins.
 #     Per-plugin level = max across its commits; release level = max across changed plugins,
 #     applied to the previous marketplace version.
+#   - A plugin released at the tag with no manifest now is removed: its commits count for the
+#     release level and render under a '`<name>` removed' heading, and it gets no version. A
+#     plugin added and removed since the tag counts as no change.
 #   - What breaks: a commit's BREAKING CHANGE prose, plus each Changelog block whose
 #     'Migration:' is real. A migration whose text to the end of its block is 'none'
 #     (case-insensitive, one trailing period allowed) is a no-op and never renders there.
@@ -136,12 +139,18 @@ extract_breaking() { # stdin: full body -> stdout: BREAKING CHANGE prose (to bla
   '
 }
 
+plugin_known() { # plugin_known <name> -> 0 if it has a manifest now or had one at the tag
+  local m="plugins/$1/.claude-plugin/plugin.json"
+  [[ -f "$m" ]] || git cat-file -e "$LAST_TAG:$m" 2>/dev/null
+}
+
 : > "$SCRATCH/commits.tsv"
 for sha in $(git log --reverse --format=%H "$LAST_TAG..HEAD"); do
   subject="$(git log -1 --format=%s "$sha")"
   case "$subject" in "release: "*) continue ;; esac
 
-  plugins="$(git show --name-only --format= "$sha" | sed -n 's|^plugins/\([^/]*\)/.*|\1|p' | sort -u | tr '\n' ' ')"
+  plugins="$(git show --name-only --format= "$sha" | sed -n 's|^plugins/\([^/]*\)/.*|\1|p' | sort -u \
+    | while IFS= read -r p; do plugin_known "$p" && printf '%s ' "$p"; done)"
   plugins="${plugins% }"
   [[ -n "$plugins" ]] || continue
 
@@ -183,9 +192,11 @@ fi
 
 # ---------- per-plugin aggregation ----------
 # $SCRATCH/plugver.tsv: name<TAB>oldVer(at tag)<TAB>newVer<TAB>levelNum
+# $SCRATCH/removed: names of the removed plugins, one per line
 
 RELEASE_LEVEL=1
 : > "$SCRATCH/plugver.tsv"
+: > "$SCRATCH/removed"
 for p in $CHANGED_PLUGINS; do
   manifest="plugins/$p/.claude-plugin/plugin.json"
   old_ver="$(git show "$LAST_TAG:$manifest" 2>/dev/null | jq -r '.version // empty')"
@@ -197,6 +208,7 @@ for p in $CHANGED_PLUGINS; do
     (( lvl > plevel )) && plevel=$lvl
   done < "$SCRATCH/commits.tsv"
   (( plevel > RELEASE_LEVEL )) && RELEASE_LEVEL=$plevel
+  if [[ ! -f "$manifest" ]]; then printf '%s\n' "$p" >> "$SCRATCH/removed"; continue; fi
 
   if [[ -z "$old_ver" ]]; then
     # New plugin since the tag — its committed version is authoritative.
@@ -317,6 +329,20 @@ awk -v dir="$SCRATCH" '
 
 # ---------- render the generated CHANGELOG section ----------
 
+render_entries() { # render_entries <plugin> -> its absorbed prose, then a bullet per commit not covered there
+  local name="$1" sha pr plugs subj
+  if [[ -s "$SCRATCH/absorb-$name" ]]; then
+    # Preserved hand-written prose (trim trailing blank lines; portable awk, not GNU sed).
+    awk '{ lines[NR] = $0 } END { s = 1; n = NR; while (s <= n && lines[s] ~ /^[[:space:]]*$/) s++; while (n >= s && lines[n] ~ /^[[:space:]]*$/) n--; for (i = s; i <= n; i++) print lines[i] }' \
+      "$SCRATCH/absorb-$name"
+  fi
+  while IFS=$'\t' read -r sha _ pr plugs subj; do
+    case " $plugs " in *" $name "*) ;; *) continue ;; esac
+    pr_covered "$pr" && continue
+    render_bullet "$sha" "$subj" "$pr" "$name"
+  done < "$SCRATCH/commits.tsv"
+}
+
 SECTION="$SCRATCH/section.md"
 {
   printf '## v%s\n' "$RELEASE_VERSION"
@@ -326,17 +352,12 @@ SECTION="$SCRATCH/section.md"
   fi
   while IFS=$'\t' read -r name old new _lvl; do
     printf '\n### `%s` %s → %s\n\n' "$name" "$old" "$new"
-    if [[ -s "$SCRATCH/absorb-$name" ]]; then
-      # Preserved hand-written prose (trim trailing blank lines; portable awk, not GNU sed).
-      awk '{ lines[NR] = $0 } END { s = 1; n = NR; while (s <= n && lines[s] ~ /^[[:space:]]*$/) s++; while (n >= s && lines[n] ~ /^[[:space:]]*$/) n--; for (i = s; i <= n; i++) print lines[i] }' \
-        "$SCRATCH/absorb-$name"
-    fi
-    while IFS=$'\t' read -r sha _l pr plugs subj; do
-      case " $plugs " in *" $name "*) ;; *) continue ;; esac
-      pr_covered "$pr" && continue
-      render_bullet "$sha" "$subj" "$pr" "$name"
-    done < "$SCRATCH/commits.tsv"
+    render_entries "$name"
   done < "$SCRATCH/plugver.tsv"
+  while IFS= read -r name; do
+    printf '\n### `%s` removed\n\n' "$name"
+    render_entries "$name"
+  done < "$SCRATCH/removed"
 } > "$SECTION"
 
 # ---------- What-breaks assembly (release notes + PR body preview) ----------

@@ -101,7 +101,7 @@ correctness regression enters through a velocity door.
 ## The trust boundary
 
 Nothing inside the session is proof. The agent executes with file access, so local artifacts — state
-files, receipts, even the hook-written audit ledger — are at best tamper-*evident*. The
+files, receipts — are at best tamper-*evident*. The
 tamper-*proof* line is the merge: the consumer's own required CI checks, branch protection, and a
 human who merges — the lane never merges its own work.
 
@@ -110,8 +110,7 @@ record at the branch's first commit, each session's result and log, and the run 
 the PR; (b) the tracker trail and PR artifacts, the verdict comment among them. The scheduler
 reconciles what it can mechanically — the verdict against the review window and the head, the
 checks it ran itself — and the review scores the record's rows against the code. Forging one
-record is possible; forging both consistently is what reconciliation makes detectable. The
-hook-written tool ledger is observability for a human reading a run; nothing in the lane reads it.
+record is possible; forging both consistently is what reconciliation makes detectable.
 
 ### Nothing yields to a present human mid-run
 

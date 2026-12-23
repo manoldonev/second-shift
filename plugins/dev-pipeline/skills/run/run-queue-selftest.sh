@@ -62,7 +62,7 @@ fixture p11; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 run_case "$d"; expect approved "(p11) a base move outside the branch's files does not expire the premise"
 
 # (q) round-two parity: exit codes for env refusals, re-entry by marker, evidence per attempt,
-#     the old cost block's terminator, fail-closed staleness, the jira read allowlist, config caps
+#     the old cost block's terminator, fail-closed staleness, the jira read allowlist, the caps
 fixture q1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; rm -rf "$d/origin.git"; run_case "$d"
 [ "$RC" -eq 2 ] && ok "(q1) an environment refusal exits 2 (was demoted to 1)" || bad "(q1) env refusal exit $RC ($TERM_SLUG)"
 fixture q2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
@@ -94,8 +94,17 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mv "$d/main/.claude/p
 OUT="$( cd "$d/main" && bash "$RUN" gh-42 --build-model opus 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect approved "(q6) jira run with a key that matches keyPattern"
 grep -q 'mcp__atlassian' "$FAKE_GH/args-1.txt" && grep -q 'mcp__plugin_atlassian_atlassian' "$FAKE_GH/args-1.txt" && grep -q 'mcp__claude_ai_Atlassian_Rovo' "$FAKE_GH/args-1.txt" && grep -qE ',mcp__claude_ai_Atlassian(,|$)' "$FAKE_GH/args-1.txt" && grep -qE ',mcp__claude_ai_Atlassian(,|$)' "$FAKE_GH/args-2.txt" && grep -q 'mcp__atlassian__editJiraIssue' "$FAKE_GH/args-1.txt" && ok "(q6) jira build and review may READ the tracker under each server name (servers allowed) while writes stay disallowed" || bad "(q6) jira allowlist wrong"
-FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"run":{"maxRounds":1,"costCeilingUsd":0.5}}' fixture q7
-printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect cost-spent "(q7) config run.costCeilingUsd honored"
+FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"run":{"maxRounds":1,"checksRedMax":1,"buildTimeoutSeconds":600,"reviewTimeoutSeconds":600,"laneTimeoutSeconds":"soon","costCeilingUsd":0.5}}' \
+  fixture q7 "- [ -e '$T/q7/second' ] || { touch '$T/q7/second'; false; }"
+printf 'build-pr\nbuild-push-only\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(q7) an old config with a run block: one red check, two rounds and the spend all stay inside the defaults"
+grep -q 'round 1 of 3' <<<"$OUT" && grep -qx 'BASH_MAX_TIMEOUT_MS=6900000' "$FAKE_GH/env-1.txt" && grep -qx 'BASH_MAX_TIMEOUT_MS=3300000' "$FAKE_GH/env-3.txt" \
+  && ok "(q7) the rounds and both session bounds are the defaults" || bad "(q7) $(grep -m1 'round 1 of' <<<"$OUT"); env: $(cat "$FAKE_GH/env-1.txt" "$FAKE_GH/env-3.txt" | tr '\n' ' ')"
+! grep -qE 'maxRounds|checksRedMax|TimeoutSeconds|costCeilingUsd' <<<"$OUT" && ok "(q7) the run says nothing about the block" || bad "(q7) the run names an ignored key"
+fixture q7b; printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; RUN_COST_CEILING=0.5 run_case "$d"; expect cost-spent "(q7b) RUN_COST_CEILING sets the ceiling"
+fixture q7c; RUN_LANE_TIMEOUT=soon run_case "$d"; expect env-config-run "(q7c) a RUN_LANE_TIMEOUT that is no number is refused"
+grep -qF "RUN_LANE_TIMEOUT must be a positive integer, got 'soon'" <<<"$OUT" && [ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && grep -qx ready-for-dev "$FAKE_GH/labels" \
+  && ok "(q7c) the refusal names the variable, before the claim" || bad "(q7c) rc=$RC labels: $(tr '\n' ' ' < "$FAKE_GH/labels") $(grep 'terminal:' <<<"$OUT" | head -n 1)"
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":null,"typecheck":null,"test":null,"allowUnverified":true}}}' fixture q8 ""
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(q8) zero checks pass only when allowUnverified is declared"
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"true","extraLanes":[{"name":"e2e","when":["src/**"],"commands":["false"]},{"name":"docs","when":["docs/**"],"commands":["false"]}]}}}' fixture q9 ""
@@ -105,7 +114,7 @@ fixture q10; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case
 FIXTURE_CONFIG='{"tracker":{"type":"gitlab","branchPrefix":"x/"},"paths":{"plansDir":"docs/plans"}}' fixture q11; run_case "$d"; expect env-tracker-type "(q11) an unknown tracker.type is refused, never the quieter arm"
 
 # (r) round-three parity: marker read is a checked match and body-anchored, lanes[] setup steps,
-#     -h, explicit --max-rounds beats config, SEAM_SCRUB on lane commands, the config reaches a session as a copy
+#     -h, SEAM_SCRUB on lane commands, the config reaches a session as a copy
 fixture r1; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
 jq '. + [{body:"someone wrote: the marker is <!-- stage: lean-claimed --> in the old lane",created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"}]' "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"
 run_case "$d"; expect claimed-elsewhere "(r1) a comment merely quoting the marker inline does not re-enter"
@@ -113,8 +122,6 @@ FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"pat
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(r2) lanes[] setup steps run and gate"
 [ "$(sed -n '1p' "$(SD)/checks-1.1.log")" = "RED (setup, aborting the rest): false" ] && ok "(r2) setup lane ran FIRST" || bad "(r2) order wrong: $(head -2 "$(SD)/checks-1.1.log" | tr '\n' '|')"
 fixture r3; OUT="$( cd "$d/main" && bash "$RUN" -h 2>&1 )"; RC=$?; [ "$RC" -eq 0 ] && grep -q '^# usage: run.sh' <<<"$OUT" && ! grep -q '^terminal: ' <<<"$OUT" && ok "(r3) [A12] -h prints usage, exits 0, no terminal line" || bad "(r3) -h exit $RC"
-FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"run":{"maxRounds":1}}' fixture r4
-printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 3; expect approved "(r4) an explicit --max-rounds 3 beats config run.maxRounds 1"
 # shellcheck disable=SC2016  # the check line is meant to expand in the lane, not here
 fixture r5 '- test -z "${SECOND_SHIFT_CONFIG:-}"'; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(r5) lane commands run with the config seam scrubbed"
 cfgdir="$(cd "$(dirname "$SECOND_SHIFT_CONFIG")" && pwd)"

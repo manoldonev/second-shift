@@ -38,7 +38,7 @@ To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignore
 
 ### 2. Install
 
-What this adds to your sessions: a log of every tool call under `.claude/audit/`, checks that run before `git commit` (your typecheck among them), and a check on plan-mode exits. The full list is in the note onboard writes, `.claude/SECOND-SHIFT.md`.
+What this adds to your sessions: checks that run before `git commit` (your typecheck among them), and a check on plan-mode exits. The full list is in the note onboard writes, `.claude/SECOND-SHIFT.md`.
 
 ```bash
 claude plugin marketplace add manoldonev/second-shift@stable
@@ -66,7 +66,7 @@ It ends by printing one `claude plugin install <plugin>@second-shift` line (user
 
 Every run starts in a fresh checkout with no `node_modules` or `.venv`, so the config needs an install step. On the review screen it is a commented-out `lanes` line (for example `npm ci`): uncomment it before you accept. If your stack was not detected, the commands are all `null` too; fill them in. Both are a few lines: [onboarding.md → Finish the command table](docs/onboarding.md#finish-the-command-table-and-give-it-a-setup-step).
 
-Commit the files it wrote in one PR, and add `.claude/pipeline-state/` and `.claude/audit/` to `.gitignore` in it: that is where intake and the run keep their working files. Onboard already added `.claude/second-shift.config.local.json`, the file that holds your own branch prefix; never commit the file itself. **Merge the PR before step 8.** Each run works in a fresh checkout of your base branch (`baseBranch` when set, else the default branch), so the plugin settings must already be there.
+Commit the files it wrote in one PR, and add `.claude/pipeline-state/` to `.gitignore` in it: that is where intake and the run keep their working files. Onboard already added `.claude/second-shift.config.local.json`, the file that holds your own branch prefix; never commit the file itself. **Merge the PR before step 8.** Each run works in a fresh checkout of your base branch (`baseBranch` when set, else the default branch), so the plugin settings must already be there.
 
 ### 4. Check the install
 
@@ -110,7 +110,7 @@ The real run takes the ticket and works in a separate checkout at `../your-repo-
 
 The build and review sessions run without permission prompts, inside that checkout, with a fixed tool list: file edits, `git`, a few `gh` PR and issue commands, and the program each of your check commands starts with (for `yarn test`, that is `yarn`). Those checks run on your machine, in the shell that launched the run, not in CI: a database or service they need has to be up before you launch.
 
-By default a round's build is capped at 2 hours and its review at 1 hour. A run is capped at 3 rounds and 100 USD of session cost as Claude Code reports it; on a subscription that figure is accounting, not a bill (`run` in the config, or `RUN_COST_CEILING`, changes the caps).
+By default a round's build is capped at 2 hours and its review at 1 hour. A run is capped at 3 rounds and 100 USD of session cost as Claude Code reports it; on a subscription that figure is accounting, not a bill (`--max-rounds` and variables such as `RUN_COST_CEILING` change the caps).
 
 The run is detached: you can close Claude Code. It prints the path of its log, `.claude/pipeline-state/42-lean-run-<time>.log`. The log's `terminal: <reason>` line is the outcome, and `terminal: approved` means the PR is ready for you; the last line is `detached run exited rc=<n>`. Each session's own output is under `.claude/pipeline-state/run-42/`.
 
@@ -166,7 +166,6 @@ Any other stop explains itself on the line just above `terminal:`, and a claimed
 | **dev-pipeline** | `/dev-pipeline:run`: a ticket to a reviewed PR. `/dev-pipeline:build` and `/dev-pipeline:review`: the build and the review by hand. |
 | **review-toolkit** | The reviewers, and `/review-toolkit:review-lead` to run them on any PR. The lane's review is one session and runs none of them, except a design reviewer on a ticket with design frames. `/review-toolkit:shakedown` does manual QA of a PR against the stack you run. To set it up for a repo, ask `/second-shift:onboard` for `qa-context.md`. |
 | **design-toolkit** | Builds screens faithful to a Claude Design or Figma handoff (Figma needs a Dev or Full seat). Offered when the repo has a UI. |
-| **audit-toolkit** | A per-repo log of the tools the agent actually called, with `/audit-toolkit:audit`. |
 | **second-shift** | `/second-shift:onboard` and `/second-shift:doctor`. Installed once per machine. |
 
 ## Design principles

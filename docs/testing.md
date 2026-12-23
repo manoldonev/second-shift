@@ -571,10 +571,6 @@ does not owe this list a new entry.
   (`intake/split.md`, Step 5) — the decomposition and the review of the slices as a set
   share that one file, so the `decomposition-economy` group that held `intake-orchestrator`'s and
   `decomposition-reviewer`'s copies together was removed with them.
-- **The audit ledger's THIRD copy** — the hook's jq object literal in `audit-tool-calls.sh`, beside
-  the live `audit-row-fields` group. A jq construction expression and a prose field list share no
-  anchorable bytes. Not reviewer-guarded either: `audit-selftest.sh` Test 9 asserts a real emitted
-  row's `keys_unsorted` equals the documented field list exactly.
 - **figma node-resolution discipline** (`figma-faithful/SKILL.md` ↔ `figma-faithful-spec/SKILL.md`).
   Removed rather than guarded: figma-faithful is the canonical home and the spec skill carries the
   operative one-liner plus a by-name pointer, so there is no second copy to anchor. The deltas

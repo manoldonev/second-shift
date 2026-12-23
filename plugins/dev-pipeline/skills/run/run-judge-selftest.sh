@@ -194,7 +194,7 @@ A=AC
 restored() { # the worktree is back on its branch, with no red-tree mark
   [ "$(git -C "$d/wt/42" rev-parse --abbrev-ref HEAD)" = second-shift/42 ] && [ ! -e "$d/main/.claude/pipeline-state/run-42/red-tree" ]
 }
-CAPPED="the calls of this check together ran past 2s, their cap (run.laneTimeoutSeconds)"
+CAPPED="the calls of this check together ran past 2s, their cap (RUN_LANE_TIMEOUT)"
 
 # (cap-record) the first of three calls outlasts the cap: the other two never start, whatever their format, and each of
 # their named tests is red
@@ -213,7 +213,7 @@ has_line "ok: $A-1 — src/a1.check.sh fails on the record commit's tree" \
   && ok "(cap-record) the first result stays, and each test of the calls that never started is red, naming the cap" || bad "(cap-record) log: $(J_LOG | grep -E '^(RED|ok)' | tr '\n' '|') calls: $(tr '\n' '|' < "$d/runner-calls")"
 grep -qF "src/b1.check.sh was not run on the record commit's tree: $CAPPED" "$FAKE_GH/prompt-2.txt" \
   && ok "(cap-record) the next build reads the red" || bad "(cap-record) prompt-2 lacks the cap"
-grep -qF "All these calls together have a cap of 2s (run.laneTimeoutSeconds)" "$FAKE_GH/prompt-1.txt" \
+grep -qF "All these calls together have a cap of 2s (RUN_LANE_TIMEOUT)" "$FAKE_GH/prompt-1.txt" \
   && ok "(cap-record) the build prompt states the cap" || bad "(cap-record) prompt-1 lacks the cap"
 restored && ok "(cap-record) the worktree is back on its branch" || bad "(cap-record) worktree: $(git -C "$d/wt/42" status --short --branch | tr '\n' '|')"
 

@@ -5,7 +5,6 @@
     "dev-pipeline": "latest",
     "review-toolkit": "latest",
     "intake-toolkit": "latest",
-    "audit-toolkit": "latest",
     "second-shift": "latest"
   },
   "generatedBy": "second-shift:onboard@11.2.0"
