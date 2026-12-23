@@ -20,7 +20,7 @@ trap 'rm -rf "$T"' EXIT
 
 # fake gh: each status post appends "<as> <path> <fields>" to $FAKE_GH/posts; $FAKE_GH/fail refuses it with
 # the message GitHub returns when an App lacks a permission ("Resource not accessible by integration", the
-# REST API's 403 body — the same shape minimize-verdicts-selftest.sh and run-verdict-selftest.sh's cs8 double)
+# REST API's 403 body — the same shape minimize-verdicts-selftest.sh doubles)
 mkdir -p "$T/bin"
 cat > "$T/bin/fake-gh" <<'EOF'
 #!/usr/bin/env bash
@@ -71,8 +71,8 @@ run p4 7 "$SHA" "$T/approve-ok.md" "$T/rec.md" "$T/rec.md" https://x/pr/7#c1; rc
   && ok "(p4) a passing approve posts success on the sha, under second-shift/review, linking the verdict" || bad "(p4) rc=$rc posts='$(posts)' err=$(cat "$S/err")"
 
 verdict needs-work '- [blocker] B1 fix it' nw-ok
-FAKE_AS=bot run p5 --repo o/r 7 "$SHA" "$T/nw-ok.md" "$T/rec.md" "$T/rec.md" https://x/pr/7#c2; rc=$?
-[ "$rc" -eq 0 ] && grep -q '^bot repos/o/r/statuses/.* state=failure .*description=needs-work at this head' "$S/posts" \
+FAKE_AS=other run p5 --repo o/r 7 "$SHA" "$T/nw-ok.md" "$T/rec.md" "$T/rec.md" https://x/pr/7#c2; rc=$?
+[ "$rc" -eq 0 ] && grep -q '^other repos/o/r/statuses/.* state=failure .*description=needs-work at this head' "$S/posts" \
   && ok "(p5) a passing needs-work posts failure, written as \$GH" || bad "(p5) rc=$rc posts='$(posts)'"
 
 verdict needs-work 'None.' nw-nofinding
@@ -140,8 +140,8 @@ recheck() { S="$T/$1"; mkdir -p "$S"; cp "$2" "$S/comment-$3"; shift 3; FAKE_GH=
 recheck r1 "$T/approve-ok.md" 55 --recheck 55 7 "$SHA" "$T/rec.md" "$T/rec.md" https://x/pr/7#c55; rc=$?
 [ "$rc" -eq 0 ] && [ "$(posts)" = "operator repos/o/r/statuses/$SHA -f state=success -f context=second-shift/review -f target_url=https://x/pr/7#c55 -f description=approved at this head — see the verdict" ] \
   && ok "(r1) --recheck of a passing approve comment re-posts success on the sha" || bad "(r1) rc=$rc posts='$(posts)' err=$(cat "$S/err")"
-FAKE_AS=bot recheck r1b "$T/nw-ok.md" 56 --repo o/r --recheck 56 7 "$SHA" "$T/rec.md" "$T/rec.md" https://x/pr/7#c56; rc=$?
-[ "$rc" -eq 0 ] && grep -q "^bot repos/o/r/statuses/$SHA .*state=failure .*description=needs-work at this head" "$S/posts" \
+FAKE_AS=other recheck r1b "$T/nw-ok.md" 56 --repo o/r --recheck 56 7 "$SHA" "$T/rec.md" "$T/rec.md" https://x/pr/7#c56; rc=$?
+[ "$rc" -eq 0 ] && grep -q "^other repos/o/r/statuses/$SHA .*state=failure .*description=needs-work at this head" "$S/posts" \
   && ok "(r1) --recheck of a passing needs-work comment re-posts failure, written as \$GH" || bad "(r1b) rc=$rc posts='$(posts)' err=$(cat "$S/err")"
 # an old verdict posted with a rows table, re-checked after an edit that also dropped its Summary
 awk '/^## Summary$/ { skip = 1 } /^## Decision record rows$/ { skip = 0 } !skip' "$T/folded-ok.md" > "$T/edited-bad.md"

@@ -6,7 +6,7 @@ Required: `configVersion`, `tracker`, `commands`. Everything else is optional.
 
 | Group | What goes here | Who reads it |
 | --- | --- | --- |
-| `tracker` | `type`: `github` or `jira`; `writes` (default true for github, false otherwise — under `false` the sessions start without Atlassian write tools; on github the scheduler still swaps the claim labels and posts the claim marker and the closing comment); `branchPrefix` (the work branch is `<branchPrefix><key>`, a jira key lowercased); `keyPattern` (a key that does not match is refused); `labels` (github only: `queue`, `claimed`, `blockers` roles); `bot` (a bot identity for the lane's GitHub writes — the claim and closing comment, commits, the review's verdict comment and the run block on the PR; the build session opens the PR itself with plain `gh`) | `/dev-pipeline:run` (`run.sh`); `tools/branch-prefix.sh` for `branchPrefix`; `claim-issue.sh` for the labels; `gh-bot.sh` / `bot-commit.sh` for `bot` |
+| `tracker` | `type`: `github` or `jira`; `writes` (default true for github, false otherwise — under `false` the sessions start without Atlassian write tools; on github the scheduler still swaps the claim labels and posts the claim marker and the closing comment); `branchPrefix` (the work branch is `<branchPrefix><key>`, a jira key lowercased); `keyPattern` (a key that does not match is refused); `labels` (github only: `queue`, `claimed`, `blockers` roles). The lane has no identity setting: it writes through the `gh` and git login of whoever launches it | `/dev-pipeline:run` (`run.sh`); `tools/branch-prefix.sh` for `branchPrefix`; `claim-issue.sh` for the labels |
 | `commands` | The check truth table, a map keyed by an id. The scheduler uses the sole key, else the key equal to the main checkout's directory name (also from a linked worktree); the ids are not checked against anything. Per id: `lint`, `typecheck`, `test`, `format` (`null` = not available); `lanes` (SETUP-only steps, run first and fail-fast, each `cwd` a path under the worktree); `extraLanes` (additive checks, gated by `when` changed-file globs; `failureClass` is still required but changes nothing); `testRunners` (optional: `[{ "when": [<file globs>], "format"?: "exit" \| "cases" \| "vitest-json" \| "jest-json" \| "junit-xml", "command": "…", "timeoutSeconds"?: <n> }]`, how the tagged tests are run on the fails-without-the-change check, below); `testSupport` (optional: `[<file globs>]`, helper files that check brings from the head, never runs); `allowUnverified` (declares a repo with no check at all) | `/dev-pipeline:run` runs every configured check after every build, plus the ticket record's `## Checks`, and every one blocks. Lane commands run with `SECOND_SHIFT_CONFIG` and the other seam vars scrubbed from their environment |
 | `reviewers` | Registry deltas (`add`/`remove`); `webComponentGlobs` (the paths that route `a11y-reviewer` and the design-fidelity dimension; default the repo-wide `**/*.{tsx,jsx,vue,svelte,css,scss,less}`; `[]` declares no web-component surface); `tierMap` (retarget an abstract model tier); per-agent `modelOverrides` (`haiku` \| `sonnet` \| `opus` \| `fable`, or a tier name; Fable also ships as the `cross` tier — see [`model-tiering.md`](../plugins/review-toolkit/model-tiering.md)). The lane's review is one session and reads none of these keys: it dispatches only a design-fidelity reviewer, on a record with design frames, picked by `design.provider` | the ad hoc `/review-toolkit:review-lead`; `check-model-tiers.sh` and `check-reviewer-references.sh` |
 | `paths` | `plansDir` (default `docs/plans`: the committed intake record `<plansDir>/<repo>-<key>-decisions.md`, and the build's task plan beside it; the plan-mode plans directory is Claude Code's own `plansDirectory` setting, not this key); `runtimeData` (opt-in, no default: git pathspecs relative to the repo root where the app writes gitignored runtime data, e.g. `["apps/api/storage"]`. `git worktree remove` deletes ignored files, so when `git status --porcelain --ignored -- <paths>` shows anything, close-out keeps the worktree, prints the paths, and the run still ends `approved`) | `/dev-pipeline:run`; `/review-toolkit:shakedown` reads `plansDir` to find the record |
@@ -245,9 +245,9 @@ not compile holds here too. The differences:
 
 ## Per-engineer override
 
-The config is committed, so its values are the team's. Two values may be personal: the branch
-namespace, and the bot's GitHub App identity. They go in `.claude/second-shift.config.local.json`,
-beside the config, and the file stays out of git:
+The config is committed, so its values are the team's. One value may be personal: the branch
+namespace. It goes in `.claude/second-shift.config.local.json`, beside the config, and the file
+stays out of git:
 
 ```json
 { "tracker": { "branchPrefix": "jdoe/" } }
@@ -256,15 +256,7 @@ beside the config, and the file stays out of git:
 - `/dev-pipeline:run` and `/dev-pipeline:build` use its `tracker.branchPrefix` in place of the
   committed one, and the run log names the override and the prefix it replaced. With
   `SECOND_SHIFT_CONFIG` set, the prefix is read from the `.local.json` beside that file.
-- It may also carry `tracker.bot.app.{clientId, appName, privateKeyFilename, installationId}`.
-  A repo that must not publish its app's ids keeps them here and commits the rest of `tracker.bot`
-  (`enabled`, `envVar`, `wrapperPath`). Each local key overrides the same committed key, one key
-  at a time. `bot-commit.sh`, the run's launch check and `install-gh-bot.sh` read these keys from
-  the **main checkout's** `.local.json`, even with `SECOND_SHIFT_CONFIG` set: a lane worktree and
-  a session's scratch copy of the config have no local file beside them.
-- When `tracker.bot.enabled` is true and `appName` is in neither file, `/dev-pipeline:run` warns
-  at launch that the run's commits will land as the operator, and the run still starts.
-- It may set those keys and nothing else. A personal file must not change what the team's runs
+- It may set that key and nothing else. A personal file must not change what the team's runs
   check or how they claim, so any other key is refused (`env-config-local`), as are an empty
   prefix, a file that is not a JSON object, and a file that is committed.
 - `config-lint.sh` lints it beside the config, so doctor and onboard report the same problems

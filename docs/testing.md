@@ -260,7 +260,7 @@ also cite. The row inventory lives outside this repo, so read a case by what it 
 id. The invariants the suite exists for are the three adjudication properties: the checks are run
 by the scheduler from the record's first commit, the build's work is collected on exactly one open
 PR before any check runs, and a verdict counts only as an unedited comment naming the current head,
-posted inside the review session's window by a Bot or the account the scheduler writes with.
+posted inside the review session's window by the account the scheduler writes with.
 
 **A behavior change to `run.sh` lands with a case that fails without it.** A new terminal, refusal or outward write
 that no case reaches is untested by construction — the suite is the only place the scheduler runs.

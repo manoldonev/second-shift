@@ -20,7 +20,6 @@ bad() { echo "  ✗ $1"; FAILS=$((FAILS+1)); }
 # Where config-lint deliberately accepts what the schema rejects. Each entry is a label glob and its
 # reason; an entry that no accepted case matches is stale and fails the suite.
 EXCEPTIONS=(
-  'tracker.bot.app.* = *|the app keys are checked by name only, any value type, as the per-engineer file checks them'
   '* = null|an explicit null on an optional key is read as the key being absent'
 )
 

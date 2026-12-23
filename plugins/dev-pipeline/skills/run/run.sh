@@ -224,17 +224,16 @@ if [ -n "$CONFIG" ]; then
   [ -z "$stale" ] || terminal env-config-stale "$CONFIG is not a configVersion 3 config ($stale) — migrate an older one with docs/migrations/v2-to-v3.md or upgrade the marketplace pin for a newer one, then re-launch"
 fi
 # C6a: each engineer may name their own branch namespace in a gitignored <config>.local.json. It sets
-# tracker.branchPrefix and the bot's GitHub App keys (a repo may keep the app's ids out of its
-# committed config) and nothing else: a personal file must not change what the team's runs check or how
-# they claim. The app keys are checked by name only, any value type; every leaf counts, false and null
-# included. A committed "local" file is a team decision nobody reviewed as one, so it is refused too.
+# tracker.branchPrefix and nothing else: a personal file must not change what the team's runs check or how
+# they claim. Every leaf counts, false and null included. A removed tracker.bot block is ignored, here as in the
+# committed config: config-lint reports it. A committed "local" file is a team decision nobody reviewed as one, so it is refused too.
 LOCAL_PREFIX=""
 if [ -f "$CONFIG_LOCAL" ]; then
   jq -e 'type == "object"' "$CONFIG_LOCAL" >/dev/null 2>&1 || terminal env-config-local "$CONFIG_LOCAL is present but not a JSON object — fix or delete it"
   local_extra="$(jq -r '[paths(type | IN("object","array") | not) | map(tostring) | select(. != ["tracker","branchPrefix"])
-      | select(.[0:3] != ["tracker","bot","app"] or length < 4 or (.[3] | IN("clientId","appName","privateKeyFilename","installationId") | not))
+      | select(.[0:2] != ["tracker","bot"])
       | join(".")] | join(", ")' "$CONFIG_LOCAL")"
-  [ -z "$local_extra" ] || terminal env-config-local "$CONFIG_LOCAL sets $local_extra — the per-engineer file may set tracker.branchPrefix and tracker.bot.app.{clientId,appName,privateKeyFilename,installationId} only; team settings belong in the committed config"
+  [ -z "$local_extra" ] || terminal env-config-local "$CONFIG_LOCAL sets $local_extra — the per-engineer file may set tracker.branchPrefix only; team settings belong in the committed config"
   jq -e '.tracker.branchPrefix | . == null or (type == "string" and length > 0)' "$CONFIG_LOCAL" >/dev/null 2>&1 \
     || terminal env-config-local "$CONFIG_LOCAL: tracker.branchPrefix must be a non-empty string"
   ! git -C "$MAIN_ROOT" ls-files --error-unmatch -- "$CONFIG_LOCAL" >/dev/null 2>&1 \
@@ -268,20 +267,6 @@ else L_BLOCKERS="$(printf 'epic\nneeds-intake-review\nneeds-spec-work\nneeds-pla
 # C5, plus the github key shape: a zero-padded or non-numeric key would derive a lane nobody can reconstruct
 if [ -n "$KEY_PATTERN" ] && ! printf '%s' "$ISSUE" | grep -qiE "^($KEY_PATTERN)$"; then terminal usage-key "'$ISSUE' does not match tracker.keyPattern '$KEY_PATTERN'"; fi
 if [ "$TRACKER" = github ] && ! printf '%s' "$ISSUE" | grep -qE '^[1-9][0-9]*$'; then terminal usage-key "'$ISSUE' is not a github issue number"; fi
-# C11 C12 D6: the lane's own tracker writes go through the bot when one is configured (gh-bot.sh is the one
-# resolution ladder); reads stay on the operator's gh. Enabled-but-broken refuses, never a silent write as the operator.
-BOT_OK=0; GH_READ="$GH"
-if [ -z "${RUN_GH:-}" ]; then
-  bot_status="$(bash "$TOOLS/gh-bot.sh" --status 2>/dev/null)"
-  if [ "$bot_status" = ok ]; then GH="$(bash "$TOOLS/gh-bot.sh" --path)"; BOT_OK=1
-    # the commits go through bot-commit.sh, which names the bot from tracker.bot.app.appName — the main
-    # checkout's local file first (whatever $CONFIG names), else the config. With neither, every commit lands as the
-    # operator: warn, never refuse, because onboard leaves an enabled bot with no appName and those runs work today.
-    APP_LOCAL="$MAIN_ROOT/.claude/second-shift.config.local.json"
-    app_name="$(jq -r '.tracker.bot.app.appName // empty' "$APP_LOCAL" 2>/dev/null || true)"; [ -n "$app_name" ] || app_name="$(cfg .tracker.bot.app.appName)"
-    [ -n "$app_name" ] || say "WARN: tracker.bot.enabled is true but tracker.bot.app.appName is set in neither $CONFIG nor $APP_LOCAL — this run's commits will land as the operator, not the bot; put tracker.bot.app.appName in $APP_LOCAL (or in the committed config)"
-  elif [ "$(cfg_bool .tracker.bot.enabled)" = true ]; then terminal env-bot "tracker.bot.enabled is true but the wrapper is $bot_status — refusing to write as the operator in the bot's place"; fi
-fi
 # C6 C6a C7 E1 E2: the branch namespace — the engineer's local override, else configured, else the dominant
 # prefix among remote branches, else REFUSE
 BP_RESOLVER="$TOOLS/branch-prefix.sh"
@@ -462,9 +447,8 @@ cmd_grants() { # cmd_grants <command> [xargs]: one ',Bash(...)' rule per command
 DISALLOWED="AskUserQuestion,EnterWorktree,ExitWorktree"
 ATLASSIAN_WRITES="$(bash "$TOOLS/plain-review.sh" atlassian-writes)" || terminal env-session-flags "cannot read the Atlassian write tools from $TOOLS/plain-review.sh"
 [ "$TRACKER_WRITES" = true ] || DISALLOWED="$DISALLOWED$ATLASSIAN_WRITES"
-# the verdict is the last comment of $GH's identity; literal gh too, which the build holds as Bash(gh pr comment*)
+# the last comment of the operator's account is the verdict or the operator's own words, and the build holds Bash(gh pr comment*)
 DISALLOWED="$DISALLOWED,Bash(gh pr comment *--edit-last*),Bash(gh pr comment *--delete-last*)"
-[ "$GH" = gh ] || DISALLOWED="$DISALLOWED,Bash($GH pr comment *--edit-last*),Bash($GH pr comment *--delete-last*)"
 MCP_ALLOW=""; [ "$TRACKER" = jira ] && MCP_ALLOW=",mcp__atlassian,mcp__plugin_atlassian_atlassian,mcp__claude_ai_Atlassian_Rovo,mcp__claude_ai_Atlassian"
 # No session gets a directory grant for the config's directory: by default it is the main checkout's .claude/, which
 # holds the config, this run's $STATE and every other ticket's receipt. No directory grant is all that is: it does not
@@ -487,15 +471,16 @@ usd() { LC_ALL=C awk -v c="$1" 'BEGIN{printf "%.2f", c}'; } # display only; COST
 usd_up() { LC_ALL=C awk -v c="$1" 'BEGIN{x = c * 100 - 1e-9; n = int(x); if (x > n) n++; printf "%.2f", n / 100}'; } # a cost-spent figure never rounds down to the ceiling
 
 # -- tracker reads (rows D7-D9, J1, J3, K2-K5): every producer returns non-zero on a failed read; callers refuse --
-issue_state() { [ "$TRACKER" = github ] || { echo OPEN; return 0; }; "$GH_READ" issue view "$ISSUE" --json state --jq .state 2>/dev/null; }
-has_label() { local names; [ "$TRACKER" = github ] || return 1; names="$("$GH_READ" issue view "$ISSUE" --json labels --jq '.labels[].name' 2>/dev/null)" || return 1; grep -qxF "$1" <<<"$names"; }
-repo_slug() { "$GH_READ" repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null; }
-lane_comments() { # the issue's comments this lane wrote — a Bot, or the account this scheduler writes with — oldest first, as one array
+issue_state() { [ "$TRACKER" = github ] || { echo OPEN; return 0; }; "$GH" issue view "$ISSUE" --json state --jq .state 2>/dev/null; }
+has_label() { local names; [ "$TRACKER" = github ] || return 1; names="$("$GH" issue view "$ISSUE" --json labels --jq '.labels[].name' 2>/dev/null)" || return 1; grep -qxF "$1" <<<"$names"; }
+repo_slug() { "$GH" repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null; }
+gh_login() { local l; l="$("$GH" api user --jq .login 2>/dev/null)" && [ -n "$l" ] && printf '%s' "$l"; }
+lane_comments() { # the issue's comments this lane wrote, by the account this scheduler writes with, oldest first, as one array
   local repo me comments
   repo="$(repo_slug)" || return 1
-  me="$("$GH" api user --jq .login 2>/dev/null)" || me=""
-  comments="$("$GH_READ" api "repos/$repo/issues/$ISSUE/comments" --paginate 2>/dev/null)" || return 1
-  printf '%s' "$comments" | jq -s --arg me "$me" 'add // [] | map(select((.user.type // "") == "Bot" or (($me != "") and ((.user.login // "") == $me)))) | sort_by(.created_at)' 2>/dev/null
+  me="$(gh_login)" || return 1
+  comments="$("$GH" api "repos/$repo/issues/$ISSUE/comments" --paginate 2>/dev/null)" || return 1
+  printf '%s' "$comments" | jq -s --arg me "$me" 'add // [] | map(select((.user.login // "") == $me)) | sort_by(.created_at)' 2>/dev/null
 }
 lane_marker_present() { # the lane's own claim marker: whole-line stage marker plus a run_id line; 2 when the comments cannot be read
   local c rc; c="$(lane_comments)" || return 2
@@ -512,7 +497,7 @@ post_claim_marker() {
   "$GH" issue comment "$ISSUE" --body "$(printf '<!-- dev-pipeline -->\n<!-- run_id: %s -->\n<!-- session_id: %s -->\n<!-- stage: lean-claimed -->\n\n🤖 Claimed by \`/dev-pipeline:%s\`.\nsecond-shift-run: %s (branch %s)' "$RUN_ID" "${CLAUDE_CODE_SESSION_ID:-unset}" "$([ "$HANDOFF" -eq 1 ] && echo build || echo run)" "$RUN_ID" "$BRANCH")"
 }
 first_err_line() { local l; l="$(printf '%s\n' "$1" | grep -m 1 '[^[:space:]]' | cut -c1-300)"; printf '%s' "${l:-no error output}"; }
-open_prs() { "$GH_READ" pr list --head "$BRANCH" --state open --json number --jq '.[].number' 2>/dev/null; }
+open_prs() { "$GH" pr list --head "$BRANCH" --state open --json number --jq '.[].number' 2>/dev/null; }
 remote_head() { local out; out="$(git -C "$WT" ls-remote origin "refs/heads/$BRANCH" 2>/dev/null)" || return 1; printf '%s' "$out" | cut -f1; }
 
 # -- the record (rows G6, G7, H1-H4, H6, K6): read at its FIRST commit once one exists, before that at the pushed tip when origin carries it, else the receipt --
@@ -1489,7 +1474,6 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   # unconditional, so a UI ticket with no design frames carries it too
   echo "Before you write a comment that claims a UI library does or does not do something, open the installed source of that library and check the claim. Cite the installed file in the comment when the claim is not obvious."
   echo "The PR title and every commit message say what changed. Never put $([ "$TRACKER" = github ] && echo "#$ISSUE" || echo "$ISSUE") in them. The ticket's one link is the PR body's Closes line."
-  [ "$BOT_OK" -eq 1 ] && echo "Commit through the repo's bot identity. Never use plain git commit. Run it exactly as '$TOOLS/bot-commit.sh -C $WT -F <a message file you wrote with Write>'. Start the command with the bare path. Do not put bash before it. Run each --amend through bot-commit.sh too. A plain --amend makes you the committer and gives no warning."
   if [ "$1" -eq 1 ]; then
     echo "When the checks you ran are green, commit and push branch $BRANCH to origin. If no PR is open for this branch, open a DRAFT PR against $BASE_NAME with 'gh pr create --draft --base $BASE_NAME'. Leave it a draft: the operator marks it ready for review."
     echo "Write the PR body for the human who reviews it. Use short sentences and the active voice. Put one fact in each sentence. Use the same word for the same thing. Do not use idioms, metaphors or abstract words. Put what the reviewer must know first. State each fact once: a later section cites the row id and does not repeat the fact. Keep the body under 500 words, not counting the Checks table. A limit never removes a record row, a deferred decision, a skipped command or a test you think is wrong. If they do not fit, shorten the wording and cut the changes first. Write the body in this order:"
@@ -1507,12 +1491,9 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     # stated once here and once in build/SKILL.md step 5
     grep -v 'LOCKSTEP-' <<'REPLY'
 # LOCKSTEP-BEGIN build-reply
-Each reply to the review is a PR comment. Its first line is exactly `build: reply`, alone on that line. The rest of the comment is free text. Post the reply through the bot wrapper when its `--status` is `ok`, and through plain `gh` otherwise. Once a later verdict binds, the reply is collapsed as outdated. When a reply asks the operator for something, such as a ticket edit or a row confirmation, also add that request to the PR body's `## Before you merge` section. When the body has no such section, create it after the template or `## What this changes` sections, before the Closes line, outside the second-shift fold.
+Each reply to the review is a PR comment. Its first line is exactly `build: reply`, alone on that line. The rest of the comment is free text. Post the reply with `gh pr comment <pr> --body-file <a file you wrote with Write>`. Once a later verdict binds, the reply is collapsed as outdated. When a reply asks the operator for something, such as a ticket edit or a row confirmation, also add that request to the PR body's `## Before you merge` section. When the body has no such section, create it after the template or `## What this changes` sections, before the Closes line, outside the second-shift fold.
 # LOCKSTEP-END build-reply
 REPLY
-    # the lane build may run $GH but not gh-bot.sh --status, so the scheduler names the resolved command
-    if [ "$BOT_OK" -eq 1 ]; then echo "Here the bot wrapper's status is ok: post each reply with '$GH pr comment <pr> --body-file <a file you wrote with Write>'."
-    else echo "Here the bot is off: post each reply with 'gh pr comment <pr> --body-file <a file you wrote with Write>'."; fi
   fi
   echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution, set the provenance to user-delegated and set the Kind cell to intent. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated and Kind intent, five cells like the other rows. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, write or replace its bullet. A delegated or build-time choice takes the smallest mechanism that delivers the outcome for the callers that exist. A unit of mechanism is one from this closed list: a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control. A row you add or edit, in any round, whose resolution adds such a unit gives each option its consequence in its bullet. One option is \"No new mechanism\", and it names the existing thing at path:line. The bullet ends with 'the build chose (x) because <reason>' on a user-delegated row, and with 'the operator chose (x) because <reason>' on a row whose steer picked an option. The row's own 'Added in build:' or 'Changed in build:' sentence names the unit. Such a row does not stop the run. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
   local asks; asks="$(pause_regions)"
@@ -1678,7 +1659,7 @@ HITS
     # stated once here and once in review/SKILL.md step 8
     grep -v 'LOCKSTEP-' <<'LATER'
 # LOCKSTEP-BEGIN review-later-round
-In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the bot or the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
+In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
 - Check each finding of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Raise again a finding that is neither fixed nor validly rebutted. It gates, on a changed or an unchanged line.
 - A finding that offered `accept the gap, or add <unit>`, in its `Fix:` line or in its text, is validly rebutted by a build reply that leaves that choice to the requester, with the choice in the PR body's `## Before you merge` section.
 - Do not raise again a finding that an earlier verdict accepted, unless the code it points at changed since that verdict. A verdict accepted a finding when it agreed with the build's rebuttal or turned the finding into a ticket edit.
@@ -1776,7 +1757,6 @@ build_allowlist() { # row F3: derived from what the record and config name
   # bash $WT/*: a build runs the scripts it writes in its worktree, which the checks already execute.
   # Grep and Glob are its lookups, never a Bash grep, ls, wc or head; a later round may edit the PR body
   local allow="Read,Grep,Glob,Edit,Write,Agent,Bash(git *),Bash(gh pr create*),Bash(gh pr view*),Bash(gh pr comment*),Bash(gh pr edit * --body-file *),Bash(gh issue view*),Bash(bash $WT/*)$MCP_ALLOW" c
-  [ "$BOT_OK" -eq 1 ] && allow="$allow,Bash($TOOLS/bot-commit.sh*),Bash(bash $TOOLS/bot-commit.sh*),Bash($GH pr comment * --body-file *)"   # the bash form too: the scheduler calls it that way, and a build copies it
   [ -n "$(frames_rows)" ] && allow="$allow$(design_grants)"
   while IFS= read -r c; do [ -n "$c" ] && allow="$allow$(cmd_grants "$c" xargs)"; done <<EOF
 $(checks_list all)
@@ -1790,7 +1770,6 @@ review_allowlist() { # row F20: Agent is for the design-fidelity reviewer alone
   [ -n "$RENDER_CMD" ] && allow="$allow$(cmd_grants "$RENDER_CMD")"
   [ -n "$(frames_rows)" ] && allow="$allow$(design_grants)"
   browser_armed && allow="$allow,mcp__${LANE_BROWSER}__*,Skill(design-toolkit:frame-compare),Skill(design-toolkit:frame-compare *)"
-  [ "$BOT_OK" -eq 1 ] && allow="$allow,Bash($GH pr view*)"   # never the wrapper whole: it takes api -X DELETE
   printf '%s' "$allow"
 }
 # -- the blind sessions of a review round: pass 1 (pass-1-review.md beside this file), whose findings the review session
@@ -1806,7 +1785,7 @@ plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body an
   # read that fails writes the no-ticket line instead and returns 1
   local j
   if [ "$TRACKER" = jira ]; then bash "$TOOLS/plain-review.sh" ticket-text jira "$ISSUE" > "$1"; return 0; fi
-  if j="$("$GH_READ" issue view "$ISSUE" --json title,body,comments 2>/dev/null)" && bash "$TOOLS/plain-review.sh" ticket-text github <<<"$j" > "$1.raw" 2>/dev/null; then
+  if j="$("$GH" issue view "$ISSUE" --json title,body,comments 2>/dev/null)" && bash "$TOOLS/plain-review.sh" ticket-text github <<<"$j" > "$1.raw" 2>/dev/null; then
     bash "$TOOLS/plain-review.sh" strip "$PLANS_DIR" "${RECORD_REL##*/}" < "$1.raw" > "$1"
     return 0
   fi
@@ -2057,7 +2036,7 @@ baseline_follows() { # baseline_follows <old> <new>: the open PR's 'Record basel
   local pr="$PR" repo body f="$STATE/pr-body-rebased.md" rc
   if [ -z "$pr" ]; then pr="$(open_prs)" || terminal baseline-unwritten "the branch is rebased (record baseline now $2), but the open PRs of $BRANCH could not be read — set the PR body's 'Record baseline:' line to $2, then re-launch"; pr="$(printf '%s\n' "$pr" | head -n 1)"; fi
   [ -n "$pr" ] || return 0
-  repo="$(repo_slug)" && body="$("$GH_READ" api "repos/$repo/pulls/$pr" --jq .body 2>/dev/null)" \
+  repo="$(repo_slug)" && body="$("$GH" api "repos/$repo/pulls/$pr" --jq .body 2>/dev/null)" \
     || terminal baseline-unwritten "the branch is rebased (record baseline now $2), but PR #$pr's body could not be read — set its 'Record baseline:' line to $2, then re-launch"
   printf '%s\n' "$body" | tr -d '\r' | awk -v old="$1" -v new="$2" '
     /^Record baseline: [0-9a-f]+[[:space:]]*$/ && length($3) >= 7 && index(old, $3) == 1 { print "Record baseline: " new; n++; next }
@@ -2072,7 +2051,7 @@ baseline_follows() { # baseline_follows <old> <new>: the open PR's 'Record basel
 # -- the PR (rows E7-E13, E16) --
 pr_conventions() { # pr_conventions <pr> <attempt> -> 0, 1 unmet (reasons in $STATE/pr-conventions-<attempt>.txt), 2 unreadable (the caller refuses)
   local out="$STATE/pr-conventions-$2.txt" info body first title msgs key re
-  info="$("$GH_READ" pr view "$1" --json body,isDraft,title 2>/dev/null)" || return 2
+  info="$("$GH" pr view "$1" --json body,isDraft,title 2>/dev/null)" || return 2
   body="$(printf '%s' "$info" | jq -r '.body // ""')"; PR_DRAFT="$(printf '%s' "$info" | jq -r '.isDraft // false')"
   title="$(printf '%s' "$info" | jq -r '.title // ""')"
   msgs="$(git -C "$WT" log --format=%B "$FIRST..HEAD" 2>/dev/null)" || return 2
@@ -2098,7 +2077,7 @@ pr_conventions() { # pr_conventions <pr> <attempt> -> 0, 1 unmet (reasons in $ST
   [ ! -s "$out" ]
 }
 ci_status() { # one word for the report, never waited on (row G11)
-  local out; out="$("$GH_READ" pr checks "$PR" --json name,state 2>/dev/null)" || { echo unavailable; return; }
+  local out; out="$("$GH" pr checks "$PR" --json name,state 2>/dev/null)" || { echo unavailable; return; }
   out="$(printf '%s' "$out" | jq -c --arg c "$STATUS_CONTEXT" 'map(select(.name != $c))' 2>/dev/null)"   # our own status is the verdict, not CI
   [ "$(printf '%s' "$out" | jq 'length')" -gt 0 ] || { echo none; return; }
   printf '%s' "$out" | jq -e 'any(.[]; .state=="FAILURE" or .state=="ERROR")' >/dev/null && { echo red; return; }
@@ -2107,17 +2086,17 @@ ci_status() { # one word for the report, never waited on (row G11)
 }
 # -- the verdict (rows I1-I5, I7): bound to the review window, unedited, naming the current head; the LAST binding comment wins --
 verdict() { # verdict <start-iso> <end-iso> -> prints approve|needs-work and saves the body; 1 none binds; 2 the tracker could not be read
-  # row B10: only a Bot or the account this scheduler writes with binds (lane_comments' filter) —
+  # row B10: only the account this scheduler writes with binds (lane_comments' filter) —
   # anyone can comment on a public repo, and a needs-work body becomes the next BUILD's findings
   local repo comments me
   repo="$(repo_slug)" || return 2
-  me="$("$GH" api user --jq .login 2>/dev/null)" || me=""
-  comments="$("$GH_READ" api "repos/$repo/issues/$PR/comments" --paginate 2>/dev/null)" || return 2
+  me="$(gh_login)" || return 2
+  comments="$("$GH" api "repos/$repo/issues/$PR/comments" --paginate 2>/dev/null)" || return 2
   printf '%s' "$comments" | jq -e 'type == "array"' >/dev/null 2>&1 || return 2
   printf '%s' "$comments" \
     | jq -r --arg s "$1" --arg e "$2" --arg h "$HEAD_SHA" --arg me "$me" '
         .[] | select(.created_at >= $s and .created_at <= $e and .created_at == .updated_at)
-        | select((.user.type // "") == "Bot" or (($me != "") and ((.user.login // "") == $me)))
+        | select((.user.login // "") == $me)
         | select((.body | split("\n")[0]) | test("^verdict: (approve|needs-work)$"))
         | select((.body | split("\n")[1]) == ("reviewed: " + $h))
         | (.body | split("\n")[0] | sub("^verdict: ";"")) + "\t" + (.body | @base64) + "\t" + (.html_url // "") + "\t" + ((.id // "") | tostring)' \
@@ -2176,8 +2155,6 @@ review_status() {
     STATUS_NOTES="${STATUS_NOTES}status: $STATUS_CONTEXT=$state on $HEAD_SHA"$'\n'; say "status: $STATUS_CONTEXT=$state posted on $HEAD_SHA"; return 0
   else
     why="$(printf '%s' "$err" | tr '\n' ' ' | cut -c1-200)"
-    # never retried as the operator: a configured bot that cannot write statuses is the App's missing permission
-    [ "$BOT_OK" -eq 1 ] && grep -qE 'HTTP 40[34]' <<<"$err" && why="$why — the bot's GitHub App needs the 'Commit statuses: write' permission"
   fi
   STATUS_NOTES="${STATUS_NOTES}status: NOT posted ($STATUS_CONTEXT=$state on $HEAD_SHA) — $why"$'\n'; say "status: NOT posted on $HEAD_SHA — $why"
 }
@@ -2303,7 +2280,7 @@ write_run_block() { # <terminal slug>; a body that cannot be read is never repla
   local repo body
   CI="$(ci_status)"; say "ci: $CI (read once for the report; the checks that gate a round ran here)"
   repo="$(repo_slug)" || { say "could not read the repo slug; the run block is NOT written"; return 0; }
-  if ! body="$("$GH_READ" api "repos/$repo/pulls/$PR" --jq .body 2>/dev/null)"; then
+  if ! body="$("$GH" api "repos/$repo/pulls/$PR" --jq .body 2>/dev/null)"; then
     say "could not read PR #$PR's body; the run block is NOT written (a blind replace would erase the body)"; return 0
   fi
   run_report "$1" > "$STATE/run-report.md"
@@ -2432,6 +2409,7 @@ fi
 BASE_NAME="${base#origin/}"
 st="$(issue_state)"; [ -n "$st" ] || terminal env-tracker-unreadable "could not read #$ISSUE from the tracker"
 [ "$st" = OPEN ] || terminal env-ticket-closed "#$ISSUE is not open — nothing spawned, a preflight refusal like any other"
+gh_login >/dev/null || terminal env-tracker-unreadable "could not read the account gh is logged in as (gh api user), so the lane could not recognize its own claim or verdict — log gh in as a user, not as a GitHub App, then re-launch"
 if [ -z "$BUILD_MODEL" ] && [ "$HANDOFF" -eq 0 ]; then # an unsized ticket is refused with nothing written to the tracker
   if has_label opus; then BUILD_MODEL=opus; MODEL_BASIS=label
   elif has_label sonnet; then BUILD_MODEL=sonnet; MODEL_BASIS=label
@@ -2476,9 +2454,7 @@ else
 $L_BLOCKERS
 EOF
   has_label "$L_QUEUE" || terminal not-queued "#$ISSUE does not carry $L_QUEUE — only the operator queues a ticket"
-  # the atomic queue->claimed swap: add, confirm, remove, through claim-issue.sh when a bot is configured
-  if [ "$BOT_OK" -eq 1 ]; then err="$(SECOND_SHIFT_CONFIG="${CONFIG:-}" bash "$TOOLS/claim-issue.sh" "$ISSUE" --queue "$L_QUEUE" --claimed "$L_CLAIMED" 2>&1 >/dev/null)" || terminal env-claim-failed "claim-issue.sh could not swap $L_QUEUE -> $L_CLAIMED on #$ISSUE ($(first_err_line "$err")); the queue label is left in place"
-  else err="$("$GH" issue edit "$ISSUE" --add-label "$L_CLAIMED" --remove-label "$L_QUEUE" 2>&1 >/dev/null)" || terminal env-claim-failed "could not swap $L_QUEUE -> $L_CLAIMED on #$ISSUE ($(first_err_line "$err")); the queue label is left in place"; fi
+  err="$("$GH" issue edit "$ISSUE" --add-label "$L_CLAIMED" --remove-label "$L_QUEUE" 2>&1 >/dev/null)" || terminal env-claim-failed "could not swap $L_QUEUE -> $L_CLAIMED on #$ISSUE ($(first_err_line "$err")); the queue label is left in place"
   err="$(post_claim_marker 2>&1 >/dev/null)" \
     || terminal env-claim-failed "labels swapped but the claim marker could not be posted on #$ISSUE ($(first_err_line "$err")) — re-entry would refuse; fix the tracker write and --resume"
   CLAIMED=1
@@ -2518,8 +2494,7 @@ if ! git -C "$WT" cat-file -e "HEAD:$RECORD_REL" 2>/dev/null; then # the record 
   mkdir -p "$WT/$(dirname "$RECORD_REL")" && cp "$RECORD" "$WT/$RECORD_REL" || terminal env-record-commit "could not place the record at $RECORD_REL"
   format_record
   git -C "$WT" add "$RECORD_REL" || terminal env-record-commit "could not stage the record"
-  if [ "$BOT_OK" -eq 1 ]; then SECOND_SHIFT_CONFIG="${CONFIG:-}" bash "$TOOLS/bot-commit.sh" -C "$WT" -q -m "docs: add the decision record" -- "$RECORD_REL" || terminal env-record-commit "bot-commit.sh could not commit the record"
-  else git -C "$WT" commit -q -m "docs: add the decision record" -- "$RECORD_REL" || terminal env-record-commit "could not commit the record"; fi
+  git -C "$WT" commit -q -m "docs: add the decision record" -- "$RECORD_REL" || terminal env-record-commit "could not commit the record"
   git -C "$WT" push -q -u origin "$BRANCH" || terminal env-push "could not push $BRANCH"
 fi
 FIRST="$(record_first_commit)"; first_rc=$?
@@ -2701,7 +2676,7 @@ while :; do
       n="$(printf '%s\n' "$prs" | grep -c .)"
       [ "$n" -ne 0 ] || terminal build-no-pr "no open PR on $BRANCH after the BUILD session — nothing to review; a human decides what happens next. Worktree and claim left in place"
       [ "$n" -eq 1 ] || terminal pr-ambiguous "$n open PRs on $BRANCH: $(printf '%s' "$prs" | tr '\n' ' ')"
-      PR="$prs"; PR_URL="$("$GH_READ" pr view "$PR" --json url --jq .url 2>/dev/null)" || PR_URL=""
+      PR="$prs"; PR_URL="$("$GH" pr view "$PR" --json url --jq .url 2>/dev/null)" || PR_URL=""
       # a later round of this launch: a build that left the head where the bound verdict found it hands the review the head
       # it already judged. The first round of a launch, --resume included, binds nothing before its review, so it always gets one
       if [ -n "$BOUND_SHA" ]; then

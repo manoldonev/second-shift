@@ -177,6 +177,8 @@ Build the draft config from detection — the configVersion 3 shape, and only th
   a run with no configured check (and no `## Checks` in its intake record) ends red on its
   checks. Offer the two honest exits — fill in the repo's real commands now, or set
   `commands.<key>.allowUnverified: true` to declare the zero-check opt-out deliberately.
+- **Say on the review screen that the lane writes as the operator:** its claim, commits, comments
+  and PR go through the operator's own `gh` and git login.
 Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection settled):
   0. updates (skip when an existing entry already follows with auto-update, Step 2): **follow
      `stable` with auto-update** (recommended: releases arrive on their own, nobody runs behind)
@@ -247,21 +249,14 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      Recommended default: none. Emit the reviewer deltas ONLY when the answer is non-empty
      (`reviewers.webComponentGlobs`, drafted above, is independent of this answer).
   5. **github tracker only — the first-run wall, absorbed here:**
-     a. Bot identity: "Use a GitHub-App bot identity for pipeline writes? (Needs an App +
-        private key.)" If yes, add `"bot": { "enabled": true }` under `tracker` in the draft —
-        the wrapper reads that key and defaults to off — and point at the dev-pipeline bot
-        bootstrap (`install-gh-bot.sh` in the dev-pipeline tools) as the follow-up. Say that
-        with `enabled: true` and no working bot the run refuses rather than writing as the
-        operator. If no, say the lane's claim, commits and PR are written as the operator's own
-        `gh` identity.
-     b. Queue labels: "Create the lane's eight labels now?" On yes, print AND run:
-        `gh label create ready-for-dev`, `in-progress`, `epic`, `needs-spec-work`,
-        `needs-plan-review`, `needs-intake-review`, `opus`, `sonnet` (skip ones that already
-        exist). The first six are the defaults of `tracker.labels.queue`,
-        `tracker.labels.claimed` and `tracker.labels.blockers`; a repo that sets those keys
-        creates its own names instead. `opus` and `sonnet` are the sizing labels intake applies
-        and the scheduler reads for the build model: launched with neither and no
-        `--build-model`, the scheduler stops before its first round.
+     "Create the lane's eight labels now?" On yes, print AND run:
+     `gh label create ready-for-dev`, `in-progress`, `epic`, `needs-spec-work`,
+     `needs-plan-review`, `needs-intake-review`, `opus`, `sonnet` (skip ones that already
+     exist). The first six are the defaults of `tracker.labels.queue`,
+     `tracker.labels.claimed` and `tracker.labels.blockers`; a repo that sets those keys
+     creates its own names instead. `opus` and `sonnet` are the sizing labels intake applies
+     and the scheduler reads for the build model: launched with neither and no
+     `--build-model`, the scheduler stops before its first round.
   6. **`review-context.md` scaffold (accept-or-edit, never mandatory; default "later").**
      Offer to scaffold a starter `.claude/second-shift/review-context.md` so reviewers key on
      named sections instead of inferring from the diff. **What it buys: the lane's review
@@ -380,10 +375,8 @@ Then the per-engineer file, from Step 3 item 2(b):
    of git).
 2. When the operator chose their own prefix, write `.claude/second-shift.config.local.json` as
    `{ "tracker": { "branchPrefix": "<their prefix>" } }`. When they kept the team's,
-   write `{}`, which silences the session-start reminder. Besides the prefix it may hold only
-   `tracker.bot.app.*` — the bot's GitHub App keys, for a repo that keeps them out of the
-   committed config. run.sh refuses any other key (`env-config-local`). On a rerun, keep a
-   `tracker.bot.app` block the file already holds: change only `tracker.branchPrefix`.
+   write `{}`, which silences the session-start reminder. The file may hold nothing but the
+   prefix: run.sh refuses any other key (`env-config-local`).
 
 ## Step 5 — Validate in a loop
 Resolve config-lint and the tier alphabet it reads (review-toolkit's `model-tiering.md`) from the
@@ -565,7 +558,7 @@ review screen for deletion: they read a verdict record the lane no longer writes
    4. `/dev-pipeline:run <ticket>` — it checks the config, the record, the lane's commands and
       the design declaration before it claims anything.
 
-   `tracker.branchPrefix` is already set, and the bot/labels wall was handled in Step 3 for the
+   `tracker.branchPrefix` is already set, and the labels were handled in Step 3 for the
    github tracker.
 6. Remind: commit `.claude/settings.json`, `.claude/second-shift.config.json`,
    `.claude/second-shift.lock.json`, `.claude/tools/second-shift-doctor.sh`, and

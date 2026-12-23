@@ -4,9 +4,9 @@
 # status post; this is the same gate for the session that posts by hand.
 #
 # Usage:
-#   GH=<gh or the bot wrapper> post-review-status.sh [--repo <owner/name>] <pr> <sha> <body-file> \
+#   [GH=<gh binary>] post-review-status.sh [--repo <owner/name>] <pr> <sha> <body-file> \
 #       <record-at-head> <record-at-first> <target-url>
-#   GH=<gh or the bot wrapper> post-review-status.sh [--repo <owner/name>] --recheck <comment-id> <pr> <sha> \
+#   [GH=<gh binary>] post-review-status.sh [--repo <owner/name>] --recheck <comment-id> <pr> <sha> \
 #       <record-at-head> <record-at-first> <target-url>
 #
 # Re-runs the checker on the POSTED body; the checker reads the body alone, and the two records feed only the plan

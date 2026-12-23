@@ -4,14 +4,13 @@
 # verdict binds, the manual /dev-pipeline:review calls it after its verdict comment is posted.
 #
 # Usage:
-#   GH=<gh or the bot wrapper> minimize-verdicts.sh [--repo <owner/name>] <pr> <kept-comment-id>
+#   [GH=<gh binary>] minimize-verdicts.sh [--repo <owner/name>] <pr> <kept-comment-id>
 #
 # A verdict comment is one whose first line is exactly `verdict: approve` or `verdict: needs-work`
 # (run.sh verdict()'s predicate). A build reply is one whose first line is exactly `build: reply`.
-# Minimized: every verdict or reply on the PR posted before the kept verdict (a lower comment id) by a
-# lane author — a Bot, or the account $GH writes as (run.sh's B10 filter). Through the bot `api user`
-# fails, so only a Bot's comments match. A stranger's comment, every notice and the kept verdict itself
-# are left alone.
+# Minimized: every verdict or reply on the PR posted before the kept verdict (a lower comment id) by the
+# account $GH writes as (run.sh's B10 filter). When `api user` cannot be read, no comment matches. Anyone
+# else's comment, every notice and the kept verdict itself are left alone.
 # Minimize, never edit or delete: the history stays one click away.
 #
 # Writes go through $GH only (default: gh); a failure is reported, never retried as another identity.
@@ -38,7 +37,7 @@ raw="$("$GH" api "repos/$REPO/issues/$PR/comments" --paginate 2>/dev/null)" || {
 comments="$(printf '%s' "$raw" | jq -s '[.[][]]' 2>/dev/null)" || { echo "the comments of PR #$PR could not be parsed" >&2; exit 1; }
 
 # shellcheck disable=SC2016  # $me and $k are jq variables
-lane='.[] | select((.user.type // "") == "Bot" or (($me != "") and ((.user.login // "") == $me)))
+lane='.[] | select(($me != "") and ((.user.login // "") == $me))
   | ((.body // "") | split("\n")[0] | sub("\r$";"")) as $first'
 # shellcheck disable=SC2016  # $first is a jq variable
 is_verdict='($first | test("^verdict: (approve|needs-work)$"))'

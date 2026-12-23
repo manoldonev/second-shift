@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # changed-lines-selftest.sh — behavioral selftest for tools/changed-lines.sh.
 #
-# INVARIANTS GUARDED: the last reviewed head is line 2 of the latest unedited lane verdict (a Bot's, or the account $GH
-# writes as) that has no reason line; a stranger's, an edited one and one with a reason line are passed over. The set
+# INVARIANTS GUARDED: the last reviewed head is line 2 of the latest unedited lane verdict (by the account $GH
+# writes as) that has no reason line; a stranger's, a Bot's, an edited one and one with a reason line are passed over. The set
 # marks each head line within 3 lines of a hunk of `git diff <reviewed> <head>`, new side, for a changed, an added and
 # a pure-deletion hunk, and none for a deleted file; the two-dot diff works when the reviewed sha is no ancestor of the
 # head; a hunk line that reads `+++ …` stays hunk content. With no earlier lane verdict, unreadable comments or an unreadable reviewed sha, the tool writes no set (exit 3).
@@ -55,14 +55,15 @@ t1=2026-01-01T00:00:00Z t2=2026-01-02T00:00:00Z t3=2026-01-03T00:00:00Z t4=2026-
 
 echo "== changed-lines.sh =="
 
-# (cl1) the latest lane verdict: a stranger's, an edited one and one with a reason line come later and are passed over
+# (cl1) the latest lane verdict: a stranger's, a Bot's, an edited one and one with a reason line come later and are passed over
 setup pick \
-  "$(c 1 'second-shift[bot]' Bot $t1 $t1 $'verdict: needs-work\nreviewed: '"$A")" \
+  "$(c 1 tester User $t1 $t1 $'verdict: needs-work\nreviewed: '"$A")" \
   "$(c 2 tester User $t2 $t2 $'verdict: needs-work\r\nreviewed: '"$B"$'\r\n\r\n## Findings')" \
   "$(c 3 tester User $t3 $t4 $'verdict: approve\nreviewed: '"$A")" \
   "$(c 4 tester User $t4 $t4 $'verdict: needs-work\nreviewed: '"$A"$'\nreason: render-unavailable')" \
   "$(c 5 stranger User $t5 $t5 $'verdict: approve\nreviewed: '"$A")" \
-  "$(c 6 tester User $t5 $t5 'the head moved during the review')"
+  "$(c 6 tester User $t5 $t5 'the head moved during the review')" \
+  "$(c 7 'some-app[bot]' Bot $t5 $t5 $'verdict: approve\nreviewed: '"$A")"
 run -C "$R" 7 "$H" "$S/set"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(cat "$S/out")" = "reviewed: $B" ] \
   && ok "(cl1) the latest unedited lane verdict with no reason line names the reviewed head (CRLF too)" || bad "(cl1) rc=$rc out=$(cat "$S/out") err=$(cat "$S/err")"
@@ -71,12 +72,11 @@ printf 'f:1-7\nf:11-17\ng:1-5\n' > "$S/want"
 [ -f "$S/set" ] && diff -u "$S/want" "$S/set" > "$S/diff" \
   && ok "(cl2) the set covers each head line within 3 lines of a changed, an added and a pure-deletion hunk; a deleted file has none" || bad "(cl2) $(cat "$S/diff" 2>/dev/null || echo 'no set written')"
 
-# (cl3) a Bot's verdict binds even when the writer account cannot be read; a reviewed head off another branch still diffs
-setup bot "$(c 1 'second-shift[bot]' Bot $t1 $t1 $'verdict: approve\nreviewed: '"$RB")"
-touch "$S/no-user"
+# (cl3) a reviewed head off another branch still diffs
+setup rebased "$(c 1 tester User $t1 $t1 $'verdict: approve\nreviewed: '"$RB")"
 run -C "$R" 7 "$H" "$S/set"; rc=$?
 [ "$rc" -eq 0 ] && [ "$(cat "$S/out")" = "reviewed: $RB" ] && [ "$(cat "$S/set")" = "f:14-20" ] \
-  && ok "(cl3) a Bot's verdict on a rebased head: the content diff marks only the line that differs" || bad "(cl3) rc=$rc out=$(cat "$S/out") set=$(tr '\n' ' ' < "$S/set" 2>/dev/null)"
+  && ok "(cl3) a verdict on a rebased head: the content diff marks only the line that differs" || bad "(cl3) rc=$rc out=$(cat "$S/out") set=$(tr '\n' ' ' < "$S/set" 2>/dev/null)"
 
 # (cl4) a review of the head the last verdict named: the set is empty, so nothing counts as changed
 setup same "$(c 1 tester User $t1 $t1 $'verdict: needs-work\nreviewed: '"$H")"
@@ -93,6 +93,9 @@ full_ok "(cl5) no lane verdict on the PR: a full review, and the stale set is go
 setup empty
 run -C "$R" 7 "$H" "$S/set"; rc=$?
 full_ok "(cl5) a PR with no comments: a full review" "PR [#]7 has no earlier lane verdict"
+setup nouser "$(c 1 tester User $t1 $t1 $'verdict: approve\nreviewed: '"$A")" "$(c 2 'some-app[bot]' Bot $t2 $t2 $'verdict: approve\nreviewed: '"$A")"
+touch "$S/no-user"; run -C "$R" 7 "$H" "$S/set"; rc=$?
+full_ok "(cl5) the writer account cannot be read: no comment is the lane's, a Bot's included" "PR [#]7 has no earlier lane verdict"
 setup unreadable; touch "$S/unreadable"
 run -C "$R" 7 "$H" "$S/set"; rc=$?
 full_ok "(cl5) the comments cannot be read: a full review" "the comments of PR [#]7 could not be read"

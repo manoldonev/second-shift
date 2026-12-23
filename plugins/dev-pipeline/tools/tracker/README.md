@@ -26,7 +26,7 @@ pipeline; the scheduler's own tracker-sensitive operations follow it.
 
 | Operation | github (`tracker.type: github`) | jira (`tracker.type: jira`) |
 | --- | --- | --- |
-| **pickup** — select the next unit of work | queue query (`gh issue list --label ready-for-dev`) then atomic claim ([`../claim-issue.sh`](../claim-issue.sh), label swap `ready-for-dev`→`in-progress`) | operator supplies the JIRA key; no queue, no claim |
+| **pickup** — select the next unit of work | queue query (`gh issue list --label ready-for-dev`) then the claim (one `gh issue edit`, label swap `ready-for-dev`→`in-progress`) | operator supplies the JIRA key; no queue, no claim |
 | **fetch-ticket** — load body + comments | `gh api repos/{o}/{r}/issues/$KEY` (+ `/comments`) | `getJiraIssue` (+ remote links → `getConfluencePage`), under whichever Atlassian namespace the session exposes — see the note below |
 | **set-status** — advance the tracker’s own status | label swaps via `bash "${CLAUDE_PLUGIN_ROOT}/tools/gh-bot.sh"` | *no-op* — operator moves the ticket manually |
 | **create-sub-tickets** — decomposition into `sub-issues` | auto-create ≤5 sub-issues with `ready-for-dev`; parent → `epic` | present ≤5 sub-ticket specs to the operator; no JIRA writes |
@@ -71,15 +71,10 @@ The **draft-PR** hold is adapter-independent: on either adapter only the operato
 - `tracker.branchPrefix` — the branch namespace prepended to the key (`claude/acme-`
   github, a per-user `jdoe/` jira). Consumed by the scheduler's branch derivation
   ([`../branch-prefix.sh`](../branch-prefix.sh)).
-- `tracker.bot.*` — the bot identity for the pipeline's **GitHub** writes
-  (`enabled`, `envVar`, `wrapperPath`, `app.{clientId,appName,privateKeyFilename,installationId}`).
-  Legal under **either** tracker: the key is scoped to the code host, not to the tracker, and
-  source control is GitHub for every adapter. Only the *claim* write is github-tracker-only,
-  because only a writing tracker has an issue to claim on.
 
 ## Why the github tools live in `../`, not `github/`
 
 `claim-issue.sh`, `install-gh-bot.sh`, and `claim-selftest.sh` are the github
-adapter’s implementation and stay at `../` (the tools root) because the scheduler and
-`claim-selftest.sh` pin their paths. `github/README.md` points at them; this directory is
+adapter’s implementation and stay at `../` (the tools root) because
+`claim-selftest.sh` pins their paths. `github/README.md` points at them; this directory is
 the adapter *contract*, not a second copy of the scripts.

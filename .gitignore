@@ -24,8 +24,7 @@
 # untracked, it makes `git status --porcelain` non-empty and a finished build read as in flight.
 .claude/coderlm_state/
 
-# second-shift: each engineer's own branch prefix and, in this repo, the bot's GitHub App keys
-# (tracker.bot.app — real ids that must never ship in the public marketplace). Never committed.
+# second-shift: each engineer's own branch prefix. Never committed.
 .claude/second-shift.config.local.json
 
 # Python bytecode caches from eval runners.

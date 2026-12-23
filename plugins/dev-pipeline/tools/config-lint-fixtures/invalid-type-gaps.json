@@ -1,10 +1,7 @@
 {
   "configVersion": 3,
   "tracker": {
-    "type": "github",
-    "bot": {
-      "enabled": "yes"
-    }
+    "type": "github"
   },
   "commands": {
     "host": {
