@@ -113,6 +113,7 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
   + err(has("gates"); "gates was removed in configVersion 3 — delete the block " + $v3doc)
   + err(has("stageParams"); "stageParams was removed in configVersion 3 — delete the block; webComponentGlobs moves to reviewers.webComponentGlobs " + $v3doc)
   + err(has("grillWaivers"); "grillWaivers was removed in configVersion 3 — config-grill findings are advisory now (doctor and onboard report them as WARN), so there is nothing to waive. Delete the key " + $v3doc)
+  + err(has("run"); "run was removed — each limit keeps its default, and you change one at launch with RUN_BUILD_TIMEOUT, RUN_REVIEW_TIMEOUT, RUN_LANE_TIMEOUT, RUN_CHECKS_RED_MAX, RUN_COST_CEILING or --max-rounds. Delete the key " + $v3doc)
   + err(
       (keys - ["$schema","configVersion","baseBranch","tracker","commands","reviewers","paths","design","run","topology","gates","stageParams","grillWaivers","stageWorkflows","implementDelegates","planGates"]) != [];
       "unknown top-level keys: " + ((keys - ["$schema","configVersion","baseBranch","tracker","commands","reviewers","paths","design","run","topology","gates","stageParams","grillWaivers","stageWorkflows","implementDelegates","planGates"]) | join(", "))
@@ -310,22 +311,12 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
         ) | add // []))
     ))
 
-  # ---- paths / run / design ------------------------------------------------
+  # ---- paths / design ------------------------------------------------------
   + (.paths | group("paths";
       err(has("pipelineStateDir"); "paths.pipelineStateDir was removed — the intake receipt and the run logs always live in .claude/pipeline-state. Delete the key " + $v3doc)
+      + err(has("runtimeData"); "paths.runtimeData was removed — close-out no longer keeps a worktree for ignored data: it removes the worktree with its ignored files. Delete the key " + $v3doc)
       + err(((keys) - ["plansDir","pipelineStateDir","runtimeData"]) != []; "paths: unknown keys")
       + err((.plansDir != null) and ((.plansDir | type) != "string"); "paths.plansDir: must be string")
-      + err((.runtimeData != null) and ((.runtimeData | type) != "array"); "paths.runtimeData: must be array")
-      + ((.runtimeData // []) | if type == "array" then (map(select((type) != "string")) | if length > 0 then ["paths.runtimeData: every entry must be a string"] else [] end) else [] end)
-    ))
-  + (.run | group("run";
-      err(((keys) - ["maxRounds","checksRedMax","buildTimeoutSeconds","reviewTimeoutSeconds","laneTimeoutSeconds","costCeilingUsd"]) != []; "run: unknown keys")
-      + err((.maxRounds? != null) and (((.maxRounds | type) != "number") or (.maxRounds != (.maxRounds | floor)) or (.maxRounds < 1)); "run.maxRounds: must be an integer >= 1")
-      + err((.checksRedMax? != null) and (((.checksRedMax | type) != "number") or (.checksRedMax != (.checksRedMax | floor)) or (.checksRedMax < 1)); "run.checksRedMax: must be an integer >= 1")
-      + err((.buildTimeoutSeconds? != null) and (((.buildTimeoutSeconds | type) != "number") or (.buildTimeoutSeconds != (.buildTimeoutSeconds | floor)) or (.buildTimeoutSeconds < 60)); "run.buildTimeoutSeconds: must be an integer >= 60")
-      + err((.reviewTimeoutSeconds? != null) and (((.reviewTimeoutSeconds | type) != "number") or (.reviewTimeoutSeconds != (.reviewTimeoutSeconds | floor)) or (.reviewTimeoutSeconds < 60)); "run.reviewTimeoutSeconds: must be an integer >= 60")
-      + err((.laneTimeoutSeconds? != null) and (((.laneTimeoutSeconds | type) != "number") or (.laneTimeoutSeconds != (.laneTimeoutSeconds | floor)) or (.laneTimeoutSeconds < 60)); "run.laneTimeoutSeconds: must be an integer >= 60")
-      + err((.costCeilingUsd? != null) and (((.costCeilingUsd | type) != "number") or (.costCeilingUsd <= 0)); "run.costCeilingUsd: must be a number > 0")
     ))
   + (.design | group("design";
       err(((keys) - ["provider","liveRender"]) != []; "design: unknown keys")

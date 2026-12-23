@@ -106,7 +106,7 @@ run, before the first build, and keeps it up through every build, smoke and revi
   --git-common-dir` prints `<main checkout>/.git`, and `/../..` from there is its parent. The
   command prepares any sibling checkout itself: install, build, pick the ref. What it leaves on
   disk is yours to clean up. Its output goes to `<state>/server-<name>.log`.
-- **Ready.** The run polls `readyUrl` until it answers 2xx or 3xx, within `run.laneTimeoutSeconds`.
+- **Ready.** The run polls `readyUrl` until it answers 2xx or 3xx, within `RUN_LANE_TIMEOUT`.
 - **Ownership.** After the start, before the smoke and before each review, each server's port must
   be held by the process group the run started. At the same two points the ticket worktree must be
   at the PR head; a worktree off it ends the run as `env-worktree-diverged`.
@@ -148,9 +148,9 @@ from the record's first commit on the branch, never the head):
 The render in steps 1–2 stays one default-scale render per row: `{textScale}` is substituted only
 in `smokeCommand` and reaches `command` literally. The scaled smoke doubles the smoke invocations
 per row (2N harness boots for the reference harness below). Like every lane command, each invocation
-is bounded by `run.laneTimeoutSeconds` (default 1800 s); one that runs past it is red.
+is bounded by `RUN_LANE_TIMEOUT` (default 1800 s); one that runs past it is red.
 
-Any red spends one attempt on the checks-red counter (`run.checksRedMax`, default 3), never a build
+Any red spends one attempt on the checks-red counter (`RUN_CHECKS_RED_MAX`, default 3), never a build
 round; the smoke log goes to the next build session. A record that declares frames on a repo with
 no `command` or `smokeCommand` configured ends the run as `env-smoke-unconfigured`.
 

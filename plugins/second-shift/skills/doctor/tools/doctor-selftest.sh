@@ -96,7 +96,6 @@ INSTALL="$TMP/cache"
 mkdir -p "$INSTALL/dev-pipeline/2.1.0/skills/run" "$INSTALL/dev-pipeline/2.1.0/tools" \
          "$INSTALL/review-toolkit/2.0.2/skills/review-lead" \
          "$INSTALL/intake-toolkit/2.0.0/skills/intake" \
-         "$INSTALL/audit-toolkit/2.0.0/skills/audit" \
          "$INSTALL/second-shift/1.0.0/skills/onboard" \
          "$INSTALL/second-shift/1.0.0/skills/doctor" \
          "$INSTALL/review-toolkit/2.0.2/workflows"
@@ -264,13 +263,13 @@ else check "settings that list no plugin add no listed WARN" 0; fi
 # colliding name: dev-pipeline ships skills/run.
 mkdir -p "$TMP/shadow-skill/.claude/skills/run"
 scenario shadow-skill     plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "shadows plugin-shipped"
-# An opt-out is informational for every plugin: audit-toolkit off with dev-pipeline on (both
-# fixtures leave it on) warns and exits 0, since nothing in the lane reads the audit ledger.
+# An opt-out is informational for every plugin: intake-toolkit off with dev-pipeline on (both
+# fixtures leave it on) warns and exits 0.
 mkdir -p "$TMP/opt-out/.claude"; cp "$FIX/settings-optout.local.json" "$TMP/opt-out/.claude/settings.local.json"
-scenario opt-out          plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "audit-toolkit disabled in settings.local.json — you're opting out"
+scenario opt-out          plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "intake-toolkit disabled in settings.local.json — you're opting out"
 # ...and the SAME flip in the COMMITTED settings.json — the file onboard writes and therefore
 # where a hand edit actually lands; a scan of the local/user pair alone says nothing here.
-scenario opt-out-committed plugin-list-green.json  settings-optout-committed.json marketplace-list-pinned.json 0 "audit-toolkit disabled in settings.json — you're opting out"
+scenario opt-out-committed plugin-list-green.json  settings-optout-committed.json marketplace-list-pinned.json 0 "intake-toolkit disabled in settings.json — you're opting out"
 # An opted-out plugin need not be installed: the review-only downgrade installs one plugin.
 scenario opt-out-missing  plugin-list-missing.json settings-optout-dev.json marketplace-list-pinned.json 0 "dev-pipeline: not installed, and turned off for this repo"
 # --- config grill ---------------------------------------------------------------------------
@@ -535,7 +534,7 @@ quiet "a string autoUpdate adds no auto-update WARN" "auto-update is off"
 known_marketplaces "$TMP/plugins-root/known_marketplaces.json" true
 known_marketplaces "$TMP/config-dir/plugins/known_marketplaces.json" false
 known_marketplaces "$TMP/home/.claude/plugins/known_marketplaces.json" true
-echo '{"enabledPlugins":{"audit-toolkit@second-shift":false}}' > "$TMP/config-dir/settings.json"
+echo '{"enabledPlugins":{"intake-toolkit@second-shift":false}}' > "$TMP/config-dir/settings.json"
 DOCTOR_KNOWN_MARKETPLACES="" CLAUDE_CODE_PLUGIN_CACHE_DIR="$TMP/plugins-root" CLAUDE_CONFIG_DIR="$TMP/config-dir" \
   no_auto known-in-plugins-root "$AUTO_ON: $TMP/plugins-root/known_marketplaces.json decides"
 DOCTOR_KNOWN_MARKETPLACES="" CLAUDE_CONFIG_DIR="$TMP/config-dir" \
@@ -543,7 +542,7 @@ DOCTOR_KNOWN_MARKETPLACES="" CLAUDE_CONFIG_DIR="$TMP/config-dir" \
 DOCTOR_KNOWN_MARKETPLACES="" HOME="$TMP/home" \
   no_auto known-in-home "$AUTO_ON: $TMP/home/.claude/plugins/known_marketplaces.json decides"
 USER_FIXTURE="" CLAUDE_CONFIG_DIR="$TMP/config-dir" \
-  scenario user-settings-config-dir plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "audit-toolkit disabled in settings.json — you're opting out"
+  scenario user-settings-config-dir plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "intake-toolkit disabled in settings.json — you're opting out"
 
 # The fake serves v9.10.0, where dev-pipeline and second-shift are newer than the behind fixture's
 # installs, intake-toolkit is older and the rest are equal. It logs each call. A plugin named in
@@ -559,7 +558,7 @@ case "$2" in
     [ "$p" = "${GH_UNREADABLE:-}" ] && exit 1
     case "$p" in
       dev-pipeline) v=2.1.0 ;; review-toolkit) v=2.0.2 ;; intake-toolkit) v=1.9.0 ;;
-      audit-toolkit) v=2.0.0 ;; second-shift) v=1.1.0 ;; *) exit 1 ;;
+      second-shift) v=1.1.0 ;; *) exit 1 ;;
     esac
     printf '{ "version": "%s" }' "$v" | base64 | fold -w 20 ;;
   *) exit 1 ;;
@@ -589,7 +588,7 @@ says "a registration on main still gets the auto-update line" "$AUTO_ON"
 UNREAD="note  the newest release could not be read, so no installed version is compared with it — check gh auth status and the network"
 follows newest-offline "$UNREAD"
 says  "a failed lookup keeps the OK lines" "OK    dev-pipeline @ 2.0.1 installed (lockfile tracks latest)"
-DOCTOR_GH="$TMP/gh-newer" GH_UNREADABLE=audit-toolkit follows newest-one-unreadable "$UNREAD"
+DOCTOR_GH="$TMP/gh-newer" GH_UNREADABLE=intake-toolkit follows newest-one-unreadable "$UNREAD"
 quiet "one unreadable plugin compares no version" "is older than"
 if [[ "$(grep -cF "could not be read, so no installed" <<< "$LAST_OUT")" -eq 1 ]]; then check "a failed lookup is one note" 0
 else check "a failed lookup is one note" 1; fi
@@ -606,6 +605,63 @@ quiet "a repo on main gets no auto-update line" "auto-update is o"
 DOCTOR_GH="$TMP/gh-newer" scenario refless-no-lines plugin-list-behind.json settings-refless.json marketplace-list-refless.json 1 "settings and lockfile carry no ref" lock-follow-default.json
 quiet "a repo with no ref and no autoUpdate gets no auto-update line" "auto-update is o"
 no_lookup "none of the three looks up the newest release"
+
+# --- a plugin the marketplace no longer ships --------------------------------------------------
+# The lockfile, a settings file and an installed record each earn the one WARN on their own. Its
+# steps are only those that apply, and no other line names the plugin.
+OLD=audit-toolkit; OLD_KEY="$OLD@second-shift"
+RFIX="$TMP/retired-fixtures"; cp -R "$FIX" "$RFIX"
+for l in lock-follow-stable lock-v1; do
+  jq --arg p "$OLD" '.plugins[$p] = "2.0.0"' "$FIX/$l.json" > "$RFIX/$l-old.json"
+done
+for s in settings-follow-stable settings-stable-no-auto settings-green; do
+  jq --arg k "$OLD_KEY" '.enabledPlugins[$k] = true' "$FIX/$s.json" > "$RFIX/$s-old.json"
+done
+old_list() { # $1 base list, $2 out, $3... scopes of the retired plugin's records
+  local base="$1" out="$2"; shift 2
+  jq --arg k "$OLD_KEY" 'map(select(.id != $k)) + [$ARGS.positional[] | {id: $k, version: "1.0.0", scope: ., enabled: true, installPath: "__INSTALL__/old-plugin"}
+    | if .scope == "user" then . else .projectPath = "__ROOT__" end]' --args "$@" < "$FIX/$base" > "$RFIX/$out"
+}
+old_list plugin-list-behind.json list-old-both.json project user
+old_list plugin-list-behind.json list-old-none.json
+old_list plugin-list-green.json  list-old-user.json user
+old_list plugin-list-green.json  list-green-none.json
+mkdir -p "$INSTALL/old-plugin/skills/audit"
+old_settings() { mkdir -p "$(dirname "$1")"; printf '{"enabledPlugins":{"%s":%s}}\n' "$OLD_KEY" "$2" > "$1"; }
+retired() { FIX="$RFIX" scenario "$@"; }
+one_line() { # $1 label, $2 the whole Fix text
+  local lines; lines="$(grep -F "$OLD" <<< "$LAST_OUT" || true)"
+  if [[ "$lines" == "[doctor] WARN  $OLD is retired: this marketplace no longer ships it. Fix: $2 (docs/migrations/v2-to-v3.md)" ]]; then check "$1" 0
+  else check "$1" 1; printf '%s\n' "${lines:-(no line)}" | sed 's/^/      /'; fi
+}
+
+mkdir -p "$TMP/retired-all/.claude/skills/audit"
+old_settings "$TMP/retired-all/.claude/settings.local.json" false
+old_settings "$TMP/old-user-settings.json" true
+DOCTOR_GH="$TMP/gh-newer" USER_FIXTURE="$TMP/old-user-settings.json" \
+  retired retired-all list-old-both.json settings-follow-stable-old.json marketplace-list-stable.json 0 "dev-pipeline: installed 2.0.1 is older than 2.1.0" lock-follow-stable-old.json
+D="$TMP/retired-all/.claude"
+one_line "named everywhere: one WARN with every step" "claude plugin uninstall $OLD_KEY --scope project; claude plugin uninstall $OLD_KEY --scope user; delete the \"$OLD\" line from $D/second-shift.lock.json; delete \"$OLD_KEY\" from enabledPlugins in $D/settings.json; delete \"$OLD_KEY\" from enabledPlugins in $D/settings.local.json; delete \"$OLD_KEY\" from enabledPlugins in $TMP/old-user-settings.json"
+quiet "a retired plugin alone does not make the settings list plugins" "steers installs to project scope"
+quiet "a retired plugin is no shadowed skill" "shadows plugin-shipped"
+
+retired retired-lock list-green-none.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed" lock-v1-old.json
+one_line "only the lockfile, plugin not installed" "delete the \"$OLD\" line from $TMP/retired-lock/.claude/second-shift.lock.json"
+retired retired-settings list-green-none.json settings-green-old.json marketplace-list-pinned.json 0 "summary: 0 failed"
+one_line "only the committed settings" "delete \"$OLD_KEY\" from enabledPlugins in $TMP/retired-settings/.claude/settings.json"
+old_settings "$TMP/retired-local/.claude/settings.local.json" false
+retired retired-local list-green-none.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed"
+one_line "only the local settings, turned off" "delete \"$OLD_KEY\" from enabledPlugins in $TMP/retired-local/.claude/settings.local.json"
+USER_FIXTURE="$TMP/old-user-settings.json" \
+  retired retired-user list-green-none.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed"
+one_line "only the user settings" "delete \"$OLD_KEY\" from enabledPlugins in $TMP/old-user-settings.json"
+retired retired-record list-old-user.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed"
+one_line "only an installed record" "claude plugin uninstall $OLD_KEY --scope user"
+
+retired retired-old-pin list-old-none.json settings-stable-no-auto.json marketplace-list-stable.json 0 "is retired" lock-follow-stable-old.json
+quiet "a retired plugin's old version pins nothing" "this repo is pinned to"
+retired retired-none list-green-none.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed"
+quiet "a repo that never names it gets no retired line" "is retired"
 
 if [[ "$FAILS" -gt 0 ]]; then echo "doctor selftest: $FAILS FAILURE(S)"; exit 1; fi
 

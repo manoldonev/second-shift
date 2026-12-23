@@ -55,11 +55,14 @@ fixture rj; printf 'build-pr\nreview-approve-dirty\n' > "$FAKE_CLAUDE_PLAN"; run
 toc="$(tar -tf "$(SD)/quarantine-closeout.tar" 2>&1)"
 [ "$RC" -eq 0 ] && [ ! -d "$d/wt/42" ] && grep -qx review-scratch.txt <<<"$toc" && ok "[E20] exit 0, the file is in quarantine-closeout.tar and the worktree is removed" || bad "[E20] rc=$RC, worktree $([ -d "$d/wt/42" ] && echo kept || echo gone), archive: $(tr '\n' ' ' <<<"$toc")"
 
-# E20-rd: gitignored runtime data under a declared paths.runtimeData keeps the worktree — `worktree remove` would delete it — and the run still ends approved
-FIXTURE_CONFIG="$RTCFG" fixture rt1; printf 'build-pr\nreview-approve-runtime\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] runtime data under a declared path at close-out"
-[ "$RC" -eq 0 ] && [ -f "$d/wt/42/.claude/storage/upload-1.bin" ] && printf '%s\n' "$OUT" | grep -q "worktree $d/wt/42 left in place: runtime data under .claude/storage;" && ok "[E20-rd] exit 0, worktree and its data kept, the blocking path printed" || bad "[E20-rd] rc=$RC, data $([ -f "$d/wt/42/.claude/storage/upload-1.bin" ] && echo kept || echo gone): $(printf '%s\n' "$OUT" | grep 'worktree ' | tail -n 1)"
-FIXTURE_CONFIG="$RTCFG" fixture rt2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] declared runtime paths that hold nothing"
-[ ! -d "$d/wt/42" ] && ok "[E20-rd] an empty declared path does not block removal" || bad "[E20-rd] worktree kept with nothing under the declared paths"
+# E20-rd: an old config that still names paths.runtimeData changes nothing at close-out: ignored files go with the worktree,
+# and an untracked file under a named path is archived like any other
+OLD_RT='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans","runtimeData":[".claude/storage","review-scratch.txt"]}}'
+FIXTURE_CONFIG="$OLD_RT" fixture rt1; printf 'build-pr\nreview-approve-runtime\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] ignored data under a path the old config names"
+[ "$RC" -eq 0 ] && [ ! -d "$d/wt/42" ] && ! grep -qE 'runtimeData|runtime data|left in place' <<<"$OUT" && ok "[E20-rd] exit 0, the worktree is removed and the run says nothing about the key" || bad "[E20-rd] rc=$RC, worktree $([ -d "$d/wt/42" ] && echo kept || echo gone): $(grep 'worktree ' <<<"$OUT" | tail -n 1)"
+FIXTURE_CONFIG="$OLD_RT" fixture rt4; printf 'build-pr\nreview-approve-dirty\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] an untracked file under a path the old config names"
+toc="$(tar -tf "$(SD)/quarantine-closeout.tar" 2>&1)"
+[ ! -d "$d/wt/42" ] && grep -qx review-scratch.txt <<<"$toc" && ok "[E20-rd] the file is archived and the worktree is removed" || bad "[E20-rd] worktree $([ -d "$d/wt/42" ] && echo kept || echo gone), archive: $(tr '\n' ' ' <<<"$toc")"
 fixture rt3; printf 'build-pr\nreview-approve-runtime\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] no paths.runtimeData declared"
 [ ! -d "$d/wt/42" ] && ok "[E20-rd] key absent: close-out removes as before" || bad "[E20-rd] key absent but the worktree was kept"
 

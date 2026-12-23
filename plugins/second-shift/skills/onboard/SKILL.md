@@ -90,7 +90,7 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   existing `baseBranch` is kept, like every other existing value.
 
 ## Step 2 — Resolve the pin
-Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/pin-resolve.sh" manoldonev/second-shift dev-pipeline review-toolkit intake-toolkit audit-toolkit second-shift` — add `design-toolkit` if (and only if) the design question below is answered yes.
+Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/pin-resolve.sh" manoldonev/second-shift dev-pipeline review-toolkit intake-toolkit second-shift` — add `design-toolkit` if (and only if) the design question below is answered yes.
 `refSource == "tag-fallback"` → include one line in the review screen: "(pinned to tag
 <ref>; this marketplace has not cut a GitHub Release yet)". Resolution failure → ABORT
 with the stderr reason (likely offline or gh unauthenticated).

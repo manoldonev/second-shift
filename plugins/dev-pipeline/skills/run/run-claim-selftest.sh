@@ -358,7 +358,7 @@ grep -qx 'BASH_DEFAULT_TIMEOUT_MS=120000' "$FAKE_GH/env-1.txt" && grep -qx 'BASH
 # F-env: the bounds feed bash arithmetic, so a fraction is refused before the claim — it must never abandon the round loop into close-out
 for v in 600.5 1.5 .; do
   fixture "fe-$v"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_BUILD_TIMEOUT="$v" run_case "$d"; expect env-config-run "(fe1) RUN_BUILD_TIMEOUT=$v is refused"
-  [ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && ok "(fe1) $v: exit 2, no session spawned" || bad "(fe1) $v: rc=$RC calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
+  [ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && grep -q 'RUN_BUILD_TIMEOUT must be a positive integer, got' <<<"$OUT" && ok "(fe1) $v: exit 2, no session spawned, the variable named" || bad "(fe1) $v: rc=$RC calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
 done
 fixture fe2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_BUILD_TIMEOUT=7200.0 RUN_REVIEW_TIMEOUT=0900 run_case "$d"; expect approved "(fe2) a whole-number 7200.0 and a zero-padded 0900 are read as integers"
 grep -qx 'BASH_MAX_TIMEOUT_MS=6900000' "$FAKE_GH/env-1.txt" && grep -qx 'BASH_MAX_TIMEOUT_MS=600000' "$FAKE_GH/env-2.txt" && ok "(fe2) 7200.0 -> 6900 s; 0900 -> 900 s, the REVIEW's Bash timeouts 300 s inside it" || bad "(fe2) env: $(cat "$FAKE_GH/env-1.txt" "$FAKE_GH/env-2.txt" | tr '\n' ' ')"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2034  # RC, RTCFG and friends are read by the suites that source this file
+# shellcheck disable=SC2034  # RC and friends are read by the suites that source this file
 # run-selftest-lib.sh — the shared harness of the run.sh scenario suites (run*-selftest.sh beside
 # this file): a fake `claude`, a fake `gh` and a fake watch on the path, the fixture builder, and
 # run_case/expect. Each suite sources it and drives run.sh through its own slice of the terminals.
@@ -432,4 +432,3 @@ PY
 
 # fixture inputs more than one suite reads
 printf 'x' > "$T/px.png"
-RTCFG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans","runtimeData":[".claude/storage","apps/api/uploads"]}}'

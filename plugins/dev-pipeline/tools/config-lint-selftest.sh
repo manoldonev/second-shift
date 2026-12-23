@@ -57,15 +57,6 @@ expect_no_violation() { # $1 = fixture, $2 = substring that must NOT appear in a
   fi
 }
 
-expect_violation invalid-bad-run-caps.json          "run: unknown keys"
-expect_violation invalid-bad-run-caps.json          "run.maxRounds: must be an integer >= 1"
-expect_violation invalid-bad-run-caps.json          "run.checksRedMax: must be an integer >= 1"
-expect_violation invalid-bad-run-caps.json          "run.costCeilingUsd: must be a number > 0"
-expect_violation invalid-bad-run-caps.json          "run.buildTimeoutSeconds: must be an integer >= 60"
-expect_violation invalid-bad-run-caps.json          "run.reviewTimeoutSeconds: must be an integer >= 60"
-expect_violation invalid-bad-run-caps.json          "run.laneTimeoutSeconds: must be an integer >= 60"
-# the plain review always runs: a config that still switches it is an unknown run key, like any other
-expect_violation invalid-run-joined-review.json     "run: unknown keys"
 expect_violation invalid-bad-smokecommand.json      "design.liveRender.smokeCommand: must be string"
 expect_violation invalid-bad-tracker.json           "tracker.type must be github|jira"
 expect_violation invalid-bad-basebranch.json        "baseBranch: must be a bare branch name on origin"
@@ -211,10 +202,6 @@ expect_violation invalid-removed-liverender-keys.json "(docs/migrations/v2-to-v3
 # the reviewers allowlist; these pin the type checks it carried under stageParams.
 expect_no_violation valid-schema-key-standalone.json "reviewers: unknown keys"
 expect_violation invalid-webcomponentglobs-entry.json "reviewers.webComponentGlobs: every entry must be a string"
-# paths.runtimeData is a list of pathspecs: a bare string is not one pathspec by courtesy, and a
-# non-string entry would reach `git status -- <paths>` as a JSON literal.
-expect_violation invalid-runtimedata-type.json      "paths.runtimeData: must be array"
-expect_violation invalid-runtimedata-entry.json     "paths.runtimeData: every entry must be a string"
 
 # EP-6/7/8 retired earlier. Same mechanic: the key is the violation, the rejection names it, and
 # the generic rejection must NOT also fire.
@@ -240,6 +227,27 @@ expect_no_violation invalid-removed-reviewers-default-empty.json "reviewers: unk
 expect_violation invalid-removed-pipelinestatedir.json "paths.pipelineStateDir was removed"
 expect_violation invalid-removed-pipelinestatedir.json "Delete the key (docs/migrations/v2-to-v3.md)"
 expect_no_violation invalid-removed-pipelinestatedir.json "paths: unknown keys"
+# run and paths.runtimeData: rejected by name whatever the value, null included, with one violation and no generic one
+expect_one_removed() { # $1 = label, $2 = config, $3... = substrings the one violation carries
+  local out rc=0 violations s label="$1" file="$2"; shift 2
+  out=$("$LINT" "$file" 2>&1) || rc=$?
+  violations=$(grep '✗' <<< "$out" || true)
+  if [[ "$rc" -ne 1 || "$(grep -c '✗' <<< "$violations")" -ne 1 ]]; then check "$label is one violation (rc=$rc, got: $(tr '\n' ' ' <<< "$out"))" 1; return; fi
+  for s in "$@"; do grep -qF -- "$s" <<< "$violations" || { check "$label names '$s' (got: $violations)" 1; return; }; done
+  check "$label is rejected by name, once, with the migration step" 0
+}
+RUN_WANT=("run was removed —" RUN_BUILD_TIMEOUT RUN_REVIEW_TIMEOUT RUN_LANE_TIMEOUT RUN_CHECKS_RED_MAX RUN_COST_CEILING --max-rounds "Delete the key (docs/migrations/v2-to-v3.md)")
+RTD_WANT=("paths.runtimeData was removed —" "no longer keeps a worktree for ignored data" "Delete the key (docs/migrations/v2-to-v3.md)")
+expect_one_removed invalid-removed-run.json "$FIX/invalid-removed-run.json" "${RUN_WANT[@]}"
+expect_one_removed invalid-removed-runtimedata.json "$FIX/invalid-removed-runtimedata.json" "${RTD_WANT[@]}"
+for v in null '{}' '"x"'; do
+  jq --argjson v "$v" '.run = $v' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/removed.json"
+  expect_one_removed "run = $v" "$TMPROOT/removed.json" "${RUN_WANT[@]}"
+done
+for v in null '[]' '"x"'; do
+  jq --argjson v "$v" '.paths = {runtimeData: $v}' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/removed.json"
+  expect_one_removed "paths.runtimeData = $v" "$TMPROOT/removed.json" "${RTD_WANT[@]}"
+done
 # tracker.bot: rejected by name whatever its value and tracker, with one violation and no generic one
 BOT_MSG="tracker.bot was removed — second-shift writes as your own gh and git login. Delete the block (docs/migrations/v2-to-v3.md)"
 for t in github jira; do
@@ -277,7 +285,7 @@ expect_violation invalid-bad-lane-shape.json        "commands.host.extraLanes[0]
 for g in tracker:tracker commands:commands commands-entry:commands.web tracker-labels:tracker.labels \
     reviewers:reviewers \
     reviewers-add-entry:'reviewers.add[0]' reviewers-modeloverrides:reviewers.modelOverrides \
-    reviewers-tiermap:reviewers.tierMap paths:paths run:run design:design design-liverender:design.liveRender; do
+    reviewers-tiermap:reviewers.tierMap paths:paths design:design design-liverender:design.liveRender; do
   f="invalid-non-object-${g%%:*}.json"
   case "${g#*:}" in tracker|commands) msg="${g#*:}: required object" ;; *) msg="${g#*:}: must be object" ;; esac
   expect_violation "$f" "$msg"

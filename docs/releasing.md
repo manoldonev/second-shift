@@ -53,6 +53,10 @@ plugin; `/dev-pipeline:run` puts it on the PR body's `built-by:` line and the ve
    - A breaking commit whose scope names no touched plugin (no scope, a verbless footer-only
      title, a scope like `ci`) → major for every plugin it touches.
 
+   A plugin of the last release that has no manifest now is removed. Its commits count for the
+   marketplace version and render under a "`<name>` removed" heading, and it gets no version. A
+   plugin that was added and removed since the last release counts as no change.
+
 3. **Human judgment lands on the release PR** — see the checklist it renders into its own
    body (migration prose, section-catalog breaking-class review, plugin renames). **Land
    those edits late** — after the last feature merge. The `release/next` branch is
@@ -81,7 +85,7 @@ gh workflow run release-pr.yml          # only if none is open, or to re-derive 
 
 # 2. Resolve the checklist in the PR body, merge it (merging tags + publishes), then verify:
 bash plugins/second-shift/skills/onboard/tools/pin-resolve.sh manoldonev/second-shift \
-  dev-pipeline review-toolkit intake-toolkit design-toolkit audit-toolkit second-shift
+  dev-pipeline review-toolkit intake-toolkit design-toolkit second-shift
 # expect: refSource "release", ref = the new tag, per-plugin versions matching the tag
 
 # 3. Refresh this machine's plugin state:
@@ -95,7 +99,7 @@ bash plugins/second-shift/skills/onboard/tools/pin-resolve.sh manoldonev/second-
 
 | Gate | Where | What it enforces |
 | --- | --- | --- |
-| `check-frozen-files.sh` | every PR except `release/next` | **hard:** no `plugin.json` version, `release` stamp, marketplace `metadata.version` or `CHANGELOG.md` edits. **advisory (warn-only, never fails):** announces a `.github/workflows/**` edit — the enforcer there is meant to be a server-side ruleset, not this script, which runs inside the very workflow it would freeze ([`pipeline-manifesto.md`](pipeline-manifesto.md) T0 note) |
+| `check-frozen-files.sh` | every PR except `release/next` | **hard:** no `plugin.json` version, `release` stamp, marketplace `metadata.version` or `CHANGELOG.md` edits; the deletion of a whole plugin passes. **advisory (warn-only, never fails):** announces a `.github/workflows/**` edit — the enforcer there is meant to be a server-side ruleset, not this script, which runs inside the very workflow it would freeze ([`pipeline-manifesto.md`](pipeline-manifesto.md) T0 note) |
 | `check-changelog-trailer.sh` | every PR except `release/next` | a `plugins/**` PR carries `Changelog:` or `Changelog: none` |
 | `check-plugin-version-bumps.sh` | the release PR only | every content-changed plugin's version string changed since the last tag (the version string is the update **cache key** — an unbumped plugin updates NOBODY); it does not check the bump level |
 | configVersion migration-doc gate | the release PR only | a `configVersion` change ships `docs/migrations/vN-to-vN+1.md` (the contract in [`migrations/README.md`](migrations/README.md)) |

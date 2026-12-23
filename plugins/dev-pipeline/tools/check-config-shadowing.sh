@@ -20,7 +20,6 @@ fails=0
 # form: "<relative-file>|<config-key-reference>|<label>"
 CHECKS=(
   "skills/run/run.sh|paths.plansDir|plans dir"
-  "skills/run/run.sh|paths.runtimeData|close-out runtime-data guard"
   "skills/run/run.sh|extraLanes|commands.<id>.extraLanes"
   "skills/run/run.sh|allowUnverified|commands.<id>.allowUnverified zero-check opt-out"
   "skills/run/run.sh|testRunners|commands.<id>.testRunners fails-without-the-change runners"
@@ -31,12 +30,6 @@ CHECKS=(
   "skills/run/run.sh|design.liveRender.smokeCommand|route smoke"
   "skills/run/run.sh|design.liveRender.servers|the servers a render needs"
   "skills/run/run.sh|design.liveRender.storageState|the review browser's stored login"
-  "skills/run/run.sh|run.maxRounds|round cap"
-  "skills/run/run.sh|run.checksRedMax|checks-red cap"
-  "skills/run/run.sh|run.buildTimeoutSeconds|build session timeout"
-  "skills/run/run.sh|run.reviewTimeoutSeconds|review session timeout"
-  "skills/run/run.sh|run.laneTimeoutSeconds|lane command timeout"
-  "skills/run/run.sh|run.costCeilingUsd|cost ceiling"
   "tools/branch-prefix.sh|tracker.branchPrefix|work-branch namespace"
   "skills/run/run.sh|.local.json|per-engineer override: tracker.branchPrefix"
 )

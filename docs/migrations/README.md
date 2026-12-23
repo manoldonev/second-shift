@@ -36,8 +36,9 @@ Later `vN-to-vN+1.md` docs are configVersion-only; this collision is not expecte
 - [`v2-to-v3.md`](v2-to-v3.md) — the scheduler replaces the gates: `topology`, `gates`,
   `stageParams`, `grillWaivers`, `design.liveRender.tolerancePx`/`cwd` leave the schema,
   `webComponentGlobs` moves under `reviewers`; its part 2 lists the files to delete from your repo
-  (the merge-boundary CI job, the delta guard) and the retired `LANE_*` knobs. Its dead-key
-  removal sections cover `reviewers.default`, `paths.pipelineStateDir` and `tracker.bot`.
+  (the merge-boundary CI job, the delta guard), the retired `LANE_*` knobs and the steps that
+  remove audit-toolkit. Its dead-key removal sections cover `reviewers.default`,
+  `paths.pipelineStateDir`, `tracker.bot`, `run` and `paths.runtimeData`.
 
 ## Breaking changes that are not config changes
 

@@ -59,7 +59,7 @@ cat > "$TMP/many.json" <<EOF
   { "id": "review-toolkit@second-shift", "version": "2.0.2", "scope": "user" },
   { "id": "dev-pipeline@second-shift",   "version": "2.0.1", "scope": "project", "projectPath": "$ROOT" },
   { "id": "dev-pipeline@second-shift",   "version": "2.1.0", "scope": "user" },
-  { "id": "audit-toolkit@othermarket",   "version": "9.0.0", "scope": "user" }
+  { "id": "design-toolkit@othermarket",  "version": "9.0.0", "scope": "user" }
 ]
 EOF
 cat > "$TMP/dir-only.json" <<EOF
@@ -124,7 +124,7 @@ run "$TMP/empty.json"   1 "" "empty plugin list -> no rows, rc=1"
 run "$TMP/garbage.json" 2 "" "unparseable plugin list -> rc=2"
 
 # --marketplace retargets the id suffix; nothing else in the classification changes.
-run "$TMP/many.json" 1 "$(printf 'user-served\taudit-toolkit\t-\t9.0.0')" "--marketplace retargets the suffix" --marketplace othermarket
+run "$TMP/many.json" 1 "$(printf 'user-served\tdesign-toolkit\t-\t9.0.0')" "--marketplace retargets the suffix" --marketplace othermarket
 
 # A second-shift record from another marketplace is reported with that marketplace and its scope,
 # so a caller can print the uninstall that removes exactly that record. It never moves the exit

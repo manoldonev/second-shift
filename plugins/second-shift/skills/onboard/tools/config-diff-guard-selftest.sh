@@ -273,6 +273,18 @@ EOF
 run_guard "$TMP/e9.json" "$TMP/d10.json"
 expect_delta "a surviving sibling of a retired key is still protected" paths.plansDir removed
 expect_count "and it is the only delta" 1
+cat > "$TMP/e12.json" <<'EOF'
+{ "configVersion": 3, "tracker": { "type": "github" },
+  "paths": { "plansDir": "docs/plans", "runtimeData": ["apps/api/storage"] },
+  "run": { "maxRounds": 2, "costCeilingUsd": 40 },
+  "commands": { "app": { "lint": "yarn lint" } } }
+EOF
+run_guard "$TMP/e12.json" "$TMP/d9.json"
+expect_count "a dropped run block and paths.runtimeData block on nothing" 0
+expect_list "and every leaf of the two is listed in retired[]" retired "paths.runtimeData run.maxRounds run.costCeilingUsd"
+run_guard "$TMP/e12.json" "$TMP/d10.json"
+expect_delta "paths.plansDir beside the retired paths.runtimeData is still protected" paths.plansDir removed
+expect_count "and it is the only delta there" 1
 cat > "$TMP/e11.json" <<'EOF'
 { "configVersion": 3,
   "tracker": { "type": "github", "branchPrefix": "claude/app-",

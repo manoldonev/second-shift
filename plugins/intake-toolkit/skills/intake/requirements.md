@@ -6,9 +6,7 @@ the one `spec-reviewer` pass this intake makes, and the knowledge source's outco
 source" below, its last act). Under `tracker.type: jira` it also holds the parent ticket's context
 ("The parent ticket, under jira" below). They pass to Split **in memory**.
 
-<!-- The audit (/audit-toolkit:audit, /audit-toolkit:audit-history) is a tool-truth ledger —
-     observability only, never a gate. Dispatch review-toolkit:spec-reviewer and
-     review-toolkit:codebase-explorer for real where this stage calls for them; do not inline
+<!-- Dispatch review-toolkit:spec-reviewer and review-toolkit:codebase-explorer for real where this stage calls for them; do not inline
      their work. -->
 
 ## Classify the input
