@@ -589,6 +589,19 @@ receipt_version() { # receipt_version < record -> its highest `Receipt: v<N>` li
 # what the record's readers key on, all of them line-anchored: each line's text and whether it is indented. Cell padding, table
 # rule rows, blank lines and the spaces prettier trims inside a code span do not count
 record_shape() { sed -E '/^[[:space:]]*$/d; /^[[:space:]]*\|[[:space:]:|-]+\|[[:space:]]*$/d; s/^[[:space:]]+/>/; s/[[:space:]]+//g' "$1"; }
+receipt_already_ran() { # an earlier run was launched from this receipt, and the base gained the ticket's record after that launch
+  # the merged record can differ from the receipt, because a build edits rows; the build prompt holds it as it was launched.
+  # A launch after the merge is this same run, started again
+  local merged p run
+  merged="$(export TZ=UTC; record_log "$MAIN_ROOT" -1 --diff-filter=AM --date=format-local:%Y%m%dT%H%M%SZ --format=%cd "origin/$BASE_NAME")"
+  [ -n "$merged" ] || return 1
+  for p in "$LOG_DIR/run-$ISSUE"/*/build-*.prompt; do
+    [ -f "$p" ] || continue
+    run="${p%/*}"; run="${run##*/}"; [[ "$run" < "$merged" ]] || continue
+    awk 'NR == FNR { r = r $0 "\n"; next } { p = p $0 "\n" } END { exit !index(p, r) }' <(record_shape "$RECORD") <(record_shape "$p") && return 0
+  done
+  return 1
+}
 format_record() { # a consumer's format gate covers the record commit's own file
   # the main checkout's install, because the setup lanes have not run in this worktree yet. From $WT, so its config and ignore file apply
   local p="$MAIN_ROOT/node_modules/.bin/prettier" log="$STATE/format-record.log" why=""
@@ -2419,9 +2432,9 @@ fi
 st="$(issue_state)"; [ -n "$st" ] || terminal env-tracker-unreadable "could not read #$ISSUE from the tracker"
 [ "$st" = OPEN ] || terminal env-ticket-closed "#$ISSUE is not open — nothing spawned, a preflight refusal like any other"
 # after the ticket's state: a finished ticket keeps its receipt on disk, and "closed" is the better answer there
-if [ "$RECORD_SOURCE" = receipt ] && base_record="$(git -C "$MAIN_ROOT" show "origin/$BASE_NAME:$RECORD_REL" 2>/dev/null)" \
-   && [ "$(record_shape <(printf '%s\n' "$base_record"))" = "$(record_shape "$RECORD")" ]; then
-  terminal env-receipt-invalid "the receipt at $RECORD is the record that an earlier run already merged into $BASE_NAME ($RECORD_REL), so it does not say what this run is for — run /intake-toolkit:intake $ISSUE again"
+if [ "$RECORD_SOURCE" = receipt ] && { { base_record="$(git -C "$MAIN_ROOT" show "origin/$BASE_NAME:$RECORD_REL" 2>/dev/null)" \
+   && [ "$(record_shape <(printf '%s\n' "$base_record"))" = "$(record_shape "$RECORD")" ]; } || receipt_already_ran; }; then
+  terminal env-receipt-invalid "the receipt at $RECORD is the one of an earlier run, whose record is already merged into $BASE_NAME ($RECORD_REL), so it does not say what this run is for — run /intake-toolkit:intake $ISSUE again"
 fi
 gh_login >/dev/null || terminal env-tracker-unreadable "could not read the account gh is logged in as (gh api user), so the lane could not recognize its own claim or verdict — log gh in as a user, not as a GitHub App, then re-launch"
 if [ -z "$BUILD_MODEL" ] && [ "$HANDOFF" -eq 0 ]; then # an unsized ticket is refused with nothing written to the tracker

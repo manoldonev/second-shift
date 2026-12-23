@@ -71,7 +71,7 @@ grep -q "record baseline [0-9a-f]* -> $(branch_first)" <<<"$OUT" && ! grep -qF "
   && ok "(sr-rebase) the baseline follows the branch's own record commit" || bad "(sr-rebase) $(grep -E 'staleness|terminal' <<<"$OUT" | tr '\n' '|')"
 
 same_refused() { # same_refused <case>
-  expect env-receipt-invalid "($1) a receipt that is the record on the base"
+  expect env-receipt-invalid "($1) the receipt of an earlier, merged run"
   [ "$RC" -eq 3 ] && grep -q 'already merged' <<<"$OUT" && grep -q 'run /intake-toolkit:intake 42 again' <<<"$OUT" \
     && ok "($1) exits 3 and says to run intake again" || bad "($1) rc=$RC: $(grep 'terminal' <<<"$OUT" | tr '\n' '|')"
   [ "$(tr '\n' ' ' < "$FAKE_GH/labels")" = "ready-for-dev opus " ] && [ ! -e "$FAKE_GH/issue-comments" ] && [ ! -e "$FAKE_GH/calls" ] && [ ! -d "$d/wt/42" ] \
@@ -85,6 +85,24 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; same_r
 fixture sr-padded; mkdir -p "$d/main/docs/plans"; sed "s/^$NEW_ROW/${NEW_ROW% b |} b          |/" "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/main/$REC"
 git -C "$d/main" add docs/plans; git -C "$d/main" commit -qm "feat: the earlier run"; git -C "$d/main" push -q origin main 2>/dev/null
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; same_refused sr-padded
+
+requeue() { # requeue <the build and review plan>: the ticket is queued again, with the earlier branch gone and its PR closed
+  git -C "$d/main" worktree remove --force "$d/wt/42" 2>/dev/null; git -C "$d/main" branch -q -D second-shift/42 2>/dev/null
+  git -C "$d/main" push -q origin --delete second-shift/42 2>/dev/null
+  rm -f "$FAKE_GH/calls" "$FAKE_GH/issue-comments"; : > "$FAKE_GH/prs"; echo '[]' > "$FAKE_GH/comments.json"
+  printf 'ready-for-dev\nopus\n' > "$FAKE_GH/labels"; printf '%b' "$1" > "$FAKE_CLAUDE_PLAN"
+}
+# the earlier run's build added a row, so the merged record is not the receipt that run was launched from
+fixture sr-edited; printf 'build-pr-add-row\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(sr-edited) the earlier run"
+git -C "$d/main" fetch -q origin; git -C "$d/main" merge -q --squash origin/second-shift/42 >/dev/null 2>&1; git -C "$d/main" commit -qm "feat: the earlier run"; git -C "$d/main" push -q origin main 2>/dev/null
+[ "$CASE_ON" -eq 0 ] || grep -q 'added by the build' "$d/main/$REC" && ok "(sr-edited) the merged record carries the build's row" || bad "(sr-edited) the merged record has no added row"
+requeue 'build-pr\nreview-approve\n'; run_case "$d"; same_refused sr-edited
+git -C "$d/main" rm -q "$REC"; git -C "$d/main" commit -qm "release: v1.0.0"; git -C "$d/main" push -q origin main 2>/dev/null
+requeue 'build-pr\nreview-approve\n'; run_case "$d"; same_refused "sr-edited, cleared from the base"
+# intake done again: the new receipt runs, also when its first launch was abandoned
+sed "s/^$NEW_ROW/${NEW_ROW% b |} from the new intake |/" "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/new" && mv "$d/new" "$d/main/.claude/pipeline-state/42-ledger.md"
+requeue 'build-pr\nreview-needs-work\n'; run_case "$d" --max-rounds 1; expect rounds-spent "(sr-edited) a new receipt is accepted"
+requeue 'build-pr\nreview-approve\n'; run_case "$d"; expect approved "(sr-edited) a new launch from the same new receipt is accepted"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

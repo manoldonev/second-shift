@@ -10,7 +10,7 @@
 ## 2. A second run of a ticket builds from its own record
 
 - [ ] 2.1 Cases: an earlier merged record still on the base and one deleted from it; the prompt holds the new receipt and the baseline is the branch's own commit; an earlier plan does not count as the build's plan (plugins/dev-pipeline/skills/run/run-second-run-selftest.sh) [AC-8]
-- [ ] 2.2 Case: a receipt equal to the record on the base is refused before the claim (plugins/dev-pipeline/skills/run/run-second-run-selftest.sh) [AC-9]
+- [ ] 2.2 Cases: a receipt equal to the record on the base is refused before the claim, and so is the receipt of an earlier run whose build edited the merged record (plugins/dev-pipeline/skills/run/run-second-run-selftest.sh) [AC-9]
 - [ ] 2.3 The record commit is looked up in the branch's own range, the base is resolved first, the record commit removes an inherited plan, and an unchanged receipt is refused (plugins/dev-pipeline/skills/run/run.sh)
 - [ ] 2.4 The review skill computes the first commit over the same range (plugins/dev-pipeline/skills/review/SKILL.md)
 
