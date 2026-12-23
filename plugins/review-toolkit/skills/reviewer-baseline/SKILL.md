@@ -47,6 +47,15 @@ For the failure classes observed in past reviews:
 
 **If the canonical artifact cannot be opened** (file doesn't exist, content ambiguous, fixture missing), the output is a **question**, not a verdict. Downgrade from PASS/FAIL to an explicit `"unable to verify — pointer needed: ..."` line. Optimistic defaults are how false-positive PASS verdicts ship.
 
+**Another service: read its checkout before you write the pointer.** This rule and the next one bind code-review dispatches only, not the review of a spec or a plan. Before you write `unable to verify — pointer needed` about another service, read its checkout when it is on disk and the loaded CLAUDE.md files or `## Sources` in `.claude/second-shift/qa-context.md` name it.
+
+- **Find it.** Use a path in CLAUDE.md as it stands. A repo named without a path is the clone with a matching remote beside the main checkout, which is the first entry of `git worktree list`.
+- **Read the default branch as the clone has it, and do not fetch.** `git -C <clone> symbolic-ref --short refs/remotes/<matching remote>/HEAD` names it as `<matching remote>/<default>`. Read with `git -C <clone> show <matching remote>/<default>:<path>`, never from the working tree or the local branch of that name, and name the sha. When the clone records no default branch, read its `HEAD` and say so.
+- **What settles the fact.** The handler and validation source in that checkout is a defining artifact. A test double in it is not.
+- **A pointer that remains** names the checkouts you read, and the one that your emit deadline left unread. Otherwise it says that no checkout is named, or that the named one is not on disk.
+
+**A finding on a version number says so.** When a finding rests on a dependency's version number or documentation, and not on a run, say that, and name the test that would raise or clear it.
+
 This precondition is non-negotiable and applies to every reviewer agent that inherits this baseline.
 
 **Empty/TODO-bodied review-context sections count as ABSENT.** When you load `.claude/second-shift/review-context.md` (or your `review-context/<reviewer-name>.md`) and the named section you key on **exists as a heading but its body is empty or a TODO/placeholder**, treat it exactly as if the section were missing: infer conservatively from the diff **and disclose** that you did (e.g. "`## Maturity stage` present but empty — inferred pre-auth posture from the diff, lower confidence"). A present-but-hollow heading is not a policy declaration — do not quote an empty section back as an exemption justification. (`check-review-context-sections.sh --preflight` is the pre-work gate that turns an empty catalog section red; this rule is its mid-run counterpart, so a section emptied after work began still degrades gracefully instead of silently.)
@@ -146,3 +155,4 @@ How you reach for tools when gathering evidence. It sets the standard your revie
 2. **Tests / linters / build** — running the repo's configured commands to observe behavior.
 3. **Mandated base-branch one-liners** — the base-branch resolvers some agents run (e.g. `BASE=$(jq -r '.baseBranch // empty' "${SECOND_SHIFT_CONFIG:-.claude/second-shift.config.json}" 2>/dev/null); BASE=${BASE:-$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')}; BASE=${BASE:-$(git rev-parse -q --verify origin/main >/dev/null && echo main || echo master)}; git diff "origin/$BASE...HEAD"`) are **sanctioned as-is**; they exist to avoid a hardcoded `main` that finds nothing on a `develop`/`alpha`-based repo — do **not** "fix" them to a literal branch, and the substitution-into-variable rule above does not apply to them.
 4. **Mandated tracker fetches** — `gh issue view` / the Atlassian MCP fetch a linked issue/ticket when your prompt requires it.
+5. **A measured run** — only for `performance-reviewer`, and only for a case on its `measure` line: running the parsing code of the checkout inline, with no file written.

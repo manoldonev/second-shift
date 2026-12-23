@@ -132,7 +132,7 @@ After `git diff origin/<base>...HEAD --stat` (Process step 1), classify the chan
 
 **What this table routes.** It does not select performance / maintainability / complexity /
 test-coverage at any size — those dimensions are the lead pass's, on every round (see "Lead
-pass"). Its whole job is two things: **the depth calibration** — how deeply the lead pass reads
+pass"), except performance when the measure trigger fires (Reviewer Routing). Its whole job is two things: **the depth calibration** — how deeply the lead pass reads
 per size — and **whether the security conditional is worth evaluating**. Conditional reviewers
 are exempt from depth routing.
 
@@ -149,7 +149,7 @@ Boundary rule: if change size is exactly at a boundary (e.g., 50 lines in 3 file
 
 When in doubt, review deeper rather than shallower.
 
-**Conditional reviewers are never suppressed by depth routing** — they follow their own trigger rules regardless of change size: `security-reviewer`, `db-reviewer`, `pipeline-reviewer`, `scope-completeness-reviewer`, `a11y-reviewer`, the design-fidelity dimension (`design-faithful-reviewer` / `figma-faithful-reviewer`), and any repo-local domain reviewers registered via config `reviewers.add`.
+**Conditional reviewers are never suppressed by depth routing** — they follow their own trigger rules regardless of change size: `security-reviewer`, `performance-reviewer` (on its measure trigger only), `db-reviewer`, `pipeline-reviewer`, `scope-completeness-reviewer`, `a11y-reviewer`, the design-fidelity dimension (`design-faithful-reviewer` / `figma-faithful-reviewer`), and any repo-local domain reviewers registered via config `reviewers.add`.
 
 ## Plan/Spec Awareness
 
@@ -290,11 +290,13 @@ round from the record and the diff at the head you review; Prior Round Context d
 ## Reviewer Routing
 
 Analyze the `git diff --stat` output and decide what to spawn. Every selection here is a
-subagent dispatch; the four dimensions below it are reviewed in-session instead.
+subagent dispatch; the four dimensions below it are reviewed in-session instead, except performance
+when the measure trigger fires.
 
-### Lead-pass dimensions (never spawned)
+### Lead-pass dimensions (never spawned, except performance on the measure trigger)
 
-Four dimensions are **not** dispatched as subagents at any change size. This session reviews them
+Four dimensions are **not** dispatched as subagents at any change size, with one exception: the
+measure trigger in the table below dispatches `performance-reviewer`. This session reviews them
 itself, in one pass over the diff, against the checklist in
 [`lead-pass-checklist.md`](lead-pass-checklist.md) — see "Lead pass" below:
 
@@ -304,13 +306,16 @@ itself, in one pass over the diff, against the checklist in
 - **test-coverage-reviewer** — the test-adequacy dimension
 
 Each name is in the effective registry and is dispatchable on demand or by config; routing does
-not select them. The lead pass reviews them on every round, so they get no `Not reviewed:` entry.
+not select them, except `performance-reviewer` on the measure trigger. That dispatch counts as a
+dispatch on demand wherever this skill uses the term. The lead pass reviews the others on every
+round, and performance whenever its reviewer was not dispatched, so they get no `Not reviewed:` entry.
 
 ### Conditionally spawn (never suppressed by depth routing)
 
 | Reviewer                        | Trigger: spawn if ANY of these conditions hold                                                                                                                                                                                                                              |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **security-reviewer**           | The diff carries a security surface — authentication / session handling, tenancy or ownership scoping, file upload, or query construction from external input; OR the repo under review carries `.claude/second-shift/review-context/security-reviewer.md` (a repo that authored security calibration has a security surface to calibrate). Matching is **model judgment over the diff**, the same posture the design-fidelity dimension below uses: read the changed paths and the hunks and decide, rather than pattern-matching filenames. When it does not fire, that is a not-selected note (Synthesis Rules, Step 4c) and the lead pass owns the security dimension for the round. |
+| **performance-reviewer**        | The measure trigger: the diff adds parsing, sanitizing or pattern matching (a parser, a sanitizer, a regular expression, a template or markup renderer) of user-controlled input, AND a request handler or a worker entry point (a queue consumer, a scheduled job) reaches it. Matching is **model judgment over the diff hunks**, as for security. The seat runs the worst admitted input, so an estimate that the cost is small is no reason to skip the dispatch. Pass the `measure` line ("Spawning Reviewers"). When it does not fire, the lead pass owns performance. |
 | **db-reviewer**                 | The repo's DB layer changed — schema definitions, migrations, or query code (e.g. `*.schema.*`, a migrations dir); OR the diff **newly reads a persisted field it does not write** — a field of an entity whose schema, model, DDL or mapping lives in this repo, which the diff dereferences, sends across a service boundary or branches on, where no prior production code read it, and which is feature-critical or crosses a service boundary (third-party API payloads and in-memory JSON are not persisted fields); OR the diff **adds a lookup or upsert keyed on a non-primary-key field on an identity path** — auth, dedup, restore/upsert, or cross-tenant admin — through a lookup or upsert verb or wrapper the repo's review-context `## Database stack` names, or the engine's native verbs when it names none. Skip/remove in repos with no DB (config `reviewers.remove`). |
 | **pipeline-reviewer**           | Async worker / queue-processor / job-producer files changed (e.g. `*processor*`, `*queue*`, a workers dir).                                                                                                                                                                 |
 | **unit-test-mutation-reviewer** | A production file within the repo's mutation-review target surface changed AND a co-located spec is in the diff. Advisory only (LLM-predicted, no execution, never a blocker).    |
@@ -450,6 +455,8 @@ One dispatch substrate — the `code-review.mjs` Workflow. This session invokes 
 **Do NOT pass** the plan/spec to sub-agents — plan compliance is your responsibility as the orchestrator. Sub-agents review code quality in their domain; you verify spec completeness.
 
 **One exception: the named cost risk reaches a dispatched performance seat.** When `performance-reviewer` is dispatched and the record names a cost, load or performance risk, put in `prContext`, verbatim, each such `D-n` row and `OR-n` region, and the `path:line` of each new entry point the diff adds that reaches the risk, under a lead-in addressed to the seat (`For performance-reviewer — named cost risks: …`). `prContext` is one string every generic-branch seat reads (`scope-completeness-reviewer`'s prompt never carries it), so the lead-in is what keeps the rows a target for one seat rather than a steer for the rest. Nothing else from the record goes in: no other row, no paraphrase of scope, no conclusion about the risk. Under the dispatch's bounded exploration a named target is what lets the seat trace route → service → the unchanged code that costs, and ground one specific finding, instead of spending its turns proving a negative across the diff.
+
+**The measure line.** When the measure trigger fires, put one line in `prContext`: `For performance-reviewer — measure: <path:line of the new code>, reached from <path:line of each entry point>`. Separate two cases with `; `. Take it from the diff, never from the record. It can stand beside the `named cost risks` lead-in.
 
 **Parallelism:** the script issues all selected reviewer dispatches in a single `parallel()` batch. Do NOT serialize — that defeats the purpose of fan-out and burns wall-clock time.
 
@@ -768,7 +775,8 @@ These are the reviewers' input severities, not the report's. The report has two 
 a completeness or correctness problem is a `[blocker]`; a maintainability, test-coverage, over-engineering or
 repo-convention problem is a `[note]`. A finding is listed only when it is relevant: a distinguished engineer who
 knew of it would definitely address it before merge. Every listed finding makes the verdict `needs-work`, a
-`[note]` the same as a `[blocker]`. An irrelevant finding is left out, not demoted.
+`[note]` the same as a `[blocker]`. An irrelevant finding is left out, not demoted. The two results of a
+measure dispatch have their own rule: Step 3, "A measured cost".
 
 ### Step 1: Deduplicate (before triage)
 
@@ -785,6 +793,7 @@ Before triaging, merge duplicate findings:
 - Findings with confidence ≥80: proceed to normal triage
 - Findings with confidence <80: left out of the report (reviewers filter at source, but double-check). A suppressed finding is never listed.
 - `[Pre-existing]` findings: left out of the report (Step 3)
+- A `nit` that holds a measured time is not one of them: it becomes one `## Notes` line (Step 3, "A measured cost")
 
 The report carries no confidence number.
 
@@ -803,6 +812,12 @@ For every finding from a sub-reviewer, classify it:
 | **Aspirational**     | The reviewer demands infrastructure that doesn't exist yet (auth, tests, shared clients) | Leave it out of the report — do NOT fail the review                                                               |
 
 **A dismissal cites the artifact that makes the finding harmless.** Downgrading or omitting a reviewer finding needs a citation — the schema showing the persisted shape, the guard that already rejects the input, the sibling that establishes the pattern. A rationale with no artifact behind it ("harmless over JSON") is not a dismissal; the finding stays at the reviewer's severity. For a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included), a sibling is not that artifact: a pattern nobody depended on is not an established pattern, and sibling handlers without commit-point dedup do not clear a new delivery source. For a finding about a name, a structure, a layout or a comment, a decision in the PR's own ticket, record or plan is not that artifact either (`lead-pass-checklist.md`, "A recorded decision is not an excuse").
+
+**A measured cost.** After a dispatch on the measure trigger, `performance-reviewer` returns a time or a `not measured —` Warning for each case:
+
+- **Not measured.** List it as a `[note] [Performance]` finding, so the verdict is `needs-work`. Give the reason, and let its `Fix:` line name the input and the command that settle it. An estimate does not dismiss it, and neither does the table above. A result with no time and no Warning for a case you sent is listed the same way, with the reason `no time was reported`.
+- **A small time, reported at `nit`.** Write one `## Notes` line with the time, the input shape and the `path:line`, as for a record-named cost risk. It is not a finding and does not change the verdict.
+- **Any other time, a killed run included.** An ordinary finding.
 
 **Over-engineering is a finding.** Every relevant over-engineering observation, from a reviewer or from the lead pass, is a `[note]` in `## Findings`. `## Summary` and `## Notes` carry no over-engineering observation that `## Findings` does not. "The ticket prescribed it" and "a style trade-off" never move a finding out of `## Findings`: a structure the ticket or a plan prescribes is not a need for it, so quote that line in the finding.
 
@@ -948,7 +963,7 @@ The report has these parts, in this order and nothing else:
   defect.
   Dismissed, suppressed, pre-existing and aspirational findings are not listed. Each finding id appears once. A
   section with no findings holds the single line `None.`.
-- `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, the design fidelity
+- `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, a small measured time, the design fidelity
   summary, the `### Design frames` topic, which stays although it changed no finding), the dropped lines of Process step 17, what changed a finding, and the knowledge-base block last. The join adds its lines after them.
 
 `Ready to merge?` is never written anywhere in the report. There is no Strengths, Suggestions, Plan Compliance,

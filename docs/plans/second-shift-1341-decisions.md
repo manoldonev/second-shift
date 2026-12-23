@@ -33,6 +33,7 @@ Provenance legend: `user-delegated` = the operator gave the choice to the agent.
 | D-17 | What a listed note does to the verdict | It makes it `needs-work`. run: `git show origin/main:plugins/review-toolkit/skills/review-lead/SKILL.md \| grep -cF 'the same as a'` → 1 | codebase-derived | fact |
 | D-18 | The precedent for the Notes line | run: `git show origin/main:plugins/review-toolkit/skills/review-lead/lead-pass-checklist.md \| grep -cF 'is still stated — in one'` → 1 | codebase-derived | fact |
 | D-19 | Whether the seats already have a sibling rule | They do not. The shipped rule sits in the lead pass only. run: `git show origin/main:plugins/review-toolkit/skills/reviewer-baseline/SKILL.md \| grep -c 'qa-context'` → 0 | codebase-derived | fact |
+| D-20 | What review-lead does when the seat returns neither a time nor a Warning for a case it was sent | It lists the case as not measured, as in D-6, with the reason `no time was reported`. Added in build: the dispatch prompt lets a seat approve with no findings by its 8th tool call, and without this rule such a result would read as clean. | user-delegated | intent |
 
 Options weighed:
 
@@ -51,6 +52,7 @@ Options weighed:
 - D-13: (a) four instruction files — small; (b) also `code-review.mjs` — a dispatch argument that the ticket defers until PM-1. The agent chose (a) because it follows the ticket.
 - D-14: (a) exempt all — only the review checks the text; (b) a selftest that greps the files — the repo forbids it, and it proves nothing about a review. The agent chose (a) because the operator delegated wording-only skips.
 - D-15: (a) one before and after replay by the operator — it needs the consumer's checkout and its registry; (b) a replay in the build — the lane has neither. The agent chose (a) because the ticket says so.
+- D-20: (a) list the case as not measured — an incomplete result never reads as clean; (b) trust the seat to always write the Warning — one missed instruction gives an approve; (c) dispatch the seat again — one more seat run for a rare case. The build chose (a) because it keeps the ticket's goal with one sentence.
 
 ## Open Regions
 

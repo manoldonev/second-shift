@@ -2,7 +2,9 @@
 
 The calibration content for the review dimensions `review-lead` reviews **in-session** rather than
 dispatching: performance, maintainability, complexity, test coverage, and — on the rounds its
-conditional did not fire — security. Read this before the pass; apply it dimension by dimension.
+conditional did not fire — security. Performance has one exception: when `performance-reviewer` is
+dispatched, as the measure trigger in the SKILL's Reviewer Routing does, that seat owns the
+dimension. Read this before the pass; apply it dimension by dimension.
 
 It is folded from the five agent contracts of the same names, which still ship and are still
 dispatchable. Where a rule below is thinner than you need, the agent file is the long form.
@@ -251,7 +253,10 @@ source is not in the repo under review: a third-party SDK, an external API, anot
 even in the same org (a workspace package in the same repo is owned) — the defining artifact is its
 published types, its docs or a recorded real response, never a mock, stub or fake of it. A double
 is built from the same belief as the code under test, so a finding or a clean claim about what the
-dependency returns, throws or leaves empty that rests on the double proves nothing. When none of
+dependency returns, throws or leaves empty that rests on the double proves nothing. For a service
+whose checkout the loaded CLAUDE.md files or `## Sources` in `.claude/second-shift/qa-context.md`
+name, the handler and validation source in that checkout is a defining artifact too. A test double in
+it still is not one. Read that source with the fetch rule of the block below. When none of
 those can be opened, the output is the question form above (`unable to verify — pointer needed:
 <the dependency's types, docs or a recorded response>`).
 
