@@ -60,6 +60,20 @@ jq '. + [{body:"<!-- run_id: x -->\n<!-- stage: lean-claimed -->",user:{login:"s
 run_case "$d"; expect claimed-elsewhere "(v4) a Bot-authored marker is not the lane's claim"
 fixture rauthb; printf 'build-pr\nreview-approve\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_VERDICT_AUTHOR='some-app[bot]' FAKE_VERDICT_AUTHOR_TYPE=Bot run_case "$d"
 expect review-unbound "[B10] a verdict posted by a Bot account"
+says() { jq --arg u "$1" --arg b "$2" --arg t "$3" '. + [{body:$b,user:{login:$u,type:"User"},created_at:$t,updated_at:$t}]' "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"; }
+fixture ohand; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+says tester $'<!-- run_id: h1 -->\n<!-- stage: lean-claimed -->' 2020-01-01T00:00:00Z
+says stranger 'second-shift run h1: build-handoff — BUILD handed to the calling session' 2020-01-02T00:00:00Z
+run_case "$d"; expect approved "(ohand) a stranger's build-handoff comment does not hold the operator's claimed ticket"
+
+# a login that cannot be read is a failed tracker read: refused before the claim, and never a discarded verdict
+fixture onouser; echo 0 > "$FAKE_GH/no-user"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect env-tracker-unreadable "(onouser) gh logged in as an App"
+grep -qx ready-for-dev "$FAKE_GH/labels" && [ ! -s "$FAKE_GH/issue-comments" ] && [ ! -f "$FAKE_GH/calls" ] \
+  && ok "(onouser) refused before the claim, with nothing written and no session spawned" || bad "(onouser) labels: $(tr '\n' ' ' < "$FAKE_GH/labels") claude calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
+fixture olate; echo 2 > "$FAKE_GH/no-user"; printf 'build-pr\nreview-approve\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect env-tracker-unreadable "(olate) a login that becomes unreadable after the review"
+[ "$(cat "$FAKE_GH/calls" 2>/dev/null)" = 2 ] && ok "(olate) no second review is paid for" || bad "(olate) claude calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

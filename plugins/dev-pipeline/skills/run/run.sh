@@ -474,12 +474,13 @@ usd_up() { LC_ALL=C awk -v c="$1" 'BEGIN{x = c * 100 - 1e-9; n = int(x); if (x >
 issue_state() { [ "$TRACKER" = github ] || { echo OPEN; return 0; }; "$GH" issue view "$ISSUE" --json state --jq .state 2>/dev/null; }
 has_label() { local names; [ "$TRACKER" = github ] || return 1; names="$("$GH" issue view "$ISSUE" --json labels --jq '.labels[].name' 2>/dev/null)" || return 1; grep -qxF "$1" <<<"$names"; }
 repo_slug() { "$GH" repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null; }
+gh_login() { local l; l="$("$GH" api user --jq .login 2>/dev/null)" && [ -n "$l" ] && printf '%s' "$l"; }
 lane_comments() { # the issue's comments this lane wrote, by the account this scheduler writes with, oldest first, as one array
   local repo me comments
   repo="$(repo_slug)" || return 1
-  me="$("$GH" api user --jq .login 2>/dev/null)" || me=""
+  me="$(gh_login)" || return 1
   comments="$("$GH" api "repos/$repo/issues/$ISSUE/comments" --paginate 2>/dev/null)" || return 1
-  printf '%s' "$comments" | jq -s --arg me "$me" 'add // [] | map(select(($me != "") and ((.user.login // "") == $me))) | sort_by(.created_at)' 2>/dev/null
+  printf '%s' "$comments" | jq -s --arg me "$me" 'add // [] | map(select((.user.login // "") == $me)) | sort_by(.created_at)' 2>/dev/null
 }
 lane_marker_present() { # the lane's own claim marker: whole-line stage marker plus a run_id line; 2 when the comments cannot be read
   local c rc; c="$(lane_comments)" || return 2
@@ -2089,13 +2090,13 @@ verdict() { # verdict <start-iso> <end-iso> -> prints approve|needs-work and sav
   # anyone can comment on a public repo, and a needs-work body becomes the next BUILD's findings
   local repo comments me
   repo="$(repo_slug)" || return 2
-  me="$("$GH" api user --jq .login 2>/dev/null)" || me=""
+  me="$(gh_login)" || return 2
   comments="$("$GH" api "repos/$repo/issues/$PR/comments" --paginate 2>/dev/null)" || return 2
   printf '%s' "$comments" | jq -e 'type == "array"' >/dev/null 2>&1 || return 2
   printf '%s' "$comments" \
     | jq -r --arg s "$1" --arg e "$2" --arg h "$HEAD_SHA" --arg me "$me" '
         .[] | select(.created_at >= $s and .created_at <= $e and .created_at == .updated_at)
-        | select(($me != "") and ((.user.login // "") == $me))
+        | select((.user.login // "") == $me)
         | select((.body | split("\n")[0]) | test("^verdict: (approve|needs-work)$"))
         | select((.body | split("\n")[1]) == ("reviewed: " + $h))
         | (.body | split("\n")[0] | sub("^verdict: ";"")) + "\t" + (.body | @base64) + "\t" + (.html_url // "") + "\t" + ((.id // "") | tostring)' \
@@ -2408,6 +2409,7 @@ fi
 BASE_NAME="${base#origin/}"
 st="$(issue_state)"; [ -n "$st" ] || terminal env-tracker-unreadable "could not read #$ISSUE from the tracker"
 [ "$st" = OPEN ] || terminal env-ticket-closed "#$ISSUE is not open — nothing spawned, a preflight refusal like any other"
+gh_login >/dev/null || terminal env-tracker-unreadable "could not read the account gh is logged in as (gh api user), so the lane could not recognize its own claim or verdict — log gh in as a user, not as a GitHub App, then re-launch"
 if [ -z "$BUILD_MODEL" ] && [ "$HANDOFF" -eq 0 ]; then # an unsized ticket is refused with nothing written to the tracker
   if has_label opus; then BUILD_MODEL=opus; MODEL_BASIS=label
   elif has_label sonnet; then BUILD_MODEL=sonnet; MODEL_BASIS=label

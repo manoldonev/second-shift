@@ -131,22 +131,20 @@ expect_list "nothing acknowledged without --ack" acknowledged ""
 
 # --- AC-2 walk table: nested objects descend to scalar leaves --------------------------------
 # The walk must reach a leaf at any depth, and must report the LEAF path rather than the object
-# that contains it: `tracker.bot` as a whole would name a subtree the human did not change.
+# that contains it: `design.liveRender` as a whole would name a subtree the human did not change.
 cat > "$TMP/e2.json" <<'EOF'
-{ "configVersion": 2,
-  "tracker": { "type": "github", "branchPrefix": "claude/app-",
-               "bot": { "enabled": true, "envVar": "GH_BOT",
-                        "app": { "appName": "app-bot", "installationId": "1234" } } } }
+{ "configVersion": 3,
+  "design": { "provider": "figma",
+              "liveRender": { "command": "yarn r", "readyProbe": "http://localhost:1234" } } }
 EOF
 cat > "$TMP/d2.json" <<'EOF'
-{ "configVersion": 2,
-  "tracker": { "type": "github", "branchPrefix": "claude/app-",
-               "bot": { "enabled": true, "envVar": "GH_BOT",
-                        "app": { "appName": "app-bot", "installationId": "9999" } } } }
+{ "configVersion": 3,
+  "design": { "provider": "figma",
+              "liveRender": { "command": "yarn r", "readyProbe": "http://localhost:9999" } } }
 EOF
 run_guard "$TMP/e2.json" "$TMP/d2.json"
-expect_delta "a depth-4 scalar leaf is reached and reported at its own path" \
-  tracker.bot.app.installationId changed '"1234"' '"9999"'
+expect_delta "a nested scalar leaf is reached and reported at its own path" \
+  design.liveRender.readyProbe changed '"http://localhost:1234"' '"http://localhost:9999"'
 expect_count "only the changed leaf, not its enclosing objects" 1
 
 # --- AC-2 walk table: an array is a leaf, compared whole --------------------------------------
@@ -275,6 +273,18 @@ EOF
 run_guard "$TMP/e9.json" "$TMP/d10.json"
 expect_delta "a surviving sibling of a retired key is still protected" paths.plansDir removed
 expect_count "and it is the only delta" 1
+cat > "$TMP/e11.json" <<'EOF'
+{ "configVersion": 3,
+  "tracker": { "type": "github", "branchPrefix": "claude/app-",
+               "bot": { "enabled": true, "envVar": "GH_BOT", "app": { "appName": "app-bot" } } } }
+EOF
+cat > "$TMP/d11.json" <<'EOF'
+{ "configVersion": 3, "tracker": { "type": "github" } }
+EOF
+run_guard "$TMP/e11.json" "$TMP/d11.json"
+expect_list "every dropped tracker.bot leaf is listed in retired[]" retired "tracker.bot.enabled tracker.bot.envVar tracker.bot.app.appName"
+expect_delta "a tracker key beside the retired block is still protected" tracker.branchPrefix removed
+expect_count "and no tracker.bot leaf blocks" 1
 
 # --- AC-3: the ack channel ---------------------------------------------------------------------
 # Acks are exact and per-run. One ack drops exactly one delta; an unacked sibling stays blocking,

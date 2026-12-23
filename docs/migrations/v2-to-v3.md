@@ -209,7 +209,7 @@ account `gh` is logged in as, so it does not see a claim or a verdict that the b
   a new claim marker and goes on. The bot's old verdicts stay expanded on the PR.
 - The same holds between two engineers: the second one needs `--resume` to take over a run.
 - `gh` must be logged in as a user, not as an App. An App's token cannot read `gh api user`, and
-  then no comment counts.
+  the run then ends `env-tracker-unreadable` before it claims the ticket.
 
 **What else changes:**
 

@@ -99,7 +99,10 @@ case "$sub" in
                                         shift 2; printf '%s %s %s\n' "${FAKE_GH_AS:-operator}" "${p##*/statuses/}" "$*" >> "$S/statuses" ;;
                    *) for a in "$@"; do case "$a" in body=@*) cp "${a#body=@}" "$S/pr-body.md" ;; esac; done ;;
                  esac ;;
-  "api user")    echo tester ;;
+  # $S/no-user holds the count of claude sessions from which the login is unreadable; the error is recorded from
+  # `gh api user` under an App installation token, which cannot read /user
+  "api user")    [ -f "$S/no-user" ] && [ "$(cat "$S/calls" 2>/dev/null || echo 0)" -ge "$(cat "$S/no-user")" ] && { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }
+                 echo tester ;;
   "api graphql") [ -f "$S/minimize-fail" ] && { cat "$S/minimize-fail" >&2; exit 1; }   # one line per minimize: who, the node id
                  for a in "$@"; do case "$a" in id=*) echo "${FAKE_GH_AS:-operator} ${a#id=}" >> "$S/minimized" ;; esac; done; echo '{}' ;;
   api*)         case "$path" in
