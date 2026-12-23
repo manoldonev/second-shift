@@ -82,6 +82,8 @@ for c in 'gh pr view 7 --json number,url' 'gh pr list --state open --limit 1000 
   'git -C /x fetch origin pull/7/head' 'git -C /x branch --show-current' 'git -C /x config --get branch.a.remote' 'git -C /x reflog -1 --date=iso HEAD' \
   "git -C /x diff HEAD -- . ':(exclude,glob)**/.env*' > $SCR/stub.diff" "curl -sS -o /dev/null -w '%{http_code} %{remote_ip} %{remote_port}' http://localhost:3000" \
   "grep -E '^[[:space:]]*(export[[:space:]]+)?NAME[[:space:]]*=' /x/.env | tail -n 1 | cut -d= -f2- | grep -vE '://[^/@]*@'" 'ps -o lstart= -p 12' 'stat -f %m /x' \
+  "gh pr diff https://github.com/o/r/pull/7 > $SCR/pr.diff" 'git -C /x fetch origin 0a1b2c3 4d5e6f7' "git -C /x diff 0a1b2c3...4d5e6f7 > $SCR/pr.diff" \
+  "gh api --paginate repos/o/r/pulls/7/files --jq '.[] | \"--- \\(.filename)\", (.patch // \"NO PATCH\")' > $SCR/pr.diff" \
   'jq -r ".paths.plansDir // \"docs/plans\"" /x/c.json 2>/dev/null' 'cd /x && git status' "sed -n '1,20p' a.ts" 'test -d /x'; do
   sh_want allow "$c"
 done
@@ -388,6 +390,15 @@ for m in stop yes; do
   want ask "$m: a subagent" "$(tool Agent '{"prompt":"p","description":"d"}')" 'subagent'
   want allow "$m: another skill" "$(tool Skill '{"skill":"run"}')"
 done
+
+echo "== the code reader: three read tools, and the operator is asked before it starts =="
+READER="$PLUGIN/agents/shakedown-code-reader.md"
+field() { awk -v k="$1:" '/^---/ { if (++f == 2) exit } $1 == k { sub(/^[^:]+: */, ""); print }' "$READER"; } # field <key>: its value in the agent's frontmatter
+want "Glob Grep Read." "the tools of the code reader" "$(field tools | tr -d ' ' | tr ',' '\n' | sort | paste -sd ' ' -)."
+want "shakedown-code-reader." "the name of the code reader" "$(field name)."
+SID=reader; fresh
+want ask "the code reader before any yes" "$(tool Agent '{"subagent_type":"review-toolkit:shakedown-code-reader","prompt":"p","description":"d"}')" 'subagent'
+SID=s-1
 
 echo "== an answer that the hook cannot read: it asks about each change, and a wipe stays blocked =="
 ask_start >/dev/null; answer '"User has answered your questions"' >/dev/null
