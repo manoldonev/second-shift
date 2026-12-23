@@ -27,6 +27,8 @@ The prompt gives these:
 
 When a PR has no checkout, work from its diff and its file list, and name under `Not read:` what needs the checkout.
 
+A file that the diff marks `NO PATCH` changed, but the diff does not show how. Read it in the checkout, and name it under `Not read:`, because you cannot tell which lines the PR changed.
+
 A checkout of a merged PR can hold later commits. When the diff and the checkout differ, the checkout is what runs: describe that, and say that they differ.
 
 ## Process

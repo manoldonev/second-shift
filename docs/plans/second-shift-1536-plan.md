@@ -11,6 +11,8 @@
 - [ ] 2.1 Section 2 stops on a PR with no runtime code, on a down server and on a refused check (plugins/review-toolkit/skills/shakedown/SKILL.md)
 - [ ] 2.2 The row for a repo with no server points to section 2 of shakedown (plugins/review-toolkit/skills/pr-preflight/SKILL.md)
 - [ ] 2.3 The stop for a down server leaves out a repo with no server to start, and still stops a ticket whose every server is down (plugins/review-toolkit/skills/shakedown/SKILL.md)
+- [ ] 2.4 Cases: the commands that save a PR's diff are free before the yes (plugins/review-toolkit/skills/shakedown/tools/shakedown-guard-selftest.sh)
+- [ ] 2.5 The large-diff step fetches both commits, and takes GitHub's patches when that fails (plugins/review-toolkit/skills/shakedown/SKILL.md, plugins/review-toolkit/agents/shakedown-code-reader.md)
 
 ## 3. The report
 
