@@ -16,8 +16,10 @@ and the plain review's and posts the one verdict, which ends with one `lane vs b
 The join adds back, as an open finding that gates, each pass-1 finding that the draft does not account for, a note too, on a changed or an unchanged line.
 Once this launch has bound a verdict, or an earlier launch read one on the PR, each later review is told the head it reviewed: pass 2 and the join gate a
 new finding only on a line changed since, except a new blocker that pass 1 or pass 2 raises, an open
-finding of that verdict and a pass-1 finding that the join adds back. From round 3 of a launch, a new judgment finding in a `.md` file that cites or
-names a changed line does not gate either: the verdict lists it as a later-round note that names the fix line and the round.
+finding of that verdict and a pass-1 finding that the join adds back. From round 3 of a launch, a new judgment finding in a `.md` file, the plain review's included,
+does not gate either when it cites or names a line changed since the PR's first lane verdict or its last. The first is the
+oldest one that any launch on this machine saved. The verdict lists the finding as a later-round note with its tag, the fix
+line and the round. A finding that the latest verdict listed as fixed gates when it comes back.
 A blocker that only the plain review raises on an unchanged line does not gate.
 `bash R -h` prints the header: usage,
 env, phases and the exit table. It is the truth; this file only says what is yours to do.

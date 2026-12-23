@@ -4,7 +4,7 @@
 # Usage:
 #   verdict-join.sh <lane-draft> <plain-draft or ''> [--why <why plain is missing>] [--format verdict|report]
 #                   [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false]
-#                   [--pass1 <pass-1 draft>] [--changed <changed-lines.sh set>] [--telemetry <file>]
+#                   [--pass1 <pass-1 draft>] [--changed <changed-lines.sh set>] [--demoted] [--telemetry <file>]
 #
 # --pass1 is required with --format verdict, the default, and optional with --format report. The join first adds back
 # each pass-1 finding, blocker or note, that the lane draft does not account for. The draft accounts for one with a
@@ -47,6 +47,13 @@
 # matches a range when one path equals the other or ends the other after a `/`. A plain finding with no site is still
 # added: the join cannot place it. Without --changed, every such finding is added, as in a first review.
 #
+# --demoted says that the lane session could demote a finding to a `- later-round note: <site> blind <id> — <the
+# finding>` line. With it, each `blind <id>` before such a line's first ` — `, one or several, takes out that plain
+# finding, its fate demoted, when the finding's first path:line is in a .md file. Any other named finding joins as if
+# no line named it, so a note cannot hide a defect in code. The join removes each `blind <id>` there from the note it
+# prints: a later verdict carries the note on, and by then the id is another finding's. Without --demoted, a later-round
+# note takes out nothing and is printed as written.
+#
 # The body ends under `## Notes` with one visible line, `lane vs blind: <a> agreed, <d> rated differently, <l> lane
 # alone, <p> blind alone` (plus `; blind flipped the verdict`), or `lane vs blind: the blind review did not return`,
 # then one hidden `<!-- plain-vs-lane: {json} -->` line (v 6) for scripts that aggregate across PRs. The counts pair
@@ -69,21 +76,22 @@
 # `f` holds one row per finding of each review, disagreements first, at most 150, with `cut` counting the rest: src
 # (lead or blind), id, class (b, n or d), category (a report's dimension tag, lowercase with hyphens, `other` for a
 # repo's own tag), path, line, pair (findings the join matched share it), distance (the lines between the pair) and
-# a blind row's fate: its posted id, else judged-out or decided (the lane session's line names it), else absorbed (a
+# a blind row's fate: its posted id, else judged-out, decided or demoted (the lane session's line names it), else absorbed (a
 # blind blocker merged into a lane finding another already matched), else paired, else dropped-unchanged.
 #
 # Exit: 0 the joined verdict on stdout · 2 usage, or the lane draft, the --pass1 draft, the --changed set or the
 # --telemetry file cannot be read, --format verdict has no --pass1, or the --pass1 draft has no `## Findings` line.
 set -uo pipefail
-usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--pass1 <file>, required with --format verdict] [--changed <file>] [--telemetry <file>]" >&2; exit 2; }
+usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--pass1 <file>, required with --format verdict] [--changed <file>] [--demoted] [--telemetry <file>]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 lane="$1" plain="$2"; shift 2
-why="the blind review did not return" fmt=verdict lc="" pc="" lw="" pw="" chf="" chg=0 tf="" tel=0 p1="" p1g=0
+why="the blind review did not return" fmt=verdict lc="" pc="" lw="" pw="" chf="" chg=0 dem=0 tf="" tel=0 p1="" p1g=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --why) why="${2-}"; shift 2 ;;
     --pass1) p1="${2-}"; p1g=1; shift; [ $# -eq 0 ] || shift ;;
     --changed) chf="${2-}"; chg=1; shift 2 ;;
+    --demoted) dem=1; shift ;;
     --telemetry) tf="${2-}"; tel=1; shift 2 ;;
     --ticket) case "${2-}" in true|false) : ;; *) usage ;; esac; shift 2 ;;
     --format) fmt="${2-}"; case "$fmt" in verdict|report) : ;; *) usage ;; esac; shift 2 ;;
@@ -220,7 +228,7 @@ if [ -z "$p1" ]; then DRAFT="$(cat "$lane")"; else
 fi
 
 # shellcheck disable=SC2016  # an awk program, not shell
-awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="$fmt" '
+awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v dem="$dem" -v why="$why" -v fmt="$fmt" '
   # LOCKSTEP-BEGIN verdict-join-loc
   # the first path:line in s: an extensionless path (Makefile:12) counts; a URL host:port, a bare id (B1:2) or a time does not.
   # A segment may hold a balanced [..], [[..]] or (..) group without a slash (app/[id]/page.tsx), so [x](a.ts:1) yields a.ts:1
@@ -293,6 +301,23 @@ awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="
   function judged(id,   j) {
     for (j = 1; j <= nj; j++) if (jid[j] == id) return jkind[j]
     return ""
+  }
+  function blindid(t) { return match(t, /[ (`[]blind [BNH][0-9]+[] )`,;.]/) }
+  function demotable(id,   k, c) {
+    for (k = 1; k <= np; k++) if (pid[k] == id) { if (ploc[k] !~ /\.md:[0-9]+$/) return 0; c = 1 }
+    for (k = 1; k <= nq; k++) if (qid[k] == id) { if (qloc[k] !~ /\.md:[0-9]+$/) return 0; c = 1 }
+    return c
+  }
+  function later(s) { return dem && sec == "## Notes" && index(s, LRN) == 1 }
+  function notehead(s,   p) { p = index(s, DASH); return " " (p ? substr(s, length(LRN) + 1, p - length(LRN) - 1) : substr(s, length(LRN) + 1)) " " }
+  function unnamed(s,   p, h) {
+    h = notehead(s); if (!blindid(h)) return s
+    # \001 holds the place of each id, so that only the marks around an id go: a backtick both opens and closes a site
+    while (blindid(h)) h = substr(h, 1, RSTART) "\001" substr(h, RSTART + RLENGTH - 1)
+    do gsub(/\001([ ,;]+\001)+/, "\001", h); while (gsub(/\(\001\)|\[\001\]|`\001`/, "\001", h))
+    gsub(/[,;] *\001 *[,;]/, ",", h); gsub(/ *\001/, "", h)
+    gsub(/ +/, " ", h); sub(/^[ ,;]+/, "", h); sub(/[ ,;]+$/, "", h)
+    p = index(s, DASH); return LRN (h == "" ? "" : " " h) (p ? substr(s, p) : "")
   }
   function dim(t,   d) {
     if (fmt != "report" || !match(t, /^\[[A-Za-z0-9 _.\/-]+\] /)) return ""
@@ -372,7 +397,7 @@ awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="
   }
   function alone() { print ""; print "Joined review: " why ", so this " (fmt == "report" ? "report is review-lead alone." : "verdict is the lane review alone.") }
   BEGIN {
-    DASH = " — "; DL = length(DASH)
+    DASH = " — "; DL = length(DASH); LRN = "- later-round note:"
     DIMS = "security performance maintainability complexity test-coverage database pipeline accessibility test-mutation design-fidelity completeness"
     if (chg) while ((getline l < cf) > 0) {
       sub(/\r$/, "", l)
@@ -421,7 +446,14 @@ awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="
       jk = $0 ~ /^- dropped/ ? "judged-out" : "decided"
       t = substr($0, RLENGTH + 1); p = index(t, DASH); if (p) t = substr(t, 1, p - 1)
       t = " " t " "
-      if (match(t, /[ (`[]blind [BNH][0-9]+[] )`,;.]/)) { nj++; jkind[nj] = jk; jid[nj] = substr(t, RSTART + 7, RLENGTH - 8) }
+      if (blindid(t)) { nj++; jkind[nj] = jk; jid[nj] = substr(t, RSTART + 7, RLENGTH - 8) }
+    }
+    else if (later($0)) {
+      t = notehead($0)
+      while (blindid(t)) {
+        id = substr(t, RSTART + 7, RLENGTH - 8); t = substr(t, RSTART + RLENGTH - 1)
+        if (demotable(id)) { nj++; jkind[nj] = "demoted"; jid[nj] = id }
+      }
     }
   }
   END {
@@ -469,7 +501,7 @@ awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v why="$why" -v fmt="
         }
         if (i in agreed) { match(s, /^- \[blocker\] B[0-9]+ /); print substr(s, 1, RLENGTH) "[lane+blind] " substr(s, RLENGTH + 1); under = agreed[i]; continue }
       }
-      print s
+      print later(s) ? unnamed(s) : s
     }
     if (under) beneath(under)
     if (undern) folded(undern)

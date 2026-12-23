@@ -59,7 +59,8 @@
 #                 session given the pass-1 findings; the pass-1, pass-2 and plain drafts joined by tools/verdict-join.sh
 #                 into one verdict the scheduler checks and posts; once this launch has bound a verdict, or an earlier
 #                 launch read one on the PR, pass 2 and the join get the head it reviewed and the lines changed since
-#                 (tools/changed-lines.sh); verdict bound to the
+#                 (tools/changed-lines.sh), and from round 3 of the launch the lines changed since the PR's first
+#                 lane verdict too, where a new markdown finding becomes a note; verdict bound to the
 #                 review window, unedited, naming the current head, its body backing its own
 #                 verdict line (tools/verdict-check.sh); the bound verdict posted as the
 #                 `second-shift/review` commit status on that head)
@@ -155,7 +156,7 @@ export GIT_NO_REPLACE_OBJECTS=1
 # Run state the terminal reports on. Set as the run advances; empty until then.
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 COST=0; UNPRICED=""; ROUND=0; ATTEMPT=0; CHECKS_RED=0; CLAIMED=0; PR=""; PR_URL=""; PR_DRAFT=""; HEAD_SHA=""; VERDICT=""; CI=""; FIRST=""; CHILD=""; TRACKER=""
-PRIOR_SHA=""; CHANGED_SET=""; CHANGED_SEEN=""
+PRIOR_SHA=""; CHANGED_SET=""; CHANGED_SEEN=""; FIX_SEEN=""
 SERVER_PGIDS=""   # the process group of each server this run started, stopped at every exit
 SERVER_STARTS=""  # one '<pgid>\t<leader start time>' line per started group, read when its leader was spawned
 BOUND_SHA=""; BOUND_URL=""; BOUND_VERDICT=""   # the latest verdict this launch bound; empty through its first round
@@ -1707,12 +1708,13 @@ In a later review, read the PR's earlier lane verdicts last, with the build's ac
 - The join adds a blind finding that no dropped or decided line names only when its file:line is on a changed line, or when it names no file:line.
 # LOCKSTEP-END review-later-round
 LATER
-    if [ "$ROUND" -ge 3 ]; then
+    if [ -n "$FIX_SEEN" ]; then
       # lane only: the manual review has no trusted round count
-      echo "This is round $ROUND of this launch. From round 3, a new judgment finding, tagged [blocker] or [note], from pass 1 or from you, does not gate when both hold: its cited file is a .md file, and its cited line, or a file:line written in its text, is in $CHANGED_SEEN. It is not in '## Findings'. Write it in '## Notes' as '- later-round note: <file:line> pass-1 <id> — <defect> (a finding on fix line <path:line>, demoted in round $ROUND)', without 'pass-1 <id>' when pass 1 did not raise it. <path:line> is the line of $CHANGED_SEEN that the finding cites or names."
-      echo "A demoted note of an earlier lane verdict is carried forward under the later-round note rule above. A finding, from pass 1 or from you, that names the same defect as a demoted note of the latest lane verdict is that note raised again, not new: when it is neither fixed nor validly rebutted, write it again as that later-round note, with its original round number and, when this round's pass 1 raised it, that finding's 'pass-1 <id>'. It does not gate, on a changed or an unchanged line."
-      echo "This rule covers new findings only. A finding that names the same defect as a finding of the latest lane verdict is raised again, not new: when it is neither fixed nor validly rebutted, it gates, in any file. A different defect on the same lines is new. The rule never covers a rule-raised [blocker]: row-reach at an untouched caller, a pause-and-ask region the build decided, an untraced test-expectation change, design fidelity, a deleted-path hit, or an untraced review-policy edit. A new [blocker] in a file that is not a .md file gates. A new [blocker] in a .md file that neither cites nor names a line of $CHANGED_SEEN gates. A new [note] that this rule does not cover follows the later-round note rule above."
-      echo "At this round, for the findings this rule covers and the demoted notes it carries forward, it overrides every sentence of this prompt that says otherwise: 'A new [blocker] gates on any line' and the rule that limits later-round notes to new [note]s on unchanged lines, above; the list of record grounds in pass 2, the two later-review grounds included; the verdict grammar's '## Notes' definition of a later-round note and 'A [blocker] and a [note] both make the verdict needs-work'; and pass 1's 'A note gates like a blocker'."
+      echo "This is round $ROUND of this launch. From round 3, a new judgment finding, tagged [blocker] or [note], from pass 1, the blind review or you, does not gate when both hold: its cited file is a .md file, and its cited line, or a file:line written in its text, is in $FIX_SEEN. That file has the form of the changed-line list above. It lists each line that changed since the PR's first lane verdict or since its last one. The finding is not in '## Findings'. Write it in '## Notes' as '- later-round note: <file:line> pass-1 <id> — <defect> (a [blocker] on fix line <path:line>, demoted in round $ROUND)', or with '(a [note] on fix line <path:line>, demoted in round $ROUND)', without 'pass-1 <id>' when pass 1 did not raise it. The tag is the one that the finding had. A note for several findings shows the most severe tag that any of them had. <path:line> is the line of $FIX_SEEN that the finding cites or names."
+      echo "When the blind review raised the finding, alone or beside pass 1 or you, name its id before the note's first ' — ', after any 'pass-1 <id>': '- later-round note: <file:line> blind <id> — <defect> (…)', or '<file:line> pass-1 <id>, blind <id>' when pass 1 raised it too. A note for two blind findings names both ids in full: 'blind B1, blind N2'. The scheduler leaves each named finding out of the join, and removes each 'blind <id>' from the note it posts. It leaves out only a finding whose first path:line is in a .md file. A blind finding that you demote without its id is added again and gates. Name an id only in the note for that same defect."
+      echo "A demoted note of an earlier lane verdict is carried forward under the later-round note rule above. A finding, from pass 1, the blind review or you, that names the same defect as a demoted note of the latest lane verdict is that note raised again, not new: when it is neither fixed nor validly rebutted, write it again as that later-round note, and keep the text in its parentheses, its round number included. When this round's pass 1 raised it again, name that finding's 'pass-1 <id>', and when the blind review did, its 'blind <id>', as above. It does not gate, on a changed or an unchanged line."
+      echo "This rule covers new findings only. A finding that names the same defect as a finding of the latest lane verdict is raised again, not new: when it is neither fixed nor validly rebutted, it gates, in any file. A finding that names the same defect as a resolved line of the latest lane verdict that ends in 'fixed' is raised again too, because the defect came back. It gates, in any file and on any line: write it in '## Findings' and leave out its resolved line. A defect whose resolved line ends in 'rebuttal accepted: <why>' or 'ticket edited' keeps the rule above: do not raise it again unless its code changed since that verdict. A different defect on the same lines is new. The rule never covers a rule-raised [blocker]: row-reach at an untouched caller, a pause-and-ask region the build decided, an untraced test-expectation change, design fidelity, a deleted-path hit, or an untraced review-policy edit. A new [blocker] of pass 1 or of yours in a file that is not a .md file gates. One in a .md file that neither cites nor names a line of $FIX_SEEN gates. A new [note] that this rule does not cover follows the later-round note rule above. A blind finding that this rule does not cover joins by the rules above."
+      echo "At this round, for the findings this rule covers and the demoted notes it carries forward, it overrides every sentence of this prompt that says otherwise: 'A new [blocker] gates on any line' and the rule that limits later-round notes to new [note]s on unchanged lines, above; the three sentences that say only a dropped or decided line takes a blind finding out: 'all but those your dropped and decided lines name by their marked id', 'The scheduler leaves out only the blind finding that a dropped or decided line names by its marked id' and 'The join adds a blind finding that no dropped or decided line names'; the list of record grounds in pass 2, the two later-review grounds included; the verdict grammar's '## Notes' definition of a later-round note, its form '- later-round note: <file:line> pass-1 <id> — <defect>' included, and 'A [blocker] and a [note] both make the verdict needs-work'; and pass 1's 'A note gates like a blocker'."
     fi
   fi
   echo; echo "Write your verdict to $LANE_DRAFT with the Write tool. Do not post it: the scheduler posts it on the PR. Wherever this prompt says to post a verdict, write it to that file instead. Its body follows the verdict grammar below exactly."
@@ -1892,12 +1894,51 @@ earlier_verdict() { # earlier_verdict: 0 with EARLIER_SHA, the head the verdict 
   else EARLIER_WHY="no earlier launch read a usable verdict on PR #$PR: ${why#; }"; fi
   return 1
 }
+first_verdict() { # first_verdict: 0 with FIRST_SHA, the head the PR's first lane verdict reviewed, and FIRST_FROM, the launch and
+  # body it was read from; 1 when no launch on this machine, this one included, saved a usable one. verdict.tsv keeps a launch's
+  # last verdict alone, so it only says which PR the launch's bodies are for
+  local dir run url body text rest re=$'^verdict: (approve|needs-work)\nreviewed: ([0-9a-f]{40})(\n|$)'
+  FIRST_SHA=""; FIRST_FROM=""
+  for dir in "$LOG_DIR/run-$ISSUE"/*/; do
+    dir="${dir%/}"; run="${dir##*/}"
+    if [ "$run" != "$RUN_ID" ]; then
+      [ -n "$PR_URL" ] && [ -s "$dir/verdict.tsv" ] || continue
+      url="$(head -n 1 "$dir/verdict.tsv" | cut -f3)"; [[ "$url" == "$PR_URL#"* ]] || continue
+    fi
+    # by round, attempt, then retry: a glob lists 3.10 before 3.9, and 1.1-retry1 before 1.1
+    while read -r _ _ _ body; do
+      [ ! -s "$dir/verdict-check-$body.txt" ] || continue   # the check rejected this draft, so it was never posted
+      text="$(head -n 3 "$dir/verdict-body-$body.md" 2>/dev/null | tr -d '\r')"
+      [[ "$text" =~ $re ]] || continue
+      rest="${text#*$'\n'*$'\n'}"; [[ "$rest" != "reason: "* ]] || continue
+      git -C "$WT" cat-file -e "${BASH_REMATCH[2]}^{commit}" 2>/dev/null || continue
+      FIRST_SHA="${BASH_REMATCH[2]}"; FIRST_FROM="launch $run, verdict-body-$body.md"; return 0
+    done < <(for body in "$dir"/verdict-body-*.md; do
+      body="${body##*/verdict-body-}"; body="${body%.md}"
+      [[ "$body" =~ ^([0-9]+)\.([0-9]+)(-retry([0-9]+))?$ ]] && echo "${BASH_REMATCH[1]} ${BASH_REMATCH[2]} ${BASH_REMATCH[4]:-0} $body"
+    done | sort -k1,1n -k2,2n -k3,3n)
+  done
+  return 1
+}
+fix_lines() { # fix_lines <attempt>: in FIX_SEEN the set the round-3 rule reads: each line changed since the PR's first lane verdict or
+  # since its last. Both, because text a fix put back differs from the last verdict's head and not from the first's
+  local set="$STATE/fix-lines-$1.txt" first="$STATE/first-lines-$1.txt" why=""
+  if ! first_verdict; then why="no launch saved a usable first lane verdict"
+  elif ! bash "$TOOLS/changed-lines.sh" --reviewed "$FIRST_SHA" -C "$WT" "$PR" "$HEAD_SHA" "$first" >/dev/null 2>&1; then
+    why="the lines changed since the first lane verdict ($FIRST_FROM, reviewed $FIRST_SHA) could not be computed"
+  elif ! sort -u "$first" "$CHANGED_SET" > "$set"; then why="$set could not be written"; fi
+  if [ -n "$why" ]; then FIX_SEEN="$CHANGED_SEEN"; say "review: the round-3 rule uses the lines changed since the last verdict alone — $why"; return 0; fi
+  FIX_SEEN="$set"
+  [ -z "$SCRATCH" ] || { cp "$set" "$SCRATCH/fix-lines-$1.txt" && FIX_SEEN="$SCRATCH/fix-lines-$1.txt"; }
+  say "review: the round-3 rule covers each line changed since the PR's first lane verdict or its last — the first ($FIRST_FROM) reviewed $FIRST_SHA; $(grep -c . "$set") range(s)"
+}
 later_review() { # later_review <attempt>: in PRIOR_SHA the head the last verdict a run.sh launch read reviewed — the verdict this
   # launch bound, else the one in the newest earlier launch's verdict.tsv — and the lines changed since in CHANGED_SET (the
-  # join's copy) and CHANGED_SEEN (the review session's copy, in its scratch); all empty for a full review.
+  # join's copy) and CHANGED_SEEN (the review session's copy, in its scratch); all empty for a full review. FIX_SEEN is set from
+  # round 3 of a later review alone.
   # Never read from the PR comments: the build can post a comment shaped like a verdict, and one naming the head empties the set
   local out base="$BOUND_SHA" from="this launch bound"
-  PRIOR_SHA=""; CHANGED_SET=""; CHANGED_SEEN=""
+  PRIOR_SHA=""; CHANGED_SET=""; CHANGED_SEEN=""; FIX_SEEN=""
   if [ -z "$base" ]; then
     earlier_verdict || { say "review: a full review — $EARLIER_WHY"; return 0; }
     base="$EARLIER_SHA"; from="launch $EARLIER_RUN read"
@@ -1906,6 +1947,7 @@ later_review() { # later_review <attempt>: in PRIOR_SHA the head the last verdic
     PRIOR_SHA="${out#reviewed: }"; CHANGED_SET="$STATE/changed-lines-$1.txt"; CHANGED_SEEN="$CHANGED_SET"
     [ -z "$SCRATCH" ] || { cp "$CHANGED_SET" "$SCRATCH/changed-lines-$1.txt" && CHANGED_SEEN="$SCRATCH/changed-lines-$1.txt"; }
     say "review: a later review — the verdict $from reviewed $PRIOR_SHA; $(grep -c . "$CHANGED_SET") changed range(s) since"
+    [ "$ROUND" -lt 3 ] || fix_lines "$1"
   else say "review: a full review — ${out#full review: }"; fi
 }
 join_verdicts() { # join_verdicts <lane draft> <plain draft or ''> <why plain is missing> [verdict-join.sh flags]: the joined verdict on stdout
@@ -2155,6 +2197,7 @@ joined_post() { # joined_post <attempt> <round start, ISO>: joins the lane draft
   [ -s "$LANE_DRAFT" ] || { JOINED_MISS="the review session wrote no verdict draft to $LANE_DRAFT"; return 1; }
   [ "$PLAIN_OK" -eq 1 ] && p="$STATE/plain-verdict-$1.md"
   [ -z "$CHANGED_SET" ] || chg=(--changed "$CHANGED_SET")
+  [ -z "$FIX_SEEN" ] || chg+=(--demoted)
   cp "$LANE_DRAFT" "$STATE/lane-verdict-$1.md" 2>/dev/null
   jq -n --arg head "$HEAD_SHA" --arg base "$(git -C "$WT" rev-parse "origin/$BASE_NAME" 2>/dev/null)" --arg wt "$WT" --arg t0 "$2" \
     --arg ts "$TRACKER" --arg be "$STATE/plain-$1.json" --arg le "$STATE/review-$1.json" --arg bs "$(cat "$STATE/plain-$1.status" 2>/dev/null)" \
