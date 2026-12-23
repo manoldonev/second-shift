@@ -299,6 +299,11 @@ Upstream restore: <the channel that writes an upstream value back>
 
 - **Every section is optional.** The first line of the skill's report names each section that is
   absent, and any H2 heading that is not one of the six; content under such a heading is not used.
+- **`Sibling repos:` can name a branch after a repo,** for a team that integrates on a branch that is
+  not the default: `Sibling repos: acme/api (branch: develop), acme/web`. The branch belongs to the
+  repo right before it, so `acme/web` is read at its default branch. The code reviews and
+  `/design-toolkit:frame-compare` read the sibling's code at that branch. When they cannot read it,
+  they read the default branch and say so. `/review-toolkit:shakedown` uses only the repo name.
 - **Pointers are repo-relative paths.** A path that does not exist is named in preflight, and the
   run goes on without it.
 - **`{env:NAME}` is for non-secret per-operator values only.** The skill reads each named variable
