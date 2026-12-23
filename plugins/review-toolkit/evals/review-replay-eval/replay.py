@@ -9,7 +9,8 @@ the verdicts blind against each case's key, and scores per item. Operator-run an
   replay.py compare <old-out> <new-out> [--arm lane] [--old-arm <a>] [--new-arm <b>] [--tag <tag>]
                 [--no-record] [--alpha 0.05] [--trials 4000] [--seed 1]
   JUDGE_MODEL=<m> replay.py calibrate <cases> <grade-dir> <out>
-  replay.py run-functions <file>
+  replay.py run-functions <out-file>
+                writes the functions of this checkout's run.sh to <out-file> and its session flags to <out-file>.flags
 """
 from __future__ import annotations
 
@@ -270,10 +271,24 @@ def run_functions(text: str) -> tuple[str, str]:
     return body, flags
 
 
+def git_tracks(path: Path) -> bool:
+    """Whether the repository that holds the file, whichever checkout that is, tracks it. A git error reads as no."""
+    p = path.resolve()
+    # a git hook exports these, and they would name its repository instead
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    r = subprocess.run(["git", "--literal-pathspecs", "-C", str(p.parent), "ls-files", "--error-unmatch", "--", p.name],
+                       env=env, capture_output=True)
+    return r.returncode == 0 and not p.is_dir()
+
+
 def write_functions(dest: Path, text: str) -> Path:
     body, flags = run_functions(text)
+    flags_dest = Path(f"{dest}.flags")
+    for f in (dest, flags_dest):
+        if git_tracks(f):
+            raise KitError(f"{f.resolve()} is tracked by git, and the output would overwrite it: name an untracked file")
     dest.write_text(body)
-    Path(f"{dest}.flags").write_text(flags)
+    flags_dest.write_text(flags)
     return dest
 
 
@@ -1572,7 +1587,9 @@ def main() -> int:
     p.add_argument("--old-arm", default=""); p.add_argument("--new-arm", default=""); p.add_argument("--no-record", action="store_true")
     p.add_argument("--alpha", type=float, default=0.05); p.add_argument("--trials", type=int, default=4000)
     p.add_argument("--seed", type=int, default=1); p.add_argument("--tag", choices=TAGS, default="")
-    p = sub.add_parser("run-functions"); p.add_argument("file")
+    p = sub.add_parser("run-functions")
+    p.add_argument("out_file", metavar="out-file", help="the file to write; the source is always this checkout's run.sh, "
+                   "and its session flags go to <out-file>.flags. A file that git tracks is refused")
     a = ap.parse_args()
     try:
         if a.cmd == "check":
@@ -1580,7 +1597,7 @@ def main() -> int:
             print("\n".join(bad) or "ok")
             return 1 if bad else 0
         if a.cmd == "run-functions":
-            write_functions(Path(a.file), RUN_SH.read_text())
+            write_functions(Path(a.out_file), RUN_SH.read_text())
             return 0
         return {"run": cmd_run, "grade": cmd_grade, "score": cmd_score, "compare": cmd_compare, "calibrate": cmd_calibrate}[a.cmd](a)
     except KitError as e:

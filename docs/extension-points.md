@@ -329,7 +329,8 @@ Upstream restore: <the channel that writes an upstream value back>
   scheduler, and creates no database index. Otherwise its scenarios do not run live.
 - **A PR that changes this file,** a file it points at, or a doc, skill or script that the run
   follows is shown in preflight. An interactive run asks before it uses the change; a run that
-  cannot ask uses the base branch's version.
+  cannot ask uses the base branch's version. For a PR that is already merged, shakedown uses the file
+  as it is on disk and does not ask.
 
 To build or complete this file, ask `/second-shift:onboard` for `qa-context.md`, or copy the template
 above. Onboarding never offers it by itself. At the end of a run, shakedown prints additions for you to

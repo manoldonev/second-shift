@@ -252,6 +252,133 @@ want allow "an edit after the run" "$(tool Edit "$(jq -cn --arg p "$REPO/src/a.t
 answer '{"answers":{"What now?":"Stop"}}' 'What now?' >/dev/null; sh_want allow "$START"
 ask_start >/dev/null; sh_want deny "$START" "$NOT_YET"
 
+echo "== a run with no yes ends without a question =="
+END='echo shakedown ended without a test'
+off() { # off <label>: other work meets no question and no block
+  want allow "$1: a script" "$(bash_ "$START")"
+  want allow "$1: an agent" "$(tool Agent '{"prompt":"p","description":"d"}')"
+  want allow "$1: an edit" "$(tool Edit "$(jq -cn --arg p "$REPO/src/a.ts" '{file_path:$p}')")"
+}
+SID=e-1; fresh; sh_want allow "$END"; off "after preflight"
+SID=e-2; fresh; ask_start >/dev/null; answer '{"answers":{"Start?":"stop"}}' >/dev/null; sh_want allow "$END"; off "after a stop"
+SID=e-3; fresh; ask_start >/dev/null; answer '{"answers":{"Start?":"yes"},"afkTimeoutMs":60000}' >/dev/null; sh_want allow "$END"; off "after a dialog that closed by itself"
+for c in "  $END " 'echo "shakedown ended without a test"' "echo 'shakedown ended without a test'"; do fresh; sh_want allow "$c"; sh_want allow "$START"; done
+
+echo "== after a run that ended without a question, the next one needs its own yes =="
+fresh; sh_want deny "$START" "$NOT_YET"
+sh_want allow "$END"; ask_start >/dev/null; sh_want deny "$START" "$NOT_YET"
+yes_; sh_want allow "$START"
+
+echo "== only the end command alone ends a run =="
+SID=e-4; fresh
+for c in "$END; node x.js" "$END && $START" "node x.js; $END" "$END"$'\n'"$START"; do sh_want deny "$c" "$NOT_YET"; sh_want deny "$START" 'section 7'; done
+for c in "$END yet" "$END | cat" "echo '$END'" 'git log --grep "shakedown ended without a test"'; do sh_want allow "$c"; sh_want deny "$START" "$NOT_YET"; done
+
+echo "== after a yes, only the operator ends the run =="
+SID=e-5
+for r in '{"answers":{"Start?":"yes"}}' '{"answers":{"Start?":"skip 4"}}' '"User has answered your questions"'; do
+  fresh; ask_start >/dev/null; answer "$r" >/dev/null; before="$(bash_ "$START")"
+  sh_want deny "$END" "$OVER"; sh_want deny 'dropdb app' "$WIPE"
+  want "$before" "the blocked end command changes nothing after $r" "$(bash_ "$START")"
+  answer '{"answers":{"Start?":"stop"}}' >/dev/null; sh_want deny "$END" "$OVER"
+  fresh; sh_want deny "$END" "$OVER"; sh_want deny "$START" "$NOT_YET"
+  CLAUDE_PID=2; sh_want deny "$END" "$OVER"; CLAUDE_PID=1
+  answer "$(jq -cn --arg q "$OVER" '{answers:{($q):"yes"}}')" "$OVER" >/dev/null; off "after the operator ends the run of $r"
+  fresh; sh_want allow "$END"; sh_want allow "$START"
+done
+SID=s-1
+
+echo "== the throwaway container: the fixed start, then the fixed apply command =="
+SID=box-1; BOX="shakedown-throwaway-$SID"; UP="docker run -d --rm --name $BOX -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=x postgres:16"
+printf 'CREATE TABLE a (id int);\nDROP TABLE users;\n' > "$SCR/0001_init.sql"; SQL="$SCR/0001_init.sql"
+PSQL="psql -X -v ON_ERROR_STOP=1 -U postgres -d app"; APPLY="docker exec -i $BOX $PSQL < $SQL"
+APPLIES=("$APPLY" "docker exec -i $BOX mysql -u root -D app < $SQL" "docker exec -i $BOX mariadb -u root -D app < $SQL")
+close() { answer "$(jq -cn --arg q "$OVER" '{answers:{($q):"yes"}}')" "$OVER" >/dev/null; }
+fresh; sh_want deny "$UP" "$NOT_YET"; sh_want deny "$APPLY"
+yes_; for c in "${APPLIES[@]}"; do sh_want deny "$c" "$WIPE"; sh_want deny "$c" "name in this session is $BOX"; done
+sh_want allow "$UP"
+for c in "${APPLIES[@]}" "docker exec $BOX pg_isready -h 127.0.0.1" "docker port $BOX" "docker stop $BOX"; do sh_want allow "$c"; done
+want deny "a wipe elsewhere names no container" "$(bash_ 'dropdb app' | grep -v 'name in this session')" "$WIPE"
+
+echo "== the start is known until the run is over =="
+fresh; for c in "${APPLIES[@]}"; do sh_want deny "$c" "$NOT_YET"; done
+yes_; sh_want allow "$APPLY"
+CLAUDE_PID=2; sh_want deny "$APPLY" "$NOT_YET"; yes_; sh_want allow "$APPLY"; CLAUDE_PID=1
+yes_; answer '{"answers":{"Start?":"stop"}}' >/dev/null
+for c in "${APPLIES[@]}" "$UP" "docker stop $BOX"; do sh_want ask "$c" "$STOPPED"; done
+yes_; close; fresh; yes_; sh_want deny "$APPLY" "$WIPE"
+answer '{"answers":{"Start?":"stop"}}' >/dev/null; sh_want ask "$UP" "$STOPPED"; yes_; sh_want deny "$APPLY" "$WIPE"
+answer '"User has answered your questions"' >/dev/null; sh_want ask "$UP" 'could not read the answer'; yes_; sh_want deny "$APPLY" "$WIPE"
+
+echo "== each form of the fixed start =="
+RUN="docker run -d --rm --name $BOX -p 127.0.0.1::"
+for c in "${RUN}5432 postgres" "${RUN}5432 -e POSTGRES_USER=qa -e POSTGRES_DB=app_1 -e POSTGRES_HOST_AUTH_METHOD=trust registry.example.com:5000/team/postgis:16-3.4" "${RUN}3306 -e MYSQL_DATABASE=app -e MYSQL_ALLOW_EMPTY_PASSWORD=yes mysql:8.4" \
+  "${RUN}3306 -e MARIADB_DATABASE=app -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=yes mariadb@sha256:0a1b"; do
+  close; fresh; yes_; sh_want allow "$c"; sh_want allow "$APPLY"
+done
+
+echo "== another way to start the container is blocked, and does not count as its start =="
+close; fresh; yes_
+for c in "${RUN}5432 -v /data:/var/lib/postgresql/data postgres:16" "${RUN}5432 --mount type=bind,src=/data,dst=/d postgres:16" "${RUN}5432 --env-file .env postgres:16" "${RUN}5432 -e PGHOST=db.example.com postgres:16" "${RUN}5432 -e PGHOST postgres:16" \
+  "${RUN}5432 -e POSTGRES_PASSWORD=\$PW postgres:16" "${RUN}5432 --network host postgres:16" "docker run -d --rm --name $BOX -p 5432:5432 postgres:16" "docker run -d --rm --name $BOX -p 0.0.0.0::5432 postgres:16" "docker run -d --rm --name $BOX postgres:16" "${RUN}6379 redis" \
+  "docker -H tcp://db.example.com:2375 run -d --rm --name $BOX -p 127.0.0.1::5432 postgres:16" "DOCKER_HOST=tcp://db.example.com:2375 $UP" "$UP -c listen_addresses=x" "$UP; node x.js" "docker info && $UP" "$UP"$'\n'"node x.js" \
+  "docker create --name $BOX postgres:16" "docker container run --name=$BOX postgres:16" "docker rename app-db $BOX"; do
+  sh_want deny "$c" 'section 5'
+done
+sh_want deny "$APPLY" "$WIPE"
+
+echo "== with the container started, the same file is blocked in any other command =="
+sh_want allow "$UP"
+SQL2="$SCR/a b/0001.sql"; cp "$SQL" "$SQL2"
+for c in "docker exec -i app-db $PSQL < $SQL" "docker exec -i $BOX-2 $PSQL < $SQL" "docker exec -i shakedown-throwaway-box-2 $PSQL < $SQL" "$PSQL < $SQL" "mysql -u root -D app < $SQL" \
+  "docker exec -i $BOX $PSQL -h db.example.com < $SQL" "docker exec -i $BOX psql -X -v ON_ERROR_STOP=1 -h db.example.com -U postgres -d app < $SQL" "docker exec -i $BOX psql -X -v ON_ERROR_STOP=1 -U postgres -d postgres://db.example.com/app < $SQL" "docker exec -i $BOX mysql -h db.example.com -u root -D app < $SQL" \
+  "docker exec -i -e PGHOST=db.example.com $BOX $PSQL < $SQL" "docker exec -i --env-file .env $BOX $PSQL < $SQL" "docker -H tcp://db.example.com:2375 exec -i $BOX $PSQL < $SQL" "docker --context prod exec -i $BOX $PSQL < $SQL" "DOCKER_HOST=tcp://db.example.com:2375 $APPLY" \
+  "$APPLY; node x.js" "$APPLY && psql app" "$APPLY | tee out" "$APPLY"$'\n'"psql app" "cd $SCR && $APPLY" "docker exec -i $BOX $PSQL < '$SQL2'" "docker exec -i $BOX psql -U postgres -d app < $SQL"; do
+  sh_want deny "$c" "$WIPE"
+done
+want deny "the fixed command in another tool" "$(tool Monitor "$(jq -cn --arg c "$APPLY" '{command:$c,description:"d"}')")" "$WIPE"
+for c in "docker exec -i $BOX npx prisma migrate deploy" "docker exec -i $BOX $PSQL -c 'drop table users'" "DATABASE_URL=postgres://127.0.0.1:55001/app npx prisma migrate deploy"; do sh_want deny "$c" "$WIPE"; done
+SID=box-2; yes_; sh_want deny "$APPLY" "$WIPE"; SID=box-1
+
+echo "== a SQL file that can reach another server is blocked, also with no wipe form =="
+while IFS= read -r l; do
+  printf 'select 1;\n%s\n' "$l" > "$SCR/reach.sql"
+  want deny "a SQL file with $l" "$(bash_ "docker exec -i $BOX $PSQL < $SCR/reach.sql")" "$SCR/reach.sql"
+done <<'EOF'
+\connect app db.example.com
+\c app
+select 1 \c app - db.example.com
+\! psql -h db.example.com
+  \i /other.sql
+\copy a from 'x'
+\r app db.example.com
+connect app db.example.com;
+CONNECT app db.example.com
+SELECT * FROM dblink('host=db.example.com', 'select 1')
+CREATE EXTENSION postgres_fdw;
+create  server other foreign data wrapper x;
+CREATE OR REPLACE SERVER other
+Create Subscription s connection 'host=x'
+CREATE TABLE a (id int) ENGINE=FEDERATED
+create table a (id int) engine = connect
+EOF
+while IFS= read -r l; do
+  printf 'drop table users;\n%s\n' "$l" > "$SCR/local.sql"
+  want allow "a SQL file with $l" "$(bash_ "docker exec -i $BOX $PSQL < $SCR/local.sql")"
+done <<'EOF'
+\restrict abc
+\unrestrict abc
+\set ON_ERROR_STOP on
+\echo done
+\.
+\N	1
+\\x00ff	1
+CREATE TABLE server_connections (id int) ENGINE=InnoDB;
+comment on table a is 'we connect here';
+EOF
+sh_want error "docker exec -i $BOX $PSQL < $SCR/missing.sql"
+SID=s-1
+
 echo "== edits, subagents and other skills =="
 for m in stop yes; do
   if [ "$m" = yes ]; then yes_; else answer '{"answers":{"Start?":"stop"}}' >/dev/null; fi

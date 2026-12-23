@@ -88,7 +88,14 @@ git -C "$MAIN" worktree add -q "$TMP/wt" -b wt 2>/dev/null
 mkdir -p "$TMP/wt/.claude" "$TMP/wt/sub"
 cp "$MAIN/.claude/second-shift.config.json" "$TMP/wt/.claude/"
 : > "$TMP/wt/sub/a.ts"; git -C "$TMP/wt" add sub/a.ts
-hook_out() { jq -n --arg c "$1" --arg cmd "$2" '{cwd:$c, tool_input:{command:$cmd}}' | env -u SECOND_SHIFT_CONFIG bash "$HOOK" 2>/dev/null; }
+payload() { jq -n --arg c "$1" --arg cmd "$2" '{cwd:$c, tool_input:{command:$cmd}}'; }
+LOG="$TMP/reasons.log"
+hook_out() {
+  : > "$LOG"
+  payload "$1" "$2" | env -u SECOND_SHIFT_CONFIG PRE_COMMIT_TYPECHECK_LOG="$LOG" bash "$HOOK" 2>/dev/null
+}
+# logged <reason>: the log holds that one line and nothing else. An empty reason: an empty log.
+logged() { if [ -n "$1" ]; then printf '%s\n' "$1"; fi | cmp -s - "$LOG"; }
 # Claude Code honors a deny only when stdout is one JSON object and nothing else, so
 # parse all of it: a search for the deny text passes on output that has no effect.
 is_deny() { jq -es 'length == 1 and .[0].hookSpecificOutput.permissionDecision == "deny"' >/dev/null 2>&1; }
@@ -101,7 +108,11 @@ echo "[self-test] command self-gate (staged .ts, failing typecheck)"
 allow_hook() {
   local out
   out=$(hook_out "$MAIN" "$2")
-  if [ -z "$out" ]; then ok "$1 -> allowed, no typecheck"; else bad "$1: hook ran the typecheck or denied: $out"; fi
+  if [ -z "$out" ] && logged not-a-commit; then
+    ok "$1 -> allowed, no typecheck"
+  else
+    bad "$1: expected only the reason not-a-commit, got: $(cat "$LOG"), stdout: $out"
+  fi
 }
 allow_hook "non-commit heredoc command" $'cat > notes.txt <<\'EOF\'\ncommit later\nEOF'
 allow_hook "git subcommand other than commit" "git -C $MAIN rev-parse HEAD"
@@ -123,10 +134,15 @@ new_repo() {
   git -C "$REPO" add -A
   git -C "$REPO" -c user.email=t@t -c user.name=t commit -q -m init
 }
+# tree_allowed <desc> <cwd> <reason>
 tree_allowed() {
   local out rc
   out=$(hook_out "$2" "git commit -m x"); rc=$?
-  if [ "$rc" -eq 0 ] && [ -z "$out" ]; then ok "$1 -> allowed, empty stdout"; else bad "$1: rc=$rc, stdout: $out"; fi
+  if [ "$rc" -eq 0 ] && [ -z "$out" ] && logged "$3"; then
+    ok "$1 -> allowed, $3"
+  else
+    bad "$1: expected only the reason $3, got: $(cat "$LOG"), rc=$rc, stdout: $out"
+  fi
 }
 
 new_repo unstaged
@@ -162,16 +178,16 @@ echo garbage > "$REPO/.git/index"
 run_hook "unreadable git index" "$REPO"
 
 new_repo clean
-tree_allowed "clean tree" "$REPO"
+tree_allowed "clean tree" "$REPO" no-relevant-change
 echo more >> "$REPO/README.md"; echo new > "$REPO/new.md"
-tree_allowed "docs changes only" "$REPO"
+tree_allowed "docs changes only" "$REPO" no-relevant-change
 mkdir "$REPO/ignored"; echo 'broken' > "$REPO/ignored/b.ts"
-tree_allowed "ignored .ts file" "$REPO"
+tree_allowed "ignored .ts file" "$REPO" no-relevant-change
 
 TYPECHECK='echo all good'
 new_repo passing
 echo 'fine' >> "$REPO/a.ts"
-tree_allowed "passing typecheck that prints" "$REPO"
+tree_allowed "passing typecheck that prints" "$REPO" passed
 
 echo "[self-test] linked worktree whose config is only in the main checkout"
 # worktree_repo <name> [package.json content]: a main checkout with an untracked config, and
@@ -195,7 +211,7 @@ TYPECHECK='! grep -q broken a.ts'
 worktree_repo wt-config
 echo 'broken' >> "$WT/a.ts"
 run_hook "broken change only in the worktree" "$WT"
-tree_allowed "main checkout, broken change only in the worktree" "$REPO"
+tree_allowed "main checkout, broken change only in the worktree" "$REPO" no-relevant-change
 out=$(jq -n --arg c "$WT" '{cwd:$c, tool_input:{command:"git commit -m x"}}' \
   | SECOND_SHIFT_CONFIG="$TMP/no-such-config.json" bash "$HOOK" 2>/dev/null)
 if is_deny <<<"$out"; then ok "SECOND_SHIFT_CONFIG names a missing file -> skipped, deny"; else bad "missing SECOND_SHIFT_CONFIG file: no deny in: $out"; fi
@@ -221,21 +237,24 @@ echo "[self-test] the typecheck runs at the root of the checkout"
 TYPECHECK='test -f root-only.txt'
 worktree_repo at-root
 echo '// more' >> "$REPO/a.ts"; echo '// more' >> "$WT/a.ts"
-tree_allowed "main checkout subdirectory" "$REPO/sub"
-tree_allowed "linked worktree subdirectory" "$WT/sub"
+tree_allowed "main checkout subdirectory" "$REPO/sub" passed
+tree_allowed "linked worktree subdirectory" "$WT/sub" passed
 
 echo "[self-test] a typecheck that could not run"
-# told <desc> <cwd>: one JSON object, a message with the command and the directory, no decision.
+# is_told <root>: one JSON object, a message with the command and the directory, no decision.
+is_told() {
+  jq -es --arg t "$TYPECHECK" --arg d "$1" 'length == 1 and (.[0]
+      | (has("hookSpecificOutput") or has("decision") | not)
+        and (.systemMessage | contains("did not run") and contains($t) and contains($d)))' >/dev/null 2>&1
+}
 told() {
   local out root
   root=$(git -C "$2" rev-parse --show-toplevel)
   out=$(hook_out "$2" "git commit -m x")
-  if jq -es --arg t "$TYPECHECK" --arg d "$root" 'length == 1 and (.[0]
-      | (has("hookSpecificOutput") or has("decision") | not)
-        and (.systemMessage | contains("did not run") and contains($t) and contains($d)))' <<<"$out" >/dev/null 2>&1; then
+  if is_told "$root" <<<"$out" && logged could-not-run; then
     ok "$1 -> allowed, the user is told"
   else
-    bad "$1: expected only a message with the command and $root: $out"
+    bad "$1: expected the reason could-not-run and only a message with the command and $root, got: $(cat "$LOG"), stdout: $out"
   fi
 }
 DEPS='{"devDependencies":{"typescript":"5"}}'
@@ -277,6 +296,88 @@ git -C "$REPO" add packages
 told "nested package, dependencies not installed" "$REPO"
 mkdir "$REPO/packages/web/node_modules"
 run_hook "nested package, dependencies installed" "$REPO"
+
+echo "[self-test] PRE_COMMIT_TYPECHECK_LOG gets the reason and changes nothing else"
+# log_modes <desc> <reason> <rc> <stdout: silent|deny|told> <payload> [VAR=value...]
+log_modes() {
+  local desc="$1" reason="$2" want_rc="$3" want_out="$4" input="$5" mode rc problem=""
+  local out="$TMP/mode.out" err="$TMP/mode.err"
+  shift 5
+  for mode in unset set unwritable; do
+    local log_env=(-u PRE_COMMIT_TYPECHECK_LOG)
+    [ "$mode" != set ] || log_env=(PRE_COMMIT_TYPECHECK_LOG="$LOG")
+    [ "$mode" != unwritable ] || log_env=(PRE_COMMIT_TYPECHECK_LOG="$TMP/no-such-dir/reasons.log")
+    : > "$LOG"
+    printf '%s' "$input" | env -u SECOND_SHIFT_CONFIG "${log_env[@]}" "$@" bash "$HOOK" >"$out" 2>"$err"
+    rc=$?
+    [ "$rc" -eq "$want_rc" ] || problem="$problem; $mode: rc=$rc"
+    case "$want_out" in
+      silent) [ ! -s "$out" ] ;;
+      deny)   is_deny < "$out" ;;
+      told)   is_told "$(git -C "$REPO" rev-parse --show-toplevel)" < "$out" ;;
+    esac || problem="$problem; $mode: stdout: $(cat "$out")"
+    if [ "$mode" = unset ]; then
+      cp "$out" "$out.unset"; cp "$err" "$err.unset"
+    else
+      cmp -s "$out" "$out.unset" || problem="$problem; $mode: stdout differs from the unset run"
+      cmp -s "$err" "$err.unset" || problem="$problem; $mode: stderr differs from the unset run: $(cat "$err")"
+    fi
+    if [ "$mode" = set ] && ! logged "$reason"; then problem="$problem; log: $(cat "$LOG")"; fi
+  done
+  if [ -z "$problem" ]; then ok "$desc -> ${reason:-no line}"; else bad "$desc: expected '$reason'$problem"; fi
+}
+# config_repo <name> <config content>
+config_repo() { new_repo "$1"; printf '%s' "$2" > "$REPO/.claude/second-shift.config.json"; }
+commit_in() { payload "$1" "git commit -m x"; }
+
+TYPECHECK='echo a.ts: error; exit 1'
+new_repo log-deny
+echo 'broken' >> "$REPO/a.ts"
+log_modes "failing typecheck" "" 0 deny "$(commit_in "$REPO")"
+log_modes "command is not a commit" not-a-commit 0 silent "$(payload "$REPO" "git status")"
+log_modes "tool_input is not an object" input-unreadable 0 silent \
+  "$(jq -n --arg c "$REPO" '{cwd:$c, tool_input:"git commit -m x"}')"
+log_modes "cwd is gone" cwd-missing 1 silent "$(commit_in "$TMP/no-such-dir")"
+
+mkdir "$TMP/not-a-repo"
+log_modes "cwd is in no repo" no-repo 0 silent "$(commit_in "$TMP/not-a-repo")"
+
+# A git that names a repo root that is gone. The real git then fails to read that root.
+mkdir "$TMP/fake-git"
+cat > "$TMP/fake-git/git" <<EOF
+#!/bin/sh
+case "\$*" in
+  *--show-toplevel) echo "$TMP/no-such-dir"; exit ;;
+  *--git-common-dir) [ -z "\${FAKE_COMMON_DIR:-}" ] || { echo "\$FAKE_COMMON_DIR"; exit; } ;;
+esac
+exec "$(command -v git)" "\$@"
+EOF
+chmod +x "$TMP/fake-git/git"
+log_modes "git directory cannot be read" no-repo 0 silent "$(commit_in "$REPO")" "PATH=$TMP/fake-git:$PATH"
+log_modes "repo root is gone" root-missing 0 silent "$(commit_in "$REPO")" \
+  "PATH=$TMP/fake-git:$PATH" "FAKE_COMMON_DIR=$REPO/.git"
+
+rm "$REPO/.claude/second-shift.config.json"
+log_modes "repo without a config" no-config 0 silent "$(commit_in "$REPO")"
+config_repo log-no-key '{"commands":{"one":{},"two":{}}}'
+log_modes "no commands key for the checkout" no-commands-key 0 silent "$(commit_in "$REPO")"
+config_repo log-no-command '{"commands":{"app":{"typecheck":null}}}'
+log_modes "null typecheck command" no-typecheck-command 0 silent "$(commit_in "$REPO")"
+config_repo log-not-json 'garbage'
+log_modes "config is not JSON" config-unreadable 0 silent "$(commit_in "$REPO")"
+config_repo log-bad-key '{"commands":{"app":"tsc"}}'
+log_modes "commands key is not an object" config-unreadable 0 silent "$(commit_in "$REPO")"
+
+new_repo log-clean
+log_modes "clean tree" no-relevant-change 0 silent "$(commit_in "$REPO")"
+TYPECHECK='echo all good'
+new_repo log-passed
+echo 'fine' >> "$REPO/a.ts"
+log_modes "passing typecheck" passed 0 silent "$(commit_in "$REPO")"
+TYPECHECK='no-such-typecheck-tool --noEmit'
+new_repo log-no-tool
+echo '// more' >> "$REPO/a.ts"
+log_modes "tool not installed" could-not-run 0 told "$(commit_in "$REPO")"
 
 echo "[self-test] carve-out literal"
 

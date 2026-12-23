@@ -367,6 +367,32 @@ check "a regrade of stored grades by the same grader agrees on every item" \
 echo "run.sh drift"
 check "run.sh still defines what the lane arm calls" '"${PY[@]}" run-functions "$T/f.sh" && bash -n "$T/f.sh" && bash -n "$T/f.sh.flags"'
 
+echo "run-functions' output file"
+check "the help and the usage text say that the argument is the file to write and run.sh the source" \
+  'COLUMNS=300 "${PY[@]}" run-functions --help > "$T/rf.help" && grep -qE "^ +out-file +the file to write; the source is always this checkout.s run\.sh" "$T/rf.help" && "${PY[@]}" --help > "$T/kit.help" && grep -qF "run-functions <out-file>" "$T/kit.help" && grep -q "writes the functions of this checkout.s run\.sh to <out-file>" "$T/kit.help"'
+# Without the refusal the command overwrites the file it is given, so these name only files of a throwaway repository.
+RF="$T/rf" RFK=plugins/review-toolkit/evals/review-replay-eval RFR=plugins/dev-pipeline/skills/run
+rf() { git -C "$RF" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+mkdir -p "$RF/$RFK" "$RF/$RFR"
+cp "$HERE/replay.py" "$RF/$RFK/" && cp "$HERE/../../../dev-pipeline/skills/run/run.sh" "$RF/$RFR/"
+printf 'mine\n' > "$RF/held.sh.flags"
+git init -q -b main "$RF" && rf add -A && rf commit -q -m tree && rf worktree add -q --detach "$T/rf-wt"
+RFC=(python3 -I "$RF/$RFK/replay.py" run-functions)
+refused() {  # <out-file> <tracked file>: exit 2, the tracked file named, and both checkouts as they were committed
+  "${RFC[@]}" "$1" 2> "$T/rf.err"; [ $? -eq 2 ] && grep -qF "$2 is tracked by git" "$T/rf.err" \
+    && [ -z "$(rf status --porcelain)$(git -C "$T/rf-wt" status --porcelain)" ]
+}
+check "a tracked run.sh as the output is refused by name, exit 2, and nothing is written" 'refused "$RF/$RFR/run.sh" "$RF/$RFR/run.sh"'
+check "an output whose .flags file is tracked is refused by that name, and neither file is written" \
+  'refused "$RF/held.sh" "$RF/held.sh.flags" && [ ! -e "$RF/held.sh" ]'
+check "a run.sh tracked in another worktree is refused" 'refused "$T/rf-wt/$RFR/run.sh" "$T/rf-wt/$RFR/run.sh"'
+ln -s "$RF/$RFR/run.sh" "$T/link.sh"
+check "a symlink to a tracked file is refused by the name of that file" 'refused "$T/link.sh" "$RF/$RFR/run.sh"'
+rf checkout -q -- . && rm -f "$RF/$RFR/run.sh.flags"
+printf 'old\n' > "$RF/$RFR/[r]un.sh"
+check "beside the refused run.sh, an existing untracked file is overwritten and gets its .flags, though its name is a pattern for run.sh" \
+  '! "${RFC[@]}" "$RF/$RFR/run.sh" 2>/dev/null && "${RFC[@]}" "$RF/$RFR/[r]un.sh" && cmp -s "$RF/$RFR/[r]un.sh" "$T/f.sh" && cmp -s "$RF/$RFR/[r]un.sh.flags" "$T/f.sh.flags"'
+
 if [ "$FAIL" -ne 0 ]; then
   echo "--- logs"; tail -n 40 "$T/run.log" "$T/grade.log" "$T/score.log" "$T/cal.log" 2>/dev/null
   for f in "$T"/out/runs/*/lane.log; do echo "== $f"; tail -n 20 "$f"; done

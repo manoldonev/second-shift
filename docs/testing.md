@@ -453,6 +453,35 @@ disagree fails; so does an unrecognized token, rather than degrading to the defa
 Rationale for a coupling lives at its anchor site. Because `verbatim` compares the whole block,
 that prose goes immediately ABOVE the BEGIN marker, never between the markers.
 
+### Inside one plugin: share the text, do not copy it
+
+A `LOCKSTEP` group is for copies that no file can replace. Two users inside one plugin always ship
+together, so they read one text, as long as neither of them has to choose to load it:
+
+- **A script that writes a prompt** reads the text out of the skill that holds it. `run.sh` does
+  this with `shared_text <skill file> <name>`. The block stands in the skill between a line
+  `<!-- SHARED-BEGIN <name> -->` and a line `<!-- SHARED-END <name> -->`. The function prints what
+  is between them, without the markers and without their indentation. A block that another plugin
+  also has keeps its `LOCKSTEP` markers, and `shared_text` reads those too. `run.sh` reads every
+  block before it claims a ticket. A block that is missing, empty, not closed or there twice ends
+  the run as `env-shared-text`.
+- **Two agents** name one skill in their `skills:` line. Claude Code puts the whole skill into the
+  agent's context at its start, and skips a skill it cannot load with no error, so
+  `scripts/check-frontmatter.sh` checks each name.
+
+These groups have both copies inside one plugin and stay copies:
+
+- `plan-decision-ledger`, `plan-table-columns` and `plan-table-rule`, between the skills
+  `design-faithful` and `figma-faithful`. Claude Code has no preload for a skill in the main
+  session. A sentence that says to load another file leaves the choice to the session. A command
+  in the skill text can be lost: a setting turns it off, and a refused permission stops the skill.
+- `receipt-versions`, between `interviewing-baseline` and `ledger-lint.sh`. Code that reads the
+  table out of the skill is about as long as the table, and the lint that runs before each claim
+  would depend on the layout of a document.
+- `exact-package-manager-pin` and `android-gradle-signal`, between `detect.sh` and
+  `config-grill.sh`. Each is one line of shell. A shared file adds more lines than it saves, and a
+  new way to fail.
+
 ### Two things to know before you edit
 
 - **Deleting BOTH markers of a live pair silently drops it.** Discovery has nothing left to notice.

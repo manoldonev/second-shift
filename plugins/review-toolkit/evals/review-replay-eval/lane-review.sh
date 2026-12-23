@@ -31,8 +31,9 @@ CLAUDE="${REPLAY_CLAUDE_SHIM:?REPLAY_CLAUDE_SHIM is not set}"
 REVIEW_TO="${REPLAY_REVIEW_TIMEOUT:-3600}"; REVIEW_BASH_MS="$(inner_ms "$REVIEW_TO" 120)"
 PASS1_PROMPT_FILE="$SKILL_DIR/pass-1-review.md"; PLAIN_PROMPT_FILE="$SKILL_DIR/plain-review.md"
 RUN_ID="replay-$ISSUE"; RUN_NAME="second-shift run $RUN_ID"; REVIEWED_BY="reviewed-by: $RUN_NAME"
-WATCH_UNSET=(); COST=0; UNPRICED=""; CHILD=""; CHILD_GROUP=0; BOUND_SHA=""; REJECTED=""; RECORD_SOURCE=committed
+WATCH_UNSET=(); COST=0; UNPRICED=""; CHILD=""; BOUND_SHA=""; REJECTED=""; RECORD_SOURCE=committed
 PLAIN_PID=""; PASS1_PID=""
+trap 'reap; exit 143' INT TERM HUP
 # shellcheck source=/dev/null
 . "$FUNCS.flags" || exit 2
 
@@ -58,6 +59,7 @@ for RA in 1 2; do
   fi
   if [ -z "$miss" ]; then
     review_prompt "$PR" "$STATE/review-input-$RA.md" "$STATE/pass1-verdict-$RA.md" "$blind" "$REJECTED" > "$STATE/review-$RA.prompt"
+    [ -z "$SHARED_MISS" ] || terminal env-shared-text "$SHARED_MISS"
     date +%s > "$STATE/review-$RA.start"
     spawn review "$REVIEW_MODEL" "$RA" "$(review_allowlist)" 300 "$STATE/review-$RA.prompt"; rrc=$?
     date +%s > "$STATE/review-$RA.end"

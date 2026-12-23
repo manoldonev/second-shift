@@ -106,15 +106,15 @@ review.
    Read `.claude/second-shift/review-context.md` at the head when it exists. It is the repo's
    context for this review. Dispatch no reviewer, except the one design-fidelity reviewer of step 7.
 
-   <!-- LOCKSTEP-BEGIN review-claim-expiry -->
+   <!-- SHARED-BEGIN review-claim-expiry -->
    A claim in a fenced `second-shift-claims` block of `review-context.md` counts only while it is in date. When today is past its `reverify-by` date, or it has no date in the form YYYY-MM-DD, treat the claim as absent: do not lower or drop a finding because of it.
-   <!-- LOCKSTEP-END review-claim-expiry -->
+   <!-- SHARED-END review-claim-expiry -->
 4. **Pass 2: judge the findings, then read the record at its first commit and at the head.**
    Start it only on the pass-1 and plain findings of step 3. The diff is `origin/<base>...HEAD`, where `<base>` is the PR's base branch.
 
-   <!-- LOCKSTEP-BEGIN review-record-grounds -->
+   <!-- SHARED-BEGIN review-record-grounds -->
    The findings of pass 1 and of the blind review are this review's starting findings, with the tags each gave them. Judge each one against the code before you read the record. It stays, with its severity, unless a read of the code or a command disproves it. A command is one this session may run: git, jq or a gh read. For each finding you drop, write `- dropped: <file:line> <marked id> — <the finding> — <the quote>` in `## Notes`. The quote is the evidence, copied exactly from the file at the reviewed head or from the command output, never paraphrased. For code it is the `<file:line>`, then that line in backticks. For a command it is the command in backticks, `→`, then the output lines that disprove the finding, each in backticks, on the same line. When the disproof is an absence, it is the command and `→ no output`, as in `` `git grep -n old-flag docs/` → no output ``. A drop with no quote does not happen, and the finding stays. The marked id is `blind <id>` or `pass-1 <id>`, with the id the finding has in its review's output. A finding with no file:line takes its marked id alone. The scheduler leaves out only the blind finding that a dropped or decided line names by its marked id, so a line written without it removes nothing. An open finding that came from pass 1 carries the marker `[pass-1 <id>]` right after its own id, one marker for each pass-1 finding it holds. Each pass-1 finding that leaves `## Findings` is named as `pass-1 <id>`, before the first ` — `, on a dropped, decided or later-round note line. The scheduler adds back every pass-1 finding that has neither, a `[note]` too, as an open finding that gates. A record row never removes, dismisses or downgrades a finding. When a row decided the behavior that a finding shows breaking an existing caller, existing data or the ticket, the finding keeps its severity and names the row. A break of existing data, an existing caller or a security boundary is a `[blocker]`, whatever the ticket or a row says. Three sources decide a behavior: the ticket text, a design frame, and a `user-answered` or `ticket-sourced` record row. A finding that only disputes a decided behavior, and breaks nothing above, leaves `## Findings`. Write `- decided: <file:line> <marked id> — <the behavior> — <where it was decided>` in `## Notes` for it. A test intent's exemption of an acceptance criterion from a test, and a mechanism that one of the three sources prescribes, get a decided line too, with the marked id when pass 1 or the blind review raised the finding. Code that contradicts a `user-answered` or `ticket-sourced` row is a finding. A finding that asks for an item under the ticket's `## Post-merge checks` heading is no finding. When pass 1 raised it, write `- decided: <file:line> pass-1 <id> — <the item> — the ticket's post-merge checks` in `## Notes`. When there is a record, pass 2 reads it at its first commit and at the head. For each row the build edited, added or deleted, write `- departed: D-n — <what changed> — decided by <who> (<provenance>)` in `## Notes`. No row gets a score. In a later review, two more grounds apply: a new `[note]` on a line unchanged since the last reviewed head becomes a later-round note in `## Notes`, and a finding that an earlier verdict accepted leaves unless its code changed since that verdict. A finding that is still an open finding of the latest verdict is not new, and it stays in `## Findings`. Apply these two grounds only after you read the earlier verdicts. A dismissed or suppressed finding is never listed.
-   <!-- LOCKSTEP-END review-record-grounds -->
+   <!-- SHARED-END review-record-grounds -->
 
    <!-- LOCKSTEP-BEGIN review-dependency-read -->
    A diff can rely on a dependency the repo does not own: an installed package, a module the host shell serves, or a sibling repo's API. Read the dependency's source for each diff line that adds or changes a call into it. Read it also for each claim or starting finding that turns on its behavior. Batch the reads, and open each file once. Resolve a package by its path, such as `node_modules/<package>/package.json`, because Grep and Glob skip the gitignored `node_modules`. A file still unread when the review must end goes on the not-read line below.
@@ -187,9 +187,9 @@ review.
      whitespace follows. So `src/foo.tsx`, `plugins/x/lib/a.sh` and `../lib/a.sh` are not hits
      for a deleted `src/foo.ts` or `lib/a.sh`, and `run: ./src/foo.ts` and `see src/foo.ts.`
      are. Do not match the basename alone, and do not grep a removed directory as a directory.
-   <!-- LOCKSTEP-BEGIN deleted-path-hits -->
+   <!-- SHARED-BEGIN deleted-path-hits -->
    - Open each hit of a path that the PR deletes or renames. A reference that still expects the old path is a `[blocker]` at that file:line. A hit that is history or prose is not a finding. A reference to the path in another repo, such as a consumer's file or a URL, is not a finding. The deleted path is in the diff, so this rule permits the read of the hit's file and a finding at a line that the diff does not touch.
-   <!-- LOCKSTEP-END deleted-path-hits -->
+   <!-- SHARED-END deleted-path-hits -->
 
    Then run the AC coverage check of the plan, as the scheduler does after its checks. Write the
    record at `FIRST` to a file (`git --no-replace-objects show $FIRST:<record> > <file>`). Then run
@@ -223,7 +223,7 @@ review.
 6. **Check the rows that turn into findings.** No row gets a score. These rules read the record
    after the code review.
 
-   <!-- LOCKSTEP-BEGIN review-pause-and-ask -->
+   <!-- SHARED-BEGIN review-pause-and-ask -->
    The record's `## Open Regions` table can mark a region `pause-and-ask` at its first commit. Only the requester decides that region's question. Check each such region, also one that no row cites. Its question is answered when a `user-answered` row at the head carries the requester's answer. That row can be the parked row, an added row or an edited row. A row that cites the region and does not answer its question, for example "the build stops and asks", is not an answer. A row or the code settles a question when it takes one of the answers. Leaving the part unbuilt, or keeping today's behavior, settles nothing. A row that only names the region, for example "not built, depends on OR-1", settles nothing.
    When a region's question is not answered and one of these is true, file a `[blocker]`: the build decided a question that it had to stop on.
    - A row that the build added or edited since the first commit settles the question.
@@ -232,11 +232,11 @@ review.
 
    When a region states a condition, check whether the condition occurred. When it did not occur, file no `[blocker]` for that region. When it occurred, or the check cannot tell, the rule applies.
    File one `[blocker]` per region. It names the region, each row and each file:line that settles the question, and each parked row that the build changed or deleted. The blocker goes when the question is answered. It also goes when nothing at the head settles the question any more, in a row or in the code, and each such parked row is back to `deferred`.
-   <!-- LOCKSTEP-END review-pause-and-ask -->
+   <!-- SHARED-END review-pause-and-ask -->
 
-   <!-- LOCKSTEP-BEGIN review-row-reach -->
+   <!-- SHARED-BEGIN review-row-reach -->
    A `user-answered` or `ticket-sourced` row can say where or to what a rule applies. Look at every caller of the unit that holds the rule, in the repository at the head. A caller that only passes an opt-in along is followed up to the callers that decide it. A caller that the row or the ticket itself names as outside the rule does not count. External and dynamic callers do not count. Any other caller left outside the rule is a `[blocker]` at that caller's file:line, with a concrete input that the caller prints or handles differently from the rule.
-   <!-- LOCKSTEP-END review-row-reach -->
+   <!-- SHARED-END review-row-reach -->
 
    A row can name a deferred, unmeasured or inherited cost, load or performance risk. The row is
    the operator's decision. Its risk is also required performance work: the review states the
@@ -298,7 +298,7 @@ review.
    are in `<your scratch dir>/changed-lines.txt`: each line of the head within 3 lines of a hunk of
    `git diff <sha> HEAD`. An empty file means that nothing changed. Then:
 
-   <!-- LOCKSTEP-BEGIN review-later-round -->
+   <!-- SHARED-BEGIN review-later-round -->
    In a later review, read the PR's earlier lane verdicts last, with the build's account. A lane verdict is a comment by the operator account whose line 1 is `verdict: approve` or `verdict: needs-work`. `gh pr view <pr> --json comments` returns the earlier ones, though they are minimized as outdated. Then apply these rules:
    - Check each finding of the latest lane verdict against the head and the build's PR comments. Write a resolved line for each one that is fixed, rebutted with a rebuttal you accept, or turned into a ticket edit. Raise again a finding that is neither fixed nor validly rebutted. It gates, on a changed or an unchanged line.
    - A finding that offered `accept the gap, or add <unit>`, in its `Fix:` line or in its text, is validly rebutted by a build reply that leaves that choice to the requester, with the choice in the PR body's `## Before you merge` section.
@@ -311,14 +311,14 @@ review.
    - A new `[blocker]` gates on any line, from pass 1 or from you. This covers a row-reach blocker at an untouched caller, an untraced test-expectation change and a design-fidelity finding.
    - Write a departed line for every row the build edited, added or deleted since the first commit, as in a first review.
    - The join adds a blind finding that no dropped or decided line names only when its file:line is on a changed line, or when it names no file:line.
-   <!-- LOCKSTEP-END review-later-round -->
+   <!-- SHARED-END review-later-round -->
 
    **Post ONE PR comment** with `gh pr comment <pr> --body-file <body file>`. The body
    follows this grammar exactly. The review prompt of `run.sh` states the same grammar.
 
    Your `reviewed-by:` line is exactly `reviewed-by: second-shift review (v<release>)`. `<release>` is the content of `<this skill's base directory>/../../.claude-plugin/release`. When that file is absent, the line is `reviewed-by: second-shift review`.
 
-   <!-- LOCKSTEP-BEGIN verdict-grammar -->
+   <!-- SHARED-BEGIN verdict-grammar -->
    The verdict comment has these parts, in this order and nothing else:
    - Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <the full sha of the head you reviewed>`. An optional line 3 is exactly `reason: render-unavailable`, `reason: ticket-unreadable`, `reason: seat-unavailable` or `reason: frames-unlocatable`. When you were given a `reviewed-by:` line, it comes next, exactly as given.
    - `## Summary`, right after those lines. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a needs-work. Then write each action the human must take, one per line, or `Nothing to do.` When `## Notes` holds later-round notes, one action line gives their count and asks the human to read them before the merge. Write no table. Use at most eight lines.
@@ -334,7 +334,7 @@ review.
    Every finding is relevant: something in the diff that a distinguished engineer who knew of it would definitely address before merge. A `[blocker]` and a `[note]` both make the verdict `needs-work`. The tag names the kind of problem. The PR title and description are not the diff: a stale or wrong one is never a finding and never makes a verdict `needs-work`.
 
    `verdict: approve` means mergeable as-is: there is no finding and no `reason:` line. `verdict: needs-work` carries at least one finding, `[blocker]` or `[note]`, or a `reason:` line; under that line the findings may be `None.` or the `None open.` line.
-   <!-- LOCKSTEP-END verdict-grammar -->
+   <!-- SHARED-END verdict-grammar -->
 
    <!-- LOCKSTEP-BEGIN kb-contributions -->
    Knowledge-base contributions: when the repo's review-context.md has a `## Knowledge-base contributions` section, write a contributions block last in the verdict's `## Notes`. The candidates are what the record's `## Knowledge source` answer says the knowledge base does not cover (lookup gap), the page a `D-n` row names in `kb-conflict: <kb-page> (kb stale)` or `(kb ahead)`, and what this diff makes true that the knowledge base should state (change gap). Apply the inclusion test that the section declares, as written, to every candidate, and list only the candidates that pass. Write the lead line `Knowledge-base contributions:` with one proposal per line under it, in the format the section declares or as `- <kb-page> — <what to add or correct> (<gap kind>)`. When no candidate passes, write no contributions block. Carry the whole list on every verdict, never only what changed since an earlier one: the earlier verdicts are collapsed once one binds. When review-context.md has no such section, the verdict carries no contributions line. A proposal is a draft the operator files in the knowledge base: never a finding, and it never makes a verdict `needs-work`.

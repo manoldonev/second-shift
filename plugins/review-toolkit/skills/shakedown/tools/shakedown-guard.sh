@@ -8,8 +8,9 @@
 # Until the operator answers yes to the Start? dialog, a call that starts the app, runs a script or sends a change is
 # blocked, except the declared read-back script. With or without a yes, a call that holds a form of FORMS is blocked.
 # The list is complete by decision: the skill's rules cover each other way to wipe data, so do not add patterns for it here.
+# One command skips that list after the yes: APPLY, for the container that this session started with BOOT.
 # A plain read is always free. When a yes has ended, a change asks instead, so that the run can clean up. After a yes to
-# Is the test run over?, the hooks are off until the next Start?.
+# Is the test run over?, the hooks are off until the next Start?. A run that never got a yes ends with the END command.
 #
 # Usage: shakedown-guard.sh   < hook input JSON
 # Exit 0: no output lets the call through, and a permissionDecision of deny or ask comes as JSON.
@@ -86,6 +87,7 @@ EOF
 # The operator is asked about a command that discards uncommitted work, and about a bulk write.
 DISCARDS='(?:\A|[\n;&|(])\s*git(?:\s+-C\s+\S+|\s+--no-pager)*\s+(?:(?:checkout|switch)\s+(?:[^;&|\n]*\s)?(?:--\s|\.(?:[\s;&|]|\z)|-f\b|--force|--discard-changes)|restore\s+(?!--staged|-S\b)|reset\s[^;&|\n]*--hard|clean\s[^;&|\n]*-[a-z]*f)'
 BULK='\.(?:deleteMany|updateMany)\s*\('
+END='\A\s*echo +(["\x27]?)shakedown ended without a test\1\s*\z'
 
 IN="$(cat)"
 j() { jq -r "$1" <<<"$IN"; }
@@ -97,6 +99,18 @@ jq -e '(.session_id | type == "string" and test("\\A[A-Za-z0-9_-]+\\z")) and
 # keeps its id, so the process id is what drops an old yes. After a /resume away and back in one process, the old yes can
 # still count. Claude Code before 2.1.214 gives no CLAUDE_PID.
 STATE="${TMPDIR:-/tmp}/second-shift-shakedown-$(j .session_id)-${CLAUDE_PID:-}"
+# Test rows can outlive a new shakedown and a resume, so this mark of a yes does too: its name has no process id.
+APPROVED="${TMPDIR:-/tmp}/second-shift-shakedown-$(j .session_id).approved"
+# The mark that this session started BOX with BOOT. The container can outlive a resume too.
+STARTED="${TMPDIR:-/tmp}/second-shift-shakedown-$(j .session_id).container"
+
+# The two fixed commands of the throwaway container. Each one is the whole command. An option that is not here can mount
+# the operator's data, or make the client in the container reach another server.
+BOX="shakedown-throwaway-$(j .session_id)"
+BOOT="^docker run -d --rm --name $BOX -p 127\.0\.0\.1::(5432|3306)( -e (POSTGRES_(USER|DB|PASSWORD|HOST_AUTH_METHOD)|MYSQL_(DATABASE|ALLOW_EMPTY_PASSWORD)|MARIADB_(DATABASE|ALLOW_EMPTY_ROOT_PASSWORD))=[A-Za-z0-9_-]+)* [A-Za-z0-9][A-Za-z0-9._/:@-]*$"
+APPLY="^docker exec -i $BOX (psql -X -v ON_ERROR_STOP=1 -U [A-Za-z0-9_]+ -d [A-Za-z0-9_]+|(mysql|mariadb) -u [A-Za-z0-9_]+ -D [A-Za-z0-9_]+) < (/[A-Za-z0-9_@%+=:,./~-]*\.sql)$"
+# What takes a SQL file to another server: a client command, or SQL that opens a connection.
+REACH='\\c(?:onnect)?(?![A-Za-z])|(?:\A|\n)[ \t]*(?:\\(?!\\|[.N]|(?:restrict|unrestrict|set|echo)(?![A-Za-z_]))|(?i:connect[ \t]))|(?i:dblink|_fdw(?!\w)|\bcreate\s+(?:(?:or\s+replace\s+)?server|subscription)\b|\bengine\s*=?\s*["\x27`]?(?:federated|connect)\b)'
 forget() { rm -f "$STATE" || exit 2; }
 record() { printf '%s\n' "$1" > "$STATE" || exit 2; }
 state() { [ ! -f "$STATE" ] || cat "$STATE" || exit 2; }
@@ -121,7 +135,8 @@ case "$(j .hook_event_name)" in
         else "stop" end')" || exit 2
     case "$got" in
       stop) [ "$(state)" = over ] || halt ;;
-      yes|unreadable|over) record "$got" ;;
+      yes|unreadable) : > "$APPROVED" || exit 2; record "$got" ;;
+      over) rm -f "$APPROVED" "$STARTED" || exit 2; record over ;;
     esac
     exit 0 ;;
 esac
@@ -137,7 +152,7 @@ hold() { # blocks the call until the yes
     stopped) say ask "The test run was stopped. Allow this only when it cleans up after the run." ;;
     unreadable) say ask "The hook could not read the answer to Start?, so it asks about each change." ;;
   esac
-  say deny "The operator has not answered yes to the test plan. Show the plan and ask Start? first. For other work after the test run, ask Is the test run over?"
+  say deny "The operator has not answered yes to the test plan. Show the plan and ask Start? first. When the test run is finished, end it as section 7 of the shakedown skill says."
 }
 
 CWD="$(j '.cwd // ""')"
@@ -180,7 +195,7 @@ scripts() { # scripts <text>: the script files that the text names, one on each 
 }
 
 check() { # check <text>: blocks the call when the text holds a form, or a script file that it runs does
-  local files="" f above hit
+  local files="" f above hit box=""
   files="$(scripts "$1")" || exit 2
   # A folder above the checkout can have the name of a form, such as ~/test/app.
   above="$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null)"; above="${above%/*}"
@@ -195,7 +210,8 @@ check() { # check <text>: blocks the call when the text holds a form, or a scrip
       (if $above == "" then . else split($above + "/") | join("/") end | split("\\\n") | join(" ") | ascii_downcase) as $text
       | [first($forms | split("\n")[] | select(. != "") as $f | $text | match($f).string)][0] // ""
       | gsub("\\s+"; " ") | .[0:80]')" || exit 2
-  [ -z "$hit" ] || say deny "This call, or a script that it names, holds a form that the test run never uses: $hit. No approval permits it. When the text is harmless, use other text."
+  [[ "$1" != *shakedown-throwaway-* ]] || box=" Only the two fixed commands of section 5 of the shakedown skill work on the throwaway container, and its name in this session is $BOX."
+  [ -z "$hit" ] || say deny "This call, or a script that it names, holds a form that the test run never uses: $hit. No approval permits it. When the text is harmless, use other text.$box"
 }
 
 kind() { # kind <command>: read, change or unknown
@@ -256,8 +272,23 @@ case "$TOOL" in
     say ask "This edits a file outside the scratch folder during a test run: $path" ;;
   Bash|Monitor|PowerShell)
     command="$(j '.tool_input.command // ""')"
+    if [ "$TOOL" = Bash ] && asks "$command" "$END"; then
+      [ ! -e "$APPROVED" ] || say deny "A test plan in this session got a yes, or an answer that the hook could not read, so the run does not end by itself. Clean up, then ask Is the test run over?"
+      record over; exit 0
+    fi
     kind="$(kind "$command")" || exit 2
     [ "$kind" != read ] || exit 0
+    if [ "$TOOL" = Bash ] && [[ "$command" =~ $BOOT ]]; then
+      hold; : > "$STARTED" || exit 2
+      exit 0
+    fi
+    if [ "$TOOL" = Bash ] && [[ "$command" =~ $APPLY ]]; then
+      file="${BASH_REMATCH[3]}"; sql="$(cat "$file")" || exit 2
+      ! asks "$sql" "$REACH" || say deny "This SQL file can reach another server, so it is not applied to the throwaway container: $file"
+      if [ -e "$STARTED" ]; then hold; exit 0; fi
+    elif [[ "$command" == *docker* && "$command" == *"$BOX"* ]] && asks "$command" '(?<![\w./-])(?:run|create|rename)(?![\w./-])'; then
+      say deny "The throwaway container $BOX starts only with the fixed start command of section 5 of the shakedown skill, alone on one line."
+    fi
     check "$command"
     if [ "$kind" = change ]; then
       read_back "$command" || hold

@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2154  # the sourced lib sets $d, $OUT, $RC (fixture, run_case)
+# run-stop-selftest.sh — run.sh scenario slice: a signal to a run, or a session's time limit, leaves no process of the
+# session alive.
+# The fixture and run_case/expect live in run-selftest-lib.sh; the session that is stopped is this suite's own.
+set -uo pipefail
+# shellcheck source=run-selftest-lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
+
+echo "[run-stop-selftest] a stopped run leaves no process of its session"
+
+# The session whose name carries $STOP_ROLE hangs; every other one is the lib's fake
+cat > "$T/bin/stop-claude" <<'EOF'
+#!/usr/bin/env bash
+name=""; prev=""; for a in "$@"; do [ "$prev" = -n ] && name="$a"; prev="$a"; done
+case "$name" in *-"$STOP_ROLE"-*) exec bash "$(dirname "$0")/stop-session" "$FAKE_GH" ;; esac
+exec "$(dirname "$0")/claude" "$@"
+EOF
+# Every process below ends its command line with the fixture's path: survivors() matches on it.
+# As a real session does, it runs a command in a process group of its own, ends that command itself after TERM, and is not
+# hurried by a second TERM
+cat > "$T/bin/stop-session" <<'EOF'
+trap 'trap "" TERM; sleep 1; kill -TERM -- "-$cmd" 2>/dev/null; : > "$1/session-ended"; exit 143' TERM
+bash -c 'bash "$1" "$2"; :' _ "$(dirname "$0")/stop-loop" "$1" &
+perl -MPOSIX -e 'POSIX::setsid(); open(my $f, ">", "$ARGV[0]/cmd-ready"); close($f); sleep 600' -- "$1" & cmd=$!
+wait
+EOF
+# two levels below the session: a new process starts as soon as the present one ends
+cat > "$T/bin/stop-loop" <<'EOF'
+for _ in $(seq 1 60); do : > "$1/loop-ready"; perl -e 'sleep 10' -- "$1"; done
+EOF
+chmod +x "$T/bin/stop-claude"
+
+survivors() { pgrep -f -- "$FAKE_GH\$" 2>/dev/null; }
+session_up() { [ -f "$FAKE_GH/loop-ready" ] && [ -f "$FAKE_GH/cmd-ready" ]; }
+wait_up() { # wait_up <role>: during pass 1, until the plain session beside it has returned too — while the run still starts that
+  # one, a function's output goes to a file, and so would the trap's log lines
+  local i; for ((i = 0; i < 240; i++)); do
+    session_up && { [ "$1" != pass1 ] || [ -f "$FAKE_GH/plain-returned-1" ]; } && return 0; sleep 0.5
+  done; return 1
+}
+waited() { [ -f "$FAKE_GH/session-ended" ] && ok "($1) the run waited for its session to end" || bad "($1) the run exited before its session ended"; }
+none_left() { # none_left <case> <what>
+  [ "$CASE_ON" -eq 1 ] || return 0
+  sleep 1
+  if [ -n "$(survivors)" ]; then
+    bad "($1) $2: processes of the session survived: $(pgrep -fl -- "$FAKE_GH\$" | cut -c1-120 | tr '\n' '|')"; pkill -KILL -f -- "$FAKE_GH\$"
+  else ok "($1) $2: no process of the session survived"; fi
+}
+left_in_place() { # left_in_place <case> <log> <last line of the run>: the claim, the scratch archive and the log after a signal
+  local scr toc last; scr="$(sed -n 's/^.* \[run\] scratch: \(.*\) (both sessions.*$/\1/p' "$2")"; toc="$(tar -tf "$(SD)/scratch.tar" 2>&1)"
+  last="$(grep -v 'detached run exited rc=' "$2" | tail -n 1)"
+  grep -qx in-progress "$FAKE_GH/labels" && ok "($1) the claim label is kept" || bad "($1) the claim label is gone"
+  [ -n "$scr" ] && [ ! -e "$scr" ] && grep -qx './second-shift.config.json' <<<"$toc" && ok "($1) the scratch folder is archived and removed" \
+    || bad "($1) scratch '${scr:-none}', archive: $(tr '\n' ' ' <<<"$toc")"
+  [[ "$last" == *" [run] $3; claim left in place" ]] && ok "($1) the run's last line says that the claim is left in place" || bad "($1) the log's end: $(tail -n 6 "$2" | tr '\n' '|')"
+}
+signal_case() { # signal_case <case> <role> <signal> <rc> <word>: the signal goes to a foreground run while that session runs
+  [ "$CASE_ON" -eq 1 ] || return 0
+  local rp rc i
+  # a background job starts with INT ignored, and an ignored signal cannot be trapped
+  ( cd "$d/main" && STOP_ROLE="$2" RUN_CLAUDE="$T/bin/stop-claude" exec perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' -- bash "$RUN" 42 > "$d/run.log" 2>&1 ) & rp=$!
+  wait_up "$2" || bad "($1) the $2 session never started: $(tail -n 3 "$d/run.log" | tr '\n' '|')"
+  kill "-$3" "$rp"
+  for ((i = 0; i < 400; i++)); do kill -0 "$rp" 2>/dev/null || break; sleep 0.1; done
+  kill -KILL "$rp" 2>/dev/null && bad "($1) the run did not end within 40 s of $3"
+  wait "$rp" 2>/dev/null; rc=$?
+  waited "$1"
+  [ "$rc" -eq "$4" ] && ok "($1) $3 during the $2 session exits $4" || bad "($1) $3 exit $rc, expected $4"
+  none_left "$1" "$3 during the $2 session"
+  left_in_place "$1" "$d/run.log" "$5"
+}
+
+fixture st1; signal_case st1 build INT 130 interrupted
+
+fixture st2; STOP_ROLE=build RUN_CLAUDE="$T/bin/stop-claude" RUN_BUILD_TIMEOUT=5 run_case "$d"
+expect build-blocked "(st2) a build past its limit"
+session_up && ok "(st2) the session was running at its limit" || bad "(st2) the session never started its processes"
+none_left st2 "a build past its limit"
+
+fixture st3; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; signal_case st3 review TERM 143 terminated
+
+fixture st4; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; signal_case st4 pass1 TERM 143 terminated
+
+fixture st5; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"
+if [ "$CASE_ON" -eq 1 ]; then
+  STOP_ROLE=pass1 RUN_CLAUDE="$T/bin/stop-claude" run_case "$d" --detach
+  pid="$(sed -n 's/.*detached: pid \([0-9]*\) .*/\1/p' <<<"$OUT")"; log="$(sed -n 's/.*detached: pid [0-9]* · log \([^ ]*\) .*/\1/p' <<<"$OUT")"
+  if [ -z "$pid" ] || [ -z "$log" ]; then bad "(st5) no pid or log: $OUT"
+  else
+    wait_up pass1 || bad "(st5) the pass 1 session never started: $(tail -n 3 "$log" | tr '\n' '|')"
+    # the second signal lands while the run waits for the session it is stopping: that wait must not end early
+    kill -HUP -- "-$pid"; sleep 0.4; kill -HUP -- "-$pid" 2>/dev/null
+    for _ in $(seq 1 400); do grep -q 'detached run exited rc=' "$log" && break; sleep 0.1; done
+    waited st5
+    grep -q ' \[run\] detached run exited rc=129$' <<<"$(tail -n 1 "$log")" && ok "(st5) HUP to the group of a detached run exits 129" || bad "(st5) last lines: $(tail -n 3 "$log" | tr '\n' '|')"
+    none_left st5 "HUP to the group of a detached run during pass 1"
+    left_in_place st5 "$log" "hung up"
+  fi
+fi
+
+fixture st6; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; STOP_ROLE=pass1 RUN_CLAUDE="$T/bin/stop-claude" RUN_REVIEW_TIMEOUT=5 run_case "$d"
+expect review-unbound "(st6) pass 1 past its limit, twice"
+grep -q 'pass 1 ran past 5s' <<<"$OUT" && session_up && ok "(st6) pass 1 was running at its limit" || { [ "$CASE_ON" -eq 0 ] || bad "(st6) $(tail -n 3 <<<"$OUT" | tr '\n' '|')"; }
+none_left st6 "pass 1 past its limit"
+
+echo "[self-test] $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
+exit $?
