@@ -40,6 +40,9 @@ review.
    The filter is not a read of the build's account. Read no other part of the body before step 8.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
    sha, and you name it.
+   Then run `git fetch origin <base>`, where `<base>` is the PR's base branch. The two reviews below
+   and step 4 read `origin/<base>`. With an old one, step 4 can take the merge of an earlier run's
+   record for this branch's own commit. When the fetch fails, `## Notes` says so and why.
 
    **Find the last reviewed head.**
 
@@ -121,8 +124,13 @@ review.
    Write one compact line that lists each dependency or sibling that could not be read, and why: `Not read: <dependency or repo> (<why>); <next> (<why>).` It goes in `## Notes`, or as one line in the report when the review fans out. It is not a finding and does not change the verdict. Keep it although it changed no finding. It is a bare line, not a `###` topic, and it counts toward the word limit of `## Notes`.
    <!-- LOCKSTEP-END review-dependency-read -->
 
-   The first commit is the commit that
-   added the record: `FIRST=$(git --no-replace-objects log --format=%H --diff-filter=A -- <record> | tail -n 1)`. Read
+   The first commit is the oldest commit of the branch that adds or edits the record and that the
+   base does not have: `FIRST=$(git --no-replace-objects log --format=%H --diff-filter=AM origin/<base>..HEAD -- <record> | tail -n 1)`.
+   An earlier run of the ticket can have merged a record at the same path, and that one is not this PR's.
+   A branch can also go on after its own earlier PR was merged. Then the range holds no commit with the subject
+   `docs: add the decision record`, and the first commit is the one that
+   `git --no-replace-objects log -1 --first-parent --no-merges --format=%H --diff-filter=AM --grep='^docs: add the decision record$' HEAD -- <record>`
+   prints. When it prints nothing, keep the commit from the range. Read
    `git --no-replace-objects show $FIRST:<record>`. It shows what was decided before the build started. Then read the
    file at the head. Write `git --no-replace-objects` in every command that reads `FIRST`, as
    the commands below do. A replace ref in the checkout changes what a commit's sha returns, and
@@ -140,8 +148,9 @@ review.
    The record's test intent can exempt an acceptance criterion from a test. Then the finding that
    the criterion has no test leaves `## Findings`, and `## Notes` gets one decided line that
    quotes the exemption.
-5. **Look at what the scheduler would have given you.** Read `git --no-replace-objects diff $FIRST..HEAD` and check
-   each item below. Each item is a question that the diff must answer, whatever the stack.
+5. **Look at what the scheduler would have given you.** Read `git --no-replace-objects diff origin/<base>...HEAD` and check
+   each item below. Do not use `$FIRST..HEAD` here: when the base was merged into the branch, it also holds what
+   other PRs changed on the base. Each item is a question that the diff must answer, whatever the stack.
    - Deleted or renamed test files. A top-level `tests/`, `__tests__/`, `test_*.py`,
      `conftest.py`, `_spec.` and `*-selftest.*` count too.
    - Added skips or forced-green lines: `.skip(`, `.only(`, `|| true`, pytest
@@ -158,7 +167,7 @@ review.
    - Every `when`-scoped `extraLanes` entry that no changed file matched. That is a configured
      lane that did not run on this diff.
    - Every added, edited, deleted or renamed review-policy file. List them with
-     `git --no-replace-objects diff --name-status $FIRST..HEAD`, and check both sides of a rename. The review-policy
+     `git --no-replace-objects diff --name-status origin/<base>...HEAD`, and check both sides of a rename. The review-policy
      files are `.claude/second-shift.config.json`, anything under `.claude/second-shift/`, and
      what your own session loads from the working tree: `.claude/settings.json`,
      `.claude/settings.local.json`, `.mcp.json`, a `CLAUDE.md` or `CLAUDE.local.md` in any
@@ -168,7 +177,7 @@ review.
      Trace each one to an acceptance criterion or a record row. An untraced one is a `[blocker]`
      that requires the citation. The edit itself is never the blocker.
    - Every path that the PR's own diff deletes or renames away, still named at the head. This
-     item reads its own range, not `$FIRST..HEAD`. Run `git fetch origin <base>`, then list the
+     item leaves out the plans directory. Run `git fetch origin <base>`, then list the
      paths with `git --no-replace-objects -c core.quotePath=false diff --no-renames --diff-filter=D --name-only origin/<base>...HEAD -- . ':(exclude)<plansDir>'`.
      A rename's old path is listed as a deletion. For each path, run
      `git -c core.quotePath=false grep -n -I -F -e <path> HEAD -- . ':(exclude)<plansDir>'`.

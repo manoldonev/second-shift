@@ -138,9 +138,9 @@ so a false claim about any other line passes.
 
 ## The answer key
 
-The key was drafted from the fixture ticket's decision record
-(`docs/plans/second-shift-908-decisions.md`) and the diff of the change that closed the ticket, not
-from a fresh reading of the code. A fact entered the key only when a line at `3f3e9af5` anchors it.
+The key was drafted from the fixture ticket's decision record, `second-shift-908-decisions.md`, and
+the diff of the change that closed the ticket, not from a fresh reading of the code. A release clears
+finished records from the tree; `docs/plans/README.md` in this repo gives the commands that read one. A fact entered the key only when a line at `3f3e9af5` anchors it.
 A fact whose force comes from documented Claude Code behavior entered when its criteria state that
 behavior. A fact with no line in the snapshot stayed out: a measurement, a `.claude/` file,
 `plugins/intake-toolkit/`, or git history alone. The ticket's off-by-one `run.sh:475` (the function

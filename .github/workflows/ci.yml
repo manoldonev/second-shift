@@ -135,8 +135,8 @@ jobs:
           fi
 
   # The release PR skips the selftest sweep when its diff is derive-release.sh output only (the
-  # version fields and release stamps, CHANGELOG.md, the pin example in docs/onboarding.md): that code is main's, and
-  # main's push run sweeps it. A hand edit to any other file on release/next runs the sweep.
+  # version fields and release stamps, CHANGELOG.md, the pin example in docs/onboarding.md, the deleted records in
+  # docs/plans/): that code is main's, and main's push run sweeps it. A hand edit to any other file on release/next runs the sweep.
   # Head repo checked as in pr-gates: a fork naming its branch release/next always gets the sweep.
   release-scope:
     if: >-
@@ -159,8 +159,11 @@ jobs:
           compare="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD_SHA")"
           base="$(jq -r '.merge_base_commit.sha' <<<"$compare")"
           echo "base=$base" >> "$GITHUB_OUTPUT"
-          other="$(jq -r '.files[].filename' <<<"$compare" | grep -vxE 'CHANGELOG\.md|docs/onboarding\.md|\.claude-plugin/marketplace\.json|plugins/[^/]+/\.claude-plugin/(plugin\.json|release)' || true)"
-          if [[ -n "$other" ]]; then
+          other="$(jq -r '.files[] | select((.status == "removed" and (.filename | test("^docs/plans/[^/]+-(decisions|plan)\\.md$"))) | not) | .filename' <<<"$compare" | grep -vxE 'CHANGELOG\.md|docs/onboarding\.md|\.claude-plugin/marketplace\.json|plugins/[^/]+/\.claude-plugin/(plugin\.json|release)' || true)"
+          if (( $(jq '.files | length' <<<"$compare") >= 300 )); then
+            echo "the compare call returns at most 300 files, so this list may be cut short and the sweep runs"
+            echo "sweep=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$other" ]]; then
             echo "release/next changes files beyond the derivation, so the sweep runs:"
             echo "$other"
             echo "sweep=true" >> "$GITHUB_OUTPUT"
