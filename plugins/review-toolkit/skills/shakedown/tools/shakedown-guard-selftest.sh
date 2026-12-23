@@ -389,6 +389,15 @@ for m in stop yes; do
   want allow "$m: another skill" "$(tool Skill '{"skill":"run"}')"
 done
 
+echo "== the code reader: three read tools, and the operator is asked before it starts =="
+READER="$PLUGIN/agents/shakedown-code-reader.md"
+field() { awk -v k="$1:" '/^---/ { if (++f == 2) exit } $1 == k { sub(/^[^:]+: */, ""); print }' "$READER"; } # field <key>: its value in the agent's frontmatter
+want "Glob Grep Read." "the tools of the code reader" "$(field tools | tr -d ' ' | tr ',' '\n' | sort | paste -sd ' ' -)."
+want "shakedown-code-reader." "the name of the code reader" "$(field name)."
+SID=reader; fresh
+want ask "the code reader before any yes" "$(tool Agent '{"subagent_type":"review-toolkit:shakedown-code-reader","prompt":"p","description":"d"}')" 'subagent'
+SID=s-1
+
 echo "== an answer that the hook cannot read: it asks about each change, and a wipe stays blocked =="
 ask_start >/dev/null; answer '"User has answered your questions"' >/dev/null
 sh_want ask "$START" 'could not read the answer'

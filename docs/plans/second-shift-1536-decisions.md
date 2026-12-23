@@ -42,6 +42,7 @@ Provenance legend: `user-answered` = the operator chose. `user-delegated` = the 
 | D-26 | What the guard does with the new steps | It lets the saved diff, a search in it and the end command through before the yes. It asks before the agent. The probe feeds the hook input of each call to `shakedown-guard.sh` of origin/main. run: `bash probe.sh` → no output for `gh pr diff <url> > <scratch>/pr.diff`, for `git diff <a>...<b>` and for `curl -s <url>` with the same redirect, `ask` for the `Agent` call with `review-toolkit:shakedown-code-reader` | codebase-derived | fact |
 | D-27 | Whether the repo's checks accept such an agent | Yes. A scratch copy got a stub of the agent and one mention in the skill. run: `bash scripts/check-dispatchers-and-readers.sh` → "25 agents and 51 config keys checked", ok. run: `bash scripts/check-frontmatter.sh` → "48 files ok". run: `bash plugins/review-toolkit/scripts/check-reviewer-references.sh` → rc 0, with a `baseline-non-adoption:` comment in the file | codebase-derived | fact |
 | D-28 | Whether the fields of a plugin agent work | `tools`, `model: inherit` and `maxTurns` do. `permissionMode` is ignored for a plugin. run: `curl -s https://code.claude.com/docs/en/sub-agents.md \| grep 'maxTurns'` → an agent at its limit returns its output marked as partial | codebase-derived | fact |
+| D-29 | When the agent must start to write its map | By turn 40 of its 60. What it did not reach goes under `Not read:`. Added in build: `check-emit-deadline.sh` refuses an agent with more than 15 turns and no deadline, so this row adds that limit. | user-delegated | intent |
 
 Options weighed:
 
@@ -69,6 +70,7 @@ Options weighed:
 - D-22: (a) cases in the present suite — no new file; (b) a new suite — more to run. The agent chose (a) because the suite already feeds calls to the hooks.
 - D-23: (a) four files — the smallest set that stays true; (b) also `docs/privacy.md` — its sentence that the hooks ask before a subagent starts stays true. The agent chose (a) because nothing in (b) becomes false.
 - D-24: (a) `feat` — a minor release; (b) `fix` — hides a new behavior as a patch. The agent chose (a) because the operator sees new stops and a new question.
+- D-29: (a) turn 40 — a very large PR gets less reading, and the session reads the rest; (b) turn 50 — more reading, and less room for the map; (c) No new mechanism: only `maxTurns: 60` at `plugins/review-toolkit/agents/shakedown-code-reader.md:6` — the repo's check fails, and the agent can stop with no map. The build chose (a) because the other agents with a high limit also write after two thirds of their turns.
 
 ## Open Regions
 
