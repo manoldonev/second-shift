@@ -8,6 +8,8 @@ The record exempts each acceptance criterion from a test, because only instructi
 - [ ] 1.2 Use the file on disk when a merged PR changed it (plugins/review-toolkit/skills/pr-preflight/SKILL.md)
 - [ ] 1.3 Pick the checkout that contains the merge commit first (plugins/review-toolkit/skills/pr-preflight/SKILL.md)
 - [ ] 1.4 Add the pass, the stop and the later commits to step 4, and adapt the served-code check and the stub question (plugins/review-toolkit/skills/pr-preflight/SKILL.md)
+- [ ] 1.5 Make the served-code check tell the tested commit apart from older code (plugins/review-toolkit/skills/pr-preflight/SKILL.md)
+- [ ] 1.6 Name the merged-PR exception in the consumer documentation (docs/extension-points.md)
 
 ## 2. The run and its report
 
