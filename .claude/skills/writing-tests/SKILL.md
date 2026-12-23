@@ -46,5 +46,6 @@ belongs on the shim.
 
 Full contract: [`docs/testing.md`](../../../docs/testing.md).
 
-**A behavior change to `run.sh` lands with a `run*-selftest.sh` case that fails without it.** A contract nothing
-composes against is one the next run walks straight through.
+**A change to `run.sh` that a user or a run would notice lands with a `run*-selftest.sh` case that fails without
+it.** A contract nothing composes against is one the next run walks straight through. Wording and small helper
+changes need no test, in `run.sh` or anywhere else. `CLAUDE.md` lists what counts as noticed.
