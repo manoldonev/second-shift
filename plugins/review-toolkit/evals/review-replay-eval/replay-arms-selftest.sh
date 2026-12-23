@@ -152,6 +152,8 @@ gi "$K" commit -q -am old && old="$(git -C "$K" rev-parse HEAD)"
 swap "$DP/skills/run/run.sh" 's|^blind_collect() {|blind_gather() {|' && gi "$K" commit -q -am unreadable && unreadable="$(git -C "$K" rev-parse HEAD)"
 gi "$K" rm -q "$KR/lane-review.sh" && gi "$K" commit -q -m none && none="$(git -C "$K" rev-parse HEAD)"
 gi "$K" checkout -q -f -B main "$today"
+swap "$DP/skills/review/SKILL.md" '/END verdict-style -->$/d' && gi "$K" commit -q -am unclosed && unclosed="$(git -C "$K" rev-parse HEAD)"
+gi "$K" checkout -q -f -B main "$today"
 PY=(python3 -I "$KR/replay.py")
 check "the older commit differs in lane-review.sh, run.sh, a prompt and the tools" '[ "$(git -C "$K" diff --name-only "$today" "$old" | wc -l | tr -d " ")" -eq 5 ]'
 check "a sha with no lane-review.sh is refused" 'refused "that commit has no plugins/review-toolkit/evals/review-replay-eval/lane-review.sh" "$T/no-at" --arms lane --lane-at "$none"'
@@ -167,6 +169,9 @@ check "its review session is pointed at that commit's tools, and a read of them 
 check "installs and siblings are served as without it" \
   '[ -f "$T/at/runs/discount-lane-1/checkout/node_modules/leftpad/index.js" ] && [ -d "$T/at/runs/discount-lane-1/siblings/acme/web.git" ]'
 check "the batch file's run_sh is that sha, not the checkout's" '[ "$(jq -r .run_sh "$T"/at/batch-*.json)" = "$old" ]'
+runs "$T/unclosed" --only discount --arms lane --lane-at "$unclosed" > "$T/unclosed.log" 2>&1
+check "a lane whose review skill has an unreadable text block stops before its review session" \
+  'grep -q "^miss: env-shared-text — .*verdict-style" "$(find "$T/unclosed/runs" -name lane.status)" && [ -z "$(find "$T/unclosed/runs" -name review-1.json)" ]'
 check "the worktree is gone after the batch" '[ "$(git -C "$K" worktree list | wc -l | tr -d " ")" -eq 1 ]'
 
 if [ "$FAIL" -ne 0 ]; then

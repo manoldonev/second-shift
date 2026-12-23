@@ -89,6 +89,25 @@ else
   out | sed 's/^/      /' >&2
 fi
 
+# ---- (a3) the real groups: run.sh holds no copy, and a remaining copy is still compared ---
+# A copy of the real tree, so the edit below touches nothing. run.sh takes its text from the skills
+# beside it, so a marker there is a second copy inside one plugin.
+d=$(tree a3)
+(cd "$ROOT" && git ls-files -z -co --exclude-standard -- plugins scripts .github .claude) | (cd "$ROOT" && xargs -0 tar -cf "$TMP/a3.tar" --) && tar -xf "$TMP/a3.tar" -C "$d"
+rc=$(run "$d")
+if [[ "$rc" -eq 0 ]] && grep -q 'PASS: verdict-style .*review-lead/SKILL.md' "$TMP/out" && ! grep -q 'skills/run/run\.sh' "$TMP/out"; then
+  ok "(a3) a copy of the real tree is green, and run.sh is no site of any group"
+else
+  bad "(a3) the copy of the real tree is red, or run.sh is a site (rc=$rc)"
+  grep 'FAIL\|skills/run/run\.sh' "$TMP/out" | sed 's/^/      /' >&2
+fi
+f="$d/plugins/review-toolkit/skills/review-lead/SKILL.md"
+awk -v b="$B verdict-style" 'index($0, b) { on = 1 } on && sub(/Use short sentences/, "Use brief sentences") { on = 0 } { print }' "$f" > "$TMP/a3.md" && cp "$TMP/a3.md" "$f"
+rc=$(run "$d")
+[[ "$rc" -eq 1 ]] && grep -q 'FAIL: verdict-style .*DRIFTED' "$TMP/out" \
+  && ok "(a3) one changed word in a remaining copy of verdict-style goes RED and names the group" \
+  || { bad "(a3) a changed word in verdict-style was not caught (rc=$rc)"; grep FAIL "$TMP/out" >&2; }
+
 # ---- (b) a two-site verbatim group passes ----------------------------------------------
 d=$(tree b)
 sh_block "$d/a.sh" demo "" "VALUE='x|y'"
