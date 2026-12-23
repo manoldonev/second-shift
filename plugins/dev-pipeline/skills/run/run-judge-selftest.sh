@@ -246,8 +246,8 @@ for c in unset false; do
   j_test src/h.vtest.ts "LOADFAIL${TAB}echo \"vitest [\${CI-unset}]\" >> '$d/seen'; ! $FIXED" "T${TAB}-${TAB}one${TAB}$FIXED"
   j_plan "- [ ] 1.1 the snapshot (src/snap.check.sh, src/h.vtest.ts::one) [$A-1]"
   printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
-  if [ "$c" = unset ]; then unset CI; run_case "$d"; else CI=false run_case "$d"; fi
-  expect approved "(ci-$c) a test that writes the change's snapshot outside CI mode"
+  if [ "$c" = unset ]; then unset CI; run_case "$d" --max-rounds 1; else CI=false run_case "$d" --max-rounds 1; fi
+  expect rounds-spent "(ci-$c) a test that writes the change's snapshot outside CI mode is approved, and the red CI holds the approve"
   [ "$(grep -c '^exit \[1\]$' "$d/seen")" = 1 ] && [ "$(grep -c '^vitest \[1\]$' "$d/seen")" = 2 ] && [ "$(grep -cE '^(exit|vitest) ' "$d/seen")" = 3 ] \
     && ok "(ci-$c) every call of both legs sees CI=1" || bad "(ci-$c) seen: $(tr '\n' '|' < "$d/seen")"
   grep -q '^check ' "$d/seen" && ! grep -q '^check \[1\]$' "$d/seen" \

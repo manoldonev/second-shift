@@ -53,7 +53,7 @@ review_blocks_at() { # review_blocks_at <prompt>: the nine blocks of every revie
   at "$1" deleted-path-hits      "Under 'Deleted or renamed paths" "## The build's account"
   at "$1" verdict-grammar        'Your `reviewed-by:` line is' "Knowledge-base contributions: when"
   at "$1" kb-contributions       "Added to verdict-grammar." "Write the verdict for the human"
-  at "$1" verdict-style          "Added to kb-contributions." "## Scheduler input"
+  at "$1" verdict-style          "Added to kb-contributions." "## CI on the PR"
 }
 
 # ---- two rounds: the edited text of each block is what the sessions get ----
