@@ -142,10 +142,10 @@ wf="$T/home/.claude/projects/-co/$sid/subagents/workflows/wf_1"
 mkdir -p "$wf"
 jq -cn --arg f "$(cd "$E" && pwd -P)/data/golden/sentry.json" \
   '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", name: "Read", input: {file_path: $f}}]}}' > "$wf/agent-a1.jsonl"
+voided() { awk -F' [|] ' -v a="agent=$1" '$2 == a {for (i = 3; i <= NF; i++) if ($i ~ /^voided=/) r = substr($i, 8)} END {print r}' "$E/changelog.md"; }
 bench --rescore "$T/judged.json"
 grep -qF "voided: x-1 run 1: voided-blindness ['agent-a1.jsonl: Read " "$T/bench.log" \
-  && grep 'agent=review-lead-standalone' "$E/changelog.md" | tail -n 1 | grep -qF '| voided=1 |' \
-  && grep 'agent=plain' "$E/changelog.md" | tail -n 1 | grep -qF '| voided=0 |' \
+  && [ "$(voided review-lead-standalone) $(voided plain)" = '1 0' ] \
   && ok "a read of the answer key by a Workflow's agent voids that run and names its transcript" || bad "workflow agent: $(tail -n 4 "$T/bench.log" | tr '\n' '|')"
 
 echo "== the kit's quota stop =="

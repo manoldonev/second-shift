@@ -369,7 +369,7 @@ check "run.sh still defines what the lane arm calls" '"${PY[@]}" run-functions "
 
 echo "run-functions' output file"
 check "the help and the usage text say that the argument is the file to write and run.sh the source" \
-  'COLUMNS=300 "${PY[@]}" run-functions --help | grep -qE "^ +out-file +the file to write; the source is always this checkout.s run\.sh" && "${PY[@]}" --help | grep -A1 -F "run-functions <out-file>" | grep -qF "writes the functions of this checkout'"'"'s run.sh to <out-file>"'
+  'COLUMNS=300 "${PY[@]}" run-functions --help > "$T/rf.help" && grep -qE "^ +out-file +the file to write; the source is always this checkout.s run\.sh" "$T/rf.help" && "${PY[@]}" --help > "$T/kit.help" && grep -qF "run-functions <out-file>" "$T/kit.help" && grep -q "writes the functions of this checkout.s run\.sh to <out-file>" "$T/kit.help"'
 # Without the refusal the command overwrites the file it is given, so these name only files of a throwaway repository.
 RF="$T/rf" RFK=plugins/review-toolkit/evals/review-replay-eval RFR=plugins/dev-pipeline/skills/run
 rf() { git -C "$RF" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
