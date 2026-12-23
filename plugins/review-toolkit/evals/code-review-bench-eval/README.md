@@ -45,9 +45,9 @@ drift is never read as a reviewer change. The agreement is on every row as `cali
 ## Blindness
 
 Every reviewer session runs with `WebFetch`/`WebSearch` disallowed and an allowlist with no `gh`.
-After the run the harness scans the session transcript (and its subagents') for `gh`, `git fetch`,
-`git pull`, `curl`, `wget`, web tools and this eval's data directory; one hit voids that run, which
-the row counts under `voided=`. A run that modifies the checkout is voided and the checkout reset.
+After the run the harness scans the session transcript and its subagents' at every depth, a Workflow's
+agents included, for `gh`, `git fetch`, `git pull`, `curl`, `wget`, web tools and this eval's data
+directory; one hit voids that run, which the row counts under `voided=`. A run that modifies the checkout is voided and the checkout reset.
 
 ## Arms
 
@@ -62,8 +62,8 @@ merge, without its plain review; `--installed` ignores `plugin-dir` for the whol
 measures the installed plugin — the before side of that comparison.
 
 The row of an arm with a `plain-review` header says `plain-review=off` after `src=`. A rescored row
-says what its results file recorded, or `plain-review=unrecorded` when that file has no such field. The
-rows of other arms have no such field.
+says what its results file recorded, or `src=unrecorded` and `plain-review=unrecorded` when that file has
+no such field. The rows of other arms have no `plain-review` field.
 
 The prompt may use `{rules}` (the shared
 blindness and output contract in `rules.md`), `{checkout}`, `{base}`, `{head}`, `{scratch}` and

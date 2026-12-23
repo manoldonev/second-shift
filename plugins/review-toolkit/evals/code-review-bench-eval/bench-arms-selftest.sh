@@ -113,14 +113,40 @@ bench --rescore "$T/unrecorded.json"
 [ "$(row review-lead-standalone)" = 'src=checkout plain-review=unrecorded' ] && [ "$(row plain)" = 'src=installed' ] \
   && ok "a results file with no stored form is rescored as unrecorded, for the declaring arm only" || bad "unrecorded: [$(row review-lead-standalone)] [$(row plain)]"
 
-grep -v '^plain-review:' "$HERE/arms/review-lead-standalone.md" > "$E/arms/review-lead-standalone.md"
+jq 'del(.arms[].src)' "$T/judged.json" > "$T/no-src.json"
+bench --rescore "$T/no-src.json"
+[ "$(row review-lead-standalone)" = 'src=unrecorded plain-review=off' ] && [ "$(row plain)" = 'src=unrecorded' ] \
+  && ok "a results file with no stored source is rescored as src=unrecorded, for every arm" || bad "no src: [$(row review-lead-standalone)] [$(row plain)]"
+
+grep -vE '^(plain-review|plugin-dir):' "$HERE/arms/review-lead-standalone.md" > "$E/arms/review-lead-standalone.md"
 for f in judged unjudged; do
   : > "$E/changelog.md"
   bench --rescore "$T/$f.json"
   r="$(row review-lead-standalone)"
-  [ "${r#* }" = 'plain-review=off' ] \
-    && ok "the form stored in the $f results file wins over the arm file" || bad "$f: [$r]"
+  [ "$r" = 'src=checkout plain-review=off' ] \
+    && ok "the source and the form stored in the $f results file win over the arm file" || bad "$f: [$r]"
 done
+
+# A second cache dir makes the judge run again, so the fake keeps the results file written before it.
+cp "$HERE/arms/review-lead-standalone.md" "$E/arms/"
+rm -f "$E"/results-*.json "$T/unjudged.json"
+bench --arm review-lead-standalone --installed --cache-dir "$T/cache-installed"
+bench --rescore "$T/unjudged.json"
+[ "$(row review-lead-standalone)" = 'src=installed plain-review=off' ] \
+  && ok "an --installed run stopped before the judge is rescored as src=installed, though its arm names a checkout" || bad "installed: [$(row review-lead-standalone)]"
+
+echo "== the blindness scan reads a Workflow's agents =="
+# The path and the line have the shape that review-replay-eval/fixture/fake-claude.sh writes for a Workflow's agent.
+sid="$(jq -r '.arms["review-lead-standalone"].runs[0].session' "$T/judged.json")"
+wf="$T/home/.claude/projects/-co/$sid/subagents/workflows/wf_1"
+mkdir -p "$wf"
+jq -cn --arg f "$(cd "$E" && pwd -P)/data/golden/sentry.json" \
+  '{type: "assistant", message: {role: "assistant", content: [{type: "tool_use", name: "Read", input: {file_path: $f}}]}}' > "$wf/agent-a1.jsonl"
+voided() { awk -F' [|] ' -v a="agent=$1" '$2 == a {for (i = 3; i <= NF; i++) if ($i ~ /^voided=/) r = substr($i, 8)} END {print r}' "$E/changelog.md"; }
+bench --rescore "$T/judged.json"
+grep -qF "voided: x-1 run 1: voided-blindness ['agent-a1.jsonl: Read " "$T/bench.log" \
+  && [ "$(voided review-lead-standalone) $(voided plain)" = '1 0' ] \
+  && ok "a read of the answer key by a Workflow's agent voids that run and names its transcript" || bad "workflow agent: $(tail -n 4 "$T/bench.log" | tr '\n' '|')"
 
 echo "== the kit's quota stop =="
 out="$(python3 -I - "$HERE" <<'PY'
