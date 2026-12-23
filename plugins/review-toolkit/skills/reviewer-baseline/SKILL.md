@@ -19,11 +19,13 @@ Read this first — it governs HOW you record everything below.
 
 You run without a schema. You are almost always dispatched through a **Workflow fan-out** (`code-review.mjs` for review-lead; `intake-review.mjs` for intake), and its dispatch prompt names the wire format: write your review, then end with the `REVIEW_RESULT` sentinel line and one fenced JSON block, with nothing after it. The orchestrator parses only the last such block.
 
-Map your review into the block:
+For a `code-review.mjs` dispatch, map your review into the block:
 
 - Each finding → one `findings[]` entry: `severity` (via the mapping under "Severity Levels"), the `Issue` / `Evidence` / `Recommendation` content folded into `description`, and `file` / `line` populated.
 - Sub-threshold findings → the block's top-level `suppressed[]` array (one string each).
 - Grounding citations → the finding's `file` / `line` + `description` (see "Grounding Verdicts" below).
+
+For an `intake-review.mjs` dispatch, fill the fields that its dispatch prompt names instead, and leave out findings below the confidence threshold.
 
 When the dispatch prompt names no `REVIEW_RESULT` block (a direct, human-readable review), the prose **"Standard Output Format"** further down is your whole output.
 
@@ -92,7 +94,7 @@ Append a `## Suppressed` section at the end of your output with a one-line bulle
 - file:line — Confidence: N — brief description
 ```
 
-This gives the review-lead visibility into what was filtered without cluttering main findings. When you end with a `REVIEW_RESULT` block (your normal mode — see "Output Mode"), also put these in the block's `suppressed[]` array (one string each).
+This gives the review-lead visibility into what was filtered without cluttering main findings. In a `code-review.mjs` dispatch, also put these in the `REVIEW_RESULT` block's `suppressed[]` array (one string each — see "Output Mode"). An `intake-review.mjs` dispatch writes no `## Suppressed` section.
 
 ## Standard Output Format
 
