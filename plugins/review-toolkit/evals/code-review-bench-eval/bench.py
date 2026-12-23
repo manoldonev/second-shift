@@ -143,7 +143,7 @@ def find_transcripts(session_id: str) -> list[Path]:
     out = []
     for root in Path.home().glob(".claude*/projects"):
         out += list(root.glob(f"*/{session_id}.jsonl"))
-        out += list(root.glob(f"*/{session_id}/subagents/*.jsonl"))
+        out += list(root.glob(f"*/{session_id}/subagents/**/*.jsonl"))
     return out
 
 
@@ -414,8 +414,8 @@ async def main_async(args):
                 runs.append(r)
             print(f"\n=== arm {arm_name}: rescored from {Path(args.rescore).name} ===", flush=True)
             # the prior run's source is what was measured, whatever the arm file says now
-            results_doc["arms"][arm_name] = await report_arm(cfg, args, arm_name, arm, runs, prs, cal, judge_fams, judge_sem, started, sha,
-                                                             src=prior_arm.get("src", "installed"),
+            results_doc["arms"][arm_name] = await report_arm(cfg, args, arm_name, runs, prs, cal, judge_fams, judge_sem, started, sha,
+                                                             src=prior_arm.get("src") or "unrecorded",
                                                              plain_review=prior_arm.get("plain-review") or (arm.get("plain-review") and "unrecorded"))
     for arm_name in args.arm:
         arm = parse_arm(HERE / "arms" / f"{arm_name}.md")
@@ -425,10 +425,11 @@ async def main_async(args):
         print(f"\n=== arm {arm_name}: {len(prs)} PRs x {args.runs} runs ===", flush=True)
         runs = await asyncio.gather(*(review_once(cfg, arm, pr, n, rev_sem) for pr in prs for n in range(1, args.runs + 1)))
         # the reviews are paid for before the judge runs: keep their detail even if judging aborts
-        results_doc["arms"][arm_name] = {"runs": list(runs), "unjudged": True, **plain_review_field(arm.get("plain-review"))}
+        src = "checkout" if arm.get("plugin-dir") and not cfg["installed"] else "installed"
+        results_doc["arms"][arm_name] = {"runs": list(runs), "unjudged": True, "src": src, **plain_review_field(arm.get("plain-review"))}
         write_results(results_doc, started)
-        results_doc["arms"][arm_name] = await report_arm(cfg, args, arm_name, arm, list(runs), prs, cal, judge_fams, judge_sem, started, sha,
-                                                         plain_review=arm.get("plain-review"))
+        results_doc["arms"][arm_name] = await report_arm(cfg, args, arm_name, list(runs), prs, cal, judge_fams, judge_sem, started, sha,
+                                                         src=src, plain_review=arm.get("plain-review"))
         write_results(results_doc, started)
 
     out = write_results(results_doc, started)
@@ -445,8 +446,7 @@ def plain_review_field(form) -> dict:
     return {"plain-review": form} if form else {}
 
 
-async def report_arm(cfg, args, arm_name, arm, runs, prs, cal, judge_fams, judge_sem, started, sha, src=None, plain_review=None):
-    src = src or ("checkout" if arm.get("plugin-dir") and not cfg["installed"] else "installed")
+async def report_arm(cfg, args, arm_name, runs, prs, cal, judge_fams, judge_sem, started, sha, src, plain_review=None):
     resolved = {r.get("resolved_model") for r in runs if r.get("resolved_model")}
     rev_fams = {family(m) for m in resolved}
     if rev_fams & judge_fams and not args.allow_same_family:
