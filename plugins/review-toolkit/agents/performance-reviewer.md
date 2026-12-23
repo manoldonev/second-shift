@@ -85,7 +85,7 @@ Report each measured time with its input shape and command. For a killed run, re
 
 ### A Record-Named Cost Risk
 
-When the dispatch context names a decision-record row that records a deferred, unmeasured or inherited cost, load or performance risk, that risk is required work, not context. State its worst-case bound as a finding at the severity the rules above give it, or as a Warning when none of them fits. Do not drop it because it has no failure today. A bound the trace shows is small is still stated, at the lowest severity, with the citation that bounds it, so the caller can see the named risk was checked.
+When the dispatch context names a decision-record row that records a deferred, unmeasured or inherited cost, load or performance risk, that risk is required work, not context. State its worst-case bound as a finding at the severity the rules above give it, or as a Warning when none of them fits. Do not drop it because it has no failure today. A bound the trace shows is small is still stated, at `nit` and confidence 80 or above, with the citation that bounds it, so the caller can see the named risk was checked. Start its description with the `D-n` or `OR-n` id of the risk: the caller tells it from a pre-existing `nit`, which it leaves out, by that id.
 
 ---
 
