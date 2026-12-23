@@ -96,7 +96,7 @@ git -C "$MW" init -q -b main && git -C "$MW" config user.email t@example.com && 
 printf '#!/bin/sh\necho "main copy $1"\n' > "$MW/tools/srv.sh"; chmod +x "$MW/tools/srv.sh"
 cat > "$MW/.mcp.json" <<'EOF'
 {"mcpServers":{"file-srv":{"command":"./tools/srv.sh","args":["one two"],"env":{"K":"${TOKEN:-none}"}},"both":{"type":"http","url":"https://file.invalid"},
-  "file-off":{"command":"off"},"user-off":{"command":"off"},"repo-off":{"command":"off"}}}
+  "file-off":{"command":"off"},"user-off":{"command":"off"},"repo-off":{"command":"off"},"toggled-off":{"command":"off"},"both-off":{"command":"off"}}}
 EOF
 echo '{"enabledPlugins":{"tracker@acme":true,"other@acme":true},"disabledMcpjsonServers":["repo-off"]}' > "$MW/.claude/settings.json"
 git -C "$MW" add -A && git -C "$MW" commit -qm base
@@ -106,8 +106,8 @@ printf '#!/bin/sh\necho "PR copy"\n' > "$T/mcp-wt/tools/srv.sh"
 git -C "$T/mcp-wt" add -A && git -C "$T/mcp-wt" commit -qm change; MH="$(git -C "$T/mcp-wt" rev-parse HEAD)"
 mkdir -p "$T/mcp-cfg" "$T/mcp-tmp"
 jq -n --arg m "$MW" '{mcpServers:{"user-srv":{url:"https://user.invalid"}}, projects:{($m):{
-  mcpServers:{"local-srv":{type:"http",url:"https://local.invalid",headers:{Authorization:"Bearer secret-token"},headersHelper:"./tools/srv.sh h"},"local-off":{command:"off"},both:{type:"http",url:"https://local.invalid/both"}},
-  disabledMcpServers:["local-off"], disabledMcpjsonServers:["file-off"]}}}' > "$T/mcp-cfg/.claude.json"
+  mcpServers:{"local-srv":{type:"http",url:"https://local.invalid",headers:{Authorization:"Bearer secret-token"},headersHelper:"./tools/srv.sh h"},"local-off":{command:"off"},"both-off":{command:"off"},both:{type:"http",url:"https://local.invalid/both"}},
+  disabledMcpServers:["local-off","toggled-off","both-off"], disabledMcpjsonServers:["file-off"]}}}' > "$T/mcp-cfg/.claude.json"
 echo '{"disabledMcpjsonServers":["user-off"]}' > "$T/mcp-cfg/settings.json"
 cat > "$T/claude-mcp" <<'EOF'
 #!/usr/bin/env bash
@@ -124,7 +124,7 @@ mcp_run() { # mcp_run <out> <base> <head>: the session as the skills start it, f
 mcp_run m1 main "$MH" >"$T/m1.log" 2>&1; RC=$?
 jq -e '(.mcpServers | keys) == ["both","file-srv","local-srv"] and .mcpServers.both.url == "https://local.invalid/both"
     and .mcpServers["file-srv"].env.K == "${TOKEN:-none}" and .mcpServers["local-srv"].headers.Authorization == "Bearer secret-token"' "$T/mcp.json" >/dev/null 2>&1 && [ "$RC" -eq 0 ] \
-  && ok "(p33) the session gets the main checkout's local-scope and .mcp.json servers, local winning, less each disabled one" || bad "(p33) rc=$RC $(jq -c '.mcpServers | keys' "$T/mcp.json" 2>&1)"
+  && ok "(p33) the session gets the main checkout's local-scope and .mcp.json servers, local winning, less each one disabled in either source" || bad "(p33) rc=$RC $(jq -c '.mcpServers | keys' "$T/mcp.json" 2>&1)"
 MP="$(cat "$T/mcp-path" 2>/dev/null)"
 [ "$(cat "$T/mcp-mode" 2>/dev/null)" = "-rw-------" ] && [ -n "$MP" ] && [ ! -e "$MP" ] && [ -z "$(ls -A "$T/mcp-tmp")" ] \
   && ! grep -qxF "${MP%/*}" "$T/args" && case "$MP" in "$T/m1/"*|"$T/mcp-wt/"*|"$MW/"*) false ;; *) true ;; esac \

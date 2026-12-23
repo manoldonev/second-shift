@@ -71,9 +71,8 @@ mcp_config() {
       def names($k): [.[$k] | arrays | .[]];
       def without($off): with_entries(select(.key as $n | $off | index($n) | not));
       ((($state[0].projects | objects) // {})[$main] | objects) // {} | . as $entry
-      | ($entry | servers | without($entry | names("disabledMcpServers"))) as $local
       | (if $no_project != "" then {} else $file[0] | servers | without([$entry, $s1[0], $s2[0], $s3[0]] | map(names("disabledMcpjsonServers")) | add) end) as $project
-      | {mcpServers: (($project + $local) | map_values(
+      | {mcpServers: ($project + ($entry | servers) | without($entry | names("disabledMcpServers")) | map_values(
           (if (.command | type) == "string" then .args = (["-c", "cd \"$0\" && exec \"$@\"", $main, .command] + [.args | arrays | .[]]) | .command = "sh" else . end)
           | if (.headersHelper | type) == "string" then .headersHelper = "cd " + ($main | @sh) + " && " + .headersHelper else . end))}' > "$2" ) 2>/dev/null
 }
