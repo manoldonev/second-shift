@@ -509,10 +509,18 @@ record_log() { # record_log <repo> <git log argument...>
 }
 # The record commit is the oldest one the base does not have: an earlier run of the ticket may have merged a record at this
 # path, so the branch's own can be an edit. 2 when a parent is not local (a shallow clone), 1 when the branch has none.
+# A pushed branch whose PR was merged by a merge commit or a fast-forward has its record commit in the base. It is still the
+# same run, so that commit is found by the subject the lane gives it, on the branch's own line: a branch cut after a merge
+# commit does not have it there. On a receipt run the branch is cut from the base, and what it inherits is not its own.
+RECORD_SUBJECT="docs: add the decision record"
 record_first_commit() { # record_first_commit [<repo> <rev>] — the worktree's HEAD when none is given
-  local repo="${1:-$WT}" rev="${2:-HEAD}" own
+  local repo="${1:-$WT}" rev="${2:-HEAD}" own merged
   record_log "$repo" "$rev" >/dev/null || return 2   # the range below cannot see a parent that is missing under the base
   own="$(record_log "$repo" --diff-filter=AM "origin/$BASE_NAME..$rev")" || return 2
+  if [ "${RECORD_SOURCE:-}" != receipt ] && [ -z "$(record_log "$repo" -1 --diff-filter=AM --grep="^$RECORD_SUBJECT\$" "origin/$BASE_NAME..$rev")" ]; then
+    merged="$(record_log "$repo" -1 --first-parent --no-merges --diff-filter=AM --grep="^$RECORD_SUBJECT\$" "$rev")" || return 2
+    [ -z "$merged" ] || own="$merged"
+  fi
   own="$(tail -n 1 <<<"$own")"; [ -n "$own" ] || return 1
   printf '%s\n' "$own"
 }
@@ -2032,6 +2040,7 @@ rebase_onto_base() { # rebase_onto_base <base sha> <why>: a rebase git completes
   [ -z "$dirty" ] || terminal staleness-expired "$why — not rebased: $WT carries uncommitted work"
   old="$(git -C "$WT" rev-parse HEAD 2>/dev/null)" || terminal env-worktree "cannot read HEAD in $WT"
   old_blob="$(git -C "$WT" rev-parse -q --verify "$FIRST:$RECORD_REL" 2>/dev/null)" || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL"
+  if base_took_record "$onto"; then merge_base_in "$onto" "$why" "$old"; return 0; fi
   if ! git -C "$WT" rebase -q "$onto" >/dev/null 2>&1; then
     conflicts="$(git -C "$WT" -c core.quotePath=false diff --name-only --diff-filter=U 2>/dev/null | head -n 3 | tr '\n' ' ')"
     git -C "$WT" rebase --abort >/dev/null 2>&1 || terminal env-worktree "the rebase onto $onto stopped and could not be aborted — run 'git rebase --abort' in $WT"
@@ -2050,6 +2059,28 @@ rebase_onto_base() { # rebase_onto_base <base sha> <why>: a rebase git completes
   say "staleness: $why — rebased cleanly onto $onto and pushed; record baseline $FIRST -> $new_first"
   baseline_follows "$FIRST" "$new_first"
   FIRST="$new_first"; BASE_START="$onto"
+}
+base_took_record() { # base_took_record <base sha>: this branch's PR was merged, so the base has its record commit, or a squash of a record it committed
+  local blob
+  [ -n "$(git -C "$WT" rev-list -n 1 "$FIRST" --not "$1" 2>/dev/null)" ] || return 0
+  blob="$(git -C "$WT" rev-parse -q --verify "$1:$RECORD_REL" 2>/dev/null)" || return 1
+  git -C "$WT" log --raw --no-abbrev --no-renames --format= "$FIRST^..HEAD" -- "$RECORD_REL" 2>/dev/null | awk -v b="$blob" '$4 == b { f = 1 } END { exit !f }'
+}
+merge_base_in() { # merge_base_in <base sha> <why> <old head>: a rebase would drop the record commit the base already took; a merge keeps it
+  if ! git -C "$WT" merge -q --no-ff -m "chore: merge $BASE_NAME into the branch" "$1" >/dev/null 2>&1; then
+    git -C "$WT" merge --abort >/dev/null 2>&1; git -C "$WT" reset -q --keep "$3" 2>/dev/null
+    terminal staleness-expired "$2 — the base already has this branch's record, and merging $1 into the branch conflicts; merge by hand, then re-launch"
+  fi
+  if ! git -C "$WT" cat-file -e "HEAD:$RECORD_REL" 2>/dev/null; then
+    git -C "$WT" reset -q --keep "$3" 2>/dev/null
+    terminal staleness-expired "$2 — not merged: the base took this branch's record and then deleted it; delete the branch $BRANCH to start a new run of the ticket"
+  fi
+  if ! git -C "$WT" push -q origin "$BRANCH" 2>/dev/null; then
+    git -C "$WT" reset -q --keep "$3" 2>/dev/null
+    terminal env-push "merged $1 into $BRANCH but could not push it (origin/$BRANCH may have moved since $3); $WT is back at $3"
+  fi
+  say "staleness: $2 — the base already has this branch's record, so $1 is merged into the branch and pushed; record baseline still $FIRST"
+  BASE_START="$1"
 }
 baseline_follows() { # baseline_follows <old> <new>: the open PR's 'Record baseline:' line naming <old> is rewritten to <new>; no PR yet, nothing to follow
   local pr="$PR" repo body f="$STATE/pr-body-rebased.md" rc
@@ -2527,7 +2558,7 @@ if [ -z "$FIRST" ] || ! git -C "$WT" cat-file -e "HEAD:$RECORD_REL" 2>/dev/null;
   if [ -z "$FIRST" ] && git -C "$WT" cat-file -e "$BASE_START:$PLAN_REL" 2>/dev/null && git -C "$WT" cat-file -e "HEAD:$PLAN_REL" 2>/dev/null; then
     old_plan="$PLAN_REL"; git -C "$WT" rm -q -- "$old_plan" || terminal env-record-commit "could not remove the earlier run's plan at $old_plan"
   fi
-  git -C "$WT" commit -q -m "docs: add the decision record" -- "$RECORD_REL" ${old_plan:+"$old_plan"} || terminal env-record-commit "could not commit the record"
+  git -C "$WT" commit -q -m "$RECORD_SUBJECT" -- "$RECORD_REL" ${old_plan:+"$old_plan"} || terminal env-record-commit "could not commit the record"
   git -C "$WT" push -q -u origin "$BRANCH" || terminal env-push "could not push $BRANCH"
   FIRST="$(record_first_commit)"
 fi

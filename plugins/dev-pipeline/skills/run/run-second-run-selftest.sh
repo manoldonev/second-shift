@@ -104,6 +104,66 @@ sed "s/^$NEW_ROW/${NEW_ROW% b |} from the new intake |/" "$d/main/.claude/pipeli
 requeue 'build-pr\nreview-needs-work\n'; run_case "$d" --max-rounds 1; expect rounds-spent "(sr-edited) a new receipt is accepted"
 requeue 'build-pr\nreview-approve\n'; run_case "$d"; expect approved "(sr-edited) a new launch from the same new receipt is accepted"
 
+# the earlier PR is merged, and its branch is still on origin: the same run, whatever the merge style
+keep_branch() { # keep_branch <case> <how main takes the branch>: an earlier run, its merge, and a new receipt on disk that must not be read
+  fixture "$1"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "($1) the earlier run"
+  [ "$CASE_ON" -eq 1 ] || return 0
+  local first; first="$(branch_first)"; echo "$first" > "$d/first"
+  git -C "$d/main" fetch -q origin
+  case "$2" in
+    squash) git -C "$d/main" merge -q --squash origin/second-shift/42 >/dev/null; git -C "$d/main" commit -qm "feat: the earlier run" ;;
+    *)      git -C "$d/main" merge -q "$2" -m "Merge the earlier run" origin/second-shift/42 ;;
+  esac
+  git -C "$d/main" push -q origin main 2>/dev/null
+  git -C "$d/main" worktree remove --force "$d/wt/42" 2>/dev/null; git -C "$d/main" branch -q -D second-shift/42
+  sed "s/^$NEW_ROW/${NEW_ROW% b |} from the new intake |/" "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/new" && mv "$d/new" "$d/main/.claude/pipeline-state/42-ledger.md"
+  reopen
+}
+reopen() { rm -f "$FAKE_GH/calls" "$FAKE_GH/issue-comments"; : > "$FAKE_GH/prs"; echo '[]' > "$FAKE_GH/comments.json"; printf 'ready-for-dev\nopus\n' > "$FAKE_GH/labels"; }
+same_run() { # same_run <case>: the branch's record is what the run reads, at the commit the earlier run made
+  [ "$CASE_ON" -eq 1 ] || return 0
+  grep -q 'record: already committed' <<<"$OUT" && grep -q "record baseline: $(cat "$d/first")" <<<"$OUT" \
+    && grep -qF "$NEW_ROW" "$FAKE_GH/prompt-1.txt" && ! grep -qF 'from the new intake' "$FAKE_GH/prompt-1.txt" \
+    && ok "($1) the record and its baseline are the branch's" || bad "($1) want $(cat "$d/first"): $(grep -E 'record|terminal' <<<"$OUT" | tr '\n' '|')"
+}
+for style in squash --no-ff --ff-only; do
+  c="sr-branch-${style#--}"
+  keep_branch "$c" "$style"
+  # the first launch's build edits the record on top of the merged commits, and that edit is not the record commit
+  printf 'build-pr-add-row\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 1
+  expect rounds-spent "($c) the merged branch is still on origin"; same_run "$c"
+  rm -f "$FAKE_GH/calls"; printf 'build-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --resume
+  expect approved "($c) a resume on that branch"; same_run "$c, resumed"
+done
+# the base cannot be merged into that branch: the run stops, and the branch on origin is as it was
+stopped_unmoved() { # stopped_unmoved <case> <what the terminal names>
+  expect staleness-expired "($1)"; [ "$CASE_ON" -eq 1 ] || return 0
+  [ "$(git -C "$d/origin.git" rev-parse second-shift/42)" = "$(cat "$d/tip")" ] && [ "$(git -C "$d/wt/42" rev-parse HEAD)" = "$(cat "$d/tip")" ] \
+    && [ -z "$(git -C "$d/wt/42" status --porcelain)" ] && [ ! -e "$FAKE_GH/calls" ] && grep -q "terminal: staleness-expired — .*$2" <<<"$OUT" \
+    && ok "($1) nothing is spawned and the branch is unmoved" || bad "($1) $(grep terminal <<<"$OUT" | tr '\n' '|')"
+}
+keep_branch sr-branch-conflict squash
+if [ "$CASE_ON" -eq 1 ]; then
+  git -C "$d/origin.git" rev-parse second-shift/42 > "$d/tip"
+  echo other > "$d/main/work.txt"; git -C "$d/main" commit -qam "base: work.txt"; git -C "$d/main" push -q origin main 2>/dev/null
+fi
+printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; stopped_unmoved sr-branch-conflict 'conflicts; merge by hand'
+keep_branch sr-branch-cleared --no-ff
+if [ "$CASE_ON" -eq 1 ]; then
+  git -C "$d/origin.git" rev-parse second-shift/42 > "$d/tip"
+  git -C "$d/main" rm -q "$REC"; echo other > "$d/main/work.txt"; git -C "$d/main" commit -qam "release: v1.0.0"; git -C "$d/main" push -q origin main 2>/dev/null
+fi
+printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; stopped_unmoved sr-branch-cleared 'delete the branch second-shift/42'
+# the earlier branch is gone and its commits are in the base: a fresh branch inherits them, and none is its own
+for style in --no-ff --ff-only; do
+  c="sr-gone-${style#--}"
+  keep_branch "$c" "$style"; [ "$CASE_ON" -eq 0 ] || git -C "$d/main" push -q origin --delete second-shift/42 2>/dev/null
+  printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+  expect approved "($c) the merged branch was deleted"
+  [ "$CASE_ON" -eq 0 ] || { grep -q "record baseline: $(branch_first)" <<<"$OUT" && grep -qF 'from the new intake' "$FAKE_GH/prompt-1.txt"; } \
+    && ok "($c) the build is handed the new receipt" || bad "($c) $(grep -E 'record|terminal' <<<"$OUT" | tr '\n' '|')"
+done
+
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
 exit $?

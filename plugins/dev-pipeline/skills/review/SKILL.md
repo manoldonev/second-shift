@@ -126,7 +126,11 @@ review.
 
    The first commit is the oldest commit of the branch that adds or edits the record and that the
    base does not have: `FIRST=$(git --no-replace-objects log --format=%H --diff-filter=AM origin/<base>..HEAD -- <record> | tail -n 1)`.
-   An earlier run of the ticket can have merged a record at the same path, and that one is not this PR's. Read
+   An earlier run of the ticket can have merged a record at the same path, and that one is not this PR's.
+   A branch can also go on after its own earlier PR was merged. Then the range holds no commit with the subject
+   `docs: add the decision record`, and the first commit is the one that
+   `git --no-replace-objects log -1 --first-parent --no-merges --format=%H --diff-filter=AM --grep='^docs: add the decision record$' HEAD -- <record>`
+   prints. When it prints nothing, keep the commit from the range. Read
    `git --no-replace-objects show $FIRST:<record>`. It shows what was decided before the build started. Then read the
    file at the head. Write `git --no-replace-objects` in every command that reads `FIRST`, as
    the commands below do. A replace ref in the checkout changes what a commit's sha returns, and

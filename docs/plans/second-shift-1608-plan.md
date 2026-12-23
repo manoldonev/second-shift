@@ -13,6 +13,8 @@
 - [ ] 2.2 Cases: a receipt equal to the record on the base is refused before the claim, and so is the receipt of an earlier run whose build edited the merged record (plugins/dev-pipeline/skills/run/run-second-run-selftest.sh) [AC-9]
 - [ ] 2.3 The record commit is looked up in the branch's own range, the base is resolved first, the record commit removes an inherited plan, and an unchanged receipt is refused (plugins/dev-pipeline/skills/run/run.sh)
 - [ ] 2.4 The review skill computes the first commit over the same range (plugins/dev-pipeline/skills/review/SKILL.md)
+- [ ] 2.5 Cases: the branch of the merged earlier PR is still on origin, for a squash, a merge commit and a fast-forward, with a resume; the base cannot be merged into it; the branch was deleted (plugins/dev-pipeline/skills/run/run-second-run-selftest.sh) [AC-8]
+- [ ] 2.6 The record commit of a merged branch is found by its subject, and the base is merged in when it already has the record (plugins/dev-pipeline/skills/run/run.sh)
 
 ## 3. Comments and documentation
 
