@@ -185,9 +185,15 @@ terminal() { # terminal <slug> <detail> — the run block on the PR whenever one
 # Created once $STATE exists; at every exit, the traps' included, it is archived to $STATE/scratch.tar and then
 # removed, so /tmp is left clean and a blocked run's probes survive as evidence. A failed archive keeps the dir.
 SCRATCH=""; PLAIN_ROOT=""
+blind_stop() { # each blind session's subshell stops its own session; above scratch_close, which terminal can call before the library is read
+  local p
+  for p in "${PLAIN_PID:-}" "${PASS1_PID:-}"; do [ -z "$p" ] || kill -TERM "$p" 2>/dev/null; done
+  for p in "${PLAIN_PID:-}" "${PASS1_PID:-}"; do [ -z "$p" ] || wait "$p" 2>/dev/null; done
+  PLAIN_PID=""; PASS1_PID=""
+}
 scratch_close() {
   # the plain review's trees are exports of a pushed head, and its drafts are copied into $STATE as they are read
-  if [ -n "${PLAIN_PID:-}" ]; then pkill -TERM -P "$PLAIN_PID" 2>/dev/null; kill -TERM "$PLAIN_PID" 2>/dev/null; PLAIN_PID=""; fi
+  blind_stop
   [ -z "$PLAIN_ROOT" ] || { rm -rf -- "$PLAIN_ROOT"; PLAIN_ROOT=""; }
   [ -n "$SCRATCH" ] && [ -d "$SCRATCH" ] || return 0
   local d="$SCRATCH" err; SCRATCH=""
@@ -339,28 +345,25 @@ command -v perl >/dev/null 2>&1 || terminal env-perl "the lanes need perl for se
 
 # ============================ library ============================
 # -- processes --
+PLAIN_PID=""; PASS1_PID=""   # each blind session's background subshell while it runs; only that subshell knows its session's pid
 # shellcheck disable=SC2329  # invoked from the traps
-CHILD_GROUP=0   # 1 while $CHILD leads its own process group (the watch call): reaped as a group, so no descendant survives
-PLAIN_PID=""; PASS1_PID=""   # each blind session's background subshell while it runs; its session is that subshell's direct child
 reap() {
-  local p; for p in "$PLAIN_PID" "$PASS1_PID"; do [ -n "$p" ] || continue; pkill -TERM -P "$p" 2>/dev/null; kill -TERM "$p" 2>/dev/null; done
+  blind_stop
   [ -n "$CHILD" ] || return 0
-  if [ "$CHILD_GROUP" -eq 1 ]; then kill -TERM -- "-$CHILD" 2>/dev/null; sleep 0.2; kill -KILL -- "-$CHILD" 2>/dev/null; fi
-  pkill -TERM -P "$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null
+  # a session runs its commands in process groups of their own and ends them itself on TERM: group_stop's wait is its time to do so.
+  # a child that has not reached its setsid leads no group yet, so it gets the TERM itself
+  kill -0 -- "-$CHILD" 2>/dev/null || kill -TERM "$CHILD" 2>/dev/null
+  group_stop "$CHILD"; CHILD=""
 }
 trap 'reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "hung up; claim left in place"; exit 129' HUP
 trap 'reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "interrupted; claim left in place"; exit 130' INT
 trap 'reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "terminated; claim left in place"; exit 143' TERM
-bounded() { # bounded <secs> <logfile> <cmd...> — a bash watchdog (macOS ships no `timeout`); TERM, then KILL after 10s: the cap is a bound
+bounded() { # bounded <secs> <logfile> <cmd...> — a bash watchdog (macOS ships no `timeout`) over a command that leads its own process group; TERM, then KILL after 10s: the cap is a bound
   local secs="$1" log="$2"; shift 2
-  ( cd "${BOUNDED_CWD:-$WT}" && exec "$@" ) > "$log" 2>"$log.err" < "${BOUNDED_STDIN:-/dev/null}" & CHILD=$!; CHILD_GROUP=0
+  ( cd "${BOUNDED_CWD:-$WT}" && exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- "$@" ) > "$log" 2>"$log.err" < "${BOUNDED_STDIN:-/dev/null}" & CHILD=$!
   local t=0   # fifths of a second waited, counted rather than read from $SECONDS: a laptop's sleep must not use up a session's bound
   while kill -0 "$CHILD" 2>/dev/null; do
-    if [ "$t" -ge $((secs * 5)) ]; then
-      reap; local k=0; while kill -0 "$CHILD" 2>/dev/null && [ "$k" -lt 10 ]; do sleep 1; k=$((k+1)); done
-      kill -0 "$CHILD" 2>/dev/null && { pkill -KILL -P "$CHILD" 2>/dev/null; kill -KILL "$CHILD" 2>/dev/null; }
-      wait "$CHILD" 2>/dev/null; CHILD=""; return 124
-    fi
+    if [ "$t" -ge $((secs * 5)) ]; then reap; return 124; fi
     if [ "$t" -lt 25 ]; then sleep 0.2; t=$((t+1)); else sleep 1; t=$((t+5)); fi
   done
   wait "$CHILD"; local rc=$?; CHILD=""; return $rc
@@ -768,20 +771,20 @@ FWC_TIMEOUT_DEFAULT=600
 FWC_GRACE=10
 FWC_TIMED_OUT=0
 bounded_group() { # bounded_group <secs> <out> <command> [keep] — the command in $WT, scrubbed, as the leader of its own session, so
-  # the bound reaches every descendant (bounded() reaps one level down): TERM the group, KILL it after FWC_GRACE. What is left
+  # the bound reaches every descendant: TERM the group, KILL it after FWC_GRACE. What is left
   # of the group after a clean exit is killed too, so nothing it backgrounded writes on the red tree during the restore; `keep`
   # leaves it running, as a lane may start a service a later lane uses.
   # Deadlines are wall-clock ($SECONDS), not counted polls: on a loaded machine a poll takes longer than its sleep
   local secs="$1" out="$2" end rc
   FWC_TIMED_OUT=0
-  ( cd "$WT" && exec env "${SCRUB_ENV[@]}" perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- bash -c "$3" ) > "$out" 2>&1 < /dev/null & CHILD=$!; CHILD_GROUP=1
+  ( cd "$WT" && exec env "${SCRUB_ENV[@]}" perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- bash -c "$3" ) > "$out" 2>&1 < /dev/null & CHILD=$!
   end=$((SECONDS + secs)); while kill -0 "$CHILD" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
   if kill -0 "$CHILD" 2>/dev/null; then
     FWC_TIMED_OUT=1; kill -TERM -- "-$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null   # the leader too, as the watch call: a setsid that failed leaves no group
     end=$((SECONDS + FWC_GRACE)); while { kill -0 -- "-$CHILD" || kill -0 "$CHILD"; } 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
-    kill -KILL -- "-$CHILD" 2>/dev/null; kill -KILL "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""; CHILD_GROUP=0; return 1
+    kill -KILL -- "-$CHILD" 2>/dev/null; kill -KILL "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""; return 1
   fi
-  wait "$CHILD"; rc=$?; [ "${4:-}" = keep ] || kill -KILL -- "-$CHILD" 2>/dev/null; CHILD=""; CHILD_GROUP=0; return "$rc"
+  wait "$CHILD"; rc=$?; [ "${4:-}" = keep ] || kill -KILL -- "-$CHILD" 2>/dev/null; CHILD=""; return "$rc"
 }
 RED_TREE_MARK="$LOG_DIR/run-$ISSUE/red-tree"
 HANDOFF_MARK="$LOG_DIR/run-$ISSUE/handoff"   # 'run=<id> worktree=<path>'; it holds by existing, whatever it contains. Never read or written on github
@@ -1849,8 +1852,9 @@ blind_start() { # blind_start <plain|pass1> <attempt> <prompt file>: the session
   while IFS= read -r a; do args+=("$a"); done < "$STATE/$k-$2.args"
   say "session: $k $2 $sid ~/.claude*/projects/*/$sid.jsonl"
   date +%s > "$STATE/$k-$2.start"
-  # the subshell's own bound reaps its own session, never its sibling's
-  ( PLAIN_PID=""; PASS1_PID=""; BOUNDED_CWD="$r/tree"; BOUNDED_STDIN="$STATE/$k-$2.prompt"
+  # the subshell stops its own session, never its sibling's, at its bound and on a signal. HUP too: a closed terminal, or a
+  # HUP to a detached run's group, reaches the subshell directly
+  ( PLAIN_PID=""; PASS1_PID=""; trap 'reap; exit 143' TERM INT HUP; BOUNDED_CWD="$r/tree"; BOUNDED_STDIN="$STATE/$k-$2.prompt"
     bounded "$REVIEW_TO" "$STATE/$k-$2.json" env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"} -u SECOND_SHIFT_CONFIG "$CLAUDE" -p --session-id "$sid" \
       -n "$ISSUE-$k-$(printf '%s' "$2" | tr -c 'A-Za-z0-9-' '-')" --model "$REVIEW_MODEL" "${args[@]}"; rc=$?
     date +%s > "$STATE/$k-$2.end"; exit "$rc" ) & BLIND_PID=$!
@@ -2653,7 +2657,7 @@ new_uuid() { # an RFC 4122 v4 uuid, lowercase as transcript file names are (macO
 }
 # -- the watch call: once per launch, once the worktree is first ready; whatever it does, one
 # `watch:` line and nothing else. It runs from the main checkout in its own process group under its own watchdog —
-# bounded() would cd into the worktree and reap only one level down — with its output in its own file: never the detach
+# bounded() would cd into the worktree — with its output in its own file: never the detach
 # log, never a command substitution, which a forked descendant holding the pipe would stall. Nothing it says is read back.
 WATCH_TO=10   # one constant; a watch that misbehaves changes no outcome at any value
 WATCHED=0
@@ -2665,16 +2669,16 @@ watch_once() {
   local out="$STATE/watch.out" t=0 rc
   # the pane, tab and workspace the operator launched from are not the watch's: the adapter names its own by id
   ( cd "$MAIN_ROOT" && exec env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- \
-      "$RUN_WATCH_CMD" "$ISSUE" "$REPO_SLUG" "$RUN_DETACHED_LOG" "$WT" ) > "$out" 2>&1 < /dev/null & CHILD=$!; CHILD_GROUP=1
+      "$RUN_WATCH_CMD" "$ISSUE" "$REPO_SLUG" "$RUN_DETACHED_LOG" "$WT" ) > "$out" 2>&1 < /dev/null & CHILD=$!
   while kill -0 "$CHILD" 2>/dev/null && [ "$t" -lt $((WATCH_TO*5)) ]; do sleep 0.2; t=$((t+1)); done
   if kill -0 "$CHILD" 2>/dev/null; then # past the bound: the whole group, TERM then KILL; wait would say 143, so the timeout is recorded here
     kill -TERM -- "-$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null
     t=0; while kill -0 -- "-$CHILD" 2>/dev/null && [ "$t" -lt 10 ]; do sleep 0.2; t=$((t+1)); done
-    kill -KILL -- "-$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""; CHILD_GROUP=0
+    kill -KILL -- "-$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""
     say "watch: FAILED — $RUN_WATCH_CMD ran past its ${WATCH_TO}s bound and its process group was killed (output: $out); the run goes on unwatched"
     return 0
   fi
-  wait "$CHILD"; rc=$?; CHILD=""; CHILD_GROUP=0
+  wait "$CHILD"; rc=$?; CHILD=""
   if [ "$rc" -eq 0 ]; then say "watch: $RUN_WATCH_CMD started the watch (output: $out)"
   else say "watch: FAILED — $RUN_WATCH_CMD exited rc=$rc (output: $out); the run goes on unwatched"; fi
 }
