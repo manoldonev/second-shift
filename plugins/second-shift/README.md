@@ -12,10 +12,6 @@ The setup and health plugin for the second-shift toolkit. Install it once per ma
 2. **A fresh clone where the commands are missing.** Run `/second-shift:doctor`. It lists each plugin the lockfile pins that this machine lacks or holds at the wrong version, with the exact install or update command for each.
 3. **After a new second-shift release.** Run `/second-shift:local-dev-refresh`. It updates the marketplace catalog and every second-shift plugin on this machine, and prints each version before and after.
 
-## Installed from the plugin directory?
-
-The directory copy is the way in, not the copy a repo runs on. Each repo takes its plugins from the second-shift marketplace's `stable` tag (or a release it pins), and the directory copy updates outside that. So `/second-shift:onboard` and `/second-shift:doctor` print the install of the marketplace copy (`claude plugin marketplace add manoldonev/second-shift@stable`, then `claude plugin install second-shift@second-shift`), followed by the uninstall of the directory copy.
-
 ## What it runs and sends
 
 It runs `git`, `jq`, `gh` and the `claude plugin` commands on your machine. `gh` reads the second-shift releases on GitHub to pick a pin and, if you say yes, creates the tracker labels in your repo. Nothing is sent anywhere else. It has no hooks and no agents.

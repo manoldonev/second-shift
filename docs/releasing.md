@@ -64,8 +64,8 @@ plugin; `/dev-pipeline:run` puts it on the PR body's `built-by:` line and the ve
    assembled from `BREAKING CHANGE:`/`Changelog:` trailers ("Nothing breaks." rendered
    explicitly when there are none) plus the consumer upgrade recipe.
    `/second-shift:onboard` resolves `releases/latest` — cutting the Release IS the publish
-   step. The same job then force-moves the `stable` tag to the release commit: Anthropic's
-   plugin directory follows `stable`, so it picks up releases and never unreleased `main`.
+   step. The same job then force-moves the `stable` tag to the release commit: repos
+   that follow `stable` pick up releases and never unreleased `main`.
    Release-tag discovery in the scripts matches `v[0-9]*` only, so `stable` is never read
    as the previous release.
 

@@ -55,7 +55,7 @@ jobs:
             git fetch -q origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
           fi
 
-      # The plugin directory follows `stable`, so it ships releases and never unreleased main.
+      # Repos that follow `stable` pick up releases and never unreleased main.
       - name: move the stable tag
         run: |
           set -euo pipefail
