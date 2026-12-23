@@ -15,7 +15,7 @@ grep -qF 'write `- dropped: <file:line> <marked id> — <the finding> — <the q
   && grep -qF 'The quote is the evidence, copied exactly from the file at the reviewed head or from the command output, never paraphrased.' <<<"$pass2" \
   && grep -qF 'When the disproof is an absence, it is the command and `→ no output`' <<<"$pass2" \
   && grep -qF 'A drop with no quote does not happen, and the finding stays.' <<<"$pass2" \
-  && grep -qF 'Its `- dropped:` line quotes the installed `path:line`, or the sibling `path:line` at its sha, then that line copied exactly in backticks.' <<<"$pass2" \
+  && grep -qF 'Its `- dropped:` line quotes the installed `path:line`, or the sibling `path:line` at its branch and sha, then that line copied exactly in backticks.' <<<"$pass2" \
   && ok "(dq1) pass 2 of the review prompt asks each dropped line to quote the code line or the command output, dependency source included" \
   || bad "(dq1) pass 2 of the review prompt does not ask for the quote: $(grep -c 'dropped:' <<<"$pass2") line(s) name a dropped line"
 grep -qF '`- dropped: <file:line> <marked id> — <the finding> — <the quote>` for each pass-1 or blind finding the review disproved.' "$rp" \
