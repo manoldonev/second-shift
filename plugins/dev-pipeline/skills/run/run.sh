@@ -524,6 +524,14 @@ record_first_commit() { # record_first_commit [<repo> <rev>] — the worktree's 
   own="$(tail -n 1 <<<"$own")"; [ -n "$own" ] || return 1
   printf '%s\n' "$own"
 }
+# Where a diff of the branch's own changes starts: the record commit, or the base when a later one was merged into the branch.
+# From the record commit, such a diff would hold what other PRs changed on the base.
+own_from() {
+  local mb later
+  mb="$(git -C "$WT" merge-base "origin/$BASE_NAME" HEAD 2>/dev/null)" || return 1
+  later="$(git -C "$WT" rev-list -n 1 "$mb" --not "$FIRST" 2>/dev/null)" || return 1
+  if [ -n "$later" ]; then echo "$mb"; else echo "$FIRST"; fi
+}
 shallow_history() { echo "a parent of a commit on $BRANCH is not in $MAIN_ROOT (a shallow clone), so the record commit cannot be found in the history as pushed — run 'git -C $MAIN_ROOT fetch --unshallow origin', then re-launch"; }
 record_at_first() { git -C "$WT" show "$FIRST:$RECORD_REL" 2>/dev/null; }
 record_at_head() { git -C "$WT" show "$HEAD_SHA:$RECORD_REL" 2>/dev/null; }   # read by plan-coverage.sh --head for operator-added ACs only
@@ -673,7 +681,7 @@ EOF
 }
 allow_unverified() { local key; key="$(commands_key)"; [ -n "$key" ] && [ "$(jq -r --arg k "$key" '.commands[$k].allowUnverified // false' <<<"$CONFIG_JSON" 2>/dev/null)" = true ]; }
 checks_list() { { config_checks "${1:-}"; record_checks; } | awk 'NF && !seen[$0]++'; }
-CHANGED=""   # the files this branch touches since the record commit; read fail-closed by the caller before the checks
+CHANGED=""   # the files this branch's own changes touch (own_from); read fail-closed by the caller before the checks
 run_setup() { # run_setup <log> -> 0 every setup lane green, 1 at the first red one (fail-fast: a failed install makes every later red bogus)
   local cmd
   while IFS= read -r cmd; do
@@ -1374,11 +1382,11 @@ servers_check() { # before the smoke and each review: the worktree is at the hea
 # -- the review input --
 TEST_PATH_ERE='(\.spec\.|\.test\.|_test\.|_spec\.|(^|/)(tests?|__tests__)/|(^|/)test_[^/]*\.py$|(^|/)conftest\.py$|-selftest\.)'   # a test path, on any stack; -selftest. is this repo's own
 # every name-list read takes core.quotePath=false: a default-quoted "caf\303\251.spec.ts" matches no pattern, glob or pathspec
-expectations_changed() { # expectations_changed <name-status> -> each modified existing test or snapshot file, then its removed lines
+expectations_changed() { # expectations_changed <name-status> <the commit it starts at> -> each modified existing test or snapshot file, then its removed lines
   # an oracle edited with the code it pins stays green in CI: the old expectation is what the review traces to an AC or a record row
   local f removed n listed=0
   while IFS= read -r f; do
-    removed="$(git -C "$WT" --literal-pathspecs diff "$FIRST"..HEAD -- "$f" 2>/dev/null | awk '/^@@/ { h=1; next } h && /^-/')"
+    removed="$(git -C "$WT" --literal-pathspecs diff "$2"..HEAD -- "$f" 2>/dev/null | awk '/^@@/ { h=1; next } h && /^-/')"
     [ -n "$removed" ] || continue   # an additive change moved no expectation
     listed=1; n="$(grep -c '' <<<"$removed")"
     echo "$f"; head -n 20 <<<"$removed" | sed 's/^/  /'
@@ -1447,13 +1455,14 @@ path_refs() { # path_refs <attempt>: each path the PR's own diff deletes or rena
   rm -f "$list" "$pats" "$files" "$hits"
 }
 review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt>.md; 1 when a diff cannot be read (the caller refuses)
-  local out="$STATE/review-input-$1.md" ns full names lanes refs="$STATE/path-refs-$1.md"
+  local out="$STATE/review-input-$1.md" from ns full names lanes refs="$STATE/path-refs-$1.md"
   # the base moves under a merge from it; a stale origin/<base> would list the base's own deletions as the PR's
   git -C "$WT" fetch -q origin "$BASE_NAME" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BASE_NAME before the review input; --resume"
   path_refs "$1" > "$refs" || terminal env-worktree "$REFS_WHY — an empty section is never written for a grep that did not run"
-  ns="$(git -C "$WT" -c core.quotePath=false diff --name-status "$FIRST"..HEAD 2>/dev/null)" || return 1
-  full="$(git -C "$WT" diff "$FIRST"..HEAD 2>/dev/null)" || return 1
-  names="$(git -C "$WT" -c core.quotePath=false diff --name-only "$FIRST"..HEAD 2>/dev/null)" || return 1
+  from="$(own_from)" || return 1
+  ns="$(git -C "$WT" -c core.quotePath=false diff --name-status "$from"..HEAD 2>/dev/null)" || return 1
+  full="$(git -C "$WT" diff "$from"..HEAD 2>/dev/null)" || return 1
+  names="$(git -C "$WT" -c core.quotePath=false diff --name-only "$from"..HEAD 2>/dev/null)" || return 1
   {
     # stack-neutral and advisory: on a non-JS repo an empty section must not read as clean evidence
     echo "### Deleted or renamed test files"
@@ -1461,7 +1470,7 @@ review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt
     echo "### Deleted or renamed paths still named at the head"
     cat "$refs"; echo
     echo "### Existing test or snapshot expectations changed (removed lines)"
-    expectations_changed "$ns"; echo
+    expectations_changed "$ns" "$from"; echo
     echo "### Added skips / forced-green lines"
     grep -nE '^\+.*(\.skip\(|\.only\(|\|\| *true|xit\(|xdescribe\(|(^|[^[:alnum:]_.])fit\(|test\.todo\(|@pytest\.mark\.(skip|skipif|xfail)|t\.Skipf?\(|@Disabled|@Ignore([^[:alnum:]_]|$)|#\[ignore)' <<<"$full" || echo "(none)"; echo
     echo "### CI or check configuration edited"
@@ -2025,7 +2034,8 @@ premise_holds() { # re-asked before every build spawn; a predicate that cannot b
   [ "$base_now" = "$BASE_START" ] && return 0
   local base_files ours
   base_files="$(git -C "$WT" -c core.quotePath=false diff --name-only "$BASE_START" "$base_now" 2>/dev/null)" || terminal staleness-unreadable "cannot diff origin/$BASE_NAME's move ($BASE_START..$base_now)"
-  ours="$(git -C "$WT" -c core.quotePath=false diff --name-only "$FIRST" HEAD 2>/dev/null)" || terminal staleness-unreadable "cannot diff this branch against its record commit"
+  # the branch's own line, not a diff: a base merged into the branch is not on it, and an earlier run's merged commits are
+  ours="$(git -C "$WT" -c core.quotePath=false log --first-parent --no-merges --name-only --format= "$FIRST..HEAD" 2>/dev/null)" || terminal staleness-unreadable "cannot list the files this branch's commits touch since its record commit"
   overlap="$(comm -12 <(printf '%s\n' "$base_files" | sort) <(printf '%s\n' "$ours" | sort) | grep . | head -n 3 | tr '\n' ' ')"
   [ -z "$overlap" ] || rebase_onto_base "$base_now" "origin/$BASE_NAME moved into file(s) this branch touches: $overlap"
 }
@@ -2104,7 +2114,8 @@ pr_conventions() { # pr_conventions <pr> <attempt> -> 0, 1 unmet (reasons in $ST
   info="$("$GH" pr view "$1" --json body,isDraft,title 2>/dev/null)" || return 2
   body="$(printf '%s' "$info" | jq -r '.body // ""')"; PR_DRAFT="$(printf '%s' "$info" | jq -r '.isDraft // false')"
   title="$(printf '%s' "$info" | jq -r '.title // ""')"
-  msgs="$(git -C "$WT" log --format=%B "$FIRST..HEAD" 2>/dev/null)" || return 2
+  # no build can change a commit of the base, and a squash message there often carries the key
+  msgs="$(git -C "$WT" log --format=%B "$FIRST..HEAD" --not "origin/$BASE_NAME" 2>/dev/null)" || return 2
   : > "$out"
   # the body's Closes line is the ticket's one link; a key anywhere else outlives the ticket it names
   if [ "$TRACKER" = github ]; then key="#$ISSUE"; re="#$ISSUE([^0-9]|$)"; else key="$ISSUE"; re="(^|[^a-z0-9])$ISSUE([^0-9]|$)"; fi
@@ -2761,7 +2772,7 @@ while :; do
     if [ "$NEED_CHECKS" -eq 1 ]; then
       sync_to_remote
       head_record_lint "$RA" || { red_attempt "record lint" "$STATE/record-lint-$RA.log"; continue; }
-      CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$FIRST" HEAD 2>/dev/null)" || terminal env-worktree "cannot diff $FIRST..HEAD in $WT — a diff that cannot be read must not skip every when-scoped lane"
+      own="$(own_from)" && CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$own" HEAD 2>/dev/null)" || terminal env-worktree "cannot diff this branch's own changes in $WT — a diff that cannot be read must not skip every when-scoped lane"
       run_checks "$RA" || { red_attempt checks "$STATE/checks-$RA.log"; continue; }
       plan_coverage "$RA"; pcrc=$?   # after the checks, before the smoke; not-applicable goes on
       case "$pcrc" in
@@ -2781,7 +2792,7 @@ while :; do
       [ "$src" -ne 3 ] || terminal env-not-ready "readyProbe $READY_URL is not ready after 3 tries (last reading: $READY_READING) — start the service and --resume"
       [ "$src" -ne 4 ] || terminal env-hash-tool "cannot hash a render: neither shasum nor sha256sum is on PATH"
       [ "$src" -eq 0 ] || { red_attempt smoke "$STATE/smoke-$RA.log"; continue; }
-      review_input "$RA" || terminal env-worktree "cannot diff $FIRST..HEAD in $WT"
+      review_input "$RA" || terminal env-worktree "cannot diff this branch's own changes in $WT"
       INPUT="$STATE/review-input-$RA.md"; NEED_CHECKS=0
     fi
     # ---- REVIEW: a fresh session bound to this head and its window; re-spawned once when it leaves no binding verdict ----

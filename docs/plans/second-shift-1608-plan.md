@@ -15,6 +15,9 @@
 - [ ] 2.4 The review skill computes the first commit over the same range (plugins/dev-pipeline/skills/review/SKILL.md)
 - [ ] 2.5 Cases: the branch of the merged earlier PR is still on origin, for a squash, a merge commit and a fast-forward, with a resume; the base cannot be merged into it; the branch was deleted (plugins/dev-pipeline/skills/run/run-second-run-selftest.sh) [AC-8]
 - [ ] 2.6 The record commit of a merged branch is found by its subject, and the base is merged in when it already has the record (plugins/dev-pipeline/skills/run/run.sh)
+- [ ] 2.7 Cases: a squash message that names the ticket, and other changes on the base, are not judged as the build's work after the base is merged in (plugins/dev-pipeline/skills/run/run-second-run-selftest.sh) [AC-8]
+- [ ] 2.8 The checks and the review input read only the branch's own changes (plugins/dev-pipeline/skills/run/run.sh, plugins/dev-pipeline/skills/review/SKILL.md)
+- [ ] 2.9 A record that a second run modifies is found by the ticket's number (plugins/review-toolkit/skills/review-lead/SKILL.md)
 
 ## 3. Comments and documentation
 

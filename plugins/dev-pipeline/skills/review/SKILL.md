@@ -148,8 +148,9 @@ review.
    The record's test intent can exempt an acceptance criterion from a test. Then the finding that
    the criterion has no test leaves `## Findings`, and `## Notes` gets one decided line that
    quotes the exemption.
-5. **Look at what the scheduler would have given you.** Read `git --no-replace-objects diff $FIRST..HEAD` and check
-   each item below. Each item is a question that the diff must answer, whatever the stack.
+5. **Look at what the scheduler would have given you.** Read `git --no-replace-objects diff origin/<base>...HEAD` and check
+   each item below. Do not use `$FIRST..HEAD` here: when the base was merged into the branch, it also holds what
+   other PRs changed on the base. Each item is a question that the diff must answer, whatever the stack.
    - Deleted or renamed test files. A top-level `tests/`, `__tests__/`, `test_*.py`,
      `conftest.py`, `_spec.` and `*-selftest.*` count too.
    - Added skips or forced-green lines: `.skip(`, `.only(`, `|| true`, pytest
@@ -166,7 +167,7 @@ review.
    - Every `when`-scoped `extraLanes` entry that no changed file matched. That is a configured
      lane that did not run on this diff.
    - Every added, edited, deleted or renamed review-policy file. List them with
-     `git --no-replace-objects diff --name-status $FIRST..HEAD`, and check both sides of a rename. The review-policy
+     `git --no-replace-objects diff --name-status origin/<base>...HEAD`, and check both sides of a rename. The review-policy
      files are `.claude/second-shift.config.json`, anything under `.claude/second-shift/`, and
      what your own session loads from the working tree: `.claude/settings.json`,
      `.claude/settings.local.json`, `.mcp.json`, a `CLAUDE.md` or `CLAUDE.local.md` in any
@@ -176,7 +177,7 @@ review.
      Trace each one to an acceptance criterion or a record row. An untraced one is a `[blocker]`
      that requires the citation. The edit itself is never the blocker.
    - Every path that the PR's own diff deletes or renames away, still named at the head. This
-     item reads its own range, not `$FIRST..HEAD`. Run `git fetch origin <base>`, then list the
+     item leaves out the plans directory. Run `git fetch origin <base>`, then list the
      paths with `git --no-replace-objects -c core.quotePath=false diff --no-renames --diff-filter=D --name-only origin/<base>...HEAD -- . ':(exclude)<plansDir>'`.
      A rename's old path is listed as a deletion. For each path, run
      `git -c core.quotePath=false grep -n -I -F -e <path> HEAD -- . ':(exclude)<plansDir>'`.

@@ -8,6 +8,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
 
 echo "[run-second-run-selftest] a second run of a ticket that has an earlier merged record"
 
+KEY=42
 REC=docs/plans/main-42-decisions.md
 PLAN=docs/plans/main-42-plan.md
 OLD_ROW='| D-1 | a | from the earlier run |'
@@ -111,8 +112,9 @@ keep_branch() { # keep_branch <case> <how main takes the branch>: an earlier run
   local first; first="$(branch_first)"; echo "$first" > "$d/first"
   git -C "$d/main" fetch -q origin
   case "$2" in
-    squash) git -C "$d/main" merge -q --squash origin/second-shift/42 >/dev/null; git -C "$d/main" commit -qm "feat: the earlier run" ;;
-    *)      git -C "$d/main" merge -q "$2" -m "Merge the earlier run" origin/second-shift/42 ;;
+    # the merge's message as GitHub writes it from a PR description
+    squash) git -C "$d/main" merge -q --squash origin/second-shift/42 >/dev/null; git -C "$d/main" commit -qm "feat: the earlier run" -m "Closes #$KEY" ;;
+    *)      git -C "$d/main" merge -q "$2" -m "Merge the earlier run" -m "Closes #$KEY" origin/second-shift/42 ;;
   esac
   git -C "$d/main" push -q origin main 2>/dev/null
   git -C "$d/main" worktree remove --force "$d/wt/42" 2>/dev/null; git -C "$d/main" branch -q -D second-shift/42
@@ -135,6 +137,28 @@ for style in squash --no-ff --ff-only; do
   rm -f "$FAKE_GH/calls"; printf 'build-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --resume
   expect approved "($c) a resume on that branch"; same_run "$c, resumed"
 done
+# what other PRs changed on the base comes in with the merge, and none of it is this build's work
+base_edit() { # base_edit <text>: another PR changes a test and the CI configuration on main
+  echo "$1" > "$d/main/src/a.spec.ts"; mkdir -p "$d/main/.github"; echo "$1" > "$d/main/.github/ci.yml"
+  git -C "$d/main" add src .github; git -C "$d/main" commit -qm "fix: another change (#$KEY)"; git -C "$d/main" push -q origin main 2>/dev/null
+}
+insec() { awk -v h="### $1" 'index($0, h) == 1 {on=1; next} /^###/{on=0} on && NF' "$(SD)/review-input-1.1.md" 2>/dev/null; }
+FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"extraLanes":[{"name":"specs","when":["src/**"],"commands":["false"]}]}}}' keep_branch sr-branch-base squash
+[ "$CASE_ON" -eq 0 ] || base_edit one
+printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 1
+expect rounds-spent "(sr-branch-base) other changes on the base are merged into the branch"
+if [ "$CASE_ON" -eq 1 ]; then
+  grep -q 'is merged into the branch' <<<"$OUT" && [ "$(git -C "$d/wt/42" show HEAD:src/a.spec.ts)" = one ] \
+    && ok "(sr-branch-base) the branch has the base's change" || bad "(sr-branch-base) $(grep staleness <<<"$OUT" | tr '\n' '|')"
+  [ "$(insec 'Existing test or snapshot expectations changed')" = "(none)" ] && [ "$(insec 'CI or check configuration edited')" = "(none)" ] \
+    && [ "$(insec 'Configured lanes not run')" = specs ] \
+    && ok "(sr-branch-base) the review input lists only the branch's own changes" || bad "(sr-branch-base) review input: $(tr '\n' '|' < "$(SD)/review-input-1.1.md")"
+  base_edit two
+fi
+rm -f "$FAKE_GH/calls"; printf 'build-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --resume
+expect approved "(sr-branch-base) the base moves in files that only the base changed"
+[ "$CASE_ON" -eq 0 ] || ! grep -q 'staleness:' <<<"$OUT" \
+  && ok "(sr-branch-base) that move does not touch this branch's files" || bad "(sr-branch-base) $(grep staleness <<<"$OUT" | tr '\n' '|')"
 # the base cannot be merged into that branch: the run stops, and the branch on origin is as it was
 stopped_unmoved() { # stopped_unmoved <case> <what the terminal names>
   expect staleness-expired "($1)"; [ "$CASE_ON" -eq 1 ] || return 0

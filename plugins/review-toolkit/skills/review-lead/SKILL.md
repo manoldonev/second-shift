@@ -167,14 +167,17 @@ record informs the findings only: the report never scores its rows and never has
 
 ### The committed decision record
 
-A PR carries a committed decision record only when its diff adds one. List the files the diff adds:
+A PR carries a committed decision record when its diff adds one, or modifies the one of its own ticket. List the files
+the diff adds or modifies, each with its status:
 
 ```bash
-git diff --name-only --diff-filter=A origin/<base>...HEAD
+git diff --name-status --no-renames --diff-filter=AM origin/<base>...HEAD
 ```
 
 Keep the paths that match `<plansDir>/*-decisions.md`. `<plansDir>` is the config's `paths.plansDir`, default
-`docs/plans`. A record the diff modifies, renames or deletes does not count. One match is the record. With two or
+`docs/plans`. A modified record (`M`) counts only when its name carries the referenced ticket's number: a second run of
+a ticket writes its record over the one that the earlier run merged. Any other modified record does not count, and
+neither does a deleted one. One match is the record. With two or
 more, the record is the one whose name carries the referenced ticket's number. With no match, or no match by number,
 the PR has no record. Every "committed decision record" in this skill means this file. Do not open it here: before the
 lead pass, only its frames section is read ("Before the pass: the plan files stay closed").
