@@ -40,6 +40,9 @@ review.
    The filter is not a read of the build's account. Read no other part of the body before step 8.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
    sha, and you name it.
+   Then run `git fetch origin <base>`, where `<base>` is the PR's base branch. The two reviews below
+   and step 4 read `origin/<base>`. With an old one, step 4 can take the merge of an earlier run's
+   record for this branch's own commit. When the fetch fails, `## Notes` says so and why.
 
    **Find the last reviewed head.**
 
