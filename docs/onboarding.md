@@ -10,7 +10,7 @@ finish, and the manual path at the end.
 one batch, shows one accept-or-edit screen, and validates the config before anything lands. It
 writes:
 
-- `.claude/second-shift.config.json`: tracker, commands and caps. Its first key, `$schema`, points
+- `.claude/second-shift.config.json`: tracker and commands. Its first key, `$schema`, points
   at the pinned release, so editors validate it as you type.
 - `.claude/settings.json`: the marketplace, following the `stable` tag with auto-update by default
   or pinned to a release tag (merged into your existing settings). It lists no plugins: each

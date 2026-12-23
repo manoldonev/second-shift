@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/manoldonev/second-shift/schema/second-shift.config.schema.json",
   "title": "second-shift consumer-repo configuration (static context)",
-  "description": "The single per-repo onboarding file (.claude/second-shift.config.json). Everything repo-specific that the generic plugins need: tracker, the command truth table, reviewer registry deltas, paths, the design axis and the scheduler's caps. Domain knowledge does NOT belong here — it lives in repo-local skills and extension files (see docs/extension-points.md).",
+  "description": "The single per-repo onboarding file (.claude/second-shift.config.json). Everything repo-specific that the generic plugins need: tracker, the command truth table, reviewer registry deltas, paths and the design axis. Domain knowledge does NOT belong here — it lives in repo-local skills and extension files (see docs/extension-points.md).",
   "type": "object",
   "additionalProperties": false,
   "required": ["configVersion", "tracker", "commands"],
