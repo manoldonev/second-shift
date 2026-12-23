@@ -111,7 +111,7 @@ The Scope Completeness Gate (see Synthesis Rules) is the one exception — its F
 3. Read 2-3 existing files in the same directory to understand current patterns, never a plan file ("Before the pass: the plan files stay closed" below)
 4. Find the committed decision record (see "The committed decision record" below), the OpenSpec change (see "The OpenSpec change" below), any plan or spec the user names, and the ticket key (see "The ticket key" below, used to dispatch scope-completeness-reviewer). Find the record, the change and the plan by path only: from here until the lead pass is done, "Before the pass: the plan files stay closed" below says what you may read of them
 5. Determine which reviewers to spawn based on change size + file routing
-6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. Then run the **frame comparison** yourself, when the ticket or the PR links Figma frames (see "The frame comparison" below), because it can ask the operator a question in the first minutes. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions, plus security whenever its conditional did not fire. Then read the plan files, and do what needs them (see "After the pass: read the plan files" below)
+6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. Then run the **frame comparison** yourself, when the ticket or the PR links Figma frames (see "The frame comparison" below), because it can ask the operator a question in the first minutes. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions (performance only when its reviewer was not dispatched), plus security whenever its conditional did not fire. Then read the plan files, and do what needs them (see "After the pass: read the plan files" below)
 7. Run the fan-out by invoking `code-review.mjs` via the `Workflow` tool with the selected `reviewers` (the script issues them in parallel via `agent()`) — do NOT run them sequentially. **When step 5 selected nothing, skip this step and step 8 entirely**: the script rejects an empty `reviewers[]`, and the round is the lead pass plus synthesis
 8. Wait for the script to return the structured findings
 9. If this is round 2+ of a multi-round review, apply prior round context (see below)
@@ -776,7 +776,8 @@ a completeness or correctness problem is a `[blocker]`; a maintainability, test-
 repo-convention problem is a `[note]`. A finding is listed only when it is relevant: a distinguished engineer who
 knew of it would definitely address it before merge. Every listed finding makes the verdict `needs-work`, a
 `[note]` the same as a `[blocker]`. An irrelevant finding is left out, not demoted. The two results of a
-measure dispatch have their own rule: Step 3, "A measured cost".
+measure dispatch have their own rule: Step 3, "A measured cost". So does the small bound of a record-named cost
+risk: Step 3, "A small bound of a record-named cost risk".
 
 ### Step 1: Deduplicate (before triage)
 
@@ -793,7 +794,7 @@ Before triaging, merge duplicate findings:
 - Findings with confidence ≥80: proceed to normal triage
 - Findings with confidence <80: left out of the report (reviewers filter at source, but double-check). A suppressed finding is never listed.
 - `[Pre-existing]` findings: left out of the report (Step 3)
-- A `nit` that holds a measured time is not one of them: it becomes one `## Notes` line (Step 3, "A measured cost")
+- A `nit` that holds a measured time is not one of them: it becomes one `## Notes` line (Step 3, "A measured cost"). Neither is a `performance-reviewer` `nit` that starts with a `D-n` or `OR-n` id: it becomes one `## Notes` line too (Step 3, "A small bound of a record-named cost risk")
 
 The report carries no confidence number.
 
@@ -818,6 +819,8 @@ For every finding from a sub-reviewer, classify it:
 - **Not measured.** List it as a `[note] [Performance]` finding, so the verdict is `needs-work`. Give the reason, and let its `Fix:` line name the input and the command that settle it. An estimate does not dismiss it, and neither does the table above. A result with no time and no Warning for a case you sent is listed the same way, with the reason `no time was reported`.
 - **A small time, reported at `nit`.** Write one `## Notes` line with the time, the input shape and the `path:line`, as for a record-named cost risk. It is not a finding and does not change the verdict.
 - **Any other time, a killed run included.** An ordinary finding.
+
+**A small bound of a record-named cost risk.** A dispatched `performance-reviewer` reports it as a `nit` whose description starts with the `D-n` or `OR-n` id. Write one `## Notes` line with the bound and the citation that proves it. Name the risk in words, not by its id. It is not a finding and does not change the verdict. Never leave it out as pre-existing.
 
 **Over-engineering is a finding.** Every relevant over-engineering observation, from a reviewer or from the lead pass, is a `[note]` in `## Findings`. `## Summary` and `## Notes` carry no over-engineering observation that `## Findings` does not. "The ticket prescribed it" and "a style trade-off" never move a finding out of `## Findings`: a structure the ticket or a plan prescribes is not a need for it, so quote that line in the finding.
 
@@ -883,7 +886,7 @@ Outside those first three rows a dark reviewer does not by itself force `needs-w
 
 The rule above is calibrated for one reviewer dying. When every **selected subagent** dies it reads exactly the same, and that is the case where the report can be worthless: a complete-looking review, a `Not reviewed:` entry, and a verdict resting on coverage that was never produced. An unattended run then merges on a review that reviewed nothing.
 
-**Void applies to the selected subagents, and only voids what it can void.** A completed lead pass means the round reviewed something — the four collapsed dimensions, plus security when its conditional did not fire — so an all-dark selected set on top of a completed lead pass is **not** a void. It is a partial-coverage round: keep Step 4b's behavior (a `Not reviewed:` entry per dark reviewer, and its consequence table) and give the verdict from what the lead pass and any surviving results actually cover.
+**Void applies to the selected subagents, and only voids what it can void.** A completed lead pass means the round reviewed something — the four collapsed dimensions (performance only when its reviewer was not dispatched), plus security when its conditional did not fire — so an all-dark selected set on top of a completed lead pass is **not** a void. It is a partial-coverage round: keep Step 4b's behavior (a `Not reviewed:` entry per dark reviewer, and its consequence table) and give the verdict from what the lead pass and any surviving results actually cover.
 
 **When the round IS void — the two cases:**
 
@@ -963,7 +966,7 @@ The report has these parts, in this order and nothing else:
   defect.
   Dismissed, suppressed, pre-existing and aspirational findings are not listed. Each finding id appears once. A
   section with no findings holds the single line `None.`.
-- `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, a small measured time, the design fidelity
+- `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, a small measured time, a small bound of a record-named cost risk, the design fidelity
   summary, the `### Design frames` topic, which stays although it changed no finding), the dropped lines of Process step 17, what changed a finding, and the knowledge-base block last. The join adds its lines after them.
 
 `Ready to merge?` is never written anywhere in the report. There is no Strengths, Suggestions, Plan Compliance,
