@@ -252,6 +252,42 @@ want allow "an edit after the run" "$(tool Edit "$(jq -cn --arg p "$REPO/src/a.t
 answer '{"answers":{"What now?":"Stop"}}' 'What now?' >/dev/null; sh_want allow "$START"
 ask_start >/dev/null; sh_want deny "$START" "$NOT_YET"
 
+echo "== a run with no yes ends without a question =="
+END='echo shakedown ended without a test'
+off() { # off <label>: other work meets no question and no block
+  want allow "$1: a script" "$(bash_ "$START")"
+  want allow "$1: an agent" "$(tool Agent '{"prompt":"p","description":"d"}')"
+  want allow "$1: an edit" "$(tool Edit "$(jq -cn --arg p "$REPO/src/a.ts" '{file_path:$p}')")"
+}
+SID=e-1; fresh; sh_want allow "$END"; off "after preflight"
+SID=e-2; fresh; ask_start >/dev/null; answer '{"answers":{"Start?":"stop"}}' >/dev/null; sh_want allow "$END"; off "after a stop"
+SID=e-3; fresh; ask_start >/dev/null; answer '{"answers":{"Start?":"yes"},"afkTimeoutMs":60000}' >/dev/null; sh_want allow "$END"; off "after a dialog that closed by itself"
+for c in "  $END " 'echo "shakedown ended without a test"' "echo 'shakedown ended without a test'"; do fresh; sh_want allow "$c"; sh_want allow "$START"; done
+
+echo "== after a run that ended without a question, the next one needs its own yes =="
+fresh; sh_want deny "$START" "$NOT_YET"
+sh_want allow "$END"; ask_start >/dev/null; sh_want deny "$START" "$NOT_YET"
+yes_; sh_want allow "$START"
+
+echo "== only the end command alone ends a run =="
+SID=e-4; fresh
+for c in "$END; node x.js" "$END && $START" "node x.js; $END" "$END"$'\n'"$START"; do sh_want deny "$c" "$NOT_YET"; sh_want deny "$START" 'section 7'; done
+for c in "$END yet" "$END | cat" "echo '$END'" 'git log --grep "shakedown ended without a test"'; do sh_want allow "$c"; sh_want deny "$START" "$NOT_YET"; done
+
+echo "== after a yes, only the operator ends the run =="
+SID=e-5
+for r in '{"answers":{"Start?":"yes"}}' '{"answers":{"Start?":"skip 4"}}' '"User has answered your questions"'; do
+  fresh; ask_start >/dev/null; answer "$r" >/dev/null; before="$(bash_ "$START")"
+  sh_want deny "$END" "$OVER"; sh_want deny 'dropdb app' "$WIPE"
+  want "$before" "the blocked end command changes nothing after $r" "$(bash_ "$START")"
+  answer '{"answers":{"Start?":"stop"}}' >/dev/null; sh_want deny "$END" "$OVER"
+  fresh; sh_want deny "$END" "$OVER"; sh_want deny "$START" "$NOT_YET"
+  CLAUDE_PID=2; sh_want deny "$END" "$OVER"; CLAUDE_PID=1
+  answer "$(jq -cn --arg q "$OVER" '{answers:{($q):"yes"}}')" "$OVER" >/dev/null; off "after the operator ends the run of $r"
+  fresh; sh_want allow "$END"; sh_want allow "$START"
+done
+SID=s-1
+
 echo "== edits, subagents and other skills =="
 for m in stop yes; do
   if [ "$m" = yes ]; then yes_; else answer '{"answers":{"Start?":"stop"}}' >/dev/null; fi

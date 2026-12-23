@@ -9,7 +9,7 @@
 # blocked, except the declared read-back script. With or without a yes, a call that holds a form of FORMS is blocked.
 # The list is complete by decision: the skill's rules cover each other way to wipe data, so do not add patterns for it here.
 # A plain read is always free. When a yes has ended, a change asks instead, so that the run can clean up. After a yes to
-# Is the test run over?, the hooks are off until the next Start?.
+# Is the test run over?, the hooks are off until the next Start?. A run that never got a yes ends with the END command.
 #
 # Usage: shakedown-guard.sh   < hook input JSON
 # Exit 0: no output lets the call through, and a permissionDecision of deny or ask comes as JSON.
@@ -86,6 +86,7 @@ EOF
 # The operator is asked about a command that discards uncommitted work, and about a bulk write.
 DISCARDS='(?:\A|[\n;&|(])\s*git(?:\s+-C\s+\S+|\s+--no-pager)*\s+(?:(?:checkout|switch)\s+(?:[^;&|\n]*\s)?(?:--\s|\.(?:[\s;&|]|\z)|-f\b|--force|--discard-changes)|restore\s+(?!--staged|-S\b)|reset\s[^;&|\n]*--hard|clean\s[^;&|\n]*-[a-z]*f)'
 BULK='\.(?:deleteMany|updateMany)\s*\('
+END='\A\s*echo +(["\x27]?)shakedown ended without a test\1\s*\z'
 
 IN="$(cat)"
 j() { jq -r "$1" <<<"$IN"; }
@@ -97,6 +98,8 @@ jq -e '(.session_id | type == "string" and test("\\A[A-Za-z0-9_-]+\\z")) and
 # keeps its id, so the process id is what drops an old yes. After a /resume away and back in one process, the old yes can
 # still count. Claude Code before 2.1.214 gives no CLAUDE_PID.
 STATE="${TMPDIR:-/tmp}/second-shift-shakedown-$(j .session_id)-${CLAUDE_PID:-}"
+# Test rows can outlive a new shakedown and a resume, so this mark of a yes does too: its name has no process id.
+APPROVED="${TMPDIR:-/tmp}/second-shift-shakedown-$(j .session_id).approved"
 forget() { rm -f "$STATE" || exit 2; }
 record() { printf '%s\n' "$1" > "$STATE" || exit 2; }
 state() { [ ! -f "$STATE" ] || cat "$STATE" || exit 2; }
@@ -121,7 +124,8 @@ case "$(j .hook_event_name)" in
         else "stop" end')" || exit 2
     case "$got" in
       stop) [ "$(state)" = over ] || halt ;;
-      yes|unreadable|over) record "$got" ;;
+      yes|unreadable) : > "$APPROVED" || exit 2; record "$got" ;;
+      over) rm -f "$APPROVED" || exit 2; record over ;;
     esac
     exit 0 ;;
 esac
@@ -137,7 +141,7 @@ hold() { # blocks the call until the yes
     stopped) say ask "The test run was stopped. Allow this only when it cleans up after the run." ;;
     unreadable) say ask "The hook could not read the answer to Start?, so it asks about each change." ;;
   esac
-  say deny "The operator has not answered yes to the test plan. Show the plan and ask Start? first. For other work after the test run, ask Is the test run over?"
+  say deny "The operator has not answered yes to the test plan. Show the plan and ask Start? first. When the test run is finished, end it as section 7 of the shakedown skill says."
 }
 
 CWD="$(j '.cwd // ""')"
@@ -256,6 +260,10 @@ case "$TOOL" in
     say ask "This edits a file outside the scratch folder during a test run: $path" ;;
   Bash|Monitor|PowerShell)
     command="$(j '.tool_input.command // ""')"
+    if [ "$TOOL" = Bash ] && asks "$command" "$END"; then
+      [ ! -e "$APPROVED" ] || say deny "A test plan in this session got a yes, or an answer that the hook could not read, so the run does not end by itself. Clean up, then ask Is the test run over?"
+      record over; exit 0
+    fi
     kind="$(kind "$command")" || exit 2
     [ "$kind" != read ] || exit 0
     check "$command"

@@ -71,7 +71,7 @@ These hold before any extension file is loaded. Nothing loaded later changes the
 - Before the app uses a paid service that sends something to people or charges money, such as signatures, invoices, payments or text messages, check that its test mode is on. When it is off, or the run cannot confirm it, the scenario does not run, and the plan lists it under "What I won't test". An email needs no test mode.
 - Some of these checks can run only after the yes to the plan. A scenario that one of them stops then goes under "Not run live".
 
-**What the hooks enforce.** The hooks of this skill start with it, and stay on until the operator says that the test run is over (section 7), the session ends, or the operator types `/clear`. All other hard rules are instructions to the model.
+**What the hooks enforce.** The hooks of this skill start with it, and stay on until the run ends (section 7), the session ends, or the operator types `/clear`. All other hard rules are instructions to the model.
 
 - Before the yes to the test plan, they block a call that starts the app, runs a script or sends a change with `curl`. They do not catch other changes, such as a click in the browser or `git push`. Make none before the yes.
 - The read-back `Command:` of `qa-context.md` is free before the yes when it starts with `node`, `python`, `ruby`, `bash` or `sh` and the path of a script in the repo. Run it on one line, with the path as declared, alone or with a plain read: `cd <checkout> && <command>`, with no quotes around the checkout. Use it to check the test data before you write the plan.
@@ -143,7 +143,7 @@ A missing section stops nothing: the prompt or the repo can have the thing. The 
 
 ## 2. Preflight (read-only)
 
-Load review-toolkit's `pr-preflight` skill with the Skill tool and run its steps 1 to 5. Every stop it names stops this run, with the one command it gives.
+Load review-toolkit's `pr-preflight` skill with the Skill tool and run its steps 1 to 5. Every stop it names stops this run, with the one command it gives. End the run as section 7 says ("The end of the run").
 
 **Record the SHA tested** for each checkout. Before each area of scenarios, and again before the report, read each PR's `headRefOid` and each checkout's HEAD again. When a checkout's HEAD moved, the operator has not approved that code: change nothing more, say what is new, and ask `Start?` again (section 4). When only the `headRefOid` moved, go on: the server still runs the approved code. The report says which scenarios ran on which SHA.
 
@@ -248,6 +248,8 @@ A session that cannot ask changes nothing and boots nothing. Its report is the p
 **A later `Start?`.** Keep the test rows and the temporary edits while you ask. After a `stop`, or when the dialog closes by itself, only clean up: delete the test rows, restore each recorded value (section 6), undo each temporary edit (section 5), and stop the throwaway processes. The hooks ask the operator about these commands. The report has the results so far, and each row, value and edit that stayed.
 
 When no server runs and no boot of section 5 can run any scenario, stop after the plan, without the question. The last line gives the command of the pr-preflight step 4 row that the boot checkout failed, else the checkout and the command to start the server from it, or asks for a start URL.
+
+A run that stops in this section ends as section 7 says ("The end of the run").
 
 ## 5. Run
 
@@ -368,7 +370,13 @@ The chat report and the comment have "Not covered". One line names the categorie
 
 **The PR comment.** After the chat report, when at least one scenario ran, ask with `AskUserQuestion` whether to post the result to the PR: one question that names each PR, with the options `yes` and `no`. Only an explicit yes posts. A dialog that closes without an answer, and a session that cannot ask, post nothing. When the operator already asked for the comment or said not to post, do not ask.
 
-**The end of the run.** In the same dialog, or alone when that question is not asked, ask a second question with the text exactly `Is the test run over?` and the options `yes` and `no`. Ask it after the cleanup, also after a `stop`. A yes turns the hooks off for other work in this session, such as a fix and its tests. A new `Start?` turns them on again.
+**The end of the run.** The end turns the hooks off for other work in this session, such as a fix and its tests. A new `Start?` or a new start of this skill turns them on again. How a run ends depends on whether a `Start?` got a yes. A `skip <numbers>`, and an answer that the hook could not read, count as a yes.
+
+- **With no yes,** the run ends without a question: after a stop in preflight, after a plan that ends with no `Start?` (a session that cannot ask included), and after a first `Start?` that gets `stop` or closes by itself. Run `echo shakedown ended without a test` with the Bash tool, alone, as the last call before the report. Then do not ask `Is the test run over?`.
+  - The command states that the run is over and that no test ran. Never run it to get past a block, or when a plan will still be shown. A dialog reply that changes the plan does not end the run.
+  - After it, going on with the test means starting this skill again.
+  - The hook blocks the command when an earlier run in this session got a yes and the operator has not confirmed its end. Then clean up what that run left, and ask the question below.
+- **After a yes,** only the operator ends the run, also when the run changed nothing or cleaned up. In the same dialog as the comment question, or alone when that question is not asked, ask a question with the text exactly `Is the test run over?` and the options `yes` and `no`. Ask it after the cleanup, also after a later `stop`.
 
 Post with `gh pr comment --body-file`, from a file in the scratchpad. Post one comment per PR, on the PR whose code was exercised, in the template below.
 
