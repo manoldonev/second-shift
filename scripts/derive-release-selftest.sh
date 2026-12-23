@@ -358,13 +358,13 @@ present() { for f in "$@"; do [[ -f "$f" ]] || return 1; done; }
 all_present() { # shellcheck disable=SC2086 # KEPT is a list of names without spaces
   present $KEPT docs/plans/app-7-decisions.md docs/plans/app-7-plan.md "docs/plans/app 8-decisions.md" docs/plans/app-9-decisions.md; }
 RECORDS_OUT="$(bash "$DERIVE" apply)" || bad "apply (nothing to release) exited nonzero"
-[[ "$RECORDS_OUT" == NOTHING_TO_RELEASE ]] && all_present && ok "with nothing to release, apply deletes no record" || bad "nothing to release: '$RECORDS_OUT', $(ls docs/plans | tr '\n' ' ')"
+[[ "$RECORDS_OUT" == NOTHING_TO_RELEASE ]] && all_present && ok "with nothing to release, apply deletes no record" || bad "nothing to release: '$RECORDS_OUT', $(printf '%s ' docs/plans/*)"
 touch_plugins alpha
 git reset -q docs/plans/app-9-decisions.md
 pr=51; git commit -qm "fix(alpha): a change to release (#$pr)" -m "Changelog: none"
 bash "$DERIVE" manifest > /dev/null || bad "manifest (records) exited nonzero"
 bash "$DERIVE" release-notes > /dev/null || bad "release-notes (records) exited nonzero"
-all_present && ok "manifest and release-notes delete no record" || bad "manifest or release-notes deleted a file: $(ls docs/plans | tr '\n' ' ')"
+all_present && ok "manifest and release-notes delete no record" || bad "manifest or release-notes deleted a file: $(printf '%s ' docs/plans/*)"
 
 rm docs/plans/app-7-plan.md && mkdir -p docs/plans/app-7-plan.md/held   # rm -f refuses a directory for every user, root included
 if bash "$DERIVE" apply > /dev/null 2> "$WORK/undeletable.txt"; then bad "apply passed over a record it could not delete"; else ok "a record that cannot be deleted ends apply non-zero"; fi
@@ -374,7 +374,7 @@ git checkout -q -f -- .
 
 bash "$DERIVE" apply > "$WORK/pr-body-records.md" || bad "apply (records) exited nonzero"
 [[ ! -e docs/plans/app-7-decisions.md && ! -e docs/plans/app-7-plan.md && ! -e "docs/plans/app 8-decisions.md" ]] \
-  && ok "apply deletes the tracked decision and plan files" || bad "records left: $(ls docs/plans | tr '\n' ' ')"
+  && ok "apply deletes the tracked decision and plan files" || bad "records left: $(printf '%s ' docs/plans/*)"
 # shellcheck disable=SC2086 # KEPT is a list of names without spaces
 present $KEPT docs/plans/app-9-decisions.md && ok "apply keeps the README, other files, files in other folders and untracked files" || bad "apply deleted too much: $(git status --porcelain | tr '\n' ' ')"
 assert_not_contains "the release body does not list the records" 'docs/plans' "$WORK/pr-body-records.md"

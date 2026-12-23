@@ -12,7 +12,7 @@ REC=docs/plans/main-42-decisions.md
 PLAN=docs/plans/main-42-plan.md
 OLD_ROW='| D-1 | a | from the earlier run |'
 NEW_ROW='| D-1 | a | b |'
-merge_earlier() { # the base gains the record and the plan of an earlier run: the receipt with another D-1, squash-merged
+merge_earlier() { # the base gains the record and the plan of an earlier run: the receipt with another resolution, squash-merged
   mkdir -p "$d/main/docs/plans"
   sed "s/^$NEW_ROW/$OLD_ROW/" "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/main/$REC"
   printf -- '# Plan\n\n- [x] 1.1 the earlier work (src/a.spec.ts) [AC-1]\n' > "$d/main/$PLAN"
@@ -25,7 +25,7 @@ builds_from_own() { # builds_from_own <case> <the build's prompt number>
   [ -n "$first" ] && grep -q "record baseline: $first" <<<"$OUT" \
     && ok "($1) the baseline is the branch's own record commit" || bad "($1) want $first, got: $(grep 'record baseline' <<<"$OUT")"
   grep -qF "$NEW_ROW" "$FAKE_GH/prompt-$2.txt" 2>/dev/null && ! grep -qF "$OLD_ROW" "$FAKE_GH/prompt-$2.txt" \
-    && ok "($1) the build is handed the new receipt, not the earlier record" || bad "($1) the prompt's D-1: $(grep -F '| D-1 |' "$FAKE_GH/prompt-$2.txt" 2>/dev/null | tr '\n' '|')"
+    && ok "($1) the build is handed the new receipt, not the earlier record" || bad "($1) the prompt's row: $(grep -F "${NEW_ROW% b |}" "$FAKE_GH/prompt-$2.txt" 2>/dev/null | tr '\n' '|')"
 }
 
 fixture sr-kept; merge_earlier; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
@@ -82,7 +82,7 @@ fixture sr-same; mkdir -p "$d/main/docs/plans"; cp "$d/main/.claude/pipeline-sta
 git -C "$d/main" add docs/plans; git -C "$d/main" commit -qm "feat: the earlier run"; git -C "$d/main" push -q origin main 2>/dev/null
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; same_refused sr-same
 # the record on the base as a consumer's formatter left it: padded cells
-fixture sr-padded; mkdir -p "$d/main/docs/plans"; sed 's/^| D-1 | a | b |/| D-1 | a        | b          |/' "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/main/$REC"
+fixture sr-padded; mkdir -p "$d/main/docs/plans"; sed "s/^$NEW_ROW/${NEW_ROW% b |} b          |/" "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/main/$REC"
 git -C "$d/main" add docs/plans; git -C "$d/main" commit -qm "feat: the earlier run"; git -C "$d/main" push -q origin main 2>/dev/null
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; same_refused sr-padded
 
