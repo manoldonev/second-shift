@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
+# run-mcp-access-selftest.sh — run.sh scenario slice: how the sessions reach Jira and Figma through MCP servers of any
+# name: the launch check of a jira run, and the hook, the servers and the wait each session starts with.
+# The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
+set -uo pipefail
+# shellcheck source=run-selftest-lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
+
+echo "[run-mcp-access-selftest] the launch check and each session's MCP access"
+
+JIRA_READS="getJiraIssue getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage"
+JIRA_OTHERS="searchJiraIssuesUsingJql editJiraIssue addCommentToJiraIssue createJiraIssue"
+FIGMA_READS="create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami"
+WRITES="addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext"
+ANY="mcp__acme-tracker_v2__"
+FRAMES=$'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
+cfg_of() { # cfg_of <tracker> <writes> <design provider or nothing>
+  jq -cn --arg t "$1" --argjson w "$2" --arg p "$3" --arg png "$T/px.png" '{tracker: {type: $t, writes: $w, branchPrefix: "jdoe/", keyPattern: (if $t == "jira" then "[A-Z]+-[0-9]+" else "[0-9]+" end)}, paths: {plansDir: "docs/plans"}}
+    + (if $p == "" then {} else {design: {provider: $p, liveRender: {command: "cp \($png) {out}", smokeCommand: "true"}}} end)'
+}
+export CLAUDE_CONFIG_DIR="$T/cfg"; mkdir -p "$CLAUDE_CONFIG_DIR"
+jira_case() { # jira_case <args...>: run_case under the jira key GH-42
+  [ "$CASE_ON" -eq 1 ] || { OUT=""; RC=0; TERM_SLUG=""; return 0; }
+  mkdir -p "$d/tmp"; [ ! -f "$d/main/.claude/pipeline-state/42-ledger.md" ] || mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
+  OUT="$( cd "$d/main" && TMPDIR="$d/tmp" bash "$RUN" GH-42 "$@" 2>&1 )"; RC=$?
+  TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
+}
+SESSIONS="args-1 args-2 pass1-args-1 plain-args-1"   # the build, the review, the first pass and the plain review
+waits() { flag_of "$FAKE_GH/$1.txt" --settings | jq -e '.env.MCP_CONNECTION_NONBLOCKING == "0" and .env.MCP_CONNECT_TIMEOUT_MS == "30000"' >/dev/null 2>&1; }
+no_wait() { flag_of "$FAKE_GH/$1.txt" --settings | jq -e '.env | has("MCP_CONNECTION_NONBLOCKING") or has("MCP_CONNECT_TIMEOUT_MS") | not' >/dev/null 2>&1; }
+
+# (ma1) a jira run with frames and tracker writes off; the main checkout has a local-scope server, a .mcp.json and a plugin
+FIXTURE_CONFIG="$(cfg_of jira false figma)" fixture ma1 "- true" "$FRAMES"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+echo '{"mcpServers":{"file-srv":{"command":"./srv"}}}' > "$d/main/.mcp.json"
+echo '{"enabledPlugins":{"tracker@acme":true}}' > "$d/main/.claude/settings.json"
+jq -n --arg m "$(cd "$d/main" && pwd -P)" '{projects:{($m):{mcpServers:{"local-srv":{type:"http",url:"https://local.invalid"}}}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+jira_case --build-model opus; expect approved "(ma1) a jira run with a connected server"
+[ "$(cat "$FAKE_GH/checks" 2>/dev/null)" = check ] && [ "$(cat "$FAKE_GH/check-cwd.txt")" = "$(cd "$d/main" && pwd -P)" ] && ! session_sleep_alive && ! grep -qi 'getJiraIssue' <<<"$OUT" \
+  && ok "(ma1) one check, in the main checkout, stopped after its init event; a connected server is passed in silence" || bad "(ma1) checks=$(cat "$FAKE_GH/checks" 2>/dev/null) $(grep -i 'getJiraIssue' <<<"$OUT")"
+session_sleep_reap
+for s in $SESSIONS; do
+  f="$FAKE_GH/$s.txt"
+  # shellcheck disable=SC2086  # the lists are words
+  hook_allows "$f" "$ANY" $JIRA_READS && hook_allows_none "$f" "$ANY" $JIRA_OTHERS \
+    && ok "(ma1) $s: the hook allows the four ticket reads under a new server name and none of that server's other tools" || bad "(ma1) $s: settings $(flag_of "$f" --settings)"
+  ! grep -qi 'atlassian' <<<"$(flag_of "$f" --allowedTools; flag_of "$f" --disallowedTools)" || bad "(ma1) $s names an Atlassian server"
+  waits "$s" && flag_of "$f" --settings | jq -e '.enabledPlugins == {"tracker@acme":true}' >/dev/null || bad "(ma1) $s lacks the wait or the main checkout's plugins"
+done
+waits check-args && ok "(ma1) the check and every session wait for the servers and enable the main checkout's plugins; no rule names an Atlassian server" || bad "(ma1) the check does not wait for the servers"
+# shellcheck disable=SC2086
+hook_allows "$FAKE_GH/args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows "$FAKE_GH/args-2.txt" mcp__acme_design__ $FIGMA_READS \
+  && hook_allows_none "$FAKE_GH/args-1.txt" mcp__acme_design__ use_figma && hook_allows_none "$FAKE_GH/args-2.txt" mcp__acme_design__ use_figma \
+  && ok "(ma1) with frames the build and the review may call the eight Figma tools under any server name, and not use_figma" || bad "(ma1) Figma reads in the build or the review"
+# shellcheck disable=SC2086
+hook_allows_none "$FAKE_GH/pass1-args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows_none "$FAKE_GH/plain-args-1.txt" mcp__acme_design__ $FIGMA_READS \
+  && ok "(ma1) the first pass and the plain review may call none of them" || bad "(ma1) a record-blind session may call a Figma tool"
+undenied=""; for s in $SESSIONS; do dis=",$(flag_of "$FAKE_GH/$s.txt" --disallowedTools),"; for t in $WRITES; do [[ "$dis" == *",mcp__*__$t,"* ]] || undenied="$undenied $s:$t"; done; done
+[ -z "$undenied" ] && ok "(ma1) writes off: every session is denied the 14 write tools of any server" || bad "(ma1) not denied:$undenied"
+same=1; n=0; for f in "$FAKE_GH"/servers-*.1.json; do n=$((n+1)); cmp -s "$f" "$FAKE_GH/servers-check.1.json" || same=0; done
+at="$(head -n 1 "$FAKE_GH/servers-check.1.at" 2>/dev/null)"
+[ "$n" -eq 5 ] && [ "$same" -eq 1 ] && jq -e '(.mcpServers | keys) == ["file-srv","local-srv"]' "$FAKE_GH/servers-check.1.json" >/dev/null 2>&1 \
+  && ok "(ma1) the check and the four sessions get the same servers, the main checkout's own" || bad "(ma1) $n configs, same=$same: $(cat "$FAKE_GH/servers-check.1.json" 2>/dev/null)"
+[ "$(tail -n 1 "$FAKE_GH/servers-check.1.at" 2>/dev/null)" = "-rw-------" ] && [ -n "$at" ] && [ ! -e "$at" ] && [ -z "$(ls -A "$d/tmp")" ] \
+  && ! grep -hA1 -x -- --add-dir "$FAKE_GH"/*args-*.txt | grep -qxF "${at%/*}" && ! grep -q 'local.invalid' <<<"$OUT" \
+  && ok "(ma1) their file has mode 0600, sits in a directory no session is given, is gone after the run and is not in the log" || bad "(ma1) file ${at:-none}, left: $(ls -A "$d/tmp")"
+
+# (ma2) tracker writes on: the build and the review are denied no write tool, the record-blind sessions all of them; the
+#       lane allows none; a PR that changes .mcp.json starts none of that file's servers in a record-blind session
+FIXTURE_CONFIG="$(cfg_of jira true "")" fixture ma2; printf 'build-pr-claude-files\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+echo '{"mcpServers":{"file-srv":{"command":"./srv"}}}' > "$d/main/.mcp.json"
+jq -n --arg m "$(cd "$d/main" && pwd -P)" '{projects:{($m):{mcpServers:{"local-srv":{type:"http",url:"https://local.invalid"}}}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+jira_case --build-model opus; expect approved "(ma2) a jira run with tracker writes on"
+wrong=""
+for t in $WRITES; do
+  for s in args-1 args-2; do [[ "$(flag_of "$FAKE_GH/$s.txt" --disallowedTools)" != *"$t"* ]] && hook_allows_none "$FAKE_GH/$s.txt" "$ANY" "$t" || wrong="$wrong $s:$t"; done
+  for s in pass1-args-1 plain-args-1; do [[ ",$(flag_of "$FAKE_GH/$s.txt" --disallowedTools)," == *",mcp__*__$t,"* ]] || wrong="$wrong $s:$t"; done
+done
+[ -z "$wrong" ] && ok "(ma2) the build and the review are neither denied nor allowed a write; the record-blind sessions are denied all 14" || bad "(ma2) $wrong"
+# shellcheck disable=SC2086
+hook_allows_none "$FAKE_GH/args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows_none "$FAKE_GH/args-2.txt" mcp__acme_design__ $FIGMA_READS \
+  && ok "(ma2) without frames neither the build nor the review may call a Figma tool" || bad "(ma2) a Figma tool is allowed without frames"
+keys() { jq -c '.mcpServers | keys' "$FAKE_GH"/servers-GH-42-"$1"-*.1.json 2>/dev/null; }
+[ "$(keys pass1)" = '["local-srv"]' ] && [ "$(keys plain)" = '["local-srv"]' ] && [ "$(keys review)" = '["file-srv","local-srv"]' ] \
+  && ok "(ma2) the PR changes .mcp.json: the record-blind sessions get the local-scope servers only" || bad "(ma2) pass1 $(keys pass1) plain $(keys plain) review $(keys review)"
+
+# (ma3) a github run: no check, no jira family, no wait; frames give the build and the review the Figma reads
+for c in ma3 ma3f; do
+  p=""; x=""; [ "$c" = ma3 ] || { p=figma; x="$FRAMES"; }
+  FIXTURE_CONFIG="$(cfg_of github true "$p")" fixture "$c" "- true" "$x"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+  run_case "$d"; expect approved "($c) a github run"
+  leak=""; for s in $SESSIONS; do hook_allows_none "$FAKE_GH/$s.txt" "$ANY" getJiraIssue || leak="$leak $s"; done
+  [ ! -e "$FAKE_GH/checks" ] && [ -z "$leak" ] && ! ls "$FAKE_GH"/servers-* >/dev/null 2>&1 && grep -qx -- --strict-mcp-config "$FAKE_GH/pass1-args-1.txt" && grep -qx -- --strict-mcp-config "$FAKE_GH/plain-args-1.txt" \
+    && ok "($c) no check, no ticket read, no servers file, and the record-blind sessions load no server" || bad "($c) checks=$(cat "$FAKE_GH/checks" 2>/dev/null) jira in:$leak"
+done
+# shellcheck disable=SC2086
+hook_allows "$FAKE_GH/args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows "$FAKE_GH/args-2.txt" mcp__acme_design__ $FIGMA_READS && waits args-1 && waits args-2 && no_wait pass1-args-1 && no_wait plain-args-1 \
+  && ok "(ma3f) frames: the build and the review get the Figma reads and the wait, the record-blind sessions neither" || bad "(ma3f) Figma access of a github run"
+FAKE_GH="$T/ma3/gh"; waited=""; for s in $SESSIONS; do no_wait "$s" || waited="$waited $s"; done
+! flag_of "$FAKE_GH/args-2.txt" --settings | jq -e 'has("hooks")' >/dev/null && [ -z "$waited" ] \
+  && ok "(ma3) without frames the review has no hook and no session waits for servers" || bad "(ma3) waits:$waited"
+
+# (ma4) the check stops the run before the claim, each cause with its own text
+init() { # init <mcp_servers-json> <tools-json>
+  jq -cn --argjson s "$1" --argjson t "$2" '{type:"system",subtype:"init",mcp_servers:$s,tools:$t}' > "$d/init"
+}
+refused() { # refused <label> <text>...: exit 2 with the slug, no session and nothing claimed, and the line says each text
+  local l="$1" line t miss=""; shift
+  expect env-jira-access "$l"
+  line="$(grep 'terminal: env-jira-access — ' <<<"$OUT")"
+  for t in "$@"; do [[ "$line" == *"$t"* ]] || miss="$miss | $t"; done
+  [ "$RC" -eq 2 ] && [ -z "$miss" ] && [ ! -e "$FAKE_GH/calls" ] && [ ! -d "$d/wt/GH-42" ] && [ -z "$(ls -A "$d/tmp")" ] && ! session_sleep_alive \
+    && ok "$l: exit 2, no session, no worktree, and the line says what to do" || bad "$l: rc=$RC missing:$miss line: $line"
+  session_sleep_reap
+}
+JCFG="$(cfg_of jira false "")"
+FIXTURE_CONFIG="$JCFG" fixture ma4a; init '[{"name":"zeta","status":"failed"},{"name":"mail","status":"connected"},{"name":"claude.ai Atlassian","status":"needs-auth"},{"name":"work-JIRA","status":"failed"}]' '["Read"]'
+FAKE_INIT="$d/init" jira_case --build-model opus
+refused "(ma4) servers that need a sign-in or failed" "claude.ai Atlassian (needs-auth), work-JIRA (failed), zeta (failed)" "sign in with /mcp in an interactive session"
+FIXTURE_CONFIG="$JCFG" fixture ma4b; init '[{"name":"mail","status":"connected"}]' '["Read","mcp__mail__send","mcp__x__NotgetJiraIssue"]'
+FAKE_INIT="$d/init" jira_case --build-model opus --resume
+refused "(ma4) no server offers the tool, under --resume" "no Atlassian MCP is configured" "sign in with /mcp"
+FIXTURE_CONFIG="$JCFG" fixture ma4c; : > "$d/init"; FAKE_INIT="$d/init" jira_case --build-model opus
+refused "(ma4) a session that ends with no init event" "the list of MCP servers could not be read"
+# sleep returns at once, so the wait passes in moments; the fake session's own sleep is perl's
+mkdir -p "$T/fast"; printf '#!/bin/sh\nexit 0\n' > "$T/fast/sleep"; chmod +x "$T/fast/sleep"
+FIXTURE_CONFIG="$JCFG" fixture ma4d; echo '{"type":"system","subtype":"status"}' > "$d/init"; PATH="$T/fast:$PATH" FAKE_INIT="$d/init" jira_case --build-model opus
+refused "(ma4) a session that never gives one" "the list of MCP servers could not be read"
+
+# (ma5) a pending server lets the run start with one line; --resume starts in silence with a connected one; a handoff
+#       starts no session, so it runs no check
+FIXTURE_CONFIG="$JCFG" fixture ma5; printf 'build-nothing\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"
+init '[{"name":"slow-tracker","status":"pending"},{"name":"zeta","status":"failed"}]' '["Read"]'
+FAKE_INIT="$d/init" jira_case --build-model opus; expect build-no-pr "(ma5) a pending server"
+[ "$(grep -c 'getJiraIssue' <<<"$OUT")" -eq 1 ] && grep -q 'still connecting: slow-tracker$' <<<"$OUT" \
+  && ok "(ma5) one line names the pending server, and the build starts" || bad "(ma5) $(grep 'getJiraIssue' <<<"$OUT")"
+jira_case --build-model opus --resume; expect build-no-pr "(ma5) --resume with a connected server"
+[ "$(grep -c . "$FAKE_GH/checks" 2>/dev/null)" = 2 ] && ! grep -q 'getJiraIssue' <<<"$OUT" && ok "(ma5) --resume runs the check too, in silence" || bad "(ma5) checks=$(grep -c . "$FAKE_GH/checks" 2>/dev/null)"
+FIXTURE_CONFIG="$JCFG" fixture ma5h; : > "$d/init"; FAKE_INIT="$d/init" jira_case --handoff; expect build-handoff "(ma5) a handoff"
+[ ! -e "$FAKE_GH/checks" ] && ok "(ma5) a handoff runs no check" || bad "(ma5) a handoff ran the check"
+
+# (ma6) a TERM during the build: the sessions' MCP file goes with the run
+FIXTURE_CONFIG="$JCFG" fixture ma6; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$d/tmp"
+if [ "$CASE_ON" -eq 1 ]; then
+  mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
+  ( cd "$d/main" && TMPDIR="$d/tmp" exec bash "$RUN" GH-42 --build-model opus ) > "$d/out" 2>&1 & rp=$!
+  for _ in $(seq 1 100); do [ -s "$FAKE_GH/args-1.txt" ] && break; sleep 0.2; done
+  at="$(flag_of "$FAKE_GH/args-1.txt" --mcp-config)"; was=gone; [ ! -f "$at" ] || was=there
+  kill -TERM "$rp"; wait "$rp"; RC=$?
+  [ "$RC" -eq 143 ] && [ "$was" = there ] && [ ! -e "$at" ] && [ -z "$(find "$d/tmp" -name '*.json')" ] \
+    && ok "(ma6) a TERM removes the MCP file" || bad "(ma6) rc=$RC file '${at:-none}' was $was before the TERM, left: $(ls -A "$d/tmp")"
+  session_sleep_reap
+fi
+
+echo "[run-mcp-access-selftest] $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

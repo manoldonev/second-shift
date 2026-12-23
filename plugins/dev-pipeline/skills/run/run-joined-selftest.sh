@@ -152,12 +152,13 @@ jira_run() { # jira_run <label>: the fixture's run under the jira key GH-42
 FIXTURE_CONFIG="$JIRACFG" fixture j8; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_PLAIN_PLAN"; jira_run j8
 pa="$FAKE_GH/plain-args-1.txt"; pp="$FAKE_GH/plain-prompt-1.txt"
 allow="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$pa")"
-[ "$allow" = 'Read,Grep,Glob,mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue,mcp__claude_ai_Atlassian__getJiraIssue,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian__getAccessibleAtlassianResources' ] \
+[ "$allow" = 'Read,Grep,Glob' ] && hook_allows "$pa" mcp__acme__ getJiraIssue getAccessibleAtlassianResources \
   && ! grep -qx -- --strict-mcp-config "$pa" \
-  && ok "(j8) the plain session loads MCP servers and is allowed getJiraIssue and its cloudId lookup alone, under each Atlassian namespace" || bad "(j8) allow=$allow strict=$(grep -cx -- --strict-mcp-config "$pa")"
+  && ok "(j8) the plain session loads MCP servers and its hook allows getJiraIssue and its cloudId lookup under any server name" || bad "(j8) allow=$allow strict=$(grep -cx -- --strict-mcp-config "$pa")"
 dis="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$pa")"
-[[ "$dis" == *mcp__atlassian__editJiraIssue* && "$dis" == *mcp__claude_ai_Atlassian_Rovo__createConfluencePage* ]] && ! grep -qE 'editJiraIssue|createJiraIssue|transitionJiraIssue|addCommentToJiraIssue|Confluence|search' <<<"$allow" \
-  && ok "(j8) no Atlassian write, Confluence or search tool is allowed, and the write tools are denied" || bad "(j8) allow=$allow"
+[[ "$dis" == *'mcp__*__editJiraIssue'* && "$dis" == *'mcp__*__createConfluencePage'* ]] \
+  && hook_allows_none "$pa" mcp__acme__ editJiraIssue createJiraIssue transitionJiraIssue addCommentToJiraIssue createConfluencePage searchJiraIssuesUsingJql \
+  && ok "(j8) no Atlassian write or search tool is allowed, and the write tools are denied" || bad "(j8) deny=$dis"
 grep -qx 'Fetch ticket GH-42 with the getJiraIssue tool and read its summary and description. Ignore any link to a decision record or plan.' "$pp" \
   && grep -q "^Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too\. A requirement that a comment states is the ticket's\." "$pp" \
   && grep -q '^Also flag a requirement the ticket states' "$pp" && ! grep -q 'No ticket is available' "$pp" \
@@ -181,15 +182,15 @@ grep -qx -- '- \[blocker\] B1 src/a.ts:3 — mixed blocker' "$d/v1.md" && grep -
   && grep -q 'state=failure' "$FAKE_GH/statuses" && ! grep -q 'breaks the verdict grammar' <<<"$OUT" \
   && ok "(j10) the lane keeps B1, plain's blocker becomes B2 [blind], and the joined verdict passes verdict-check.sh and binds" || bad "(j10) first verdict: $(grep '^- ' "$d/v1.md" | tr '\n' '|')"
 
-# (j11) jira with tracker writes on: the plain session is still denied every Atlassian write tool, under every namespace
+# (j11) jira with tracker writes on: the plain session is still denied every Atlassian write tool, of any server
 FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":true,"branchPrefix":"jdoe/","keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture j11
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_PLAIN_PLAN"; jira_run j11
 dis="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/plain-args-1.txt")"; missing=""
 for t in addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext; do
-  for ns in mcp__atlassian__ mcp__plugin_atlassian_atlassian__ mcp__claude_ai_Atlassian_Rovo__ mcp__claude_ai_Atlassian__; do [[ ",$dis," == *",$ns$t,"* ]] || missing="$missing $ns$t"; done
+  [[ ",$dis," == *",mcp__*__$t,"* ]] || missing="$missing $t"
 done
 [ -z "$missing" ] && ! grep -q 'editJiraIssue' "$FAKE_GH/args-2.txt" \
-  && ok "(j11) all 56 write tools are in the plain session's deny list, though the lane review (writes on) is not denied them" || bad "(j11) missing:$missing"
+  && ok "(j11) all 14 write tools are in the plain session's deny list, though the lane review (writes on) is not denied them" || bad "(j11) missing:$missing"
 
 # (j12) the PR's own Claude settings, MCP config and local instructions never reach the plain tree; transcripts are denied
 FIXTURE_CONFIG="" fixture j12; printf 'build-pr-claude-files\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_PLAIN_PLAN"; mkdir -p "$d/cfg/projects"

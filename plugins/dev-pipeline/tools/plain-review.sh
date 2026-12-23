@@ -5,7 +5,13 @@
 # skills (/dev-pipeline:review, /review-toolkit:review-lead).
 #
 # Usage:
-#   plain-review.sh atlassian-writes   the 14 Atlassian write tools under each namespace, as `,<tool>` items
+#   plain-review.sh atlassian-writes   the 14 Atlassian write tools of any MCP server, as `,mcp__*__<tool>` items
+#   plain-review.sh mcp-config <checkout> <out-file> [--no-project-file]   the main checkout's own MCP servers as an
+#                       --mcp-config file, mode 0600: the local-scope ones and, unless told not to, those of its .mcp.json,
+#                       without the disabled ones. 1 when the file cannot be written
+#   plain-review.sh mcp-settings <checkout> <families>   the --settings part of a session that reads through MCP servers
+#                       (<families>: a comma list of jira and figma): the wait for the servers, the hook that allows the
+#                       families' reads and, with jira, the main checkout's enabledPlugins
 #   plain-review.sh deny <base-disallowed> <read-dir>...   the session's --disallowedTools
 #   plain-review.sh tree <worktree> <head> <plans-dir> <dir>     the head as files, with no .git and no plans dir
 #   plain-review.sh diff <worktree> <base> <head> <plans-dir>   <base>...<head> less the paths the tree leaves out
@@ -13,7 +19,8 @@
 #   plain-review.sh ticket-text github < <issue-json> | jira <KEY> | none   the ticket block: from `gh issue view --json
 #                       title,body,comments`, the fetch instruction under jira, or none
 #   plain-review.sh prompt <draft> <ticket-file> <diff-file> <true|false: a ticket is given> [<prompt-file>]
-#   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <tracker>   the session's flags, one per line
+#   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> github      the session's flags, one per line; under jira
+#   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> jira <checkout> <mcp-config-file>   with the ticket reads
 #   plain-review.sh draft <result-json> <out>   the verdict the final message carries, fences and trailing prose dropped; 1 when none
 #   plain-review.sh out-dir <head-sha>   ${TMPDIR:-/tmp}/plain-review-<sha>: the out dir `run` uses with no --out, so a
 #                                        later shell that holds only the head sha finds it again
@@ -24,7 +31,7 @@
 #     An <out> inside the worktree or a --deny-read path is exit 2: the session could not read its own tree there.
 #     Clears what an earlier run left in <out>, then writes <out>/verdict.md, <out>/ticket (true|false),
 #     <out>/result.json, <out>/start and <out>/end (epoch seconds), <out>/wall (whole seconds, only once the session
-#     has ended), <out>/why on a failure, and <out>/status: ok on a draft, else tree, ticket, diff, prompt, timeout or
+#     has ended), <out>/why on a failure, and <out>/status: ok on a draft, else tree, ticket, diff, prompt, setup, timeout or
 #     no-verdict, the step that failed. Exit 0 a draft · 1 no draft (<out>/why says why) · 2 usage, with no status.
 # Env: PLAIN_CLAUDE (default claude) is the session binary for `run`.
 set -uo pipefail
@@ -32,15 +39,54 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-JIRA_READ="mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue,mcp__claude_ai_Atlassian__getJiraIssue"
-JIRA_READ="$JIRA_READ,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian__getAccessibleAtlassianResources"
-usage() { sed -n '7,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 atlassian_writes() {
-  local t n
+  local t
   for t in addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext; do
-    for n in mcp__atlassian__ mcp__plugin_atlassian_atlassian__ mcp__claude_ai_Atlassian_Rovo__ mcp__claude_ai_Atlassian__; do printf ',%s%s' "$n" "$t"; done
+    printf ',mcp__*__%s' "$t"
   done
+}
+
+main_checkout() { # main_checkout <dir in any worktree>: the physical path, which is the key Claude Code files a project under
+  local c; c="$(git -C "$1" rev-parse --git-common-dir 2>/dev/null)" || return 1
+  case "$c" in /*) ;; *) c="$1/$c" ;; esac
+  (cd "$c/.." 2>/dev/null && pwd -P)
+}
+json_object() { # json_object <file>: the one object it holds, or {} when it is missing or holds anything else
+  local j; j="$(jq -cs 'if length == 1 and (.[0] | type) == "object" then .[0] else {} end' "$1" 2>/dev/null)"
+  [ -n "$j" ] || j='{}'
+  printf '%s\n' "$j"
+}
+
+# A server's definition can hold a token, so it goes from file to file and never through an argument. The session runs in
+# a tree of the PR, where a relative path would run the PR's copy: a command and a headersHelper start in the main checkout
+mcp_config() {
+  local main project="${3:-}" user="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+  main="$(main_checkout "$1")" || main=""
+  ( umask 077; rm -f "$2" && jq -n --arg main "$main" --arg no_project "$project" \
+      --slurpfile state <(json_object "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json") --slurpfile file <(json_object "$main/.mcp.json") \
+      --slurpfile s1 <(json_object "$user") --slurpfile s2 <(json_object "$main/.claude/settings.json") --slurpfile s3 <(json_object "$main/.claude/settings.local.json") '
+      def servers: (.mcpServers | objects) // {} | with_entries(select(.value | type == "object"));
+      def names($k): [.[$k] | arrays | .[]];
+      def without($off): with_entries(select(.key as $n | $off | index($n) | not));
+      ((($state[0].projects | objects) // {})[$main] | objects) // {} | . as $entry
+      | ($entry | servers | without($entry | names("disabledMcpServers"))) as $local
+      | (if $no_project != "" then {} else $file[0] | servers | without([$entry, $s1[0], $s2[0], $s3[0]] | map(names("disabledMcpjsonServers")) | add) end) as $project
+      | {mcpServers: (($project + $local) | map_values(
+          (if (.command | type) == "string" then .args = (["-c", "cd \"$0\" && exec \"$@\"", $main, .command] + [.args | arrays | .[]]) | .command = "sh" else . end)
+          | if (.headersHelper | type) == "string" then .headersHelper = "cd " + ($main | @sh) + " && " + .headersHelper else . end))}' > "$2" ) 2>/dev/null
+}
+
+# Without the wait a session starts before its servers are connected, and a sign-in that works looks missing
+mcp_settings() {
+  local main; main="$(main_checkout "$1")" || main=""
+  jq -cn --arg f "$2" --arg hook "$HERE/lane-permission-hook.sh" \
+    --slurpfile s1 <(json_object "$main/.claude/settings.json") --slurpfile s2 <(json_object "$main/.claude/settings.local.json") '
+    {env: {MCP_CONNECTION_NONBLOCKING: "0", MCP_CONNECT_TIMEOUT_MS: "30000"},
+     hooks: {PermissionRequest: [{hooks: [{type: "command", command: "bash \($hook | @sh) --mcp \($f)"}]}]}}
+    + ([$s1[0], $s2[0]] | map(.enabledPlugins | objects) | add // {}
+       | if . == {} or ($f | split(",") | index("jira") | not) then {} else {enabledPlugins: .} end)'
 }
 
 # Deny rules win over any allow, and Read's also bind Grep and Glob. The Atlassian write tools are denied whatever
@@ -106,16 +152,15 @@ prompt() {
 }
 
 # Only its own tree and scratch are added. Under github no MCP server loads, so no tracker or code-host tool can fetch the
-# record. Under jira the servers load as they do for the lane sessions, and the allowlist grants getJiraIssue and the
-# getAccessibleAtlassianResources lookup of the cloudId it requires, both read-only: every other MCP tool needs a grant this
-# session never gets, and --permission-prompts none denies it
+# record. Under jira the servers load as they do for the lane sessions, and the hook allows the four ticket reads: every
+# other MCP tool needs a grant this session never gets, and --permission-prompts none denies it
 args() {
-  local sets mcp=--strict-mcp-config allow="Read,Grep,Glob"
-  [ "$5" = jira ] && { mcp=""; allow="$allow,$JIRA_READ"; }
-  sets="$(jq -cn --arg ms "$4" '{env:{CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:"1",BASH_DEFAULT_TIMEOUT_MS:$ms,BASH_MAX_TIMEOUT_MS:$ms}}')" || return 1
+  local sets jira='{}' mcp=(--strict-mcp-config)
+  [ "$5" = jira ] && { mcp=(--mcp-config "$7"); jira="$(mcp_settings "$6" jira)" || return 1; }
+  sets="$(jq -cn --arg ms "$4" --argjson jira "$jira" '$jira * {env:{CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:"1",BASH_DEFAULT_TIMEOUT_MS:$ms,BASH_MAX_TIMEOUT_MS:$ms}}')" || return 1
   printf '%s\n' --permission-mode acceptEdits --permission-prompts none --disallowedTools "$3" \
-    --setting-sources "user,project,local" ${mcp:+"$mcp"} --add-dir "$1" --add-dir "$2" --output-format json \
-    --settings "$sets" --allowedTools "$allow" --max-turns 150
+    --setting-sources "user,project,local" "${mcp[@]}" --add-dir "$1" --add-dir "$2" --output-format json \
+    --settings "$sets" --allowedTools "Read,Grep,Glob" --max-turns 150
 }
 
 draft() {
@@ -127,6 +172,17 @@ draft() {
 }
 
 physical() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"; }
+
+SESSION=""; MCP_DIR=""
+session_stop() { kill -TERM "$SESSION" 2>/dev/null; sleep 2; kill -KILL "$SESSION" 2>/dev/null; wait "$SESSION" 2>/dev/null; SESSION=""; }
+mcp_close() { [ -z "$SESSION" ] || session_stop; [ -z "$MCP_DIR" ] || rm -rf -- "$MCP_DIR"; }
+mcp_file() { # mcp_file <worktree> <base> <head>: writes $MCP_DIR/mcp.json, in a private dir that no session is given
+  local no_project=--no-project-file
+  # a PR must not start a program of its own in a session that reads its text
+  git -C "$1" diff --quiet "$2...$3" -- .mcp.json 2>/dev/null && no_project=""
+  trap mcp_close EXIT; trap 'exit 143' TERM INT HUP
+  MCP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/plain-review-mcp.XXXXXX")" && mcp_config "$1" "$MCP_DIR/mcp.json" $no_project
+}
 
 out_dir() { case "$1" in ''|*[!0-9a-f]*) return 2 ;; esac; printf '%s\n' "${TMPDIR:-/tmp}/plain-review-$1"; }
 
@@ -170,18 +226,18 @@ run() {
   prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why prompt "the blind review's prompt could not be written"; return; }
   dis="$(deny "AskUserQuestion,EnterWorktree,ExitWorktree" "${reads[@]}")"
   ms=$((secs - 300)); [ "$ms" -ge 120 ] || ms=120; ms=$((ms * 1000)); [ "$ms" -le 2147483647 ] || ms=2147483647
-  while IFS= read -r a; do flags+=("$a"); done < <(args "$out/tree" "$out/scratch" "$dis" "$ms" "$tracker")
+  [ "$tracker" = github ] || mcp_file "$wt" "$base" "$head" || { why setup "the blind review's MCP config could not be written"; return; }
+  while IFS= read -r a; do flags+=("$a"); done < <(args "$out/tree" "$out/scratch" "$dis" "$ms" "$tracker" "$wt" "$MCP_DIR/mcp.json")
   [ -z "$model" ] || flags+=(--model "$model")
-  local t0 pid t=0; t0="$(date +%s)"; echo "$t0" > "$out/start"; rm -f "$out/wall"
+  local t0 t=0; t0="$(date +%s)"; echo "$t0" > "$out/start"; rm -f "$out/wall"
   ended() { local t1; t1="$(date +%s)"; echo "$t1" > "$out/end"; echo $((t1 - t0)) > "$out/wall"; }
   ( cd "$out/tree" && exec env -u SECOND_SHIFT_CONFIG "${PLAIN_CLAUDE:-claude}" -p "${flags[@]}" ) < "$out/prompt.md" > "$out/result.json" 2> "$out/session.err" &
-  pid=$!
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ "$t" -ge "$secs" ]; then kill -TERM "$pid" 2>/dev/null; sleep 2; kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
-      ended; why timeout "the blind review ran past ${secs}s"; return; fi
+  SESSION=$!
+  while kill -0 "$SESSION" 2>/dev/null; do
+    if [ "$t" -ge "$secs" ]; then session_stop; ended; why timeout "the blind review ran past ${secs}s"; return; fi
     sleep 1; t=$((t + 1))
   done
-  wait "$pid"; ended
+  wait "$SESSION"; SESSION=""; ended
   draft "$out/result.json" "$out/verdict.md" || { why no-verdict "the blind review returned no verdict"; return; }
   echo ok > "$out/status"
 }
@@ -196,7 +252,9 @@ case "$cmd" in
   strip) [ $# -eq 2 ] || usage; strip "$@" ;;
   ticket-text) [ $# -ge 1 ] || usage; ticket_text "$@" ;;
   prompt) [ $# -ge 4 ] && [ $# -le 5 ] || usage; prompt "$@" ;;
-  args) [ $# -eq 5 ] || usage; args "$@" ;;
+  mcp-config) [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --no-project-file ]; } || usage; mcp_config "$@" ;;
+  mcp-settings) [ $# -eq 2 ] || usage; mcp_settings "$@" ;;
+  args) [ $# -eq 7 ] || { [ $# -eq 5 ] && [ "$5" != jira ]; } || usage; args "$@" ;;
   draft) [ $# -eq 2 ] || usage; draft "$@" ;;
   out-dir) [ $# -eq 1 ] || usage; out_dir "$1" || usage ;;
   run) run "$@" ;;

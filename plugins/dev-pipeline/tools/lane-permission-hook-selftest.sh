@@ -6,8 +6,8 @@
 # (code.claude.com/docs/en/hooks, "PermissionRequest input": session_id, cwd, hook_event_name, tool_name, tool_input) and
 # its decision is read back from the hookSpecificOutput.decision object that page names (behavior; message for a deny).
 # The worktree, the main checkout and the scratch dir are real directories with real symlinks, so `..` and link
-# resolution run against a filesystem, not a string. That run.sh wires this script into the BUILD spawn only is
-# run-claim-selftest's (AC-6).
+# resolution run against a filesystem, not a string. Which sessions run.sh gives this script to is
+# run-claim-selftest's and run-mcp-access-selftest's.
 #
 # Operator-safe: no gh, no network, no Claude CLI. Runs in CI via the '*-selftest.sh' discovery loop.
 set -uo pipefail
@@ -123,6 +123,38 @@ done
 expect_deny "(h8n) chained with git add, the compound reason" "$SINGLE" Bash "$(bash_in "chmod +x sub/a.sh && git add sub/a.sh")"
 expect_deny "(h8o) a leading =, which zsh expands to a command's path" "$NOTGRANTED" Bash "$(bash_in "chmod +x =git")"
 expect_deny "(h8p) a sibling that shares the worktree's prefix" "$WITHHELD" Bash "$(bash_in "chmod +x ../wt-other/x.sh")" "$P/wt-other/x.sh"
+
+echo "== (h9) --mcp: a family's reads under any server name, and nothing else =="
+hook_mcp() { # hook_mcp <families> <tool> [<hook-arg>...]: the decision's behavior, or nothing
+  local f="$1" t="$2"; shift 2
+  jq -cn --arg t "$t" --arg cwd "$WT" '{cwd:$cwd,hook_event_name:"PermissionRequest",tool_name:$t,tool_input:{}}' \
+    | bash "$HOOK" --mcp "$f" "$@" | jq -r '.hookSpecificOutput.decision.behavior'
+}
+JIRA_READS="getJiraIssue getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage"
+FIGMA_READS="create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami"
+for s in mcp__acme-tracker_v2__ mcp__plugin_acme_tracker__ mcp__claude_ai_Acme__Tracker__; do
+  wrong=""
+  for t in $JIRA_READS; do
+    [ "$(hook_mcp jira "$s$t")" = allow ] && [ "$(hook_mcp jira "$s$t" "$WT" "$SCR")" = allow ] || wrong="$wrong $t"
+    [ "$(hook_mcp figma "$s$t" "$WT" "$SCR")" = deny ] || wrong="$wrong figma:$t"
+  done
+  for t in $FIGMA_READS; do
+    [ "$(hook_mcp jira,figma "$s$t")" = allow ] || wrong="$wrong $t"
+    [ "$(hook_mcp jira "$s$t" "$WT" "$SCR")" = deny ] || wrong="$wrong jira:$t"
+  done
+  for t in searchJiraIssuesUsingJql editJiraIssue getJiraIssueX XgetJiraIssue use_figma; do
+    [ "$(hook_mcp jira,figma "$s$t" "$WT" "$SCR")" = deny ] && [ -z "$(hook_mcp jira,figma "$s$t")" ] || wrong="$wrong other:$t"
+  done
+  [ -z "$wrong" ] && ok "(h9) $s: each family allows its own reads alone" || bad "(h9) $s:$wrong"
+done
+[ "$(hook_mcp jira getJiraIssue "$WT")" = deny ] && ok "(h9) a tool with no MCP prefix is not on the list" || bad "(h9) a bare getJiraIssue was allowed"
+said=""
+for i in "Edit $(file_in "$WT/.claude/NOTES.md")" "Write $(file_in "$WT/.claude/settings.json")" "Bash $(bash_in "chmod +x sub/a.sh")" "Bash $(bash_in "ls /")"; do
+  said="$said$(jq -cn --arg t "${i%% *}" --argjson i "${i#* }" --arg cwd "$WT" '{cwd:$cwd,tool_name:$t,tool_input:$i}' | bash "$HOOK" --mcp jira)"
+done
+[ -z "$said" ] && ok "(h9) with no worktree an edit, a write, a chmod and a lookup get no answer" || bad "(h9) decided without a worktree: $said"
+expect_allow "(h9) a worktree with no --mcp still answers as before" Write "$(file_in "$WT/.claude/NOTES.md")"
+expect_deny "(h9) with no --mcp an MCP read is not granted" "$NOTGRANTED" mcp__acme__getJiraIssue '{}' mcp__acme__getJiraIssue
 
 echo "== (h6) no worktree or unreadable input: the hook says nothing, the flow proceeds unchanged =="
 [ -z "$(printf '{}' | bash "$HOOK")" ] && [ -z "$(printf 'not json' | bash "$HOOK" "$WT")" ] && ok "(h6) silent" || bad "(h6) the hook decided without a worktree or on unreadable input"

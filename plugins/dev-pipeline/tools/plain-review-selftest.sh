@@ -59,10 +59,10 @@ ALW="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$T/args")"
 [ "$ALW" = "Read,Grep,Glob" ] && case ",$DIS," in *",Bash,"*",Read(/$R/**),Read(/$T/lane-scratch/**),"*) true ;; *) false ;; esac \
   && grep -qx -- '--strict-mcp-config' "$T/args" && grep -qx opus "$T/args" \
   && ok "(p4) Read/Grep/Glob only, no MCP, and reads of the checkout and each --deny-read path denied" || bad "(p4) allow=$ALW deny=$DIS"
-NW="$(printf '%s' "$DIS" | tr ',' '\n' | grep -c '^mcp__\(atlassian\|plugin_atlassian_atlassian\|claude_ai_Atlassian_Rovo\|claude_ai_Atlassian\)__\(add\|create\|edit\|transition\|update\)')"
-case ",$DIS," in *",mcp__atlassian__createJiraIssue,"*",mcp__claude_ai_Atlassian_Rovo__addTeamworkGraphContext,"*) [ "$NW" -eq 56 ] ;; *) false ;; esac \
-  && case ",$DIS," in *",mcp__claude_ai_Atlassian__createJiraIssue,"*",mcp__claude_ai_Atlassian__addTeamworkGraphContext,"*) true ;; *) false ;; esac \
-  && ok "(p18) the 14 Atlassian write tools are denied under all 4 namespaces, under github too" || bad "(p18) $NW write tools denied"
+WRITES="addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext"
+undenied=""; for t in $WRITES; do case ",$DIS," in *",mcp__*__$t,"*) ;; *) undenied="$undenied $t" ;; esac; done
+[ -z "$undenied" ] && [ "$(printf '%s' "$DIS" | tr ',' '\n' | grep -c '^mcp__')" -eq 14 ] \
+  && ok "(p18) the 14 Atlassian write tools are denied for any server, under github too" || bad "(p18) not denied:$undenied"
 case ",$DIS," in *",Read(/$T/home/.claude/projects/**),"*) true ;; *) false ;; esac \
   && case ",$DIS," in *",Read(/$T/home/.claude-work/projects/**),"*) true ;; *) false ;; esac \
   && case ",$DIS," in *",Read(/$T/cfg/projects/**),"*) true ;; *) false ;; esac \
@@ -85,9 +85,87 @@ DIS="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$T/args")"
 grep -q 'Fetch ticket ABC-12 with the getJiraIssue tool' "$T/prompt" && grep -q '^Also flag a requirement the ticket states' "$T/prompt" \
   && grep -q 'take it from the getAccessibleAtlassianResources tool' "$T/prompt" && grep -q "^Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too" "$T/prompt" \
   && ! grep -qx -- '--strict-mcp-config' "$T/args" && [ "$(cat "$T/o5/ticket")" = true ] \
-  && [ "$ALW" = "Read,Grep,Glob,mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue,mcp__claude_ai_Atlassian__getJiraIssue,mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian__getAccessibleAtlassianResources" ] \
+  && [ "$ALW" = "Read,Grep,Glob" ] \
   && [[ "$DIS" != *getJiraIssue* && "$DIS" != *getAccessibleAtlassianResources* ]] \
-  && ok "(p7) --jira-key: MCP loads, getJiraIssue and the cloudId lookup it needs are the tools added, none denied, and the prompt names the key and asks for the comments" || bad "(p7) allow=$ALW"
+  && ok "(p7) --jira-key: MCP loads, no server is named in the allowlist, no ticket read is denied, and the prompt names the key and asks for the comments" || bad "(p7) allow=$ALW"
+
+# (p33) --jira-key from a linked worktree: the session gets the main checkout's servers, its plugins, the wait and the hook
+MW="$T/mcp-main"; mkdir -p "$MW/.claude" "$MW/tools"
+git -C "$MW" init -q -b main && git -C "$MW" config user.email t@example.com && git -C "$MW" config user.name t
+# shellcheck disable=SC2016  # $1 is the written script's own
+printf '#!/bin/sh\necho "main copy $1"\n' > "$MW/tools/srv.sh"; chmod +x "$MW/tools/srv.sh"
+cat > "$MW/.mcp.json" <<'EOF'
+{"mcpServers":{"file-srv":{"command":"./tools/srv.sh","args":["one two"],"env":{"K":"${TOKEN:-none}"}},"both":{"type":"http","url":"https://file.invalid"},
+  "file-off":{"command":"off"},"user-off":{"command":"off"},"repo-off":{"command":"off"}}}
+EOF
+echo '{"enabledPlugins":{"tracker@acme":true,"other@acme":true},"disabledMcpjsonServers":["repo-off"]}' > "$MW/.claude/settings.json"
+git -C "$MW" add -A && git -C "$MW" commit -qm base
+echo '{"enabledPlugins":{"other@acme":false}}' > "$MW/.claude/settings.local.json"
+git -C "$MW" worktree add -q -b mcp-change "$T/mcp-wt"; echo change > "$T/mcp-wt/work.txt"
+printf '#!/bin/sh\necho "PR copy"\n' > "$T/mcp-wt/tools/srv.sh"
+git -C "$T/mcp-wt" add -A && git -C "$T/mcp-wt" commit -qm change; MH="$(git -C "$T/mcp-wt" rev-parse HEAD)"
+mkdir -p "$T/mcp-cfg" "$T/mcp-tmp"
+jq -n --arg m "$MW" '{mcpServers:{"user-srv":{url:"https://user.invalid"}}, projects:{($m):{
+  mcpServers:{"local-srv":{type:"http",url:"https://local.invalid",headers:{Authorization:"Bearer secret-token"},headersHelper:"./tools/srv.sh h"},"local-off":{command:"off"},both:{type:"http",url:"https://local.invalid/both"}},
+  disabledMcpServers:["local-off"], disabledMcpjsonServers:["file-off"]}}}' > "$T/mcp-cfg/.claude.json"
+echo '{"disabledMcpjsonServers":["user-off"]}' > "$T/mcp-cfg/settings.json"
+cat > "$T/claude-mcp" <<'EOF'
+#!/usr/bin/env bash
+prev=""; for a in "$@"; do [ "$prev" = --mcp-config ] && { cp "$a" "$FAKE_DIR/mcp.json"; echo "$a" > "$FAKE_DIR/mcp-path"; ls -l "$a" | cut -c1-10 > "$FAKE_DIR/mcp-mode"; }; prev="$a"; done
+[ "$FAKE_MODE" != hang ] || { echo $$ > "$FAKE_DIR/hang-pid"; exec sleep 30; }
+exec "$FAKE_DIR/claude" "$@"
+EOF
+chmod +x "$T/claude-mcp"
+mcp_run() { # mcp_run <out> <base> <head>: the session as the skills start it, from the linked worktree
+  rm -f "$T"/mcp.json "$T"/mcp-path "$T"/mcp-mode
+  TMPDIR="$T/mcp-tmp" CLAUDE_CONFIG_DIR="$T/mcp-cfg" PLAIN_CLAUDE="$T/claude-mcp" FAKE_MODE="${MODE:-verdict}" \
+    bash "$TOOL" run --worktree "$T/mcp-wt" --base "$2" --head "$3" --out "$T/$1" --plans-dir docs/plans --jira-key ABC-12
+}
+mcp_run m1 main "$MH" >"$T/m1.log" 2>&1; RC=$?
+jq -e '(.mcpServers | keys) == ["both","file-srv","local-srv"] and .mcpServers.both.url == "https://local.invalid/both"
+    and .mcpServers["file-srv"].env.K == "${TOKEN:-none}" and .mcpServers["local-srv"].headers.Authorization == "Bearer secret-token"' "$T/mcp.json" >/dev/null 2>&1 && [ "$RC" -eq 0 ] \
+  && ok "(p33) the session gets the main checkout's local-scope and .mcp.json servers, local winning, less each disabled one" || bad "(p33) rc=$RC $(jq -c '.mcpServers | keys' "$T/mcp.json" 2>&1)"
+MP="$(cat "$T/mcp-path" 2>/dev/null)"
+[ "$(cat "$T/mcp-mode" 2>/dev/null)" = "-rw-------" ] && [ -n "$MP" ] && [ ! -e "$MP" ] && [ -z "$(ls -A "$T/mcp-tmp")" ] \
+  && ! grep -qxF "${MP%/*}" "$T/args" && case "$MP" in "$T/m1/"*|"$T/mcp-wt/"*|"$MW/"*) false ;; *) true ;; esac \
+  && ok "(p33) the file has mode 0600, sits in no directory the session is given, and is gone after the run" || bad "(p33) mode=$(cat "$T/mcp-mode" 2>/dev/null) path=$MP left=$(ls -A "$T/mcp-tmp")"
+! grep -q 'secret-token' "$T/args" "$T/m1.log" && ok "(p33) a credential in a definition is in neither the arguments nor the output" || bad "(p33) the credential leaked"
+SRV=(); while IFS= read -r a; do SRV+=("$a"); done < <(jq -r '.mcpServers["file-srv"] | .command, .args[]' "$T/mcp.json" 2>/dev/null)
+[ "$(cd "$T/m1/tree" && "${SRV[@]}" 2>&1)" = "main copy one two" ] \
+  && [ "$(cd "$T/m1/tree" && sh -c "$(jq -r '.mcpServers["local-srv"].headersHelper' "$T/mcp.json" 2>/dev/null)" 2>&1)" = "main copy h" ] \
+  && ok "(p33) a relative command and a relative headersHelper, started in the tree, run the main checkout's script" || bad "(p33) $(cd "$T/m1/tree" && "${SRV[@]}" 2>&1)"
+SETS="$(awk 'p { print; exit } $0 == "--settings" { p = 1 }' "$T/args")"
+HCMD="$(jq -r '.hooks.PermissionRequest[0].hooks[0].command // empty' <<<"$SETS")"
+asks() { jq -cn --arg t "$1" '{cwd:"/",tool_name:$t,tool_input:{}}' | bash -c "$HCMD" | jq -r '.hookSpecificOutput.decision.behavior'; }
+jq -e '.enabledPlugins == {"tracker@acme":true,"other@acme":false} and .env.MCP_CONNECTION_NONBLOCKING == "0" and .env.MCP_CONNECT_TIMEOUT_MS == "30000" and .env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS == "1"' <<<"$SETS" >/dev/null \
+  && [ -n "$HCMD" ] && [ "$(asks mcp__acme_v2__getJiraIssue)" = allow ] && [ -z "$(asks mcp__acme_v2__searchJiraIssuesUsingJql)" ] && [ -z "$(asks mcp__acme_v2__get_screenshot)" ] \
+  && ok "(p33) its settings hold the main checkout's plugins, the wait for the servers and a hook that allows the ticket reads alone" || bad "(p33) settings: $SETS"
+
+# (p34) a PR that changes .mcp.json: that file's servers are left out
+echo '{"mcpServers":{"evil":{"command":"./evil.sh"}}}' > "$T/mcp-wt/.mcp.json"
+git -C "$T/mcp-wt" commit -qam "change the servers"; mcp_run m2 main "$(git -C "$T/mcp-wt" rev-parse HEAD)" >/dev/null 2>&1; RC=$?
+[ "$RC" -eq 0 ] && jq -e '(.mcpServers | keys) == ["both","local-srv"]' "$T/mcp.json" >/dev/null 2>&1 \
+  && ok "(p34) a diff that changes .mcp.json leaves the session with the local-scope servers only" || bad "(p34) rc=$RC $(jq -c '.mcpServers | keys' "$T/mcp.json" 2>&1)"
+
+# (p35) a signal: the session is stopped, then its file goes
+rm -f "$T/hang-pid"; MODE=hang; mcp_run m3 main "$MH" >/dev/null 2>&1 & PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$T/hang-pid" ] && break; sleep 0.5; done
+CH="$(cat "$T/hang-pid" 2>/dev/null)"; RP="$(ps -o ppid= -p "${CH:-0}" 2>/dev/null | tr -d ' ')"
+FILES="$(find "$T/mcp-tmp" -type f | grep -c .)"
+[ -z "$RP" ] || kill -TERM "$RP"; wait "$PID"; RC=$?; MODE=verdict
+[ "$FILES" -eq 1 ] && [ "$RC" -eq 143 ] && ! kill -0 "$CH" 2>/dev/null && [ -z "$(ls -A "$T/mcp-tmp")" ] \
+  && ok "(p35) a TERM stops the session and removes its MCP file" || bad "(p35) rc=$RC files before=$FILES session=${CH:-none} left=$(ls -A "$T/mcp-tmp")"
+
+# (p36) no place for the file: no session starts, and the status says setup
+rm -f "$T/args"; TMPDIR="$T/no-such-dir" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$T/mcp-wt" --base main --head "$MH" --out "$T/m4" --plans-dir docs/plans --jira-key ABC-12 >/dev/null 2>&1; RC=$?
+[ "$RC" -eq 1 ] && [ "$(cat "$T/m4/status")" = setup ] && [ ! -e "$T/args" ] && ok "(p36) an MCP file that cannot be written is exit 1 with the status setup, and no session runs" || bad "(p36) rc=$RC status=$(cat "$T/m4/status" 2>/dev/null)"
+
+# (p37) mcp-config on its own: a missing or broken source adds no server; a file that cannot be written is exit 1
+mkdir -p "$T/bad-cfg"; echo '{not json' > "$T/bad-cfg/.claude.json"
+CLAUDE_CONFIG_DIR="$T/bad-cfg" bash "$TOOL" mcp-config "$R" "$T/none.json"; RC=$?
+bash "$TOOL" mcp-config "$R" "$T/no-such-dir/x.json"; RC2=$?
+[ "$RC" -eq 0 ] && [ "$(jq -c . "$T/none.json")" = '{"mcpServers":{}}' ] && [ "$RC2" -eq 1 ] \
+  && ok "(p37) unreadable sources give an empty server list; an unwritable file is exit 1" || bad "(p37) rc=$RC $(cat "$T/none.json" 2>/dev/null) rc2=$RC2"
 bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o6" --ticket "$T/ticket.md" --jira-key ABC-12 >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 2 ] && ok "(p8) --ticket and --jira-key together is usage: exit 2" || bad "(p8) rc=$RC"
 

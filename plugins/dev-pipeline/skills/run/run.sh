@@ -40,7 +40,8 @@
 #   0 parse      (reads argv only; a usage error exits 2 with nothing written)
 #   1 environment(every config read fails closed under a named slug; nothing written)
 #   2 detach     (re-exec under setsid; the log's last line carries the run's exit code, a forwarded signal's too)
-#   3 preflight  (read-only, fixed order: the skills' shared text, base, record, lanes, design, receipt lint, ticket open, unchanged receipt, model, the servers' env files;
+#   3 preflight  (read-only, fixed order: the skills' shared text, base, record, lanes, design, receipt lint, ticket open, unchanged receipt, model, the servers' env files,
+#                 and under jira a short session that shows whether a connected MCP server offers getJiraIssue (env-jira-access);
 #                 the one write is a missing env file copied from its envTemplate)
 #   4 claim      (the first write: the label swap and the claim marker, or a re-entry; a --resume re-entry posts a missing marker)
 #   5 baseline   (worktree on the branch; the record is the branch's first commit, pushed; on a ticket with design frames,
@@ -186,6 +187,7 @@ terminal() { # terminal <slug> <detail> — the run block on the PR whenever one
 # Created once $STATE exists; at every exit, the traps' included, it is archived to $STATE/scratch.tar and then
 # removed, so /tmp is left clean and a blocked run's probes survive as evidence. A failed archive keeps the dir.
 SCRATCH=""; PLAIN_ROOT=""
+MCP_ROOT=""   # under jira, the private dir of the sessions' MCP config files, which can hold a token: given to no session, never archived
 blind_stop() { # each blind session's subshell stops its own session; above scratch_close, which terminal can call before the library is read
   local p
   for p in "${PLAIN_PID:-}" "${PASS1_PID:-}"; do [ -z "$p" ] || kill -TERM "$p" 2>/dev/null; done
@@ -195,6 +197,7 @@ blind_stop() { # each blind session's subshell stops its own session; above scra
 scratch_close() {
   # the plain review's trees are exports of a pushed head, and its drafts are copied into $STATE as they are read
   blind_stop
+  [ -z "$MCP_ROOT" ] || { rm -rf -- "$MCP_ROOT"; MCP_ROOT=""; }
   [ -z "$PLAIN_ROOT" ] || { rm -rf -- "$PLAIN_ROOT"; PLAIN_ROOT=""; }
   [ -n "$SCRATCH" ] && [ -d "$SCRATCH" ] || return 0
   local d="$SCRATCH" err; SCRATCH=""
@@ -452,7 +455,6 @@ ATLASSIAN_WRITES="$(bash "$TOOLS/plain-review.sh" atlassian-writes)" || terminal
 [ "$TRACKER_WRITES" = true ] || DISALLOWED="$DISALLOWED$ATLASSIAN_WRITES"
 # the last comment of the operator's account is the verdict or the operator's own words, and the build holds Bash(gh pr comment*)
 DISALLOWED="$DISALLOWED,Bash(gh pr comment *--edit-last*),Bash(gh pr comment *--delete-last*)"
-MCP_ALLOW=""; [ "$TRACKER" = jira ] && MCP_ALLOW=",mcp__atlassian,mcp__plugin_atlassian_atlassian,mcp__claude_ai_Atlassian_Rovo,mcp__claude_ai_Atlassian"
 # No session gets a directory grant for the config's directory: by default it is the main checkout's .claude/, which
 # holds the config, this run's $STATE and every other ticket's receipt. No directory grant is all that is: it does not
 # make those files unreachable to a session. A session reads the config from a copy in its scratch dir (spawn).
@@ -1698,7 +1700,13 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
 }
 # one rule for the build's sequence, both allowlists and the review's design-fidelity reviewer: the config alone, unset is figma
 design_family() { [ "$DESIGN_PROVIDER" = claude-design ] && printf claude-design || printf figma; }
-design_grants() { [ "$(design_family)" = claude-design ] && printf ',DesignSync' || printf ',mcp__figma,mcp__plugin_figma_figma,mcp__claude_ai_Figma'; }
+design_grants() { [ "$(design_family)" != claude-design ] || printf ',DesignSync'; }   # the figma family's reads are the hook's (mcp_families)
+mcp_families() { # the families whose listed reads the build's and the review's hook allows, under any server name
+  local f=""
+  [ "$TRACKER" != jira ] || f=jira
+  [ -z "$(frames_rows)" ] || [ "$(design_family)" != figma ] || f="$f${f:+,}figma"
+  printf '%s' "$f"
+}
 design_reviewer() { [ "$(design_family)" = claude-design ] && printf design-faithful-reviewer || printf figma-faithful-reviewer; }
 # the review's headless browser: a new version lands with its own unattended probe run, never by a config key
 LANE_BROWSER="lane-browser"; LANE_BROWSER_PKG="@playwright/mcp@0.0.87"
@@ -1707,7 +1715,7 @@ FRAMES_CELL_RULE="A row's frame cell holds the screen's figma.com node URL, or a
 build_allowlist() { # derived from what the record and config name
   # bash $WT/*: a build runs the scripts it writes in its worktree, which the checks already execute.
   # Grep and Glob are its lookups, never a Bash grep, ls, wc or head; a later round may edit the PR body
-  local allow="Read,Grep,Glob,Edit,Write,Agent,Bash(git *),Bash(gh pr create*),Bash(gh pr view*),Bash(gh pr comment*),Bash(gh pr edit * --body-file *),Bash(gh issue view*),Bash(bash $WT/*)$MCP_ALLOW" c
+  local allow="Read,Grep,Glob,Edit,Write,Agent,Bash(git *),Bash(gh pr create*),Bash(gh pr view*),Bash(gh pr comment*),Bash(gh pr edit * --body-file *),Bash(gh issue view*),Bash(bash $WT/*)" c
   [ -n "$(frames_rows)" ] && allow="$allow$(design_grants)"
   while IFS= read -r c; do [ -n "$c" ] && allow="$allow$(cmd_grants "$c" xargs)"; done <<EOF
 $(checks_list all)
@@ -1717,7 +1725,7 @@ EOF
 }
 review_allowlist() { # Agent is for the design-fidelity reviewer alone
   # no gh pr comment: the scheduler posts the verdict
-  local allow="Read,Grep,Glob,Agent,Bash(jq *),Bash(bash *verdict-check.sh*),Bash(git *),Bash(gh pr view*),Bash(gh pr diff*),Bash(gh issue view*)$MCP_ALLOW"
+  local allow="Read,Grep,Glob,Agent,Bash(jq *),Bash(bash *verdict-check.sh*),Bash(git *),Bash(gh pr view*),Bash(gh pr diff*),Bash(gh issue view*)"
   [ -n "$RENDER_CMD" ] && allow="$allow$(cmd_grants "$RENDER_CMD")"
   [ -n "$(frames_rows)" ] && allow="$allow$(design_grants)"
   browser_armed && allow="$allow,mcp__${LANE_BROWSER}__*,Skill(design-toolkit:frame-compare),Skill(design-toolkit:frame-compare *)"
@@ -1742,7 +1750,15 @@ plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body an
   fi
   bash "$TOOLS/plain-review.sh" ticket-text none > "$1"; return 1
 }
-plain_args() { bash "$TOOLS/plain-review.sh" args "$1" "$2" "$(plain_disallowed "$SCRATCH")" "$REVIEW_BASH_MS" "$TRACKER"; }
+plain_args() {
+  local jira=()
+  if [ "$TRACKER" = jira ]; then
+    # a PR must not start a program of its own in a session that reads its text
+    if git -C "$WT" diff --quiet "origin/$BASE_NAME...$HEAD_SHA" -- .mcp.json 2>/dev/null; then jira=("$MAIN_ROOT" "$MCP_ROOT/servers.json")
+    else jira=("$MAIN_ROOT" "$MCP_ROOT/local-servers.json"); fi
+  fi
+  bash "$TOOLS/plain-review.sh" args "$1" "$2" "$(plain_disallowed "$SCRATCH")" "$REVIEW_BASH_MS" "$TRACKER" ${jira[@]+"${jira[@]}"}
+}
 plain_draft() { bash "$TOOLS/plain-review.sh" draft "$1" "$2"; }
 blind_name() { [ "$1" = pass1 ] && printf 'pass 1' || printf 'the blind review'; }
 blind_inputs() { # blind_inputs <attempt>: the ticket and the diff both blind sessions read; 1 with BLIND_WHY
@@ -2433,6 +2449,40 @@ if servers_wanted; then
   servers_env_ready || terminal env-not-ready "$SERVER_WHY — create it, or configure an envTemplate, then re-launch"
 fi
 
+JIRA_CHECK_TO=45   # seconds: with the reads between the waits and group_stop's 10, the whole check stays inside a minute
+mcp_init() { # mcp_init <out>: the first system/init event of a session that starts with the lane sessions' servers; 1 when none came
+  local t=0 s="$MCP_ROOT/check.jsonl" sets ended=0
+  : > "$1"; sets="$(bash "$TOOLS/plain-review.sh" mcp-settings "$MAIN_ROOT" jira)" || return 1
+  ( cd "$MAIN_ROOT" && exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"} -u SECOND_SHIFT_CONFIG \
+      "$CLAUDE" -p --output-format stream-json --verbose --no-session-persistence --max-turns 1 --permission-prompts none --setting-sources "user,project,local" \
+      --mcp-config "$MCP_ROOT/servers.json" --settings "$sets" ) > "$s" 2>"$s.err" <<<"Reply with the word ok." & CHILD=$!
+  while :; do
+    kill -0 "$CHILD" 2>/dev/null || ended=1
+    jq -cnR 'first(inputs | fromjson? | objects | select(.type == "system" and .subtype == "init"))' "$s" > "$1" 2>/dev/null
+    [ ! -s "$1" ] && [ "$ended" -eq 0 ] && [ "$t" -lt $((JIRA_CHECK_TO * 5)) ] || break
+    sleep 0.2; t=$((t+1))
+  done
+  reap
+  [ -s "$1" ]
+}
+jira_ready() { # before the claim: some connected server offers getJiraIssue, or one is still connecting; else the run ends here
+  local ev="$MCP_ROOT/init.json" named signin="sign in with /mcp in an interactive session, then re-launch"
+  mcp_init "$ev" || terminal env-jira-access "the list of MCP servers could not be read: a short session in $MAIN_ROOT gave no init event. Start claude there, check the servers with /mcp, then re-launch"
+  ! jq -e 'any(.tools[]? | strings; endswith("__getJiraIssue"))' "$ev" >/dev/null 2>&1 || return 0
+  named="$(jq -r '[.mcp_servers[]? | objects | select(.status == "pending") | .name] | join(", ")' "$ev" 2>/dev/null)"
+  [ -z "$named" ] || { say "jira: no connected MCP server offers getJiraIssue yet, and these are still connecting: $named"; return 0; }
+  named="$(jq -r '[.mcp_servers[]? | objects | select(.status == "needs-auth" or .status == "failed")]
+    | sort_by(.name | test("atlassian|jira"; "i") | not) | map("\(.name) (\(.status))") | join(", ")' "$ev" 2>/dev/null)"
+  [ -z "$named" ] || terminal env-jira-access "no connected MCP server offers getJiraIssue, so no session could read $ISSUE. These servers are not connected: $named — $signin"
+  terminal env-jira-access "no Atlassian MCP is configured: no server offers getJiraIssue, so no session could read $ISSUE. Add an Atlassian MCP server, $signin"
+}
+if [ "$TRACKER" = jira ] && [ "$HANDOFF" -eq 0 ]; then
+  MCP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/second-shift-$ISSUE-mcp.XXXXXX")" || terminal env-scratch-dir "cannot create the MCP config's dir under ${TMPDIR:-/tmp}"
+  bash "$TOOLS/plain-review.sh" mcp-config "$MAIN_ROOT" "$MCP_ROOT/servers.json" && bash "$TOOLS/plain-review.sh" mcp-config "$MAIN_ROOT" "$MCP_ROOT/local-servers.json" --no-project-file \
+    || terminal env-scratch-dir "cannot write the sessions' MCP config into $MCP_ROOT"
+  jira_ready
+fi
+
 # ============================ 4. claim ============================
 if [ "$TRACKER" != github ]; then
   if [ "$HANDOFF" -eq 0 ] && [ -e "$HANDOFF_MARK" ]; then
@@ -2603,17 +2653,24 @@ spawn() { # spawn <role> <model> <id> <allowlist> <max-turns> <prompt-file> -> r
   # under -p a turn that ends waiting on a background task ends the process, and a background shell dies with it.
   # Both sessions run every command in the foreground, inside their own bound. Passed as --settings env, which sits above
   # the user, project and local files, so a repo's own settings.json env cannot quietly put a session back on the 120 s default
-  local sets envv=(env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"})
-  # the BUILD alone gets the PermissionRequest hook, which fires only on a call its allowlist denies
+  local sets fam mcp envv=(env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"})
+  fam="$(mcp_families)"
+  # the BUILD always gets the PermissionRequest hook, which fires only on a call its allowlist denies
   # and answers it with a reason; here, never in the plugin's hooks.json, which every session with the plugin loads.
-  # it is given the record and the plan, the two files the build must write even when plansDir is under .claude/
+  # it is given the record and the plan, the two files the build must write even when plansDir is under .claude/. The review
+  # gets the hook of mcp-settings alone, with no worktree: it allows the families' reads and says nothing on any other call
   if [ "$1" = build ]; then
-    sets="$(jq -cn --arg ms "$BUILD_BASH_MS" --arg hook "bash $(shquote "$TOOLS/lane-permission-hook.sh") $(shquote "$WT") $(shquote "$SCRATCH") $(shquote "$WT/$RECORD_REL") $(shquote "$WT/$PLAN_REL")" \
+    sets="$(jq -cn --arg ms "$BUILD_BASH_MS" --arg hook "bash $(shquote "$TOOLS/lane-permission-hook.sh")${fam:+ --mcp $fam} $(shquote "$WT") $(shquote "$SCRATCH") $(shquote "$WT/$RECORD_REL") $(shquote "$WT/$PLAN_REL")" \
       '{env:{CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:"1",BASH_DEFAULT_TIMEOUT_MS:$ms,BASH_MAX_TIMEOUT_MS:$ms},hooks:{PermissionRequest:[{hooks:[{type:"command",command:$hook}]}]}}')" \
       || terminal env-session-settings "cannot write the build session's --settings JSON"
   # the review loads the head's own settings.json, whose env could name the variable again: --settings sits above it
   else sets="$(jq -cn --arg ms "$REVIEW_BASH_MS" '{env:{CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:"1",BASH_DEFAULT_TIMEOUT_MS:$ms,BASH_MAX_TIMEOUT_MS:$ms,GIT_NO_REPLACE_OBJECTS:"1"}}')" \
       || terminal env-session-settings "cannot write the review session's --settings JSON"; fi
+  if [ -n "$fam" ]; then
+    mcp="$(bash "$TOOLS/plain-review.sh" mcp-settings "$MAIN_ROOT" "$fam")" && sets="$(jq -c --argjson mcp "$mcp" '$mcp * .' <<<"$sets")" \
+      || terminal env-session-settings "cannot add the MCP servers' part to the $1 session's --settings JSON"
+  fi
+  [ "$TRACKER" != jira ] || extra+=(--mcp-config "$MCP_ROOT/servers.json")
   # the session reads a copy of the config, written afresh from the launch-time read before every spawn: the sessions
   # share the scratch dir, so a build's edit to its copy must not reach the review that follows it. After every -u:
   # env reads its first assignment as the end of its options

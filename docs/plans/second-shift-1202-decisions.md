@@ -43,6 +43,7 @@ Provenance legend: `user-delegated` = the operator gave the choice to the agent.
 | D-27 | A Jira server from a plugin that only the repo's settings enable | Each jira session also gets the main checkout's `enabledPlugins` in its `--settings`, from `.claude/settings.json` and `.claude/settings.local.json`, the second one winning. If the plugin still does not load, the record-blind session reports that it cannot read the ticket, as today. | user-delegated | intent |
 | D-28 | Whether `--settings` can enable a plugin | Yes. Tried from a directory outside the repo, without the user's settings, with a Figma plugin that is installed but switched off. run: `claude -p --setting-sources project --settings '{"enabledPlugins":{"figma@claude-plugins-official":true}}' <prompt>` → `plugin:figma:figma` was in the server list, and without the setting it was not. Not tried: a plugin that is installed for one project only | codebase-derived | fact |
 | D-29 | How the release tells people | The PR title is `feat(dev-pipeline)!: the lane reaches Jira and Figma under any MCP server name`. The `!` is right because a supported setting loses an effect and because a jira run without a usable server now stops. The scope names only dev-pipeline, because the change in review-toolkit is one sentence that breaks nothing. The `Changelog:` trailer names three changes: no Jira write is allowed by the lane, also with `tracker.writes` true; only the listed read tools of a Jira or a Figma server are allowed, not the whole server; a jira run ends with `env-jira-access` when no connected server offers `getJiraIssue`. Its `Migration:` says: to keep a write or another tool, add `mcp__<server>__<tool>` to `permissions.allow` in the Claude Code settings, and leave `tracker.writes` true for a write; sign in with `/mcp` before a jira run. | user-delegated | intent |
+| D-30 | Where the shared session settings are built | In a second new subcommand of `plain-review.sh`: `mcp-settings <checkout> <families>`. It prints the wait of D-11, the hook of D-1 for the families and, with `jira`, the plugins of D-27. The launch check, the build, the review and the record-blind sessions all use it. Under jira, `plain-review.sh args` takes two more arguments: the checkout and the servers file. The launch check waits 45 seconds for the init event, so that it ends inside the 60 seconds of D-9, the stop included. Added in build: the `mcp-settings` subcommand, the two arguments of `args` and the 45-second wait. | user-delegated | intent |
 
 Options weighed:
 
@@ -70,6 +71,7 @@ Options weighed:
 - D-25: (a) start it from the main checkout — works for every form of relative path; (b) copy it as written — the server fails, or runs a script from the PR; (c) No new mechanism: leave such servers out — Jira is lost there. The agent chose (a) because it is one wrapper.
 - D-27: (a) pass the setting on — the plugin's server is there in every session; (b) accept the loss — the ticket promises a plugin's server to every session; (c) No new mechanism: none found — search `grep -rn 'enabledPlugins' plugins/dev-pipeline`, and nothing passes it to a session. The agent chose (a) because D-28 shows that it works.
 - D-29: (a) a major release with `!` — a consumer that wrote to Jira sees it before the update; (b) a plain `feat` — the lost write would come as a surprise. The agent chose (a) because the change can break a working setup.
+- D-30: (a) a subcommand of `plain-review.sh` — one source for four kinds of session; (b) No new mechanism: build the JSON with `jq` where each session's settings are written today, `spawn` in `plugins/dev-pipeline/skills/run/run.sh:2663` and `args` in `plugins/dev-pipeline/tools/plain-review.sh:160` — three copies with the launch check, and the check can then differ from the sessions; (c) wait the full 60 seconds — the stop of the process then goes past the bound; the build chose (a) because the check must show what the sessions get.
 
 ## Open Regions
 
@@ -99,6 +101,7 @@ AC-17: the check and each session that gets a family have the two wait variables
 | S-2 | The write deny list | decided (D-7) |
 | S-3 | The launch check and its terminal line | contract (D-10) |
 | S-4 | The `mcp-config` subcommand of `plain-review.sh` | contract (D-13) |
+| S-14 | The `mcp-settings` subcommand of `plain-review.sh` | contract (D-30) |
 | S-5 | The start of the build and the review | decided (D-5) |
 | S-6 | The start of the record-blind sessions | decided (D-15) |
 | S-7 | `/dev-pipeline:review` and `review-lead`, which call `plain-review.sh run` | decided (D-15) |
