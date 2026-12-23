@@ -47,6 +47,8 @@ For the failure classes observed in past reviews:
 
 **If the canonical artifact cannot be opened** (file doesn't exist, content ambiguous, fixture missing), the output is a **question**, not a verdict. Downgrade from PASS/FAIL to an explicit `"unable to verify — pointer needed: ..."` line. Optimistic defaults are how false-positive PASS verdicts ship.
 
+This precondition is non-negotiable and applies to every reviewer agent that inherits this baseline.
+
 **Another service: read its checkout before you write the pointer.** This rule and the next one bind code-review dispatches only, not the review of a spec or a plan. Before you write `unable to verify — pointer needed` about another service, read its checkout when it is on disk and the loaded CLAUDE.md files or `## Sources` in `.claude/second-shift/qa-context.md` name it.
 
 - **Find it.** Use a path in CLAUDE.md as it stands. A repo named without a path is the clone with a matching remote beside the main checkout, which is the first entry of `git worktree list`.
@@ -55,8 +57,6 @@ For the failure classes observed in past reviews:
 - **A pointer that remains** names the checkouts you read, and the one that your emit deadline left unread. Otherwise it says that no checkout is named, or that the named one is not on disk.
 
 **A finding on a version number says so.** When a finding rests on a dependency's version number or documentation, and not on a run, say that, and name the test that would raise or clear it.
-
-This precondition is non-negotiable and applies to every reviewer agent that inherits this baseline.
 
 **Empty/TODO-bodied review-context sections count as ABSENT.** When you load `.claude/second-shift/review-context.md` (or your `review-context/<reviewer-name>.md`) and the named section you key on **exists as a heading but its body is empty or a TODO/placeholder**, treat it exactly as if the section were missing: infer conservatively from the diff **and disclose** that you did (e.g. "`## Maturity stage` present but empty — inferred pre-auth posture from the diff, lower confidence"). A present-but-hollow heading is not a policy declaration — do not quote an empty section back as an exemption justification. (`check-review-context-sections.sh --preflight` is the pre-work gate that turns an empty catalog section red; this rule is its mid-run counterpart, so a section emptied after work began still degrades gracefully instead of silently.)
 
