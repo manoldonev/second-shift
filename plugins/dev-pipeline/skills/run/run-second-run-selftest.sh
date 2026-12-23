@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
+# run-second-run-selftest.sh — run.sh scenario slice: a ticket whose earlier run already merged a record.
+# The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
+set -uo pipefail
+# shellcheck source=run-selftest-lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
+
+echo "[run-second-run-selftest] a second run of a ticket that has an earlier merged record"
+
+REC=docs/plans/main-42-decisions.md
+PLAN=docs/plans/main-42-plan.md
+OLD_ROW='| D-1 | a | from the earlier run |'
+NEW_ROW='| D-1 | a | b |'
+merge_earlier() { # the base gains the record and the plan of an earlier run: the receipt with another D-1, squash-merged
+  mkdir -p "$d/main/docs/plans"
+  sed "s/^$NEW_ROW/$OLD_ROW/" "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/main/$REC"
+  printf -- '# Plan\n\n- [x] 1.1 the earlier work (src/a.spec.ts) [AC-1]\n' > "$d/main/$PLAN"
+  git -C "$d/main" add docs/plans && git -C "$d/main" commit -qm "feat: the earlier run" && git -C "$d/main" push -q origin main 2>/dev/null
+}
+clear_earlier() { git -C "$d/main" rm -q "$REC" "$PLAN" && git -C "$d/main" commit -qm "release: v1.0.0" && git -C "$d/main" push -q origin main 2>/dev/null; }
+branch_first() { git -C "$d/origin.git" log --format=%H --reverse main..second-shift/42 | head -n 1; }
+builds_from_own() { # builds_from_own <case> <the build's prompt number>
+  local first; first="$(branch_first)"
+  [ -n "$first" ] && grep -q "record baseline: $first" <<<"$OUT" \
+    && ok "($1) the baseline is the branch's own record commit" || bad "($1) want $first, got: $(grep 'record baseline' <<<"$OUT")"
+  grep -qF "$NEW_ROW" "$FAKE_GH/prompt-$2.txt" 2>/dev/null && ! grep -qF "$OLD_ROW" "$FAKE_GH/prompt-$2.txt" \
+    && ok "($1) the build is handed the new receipt, not the earlier record" || bad "($1) the prompt's D-1: $(grep -F '| D-1 |' "$FAKE_GH/prompt-$2.txt" 2>/dev/null | tr '\n' '|')"
+}
+
+fixture sr-kept; merge_earlier; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(sr-kept) the earlier record is still on the base"
+builds_from_own sr-kept 1
+[ "$(git -C "$d/origin.git" show --no-renames --format= --name-status "$(branch_first)" | tr '\t\n' ' |')" = "M $REC|D $PLAN|" ] \
+  && ok "(sr-kept) the record commit rewrites the record and removes the earlier plan" || bad "(sr-kept) the record commit: $(git -C "$d/origin.git" show --no-renames --format= --name-status "$(branch_first)" | tr '\t\n' ' |')"
+
+fixture sr-cleared; merge_earlier; clear_earlier; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(sr-cleared) the earlier record was deleted from the base"
+builds_from_own sr-cleared 1
+
+# a record with acceptance criteria and a build that writes no plan: red, whatever plan the base carries
+fixture sr-plan "- true"
+awk '/^## Checks$/ { print "## Test intent\n\nACs: AC-1\n\nAC-1: the worker stops after three tries\n" } { sub(/^Receipt: v3$/, "Receipt: v4"); print }' \
+  "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/v4" && mv "$d/v4" "$d/main/.claude/pipeline-state/42-ledger.md"
+merge_earlier; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
+expect checks-red-spent "(sr-plan) a build that writes no plan, with the earlier plan on the base"
+grep -q 'terminal: checks-red-spent — plan coverage red' <<<"$OUT" \
+  && ok "(sr-plan) the earlier plan does not count as this build's" || bad "(sr-plan) $(grep -E 'plan coverage|terminal' <<<"$OUT" | tr '\n' '|')"
+
+# a resume of the second run reads the record off its own branch, with the receipt gone
+fixture sr-resume; merge_earlier; printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 1
+expect rounds-spent "(sr-resume) the second run's first launch"
+rm -f "$d/main/.claude/pipeline-state/42-ledger.md"; : > "$FAKE_GH/calls"; printf 'build-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --resume
+expect approved "(sr-resume) a resume of the second run"
+builds_from_own sr-resume 1
+
+# a pushed branch that only inherits the earlier record has none of its own: the receipt is committed on it
+fixture sr-inherited; merge_earlier
+git -C "$d/main" checkout -q -b second-shift/42; echo z > "$d/main/src/z.ts"; git -C "$d/main" add src/z.ts; git -C "$d/main" commit -qm "a hand commit"
+git -C "$d/main" push -q origin second-shift/42 2>/dev/null; git -C "$d/main" checkout -q main; git -C "$d/main" branch -q -D second-shift/42
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(sr-inherited) a pushed branch with no record commit of its own"
+! grep -q 'record: already committed' <<<"$OUT" && grep -qF "$NEW_ROW" "$FAKE_GH/prompt-1.txt" 2>/dev/null \
+  && ok "(sr-inherited) the receipt is what the build is handed" || bad "(sr-inherited) $(grep 'record' <<<"$OUT" | tr '\n' '|')"
+
+# the base moves into the branch's files while the run waits: the clean rebase keeps the branch's own record commit
+fixture sr-rebase; merge_earlier; printf 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\n' > "$d/main/work.txt"; git -C "$d/main" add work.txt; git -C "$d/main" commit -qm "base: work.txt"; git -C "$d/main" push -q origin main 2>/dev/null
+printf 'build-pr\nreview-needs-work-move-base\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(sr-rebase) the base moves into the second run's files"
+grep -q "record baseline [0-9a-f]* -> $(branch_first)" <<<"$OUT" && ! grep -qF "$OLD_ROW" "$FAKE_GH/prompt-3.txt" \
+  && ok "(sr-rebase) the baseline follows the branch's own record commit" || bad "(sr-rebase) $(grep -E 'staleness|terminal' <<<"$OUT" | tr '\n' '|')"
+
+same_refused() { # same_refused <case>
+  expect env-receipt-invalid "($1) a receipt that is the record on the base"
+  [ "$RC" -eq 3 ] && grep -q 'already merged' <<<"$OUT" && grep -q 'run /intake-toolkit:intake 42 again' <<<"$OUT" \
+    && ok "($1) exits 3 and says to run intake again" || bad "($1) rc=$RC: $(grep 'terminal' <<<"$OUT" | tr '\n' '|')"
+  [ "$(tr '\n' ' ' < "$FAKE_GH/labels")" = "ready-for-dev opus " ] && [ ! -e "$FAKE_GH/issue-comments" ] && [ ! -e "$FAKE_GH/calls" ] && [ ! -d "$d/wt/42" ] \
+    && ! git -C "$d/origin.git" rev-parse -q --verify refs/heads/second-shift/42 >/dev/null \
+    && ok "($1) the queue label is unchanged, nothing is written or spawned" || bad "($1) labels: $(tr '\n' ' ' < "$FAKE_GH/labels")"
+}
+fixture sr-same; mkdir -p "$d/main/docs/plans"; cp "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/$REC"
+git -C "$d/main" add docs/plans; git -C "$d/main" commit -qm "feat: the earlier run"; git -C "$d/main" push -q origin main 2>/dev/null
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; same_refused sr-same
+# the record on the base as a consumer's formatter left it: padded cells
+fixture sr-padded; mkdir -p "$d/main/docs/plans"; sed 's/^| D-1 | a | b |/| D-1 | a        | b          |/' "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/main/$REC"
+git -C "$d/main" add docs/plans; git -C "$d/main" commit -qm "feat: the earlier run"; git -C "$d/main" push -q origin main 2>/dev/null
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; same_refused sr-padded
+
+echo "[self-test] $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
+exit $?

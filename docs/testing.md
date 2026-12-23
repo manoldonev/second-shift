@@ -61,8 +61,7 @@ label also keeps the shards from queuing at all: they skip, and the aggregate pa
 **Why a script and not a `-P` flag.** Bolting `-P 4` onto a `find … | xargs` loop fixes the clock
 and destroys the log: at four concurrent suites the raw streams braid, and a FAIL line no longer
 belongs to any identifiable suite. Per-suite capture and ordered replay is the whole reason this is
-a file — and being a checked-in script it then owes a selftest under the repo's coverage rule,
-which is where the guarantees below are asserted rather than merely described.
+a file. Its selftest is where the guarantees below are asserted rather than merely described.
 
 **What it refuses to call green.** Each is a rejection the runner makes, not a convention it
 follows:
@@ -255,15 +254,15 @@ reads as the sequence of sessions it stages. Assertions land on the terminal slu
 and what the fakes recorded: labels, the claim marker, the spawn flags, the prompts, the PR body
 and its cost block.
 
-Some cases carry the id of a contract row (`[F2]`, `[D4]`, …) that `run.sh`'s section headers
-also cite. The row inventory lives outside this repo, so read a case by what it asserts, not by its
-id. The invariants the suite exists for are the three adjudication properties: the checks are run
+The invariants the suite exists for are the three adjudication properties: the checks are run
 by the scheduler from the record's first commit, the build's work is collected on exactly one open
 PR before any check runs, and a verdict counts only as an unedited comment naming the current head,
 posted inside the review session's window by the account the scheduler writes with.
 
-**A behavior change to `run.sh` lands with a case that fails without it.** A new terminal, refusal or outward write
-that no case reaches is untested by construction — the suite is the only place the scheduler runs.
+**A change to `run.sh` that a user or a run would notice lands with a case that fails without it.** A new
+terminal, refusal or outward write that no case reaches is untested by construction — the suite is the
+only place the scheduler runs. Wording and small helper changes need no case. The list of what is noticed is
+in [`CLAUDE.md`](../CLAUDE.md#a-change-that-people-notice-lands-with-a-test).
 
 ## The rules that matter
 

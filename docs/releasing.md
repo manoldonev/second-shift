@@ -41,8 +41,9 @@ plugin; `/dev-pipeline:run` puts it on the PR body's `built-by:` line and the ve
    It computes which plugins changed (from paths under `plugins/<name>/`, never the commit
    scope), each plugin's bump level (max across that plugin's commits), the marketplace version (max level across all
    changed plugins applied to the previous release version), the CHANGELOG section, and the
-   pinned-ref doc example. `release:` commits are excluded from the derivation. A commit's
-   level for a plugin it touches:
+   pinned-ref doc example. The release PR also deletes the finished decision records and plans in
+   `docs/plans/`; [`docs/plans/README.md`](plans/README.md) says how to find one again.
+   `release:` commits are excluded from the derivation. A commit's level for a plugin it touches:
 
    - `feat` → minor, else patch.
    - A breaking commit (`BREAKING CHANGE:` footer or `type!:`) → major for each touched plugin

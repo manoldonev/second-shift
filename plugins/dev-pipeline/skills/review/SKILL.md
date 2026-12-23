@@ -121,8 +121,9 @@ review.
    Write one compact line that lists each dependency or sibling that could not be read, and why: `Not read: <dependency or repo> (<why>); <next> (<why>).` It goes in `## Notes`, or as one line in the report when the review fans out. It is not a finding and does not change the verdict. Keep it although it changed no finding. It is a bare line, not a `###` topic, and it counts toward the word limit of `## Notes`.
    <!-- LOCKSTEP-END review-dependency-read -->
 
-   The first commit is the commit that
-   added the record: `FIRST=$(git --no-replace-objects log --format=%H --diff-filter=A -- <record> | tail -n 1)`. Read
+   The first commit is the oldest commit of the branch that adds or edits the record and that the
+   base does not have: `FIRST=$(git --no-replace-objects log --format=%H --diff-filter=AM origin/<base>..HEAD -- <record> | tail -n 1)`.
+   An earlier run of the ticket can have merged a record at the same path, and that one is not this PR's. Read
    `git --no-replace-objects show $FIRST:<record>`. It shows what was decided before the build started. Then read the
    file at the head. Write `git --no-replace-objects` in every command that reads `FIRST`, as
    the commands below do. A replace ref in the checkout changes what a commit's sha returns, and

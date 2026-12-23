@@ -11,8 +11,9 @@
 # Modes:
 #   derive-release.sh manifest        JSON manifest of the derivation to stdout
 #   derive-release.sh apply           write plugin.json bumps + marketplace.json version +
-#                                     CHANGELOG section + pinned-ref doc example, then print
-#                                     the release PR body (markdown) to stdout.
+#                                     CHANGELOG section + pinned-ref doc example, delete the
+#                                     finished records in docs/plans/, then print the release
+#                                     PR body (markdown) to stdout.
 #                                     Prints "NOTHING_TO_RELEASE" and exits 0 when no plugin
 #                                     changed since the last tag.
 #   derive-release.sh release-notes   the GitHub Release body (What-breaks + upgrade recipe)
@@ -74,6 +75,7 @@ fi
 MARKETPLACE=".claude-plugin/marketplace.json"
 CHANGELOG="CHANGELOG.md"
 PIN_EXAMPLE_DOC="docs/onboarding.md"
+RECORDS_DIR="docs/plans"
 
 PREV_VERSION="$(git show "$LAST_TAG:$MARKETPLACE" 2>/dev/null | jq -r '.metadata.version // empty')"
 [[ -n "$PREV_VERSION" ]] || { echo "derive-release: cannot read metadata.version at $LAST_TAG" >&2; exit 2; }
@@ -437,7 +439,14 @@ if [[ -f "$PIN_EXAMPLE_DOC" ]]; then
     && cat "$SCRATCH/pin.doc" > "$PIN_EXAMPLE_DOC"
 fi
 
-# 5. Release PR body to stdout.
+# 5. Finished records: main holds only those of merged tickets. docs/plans/README.md says how to find one again.
+git ls-files -z -- ":(glob)$RECORDS_DIR/*-decisions.md" ":(glob)$RECORDS_DIR/*-plan.md" > "$SCRATCH/records" \
+  || { echo "derive-release: cannot list the records in $RECORDS_DIR" >&2; exit 1; }
+while IFS= read -r -d '' record; do
+  rm -f -- "$record" || { echo "derive-release: cannot delete $record" >&2; exit 1; }
+done < "$SCRATCH/records"
+
+# 6. Release PR body to stdout.
 printf '# release: v%s\n\n' "$RELEASE_VERSION"
 printf 'Derived from `%s..HEAD` by `scripts/derive-release.sh` (re-derived on every push to main; this branch is bot-owned and force-pushed — land human edits after the last feature merge).\n\n' "$LAST_TAG"
 printf '## Version bumps\n\n'

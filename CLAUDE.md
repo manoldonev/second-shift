@@ -70,10 +70,19 @@ must equal a `plugins/` directory: `feat(dev-pipeline,review-toolkit)!:`. A touc
 scope does not name takes its type's level without the `!`. A breaking commit whose scope names
 no touched plugin majors every plugin it touches.
 
-## A `run.sh` change lands with a selftest case
+## A change that people notice lands with a test
 
-A behavior change to `plugins/dev-pipeline/skills/run/run.sh` lands with a `run*-selftest.sh` case
-that fails without it.
+A change needs a test when it affects something that a user or a run would notice. Something is
+noticed when it changes one of these:
+
+- a result
+- an exit code or a slug
+- a message that someone acts on
+- a write to git or the tracker
+- what a session may do, or is told to do by the scheduler
+
+Wording and small helper changes need no test. For `plugins/dev-pipeline/skills/run/run.sh`, a
+change that is noticed lands with a `run*-selftest.sh` case that fails without it.
 
 When a spawned session cannot run as launched (a prompt it cannot answer, a missing grant, a wrong
 flag), the fix lands in `run.sh` under that same rule, never only in a wrapper or a one-off launch.
@@ -90,9 +99,8 @@ not which ticket asked for it. The PR body is the ledger's one link: its `Closes
 record-row citations stay. Anywhere else, the exception is a reference the reader cannot do
 without, and it is rare.
 
-The scheduler's contract-row ids (`row F3`) and a suite's own case labels (`[F7]`, `(ll-q)`) are
-not ticket ids: they name a row of a table or a case that lives in the tree, so a reader can
-follow them. `scripts/check-no-archeology.sh` enforces the rule on scripts, workflow files,
+A suite's own case labels (`[F7]`, `(ll-q)`) are not ticket ids: they name a case that lives in
+the tree, so a reader can follow them. `scripts/check-no-archeology.sh` enforces the rule on scripts, workflow files,
 top-level docs, plugin markdown, the config schema and workflow templates;
 `scripts/no-archeology-baseline.tsv` holds what is still to sweep.
 
@@ -127,22 +135,12 @@ change is about how plugins are installed), and a killed sweep leaves `mktemp` l
 the next run. The runner, the exclusion, concurrency and the scrub recipe:
 [`docs/testing.md`](docs/testing.md#how-the-sweep-runs).
 
-Every checked-in script is exercised by some selftest. CI discovers suites by glob, so a new
-selftest needs no registration. CI is model-free by design (no API-billed calls).
+CI discovers suites by glob, so a new selftest needs no registration. CI is model-free by design
+(no API-billed calls).
 
 Every shipped agent is named by a dispatcher (a skill, workflow or hook) and every schema config
 key is read outside the lints, tests and docs. `scripts/check-dispatchers-and-readers.sh` enforces
 it and holds its exceptions, each with a reason.
-
-The script rule is coverage, not naming. Several scripts are covered under a differently-named
-suite: `claim-issue.sh` by `claim-selftest.sh`, `check-frozen-files.sh` and
-`check-configversion-migration-doc.sh` by `derive-release-selftest.sh`. Do not "fix" those by
-adding a same-named suite.
-
-The exceptions, which by design have no independent contract:
-`plugins/review-toolkit/workflows/runtime-shim-lib.mjs` (named so it does not match the discovery
-glob; `runtime-shim-selftest.mjs` drives it on every run), `_effective-registry.sh`,
-`install-gh-bot.sh`, and the eval runners.
 
 ### Adding or changing a test
 
