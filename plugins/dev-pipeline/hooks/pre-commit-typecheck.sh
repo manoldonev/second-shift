@@ -25,16 +25,27 @@ needs_typecheck() {
 # would otherwise block. Executed directly, BASH_SOURCE[0] == $0 and this is skipped.
 if [ "${BASH_SOURCE[0]}" != "${0}" ]; then return 0 2>/dev/null; fi
 
+# Most allowed commits print nothing, so a wrong path looks like a correct one. For a test
+# or a debug session, PRE_COMMIT_TYPECHECK_LOG names a file that gets the reason. Use an
+# absolute path outside the repo: the hook changes directory, and an untracked .json file
+# in the repo is itself a change that needs a type-check.
+note() {
+  [ -n "${PRE_COMMIT_TYPECHECK_LOG:-}" ] || return 0
+  { printf '%s\n' "$1" >> "$PRE_COMMIT_TYPECHECK_LOG"; } 2>/dev/null
+}
+skip() { note "$1"; exit 0; }
+
 HOOK_INPUT=$(cat)
 CWD=$(printf '%s' "$HOOK_INPUT" | jq -r '.cwd')
-cd "$CWD" || exit 1
+cd "$CWD" || { note cwd-missing; exit 1; }
 
 # Claude Code runs the hook regardless of its matcher when it cannot split a Bash
 # command into subcommands, so allow anything that does not invoke `git ... commit`.
 CMD=$(printf '%s' "$HOOK_INPUT" | jq -r '.tool_input.command // ""')
+READ_RC=$?
 printf '%s' "$CMD" | grep -Eq \
   '(^|[;&|]|&&|\|\|)[[:space:]]*git([[:space:]]+(-c[[:space:]]+[^[:space:]]+|-C[[:space:]]+[^[:space:]]+|--[^[:space:]]+))*[[:space:]]+commit([[:space:]]|$)' \
-  || exit 0
+  || { [ "$READ_RC" -eq 0 ] || skip input-unreadable; skip not-a-commit; }
 
 # The gate judges the checkout that holds the hook's cwd, a linked worktree included. A
 # commit into another directory (`cd <dir> && git commit`) is not judged there: the
@@ -48,8 +59,8 @@ printf '%s' "$CMD" | grep -Eq \
 # no key, or a null typecheck command => nothing to gate — fail OPEN (the repo has
 # not onboarded a typecheck lane; a plugin-shipped hook must not block commits in
 # arbitrary repos).
-ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
-COMMON=$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null) || exit 0
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || skip no-repo
+COMMON=$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null) || skip no-repo
 case "$COMMON" in /*) : ;; *) COMMON="$ROOT/$COMMON" ;; esac
 MAIN_ROOT=$(cd "$COMMON/.." 2>/dev/null && pwd)
 CFG=""
@@ -57,14 +68,16 @@ for cand in "${SECOND_SHIFT_CONFIG:-}" "$ROOT/.claude/second-shift.config.json" 
   "${MAIN_ROOT:+$MAIN_ROOT/.claude/second-shift.config.json}"; do
   if [ -n "$cand" ] && [ -f "$cand" ]; then CFG="$cand"; break; fi
 done
-[ -n "$CFG" ] || exit 0
+[ -n "$CFG" ] || skip no-config
 REPO_SLUG=$(basename "$MAIN_ROOT")
 HOST=$(jq -r --arg s "$REPO_SLUG" '
     (.commands // {} | keys) as $k
     | if ($k | length) == 1 then $k[0] elif ($k | index($s)) then $s else empty end' "$CFG" 2>/dev/null)
-[ -n "$HOST" ] || exit 0
+READ_RC=$?
+[ -n "$HOST" ] || { [ "$READ_RC" -eq 0 ] || skip config-unreadable; skip no-commands-key; }
 TYPECHECK_CMD=$(jq -r --arg h "$HOST" '.commands[$h].typecheck // empty' "$CFG" 2>/dev/null)
-[ -n "$TYPECHECK_CMD" ] || exit 0
+READ_RC=$?
+[ -n "$TYPECHECK_CMD" ] || { [ "$READ_RC" -eq 0 ] || skip config-unreadable; skip no-typecheck-command; }
 
 # Every change counts, not only the staged ones: the hook runs before the command, so
 # `git add a.ts && git commit`, `commit -a` and `commit <paths>` have staged nothing yet.
@@ -74,7 +87,7 @@ if CHANGED=$(
   git -C "$ROOT" --no-optional-locks status --porcelain -z --untracked-files=all --no-renames \
     | LC_ALL=C tr '\n\0' ' \n' | LC_ALL=C cut -b4-
 ); then
-  needs_typecheck <<<"$CHANGED" || exit 0
+  needs_typecheck <<<"$CHANGED" || skip no-relevant-change
 fi
 
 # Run in $ROOT: a tracked package.json declares dependencies and no install is there.
@@ -92,11 +105,11 @@ dependencies_missing() {
   return "$declared"
 }
 
-cd "$ROOT" || exit 0
+cd "$ROOT" || skip root-missing
 # Claude Code reads the hook's JSON only when stdout holds the object and nothing else.
 bash -c "$TYPECHECK_CMD" >&2
 RC=$?
-[ "$RC" -ne 0 ] || exit 0
+[ "$RC" -ne 0 ] || skip passed
 
 # npx and yarn 4 exit 1 for a missing tool, as for a type error, so the exit code alone
 # does not tell the two apart.
@@ -104,6 +117,7 @@ if [ "$RC" -eq 126 ] || [ "$RC" -eq 127 ] || dependencies_missing; then
   jq -n --arg cmd "$TYPECHECK_CMD" --arg dir "$ROOT" '{
     systemMessage: "The type-check did not run: `\($cmd)` in \($dir). The tool or the dependencies are not installed there. This commit is not type-checked."
   }'
+  note could-not-run
   exit 0
 fi
 
