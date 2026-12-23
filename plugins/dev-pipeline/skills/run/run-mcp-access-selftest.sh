@@ -61,8 +61,9 @@ same=1; n=0; for f in "$FAKE_GH"/servers-*.1.json; do n=$((n+1)); cmp -s "$f" "$
 at="$(head -n 1 "$FAKE_GH/servers-check.1.at" 2>/dev/null)"
 [ "$n" -eq 5 ] && [ "$same" -eq 1 ] && jq -e '(.mcpServers | keys) == ["file-srv","local-srv"]' "$FAKE_GH/servers-check.1.json" >/dev/null 2>&1 \
   && ok "(ma1) the check and the four sessions get the same servers, the main checkout's own" || bad "(ma1) $n configs, same=$same: $(cat "$FAKE_GH/servers-check.1.json" 2>/dev/null)"
+dirs="$(grep -hA1 -x -- --add-dir "$FAKE_GH"/*args-*.txt)"
 [ "$(tail -n 1 "$FAKE_GH/servers-check.1.at" 2>/dev/null)" = "-rw-------" ] && [ -n "$at" ] && [ ! -e "$at" ] && [ -z "$(ls -A "$d/tmp")" ] \
-  && ! grep -hA1 -x -- --add-dir "$FAKE_GH"/*args-*.txt | grep -qxF "${at%/*}" && ! grep -q 'local.invalid' <<<"$OUT" \
+  && [ -n "$dirs" ] && ! grep -qxF "${at%/*}" <<<"$dirs" && ! grep -q 'local.invalid' <<<"$OUT" \
   && ok "(ma1) their file has mode 0600, sits in a directory no session is given, is gone after the run and is not in the log" || bad "(ma1) file ${at:-none}, left: $(ls -A "$d/tmp")"
 
 # (ma2) tracker writes on: the build and the review are denied no write tool, the record-blind sessions all of them; the
