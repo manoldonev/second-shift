@@ -3,8 +3,7 @@
 # Self-test for the pre-commit type-check hook (hooks/pre-commit-typecheck.sh): its
 # inert carve-out, and the commands-key resolution the executed gate body does.
 #
-# A self-test in the style of claim-selftest.sh:
-# pure-local, no Claude CLI, no network, no yarn. It SOURCES the hook to obtain its
+# Pure-local, no Claude CLI, no network, no yarn. It SOURCES the hook to obtain its
 # `needs_typecheck` predicate (the hook's sourcing guard returns before the gate
 # body, so no /dev/stdin read or `yarn type-check` runs) and drives it with
 # synthetic staged-path lists, asserting gate (rc 0) vs skip (rc 1) for each.

@@ -336,11 +336,10 @@ Fix and re-lint until it is clean.
 Only now, the tracker writes the exit owns (github; under jira there are no labels — the launcher
 sizes and queues):
 
-- **Sizing.** Label the ticket or slice `opus` or `sonnet`, your judgment of its weight, through the
-  write command `split.md` resolves (`$GH_BOT_SH`, "Bot writes", plain `gh` when the bot is
-  disabled): `$GH_BOT_SH issue edit <issue> --add-label <opus|sonnet>`. If it already carries the
-  other label and the interview changed its weight, remove that one in the same call; otherwise
-  leave an existing label alone.
+- **Sizing.** Label the ticket or slice `opus` or `sonnet`, your judgment of its weight:
+  `gh issue edit <issue> --add-label <opus|sonnet>`. When the write fails, do what `split.md`
+  says under "Tracker writes". If it already carries the other label and the interview changed its
+  weight, remove that one in the same call; otherwise leave an existing label alone.
 - **A slice's queue label.** A parallel slice, and the first slice of a sequential split, gets the
   queue label now — never before its receipt lints clean, and never on a blocked successor (its
   operator queues it when its predecessor closes). Where the repo reserves queueing to the operator

@@ -26,41 +26,13 @@ assemble the slices from them; never present the whole decomposition and invite 
 > the ordering trailers on the presented slice specs; sequential ordering is then the operator's to
 > enforce. The restart search reads the operator's list of child keys.
 >
-> **Bot writes (github).** `${CLAUDE_PLUGIN_ROOT}` is intake-toolkit here, not dev-pipeline, and
-> toolkits never hard-path into dev-pipeline's layout (`docs/namespaces.md` rule 3). Resolve
-> dev-pipeline's install path once, from the one record that loads at the repo's main checkout: the
-> enabled local-scope record whose `projectPath` is the main checkout, else the enabled project-scope
-> record there, else the enabled user-scope record; within a level the newest `lastUpdated` wins.
-> `projectPath` is stored symlink-resolved, so the main checkout comes from `git rev-parse
-> --path-format=absolute` (a `cd … && pwd` form keeps `/tmp` where the record holds `/private/tmp`),
-> and the match is exact (a prefix match picks a sibling checkout):
->
-> ```bash
-> MAIN_ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-> DEV_PIPELINE_ROOT=$(claude plugin list --json | jq -r --arg main "$MAIN_ROOT" \
->     '[.[] | select(.id == "dev-pipeline@second-shift" and .enabled == true)] as $records
->      | def newest(f): $records | map(select(f)) | sort_by(.lastUpdated // "") | last;
->        (newest(.scope == "local" and .projectPath == $main)
->         // newest(.scope == "project" and .projectPath == $main)
->         // newest(.scope == "user"))
->      | .installPath // empty')
-> ```
->
-> An empty `DEV_PIPELINE_ROOT` means no dev-pipeline@second-shift record loads here: say so, naming
-> `MAIN_ROOT`, and do not run `find`.
-> Otherwise find its bot wrapper by name under it (`find "$DEV_PIPELINE_ROOT" -name gh-bot.sh |
-> head -1`); an empty result means no `gh-bot.sh` under that path: say so, naming the path. In
-> either case make no bot write: print each `$GH_BOT_SH` write (those below, and the sizing label
-> in `receipt.md`) as its exact `gh` command, same arguments, for the operator to run, and go on
-> with the intake. For a skipped slice creation (Step 7), wait
+> **Tracker writes (github).** Every write below, and the labels in `receipt.md`, is a plain `gh`
+> call under the operator's own login. When one fails, give gh's error, print the exact `gh` command
+> for the operator to run, and go on with the intake. After a failed slice creation (Step 7), wait
 > for the operator to paste back the slice numbers, as the jira delta reads the child keys, then go
-> on per slice. When both lookups succeed, call `bash "<that path>" <gh-args…>`, written
-> `$GH_BOT_SH` below. First run `bash "<that path>" --status` once: when it prints `disabled` (the
-> config's `tracker.bot.enabled` is not true), `$GH_BOT_SH` is plain `gh <gh-args…>` instead. Any
-> other status keeps the wrapper call; never swap in plain `gh` for a wrapper that fails. The labels
-> named here (`ready-for-dev`, `epic`, `in-progress`, `needs-intake-review`, `needs-spec-work`) are
-> the shipped defaults of the config's `tracker.labels` roles; use a consumer's renamed ones where
-> set.
+> on per slice. The labels named here (`ready-for-dev`, `epic`, `in-progress`,
+> `needs-intake-review`, `needs-spec-work`) are the shipped defaults of the config's
+> `tracker.labels` roles; use a consumer's renamed ones where set.
 
 ## Restart over existing slices
 
@@ -257,7 +229,7 @@ Every slice body is a focused, self-contained spec, not a copy of the parent, an
   queue label.
 
 ```bash
-$GH_BOT_SH issue create --title "<slice title>" --body-file <slice body file>
+gh issue create --title "<slice title>" --body-file <slice body file>
 ```
 
 **No queue label and no sizing label at creation**, for either flavor: a slice is queued only after
@@ -266,7 +238,7 @@ its own receipt lints clean, and sized where its weight is assessed — both at 
 Then update the parent and say what happened:
 
 ```bash
-$GH_BOT_SH issue edit <issue> --add-label epic --remove-label ready-for-dev --remove-label in-progress
+gh issue edit <issue> --add-label epic --remove-label ready-for-dev --remove-label in-progress
 ```
 
 Post one comment on the parent with the rationale and the slice links (sequential: the order, and
@@ -292,7 +264,7 @@ domain knowledge you lack, or any threshold exceeded.
    <what you understood, what is uncertain, the options, the question>
    ```
 
-   `$GH_BOT_SH issue edit <issue> --add-label needs-intake-review --remove-label in-progress`
+   `gh issue edit <issue> --add-label needs-intake-review --remove-label in-progress`
    (`needs-spec-work` for a spec that needs rewriting). The next session restarts from the ticket,
    and the answer it finds in a comment is `ticket-sourced`, citing the comment's URL.
 

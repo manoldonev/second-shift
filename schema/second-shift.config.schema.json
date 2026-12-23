@@ -42,7 +42,7 @@
         "labels": {
           "type": "object",
           "additionalProperties": false,
-          "description": "github only: the queue/claim/blocker label vocabulary by ROLE. Read by /dev-pipeline:run (the queue check, the blocker skip and the claim swap) and claim-issue.sh. Absent → the shipped defaults.",
+          "description": "github only: the queue/claim/blocker label vocabulary by ROLE. Read by /dev-pipeline:run (the queue check, the blocker skip and the claim swap). Absent → the shipped defaults.",
           "properties": {
             "queue": { "type": "string", "description": "The label the pipeline picks work from and drops at claim. A crashed claim swap can leave it behind, so the unclaim workflow /second-shift:onboard emits also releases it when the item CLOSES. Default \"ready-for-dev\"." },
             "claimed": { "type": "string", "description": "The label added atomically at claim. It stays on while the work is in flight, including through review, and is released when the tracker item CLOSES, by the unclaim workflow /second-shift:onboard emits. Default \"in-progress\"." },
