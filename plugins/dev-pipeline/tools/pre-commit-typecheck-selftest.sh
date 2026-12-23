@@ -8,9 +8,8 @@
 # body, so no /dev/stdin read or `yarn type-check` runs) and drives it with
 # synthetic staged-path lists, asserting gate (rc 0) vs skip (rc 1) for each.
 #
-# WHY this exists (#228): the hook gated every staged .mjs/.cjs unconditionally,
-# but .claude/**/*.{mjs,cjs} Workflow scripts have zero tsconfig/eslint/jest
-# coverage. The hook carves them out. This test locks the predicate AND that the
+# .claude/**/*.{mjs,cjs} Workflow scripts have zero tsconfig/eslint/jest
+# coverage, so the hook carves them out. This test locks the predicate AND that the
 # hook's .claude carve-out is exactly .claude/**/*.(mjs|cjs).
 
 set -uo pipefail

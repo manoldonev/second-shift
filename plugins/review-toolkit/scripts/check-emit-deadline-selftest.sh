@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# check-emit-deadline-selftest.sh — covers the emit-deadline lint (#183).
+# check-emit-deadline-selftest.sh — covers the emit-deadline lint.
 #
 # Two halves:
 #   (A) FIXTURES — synthetic agent docs exercising each rule in both directions.
 #   (B) REAL TREE — the lint must pass over the live plugins/*/agents dirs, so CI goes red
 #       when someone raises a cap without moving the deadline with it.
 #
-# Case A3 is the one that matters most: it is the #175 regression in miniature — a cap
+# Case A3 is the one that matters most: a cap
 # raised in frontmatter while the doc keeps citing the old number. That is precisely the
 # silent no-op this lint exists to make inexpressible.
 
@@ -75,7 +75,7 @@ rc=$(run_check "$d")
 [ "$rc" -eq 0 ] && ok "A2 above-default cap with a matching deadline is accepted" \
   || bad "A2 expected rc=0, got $rc ($(cat "$TMP/.out"))"
 
-# A3: THE #175 REGRESSION — cap bumped in frontmatter, doc still cites the old cap.
+# A3: THE SILENT CAP BUMP — cap bumped in frontmatter, doc still cites the old cap.
 d="$TMP/a3/agents"
 write_agent "$d" "exhaustive-reviewer" "maxTurns: 45" \
   "By **turn 20** (of your 30 maximum) you MUST be writing the final result."
@@ -131,13 +131,13 @@ rc=$(run_check "$d")
 [ "$rc" -eq 1 ] && ok "A9 exemption with an empty reason is rejected" \
   || bad "A9 expected rc=1, got $rc"
 
-# --- default-cap enrollment (#232) ---------------------------------------------------
+# --- default-cap enrollment ----------------------------------------------------------
 # A6 above proves an unenrolled default-cap agent is still out of jurisdiction. A10-A14
 # cover the opt-in that brings ONE named default-cap agent in, without widening the rule
 # to the whole panel.
 
 # A10: enrolled, at the default cap, no deadline -> reject, and say WHY it is in scope.
-# The message matters: the pre-#232 wording ("is above the default 15") is self-
+# The message matters: "is above the default 15" is self-
 # contradictory for a cap-15 agent, so an operator could not act on it.
 d="$TMP/a10/agents"
 write_agent "$d" "enrolled-reviewer" "maxTurns: 15" "No deadline, but enrolled."
@@ -198,7 +198,7 @@ else
   bad "B1 live tree fails the lint: $(cat "$TMP/.live")"
 fi
 
-# B2: the two agents #175 raised to 30 must each be covered (not silently skipped, which
+# B2: the two agents capped at 30 must each be covered (not silently skipped, which
 # is how a lint rots into a no-op).
 covered=0
 for a in scope-completeness-reviewer unit-test-mutation-reviewer; do
@@ -209,8 +209,7 @@ done
 
 # B3: an enrolled name that matches no agent file must be LOUD. A typo'd or renamed
 # enrollment would otherwise be a silent no-op — the lint would report clean while the
-# agent it was meant to cover went unchecked, which is the #232 failure wearing a
-# different hat.
+# agent it was meant to cover went unchecked.
 if DEADLINE_AT_DEFAULT="no-such-agent" bash "$CHECK" >"$TMP/.b3" 2>&1; then
   bad "B3 expected rc=1 for an unresolvable enrollment, got rc=0 ($(cat "$TMP/.b3"))"
 else
@@ -221,13 +220,12 @@ fi
 
 # B4: plan-reviewer must actually appear in the live lint output under the shipped
 # default enrollment. B1 only proves the tree passes — it would keep passing if
-# plan-reviewer were quietly dropped from the enrollment list, which is exactly the
-# regression this issue closes. Mirrors B2's coverage shape.
+# plan-reviewer were quietly dropped from the enrollment list. Mirrors B2's coverage shape.
 grep -q "plan-reviewer" "$TMP/.live" \
   && ok "B4 plan-reviewer is covered by the lint under the shipped enrollment" \
   || bad "B4 expected plan-reviewer in the live lint output ($(cat "$TMP/.live"))"
 
-# B5: spec-reviewer (#283's demonstrated death, run #273) must likewise stay covered
+# B5: spec-reviewer must likewise stay covered
 # under the shipped enrollment — same regression shape as B4, second name.
 grep -q "spec-reviewer" "$TMP/.live" \
   && ok "B5 spec-reviewer is covered by the lint under the shipped enrollment" \

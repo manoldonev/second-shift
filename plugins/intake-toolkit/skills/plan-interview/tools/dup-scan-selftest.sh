@@ -221,7 +221,7 @@ rc=$RC
 run "$LIVE" "$GH" --issue 500 --threshold 8
 rc=$RC
 [ "$rc" -eq 10 ] && grep -q '#514' <<< "$OUT" \
-  && pass "(ds-n) --threshold widens the net (OR-1 flag is live)" \
+  && pass "(ds-n) --threshold widens the net (the flag is live)" \
   || fail "(ds-n) --threshold 8 — rc=$rc out=$OUT"
 
 run "$LIVE" "$GH" --issue 500 --threshold 17
@@ -296,7 +296,7 @@ grep -q '#500' <<< "$OUT" \
 
 echo "[dup-scan-selftest] adapters and config"
 
-# D-6: jira has no queue label and no claimed label, so there is no corpus. It must
+# jira has no queue label and no claimed label, so there is no corpus. It must
 # say so — and it must not have looked, because a silent 0 from an adapter that
 # cannot scan is indistinguishable from a clean scan.
 #
@@ -394,7 +394,7 @@ grep -q "WARNING" <<< "$OUT" && grep -q "may be truncated" <<< "$OUT" \
   && pass "(ds-aa) a --limit-clipped corpus warns rather than reading as complete" \
   || fail "(ds-aa) --limit truncation warning — rc=$rc out=$OUT"
 
-# The judgment framing is the AC-2 contract: the tool proposes, a reader decides.
+# The judgment framing is the tool's contract: the tool proposes, a reader decides.
 run "$LIVE" "$GH" --issue 500
 rc=$RC
 grep -q "Never close a ticket on this output" <<< "$OUT" \

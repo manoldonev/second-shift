@@ -67,7 +67,7 @@ if [ "$rc" -eq 0 ] && [ "$out" = "set/by-config-" ]; then
   pass "(a) a configured tracker.branchPrefix wins outright, even where detection would disagree"
 else fail "(a) expected the configured value, rc=$rc: $out"; fi
 
-# ---- (b) AC-3: detection resolves the dominant prefix ---------------------------------------
+# ---- (b) detection resolves the dominant prefix ---------------------------------------------
 clear_refs
 mkref "claude/acme-1"
 mkref "claude/acme-2"
@@ -98,7 +98,7 @@ if [ "$rc" -eq 0 ] && [ "$out" = "team/acme-" ]; then
   pass "(b3) a remote not named 'origin' is peeled correctly, leaving the branch's own prefix"
 else fail "(b3) expected team/acme-, rc=$rc: $out"; fi
 
-# ---- (c) AC-3: what casts NO vote -----------------------------------------------------------
+# ---- (c) what casts NO vote -----------------------------------------------------------------
 # Tool and release namespaces must not vote for a namespace no ticket ever lands in. Each of
 # these is present ALONGSIDE a real candidate, so the assertion is that the real one wins by
 # ITSELF rather than that the tally happens to come out right.
@@ -125,7 +125,7 @@ if [ "$rc" -eq 2 ] && grep -q 'no remote branch parses' <<<"$out"; then
   pass "(c2) a branch whose tail is not a key casts no vote, even where it contains digits"
 else fail "(c2) expected zero candidates, rc=$rc: $out"; fi
 
-# ---- (d) AC-4: no dominant prefix is a REFUSAL that names what it saw ------------------------
+# ---- (d) no dominant prefix is a REFUSAL that names what it saw ------------------------------
 clear_refs
 out="$(bp)"; rc=$?
 if [ "$rc" -eq 2 ] && grep -q 'refusing to guess' <<<"$out" \
@@ -155,7 +155,7 @@ if [ "$rc" -eq 0 ] && [ "$out" = "aaa/" ]; then
   pass "(d3) breaking the tie resolves — the refusal is about dominance, not about scanning"
 else fail "(d3) expected aaa/ once the tie broke, rc=$rc: $out"; fi
 
-# ---- (e) AC-2/AC-3: the jira key shape ------------------------------------------------------
+# ---- (e) the jira key shape -----------------------------------------------------------------
 # Under jira a work branch is `<ident>/<key>` with the key LOWERCASED, while tracker.keyPattern
 # is written in the tracker's own upper case. Matching case-sensitively would find no candidate
 # on any real jira repo.

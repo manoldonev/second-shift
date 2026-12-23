@@ -284,7 +284,7 @@ OUT="$(printf '%s' "$(payload_t3)" \
 assert_rc "(t3h) no -newermB support, transcript appended after the plan → allow, warning names -newermB" 0 "$NO_NEWERMB_WARNING"
 
 # ---------------------------------------------------------------------------
-# AC-2 (#228): a scan that genuinely ERRORS — not just "predicate unsupported" —
+# A scan that genuinely ERRORS — not just "predicate unsupported" —
 # must be distinguishable from "legitimately found nothing"
 # and must fail CLOSED (block), not warn-and-allow. Simulated with a find shim
 # that fails unconditionally, with or without -newermB.
@@ -309,7 +309,7 @@ new_plan fresh-invalid2.md "$INVALID_LEDGER"
 OUT="$(printf '%s' "$(payload_t3)" \
   | env -u SECOND_SHIFT_CONFIG -u PLAN_INTERVIEW_SKIP SECOND_SHIFT_REPO_ROOT="$REPO" \
     PATH="$BROKEN_FIND_SHIM:$PATH" bash "$HOOK" 2>&1)"; RC=$?
-assert_rc "(t3i) find scan genuinely fails → BLOCK, distinguishable from zero-candidates (AC-2)" 2 "candidate scan failed"
+assert_rc "(t3i) find scan genuinely fails → BLOCK, distinguishable from zero-candidates" 2 "candidate scan failed"
 if [[ "$OUT" == *"no plan file newer"* ]]; then
   bad "(t3j) scan-error message must not read like the legitimate zero-candidates allow message"
 else

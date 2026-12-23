@@ -24,7 +24,7 @@
 #                        prefix naming the wrong plugin                         -> exit 1
 #                        prefixed reviewers.add name                            -> exit 1
 #                        plugin root with no readable manifest                  -> exit 0 + notice
-#                        REAL panel de-qualified (the #434 reproduction)        -> exit 1
+#                        REAL panel de-qualified                                -> exit 1
 #
 # The design-* cases are what make the THREE-root contract falsifiable, and they only
 # work as a pair-plus-scope: design-present asserts the sibling root RESOLVED (exit 0
@@ -263,7 +263,7 @@ fi
 # Nothing downstream reds. Each case below therefore asserts the QUALIFY line itself,
 # not merely a non-zero exit — several other classes also exit 1 on these fixtures.
 
-# qualify-bare-plugin-entry — the #434 shape, on a fixture: a panel entry whose agent file
+# qualify-bare-plugin-entry — on a fixture: a panel entry whose agent file
 # sits in the plugin root, named bare.
 QUALIFY_BARE="$TMP/plugin-bare-panel"
 cp -R "$FX/plugin" "$QUALIFY_BARE"
@@ -332,7 +332,7 @@ else
   ok "(e) QUALIFY: underivable prefix -> exit 0 + notice, no denial"
 fi
 
-# qualify-real-panel — the production cell, and the direct reproduction of #434: the REAL
+# qualify-real-panel — the production cell: the REAL
 # shipped SKILL.md with its panel de-qualified. The fixture cases above run on a two-entry
 # panel; this one proves the class fires on the artifact that actually ships. Its green
 # counterpart is the shipped-SKILL lockstep case above, which now also asserts the real
@@ -345,10 +345,10 @@ sed -E 's/review-toolkit:([a-z0-9-]+-reviewer)/\1/g' "$REAL_PLUGIN/skills/review
   > "$QUALIFY_REAL/skills/review-lead/SKILL.md"
 run_cli "$QUALIFY_REAL" "$EMPTY_CONSUMER" "" "$FX/design-toolkit"
 if [ $? -eq 0 ]; then
-  fail "(e) qualify-real-panel expected exit 1 — the #434 regression on the SHIPPED panel went undetected"
+  fail "(e) qualify-real-panel expected exit 1 — a bare entry on the SHIPPED panel went undetected"
 else
   grep -q "QUALIFY:.*is named BARE" "$TMP/.stderr" \
-    && ok "(e) QUALIFY: shipped panel de-qualified -> exit 1 (the #434 reproduction)" \
+    && ok "(e) QUALIFY: shipped panel de-qualified -> exit 1" \
     || fail "(e) qualify-real-panel: exit 1 but no QUALIFY line (stderr: $(cat "$TMP/.stderr"))"
 fi
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# minimize-verdicts-selftest.sh — behavioral selftest for tools/minimize-verdicts.sh (#946 D-10).
+# minimize-verdicts-selftest.sh — behavioral selftest for tools/minimize-verdicts.sh.
 #
 # INVARIANTS GUARDED: only a comment whose FIRST line is exactly `verdict: approve|needs-work` or
 # `build: reply` is minimized, and only a verdict is kept; only the account $GH writes as; only one posted before the

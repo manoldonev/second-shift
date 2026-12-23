@@ -204,6 +204,38 @@ expect_red "(f12) an issue number or a second id in a later cell of a fixture ro
 D="$(new_fixture mid)"; echo 'note="see AC-1: and the row | D-1 | in the record"' >> "$D/tools/probe.sh"
 expect_red "(f8) the shapes are data only at the start of a line or string" "$D" "tools/probe.sh: 1 line(s)"
 
+D="$(new_fixture disposition-tail)"
+cat >> "$D/tools/probe.sh" <<'EOF'
+echo '| S-1 | Empty state | decided (D-3) |' > "$R/record.md"   # decided (D-4)
+echo "| S-2 | Import endpoint | contract (D-3) |" > "$R/record.md"   # contract (D-4)
+echo '| S-3 | Empty state, decided (D-3) | none |' > "$R/record.md"
+EOF
+expect_red "(f13) a disposition reds in a comment after a fixture row, and in a cell it does not start" "$D" "tools/probe.sh: 3 line(s)"
+
+D="$(new_fixture tag-tail)"
+cat >> "$D/tools/probe.sh" <<'EOF'
+echo '- [ ] 1.1 Write the test (a.test.js) [AC-1]' > "$R/plan.md"   # [AC-2]
+echo "- [x] 1.1 Write the user's test — once (a.test.js) [AC-1]" > "$R/plan.md"   # [AC-2]
+printf '# Plan\n\n- [ ] 1.1 Write the test (a.test.js) [AC-1]\n' > "$R/plan.md"   # [AC-2]
+printf '# Plan\n\n- [ ] 1.1 Write the test (a.test.js)\nThen see [AC-2].\n' > "$R/plan.md"
+EOF
+expect_red "(f14) an AC tag reds after the string, or the literal newline, that ends the task" "$D" "tools/probe.sh: 4 line(s)"
+
+D="$(new_fixture mid-list)"; echo 'note="the record lists ACs: AC-1 AC-2 and no other"' >> "$D/tools/probe.sh"
+expect_red "(f15) an id list in the middle of a line reds" "$D" "tools/probe.sh: 1 line(s)"
+
+D="$(new_fixture inside)"
+cat >> "$D/tools/probe.sh" <<'EOF'
+printf '| S-1 | Empty state | decided (D-3) |\n| S-2 | Import endpoint | contract (D-4) |\n' > "$R/record.md"   # two rows
+plan '- [ ] 1.1 a (a.test.js) [AC-1] [AC-2]' "- [ ] 1.2 the user's \"b\" (b.test.js) [AC-3]"   # two tasks
+printf "# The user's plan\n\n- [ ] 1.1 a (a.test.js) [AC-1]\n- [x] 1.2 b (b.test.js) [AC-2]\n" > "$R/plan.md"
+plan $'- [ ] 1.1 the user\'s file (a.test.js) [AC-1]'
+cat > "$R/plan.md" <<'PLAN'
+  - [ ] 1.1 the user's file (a.test.js), then [AC-1]
+PLAN
+EOF
+expect_green "(f16) the same ids inside the row and the task are data, past an apostrophe or an escaped quote" "$D"
+
 echo "== the baseline only goes down =="
 
 D="$(new_fixture at)"; printf '# (#1)\n# (#2)\n' >> "$D/tools/probe.sh"; row "$D" tools/probe.sh 2 debt "fixture"

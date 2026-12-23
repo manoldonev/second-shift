@@ -4,9 +4,9 @@ set -euo pipefail
 # Hermetic hygiene: a verify run exports pipeline seam vars (SECOND_SHIFT_EXTENSION_MANIFEST,
 # BRANCH_PREFIX, …) into the test command, and the tools under test honor them as overrides —
 # which would clobber this selftest's own fixtures. Unset them so the selftest controls its
-# environment regardless of the caller (#34). SECOND_SHIFT_CONFIG left in the list on purpose:
-# #569 removed the override from check-extensions.sh, and unsetting a var the tool no longer
-# reads is free, whereas leaving it out would make a re-introduced override invisible here.
+# environment regardless of the caller. SECOND_SHIFT_CONFIG left in the list on purpose:
+# check-extensions.sh does not read it, and unsetting it is free, whereas leaving it out
+# would make a re-introduced override invisible here.
 unset SECOND_SHIFT_CONFIG SECOND_SHIFT_REPO_ROOT SECOND_SHIFT_EXTENSION_MANIFEST BRANCH_PREFIX
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CHECK="$HERE/check-extensions.sh"
@@ -39,7 +39,7 @@ else
     || bad "typo failed but without the expected message"
 fi
 
-# (2b) #1032: intake-context.md is in the manifest; a near-miss of it is not
+# (2b) intake-context.md is in the manifest; a near-miss of it is not
 mkdir -p "$TMP/bad-ic/.claude/second-shift"
 : > "$TMP/bad-ic/.claude/second-shift/intake-contexts.md"     # typo
 if bash "$CHECK" "$TMP/bad-ic" >"$TMP/ext-ic.out" 2>&1; then
@@ -66,17 +66,14 @@ rm "$TMP/pack/.claude/second-shift/.known-extensions"
 bash "$CHECK" "$TMP/pack" >/dev/null 2>&1 && bad "undeclared companion-pack file should FAIL" \
   || ok "undeclared companion-pack file -> fail closed"
 
-# (6) #569 retired EP-6/EP-7/EP-8, and with them this script's whole config-reading arm. The
-# three cases that used to live here asserted the OPPOSITE — that an unresolvable
-# stageWorkflows/implementDelegates/planGates reference fails closed — so deleting them would
-# leave the removal itself unguarded, and a re-introduced arm would read as green.
+# (6) EP-6/EP-7/EP-8 are retired, and with them this script's whole config-reading arm. Without
+# this case the removal is unguarded, and a re-introduced arm would read as green.
 #
-# What is asserted instead is the removal's consumer-visible consequence: a config carrying a
+# What is asserted is the removal's consumer-visible consequence: a config carrying a
 # reference that CANNOT resolve (a workflow path that does not exist, a bare agent with no
-# .claude/agents/ file) is no longer this script's business. That was the second of the three
-# arguments for retiring the keys — the arm could only block a pre-flight on behalf of a
-# dispatcher that no longer existed, never protect one. config-lint now rejects the keys by
-# name, which is where a consumer gets told.
+# .claude/agents/ file) is no longer this script's business. The arm could only block a
+# pre-flight on behalf of a dispatcher that no longer existed, never protect one. config-lint
+# rejects the keys by name, which is where a consumer gets told.
 mkdir -p "$TMP/refs/.claude/agents"
 cat > "$TMP/refs/.claude/second-shift.config.json" <<'JSON'
 { "stageWorkflows": [ { "stage": 6, "name": "v", "workflow": "scripts/does-not-exist.mjs" } ],
@@ -84,7 +81,7 @@ cat > "$TMP/refs/.claude/second-shift.config.json" <<'JSON'
   "planGates": [ { "name": "p", "surface": "tests/api/**", "agent": "ghost-plan-reviewer" } ] }
 JSON
 if bash "$CHECK" "$TMP/refs" >"$TMP/ext-ref.out" 2>&1; then
-  ok "retired EP-6/7/8 references are no longer resolved here (#569)"
+  ok "retired EP-6/7/8 references are no longer resolved here"
 else
   bad "unresolvable retired-key references should be IGNORED now (got: $(head -3 "$TMP/ext-ref.out" | tr '\n' ' '))"
 fi
