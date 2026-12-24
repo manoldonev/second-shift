@@ -166,7 +166,7 @@ Any other stop explains itself on the line just above `terminal:`, and a claimed
 | **intake-toolkit** | `/intake-toolkit:intake`: the questions before the build, written into the intake record. |
 | **dev-pipeline** | `/dev-pipeline:run`: a ticket to a reviewed PR. `/dev-pipeline:build` and `/dev-pipeline:review`: the build and the review by hand. |
 | **review-toolkit** | The reviewers, and `/review-toolkit:review-lead` to run them on any PR. The lane's review is one session and runs none of them, except a design reviewer on a ticket with design frames. `/review-toolkit:shakedown` does manual QA of a PR against the stack you run. To set it up for a repo, ask `/second-shift:onboard` for `qa-context.md`. |
-| **design-toolkit** | Builds screens faithful to a Claude Design or Figma handoff (Figma needs a Dev or Full seat). Offered when the repo has a UI. |
+| **design-toolkit** | Builds screens faithful to a Claude Design or Figma handoff (Figma needs a Dev or Full seat). Offered when the repo has a UI. `/design-toolkit:frame-compare` compares the frames with the running page, and can [use your own Chrome](docs/live-render.md#your-own-chrome-for-an-interactive-comparison). |
 | **second-shift** | `/second-shift:onboard` and `/second-shift:doctor`. Installed once per machine. |
 
 ## Design principles

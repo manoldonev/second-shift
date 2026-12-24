@@ -236,6 +236,40 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   login page, which frame-compare reports as a `not reviewed` note. The run never names the path
   in a prompt.
 
+## Your own Chrome for an interactive comparison
+
+In a session with an operator, `/design-toolkit:frame-compare` can read the page in your own Chrome,
+with your logins, through a Playwright MCP server named `playwright-extension`. Without that server
+it uses Claude in Chrome, which needs no setup here. An unattended run never uses either one.
+
+Set it up once per machine:
+
+1. Install the
+   [Playwright Extension](https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm)
+   from the Chrome Web Store, in the Chrome profile that holds your logins.
+2. Add the server entry. Keep its name: frame-compare finds the server by it.
+
+   ```bash
+   claude mcp add playwright-extension --scope user -- npx -y @playwright/mcp@0.0.88 --extension --file-paths absolute --cdp-timeout 120000
+   ```
+
+3. Start a new session. At the first browser call, a connect page opens in Chrome. Approve it there.
+   `--cdp-timeout 120000` gives you two minutes, not 30 seconds.
+
+- **Another Chrome profile.** The server looks for the extension in the `Default` profile. For
+  another one, add `--profile-dir-name "Profile 1"` to the entry, with that profile's directory name.
+- **macOS 27.** The app that hosts the session, such as your terminal or editor, needs "Google
+  Chrome" under System Settings > Privacy & Security > Files & Folders. Without it the server says
+  `Playwright Extension not found`, although the extension is installed.
+- **The token.** With the extension's token in `PLAYWRIGHT_MCP_EXTENSION_TOKEN`, in the `env` of the
+  server entry, the connect page is skipped. The token belongs to one Chrome profile. It is a secret:
+  a client that has it connects to your browser without your approval. Never commit it.
+- **A lost tab.** Chrome takes the tab away from the server when the page holds a frame of another
+  extension. frame-compare opens the page once more, and then goes on in Claude in Chrome. To avoid
+  it, turn that extension off for the site.
+
+What the session can reach and where its files go: [`privacy.md`](privacy.md).
+
 ## Reference harness shape (Playwright, MIFE-in-shell)
 
 A worked example: a Vite MIFE mounted in a platform admin shell, backed by a sibling BE.
