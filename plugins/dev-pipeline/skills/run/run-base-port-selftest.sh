@@ -4,6 +4,7 @@
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
+case_begin base-port
 
 echo "[run-base-port-selftest] a base port is free, and so is the next one"
 

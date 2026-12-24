@@ -118,6 +118,13 @@ jobs:
       - name: every shipped agent has a dispatcher and every config key a reader
         run: bash scripts/check-dispatchers-and-readers.sh
 
+      # Their selftests check the real tree too, but a red here shows in about a minute.
+      - name: fail-open shapes (a failed call that reads as a no)
+        run: bash scripts/check-fail-open-shapes.sh
+
+      - name: no ticket ids in code, docs and plugin markdown
+        run: bash scripts/check-no-archeology.sh
+
       - name: namespace direction check (docs/namespaces.md rule 3)
         run: |
           # Array, not a space-separated string: the multi-dir expansion is intentional, and
@@ -210,8 +217,8 @@ jobs:
           exit 1
 
   # The selftest sweep, sharded. Split across runners because one runner's sweep was the slowest
-  # thing on a PR (12-18 min). --shard deals the sorted, post-exclusion suite list round-robin, so the
-  # shards of one lane are exactly the unsharded sweep.
+  # thing on a PR (12-18 min). --shard deals the post-exclusion suite list by the seconds in
+  # tools/selftest-suite-timings.tsv, so the shards of one lane are exactly the unsharded sweep.
   selftests-ubuntu:
     name: selftests (ubuntu, shard ${{ matrix.shard }}/2)
     # Skipped only when release-scope says so; a skipped or failed release-scope runs the sweep.
@@ -242,10 +249,13 @@ jobs:
       # it duplicates (the then-slowest suite measured at 244s against a ~94s uncontended norm). It stays
       # DISCOVERED — the exclusion names a path that must exist, and the runner hard-errors if
       # it ever stops matching.
+      #
+      # --check-timings names a slow suite that has no row in the table. Only this lane passes it: the
+      # limit is counted on ubuntu, and the macOS runners are slower.
       - name: run this shard's selftests
         env:
           SHARD: ${{ matrix.shard }}
-        run: bash tools/run-selftests.sh --full --exclude tools/install-topology-selftest.sh --shard "$SHARD/2"
+        run: bash tools/run-selftests.sh --full --check-timings --exclude tools/install-topology-selftest.sh --shard "$SHARD/2"
 
   # The required-check name. The ruleset on main requires `lint-and-selftests`, so this job
   # carries it and is green only when the lint job and every selftest shard are. `!cancelled()`

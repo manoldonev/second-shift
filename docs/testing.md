@@ -40,12 +40,18 @@ below.
 
 `tools/run-selftests.sh --full` discovers every `*-selftest.sh` under the repo, runs `SELFTEST_JOBS`
 (default 4) at a time, and replays each suite's captured output inside `::group::`/`::endgroup::`
-framing, in worklist order. Ordering by worklist rather than by completion is what makes the log
+framing, in alphabetical order. Ordering by name rather than by completion is what makes the log
 identical at `SELFTEST_JOBS=1` and `SELFTEST_JOBS=4` — a diff of the two runs' group headers is a
 real assertion, and `tools/run-selftests-selftest.sh` makes it.
 
-**`--shard <i>/<n>` is how CI spreads one sweep over runners.** It deals the sorted, post-exclusion
-list round-robin, so the `n` shards of a lane are exactly the unsharded sweep. Each CI lane is a
+**The longest suites start first.** The job slots get the suites by the seconds in
+[the slow-suite table](#the-slow-suite-table), longest first, so no long suite starts last and runs
+alone. A suite with no row counts as 1 second.
+
+**`--shard <i>/<n>` is how CI spreads one sweep over runners.** Each suite of the post-exclusion list,
+longest first, goes to the shard with the fewest seconds so far, so the `n` shards of a lane are
+exactly the unsharded sweep. Every shard computes the whole deal and checks that it holds each suite
+once. All lanes use the same ubuntu seconds, so the macOS shards are less even. Each CI lane is a
 matrix of shards (`selftests-ubuntu`, `selftests-bash32-shard`). An aggregate job carries the
 check name the `main` ruleset requires (`lint-and-selftests`, `selftests (macos, bash 3.2)`), so
 renaming a lane's jobs means editing the ruleset too. The shards skip on the release PR when its diff is
@@ -74,8 +80,10 @@ follows:
 | discovered-minus-excluded ≠ suites actually run | exit 2, `silent truncation` — a faster sweep that ran fewer suites is the failure mode this design is most exposed to |
 | `--exclude` matches no discovered suite | exit 2, `stale exclusion` — the same stale-row posture the slow-suite table applies to its own rows |
 | no suites discovered, or every suite excluded | exit 2 — a sweep that runs nothing is never green |
+| the shard deal does not hold each suite exactly once | exit 2, before any suite runs |
+| under `--check-timings`, a suite with no table row took at least twice the limit | exit 1, with the row to add |
 
-`--exclude` has three in-repo callers, all passing `--full --exclude
+`--exclude` has three in-repo callers, all passing `--full` and `--exclude
 tools/install-topology-selftest.sh`: both CI selftest lanes (`selftests-ubuntu`,
 `selftests-bash32-shard` in `ci.yml`) and the nightly wholesale lane (`wholesale-selftests` in
 `nightly-guards.yml`). Inside the sweep the install-topology guard would contend with the very
@@ -164,8 +172,14 @@ session's foreground `Bash` call, or a lane `test` command configured without `-
 the fast set and stay inside the bound.
 
 **One table, one consumer.** `run-selftests.sh` is the only reader, and the threshold is a
-`# threshold-seconds` comment directive in the same file; a row below it is ignored at read time.
-A row naming no discovered suite is a hard error; a suite absent from the file is treated as fast.
+`# threshold-seconds` comment directive in the same file; a row below it defers nothing.
+Without `--full`, a row naming no discovered suite is a hard error. A suite absent from the file is
+treated as fast.
+
+**A slow suite with no row is named by CI.** The ubuntu shards pass `--check-timings`. After the sweep
+it prints the row to add for each suite that took the limit or more and has none. From twice the limit
+the shard is red; below that the line is only a notice, so timing noise reds nothing. The flag needs
+`--full`, and a table with a limit. Copy the printed row into the table.
 
 | Caller | Passes | Runs |
 | --- | --- | --- |
@@ -205,8 +219,10 @@ would under-state `EXPECTED` and red an honest sweep — and it is the normal ca
 invocation that also passes `--exclude tools/install-topology-selftest.sh`, since the table lists
 that suite too.
 
-`--full` does not read the table at all, so a stale or malformed row cannot red the sweep of
-record. Cases: `run-selftests-selftest.sh`'s `slow-table:` block.
+`--full` reads only the seconds, for the start order and the shard deal. A stale, malformed or missing
+table changes that order and never the exit code, so it cannot red the sweep of record. The one
+exception is `--check-timings`, above. Cases: `run-selftests-selftest.sh`'s `slow-table:`, `order:`,
+`deal:` and `--check-timings:` blocks.
 
 `SKIP_STRESS` is never set by the runner. The ubuntu lane omits it and the macos lane sets it.
 

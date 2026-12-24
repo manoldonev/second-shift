@@ -51,10 +51,8 @@ run_guard() { bash "$GUARD" "$1" 2>&1; }
 
 echo "== the real tree =="
 
-# THIS is how the guard reaches CI. It has no ci.yml registration: it runs because CI globs
-# `*-selftest.sh`, so if no case pointed it
-# at the actual repo it would only ever grade fixtures and the production tree would go
-# unchecked while every case stayed green.
+# The guard is also a step of the lint job in ci.yml and a part of the configured lint command.
+# This case keeps the real tree graded wherever only the selftests run.
 out="$(bash "$GUARD" 2>&1)"; rc=$?
 if [[ $rc -eq 0 ]]; then
   ok "(g0) THE REPO ITSELF: every enumerated site is dispositioned, no banned shapes"
@@ -244,6 +242,27 @@ out="$(run_guard "$D")"; rc=$?
 [[ $rc -ge 2 ]] \
   && ok "(g18) control: the same file once tracked is graded -> rc $rc (pgrep + unclassified site)" \
   || bad "(g18) tracked file not graded (rc=$rc): $out"
+
+# The name makes each hit in the ignored file read as `tools/probe.sh:7:…`, a line of a tracked file, so
+# a guard that reads the file and drops its hits by path afterwards still reports it.
+D="$(new_fixture gitignored)"
+echo 'tools/probe.sh:*' > "$D/.gitignore"
+git -C "$D" init -q && git -C "$D" add -A
+# shellcheck disable=SC2016  # fixture TEXT.
+printf 'n="$(pgrep -fc x)"\nsome-tool --list | grep -q stale\n' > "$D/tools/probe.sh:7:log"
+out="$(run_guard "$D")"; rc=$?
+[[ $rc -eq 0 ]] \
+  && ok "(g19) an ignored file is not read, by either scan -> rc 0" \
+  || bad "(g19) an ignored file was read (rc=$rc): $out"
+
+# The scans fail closed: a git that cannot read its index has listed no site.
+D="$(new_fixture badindex)"
+git -C "$D" init -q && git -C "$D" add -A
+printf 'not an index' > "$D/.git/index"
+out="$(run_guard "$D")"; rc=$?
+if [[ $rc -ge 1 ]] && grep -q 'cannot scan the tracked files' <<<"$out"; then
+  ok "(g20) a tree that git cannot scan -> red, never an empty and clean list"
+else bad "(g20) expected 'cannot scan the tracked files', rc=$rc: $out"; fi
 
 echo
 echo "[check-fail-open-shapes-selftest] $([ "$FAILS" -eq 0 ] && echo 'all green' || echo "$FAILS failed") — $PASS passed, $FAILS failed"
