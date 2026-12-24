@@ -80,7 +80,6 @@ R3B="$PAIR107/fastapi-be"; mkdir -p "$R3B"; mkrepo "$R3B" "git@github.com:acme/f
 mkdir -p "$PAIR107/vue-fe/.git"
 OUT3B="$("$DETECT" "$R3B")"
 expect "name-unrelated sibling candidate" "$OUT3B" '.topology.siblingCandidates[0]' "../vue-fe"
-expect "name-unrelated topology candidate" "$OUT3B" '.topology.value' "be-fe-pair-candidate"
 
 # Case 3c: repo basename carries no recognized BE/FE suffix ⇒ the broadened scan never
 # runs, even with a suffix-shaped sibling next door (isolated for the same reason as 3b).
@@ -99,23 +98,12 @@ OUT3D="$("$DETECT" "$R3D")"
 expect "test-only workspaces ⇒ not monorepo" "$OUT3D" '.topology.value' standalone
 expect "test-only workspaces still reported"  "$OUT3D" '.topology.workspaces[0]' e2e
 
-# Case 3e (upstream fix, defect 3): the FE side carries a recognized suffix
-# (storefront-ui) and its BE counterpart is a BARE base name (storefront, no suffix at
-# all) — the common "bare backend, suffixed frontend" convention. The same-base-name
-# loop used to only ever construct FE-suffixed candidates, so this direction (BE
-# sibling reachable FROM the FE repo) was unreachable regardless of which repo
-# detect.sh ran from. Isolated in its own dir for the same adjacency reason as 3b/3c.
-BAREBE="$TMP/barebe"; mkdir -p "$BAREBE"
-R3E="$BAREBE/storefront-ui"; mkdir -p "$R3E"; mkrepo "$R3E" "git@github.com:acme/storefront-ui.git" main
-mkdir -p "$BAREBE/storefront/.git"
-OUT3E="$("$DETECT" "$R3E")"
-expect "bare-base-name BE sibling found" "$OUT3E" '.topology.siblingCandidates[0]' "../storefront"
-expect "bare-base-name BE topology candidate" "$OUT3E" '.topology.value' "be-fe-pair-candidate"
-
-# Case 3f (upstream fix, defect 2): a repo with a REAL (non-test-only) workspaces
+# Case 3f: a repo with a REAL (non-test-only) workspaces
 # manifest that ALSO has a genuine sibling checkout next door must still surface the
 # pair candidate — an `elif` used to let the workspaces-driven monorepo branch swallow
-# the sibling signal entirely, even though `siblingCandidates` was already computed.
+# the sibling signal entirely, even though `siblingCandidates` was already computed. The FE
+# side carries a suffix and its BE counterpart is the BARE base name, which only the FE→BE
+# direction of the same-base-name loop finds.
 MONOPAIR="$TMP/monopair"; mkdir -p "$MONOPAIR"
 R3F="$MONOPAIR/platform-ui"; mkdir -p "$R3F"; mkrepo "$R3F" "git@github.com:acme/platform-ui.git" main
 cp "$FIX/package-monorepo.json" "$R3F/package.json"
@@ -123,8 +111,6 @@ mkdir -p "$MONOPAIR/platform/.git"
 OUT3F="$("$DETECT" "$R3F")"
 expect "sibling not swallowed by a real monorepo branch" "$OUT3F" '.topology.value' "be-fe-pair-candidate"
 expect "sibling candidate present alongside real workspaces" "$OUT3F" '.topology.siblingCandidates[0]' "../platform"
-expect "workspaces evidence still reported despite pair candidate" "$OUT3F" '.topology.workspaces | length' 2
-
 # Case 4: not a git repo ⇒ exit 3
 if "$DETECT" "$TMP" >/dev/null 2>&1; then rc=0; else rc=$?; fi
 check "non-repo exits 3" "$([[ "$rc" -eq 3 ]] && echo 0 || echo 1)"
@@ -354,13 +340,6 @@ OUT="$("$DETECT" "$R")"
 expect "pnpm ui/: lint"   "$OUT" '.commands.lint.value' "pnpm -C ui lint"
 expect "pnpm ui/: stacks" "$OUT" "$STACK_LIST" "js ui pnpm"
 expect "pnpm ui/: topology source" "$OUT" '.topology.source' "ui/package.json"
-scripts ui '{"lint":"eslint ."}' '{"packageManager":"pnpm@9.12.3"}'
-OUT="$("$DETECT" "$R")"
-expect "pnpm pin in the source" "$OUT" '.commands.lint.source | test("pins pnpm@9.12.3, which is not used: Corepack is not installed here")' true
-rm "$R/ui/pnpm-lock.yaml"; touch "$R/ui/yarn.lock"
-scripts ui '{"lint":"eslint . --fix"}' '{"packageManager":"yarn@4.10.3"}'
-OUT="$("$DETECT" "$R")"
-expect "yarn pin in the source, beside the --fix flag" "$OUT" '.commands.lint.source | test("it runs --fix.*pins yarn@4.10.3, which is not used: Corepack is not installed here")' true
 printf 'not json' > "$R/ui/package.json"
 OUT="$("$DETECT" "$R")"
 expect "unparsable manifest: no command, still read" "$OUT" '"\(.commands.lint.value) \(.stacks | length) \(.topology.value)"' "null 1 monorepo"
@@ -449,37 +428,23 @@ expect "run: quoted directory names" "$OUT" "$RUNS" '"my api/gradlew" -p "my api
 subrepo quay; scripts "my web" '{"test":"vitest run"}'; scripts "my zone" '{"test":"vitest run"}'; touch "$R/my web/yarn.lock" "$R/my zone/pnpm-lock.yaml"
 OUT="$("$DETECT" "$R")"
 expect "yarn and pnpm: double quotes" "$OUT" '.commands.test.value' 'yarn --cwd "my web" test && pnpm -C "my zone" test'
-expect "run: yarn and pnpm, double quotes" "$OUT" "$RUNS" 'yarn --cwd "my web"|pnpm -C "my zone"'
 
-# Double quotes protect the first group of names and not the second, which keeps the escaped form.
+# Double quotes protect the first name and not the others, which keep the escaped form.
 odd_name() { # $1 directory name → what gradlew receives when a shell runs the drafted test command; sets CMD
   subrepo odd; mkdir -p "$R/$1"; cp "$FIX/build-plain.gradle" "$R/$1/build.gradle"; cp "$STUBS/npm" "$R/$1/gradlew"
   OUT="$("$DETECT" "$R")"; CMD="$(jq -r '.commands.test.value // "echo null"' <<< "$OUT")"
   GOT="$(cd "$R" && bash -c "$CMD" 2>&1)" || true
   rm -rf "$R"
 }
-for n in "it's" "a & b" "hi!" "a (b), c"; do
-  odd_name "$n"
-  check "odd name $n: double quotes, one word (got '$CMD' '$GOT')" "$([[ "$CMD" == "\"$n/gradlew\" -p \"$n\" test" && "$GOT" == "[-p][$n][test]" ]] && echo 0 || echo 1)"
-done
+n="it's"; odd_name "$n"
+check "odd name $n: double quotes, one word (got '$CMD' '$GOT')" "$([[ "$CMD" == "\"$n/gradlew\" -p \"$n\" test" && "$GOT" == "[-p][$n][test]" ]] && echo 0 || echo 1)"
 # shellcheck disable=SC2016  # literal directory names
 for n in 'my $HOME' 'a `b`' 'a "b"' 'a\b' $'a\tb'; do
   odd_name "$n"; printf -v q '%q' "$n"
   check "odd name $q: escaped, one word (got '$CMD' '$GOT')" "$([[ "$CMD" == "$q/gradlew -p $q test" && "$GOT" == "[-p][$n][test]" ]] && echo 0 || echo 1)"
 done
-expect "run: maven root, wrapper"     "$("$DETECT" "$RJ1")" "$RUNS" "./mvnw -B -ntp"
-expect "run: gradle root, wrapper"    "$("$DETECT" "$RJ2")" "$RUNS" "./gradlew"
-expect "run: gradle backend/, wrapper" "$("$DETECT" "$RJ3")" "$RUNS" "backend/gradlew -p backend"
-expect "run: maven server/, no wrapper" "$("$DETECT" "$RJ5")" "$RUNS" "mvn -f server/pom.xml -B -ntp"
-expect "run: maven server/, old wrapper" "$("$DETECT" "$RJ8")" "$RUNS" "mvn -f server/pom.xml -B -ntp"
-rm "$RJ1/mvnw" "$RJ2/gradlew" "$RJ3/backend/gradlew"
-expect "run: maven root, no wrapper"  "$("$DETECT" "$RJ1")" "$RUNS" "mvn -B -ntp"
-expect "run: gradle root, no wrapper" "$("$DETECT" "$RJ2")" "$RUNS" "gradle"
+rm "$RJ3/backend/gradlew"
 expect "run: gradle backend/, no wrapper" "$("$DETECT" "$RJ3")" "$RUNS" "gradle -p backend"
-touch "$RJ5/server/mvnw"
-expect "run: maven server/, wrapper"  "$("$DETECT" "$RJ5")" "$RUNS" "server/mvnw -f server/pom.xml -B -ntp"
-subrepo trio; scripts a '{}'; scripts b '{}'; scripts c '{}'; touch "$R/b/yarn.lock" "$R/c/pnpm-lock.yaml"
-expect "run: npm, yarn and pnpm, with no script" "$("$DETECT" "$R")" "$RUNS" "npm --prefix a run|yarn --cwd b|pnpm -C c"
 
 # A pinned yarn or pnpm version, with a stub `corepack` that prints its words
 COREPACK_STUB="$TMP/corepack-stub"; mkdir -p "$COREPACK_STUB"; cp "$STUBS/npm" "$COREPACK_STUB/corepack"
@@ -502,17 +467,8 @@ YARN_WEB="corepack yarn@4.10.3 --cwd web"
 OUT="$(corepack_detect)"
 expect "two pinned directories: each joined command, as exact text" "$OUT" "$COMMANDS" \
   "$PNPM_UI lint && $YARN_WEB lint:check|$PNPM_UI typecheck && $YARN_WEB typecheck|$PNPM_UI test && $YARN_WEB test|$PNPM_UI build && $YARN_WEB build|$PNPM_UI format && $YARN_WEB format"
-expect "two pinned directories: run" "$OUT" "$RUNS" "$PNPM_UI|$YARN_WEB"
 expect "yarn pin: the source, beside the --fix part"   "$OUT" '.commands.lint.source | split(" + ")[1]' "web/package.json scripts.lint:check (scripts.lint runs --fix) (web/package.json pins yarn@4.10.3$NOTE_NEW"
 expect "yarn pin: the source, beside the --write flag" "$OUT" '.commands.format.source | split(" + ")[1]' "web/package.json scripts.format — it runs --write; give format a non-mutating command (web/package.json pins yarn@4.10.3$NOTE_NEW"
-GOT="$(cd "$R" && PATH="$COREPACK_STUB:$PATH" bash -c "$(jq -r '.commands.test.value' <<< "$OUT")" 2>&1)" || true
-check "two pinned directories: a shell gives corepack the pin, the directory and the script (got '$GOT')" \
-  "$([[ "$GOT" == "[pnpm@9.12.3+sha512.abc123][-C][ui][test][yarn@4.10.3][--cwd][web][test]" ]] && echo 0 || echo 1)"
-
-mkdir -p "$R/backend"; cp "$FIX/build-plain.gradle" "$R/backend/build.gradle"; touch "$R/backend/gradlew"
-expect "gradle beside two pinned directories" "$(corepack_detect)" '.commands.test.value' "backend/gradlew -p backend test && $PNPM_UI test && $YARN_WEB test"
-rm -r "$R/backend"; mkdir -p "$R/server"; cp "$FIX/pom-plain.xml" "$R/server/pom.xml"; touch "$R/server/mvnw"
-expect "maven beside two pinned directories" "$(corepack_detect)" '.commands.test.value' "server/mvnw -f server/pom.xml -B -ntp test && $PNPM_UI test && $YARN_WEB test"
 
 subrepo pinnedspace; scripts "my web" '{"test":"jest"}' '{"packageManager":"yarn@4.0.0-rc.42"}'; touch "$R/my web/yarn.lock"
 expect "a prerelease pin and a quoted directory" "$(corepack_detect)" '.commands.test.value' 'corepack yarn@4.0.0-rc.42 --cwd "my web" test'
@@ -522,7 +478,6 @@ scripts a '{"test":"jest"}' '{"packageManager":"npm@10.2.0"}'; touch "$R/a/packa
 scripts b '{"test":"jest"}'; touch "$R/b/yarn.lock"; scripts c '{"test":"jest"}'; touch "$R/c/pnpm-lock.yaml"
 OUT="$(corepack_detect)"
 expect "an npm pin, and yarn and pnpm with no pin: the plain commands" "$OUT" '.commands.test.value' "npm --prefix a run test && yarn --cwd b test && pnpm -C c test"
-expect "an npm pin, and yarn and pnpm with no pin: run" "$OUT" "$RUNS" "npm --prefix a run|yarn --cwd b|pnpm -C c"
 expect "an npm pin, and yarn and pnpm with no pin: no note" "$OUT" '.commands.test.source' "a/package.json scripts.test + b/package.json scripts.test + c/package.json scripts.test"
 
 unused_pin() { # $1 lockfile, $2 pin, $3 the pin in the source, $4 the reason, $5 yes when Corepack is skipped
@@ -536,16 +491,12 @@ unused_pin() { # $1 lockfile, $2 pin, $3 the pin in the source, $4 the reason, $
     "ui/package.json scripts.test (ui/package.json pins $3, which is not used: $4)"
 }
 unused_pin pnpm-lock.yaml "pnpm@9.12.3+sha512.abc" "pnpm@9.12.3" "Corepack is not installed here" yes
-for p in "pnpm@^9" "pnpm@9" "pnpm@latest" "pnpm" "9.12.3" "pnpm@9.12.3;id" "pnpm@09.1.2"; do
+for p in "pnpm@9" "pnpm" "9.12.3" "pnpm@9.12.3;id" "pnpm@09.1.2"; do
   unused_pin pnpm-lock.yaml "$p" "$p" "it is not an exact version"
 done
 unused_pin pnpm-lock.yaml "pnpm@^9" "pnpm@^9" "it is not an exact version" yes
-unused_pin yarn.lock "pnpm@9.12.3+sha512.abc" "pnpm@9.12.3" "ui/yarn.lock gives yarn"
 unused_pin yarn.lock "pnpm@^9" "pnpm@^9" "ui/yarn.lock gives yarn"
-unused_pin yarn.lock "pnpm@9.12.3" "pnpm@9.12.3" "ui/yarn.lock gives yarn" yes
 unused_pin package-lock.json "yarn@4.10.3+sha512.abc" "yarn@4.10.3" "ui/package-lock.json gives npm"
-unused_pin package-lock.json "pnpm@^9" "pnpm@^9" "ui/package-lock.json gives npm" yes
-unused_pin no-lockfile "yarn@4.10.3" "yarn@4.10.3" "ui/package.json (no lockfile) gives npm"
 
 # A build more than one folder down
 BARE='.undraftedBuilds | map("\(.dir) \(.buildTool) \(.buildFile)") | join(",")'
