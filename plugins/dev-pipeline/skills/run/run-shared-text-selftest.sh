@@ -20,9 +20,11 @@ edit() { sed -E "$2" "$1" > "$T/edit.tmp" && cat "$T/edit.tmp" > "$1"; }   # edi
 begin_re() { printf '^ *<!-- (SHARED|LOCKSTEP)-BEGIN %s -->$' "$1"; }
 end_re() { printf '^ *<!-- (SHARED|LOCKSTEP)-END %s -->$' "$1"; }
 
+# the sed of macOS 15 leaves out the line break of an inserted text that ends the script
 for b in $REVIEW_BLOCKS build-reply; do
   edit "$(skill_of "$b")" "/$(end_re "$b")/i\\
-\\   Added to $b."
+\\   Added to $b.
+"
 done
 cp "$REVIEW" "$T/review.md"; cp "$BUILD" "$T/build.md"
 restore() { cp "$T/review.md" "$REVIEW"; cp "$T/build.md" "$BUILD"; }
