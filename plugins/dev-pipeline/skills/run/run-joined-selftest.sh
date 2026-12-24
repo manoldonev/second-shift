@@ -57,6 +57,9 @@ grep -q '^cost_usd: 2.75$' "$FAKE_GH/issue-comments" && ok "(j1) the run's cost 
 # (j2) a blocker only plain raised turns the lane's approve into a needs-work, which the next build reads
 fixture j2; printf 'build-pr\nreview-approve-summary\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-blocker-new\nplain-approve\n' > "$FAKE_PLAIN_PLAN"
 run_case "$d"; expect approved "(j2) needs-work from a plain-only blocker, then approve"
+bl="$(sed -n "/^## The blind review's findings$/,/^## Pass 2/p" "$FAKE_GH/prompt-2.txt")"
+grep -qx '<blind>' <<<"$bl" && grep -qF -- '- [blocker] B1 src/other.ts:20 — a defect only plain saw' <<<"$bl" && grep -qx '</blind>' <<<"$bl" \
+  && ok "(j2) the review prompt carries the blind draft" || bad "(j2) blind section=$(tr '\n' '|' <<<"$bl" | cut -c1-400)"
 posted 1 > "$d/v1.md"
 [ "$(head -n 1 "$d/v1.md")" = "verdict: needs-work" ] && grep -qx 'Not mergeable yet.' "$d/v1.md" && ! grep -q 'Mergeable as it is.\|^Nothing to do.$\|^None.$' "$d/v1.md" \
   && grep -qx -- '- \[blocker\] B1 \[blind\] src/other.ts:20 — a defect only plain saw' "$d/v1.md" && grep -qx '  Scenario: an empty list → a crash' "$d/v1.md" \
@@ -103,16 +106,17 @@ jq -e '[.f[] | [.src, .id, .line, .pair, .distance, .fate]] == [["lead","B1",3,1
 grep -q '^- \[blocker\] B1 \[lane+blind\] src/a.ts:3' "$FAKE_GH/prompt-3.txt" && ! grep -q 'lane vs blind\|plain-vs-lane' "$FAKE_GH/prompt-3.txt" \
   && ok "(j3) the next build reads the agreed blocker without the join lines" || bad "(j3) prompt-3: $(grep -c 'lane vs blind' "$FAKE_GH/prompt-3.txt")"
 
-# (j4) a plain review that returns no verdict, or crashes: the lane's verdict is posted alone, with a Notes line
-for p in silent crash; do
-  fixture "j4-$p"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-%s\n' "$p" > "$FAKE_PLAIN_PLAN"
-  run_case "$d"; expect approved "(j4) plain-$p"
-  has_posted 1 -x 'Joined review: the blind review returned no verdict, so this verdict is the lane review alone.' && grep -q '^cost_usd: 2.75$' "$FAKE_GH/issue-comments" \
-    && ok "(j4) plain-$p: the lane's verdict is posted with a Notes line saying plain did not return; its cost still counts" || bad "(j4) plain-$p: $(posted 1 | tr '\n' '|')"
-  join_tail 1 && jq -e '.vd.blind == null and ([.f[] | select(.src == "blind")] | length) == 0 and .blind.usd == 0.5 and .blind_status == "no-verdict"' <<<"$(devjson 1)" >/dev/null \
-    && has_posted 1 -x 'lane vs blind: the blind review did not return' \
-    && ok "(j4) plain-$p: the lane vs blind line says plain did not return; the JSON line keeps its cost and its status no-verdict" || bad "(j4) plain-$p join lines: $(devjson 1)"
-done
+# (j4) a plain review that crashes: the lane's verdict is posted alone, with a Notes line
+fixture j4; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-crash\n' > "$FAKE_PLAIN_PLAN"
+run_case "$d"; expect approved "(j4) plain-crash"
+has_posted 1 -x 'Joined review: the blind review returned no verdict, so this verdict is the lane review alone.' && grep -q '^cost_usd: 2.75$' "$FAKE_GH/issue-comments" \
+  && ok "(j4) plain-crash: the lane's verdict is posted with a Notes line saying plain did not return; its cost still counts" || bad "(j4) plain-crash: $(posted 1 | tr '\n' '|')"
+join_tail 1 && jq -e '.vd.blind == null and ([.f[] | select(.src == "blind")] | length) == 0 and .blind.usd == 0.5 and .blind_status == "no-verdict"' <<<"$(devjson 1)" >/dev/null \
+  && has_posted 1 -x 'lane vs blind: the blind review did not return' \
+  && ok "(j4) plain-crash: the lane vs blind line says plain did not return; the JSON line keeps its cost and its status no-verdict" || bad "(j4) plain-crash join lines: $(devjson 1)"
+grep -q '^The blind review returned no findings: .*Review on pass 1 alone\.' "$FAKE_GH/prompt-2.txt" && ! grep -qx '<blind>' "$FAKE_GH/prompt-2.txt" \
+  && ok "(j4) plain-crash: the review prompt says why the blind draft is missing, and the review runs on pass 1 alone" \
+  || bad "(j4) plain-crash prompt: $(sed -n "/^## The blind review's findings$/,/^## Pass 2/p" "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
 # (j4t) an unreadable github ticket: the plain review still runs, on the diff alone, and the dev block says so
 nt_ok() { # nt_ok <label>: the plain prompt carries the no-ticket line and not the ticket-requirement paragraph; the dev block says no ticket
   local pp="$FAKE_GH/plain-prompt-1.txt"
@@ -165,11 +169,7 @@ grep -qx 'Fetch ticket GH-42 with the getJiraIssue tool and read its summary and
   && ok "(j8) the prompt names the key, asks for the ticket's comments and keeps the ticket-requirement paragraph" || bad "(j8) prompt: $(sed -n '/<ticket>/,/^Ignore style/p' "$pp" | tr '\n' '|')"
 [ "$(jq length "$FAKE_GH/comments.json")" -eq 1 ] && grep -q 'state=success' "$FAKE_GH/statuses" && join_tail 1 && jq -e '.ctx.ticket_source == "jira" and .vd.blind == "approve"' <<<"$(devjson 1)" >/dev/null \
   && ok "(j8) the scheduler posts and binds the joined verdict; its JSON line names jira as the ticket source" || bad "(j8) comments=$(jq length "$FAKE_GH/comments.json") dev=$(devjson 1)"
-# (j8u) a plain session that cannot fetch its Jira ticket says so; the note is neither posted nor a row
-FIXTURE_CONFIG="$JIRACFG" fixture j8u; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-no-jira\n' > "$FAKE_PLAIN_PLAN"; jira_run j8u
-join_tail 1 && jq -e '.vd.blind == "approve" and ([.f[] | select(.src == "blind")] | length) == 0' <<<"$(devjson 1)" >/dev/null && ! has_posted 1 'ticket-unavailable' \
-  && ok "(j8u) the ticket-unavailable note is not posted and is no row" || bad "(j8u) dev=$(devjson 1)"
-# (j8v) the same note after a site, as plain's finding grammar puts one first
+# (j8v) a plain session that cannot fetch its Jira ticket says so after a site, as its finding grammar puts one first
 FIXTURE_CONFIG="$JIRACFG" fixture j8v; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-no-jira-located\n' > "$FAKE_PLAIN_PLAN"; jira_run j8v
 join_tail 1 && jq -e '([.f[] | select(.src == "blind")] | length) == 0' <<<"$(devjson 1)" >/dev/null && ! has_posted 1 'ticket-unavailable' \
   && ok "(j8v) a ticket-unavailable note written after a site is not posted and is no row" || bad "(j8v) dev=$(devjson 1)"

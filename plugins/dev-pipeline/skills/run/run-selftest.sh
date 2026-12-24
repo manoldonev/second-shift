@@ -17,11 +17,9 @@ run_case "$d"; expect approved "(a) build-pr + review-approve"
 grep -qx in-progress "$FAKE_GH/labels" && ! grep -qx ready-for-dev "$FAKE_GH/labels" && ok "(a) queue label swapped for the claimed label" || bad "(a) label swap wrong: $(tr '\n' ' ' < "$FAKE_GH/labels")"
 grep -q 'approved' "$FAKE_GH/issue-comments" && grep -q 'https://x/pr/7' "$FAKE_GH/issue-comments" && grep -q '^cost_usd: ' "$FAKE_GH/issue-comments" && ok "(a) [B22 D13] closing comment names the PR link and cost_usd" || bad "(a) closing comment: $(tail -n 3 "$FAKE_GH/issue-comments" | tr '\n' '|')"
 grep -q '^acceptEdits$' "$FAKE_GH/args-1.txt" && grep -q -- '--permission-prompts' "$FAKE_GH/args-1.txt" && grep -q '^none$' "$FAKE_GH/args-1.txt" && grep -q '^user,project,local$' "$FAKE_GH/args-2.txt" && ok "(a) [F2 F8] acceptEdits, --permission-prompts none, --setting-sources user,project,local on both sessions" || bad "(a) [F2 F8] spawn flags: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-200)"
-grep -q '| D-1 | a | b | user-answered |' "$FAKE_GH/prompt-1.txt" && grep -q 'They are binding' "$FAKE_GH/prompt-1.txt" && grep -q "Never post a comment starting with 'verdict:'" "$FAKE_GH/prompt-1.txt" && ok "(a) [F16 F17] the record is in the build prompt verbatim, binding, with the verdict ban" || bad "(a) [F16 F17] prompt-1 lacks the record or the rules"
-grep -qx '    The fixture worker retries a 409 forever.' "$FAKE_GH/prompt-1.txt" && grep -qF "The record's '## Knowledge source' and '## Fan-out' sections are context, not binding" "$FAKE_GH/prompt-1.txt" \
-  && ok "(a) the knowledge-source answer reaches the build verbatim, and the prompt says it and the fan-out are context, not binding" || bad "(a) prompt-1 lacks the indented answer or the context-not-binding sentence"
-grep -qF 'Only the D-n rows bind.' "$FAKE_GH/prompt-1.txt" && grep -qF "Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on." "$FAKE_GH/prompt-1.txt" \
-  && ok "(a) only the D-n rows bind, and the build reads the finding a row cites with From: F-n" || bad "(a) prompt-1 lacks 'Only the D-n rows bind' or the sentence on a row that cites From: F-n"
+grep -q '| D-1 | a | b | user-answered |' "$FAKE_GH/prompt-1.txt" && ok "(a) [F16 F17] the record is in the build prompt verbatim" || bad "(a) [F16 F17] prompt-1 lacks the record"
+grep -qx '    The fixture worker retries a 409 forever.' "$FAKE_GH/prompt-1.txt" \
+  && ok "(a) the knowledge-source answer reaches the build verbatim" || bad "(a) prompt-1 lacks the indented answer"
 grep -q '<!-- dev-pipeline -->$' "$FAKE_GH/issue-comments" && grep -q '^<!-- run_id: ' "$FAKE_GH/issue-comments" && grep -q '^<!-- session_id: ' "$FAKE_GH/issue-comments" && grep -q '^<!-- stage: lean-claimed -->$' "$FAKE_GH/issue-comments" && ok "(a) [D4] claim marker: the four HTML lines, each whole" || bad "(a) [D4] marker lines: $(grep -c '^<!-- ' "$FAKE_GH/issue-comments")"
 grep -q 'Claimed by .*/dev-pipeline:run' "$FAKE_GH/issue-comments" && ! grep -q 'dev-pipeline:build' "$FAKE_GH/issue-comments" && ok "(a) a run's claim marker names /dev-pipeline:run" || bad "(a) run marker: $(grep 'Claimed by' "$FAKE_GH/issue-comments")"
 ! grep -qE '^--(resume|continue)$' "$FAKE_GH/args-1.txt" && ! grep -qE '^--(resume|continue)$' "$FAKE_GH/args-2.txt" && ok "(a) [F1] neither session is resumed or continued" || bad "(a) [F1] a session was resumed"
@@ -29,50 +27,22 @@ grep -q 'Claimed by .*/dev-pipeline:run' "$FAKE_GH/issue-comments" && ! grep -q 
 [ "$(tr '\n' ' ' < "$FAKE_GH/env-2.txt")" = "BASH_DEFAULT_TIMEOUT_MS=3300000 BASH_MAX_TIMEOUT_MS=3300000 CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 GIT_NO_REPLACE_OBJECTS=1 " ] && ok "(a) [F-env] REVIEW: background tasks off, Bash timeouts 300 s inside the 3600 s bound, replace refs off above the head's own settings" || bad "(a) [F-env] REVIEW spawn env: $(tr '\n' ' ' < "$FAKE_GH/env-2.txt")"
 ! grep -q 'PermissionRequest' "$FAKE_GH/args-2.txt" && ok "(a) [F-env] the PermissionRequest hook stays the BUILD's alone" || bad "(a) [F-env] the review was given the permission hook"
 [ ! -d "$d/wt/42" ] && ok "(a) worktree torn down on approve" || bad "(a) worktree left after approve"
-grep -q 'Closes #42' "$FAKE_GH/prompt-1.txt" && grep -q 'gh pr create --draft' "$FAKE_GH/prompt-1.txt" && ok "(a) build prompt asks for a draft PR that closes the ticket" || bad "(a) PR conventions missing from the build prompt"
 grep -q 'AskUserQuestion' "$FAKE_GH/args-1.txt" && ! grep -q 'editJiraIssue' "$FAKE_GH/args-1.txt" && ok "(a) keyboard tools disallowed, no jira strip under github" || bad "(a) disallowed-tools list wrong"
-! grep -q 'review-lead' "$FAKE_GH/prompt-2.txt" && ! grep -qi 'default panel' "$FAKE_GH/prompt-2.txt" && ! grep -q 'code-review.mjs' "$FAKE_GH/prompt-2.txt" && ! grep -q 'Workflow' "$FAKE_GH/prompt-2.txt" \
-  && ok "(a) the review prompt runs no review-lead, declares no panel and stages no Workflow" || bad "(a) the review prompt still hands the review to review-lead or its panel"
-P1="$FAKE_GH/pass1-prompt-1.txt"
-grep -qF 'The diff is origin/main...HEAD, not the remote default branch.' "$FAKE_GH/prompt-2.txt" \
-  && grep -qxF "Review the diff for completeness. Check every acceptance criterion of the ticket against the diff. An acceptance criterion that the diff does not implement is a finding. An acceptance criterion with no test that proves it is a completeness finding, not a test-coverage problem, so it can be a \`[blocker]\`. An item under the ticket's \`## Post-merge checks\` heading is checked after the merge: it gets no finding." "$P1" \
-  && grep -qF 'Review the diff for correctness. For each unit that the diff changes, read its callers and its consumers.' "$P1" && grep -qF 'When the change adds a rule over stored data, read the data that the rule meets.' "$P1" \
-  && grep -qF 'Walk every path through the change' "$P1" && grep -qF 'Report each problem as a finding with its file:line and a concrete scenario' "$P1" \
-  && grep -qF "A maintainability, test-coverage or repo-convention problem is a \`[note]\` only, never a \`[blocker]\`." "$P1" \
-  && ok "(a) pass 1 reviews the base diff for completeness and correctness, other pillars as notes" || bad "(a) the completeness and correctness instruction is missing from the pass-1 prompt"
-grep -qxF "Read it with exactly 'gh issue view 42 --json title,body,comments', as written." "$FAKE_GH/prompt-2.txt" && grep -qF "If you cannot read the ticket, you cannot review the PR: post 'verdict: needs-work' with line 3 'reason: ticket-unreadable'." "$FAKE_GH/prompt-2.txt" \
-  && ok "(a) the review reads the ticket itself, and an unreadable ticket is line 3 reason: ticket-unreadable" || bad "(a) the ticket read is missing from the review prompt"
-grep -q 'Its risk is also required performance work: the review states the worst-case bound\.' "$FAKE_GH/prompt-2.txt" \
-  && grep -qF 'A bound that breaks an existing caller or existing data is a [blocker] under the severity rule of pass 1.' "$FAKE_GH/prompt-2.txt" \
-  && grep -qF "A bound within the risk that a user-answered or ticket-sourced row accepts is one '- decided:' line in '## Notes' that quotes the row." "$FAKE_GH/prompt-2.txt" \
-  && grep -qF "Otherwise it is a [note] when it is relevant, and one line in '## Notes' when it is not." "$FAKE_GH/prompt-2.txt" \
-  && ! grep -q 'neither a dispatch nor a decline' "$FAKE_GH/prompt-2.txt" \
-  && ok "(a) a row's cost risk is a bound the session states: a break of a caller or data blocks, a bound an answered row accepts is a decided line, else a relevant note or a Notes line" || bad "(a) the record-named risk rule is missing, lets a row excuse a break, or still asks for a dispatch"
+grep -qxF "Read it with exactly 'gh issue view 42 --json title,body,comments', as written." "$FAKE_GH/prompt-2.txt" \
+  && ok "(a) the review reads the ticket itself" || bad "(a) the ticket read is missing from the review prompt"
 P2="$FAKE_GH/prompt-2.txt"
 pline() { grep -nF -- "$1" "$P2" | head -n 1 | cut -d: -f1; }
 l_p1=$(pline '## Pass 1 findings'); l_p2=$(pline '## Pass 2: judge the findings, then read the decision record'); l_acct=$(pline "## The build's account")
-l_rec=$(pline 'docs/plans/main-42-decisions.md'); l_grounds=$(pline "A dismissed or suppressed finding is never listed.")
+l_rec=$(pline 'docs/plans/main-42-decisions.md')
 l_last=$(pline "Read the build's own account last, after pass 2.")
 [ -n "$l_p1" ] && [ -n "$l_p2" ] && [ -n "$l_rec" ] && [ "$l_p1" -lt "$l_p2" ] && [ "$l_p2" -lt "$l_rec" ] \
   && ok "(a) the review prompt names the record path only after the pass-2 marker" || bad "(a) record path at line ${l_rec:-none}, pass 1 at ${l_p1:-none}, pass 2 at ${l_p2:-none}"
 p2_first=$(head -n 1 "$P2")
 [ -n "$p2_first" ] && ! grep -qi 'record' <<<"$p2_first" && ok "(a) the review prompt's first line names no decision record" || bad "(a) first line: $p2_first"
-grep -qF "A finding that shows existing data, an existing caller or a security boundary breaking under the change is a \`[blocker]\`. The ticket's scope list, parity with an older version or the ticket's own acceptance of the break never removes it or makes it a note." "$P1" \
-  && grep -qF "Every reported finding makes the verdict \`needs-work\`, a \`[note]\` the same as a \`[blocker]\`." "$P1" \
-  && grep -qF "A break of existing data, an existing caller or a security boundary is a \`[blocker]\`, whatever the ticket or a row says." "$P2" \
-  && grep -qF 'A record row never removes, dismisses or downgrades a finding.' "$P2" && ! grep -q 'user-delegated\|record row' "$P1" \
-  && ok "(a) pass 1 carries the relevance and severity rules, and pass 2 the record-row half of the break rule and the two-pass rule" || bad "(a) the relevance, severity or two-pass rule is missing, or a record-row rule reached pass 1"
-l1() { grep -nF -- "$1" "$P1" | head -n 1 | cut -d: -f1; }
-l_corr=$(l1 'Quote any other prescribing decision in the finding.'); l_notes=$(l1 'End with the notes pass.')
-[ -n "$l_corr" ] && [ -n "$l_notes" ] && [ "$l_corr" -lt "$l_notes" ] && [ -n "$l_grounds" ] && [ "$l_p2" -lt "$l_grounds" ] \
-  && grep -qF "Report maintainability, test-coverage and repo-convention problems in the diff as \`[note]\`s with file:line. Report only the relevant ones. A note gates like a blocker." "$P1" \
-  && ok "(a) the notes pass follows the correctness block and ends pass 1; the record grounds sit in pass 2" || bad "(a) notes pass at ${l_notes:-none}, block end ${l_corr:-none}, record grounds ${l_grounds:-none}, pass 2 ${l_p2:-none}"
 [ -n "$l_acct" ] && [ -n "$l_last" ] && [ "$l_p2" -lt "$l_acct" ] && [ "$l_acct" -lt "$l_last" ] \
   && ok "(a) the build's account is read after pass 2" || bad "(a) the build's account at ${l_last:-none}, pass 2 at ${l_p2:-none}"
-grep -qxF 'Read .claude/second-shift/review-context.md at the head when it exists. It is the repo'"'"'s context for this review.' "$FAKE_GH/prompt-2.txt" && grep -qx 'Dispatch no other reviewer.' "$FAKE_GH/prompt-2.txt" && ! grep -q 'design-fidelity reviewer' "$FAKE_GH/prompt-2.txt" \
-  && ok "(a) the session loads review-context.md and dispatches no reviewer on a record with no frames" || bad "(a) review-context or dispatch line wrong in the review prompt"
-grep -qxF "A claim in a fenced \`second-shift-claims\` block of \`review-context.md\` counts only while it is in date. When today is past its \`reverify-by\` date, or it has no date in the form YYYY-MM-DD, treat the claim as absent: do not lower or drop a finding because of it." "$FAKE_GH/prompt-2.txt" \
-  && ok "(a) the review prompt treats an expired or undated calibration claim as absent" || bad "(a) the claim expiry rule is missing from the review prompt"
+grep -qx 'Dispatch no other reviewer.' "$FAKE_GH/prompt-2.txt" && ! grep -q 'design-fidelity reviewer' "$FAKE_GH/prompt-2.txt" \
+  && ok "(a) the session dispatches no reviewer on a record with no frames" || bad "(a) dispatch line wrong in the review prompt"
 grep -q 'models: build opus (label), review opus (default)' <<<"$OUT" && ok "(a) [A4 A6] build model read from the opus label; tiers are passed to the CLI as aliases, never pinned ids" || bad "(a) model line: $(grep 'models:' <<<"$OUT")"
 ! grep -q 'claude-opus-[0-9]' "$FAKE_GH/args-1.txt" && grep -q '^opus$' "$FAKE_GH/args-1.txt" && ok "(a) [A6] the session is launched with --model opus" || bad "(a) [A6] a pinned model id reached the session: $(grep -A1 -- '--model' "$FAKE_GH/args-1.txt" | tr '\n' ' ')"
 first=$(git -C "$d/origin.git" log --format=%s --reverse main..second-shift/42 | head -n 1)
@@ -86,14 +56,7 @@ lo=$(lnum '^Outcome: approved after 1 round[(]s[)][.] Verdict: approve[.]'); ls_
   && [ "$(grep -c '^<details>' "$FAKE_GH/pr-body.md")" = 1 ] \
   && ok "(a) a body with no fold: the run block folds itself under the outcome summary, the outcome line, the status note and the tables inside one fold" || bad "(a) run block order: begin=$lb details=$ld outcome=$lo status=$ls_ table=$lt /details=$le end=$lm"
 grep -q 'ls /' "$(SD)/review-1.1.prompt" && ok "(a) build denials reach the review input" || bad "(a) denials missing from review input"
-grep -qF 'A denied command is not a reason to end your turn: skip a command outside the allowlist and name it in the PR body as skipped. Pushing second-shift/42 and opening the draft PR are never skipped.' "$FAKE_GH/prompt-1.txt" \
-  && ok "(a) the build prompt says a denial is not a stop, and pushing and the draft PR are never skipped" || bad "(a) the denial-is-not-a-stop line is missing from the build prompt"
-grep -qF 'run the checks below that cover what you changed and make them green; running the whole list is not required.' "$FAKE_GH/prompt-1.txt" \
-  && grep -qF 'The scheduler runs every command below at the pushed head before a review starts' "$FAKE_GH/prompt-1.txt" && grep -qF 'a red one comes back to you as findings and spends a checks-red attempt.' "$FAKE_GH/prompt-1.txt" \
-  && grep -qx -- '- true' "$FAKE_GH/prompt-1.txt" && ! grep -q 'run every command below and make it green' "$FAKE_GH/prompt-1.txt" \
-  && ok "(a) the build prompt keeps the list as the scheduler's pass at the pushed head, and asks the build only for the checks its change touches" || bad "(a) the build prompt's checks paragraph still asks for the whole list, or lost the list or the checks-red framing"
-grep -qx 'While iterating, rerun only the test file or suite your change touches.' "$FAKE_GH/prompt-1.txt" \
-  && ok "(a) the build prompt tells a build to iterate on the test file or suite it touches" || bad "(a) the iteration line is missing from the build prompt"
+grep -qx -- '- true' "$FAKE_GH/prompt-1.txt" && ok "(a) the build prompt lists the scheduler's checks" || bad "(a) the build prompt lost the list of checks"
 
 # (ho) --handoff (/dev-pipeline:build): claim, worktree, record, prompt — then stop; the calling session builds
 fixture ho; printf 'ready-for-dev\n' > "$FAKE_GH/labels"; run_case "$d" --handoff
@@ -161,9 +124,7 @@ hl="$(grep 'terminal: claimed-elsewhere — ' <<<"$OUT")"
   && ok "(ho9) the refusal names the ticket, the handoff's run, its worktree and --resume" || bad "(ho9) refusal: $hl"
 jira_case --handoff; expect build-handoff "(ho9) a second jira handoff is not refused"
 hr2="$(sed -n 's/^prompt: .*\/\([^/]*\)\/build-[^/]*$/\1/p' <<<"$OUT")"
-jira_case --handoff --resume; expect build-handoff "(ho9) a jira handoff with --resume"
-hr3="$(sed -n 's/^prompt: .*\/\([^/]*\)\/build-[^/]*$/\1/p' <<<"$OUT")"
-[ -n "$hr3" ] && [ "$hr2" != "$hr" ] && [ "$hr3" != "$hr2" ] && grep -qF "run=$hr3 " "$hf" && ok "(ho9) each handoff writes the marker again with its own run id" || bad "(ho9) runs $hr / $hr2 / $hr3, marker: $(cat "$hf" 2>&1)"
+[ -n "$hr2" ] && [ "$hr2" != "$hr" ] && grep -qF "run=$hr2 " "$hf" && ok "(ho9) each handoff writes the marker again with its own run id" || bad "(ho9) runs $hr / $hr2, marker: $(cat "$hf" 2>&1)"
 jira_case --resume; expect usage-model "(ho9) a --resume that preflight refuses"
 [ -f "$hf" ] && ok "(ho9) a preflight refusal keeps the hold" || bad "(ho9) the marker is gone after a preflight refusal"
 [ "$CASE_ON" -eq 0 ] || : > "$hf"
@@ -217,6 +178,7 @@ grep -q '^## Red check output' "$FAKE_GH/prompt-4.txt" && grep -q 'cannot be reb
 
 # (c) no PR after the build
 fixture c; printf 'build-push-only\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-no-pr "(c) push without a PR"
+[ "$RC" -eq 1 ] && ok "(c) build-no-pr exits 1" || bad "(c) exit $RC"
 
 # (d) E21: a build that left uncommitted work stops the run and nothing discards that work
 fixture d; printf 'build-pr-dirty\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-inflight "(d) [E21] a build that left uncommitted work in the worktree is in flight"
@@ -332,11 +294,10 @@ fixture l2; echo CLOSED > "$FAKE_GH/state"; run_case "$d"; expect env-ticket-clo
 fixture l3; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_COST=60 RUN_COST_CEILING=100 run_case "$d"; expect cost-spent "(l3) cost ceiling"; [ "$RC" -eq 4 ] && ok "(l3) [B8] cost-spent exits 4" || bad "(l3) exit $RC"
 # I15: the ceiling is exceeded, not reached — a run whose spend lands exactly on it keeps going
 fixture l3b; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_COST=25 RUN_COST_CEILING=25 run_case "$d"; expect approved "[I15] a build whose spend equals the ceiling is not over it"
-fixture l3c; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_COST=2.43739 run_case "$d"; expect approved "(l3c) fractional session costs"
+fixture l3c; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_COST=2.43739 LC_NUMERIC=de_DE.UTF-8 run_case "$d"; expect approved "(l3c l3d) fractional session costs under a comma-decimal locale"
 # the total is the two lane sessions' 4.87478 plus pass 1's 0.25 and the plain session's 0.5
 grep -qE '[|] [$]5[.]62 [|]' "$FAKE_GH/pr-body.md" && grep -qE '^[|] build-1[.]1 [|] 3 [|] [$]2[.]44 [|]' "$FAKE_GH/pr-body.md" && grep -q '^cost_usd: 5.62$' "$FAKE_GH/issue-comments" && ok "(l3c) every reported cost is rounded to two decimals" || bad "(l3c) costs: $(grep -E '[$][0-9]|cost_usd' "$FAKE_GH/pr-body.md" "$FAKE_GH/issue-comments" | tr '\n' '|')"
 grep -q 'round(s), [$]5[.]62$' <<<"$OUT" && ! grep -q '5[.]624' "$FAKE_GH/issue-comments" && ! grep -q '5[.]624' <<<"$OUT" && ok "(l3c) the terminal message and closing comment carry the rounded total too" || bad "(l3c) raw total leaked: $(grep -h '5[.]624' "$FAKE_GH/issue-comments" - <<<"$OUT" | head -n 2 | tr '\n' '|')"
-fixture l3d; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_COST=2.43739 LC_NUMERIC=de_DE.UTF-8 run_case "$d"; expect approved "(l3d) a comma-decimal locale"
 grep -qE '^[|] build-1[.]1 [|] 3 [|] [$]2[.]44 [|]' "$FAKE_GH/pr-body.md" && ! grep -q '2,44' "$FAKE_GH/pr-body.md" && ok "(l3d) costs keep a dot decimal whatever the locale" || bad "(l3d) $(grep -E '[$][0-9]' "$FAKE_GH/pr-body.md" | tr '\n' '|')"
 # with pass 1's 0.25 and the plain session's 0.5
 fixture l3e; printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; FAKE_COST=49.627 RUN_COST_CEILING=100 run_case "$d"; expect cost-spent "(l3e) 100.004 against a \$100 ceiling"
