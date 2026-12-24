@@ -4,6 +4,466 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v20.0.0
+
+### `design-toolkit` 9.5.1 → 9.6.0
+
+- **refactor(dev-pipeline)!: the bot tools are gone, and intake and design-faithful write as the operator** (#1621)
+  dev-pipeline no longer ships gh-bot.sh, bot-commit.sh,
+  install-gh-bot.sh and claim-issue.sh. Intake writes to the tracker, and
+  design-faithful commits, as the operator.
+  Migration: use plain gh, or plain git commit, where a script or a permission
+  rule calls one of the four. The commit hooks now see the commits of
+  design-faithful, so a red type-check denies them. See the tracker.bot section
+  of docs/migrations/v2-to-v3.md.
+- **refactor(dev-pipeline,design-toolkit): instructions used twice in a plugin have one source** (#1648)
+  the build and review prompts of a run take their shared text from the
+  installed build and review skills. A run whose copy of these skills has a
+  missing or damaged block ends as env-shared-text (exit 2) before it claims a
+  ticket. The two translation-plan reviewers load their shared checks from the new
+  design-toolkit skill translation-plan-review.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit,design-toolkit): a review reads a sibling repo at the branch that qa-context.md names** (#1650)
+  the `Sibling repos:` line of qa-context.md can name a branch after a
+  repo, as in `acme/api (branch: develop), acme/web`. The code reviews and
+  frame-compare read that sibling at that branch. A sibling with no named
+  branch is read at its default branch, as before. When the named branch cannot
+  be read, the review reads the default branch and says so. A quote from a
+  sibling now names the branch beside the sha.
+  Migration: none.
+- **chore(review-toolkit,design-toolkit,intake-toolkit): shipped agents no longer set permissionMode, which Claude Code ignores** (#1656)
+
+### `dev-pipeline` 19.11.0 → 20.0.0
+
+- **feat(dev-pipeline)!: the lane writes as the operator, and tracker.bot is gone** (#1618)
+  the lane writes its claim, commits, comments and statuses as the
+  operator. The config key tracker.bot and the terminal slug env-bot are gone.
+  Migration: delete the tracker.bot block from the config and from the local
+  file, and re-launch an in-progress run with --resume. See
+  docs/migrations/v2-to-v3.md.
+  a run whose gh login is a GitHub App token is refused before the
+  claim (env-tracker-unreadable), and a re-onboard no longer asks to restore a
+  dropped tracker.bot.
+  Migration: log gh in as a user.
+  **BREAKING:** the config key tracker.bot is removed and config-lint fails on it.
+- **refactor(dev-pipeline)!: the bot tools are gone, and intake and design-faithful write as the operator** (#1621)
+  dev-pipeline no longer ships gh-bot.sh, bot-commit.sh,
+  install-gh-bot.sh and claim-issue.sh. Intake writes to the tracker, and
+  design-faithful commits, as the operator.
+  Migration: use plain gh, or plain git commit, where a script or a permission
+  rule calls one of the four. The commit hooks now see the commits of
+  design-faithful, so a red type-check denies them. See the tracker.bot section
+  of docs/migrations/v2-to-v3.md.
+  **BREAKING:** dev-pipeline no longer ships gh-bot.sh, bot-commit.sh, install-gh-bot.sh and claim-issue.sh.
+- **fix(dev-pipeline): a second run of a ticket builds from its own record** (#1620)
+  a second run of a ticket builds from its own intake record. The
+  record commit is the oldest commit of the branch that adds or edits the
+  record and that the base does not have, so an earlier merged record is never
+  the baseline, whether it is still on the base or was deleted from it. The
+  record commit also removes the earlier run's plan. A receipt that is the same
+  as the record on the base is refused before the claim with
+  `env-receipt-invalid` (exit 3): run intake again.
+  Migration: a branch of the earlier PR that is still on origin counts as the
+  same run. Delete it before you start a second run of the ticket.
+  a second run of a ticket refuses the receipt of an earlier, merged
+  run before the claim with `env-receipt-invalid` (exit 3), also when that
+  run's build edited the record or a later commit deleted it from the base.
+  Run intake again.
+  Migration: none.
+  a pushed branch whose earlier PR was merged counts as the same run
+  after a squash, a merge commit or a fast-forward. When the base moved into
+  its files, the run merges the base into the branch and does not rebase it.
+  Migration: none.
+  after a run merges the base into its branch, the commit message
+  check, the when-scoped lanes, the review input and the staleness check read
+  only the branch's own changes. `review-lead` finds the decision record of a
+  second run, which the PR modifies and does not add.
+  Migration: none.
+- **feat(dev-pipeline)!: audit-toolkit, the run limits and paths.runtimeData are gone** (#1629)
+  audit-toolkit is retired, and the config keys `run` and
+  `paths.runtimeData` are gone. Set a run's limits with `--max-rounds` or the
+  `RUN_*` variables. Close-out no longer keeps a worktree for ignored data.
+  Migration: follow docs/migrations/v2-to-v3.md: delete both keys, move data that
+  must survive a run out of the worktree, and uninstall audit-toolkit.
+  **BREAKING:** the config keys run and paths.runtimeData are removed, and close-out deletes ignored files together with the worktree. The audit-toolkit plugin no longer ships.
+- **test(dev-pipeline,intake-toolkit,review-toolkit,second-shift): 17 selftests carry no ticket ids in labels and comments** (#1635)
+- **feat(dev-pipeline): from round 3, a new markdown finding on a line changed since the first verdict is a note** (#1570)
+  from round 3 of a lane launch, a new review finding in a
+  markdown file does not gate when its line changed since the PR's first or
+  its last lane verdict, whichever review raised it. The verdict lists it as
+  a later-round note with its tag. A finding that the latest verdict listed
+  as fixed gates when it comes back.
+  Migration: none.
+- **fix(dev-pipeline): stopping a run leaves no process of its session's group** (#1638)
+  stopping a run (INT, TERM or HUP) or reaching a session's time limit
+  now ends every process of that session's group. The run waits up to 10
+  seconds for the session to end, so a stop can take a few seconds longer.
+  Migration: none.
+- **fix(dev-pipeline): the type-check hook can record why it allowed a commit** (#1646)
+  the pre-commit type-check hook appends the reason it allowed a
+  commit to the file that PRE_COMMIT_TYPECHECK_LOG names. It is off by
+  default, and what the hook blocks does not change.
+  Migration: none.
+- **refactor(dev-pipeline,design-toolkit): instructions used twice in a plugin have one source** (#1648)
+  the build and review prompts of a run take their shared text from the
+  installed build and review skills. A run whose copy of these skills has a
+  missing or damaged block ends as env-shared-text (exit 2) before it claims a
+  ticket. The two translation-plan reviewers load their shared checks from the new
+  design-toolkit skill translation-plan-review.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit,design-toolkit): a review reads a sibling repo at the branch that qa-context.md names** (#1650)
+  the `Sibling repos:` line of qa-context.md can name a branch after a
+  repo, as in `acme/api (branch: develop), acme/web`. The code reviews and
+  frame-compare read that sibling at that branch. A sibling with no named
+  branch is read at its default branch, as before. When the named branch cannot
+  be read, the review reads the default branch and says so. A quote from a
+  sibling now names the branch beside the sha.
+  Migration: none.
+- **feat(dev-pipeline): a check red only in CI reaches the build and holds back an approve** (#1573)
+  a check that fails only in CI now reaches the build, with its link
+  and its log. An approve on a head with a failing CI check no longer ends the
+  run `approved`: the next round's build gets the check, and with no round left
+  the run ends `rounds-spent`. The run never waits for CI.
+  Migration: none. A failing optional check also holds an approve back.
+  with gh 2.96.0 or older, a check red only in CI also reaches the
+  build with the end of its log and the full log's path.
+  Migration: none.
+- **feat(dev-pipeline)!: the lane reaches Jira and Figma under any MCP server name** (#1653)
+  the lane reaches Jira and Figma under any MCP server name. Three
+  things change. The lane allows no Jira write, also with `tracker.writes` true.
+  Only the listed read tools of a Jira or a Figma server are allowed, not the
+  whole server. A jira run ends with `env-jira-access` when no connected server
+  offers `getJiraIssue`.
+  Migration: to keep a write or another tool, add `mcp__<server>__<tool>` to
+  `permissions.allow` in the Claude Code settings, and leave `tracker.writes`
+  true for a write. Sign in with `/mcp` before a jira run.
+- **feat(dev-pipeline): an approve held by a red CI check restarts the failed jobs once before it costs a build** (#1655)
+  an approve on a head with a failing CI check no longer starts a build at once.
+  The scheduler restarts the failed GitHub Actions jobs of that head once and waits
+  for their workflow run, for at most RUN_LANE_TIMEOUT. Green ends the run approved. A second
+  failure goes to the next build with its log. When the restart is refused, impossible or not
+  finished in time, the run ends approved and names the red check. The restart needs
+  Actions: write, or the repo scope on a classic token.
+  Migration: none.
+- **feat(dev-pipeline): run.sh --review-only reviews an open lane PR without a build** (#1657)
+  run.sh takes --review-only <pr>, which reviews the head of an open
+  lane PR with the scheduler's checks and verdict and never builds. A
+  needs-work ends it review-needs-work, with the new exit code 6. A PR that it
+  cannot review ends it env-pr-not-reviewable, with exit code 2.
+  Migration: none.
+- **feat(dev-pipeline): under jira the ticket line goes where the repo's PR template asks** (#1658)
+  under jira, a build puts `Closes [KEY]` where the repo's PR
+  template asks for the ticket, and under `### Jira Items` when the template
+  does not ask. The PR check, /dev-pipeline:review, --review-only and the
+  herdr launcher find the line under any heading or none.
+  Migration: none.
+  under jira, `herdr-adapter.sh review` opens a PR whose run block
+  quotes another ticket's `Closes [KEY]` line.
+  Migration: none.
+- **fix(dev-pipeline): under jira the ticket line links to the Jira ticket** (#1659)
+  under jira, a build writes the PR's ticket line as a link to the
+  Jira ticket, or as inline code when it has no address of the Jira site. The
+  build and the review write every other Jira key in the PR body and in PR
+  comments as a link or as inline code. A bare `Closes [KEY]` still passes the
+  PR check.
+  Migration: none.
+- **feat(intake-toolkit,dev-pipeline): intake settles unrunnable tests and human setup, and quotes the operator's conditions** (#1661)
+  intake asks about a criterion whose test no configured test
+  runner takes, before the launch. It records what a person must set up as a
+  row with a `Verify:` sentence, and the build lists those rows under
+  "Before you merge" and keeps them out of its task plan. An answer that adds
+  a condition keeps the operator's exact words, redacted, in the
+  "Options weighed" list.
+  Migration: none.
+- **test(dev-pipeline): the shared-text suite passes with the sed of macOS 15** (#1660)
+
+### `intake-toolkit` 8.15.0 → 8.16.0
+
+- **refactor(dev-pipeline)!: the bot tools are gone, and intake and design-faithful write as the operator** (#1621)
+  dev-pipeline no longer ships gh-bot.sh, bot-commit.sh,
+  install-gh-bot.sh and claim-issue.sh. Intake writes to the tracker, and
+  design-faithful commits, as the operator.
+  Migration: use plain gh, or plain git commit, where a script or a permission
+  rule calls one of the four. The commit hooks now see the commits of
+  design-faithful, so a red type-check denies them. See the tracker.bot section
+  of docs/migrations/v2-to-v3.md.
+- **fix(dev-pipeline): a second run of a ticket builds from its own record** (#1620)
+  a second run of a ticket builds from its own intake record. The
+  record commit is the oldest commit of the branch that adds or edits the
+  record and that the base does not have, so an earlier merged record is never
+  the baseline, whether it is still on the base or was deleted from it. The
+  record commit also removes the earlier run's plan. A receipt that is the same
+  as the record on the base is refused before the claim with
+  `env-receipt-invalid` (exit 3): run intake again.
+  Migration: a branch of the earlier PR that is still on origin counts as the
+  same run. Delete it before you start a second run of the ticket.
+  a second run of a ticket refuses the receipt of an earlier, merged
+  run before the claim with `env-receipt-invalid` (exit 3), also when that
+  run's build edited the record or a later commit deleted it from the base.
+  Run intake again.
+  Migration: none.
+  a pushed branch whose earlier PR was merged counts as the same run
+  after a squash, a merge commit or a fast-forward. When the base moved into
+  its files, the run merges the base into the branch and does not rebase it.
+  Migration: none.
+  after a run merges the base into its branch, the commit message
+  check, the when-scoped lanes, the review input and the staleness check read
+  only the branch's own changes. `review-lead` finds the decision record of a
+  second run, which the PR modifies and does not add.
+  Migration: none.
+- **fix(intake-toolkit,review-toolkit): the interviewing baseline names the probe that checks the finished receipt** (#1630)
+  spec-reviewer no longer warns about zero open regions, because it
+  runs before a receipt exists. The interviewing baseline names the
+  implementability probe as the check on over-claimed completeness.
+  Migration: none.
+- **feat(dev-pipeline)!: audit-toolkit, the run limits and paths.runtimeData are gone** (#1629)
+  audit-toolkit is retired, and the config keys `run` and
+  `paths.runtimeData` are gone. Set a run's limits with `--max-rounds` or the
+  `RUN_*` variables. Close-out no longer keeps a worktree for ignored data.
+  Migration: follow docs/migrations/v2-to-v3.md: delete both keys, move data that
+  must survive a run out of the worktree, and uninstall audit-toolkit.
+- **test(dev-pipeline,intake-toolkit,review-toolkit,second-shift): 17 selftests carry no ticket ids in labels and comments** (#1635)
+- **feat(review-toolkit,intake-toolkit): code review and intake reach Jira under any MCP server name** (#1654)
+  code review, the scope-completeness reviewer and intake read Jira
+  through an Atlassian MCP server with any name. A new review-toolkit hook
+  limits the scope-completeness reviewer to its read tools and three Jira
+  reads. It lets every other caller through.
+  Migration: none.
+- **feat(intake-toolkit,dev-pipeline): intake settles unrunnable tests and human setup, and quotes the operator's conditions** (#1661)
+  intake asks about a criterion whose test no configured test
+  runner takes, before the launch. It records what a person must set up as a
+  row with a `Verify:` sentence, and the build lists those rows under
+  "Before you merge" and keeps them out of its task plan. An answer that adds
+  a condition keeps the operator's exact words, redacted, in the
+  "Options weighed" list.
+  Migration: none.
+- **chore(review-toolkit,design-toolkit,intake-toolkit): shipped agents no longer set permissionMode, which Claude Code ignores** (#1656)
+
+### `review-toolkit` 12.17.0 → 12.18.0
+
+- **feat(dev-pipeline)!: the lane writes as the operator, and tracker.bot is gone** (#1618)
+  the lane writes its claim, commits, comments and statuses as the
+  operator. The config key tracker.bot and the terminal slug env-bot are gone.
+  Migration: delete the tracker.bot block from the config and from the local
+  file, and re-launch an in-progress run with --resume. See
+  docs/migrations/v2-to-v3.md.
+  a run whose gh login is a GitHub App token is refused before the
+  claim (env-tracker-unreadable), and a re-onboard no longer asks to restore a
+  dropped tracker.bot.
+  Migration: log gh in as a user.
+- **refactor(dev-pipeline)!: the bot tools are gone, and intake and design-faithful write as the operator** (#1621)
+  dev-pipeline no longer ships gh-bot.sh, bot-commit.sh,
+  install-gh-bot.sh and claim-issue.sh. Intake writes to the tracker, and
+  design-faithful commits, as the operator.
+  Migration: use plain gh, or plain git commit, where a script or a permission
+  rule calls one of the four. The commit hooks now see the commits of
+  design-faithful, so a red type-check denies them. See the tracker.bot section
+  of docs/migrations/v2-to-v3.md.
+- **fix(dev-pipeline): a second run of a ticket builds from its own record** (#1620)
+  a second run of a ticket builds from its own intake record. The
+  record commit is the oldest commit of the branch that adds or edits the
+  record and that the base does not have, so an earlier merged record is never
+  the baseline, whether it is still on the base or was deleted from it. The
+  record commit also removes the earlier run's plan. A receipt that is the same
+  as the record on the base is refused before the claim with
+  `env-receipt-invalid` (exit 3): run intake again.
+  Migration: a branch of the earlier PR that is still on origin counts as the
+  same run. Delete it before you start a second run of the ticket.
+  a second run of a ticket refuses the receipt of an earlier, merged
+  run before the claim with `env-receipt-invalid` (exit 3), also when that
+  run's build edited the record or a later commit deleted it from the base.
+  Run intake again.
+  Migration: none.
+  a pushed branch whose earlier PR was merged counts as the same run
+  after a squash, a merge commit or a fast-forward. When the base moved into
+  its files, the run merges the base into the branch and does not rebase it.
+  Migration: none.
+  after a run merges the base into its branch, the commit message
+  check, the when-scoped lanes, the review input and the staleness check read
+  only the branch's own changes. `review-lead` finds the decision record of a
+  second run, which the PR modifies and does not add.
+  Migration: none.
+- **fix(review-toolkit): the review-lead bench arm says that it runs without the plain review** (#1628)
+  the code-review bench runs its review-lead-standalone arm with the plain review
+  off, and each row of that arm says `plain-review=off`. A row rescored from an older
+  results file says `plain-review=unrecorded`.
+  Migration: none.
+- **feat(review-toolkit): review-lead has new parsers measured, and seats read a named sibling before a pointer** (#1627)
+  review-lead dispatches `performance-reviewer` when the diff adds
+  parsing, sanitizing or pattern matching of user-controlled input that a
+  request handler or a worker reaches. The seat runs the worst admitted input
+  and reports the time. A case that it cannot measure is a `[note]`, so the
+  verdict is `needs-work`. Reviewer seats read the default branch of a sibling
+  checkout that CLAUDE.md or `## Sources` in `qa-context.md` names before they
+  write `unable to verify`, and a finding that rests on a version number says so.
+  Migration: none. A repo that removes `performance-reviewer` keeps the
+  estimate of the lead pass.
+  performance-reviewer runs a measured parser in a child process that
+  its parent kills at the limit, and keeps all runs under 5 minutes.
+  Migration: none.
+- **fix(intake-toolkit,review-toolkit): the interviewing baseline names the probe that checks the finished receipt** (#1630)
+  spec-reviewer no longer warns about zero open regions, because it
+  runs before a receipt exists. The interviewing baseline names the
+  implementability probe as the check on over-claimed completeness.
+  Migration: none.
+- **fix(review-toolkit): the reviewer baseline scopes its result-block rules to code review** (#1631)
+  the shared reviewer baseline says that its result-block mapping
+  and suppressed[] rule are for a code review. An intake reviewer fills the
+  fields that its dispatch prompt names and leaves out findings below the
+  confidence threshold.
+  Migration: none.
+- **fix(review-toolkit): review-lead reports a named cost risk that performance-reviewer found to be small** (#1634)
+  when performance-reviewer shows that a cost risk named by the
+  decision record is small, review-lead now reports it in one Notes line. It
+  was left out of the report before. The verdict does not change.
+  Migration: none.
+- **test(dev-pipeline,intake-toolkit,review-toolkit,second-shift): 17 selftests carry no ticket ids in labels and comments** (#1635)
+- **fix(review-toolkit): a shakedown with no yes to its test plan ends without a question** (#1644)
+  a shakedown whose test plan never got a yes ends by itself, so its
+  hooks no longer block or question later work in the session. After a yes,
+  the operator still answers "Is the test run over?".
+  Migration: none.
+- **fix(dev-pipeline): stopping a run leaves no process of its session's group** (#1638)
+  stopping a run (INT, TERM or HUP) or reaching a session's time limit
+  now ends every process of that session's group. The run waits up to 10
+  seconds for the session to end, so a stop can take a few seconds longer.
+  Migration: none.
+- **feat(review-toolkit): shakedown tests a merged pull request** (#1647)
+  shakedown can test a merged pull request. A checkout that contains
+  the merge commit passes preflight, on any branch, and so does a checkout at
+  the PR's head commit. Any other checkout stops the run with the one command
+  that brings it to the base branch. The report names the tested commit, the
+  later commits that touch the PR's files and the commits that are not on the
+  base branch. A defect that a later commit caused is not a defect in the PR.
+  Migration: none.
+  for a merged pull request, shakedown confirms that the server runs
+  the tested commit and not older code, and names an older version that it
+  cannot rule out.
+  Migration: none.
+- **fix(review-toolkit): the evaluation tools keep a tracked file, read a Workflow's agents and store the source** (#1645)
+  three fixes in the review evaluation tools. replay.py run-functions
+  exits 2 when git tracks its output file or the .flags file beside it. The
+  bench's blindness scan also reads the agents that a Workflow started, so a
+  review-lead run that passed before can now be void. A rescored bench row
+  shows the stored source, or src=unrecorded when the results file has none.
+  Migration: none.
+- **refactor(dev-pipeline,design-toolkit): instructions used twice in a plugin have one source** (#1648)
+  the build and review prompts of a run take their shared text from the
+  installed build and review skills. A run whose copy of these skills has a
+  missing or damaged block ends as env-shared-text (exit 2) before it claims a
+  ticket. The two translation-plan reviewers load their shared checks from the new
+  design-toolkit skill translation-plan-review.
+  Migration: none.
+- **feat(review-toolkit): shakedown can test migrations on a throwaway database container** (#1649)
+  a shakedown run can start its own Postgres, MySQL or MariaDB
+  container and apply the repo's SQL migrations to it, in a repo whose tests
+  start such a container. The hooks allow this only through one fixed
+  command, after the yes to the test plan.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit,design-toolkit): a review reads a sibling repo at the branch that qa-context.md names** (#1650)
+  the `Sibling repos:` line of qa-context.md can name a branch after a
+  repo, as in `acme/api (branch: develop), acme/web`. The code reviews and
+  frame-compare read that sibling at that branch. A sibling with no named
+  branch is read at its default branch, as before. When the named branch cannot
+  be read, the review reads the default branch and says so. A quote from a
+  sibling now names the branch beside the sha.
+  Migration: none.
+- **feat(review-toolkit): shakedown stops early on a PR with nothing to run, and a read-only agent reads the code** (#1652)
+  shakedown stops right after it finds a PR that changes only comments,
+  types, docs or tests, and stops before the plan when the PR's server is down or
+  the hooks refuse a preflight check. A prompt with "without the server" still
+  runs what a boot can run. A new agent with only read tools reads the code for
+  the test plan, so a run asks one more permission question. "Findings for later
+  tickets" is one line in the PR comment, and the chat report keeps the details.
+  Migration: none.
+  the stop for a down server applies only when the PR's repo has a
+  server to start. A worker-only repo goes on with its in-process boot scenarios.
+  Migration: none.
+  shakedown on a ticket key stops early when each of its repos that
+  has a server to start has that server down, also when another of its repos
+  has no server.
+  Migration: none.
+  shakedown no longer reads an empty diff for a PR that is too large
+  for gh pr diff when the clone lacks the base or the head commit.
+  Migration: none.
+- **feat(dev-pipeline)!: the lane reaches Jira and Figma under any MCP server name** (#1653)
+  the lane reaches Jira and Figma under any MCP server name. Three
+  things change. The lane allows no Jira write, also with `tracker.writes` true.
+  Only the listed read tools of a Jira or a Figma server are allowed, not the
+  whole server. A jira run ends with `env-jira-access` when no connected server
+  offers `getJiraIssue`.
+  Migration: to keep a write or another tool, add `mcp__<server>__<tool>` to
+  `permissions.allow` in the Claude Code settings, and leave `tracker.writes`
+  true for a write. Sign in with `/mcp` before a jira run.
+- **feat(review-toolkit,intake-toolkit): code review and intake reach Jira under any MCP server name** (#1654)
+  code review, the scope-completeness reviewer and intake read Jira
+  through an Atlassian MCP server with any name. A new review-toolkit hook
+  limits the scope-completeness reviewer to its read tools and three Jira
+  reads. It lets every other caller through.
+  Migration: none.
+- **chore(review-toolkit,design-toolkit,intake-toolkit): shipped agents no longer set permissionMode, which Claude Code ignores** (#1656)
+
+### `second-shift` 14.11.0 → 14.12.0
+
+- **feat(dev-pipeline)!: the lane writes as the operator, and tracker.bot is gone** (#1618)
+  the lane writes its claim, commits, comments and statuses as the
+  operator. The config key tracker.bot and the terminal slug env-bot are gone.
+  Migration: delete the tracker.bot block from the config and from the local
+  file, and re-launch an in-progress run with --resume. See
+  docs/migrations/v2-to-v3.md.
+  a run whose gh login is a GitHub App token is refused before the
+  claim (env-tracker-unreadable), and a re-onboard no longer asks to restore a
+  dropped tracker.bot.
+  Migration: log gh in as a user.
+- **refactor(dev-pipeline)!: the bot tools are gone, and intake and design-faithful write as the operator** (#1621)
+  dev-pipeline no longer ships gh-bot.sh, bot-commit.sh,
+  install-gh-bot.sh and claim-issue.sh. Intake writes to the tracker, and
+  design-faithful commits, as the operator.
+  Migration: use plain gh, or plain git commit, where a script or a permission
+  rule calls one of the four. The commit hooks now see the commits of
+  design-faithful, so a red type-check denies them. See the tracker.bot section
+  of docs/migrations/v2-to-v3.md.
+- **docs(second-shift): the plugin directory is no longer described as an install route** (#1622)
+- **feat(dev-pipeline)!: audit-toolkit, the run limits and paths.runtimeData are gone** (#1629)
+  audit-toolkit is retired, and the config keys `run` and
+  `paths.runtimeData` are gone. Set a run's limits with `--max-rounds` or the
+  `RUN_*` variables. Close-out no longer keeps a worktree for ignored data.
+  Migration: follow docs/migrations/v2-to-v3.md: delete both keys, move data that
+  must survive a run out of the worktree, and uninstall audit-toolkit.
+- **fix(second-shift): the copied session-start check says that audit-toolkit is retired** (#1633)
+  the session-start check, .claude/tools/second-shift-doctor.sh, no
+  longer asks for audit-toolkit. It says to delete its line from the lockfile.
+  Migration: re-run /second-shift:onboard to get the new copy of the script, or
+  delete the audit-toolkit line from .claude/second-shift.lock.json.
+- **test(dev-pipeline,intake-toolkit,review-toolkit,second-shift): 17 selftests carry no ticket ids in labels and comments** (#1635)
+- **fix(review-toolkit): a shakedown with no yes to its test plan ends without a question** (#1644)
+  a shakedown whose test plan never got a yes ends by itself, so its
+  hooks no longer block or question later work in the session. After a yes,
+  the operator still answers "Is the test run over?".
+  Migration: none.
+- **refactor(dev-pipeline,design-toolkit): instructions used twice in a plugin have one source** (#1648)
+  the build and review prompts of a run take their shared text from the
+  installed build and review skills. A run whose copy of these skills has a
+  missing or damaged block ends as env-shared-text (exit 2) before it claims a
+  ticket. The two translation-plan reviewers load their shared checks from the new
+  design-toolkit skill translation-plan-review.
+  Migration: none.
+- **feat(review-toolkit,intake-toolkit): code review and intake reach Jira under any MCP server name** (#1654)
+  code review, the scope-completeness reviewer and intake read Jira
+  through an Atlassian MCP server with any name. A new review-toolkit hook
+  limits the scope-completeness reviewer to its read tools and three Jira
+  reads. It lets every other caller through.
+  Migration: none.
+
+### `audit-toolkit` removed
+
+- **feat(dev-pipeline)!: audit-toolkit, the run limits and paths.runtimeData are gone** (#1629)
+  audit-toolkit is retired, and the config keys `run` and
+  `paths.runtimeData` are gone. Set a run's limits with `--max-rounds` or the
+  `RUN_*` variables. Close-out no longer keeps a worktree for ignored data.
+  Migration: follow docs/migrations/v2-to-v3.md: delete both keys, move data that
+  must survive a run out of the worktree, and uninstall audit-toolkit.
+
 ## v19.17.0
 
 ### `audit-toolkit` 7.0.1 → 7.0.2
