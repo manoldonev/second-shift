@@ -25,7 +25,8 @@
 #                             their Bash timeouts at that value (floor 120 s)
 #       RUN_COST_CEILING      USD (100); RUN_CHECKS_RED_MAX (3)
 #       RUN_LANE_TIMEOUT      seconds (1800), a positive integer: the bound on each setup lane, check and smoke command,
-#                             and the cap on all calls of one fails-without-the-change check together
+#                             and the cap on all calls of one fails-without-the-change check together, and on the whole
+#                             wait for CI after an approve on a failing check
 #       SECOND_SHIFT_INTAKE_TOOLKIT_ROOT   the intake-toolkit whose ledger-lint.sh lints the receipt (default: the
 #                             installPath of the enabled intake-toolkit record in `claude plugin list --json`)
 #       These variables and --max-rounds (3) are the only way to set a limit; the config has no key for one.
@@ -64,9 +65,12 @@
 #                 lane verdict too, where a new markdown finding becomes a note; verdict bound to the
 #                 review window, unedited, naming the current head, its body backing its own
 #                 verdict line (tools/verdict-check.sh); the bound verdict posted as the
-#                 `second-shift/review` commit status on that head). The PR's CI is read, never waited on, before each
-#                 build, before each review session and at an approve: the build gets every failing check with its
-#                 log, the review session their names, and an approve on a failing check starts another round
+#                 `second-shift/review` commit status on that head). The PR's CI is read before each build, before
+#                 each review session and at an approve: the build gets every failing check with its log, the review
+#                 session their names. Only an approve on a failing check waits: the failed GitHub Actions jobs are
+#                 restarted once per head, under RUN_LANE_TIMEOUT. Green ends the run approved, a second failure
+#                 starts another round, and a restart that is refused, impossible or unfinished ends it approved
+#                 with the check named
 #   7 close-out  (run block on the PR at every terminal once one exists; closing comment
 #                 when the run claimed; teardown of a clean worktree on approve; the run's
 #                 scratch dir archived to <state>/scratch.tar and removed at every exit)
@@ -2107,15 +2111,16 @@ pr_conventions() { # pr_conventions <pr> <attempt> -> 0, 1 unmet (reasons in $ST
 # CI_RED is the last CI read's failing checks, one 'name<TAB>link' line each. CI_HELD is 1 when that read held back an
 # approve: the next build gets it as it is, since a second read could lose it. No comment on the line itself: the review
 # replay kit copies only bare initializer lines
-CI_RED=""; CI_HELD=0; CI_LOG=""
-ci_read() { # ci_read <pr>: the PR's checks, read once and never waited on -> CI, one word, and CI_RED; a failed read is logged and is never red
-  local out err="$STATE/ci-read.err"; CI=unavailable; CI_RED=""
+CI_RED=""; CI_HELD=0; CI_LOG=""; CI_ALL=""; CI_OPEN=""
+ci_read() { # ci_read <pr>: the PR's checks, read once -> CI, one word, CI_RED, and CI_ALL, one 'name<TAB>bucket<TAB>state<TAB>link' line a check; a failed read is logged and is never red
+  local out err="$STATE/ci-read.err"; CI=unavailable; CI_RED=""; CI_ALL=""
   if ! out="$("$GH" pr checks "$1" --json name,state,bucket,link 2>"$err")" \
     || ! out="$(jq -c --arg c "$STATUS_CONTEXT" 'map(select(.name != $c))' <<<"$out" 2>"$err")" || [ -z "$out" ]; then   # our own status is the verdict, not CI
     say "ci: could not be read, so it does not count as red: $(first_err_line "$(cat "$err")")"; return 0
   fi
   # gh's fail bucket also holds TIMED_OUT and ACTION_REQUIRED; a cancelled check has its own bucket
   CI_RED="$(jq -r '.[] | select(.bucket == "fail") | [.name, .link // ""] | @tsv' <<<"$out")"
+  CI_ALL="$(jq -r '.[] | [.name, .bucket, .state, .link // ""] | @tsv' <<<"$out")"
   if [ -n "$CI_RED" ]; then CI=red
   else CI="$(jq -r 'if length == 0 then "none" elif all(.[]; .state == "SUCCESS" or .state == "NEUTRAL" or .state == "SKIPPED") then "green" else "pending" end' <<<"$out")"; fi
 }
@@ -2154,6 +2159,106 @@ ci_before_build() { # ci_before_build <attempt>: the CI read the build's prompt 
     else say "ci: no log for $name (job $id): $(first_err_line "$(cat "$STATE/ci-log.err" 2>/dev/null)")"; fi
   done <<<"$CI_RED"
   rm -f "$tmp"; [ -s "$CI_LOG" ] || { rm -f "$CI_LOG"; CI_LOG=""; }
+}
+# -- a held approve: the failed jobs of each workflow run behind a red check are restarted once. CI_RUN holds the run ids;
+# CI_RUN_ST their states: new · going (attempt 1, or a later one, still runs) · asked (restarted, not finished) ·
+# finished (at attempt 2 or later) · stopped (no restart, the reason in CI_RUN_WHY). run_attempt is the memory of
+# "once per head": it holds across launches --
+CI_RUN=(); CI_RUN_ST=(); CI_RUN_WHY=(); CI_WAITED=0; CI_MOVED=""
+ci_head_moved() { # 0 when origin's head is no longer the approved one, or cannot be read; the reason goes to CI_MOVED
+  local at
+  if ! at="$(remote_head)"; then CI_MOVED="origin/$BRANCH could not be read, so the head may have moved"
+  elif [ "$at" != "$HEAD_SHA" ]; then CI_MOVED="the head moved from $HEAD_SHA to ${at:-nothing}"
+  else return 1; fi
+}
+ci_run_look() { # ci_run_look <index>: reads the run once and restarts its failed jobs when it is complete at attempt 1
+  local out attempt status id="${CI_RUN[$1]}" err="$STATE/ci-run.err"
+  if ! out="$("$GH" api "repos/$CI_REPO/actions/runs/$id" < /dev/null 2>"$err")" \
+    || ! out="$(jq -er 'select(.run_attempt and .status) | "\(.run_attempt) \(.status)"' <<<"$out" 2>"$err")"; then
+    [ "${CI_RUN_ST[$1]}" != new ] || { CI_RUN_ST[$1]=stopped; CI_RUN_WHY[$1]="no restart, its workflow run could not be read: $(first_err_line "$(cat "$err")")"; }
+    return 0
+  fi
+  read -r attempt status <<<"$out"
+  if [ "$attempt" -ge 2 ]; then
+    if [ "$status" = completed ]; then CI_RUN_ST[$1]=finished; elif [ "${CI_RUN_ST[$1]}" = new ]; then CI_RUN_ST[$1]=going; fi
+    return 0
+  fi
+  [ "${CI_RUN_ST[$1]}" != asked ] || return 0
+  CI_RUN_ST[$1]=going
+  [ "$status" = completed ] && [ "$CI_WAITED" -lt "$LANE_TO" ] || return 0
+  # a restart of an old head's run can cancel the new head's CI
+  ! ci_head_moved || return 0
+  if "$GH" api -X POST "repos/$CI_REPO/actions/runs/$id/rerun-failed-jobs" < /dev/null >/dev/null 2>"$err"; then
+    CI_RUN_ST[$1]=asked; say "ci: restarted the failed jobs of workflow run $id"
+  else CI_RUN_ST[$1]=stopped; CI_RUN_WHY[$1]="the restart was refused: $(first_err_line "$(cat "$err")")"; fi
+}
+ci_run_index() { # ci_run_index <run id> -> its index in CI_RUN; 1 when it is not there
+  local i; for ((i = 0; i < ${#CI_RUN[@]}; i++)); do [ "${CI_RUN[$i]}" != "$1" ] || { echo "$i"; return 0; }; done; return 1
+}
+ci_run_id() { [[ "$1" =~ /actions/runs/([0-9]+)/job/[0-9]+ ]] && echo "${BASH_REMATCH[1]}"; } # ci_run_id <check link>; 1 when no Actions job is behind it
+ci_runs_open() { # 0 while a run is still waited for
+  local i; for ((i = 0; i < ${#CI_RUN[@]}; i++)); do case "${CI_RUN_ST[$i]}" in new|going|asked) return 0 ;; esac; done; return 1
+}
+ci_check_now() { # ci_check_now <name> <run id or ''> -> '<bucket> <state>' in the last read; the entry of that workflow run wins over another of the same name
+  CI_NAME="$1" awk -F'\t' -v run="/actions/runs/$2/" '$1 == ENVIRON["CI_NAME"] { if (!any) any = $2 " " $3; if (index($4, run)) own = $2 " " $3 }
+    END { print (own != "" ? own : any) }' <<<"$CI_ALL"
+}
+ci_unsolved() { # ci_unsolved <run id or ''> <bucket> <state> -> why a held check that did not pass is left to the operator
+  local i
+  if [ -n "$CI_MOVED" ]; then echo "$CI_MOVED"; return; fi
+  if [ -z "$1" ]; then echo "it has no GitHub Actions job to restart"; return; fi
+  i="$(ci_run_index "$1")"
+  case "${CI_RUN_ST[$i]}" in
+    stopped) echo "${CI_RUN_WHY[$i]}" ;;
+    finished) if [ "$CI" = unavailable ]; then echo "CI could not be read after the restart"
+              elif [ "$2" = cancel ]; then echo "its restarted job was cancelled"
+              else echo "after the restart its state is ${3:-unknown}"; fi ;;
+    *) echo "its workflow run did not finish within ${LANE_TO}s (RUN_LANE_TIMEOUT)" ;;
+  esac
+}
+ci_settle() { # an approve on a red head: 0 the run ends approved, CI_OPEN naming what stays unsolved; 1 a restarted check is red again, and CI_RED goes to the next build
+  local name link id i held="" fresh step=1 left again=0 bucket state
+  CI_RUN=(); CI_RUN_ST=(); CI_RUN_WHY=(); CI_WAITED=0; CI_MOVED=""; CI_OPEN=""
+  CI_REPO="$(repo_slug)" || CI_REPO=""
+  while :; do
+    fresh=0
+    while IFS=$'\t' read -r name link; do
+      [ -n "$name" ] || continue
+      id="$(ci_run_id "$link")" || id=""
+      grep -qxF -- "$name"$'\t'"$id" <<<"$held" || held="$held$name"$'\t'"$id"$'\n'
+      [ -n "$id" ] && ! ci_run_index "$id" >/dev/null || continue
+      i=${#CI_RUN[@]}; CI_RUN[i]="$id"; CI_RUN_ST[i]=new; CI_RUN_WHY[i]=""; fresh=1
+      [ -n "$CI_REPO" ] || { CI_RUN_ST[i]=stopped; CI_RUN_WHY[i]="no restart, the repo slug could not be read"; }
+    done <<<"$CI_RED"
+    [ "$fresh" -eq 1 ] || break
+    while :; do
+      for ((i = 0; i < ${#CI_RUN[@]}; i++)); do
+        case "${CI_RUN_ST[$i]}" in new|going|asked) ci_run_look "$i" ;; esac
+        [ -z "$CI_MOVED" ] || break 3
+      done
+      ci_runs_open && [ "$CI_WAITED" -lt "$LANE_TO" ] || break
+      [ "$CI_WAITED" -gt 0 ] || say "ci: red on the approved head — $(ci_red_names); waiting up to ${LANE_TO}s for a restart of the failed jobs"
+      # one second at a time: a signal is handled only between two commands, and a laptop's sleep must not use up the limit
+      for ((left = step; left > 0 && CI_WAITED < LANE_TO; left--)); do sleep 1; CI_WAITED=$((CI_WAITED+1)); done
+      step=$((step*2)); [ "$step" -le 16 ] || step=30
+    done
+    ci_read "$PR"
+    ! ci_head_moved || break
+    while IFS=$'\t' read -r name link; do
+      id="$(ci_run_id "$link")" && i="$(ci_run_index "$id")" && [ "${CI_RUN_ST[$i]}" = finished ] && again=1
+    done <<<"$CI_RED"
+    [ "$again" -eq 0 ] || break
+  done
+  while IFS=$'\t' read -r name id; do
+    [ -n "$name" ] || continue
+    read -r bucket state <<<"$(ci_check_now "$name" "$id")"
+    if [ -z "$CI_MOVED" ] && [ "$bucket" = pass ]; then
+      link="passed after a restart"; [ -n "$id" ] || link="passes now"
+      RUN_NOTES="${RUN_NOTES}CI: $name failed once on ${HEAD_SHA:0:7} and $link."$'\n'; say "ci: $name failed once and $link"
+    elif [ "$again" -eq 0 ]; then CI_OPEN="$CI_OPEN${CI_OPEN:+; }$name ($(ci_unsolved "$id" "$bucket" "$state"))"; fi
+  done <<<"$held"
+  [ "$again" -eq 0 ] || return 1
+  [ -z "$CI_OPEN" ] || { CI_OPEN="CI was red on the approved head and is left to you: $CI_OPEN"; RUN_NOTES="$RUN_NOTES$(public_text "$CI_OPEN")"$'\n'; }
 }
 # -- the verdict: bound to the review window, unedited, naming the current head; the LAST binding comment wins --
 verdict() { # verdict <start-iso> <end-iso> -> prints approve|needs-work and saves the body; 1 none binds; 2 the tracker could not be read
@@ -2927,8 +3032,9 @@ while :; do
   BOUND_SHA="$HEAD_SHA"; BOUND_VERDICT="$VERDICT"; BOUND_URL="$(cut -f3 "$STATE/verdict.tsv" 2>/dev/null)"
   review_status
   minimize_earlier_verdicts
-  if [ "$VERDICT" = approve ]; then # a failing CI check holds the approve back: it spends a round, and the next build gets the check
+  if [ "$VERDICT" = approve ]; then # a CI check that fails again after a restart holds the approve back: it spends a round, and the next build gets the check
     ci_read "$PR"; [ -n "$CI_RED" ] || break
+    ! ci_settle || break
     CI_HELD=1; say "ci: red on the approved head — $(ci_red_names); the run does not end approved"
   fi
   # a review that could not render, read the ticket, dispatch its seat or open its frames is the environment's failure, not the
@@ -2953,4 +3059,4 @@ case "$ifrc" in
   8) terminal closeout-inflight "approved, but $WT still holds work nothing else has a copy of ($INFLIGHT_REASON) — the ticket is still claimed and PR #$PR is still open" ;;
   *) terminal closeout-inflight-unreadable "approved, but whether $WT still holds work could not be evaluated ($INFLIGHT_REASON)" ;;
 esac
-terminal approved "PR #$PR approved at $HEAD_SHA after $ROUND round(s), \$$(usd "$COST")"
+terminal approved "PR #$PR approved at $HEAD_SHA after $ROUND round(s), \$$(usd "$COST")${CI_OPEN:+. $CI_OPEN}"

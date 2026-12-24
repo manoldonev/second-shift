@@ -29,13 +29,23 @@ fixture ci2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case
   && ok "(ci2) the head's only check is the run's own passing review status" || bad "(ci2) pr checks: $(checks)"
 ci_word ci2 none
 
-# (ci3) a commit status of another context, here a failing deploy preview, is the repo's own check and still counts
+detail() { grep "\[run\] terminal: $1 — " <<<"$OUT"; }
+calls() { cat "$FAKE_GH/calls" 2>/dev/null; }
+reruns() { cat "$FAKE_GH/rerun-asks" 2>/dev/null | tr '\n' ' '; }   # the run id of every restart asked for, in order
+left_open() { # left_open <case> <check> <reason>: approved with no further session; the detail line and the run block both name the check and the reason
+  local s="$2 ($3"
+  [ "$RC" -eq 0 ] && [ "$(calls)" = 2 ] && grep -qF -- "$s" <<<"$(detail approved)" && grep -qF -- "$s" "$FAKE_GH/pr-body.md" \
+    && ok "($1) the detail line and the run block name $2 and the reason" || bad "($1) rc=$RC calls=$(calls) detail: $(detail approved) block: $(grep '^CI was red' "$FAKE_GH/pr-body.md")"
+}
+
+# (ci3) a commit status of another context, here a failing deploy preview, is the repo's own check and still counts, but no
+# job is behind it: the approve stands and nothing is waited for
 fixture ci3; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 echo 'deployer 0000000 -f state=failure -f context=deploy/preview -f description=the preview failed' > "$FAKE_GH/statuses"
-run_case "$d" --max-rounds 1; expect rounds-spent "(ci3) an approve with a failing deploy status, in the last round"
+run_case "$d"; expect approved "(ci3) an approve with a failing deploy status"
 ci_word ci3 red
-detail() { grep "\[run\] terminal: $1 — " <<<"$OUT"; }
-grep -qF 'its CI is red: deploy/preview' <<<"$(detail rounds-spent)" && ok "(ci3) the rounds-spent message names the check" || bad "(ci3) detail: $(detail rounds-spent)"
+left_open ci3 deploy/preview 'it has no GitHub Actions job to restart'
+! grep -qF 'waiting up to' <<<"$OUT" && [ -z "$(reruns)" ] && ok "(ci3) nothing is restarted or waited for" || bad "(ci3) reruns: $(reruns) log: $(grep 'ci: ' <<<"$OUT")"
 
 MAC='selftests (macos, bash 3.2)'; MAC_URL='https://github.com/o/r/actions/runs/9/job/555'
 check() { # check <name> <state> <bucket> <link>: one more check on the PR
@@ -128,6 +138,116 @@ grep -qF 'log line 400.' <<<"$P" && [ -n "$L" ] && grep -qF 'log line 1.' <<<"$F
   && ok "(ci13) the prompt carries the log's end and names the full log" || bad "(ci13) log: '$L' $(grep 'ci: ' <<<"$OUT")"
 grep -qF 'ci: no log for optional-lint (job 556): gh: Not Found (HTTP 404)' <<<"$OUT" && ! grep -qF 'unknown flag' <<<"$OUT" \
   && ok "(ci13) a failed download logs the HTTP error, not the unknown flag" || bad "(ci13) download log: $(grep 'ci: ' <<<"$OUT")"
+
+# -- a held approve: the failed jobs are restarted once, and the result decides --
+MAC_NEW='https://github.com/o/r/actions/runs/9/job/777'   # a restart gives every job of the run a new id
+after_rerun() { # after_rerun <name> <state> <bucket> <link>...: the PR's checks once a restart is accepted
+  : > "$FAKE_GH/ci-after"
+  while [ $# -gt 0 ]; do jq -cn --arg n "$1" --arg s "$2" --arg b "$3" --arg l "$4" '{name:$n,state:$s,bucket:$b,link:$l}' >> "$FAKE_GH/ci-after"; shift 4; done
+  echo "cp '$FAKE_GH/ci-after' '$FAKE_GH/ci-checks'" > "$FAKE_GH/on-rerun"
+}
+block_has() { grep -qF -- "$1" "$FAKE_GH/pr-body.md"; }
+reads() { grep -c . "$FAKE_GH/run-reads" 2>/dev/null; }
+
+# (ci14) a flaky check: the run is still going at first, one restart covers both failed jobs, and green ends the run
+fixture ci14; mac_red; check summary FAILURE fail 'https://github.com/o/r/actions/runs/9/job/556'; echo '1 in_progress' > "$FAKE_GH/run-next-9"
+after_rerun "$MAC" SUCCESS pass "$MAC_NEW" summary SUCCESS pass 'https://github.com/o/r/actions/runs/9/job/778'
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci14) a red check that a restart turns green"
+[ "$(calls)" = 2 ] && [ "$(reruns)" = '9 ' ] && ok "(ci14) one build, one review session and one restart" || bad "(ci14) calls=$(calls) reruns: $(reruns)"
+block_has "CI: $MAC failed once on " && block_has 'and passed after a restart.' && ! grep -qF 'CI was red' <<<"$(detail approved)" \
+  && ok "(ci14) the run block says that the check passed after a restart" || bad "(ci14) block: $(grep '^CI' "$FAKE_GH/pr-body.md") $(detail approved)"
+grep -qF "ci: red on the approved head — $MAC; summary; waiting up to 1800s" <<<"$OUT" && ok "(ci14) the log names the checks and the limit" || bad "(ci14) log: $(grep 'ci: ' <<<"$OUT")"
+
+# (ci15) the restart fails again: the next build gets the check with the new job's link and log, and every other red one
+fixture ci15; mac_red; { for i in $(seq 1 400); do echo "second attempt line $i."; done; } > "$FAKE_GH/job-log-777"
+after_rerun "$MAC" FAILURE fail "$MAC_NEW" CodeQL FAILURE fail 'https://github.com/o/r/runs/557'
+printf 'build-pr\nreview-approve\nbuild-push-ci-green\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci15) a check that fails again is fixed in round 2"
+[ "$(reruns)" = '9 ' ] && [ "$(calls)" = 4 ] && ok "(ci15) one restart, then one more round" || bad "(ci15) calls=$(calls) reruns: $(reruns)"
+grep -qxF -- "- $MAC — $MAC_NEW" <<<"$(p 3)" && grep -qF 'second attempt line 400.' <<<"$(p 3)" && grep -qF -- '- CodeQL — ' <<<"$(p 3)" \
+  && ok "(ci15) the build gets every red check of the last read, with the new log" || bad "(ci15) prompt-3: $(grep -A6 '## Failing CI checks' <<<"$(p 3)")"
+
+# (ci16) no result to act on: the restart is refused, or it does not finish in time
+fixture ci16; mac_red; echo 'gh: Resource not accessible by personal access token (HTTP 403)' > "$FAKE_GH/rerun-fail"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci16) a refused restart"
+left_open ci16 "$MAC" 'the restart was refused: gh: Resource not accessible by personal access token (HTTP 403)'
+[ "$(reruns)" = '9 ' ] && ok "(ci16) a refusal is not retried" || bad "(ci16) reruns: $(reruns)"
+fixture ci16b; mac_red; echo in_progress > "$FAKE_GH/rerun-status-9"; after_rerun "$MAC" IN_PROGRESS pending "$MAC_NEW"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_LANE_TIMEOUT=3 run_case "$d"; expect approved "(ci16b) a restart past the limit"
+left_open ci16b "$MAC" 'its workflow run did not finish within 3s (RUN_LANE_TIMEOUT)'
+
+# (ci17) nothing is restarted before an approve, a head is restarted once, and a relaunch counts the earlier restart
+fixture ci17; mac_red; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\nbuild-nothing\nreview-approve\nbuild-push-ci-green\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+run_case "$d" --max-rounds 1; expect rounds-spent "(ci17) needs-work on a red head"
+[ -z "$(reruns)" ] && ok "(ci17) needs-work restarts nothing" || bad "(ci17) reruns: $(reruns)"
+run_case "$d" --resume --max-rounds 1; expect rounds-spent "(ci17) an approve on a red head, in the last round"
+[ "$(reruns)" = '9 ' ] && grep -qF "its CI is red: $MAC" <<<"$(detail rounds-spent)" && ok "(ci17) the approve restarts the run once" || bad "(ci17) reruns: $(reruns) $(detail rounds-spent)"
+run_case "$d" --resume; expect approved "(ci17) a relaunch that approves the same head"
+[ "$(reruns)" = '9 ' ] && [ "$(calls)" = 8 ] && grep -qxF -- "- $MAC — $MAC_URL" <<<"$(p 7)" \
+  && ok "(ci17) the relaunch restarts nothing and the next build gets the check" || bad "(ci17) calls=$(calls) reruns: $(reruns)"
+
+# (ci18) an approve on a head with no failing check waits for nothing, in the same run as one that does
+fixture ci18; mac_red
+{ jq -cn '{name:"lint",state:"SUCCESS",bucket:"pass",link:"https://github.com/o/r/actions/runs/12/job/1"}'
+  jq -cn '{name:"slow-suite",state:"IN_PROGRESS",bucket:"pending",link:"https://github.com/o/r/actions/runs/12/job/2"}'
+  jq -cn '{name:"old-run",state:"CANCELLED",bucket:"cancel",link:"https://github.com/o/r/actions/runs/12/job/3"}'; } > "$FAKE_GH/ci-checks-next"
+printf 'build-pr\nreview-approve\nbuild-push-ci-green\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci18) the second head has no failing check"
+[ "$(reruns)" = '9 ' ] && ! grep -qx 12 "$FAKE_GH/run-reads" && [ "$(reads)" = 2 ] && [ "$(grep -cF 'waiting up to' <<<"$OUT")" = 1 ] \
+  && ok "(ci18) only the first head's approve restarts, reads a run and waits" || bad "(ci18) reruns: $(reruns) reads: $(reads) log: $(grep 'ci: ' <<<"$OUT")"
+
+# (ci19) mixed results: a cancelled restart, and a green one beside a red commit status
+fixture ci19; mac_red; after_rerun "$MAC" CANCELLED cancel "$MAC_NEW"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci19) a restarted job that is cancelled"
+left_open ci19 "$MAC" 'its restarted job was cancelled'
+fixture ci19b; mac_red; check deploy/preview FAILURE fail 'https://preview.test/1'; after_rerun "$MAC" SUCCESS pass "$MAC_NEW" deploy/preview FAILURE fail 'https://preview.test/1'
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci19b) only a check with no job stays red"
+left_open ci19b deploy/preview 'it has no GitHub Actions job to restart'
+! grep -qF "$MAC" <<<"$(detail approved)" && block_has "CI: $MAC failed once on " && ok "(ci19b) the check that turned green is not named as red" || bad "(ci19b) detail: $(detail approved)"
+
+# (ci20) failed reads: the first one of a run is a refusal, a later one is tried again, and CI unreadable after the wait starts no build
+fixture ci20; mac_red; echo fail > "$FAKE_GH/run-next-9"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci20) a run that cannot be read"
+left_open ci20 "$MAC" 'no restart, its workflow run could not be read: gh: Server Error (HTTP 502)'
+fixture ci20b; mac_red; printf '1 in_progress\nfail\n' > "$FAKE_GH/run-next-9"; after_rerun "$MAC" SUCCESS pass "$MAC_NEW"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci20b) a later failed read"
+[ "$(reruns)" = '9 ' ] && block_has 'and passed after a restart.' && ok "(ci20b) the read is tried again and the restart goes on" || bad "(ci20b) reruns: $(reruns) $(detail approved)"
+fixture ci20c; mac_red; echo "echo 'HTTP 502: Bad Gateway' > '$FAKE_GH/ci-fail'" > "$FAKE_GH/on-rerun"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci20c) CI that cannot be read after the wait"
+left_open ci20c "$MAC" 'CI could not be read after the restart'
+
+# (ci21) a head that moves during the wait starts no build. Moved before the restart, it is not restarted either: that could
+# cancel the new head's CI
+push_head() { echo "git clone -q -b second-shift/42 '$d/origin.git' '$d/other' 2>/dev/null; git -C '$d/other' commit -q --allow-empty -m moved; git -C '$d/other' push -q origin second-shift/42 2>/dev/null"; }
+fixture ci21; mac_red; push_head > "$FAKE_GH/on-rerun"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci21) a head that moves after the restart"
+left_open ci21 "$MAC" 'the head moved from '
+fixture ci21b; mac_red; echo '1 in_progress' > "$FAKE_GH/run-next-9"
+cat > "$T/bin/gh-moves" <<'EOF'
+#!/usr/bin/env bash
+# the lib's fake gh; the head moves at the first read of a workflow run
+case "${2:-}" in */actions/runs/9) [ -f "$FAKE_GH/moved" ] || { touch "$FAKE_GH/moved"; bash "$FAKE_GH/push-head" >/dev/null 2>&1; } ;; esac
+exec "$(dirname "$0")/gh" "$@"
+EOF
+chmod +x "$T/bin/gh-moves"; push_head > "$FAKE_GH/push-head"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_GH="$T/bin/gh-moves" run_case "$d"; expect approved "(ci21b) a head that moves before the restart"
+left_open ci21b "$MAC" 'the head moved from '
+[ -z "$(reruns)" ] && ok "(ci21b) the old head's run is not restarted" || bad "(ci21b) reruns: $(reruns)"
+
+# (ci22) a check of another workflow run that turns red during the wait is restarted too
+fixture ci22; mac_red; LATE='https://github.com/o/r/actions/runs/10/job/600'
+after_rerun "$MAC" SUCCESS pass "$MAC_NEW" late FAILURE fail "$LATE"; cp "$FAKE_GH/ci-after" "$FAKE_GH/ci-after-9"
+after_rerun "$MAC" SUCCESS pass "$MAC_NEW" late SUCCESS pass 'https://github.com/o/r/actions/runs/10/job/601'; mv "$FAKE_GH/ci-after" "$FAKE_GH/ci-after-10"
+echo "cp '$FAKE_GH/ci-after-'\$1 '$FAKE_GH/ci-checks'" > "$FAKE_GH/on-rerun"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci22) a second check turns red during the wait"
+[ "$(reruns)" = '9 10 ' ] && [ "$(calls)" = 2 ] && block_has 'CI: late failed once on ' && ok "(ci22) each run is restarted once" || bad "(ci22) calls=$(calls) reruns: $(reruns)"
+
+# (ci23) a stop signal during the wait ends the run at once: it lands in the pause of 8 seconds between the fourth look and the fifth
+fixture ci23; mac_red; echo in_progress > "$FAKE_GH/rerun-status-9"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+if [ "$CASE_ON" -eq 1 ]; then
+  ( cd "$d/main" && exec bash "$RUN" 42 > "$d/run.log" 2>&1 ) & rp=$!
+  for _ in $(seq 1 600); do { [ "$(reads)" = 4 ] || ! kill -0 "$rp" 2>/dev/null; } && break; sleep 0.1; done
+  kill -TERM "$rp" 2>/dev/null; t0=$SECONDS; wait "$rp" 2>/dev/null; rc=$?
+  [ "$rc" -eq 143 ] && [ $((SECONDS-t0)) -le 5 ] && [ "$(reads)" = 4 ] && ok "(ci23) TERM during the wait exits 143 at once" || bad "(ci23) rc=$rc after $((SECONDS-t0))s, reads=$(reads): $(tail -n 3 "$d/run.log" | tr '\n' '|')"
+fi
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

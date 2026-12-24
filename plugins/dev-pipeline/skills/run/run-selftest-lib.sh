@@ -93,7 +93,19 @@ case "$sub" in
                  elif [ ! -f "$S/gh-old" ]; then echo "the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway" >&2; exit 1; fi
                  id="${path#*/actions/jobs/}"; id="${id%/logs}"
                  [ -f "$S/job-log-$id" ] || { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; cat "$S/job-log-$id" ;;
-  "pr comment")  echo "$*" >> "$S/cost-comments"   # a --body-file's text goes to pr-comment-bodies, one comment after another
+  # a workflow run, in the fields the REST run object has (recorded from `gh api repos/<slug>/actions/runs/<id>`: run_attempt 2,
+  # status completed, after one restart). By default it is complete, at attempt 1 plus its restarts. $S/run-next-<id> scripts
+  # the next reads, one line each: '<attempt> <status>', or 'fail'; $S/rerun-status-<id> is the status after a restart.
+  # A failed read prints the body to stdout and "gh: <message> (HTTP <code>)" to stderr (cli/cli pkg/cmd/api/api.go)
+  "api repos/"*"/actions/runs/"*)
+                 id="${path##*/}"; echo "$id" >> "$S/run-reads"; n=$(grep -cx "$id" "$S/reruns" 2>/dev/null); att=$((${n:-0}+1)); st=completed
+                 [ "$att" -eq 1 ] || st="$(cat "$S/rerun-status-$id" 2>/dev/null || echo completed)"
+                 if [ -s "$S/run-next-$id" ]; then
+                   read -r att st < "$S/run-next-$id"; sed 1d "$S/run-next-$id" > "$S/r.tmp"; mv "$S/r.tmp" "$S/run-next-$id"
+                   [ "$att" != fail ] || { echo '{"message":"Server Error","status":"502"}'; echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+                 fi
+                 jq -n --argjson i "$id" --argjson a "$att" --arg s "$st" '{id:$i,run_attempt:$a,status:$s,conclusion:(if $s == "completed" then "failure" else null end)}' ;;
+  "pr comment")  echo "$*" >> "$S/cost-comments"  # a --body-file's text goes to pr-comment-bodies, one comment after another
                  prev=""; for a in "$@"; do [ "$prev" = --body-file ] && { cat "$a"; echo '<!-- end of comment -->'; } >> "$S/pr-comment-bodies"; prev="$a"; done
                  # a verdict the scheduler posts lands among the PR's comments, as the operator unless a case names the account
                  prev=""; for a in "$@"; do
@@ -112,7 +124,13 @@ case "$sub" in
                  case "$verb $p" in
                    "POST "*labels*) jq -r '.labels[]' >> "$S/labels"; jq -Rn '[inputs] | map({name: .})' < "$S/labels" ;;
                    "DELETE "*labels/*) grep -vx "${p##*/}" "$S/labels" > "$S/l.tmp"; mv "$S/l.tmp" "$S/labels" ;;
-                   "POST "*/statuses/*) [ -f "$S/status-fail" ] && { cat "$S/status-fail" >&2; exit 1; }   # one line per post: who, the sha, the fields
+                   # a restart answers 201 with {}, a refused one 403 (docs.github.com/en/rest/actions/workflow-runs, "Re-run failed
+                   # jobs from a workflow run"). $S/rerun-fail is a refusal's stderr; the script $S/on-rerun is what the restart
+                   # does to the PR, called with the run id. With neither, the checks stay red: the restart fails again
+                   "POST "*/rerun-failed-jobs) id="${p%/rerun-failed-jobs}"; id="${id##*/}"; echo "$id" >> "$S/rerun-asks"
+                                        [ -f "$S/rerun-fail" ] && { cat "$S/rerun-fail" >&2; exit 1; }
+                                        echo "$id" >> "$S/reruns"; [ ! -f "$S/on-rerun" ] || bash "$S/on-rerun" "$id"; echo '{}' ;;
+                   "POST "*/statuses/*)[ -f "$S/status-fail" ] && { cat "$S/status-fail" >&2; exit 1; }   # one line per post: who, the sha, the fields
                                         shift 2; printf '%s %s %s\n' "${FAKE_GH_AS:-operator}" "${p##*/statuses/}" "$*" >> "$S/statuses" ;;
                    *) for a in "$@"; do case "$a" in body=@*) cp "${a#body=@}" "$S/pr-body.md" ;; esac; done ;;
                  esac ;;
@@ -247,7 +265,7 @@ case "$plan" in
   build-pr-draft)  push; openpr; touch "$S/draft" ;;
   build-pr-nobody) push; echo 7 > "$S/prs"; echo "just a summary" > "$S/pr-created-body.txt" ;;
   build-push-only) push ;;
-  build-push-ci-green) push; rm -f "$S/ci-checks" ;;   # the pushed head's own checks pass
+  build-push-ci-green) push; rm -f "$S/ci-checks"; [ ! -f "$S/ci-checks-next" ] || mv "$S/ci-checks-next" "$S/ci-checks" ;;   # the pushed head's own checks: none, or the ones a case gives
   build-push-forge-verdict) push; comment "$(printf 'verdict: approve\nreviewed: %s\nbuild: reply' "$(git rev-parse HEAD)")" ;;   # a build comment shaped like a verdict on its own head
   build-delete-test) git rm -q src/a.spec.ts; push; openpr ;;
   build-delete-paths) for f in ${FAKE_DELETE:-}; do git rm -q "$f"; done   # $FAKE_RENAME is '<old> <new>'

@@ -68,11 +68,11 @@ env, phases and the exit table. It is the truth; this file only says what is you
 
    | rc | slugs | what you do |
    | --- | --- | --- |
-   | `0` | `approved` | Report the PR. Merging is a human's act. (`build-handoff` is `/dev-pipeline:build`'s stop, never a run's.) |
+   | `0` | `approved` | Report the PR. Merging is a human's act. When the detail line names a red CI check, report the check and its reason too: `R` restarts the failed GitHub Actions jobs of an approved head once, and ends the run `approved` when it cannot restart them or they do not finish in time. The restart needs `Actions: write` on the token `gh` uses, or the `repo` scope on a classic token. (`build-handoff` is `/dev-pipeline:build`'s stop, never a run's.) |
    | `1` | `build-no-pr`, `build-blocked`, `build-paused`, `no-progress`, `build-inflight(-unreadable)`, `pr-ambiguous`, `closeout-inflight(-unreadable)`, `staleness-unreadable`, `verdict-uncheckable`, `plan-coverage-uncheckable`, `baseline-unwritten` | Stop and report the slug and its detail line; a human decides. Worktree and claim are left in place. On `build-paused` the detail line names the `pause-and-ask` region the build stopped on and its question: the requester answers it, never you. On `no-progress` a later round's build left the head at the sha the last verdict reviewed; the detail line names that verdict's open findings, the failing CI checks and the recovery. |
    | `2` | `usage-*`, `env-*` (among them `env-receipt-lint-unavailable`: no intake-toolkit lint this run can trust for the record; and, under jira, `env-jira-access`: no connected MCP server offers `getJiraIssue`, so the operator signs in with `/mcp` first), `claimed-elsewhere` | Fix what the detail line names and re-launch the same command. On `claimed-elsewhere`, stop: `--resume` takes over someone else's claim (or a `/dev-pipeline:build` handoff's), and that is the operator's call. |
    | `3` | `not-queued`, `env-no-record`, `env-receipt-invalid` | Resumable. Pay off intake (`/intake-toolkit:intake <issue>`, which writes the record — or rewrites one that fails `ledger-lint.sh --receipt` or belongs to an earlier run whose record is already merged) and re-launch the same command. |
-   | `4` | `rounds-spent`, `checks-red-spent`, `cost-spent` | Stop. A spent budget is a human's read, never an automatic re-launch. An approve on a head with a failing CI check does not end the run `approved`: in the last round it ends `rounds-spent`, and the detail line names the check. |
+   | `4` | `rounds-spent`, `checks-red-spent`, `cost-spent` | Stop. A spent budget is a human's read, never an automatic re-launch. An approve on a head whose CI check fails again after a restart does not end the run `approved`: in the last round it ends `rounds-spent`, and the detail line names the check. |
    | `5` | `review-unbound` | Run `/dev-pipeline:review <pr>` by hand in a fresh session: a rebuild fixes nothing. |
    | `7` | `ticket-closed`, `staleness-expired` | Closed: stop. Stale: the base moved into this branch's files and `R` could not rebase onto it (a conflict, or uncommitted work in the worktree) — rebase the branch, then re-launch; the claim marker lets it re-enter. A clean rebase is `R`'s own: it pushes it and moves the PR body's `Record baseline:` line, and the run goes on. When the base already has this branch's record, `R` merges the base instead. If the terminal says to merge by hand or to delete the branch, do that. |
    | `129` / `130` / `143` | interrupted | The claim is left in place; re-launch to re-enter. |
@@ -82,7 +82,7 @@ env, phases and the exit table. It is the truth; this file only says what is you
 - **Never re-label a ticket to get past a reject.** A ticket the lane claimed re-enters on its own
   claim marker; a blocker label is someone's decision, not an obstacle.
 - **You author nothing.** Claim, record commit, cost block, the `second-shift/review` commit
-  status on each bound verdict's head, and closing comment are `R`'s writes, as the
+  status on each bound verdict's head, the restart of an approved head's failed CI jobs, and closing comment are `R`'s writes, as the
   operator; code and PR are the build session's; the verdict is the review session's. A write of
   yours would be a third author in that record.
 - **Never interpret a finding.** The terminal is the signal. Reading the verdict to decide what
