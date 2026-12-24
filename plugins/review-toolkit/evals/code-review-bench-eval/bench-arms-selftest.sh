@@ -72,12 +72,13 @@ echo '[{"url": "u1", "comments": [{"comment": "KNOWN-BUG", "severity": "High"}]}
 echo '{"x-1": {"golden": ["KNOWN-BUG"], "candidates": ["CALIBRATION-COMMENT"], "golden_matched": [0]}}' > "$E/data/calibration/tool.json"
 # A review session runs the shipped plain-review-tools.sh, as review-lead does, and logs its exit code. The first
 # judge call on a review keeps the results file that the bench wrote before it. FAKE_NO_USAGE lists the sessions
-# (reviewer-<run>, judge) that report an empty modelUsage: the SDKResultMessage type requires the field and allows an
-# empty map (https://code.claude.com/docs/en/agent-sdk/typescript).
+# (reviewer-<run>, judge-calibration, judge-arm) that report an empty modelUsage: the SDKResultMessage type requires
+# the field and allows an empty map (https://code.claude.com/docs/en/agent-sdk/typescript). FAKE_REPORTED is the id
+# that a reviewer's modelUsage holds instead of the requested one; that map is keyed by model name.
 cat > "$T/bin/claude" <<'SH'
 #!/usr/bin/env bash
 set -uo pipefail
-name="" scratch="" model="" prev="" last="" session=judge
+name="" scratch="" model="" prev="" last="" session=judge-calibration
 for a in "$@"; do
   case "$prev" in -n) name="$a" ;; --add-dir) scratch="$a" ;; --model) model="$a" ;; esac
   prev="$a" last="$a"
@@ -87,9 +88,9 @@ if [ -n "$name" ]; then
   bash "$FAKE_TOOLS" > /dev/null 2>&1; echo "$name $?" >> "$FAKE_DIR/sessions"
   # two bench runs in one second share a scratch dir, so an earlier run's file may be there
   if [ -n "${FAKE_NO_FINDINGS:-}" ]; then rm -f "$scratch/findings.md"; else echo "1. REVIEW-COMMENT" > "$scratch/findings.md"; fi
-  result="done" session="reviewer-${scratch##*-}"
+  result="done" session="reviewer-${scratch##*-}" model="${FAKE_REPORTED:-$model}"
 else
-  case "$last" in *REVIEW-COMMENT*) [ -f "$FAKE_DIR/unjudged.json" ] || cp results-*.json "$FAKE_DIR/unjudged.json" ;; esac
+  case "$last" in *REVIEW-COMMENT*) session=judge-arm; [ -f "$FAKE_DIR/unjudged.json" ] || cp results-*.json "$FAKE_DIR/unjudged.json" ;; esac
   result='{"reasoning": "same", "match": true, "confidence": 0.9}'
 fi
 case " ${FAKE_NO_USAGE:-} " in *" $session "*) usage='{}' ;; *) usage="$(jq -n --arg m "$model" '{($m): {}}')" ;; esac
@@ -179,15 +180,29 @@ recorded 'model=unresolved judge=fake-judge' "--allow-same-family lifts the refu
 FAKE_NO_FINDINGS=1 recorded 'model=unresolved judge=fake-judge' "an arm with no scorable run still gets its row" --arm plain
 FAKE_NO_USAGE=reviewer-2
 recorded 'model=fake-reviewer+unresolved judge=fake-judge' "an arm with one resolved run is compared on that id, and its row shows both" --arm plain --runs 2
-: > "$E/changelog.md"
-bench_rc --arm plain --runs 2 --reviewer-model claude-demo-x --judge-model claude-demo-y; rc=$?
-[ "$rc" -eq 1 ] && grep -qF 'equals reviewer family' "$T/bench.log" && [ ! -s "$E/changelog.md" ] \
-  && ok "an unresolved run does not hide a resolved run of the judge's family" || bad "same family: rc=$rc $(tail -n 3 "$T/bench.log" | tr '\n' '|')"
-FAKE_NO_USAGE=judge
+# same_family <label> <bench args...>: exit 1 on the family comparison, and no row
+same_family() {
+  local label="$1" rc; shift
+  : > "$E/changelog.md"
+  bench_rc "$@"; rc=$?
+  [ "$rc" -eq 1 ] && grep -qF 'equals reviewer family' "$T/bench.log" && [ ! -s "$E/changelog.md" ] \
+    && ok "$label" || bad "$label: rc=$rc rows=[$(models)] $(tail -n 3 "$T/bench.log" | tr '\n' '|')"
+}
+same_family "an unresolved run does not hide a resolved run of the judge's family" --arm plain --runs 2 --reviewer-model claude-demo-x --judge-model claude-demo-y
+FAKE_NO_USAGE="judge-calibration judge-arm"
 refused judge "an arm with no resolved judge is refused" --arm plain --cache-dir "$T/cache-judge"
 recorded 'model=fake-reviewer judge=unresolved' "--allow-same-family records an unresolved judge" --arm plain --cache-dir "$T/cache-judge" --allow-same-family
-unset FAKE_NO_USAGE
+FAKE_NO_USAGE=""
 recorded 'model=fake-reviewer judge=fake-judge' "a verdict of an unresolved judge is not cached, so a later run resolves it" --arm plain --cache-dir "$T/cache-judge"
+bench --calibration-only --cache-dir "$T/cache-calibrated"
+FAKE_NO_USAGE=judge-arm
+refused judge "a judge id cached at calibration does not stand in for the sessions that score the arm" --arm plain --cache-dir "$T/cache-calibrated"
+recorded 'model=fake-reviewer judge=unresolved' "the row names the judge of the arm, not of the calibration" --arm plain --cache-dir "$T/cache-calibrated" --allow-same-family
+unset FAKE_NO_USAGE
+export FAKE_REPORTED=claude-other-y
+same_family "a review that ran on another model than the requested id is compared on the reported one" --arm plain --reviewer-model claude-demo-x --judge-model claude-other-z
+recorded 'model=claude-other-y judge=fake-judge' "the row names the reported model, not the requested id" --arm plain --reviewer-model claude-demo-x
+unset FAKE_REPORTED
 
 echo "== the kit's quota stop =="
 out="$(python3 -I - "$HERE" <<'PY'

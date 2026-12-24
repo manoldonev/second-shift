@@ -22,10 +22,11 @@ REVIEWER_MODEL=<id|alias> JUDGE_MODEL=<id|alias> ./run.sh --calibration-only --s
 ```
 
 Both variables are required. Each may be a version-pinned id or one of the CLI's aliases; the row
-records the id the CLI resolved, never the alias, and says `unresolved` for a session whose CLI
+records the id the CLI reported, never the alias, and says `unresolved` for a session whose CLI
 reports no model usage. The judge must be the other model family from the reviewer: the harness reads
 the family from the resolved ids and refuses otherwise, or when one side has no resolved id
-(`--allow-same-family` overrides both, and the row then says so in `model=` and `judge=`).
+(`--allow-same-family` overrides both, and the row then says so in `model=` and `judge=`). The judge's
+ids are those of the sessions that judged the arm, or of the calibration when the arm has no comment to judge.
 
 `--reviewer` is an alias of `--arm`. `--smoke` runs one PR once and records nothing. `--no-record`
 prints the row without appending it.
