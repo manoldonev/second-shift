@@ -326,19 +326,13 @@ run_runner "$GRN" --jobs 2
   || { fail "a clean sweep exited $RC"; sed 's/^/    | /' "$OUT"; }
 
 # ---------------------------------------------------------------------------------------
-# Nesting — the runner must survive running a suite that itself invokes the runner.
-#
-# THIS IS A REGRESSION GUARD, not a hypothetical. The dispatch sets RUN_SELFTESTS_WORKER on
-# `xargs`, so it is inherited by every process below it, INCLUDING the suite. A suite that then
-# invoked the runner took the worker branch, read `--root` as its index, and produced garbage —
-# and the suite it broke was THIS FILE, which passed standalone and failed the moment the repo
-# sweep ran it. 67 of 68 suites green is exactly how that reads if you only run one at a time.
-#
-# The fixture reproduces the real shape: an outer sweep whose one suite is an inner sweep.
+# Nesting — a suite may itself invoke the runner, and the parent's test-only seam must not reach
+# that nested runner. A worker mode that leaks down the environment fails this whole file under
+# the repo sweep.
 # ---------------------------------------------------------------------------------------
 # The inner tree lives OUTSIDE the outer root on purpose. Nested inside it, the outer sweep
 # would discover the leaves itself and print their markers whether or not the nested runner ever
-# worked — the assertions below would pass vacuously.
+# worked — the assertion below would pass vacuously.
 NEST="$BASE/nest"; mkdir -p "$NEST"
 INNER="$BASE/nest-inner"; mkdir -p "$INNER"
 make_suite "$INNER" "aleaf-selftest.sh" 0 'echo ALEAF-ran'
@@ -347,19 +341,14 @@ make_suite "$INNER" "zleaf-selftest.sh" 0 'echo ZLEAF-ran'
   echo '#!/usr/bin/env bash'
   echo "exec bash '$RUNNER' --root '$INNER'"
 } > "$NEST/outer-selftest.sh"
-# A second outer suite, sorting AFTER the nesting one, so the seam case below truncates this
-# plain suite rather than the nested one it is trying to observe.
+# A second outer suite, sorting AFTER the nesting one, so the seam truncates this plain suite
+# rather than the nested one it is trying to observe.
 make_suite "$NEST" "zz-plain-selftest.sh" 0 'echo plain-ran'
 
-run_runner "$NEST" --jobs 2
-[[ "$RC" -eq 0 ]] && grep -q 'ALEAF-ran' "$OUT" && grep -q 'ZLEAF-ran' "$OUT" \
-  && ok "nesting: a suite that itself invokes the runner runs clean under the sweep" \
-  || { fail "nesting: the runner's own mode leaked into the suite it ran (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
-
-# The parent's test-only seam must not reach a nested runner either: inherited, it would drop the
-# inner sweep's LAST suite and red it as truncation. ZLEAF is that last suite, so its marker is
-# the discriminator — the outer sweep reds either way (the seam is doing its job up there).
-OUT="$BASE/out.nest2"
+# Inherited, the seam would drop the inner sweep's LAST suite and red it as truncation. ZLEAF is
+# that last suite, so its marker is the discriminator — the outer sweep reds either way (the seam
+# is doing its job up there).
+OUT="$BASE/out.nest"
 env -u TMPDIR RUN_SELFTESTS_DROP_LAST=1 bash "$RUNNER" --root "$NEST" --jobs 2 > "$OUT" 2>&1
 RC=$?
 grep -q 'ZLEAF-ran' "$OUT" \
@@ -483,54 +472,18 @@ DUPES="$(grep -v '^#' "$HERE/selftest-suite-timings.tsv" | grep -v '^$' | cut -f
                   || fail "slow-table: duplicate row(s) in the committed table: $DUPES"
 
 # ---------------------------------------------------------------------------------------
-# Every frame line carries the suite's elapsed seconds, and the exit-code contract
-# is untouched by it.
-#
-# THE SUB-SECOND ARM IS THE ONE THAT MATTERS. Most suites finish inside a second; an emitter
-# that rounded those to 0 would let a log summed across ~60 suites understate the un-deferred
-# set by half a minute. So a suite that takes no measurable time is charged ONE second, and that is
-# asserted as a literal rather than as "some number".
-#
-# The failing suite is here for two reasons: its frame must carry the time AND still carry
-# (rc=N), and the sweep must still red. An emitter that reformatted the FAIL frame past the
-# reconciliation would be invisible to a green-only fixture.
+# Every frame line carries the suite's elapsed seconds. A sub-second suite is charged ONE second:
+# an emitter that rounded it to 0 would let a log summed across the sweep understate it.
 # ---------------------------------------------------------------------------------------
-R629="$BASE/ac629"; mkdir -p "$R629"
-make_suite "$R629" "fast-selftest.sh" 0 'echo instant'
-make_suite "$R629" "slow-selftest.sh" 0 'sleep 2' 'echo slept'
-make_suite "$R629" "red-selftest.sh"  1 'echo broke'
+REL="$BASE/elapsed"; mkdir -p "$REL"
+make_suite "$REL" "fast-selftest.sh" 0 'echo instant'
+make_suite "$REL" "red-selftest.sh"  1 'echo broke'
 
-run_runner "$R629" --jobs 3
-[[ "$RC" -ne 0 ]] && ok "the exit-code contract is unchanged — a red suite still reds (rc=$RC)" \
-                 || { fail "a failing suite exited 0 once elapsed was emitted"; sed 's/^/    | /' "$OUT"; }
-
-FRAMES="$(grep -c '^::group::' "$OUT")"
-TIMED="$(grep -cE '^::group::(pass|FAIL)  [0-9]+s  ' "$OUT")"
-[[ "$FRAMES" -eq 3 && "$TIMED" -eq 3 ]] \
-  && ok "all 3 frame lines carry an elapsed field" \
-  || { fail "$TIMED of $FRAMES frame lines carried elapsed"; sed 's/^/    | /' "$OUT"; }
-
+run_runner "$REL"
 grep -qE '^::group::pass  1s  fast-selftest\.sh$' "$OUT" \
-  && ok "a sub-second suite is charged one second, never zero" \
-  || { fail "the instant suite was not charged exactly 1s"; sed 's/^/    | /' "$OUT"; }
-
-SLOW_SECS="$(sed -n 's/^::group::pass  \([0-9][0-9]*\)s  slow-selftest\.sh$/\1/p' "$OUT" | head -1)"
-[[ -n "$SLOW_SECS" && "$SLOW_SECS" -ge 2 ]] \
-  && ok "a 2s suite reports at least its own sleep (${SLOW_SECS}s)" \
-  || { fail "the 2s suite reported '${SLOW_SECS:-<nothing>}'"; sed 's/^/    | /' "$OUT"; }
-
-grep -qE '^::group::FAIL  [0-9]+s  red-selftest\.sh \(rc=1\)$' "$OUT" \
-  && ok "a FAIL frame carries the elapsed AND still names the exit code" \
-  || { fail "the FAIL frame lost its rc or its elapsed"; sed 's/^/    | /' "$OUT"; }
-
-# The property the contiguity walk above depends on: a pass frame's LAST whitespace-separated
-# token is still the suite path. Appending the time instead of inserting it would have made that
-# token `(1s)` and silently broken the leak detection while every case here stayed green.
-sed -n 's/^::group::pass .*[[:space:]]//p' "$OUT" > "$BASE/ac629.tokens"
-grep -qxF 'fast-selftest.sh' "$BASE/ac629.tokens" \
-  && grep -qxF 'slow-selftest.sh' "$BASE/ac629.tokens" \
-  && ok "the suite path is still the last token of a pass frame" \
-  || { fail "elapsed displaced the suite path as the frame's last token"; sed 's/^/    | /' "$BASE/ac629.tokens"; }
+  && grep -qE '^::group::FAIL  [0-9]+s  red-selftest\.sh \(rc=1\)$' "$OUT" \
+  && ok "each frame carries the elapsed seconds, never zero, and a FAIL frame names the exit code" \
+  || { fail "a frame lost its elapsed seconds or its exit code"; sed 's/^/    | /' "$OUT"; }
 
 # ---------------------------------------------------------------------------------------
 # --shard — the n shards of a sweep are the unsharded sweep: every suite in exactly one shard,

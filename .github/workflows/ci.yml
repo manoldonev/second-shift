@@ -37,10 +37,9 @@ jobs:
         run: find . -name '*.json' -type f -print0 | xargs -0 -n1 jq empty
 
       # GitHub renders .github/ISSUE_TEMPLATE/*.yml against its own issue-forms/issue-config
-      # JSON Schemas at PR-merge time — tests/issue-forms-selftest.sh proves well-formedness
-      # plus a hand-written required-field table, but neither catches an illegal `type:`, a
-      # misplaced key, a bad `render:` language, or a malformed `id`; those only ever surfaced
-      # after merge. check-jsonschema ships both schemas as builtin ids, pinned via
+      # JSON Schemas at PR-merge time. This step is the only one that catches YAML that does
+      # not parse, an illegal `type:`, a misplaced key, a bad `render:` language, or a malformed
+      # `id` before the merge. check-jsonschema ships both schemas as builtin ids, pinned via
       # pipx (preinstalled on the runner image) rather than `pip install --user` — PEP 668
       # marks ubuntu-24.04's system Python externally-managed. Same posture as the pinned
       # actionlint image below: pinned, no curl|bash.

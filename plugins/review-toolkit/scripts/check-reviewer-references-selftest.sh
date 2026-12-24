@@ -6,48 +6,6 @@
 # SECOND_SHIFT_CONFIG) pointing at static fixtures under scripts/fixtures/ (plus a
 # mktemp'd empty consumer for the config-absent case). No git repo is required.
 #
-# Cases (failure-class → fixture):
-#   all-green            plugin + consumer-green (reviewers.add resolves)        -> exit 0
-#   config-absent        plugin + empty mktemp consumer, no config              -> exit 0
-#   (a) DANGLING         plugin-dangling (registry entry, no agent file)        -> exit 1
-#   (b) ORPHAN           plugin + consumer-orphan (reviewer file, not in config)-> exit 1
-#   (c) REMOVE-UNKNOWN   plugin + consumer-remove-unknown (removes a non-plugin)-> exit 1
-#   (d) SHADOW           plugin + consumer-shadow (shadows plugin agent name)   -> exit 1
-#   add+override         plugin + consumer-add-override (add + modelOverride)   -> exit 0
-#   design-present       plugin-design + design-toolkit sibling root supplied   -> exit 0, no notice
-#   design-absent        plugin-design + design-toolkit root unresolvable       -> exit 0 + notice
-#   design-absent-scope  plugin-dangling + design-toolkit root unresolvable     -> exit 1
-#   design-cache-layout  plugin-design + versioned cache siblings, NO override  -> exit 0, no notice
-#   design-shadow        REAL plugin + consumer copy of a design-toolkit name   -> exit 1
-#   real-panel-design-absent  REAL plugin + design-toolkit root unresolvable    -> exit 0 + notice naming BOTH
-#   (e) QUALIFY          bare plugin-backed panel entry                         -> exit 1
-#                        prefix naming the wrong plugin                         -> exit 1
-#                        prefixed reviewers.add name                            -> exit 1
-#                        plugin root with no readable manifest                  -> exit 0 + notice
-#                        REAL panel de-qualified                                -> exit 1
-#
-# The design-* cases are what make the THREE-root contract falsifiable, and they only
-# work as a pair-plus-scope: design-present asserts the sibling root RESOLVED (exit 0
-# AND no exemption notice) rather than merely being exempted; design-absent asserts the
-# exemption fired (notice, no DANGLING); design-absent-scope asserts the exemption is
-# scoped to the declared design-toolkit names — an unrelated dangling entry still denies
-# while design-toolkit is absent, so "exempt everything when the root is empty" fails.
-#
-# Three of the cases above exist because a fixture is not the shipped artifact:
-#   - design-cache-layout drives the versioned-sibling GLOB, which every override-passing
-#     case short-circuits past. Its sibling check-model-tiers-selftest.sh:311-326 records
-#     why: the equivalent resolver shipped at 0.1.0 handling only the marketplace-repo
-#     path and UNLOCATABLE-denied every consumer commit.
-#   - real-panel-design-absent occupies the one cell the fixtures cannot reach —
-#     (REAL shipped panel × design-toolkit absent). The fixture panel names one of the two
-#     declared names and the one real-panel case runs with design-toolkit PRESENT, so
-#     without this the exemption set's second entry is unguarded: dropping it left the
-#     suite green while the shipped panel exited 1 from a PreToolUse `git commit` deny.
-#   - design-shadow keeps the drift tripwire (failure class d) alive for the two names the
-#     panel now registers: they resolve DANGLING through the consumer-root clause and are
-#     in $effective (so no ORPHAN), which is precisely how registering them could retire
-#     the tripwire silently.
-#
 # Convention mirrors check-model-tiers-selftest.sh: ok()/fail() counters, temp dirs
 # cleaned via trap. Bash 3.2 compatible (macOS).
 

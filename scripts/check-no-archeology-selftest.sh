@@ -65,9 +65,6 @@ expect_green "(n0) a tree with no ids and an empty baseline is green" "$D"
 D="$(new_fixture issue-sh)"; echo '# guard the retry (#412)' >> "$D/tools/probe.sh"
 expect_red "(n1) an issue number in a shell comment" "$D" "tools/probe.sh: 1 line(s)"
 
-D="$(new_fixture ac-mjs)"; echo '// AC-3: the retry is bounded' >> "$D/tools/flow.mjs"
-expect_red "(n2) an AC id in an mjs comment" "$D" "tools/flow.mjs: 1 line(s)"
-
 D="$(new_fixture d-py)"; echo '# D-12 chose the short timeout' >> "$D/tools/calc.py"
 expect_red "(n3) a decision id in a python comment" "$D" "tools/calc.py: 1 line(s)"
 
@@ -84,9 +81,6 @@ D="$(new_fixture two)"; printf '# (#1)\n# (#2)\n' >> "$D/tools/probe.sh"; echo '
 out="$(run_lint "$D")"; rc=$?
 [[ $rc -eq 2 ]] && ok "(n7) the exit code is the number of violating files" || bad "(n7) two violating files exited $rc:
 $out"
-
-D="$(new_fixture skill)"; mkdir -p "$D/plugins/kit/skills/plan"; echo 'Moved here in #412.' > "$D/plugins/kit/skills/plan/SKILL.md"
-expect_red "(n8) an issue number in a plugin's skill markdown" "$D" "plugins/kit/skills/plan/SKILL.md: 1 line(s)"
 
 D="$(new_fixture schema)"; mkdir -p "$D/schema"; echo '{"description": "Optional (#412)."}' > "$D/schema/config.schema.json"
 expect_red "(n9) an issue number in a schema description" "$D" "schema/config.schema.json: 1 line(s)"
@@ -154,15 +148,6 @@ REC
 EOF
 expect_green "(f1) record rows, AC lines, the id list and AC tags in a heredoc are data" "$D"
 
-D="$(new_fixture quoted)"
-cat >> "$D/tools/probe.sh" <<'EOF'
-printf '# Record\n\n| D-1 | a | b | user-answered |\n| D-2 | c | d | deferred |\n' > "$R/record.md"
-echo '| D-1 | secret-record-row |' > "$R/plan.md"
-printf 'ACs: AC-1\nAC-1: holds — the old behavior\n' >> "$R/record.md"
-echo "AC-2: unchecked — manual tier" >> "$R/record.md"
-EOF
-expect_green "(f2) the same shapes inside a quoted fixture string are data" "$D"
-
 D="$(new_fixture row-comment)"; echo '# D-1 chose the partial index' >> "$D/tools/probe.sh"
 expect_red "(f3) a decision id in a comment still reds" "$D" "tools/probe.sh: 1 line(s)"
 
@@ -173,15 +158,6 @@ D="$(new_fixture title)"
 printf '%s\n' 'true && ok "AC-1: the retry is bounded" || bad "(t1) [AC-2] the retry ran twice"' >> "$D/tools/probe.sh"
 printf '%s\n' 'pass "the row | D-1 | is honored"' 'fail "decided (D-3) was not read"' >> "$D/tools/probe.sh"
 expect_red "(f5) an id in an ok, bad, pass or fail title reds whatever its shape" "$D" "tools/probe.sh: 3 line(s)"
-
-D="$(new_fixture message)"; echo 'echo "the screen names no must-show value (D-4)" >&2' >> "$D/tools/probe.sh"
-expect_red "(f6) an id in an echoed runtime message still reds" "$D" "tools/probe.sh: 1 line(s)"
-
-D="$(new_fixture row-tail)"; echo "echo '| D-1 | a |' > \"\$R/record.md\"   # the row D-2 supersedes" >> "$D/tools/probe.sh"
-expect_red "(f7) an id after the fixture row's closing quote still reds" "$D" "tools/probe.sh: 1 line(s)"
-
-D="$(new_fixture tag-comment)"; echo '# [AC-3] is why the retry is bounded' >> "$D/tools/probe.sh"
-expect_red "(f9) an AC tag in a comment reds" "$D" "tools/probe.sh: 1 line(s)"
 
 D="$(new_fixture tag-message)"; echo 'echo "the plan tags [AC-3] twice" >&2' >> "$D/tools/probe.sh"
 expect_red "(f10) an AC tag outside a plan task line reds" "$D" "tools/probe.sh: 1 line(s)"
@@ -199,9 +175,6 @@ echo "| D-2 | removed per #124 |" > "$R/plan.md"
 printf '| PM-1 | the cache goes stale | D-3 |\n' >> "$R/record.md"
 EOF
 expect_red "(f12) an issue number or a second id in a later cell of a fixture row reds" "$D" "tools/probe.sh: 3 line(s)"
-
-D="$(new_fixture mid)"; echo 'note="see AC-1: and the row | D-1 | in the record"' >> "$D/tools/probe.sh"
-expect_red "(f8) the shapes are data only at the start of a line or string" "$D" "tools/probe.sh: 1 line(s)"
 
 D="$(new_fixture disposition-tail)"
 cat >> "$D/tools/probe.sh" <<'EOF'

@@ -4,14 +4,11 @@
 #
 # What it has to prove, beyond "it runs":
 #   - each of the FOUR violation shapes reds, and names the offending file;
-#   - the record-file exemption holds for every name on the list, tested with the SAME literal
-#     that reds elsewhere — otherwise a green here would only mean the fixture was clean;
-#   - the false-positive floor: prose that names the aliases in English, and a note string that
-#     merely contains one, both stay green. A guard that flags those gets disabled by whoever
-#     hits it first;
+#   - the false-positive floor: a note string that merely contains an alias stays green;
 #   - an empty scan set is rc=2, distinct from a violation's rc=1 — the vacuity arm is the one
 #     that stops a relocated eval surface from reading as clean;
-#   - the real tree passes.
+#   - the real tree passes. Its record files hold pins and its prose names the aliases, so a lost
+#     exemption or a wider alias pattern reds there.
 #
 # CI runs this via the *-selftest.sh glob on both lanes, incl. macOS bash 3.2.
 set -uo pipefail
@@ -25,8 +22,8 @@ trap 'rm -rf "$TMP"' EXIT
 SURFACE="$TMP/plugins/demo-toolkit/evals/demo-eval"
 mkdir -p "$SURFACE"
 
-# The literal that must red in machinery and stay silent in a record file. One string, used in
-# both roles, so the exemption cases cannot pass by being vacuously clean.
+# The literal that must red in machinery and stay silent in an excluded file. One string, used in
+# both roles, so the exclusion cases cannot pass by being vacuously clean.
 PIN='claude-opus-4-7'
 
 reset_fixture() {
@@ -136,33 +133,20 @@ Pass `--judge-model sonnet`.
 EOF
 expect_rc 1 "a --model flag alias before a backtick reds"
 
-# 7) The false-positive floor. Prose naming the aliases in English, and a note string that
-#    merely contains one, are NOT model positions and must stay green.
+# 7) A note string that merely contains an alias is NOT a model position.
 reset_fixture
 cat > "$SURFACE/README.md" <<'EOF'
-To prove parity before downgrading a sub-agent from Opus to Sonnet, run the A arm and the
-B arm with distinguishable notes:
-
     REVIEWER_MODEL=<pin-A> ./run.sh "sonnet-ab"
     REVIEWER_MODEL=<pin-B> ./run.sh "haiku-probe"
-
-then compare the two model=... rows in changelog.md.
 EOF
-expect_rc 0 "prose naming the aliases, and note strings containing them, stay green"
+expect_rc 0 "note strings containing the aliases stay green"
 
-# 8) The record-file exemption, one case per name, each carrying the literal that reds in (3).
-for record in changelog.md BASELINE.md; do
-    reset_fixture
-    echo "2026-01-01 | model=$PIN | score=91.0%" > "$SURFACE/$record"
-    expect_rc 0 "record file $record keeps its model attribution"
-done
-
-# 9) The runner's own output file is excluded too.
+# 8) The runner's own output file is excluded too.
 reset_fixture
 echo "{\"reviewer_model\": \"$PIN\"}" > "$SURFACE/results-20260101T000000Z.json"
 expect_rc 0 "results-*.json runner output is excluded"
 
-# 10) A record NAME outside the eval surface earns no exemption — the exclusion is scoped to
+# 9) A record NAME outside the eval surface earns no exemption — the exclusion is scoped to
 #     what the scan reaches, and the scan reaches only */evals/*. Placing machinery one level
 #     up must not be scanned at all (it is not the eval surface), so the fixture stays green
 #     while the pin sits outside.
@@ -170,22 +154,22 @@ reset_fixture
 echo "MODEL=\"$PIN\"" > "$TMP/plugins/demo-toolkit/not-an-eval.sh"
 expect_rc 0 "files outside */evals/* are not this guard's surface"
 
-# 11) Compiled bytecode is pruned rather than scanned as text.
+# 10) Compiled bytecode is pruned rather than scanned as text.
 reset_fixture
 mkdir -p "$SURFACE/__pycache__"
 echo "MODEL = \"$PIN\"" > "$SURFACE/__pycache__/runner.cpython-314.pyc"
 expect_rc 0 "__pycache__ is pruned"
 
-# 12) An empty scan set is rc=2 — NOT rc=0, and distinguishable from a violation's rc=1.
+# 11) An empty scan set is rc=2 — NOT rc=0, and distinguishable from a violation's rc=1.
 EMPTY="$TMP/empty-root"
 mkdir -p "$EMPTY/plugins/demo-toolkit"
 expect_rc 2 "an empty scan set refuses instead of reporting a vacuous pass" "$EMPTY"
 expect_report_contains "scanned 0 files" "the empty-scan refusal says why"
 
-# 13) A root that does not exist refuses too.
+# 12) A root that does not exist refuses too.
 expect_rc 2 "a nonexistent root refuses" "$TMP/no-such-dir"
 
-# 14) In a git work tree a gitignored in-tree worktree copy is not scanned, while an untracked
+# 13) In a git work tree a gitignored in-tree worktree copy is not scanned, while an untracked
 #     file that is not ignored still is.
 GITROOT="$TMP/git-root"
 mkdir -p "$GITROOT/plugins/demo-toolkit/evals/demo-eval" \

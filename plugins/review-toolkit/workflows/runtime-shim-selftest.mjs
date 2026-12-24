@@ -2,49 +2,12 @@
 // runtime-shim-selftest.mjs — execute WHOLE production Workflow `.mjs` bodies the way
 // the Workflow runtime does, and assert their real dispatch ladders behaviorally.
 //
-// WHY THIS EXISTS
-// ---------------
-// The suites this file replaces (the since-retired design-sync-selftest.mjs Cases A-F,
-// null-reviewer-selftest.mjs Cases A-E/G) were MIRROR HARNESSES: they re-implemented production's
-// dispatch logic inside the selftest and then tested the copy. That technique is
-// structurally incapable of failing on a production edit, and it rotted exactly as
-// you would predict — both suites still modelled the old StructuredOutput-retry
-// transport long after production moved to the text-contract + emitter ladder, and
-// stayed green the whole time. The same pathology, inside the tests built to prevent it.
+// Does not prove anything about the Workflow runtime itself (concurrency caps, real
+// model dispatch, journal semantics). Those are out of reach of a model-free CI.
 //
-// The blocker was believed to be structural: Workflow bodies carry a top-level `return`
-// and reference runtime-injected globals, so `node file.mjs` and even `node --check`
-// both fail. That made grep-on-source look like the only available technique.
-//
-// It is not. Strip the `export const meta = {…}` block and wrap the remainder in an
-// async arrow taking the injected globals as parameters, and the body is ordinary
-// executable JavaScript:
-//
-//     (async (agent, parallel, pipeline, args, log, phase, budget, workflow) => { …body… })
-//
-// The top-level `return` becomes a legal return from that arrow. Every global the body
-// touches arrives as a parameter we control. So we can drive PRODUCTION code with canned
-// agent outputs and assert on what it actually returns — no copies, no mirrors.
-//
-// WHAT THIS DOES AND DOES NOT PROVE
-// ---------------------------------
-// Proves: the real dispatch ladders in code-review.mjs and intake-review.mjs behave as
-// specified under success, contract-miss-then-retry, emitter fallback, turn-cap death,
-// hard-throw, and budget-exhaustion — because THIS FILE EXECUTES THOSE FILES.
-// Does not prove: anything about the Workflow runtime itself (concurrency caps, real
-// model dispatch, journal semantics). Those remain out of reach of a model-free CI.
-//
-// The meta-strip is a balanced-brace scan, not a parser. That is sound here because
-// Case R below lints every sibling workflow for meta-literal purity (no template
-// interpolation, no computed values), so a brace inside a string in the meta block
-// cannot ship. (The lint lived in design-sync-selftest.mjs Case I until it retired
-// with its engine; it moved here because this file is what its soundness
-// underwrites.)
-//
-// The shim mechanics themselves (stripMeta / makeRunner / the injected fakes) live in
-// `runtime-shim-lib.mjs` — a non-glob sibling, so CI never executes it directly — because
-// production workflows are driven through the same wrapper.
-// Two consumers, one definition; see that file's header.
+// The shim lives in `runtime-shim-lib.mjs`. Its meta-strip is a balanced-brace scan, not a
+// parser. That is sound because Case R below lints every sibling workflow for meta-literal
+// purity, so a brace inside a string in the meta block cannot ship.
 //
 // Exit code = number of failed checks (repo selftest convention).
 
@@ -94,9 +57,6 @@ const findingsBlock = (verdict = 'approve') =>
 
 const runCodeReview = (behaviors, argsOverride = {}) => {
   const f = makeFakeAgent(behaviors)
-  // log lines are captured rather than dropped: Case Q asserts that a name substitution
-  // announces itself, and a silent normalization is the same invisibility class as the
-  // bug it fixes.
   const logs = []
   const args = {
     worktree: '/tmp/wt',
@@ -219,8 +179,8 @@ const ESCALATED_MARK = 'YOUR PREVIOUS ATTEMPT AT THIS EXACT REVIEW DIED HAVING W
 }
 
 {
-  // Text produced, but never a sentinel -> dark with the OTHER error string. The two
-  // causes must stay distinguishable; conflating them cost real triage time.
+  // Text produced, but never a sentinel -> dark with the OTHER error string: the two causes
+  // must stay distinguishable.
   const { result } = await runCodeReview(['prose only', 'prose only again'])
   ok('B5 sentinel-less text is dark via the text-contract string', String(result.reviewers[0].error).startsWith('text-contract:'))
   ok('B5 sentinel-less text still carries the twice-dead markers', result.reviewers[0].retried === true)
@@ -228,8 +188,7 @@ const ESCALATED_MARK = 'YOUR PREVIOUS ATTEMPT AT THIS EXACT REVIEW DIED HAVING W
 
 {
   // A hard dispatch throw on the FIRST attempt returns immediately — production does
-  // NOT retry a transport/permission/budget throw, only a text-contract miss. (This
-  // assertion was written backwards first; executing production corrected it.)
+  // NOT retry a transport/permission/budget throw, only a text-contract miss.
   const { result, calls } = await runCodeReview([{ throw: 'boom' }])
   eq('B6 a first-attempt throw is NOT retried', calls.length, 1)
   eq('B6 a thrown dispatch yields a null result', result.reviewers[0].result, null)
@@ -365,36 +324,14 @@ const dispatchedConfig = (() => {
 }
 
 // ---------------------------------------------------------------------------
-// Case M — intake-review.mjs's per-agent wall-clock ceiling.
+// Case T — the tier seam: a dispatch table names an abstract tier, and a config-resolved map
+// turns it into a vendor token (override > table, then map).
 //
-// A leg that never emits must be declared dark by the CEILING'S TIMER, not by
-// exhausting its turn cap. The fake agent behavior below is a function returning a
-// promise that never resolves — the turn-cap-exhaustion path (Case B4's analogue: two
-// '' attempts, calls.length === 2) cannot even be reached, since dispatchIntake's
-// `await agent(...)` never returns and the retry loop never gets a second iteration.
-// The ONLY way this test terminates is the ceiling's setTimeout firing, which is
-// patched to fire on the next tick so the assertion runs in milliseconds instead of the
-// real REVIEWER_CEILING_MS (15 minutes). Patching global setTimeout is safe here: `new
-// Function` bodies resolve free variables against the global scope at CALL time (they do
-// not close over this file's lexical scope), and clearTimeout still works normally on the
-// real timer id the patched setTimeout returns.
-
-// ---------------------------------------------------------------------------
-// Case T — the tier seam. Dispatch tables now name an abstract tier, and a
-// config-resolved map turns it into a vendor token. Every assertion here runs the REAL
-// code-review.mjs body through the shim, because this is a resolution ORDER contract
-// (override > table, then map) and the order is invisible to any static read.
-//
-// T1/T2 are the pair that makes this a killer, in the same shape as H2/H3: T1 alone
-// stays green if the tierMap read is dropped entirely, since the shipped default and
-// today's hardcoded token are the same string BY DESIGN — that is the backward-compat
-// requirement. T2 retargets the tier so the two diverge, and only a live map read
-// survives it. T5/T6 are the same pair for the site this ticket brings into the
-// governed set: its model was a hardcoded literal no consumer could reach.
+// T1 alone stays green if the tierMap read is dropped, since the shipped default is the same
+// token. T2 retargets the tier, and only a live map read survives it.
 // ---------------------------------------------------------------------------
 console.log('── Case T: tier resolution through reviewers.tierMap')
 {
-  // T1 — no tierMap: the tier resolves to exactly the model dispatched before the seam.
   const { calls } = await runCodeReview([findingsBlock()], {
     reviewers: ['review-toolkit:complexity-reviewer'],
     config: { reviewers: {} },
@@ -402,7 +339,6 @@ console.log('── Case T: tier resolution through reviewers.tierMap')
   eq('T1 default tierMap resolves code -> sonnet (unchanged for existing consumers)', calls[0]?.opts?.model, 'sonnet')
 }
 {
-  // T2 — a consumer tierMap value REACHES the dispatch. Red if the map is never read.
   const { calls } = await runCodeReview([findingsBlock()], {
     reviewers: ['review-toolkit:complexity-reviewer'],
     config: { reviewers: { tierMap: { code: 'haiku' } } },
@@ -410,7 +346,6 @@ console.log('── Case T: tier resolution through reviewers.tierMap')
   eq('T2 a custom tierMap value reaches the dispatched model', calls[0]?.opts?.model, 'haiku')
 }
 {
-  // T3 — precedence: modelOverrides still beats the tierMap for that agent.
   const { calls } = await runCodeReview([findingsBlock()], {
     reviewers: ['review-toolkit:complexity-reviewer'],
     config: { reviewers: { tierMap: { code: 'haiku' }, modelOverrides: { 'complexity-reviewer': 'opus' } } },
@@ -436,7 +371,6 @@ console.log('── Case T: tier resolution through reviewers.tierMap')
   eq('T5 an override naming a tier resolves through the map', calls[0]?.opts?.model, 'opus')
 }
 {
-  // T6 — the structured-emitter leg, which carried a hardcoded 'haiku' before the tier seam.
   const bad = 'REVIEW_RESULT\n```json\n{not valid json,,,}\n```'
   const emitterObject = { verdict: 'approve', findings: [] }
   const { calls } = await runCodeReview([bad, bad, emitterObject], {
@@ -446,8 +380,6 @@ console.log('── Case T: tier resolution through reviewers.tierMap')
   eq('T6 the emit leg still defaults to haiku', calls[2]?.opts?.model, 'haiku')
 }
 {
-  // T7 — and it now HONORS an override, which is the bypass this ticket closes. Red
-  // against the pre-seam body, whose literal ignored config entirely.
   const bad = 'REVIEW_RESULT\n```json\n{not valid json,,,}\n```'
   const emitterObject = { verdict: 'approve', findings: [] }
   const { calls } = await runCodeReview([bad, bad, emitterObject], {
@@ -457,8 +389,7 @@ console.log('── Case T: tier resolution through reviewers.tierMap')
   eq('T7 the emit leg honors a modelOverrides entry', calls[2]?.opts?.model, 'opus')
 }
 {
-  // T8 — and follows a retargeted `emit` tier too, so a vendor without a haiku-class
-  // model can move the sink without naming the agent.
+  // A vendor without a haiku-class model can move the sink without naming the agent.
   const bad = 'REVIEW_RESULT\n```json\n{not valid json,,,}\n```'
   const emitterObject = { verdict: 'approve', findings: [] }
   const { calls } = await runCodeReview([bad, bad, emitterObject], {
@@ -468,6 +399,11 @@ console.log('── Case T: tier resolution through reviewers.tierMap')
   eq('T8 the emit leg follows a retargeted emit tier', calls[2]?.opts?.model, 'sonnet')
 }
 
+// ---------------------------------------------------------------------------
+// Case M — intake-review.mjs's per-agent wall-clock ceiling. The hung leg's promise never
+// resolves, so only the ceiling's setTimeout ends the test. It is patched to fire on the next
+// tick, not after 15 minutes: `new Function` bodies resolve globals at CALL time, and
+// clearTimeout still works on the real timer id the patch returns.
 // ---------------------------------------------------------------------------
 console.log('── Case M: intake-review.mjs per-agent wall-clock ceiling')
 
@@ -517,8 +453,7 @@ const runIntake = (behaviors, argsOverride = {}) => {
   }
 }
 {
-  // M6: sanity — a normal, microtask-fast fan-out is not falsely marked dark. Runs under
-  // the REAL (unpatched) 15-minute ceiling; a normal resolution always wins that race.
+  // Runs under the REAL (unpatched) 15-minute ceiling; a normal resolution always wins that race.
   const { result } = await runIntake([specBlock('implementable'), explorerBlock()])
   ok(
     'M6 a normal fan-out completes via the real dispatch, unaffected by the ceiling',
@@ -527,13 +462,8 @@ const runIntake = (behaviors, argsOverride = {}) => {
 }
 
 // ---------------------------------------------------------------------------
-// Case N — intake-review.mjs's referencedDocs content injection.
-//
-// `referencedDocs[].content` (documented in the args header, line 113)
-// used to reach neither dispatch prompt — only `.path` did, via `docsNote`'s "already
-// read — do not re-fetch" claim. That told sub-agents not to read files they were
-// never given. This case pins that the content now rides in BOTH prompts, and that an
-// empty `referencedDocs` (the old default, every existing call site) is unaffected.
+// Case N — intake-review.mjs's referencedDocs content injection. The prompt tells the agents
+// not to re-fetch these docs, so the content must ride in BOTH prompts.
 // ---------------------------------------------------------------------------
 console.log('── Case N: intake-review.mjs referencedDocs content injection')
 
@@ -548,42 +478,20 @@ console.log('── Case N: intake-review.mjs referencedDocs content injection')
 }
 
 {
-  // N4: the default (no referencedDocs passed) must carry no doc note/block at all —
-  // proves the fix is additive and does not alter the old no-docs prompt shape.
   const { calls } = await runIntake([specBlock('implementable'), explorerBlock()])
   const noNote = calls.every((c) => !/Referenced docs|REFERENCED DOC/.test(c.prompt))
   ok('N4 an empty referencedDocs emits no docs note or block on either prompt', noNote)
 }
 
 // ---------------------------------------------------------------------------
-// Case TI — the tier seam on the OTHER ladder.
-//
-// Case T proves the contract against code-review.mjs. intake-review.mjs carries a
-// byte-identical `tierMap` merge and `modelFor`, and that identity is exactly why it went
-// uncovered: the code is the same code, so the ladder reads as already-tested. It is not —
-// `modelFor` is a separate closure over a separate `config` destructure in a separate file,
-// and nothing outside this block executes it.
-//
-// Measured at the round-1 head, in an isolated worktree, before these cases existed:
-//   - drop the consumer tierMap read here (`{ ...DEFAULT_TIER_MAP }`)   -> suite 76/76 GREEN
-//   - drop the resolution entirely (`modelFor` returns `declared`, so the
-//     fan-out dispatches the literal string 'reasoning' as a model)     -> suite 76/76 GREEN
-//   - the SAME first mutation on code-review.mjs                        -> suite 74/2 RED
-// The third line is the control: the technique kills where coverage exists and does not kill
-// where it does not, which is what makes the first two a gap rather than a mutation that
-// silently no-op'd.
-//
-// TI1/TI2 are the T1/T2 pair for this ladder, and the pairing carries the same reason: TI1
-// alone survives BOTH mutations above, because the shipped default and the pre-seam hardcoded
-// token are the same string by design. Only a retarget separates a live map read from a dead
-// one, so a default-only case here would be vacuous coverage.
+// Case TI — the tier seam on the OTHER ladder. intake-review.mjs carries its own copy of the
+// `tierMap` merge and `modelFor`, which Case T does not execute.
 //
 // `args.agents` selects a single descriptor, which is what makes `calls[i]` positional here
 // the way `args.reviewers` does in Case T.
 // ---------------------------------------------------------------------------
 console.log('── Case TI: tier resolution on the intake ladder')
 {
-  // TI1 — no tierMap: `reasoning` resolves to exactly what spec-reviewer dispatched before.
   const { calls } = await runIntake([specBlock()], {
     agents: ['review-toolkit:spec-reviewer'],
     config: { reviewers: {} },
@@ -591,7 +499,6 @@ console.log('── Case TI: tier resolution on the intake ladder')
   eq('TI1 default tierMap resolves reasoning -> opus (unchanged for existing consumers)', calls[0]?.opts?.model, 'opus')
 }
 {
-  // TI2 — a consumer tierMap value REACHES the intake dispatch. Red if the map is never read.
   const { calls } = await runIntake([specBlock()], {
     agents: ['review-toolkit:spec-reviewer'],
     config: { reviewers: { tierMap: { reasoning: 'haiku' } } },
@@ -599,7 +506,6 @@ console.log('── Case TI: tier resolution on the intake ladder')
   eq('TI2 a custom tierMap value reaches the intake dispatch', calls[0]?.opts?.model, 'haiku')
 }
 {
-  // TI3 — precedence: modelOverrides still beats the tierMap on this ladder too.
   const { calls } = await runIntake([specBlock()], {
     agents: ['review-toolkit:spec-reviewer'],
     config: { reviewers: { tierMap: { reasoning: 'haiku' }, modelOverrides: { 'spec-reviewer': 'sonnet' } } },
@@ -625,8 +531,7 @@ console.log('── Case TI: tier resolution on the intake ladder')
   eq('TI5 an intake override naming a tier resolves through the map', calls[0]?.opts?.model, 'haiku')
 }
 {
-  // TI6 — intake's emit leg, which carried the same hardcoded 'haiku' before the tier seam. Two
-  // sentinel-bearing but unparseable attempts drive the ladder into emitStructured.
+  // Two sentinel-bearing but unparseable attempts drive the ladder into emitStructured.
   const bad = 'REVIEW_RESULT\n```json\n{not valid json,,,}\n```'
   const emitted = { verdict: 'implementable', findings: [] }
   const { calls } = await runIntake([bad, bad, emitted], {
@@ -636,7 +541,6 @@ console.log('── Case TI: tier resolution on the intake ladder')
   eq('TI6 the intake emit leg still defaults to haiku', calls[2]?.opts?.model, 'haiku')
 }
 {
-  // TI7 — and honors an override, the bypass this ticket closes on BOTH engines.
   const bad = 'REVIEW_RESULT\n```json\n{not valid json,,,}\n```'
   const emitted = { verdict: 'implementable', findings: [] }
   const { calls } = await runIntake([bad, bad, emitted], {
@@ -646,7 +550,6 @@ console.log('── Case TI: tier resolution on the intake ladder')
   eq('TI7 the intake emit leg honors a modelOverrides entry', calls[2]?.opts?.model, 'opus')
 }
 {
-  // TI8 — and follows a retargeted `emit` tier.
   const bad = 'REVIEW_RESULT\n```json\n{not valid json,,,}\n```'
   const emitted = { verdict: 'implementable', findings: [] }
   const { calls } = await runIntake([bad, bad, emitted], {
@@ -657,19 +560,11 @@ console.log('── Case TI: tier resolution on the intake ladder')
 }
 
 // ---------------------------------------------------------------------------
-// Case Q — code-review.mjs bare-name normalization.
+// Case Q — code-review.mjs bare-name normalization. agent() rejects a bare plugin name, and
+// those deaths read as a dark panel, so a stale caller must degrade to WORKING.
 //
-// The bug: review-lead's panel named plugin reviewers BARE, code-review.mjs passed
-// agentType to agent() verbatim, and every dispatch died with `agent type not found`.
-// Those deaths return in the died-after-retry shape, so synthesis rendered a fully dark
-// panel — a coverage-gap note and a "Ready to merge?" verdict over ZERO reviewers. The
-// normalization is the defensive half (the lint is the preventive half): a stale caller
-// must degrade to WORKING, not to a silent zero-coverage review.
-//
-// Three properties, and the third is the one that is easy to get wrong: the DISPATCHED
-// name is qualified, the MODEL follows the qualified key, and the RETURNED agentType is
-// the caller's own spelling — because review-lead Step 4b enumerates budget-skipped
-// darkness by comparing the returned set against the set it passed as args.reviewers.
+// The RETURNED agentType is the caller's own spelling, because review-lead Step 4b compares the
+// returned set against the set it passed as args.reviewers.
 // ---------------------------------------------------------------------------
 console.log('── Case Q: code-review.mjs bare-name normalization')
 {
@@ -694,8 +589,8 @@ console.log('── Case Q: code-review.mjs bare-name normalization')
 }
 {
   // A repo-local `reviewers.add` name matches no table key, so it stays bare end to end
-  // and takes the 'sonnet' default — exactly today's behavior. If normalization ever
-  // guessed a prefix here it would break every consumer's domain reviewer.
+  // and takes the 'sonnet' default. A guessed prefix here would break every consumer's domain
+  // reviewer.
   const { result, calls, logs } = await runCodeReview([findingsBlock('approve')], {
     reviewers: ['orders-reviewer'],
   })
@@ -705,9 +600,6 @@ console.log('── Case Q: code-review.mjs bare-name normalization')
   ok('Q3 nothing is logged for a name that matched no table key', !logs.some((l) => /normalized/.test(l)))
 }
 {
-  // The dark path returns the caller's spelling too. This is the assertion that would
-  // have caught a "fix" that normalized the returned name as well: the review still goes
-  // dark here, and Step 4b must still be able to match it against args.reviewers.
   const { result, calls } = await runCodeReview(['', ''], { reviewers: ['security-reviewer'] })
   eq('Q4 a normalized dispatch that dies twice is dispatched qualified', calls[0].opts.agentType, 'review-toolkit:security-reviewer')
   eq('Q4 but its dark marker still names the caller-passed spelling', result.reviewers[0].agentType, 'security-reviewer')
@@ -715,16 +607,10 @@ console.log('── Case Q: code-review.mjs bare-name normalization')
 }
 
 // ---------------------------------------------------------------------------
-// Case R — Workflow meta literal-purity across every sibling workflows/*.mjs.
-// Relocated verbatim-in-substance from the retired design-sync-selftest.mjs Case I:
-// the Workflow runtime requires `export const meta = {...}` to be a PURE
-// LITERAL — a BinaryExpression (string concatenation), template literal, call,
-// spread, or identifier value makes the runtime reject the whole script at dispatch
-// ("non-literal node type in meta"). v2.0.0 shipped a workflow with a concatenated
-// meta.description and the defect surfaced only at the first real dispatch (a canary
-// run). This case is the offline guard, and it is load-bearing for THIS file too:
-// stripMeta's balanced-brace scan is sound only while meta blocks are pure literals,
-// so it lives beside the consumer of the invariant.
+// Case R — Workflow meta literal-purity across every sibling workflows/*.mjs. The Workflow
+// runtime requires `export const meta = {...}` to be a PURE LITERAL — a BinaryExpression
+// (string concatenation), template literal, call, spread, or identifier value makes it reject
+// the whole script at dispatch ("non-literal node type in meta"), which nothing else in CI sees.
 //
 // The scanned set is a LIST of workflow directories. A workflow outside it is both
 // unlinted AND unsafe to drive through the shim, so the discovery assertion below
