@@ -5,7 +5,6 @@ tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
 maxTurns: 36
-permissionMode: bypassPermissions
 ---
 
 <!-- baseline-non-adoption: intake-lens returns evidence items for an intake interview, not review findings; it carries no confidence or severity by design (the fan-out's evidence-only rule), so it does not adopt `skills: reviewer-baseline`. -->

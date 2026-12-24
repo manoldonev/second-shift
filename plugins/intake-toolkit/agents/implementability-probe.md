@@ -5,7 +5,6 @@ tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
 maxTurns: 30
-permissionMode: bypassPermissions
 ---
 
 <!-- review-lead-skip: the probe is dispatched by /intake's Receipt stage at intake exit, not as a review-lead specialist. -->

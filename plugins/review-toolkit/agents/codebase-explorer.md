@@ -5,7 +5,6 @@ tools: Read, Grep, Glob, Bash
 model: sonnet
 effort: low
 maxTurns: 15
-permissionMode: bypassPermissions
 ---
 
 <!-- baseline-non-adoption: codebase-explorer maps impact surface for /intake's Split stage; it is not a code reviewer and intentionally does not adopt `skills: reviewer-baseline` (no confidence-scored findings / suppressed-findings format). Invoked directly by that stage, not as a review-lead specialist. -->

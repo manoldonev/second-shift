@@ -5,7 +5,6 @@ tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
 maxTurns: 15
-permissionMode: bypassPermissions
 skills: reviewer-baseline
 ---
 
