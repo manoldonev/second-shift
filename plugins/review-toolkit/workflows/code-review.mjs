@@ -64,20 +64,9 @@ const QUALIFIED_BY_BARE = Object.keys(REVIEWER_MODEL).reduce((acc, key) => {
 
 const resolveAgentType = (t) => (String(t).includes(':') ? String(t) : QUALIFIED_BY_BARE[String(t)] || String(t))
 
-// The Atlassian MCP tools scope-completeness-reviewer fetches the JIRA ticket with
-// are DEFERRED in a Workflow subagent and their
-// namespace depends on HOW the MCP was registered: a top-level `mcpServers` entry
-// exposes `mcp__atlassian__*`; a plugin-bundled server exposes
-// `mcp__plugin_atlassian_atlassian__*`; the claude.ai Atlassian connector exposes
-// `mcp__claude_ai_Atlassian__*`, or `mcp__claude_ai_Atlassian_Rovo__*` under its older
-// name. Select ALL FOUR namespaces — `select:`
-// returns the names that exist and silently ignores the absent ones, so the same
-// dispatch works regardless of provenance. One hardcoded prefix makes the Scope
-// Completeness Gate unsatisfiable for consumers registered under the others.
-const ATLASSIAN_MCP_TOOLSEARCH =
-  'select:mcp__atlassian__getJiraIssue,mcp__plugin_atlassian_atlassian__getJiraIssue,mcp__claude_ai_Atlassian_Rovo__getJiraIssue,mcp__claude_ai_Atlassian__getJiraIssue,' +
-  'mcp__atlassian__getAccessibleAtlassianResources,mcp__plugin_atlassian_atlassian__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian_Rovo__getAccessibleAtlassianResources,mcp__claude_ai_Atlassian__getAccessibleAtlassianResources,' +
-  'mcp__atlassian__getJiraIssueRemoteIssueLinks,mcp__plugin_atlassian_atlassian__getJiraIssueRemoteIssueLinks,mcp__claude_ai_Atlassian_Rovo__getJiraIssueRemoteIssueLinks,mcp__claude_ai_Atlassian__getJiraIssueRemoteIssueLinks'
+// Bare tool names: the operator chooses the server's name, and a `select:` of full names misses every
+// server it does not list. The tools are deferred in a Workflow subagent, so the search is needed.
+const ATLASSIAN_MCP_TOOLSEARCH = 'getJiraIssue getAccessibleAtlassianResources getJiraIssueRemoteIssueLinks'
 
 // Findings contract. Kept permissive (only severity/description/confidence required)
 // so reviewers don't burn retries on over-strict shapes; file/line/title are optional.
@@ -379,7 +368,7 @@ const dispatchReviewer = async (requested) => {
     const ref = trackerType === 'jira' ? `JIRA ticket ${issue}` : `GitHub issue #${issue}`
     const fetchInstr =
       trackerType === 'jira'
-        ? `Fetch the ticket yourself via the Atlassian MCP for key \`${issue}\` (responseContentFormat "markdown"). Do NOT assume the \`mcp__atlassian__*\` prefix — the tools are deferred and their namespace depends on how the MCP was registered. FIRST call ToolSearch with query "${ATLASSIAN_MCP_TOOLSEARCH}" to load whichever of the four Atlassian namespaces this session exposes (\`mcp__atlassian__*\`, \`mcp__plugin_atlassian_atlassian__*\`, \`mcp__claude_ai_Atlassian__*\`, or \`mcp__claude_ai_Atlassian_Rovo__*\`), then call the exact \`getJiraIssue\` / \`getAccessibleAtlassianResources\` names it returns; ToolSearch silently omits absent namespaces`
+        ? `Fetch the ticket yourself via the Atlassian MCP for key \`${issue}\` (responseContentFormat "markdown"). The tools are deferred, and their server can have any name. FIRST call ToolSearch with query "${ATLASSIAN_MCP_TOOLSEARCH}" and max_results 15, then call the exact names it returns for these three tools`
         : `Fetch the issue yourself with \`gh issue view ${issue}\``
     prompt =
       `Verify scope completeness for ${ref}. ` +

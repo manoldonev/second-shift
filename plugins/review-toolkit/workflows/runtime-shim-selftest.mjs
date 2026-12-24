@@ -311,6 +311,9 @@ const dispatchedConfig = (() => {
   ok('H2a the scope-completeness prompt was dispatched', /Verify scope completeness/.test(p), p)
   ok('H2b under jira the prompt names a JIRA ticket, not a GitHub issue', p.includes('JIRA ticket PROJ-12') && !/GitHub issue/.test(p), p)
   ok('H2c under jira the fetch goes to the Atlassian MCP, not gh', /Atlassian MCP for key `PROJ-12`/.test(p) && !/gh issue view/.test(p), p)
+  const query = (p.match(/ToolSearch with query "([^"]*)"/) || [])[1] ?? ''
+  eq('H2d under jira the ToolSearch query is the three bare tool names', query.split(' ').sort(), ['getAccessibleAtlassianResources', 'getJiraIssue', 'getJiraIssueRemoteIssueLinks'])
+  ok('H2e under jira the prompt names no MCP server', p !== '' && !p.includes('mcp__'), p)
 }
 {
   const { calls } = await runCodeReview([findingsBlock()], {
