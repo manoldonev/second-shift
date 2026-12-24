@@ -178,7 +178,7 @@
         "provider": {
           "type": "string",
           "enum": ["figma", "claude-design"],
-          "description": "figma → figma-faithful skills + Figma-MCP prerequisite; claude-design → design-faithful skills + the claude.ai artifact tools in the intake session, which saves the ticket's screens."
+          "description": "figma → figma-faithful skills + Figma-MCP prerequisite; claude-design → design-faithful skills + the claude.ai artifact tools in the intake session, which saves the ticket's screens. The build and the review read that saved copy."
         },
         "liveRender": {
           "type": "object",

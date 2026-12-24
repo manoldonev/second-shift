@@ -92,16 +92,17 @@ frames_cell_rule_present() { # frames_cell_rule_present <label>: both prompts ca
     || bad "$1: frame-cell rule: $(grep -c 'frame cell' "$FAKE_GH/prompt-1.txt") build, $(grep -c 'frame cell' "$FAKE_GH/prompt-2.txt") review line(s)"
 }
 frames_cell_rule_present "provider figma"
-CLAUDE_DESIGN_FRAMES=$'Design source: https://claude.ai/artifact/abc123 version 1\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | project/Detail.dc.html | ok |\n\n- `project/Detail.dc.html` sha256 '"$(printf 'ab%.0s' {1..32})"$'\n'
+CLAUDE_DESIGN_FRAMES="$(cd_frames project/Detail.dc.html project/Detail.dc.html)"$'\n'
+no_designsync() { [ -s "$FAKE_GH/prompt-2.txt" ] && ! grep -q 'DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt"; }
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"claude-design\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture rkc "- true" $'\n## Design frames\n\n'"$CLAUDE_DESIGN_FRAMES"
-printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "provider claude-design: frames ticket"
+save_screens project/Detail.dc.html; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "provider claude-design: frames ticket"
 grep -qx 'This ticket has design frames. Follow the design-faithful sequence:' "$FAKE_GH/prompt-1.txt" && grep -q 'three rounds per screen' "$FAKE_GH/prompt-1.txt" && ! grep -q 'figma' "$FAKE_GH/prompt-1.txt" \
   && ok "provider claude-design: the build prompt names the design-faithful sequence and nothing of figma" || bad "provider claude-design: build sequence: $(grep -n 'faithful\|figma' "$FAKE_GH/prompt-1.txt" | cut -c1-160 | tr '\n' '|')"
-grep -q ',DesignSync' "$FAKE_GH/args-1.txt" && grep -q ',DesignSync' "$FAKE_GH/args-2.txt" && no_figma 1 && no_figma 2 \
-  && ok "provider claude-design: both sessions are granted DesignSync and no Figma read" || bad "provider claude-design: grants: $(grep -ho 'mcp__[a-z_]*figma[a-z_]*\|DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" | tr '\n' ' ')"
+no_designsync && no_figma 1 && no_figma 2 \
+  && ok "provider claude-design: neither session is granted or told of DesignSync, nor granted a Figma read" || bad "provider claude-design: $(grep -o 'mcp__[a-z_]*figma[a-z_]*\|DesignSync' "$FAKE_GH"/args-[12].txt "$FAKE_GH"/prompt-[12].txt | tr '\n' ' ')"
 leak=""; for s in "$FC_URL" "$FC_BARE" "$FC_BUILD" "$FC_REVIEW"; do grep -qF "$s" "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" && leak="$leak [${s:0:40}]"; done
 [ -z "$leak" ] && grep -qF 'with the Agent tool: design-toolkit:design-faithful-reviewer.' "$FAKE_GH/prompt-2.txt" \
-  && ok "provider claude-design: neither the build nor the review prompt carries the figma frame-cell rule or the frames-unlocatable stop" || bad "provider claude-design: leaked into a prompt:$leak"
+  && ok "provider claude-design: neither the build nor the review prompt carries the figma frame-cell rule or its frames-unlocatable stop" || bad "provider claude-design: leaked into a prompt:$leak"
 fixture rkn "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-smoke-unconfigured "no provider: frames ticket"
 grep -qx 'This ticket has design frames. Follow the figma-faithful sequence:' "$FAKE_GH/prompt-1.txt" && figma_read 1 && ! grep -q 'DesignSync' "$FAKE_GH/args-1.txt" \
@@ -118,9 +119,9 @@ grep -qx 'This ticket has design frames. Follow the figma-faithful sequence:' "$
   && figma_read 2 && ! grep -q 'DesignSync' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" \
   && ok "provider figma with a claude.ai/design URL: build, grants and review all stay figma" || bad "provider figma, claude.ai URL: $(grep -ho 'Follow the [a-z-]* sequence\|Agent tool: design-toolkit:[a-z-]*' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"claude-design\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture rkg "- true" $'\n## Design frames\n\nHandoff: https://www.figma.com/design/abc123/screen?node-id=1-2\n\n'"$CLAUDE_DESIGN_FRAMES"
-printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "provider claude-design, figma.com handoff URL"
+save_screens project/Detail.dc.html; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "provider claude-design, figma.com handoff URL"
 grep -qx 'This ticket has design frames. Follow the design-faithful sequence:' "$FAKE_GH/prompt-1.txt" && grep -qF 'with the Agent tool: design-toolkit:design-faithful-reviewer.' "$FAKE_GH/prompt-2.txt" \
-  && grep -q ',DesignSync' "$FAKE_GH/args-2.txt" && no_figma 1 && no_figma 2 \
+  && no_designsync && no_figma 1 && no_figma 2 \
   && ok "provider claude-design with a figma.com URL: build, grants and review all stay claude-design" || bad "provider claude-design, figma URL: $(grep -ho 'Follow the [a-z-]* sequence\|Agent tool: design-toolkit:[a-z-]*' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
 # F20: the review session reviews the diff itself — no Skill, no Workflow, no staging or review-context lint; Agent stays
 # for the design-fidelity reviewer, and the session runs in the foreground

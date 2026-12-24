@@ -184,25 +184,38 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
 - **Build.** On a ticket with frames, the build prompt names the sequence of the configured
   provider. Under `figma` (and with no provider set) it is the `figma-faithful` sequence: read
   every frame id first and write the token and component plan. Under `claude-design` it is the
-  `design-faithful` sequence: read the handoff screen behind every frame id with DesignSync and
+  `design-faithful` sequence: read the saved screen of every row and
   write the translation plan (each component with its reason, each sized node's dimensions). Both
   then have a subagent critique the plan against the frames, render every screen with `command`,
-  open the PNG, compare it with its frame and fix what differs. The build is granted that
-  provider's tools only: the Figma read tools of any MCP server, or DesignSync. The review is granted them too, and
+  open the PNG, compare it with its frame and fix what differs. Under `figma` or no provider, the
+  build is granted the Figma read tools of any MCP server. The review is granted them too, and
   with the headless browser below also that browser's tools and `design-toolkit:frame-compare`.
+  Under `claude-design`, neither session gets a design tool.
 - **The frame cell.** Under `figma` or no provider, both prompts state the rule: a `frame` cell
   holds the screen's figma.com node URL, opened with the Figma tools by the Figma MCP server's URL
   rule, and a branch URL's file is its branch. A bare node id is a node of the one design file
   that the ticket or its comments link: the distinct file keys of `figma.com/design/`, `/file/`
   and `/proto/` links. With no such file, or more than one, the build skips only the rows it
-  cannot resolve and names them in the PR body.
+  cannot resolve and names them in the PR body. Under `claude-design`, a `frame` cell is the path of
+  a screen that intake saved, such as `project/Imports.dc.html`.
+- **The saved screens of a Claude Design.** Intake saves them in
+  `.claude/pipeline-state/<issue>-design/` of the main checkout, on the machine where it ran, and
+  the record holds the sha256 of each file. No session of a run reads claude.ai, and a later edit
+  of the design does not change the ticket. The run compares each file with its hash before a
+  session starts: a fresh run before the claim, a run with a committed record before its servers.
+  A file that is missing or differs, or a row whose screen has no saved-file line, ends the run as
+  `env-design-unsaved` (exit 2). The message names each file and what to do. Before each build and
+  each review, the run puts a fresh copy in its scratch dir, and the prompt names that directory.
+  The session reads the HTML and CSS values as data, and compares the render with them.
+  `/dev-pipeline:build` has no scratch dir, so its prompt names the state directory.
 - **Review.** The review session renders every screen at the PR head with `command` and compares
   it with its frame. If it cannot render, it cannot approve: it posts `verdict: needs-work` with a
   line `reason: render-unavailable`, and the scheduler stops the run as `env-not-ready` without
   spending a round. Under `figma` or no provider, when no single design file resolves a bare id,
   or a frame cannot be opened, it posts `reason: frames-unlocatable` instead. The scheduler stops
   the same way and tells the operator to fix the ticket's link or the Figma access, then
-  `--resume`.
+  `--resume`. Under `claude-design`, a saved screen that the review cannot open gets the same
+  reason, and the scheduler's message names the saved copy and the record.
 - **The headless browser.** Under `figma` or no provider, when the record has `RS-n` rows and the
   run started `servers`, the review spawn gets an MCP config with one server, `lane-browser`: a
   pinned `@playwright/mcp`, run headless in an isolated profile, its output in the run's scratch
