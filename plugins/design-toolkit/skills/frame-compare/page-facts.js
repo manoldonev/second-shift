@@ -272,14 +272,20 @@
     return `#${k.n} ${k.id} ${k.el.tagName.toLowerCase()}${text ? ` "${text.slice(0, 30)}"` : ''} ${JSON.stringify(pathTo(k.el))}`;
   };
 
-  // The control whose state a node of a state frame shows. A field's border is often drawn by a sibling of its input.
-  const controlFor = el => {
+  // The controls whose state can show on a node. A field's border is often drawn by a sibling of its input.
+  const controlsNear = el => {
     for (let a = el; a; a = a.parentElement) {
-      if (isControl(a)) return a;
+      if (isControl(a)) return [a];
       const held = [...a.querySelectorAll('*')].filter(isControl);
-      if (held.length) return held.length === 1 ? held[0] : null;
+      if (held.length) return held;
     }
-    return null;
+    return [];
+  };
+
+  // The control whose state a node of a state frame shows.
+  const controlFor = el => {
+    const near = controlsNear(el);
+    return near.length === 1 ? near[0] : null;
   };
 
   const stateNodes = (c, state) => table.nodes.filter(n => n.state === state).map(node => {
@@ -385,6 +391,13 @@
     return a;
   };
   const dropFocus = doc => { const a = activeOf(doc); if (a && a !== doc.body && a.blur) a.blur(); };
+
+  // A focused container, such as a dialog that takes the focus itself, counts only for its own node.
+  const showsFocus = (doc, el) => {
+    const a = activeOf(doc);
+    if (!a || a === doc.body) return false;
+    return a === el || (isControl(a) && (inside(el, a) || controlsNear(el).includes(a)));
+  };
 
   const focusWhy = (doc, el) => activeOf(doc) !== el ? (el.matches(':disabled') ? 'the control is disabled' : 'the control does not take the focus')
     : !doc.hasFocus() ? 'the document has no focus'
@@ -546,6 +559,9 @@
   const readAll = async (c, options) => {
     const { win } = c;
     const { ids, focus } = options;
+    const had = activeOf(c.doc);
+    dropFocus(c.doc);
+    if (had && had !== c.doc.body) await settled(c, had);
     const controls = focus ? controlsOf(c) : [];
     for (const id of ids || []) {
       if (typeof id === 'number') need(focus && id >= 1 && id <= controls.length, `\`ids\` names control ${id}, which needs \`focus: true\` and a control with that number`);
@@ -565,9 +581,9 @@
       const r = compare(c, node, el);
       const where = place(c, el);
       if (!free || underPointer(win, el)) { out.push(`${node.id}: not compared: pointer on the element`); continue; }
+      if (showsFocus(c.doc, el)) { out.push(`${node.id}: not compared: focus on the element`); continue; }
       c.matches += r.matches;
-      out.push([`${node.id}: ${where}`, ...r.values, ...(cover ? [`covered by ${cover}`] : []),
-        ...(activeOf(c.doc) === el ? ['has the focus'] : [])].join('; '));
+      out.push([`${node.id}: ${where}`, ...r.values, ...(cover ? [`covered by ${cover}`] : [])].join('; '));
       rows.push(...r.rows);
     }
     out.push(...rows);

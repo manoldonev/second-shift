@@ -282,6 +282,29 @@ const has = (name, text, start, rest) => check(name, line(text, start) === start
   check('aim returns when that style is final, so a focus crop shows it',
     out.endsWith('focus check passed') && win.document.querySelectorAll('#late')[0].lateOn, out);
 
+  const field = () => {
+    const w = makeWindow(375, el => [
+      el('div', { id: 'field' }, [
+        el('input', { id: 'name', css: { 'border-color': 'rgb(68, 68, 68)' }, focus: { 'border-color': 'rgb(0, 0, 255)' } }),
+        el('button', { id: 'clear' }), el('span', { id: 'edge' })]),
+      el('div', {}, [el('p', { id: 'hint' }), el('button', { id: 'send' })]),
+    ]);
+    const border = { 'border-color': { var: 'ink/soft' } };
+    w.__frameCompare.load({ vars, nodes: ['name', 'field', 'edge', 'hint'].map(id => ({ id, sel: `#${id}`, props: border })) });
+    w.document.activeElement = w.document.querySelectorAll('#name')[0];
+    return w;
+  };
+  win = field();
+  out = await win.__frameCompare.read({ width: 375, frameWidth: 375 });
+  check('a field that has the focus before the read is compared in its default rendering',
+    line(out, 'name: ').endsWith('border-color=rgb(68, 68, 68)') && !line(out, 'name border-color'), out);
+  win = field();
+  win.document.activeElement.blur = () => {};
+  out = await win.__frameCompare.read({ width: 375, frameWidth: 375 });
+  check('a page that keeps the focus: the field, its wrapper and its sibling are not compared, and another node is',
+    ['name', 'field', 'edge'].every(id => line(out, `${id}: `) === `${id}: not compared: focus on the element` && !line(out, `${id} border-color`))
+    && line(out, 'hint border-color: ') === `hint border-color: difference | frame ink/soft = ${vars['ink/soft']} | page rgb(0, 0, 0)`, out);
+
   const error = f => { try { f(); return ''; } catch (e) { return e.message; } };
   check('a table with a missing field throws one sentence that names it',
     error(() => win.__frameCompare.load({ vars, nodes: [{ id: '3:1', props: {} }] })) === 'frame-compare: node 3:1 has no `sel`', '');

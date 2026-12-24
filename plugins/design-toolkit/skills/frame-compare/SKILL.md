@@ -97,7 +97,7 @@ When no started server fits, or the screen is not reached, compare the frames fr
 - **The page's picture.** Take one `browser_take_screenshot` for each frame, at the frame's own width, with no file name, so that it comes back inline. Compare it by eye with the frame's picture, to find a missing or an extra element. Confirm each one in the code or on the page before it becomes a row.
 - **A screenshot with a file name** gets an absolute path under the scratch dir that the caller names. The server refuses a path outside its own output dir.
 
-**The call limit.** With a browser server that the caller names, make at most 150 browser and Figma calls in total, and count them. Compare each frame at its own width first, then the other class widths, then the edge widths (section 4), then hover. The focus read is part of the read at the frame's own width. At the limit, stop the calls. What is left is `not compared: review budget`, and an edge width that is left is `not compared: overflow check (review budget)`. Finished results stay.
+**The call limit.** With a browser server that the caller names, make at most 150 browser and Figma calls in total, and count them. Compare each frame at its own width first, then the other class widths, then the edge widths (section 4). The states are part of the frame's own width: the focus read is in its `read`, and the hovers and `hovered` follow that `read` before the next width. At the limit, stop the calls. What is left is `not compared: review budget`, and an edge width that is left is `not compared: overflow check (review budget)`. Finished results stay.
 
 **Prior art in sibling repos.** With a worktree that the caller gives, section 4's rule for prior art changes in two points:
 
@@ -245,7 +245,7 @@ Work screen by screen. Frames that map to the same page URL, or that the free te
 | Call | What it does |
 | --- | --- |
 | `load(table)` | Takes the table of one frame. A new `load` replaces the old table, and drops the hover and focus results: call `hovered` before it |
-| `await read({ width, frameWidth, focus: true })` | Reads every node of the table, compares it with the frame, and checks the overflow. `focus: true` also reads the focus of every control: pass it at the frame's own width only. Leave `frameWidth` out at a width with no frame of its class |
+| `await read({ width, frameWidth, focus: true })` | Takes the focus off the page, reads every node of the table, compares it with the frame, and checks the overflow. `focus: true` also reads the focus of every control: pass it at the frame's own width only. Leave `frameWidth` out at a width with no frame of its class |
 | `await read({ width, overflowOnly: true })` | The overflow check alone |
 | `await read({ width, frameWidth, focus: 'held' })` | Reads the one control that has the focus now |
 | `await aim(<control number>, { focus })` | Scrolls one control into view and gives its center. `focus: 'self'` puts the focus on it, and `focus: 'before'` on the control before it. Without `focus`, nothing keeps the focus |
@@ -255,7 +255,7 @@ Work screen by screen. Frames that map to the same page URL, or that the free te
 - **A retry with `ids`.** `ids` is a list of node ids and control numbers, such as `ids: ['12:34', 3]`. Use it to read again only the nodes or controls whose check failed, after you fixed the cause, and to split a call that timed out. A call with `ids` runs no overflow check: after a split, get it with one `overflowOnly` call.
 - **A wrong entry.** `selector matches <n>`, or a value of the wrong element or property, such as `gap` where a margin makes the space: correct the node's entry, `load` the table again and read that node again. Never drop the row.
 
-**What the script's results mean:**
+**What the script's results mean.** Section 3 comes first: the script does not know which page values that section discards. For a node with a local stub, the page side is `not compared: local stub <file>`, whatever the script gives. When the head moved during the run, no result of the script stays. For every other node:
 
 | Result | What you do with it |
 | --- | --- |
@@ -278,7 +278,7 @@ Work screen by screen. Frames that map to the same page URL, or that the free te
 - **State.** You may click to navigate and type into fields to reach a frame's state. Never submit, save or send. A state that needs a stored record is compared from code, labeled code-only.
 - **Hover and focus.** Read both at each frame's own width, for every control that the script lists. At the other widths but the edge widths, list them as `not compared: states read at <w> only`. The script numbers the controls of the loaded table from 1, and names each one with its node, its number and a selector that matches only it.
   - **Focus.** `read` with `focus: true` does all controls. For a control whose result is `focus not reached (…)` because `:focus-visible` does not match, call `aim` with `focus: 'before'`, press Tab with Claude in Chrome's `key` action, and call `read` with `focus: 'held'`. When it fails again, the label stands.
-  - **Hover.** After the `read`, move the real pointer to each control in turn: one `aim`, whose center is where the pointer goes, then Claude in Chrome's `hover` action. Page JavaScript cannot reach hover: a synthetic `mouseover` does not set `:hover`. After the last control, one `hovered` call returns the values of all of them. For a control that the pointer left too early, hover it again and call `hovered` again.
+  - **Hover.** Right after the `read` at that width, and before the next width, `load` or full `read`, move the real pointer to each control in turn: one `aim`, whose center is where the pointer goes, then Claude in Chrome's `hover` action. Page JavaScript cannot reach hover: a synthetic `mouseover` does not set `:hover`. After the last control, one `hovered` call returns the values of all of them. For a control that the pointer left too early, hover it again and call `hovered` again.
   - **A frame that draws a state.** Where a linked frame of the inventory (section 2) draws the state, load that frame's table first, with `state` on its nodes, and call `read`. The script then compares these nodes in that state. Fetch no component-set variant: it spends Figma calls. Where no linked frame draws the state, report the rendered values.
   - **`accessibility`** is a control where nothing of the focus rule changes at `:focus-visible`. When the script names another change, such as a focus ripple, the control is still a finding, and its row names that change. A control whose focus was not reached is not judged.
 - **Overflow and overlap.** Every `read` without `ids` gives the overflow result of its width: `overflow: none`, one `layout defect` line for each overflow or overlap, or `not compared: overflow check (<why>)`. Each line is a `layout defect` row: the width, the element, its ancestor or sibling, and by how many px. `under` counts the other elements that pass the same ancestor by less. A width whose check did not run is `not compared: overflow check (<why>)`, never a match and never a defect.
@@ -321,7 +321,7 @@ The first line that fits gives the result:
 
 A `follows default` or `follows prior art` row is **held back**: it stays in the report under that result, and is never posted.
 
-**What each comparison yields.** A row that the page script gave as `difference` or `judgment` keeps that result (see "What the script's results mean"). For every other row:
+**What each comparison yields.** A row that the page script gave as `difference` or `judgment` keeps that result, unless section 3 discards the page value (see "What the script's results mean"). For every other row:
 
 | Result | When |
 | --- | --- |
