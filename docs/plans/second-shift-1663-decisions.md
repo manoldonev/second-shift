@@ -39,6 +39,8 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-21 | A design link beside a ticket that is not the handoff itself | On a `claude-design` repo, intake loads `design-faithful-spec` for its read-and-save procedure only, once the ticket body exists. It writes no FE spec then. | user-delegated | intent |
 | D-22 | Several picked screens when the design is the input | One run and one spec for all picked screens. The spec has one inventory and one screen section for each screen. The skill's input is a list of screen files. | user-delegated | intent |
 | D-23 | PR title and trailer | `feat(intake-toolkit,design-toolkit): intake saves the screens of a design artifact`, not breaking. The `Changelog:` trailer names the removed push with `/design-sync` as its successor, and the older receipts that the lint now refuses. | user-delegated | intent |
+| D-24 | A `claude-design` repo without design-toolkit | Intake treats the missing plugin as one more reason that the design cannot be read. It names the reason and asks, as in D-12. Departs from AC-7: The reasons are: no artifact tools in the session, an artifact that the tools do not serve to this account, a design that the operator names and that has no canvas, and a hash that differs. Added in build: the save procedure is in design-toolkit, so without the plugin no session can save a screen. | user-delegated | intent |
+| D-25 | An artifact link that cannot be checked on a repo whose provider is not `claude-design` | Intake treats it as an ordinary link, asks nothing, and says that it could not check it. Added in build: D-4 states the question only for a `claude-design` repo. | user-delegated | intent |
 
 Options weighed:
 
@@ -63,6 +65,8 @@ Options weighed:
 - D-21: (a) the procedure only — the ticket already states the requirements; (b) the whole spec skill — a second document beside a written ticket. The agent (user-delegated) chose (a) because the build needs the screens, not a second spec.
 - D-22: (a) one spec for all picked screens — becomes the ticket body as it is; (b) one spec per screen — needs a rule to join them into one ticket. The agent (user-delegated) chose (a) because the body has one place for it.
 - D-23: (a) `feat`, minor — nothing that works today stops; (b) `feat!`, major — follows older removals, but the removed calls already fail. The agent (user-delegated) chose (a) because no working use is lost.
+- D-24: (a) name the missing plugin as a reason and ask; (b) take the rough-input route without a question, which leaves the record with no frames rows and no reason. The build chose (a) because the lint refuses such a record.
+- D-25: (a) an ordinary link, and say so; (b) ask on every repo, which asks about each report or dashboard link. The build chose (a) because no frames row depends on the link there.
 
 ## Open Regions
 
