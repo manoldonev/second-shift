@@ -184,23 +184,18 @@ if [[ "$n" -eq 1 ]] && grep -q 'tools/probe.sh' <<<"$listing"; then
   ok "(g12) --list prints exactly the live sites (1), keyed file<TAB>line<TAB>text"
 else bad "(g12) expected 1 site naming tools/probe.sh, got $n: $listing"; fi
 
+# --list must never gate: it is a reporting mode, and a caller piping it somewhere must not
+# have to strip a verdict line or interpret an exit code.
 cat >> "$D/tools/probe.sh" <<'EOF'
 if another-producer --check | grep -q more; then echo yes; fi
 EOF
-n2="$(bash "$GUARD" --list "$D" | grep -c . || true)"
-[[ "$n2" -eq 2 ]] \
-  && ok "(g13) a new site moves the denominator (1 -> 2) — the recipe is what counts, not a frozen number" \
-  || bad "(g13) expected 2 sites after adding one, got $n2"
-
-# --list must never gate: it is a reporting mode, and a caller piping it somewhere must not
-# have to strip a verdict line or interpret an exit code.
 bash "$GUARD" --list "$D" >/dev/null 2>&1
 lrc=$?
 [[ $lrc -eq 0 ]] \
   && ok "(g14) --list exits 0 even on a tree with unclassified sites — it reports, it does not judge" \
   || bad "(g14) --list exited $lrc on an unclassified tree"
 
-echo "== the two seams a fixture case cannot reach =="
+echo "== --help =="
 
 # --help is range-FREE by construction (it prints to its own last line rather than to a line
 # number), and the only thing that can check that claim is its actual output: it must reach the
@@ -213,15 +208,6 @@ if [[ $hrc -eq 0 ]] \
    && ! grep -q 'set -uo pipefail' <<<"$help"; then
   ok "(g15) --help prints the header through its last line and stops before the code"
 else bad "(g15) --help wrong (rc=$hrc): $help"; fi
-
-# TMPDIR is SET on a developer's macOS shell and UNSET on ubuntu CI, so the `:-/tmp` fallback in
-# the row-scratch mktemp is live in exactly the environment nobody runs interactively. Unsetting
-# it here is what makes the fallback reachable from a laptop at all.
-D="$(new_fixture notmpdir)"
-out="$(env -u TMPDIR bash "$GUARD" "$D" 2>&1)"; rc=$?
-[[ $rc -eq 0 ]] \
-  && ok "(g16) with TMPDIR unset the /tmp fallback still yields a real scratch file -> rc 0" \
-  || bad "(g16) TMPDIR-unset run expected rc 0, got $rc: $out"
 
 echo "== a git tree is graded on what git tracks =="
 

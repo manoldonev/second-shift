@@ -239,14 +239,6 @@ while IFS= read -r line; do
     continue
   fi
 
-  # THE WHOLE rc DISPATCH is sentinel-delimited, not just its last arm: every branch here is
-  # DEAD on a green run — the block executes only once a staged suite has already failed, which
-  # is why a broken detail composition survived seven nightly reds unnoticed. Wrapping only the
-  # `else` would leave the 124/125/signal arms in the same unexecuted state the fix is about.
-  # install-topology-detail-selftest.sh lifts these lines and runs them against fixture logs so
-  # the path is exercised on a green tree too. It needs $rc, $RESULTS/$idx.log and
-  # $SUITE_TIMEOUT, and produces $detail.
-  # >>> red-detail
   if [[ "$rc" -eq 124 ]]; then
     detail="timed out after ${SUITE_TIMEOUT}s (bound, not a hang)"
   elif [[ "$rc" -eq 125 ]]; then
@@ -274,9 +266,10 @@ while IFS= read -r line; do
     [[ -n "$detail" ]] || detail="$(grep -m1 -iE 'FAIL|error|No such|not found' "$RESULTS/$idx.log" 2>/dev/null | sed 's/^[[:space:]]*//')"
     detail="rc=$rc — $detail"
   fi
-  # <<< red-detail
 
   red "$repo_rel — $detail"
+  # The log is deleted with $BASE on exit, and $detail can name the wrong line.
+  tail -n 20 "$RESULTS/$idx.log" 2>/dev/null | sed 's/^/log: /'
 done < "$BASE/worklist"
 
 echo "[install-topology] summary: $RAN ran, $PASSED passed, $SKIPPED skipped, $RED red"

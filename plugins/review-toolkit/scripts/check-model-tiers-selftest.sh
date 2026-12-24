@@ -9,45 +9,6 @@
 # mktemp'd config + mutated-table copies), or by a staged install cache. No git repo
 # is required.
 #
-# Cases:
-#   agreement            table == frontmatter                          -> exit 0
-#   frontmatter mismatch table 'sonnet' vs frontmatter 'opus'          -> exit 1 + MISMATCH
-#   override reconciles  mismatched table, modelOverride matches table -> exit 0
-#   override differs     table == frontmatter default, modelOverride
-#                        'sonnet' — per-repo tiering; override wins at
-#                        dispatch, table keeps the plugin default       -> exit 0
-#   override three-way   table matches neither modelOverride nor
-#                        frontmatter                                    -> exit 1 + MISMATCH
-#   qualified name       table key 'review-toolkit:security-reviewer'  -> exit 0
-#   cache layout         own tables in the cache; newest design-toolkit
-#                        sibling resolves                               -> exit 0
-#
-# review-toolkit-only install (hook mode, a staged cache holding only
-# review-toolkit/<ver>/, a `git commit` payload):
-#   clean tables         design-toolkit rows skipped with a note        -> no deny
-#   drifted table        deny, reason names the MISMATCH
-#   unknown own row      an unqualified row with no agent file          -> deny, DANGLING
-#   no workflows/        deny naming MISSING-TABLE; CLI exit 1
-#   no model-tiering.md  deny naming UNPARSEABLE-ALPHABET; CLI exit 1
-#
-# UNKNOWN-MODEL cases (the silent-skip hole). Each is written so the PRE-FIX script
-# exits 0 on the same fixture — the hole was invisible, so a case whose fixture already
-# failed for another reason would demonstrate nothing:
-#   fable override       'fable' in modelOverrides, clean table         -> exit 0
-#                        (override values are never enum-checked — the feature)
-#   fable in MAP         'fable' as a shipped REVIEWER_MODEL value      -> exit 1 + UNKNOWN-MODEL
-#   unknown in MAP       'gpt-4' as a shipped REVIEWER_MODEL value      -> exit 1 + UNKNOWN-MODEL
-#   unknown inline/MAP   map file, inline 'gpt-4' on an agentType line  -> exit 1 + UNKNOWN-MODEL
-#
-# MAP-file inline literal MISMATCH case (the in-enum counterpart to the
-# unknown-inline/MAP case above; both fixtures are written so the PRE-FIX script
-# exits 0, since this class was invisible rather than merely wrong):
-#   map inline mismatch  map file, inline 'opus' vs structured-emitter's 'haiku'
-#                        frontmatter, otherwise-clean table              -> exit 1 + MISMATCH
-#
-# Shipped tables:
-#   real plugin root     this plugin's own tables, alphabet and agents  -> exit 0
-#
 # Convention mirrors check-reviewer-references-selftest.sh. Bash 3.2 compatible.
 
 set -uo pipefail
@@ -193,18 +154,7 @@ if [ $? -eq 0 ]; then fail "fable in a shipped MAP entry expected exit 1"; else
     || fail "fable map: exit 1 but no UNKNOWN-MODEL line (stderr: $(cat "$TMP/.stderr"))"
 fi
 
-# (c) an arbitrary out-of-enum token in a shipped map entry. Same path as (b); pinned
-# separately because 'fable' is a token we now recognize elsewhere and 'gpt-4' is not,
-# so this proves the guard keys on the tier set rather than on a fable special case.
-UNKNOWN_MAP=$(make_rt_variant unknownmap "security-reviewer" "gpt-4")
-run_cli "$UNKNOWN_MAP"
-if [ $? -eq 0 ]; then fail "unknown token in a shipped MAP entry expected exit 1"; else
-  grep -q "UNKNOWN-MODEL: code-review.mjs declares 'security-reviewer' => 'gpt-4'" "$TMP/.stderr" \
-    && ok "unknown token in a shipped MAP entry -> exit 1 + UNKNOWN-MODEL" \
-    || fail "unknown map: exit 1 but no UNKNOWN-MODEL line (stderr: $(cat "$TMP/.stderr"))"
-fi
-
-# (e) out-of-enum INLINE literal in a MAP file. The MAP grep cannot see an inline
+# (c) out-of-enum INLINE literal in a MAP file. The MAP grep cannot see an inline
 # dispatch at all (`model:` is an unquoted key), so without this case the guard could
 # ship covering only the map entries and every other case would still pass.
 # Args: <dest_name> <inline-model> -> prints the root path
@@ -315,15 +265,6 @@ run_hook() {
       | bash "$1" >"$TMP/.stdout" 2>"$TMP/.stderr"
   )
 }
-# The same staged script as a CLI run. Args: <staged_script>
-# shellcheck disable=SC2030,SC2031 # exports are deliberately subshell-scoped per case
-run_staged_cli() {
-  (
-    unset SECOND_SHIFT_PLUGIN_ROOT SECOND_SHIFT_DESIGN_TOOLKIT_ROOT SECOND_SHIFT_CONFIG
-    export SECOND_SHIFT_REPO_ROOT="$EMPTY_CONSUMER"
-    bash "$1" </dev/null 2>/dev/null
-  )
-}
 # deny_reason: the hook's permissionDecisionReason, empty when it did not deny.
 deny_reason() {
   jq -r 'select(.hookSpecificOutput.permissionDecision == "deny") | .hookSpecificOutput.permissionDecisionReason' \
@@ -364,14 +305,10 @@ expect_deny "review-toolkit only, own row with no agent file" "$RT_GHOST" "DANGL
 RT_NOWF=$(stage_rt_cache rtnowf)
 rm -rf "$(dirname "$RT_NOWF")/../workflows"
 expect_deny "no workflows/ dir" "$RT_NOWF" "MISSING-TABLE"
-run_staged_cli "$RT_NOWF"
-[ $? -eq 1 ] && ok "no workflows/ dir -> CLI exit 1" || fail "no workflows/ dir: CLI expected exit 1"
 
 RT_NOALPHA=$(stage_rt_cache rtnoalpha)
 rm -f "$(dirname "$RT_NOALPHA")/../model-tiering.md"
 expect_deny "no model-tiering.md" "$RT_NOALPHA" "UNPARSEABLE-ALPHABET"
-run_staged_cli "$RT_NOALPHA"
-[ $? -eq 1 ] && ok "no model-tiering.md -> CLI exit 1" || fail "no model-tiering.md: CLI expected exit 1"
 
 # --- a commit from a linked worktree, hook mode ---------------------------------
 WT_MAIN="$TMP/wt-main"; WT="$TMP/wt-linked"

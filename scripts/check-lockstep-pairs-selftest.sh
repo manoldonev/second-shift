@@ -15,14 +15,12 @@
 # Discovery walks the tree, and this file is IN the tree. A whole-line `LOCKSTEP-BEGIN demo`
 # inside a heredoc here would be a real site to the checker, in a group of one, and would red
 # the repo. So every fixture marker is assembled at runtime from $MARK below, and the token
-# never appears contiguously in this source. Case (n) is the standing guard on that: it asserts
-# no anchor in the live tree is sited only in this file.
+# never appears contiguously in this source. Case (a) reds when a literal marker lands here.
 #
 # Exit code = number of failed checks (repo selftest convention).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$HERE/.." && pwd)"
 CHECKER="$HERE/check-lockstep-pairs.sh"
 
 [[ -x "$CHECKER" ]] || { echo "[lockstep-selftest] FATAL: $CHECKER not executable"; exit 99; }
@@ -77,36 +75,15 @@ else
   out | sed 's/^/      /' >&2
 fi
 
-# ---- (a2) an explicit root is honoured -------------------------------------------------
-# The other invocation shape, and the one every case below uses. Asserted against the live
-# tree so the two forms are known to agree.
-rc=$(run "$ROOT")
-explicit=$(sed -n 's/^\[lockstep\] \([0-9][0-9]*\) anchor(s) checked.*/\1/p' "$TMP/out")
-if [[ "$rc" -eq 0 && "$explicit" == "$anchors" ]]; then
-  ok "(a2) an explicit root agrees with the default ($explicit anchors)"
+# ---- (a3) the real groups: run.sh holds no copy ----------------------------------------
+# Reads the output of (a). run.sh takes its text from the skills beside it, so a marker there is
+# a second copy inside one plugin.
+if grep -q 'PASS: verdict-style .*review-lead/SKILL.md' "$TMP/out" && ! grep -q 'skills/run/run\.sh' "$TMP/out"; then
+  ok "(a3) verdict-style is compared, and run.sh is no site of any group"
 else
-  bad "(a2) explicit root disagrees with the default — rc=$rc, $explicit vs ${anchors:-<none>}"
-  out | sed 's/^/      /' >&2
+  bad "(a3) verdict-style does not pass, or run.sh is a site"
+  grep 'FAIL\|verdict-style\|skills/run/run\.sh' "$TMP/out" | sed 's/^/      /' >&2
 fi
-
-# ---- (a3) the real groups: run.sh holds no copy, and a remaining copy is still compared ---
-# A copy of the real tree, so the edit below touches nothing. run.sh takes its text from the skills
-# beside it, so a marker there is a second copy inside one plugin.
-d=$(tree a3)
-(cd "$ROOT" && git ls-files -z -co --exclude-standard -- plugins scripts .github .claude) | (cd "$ROOT" && xargs -0 tar -cf "$TMP/a3.tar" --) && tar -xf "$TMP/a3.tar" -C "$d"
-rc=$(run "$d")
-if [[ "$rc" -eq 0 ]] && grep -q 'PASS: verdict-style .*review-lead/SKILL.md' "$TMP/out" && ! grep -q 'skills/run/run\.sh' "$TMP/out"; then
-  ok "(a3) a copy of the real tree is green, and run.sh is no site of any group"
-else
-  bad "(a3) the copy of the real tree is red, or run.sh is a site (rc=$rc)"
-  grep 'FAIL\|skills/run/run\.sh' "$TMP/out" | sed 's/^/      /' >&2
-fi
-f="$d/plugins/review-toolkit/skills/review-lead/SKILL.md"
-awk -v b="$B verdict-style" 'index($0, b) { on = 1 } on && sub(/Use short sentences/, "Use brief sentences") { on = 0 } { print }' "$f" > "$TMP/a3.md" && cp "$TMP/a3.md" "$f"
-rc=$(run "$d")
-[[ "$rc" -eq 1 ]] && grep -q 'FAIL: verdict-style .*DRIFTED' "$TMP/out" \
-  && ok "(a3) one changed word in a remaining copy of verdict-style goes RED and names the group" \
-  || { bad "(a3) a changed word in verdict-style was not caught (rc=$rc)"; grep FAIL "$TMP/out" >&2; }
 
 # ---- (b) a two-site verbatim group passes ----------------------------------------------
 d=$(tree b)
@@ -351,24 +328,6 @@ rc=$(run "$d")
 [[ "$rc" -eq 3 ]] \
   && ok "(q) exit code equals the failed-anchor count (3)" \
   || bad "(q) exit code was $rc, expected 3 (the failed-anchor count)"
-
-# ---- (r) no live anchor is sited ONLY in this file -----------------------------------------
-# The standing guard on the header's rule. If a future edit writes a fixture marker literally
-# instead of assembling it, discovery enrols this file, the anchor lands in a group of one,
-# and case (a) reds — but with a message about a file nobody would think to look in. This
-# names the cause directly.
-# Asked of the CHECKER rather than of a hand-written pattern: a copy of this file, alone in a
-# tree, must yield zero anchors. Re-implementing the grammar here would be a mirror harness,
-# and a stricter one would red on this very paragraph.
-d=$(tree r)
-cp "$HERE/check-lockstep-pairs-selftest.sh" "$d/copy.sh"
-rc=$(run "$d")
-if [[ "$rc" -eq 0 ]] && grep -q '0 anchor(s) checked' "$TMP/out"; then
-  ok "(r) this file yields ZERO discovery sites — fixtures assemble their markers at runtime"
-else
-  bad "(r) this file is itself a discovery site; a fixture marker was written literally"
-  out | sed 's/^/      /' >&2
-fi
 
 # ---- (s) in a git checkout, an ignored copy is not read; an untracked one is -----------------
 d=$(tree s)

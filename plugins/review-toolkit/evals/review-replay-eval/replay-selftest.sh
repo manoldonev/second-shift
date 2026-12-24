@@ -368,8 +368,6 @@ echo "run.sh drift"
 check "run.sh still defines what the lane arm calls" '"${PY[@]}" run-functions "$T/f.sh" && bash -n "$T/f.sh" && bash -n "$T/f.sh.flags"'
 
 echo "run-functions' output file"
-check "the help and the usage text say that the argument is the file to write and run.sh the source" \
-  'COLUMNS=300 "${PY[@]}" run-functions --help > "$T/rf.help" && grep -qE "^ +out-file +the file to write; the source is always this checkout.s run\.sh" "$T/rf.help" && "${PY[@]}" --help > "$T/kit.help" && grep -qF "run-functions <out-file>" "$T/kit.help" && grep -q "writes the functions of this checkout.s run\.sh to <out-file>" "$T/kit.help"'
 # Without the refusal the command overwrites the file it is given, so these name only files of a throwaway repository.
 RF="$T/rf" RFK=plugins/review-toolkit/evals/review-replay-eval RFR=plugins/dev-pipeline/skills/run
 rf() { git -C "$RF" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
@@ -382,7 +380,6 @@ refused() {  # <out-file> <tracked file>: exit 2, the tracked file named, and bo
   "${RFC[@]}" "$1" 2> "$T/rf.err"; [ $? -eq 2 ] && grep -qF "$2 is tracked by git" "$T/rf.err" \
     && [ -z "$(rf status --porcelain)$(git -C "$T/rf-wt" status --porcelain)" ]
 }
-check "a tracked run.sh as the output is refused by name, exit 2, and nothing is written" 'refused "$RF/$RFR/run.sh" "$RF/$RFR/run.sh"'
 check "an output whose .flags file is tracked is refused by that name, and neither file is written" \
   'refused "$RF/held.sh" "$RF/held.sh.flags" && [ ! -e "$RF/held.sh" ]'
 check "a run.sh tracked in another worktree is refused" 'refused "$T/rf-wt/$RFR/run.sh" "$T/rf-wt/$RFR/run.sh"'

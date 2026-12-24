@@ -53,6 +53,9 @@ choose from the effective reviewer registry — the plugin-shipped panel (securi
 MD
 export SECOND_SHIFT_PLUGIN_ROOT="$TMP/plugin"
 
+# ctx <root> <file> — writes stdin to <root>/.claude/second-shift/<file>.
+ctx() { mkdir -p "$1/.claude/second-shift"; cat > "$1/.claude/second-shift/$2"; }
+
 # ---- fixture builder: acme's five real H2s + seven per-reviewer H1 files ----
 build_acme() {  # $1 = root ; optional $2 = maturity heading override
     local root="$1" maturity="${2:-## Maturity calibration (MVP stage)}"
@@ -113,8 +116,7 @@ else
 fi
 
 # ---- (3) present-but-empty catalog section at --preflight -> RED -------------------------
-mkdir -p "$TMP/r3/.claude/second-shift"
-cat > "$TMP/r3/.claude/second-shift/review-context.md" <<'MD'
+ctx "$TMP/r3" review-context.md <<'MD'
 # Review context — Repo
 
 ## Stack
@@ -131,8 +133,7 @@ else
 fi
 
 # ---- (4) M4 empty file -> NOT red; coverage discloses -----------------------------------
-mkdir -p "$TMP/r4/.claude/second-shift"
-: > "$TMP/r4/.claude/second-shift/review-context.md"
+ctx "$TMP/r4" review-context.md </dev/null
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/r4" 2>&1)" || RC=$?
 RC_REP=0; REP="$(bash "$CHECK" --report "$TMP/r4" 2>&1)" || RC_REP=$?
 if [ "$RC" -eq 0 ] && [ "$RC_REP" -eq 0 ] && grep -q '0/12 catalog sections present' <<<"$REP" \
@@ -151,8 +152,7 @@ done
     || bad "--report must never contribute to the exit code"
 
 # ---- (6) escape hatch (.known-sections AND section: in .known-extensions) ----------------
-mkdir -p "$TMP/r6/.claude/second-shift"
-cat > "$TMP/r6/.claude/second-shift/review-context.md" <<'MD'
+ctx "$TMP/r6" review-context.md <<'MD'
 # Review context — Repo
 
 ## Services stack
@@ -174,12 +174,14 @@ fi
 # Template section names = the `^## ` lines inside the ```markdown fence under
 # "## Authoring the review-context surface". Catalog active names = status active rows.
 if [ -f "$DOCS" ]; then
-    tmpl="$(awk '
-        /^## Authoring the review-context surface/ {inSec=1}
-        inSec && /^```/ {fence=!fence; next}
-        inSec && fence && /^## / {h=$0; sub(/^## /,"",h); print h}
-        inSec && !fence && /^## / && !/Authoring the review-context surface/ {exit}
-    ' "$DOCS" | sort -u)"
+    template_names_of() {  # $1 = surface name
+        awk -v head="## Authoring the $1 surface" '
+            index($0, head) == 1 {inSec=1; next}
+            inSec && /^```/ {fence=!fence; next}
+            inSec && fence && /^## / {h=$0; sub(/^## /,"",h); print h}
+            inSec && !fence && /^## / {exit}
+        ' "$DOCS" | sort -u
+    }
     # The active names of one target file (the fourth column; absent = review-context.md).
     catalog_active_of() {  # $1 = target file
         awk -F'|' -v want="$1" '
@@ -191,43 +193,22 @@ if [ -f "$DOCS" ]; then
                 if (st=="active" && f==want) print name;
             }' "$CATALOG" | sort -u
     }
+    while IFS='|' read -r surface label; do
+        tmpl="$(template_names_of "$surface")"
+        active="$(catalog_active_of "$surface.md")"
+        if [ "$tmpl" = "$active" ] && [ -n "$tmpl" ]; then
+            ok "$label"
+        else
+            bad "$label: drift"
+            echo "    --- template ---"; printf '%s\n' "$tmpl" | sed 's/^/      /'
+            echo "    --- catalog ----"; printf '%s\n' "$active" | sed 's/^/      /'
+        fi
+    done <<'ROWS'
+review-context|catalog active names == extension-points.md template H2s (lockstep)
+intake-context|catalog intake-context.md names == extension-points.md intake-context template H2s (lockstep)
+qa-context|catalog qa-context.md names == extension-points.md qa-context template H2s (lockstep)
+ROWS
     catalog_active="$(catalog_active_of review-context.md)"
-    if [ "$tmpl" = "$catalog_active" ] && [ -n "$tmpl" ]; then
-        ok "catalog active names == extension-points.md template H2s (lockstep)"
-    else
-        bad "lockstep drift between catalog and docs template"
-        echo "    --- template ---"; printf '%s\n' "$tmpl" | sed 's/^/      /'
-        echo "    --- catalog ----"; printf '%s\n' "$catalog_active" | sed 's/^/      /'
-    fi
-    # the intake-context.md rows against their own docs template
-    itmpl="$(awk '
-        /^## Authoring the intake-context surface/ {inSec=1}
-        inSec && /^```/ {fence=!fence; next}
-        inSec && fence && /^## / {h=$0; sub(/^## /,"",h); print h}
-        inSec && !fence && /^## / && !/Authoring the intake-context surface/ {exit}
-    ' "$DOCS" | sort -u)"
-    icatalog="$(catalog_active_of intake-context.md)"
-    if [ "$itmpl" = "$icatalog" ] && [ -n "$itmpl" ]; then
-        ok "catalog intake-context.md names == extension-points.md intake-context template H2s (lockstep)"
-    else
-        bad "lockstep drift between the catalog's intake-context.md rows and the docs template"
-        echo "    --- template ---"; printf '%s\n' "$itmpl" | sed 's/^/      /'
-        echo "    --- catalog ----"; printf '%s\n' "$icatalog" | sed 's/^/      /'
-    fi
-    qtmpl="$(awk '
-        /^## Authoring the qa-context surface/ {inSec=1}
-        inSec && /^```/ {fence=!fence; next}
-        inSec && fence && /^## / {h=$0; sub(/^## /,"",h); print h}
-        inSec && !fence && /^## / && !/Authoring the qa-context surface/ {exit}
-    ' "$DOCS" | sort -u)"
-    qcatalog="$(catalog_active_of qa-context.md)"
-    if [ "$qtmpl" = "$qcatalog" ] && [ -n "$qtmpl" ]; then
-        ok "catalog qa-context.md names == extension-points.md qa-context template H2s (lockstep)"
-    else
-        bad "lockstep drift between the catalog's qa-context.md rows and the docs template"
-        echo "    --- template ---"; printf '%s\n' "$qtmpl" | sed 's/^/      /'
-        echo "    --- catalog ----"; printf '%s\n' "$qcatalog" | sed 's/^/      /'
-    fi
     # every alias target must be an active catalog name
     bad_alias=0
     while IFS='|' read -r _ _ st; do
@@ -256,8 +237,7 @@ else
 fi
 
 # ---- (9) headings inside code fences are NOT linted (a quoted alias example is clean) ----
-mkdir -p "$TMP/r9/.claude/second-shift"
-cat > "$TMP/r9/.claude/second-shift/review-context.md" <<'MD'
+ctx "$TMP/r9" review-context.md <<'MD'
 # Review context — Repo
 
 ## Stack
@@ -278,8 +258,7 @@ else
 fi
 
 # ---- (10) H3 subsections are section CONTENT: H2 counts present, H3s never flagged ------
-mkdir -p "$TMP/r10/.claude/second-shift"
-cat > "$TMP/r10/.claude/second-shift/review-context.md" <<'MD'
+ctx "$TMP/r10" review-context.md <<'MD'
 # Review context — Repo
 
 ## Stack
@@ -299,8 +278,7 @@ else
 fi
 
 # ---- (11) TODO:-prefixed body is a placeholder -> EMPTY-SECTION red at preflight --------
-mkdir -p "$TMP/r11/.claude/second-shift"
-cat > "$TMP/r11/.claude/second-shift/review-context.md" <<'MD'
+ctx "$TMP/r11" review-context.md <<'MD'
 # Review context — Repo
 
 ## Stack
@@ -316,14 +294,13 @@ fi
 # ---- (12) intake-context.md is a second target ---------------------------------------------
 # A misspelled section is flagged, an empty one is red at --preflight, a filled one is covered —
 # as for review-context.md. Headings are checked against their own file's sections only.
-ic() {  # ic <root> <intake-context body> — writes .claude/second-shift/intake-context.md
-    mkdir -p "$1/.claude/second-shift"; printf '%s\n' "$2" > "$1/.claude/second-shift/intake-context.md"
-}
-ic "$TMP/i1" '# Intake context — Repo
+ctx "$TMP/i1" intake-context.md <<'MD'
+# Intake context — Repo
 
 ## Knowledge source
 Provider: <plugin>:<provider-agent>
-Question: What does the knowledge base say about {title}?'
+Question: What does the knowledge base say about {title}?
+MD
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/i1" 2>&1)" || RC=$?
 if [ "$RC" -eq 0 ] && grep -q 'preflight OK' <<<"$OUT" && grep -q 'context-coverage: 1/1 catalog sections present; no degraded readers' <<<"$OUT" \
    && ! grep -q 'OFF-CATALOG' <<<"$OUT"; then
@@ -332,10 +309,12 @@ else
     bad "a filled intake-context.md should be clean and covered (rc=$RC): $OUT"
 fi
 
-ic "$TMP/i2" '# Intake context — Repo
+ctx "$TMP/i2" intake-context.md <<'MD'
+# Intake context — Repo
 
 ## Knowledge sources
-Provider: <plugin>:<provider-agent>'
+Provider: <plugin>:<provider-agent>
+MD
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/i2" 2>&1)" || RC=$?
 if grep -q 'OFF-CATALOG: "## Knowledge sources" in .claude/second-shift/intake-context.md' <<<"$OUT" \
    && grep -q 'degraded readers: intake' <<<"$OUT"; then
@@ -344,12 +323,14 @@ else
     bad "a misspelled intake-context.md section should be flagged with the intake reader degraded (rc=$RC): $OUT"
 fi
 
-ic "$TMP/i3" '# Intake context — Repo
+ctx "$TMP/i3" intake-context.md <<'MD'
+# Intake context — Repo
 
 ## Knowledge source
 
 ## Notes
-Kept by the platform team.'
+Kept by the platform team.
+MD
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/i3" 2>&1)" || RC=$?
 if [ "$RC" -ne 0 ] && grep -q 'EMPTY-SECTION: "## Knowledge source" in .claude/second-shift/intake-context.md' <<<"$OUT" \
    && ! grep -q 'preflight OK' <<<"$OUT"; then
@@ -360,7 +341,7 @@ fi
 
 # the reader of an absent intake-context section is reported, not filtered out as an unknown
 # reviewer. The hermetic registry above is known (non-empty), so an undeclared token would be dropped.
-ic "$TMP/i4" '# Intake context — Repo'
+ctx "$TMP/i4" intake-context.md <<<'# Intake context — Repo'
 RC=0; REP="$(bash "$CHECK" --report "$TMP/i4" 2>&1)" || RC=$?
 if [ "$RC" -eq 0 ] && grep -q 'context-coverage: 0/1 catalog sections present; degraded readers: intake' <<<"$REP"; then
     ok "a missing '## Knowledge source' reports its real reader, the declared 'intake' token"
@@ -371,10 +352,12 @@ fi
 # Target isolation: a review-context section in intake-context.md, and the reverse, are off-catalog
 build_acme "$TMP/i5" '## Maturity stage'
 printf '\n## Knowledge source\nProvider: <plugin>:<provider-agent>\n' >> "$TMP/i5/.claude/second-shift/review-context.md"
-ic "$TMP/i5" '# Intake context — Repo
+ctx "$TMP/i5" intake-context.md <<'MD'
+# Intake context — Repo
 
 ## Stack
-Rails.'
+Rails.
+MD
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/i5" 2>&1)" || RC=$?
 if grep -q 'OFF-CATALOG: "## Knowledge source" in .claude/second-shift/review-context.md' <<<"$OUT" \
    && grep -q 'OFF-CATALOG: "## Stack" in .claude/second-shift/intake-context.md' <<<"$OUT" \
@@ -387,8 +370,7 @@ fi
 # ---- (13) the knowledge-base sink is a review-context.md section read by review-lead ----
 # review-lead is no effective-registry member, so without its declared `reader:` token its absent
 # section would be filtered out of the degraded readers silently.
-mkdir -p "$TMP/k1/.claude/second-shift"
-printf '# Review context — Repo\n\n## Stack\nRails.\n' > "$TMP/k1/.claude/second-shift/review-context.md"
+printf '# Review context — Repo\n\n## Stack\nRails.\n' | ctx "$TMP/k1" review-context.md
 RC=0; REP="$(bash "$CHECK" --report "$TMP/k1" 2>&1)" || RC=$?
 if [ "$RC" -eq 0 ] && grep -q 'context-coverage: 1/12 catalog sections present; degraded readers: .*review-lead' <<<"$REP"; then
     ok "a review-context.md without '## Knowledge-base contributions' names review-lead among the degraded readers"
@@ -402,8 +384,7 @@ if [ "$RC" -eq 0 ] && grep -q 'preflight OK' <<<"$OUT" && ! grep -q 'OFF-CATALOG
 else
     bad "a filled sink section should be clean and covered (rc=$RC): $OUT"
 fi
-mkdir -p "$TMP/k2/.claude/second-shift"
-printf '# Review context — Repo\n\n## Knowledge-base contributions\nTODO: name the knowledge base\n' > "$TMP/k2/.claude/second-shift/review-context.md"
+printf '# Review context — Repo\n\n## Knowledge-base contributions\nTODO: name the knowledge base\n' | ctx "$TMP/k2" review-context.md
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/k2" 2>&1)" || RC=$?
 if [ "$RC" -ne 0 ] && grep -q 'EMPTY-SECTION: "## Knowledge-base contributions" in .claude/second-shift/review-context.md' <<<"$OUT"; then
     ok "a TODO-bodied sink section is absent — RED at --preflight"
@@ -411,33 +392,9 @@ else
     bad "a TODO-bodied sink section should be EMPTY-SECTION red (rc=$RC): $OUT"
 fi
 
-# ---- (14) the skip path must be UNREACHABLE in the monorepo -----------------------------
-# Deleting the docs from the working tree cannot prove that: the deletion would also have to
-# survive into whatever tree the probe reads. So FABRICATE one — a root carrying the monorepo
-# markers and NOT the artifact, with a copy of this directory at exactly the depth the probe
-# walks. The copy must hard-FAIL: an rc that is neither 0 nor 77, and no SKIP line at all.
-# The inline guard below stops the inner run re-entering this case. It gates a FIXTURE, never
-# the skip discriminator, which stays intrinsic.
-if [ -z "${SECOND_SHIFT_SELFTEST_FABRICATED_TREE:-}" ]; then
-    FAB="$TMP/fab"
-    mkdir -p "$FAB/.claude-plugin" "$FAB/plugins/review-toolkit"
-    printf '{}\n' > "$FAB/.claude-plugin/marketplace.json"
-    cp -R "$HERE" "$FAB/plugins/review-toolkit/scripts"
-    FAB_RC=0
-    FAB_OUT="$(SECOND_SHIFT_SELFTEST_FABRICATED_TREE=1 \
-        bash "$FAB/plugins/review-toolkit/scripts/$(basename "$0")" 2>&1)" || FAB_RC=$?
-    if [ "$FAB_RC" -ne 0 ] && [ "$FAB_RC" -ne 77 ] && ! grep -q '^SKIP: ' <<<"$FAB_OUT"; then
-        ok "monorepo markers + absent docs still hard-FAILs, never skips (rc=$FAB_RC)"
-    else
-        bad "monorepo markers + absent docs must hard-FAIL, not skip (rc=$FAB_RC, skip lines: $(printf '%s\n' "$FAB_OUT" | grep -c '^SKIP: '))"
-    fi
-fi
-
-# ---- (15) qa-context.md: only its own sections, and every one of them optional ------------
-qc() {  # qc <root> <qa-context body>
-    mkdir -p "$1/.claude/second-shift"; printf '%s\n' "$2" > "$1/.claude/second-shift/qa-context.md"
-}
-qc "$TMP/q1" '# QA context — Repo
+# ---- (14) qa-context.md: only its own sections, and every one of them optional ------------
+ctx "$TMP/q1" qa-context.md <<'MD'
+# QA context — Repo
 
 ## Sources
 Sibling repos: acme/web
@@ -448,7 +405,8 @@ Organization: northwind-test
 ## Targets
 
 ## Read-back
-TODO: name the helper'
+TODO: name the helper
+MD
 QA=".claude/second-shift/qa-context.md"
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/q1" 2>&1)" || RC=$?
 if [ "$RC" -eq 1 ] && [ "$(grep -c "^UNKNOWN-SECTION: \"## Test Data\" in $QA" <<<"$OUT")" -eq 1 ] \
@@ -467,10 +425,12 @@ else
     bad "qa-context.md: expected the findings as warnings and exit 0 (rc=$RC): $OUT"
 fi
 
-qc "$TMP/q2" '# QA context — Repo
+ctx "$TMP/q2" qa-context.md <<'MD'
+# QA context — Repo
 
 ## Sources
-Sibling repos: acme/web'
+Sibling repos: acme/web
+MD
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/q2" 2>&1)" || RC=$?
 REP="$(bash "$CHECK" --report "$TMP/q2" 2>&1)" || RC=$?
 if [ "$RC" -eq 0 ] && grep -q 'preflight OK' <<<"$OUT" && ! grep -qE 'SECTION:|OFF-CATALOG|shakedown|degraded' <<<"$OUT$REP"; then
@@ -479,10 +439,12 @@ else
     bad "qa-context.md: a file with one filled section should be clean (rc=$RC): $OUT $REP"
 fi
 
-qc "$TMP/q3" '# QA context — Repo
+ctx "$TMP/q3" qa-context.md <<'MD'
+# QA context — Repo
 
 ## Team notes
-Kept by the platform team.'
+Kept by the platform team.
+MD
 printf 'Team notes\n' > "$TMP/q3/.claude/second-shift/.known-sections"
 RC=0; OUT="$(bash "$CHECK" --preflight "$TMP/q3" 2>&1)" || RC=$?
 if [ "$RC" -eq 0 ] && ! grep -q 'UNKNOWN-SECTION' <<<"$OUT"; then

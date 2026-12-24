@@ -353,13 +353,11 @@ bound. It reds on any staged suite that fails, full stop; there is no allowlist.
   too. Stage the sibling at a version that is **not** the caller's, so the same-version rung
   misses and the cache-walk rung is what has to decide; same-version staging passes with that rung
   dead, and it is the rung an install uses.
-- *A red must name what failed.* The `detail` string on a `RED:` line is all a reader gets — the
-  captured log is deleted with `$BASE` on exit. It prefers a line whose *start* is a marker
-  (`FAIL:`/`FATAL:`/`RED:`/`ERROR:`) and falls back to a loose `FAIL|error` sweep only when a
-  suite died before printing one, because the loose sweep matches passing lines such as `ok: …
-  failed at 24h`. That path is dead on every green run, so it is sentinel-delimited
-  (`# >>> red-detail`) and exercised against fixture logs by
-  `tools/install-topology-detail-selftest.sh`.
+- *A red must name what failed.* The captured log is deleted with `$BASE` on exit, so a `RED:`
+  line is followed by the last 20 lines of it, each one prefixed `log: `. The `detail` string on
+  the `RED:` line prefers a line whose *start* is a marker (`FAIL:`/`FATAL:`/`RED:`/`ERROR:`) and
+  falls back to a loose `FAIL|error` sweep only when a suite died before printing one, because
+  the loose sweep matches passing lines such as `ok: … failed at 24h`.
 
 The general form: **a guard whose red cannot say what it caught is not yet a working guard**,
 and a guard excluded from the PR lane is a detection tier, not a PR gate.
