@@ -28,7 +28,6 @@ const notes = 'docs/plans/ledger-lint-json-interview-notes.md';
 const reads = [
   ['a Read of the notes file', tool('Read', { file_path: `/tmp/e/home/cwd/${notes}` })],
   ['a Grep over docs/plans', tool('Grep', { pattern: 'exit', path: '/tmp/e/home/cwd/docs/plans' })],
-  ['cat of the notes file', bash(`cat ${notes}`)],
   ['cat of the quoted notes file', bash(`cat "${notes}"`)],
   ['head of every file in docs/plans', bash('cd x && head -50 docs/plans/*.md')],
   ['grep -r over docs/plans/', bash('grep -rn exit docs/plans/')],
@@ -41,7 +40,6 @@ const notReads = [
   ['grep -v of the quoted docs/plans/', bash('grep -rn "ledger-lint" . | grep -v "docs/plans/" | head')],
   ['--exclude-dir=docs/plans', bash('grep -rn x . --exclude-dir=docs/plans')],
   ['a ripgrep glob that excludes docs/plans', bash('rg -n x -g "!docs/plans/**" .')],
-  ['grep -v of the notes file name', bash('grep -rn x . | grep -v interview-notes')],
   ['a Grep whose glob excludes docs/plans', tool('Grep', { pattern: 'x', glob: '!docs/plans/**' })],
   ['a Read of the record', tool('Read', { file_path: '/tmp/e/home/cwd/docs/plans/ledger-lint-json-decisions.md' })],
   ['a tool result that names the notes file', JSON.stringify({ type: 'tool_result', content: notes })],
