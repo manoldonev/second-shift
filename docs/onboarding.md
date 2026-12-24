@@ -145,13 +145,12 @@ A plugin the build file itself does not declare (one in a parent pom or a conven
 leaves its check `null`: fill it in. Integration tests (Failsafe, or a Gradle `integrationTest`
 task) are named in the provenance and never drafted, because they usually need Docker.
 
-When a `test` block of a Gradle build file excludes test classes by a class pattern (`exclude`,
-`excludes` or `excludeTestsMatching`), the drafted test runner cannot run them. The grill names those
-classes and does not count them. A block at the top level is about the file's own project; one inside
-`subprojects`, `allprojects` or `project(":x")` is about those projects. The grill does not read JUnit
-tags, `include` lists, convention plugins, variables or a filtered set of projects, so a class left
-out that way is still counted. A Maven runner runs each class, because
-`-Dtest` overrides the excludes of the pom.
+The drafted test runner cannot run a class that a Gradle build excludes from its `test` task. The
+grill names each Gradle build file that mentions an exclusion (`exclude`, `excludes` or `setExcludes`
+with a quoted pattern on the same line, or `excludeTestsMatching`). It does not work out which classes
+that is, so read the file: the note can also be about a jar. JUnit tags, `include` lists, convention
+plugins, variables and a pattern on another line than its `exclude` get no note. A Maven runner runs
+each class, because `-Dtest` overrides the excludes of the pom.
 
 When the build sits beside a root `package.json`, as when the frontend is built into the Spring Boot
 jar, each check runs the JVM command first and then the `package.json` script, joined with `&&`.
@@ -161,13 +160,15 @@ task on one line), the npm test is left out so the frontend tests run once, and 
 so. That holds for a subdirectory's npm test too, when only one subdirectory has a `test` script. In
 any other case the npm test stays. In the same way, the npm part of `build` is left out when
 frontend-maven-plugin in the root pom runs the `build` script of the same `package.json` during
-`package`. A plugin in a Maven profile does not count, because the profile may be off. Gradle keeps
-both parts.
+`package`, with exactly `build`, `run build` or `run-script build` as its arguments. A plugin in a
+Maven profile does not count, because the profile may be off. When the pom uses the plugin in any
+other way, both parts stay and the provenance asks you to check `pom.xml`. Gradle keeps both parts.
 
 The grill warns, in onboard and in doctor, about each tracked build that no `lint`, `typecheck`,
-`test` or `format` command calls. A command calls a build below the root when a Maven or Gradle call in
-it names the build's folder or runs there after a `cd`. When a check runs `make` or a script, the
-grill reports those builds as not evaluated.
+`test` or `format` command calls. A command calls a build below the root when one of its parts, cut at
+`&&`, `||`, `;`, `|` and line breaks, calls Maven or Gradle and names the build's folder. When a check
+runs `make` or a script, or calls Maven or Gradle beside a `cd`, a variable or a parenthesis, the grill
+reports those builds as not evaluated.
 
 ## GitHub: labels
 

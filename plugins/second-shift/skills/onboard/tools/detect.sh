@@ -456,7 +456,11 @@ fi
 merge_lane lint LINT LINT_SRC "$J_LINT" "$J_LINT_SRC"
 merge_lane typecheck TYPECHECK TC_SRC "$J_TC" "$J_TC_SRC"
 merge_lane test TEST TEST_SRC "$J_TEST" "$J_TEST_SRC"
+NPM_BUILD="$BUILD"
 merge_lane build BUILD BUILD_SRC "$J_BUILD" "$J_BUILD_SRC"
+if [[ -n "$NPM_BUILD" && "$J_BUILD_SRC" == "pom.xml "* ]] && grep -q 'frontend-maven-plugin' pom.xml; then
+  BUILD_SRC="$BUILD_SRC; pom.xml names frontend-maven-plugin, so it can build the frontend too: check it, and remove the npm part when it does"
+fi
 merge_lane format FORMAT FORMAT_SRC "$J_FMT" "$J_FMT_SRC"
 [[ -n "$J_IT" ]] && TEST_SRC="$TEST_SRC; $J_IT — integration tests are not drafted, they usually need Docker"
 cmd_json() { # $1 value, $2 source-label

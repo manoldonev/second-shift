@@ -13,8 +13,8 @@ The new grill cases sit in a suite of their own, because the present grill suite
 
 - [ ] 2.1 Cases for the builds that T7 names, one by one (plugins/second-shift/skills/onboard/tools/config-grill-jvm-selftest.sh) [AC-1]
 - [ ] 2.2 Run `detect.sh` once for T6 and T7, and judge each build alone (plugins/second-shift/skills/onboard/tools/config-grill.sh)
-- [ ] 2.3 Cases for the classes that a Gradle `test` block excludes, and for a Maven build (plugins/second-shift/skills/onboard/tools/config-grill-jvm-selftest.sh) [AC-2]
-- [ ] 2.4 Read the class patterns and leave the excluded classes out of the count (plugins/second-shift/skills/onboard/tools/config-grill.sh)
+- [ ] 2.3 Cases for Gradle files that mention an exclusion, and for a Maven build (plugins/second-shift/skills/onboard/tools/config-grill-jvm-selftest.sh) [AC-2]
+- [ ] 2.4 Name the Gradle files that mention an exclusion (plugins/second-shift/skills/onboard/tools/config-grill.sh)
 - [ ] 2.5 Cases for install steps (plugins/second-shift/skills/onboard/tools/config-grill-jvm-selftest.sh) [AC-11]
 - [ ] 2.6 Skip an install step in T5 (plugins/second-shift/skills/onboard/tools/config-grill.sh)
 

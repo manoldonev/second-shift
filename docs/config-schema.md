@@ -149,8 +149,9 @@ backticks runs to the next comma, so a space in it makes the task unparseable. A
     starts the runner in that directory.
   - `T6.testRunners.<id>.jvm`, or `.jvm.<dir>` in a subdirectory: a Maven or Gradle build with a
     `.java` file under `src/test/java/`. The entry has the `junit-xml` format, with `clean` for Maven
-    and `cleanTest` for Gradle. The classes that a Gradle build excludes from its `test` task by a
-    class pattern are named and not covered: a criterion tagged on one is red.
+    and `cleanTest` for Gradle. The runner cannot run a class that Gradle excludes from its
+    `test` task, so a criterion tagged on one is red. The grill names the build files that mention an
+    exclusion.
   - A tagged file that no entry matches is red. So when some test files have no runner among the
     proposed entries (Kotlin or Groovy tests, a test source set such as `src/integrationTest/`, a
     frontend whose runner cannot be told, the `__tests__/` files of a jest package beside a root

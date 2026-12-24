@@ -72,8 +72,8 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   subdirectory `package.json` it read. `run` is the start of each command that reaches that stack
   from the repo root; the grill builds the `testRunners` entries from it. A root `package.json` has
   no entry; `packageManager` stays the JS one. The commands are already in `commands`, the JVM ones ahead of the `package.json`
-  scripts and joined with `&&`, and each lane's provenance names every part, a test part or script
-  left out, a yarn or pnpm version that a subdirectory pins, with what the `corepack` command needs or why the
+  scripts and joined with `&&`, and each lane's provenance names every part, a test part, build part or script
+  left out, a `pom.xml` that can build the frontend a second time, a yarn or pnpm version that a subdirectory pins, with what the `corepack` command needs or why the
   pin is not used, and any integration task not
   drafted. Show those provenance lines on the review screen. The grill's `T7.jvm-build.<key>`
   finding names each JVM build that no drafted check runs.

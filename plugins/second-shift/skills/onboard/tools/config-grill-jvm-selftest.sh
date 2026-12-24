@@ -58,20 +58,35 @@ has "t7: an extra lane covers nothing" "$T7" "no check runs (api/pom.xml, apps/a
 grill_test "npm --prefix api run test"
 has "t7: the folder alone covers nothing" "$T7" "no check runs (api/pom.xml, apps/api/build.gradle):"
 
-# Which builds a command covers is judged call by call.
+# Which builds a command covers is judged part by part.
 repo calls package.json gradlew api/pom.xml web/pom.xml deep/api/pom.xml
-while IFS='|' read -r want c; do
-  grill_test "${c//%/|}"
-  is "t7: \`${c//%/|}\` leaves out '$want'" "$T7 | capture(\"no check runs \\\\((?<l>[^)]*)\\\\)\").l" "$want"
+while IFS='~' read -r want c; do
+  grill_test "$c"
+  is "t7: \`$c\` leaves out '$want'" "$T7 | capture(\"^finding .*no check runs \\\\((?<l>[^)]*)\\\\)\").l" "$want"
 done <<'EOF'
-web/pom.xml, deep/api/pom.xml|mvn -f api/pom.xml test && npm --prefix web run test
-web/pom.xml, deep/api/pom.xml|npm --prefix web run test; mvn -f api/pom.xml test 2>&1 % tee web/log
-web/pom.xml, deep/api/pom.xml|cd api && mvn test
-api/pom.xml, web/pom.xml|cd deep && mvn -f api/pom.xml test
-web/pom.xml, deep/api/pom.xml|cd web && npm run test && cd ../api && mvn test
-web/pom.xml, deep/api/pom.xml|(cd web && npm run test) && mvn -f api/pom.xml test
-deep/api/pom.xml|mvn -f api/pom.xml test && mvn -f "web/pom.xml" test
+web/pom.xml, deep/api/pom.xml~mvn -f api/pom.xml test && npm --prefix web run test
+web/pom.xml, deep/api/pom.xml~npm --prefix web run test; mvn -f api/pom.xml test 2>&1 | tee web/log
+deep/api/pom.xml~mvn -f api/pom.xml test && mvn -f "web/pom.xml" test
 EOF
+grill "$(jq -n '{test: "mvn -f api/pom.xml test\nnpm --prefix web run test"}')"
+has "t7: a line break ends a part" "$T7" "no check runs (web/pom.xml, deep/api/pom.xml):"
+# A call that is too complex to read gives a note with the command to check.
+while IFS='~' read -r want c; do
+  grill_test "$c"
+  is "t7: \`$c\` gives a note on '$want'" "$T7 | capture(\"^note .*named here \\\\((?<l>[^)]*)\\\\) was not evaluated\").l" "$want"
+  has "t7: and the note names that command" "$T7" "Check that these commands run it: commands.app.test (\"$c\")."
+done <<'EOF'
+api/pom.xml, web/pom.xml, deep/api/pom.xml~cd api && mvn test
+api/pom.xml, web/pom.xml, deep/api/pom.xml~cd api&&mvn test
+api/pom.xml, web/pom.xml, deep/api/pom.xml~(cd api; mvn test)
+web/pom.xml, deep/api/pom.xml~cd web && npm run test && cd - && mvn -f api/pom.xml test
+web/pom.xml, deep/api/pom.xml~cd "$(git rev-parse --show-toplevel)" && mvn -f api/pom.xml test
+api/pom.xml, web/pom.xml, deep/api/pom.xml~mvn -f $BUILD/pom.xml test
+EOF
+grill '{"test": "npm run test", "lint": "cd web && npm run lint"}'
+has "t7: a \`cd\` with no Maven or Gradle call keeps the finding" "$T7" "finding this repo tracks a JVM build that no check runs (api/pom.xml, web/pom.xml, deep/api/pom.xml):"
+grill '{"test": "cd api && mvn test", "lint": "mvn -f web/pom.xml checkstyle:check && mvn -f deep/api/pom.xml checkstyle:check", "format": "npm run format"}'
+has "t7: only the complex command is named" "$T7" "note whether a check runs each Maven or Gradle build named here (api/pom.xml) was not evaluated: the grill does not follow a \`cd\`, a variable or a parenthesis. Check that these commands run it: commands.app.test (\"cd api && mvn test\")."
 
 # shellcheck disable=SC2016  # a literal folder name
 repo odd 'a$b/pom.xml'
@@ -92,83 +107,49 @@ repo bare-tests pom.xml.txt server/pom.xml server/src/test/java/A.java samples/x
 grill '{}'
 is "t6: the tests of an undrafted build hold no value back" '.findings[] | select(.id | startswith("T6.")) | "\(.id) \(has("value"))"' "T6.testRunners.app.jvm.server true"
 
-# --- the classes that a Gradle test block excludes -----------------------------------------
+# --- a Gradle file that mentions an exclusion ------------------------------------------------
 T6='.findings[] | select(.id == "T6.testRunners.app.jvm")'
 JAVA=src/test/java/com/x
 repo gradle build.gradle $JAVA/OrderTest.java $JAVA/OrderIT.java
 printf "test {\n    useJUnitPlatform()\n    exclude '**/*IT.class'\n}\n" > "$R/build.gradle"
 grill '{}'
-has "t6: the excluded class is not counted" "$T6 | .evidence" "match 1 tracked .java file(s) of its 2 test file(s)."
-has "t6: and it is named" "$T6 | .evidence" "by a class pattern: $JAVA/OrderIT.java. The runner cannot run them, so a criterion tagged on one is red."
+has "t6: the build file is named, with what it means" "$T6 | .evidence" "match 2 tracked .java file(s) of its 2 test file(s). Build files that mention an exclusion: build.gradle. The runner cannot run a test class that such a file excludes from the \`test\` task, so a criterion tagged on such a class is red. The matched count can hold such classes."
+is "t6: no class is named" "$T6 | .evidence | contains(\"OrderIT\")" false
 is "t6: the entry keeps its value and its globs" "$T6 | .value.when | join(\" \")" "src/test/java/*.java */src/test/java/*.java"
-has "t6: an excluded class is no file without a runner" "$T6 | .proposal | contains(\"Onboard drafts no entry\") | tostring" false
-for n in 1 2 3 4 5 6; do : > "$R/$JAVA/A${n}IT.java"; git -C "$R" add "$JAVA/A${n}IT.java"; done
+for n in 1 2 3 4 5 6; do
+  mkdir "$R/m$n"; cp "$R/build.gradle" "$R/m$n/build.gradle.kts"; git -C "$R" add "m$n/build.gradle.kts"
+done
 grill '{}'
-has "t6: five are named and the rest are a number" "$T6 | .evidence" "$JAVA/A5IT.java and 2 more. The"
-git -C "$R" rm -q --cached "$JAVA/OrderTest.java"
-grill '{}'
-is "t6: nothing left to run: no finding" "[$T6] | length" 0
-has "t6: nothing left to run: a note says why" '.notEvaluated[] | select(.id == "T6.testRunners.app.jvm") | .reason' "excludes each of its 7 .java file(s) under src/test/java/"
+has "t6: five files are named and the rest are a number" "$T6 | .evidence" "exclusion: build.gradle, m1/build.gradle.kts, m2/build.gradle.kts, m3/build.gradle.kts, m4/build.gradle.kts and 2 more. The"
 
 repo maven pom.xml $JAVA/OrderTest.java $JAVA/OrderIT.java
 printf '<project><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration><excludes><exclude>**/*IT.java</exclude></excludes></configuration></plugin></plugins></build></project>\n' > "$R/pom.xml"
 grill '{}'
 has "t6: a Maven build counts its IT class" "$T6 | .evidence" "match 2 tracked .java file(s) of its 2 test file(s)."
+is "t6: and gets no note" "$T6 | .evidence | contains(\"mention an exclusion\")" false
 
-# One repo, one build file a case: which of the four classes are named.
-repo forms build.gradle build.gradle.kts mod/build.gradle $JAVA/OrderTest.java $JAVA/OrderIT.java $JAVA/slow/BigTest.java mod/$JAVA/ModIT.java
-excluded() { # $1 the classes the evidence names, by simple name, $2 the build file, $3 its text
-  : > "$R/build.gradle"; : > "$R/build.gradle.kts"; : > "$R/mod/build.gradle"
-  printf '%s\n' "$3" > "$R/$2"
+repo forms build.gradle $JAVA/OrderTest.java other/build.gradle
+while IFS='~' read -r want line; do
+  printf '%s\n' "$line" > "$R/build.gradle"
   grill '{}'
-  is "t6: '$1' from $(tr '\n' ' ' <<< "$3")" "$T6 | .evidence | [scan(\"by a class pattern: (.*?)\\\\. The runner\")[0] // \"\" | scan(\"[A-Za-z]+(?=\\\\.java)\")] | join(\" \")" "$1"
-}
-excluded "OrderIT" build.gradle "tasks.named('test') { exclude '**/*IT.class', '**/*Nothing.class' }"
-excluded "OrderIT" build.gradle "tasks.withType(Test).configureEach {
-  excludes = ['**/*IT.class'] // '**/*Test.class'
-}"
-excluded "OrderIT" build.gradle.kts 'tasks.named<Test>("test") { filter { excludeTestsMatching("*IT") } }'
-excluded "OrderIT" build.gradle.kts 'tasks {
-  withType<Test> {
-    exclude(
-      "**/*IT.class",
-      "**/*Nothing.class"
-    )
-  }
-}'
-excluded "ModIT" build.gradle.kts 'subprojects { tasks.test { excludes += setOf("**/*IT.class") } }'
-excluded "ModIT" build.gradle "configure(subprojects) { afterEvaluate { test { exclude '**/*IT.class' } } }"
-excluded "ModIT" build.gradle "subprojects.each { p -> p.tasks.named('test') { exclude '**/*IT.class' } }"
-excluded "ModIT OrderIT" build.gradle "allprojects { test { exclude '**/*IT.class' } }"
-excluded "ModIT" build.gradle "project(':mod') { test { exclude '**/*IT.class' } }"
-excluded "ModIT" build.gradle.kts 'project(":mod").tasks.named<Test>("test") { exclude("**/*IT.class") }'
-excluded "" build.gradle "project(':other') { test { exclude '**/*IT.class' } }"
-excluded "" build.gradle "configure(subprojects.findAll { it.name != 'mod' }) { test { exclude '**/*IT.class' } }"
-excluded "OrderIT" build.gradle "subprojects { apply plugin: 'java' }
-test { exclude '**/*IT.class' }"
-excluded "BigTest" build.gradle "test { exclude 'com/x/slow/**' }"
-excluded "BigTest" build.gradle "test { filter { excludeTestsMatching 'com.x.slow.*' } }"
-excluded "OrderIT" build.gradle.kts 'tasks.test { filter { excludeTestsMatching("OrderIT") } }'
-excluded "ModIT" mod/build.gradle "test { exclude '**/*IT.class' }"
-# Not a class pattern of the test task, or not a literal one.
-excluded "" build.gradle "exclude '**/*IT.class'"
-excluded "" build.gradle "jar { exclude '**/*IT.class' }"
-excluded "" build.gradle "task integrationTest(type: Test) { exclude '**/*IT.class' }"
-excluded "" build.gradle "sourceSets { test { resources { exclude '**/*IT.class' } } }"
-excluded "" build.gradle "test { useJUnitPlatform { excludeTags 'IT' } }"
-excluded "" build.gradle "test { exclude '**/*IT.java' }"
-excluded "" build.gradle "test { exclude '*IT.class' }"
-excluded "" build.gradle "/* test { exclude '**/*IT.class' } */"
-# shellcheck disable=SC2016  # Gradle's own interpolation
-excluded "" build.gradle 'test { exclude "**/*${suffix}.class", itPattern }'
-excluded "" build.gradle "test { useJUnitPlatform() }
-exclude '**/*IT.class'"
-
-repo module build.gradle mod/build.gradle mod/$JAVA/ModIT.java
-printf "test { exclude '**/*IT.class' }\n" > "$R/build.gradle"
-grill '{}'
-has "t6: a root block takes no module class away" "$T6 | \"\(has(\"value\")) \(.evidence)\"" "true commands.app.testRunners has no entry"
-has "t6: and the module class is counted" "$T6 | .evidence" "match 1 tracked .java file(s) of its 1 test file(s)."
+  is "t6: a note ($want) for: $line" "$T6 | .evidence | contains(\"mention an exclusion: build.gradle.\")" "$want"
+done <<'EOF'
+true~tasks.named('test') { exclude '**/*IT.class' }
+true~tasks.getByName<Test>("test") { exclude("**/*IT.class") }
+true~test { if (project.hasProperty('unitOnly')) { exclude "**/*IT.class" } }
+true~test.excludes = ['**/*IT.class']
+true~excludes += setOf("**/*IT.class")
+true~setExcludes(listOf("**/*IT.class"))
+true~filter { excludeTestsMatching(slowTests) }
+true~jar { exclude 'META-INF/*.SF' }
+true~configurations { exclude group: 'a' }; test { exclude '**/*IT.class' }
+false~exclude group: 'org.junit.vintage', module: 'junit-vintage-engine'
+false~implementation("a:b:1") { exclude(group = "org.x", module = "y") }
+false~  // exclude '**/*IT.class'
+false~ * exclude '**/*IT.class'
+false~test { useJUnitPlatform { excludeTags 'IT' } }
+false~test { exclude itPattern }
+EOF
 
 # --- an install step ------------------------------------------------------------------------
 T5='[.findings, .notEvaluated | .[] | .id | select(startswith("T5."))] | join(" ")'
@@ -190,12 +171,11 @@ yarn
 yarn --frozen-lockfile
 yarn --immutable
 yarn --cwd web --frozen-lockfile
-yarn --network-timeout 100000
 corepack yarn@4.10.3
 yarn && npm run lint
 bun i
 yarn install --immutable
-yarn --cwd web install --network-timeout 100000
+yarn install --cwd web
 corepack yarn@4.10.3 --cwd web install
 pnpm install --frozen-lockfile
 pnpm -C web i
@@ -215,6 +195,10 @@ while IFS= read -r c; do
 done <<'EOF'
 npm install left-pad
 npm install -D left-pad
+npm install --workspace web
+yarn install --network-timeout 100000
+cd web && npm ci
+npm ci --prefix
 npm audit
 npm
 yarn --version

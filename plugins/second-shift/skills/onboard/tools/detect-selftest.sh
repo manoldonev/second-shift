@@ -609,6 +609,9 @@ npm_build() { # $1 label, $2 the drafted build, $3.. the arguments of frontend_p
   local label="$1" want="$2"; shift 2
   frontend_pom "$@" > "$R/pom.xml"; OUT="$("$DETECT" "$R")"
   expect "npm build in the pom, $label" "$OUT" '.commands.build.value' "$want"
+  expect "npm build in the pom, $label: the source asks for a check only when the npm part stays" "$OUT" \
+    '.commands.build.source | endswith("; pom.xml names frontend-maven-plugin, so it can build the frontend too: check it, and remove the npm part when it does")' \
+    "$([[ "$want" == *" && "* ]] && echo true || echo false)"
 }
 npm_build "at package" "$MVN_BUILD" npm "run build" "<phase>package</phase>"
 expect "npm build in the pom: the source says why" "$OUT" '.commands.build.source' \
@@ -618,6 +621,7 @@ npm_build "run-script, prepare-package" "$MVN_BUILD" npm "run-script build" "<ph
 BOTH="$MVN_BUILD && npm run build"
 for p in test integration-test deploy none; do npm_build "at $p" "$BOTH" npm "run build" "<phase>$p</phase>"; done
 npm_build "another script" "$BOTH" npm "run build:docs" "<phase>package</phase>"
+npm_build "arguments for the script" "$BOTH" npm "run build -- --mode production" "<phase>package</phase>"
 npm_build "a grunt task named build" "$BOTH" grunt build "<phase>package</phase>"
 npm_build "in a profile" "$BOTH" npm "run build" "" "<profiles><profile>" "</profile></profiles>"
 npm_build "in pluginManagement" "$BOTH" npm "run build" "" "<pluginManagement>" "</pluginManagement>"
