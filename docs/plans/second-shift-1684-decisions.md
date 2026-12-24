@@ -29,6 +29,8 @@ Provenance legend: `user-delegated` = the operator gave the choice to the agent.
 | D-14 | The prompt after a red sweep | The sentence on a red check says to reproduce a red test file with its listed command. Every other red check is reproduced with its own command, as today. | user-delegated | intent |
 | D-15 | The prompt of a handoff build | It lists the globs and the commands. It does not say to leave out the configured test command, because no scheduler check runs between the handoff and the PR. | user-delegated | intent |
 | D-13 | The docs of the result line | `docs/testing.md` states the line. `docs/config-schema.md` states that a `test` command can print it, and what `run.sh` then skips. No schema key is added. | user-delegated | intent |
+| D-16 | The result lines in the findings of a red sweep | The excerpt that the next build reads leaves out the `passed` lines. The `failed` lines stay, and the full log keeps all lines. Added in build: the excerpt holds the last 150 lines of a red check, and one line per green suite would take about half of them. | user-delegated | intent |
+| D-17 | A suite whose worker died | The runner prints no result line for it, so a record check of that suite runs. Added in build: such a suite has no result to copy. | user-delegated | intent |
 
 Options weighed:
 
@@ -45,6 +47,8 @@ Options weighed:
 - D-14: (a) the command of the one file — the build sees the same red in one suite; (b) the whole test command — the build runs the full sweep again after each red. The agent (user-delegated) chose (a) because the old sentence would undo AC-7 in a fix round.
 - D-15: (a) list the commands only — the person who steers runs all checks, as that skill says; (b) the same text as an unattended build — the sweep would run nowhere before the PR. The agent (user-delegated) chose (a) because the build skill of the handoff asks for all checks.
 - D-13: (a) document the line in both files — a consumer can print it too; (b) only in the test docs — a consumer cannot find it. The agent (user-delegated) chose (a) because `run.sh` ships to other repos.
+- D-16: (a) leave out the `passed` lines — the red suite's output keeps its place; (b) keep all lines — the build loses output of the red suite. the build chose (a) because a green suite is no finding.
+- D-17: (a) no line — the record check runs and gives a real result; (b) a `failed` line — a dead worker reads as a red suite. the build chose (a) because the runner already names this case as infrastructure.
 
 ## Open Regions
 

@@ -763,12 +763,36 @@ setup_before_build() { # setup_before_build <attempt>: once per launch, so the f
   run_setup "$log" && return 0
   SETUP_RED="$log"; say "setup: RED before the build ($log) — the build is told; the checks run the setup lanes again at the pushed head"
 }
+already_ran() { # already_ran <result lines> <record check> -> '<passed|failed>\t<path>' when the check runs, as the repo does, a file that has a result line; else 1
+  # any other text is a check with its own settings, which can be stricter than the configured check
+  local v p g cmd
+  while IFS=$'\t' read -r _ v p; do
+    case "$2" in *"$p"*) ;; *) continue ;; esac
+    [ "$2" != "bash $p" ] || { printf '%s\t%s' "$v" "$p"; return 0; }
+    while IFS=$'\t' read -r g cmd; do
+      # shellcheck disable=SC2254  # $g IS a glob, as in runner_for
+      case "$p" in $g) ;; *) continue ;; esac
+      [ "$2" != "$(subst "$cmd" '{file}' "$p")" ] && [ "$2" != "$(subst "$cmd" '{file}' "$(shquote "$p")")" ] || { printf '%s\t%s' "$v" "$p"; return 0; }
+    done < <(test_runners | jq -r 'select((.format // "exit") == "exit") | .command as $c | .when[]? | strings | "\(.)\t\($c)"')
+  done < <(awk -F'\t' 'NF == 3 && $3 != "" { v[$3] = $2 } END { for (p in v) printf "file\t%s\t%s\n", v[p], p }' "$1")
+  return 1
+}
 run_checks() { # run_checks <attempt> -> 0 green, 1 red; the log is the next build's findings
-  local log="$STATE/checks-$1.log" cmd rc=0 n=0; : > "$log"
+  local log="$STATE/checks-$1.log" results="$STATE/checks-$1.files" conf cmd ran rc=0 n=0; : > "$log"; : > "$results"
   run_setup "$log" || return 1
+  conf="$(config_checks)"
   while IFS= read -r cmd; do
-    [ -n "$cmd" ] || continue; n=$((n+1)); say "check: $cmd"
+    [ -n "$cmd" ] || continue; n=$((n+1))
+    if grep -qxF -- "$cmd" <<<"$conf"; then ran=""; else ran="$(already_ran "$results" "$cmd")"; fi
+    if [ -n "$ran" ]; then
+      say "check: not repeated, a configured check already ran ${ran#*$'\t'}: $cmd"
+      echo "not repeated: a configured check already ran ${ran#*$'\t'} in this round, and it ${ran%%$'\t'*}" >> "$log"
+      if [ "${ran%%$'\t'*}" = passed ]; then echo "ok: $cmd" >> "$log"; else echo "RED: $cmd" >> "$log"; rc=1; fi
+      continue
+    fi
+    say "check: $cmd"
     if lane "$cmd" >> "$log" 2>&1; then echo "ok: $cmd" >> "$log"; else echo "RED: $cmd" >> "$log"; rc=1; fi
+    if grep -qxF -- "$cmd" <<<"$conf"; then grep -E $'^file\t(passed|failed)\t' "$STATE/lane.out" >> "$results"; fi
   done <<EOF
 $(checks_list)
 EOF
@@ -868,6 +892,7 @@ $(test_runners)
 EOF
   return 1
 }
+file_runners() { test_runners | jq -c 'select((.format // "exit") | . == "exit" or . == "cases")'; }   # the entries a build can call itself: the other formats need paths the scheduler fills in
 runner_name() { # runner_name <index, from 1> -> 'testRunners[<n>] (<when globs>)', the name a red gives the runner
   printf 'testRunners[%s] (%s)' "$(($1 - 1))" "$(test_runners | sed -n "${1}p" | jq -r '[.when[]? | strings] | join(", ")')"
 }
@@ -1676,10 +1701,20 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   echo; echo "While iterating, rerun only the test file or suite your change touches."
   # a repo's CLAUDE.md or docs may list more; those commands are not granted
   echo "Run the checks listed below and the tests your change touches, never a verification list from the repo's CLAUDE.md or docs."
+  local files key; files="$(file_runners | jq -r '"- \([.when[]? | strings] | join(", ")): \(.command)"')"; key="$(commands_key)"
+  if [ -n "$files" ]; then
+    echo "These commands run one test file. Each line gives the globs of the files that a command covers, then the command. For a file, use the first line with a glob that matches it. In place of {file}, put the file's path from the repo root.$(case "$files" in *'{cases}'*) echo " In place of {cases}, put the case ids of that file as one quoted, space-separated word." ;; esac)"
+    printf '%s\n' "$files"
+    if [ "$HANDOFF" -eq 0 ]; then
+      echo "Run each test file that you changed, and the test files or cases that cover the behavior you changed, with that command."
+      [ -z "$(jq -r --arg k "$key" '.commands[$k].test | strings' <<<"$CONFIG_JSON" 2>/dev/null)" ] \
+        || echo "Do not run the configured test command (commands.$key.test, one of the checks below) for a file that such a command covers, also before you push. A changed source file alone is no reason to run it. Use it for a test file that no such command covers. The scheduler runs it in every round."
+    fi
+  fi
   echo "Before you push, run the checks below that cover what you changed and make them green; running the whole list is not required. The scheduler runs every command below at the pushed head before a review starts. A lane with changed-file globs runs only when a changed file matches its globs. Of these commands, a red one comes back to you as findings and spends a checks-red attempt."; checks_list all | sed 's/^/- /'
   [ -n "$SETUP_RED" ] && { echo; echo "## Setup lanes red before this build"; echo "The scheduler ran the setup lanes in $WT before this build and one failed, so dependencies may be missing. A check that cannot start is skipped: name it in the PR body. The scheduler runs the setup lanes again before its checks at the pushed head. The end of the setup log:"; tail -n 80 "$SETUP_RED"; }
   [ -n "$2" ] && { echo; echo "## Review findings"; cat "$2"; }
-  [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. Reproduce it with its command, then fix the cause. If the check itself is wrong, say so in the PR."; cat "$3"; }
+  [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. $([ -n "$files" ] && echo "Reproduce a red test file that a one-file command above covers with that command. Reproduce every other red check with its own command. Then fix the cause." || echo "Reproduce it with its command, then fix the cause.") If the check itself is wrong, say so in the PR."; cat "$3"; }
   if [ -n "$CI_RED" ]; then
     echo; echo "## Failing CI checks"
     echo "These checks fail in CI on the PR's head, although the same command can pass on this machine. Find the cause of each one and fix it:"; ci_red_list
@@ -1842,6 +1877,7 @@ build_allowlist() { # derived from what the record and config name
   local allow="Read,Grep,Glob,Edit,Write,Agent,Bash(git *),Bash(gh pr create*),Bash(gh pr view*),Bash(gh pr comment*),Bash(gh pr edit * --body-file *),Bash(gh issue view*),Bash(bash $WT/*)" c
   while IFS= read -r c; do [ -n "$c" ] && allow="$allow$(cmd_grants "$c" xargs)"; done <<EOF
 $(checks_list all)
+$(file_runners | jq -r '.command // empty')
 EOF
   [ -n "$RENDER_CMD" ] && allow="$allow$(cmd_grants "$RENDER_CMD" xargs)"
   printf '%s' "$allow"
@@ -2892,6 +2928,7 @@ findings_excerpt() { # findings_excerpt <log> -> the path of what the next build
       if (red) { s = (n > max) ? n - max : 0; if (s) print "[... " s " earlier lines of this check cut; the full log is " full " ...]"
                  for (i = s + 1; i <= n; i++) print substr(buf[i % max], 1, w) }
       n = 0 }
+    /^file\tpassed\t/ { next }   # one per green suite: they would push the red one out of the tail
     /^(RED|ok)( \([^)]*\))?: / { flush($0 ~ /^RED/); print; next }
     { buf[++n % max] = $0 }
     END { flush(1) }' "$log" > "$out.tmp"

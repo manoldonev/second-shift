@@ -3,7 +3,8 @@
 # run-cases-selftest.sh — run.sh scenario slice: the cases format. run-selftest-lib.sh prints one
 # `case<TAB><passed|failed><TAB><id>` line per fixture block at exit, its rows folded, and SELFTEST_CASES selects blocks;
 # the fails-without-the-change check judges each named block by its line, testSupport bringing the head's lib onto the
-# record commit's tree, and runs each selected block again at the head.
+# record commit's tree, and runs each selected block again at the head. Also the runs of one test file outside that check:
+# a record check that is not repeated, and the commands that the build prompt lists and the session is granted.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
@@ -119,6 +120,65 @@ claim="$SCRIPT_DIR/run-claim-selftest.sh"; last="$(sed -n 's/^\(FIXTURE_.* \)\{0
 one="$(env -u CLAUDE_CODE_SESSION_ID SELFTEST_CASES="$last" /bin/bash "$claim" 2>&1)"; rc=$?
 [ -n "$last" ] && [ "$rc" -eq 0 ] && [ "$(grep '^case' <<<"$one")" = $'case\tpassed\t'"$last" ] \
   && ok "(cs5) the claim suite runs its last case, $last, alone under /bin/bash" || bad "(cs5) last='$last' rc=$rc: $(tail -n 3 <<<"$one" | tr '\n\t' '|^')"
+
+# (cs6 to cs10) a test file runs once per round. Each suite of the fixture logs its run and its settings, and the
+# configured test command prints the result lines, as tools/run-selftests.sh does
+SO_FILES="t/a-selftest.sh t/b-selftest.sh t/c-selftest.sh"
+# shellcheck disable=SC2016
+SO_BODY='echo "$0 mode=${MODE:-none} strict=${STRICT:-none}" >> "$FAKE_GH/ran"'
+SO_RUNNERS='{"when":["t/a*-selftest.sh"],"format":"cases","command":"env SELFTEST_CASES={cases} bash {file}"},{"when":["t/*-selftest.sh","u/*.sh"],"command":"probe-one {file} && env MODE=own bash {file}"}'
+so_config() { # so_config <test command, JSON-escaped> <testRunners entries>
+  printf '{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"test":"%s","testRunners":[%s]}}}' "$1" "$2"
+}
+so_log() { cat "$(SD)/checks-1.1.log" 2>/dev/null; }
+SO_OWN='{"when":["t/a*-selftest.sh"],"format":"cases","command":"env SELFTEST_CASES={cases} bash {file}"},{"when":["t/*-selftest.sh"],"command":"env MODE=own bash {file}"}'
+
+# (cs6) a and b have a result line, and the last line for a counts; c has none. The check of b has the text of the second
+# entry, a's first check is plain bash, and a's second check has its own settings
+FIXTURE_FILES="$SO_FILES" FIXTURE_BODY="$SO_BODY" \
+  FIXTURE_CONFIG="$(so_config "printf 'file\\\\tfailed\\\\tt/a-selftest.sh\\\\nfile\\\\tpassed\\\\tt/a-selftest.sh\\\\nfile\\\\tpassed\\\\tt/b-selftest.sh\\\\n'" "$SO_OWN")" \
+  fixture cs6 $'- bash t/a-selftest.sh\n- env MODE=own bash t/b-selftest.sh\n- env STRICT=1 bash t/a-selftest.sh\n- bash t/c-selftest.sh'
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+[ "$RC" -eq 0 ] && [ "$(cat "$FAKE_GH/ran" 2>/dev/null)" = $'t/a-selftest.sh mode=none strict=1\nt/c-selftest.sh mode=none strict=none' ] \
+  && ok "(cs6) a check of a file with a result line does not run; one with its own settings or no line runs" || bad "(cs6) rc=$RC ran: $(tr '\n' '|' < "$FAKE_GH/ran") $(tail -n 3 <<<"$OUT")"
+grep -qx 'not repeated: a configured check already ran t/a-selftest.sh in this round, and it passed' <<<"$(so_log)" \
+  && grep -qx 'ok: bash t/a-selftest.sh' <<<"$(so_log)" && grep -qx 'ok: env MODE=own bash t/b-selftest.sh' <<<"$(so_log)" \
+  && ok "(cs6) the check log gives the copied result and says why" || bad "(cs6) log: $(so_log | tr '\n' '|')"
+
+# (cs7) a failed line reds the check although the test command exits 0 and the suite would pass now
+FIXTURE_FILES="$SO_FILES" FIXTURE_BODY="$SO_BODY" \
+  FIXTURE_CONFIG="$(so_config "printf 'file\\\\tfailed\\\\tt/a-selftest.sh\\\\n'" "$SO_OWN")" fixture cs7 '- bash t/a-selftest.sh'
+printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
+expect checks-red-spent "(cs7) a failed line of a check that is not repeated"
+[ ! -f "$FAKE_GH/ran" ] && grep -qx 'RED: bash t/a-selftest.sh' <<<"$(so_log)" \
+  && ok "(cs7) the failed result is copied and the suite does not run again" || bad "(cs7) log: $(so_log | tr '\n' '|')"
+
+# (cs8) the prompt and the grants with an exit and a cases entry. The test command is red, so a second build starts
+FIXTURE_CONFIG="$(so_config "printf 'file\\\\tpassed\\\\tt/a-selftest.sh\\\\nfile\\\\tfailed\\\\tt/b-selftest.sh\\\\n'; false" "$SO_RUNNERS")" fixture cs8
+printf 'build-pr\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"
+P="$FAKE_GH/prompt-1.txt"
+# shellcheck disable=SC2016
+grep -qxF -- '- t/a*-selftest.sh: env SELFTEST_CASES={cases} bash {file}' "$P" && grep -qxF -- '- t/*-selftest.sh, u/*.sh: probe-one {file} && env MODE=own bash {file}' "$P" \
+  && grep -qF 'In place of {cases}, put the case ids' "$P" && grep -qF 'Do not run the configured test command (commands.main.test, one of the checks below) for a file that such a command covers' "$P" \
+  && ok "(cs8) the prompt lists the globs and commands and keeps the test command to the scheduler" || bad "(cs8) prompt: $(grep -F 'selftest' "$P" | cut -c1-200 | tr '\n' '|')"
+allow="$(flag_of "$FAKE_GH/args-1.txt" --allowedTools)"
+[[ "$allow" == *",Bash(env*)"* && "$allow" == *",Bash(probe-one*)"* ]] && ok "(cs8) the session is granted both commands" || bad "(cs8) allowedTools: $allow"
+grep -qF 'Reproduce a red test file that a one-file command above covers with that command.' "$FAKE_GH/prompt-2.txt" \
+  && grep -qx $'file\tfailed\tt/b-selftest.sh' "$FAKE_GH/prompt-2.txt" && ! grep -q $'^file\tpassed' "$FAKE_GH/prompt-2.txt" \
+  && ok "(cs8) after a red the build reproduces the one file, and its findings leave out the passed lines" || bad "(cs8) second prompt: $(grep -E 'cannot be rebutted|^file' "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
+
+# (cs9) a handoff has only the list: no scheduler check runs between it and the PR
+FIXTURE_CONFIG="$(so_config true "$SO_RUNNERS")" fixture cs9
+run_case "$d" --handoff; P="$(find "$(SD)" -name 'build-*.prompt' | head -n 1)"
+grep -qxF -- '- t/*-selftest.sh, u/*.sh: probe-one {file} && env MODE=own bash {file}' "$P" && ! grep -qF 'Do not run the configured test command' "$P" \
+  && ok "(cs9) a handoff prompt lists the commands and keeps the configured test command" || bad "(cs9) prompt $P: $(grep -F 'configured test command' "$P")"
+
+# (cs10) with only a runner whose paths the scheduler fills in, the prompt and the grants say nothing new
+FIXTURE_CONFIG="$(so_config false '{"when":["*.spec.ts"],"format":"vitest-json","command":"probe-all --reporter=json --outputFile={report} --bail=0 {files}"}')" fixture cs10
+printf 'build-pr\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"
+! grep -qE 'run one test file|Do not run the configured test command' "$FAKE_GH/prompt-1.txt" && [[ "$(flag_of "$FAKE_GH/args-1.txt" --allowedTools)" != *probe-all* ]] \
+  && grep -qF 'A red check cannot be rebutted. Reproduce it with its command, then fix the cause. If the check' "$FAKE_GH/prompt-2.txt" \
+  && ok "(cs10) no exit or cases entry: no list, no grant, the red-check sentence as before" || bad "(cs10) prompt: $(grep -E 'one test file|rebutted' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt")"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -72,6 +72,12 @@ cancelled or skipped shards only; a shard that failed a test stays red. From the
 label also keeps the shards from queuing at all: they skip, and the aggregate passes them. The label
 does not pass the aggregate on the release PR.
 
+**One result line per suite.** After all replayed output the runner prints
+`file<TAB><passed|failed><TAB><path from the repo root>` for each suite that ran. A deferred or
+excluded suite gets no line, and neither does a suite whose worker died. `run.sh` reads the lines and
+does not run such a suite again from the record's `## Checks`;
+[`config-schema.md`](config-schema.md#result-lines-of-a-test-command) has the rule.
+
 **Why a script and not a `-P` flag.** Bolting `-P 4` onto a `find … | xargs` loop fixes the clock
 and destroys the log: at four concurrent suites the raw streams braid, and a FAIL line no longer
 belongs to any identifiable suite. Per-suite capture and ordered replay is the whole reason this is
