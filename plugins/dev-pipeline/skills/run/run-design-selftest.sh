@@ -29,10 +29,21 @@ expect env-design-unsaved "(ds-differs) a saved file with other bytes, which no 
 no_session && unclaimed && grep -qF "$B (not the bytes" <<<"$(detail)" && ! grep -qF "$A" <<<"$(detail)" \
   && ok "(ds-differs) no claim and no session, and the stop names that file alone" || bad "(ds-differs) rc=$RC $(detail)"
 
-# (ds-committed) the record is on the branch already: the remedy is the directory, not a second intake
+# (ds-committed) the record is on the branch already: copy the directory, or start over when no machine has the files
 design_fixture ds-committed; commit_record; save_screens "$A"; run_case "$d"; expect env-design-unsaved "(ds-committed) a committed record and a missing file"
-no_session && grep -qF "$B (missing)" <<<"$(detail)" && grep -qF 'from the machine where intake ran, then --resume' <<<"$(detail)" && ! grep -qF '/intake-toolkit:intake' <<<"$(detail)" \
-  && ok "(ds-committed) no session, and the stop says to copy the directory" || bad "(ds-committed) rc=$RC $(detail)"
+no_session && grep -qF "$B (missing)" <<<"$(detail)" && grep -qF 'from the machine where intake ran, then --resume' <<<"$(detail)" \
+  && grep -qF 'the branch second-shift/42, here and on origin, run /intake-toolkit:intake 42 again' <<<"$(detail)" \
+  && ok "(ds-committed) no session, and the stop names the copy and the new start" || bad "(ds-committed) rc=$RC $(detail)"
+
+# (ds-again) a second intake replaced the files of the committed record: the new start that the stop names gets the run through
+design_fixture ds-again; commit_record; save_screens "$A"
+receipt="$d/main/.claude/pipeline-state/42-ledger.md"; grep -vF -- "- \`$B\` sha256" "$receipt" > "$receipt.new"; mv "$receipt.new" "$receipt"
+run_case "$d" --resume; expect env-design-unsaved "(ds-again) a second intake alone"
+git -C "$d/main" worktree remove --force "$d/wt/42" 2>/dev/null; git -C "$d/main" branch -q -D second-shift/42 2>/dev/null
+git -C "$d/main" push -q origin --delete second-shift/42 2>/dev/null
+# the fake gh keeps no issue comment, so the first run's claim marker is put back here
+printf '%s\n' '[{"body":"<!-- run_id: x -->\n<!-- stage: lean-claimed -->","user":{"login":"tester","type":"User"},"created_at":"2020-01-01T00:00:00Z","updated_at":"2020-01-01T00:00:00Z"}]' > "$FAKE_GH/comments.json"
+run_case "$d"; expect approved "(ds-again) the worktree and the branch removed, then a new run"
 
 # (ds-unlisted) a committed record from before intake saved screens: no copy can satisfy it
 design_fixture ds-unlisted "$(cd_frames detail)"; commit_record; run_case "$d"; expect env-design-unsaved "(ds-unlisted) a committed record with no saved-file line"

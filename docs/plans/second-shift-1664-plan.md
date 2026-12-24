@@ -5,7 +5,7 @@ AC-14 is exempt from a test (D-14), so no task carries its id.
 ## 1. The scheduler
 
 - [ ] 1.1 Teach the fake session to keep the design directory it was given, and the fixture to save a screen (plugins/dev-pipeline/skills/run/run-selftest-lib.sh)
-- [ ] 1.2 Test the stop on a missing file, on other bytes and on a row with no saved-file line, on a fresh run and on a committed record (plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-missing, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-differs, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-committed, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-unlisted) [AC-9]
+- [ ] 1.2 Test the stop on a missing file, on other bytes and on a row with no saved-file line, on a fresh run and on a committed record, and the new start after a second intake (plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-again, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-missing, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-differs, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-committed, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-unlisted) [AC-9]
 - [ ] 1.3 Test that each session finds a fresh copy where its prompt says, also after the build changed its own copy (plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-copy) [AC-10]
 - [ ] 1.4 Test that no argument and no prompt holds the closed tool (plugins/dev-pipeline/skills/run/run-rows-selftest.sh::rkc, plugins/dev-pipeline/skills/run/run-rows-selftest.sh::rkg) [AC-11]
 - [ ] 1.5 Test the review rule for a screen that cannot be opened, and the stop after it (plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-unopened) [AC-12]

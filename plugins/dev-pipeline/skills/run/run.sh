@@ -1803,12 +1803,12 @@ design_unsaved() { # design_unsaved <dir>: each saved file of the record that is
   done <<<"$(design_files)"
 }
 design_check() { # design_check <dir>: the run ends here unless every row's screen and every saved file is in <dir> as recorded
-  local rows files fix
+  local rows files fix again="remove the worktree $WT and the branch $BRANCH, here and on origin, run /intake-toolkit:intake $ISSUE again, then launch a new run"
   design_armed || return 0
   rows="$(design_unlisted)"; files="$(design_unsaved "$1")"; [ -n "$rows$files" ] || return 0
   if [ -z "$FIRST" ]; then fix="run /intake-toolkit:intake $ISSUE again, then re-launch the same command"
-  elif [ -n "$rows" ]; then fix="the intake of this record is older than the saved copy: remove the worktree $WT and the branch $BRANCH, here and on origin, run /intake-toolkit:intake $ISSUE again, then launch a new run"
-  else fix="copy $DESIGN_SAVED from the machine where intake ran, then --resume. A second intake does not help, because the committed record keeps its hashes"; fi
+  elif [ -n "$rows" ]; then fix="the intake of this record is older than the saved copy: $again"
+  else fix="copy $DESIGN_SAVED from the machine where intake ran, then --resume. A second intake alone does not help, because the committed record keeps its hashes. If no machine has these files any more, start over, which drops the work on the branch: $again"; fi
   terminal env-design-unsaved "the screens that intake saved in $DESIGN_SAVED are not the ones the record names: $(printf '%s\n' "$rows" "$files" | grep . | paste -sd ';' - | sed 's/;/; /g') — $fix"
 }
 design_hand_over() { # a fresh copy for the session about to start, so that no session reads what an earlier one changed
