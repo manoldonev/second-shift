@@ -131,6 +131,20 @@ cat > "$T/bin/claude" <<'EOF'
 #!/usr/bin/env bash
 # behaviors come one per line from $FAKE_CLAUDE_PLAN, consumed in order; cwd is the worktree.
 S="$FAKE_GH"
+# every --mcp-config file a session is given, kept as servers-<session name>.<n>.json (the launch check's name is check),
+# with its path and mode in servers-<session name>.<n>.at: run.sh deletes the file at its exit
+who=check; prev=""; for a in "$@"; do [ "$prev" = -n ] && who="$a"; prev="$a"; done
+i=0; prev=""; for a in "$@"; do [ "$prev" = --mcp-config ] && [ -f "$a" ] && { i=$((i+1)); cp "$a" "$S/servers-$who.$i.json"; { echo "$a"; ls -l "$a" | cut -c1-10; } > "$S/servers-$who.$i.at"; }; prev="$a"; done
+# the launch check of a jira run, which takes no line of the plan: the init event of $FAKE_INIT, or one with a connected
+# Jira server; an empty $FAKE_INIT file is a session that ends with no event. After its event the session goes on until it
+# is stopped. The event's shape: SDKSystemMessage, https://docs.claude.com/en/docs/agent-sdk/typescript
+prev=""; for a in "$@"; do [ "$prev" = --output-format ] && [ "$a" = stream-json ] && CHECK=1; prev="$a"; done
+if [ -n "${CHECK:-}" ]; then
+  echo check >> "$S/checks"; printf '%s\n' "$@" > "$S/check-args.txt"; pwd -P > "$S/check-cwd.txt"; cat > /dev/null
+  if [ -n "${FAKE_INIT:-}" ]; then cat "$FAKE_INIT"; [ -s "$FAKE_INIT" ] || exit 1
+  else echo '{"type":"system","subtype":"init","mcp_servers":[{"name":"acme-tracker","status":"connected"}],"tools":["Read","mcp__acme-tracker__getJiraIssue"]}'; fi
+  exec perl -e 'sleep 60' -- "$S"
+fi
 # pass 1 and the plain session of a review round run side by side: each keeps its own counter and plan
 # ($FAKE_PASS1_PLAN, default pass1-none; $FAKE_PLAIN_PLAN, default plain-approve), so the lane's call numbers never race them
 prev=""; for a in "$@"; do [ "$prev" = -n ] && case "$a" in *-plain-*) PLAIN_SESSION=1 ;; *-pass1-*) PASS1_SESSION=1 ;; esac; prev="$a"; done
@@ -420,6 +434,19 @@ run_case() { # run_case <dir> <args...> -> stdout in $OUT, terminal in $TERM_SLU
   TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 }
 expect() { [ "$CASE_ON" -eq 1 ] || return 0; [ "$TERM_SLUG" = "$1" ] && ok "$2 -> $1" || { bad "$2: expected terminal $1, got '$TERM_SLUG'"; printf '%s\n' "$OUT" | tail -n 6 | sed 's/^/       /'; }; }
+flag_of() { awk -v f="$2" 'p { print; exit } $0 == f { p = 1 }' "$1" 2>/dev/null; }   # flag_of <args-file> <flag>: the flag's value
+hook_says() { # hook_says <args-file> <tool>: what the hook in the session's --settings, run as written, decides on an MCP tool; nothing when it is silent or absent
+  local cmd; cmd="$(flag_of "$1" --settings | jq -r '.hooks.PermissionRequest[0].hooks[0].command // empty')"; [ -n "$cmd" ] || return 0
+  jq -cn --arg t "$2" '{hook_event_name:"PermissionRequest",cwd:"/",tool_name:$t,tool_input:{}}' | bash -c "$cmd" | jq -r '.hookSpecificOutput.decision.behavior'
+}
+hook_allows() { # hook_allows <args-file> <tool-prefix> <tool>...: 0 when the session's hook allows every one
+  local f="$1" p="$2" t; shift 2
+  for t in "$@"; do [ "$(hook_says "$f" "$p$t")" = allow ] || return 1; done
+}
+hook_allows_none() { # hook_allows_none <args-file> <tool-prefix> <tool>...: 0 when it allows none
+  local f="$1" p="$2" t; shift 2
+  for t in "$@"; do [ "$(hook_says "$f" "$p$t")" != allow ] || return 1; done
+}
 
 base_port() { # base_port [<first> <last>] -> a random base port in the range; it and the next port were free when it chose
   # no SO_REUSEADDR: with it, macOS lets a bind succeed beside a listener on another address of the same port.

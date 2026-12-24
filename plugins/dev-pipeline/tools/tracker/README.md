@@ -27,7 +27,7 @@ pipeline; the scheduler's own tracker-sensitive operations follow it.
 | Operation | github (`tracker.type: github`) | jira (`tracker.type: jira`) |
 | --- | --- | --- |
 | **pickup** — select the next unit of work | queue query (`gh issue list --label ready-for-dev`) then the claim (one `gh issue edit`, label swap `ready-for-dev`→`in-progress`) | operator supplies the JIRA key; no queue, no claim |
-| **fetch-ticket** — load body + comments | `gh api repos/{o}/{r}/issues/$KEY` (+ `/comments`) | `getJiraIssue` (+ remote links → `getConfluencePage`), under whichever Atlassian namespace the session exposes — see the note below |
+| **fetch-ticket** — load body + comments | `gh api repos/{o}/{r}/issues/$KEY` (+ `/comments`) | `getJiraIssue` (+ remote links → `getConfluencePage`), on whichever MCP server offers it — see the note below |
 | **set-status** — advance the tracker’s own status | label swaps via `gh issue edit` | *no-op* — operator moves the ticket manually |
 | **create-sub-tickets** — decomposition into `sub-issues` | auto-create ≤5 sub-issues with `ready-for-dev`; parent → `epic` | present ≤5 sub-ticket specs to the operator; no JIRA writes |
 | **close-out** — release the work item | the pipeline removes nothing — the optional `second-shift-unclaim` workflow releases the claimed and queue labels when the issue closes | *no-op* |
@@ -50,21 +50,19 @@ verdict comment — is adapter-insensitive.
 
 The **draft-PR** hold is adapter-independent: on either adapter only the operator marks the PR ready.
 
-> **Atlassian MCP namespace (jira fetch).** Do not hardcode a single prefix: the MCP's
-> tool namespace depends on how the session registered the server — `mcp__atlassian__*`
-> (top-level `mcpServers`), `mcp__plugin_atlassian_atlassian__*` (plugin-bundled),
-> `mcp__claude_ai_Atlassian__*` (the claude.ai connector), or `mcp__claude_ai_Atlassian_Rovo__*`
-> (the claude.ai connector under its older name, Rovo). Call whichever `getJiraIssue` the
-> session exposes (`ToolSearch` to discover a deferred tool). Full contract:
-> [`jira/README.md`](jira/README.md).
+> **The MCP server (jira fetch).** Any connected MCP server that offers `getJiraIssue` works,
+> whatever its name. Call whichever `getJiraIssue` the session exposes (`ToolSearch` to discover a
+> deferred tool). `/dev-pipeline:run` checks before the claim that a server offers it, and ends with
+> `env-jira-access` when none does. Full contract: [`jira/README.md`](jira/README.md).
 
 ## Config that drives the adapter (all layer 1)
 
 - `tracker.type` — selects the adapter (`github` | `jira`).
 - `tracker.writes` — `true` for github’s queue/comment model, `false` for the read-only
   JIRA model (the defaults). The scheduler reads it only
-  to withhold the Atlassian write tools from its sessions when `false`; on github it still
-  swaps the claim labels and posts the claim marker and the closing comment.
+  to withhold the Atlassian write tools from its sessions when `false`; `true` under jira allows
+  no write either: only an allow rule in the operator's Claude Code settings does. On github it
+  still swaps the claim labels and posts the claim marker and the closing comment.
 - `tracker.keyPattern` — anchored regex the ticket key must match (`[0-9]+` github,
   `[A-Z]+-[0-9]+` jira). The scheduler refuses a key that does not match it, and the branch
   derivation reads it.

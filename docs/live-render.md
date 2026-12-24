@@ -188,7 +188,7 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   write the translation plan (each component with its reason, each sized node's dimensions). Both
   then have a subagent critique the plan against the frames, render every screen with `command`,
   open the PNG, compare it with its frame and fix what differs. The build is granted that
-  provider's tools only: the Figma MCP servers, or DesignSync. The review is granted them too, and
+  provider's tools only: the Figma read tools of any MCP server, or DesignSync. The review is granted them too, and
   with the headless browser below also that browser's tools and `design-toolkit:frame-compare`.
 - **The frame cell.** Under `figma` or no provider, both prompts state the rule: a `frame` cell
   holds the screen's figma.com node URL, opened with the Figma tools by the Figma MCP server's URL

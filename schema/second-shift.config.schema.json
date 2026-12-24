@@ -29,7 +29,7 @@
         "writes": {
           "type": "boolean",
           "default": true,
-          "description": "Whether the build and review sessions may write to the tracker. The annotated default is github's; the runtime default is false for any other tracker. A false value starts /dev-pipeline:run's sessions without Atlassian write tools; under github the scheduler still swaps the claim labels, posts the claim marker and posts the closing comment. The ticket read stays active regardless."
+          "description": "Whether the build and review sessions may write to the tracker. The annotated default is github's; the runtime default is false for any other tracker. A false value starts /dev-pipeline:run's sessions without Atlassian write tools. A true value under jira does not deny those tools and does not allow them: only an allow rule for mcp__<server>__<tool> in the operator's Claude Code settings does. Under github the scheduler still swaps the claim labels, posts the claim marker and posts the closing comment. The ticket read stays active regardless."
         },
         "branchPrefix": {
           "type": "string",

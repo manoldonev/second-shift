@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2001,SC2016  # sed's '[^']*' has no ${//} form without extglob; '$(' and '`' are literal shapes looked for
-# lane-permission-hook.sh — the BUILD session's PermissionRequest hook: it turns an opaque "requires
-# approval" denial into a reason the session can act on.
+# lane-permission-hook.sh — the lane sessions' PermissionRequest hook: it allows the listed MCP reads under any server
+# name and, in the BUILD, turns an opaque "requires approval" denial into a reason the session can act on.
 #
-# Usage (run.sh passes it in the build spawn's --settings, never the review's, never the plugin's hooks.json):
-#   lane-permission-hook.sh <worktree> [<scratch-dir> [<lane-file>...]]   < PermissionRequest input JSON on stdin
-#   (an empty <scratch-dir> means none; each <lane-file> is an absolute path: run.sh names the record and the plan)
+# Usage (passed in a session's --settings, never in the plugin's hooks.json):
+#   lane-permission-hook.sh [--mcp <families>] [<worktree> [<scratch-dir> [<lane-file>...]]]   < PermissionRequest input JSON on stdin
+#   (<families> is a comma list of jira and figma; an empty <scratch-dir> means none; each <lane-file> is an absolute
+#   path: run.sh names the record and the plan)
+#
+# --mcp allows a tool on a named family's list whatever its server is called: the hook sees only the tool's name. The
+# review and the record-blind sessions pass no worktree, so nothing below applies to them.
 #
 # A PermissionRequest hook fires only on a call the allowlist would deny, so it can never block a granted command; the
 # allowlist stays the only grant. It denies with one reason, the first that applies:
@@ -14,7 +18,7 @@
 #   2. compound   — a Bash command holding $( ), backticks, |, ;, &&, || or a newline, or led by cd
 #   3. lookup     — a Bash grep, find, ls, wc, head, cat or tail: the Grep, Glob or Read tool does that
 #   4. not granted — anything else: skip it and name it in the PR body
-# Its one allow: Edit or Write to a file directly in <worktree>/.claude/, except settings.json and
+# Its one file allow: Edit or Write to a file directly in <worktree>/.claude/, except settings.json and
 # settings.local.json, after the same resolution; those two and any file in a subdirectory of it (agents/, skills/,
 # commands/, hooks/, rules/ …), which a session loads, are denied by name. The lane files are the one exception:
 # Edit or Write to exactly a named <lane-file>, after the same resolution, is allowed wherever it sits in the worktree,
@@ -48,12 +52,18 @@ decide() { # decide allow | decide deny <message>
   exit 0
 }
 
-[ -n "${1:-}" ] || exit 0
+FAMILIES=""; [ "${1:-}" != --mcp ] || { FAMILIES="${2:-}"; shift; [ $# -eq 0 ] || shift; }
+[ -n "$FAMILIES" ] || [ -n "${1:-}" ] || exit 0
 IN="$(cat)"; jq -e 'type == "object"' >/dev/null 2>&1 <<<"$IN" || exit 0
+TOOL="$(jq -r '.tool_name // ""' <<<"$IN")"
+READS=""
+case ",$FAMILIES," in *,jira,*) READS="$READS getJiraIssue getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage " ;; esac
+case ",$FAMILIES," in *,figma,*) READS="$READS create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami " ;; esac
+case "$TOOL" in mcp__*__*) case "$READS" in *" ${TOOL##*__} "*) decide allow ;; esac ;; esac
+[ -n "${1:-}" ] || exit 0
 WT="$(resolve "$1")" || exit 0
 SCR=""; [ -n "${2:-}" ] && { SCR="$(resolve "$2")" || exit 0; }
 LANE=(); for f in "${@:3}"; do case "$f" in /*) lf="$(resolve "$f")" || exit 0; LANE+=("$lf") ;; esac; done
-TOOL="$(jq -r '.tool_name // ""' <<<"$IN")"
 CWD="$(jq -r '.cwd // ""' <<<"$IN")"; case "$CWD" in /*) ;; *) CWD="$1" ;; esac
 
 inside() { # inside <resolved-path>: under the worktree or the scratch dir

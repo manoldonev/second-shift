@@ -261,10 +261,11 @@ for f in "$FAKE_GH"/mcp-path-42-review-*; do case "$(cat "$f")" in "$sdir"/*) ;;
 ! grep -qx -- '--strict-mcp-config' "$FAKE_GH/args-2.txt" && ! grep -qx -- '--mcp-config' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-3.txt" "$FAKE_GH"/pass1-args-*.txt "$FAKE_GH"/plain-args-*.txt \
   && ok "(sv20) no --strict-mcp-config on the review; the builds, pass 1 and the plain review get no --mcp-config" || bad "(sv20) a non-review spawn got --mcp-config, or the review got --strict-mcp-config"
 ral=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-2.txt" | tail -n 1); bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1)
-miss=""; for t in 'mcp__lane-browser__*' 'Skill(design-toolkit:frame-compare)' 'Skill(design-toolkit:frame-compare *)' mcp__figma; do case ",$ral," in *",$t,"*) ;; *) miss="$miss $t" ;; esac; done
+miss=""; for t in 'mcp__lane-browser__*' 'Skill(design-toolkit:frame-compare)' 'Skill(design-toolkit:frame-compare *)'; do case ",$ral," in *",$t,"*) ;; *) miss="$miss $t" ;; esac; done
 extra=""; for t in 'mcp__lane-browser__*' 'Skill(design-toolkit:frame-compare)' 'Skill(design-toolkit:frame-compare *)'; do case ",$bal," in *",$t,"*) extra="$extra $t" ;; esac; done
-case ",$bal," in *,mcp__figma,*) ;; *) extra="$extra (no figma grant)" ;; esac
-[ -z "$miss" ] && [ -z "$extra" ] && ok "(sv20) the review allowlist adds the browser and both skill grants beside the Figma grant; the build's is unchanged" \
+hook_allows "$FAKE_GH/args-2.txt" mcp__acme_design__ get_screenshot whoami || miss="$miss (no Figma reads)"
+hook_allows "$FAKE_GH/args-1.txt" mcp__acme_design__ get_screenshot whoami || extra="$extra (no Figma reads)"
+[ -z "$miss" ] && [ -z "$extra" ] && ok "(sv20) the review allowlist adds the browser and both skill grants beside the Figma reads its hook allows; the build's is unchanged" \
   || bad "(sv20) review lacks:$miss; build:$extra"
 head_sha=$(sed -n 's/.* is already checked out at the head \([0-9a-f]*\), the commit you review.*/\1/p' "$FAKE_GH/prompt-2.txt" | head -n 1)
 wt=$(sed -n 's/.*The worktree \(.*\) is already checked out at the head.*/\1/p' "$FAKE_GH/prompt-2.txt" | head -n 1)

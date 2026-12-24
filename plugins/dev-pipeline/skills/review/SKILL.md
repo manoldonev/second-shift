@@ -65,7 +65,8 @@ review.
    bash <this skill's base directory>/../../tools/plain-review.sh ticket-text github > <file>`, and
    pass it as `--ticket <file>`. It holds the title, the body and the comments, less the lane's own
    comments. Under jira, pass `--jira-key <KEY>` instead: each
-   session may then read that issue with `getJiraIssue`, look up its cloudId with
+   session may then read that issue with `getJiraIssue`, its remote links with
+   `getJiraIssueRemoteIssueLinks` and a linked page with `getConfluencePage`, look up its cloudId with
    `getAccessibleAtlassianResources`, and call nothing else. Then run each of these two blocks with
    `run_in_background`, never in the foreground. Pass 1:
 
