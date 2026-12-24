@@ -6,7 +6,7 @@ The new grill cases sit in a suite of their own, because the present grill suite
 
 - [ ] 1.1 Cases for deep builds, wrappers, modules, Android, test-only folders and undrafted builds (plugins/second-shift/skills/onboard/tools/detect-selftest.sh) [AC-1]
 - [ ] 1.2 Find builds at any depth, pick the wrapper, and emit `undraftedBuilds` (plugins/second-shift/skills/onboard/tools/detect.sh)
-- [ ] 1.3 Cases for a pom that runs the npm build, by phase, goal and place in the pom (plugins/second-shift/skills/onboard/tools/detect-selftest.sh) [AC-8]
+- [ ] 1.3 Cases for a pom that runs the npm build, by phase, goal, skip setting and place in the pom (plugins/second-shift/skills/onboard/tools/detect-selftest.sh) [AC-8]
 - [ ] 1.4 Leave the npm part out of `build` when the root pom runs it (plugins/second-shift/skills/onboard/tools/detect.sh)
 
 ## 2. Grill

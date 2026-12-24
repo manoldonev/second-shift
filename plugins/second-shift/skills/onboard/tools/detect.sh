@@ -198,7 +198,8 @@ gradle_node_test_hook() { # $1 build text → the node-gradle test task the test
 maven_npm_build() { # $1 pom → a line for each time frontend-maven-plugin runs the npm `build` script under
   # `-DskipTests package`: the phase, a tab, the folder it runs in. The plugin skips the phases test and
   # integration-test there. A profile may be off, and pluginManagement runs nothing, so neither counts;
-  # pluginManagement still gives the folder that the plugin itself does not.
+  # pluginManagement still gives the folder that the plugin itself does not. A skip setting anywhere, with
+  # any value, gives no line: a profile or the command line can change it.
   LC_ALL=C awk '
     function cut(s, from, to,   i, r, j) {
       while ((i = index(s, from)) > 0) {
@@ -223,7 +224,14 @@ maven_npm_build() { # $1 pom → a line for each time frontend-maven-plugin runs
     }
     { pom = pom $0 "\n" }
     END {
-      pom = cut(pom, "<!--", "-->"); pom = cut(pom, "<profiles>", "</profiles>")
+      pom = cut(pom, "<!--", "-->")
+      if (pom ~ /<skip[.](npm|yarn|pnpm|bun)[[:space:]>\/]/) exit
+      n = split(pom, plugin, "</plugin>")
+      for (i = 1; i <= n; i++) {
+        x = plugin[i]; sub(/^.*<plugin>/, "", x)
+        if (is_frontend(x) && x ~ /<skip[[:space:]>\/]/) exit
+      }
+      pom = cut(pom, "<profiles>", "</profiles>")
       if ((i = index(pom, "<pluginManagement>")) > 0) {
         s = substr(pom, i); n = split(substr(s, 1, index(s, "</pluginManagement>")), plugin, "</plugin>")
         for (i = 1; i <= n; i++) if (is_frontend(plugin[i])) managed = text(plugin[i], "workingDirectory")

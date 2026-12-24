@@ -161,8 +161,9 @@ so. That holds for a subdirectory's npm test too, when only one subdirectory has
 any other case the npm test stays. In the same way, the npm part of `build` is left out when
 frontend-maven-plugin in the root pom runs the `build` script of the same `package.json` during
 `package`, with exactly `build`, `run build` or `run-script build` as its arguments. A plugin in a
-Maven profile does not count, because the profile may be off. When the pom uses the plugin in any
-other way, both parts stay and the provenance asks you to check `pom.xml`. Gradle keeps both parts.
+Maven profile does not count, because the profile may be off, and neither does one with a `<skip>` or
+a property such as `skip.npm`. When the pom uses the plugin in any other way, both parts stay and the
+provenance asks you to check `pom.xml`. Gradle keeps both parts.
 
 The grill warns, in onboard and in doctor, about each tracked build that no `lint`, `typecheck`,
 `test` or `format` command calls. A command calls a build below the root when one of its parts, cut at

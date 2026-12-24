@@ -641,6 +641,17 @@ PLUGIN_CONF=""; EXEC_CONF="$(in_folder src/main/webapp)"; npm_build "the executi
 EXEC_CONF=""
 npm_build "pluginManagement names another folder" "$BOTH" npm "run build" "" \
   "<pluginManagement><plugins><plugin><artifactId>frontend-maven-plugin</artifactId><configuration>$(in_folder src/main/webapp)</configuration></plugin></plugins></pluginManagement>"
+# A skip setting, in any place and with any value, can turn the plugin off.
+EXEC_CONF="<skip>true</skip>"; npm_build "skipped in the execution" "$BOTH" npm "run build" ""; EXEC_CONF=""
+# shellcheck disable=SC2016  # Maven's own properties
+PLUGIN_CONF='<skip>${frontend.skip}</skip>'; npm_build "skipped in the plugin" "$BOTH" npm "run build" ""; PLUGIN_CONF=""
+npm_build "skipped in pluginManagement" "$BOTH" npm "run build" "" \
+  "<pluginManagement><plugins><plugin><artifactId>frontend-maven-plugin</artifactId><configuration><skip>true</skip></configuration></plugin></plugins></pluginManagement>"
+npm_build "skipped by a property" "$BOTH" npm "run build" "" "" "</build><properties><skip.npm>true</skip.npm></properties><build>"
+npm_build "skipped by a property of a profile" "$BOTH" yarn build "" "" \
+  "</build><profiles><profile><properties><skip.yarn>true</skip.yarn></properties></profile></profiles><build>"
+npm_build "another plugin is skipped" "$MVN_BUILD" npm "run build" "" \
+  "<plugins><plugin><artifactId>maven-checkstyle-plugin</artifactId><configuration><skip>true</skip></configuration></plugin></plugins>"
 rm "$R/package.json"; scripts admin '{"build":"vite build"}'; scripts web '{"test":"jest"}'
 npm_build "one of two package.json has the script, the pom builds the root" "$MVN_BUILD && npm --prefix admin run build" npm "run build" ""
 # shellcheck disable=SC2016  # Maven's own properties
