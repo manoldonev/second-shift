@@ -30,7 +30,20 @@ cat > "$T/bin/stop-loop" <<'EOF'
 for _ in $(seq 1 60); do : > "$1/loop-ready"; perl -e 'sleep 10' -- "$1"; done
 EOF
 chmod +x "$T/bin/stop-claude"
+# First on the PATH of a run that gets two signals. /bin/bash is 3.2 on macOS, the bash in which a killed ps ends the wait
+# for a session; the detach wrapper takes bash from PATH too
+mkdir -p "$T/stop-bin"; ln -s /bin/bash "$T/stop-bin/bash"
+# The ps that run.sh asks if the session is alive: its first call sends the signal that second_signal wrote, once
+cat > "$T/stop-bin/ps" <<EOF
+#!/bin/bash
+f="\$FAKE_GH/second-signal"
+if mv "\$f" "\$f-sent" 2>/dev/null; then read -r sig pgid < "\$f-sent"; kill "-\$sig" -- "-\$pgid" || rm -f "\$f-sent"; fi
+exec "$(command -v ps)" "\$@"
+EOF
+chmod +x "$T/stop-bin/ps"
 
+second_signal() { printf '%s %s\n' "$1" "$2" > "$FAKE_GH/second-signal"; } # second_signal <signal> <pgid>: just before the first one
+second_sent() { [ -f "$FAKE_GH/second-signal-sent" ] && ok "($1) a second signal reached the run's group during the stop" || bad "($1) no second signal was sent"; }
 survivors() { pgrep -f -- "$FAKE_GH\$" 2>/dev/null; }
 session_up() { [ -f "$FAKE_GH/loop-ready" ] && [ -f "$FAKE_GH/cmd-ready" ]; }
 wait_up() { # wait_up <role>: during pass 1, until the plain session beside it has returned too — while the run still starts that
@@ -55,17 +68,19 @@ left_in_place() { # left_in_place <case> <log> <last line of the run>: the claim
     || bad "($1) scratch '${scr:-none}', archive: $(tr '\n' ' ' <<<"$toc")"
   [[ "$last" == *" [run] $3; claim left in place" ]] && ok "($1) the run's last line says that the claim is left in place" || bad "($1) the log's end: $(tail -n 6 "$2" | tr '\n' '|')"
 }
-signal_case() { # signal_case <case> <role> <signal> <rc> <word>: the signal goes to a foreground run while that session runs
+signal_case() { # signal_case <case> <role> <signal> <rc> <word>: the signal goes to a foreground run while that session runs,
+  # and again to the run's group during the stop
   [ "$CASE_ON" -eq 1 ] || return 0
   local rp rc i
-  # a background job starts with INT ignored, and an ignored signal cannot be trapped
-  ( cd "$d/main" && STOP_ROLE="$2" RUN_CLAUDE="$T/bin/stop-claude" exec perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' -- bash "$RUN" 42 > "$d/run.log" 2>&1 ) & rp=$!
+  # a background job starts with INT ignored, and an ignored signal cannot be trapped. The run leads a process group of its
+  # own, so the second signal does not reach this suite
+  ( cd "$d/main" && PATH="$T/stop-bin:$PATH" STOP_ROLE="$2" RUN_CLAUDE="$T/bin/stop-claude" exec perl -e 'setpgrp(0, 0); $SIG{INT} = "DEFAULT"; exec @ARGV or die' -- bash "$RUN" 42 > "$d/run.log" 2>&1 ) & rp=$!
   wait_up "$2" || bad "($1) the $2 session never started: $(tail -n 3 "$d/run.log" | tr '\n' '|')"
-  kill "-$3" "$rp"
+  second_signal "$3" "$rp"; kill "-$3" "$rp"
   for ((i = 0; i < 400; i++)); do kill -0 "$rp" 2>/dev/null || break; sleep 0.1; done
   kill -KILL "$rp" 2>/dev/null && bad "($1) the run did not end within 40 s of $3"
   wait "$rp" 2>/dev/null; rc=$?
-  waited "$1"
+  second_sent "$1"; waited "$1"
   [ "$rc" -eq "$4" ] && ok "($1) $3 during the $2 session exits $4" || bad "($1) $3 exit $rc, expected $4"
   none_left "$1" "$3 during the $2 session"
   left_in_place "$1" "$d/run.log" "$5"
@@ -84,15 +99,15 @@ fixture st4; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; signal_case st4 pass1 TE
 
 fixture st5; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"
 if [ "$CASE_ON" -eq 1 ]; then
-  STOP_ROLE=pass1 RUN_CLAUDE="$T/bin/stop-claude" run_case "$d" --detach
+  PATH="$T/stop-bin:$PATH" STOP_ROLE=pass1 RUN_CLAUDE="$T/bin/stop-claude" run_case "$d" --detach
   pid="$(sed -n 's/.*detached: pid \([0-9]*\) .*/\1/p' <<<"$OUT")"; log="$(sed -n 's/.*detached: pid [0-9]* · log \([^ ]*\) .*/\1/p' <<<"$OUT")"
   if [ -z "$pid" ] || [ -z "$log" ]; then bad "(st5) no pid or log: $OUT"
   else
     wait_up pass1 || bad "(st5) the pass 1 session never started: $(tail -n 3 "$log" | tr '\n' '|')"
-    # the second signal lands while the run waits for the session it is stopping: that wait must not end early
-    kill -HUP -- "-$pid"; sleep 0.4; kill -HUP -- "-$pid" 2>/dev/null
+    # the second signal hits the ps that asks if the session is alive: a killed ps must not read as a session that is gone
+    second_signal HUP "$pid"; kill -HUP -- "-$pid"
     for _ in $(seq 1 400); do grep -q 'detached run exited rc=' "$log" && break; sleep 0.1; done
-    waited st5
+    second_sent st5; waited st5
     grep -q ' \[run\] detached run exited rc=129$' <<<"$(tail -n 1 "$log")" && ok "(st5) HUP to the group of a detached run exits 129" || bad "(st5) last lines: $(tail -n 3 "$log" | tr '\n' '|')"
     none_left st5 "HUP to the group of a detached run during pass 1"
     left_in_place st5 "$log" "hung up"

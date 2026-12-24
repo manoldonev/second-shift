@@ -417,9 +417,11 @@ reap() {
   kill -0 -- "-$CHILD" 2>/dev/null || kill -TERM "$CHILD" 2>/dev/null
   group_stop "$CHILD"; CHILD=""
 }
-trap 'reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "hung up; claim left in place"; exit 129' HUP
-trap 'reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "interrupted; claim left in place"; exit 130' INT
-trap 'reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "terminated; claim left in place"; exit 143' TERM
+# further stop signals are ignored first, and the handler's children inherit that: a second signal to the group would kill the
+# ps of group_alive, and its empty answer reads as a session that is gone, so the KILL would come before the session's own cleanup
+trap 'trap "" HUP INT TERM; reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "hung up; claim left in place"; exit 129' HUP
+trap 'trap "" HUP INT TERM; reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "interrupted; claim left in place"; exit 130' INT
+trap 'trap "" HUP INT TERM; reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "terminated; claim left in place"; exit 143' TERM
 bounded() { # bounded <secs> <logfile> <cmd...> — a bash watchdog (macOS ships no `timeout`) over a command that leads its own process group; TERM, then KILL after 10s: the cap is a bound
   local secs="$1" log="$2"; shift 2
   ( cd "${BOUNDED_CWD:-$WT}" && exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- "$@" ) > "$log" 2>"$log.err" < "${BOUNDED_STDIN:-/dev/null}" & CHILD=$!
@@ -1963,7 +1965,7 @@ blind_start() { # blind_start <plain|pass1> <attempt> <prompt file>: the session
   date +%s > "$STATE/$k-$2.start"
   # the subshell stops its own session, never its sibling's, at its bound and on a signal. HUP too: a closed terminal, or a
   # HUP to a detached run's group, reaches the subshell directly
-  ( PLAIN_PID=""; PASS1_PID=""; trap 'reap; exit 143' TERM INT HUP; BOUNDED_CWD="$r/tree"; BOUNDED_STDIN="$STATE/$k-$2.prompt"
+  ( PLAIN_PID=""; PASS1_PID=""; trap 'trap "" HUP INT TERM; reap; exit 143' TERM INT HUP; BOUNDED_CWD="$r/tree"; BOUNDED_STDIN="$STATE/$k-$2.prompt"
     bounded "$REVIEW_TO" "$STATE/$k-$2.json" env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"} -u SECOND_SHIFT_CONFIG "$CLAUDE" -p --session-id "$sid" \
       -n "$ISSUE-$k-$(printf '%s' "$2" | tr -c 'A-Za-z0-9-' '-')" --model "$REVIEW_MODEL" "${args[@]}"; rc=$?
     date +%s > "$STATE/$k-$2.end"; exit "$rc" ) & BLIND_PID=$!
