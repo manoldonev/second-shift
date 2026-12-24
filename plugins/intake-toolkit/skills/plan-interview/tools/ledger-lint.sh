@@ -86,6 +86,12 @@
 #   `| RS-n | route | state | frame | must-show |` row with every cell filled, or
 #   `Design: none — <reason>`. RS rows are shape-checked whenever present: the route
 #   smoke reads them on any repo. No escaped pipe (`\|`): the scheduler splits on it.
+#   Under `claude-design`, on every receipt version, a section with rows also carries one
+#   `Design source: <claude.ai artifact link> version <version>` line and one
+#   `` - `project/<path>` sha256 <64 hex digits> `` line per saved file. It has no other bullet, and
+#   each frame cell is a listed `project/<Name>.dc.html`. Under `figma` both lines are refused.
+#   With no provider neither rule applies, nor on the committed record of a pushed head, which the
+#   scheduler marks by setting LEDGER_LINT_REPO_ROOT.
 #
 # RECEIPT VERSIONS. A receipt names its version once, on a `Receipt: v<N>` line before
 # its first `##` heading; a receipt with no such line is v1. A section is mandated only on a
@@ -445,6 +451,61 @@ check_fanout_tally() { # check_fanout_tally <the Tally: line>
   else
     violate "Fan-out Tally has no 'questions added <n>': $tally"
   fi
+}
+
+# The saved screens of a Claude Design artifact, read from DESIGN_SEC and FRAME_CELLS.
+SOURCE_LINE='^[[:space:]]*([-*+][[:space:]]*)?[Dd]esign [Ss]ource:'
+# shellcheck disable=SC2016  # markdown backticks
+DESIGN_BULLET='^[[:space:]]*[-*+]([[:space:]]|`)'
+ARTIFACT_LINK='https://claude\.ai/(code/)?artifact/[A-Za-z0-9_-]+([?#][^[:space:]]*)?'
+# shellcheck disable=SC2016  # markdown backticks
+SAVED_FILE_FORM='- `project/<path>` sha256 <64 hex digits>'
+# shellcheck disable=SC2016  # markdown backticks
+SAVED_FILE='^- `([^`]+)` sha256 ([0-9a-f]+)[[:space:]]*$'
+check_saved_design() {
+  local line path cell id frame n_source=0 saved=$'\n'
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    if [[ "$line" =~ $SOURCE_LINE ]]; then
+      n_source=$((n_source + 1))
+      if [[ ! "$line" =~ ^Design\ source:[[:space:]]+${ARTIFACT_LINK}([[:space:]]|$) ]]; then
+        violate "the design source names no claude.ai artifact link — the form is 'Design source: https://claude.ai/artifact/<id> version <version>': $line"
+      elif [[ ! "$line" =~ [[:space:]]version[[:space:]]+[A-Za-z0-9][^[:space:]]*[[:space:]]*$ ]]; then
+        violate "the design source names no version — the form is 'Design source: https://claude.ai/artifact/<id> version <version>': $line"
+      fi
+    elif [[ "$line" =~ $DESIGN_BULLET ]]; then
+      if [[ ! "$line" =~ $SAVED_FILE ]] || (( ${#BASH_REMATCH[2]} != 64 )); then
+        violate "saved-file line is malformed — under design.provider 'claude-design' each bullet of the design section is '$SAVED_FILE_FORM': $line"
+        continue
+      fi
+      path="${BASH_REMATCH[1]}"
+      if [[ "$path" != project/?* || "$path" == *..* ]]; then
+        violate "saved-file path '$path' leaves 'project/' — it starts with 'project/' and holds no '..': $line"
+      elif [[ "$saved" == *$'\n'"$path"$'\n'* ]]; then
+        violate "'$path' has more than one saved-file line — one line per saved file"
+      else
+        saved="$saved$path"$'\n'
+      fi
+    fi
+  done <<< "$DESIGN_SEC"
+  (( n_source == 1 )) || violate "the design section has $n_source 'Design source:' lines — with frames rows under design.provider 'claude-design' it has exactly one, 'Design source: https://claude.ai/artifact/<id> version <version>'"
+  for cell in ${FRAME_CELLS[@]+"${FRAME_CELLS[@]}"}; do
+    id="${cell%%|*}"; frame="${cell#*|}"
+    if [[ "$frame" != project/?*.dc.html ]]; then
+      violate "$id row: frame '$frame' is not a 'project/<Name>.dc.html' path — under design.provider 'claude-design' the frame cell names the saved screen; run intake again to save the screens"
+    elif [[ "$saved" != *$'\n'"$frame"$'\n'* ]]; then
+      violate "$id row: frame '$frame' has no saved-file line — list it as '$SAVED_FILE_FORM'"
+    fi
+  done
+}
+check_no_saved_design() {
+  local line
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    if [[ "$line" =~ $SOURCE_LINE ]] || [[ "$line" =~ $DESIGN_BULLET && "$line" == *project/*sha256* ]]; then
+      violate "design section line is for design.provider 'claude-design': $line — this repo's provider is 'figma', so a Claude Design link gives no frames rows and no saved files"
+    fi
+  done <<< "$DESIGN_SEC"
 }
 
 # ---- Check 1: section header -------------------------------------------------
@@ -880,6 +941,7 @@ if (( RECEIPT == 1 )); then
   PROVIDER="$(design_provider "$PLAN")" || exit 2
   DESIGN_SEC="$(section_of 'design( frames)?' "$PLAN")"
   DISARMED=0
+  declare -a FRAME_CELLS=()   # one "RS-n|frame cell" per row with a frame
   if grep -qiE '^[[:space:]]*Design:[[:space:]]*none([[:space:]]|$)' <<< "$DESIGN_SEC"; then
     # Stricter than the scheduler, which takes any non-space after 'none' (so a bare dash):
     # the reason must carry a word. A receipt that passes here still passes there.
@@ -907,9 +969,17 @@ if (( RECEIPT == 1 )); then
     FRAME_ROW_COUNT=$((FRAME_ROW_COUNT + 1))
     [[ -n "$(trim "${cells[2]}")" ]] || violate "$rs_id row has an empty route cell"
     [[ -n "$(trim "${cells[3]}")" ]] || violate "$rs_id row has an empty state cell"
-    [[ -n "$(trim "${cells[4]}")" ]] || violate "$rs_id row has an empty frame cell"
+    rs_frame="$(trim "${cells[4]}")"
+    if [[ -n "$rs_frame" ]]; then FRAME_CELLS+=("$rs_id|$rs_frame"); else violate "$rs_id row has an empty frame cell"; fi
     [[ -n "$(trim "${cells[5]}")" ]] || violate "$rs_id row has an empty must-show cell — the record's only per-row assertion; name a data-test id or a copy string taken from the frame"
   done < <(grep -E '^\|[[:space:]]*RS-[0-9]+[[:space:]]*\|' <<< "$DESIGN_SEC" || true)
+  # A committed record can predate these lines, and no unattended build can save a screen to add them.
+  if [[ -z "${LEDGER_LINT_REPO_ROOT:-}" ]]; then
+    case "$PROVIDER" in
+      claude-design) (( FRAME_ROW_COUNT == 0 )) || check_saved_design ;;
+      figma) check_no_saved_design ;;
+    esac
+  fi
   if [[ -n "$PROVIDER" ]] && (( FRAME_ROW_COUNT == 0 && DISARMED == 0 )); then
     violate "config sets design.provider '$PROVIDER', so the receipt needs a Design frames section carrying at least one '| RS-n | route | state | frame | must-show |' row, or the disarm 'Design: none — <reason>'"
   fi

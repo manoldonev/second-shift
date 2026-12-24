@@ -324,7 +324,29 @@ reason — a disarm is a decision, and an undocumented one is indistinguishable 
 Design: none — <reason>
 ```
 
-Neither form on a provider repo, and the scheduler refuses the run (`env-design-undeclared`). The
+Under `claude-design`, the build and the review read the screens that intake saved, never claude.ai.
+So a section with rows also states the source and each saved file:
+
+```
+Design source: https://claude.ai/artifact/<id> version <version>
+
+| RS | route | state | frame | must-show |
+| --- | --- | --- | --- | --- |
+| RS-1 | /imports | empty | project/ImportsEmpty.dc.html | Nothing imported yet |
+
+- `project/ImportsEmpty.dc.html` sha256 <64 hex digits>
+- `project/canvas.json` sha256 <64 hex digits>
+```
+
+The source line is there once, with a `claude.ai/artifact/<id>` or `claude.ai/code/artifact/<id>`
+link and the version. Each frame cell is the path of a listed `project/<Name>.dc.html`. Each bullet
+of the section is a saved-file line, one per file. Its path starts with `project/` and holds no `..`.
+The files are in `.claude/pipeline-state/<issue>-design/` of the main checkout, on the machine that ran
+intake. The lint applies these rules on every receipt version, so an older receipt with a bare frame
+name is refused: run intake again. Under `figma`, the lint refuses a source line and a saved-file
+line. A record that a branch already carries is not held to these rules at its later heads.
+
+With neither rows nor a disarm on a provider repo, the scheduler refuses the run (`env-design-undeclared`). The
 lint reads the same config the scheduler does (`SECOND_SHIFT_CONFIG`, else
 `<repo>/.claude/second-shift.config.json`). Without `design.provider` the section is optional, but
 any `RS-n` row that is there is still checked: the smoke reads rows wherever they are.

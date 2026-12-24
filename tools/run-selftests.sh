@@ -11,9 +11,8 @@
 # PARALLEL SAFETY: the suites are independent, each allocating its own `mktemp` state dir.
 #
 # DISCOVERY IS `*-selftest.sh` ONLY, deliberately. The `*-selftest.mjs` files are executed
-# by plugins/review-toolkit/workflows/workflows-mjs-selftest.sh and
-# plugins/design-toolkit/skills/design-faithful/lib/design-lib-selftest.sh, which are themselves
-# in this glob. Widening discovery to `.mjs` would double-run them.
+# by plugins/review-toolkit/workflows/workflows-mjs-selftest.sh, which is itself in this glob.
+# Widening discovery to `.mjs` would double-run them.
 #
 # DISPATCH IDIOM is lifted from tools/install-topology-selftest.sh: `xargs -P` over zero-padded
 # indices into a worklist file, each worker writing `<idx>.rc` and `<idx>.log`, the parent

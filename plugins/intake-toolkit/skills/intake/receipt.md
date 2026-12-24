@@ -1,7 +1,8 @@
 # Receipt — the last stage of `/intake`
 
 Read by `/intake-toolkit:intake` only. The Receipt is intake's **one** writer of
-`.claude/pipeline-state/<issue>-ledger.md`, the record a pipeline run launches from: it survives
+`.claude/pipeline-state/<issue>-ledger.md`, the record a pipeline run launches from, and of
+`<issue>-design/` beside it, the saved screens of a Claude Design. The record survives
 worktree cleanup, the scheduler lints it before it claims the ticket, commits it as the lane
 branch's first commit, hands it to the BUILD session — its `D-n` rows binding, its `## Fan-out` and
 `## Knowledge source` context — and reads its checks and
@@ -184,7 +185,15 @@ The interview resolved 2 gaps."
   element that proves the right state rendered — the empty-state copy on an empty row, not the page
   title every state shares). Under `figma` or no provider, write each row's `frame` cell as that
   screen's own figma.com node URL ("Copy link to selection"), never a section link. A ticket that
-  renders nothing disarms with `Design: none — <reason>`.
+  renders nothing disarms with `Design: none — <reason>`. Under `claude-design`, write each `frame`
+  cell as the saved screen's path, `project/<Name>.dc.html`. Above the rows, write the source line
+  once. Under the rows, write one line for each saved file and no other bullet
+  (`interviewing-baseline`, "Design frames"). A design that could not be read, when the operator
+  chose to continue without it, is `Design: none — the design could not be read: <reason>`. Never
+  write a row for a screen that was not saved. When this session saved no screens yet, as on a
+  restart over existing slices, run `requirements.md`, "The screens of a Claude Design beside a
+  ticket", first. Under `figma`, or with no provider, write no source
+  line and no saved-file line, and no row for a Claude Design screen.
 - **Fan-out** — the `Lenses:` line, the tally, the tagged pool and the snapshot indented four
   spaces (`interviewing-baseline`, "Fan-out"), or exactly one skipped or failed line. The skip form
   is the operator's: `Fan-out: skipped — by the operator, during the run: <reason>`. Each row that
@@ -239,6 +248,31 @@ The interview resolved 2 gaps."
   form of each line from the record's first commit, so an answer written on the branch later cannot
   make the line `exempt`, `holds` or `unchecked`. To settle it, make the row `user-answered` with
   Kind `intent`, remove the region, write the `AC-n` line that the answer gives, and lint again.
+
+## Copy the saved screens
+
+Only on a repo whose `design.provider` is `claude-design`, right after the record is written. Until
+now the files are only in the session scratchpad (`design-faithful-spec`, "Read and save the
+screens"). They go to `.claude/pipeline-state/<issue>-design/` of the main checkout, with the paths
+that the artifact uses. The directory is never committed.
+
+1. Delete that directory when it exists. An earlier intake of this ticket wrote it, and this one
+   replaces it whole. A record with no frames rows stops here.
+2. Copy each file that the record lists, and only those. **On a slice:** the record lists the slice's
+   own screens, each file that they load, `project/canvas.json`, and the `tokens.json` and CSS files
+   of each `project/ds/<name>/`. Two slices that share a file each get a copy.
+3. Compare every hash again, from the record (`sha256sum -c -` where there is no `shasum`). Run it in
+   that directory:
+
+   ```bash
+   sed -n 's/^- `\(project\/.*\)` sha256 \([0-9a-f]*\)$/\2  \1/p' ../<issue>-ledger.md | shasum -a 256 -c -
+   ```
+
+   Each listed file must print `OK`. Copy a file that does not once more. If it still differs, the
+   design could not be read: a hash differs (`requirements.md`, "A Claude Design that cannot be
+   read").
+
+A later step that adds or removes a screen runs this section again.
 
 ## Probe the record
 

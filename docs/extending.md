@@ -146,7 +146,7 @@ An opt-in axis, off unless the key is present:
 { "design": { "provider": "figma" } }        // or "claude-design"
 ```
 
-`figma` selects the figma-faithful skills and requires a Figma MCP connection; `claude-design` selects the design-faithful skills and requires DesignSync. With it set, every ticket's intake record must declare its screens (`## Design frames`) or disarm with a reason, or the run refuses. Absent key = a run behaves exactly like a non-design run. The design-system reference itself (component catalog, token roles) is knowledge — it lives in `.claude/second-shift/design-tokens/*.md`, an extension file per §3.4. To let the scheduler smoke each declared route and the sessions render what they built, add the `design.liveRender` block — see [`live-render.md`](live-render.md).
+`figma` selects the figma-faithful skills and requires a Figma MCP connection; `claude-design` selects the design-faithful skills and requires the claude.ai artifact tools in the intake session, which saves the ticket's screens. With it set, every ticket's intake record must declare its screens (`## Design frames`) or disarm with a reason, or the run refuses. Absent key = a run behaves exactly like a non-design run. The design-system reference itself (component catalog, token roles) is knowledge — it lives in `.claude/second-shift/design-tokens/*.md`, an extension file per §3.4. To let the scheduler smoke each declared route and the sessions render what they built, add the `design.liveRender` block — see [`live-render.md`](live-render.md).
 
 ### 3.6 `stageWorkflows` — a blocking gate owned by you (EP-6) — **RETIRED**
 

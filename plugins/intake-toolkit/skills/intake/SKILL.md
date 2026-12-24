@@ -90,7 +90,7 @@ The parent gets no receipt: it becomes the epic its slices point at.
 ## Stops and restarts
 
 - **A stop before the receipt writes no receipt and no seed file.** No `*-ledger.md`, no draft
-  ledger, no saved body. The only file a stopped session may leave is the internal
+  ledger, no saved body, no `{issue}-design/` directory. The only file a stopped session may leave is the internal
   `.claude/pipeline-state/{issue}-snapshot.md` (Explore) and the Product-Essence Brief
   (`{issue}-brief.md`, Split); the scheduler reads neither.
 - **The next session restarts from the ticket**, with `/intake-toolkit:intake <issue>`. The
@@ -110,16 +110,31 @@ the channel it came through:
 
 ## Design handoffs, in or beside the input
 
-Before Requirements, look for a design handoff: a `claude.ai/design/...` or `figma.com` link in the
+Before Requirements, look for a design handoff: a Claude Design or `figma.com` link in the
 ticket or the operator's framing, a design section in the ticket, or a spec document for a sibling
 ticket on the same surface (grep the repo's spec and plan directories for the surface's name). Say
 what you found, including "none": an unstated absence reads like an unchecked one.
 
+**A Claude Design link** is a `claude.ai/artifact/<id>` or `claude.ai/code/artifact/<id>` link whose
+artifact is a design. Check each such link: `list_files` of the claude.ai artifact tools, found by
+that name whatever its prefix, shows `project/canvas.json`, and that file has a `boards` map.
+
+- No canvas in the list → an ordinary link. Ask nothing about it.
+- The link cannot be checked (no artifact tools, or they do not serve the artifact) → on a repo whose
+  `design.provider` is `claude-design`, ask the operator whether it is the ticket's design. On any
+  other repo it is an ordinary link; say that you could not check it.
+- The operator names a link as the design, and it cannot be read or has no canvas → `requirements.md`,
+  "A Claude Design that cannot be read".
+- An old `claude.ai/design/...` link cannot be read. Say so, and ask for the design's artifact link.
+
+What a handoff does:
+
 - **The handoff is the input** → Requirements runs design-toolkit's spec skill for the link
-  (`requirements.md`): `design-faithful-spec` on a `claude.ai/design/...` link, `figma-faithful-spec`
-  on a `figma.com` link when the config's `design.provider` is `figma`.
+  (`requirements.md`): `design-faithful-spec` on a Claude Design link unless the config's
+  `design.provider` is `figma`, `figma-faithful-spec` on a `figma.com` link when it is `figma`.
 - **A handoff exists for a surface the input touches** → it travels with the input through every
-  stage. Facts read from it enter the ledger as `codebase-derived` rows whose evidence is
+  stage. On a `claude-design` repo, Requirements also saves the screens of a Claude Design link
+  (`requirements.md`, "The screens of a Claude Design beside a ticket"). Facts read from it enter the ledger as `codebase-derived` rows whose evidence is
   ``run: `<command>` → <output>``, the command being the read of the handoff. A question the board
   already answers is a protocol violation (`interviewing-baseline` rule 1).
 

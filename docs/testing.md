@@ -211,9 +211,7 @@ record. Cases: `run-selftests-selftest.sh`'s `slow-table:` block.
 `SKIP_STRESS` is never set by the runner. The ubuntu lane omits it and the macos lane sets it.
 
 Discovery is `*-selftest.sh` only. The `*-selftest.mjs` files are executed by
-`plugins/review-toolkit/workflows/workflows-mjs-selftest.sh` and
-`plugins/design-toolkit/skills/design-faithful/lib/design-lib-selftest.sh`, which are themselves in
-the glob; widening discovery would run them twice.
+`plugins/review-toolkit/workflows/workflows-mjs-selftest.sh`, which is itself in the glob; widening discovery would run them twice.
 
 **Worker mode is keyed on an argv sentinel (`--run-one`), never on an environment variable**, and
 that is a correctness property rather than a style choice. An env flag is inherited by everything
