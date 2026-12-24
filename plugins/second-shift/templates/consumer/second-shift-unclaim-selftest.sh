@@ -222,11 +222,12 @@ check "C17 both seams unset: config resolved via the derived repo root" \
 
 # (18) the NEGATIVE half of the label contract: the blockers list is never touched. Every
 #      case above carries only run-state labels, so an over-stripping regression has nothing
-#      to hit and passes them all. The count reds on any extra release; a run-state release
-#      retargeted at a blocker, shipped or configured, reds C1 and C2, which name both labels.
+#      to hit and passes them all. The count reds on any extra release. The two names red on a
+#      release retargeted at a blocker, shipped or configured, which leaves the count at two.
 run "$CFG_BLOCKERS" "$CARRIES_BLOCKERS" 42
 check "C18 blockers present: exactly two DELETEs — only the run-state pair" \
-      "$([ "$(deletes)" -eq 2 ] && echo 0 || echo 1)"
+      "$([ "$(deletes)" -eq 2 ] && grep -q 'DELETE .*labels/in-progress$' <<<"$CALLS" \
+         && grep -q 'DELETE .*labels/ready-for-dev$' <<<"$CALLS" && echo 0 || echo 1)"
 
 echo "second-shift-unclaim selftest: $FAILS failure(s)"
 exit "$FAILS"

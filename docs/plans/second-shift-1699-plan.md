@@ -26,8 +26,8 @@ A line number is the line of the production file at the record commit.
 
 | Suite | Case | Reason | What fails instead |
 | --- | --- | --- | --- |
-| C/second-shift-unclaim | C18 no shipped blockers label is DELETEd | duplicate | C2, or the count in "C18 blockers present: exactly two DELETEs" |
-| C/second-shift-unclaim | C18 the CONFIGURED blockers label is not DELETEd | duplicate | C1, or the count in "C18 blockers present: exactly two DELETEs" |
+| C/second-shift-unclaim | C18 no shipped blockers label is DELETEd | duplicate | "C18 blockers present: exactly two DELETEs — only the run-state pair", which now checks the count and both names |
+| C/second-shift-unclaim | C18 the CONFIGURED blockers label is not DELETEd | duplicate | the same C18 case: with two DELETEs, and both of them the run-state labels, no blockers label can be one |
 | C/second-shift-doctor | retired: exit stays 0; latest: exit 0; latest: still exit 0; prefix: exit 0 | duplicate | "missing: exit stays 0". The script has one exit at its end, and `set -e` stops the suite on any other code |
 | C/second-shift-doctor | retired: another missing plugin is still named, alone | duplicate | "retired: one line, the lockfile step" and "missing: names the plugin" |
 | D/check-extensions | typo'd intake-contexts file | duplicate | "typo'd file -> UNKNOWN-EXTENSION fail closed": one comparison reads every name |
@@ -88,7 +88,8 @@ first drafts and the second advises, and neither refuses, writes or grants anyth
 | Production file | Broken line | Case that stays and failed | Cuts it proves |
 | --- | --- | --- | --- |
 | C/second-shift-unclaim.sh | after 140: a third `release_one` on the blockers label | C18 blockers present: exactly two DELETEs | both C18 cuts |
-| C/second-shift-unclaim.sh | 95: the queue label reads `blockers[0]`, default `epic` | C1 DELETEs the configured queue name; C2, C3, C4, C5, C8, C12 | both C18 cuts |
+| C/second-shift-unclaim.sh | 95: the queue label falls back to `.tracker.labels.blockers[0]` | C18 blockers present: exactly two DELETEs, and no other case | the CONFIGURED blockers label |
+| C/second-shift-unclaim.sh | 95: the queue label falls back to `epic` when blockers are configured | C18 blockers present: exactly two DELETEs, and no other case | no shipped blockers label |
 | C/second-shift-doctor.sh | after 39: `exit 1` | the suite stops at "missing: exit stays 0" | the four exit cuts |
 | C/second-shift-doctor.sh | 24: no `continue` | retired: one line, the lockfile step | retired: another missing plugin |
 | D/check-extensions.sh | 46: the count stays 0 | typo'd file; undeclared companion-pack file | the two duplicate cuts |
