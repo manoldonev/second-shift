@@ -102,9 +102,9 @@ fixture refused-two-tickets; lane_pr; pr_body "$BASELINE" 'Closes #42, closes #4
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","keyPattern":"[0-9]{3,}"},"paths":{"plansDir":"docs/plans"}}' fixture refused-key
 lane_pr; refused "does not match tracker.keyPattern '[0-9]{3,}'"
 FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false},"paths":{"plansDir":"docs/plans"}}' fixture refused-path-key
-lane_pr; pr_body "$BASELINE" $'### Jira Items\nCloses [../../GH-42]'; refused "'../../GH-42' in its Closes line is no ticket key"
-FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false},"paths":{"plansDir":"docs/plans"}}' fixture refused-jira-heading
-lane_pr; pr_body "$BASELINE" 'Closes [GH-42]'; refused 'names no ticket'
+lane_pr; pr_body "$BASELINE" $'### Jira Items\nCloses [../../GH-42]'; refused 'names no ticket'
+FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false},"paths":{"plansDir":"docs/plans"}}' fixture refused-jira-two
+lane_pr; pr_body "$BASELINE" $'### Jira Items\nCloses [GH-42]\n\n### Notes\nCloses [GH-43]'; refused 'more than one ticket: GH-42 GH-43'
 fixture refused-no-baseline; lane_pr; pr_body ''; refused "has no 'Record baseline: <sha>' line"
 fixture refused-baseline; lane_pr; pr_body "$PR_HEAD"; refused "names $PR_HEAD, but the first commit of the record on second-shift/42 is $BASELINE"
 fixture refused-no-record; lane_pr second-shift/42 41; refused 'carries no decision record of its own at docs/plans/main-42-decisions.md'
@@ -116,6 +116,11 @@ no_session && pr_untouched && ok "(closed-ticket) no session and no write" || ba
 FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture jira
 lane_pr ann/gh-42 GH-42; pr_body "$BASELINE" $'### Jira Items\nCloses [GH-42]'; echo review-approve > "$FAKE_CLAUDE_PLAN"
 review_only 7; expect approved "(jira) a jira ticket"; [ "$(calls)" = 1 ] && ok "(jira) one review session" || bad "(jira) calls=$(calls) $(detail)"
+# (jira-other) the line as a list item under another heading, and a run block that quotes another ticket's line
+FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false},"paths":{"plansDir":"docs/plans"}}' fixture jira-other
+lane_pr ann/gh-42 GH-42; pr_body "$BASELINE" $'### Ticket\n- Closes [GH-42]\n\n### Jira Items\n(nothing)'
+printf '<!-- pipeline-cost-block -->\n| D-1 | the body says Closes [GH-43] | x |\n<!-- /pipeline-cost-block -->\n' >> "$FAKE_GH/pr-created-body.txt"
+echo review-approve > "$FAKE_CLAUDE_PLAN"; review_only 7; expect approved "(jira-other) a list item under another heading"
 
 # (dark) two reviews with no verdict
 fixture dark; lane_pr; printf 'review-silent\nreview-silent\n' > "$FAKE_CLAUDE_PLAN"; review_only 7; expect review-unbound "(dark) no verdict, twice"

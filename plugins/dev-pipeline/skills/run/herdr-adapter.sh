@@ -20,9 +20,9 @@
 # is variadic. One ticket failing does not stop the others. With RUN_WATCH_EDITOR=code|cursor, a detached waiter opens
 # the worktree once it appears (one waiter per ticket at a time); after SS_EDITOR_WAIT_SECS (default 300) it gives up
 # and writes one line to ${TMPDIR:-/tmp}/herdr-adapter-<repo>-<ticket>-editor.log. review resolves the PR's one ticket
-# (github: gh's closingIssuesReferences; jira: `Closes [<KEY>]` under the body's `### Jira Items` heading) and opens a
-# `review` tab running `env -u CLAUDE_CONFIG_DIR claude "/dev-pipeline:review $SS_PR"`. Neither writes to run.sh, the
-# lane, the record or the tracker; their herdr calls are workspace list/create, tab create, pane wait-output and pane run.
+# (github: gh's closingIssuesReferences; jira: `Closes [<KEY>]` anywhere in the body — the build puts it where the repo's
+# PR template asks for the ticket, else under a `### Jira Items` heading) and opens a `review` tab running
+# `env -u CLAUDE_CONFIG_DIR claude "/dev-pipeline:review $SS_PR"`. Neither writes to run.sh, the lane, the record or the tracker; their herdr calls are workspace list/create, tab create, pane wait-output and pane run.
 #
 # The watch call finds the workspace labeled `<repo>#<issue>` or creates it without taking focus, opens a new tab for this
 # launch (the log pane at its root, the transcript pane split below it with the larger share) and, with
@@ -308,17 +308,12 @@ cmd_review() {
     out="$(gh pr view "$pr" --json closingIssuesReferences 2>&1)" || die "gh pr view $pr failed: ${out//$'\n'/ }"
     tickets="$(jq -r '[.closingIssuesReferences[]?.number | tostring] | unique | .[]' <<<"$out" 2>/dev/null)" \
       || die "gh pr view $pr did not answer JSON: $out"
-  else # the review skill's rule: `Closes [<KEY>]` under the `### Jira Items` heading, any depth, until the next heading
+  else
     out="$(gh pr view "$pr" --json body 2>&1)" || die "gh pr view $pr failed: ${out//$'\n'/ }"
-    tickets="$(jq -r '.body // ""' <<<"$out" 2>/dev/null | awk '
-        { l = tolower($0) }
-        l ~ /^#+[[:space:]]+jira items[[:space:]]*$/ { on = 1; next }
-        on && l ~ /^#+[[:space:]]/ { on = 0 }
-        on { s = $0; while (match(s, /[Cc][Ll][Oo][Ss][Ee][Ss][[:space:]]+\[[A-Za-z][A-Za-z0-9_]*-[0-9]+\]/)) {
-               k = substr(s, RSTART, RLENGTH); sub(/^[^[]*\[/, "", k); sub(/\]$/, "", k); print k; s = substr(s, RSTART + RLENGTH) } }' | sort -u)"
+    tickets="$(jq -r '.body // ""' <<<"$out" 2>/dev/null | grep -oiE '(^|[^a-z])closes[[:space:]]+\[[a-z][a-z0-9_]*-[0-9]+\]' | sed 's/.*\[//; s/\]$//' | sort -u)"
   fi
   n="$(grep -c . <<<"$tickets")"
-  [ "$n" -gt 0 ] || die "PR #$pr closes no ticket ($([ "$TRACKER" = github ] && echo 'closingIssuesReferences is empty' || echo 'no Closes [<KEY>] under ### Jira Items')); nothing opened"
+  [ "$n" -gt 0 ] || die "PR #$pr closes no ticket ($([ "$TRACKER" = github ] && echo 'closingIssuesReferences is empty' || echo 'no Closes [<KEY>] in its body')); nothing opened"
   [ "$n" -eq 1 ] || die "PR #$pr closes $n tickets ($(tr '\n' ' ' <<<"$tickets" | sed 's/ $//')); nothing opened"
   valid_ticket "$tickets" || die "PR #$pr closes '$tickets', which is not a $TRACKER ticket; nothing opened"
   unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID

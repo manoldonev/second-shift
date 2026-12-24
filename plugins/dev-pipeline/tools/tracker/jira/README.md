@@ -51,7 +51,7 @@ that is still connecting does not stop the run.
 | **create-sub-tickets** (`sub-issues` verdict) | Present ≤5 recommended sub-ticket specs to the operator; make **no** JIRA writes. The operator creates and re-queues them. |
 | **close-out** | *no-op.* |
 | **branch name** | `<branchPrefix><key-lowercased>`; `branchPrefix` is a per-user identifier + `/` (e.g. `jdoe/` → `jdoe/proj-540`). |
-| **PR ticket reference** | Fill the repo’s `pull_request_template.md` `### Jira Items` with `Closes [<KEY>]`; the branch/PR are still on GitHub (`gh pr create --draft` — see **A draft until the operator says otherwise** above). |
+| **PR ticket reference** | The line `Closes [<KEY>]` where the repo’s `pull_request_template.md` asks for the ticket, under any heading or none. When the template does not ask, or there is none, the line goes under a `### Jira Items` heading. The branch/PR are still on GitHub (`gh pr create --draft` — see **A draft until the operator says otherwise** above). |
 
 ## Deriving `branchPrefix` (the user identifier)
 

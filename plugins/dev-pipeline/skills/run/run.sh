@@ -305,13 +305,7 @@ else L_BLOCKERS="$(printf 'epic\nneeds-intake-review\nneeds-spec-work\nneeds-pla
 not_reviewable() { terminal env-pr-not-reviewable "PR #$ONLY_PR cannot be reviewed with --review-only: $1"; }
 closes_keys() { # closes_keys < body: each ticket key after 'closes', once, in the two forms pr_conventions accepts
   if [ "$TRACKER" = github ]; then grep -oiE '(^|[^a-z])closes[[:space:]]+#[0-9]+' | sed 's/.*#//'
-  else LC_ALL=C awk '
-    { l = tolower($0) }
-    l ~ /^#+[[:space:]]+jira items[[:space:]]*$/ { on = 1; next }
-    on && l ~ /^#+[[:space:]]/ { on = 0 }
-    on { while (match(l, /closes[[:space:]]+\[[^]]+\]/)) {
-           k = substr($0, RSTART, RLENGTH); sub(/^[^[]*\[/, "", k); sub(/\]$/, "", k); print k
-           $0 = substr($0, RSTART + RLENGTH); l = tolower($0) } }'
+  else grep -oiE '(^|[^a-z])closes[[:space:]]+\[[a-z][a-z0-9_]*-[0-9]+\]' | sed 's/.*\[//; s/\]$//'
   fi | awk '!seen[tolower($0)]++'
 }
 if [ "$REVIEW_ONLY" -eq 1 ]; then
@@ -326,7 +320,7 @@ if [ "$REVIEW_ONLY" -eq 1 ]; then
     $0 == "<!-- /pipeline-cost-block -->" || /^Cache-hit rate: / { off = 0 }')"
   keys="$(closes_keys <<<"$pr_text")"
   case "$(grep -c . <<<"$keys")" in
-    0) not_reviewable "its body names no ticket ($([ "$TRACKER" = github ] && echo "'Closes #<n>'" || echo "'Closes [<KEY>]' under '### Jira Items'"))" ;;
+    0) not_reviewable "its body names no ticket ($([ "$TRACKER" = github ] && echo "'Closes #<n>'" || echo "'Closes [<KEY>]'"))" ;;
     1) ISSUE="$keys" ;;
     *) not_reviewable "its body names more than one ticket: $(paste -sd ' ' - <<<"$keys")" ;;
   esac
@@ -1607,7 +1601,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "1. Line 1, exactly: '$BUILT_BY'."
     echo "2. The repo's pull request template, when it has one. Keep its headings and their order. Fill its sections with what changes for the users of this code and why, and with the changes. Do not add a '## What this changes' heading of your own. When the repo has no template, write '## What this changes' and then '## Changes'. What this changes has at most 80 words. It says what changes for the users of this code, and why. It does not describe the implementation. Give the changes grouped by area, in at most 8 bullets, with at most 20 words in each bullet. Do not repeat a decision or a default that another section states. When you cite a record row or an acceptance criterion, put its id in parentheses after the sentence that states it. Do not write a list of ids without the facts they stand for."
     echo "3. '## Before you merge', only when it has something to say. Leave the section out when there is nothing. It names each thing the reviewer must decide or do before the merge. For each record row with provenance deferred, name its open region. Name also each pause-and-ask region of the record's '## Open Regions' table that no deferred row cites. Leave out a region whose question is answered: a user-answered row of the record at the head carries the requester's answer, also when another row that cites the region is still deferred. Leave out a region that states a condition that did not occur. If the region's disposition is pause-and-ask, say what the build stopped on or left unbuilt, and what it asks. If it is reversible-default-and-flag, name the default you used. Include each deploy, migration or other PR that must land first."
-    if [ "$TRACKER" = github ]; then echo "4. The line 'Closes #$ISSUE', so the ticket closes on merge. Put it where the template asks for linked issues. When it does not ask, or there is no template, put it here."; else echo "4. The template's '### Jira Items' heading, or your own here, and under it the line 'Closes [$ISSUE]'."; fi
+    if [ "$TRACKER" = github ]; then echo "4. The line 'Closes #$ISSUE', so the ticket closes on merge. Put it where the template asks for linked issues. When it does not ask, or there is no template, put it here."; else echo "4. The line 'Closes [$ISSUE]'. Put it where the template asks for the ticket. It replaces the template's own ticket line, also when that line has another form. When the template does not ask, or there is no template, put the line here, under the heading '### Jira Items'."; fi
     echo "5. One collapsed fold that holds every pipeline section. Open it with the line '<details><summary>second-shift</summary>' and a blank line. Never write '<details open>'. Items 6 to 9 go inside the fold."
     echo "6. '## Review focus': start with 'The build suggests:', then one to three bullets. Each bullet names a file or an area where a human check adds the most, and says why in one sentence. Examples: a security boundary, an assumption that no test covers, a choice that is easy to get wrong."
     echo "7. '## Checks': a table '| Check | Result |' with each check you ran. Then a line 'Skipped:' that names each skipped command and its reason. If you skipped nothing, write 'Skipped: none.' If you think a test is wrong, name it here and give the reason."
@@ -2167,14 +2161,8 @@ pr_conventions() { # pr_conventions <pr> <attempt> -> 0, 1 unmet (reasons in $ST
   grep -qF "$RECORD_REL" <<<"$body" || echo "PR body must link the decision record at $RECORD_REL" >> "$out"
   if [ "$TRACKER" = github ]; then
     grep -qiE "(^|[^a-z])closes[[:space:]]+#$ISSUE([^0-9]|$)" <<<"$body" || echo "PR body must carry 'Closes #$ISSUE'" >> "$out"
-  else # the Closes line lives under the Jira Items heading, matched case-insensitively, any depth; the next heading closes it
-    awk -v k="$(printf '%s' "$ISSUE" | tr '[:upper:]' '[:lower:]')" '
-        { l = tolower($0) }
-        l ~ /^#+[[:space:]]+jira items[[:space:]]*$/ { on = 1; next }
-        on && l ~ /^#+[[:space:]]/ { on = 0 }
-        on && l ~ ("closes[[:space:]]+\\[" k "\\]") { f = 1 }
-        END { exit !f }' <<<"$body" \
-      || echo "PR body must carry 'Closes [$ISSUE]' under a '### Jira Items' heading" >> "$out"
+  else
+    grep -qiE "(^|[^a-z])closes[[:space:]]+\[$ISSUE\]" <<<"$body" || echo "PR body must carry 'Closes [$ISSUE]'" >> "$out"
   fi
   [ ! -s "$out" ]
 }
