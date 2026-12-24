@@ -70,7 +70,9 @@ This path does not do the steps that the scheduler does after its build:
 4. **Open the PR** after every listed check is green. Open it as a draft and leave it a draft.
    Write the body in the order that the prompt gives.
 5. **Hand off to review.** Tell the operator to run `/dev-pipeline:review <pr>` in a fresh
-   session. If the herdr launcher started this session (`SS_WT` is set), print the command
+   session. For the scheduler's own checks and verdict, the operator launches `R --review-only <pr>`
+   instead, after this session has pushed all its work. If the herdr launcher started this session
+   (`SS_WT` is set), print the command
    `bash "<value of SS_ADAPTER>" review <pr>`, with the path written in full. That command opens
    the fresh session in a `review` tab of the ticket's workspace. Do not review your own build.
    Never post a comment that starts with `verdict:`.

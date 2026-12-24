@@ -136,7 +136,7 @@ It does the same setup as a run (takes the ticket, cuts the worktree, commits yo
 /dev-pipeline:review <pr>
 ```
 
-An approve leaves the PR a draft; you mark it ready for review. What you give up: second-shift does not re-run your checks, apply its caps, or loop rounds on this path. Making the checks green is yours.
+An approve leaves the PR a draft; you mark it ready for review. What you give up: second-shift does not re-run your checks, apply its caps, or loop rounds on this path. Making the checks green is yours. To have second-shift run your checks at the PR's head and post its own verdict, you launch `run.sh --review-only <pr>` instead (`run.sh` sits beside the `/dev-pipeline:run` skill). It never builds.
 
 ### If something goes wrong
 
@@ -152,8 +152,8 @@ An approve leaves the PR a draft; you mark it ready for review. What you give up
 | `terminal: env-design-undeclared` | Design support is on and the record lists no screens | Run intake again so the record says `Design: none — <reason>`, or drop `design.provider` from a repo without a UI |
 | `terminal: env-shallow-history` | Your checkout is a shallow clone, so the run cannot find the record's commit in the history as pushed | `git fetch --unshallow origin`, then re-launch |
 | `terminal: checks-red-spent` | Your checks kept failing | Read the failing check's log under `.claude/pipeline-state/run-42/`. Usually a missing setup step (the install, or a monorepo's package build), a wrong command, every command still `null`, or a format check that also scans the committed record under `docs/plans/` |
-| `terminal: review-unbound` | Twice, the review left no usable verdict: its pass 1 returned no findings, or its verdict did not back itself. The scheduler rejects such a verdict before posting it; the reasons are in the scheduler's terminal line and, on github, its closing comment on the issue | `/dev-pipeline:review <pr>` from a fresh session |
-| `terminal: verdict-uncheckable` | A verdict was posted, but it could not be checked against the decision record (for example, the build deleted the record) | Read the detail line; restore the record, then `/dev-pipeline:review <pr>` from a fresh session |
+| `terminal: review-unbound` | Twice, the review left no usable verdict: its pass 1 returned no findings, or its verdict did not back itself. The scheduler rejects such a verdict before posting it; the reasons are in the scheduler's terminal line and, on github, its closing comment on the issue | You launch `run.sh --review-only <pr>`, which reviews again without a build, or run `/dev-pipeline:review <pr>` from a fresh session |
+| `terminal: verdict-uncheckable` | A verdict was posted, but it could not be checked against the decision record (for example, the build deleted the record) | Read the detail line; restore the record, then you launch `run.sh --review-only <pr>`, or run `/dev-pipeline:review <pr>` from a fresh session |
 | `terminal: claimed-elsewhere` | Someone else holds the ticket | Stop and ask who; `--resume` takes it over |
 
 Any other stop explains itself on the line just above `terminal:`, and a claimed ticket gets the same reason as a comment.

@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
+# run-review-only-selftest.sh — run.sh scenario slice: --review-only, which reviews the head of an open lane PR and never
+# builds.
+# The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
+set -uo pipefail
+# shellcheck source=run-selftest-lib.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
+
+echo "[run-review-only-selftest] a review of an open lane PR without a build"
+
+# The lib's fake gh, plus the PR fields that --review-only reads. Their shape is recorded from `gh pr view <pr> --json
+# state,isCrossRepository,baseRefName,headRefName,url,body` on a lane PR; $FAKE_GH/pr-fields.json overrides them. The failed
+# read is recorded from the same command on a number with no PR: this line on stderr, exit 1
+cat > "$T/bin/gh-pr" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "pr view 7 "*headRefName*)
+    [ ! -f "$FAKE_GH/pr-unreadable" ] || { echo 'GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)' >&2; exit 1; }
+    jq -n --rawfile b "$FAKE_GH/pr-created-body.txt" --slurpfile o "$FAKE_GH/pr-fields.json" \
+      '{baseRefName:"main",body:$b,headRefName:"second-shift/42",isCrossRepository:false,state:"OPEN",url:"https://x/pr/7"} + $o[0]' ;;
+  *) exec "$(dirname "$0")/gh" "$@" ;;
+esac
+EOF
+chmod +x "$T/bin/gh-pr"
+
+g() { git -C "$d/author" "$@"; }
+pr_fields() { printf '%s\n' "$1" > "$FAKE_GH/pr-fields.json"; }
+pr_body() { # pr_body <baseline> [<ticket lines>]: a lane PR's body
+  printf 'built-by: second-shift run r0\n\nrecord: docs/plans/main-42-decisions.md\n\n%s\n\nRecord baseline: %s\n' "${2-Closes #42}" "$1" > "$FAKE_GH/pr-created-body.txt"
+}
+lane_pr() { # lane_pr [<branch>] [<key>]: an open PR as a finished build leaves it, on a ticket with no sizing label; no worktree
+  local b="${1:-second-shift/42}" k="${2:-42}"
+  export RUN_GH="$T/bin/gh-pr"
+  git clone -q "$d/origin.git" "$d/author"; g checkout -q -b "$b"; mkdir -p "$d/author/docs/plans"
+  cp "$d/main/.claude/pipeline-state/42-ledger.md" "$d/author/docs/plans/main-$k-decisions.md"
+  g add -A; g commit -qm "docs: add the decision record"; BASELINE="$(g rev-parse HEAD)"
+  echo work > "$d/author/work.txt"; g add -A; g commit -qm "feat: the work"; g push -q origin "$b"; PR_HEAD="$(g rev-parse HEAD)"
+  echo in-progress > "$FAKE_GH/labels"; echo 7 > "$FAKE_GH/prs"
+  jq -n --arg b "$b" '{headRefName:$b}' > "$FAKE_GH/pr-fields.json"; pr_body "$BASELINE"
+}
+lane_worktree() { git -C "$d/main" fetch -q origin; git -C "$d/main" worktree add -q "$d/wt/42" second-shift/42 2>/dev/null; }
+review_only() { # review_only <args...>: run_case for a launch that names a PR, not a ticket
+  [ "$CASE_ON" -eq 1 ] || { OUT=""; RC=0; TERM_SLUG=""; return 0; }
+  OUT="$( cd "$d/main" && bash "$RUN" --review-only "$@" 2>&1 )"; RC=$?
+  TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
+}
+detail() { grep "\[run\] terminal: $TERM_SLUG — " <<<"$OUT"; }
+says() { grep -qF -- "$1" <<<"$(detail)"; }
+calls() { cat "$FAKE_GH/calls" 2>/dev/null || echo 0; }
+builds() { grep -l -- '-build-' "$FAKE_GH"/args-*.txt 2>/dev/null | grep -c .; }
+verdicts() { grep -c '^verdict: ' "$FAKE_GH/pr-comment-bodies" 2>/dev/null; }
+outside() { cat "$FAKE_GH/state" "$FAKE_GH/labels" "$FAKE_GH/issue-comments" 2>/dev/null; git -C "$d/origin.git" for-each-ref; }   # the ticket and origin's branches
+no_session() { [ ! -e "$FAKE_GH/calls" ] && [ ! -e "$FAKE_GH/pass1-calls" ] && [ ! -e "$FAKE_GH/plain-calls" ]; }
+pr_untouched() { [ ! -e "$FAKE_GH/pr-body.md" ] && [ ! -e "$FAKE_GH/cost-comments" ] && [ ! -e "$FAKE_GH/statuses" ] && [ ! -e "$FAKE_GH/ready-calls" ]; }
+
+# (usage) a flag that only a build or a claim reads, a ticket argument, and a value that is no PR number
+fixture usage
+for a in '7 42' '7 --resume' '7 --handoff' '7 --max-rounds 2' '7 --build-model opus' '7 --model opus' '7 --model-basis why' '' 'abc' '#7' '0' '--detach'; do
+  # shellcheck disable=SC2086  # each entry is an argument list
+  review_only $a; expect usage-review-only "(usage) --review-only $a"; [ "$RC" -eq 2 ] || bad "(usage) --review-only $a: exit $RC"
+done
+
+# (unbound) a build is paid for and its review left no verdict: the review-only launch picks the head up and approves it
+fixture unbound; printf 'build-pr\nreview-silent\nreview-silent\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect review-unbound "(unbound) the first launch"
+says "'run.sh --review-only 7'" && ok "(unbound) a normal run names the review-only launch" || bad "(unbound) $(detail)"
+export RUN_GH="$T/bin/gh-pr"; pr_fields '{}'; printf 'Record baseline: %s\n' "$(git -C "$d/wt/42" log --format=%H --diff-filter=A -- docs/plans/main-42-decisions.md)" >> "$FAKE_GH/pr-created-body.txt"
+before="$(outside)"; H="$(git -C "$d/origin.git" rev-parse second-shift/42)"
+review_only 7; expect approved "(unbound) the review-only launch"
+[ "$RC" -eq 0 ] && [ "$(calls)" = 4 ] && [ "$(builds)" -eq 1 ] && ok "(unbound) one review session and no second build" || bad "(unbound) rc=$RC calls=$(calls) builds=$(builds)"
+[ "$(verdicts)" -eq 1 ] && grep -q "^operator $H .*state=success" "$FAKE_GH/statuses" && ok "(unbound) one verdict comment, and a success status on the head" || bad "(unbound) verdicts=$(verdicts) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
+[ "$(outside)" = "$before" ] && ok "(unbound) an approve leaves the ticket and origin as they were" || bad "(unbound) before: $before after: $(outside)"
+grep -qF 'review only: this run only reviews the PR, and it started no build.' "$FAKE_GH/pr-body.md" && [ ! -d "$d/wt/42" ] \
+  && ok "(unbound) the run block says that nothing was built, and the worktree is removed" || bad "(unbound) block: $(grep -i 'review only' "$FAKE_GH/pr-body.md")"
+
+# (needs-work) a PR handed over from a hand build, with a probe left in the worktree, a short baseline, and a run block that
+# quotes another ticket's Closes
+fixture needs-work; lane_pr; pr_body "${BASELINE:0:9}"
+printf '<!-- pipeline-cost-block -->\n| D-1 | the body says Closes #43 | x |\n<!-- /pipeline-cost-block -->\n' >> "$FAKE_GH/pr-created-body.txt"
+jq -n '[{id:1,node_id:"N1",body:"second-shift run r0: build-handoff — x",user:{login:"tester",type:"User"},created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"}]' > "$FAKE_GH/comments.json"
+lane_worktree; echo probe > "$d/wt/42/zz-probe.txt"
+echo review-needs-work > "$FAKE_CLAUDE_PLAN"; before="$(outside)"; review_only 7; expect review-needs-work "(needs-work) a needs-work"
+[ "$RC" -eq 6 ] && [ "$(calls)" = 1 ] && [ "$(builds)" -eq 0 ] && ok "(needs-work) exit 6 after one review session and no build" || bad "(needs-work) rc=$RC calls=$(calls) builds=$(builds)"
+[ "$(verdicts)" -eq 1 ] && grep -q "^operator $PR_HEAD .*state=failure" "$FAKE_GH/statuses" && says 'https://x/pr/7#verdict' \
+  && ok "(needs-work) the verdict comment, a failure status, and a detail that names the verdict" || bad "(needs-work) verdicts=$(verdicts) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null) $(detail)"
+[ "$(outside)" = "$before" ] && [ -d "$d/wt/42" ] && [ ! -e "$FAKE_GH/ready-calls" ] \
+  && ok "(needs-work) the ticket and origin are as they were, the worktree stays and the ready PR stays ready" || bad "(needs-work) before: $before after: $(outside)"
+P="$(cat "$FAKE_GH/prompt-1.txt" 2>/dev/null)"
+[ "$(grep -A1 '^### Build session permission denials' <<<"$P" | tail -n 1)" = '(no build in this run)' ] && grep -qx zz-probe.txt <<<"$(grep -A1 '^### Untracked files archived' <<<"$P")" \
+  && grep -q zz-probe.txt <<<"$(tar -tf "$(SD)/quarantine-1.1.tar")" && ok "(needs-work) the review is told that nothing was built, and which files were archived" || bad "(needs-work) $(grep -A2 -e '^### Build session' -e '^### Untracked' <<<"$P")"
+
+# (refused-*) a PR that this launch cannot review: the reason in the detail, and nothing started or written
+refused() { # refused <reason>
+  review_only 7; expect env-pr-not-reviewable "($CASE_CUR)"
+  [ "$RC" -eq 2 ] && says "$1" && no_session && pr_untouched && ok "($CASE_CUR) exit 2, the reason, no session and no write" || bad "($CASE_CUR) rc=$RC $(detail)"
+}
+fixture refused-closed; lane_pr; pr_fields '{"state":"MERGED"}'; refused 'it is not open (MERGED)'
+fixture refused-fork; lane_pr; pr_fields '{"isCrossRepository":true}'; refused 'it comes from a fork'
+fixture refused-base; lane_pr; pr_fields '{"baseRefName":"release"}'; refused "it targets release, and the lane's base is main"
+fixture refused-no-ticket; lane_pr; pr_body "$BASELINE" 'Relates to #42'; refused 'names no ticket'
+fixture refused-two-tickets; lane_pr; pr_body "$BASELINE" 'Closes #42, closes #43'; refused 'more than one ticket: 42 43'
+FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","keyPattern":"[0-9]{3,}"},"paths":{"plansDir":"docs/plans"}}' fixture refused-key
+lane_pr; refused "does not match tracker.keyPattern '[0-9]{3,}'"
+FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false},"paths":{"plansDir":"docs/plans"}}' fixture refused-path-key
+lane_pr; pr_body "$BASELINE" $'### Jira Items\nCloses [../../GH-42]'; refused "'../../GH-42' in its Closes line is no ticket key"
+FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false},"paths":{"plansDir":"docs/plans"}}' fixture refused-jira-heading
+lane_pr; pr_body "$BASELINE" 'Closes [GH-42]'; refused 'names no ticket'
+fixture refused-no-baseline; lane_pr; pr_body ''; refused "has no 'Record baseline: <sha>' line"
+fixture refused-baseline; lane_pr; pr_body "$PR_HEAD"; refused "names $PR_HEAD, but the first commit of the record on second-shift/42 is $BASELINE"
+fixture refused-no-record; lane_pr second-shift/42 41; refused 'carries no decision record of its own at docs/plans/main-42-decisions.md'
+fixture unreadable; lane_pr; touch "$FAKE_GH/pr-unreadable"; review_only 7; expect env-tracker-unreadable "(unreadable) a PR that cannot be read"
+fixture closed-ticket; lane_pr; echo CLOSED > "$FAKE_GH/state"; review_only 7; expect env-ticket-closed "(closed-ticket) a closed ticket"
+no_session && pr_untouched && ok "(closed-ticket) no session and no write" || bad "(closed-ticket) something started or was written"
+
+# (jira) the key under the Jira Items heading, on a branch with a prefix that is nobody's configured one
+FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture jira
+lane_pr ann/gh-42 GH-42; pr_body "$BASELINE" $'### Jira Items\nCloses [GH-42]'; echo review-approve > "$FAKE_CLAUDE_PLAN"
+review_only 7; expect approved "(jira) a jira ticket"; [ "$(calls)" = 1 ] && ok "(jira) one review session" || bad "(jira) calls=$(calls) $(detail)"
+
+# (dark) two reviews with no verdict
+fixture dark; lane_pr; printf 'review-silent\nreview-silent\n' > "$FAKE_CLAUDE_PLAN"; review_only 7; expect review-unbound "(dark) no verdict, twice"
+[ "$RC" -eq 5 ] && [ "$(calls)" = 2 ] && says "'run.sh --review-only 7'" && says '/dev-pipeline:review 7' && ok "(dark) exit 5 after two reviews, and both ways on" || bad "(dark) rc=$RC calls=$(calls) $(detail)"
+
+# (red) a configured check is red at the head; an earlier review's status on that head stays
+fixture red '- false'; lane_pr; echo "operator $PR_HEAD -f state=success -f context=second-shift/review" > "$FAKE_GH/statuses"; before="$(cat "$FAKE_GH/statuses")"
+review_only 7; expect checks-red-spent "(red) a red check"
+[ "$RC" -eq 4 ] && no_session && says '/checks-1.1.log' && ! grep -qi 'build attempt' <<<"$OUT" && ok "(red) exit 4 at the first red, the log named, no session" || bad "(red) rc=$RC $(detail)"
+[ "$(cat "$FAKE_GH/statuses")" = "$before" ] && grep -q '^Outcome: checks-red-spent ' "$FAKE_GH/pr-body.md" && ok "(red) no status is posted, and the run block shows the red" || bad "(red) statuses: $(cat "$FAKE_GH/statuses")"
+
+# (ci) an approve on a head whose CI check fails again after its restart
+fixture ci; lane_pr; touch "$FAKE_GH/ci-red"; echo review-approve > "$FAKE_CLAUDE_PLAN"; review_only 7; expect checks-red-spent "(ci) a CI check that fails again"
+[ "$RC" -eq 4 ] && [ "$(calls)" = 1 ] && [ "$(cat "$FAKE_GH/reruns" 2>/dev/null)" = 1 ] && says 'its CI is red again after a restart: ci ' && [ "$(verdicts)" -eq 1 ] \
+  && ok "(ci) exit 4 after one restart, the check named, the verdict kept and no build" || bad "(ci) rc=$RC calls=$(calls) $(detail)"
+
+# (dirty, unpushed, unpushed-detached) unsaved work in the lane worktree stops the run and stays
+fixture dirty; lane_pr; lane_worktree; echo unsaved >> "$d/wt/42/work.txt"; review_only 7; expect build-inflight "(dirty) an uncommitted tracked change"
+[ "$RC" -eq 1 ] && no_session && pr_untouched && says 'Nothing was reviewed' && grep -qx unsaved "$d/wt/42/work.txt" && ok "(dirty) exit 1, no session, and the change is still there" || bad "(dirty) rc=$RC $(detail)"
+for c in unpushed unpushed-detached; do
+  fixture "$c"; lane_pr; lane_worktree; git -C "$d/wt/42" commit -q --allow-empty -m local; L="$(git -C "$d/wt/42" rev-parse HEAD)"
+  [ "$c" = unpushed ] || git -C "$d/wt/42" checkout -q --detach origin/second-shift/42
+  review_only 7; expect build-inflight "($c) an unpushed commit"
+  [ "$RC" -eq 1 ] && no_session && pr_untouched && [ "$(git -C "$d/main" rev-parse second-shift/42)" = "$L" ] && [ "$(git -C "$d/origin.git" rev-parse second-shift/42)" = "$PR_HEAD" ] \
+    && ok "($c) exit 1, no session, and the commit is still local only" || bad "($c) rc=$RC $(detail)"
+done
+
+# (not-ready) a stop whose advice in a run is --resume
+fixture not-ready; lane_pr; echo review-frames-unlocatable > "$FAKE_CLAUDE_PLAN"; review_only 7; expect env-not-ready "(not-ready) a review with no frames to open"
+[ "$RC" -eq 2 ] && says 'then launch the same command again' && ! says --resume && ok "(not-ready) the detail says to launch the same command again" || bad "(not-ready) rc=$RC $(detail)"
+
+# (closeout) work that appears in the worktree after the approve: the ticket was never claimed
+fixture closeout; lane_pr; touch "$FAKE_GH/ci-red"; echo "rm -f '$FAKE_GH/ci-red'; echo late >> '$d/wt/42/work.txt'" > "$FAKE_GH/on-rerun"
+echo review-approve > "$FAKE_CLAUDE_PLAN"; review_only 7; expect closeout-inflight "(closeout) a change in the worktree at the close-out"
+says 'PR #7 is still open' && ! says claimed && ok "(closeout) the detail speaks of no claim" || bad "(closeout) $(detail)"
+
+# (detach) a detached launch with no worktree, on another prefix, after the base moved into the branch's file: watched once,
+# no rebase and no stop
+fixture detach; lane_pr ann/42; echo review-approve > "$FAKE_CLAUDE_PLAN"
+echo base > "$d/main/work.txt"; git -C "$d/main" add work.txt; git -C "$d/main" commit -qm "the base moves"; git -C "$d/main" push -q origin main 2>/dev/null
+before="$(outside)"; RUN_WATCH_CMD="$T/bin/watch-fake" review_only 7 --detach
+if [ "$CASE_ON" -eq 1 ]; then
+  log="$(sed -n 's/.*detached: pid [0-9]* · log \([^ ]*\) .*/\1/p' <<<"$OUT")"
+  for _ in $(seq 1 240); do grep -q 'detached run exited rc=' "$log" 2>/dev/null && break; sleep 0.5; done
+  grep -qx 'terminal: approved' "$log" && grep -q 'detached run exited rc=0$' "$log" && ok "(detach) the detached run ends approved" || bad "(detach) $(tail -n 3 "$log" 2>/dev/null | tr '\n' '|')"
+  [ "$(grep -c . "$FAKE_GH/watch-calls" 2>/dev/null)" = 1 ] && [ "$(outside)" = "$before" ] && ok "(detach) one watch call, and the branch is not rebased" || bad "(detach) watch calls: $(grep -c . "$FAKE_GH/watch-calls" 2>/dev/null)"
+fi
+
+echo "[self-test] $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
+exit $?
