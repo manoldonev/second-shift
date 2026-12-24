@@ -58,6 +58,7 @@ plugins/review-toolkit/scripts/check-review-context-sections-selftest.sh	31	2026
 plugins/review-toolkit/scripts/post-pending-review-selftest.sh	11	2026-12-24
 plugins/review-toolkit/skills/shakedown/tools/shakedown-guard-selftest.sh	37	2026-12-24
 plugins/second-shift/skills/doctor/tools/doctor-selftest.sh	51	2026-12-24
+plugins/second-shift/skills/onboard/tools/config-grill-jvm-selftest.sh	19	2026-12-24
 plugins/second-shift/skills/onboard/tools/config-grill-selftest.sh	71	2026-12-24
 plugins/second-shift/skills/onboard/tools/detect-selftest.sh	14	2026-12-24
 scripts/config-schema-parity-selftest.sh	26	2026-12-24

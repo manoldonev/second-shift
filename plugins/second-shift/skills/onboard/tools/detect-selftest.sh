@@ -547,6 +547,122 @@ unused_pin package-lock.json "yarn@4.10.3+sha512.abc" "yarn@4.10.3" "ui/package-
 unused_pin package-lock.json "pnpm@^9" "pnpm@^9" "ui/package-lock.json gives npm" yes
 unused_pin no-lockfile "yarn@4.10.3" "yarn@4.10.3" "ui/package.json (no lockfile) gives npm"
 
+# A build more than one folder down
+BARE='.undraftedBuilds | map("\(.dir) \(.buildTool) \(.buildFile)") | join(",")'
+put() { # $1 fixture, or - for an empty file, $2 path under $R
+  mkdir -p "$(dirname "$R/$2")"
+  if [[ "$1" == - ]]; then touch "$R/$2"; else cp "$FIX/$1" "$R/$2"; fi
+}
+subrepo deep; scripts . '{"test":"vitest run","typecheck":"tsc"}'
+put build-plain.gradle apps/api/build.gradle; put - apps/api/gradlew; put build-plain.gradle apps/api/core/build.gradle
+OUT="$("$DETECT" "$R")"
+expect "deep gradle: test is ahead of the npm one"      "$OUT" '.commands.test.value' "apps/api/gradlew -p apps/api test && npm run test"
+expect "deep gradle: typecheck is ahead of the npm one" "$OUT" '.commands.typecheck.value' "apps/api/gradlew -p apps/api compileJava compileTestJava && npm run typecheck"
+expect "deep gradle: one stack, and no module"          "$OUT" "$STACK_LIST" "jvm apps/api gradle"
+expect "deep gradle: nothing undrafted"                 "$OUT" '.undraftedBuilds | tojson' "[]"
+rm "$R/apps/api/gradlew"; put - mvnw
+OUT="$("$DETECT" "$R")"
+expect "deep gradle, no wrapper of its tool: only npm is drafted" "$OUT" '.commands.test.value' "npm run test"
+expect "deep gradle, no wrapper: no stack"             "$OUT" "$STACK_LIST" ""
+expect "deep gradle, no wrapper: listed, no module"    "$OUT" "$BARE" "apps/api gradle apps/api/build.gradle"
+expect "deep gradle, no wrapper: the reason"           "$OUT" '.undraftedBuilds[0].reason' "no gradlew beside the build or at the repo root"
+put - gradlew
+OUT="$("$DETECT" "$R")"
+expect "deep gradle, root wrapper" "$OUT" '.commands.test.value' "./gradlew -p apps/api test && npm run test"
+expect "deep gradle, root wrapper: the source" "$OUT" '.commands.test.source | startswith("apps/api/build.gradle test task (wrapper ./gradlew at the repo root)")' true
+
+# Several builds, at several depths. git tracks one of them, and ignores another.
+subrepo fleet; put pom-plain.xml server/pom.xml; put pom-plain.xml a/b/c/pom.xml; put pom-plain.xml a/b-x/pom.xml; put pom-plain.xml a/b/c/d/pom.xml
+put - mvnw; put pom-plain.xml out/x/pom.xml; put pom-plain.xml gen/pom.xml; printf 'out/\ngen/\n' > "$R/.gitignore"; git -C "$R" add a/b/c/pom.xml
+put pom-plain.xml e2e/api/pom.xml; put pom-plain.xml apps/Fixtures/x/pom.xml; put pom-plain.xml tests/pom.xml
+OUT="$("$DETECT" "$R")"
+expect "several builds: the outermost ones, no ignored or deep test-only one" "$OUT" "$STACK_LIST" "jvm server maven,jvm tests maven,jvm a/b-x maven,jvm a/b/c maven"
+expect "several builds: the root wrapper with -f" "$OUT" '.stacks[0].run' "./mvnw -f server/pom.xml -B -ntp"
+# shellcheck disable=SC2016  # the literal text of the old wrapper's call
+printf '%s\n' 'BASE_DIR=`find_maven_basedir "$(pwd)"`' > "$R/a/b/c/mvnw"
+expect "a deep pwd-based wrapper: system mvn" "$("$DETECT" "$R")" '.stacks[3].run' "mvn -f a/b/c/pom.xml -B -ntp"
+
+# Below an Android build: its modules, and a build of its own
+subrepo rover; put build-android-root.gradle mobile/android/build.gradle; put - gradlew
+put build-plain.gradle mobile/android/lib/build.gradle; put build-plain.gradle mobile/android/tool/build.gradle; put - mobile/android/tool/settings.gradle
+put pom-plain.xml mobile/android/server/pom.xml
+OUT="$("$DETECT" "$R")"
+expect "below an Android build: only a pom or a build with its own settings" "$OUT" "$STACK_LIST" "jvm mobile/android/tool gradle"
+expect "below an Android build: the pom has no wrapper" "$OUT" "$BARE" "mobile/android/server maven mobile/android/server/pom.xml"
+
+# The same one folder below an Android build at the root
+subrepo native; put build-android-root.gradle build.gradle; put - gradlew; put build-plain.gradle core/build.gradle
+put build-plain.gradle tool/build.gradle; put - tool/settings.gradle; put pom-plain.xml server/pom.xml
+expect "a module one folder below a root Android build is no stack" "$("$DETECT" "$R")" "$STACK_LIST" "jvm server maven,jvm tool gradle"
+
+# A root pom that runs the npm `build` script itself
+EXEC_CONF=""; PLUGIN_CONF=""
+frontend_pom() { # $1 goal, $2 arguments, $3 phase element, $4 and $5 what wraps the plugin → prints a pom
+  printf '<project>\n<build>\n<plugins><plugin><artifactId>x</artifactId></plugin></plugins>\n%s<plugins><plugin>\n<artifactId>frontend-maven-plugin</artifactId>\n<executions>\n' "${4:-}"
+  printf '<execution><goals><goal>npm</goal></goals><configuration><arguments>ci</arguments></configuration></execution>\n'
+  printf '<execution>\n<goals>\n<goal>%s</goal>\n</goals>\n%s\n<configuration>\n<arguments>\n  %s\n</arguments>%s\n</configuration>\n</execution>\n' "$1" "$3" "$2" "$EXEC_CONF"
+  printf '</executions>\n%s</plugin></plugins>%s\n</build>\n</project>\n' "${PLUGIN_CONF:+<configuration>$PLUGIN_CONF</configuration>}" "${5:-}"
+}
+subrepo bundle; put - mvnw; scripts . '{"build":"vite build"}'
+MVN_BUILD="./mvnw -B -ntp -DskipTests package"
+npm_build() { # $1 label, $2 the drafted build, $3.. the arguments of frontend_pom
+  local label="$1" want="$2"; shift 2
+  frontend_pom "$@" > "$R/pom.xml"; OUT="$("$DETECT" "$R")"
+  expect "npm build in the pom, $label" "$OUT" '.commands.build.value' "$want"
+  expect "npm build in the pom, $label: the source asks for a check only when the npm part stays" "$OUT" \
+    '.commands.build.source | endswith("; pom.xml names frontend-maven-plugin, so it can build the frontend too: check it, and remove the npm part when it does")' \
+    "$([[ "$want" == *" && "* ]] && echo true || echo false)"
+}
+npm_build "at package" "$MVN_BUILD" npm "run build" "<phase>package</phase>"
+expect "npm build in the pom: the source says why" "$OUT" '.commands.build.source' \
+  "pom.xml package, tests skipped (wrapper ./mvnw); package.json scripts.build left out: frontend-maven-plugin in pom.xml runs the build script in the package phase, so the frontend is built once"
+npm_build "no phase" "$MVN_BUILD" yarn build ""
+npm_build "run-script, prepare-package" "$MVN_BUILD" npm "run-script build" "<phase>prepare-package</phase>"
+BOTH="$MVN_BUILD && npm run build"
+for p in test integration-test deploy none; do npm_build "at $p" "$BOTH" npm "run build" "<phase>$p</phase>"; done
+npm_build "another script" "$BOTH" npm "run build:docs" "<phase>package</phase>"
+npm_build "arguments for the script" "$BOTH" npm "run build -- --mode production" "<phase>package</phase>"
+npm_build "a grunt task named build" "$BOTH" grunt build "<phase>package</phase>"
+npm_build "in a profile" "$BOTH" npm "run build" "" "<profiles><profile>" "</profile></profiles>"
+npm_build "in pluginManagement" "$BOTH" npm "run build" "" "<pluginManagement>" "</pluginManagement>"
+npm_build "in a comment" "$BOTH" npm "run build" "" "<!--" "-->"
+# Only the package.json that the plugin builds is left out.
+in_folder() { printf '<workingDirectory>%s</workingDirectory>' "$1"; }
+# shellcheck disable=SC2016  # Maven's own properties
+for d in '${project.basedir}' '${basedir}/' ./; do
+  PLUGIN_CONF="$(in_folder "$d")"; npm_build "in $d" "$MVN_BUILD" npm "run build" ""
+done
+# shellcheck disable=SC2016  # Maven's own properties
+for d in src/main/webapp '${frontend.dir}'; do
+  PLUGIN_CONF="$(in_folder "$d")"; npm_build "in $d" "$BOTH" npm "run build" ""
+done
+EXEC_CONF="$(in_folder .)"; npm_build "the folder of the execution wins" "$MVN_BUILD" npm "run build" ""
+PLUGIN_CONF=""; EXEC_CONF="$(in_folder src/main/webapp)"; npm_build "the execution names another folder" "$BOTH" npm "run build" ""
+EXEC_CONF=""
+npm_build "pluginManagement names another folder" "$BOTH" npm "run build" "" \
+  "<pluginManagement><plugins><plugin><artifactId>frontend-maven-plugin</artifactId><configuration>$(in_folder src/main/webapp)</configuration></plugin></plugins></pluginManagement>"
+# A skip setting, in any place and with any value, can turn the plugin off.
+EXEC_CONF="<skip>true</skip>"; npm_build "skipped in the execution" "$BOTH" npm "run build" ""; EXEC_CONF=""
+# shellcheck disable=SC2016  # Maven's own properties
+PLUGIN_CONF='<skip>${frontend.skip}</skip>'; npm_build "skipped in the plugin" "$BOTH" npm "run build" ""; PLUGIN_CONF=""
+npm_build "skipped in pluginManagement" "$BOTH" npm "run build" "" \
+  "<pluginManagement><plugins><plugin><artifactId>frontend-maven-plugin</artifactId><configuration><skip>true</skip></configuration></plugin></plugins></pluginManagement>"
+npm_build "skipped by a property" "$BOTH" npm "run build" "" "" "</build><properties><skip.npm>true</skip.npm></properties><build>"
+npm_build "skipped by a property of a profile" "$BOTH" yarn build "" "" \
+  "</build><profiles><profile><properties><skip.yarn>true</skip.yarn></properties></profile></profiles><build>"
+npm_build "another plugin is skipped" "$MVN_BUILD" npm "run build" "" \
+  "<plugins><plugin><artifactId>maven-checkstyle-plugin</artifactId><configuration><skip>true</skip></configuration></plugin></plugins>"
+rm "$R/package.json"; scripts admin '{"build":"vite build"}'; scripts web '{"test":"jest"}'
+npm_build "one of two package.json has the script, the pom builds the root" "$MVN_BUILD && npm --prefix admin run build" npm "run build" ""
+# shellcheck disable=SC2016  # Maven's own properties
+PLUGIN_CONF="$(in_folder '${project.basedir}/admin')"
+npm_build "one of two package.json has the script" "$MVN_BUILD" npm "run build" ""
+scripts web '{"build":"vite build"}'
+npm_build "two package.json have the script" "$MVN_BUILD && npm --prefix admin run build && npm --prefix web run build" npm "run build" ""
+
+subrepo empty; put - package.json; put pom-plain.xml pom.xml
+expect "an empty package.json: the build is still found" "$("$DETECT" "$R")" "$STACK_LIST" "jvm . maven"
+
 # A JS-only repo carries no stacks entry
 expect "JS-only repo: no stacks" "$OUT2" '.stacks | length' 0
 

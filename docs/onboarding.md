@@ -112,21 +112,26 @@ command, and the provenance says why the pin is not used.
 Several directories are joined with `&&` in directory order, after the Maven or Gradle command when
 there is one: `backend/gradlew -p backend test && npm --prefix frontend run test`. A root Makefile
 target keeps its check when no Maven or Gradle command fills it, and the provenance names the
-script left out. When onboard finds no backend build, the review screen says so: add the backend's
-commands yourself.
+script left out. When onboard finds no backend build, not even one that it drafts nothing for, the
+review screen says so: add the backend's commands yourself.
 
 ### Java: Maven and Gradle
 
-Onboard looks for `pom.xml`, `build.gradle(.kts)` or `settings.gradle(.kts)` at the root, or, when
-the root has none, in each immediate subdirectory. It drafts the checked-in wrapper (`./mvnw`,
-`./gradlew`), and a subdirectory build runs from the repo root through its own wrapper
-(`backend/mvnw -f backend/pom.xml`, `backend/gradlew -p backend`). With no wrapper it drafts the
-system `mvn` or `gradle`, and the provenance says "no wrapper". It also drafts the system `mvn` for a
-subdirectory wrapper older than maven-wrapper 3.1.1, which looks for `.mvn/` in the working
-directory and so cannot run from the repo root. A Gradle build that applies the Android Gradle
-plugin (a React Native, Capacitor or Flutter `android/`, say) is not a JVM build: onboard leaves it
-alone. A Makefile target still fills a check the JVM build drafts nothing for; where both have one,
-the JVM command is drafted and the provenance names the target.
+Onboard looks for `pom.xml`, `build.gradle(.kts)` or `settings.gradle(.kts)` at any depth, in files
+that git does not ignore. A folder below a found build is a module of it and gets no commands of its
+own. More than one folder down, a path through a test-only folder such as `e2e/` does not count. A
+Gradle build that applies the Android Gradle plugin (a React Native, Capacitor or Flutter `android/`,
+say) is not a JVM build: onboard leaves it and its modules alone.
+
+It drafts the checked-in wrapper (`./mvnw`, `./gradlew`), and a subdirectory build runs from the repo
+root through its own wrapper (`backend/mvnw -f backend/pom.xml`, `backend/gradlew -p backend`), else
+through the one at the root (`./mvnw -f apps/api/pom.xml`). With neither, it drafts the system `mvn`
+or `gradle` at the root and one folder down, and the provenance says "no wrapper". For a deeper build
+it then drafts nothing, and the review screen and the grill name the build. It also drafts the system
+`mvn` for a subdirectory wrapper older than maven-wrapper 3.1.1, which looks for `.mvn/` in the
+working directory and so cannot run from the repo root. A Makefile target still fills a check the JVM
+build drafts nothing for; where both have one, the JVM command is drafted and the provenance names
+the target.
 
 | Check | Maven | Gradle |
 | --- | --- | --- |
@@ -140,15 +145,31 @@ A plugin the build file itself does not declare (one in a parent pom or a conven
 leaves its check `null`: fill it in. Integration tests (Failsafe, or a Gradle `integrationTest`
 task) are named in the provenance and never drafted, because they usually need Docker.
 
+The drafted test runner cannot run a class that a Gradle build excludes from its `test` task. The
+grill names each Gradle build file that mentions an exclusion (`exclude`, `excludes` or `setExcludes`
+with a quoted pattern on the same line, or `excludeTestsMatching`). It does not work out which classes
+that is, so read the file: the note can also be about a jar. JUnit tags, `include` lists, convention
+plugins, variables and a pattern on another line than its `exclude` get no note. A Maven runner runs
+each class, because `-Dtest` overrides the excludes of the pom.
+
 When the build sits beside a root `package.json`, as when the frontend is built into the Spring Boot
 jar, each check runs the JVM command first and then the `package.json` script, joined with `&&`.
 When a root build already runs the npm tests in its own test phase (frontend-maven-plugin bound to
 `test`, or a node-gradle test task, such as `npm_run_test` or an `NpmTask`, hooked to the `test`
 task on one line), the npm test is left out so the frontend tests run once, and the provenance says
 so. That holds for a subdirectory's npm test too, when only one subdirectory has a `test` script. In
-any other case the npm test stays. A config whose checks run no Maven or Gradle command on a
-repo that tracks a build file gets a warning from the grill, in onboard and in doctor; when a check
-runs `make` or a script instead, the grill reports it as not evaluated.
+any other case the npm test stays. In the same way, the npm part of `build` is left out when
+frontend-maven-plugin in the root pom runs the `build` script of the same `package.json` during
+`package`, with exactly `build`, `run build` or `run-script build` as its arguments. A plugin in a
+Maven profile does not count, because the profile may be off, and neither does one with a `<skip>` or
+a property such as `skip.npm`. When the pom uses the plugin in any other way, both parts stay and the
+provenance asks you to check `pom.xml`. Gradle keeps both parts.
+
+The grill warns, in onboard and in doctor, about each tracked build that no `lint`, `typecheck`,
+`test` or `format` command calls. A command calls a build below the root when one of its parts, cut at
+`&&`, `||`, `;`, `|` and line breaks, calls Maven or Gradle and names the build's folder, in an option
+such as `-f` or `-p` or in the path of the wrapper. When a check runs `make` or a script, or calls Maven
+or Gradle beside a `cd`, a variable or a parenthesis, the grill reports those builds as not evaluated.
 
 ## GitHub: labels
 

@@ -396,6 +396,42 @@ t5_watches() { # $1 script body with the call's arguments → 0 when it never ex
   is_watcher "$text"
 }
 
+t5_install() { # $1.. the words of one part → 0 when it only installs dependencies, which leaves nothing to check
+  local pm w verb="" dir=0
+  [[ "${1:-}" == corepack ]] && shift
+  [[ $# -gt 0 ]] || return 1
+  pm="${1%%@*}"
+  shift
+  for w in "$@"; do
+    if [[ "$dir" -eq 1 ]]; then
+      [[ "$w" != -* ]] || return 1
+      dir=0; continue
+    fi
+    case "$pm $w" in
+      *" --prefix"|*" --cwd"|*" -C") dir=1 ;;
+      *" --prefix="*|*" --cwd="*) ;;
+      "yarn --version"|"yarn -v"|"yarn --help"|"yarn -h") return 1 ;;
+      "$pm -"*) # Yarn with no command installs.
+        [[ -n "$verb" || "$pm" == yarn ]] || return 1
+        verb="${verb:-$pm}" ;;
+      "npm ci"|"npm clean-install"|"npm install"|"npm i"|"yarn install"|"pnpm install"|"pnpm i"|"bun install"|"bun i")
+        [[ -z "$verb" ]] || return 1
+        verb="$w" ;;
+      # A word after a flag can be its value or a package to add, so the step keeps its note.
+      *) return 1 ;;
+    esac
+  done
+  [[ "$dir" -eq 0 ]] && [[ -n "$verb" || "$pm" == yarn ]]
+}
+
+t5_all_install() { # $1 command → 0 when each part of it only installs dependencies
+  local p
+  t5_split "$1" || return 1
+  for ((p = 0; p < ${#T5_PARTS[@]}; p++)); do
+    t5_install "${T5_WORDS[@]:${T5_FROM[$p]}:$((T5_FROM[p + 1] - T5_FROM[p]))}" || return 1
+  done
+}
+
 T5_LOOKED=0
 t5_subdirs() { # $1 slot → reports the subdirectory calls of the command that t5_split read; sets T5_LEFT (the indices of the other parts)
   local slot="$1" p i j scripts body kind key="commands.$REPO_ID.$1" call dir name pm id
@@ -404,6 +440,7 @@ t5_subdirs() { # $1 slot → reports the subdirectory calls of the command that 
   local -a kinds=() dirs=() names=() pms=() calls=() bodies=()
   T5_LEFT=()
   for ((p = 0; p < ${#T5_PARTS[@]}; p++)); do
+    t5_install "${T5_WORDS[@]:${T5_FROM[$p]}:$((T5_FROM[p + 1] - T5_FROM[p]))}" && continue
     if ! t5_call "${T5_WORDS[@]:${T5_FROM[$p]}:$((T5_FROM[p + 1] - T5_FROM[p]))}"; then
       T5_LEFT+=("$p"); continue
     fi
@@ -660,7 +697,7 @@ if [[ -n "$REPO_ID" ]]; then
     # @tsv doubles a backslash and writes a line break as \n; %b gives the configured text back.
     printf -v raw '%b' "$cmd"
     if [[ "$cwd" != . ]]; then
-      [[ -z "$SCRIPTS" ]] || add_noteval "T5.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
+      [[ -z "$SCRIPTS" ]] || t5_all_install "$raw" || add_noteval "T5.$REPO_ID.$slot" "commands.$REPO_ID.$slot" \
         "\"$cmd\" runs in $cwd, the cwd of its lane — only the root package.json is read, so it was not checked for a missing script or a watcher"
       continue
     fi
@@ -820,6 +857,20 @@ t6_count() { # $1 js | jvm, $2.. globs → the tracked files of that kind at lea
     [[ -n "$f" ]] && t6_match "$f" "$@" && n=$((n + 1))
   done <<< "$files"
   printf '%s' "$n"
+}
+
+# A text search: which classes an exclusion leaves out depends on the block, the project and the
+# conditions around it, so the grill names the file for a person to read.
+t6_excluding() { # $1 path prefix of a Gradle build → its tracked build files that mention a class exclusion, one a line
+  local bf
+  while IFS= read -r bf; do
+    [[ -n "$bf" && "$bf" == "$1"* && -f "$bf" ]] || continue
+    LC_ALL=C awk '
+      /^[[:space:]]*(\/\/|\/?\*)/ { next }
+      { gsub(/exclude[[:space:]]*\(?[[:space:]]*group[[:space:]]*[:=]/, "") } # a dependency, not a class
+      /excludeTestsMatching|(^|[^A-Za-z0-9_])(excludes?|setExcludes)([^A-Za-z0-9_].*)?["\047]/ { found = 1 }
+      END { exit !found }' "$bf" && printf '%s\n' "$bf"
+  done <<< "$(grep -E '(^|/)build\.gradle(\.kts)?$' <<< "$TRACKED")"
 }
 
 t6_js_bare() { # → the tracked JS test files that no proposed entry matches
@@ -990,7 +1041,7 @@ t6_js() { # $1 finding id, $2 runner, then for a subdirectory: $3 dir, $4 packag
 }
 
 t6_jvm() { # $1 finding id, $2 dir, $3 maven | gradle, $4 its stacks `run`
-  local id="$1" p="" t6_tool=Maven t6_where="at the root" t6_n t6_all t6_cmd t6_val t6_ev t6_benefit
+  local id="$1" p="" t6_tool=Maven t6_where="at the root" t6_n t6_all t6_cmd t6_val t6_ev t6_benefit t6_ex=""
   [[ "$2" == . ]] || { p="$2/"; t6_where="in $p"; }
   # Without clean or cleanTest, what the head left in the build directory can answer for the record
   # commit's tree. The --tests options that {classes} writes must follow the test task.
@@ -1014,9 +1065,30 @@ t6_jvm() { # $1 finding id, $2 dir, $3 maven | gradle, $4 its stacks `run`
   t6_val="$(printf '%s\n' "${T6_GLOBS[@]}" | jq -R . | jq -sc --arg c "$t6_cmd" \
     '{when: ., format: "junit-xml", timeoutSeconds: 900, command: $c}')"
   t6_ev="$T6_OFF There is a $t6_tool build $t6_where. The when globs match $t6_n tracked .java file(s) of its $t6_all test file(s)."
+  # Maven's -Dtest overrides the excludes of the pom, so its runner runs each class.
+  [[ "$3" == gradle ]] && t6_ex="$(t6_excluding "$p")"
+  if [[ -n "$t6_ex" ]]; then
+    t6_ex="$(awk 'NR <= 5 { printf "%s%s", (NR > 1 ? ", " : ""), $0 } END { if (NR > 5) printf " and %d more", NR - 5 }' <<< "$t6_ex")"
+    t6_ev="$t6_ev Build files that mention an exclusion: $t6_ex. The runner cannot run a test class that such a file excludes from the \`test\` task, so a criterion tagged on such a class is red. The matched count can hold such classes."
+  fi
   t6_benefit="$T6_BENEFIT file::method.$T6_SHORT"
   add_finding "$id" "$T6_KEY" "$t6_ev" "Add this entry to $T6_KEY: $t6_val. $t6_benefit" "$([[ -n "$T6_SHORT" ]] || printf '%s' "$t6_val")"
 }
+
+DETECTED=""; UNREAD=""
+if [[ -n "$REPO_ID" && "$TRACKED_OK" -eq 1 ]]; then
+  if [[ ! -f "$HERE/detect.sh" ]]; then UNREAD="there is no detect.sh beside config-grill.sh"
+  else
+    DETECTED="$(DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1 bash "$HERE/detect.sh" "$ROOT_ABS" 2>/dev/null)"; detect_rc=$?
+    if [[ "$detect_rc" -ne 0 ]]; then UNREAD="detect.sh exited $detect_rc"
+    elif ! jq -e '(.repoRoot | type) == "string" and (.stacks | type) == "array" and (.undraftedBuilds | type) == "array"' <<< "$DETECTED" >/dev/null 2>&1; then
+      UNREAD="the output of detect.sh could not be read"
+    else
+      detect_root="$(jq -r '.repoRoot' <<< "$DETECTED")"
+      if [[ ! "$detect_root" -ef "$ROOT_ABS" ]]; then UNREAD="detect.sh reads the git top level, $detect_root, which is not this root"; fi
+    fi
+  fi
+fi
 
 if [[ -n "$REPO_ID" ]] && ! jq -e --arg r "$REPO_ID" '[.commands[$r].testRunners[]? | objects] | length > 0' "$CONFIG" >/dev/null 2>&1; then
   T6_ID="T6.testRunners.$REPO_ID"; T6_KEY="commands.$REPO_ID.testRunners"
@@ -1024,31 +1096,18 @@ if [[ -n "$REPO_ID" ]] && ! jq -e --arg r "$REPO_ID" '[.commands[$r].testRunners
   T6_RUNNERS=""
   [[ -n "$SCRIPTS" ]] && T6_RUNNERS="$(t6_runners "$MANIFEST")"
 
-  T6_N=0; T6_JS_N=0; T6_UNREAD=""
+  T6_N=0; T6_JS_N=0
   T6_KINDS=(); T6_DIRS=(); T6_TOOLS=(); T6_RUNS=()
-  if [[ "$TRACKED_OK" -eq 1 ]]; then
-    if [[ ! -f "$HERE/detect.sh" ]]; then T6_UNREAD="there is no detect.sh beside config-grill.sh"
-    else
-      t6_out="$(DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1 bash "$HERE/detect.sh" "$ROOT_ABS" 2>/dev/null)"; t6_rc=$?
-      if [[ "$t6_rc" -ne 0 ]]; then T6_UNREAD="detect.sh exited $t6_rc"
-      elif ! jq -e '(.repoRoot | type) == "string" and (.stacks | type) == "array"' <<< "$t6_out" >/dev/null 2>&1; then
-        T6_UNREAD="the output of detect.sh could not be read"
-      else
-        t6_root="$(jq -r '.repoRoot' <<< "$t6_out")"
-        if [[ ! "$t6_root" -ef "$ROOT_ABS" ]]; then T6_UNREAD="detect.sh reads the git top level, $t6_root, which is not this root"; fi
-      fi
-    fi
-    if [[ -z "$T6_UNREAD" ]]; then
-      # One field a line, because @tsv would double the backslashes of an escaped `run`.
-      while IFS= read -r t6_kind && IFS= read -r t6_dir && IFS= read -r t6_tool && IFS= read -r t6_run; do
-        T6_KINDS+=("$t6_kind"); T6_DIRS+=("$t6_dir"); T6_TOOLS+=("$t6_tool"); T6_RUNS+=("$t6_run"); T6_N=$((T6_N + 1))
-        [[ "$t6_kind" == js ]] && T6_JS_N=$((T6_JS_N + 1))
-      done < <(jq -r '.stacks[] | .kind, .dir, .buildTool, .run' <<< "$t6_out")
-    fi
+  if [[ "$TRACKED_OK" -eq 1 && -z "$UNREAD" ]]; then
+    # One field a line, because @tsv would double the backslashes of an escaped `run`.
+    while IFS= read -r t6_kind && IFS= read -r t6_dir && IFS= read -r t6_tool && IFS= read -r t6_run; do
+      T6_KINDS+=("$t6_kind"); T6_DIRS+=("$t6_dir"); T6_TOOLS+=("$t6_tool"); T6_RUNS+=("$t6_run"); T6_N=$((T6_N + 1))
+      [[ "$t6_kind" == js ]] && T6_JS_N=$((T6_JS_N + 1))
+    done < <(jq -r '.stacks[] | .kind, .dir, .buildTool, .run' <<< "$DETECTED")
   fi
 
   T6_BARE=0; T6_SHORT=""
-  if [[ "$TRACKED_OK" -eq 1 && -z "$T6_UNREAD" ]]; then
+  if [[ "$TRACKED_OK" -eq 1 && -z "$UNREAD" ]]; then
     T6_BARE="$(t6_js_bare)"
     for ((i = 0; i < T6_N; i++)); do
       [[ "${T6_KINDS[$i]}" == jvm ]] || continue
@@ -1076,9 +1135,9 @@ if [[ -n "$REPO_ID" ]] && ! jq -e --arg r "$REPO_ID" '[.commands[$r].testRunners
   else
     t6_js "$T6_ID" "$T6_RUNNERS"
   fi
-  if [[ -n "$T6_UNREAD" ]]; then
+  if [[ -n "$UNREAD" ]]; then
     add_noteval "$T6_ID.stacks" "$T6_KEY" \
-      "the Maven and Gradle builds and the subdirectory package.json files were not inspected, so no testRunners entry is proposed for them: $T6_UNREAD"
+      "the Maven and Gradle builds and the subdirectory package.json files were not inspected, so no testRunners entry is proposed for them: $UNREAD"
   fi
   for ((i = 0; i < T6_N; i++)); do
     t6_dir="${T6_DIRS[$i]}"; t6_id="$T6_ID.${T6_KINDS[$i]}"
@@ -1101,39 +1160,61 @@ if [[ -n "$REPO_ID" ]] && ! jq -e --arg r "$REPO_ID" '[.commands[$r].testRunners
 fi
 
 # --- trigger 7: a JVM build that no configured check runs -----------------------------------
-# A Maven or Gradle build file at the root or in an immediate subdirectory, and no lint,
-# typecheck, test or format of the entry the lane reads calls Maven or Gradle: the checks of a
-# JVM-plus-frontend repo can all be frontend commands and go green without compiling or testing
-# the backend. An Android Gradle build is not counted, as detect.sh does not count it. A check
-# that runs make or a script may reach the build, so it is reported, never flagged.
-# LOCKSTEP-BEGIN android-gradle-signal
-ANDROID_GRADLE='com\.android\.(application|library|test|dynamic-feature|kotlin\.multiplatform\.library)|com\.android\.tools\.build:gradle|libs\.plugins\.android[.-]'
-# LOCKSTEP-END android-gradle-signal
-if [[ -n "$REPO_ID" && "$TRACKED_OK" -eq 1 ]]; then
-  T7_LIST=""
-  while IFS= read -r f; do
-    [[ -n "$f" ]] || continue
-    case "$f" in
-      *.gradle|*.gradle.kts)
-        d="$(dirname "$f")"; t7_android=0
-        for g in "$d/build.gradle" "$d/build.gradle.kts" "$d/settings.gradle" "$d/settings.gradle.kts"; do
-          [[ -f "$g" ]] && grep -qE -e "$ANDROID_GRADLE" "$g" && t7_android=1
-        done
-        [[ "$t7_android" -eq 1 ]] && continue ;;
-    esac
-    T7_LIST="${T7_LIST:+$T7_LIST, }$f"
-  done <<< "$(printf '%s\n' "$TRACKED" | grep -E '^([^/]+/)?(pom\.xml|(build|settings)\.gradle(\.kts)?)$')"
-  # shellcheck disable=SC2016  # a jq program
-  T7_CHECKS='(.commands[$r] // {}) as $c | [("lint","typecheck","test","format") | $c[.] | strings]'
-  if [[ -n "$T7_LIST" ]] && ! jq -e --arg r "$REPO_ID" "$T7_CHECKS"' | any(test("(^|[\\s/])(mvnw?|gradlew?)([\\s\"\u0027]|$)"))' \
-      "$CONFIG" >/dev/null 2>&1; then
-    if jq -e --arg r "$REPO_ID" "$T7_CHECKS"' | any(test("(^|[\\s;&|])(make|bash|sh)(\\s|$)|\\.sh(\\s|$)"))' "$CONFIG" >/dev/null 2>&1; then
+# A Maven or Gradle build that detect.sh finds and git tracks, and that no lint, typecheck, test or
+# format of the entry the lane reads calls: the checks of a JVM-plus-frontend repo can all be frontend
+# commands and go green without compiling or testing the backend. A check that runs make or a script
+# may reach the build, so it is reported, never flagged. The same holds for a call that is too complex to
+# read here.
+# shellcheck disable=SC2016  # a jq program
+T7_DEFS='def checks: (.commands[$r] // {}) as $c | ("lint", "typecheck", "test", "format") as $key | $c[$key] | strings | {$key, value: .};
+  def calls: test("(^|[\\s/\"\u0027`(;&|])(mvnw?|gradlew?)([\\s\"\u0027`);&|]|$)");'
+# A bare word is not enough for a folder: `test` is a goal and a task too.
+t7_covered() { # $1 dir → 0 when one part of a check calls Maven or Gradle and, below the root, names the dir in a folder option or a wrapper path
+  local q; printf -v q '%q' "$1"
+  jq -e --arg r "$REPO_ID" --arg d "$1" --arg q "$q" "$T7_DEFS"'
+    def lit: gsub("(?<c>[\\]\\[\\\\.^$|?*+(){}])"; "\\" + .c);
+    ("(\\./)*(" + ($d | lit) + "|" + ($q | lit) + ")") as $dir
+    | any(checks | .value | splits("&&|[;|\n]");
+      calls and ($d == "."
+        or test("(^|[\\s\"\u0027(])(-f|--file|-p|--project-dir|-b|--build-file)(=|\\s+)[\"\u0027]?" + $dir + "([/\\s\"\u0027)]|$)")
+        or test("(^|[\\s\"\u0027(])" + $dir + "/(mvnw|gradlew)([\\s\"\u0027)]|$)")))' \
+    "$CONFIG" >/dev/null 2>&1
+}
+t7_complex() { # → each check that calls Maven or Gradle and can do so in a folder that its text does not show
+  jq -r --arg r "$REPO_ID" "$T7_DEFS"'
+    [checks | select(.value | calls and test("[$`()]|(^|[\\s\"\u0027;&|])(cd|pushd|popd)([\\s\"\u0027;&|]|$)"))
+      | "commands.\($r).\(.key) (\"\(.value)\")"] | join(", ")' "$CONFIG" 2>/dev/null
+}
+if [[ -n "$UNREAD" ]]; then
+  add_noteval "T7.jvm-build.$REPO_ID" "commands.$REPO_ID" \
+    "whether each Maven and Gradle build is called by a check was not evaluated: $UNREAD"
+elif [[ -n "$REPO_ID" && "$TRACKED_OK" -eq 1 ]]; then
+  T7_LIST=""; T7_BARE=""
+  while IFS= read -r t7_kind && IFS= read -r t7_dir; do
+    t7_p=""; [[ "$t7_dir" == . ]] || t7_p="$t7_dir/"
+    t7_file=""
+    for f in pom.xml build.gradle build.gradle.kts settings.gradle settings.gradle.kts; do
+      [[ -n "$(git ls-files -- ":(literal)$t7_p$f" 2>/dev/null)" ]] && { t7_file="$t7_p$f"; break; }
+    done
+    [[ -n "$t7_file" ]] || continue
+    t7_covered "$t7_dir" && continue
+    T7_LIST="${T7_LIST:+$T7_LIST, }$t7_file"
+    [[ "$t7_kind" == bare ]] && T7_BARE="${T7_BARE:+$T7_BARE, }$t7_file"
+  done < <(jq -r '(.stacks[] | select(.kind == "jvm") | "jvm", .dir), (.undraftedBuilds[] | "bare", .dir)' <<< "$DETECTED")
+  T7_NOTE=""
+  [[ -z "$T7_BARE" ]] || T7_NOTE=" No wrapper was found beside the build or at the repo root for $T7_BARE, so no command and no test runner was drafted there."
+  if [[ -n "$T7_LIST" ]]; then
+    T7_COMPLEX="$(t7_complex)"
+    if [[ -n "$T7_COMPLEX" ]]; then
       add_noteval "T7.jvm-build.$REPO_ID" "commands.$REPO_ID" \
-        "this repo tracks a JVM build ($T7_LIST), and a check in commands.$REPO_ID runs make or a script — whether it reaches Maven or Gradle was not evaluated"
+        "whether a check runs each Maven or Gradle build named here ($T7_LIST) was not evaluated: the grill does not follow a \`cd\`, a variable or a parenthesis. Check that these commands run it: $T7_COMPLEX.$T7_NOTE"
+    elif jq -e --arg r "$REPO_ID" "$T7_DEFS"'any(checks; .value | test("(^|[\\s;&|])(make|bash|sh)(\\s|$)|\\.sh(\\s|$)"))' "$CONFIG" >/dev/null 2>&1; then
+      add_noteval "T7.jvm-build.$REPO_ID" "commands.$REPO_ID" \
+        "no check names a Maven or Gradle build that this repo tracks ($T7_LIST), and a check in commands.$REPO_ID runs make or a script — whether it reaches that build was not evaluated.$T7_NOTE"
     else
       add_finding "T7.jvm-build.$REPO_ID" "commands.$REPO_ID" \
-        "this repo tracks a JVM build ($T7_LIST), and no lint, typecheck, test or format in commands.$REPO_ID calls Maven or Gradle." \
-        "Give commands.$REPO_ID.test the build's test command (e.g. \`./mvnw -B -ntp test\` or \`./gradlew test\`, run from the repo root through the build's own wrapper), joined to any frontend command with \`&&\`. Without it every check can pass without compiling or testing the JVM code."
+        "this repo tracks a JVM build that no check runs ($T7_LIST): no lint, typecheck, test or format in commands.$REPO_ID calls Maven or Gradle for it.$T7_NOTE" \
+        "Give commands.$REPO_ID.test the test command of each build named here (e.g. \`./mvnw -B -ntp test\`, or \`./gradlew -p <folder> test\` for one below the root), run from the repo root through a wrapper and joined to the other commands with \`&&\`. Without it every check can pass without compiling or testing that JVM code."
     fi
   fi
 fi
