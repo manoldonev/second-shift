@@ -909,9 +909,9 @@ EOF
   return 1
 }
 file_runners() { # the entries a build can call itself: the other formats need paths the scheduler fills in
-  # a file that is itself the program gets ./, because the only rule that fits a bare path grants every command
+  # a file that is itself the program, also after env and NAME=value words, gets ./, because the only rule that fits a bare path grants every command
   test_runners | jq -c 'select((.format // "exit") | . == "exit" or . == "cases") | select(.command | type == "string")
-    | .command |= gsub("(?<before>^\\s*|[&|;(]\\s*)[{]file[}]"; .before + "./{file}")'
+    | .command |= gsub("(?<before>(^|[&|;(])\\s*((env|-u\\s+\\S+|-\\S+|[A-Za-z_][A-Za-z0-9_]*=\\S*)\\s+)*)[{]file[}]"; .before + "./{file}")'
 }
 runner_name() { # runner_name <index, from 1> -> 'testRunners[<n>] (<when globs>)', the name a red gives the runner
   printf 'testRunners[%s] (%s)' "$(($1 - 1))" "$(test_runners | sed -n "${1}p" | jq -r '[.when[]? | strings] | join(", ")')"
@@ -1899,8 +1899,8 @@ build_allowlist() { # derived from what the record and config name
   local allow="Read,Grep,Glob,Edit,Write,Agent,Bash(git *),Bash(gh pr create*),Bash(gh pr view*),Bash(gh pr comment*),Bash(gh pr edit * --body-file *),Bash(gh issue view*),Bash(bash $WT/*)" c
   while IFS= read -r c; do [ -n "$c" ] && allow="$allow$(cmd_grants "$c" xargs)"; done <<EOF
 $(checks_list all)
-$(file_runners | jq -r '.command')
 EOF
+  # never cmd_grants: its rule for the first word would open every command through an env-led runner
   while IFS= read -r c; do allow="$allow$(file_grants "$c")"; done < <(file_runners | jq -r '.command')
   [ -n "$RENDER_CMD" ] && allow="$allow$(cmd_grants "$RENDER_CMD" xargs)"
   printf '%s' "$allow"

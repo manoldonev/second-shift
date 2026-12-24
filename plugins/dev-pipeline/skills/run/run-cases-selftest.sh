@@ -127,7 +127,7 @@ SO_FILES="t/a-selftest.sh t/b-selftest.sh t/c-selftest.sh"
 # shellcheck disable=SC2016
 SO_BODY='echo "$0 mode=${MODE:-none} strict=${STRICT:-none}" >> "$FAKE_GH/ran"'
 SO_EXIT='{"when":["t/*-selftest.sh","u/*.sh"],"command":"probe-one {file} && env MODE=own bash {file}"}'
-SO_RUNNERS='{"when":["t/a*-selftest.sh"],"format":"cases","command":"SELFTEST_CASES={cases} bash {file}"},'"$SO_EXIT"',{"when":["v/*"],"command":"{file} --all 2>&1 | (probe-two -k '"'a;b,c'"')"}'
+SO_RUNNERS='{"when":["t/a*-selftest.sh"],"format":"cases","command":"SELFTEST_CASES={cases} bash {file}"},'"$SO_EXIT"',{"when":["v/*"],"command":"{file} --all 2>&1 | (probe-two -k '"'a;b,c'"')"},{"when":["w/*"],"command":"env -u GONE LED=1 bash {file}"},{"when":["x/*"],"format":"cases","command":"env -u GONE LED={cases} {file}"}'
 SO_LEAD="These commands run one test file. Each line gives the globs of the files that a command covers, then the command. For a file, use the first line with a glob that matches it. In place of {file}, put the file's path from the repo root."
 so_config() { # so_config <test command, JSON-escaped> <testRunners entries>
   printf '{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"test":"%s","testRunners":[%s]}}}' "$1" "$2"
@@ -165,8 +165,9 @@ grep -qxF -- '- t/a*-selftest.sh: SELFTEST_CASES={cases} bash {file}' "$P" && gr
   && grep -qxF "$SO_LEAD In place of {cases}, put the case ids of that file as one quoted, space-separated word." "$P" && grep -qF 'Do not run the configured test command (commands.main.test, one of the checks below) for a file that such a command covers' "$P" \
   && ok "(cs8) the prompt lists the globs and commands and keeps the test command to the scheduler" || bad "(cs8) prompt: $(grep -F 'selftest' "$P" | cut -c1-200 | tr '\n' '|')"
 allow="$(flag_of "$FAKE_GH/args-1.txt" --allowedTools)"
-[[ "$allow" == *",Bash(SELFTEST_CASES=* bash *),Bash(probe-one *),Bash(env MODE=own bash *),Bash(./* --all*),Bash(probe-two -k 'a;b*c')"* && "$allow" != *"Bash(*"* ]] \
-  && ok "(cs8) the session is granted each part of each listed command as typed, and no rule fits every command" || bad "(cs8) allowedTools: $allow"
+[[ "$allow" == *",Bash(SELFTEST_CASES=* bash *),Bash(probe-one *),Bash(env MODE=own bash *),Bash(./* --all*),Bash(probe-two -k 'a;b*c'),Bash(env -u GONE LED=1 bash *),Bash(env -u GONE LED=* ./*)"* ]] \
+  && [[ "$allow" != *"Bash(*"* && "$allow" != *"Bash(env*"* && "$allow" != *"Bash(probe-one*"* && "$allow" != *"Bash(bash*"* ]] \
+  && ok "(cs8) the session is granted each part of each listed command as typed, and no rule for its first word alone" || bad "(cs8) allowedTools: $allow"
 grep -qF 'Reproduce a red test file that a one-file command above covers with that command.' "$FAKE_GH/prompt-2.txt" \
   && grep -qx $'file\tfailed\tt/b-selftest.sh' "$FAKE_GH/prompt-2.txt" && ! grep -q $'^file\tpassed' "$FAKE_GH/prompt-2.txt" \
   && ok "(cs8) after a red the build reproduces the one file, and its findings leave out the passed lines" || bad "(cs8) second prompt: $(grep -E 'cannot be rebutted|^file' "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"

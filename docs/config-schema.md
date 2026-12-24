@@ -39,8 +39,8 @@ command runs, for example one with its own settings. A check that prints no such
 The build prompt lists the globs and the command of each `testRunners` entry of the `exit` or `cases`
 format, and the build session is granted these commands. The build runs the test files that it changed
 with them, and does not run `test` for such a file. The scheduler runs `test` in every round. A
-command that starts with `{file}` is listed, and granted, as `./{file}`. With no such entry, the
-prompt and the grants do not change.
+`{file}` that is itself the program, also after `env` or `NAME=value` words, is listed, and granted,
+as `./{file}`. With no such entry, the prompt and the grants do not change.
 
 ## Test runners: the fails-without-the-change check
 
