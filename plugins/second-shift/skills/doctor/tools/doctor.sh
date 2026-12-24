@@ -667,24 +667,54 @@ else
   fi
 
   # --- 7.3 Java for the commands that call Maven or Gradle ---------------------------
+  # LOCKSTEP-BEGIN jvm-call-pattern
+  JVM_CALL_RE="(^|[[:space:]/\"'\`(;&|])(mvnw?|gradlew?)([[:space:]\"'\`);&|]|\$)"
+  # LOCKSTEP-END jvm-call-pattern
   # The wrappers look for Java in the same two places. A `java` that is only present proves
   # nothing: macOS ships one that prints an error.
-  # LOCKSTEP-BEGIN java-runtime-probe
-  JVM_CALL_RE="(^|[[:space:]/\"'\`(;&|])(mvnw?|gradlew?)([[:space:]\"'\`);&|]|\$)"
   java_runs() {
-    if [ -n "${JAVA_HOME:-}" ]; then "$JAVA_HOME/bin/java" -version; else java -version; fi >/dev/null 2>&1
+    if [[ -n "${JAVA_HOME:-}" ]]; then "$JAVA_HOME/bin/java" -version; else java -version; fi >/dev/null 2>&1
   }
-  # LOCKSTEP-END java-runtime-probe
-  jvm_cmd="$(jq -r --arg re "$JVM_CALL_RE" '
-    first((.commands | objects | to_entries[]) as {$key, $value} | ($value | objects)
+  ASSIGN_RE="[A-Za-z_][A-Za-z0-9_]*=(\"[^\"]*\"|'[^']*'|\\\$\\([^)]*\\)|[^[:space:]])*"
+  JVM_NAME_RE="(mvnw?|gradlew?)"
+  JVM_LAUNCH_RE="^((env[[:space:]]+)?(${ASSIGN_RE}[[:space:]]+)*(\"([^\"]*/)?$JVM_NAME_RE\"|'([^']*/)?$JVM_NAME_RE'|([^[:space:]\"']*/)?$JVM_NAME_RE))([[:space:])]|\$)"
+  JVM_SETUP_RE="^((cd|export)[[:space:]].*|${ASSIGN_RE}[[:space:]]*)\$"
+  # A command can bring its own Java: an inline JAVA_HOME, or a launcher or a ~/.mavenrc that sets
+  # one. So run its launcher with --version, after only the cd, export and assignment parts before it.
+  launcher_finds_java() { # $1 command
+    local part setup=""
+    while IFS= read -r part; do
+      part="${part#"${part%%[![:space:](]*}"}"
+      if [[ "$part" =~ $JVM_LAUNCH_RE ]]; then
+        (cd "$ROOT" && bash -c "$setup${BASH_REMATCH[1]} --version") </dev/null >/dev/null 2>&1
+        return
+      elif [[ "$part" =~ $JVM_SETUP_RE ]]; then setup+="$part && "
+      elif [[ "$part" == *")"* ]]; then setup=""   # the subshell that held the cd is closed
+      fi
+    done < <(awk '{ gsub(/&&|\|\||;/, "\n") } 1' <<< "$1")
+    return 1
+  }
+  jvm_cmd=""
+  while IFS=$'\t' read -r jvm_key jvm_text; do
+    [[ -n "$jvm_text" ]] || continue
+    launcher_finds_java "$jvm_text" && continue
+    jvm_cmd="$jvm_key (\"$jvm_text\")"
+    break
+  done < <(java_runs || jq -r --arg re "$JVM_CALL_RE" '
+    ((.commands | objects | to_entries[]) as {$key, $value} | ($value | objects)
       | (("lint", "typecheck", "test", "format") as $k | [$k, .[$k]]),
         (("lanes", "extraLanes") as $k | .[$k] | arrays | .[] | objects | .commands | arrays | .[] | [$k, .]),
         (.testRunners | arrays | .[] | objects | ["testRunners", .command])
-      | select(.[1] | strings | test($re)) | "commands.\($key).\(.[0]) (\"\(.[1])\")")' "$CONF" 2>/dev/null)"
-  if [[ -n "$jvm_cmd" ]] && ! java_runs; then
+      | .[0] |= "commands.\($key).\(.)"),
+    (.design | objects | .liveRender | objects
+      | (("command", "smokeCommand") as $k | [$k, .[$k]]),
+        (.servers | arrays | .[] | objects | ["servers \"\(.name // "")\" start", .start])
+      | .[0] |= "design.liveRender.\(.)")
+    | select(.[1] | strings | test($re)) | @tsv' "$CONF" 2>/dev/null)
+  if [[ -n "$jvm_cmd" ]]; then
     java_why="there is no JAVA_HOME, and \`java -version\` fails"
     [[ -z "${JAVA_HOME:-}" ]] || java_why="JAVA_HOME is $JAVA_HOME, and $JAVA_HOME/bin/java -version fails"
-    warn "config: $jvm_cmd calls Maven or Gradle, and no Java runtime was found: $java_why — the check fails on this machine without Java. Fix: install a JDK, or set JAVA_HOME to one"
+    warn "config: $jvm_cmd calls Maven or Gradle, and no Java runtime was found: $java_why — the command fails on this machine without Java. Fix: install a JDK, or set JAVA_HOME to one"
   fi
 
   DP_PATH="$(jq -r --arg id "dev-pipeline@$MKT" --arg root "$ROOT" \

@@ -374,6 +374,32 @@ java_scenario java-extra-lanes "$TMP/java-none" "" '{"app":{"extraLanes":[{"name
   'commands.app.extraLanes ("(cd api && gradle build)")'
 java_scenario java-runners "$TMP/java-none" "" '{"app":{"test":"npm run test"},"api":{"testRunners":[{"when":["*"],"command":"\"my api/mvnw\" test"}]}}' \
   'commands.api.testRunners (""my api/mvnw" test")'
+# own-java/mvn sets its own JAVA_HOME, as Homebrew's launcher does. The api/gradlew reads JAVA_HOME, as the real one does.
+mkdir -p "$TMP/own-java" "$TMP/java-inline/api" "$TMP/java-later/api"
+cp "$TMP/java-none/java" "$TMP/own-java/java"
+printf '#!/bin/sh\nJAVA_HOME="%s" exec "%s/jdk/bin/java" "$@"\n' "$TMP/jdk" "$TMP" > "$TMP/own-java/mvn"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n[ "$*" = --version ] || exit 1\nexec "${JAVA_HOME:-/nonexistent}/bin/java" -version\n' > "$TMP/java-inline/api/gradlew"
+chmod +x "$TMP/own-java/mvn" "$TMP/java-inline/api/gradlew"
+cp "$TMP/java-inline/api/gradlew" "$TMP/java-later/api/gradlew"
+java_scenario java-own-launcher "$TMP/own-java" "" '{"app":{"typecheck":"npm run typecheck && mvn -q test-compile"}}' "summary: 0 failed"
+no_java_line "an mvn that brings its own Java adds no Java line"
+java_scenario java-inline "$TMP/java-none" "" \
+  "$(jq -n --arg h "$TMP/jdk" '{app:{typecheck:"(cd api && JAVA_HOME=\"\($h)\" ./gradlew compileJava)", test:"export JAVA_HOME=\($h); cd api && ./gradlew test"}}')" "summary: 0 failed"
+no_java_line "a command that sets a JAVA_HOME that runs adds no Java line"
+java_scenario java-later "$TMP/java-none" "" \
+  "$(jq -n --arg h "$TMP/jdk" '{app:{typecheck:"cd api && JAVA_HOME=\($h) ./gradlew compileJava", test:"cd api && ./gradlew test"}}')" \
+  'commands.app.test ("cd api && ./gradlew test")'
+
+# render_scenario <label> <liveRender as JSON> <expected substring>: only npm commands, and no Java.
+render_scenario() {
+  jq --argjson c "$NPM" --argjson r "$2" '.commands = $c | .design.liveRender = $r' "$FIX/config-valid.json" > "$TMP/fix-java/$1.json"
+  JAVA_HOME="" PATH="$TMP/java-none:$PATH" FIX="$TMP/fix-java" \
+    scenario "$1" plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "$3" lock-v1.json "$1.json"
+}
+render_scenario java-server '{"command":"npm run render","servers":[{"name":"web","start":"npm start"},{"name":"api","start":"cd ../backend && ./gradlew bootRun"}]}' \
+  'WARN  config: design.liveRender.servers "api" start ("cd ../backend && ./gradlew bootRun") calls Maven or Gradle'
+render_scenario java-render '{"command":"npm run render","smokeCommand":"./mvnw verify"}' 'design.liveRender.smokeCommand ("./mvnw verify")'
 
 # --- consumer CI from the retired verdict-record lane ---------------------------------------
 # An installed evidence workflow / delta guard reads a record the lane no longer writes: one FAIL
