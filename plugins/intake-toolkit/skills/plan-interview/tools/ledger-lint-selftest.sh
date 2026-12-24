@@ -79,7 +79,6 @@ lint; expect "(ll-j) no argument" 2
 lint "$TMP/does-not-exist.md"; expect "(ll-j) missing file" 2
 lint --recipe "$FIX/valid-receipt.md"; expect "(ll-z) unknown option" 2
 
-# The end of the help text is a hand-kept position in the header, so it can fall short or run into the code.
 lint --help
 [[ "$rc" -eq 0 ]] && grep -q 'Exit: 0 clean, 1 violations' <<< "$out" && ! grep -q '^set -euo pipefail' <<< "$out" \
   && pass "(ll-af) --help prints through the last header line and stops before the code" \
