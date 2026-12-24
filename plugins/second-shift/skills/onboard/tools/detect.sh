@@ -195,9 +195,10 @@ gradle_node_test_hook() { # $1 build text → the node-gradle test task the test
   done <<< "$(grep -E -e "$GRADLE_TEST_HOOK" <<< "$1" | sed -E 's/^.*(dependsOn|finalizedBy)//' | grep -oE '[A-Za-z_][A-Za-z0-9_]*')"
   return 0
 }
-maven_npm_build() { # $1 pom → the phase where frontend-maven-plugin runs the npm `build` script under
-  # `-DskipTests package`, or nothing. The plugin skips the phases test and integration-test there. A
-  # profile may be off, and pluginManagement runs nothing, so neither counts.
+maven_npm_build() { # $1 pom → a line for each time frontend-maven-plugin runs the npm `build` script under
+  # `-DskipTests package`: the phase, a tab, the folder it runs in. The plugin skips the phases test and
+  # integration-test there. A profile may be off, and pluginManagement runs nothing, so neither counts;
+  # pluginManagement still gives the folder that the plugin itself does not.
   LC_ALL=C awk '
     function cut(s, from, to,   i, r, j) {
       while ((i = index(s, from)) > 0) {
@@ -213,15 +214,29 @@ maven_npm_build() { # $1 pom → the phase where frontend-maven-plugin runs the 
       gsub(/[[:space:]]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s)
       return s
     }
+    function is_frontend(s) { return s ~ /<artifactId>[[:space:]]*frontend-maven-plugin[[:space:]]*<\/artifactId>/ }
+    function folder(d) { # a folder with another property in it stays as it is, and fits no real one
+      if (sub(/^[$][{](project[.])?basedir[}]/, "", d)) sub(/^\/+/, "", d)
+      while (sub(/^[.]\/+/, "", d)) continue
+      if (d != "/") sub(/\/+$/, "", d)
+      return d == "" ? "." : d
+    }
     { pom = pom $0 "\n" }
     END {
       pom = cut(pom, "<!--", "-->"); pom = cut(pom, "<profiles>", "</profiles>")
+      if ((i = index(pom, "<pluginManagement>")) > 0) {
+        s = substr(pom, i); n = split(substr(s, 1, index(s, "</pluginManagement>")), plugin, "</plugin>")
+        for (i = 1; i <= n; i++) if (is_frontend(plugin[i])) managed = text(plugin[i], "workingDirectory")
+      }
       pom = cut(pom, "<pluginManagement>", "</pluginManagement>")
       m = split("validate initialize generate-sources process-sources generate-resources process-resources compile process-classes generate-test-sources process-test-sources generate-test-resources process-test-resources test-compile process-test-classes prepare-package package", names, " ")
       for (i = 1; i <= m; i++) runs[names[i]] = 1
       n = split(pom, plugin, "</plugin>")
       for (i = 1; i <= n; i++) {
-        if (plugin[i] !~ /<artifactId>[[:space:]]*frontend-maven-plugin[[:space:]]*<\/artifactId>/) continue
+        if (!is_frontend(plugin[i])) continue
+        x = plugin[i]; sub(/^.*<plugin>/, "", x)
+        dir = text(cut(x, "<executions>", "</executions>"), "workingDirectory")
+        if (dir == "") dir = managed
         k = split(plugin[i], part, "</execution>")
         for (j = 1; j < k; j++) {
           x = part[j]; sub(/^.*<execution>/, "", x)
@@ -229,7 +244,8 @@ maven_npm_build() { # $1 pom → the phase where frontend-maven-plugin runs the 
           if (text(x, "arguments") !~ /^((run|run-script) )?build$/) continue
           phase = text(x, "phase")
           if (phase == "" && x !~ /<phase>/) phase = "generate-resources"
-          if (phase in runs) { print phase; exit }
+          s = text(x, "workingDirectory")
+          if (phase in runs) print phase "\t" folder(s == "" ? dir : s)
         }
       }
     }' "$1"
@@ -238,6 +254,10 @@ JVM_DIRS=(); JVM_N=0; ANDROID_DIRS=(); BARE_DIRS=()
 root_wrapper() { # $1 maven | gradle → 0 when the repo root holds that tool's wrapper
   if [[ "$1" == maven ]]; then [[ -f mvnw ]]; else [[ -f gradlew ]]; fi
 }
+android_module() { # $1 dir with a Gradle build file → 0 when it is a module of an Android build above it
+  is_below "$1" ${ANDROID_DIRS[@]+"${ANDROID_DIRS[@]}"} && ! in_repo "$1/settings.gradle" &&
+    ! in_repo "$1/settings.gradle.kts" && [[ ! -f "$1/gradlew" ]]
+}
 case "$(jvm_tool .)" in
   maven|gradle) JVM_DIRS=(.); JVM_N=1 ;;
   android) ANDROID_DIRS=(.) ;;
@@ -245,10 +265,13 @@ esac
 if [[ "$JVM_N" -eq 0 ]]; then
   for d in */; do
     d="${d%/}"; [[ -d "$d" ]] || continue
-    case "$(jvm_tool "$d")" in
-      maven|gradle) JVM_DIRS[JVM_N]="$d"; JVM_N=$((JVM_N + 1)) ;;
-      android) ANDROID_DIRS+=("$d") ;;
+    tool="$(jvm_tool "$d")"
+    case "$tool" in
+      android) ANDROID_DIRS+=("$d"); continue ;;
+      "") continue ;;
+      gradle) android_module "$d" && continue ;;
     esac
+    JVM_DIRS[JVM_N]="$d"; JVM_N=$((JVM_N + 1))
   done
   # Sorted by folder, so a build comes before its modules.
   nl=$'\n'
@@ -260,8 +283,7 @@ if [[ "$JVM_N" -eq 0 ]]; then
     case "$tool" in
       android) ANDROID_DIRS+=("$d"); continue ;;
       "") continue ;;
-      gradle) if is_below "$d" ${ANDROID_DIRS[@]+"${ANDROID_DIRS[@]}"} && ! in_repo "$d/settings.gradle" &&
-                 ! in_repo "$d/settings.gradle.kts" && [[ ! -f "$d/gradlew" ]]; then continue; fi ;;
+      gradle) android_module "$d" && continue ;;
     esac
     own="$d/gradlew"; [[ "$tool" == maven ]] && own="$d/mvnw"
     if [[ -f "$own" ]] || root_wrapper "$tool"; then JVM_DIRS[JVM_N]="$d"; JVM_N=$((JVM_N + 1))
@@ -283,7 +305,7 @@ add_stack() { # $1 kind, $2 dir, $3 build tool, $4 the start of each command tha
   STACKS="$(jq -c --arg k "$1" --arg d "$2" --arg t "$3" --arg r "$4" '. + [{kind:$k, dir:$d, buildTool:$t, run:$r}]' <<< "$STACKS")"
 }
 J_LINT=""; J_LINT_SRC=""; J_TC=""; J_TC_SRC=""; J_TEST=""; J_TEST_SRC=""
-J_BUILD=""; J_BUILD_SRC=""; J_FMT=""; J_FMT_SRC=""; J_IT=""; NPM_IN_JVM_TEST=""; NPM_BUILD_PHASE=""; READ_FILES=""
+J_BUILD=""; J_BUILD_SRC=""; J_FMT=""; J_FMT_SRC=""; J_IT=""; NPM_IN_JVM_TEST=""; POM_NPM_BUILDS=""; READ_FILES=""
 for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
   tool="$(jvm_tool "$d")"
   rel=""; [[ "$d" == . ]] || rel="$d/"
@@ -309,7 +331,7 @@ for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
     if [[ -z "$rel" ]] && awk '/<artifactId>frontend-maven-plugin<\/artifactId>/ { p = 1 } p && /<phase>[[:space:]]*test[[:space:]]*<\/phase>/ { f = 1 } p && /<\/plugin>/ { p = 0 } END { exit !f }' "$bf"; then
       NPM_IN_JVM_TEST="pom.xml binds frontend-maven-plugin to the test phase"
     fi
-    [[ -z "$rel" ]] && NPM_BUILD_PHASE="$(maven_npm_build "$bf")"
+    [[ -z "$rel" ]] && POM_NPM_BUILDS="$(maven_npm_build "$bf")"
   else
     bf=""; decl=""
     for f in build.gradle build.gradle.kts; do
@@ -355,7 +377,7 @@ fi
 ROOT_ALONE=0
 [[ "$WORKSPACES" != "[]" || -n "$LINT$TYPECHECK$TEST$BUILD$FORMAT" ]] && ROOT_ALONE=1
 ROOT_PM="$PM"; ROOT_PM_SRC="$PM_SRC"; FIRST_PM=""; FIRST_PM_SRC=""
-JS_READ=0; TEST_PARTS=0; BUILD_PARTS=0; UNREAD=""; TEST_ONLY=""
+JS_READ=0; TEST_PARTS=0; BUILD_PARTS=0; BUILD_DIR=.; UNREAD=""; TEST_ONLY=""
 COREPACK=0
 [[ -z "${DETECT_SKIP_COREPACK:-}" ]] && command -v corepack >/dev/null 2>&1 && COREPACK=1
 # LOCKSTEP-BEGIN exact-package-manager-pin
@@ -397,7 +419,7 @@ for d in */; do
   before="$TEST"; build_before="$BUILD"
   add_scripts "$pj" "$run" "$note"
   [[ "$TEST" != "$before" ]] && TEST_PARTS=$((TEST_PARTS + 1))
-  [[ "$BUILD" != "$build_before" ]] && BUILD_PARTS=$((BUILD_PARTS + 1))
+  [[ "$BUILD" != "$build_before" ]] && { BUILD_PARTS=$((BUILD_PARTS + 1)); BUILD_DIR="$d"; }
 done
 PM="$ROOT_PM"; PM_SRC="$ROOT_PM_SRC"
 if [[ "$JS_READ" -gt 0 && ! -f package.json ]]; then PM="$FIRST_PM"; PM_SRC="$FIRST_PM_SRC"; fi
@@ -424,8 +446,12 @@ merge_lane() { # $1 Makefile target, $2 lane var, $3 its source var, $4 JVM comm
 if [[ -n "$NPM_IN_JVM_TEST" && -n "$TEST" && "$TEST_PARTS" -le 1 ]]; then
   J_TEST_SRC="$J_TEST_SRC; $TEST_SRC left out: $NPM_IN_JVM_TEST, so the frontend tests run once"; TEST=""
 fi
-if [[ -n "$NPM_BUILD_PHASE" && -n "$BUILD" && "$BUILD_PARTS" -le 1 ]]; then
-  J_BUILD_SRC="$J_BUILD_SRC; $BUILD_SRC left out: frontend-maven-plugin in pom.xml runs the build script in the $NPM_BUILD_PHASE phase, so the frontend is built once"; BUILD=""
+if [[ -n "$BUILD" && "$BUILD_PARTS" -le 1 ]]; then
+  while IFS=$'\t' read -r phase d; do
+    [[ -n "$phase" && "$d" == "$BUILD_DIR" ]] || continue
+    J_BUILD_SRC="$J_BUILD_SRC; $BUILD_SRC left out: frontend-maven-plugin in pom.xml runs the build script in the $phase phase, so the frontend is built once"; BUILD=""
+    break
+  done <<< "$POM_NPM_BUILDS"
 fi
 merge_lane lint LINT LINT_SRC "$J_LINT" "$J_LINT_SRC"
 merge_lane typecheck TYPECHECK TC_SRC "$J_TC" "$J_TC_SRC"

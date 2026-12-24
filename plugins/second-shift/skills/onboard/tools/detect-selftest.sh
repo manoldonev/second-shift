@@ -590,12 +590,18 @@ OUT="$("$DETECT" "$R")"
 expect "below an Android build: only a pom or a build with its own settings" "$OUT" "$STACK_LIST" "jvm mobile/android/tool gradle"
 expect "below an Android build: the pom has no wrapper" "$OUT" "$BARE" "mobile/android/server maven mobile/android/server/pom.xml"
 
+# The same one folder below an Android build at the root
+subrepo native; put build-android-root.gradle build.gradle; put - gradlew; put build-plain.gradle core/build.gradle
+put build-plain.gradle tool/build.gradle; put - tool/settings.gradle; put pom-plain.xml server/pom.xml
+expect "a module one folder below a root Android build is no stack" "$("$DETECT" "$R")" "$STACK_LIST" "jvm server maven,jvm tool gradle"
+
 # A root pom that runs the npm `build` script itself
+EXEC_CONF=""; PLUGIN_CONF=""
 frontend_pom() { # $1 goal, $2 arguments, $3 phase element, $4 and $5 what wraps the plugin → prints a pom
   printf '<project>\n<build>\n<plugins><plugin><artifactId>x</artifactId></plugin></plugins>\n%s<plugins><plugin>\n<artifactId>frontend-maven-plugin</artifactId>\n<executions>\n' "${4:-}"
   printf '<execution><goals><goal>npm</goal></goals><configuration><arguments>ci</arguments></configuration></execution>\n'
-  printf '<execution>\n<goals>\n<goal>%s</goal>\n</goals>\n%s\n<configuration>\n<arguments>\n  %s\n</arguments>\n</configuration>\n</execution>\n' "$1" "$3" "$2"
-  printf '</executions>\n</plugin></plugins>%s\n</build>\n</project>\n' "${5:-}"
+  printf '<execution>\n<goals>\n<goal>%s</goal>\n</goals>\n%s\n<configuration>\n<arguments>\n  %s\n</arguments>%s\n</configuration>\n</execution>\n' "$1" "$3" "$2" "$EXEC_CONF"
+  printf '</executions>\n%s</plugin></plugins>%s\n</build>\n</project>\n' "${PLUGIN_CONF:+<configuration>$PLUGIN_CONF</configuration>}" "${5:-}"
 }
 subrepo bundle; put - mvnw; scripts . '{"build":"vite build"}'
 MVN_BUILD="./mvnw -B -ntp -DskipTests package"
@@ -616,7 +622,25 @@ npm_build "a grunt task named build" "$BOTH" grunt build "<phase>package</phase>
 npm_build "in a profile" "$BOTH" npm "run build" "" "<profiles><profile>" "</profile></profiles>"
 npm_build "in pluginManagement" "$BOTH" npm "run build" "" "<pluginManagement>" "</pluginManagement>"
 npm_build "in a comment" "$BOTH" npm "run build" "" "<!--" "-->"
+# Only the package.json that the plugin builds is left out.
+in_folder() { printf '<workingDirectory>%s</workingDirectory>' "$1"; }
+# shellcheck disable=SC2016  # Maven's own properties
+for d in '${project.basedir}' '${basedir}/' ./; do
+  PLUGIN_CONF="$(in_folder "$d")"; npm_build "in $d" "$MVN_BUILD" npm "run build" ""
+done
+# shellcheck disable=SC2016  # Maven's own properties
+for d in src/main/webapp '${frontend.dir}'; do
+  PLUGIN_CONF="$(in_folder "$d")"; npm_build "in $d" "$BOTH" npm "run build" ""
+done
+EXEC_CONF="$(in_folder .)"; npm_build "the folder of the execution wins" "$MVN_BUILD" npm "run build" ""
+PLUGIN_CONF=""; EXEC_CONF="$(in_folder src/main/webapp)"; npm_build "the execution names another folder" "$BOTH" npm "run build" ""
+EXEC_CONF=""
+npm_build "pluginManagement names another folder" "$BOTH" npm "run build" "" \
+  "<pluginManagement><plugins><plugin><artifactId>frontend-maven-plugin</artifactId><configuration>$(in_folder src/main/webapp)</configuration></plugin></plugins></pluginManagement>"
 rm "$R/package.json"; scripts admin '{"build":"vite build"}'; scripts web '{"test":"jest"}'
+npm_build "one of two package.json has the script, the pom builds the root" "$MVN_BUILD && npm --prefix admin run build" npm "run build" ""
+# shellcheck disable=SC2016  # Maven's own properties
+PLUGIN_CONF="$(in_folder '${project.basedir}/admin')"
 npm_build "one of two package.json has the script" "$MVN_BUILD" npm "run build" ""
 scripts web '{"build":"vite build"}'
 npm_build "two package.json have the script" "$MVN_BUILD && npm --prefix admin run build && npm --prefix web run build" npm "run build" ""

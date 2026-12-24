@@ -147,8 +147,10 @@ task) are named in the provenance and never drafted, because they usually need D
 
 When a `test` block of a Gradle build file excludes test classes by a class pattern (`exclude`,
 `excludes` or `excludeTestsMatching`), the drafted test runner cannot run them. The grill names those
-classes and does not count them. It does not read JUnit tags, `include` lists, convention plugins or
-variables, so a class left out that way is still counted. A Maven runner runs each class, because
+classes and does not count them. A block at the top level is about the file's own project; one inside
+`subprojects`, `allprojects` or `project(":x")` is about those projects. The grill does not read JUnit
+tags, `include` lists, convention plugins, variables or a filtered set of projects, so a class left
+out that way is still counted. A Maven runner runs each class, because
 `-Dtest` overrides the excludes of the pom.
 
 When the build sits beside a root `package.json`, as when the frontend is built into the Spring Boot
@@ -158,13 +160,14 @@ When a root build already runs the npm tests in its own test phase (frontend-mav
 task on one line), the npm test is left out so the frontend tests run once, and the provenance says
 so. That holds for a subdirectory's npm test too, when only one subdirectory has a `test` script. In
 any other case the npm test stays. In the same way, the npm part of `build` is left out when
-frontend-maven-plugin in the root pom runs the `build` script during `package`. A plugin in a Maven
-profile does not count, because the profile may be off. Gradle keeps both parts.
+frontend-maven-plugin in the root pom runs the `build` script of the same `package.json` during
+`package`. A plugin in a Maven profile does not count, because the profile may be off. Gradle keeps
+both parts.
 
 The grill warns, in onboard and in doctor, about each tracked build that no `lint`, `typecheck`,
-`test` or `format` command calls. A command calls a build below the root when it runs Maven or Gradle
-and names the build's folder. When a check runs `make` or a script, the grill reports those builds as
-not evaluated.
+`test` or `format` command calls. A command calls a build below the root when a Maven or Gradle call in
+it names the build's folder or runs there after a `cd`. When a check runs `make` or a script, the
+grill reports those builds as not evaluated.
 
 ## GitHub: labels
 

@@ -399,26 +399,30 @@ t5_watches() { # $1 script body with the call's arguments → 0 when it never ex
 t5_install() { # $1.. the words of one part → 0 when it only installs dependencies, which leaves nothing to check
   local pm w verb="" skip=0 prev=""
   [[ "${1:-}" == corepack ]] && shift
-  pm="${1:-}"; pm="${pm%%@*}"
-  [[ $# -gt 1 ]] || return 1
+  [[ $# -gt 0 ]] || return 1
+  pm="${1%%@*}"
   shift
   for w in "$@"; do
     if [[ "$skip" -eq 1 ]]; then skip=0; prev=""; continue; fi
     case "$pm $w" in
       "npm --prefix"|"yarn --cwd"|"bun --cwd"|"pnpm -C") skip=1; continue ;;
       "npm --prefix="*|"yarn --cwd="*|"bun --cwd="*) continue ;;
+      "yarn --version"|"yarn -v"|"yarn --help"|"yarn -h") return 1 ;;
+      "yarn --network-timeout"|"yarn --network-concurrency"|"yarn --cache-folder"|"yarn --modules-folder"|"yarn --mutex"|"yarn --registry") skip=1; continue ;;
     esac
     if [[ -z "$verb" ]]; then
+      # Yarn with no command installs, whatever flags it has.
+      [[ "$pm" == yarn && "$w" == -* ]] && continue
       verb="$pm $w"
-      case "$verb" in "npm ci"|"npm install"|"npm i"|"yarn install"|"pnpm install"|"pnpm i"|"bun install") ;; *) return 1 ;; esac
+      case "$verb" in "npm ci"|"npm install"|"npm i"|"npm clean-install"|"yarn install"|"pnpm install"|"pnpm i"|"bun install"|"bun i") ;; *) return 1 ;; esac
     elif [[ "$w" != -* ]]; then
       # `npm ci` and `yarn install` take no package, so a word after a flag is its value. After the
       # other verbs it can be a package to add.
-      case "$verb" in "npm ci"|"yarn install") [[ "$prev" == -* ]] || return 1 ;; *) return 1 ;; esac
+      case "$verb" in "npm ci"|"npm clean-install"|"yarn install") [[ "$prev" == -* ]] || return 1 ;; *) return 1 ;; esac
     fi
     prev="$w"
   done
-  [[ -n "$verb" ]]
+  [[ -n "$verb" || "$pm" == yarn ]]
 }
 
 t5_all_install() { # $1 command → 0 when each part of it only installs dependencies
@@ -858,8 +862,10 @@ t6_files() { # $1 js | jvm, $2.. globs → the tracked files of that kind at lea
 t6_count() { t6_files "$@" | grep -c .; } # the arguments of t6_files → how many files it prints
 
 # The class patterns that the `test` task of a Gradle build file excludes: `exclude`, `excludes` and
-# `excludeTestsMatching` with literal strings, in a `test` block and in no `sourceSets` block.
-t6_gradle_excludes() { # $1 build file → a line for each pattern: `path` or `name`, a tab, the pattern
+# `excludeTestsMatching` with literal strings, in a `test` block and in no `sourceSets` block. A block
+# configures the file's own project (`own`), the ones below it (`sub`), both (`all`), or the one named
+# by a project path (`=<path>`). A block for a computed set of projects is not read.
+t6_gradle_excludes() { # $1 build file → a line for each pattern: the projects, `path` or `name`, the pattern, with tabs between
   LC_ALL=C awk '
     function add(t, v) { n++; type[n] = t; val[n] = v }
     function string_end() { add(dynamic ? "dynamic" : "string", str); quote = "" }
@@ -880,6 +886,17 @@ t6_gradle_excludes() { # $1 build file → a line for each pattern: `path` or `n
       if (h ~ ("(^|[^A-Za-z0-9_$])named(<Test>)?\\(\"test\"(," cls ")?\\)" chain)) return 1
       return h ~ ("(^|[^A-Za-z0-9_$])withType(<Test>(\\(\\))?|\\(" cls "\\))" chain)
     }
+    function scope_of(h, outer,   start) {
+      sub(/ $/, "", h)
+      start = "(^|[^A-Za-z0-9_$.])(configure\\()?((project|rootProject)\\.)?"
+      if (h ~ (start "subprojects(\\.(all|each|forEach|configureEach))?\\)?\\(?$")) return "sub"
+      if (h ~ (start "allprojects(\\.(all|each|forEach|configureEach))?\\)?\\(?$")) return "all"
+      if (h ~ (start "project\\(\"[^\"]*\"\\)\\)?(\\.[^ ]*)?$") && named != "") return "=" named
+      # A computed set, or what follows the braces of its filter.
+      if (h ~ /(subprojects|allprojects)\.[A-Za-z]+\(?$/ || h ~ /^(\)|\.[A-Za-z]+\(?)$/) return "none"
+      if (h ~ (start "project\\([^ ]*\\)(\\.[^ ]*)?$") || h ~ /(^|[^A-Za-z0-9_$.])configure\([^ ]*\)$/) return "none"
+      return outer
+    }
     function emit(kind, p,   k, seg, i, out) {
       if (kind == "path") {
         # A class file is matched segment by segment, and only a whole segment `**` crosses folders.
@@ -891,7 +908,7 @@ t6_gradle_excludes() { # $1 build file → a line for each pattern: `path` or `n
         }
         p = out
       }
-      if (p != "") print kind "\t" p
+      if (p != "") print scope[top] "\t" kind "\t" p
     }
     function collect(i, kind,   depth, last) {
       depth = 0; last = type[i - 1]
@@ -931,16 +948,18 @@ t6_gradle_excludes() { # $1 build file → a line for each pattern: `path` or `n
       }
     }
     END {
+      scope[0] = "own"
       for (i = 1; i <= n; i++) {
         t = type[i]; v = val[i]
+        if (t == "word" && v == "project" && type[i + 1] == "(") named = (type[i + 2] == "string") ? val[i + 2] : ""
         if (t == "{") {
-          top++; test[top] = test[top - 1] || is_test(head)
+          top++; test[top] = test[top - 1] || is_test(head); scope[top] = scope_of(head, scope[top - 1])
           sets[top] = sets[top - 1] || head ~ /(^|[^A-Za-z0-9_$])sourceSets([^A-Za-z0-9_$]|$)/
           head = ""; continue
         }
         if (t == "}") { if (top > 0) top--; head = ""; continue }
         if (t == ";") { head = ""; continue }
-        if (t == "word" && test[top] && !sets[top]) {
+        if (t == "word" && test[top] && !sets[top] && scope[top] != "none") {
           nx = type[i + 1]
           if ((v == "exclude" || v == "excludeTestsMatching") && (nx == "(" || nx == "string"))
             collect(i + 1, v == "exclude" ? "path" : "name")
@@ -952,19 +971,31 @@ t6_gradle_excludes() { # $1 build file → a line for each pattern: `path` or `n
     }' "$1"
 }
 
+t6_in_scope() { # $1 projects, as t6_gradle_excludes prints them, $2 path prefix of the build file, $3 of the build, $4 of the test's project
+  local path="${1#=}" base="$2"
+  case "$1" in
+    own) [[ "$4" == "$2" ]] ;;
+    sub) [[ "$4" == "$2"* && "$4" != "$2" ]] ;;
+    all) [[ "$4" == "$2"* ]] ;;
+    *) [[ "$path" == :* ]] && { base="$3"; path="${path#:}"; }
+       path="$(tr ':' '/' <<< "$path")"
+       [[ "$4" == "$base${path:+$path/}" ]] ;;
+  esac
+}
+
 t6_excluded() { # $1 path prefix of a Gradle build → the tracked files of T6_GLOBS that its `test` task excludes, one a line
-  local p="$1" bf bd kind pat re f name files
+  local p="$1" bf bd projects kind pat re f name files
   files="$(t6_files jvm "${T6_GLOBS[@]}")"
   [[ -n "$files" ]] || return 0
   while IFS= read -r bf; do
     [[ "$bf" == "$p"* && -f "$bf" ]] || continue
     [[ "$(< "$bf")" == *exclude* ]] || continue
     bd=""; [[ "$bf" == */* ]] && bd="${bf%/*}/"
-    while IFS=$'\t' read -r kind pat; do
+    while IFS=$'\t' read -r projects kind pat; do
       if [[ "$kind" == path ]]; then re="$(glob_to_ere "/$pat")"
       else re="$(sed -e 's/[][\.^$+?(){}|]/\\&/g' -e 's/\*/.*/g' <<< "$pat")"; fi
       while IFS= read -r f; do
-        [[ "$f" == "$bd"* ]] || continue
+        t6_in_scope "$projects" "$bd" "$p" "${f%%src/test/java/*}" || continue
         name="${f#*src/test/java/}"; name="${name%.java}"
         if [[ "$kind" == path ]]; then [[ "/$name.class" =~ $re ]] && printf '%s\n' "$f"; continue; fi
         # Gradle compares a pattern that starts with an uppercase letter with the simple class name. A
@@ -1278,12 +1309,34 @@ fi
 # may reach the build, so it is reported, never flagged.
 # shellcheck disable=SC2016  # a jq program
 T7_CHECKS='(.commands[$r] // {}) as $c | [("lint","typecheck","test","format") | $c[.] | strings]'
-t7_covered() { # $1 dir → 0 when a check calls Maven or Gradle and, below the root, holds the dir as a whole path
+# Each call is judged alone, with the folder that a `cd` before it left the shell in.
+t7_covered() { # $1 dir → 0 when a check calls Maven or Gradle and, below the root, that call runs in the dir or holds it as a whole path
   local q; printf -v q '%q' "$1"
   jq -e --arg r "$REPO_ID" --arg d "$1" --arg q "$q" '
     def lit: gsub("(?<c>[\\]\\[\\\\.^$|?*+(){}])"; "\\" + .c);
-    '"$T7_CHECKS"' | any(test("(^|[\\s/])(mvnw?|gradlew?)([\\s\"\u0027]|$)")
-      and ($d == "." or test("(^|[\\s\"\u0027=(;&|])(\\./)*(" + ($d | lit) + "|" + ($q | lit) + ")([/\\s\"\u0027);&|]|$)")))' \
+    def enter($to): ($to | gsub("[\"\u0027\\\\]"; "")) as $to
+      | if $to | startswith("/") then $to
+        else reduce ((. + "/" + $to) | split("/")[]) as $s ([];
+          if $s == "" or $s == "." then . elif $s == ".." and length > 0 and .[-1] != ".." then .[:-1] else . + [$s] end)
+          | join("/") end;
+    def calls: reduce (scan("\"(?:\\\\.|[^\"\\\\])*\"|\u0027[^\u0027]*\u0027|\\\\.|[;&|()\n]|[^\"\u0027\\\\;&|()\n]+"), ";") as $t
+      ({cwd: "", up: [], text: "", out: []};
+        if $t | test("^[;&|()\n]$") then
+          ((.text | capture("^\\s*(cd|pushd)\\s+(--\\s+)?(?<to>.*?)\\s*$")) // null) as $cd
+          | if $cd then .cwd |= enter($cd.to)
+            elif .text | test("^\\s*popd\\s*$") then .cwd = ""
+            else .out += [{cwd, text}] end
+          | .text = ""
+          | if $t == "(" then .up += [.cwd]
+            elif $t == ")" and (.up | length) > 0 then .cwd = .up[-1] | .up |= .[:-1]
+            else . end
+        else .text += $t end)
+      | .out[] | select(.text | test("(^|[\\s/])(mvnw?|gradlew?)([\\s\"\u0027]|$)"));
+    def names($dir): test("(^|[\\s\"\u0027=(;&|])(\\./)*(" + $dir + ")([/\\s\"\u0027);&|]|$)");
+    '"$T7_CHECKS"' | any(.[] | calls;
+      $d == "." or .cwd == $d or (.cwd | startswith($d + "/"))
+      or (if .cwd == "" then .text | names(($d | lit) + "|" + ($q | lit))
+          else .cwd as $in | ($d | startswith($in + "/")) and (.text | names($d[($in | length) + 1:] | lit)) end))' \
     "$CONFIG" >/dev/null 2>&1
 }
 if [[ -n "$UNREAD" ]]; then
