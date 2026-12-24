@@ -195,8 +195,8 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
   1. tracker (only if ambiguous — show evidence per option)
   2. branch prefix, two-part. **(a)** the team's `tracker.branchPrefix`, committed (recommended:
      `claude/<repo>-` for github, with the repo name of `commands.<key>` above; a team prefix for
-     jira too, since the config is shared; a RE-onboard keeps the prefix it finds). **(b)** the operator's OWN prefix for their runs — ALWAYS ask, even when (a) was
-     settled by detection: propose `<login>/` (from `gh api user --jq .login`, else the local part
+     jira too, since the config is shared; a RE-onboard keeps the prefix it finds). **(b)** the
+     operator's OWN prefix for their runs — ALWAYS ask, even when (a) was settled by detection: propose `<login>/` (from `gh api user --jq .login`, else the local part
      of `git config user.email`) as the recommended option, with "keep the team's prefix" as the
      other. It is written to the gitignored `.claude/second-shift.config.local.json`, never to the
      committed config (docs/config-schema.md#per-engineer-override).
