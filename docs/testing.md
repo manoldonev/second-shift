@@ -712,11 +712,14 @@ matches its comments to the known bugs with the benchmark's own rule; the result
 precision/recall/F1 per arm, appended to the eval's `changelog.md`.
 
 Two rules make the rows comparable over time. **Two sets:** the 10 `dev` PRs are for tuning and
-for the cheap check a PR runs; the 40 `heldout` PRs are for a claim, and no prompt is tuned on
-them. **A calibration gate:** before any arm is reported, the judge re-scores one published tool's
-comments and must agree with that tool's published verdicts on at least 90% of the known bugs, so a
-judge drift never reads as a reviewer change.
+for the rows that a model default change needs; the 40 `heldout` PRs are for a claim, and no prompt
+is tuned on them. **A calibration gate:** before any arm is reported, the judge re-scores one
+published tool's comments and must agree with that tool's published verdicts on at least 90% of the
+known bugs, so a judge drift never reads as a reviewer change.
 
-Run it after a change to review-lead, a reviewer prompt or the lead-pass checklist, and when a new
-model becomes available (the release checklist asks). `README.md` there has the quota arithmetic:
-a full 10-PR arm is about 45 session-minutes on the seat the checkouts' remote resolves to.
+[`releasing.md`](releasing.md#things-the-derivation-does-not-decide) says when a run is needed: before
+the review model default or the tier table moves. A change to review-lead, a reviewer prompt or the
+lead-pass checklist ships as built, without a run. The operator starts a replay
+(`plugins/review-toolkit/evals/review-replay-eval/`) for a new model or a batch of changes.
+`README.md` in the bench directory has the quota arithmetic: a full 10-PR arm is about
+45 session-minutes on the seat the checkouts' remote resolves to.

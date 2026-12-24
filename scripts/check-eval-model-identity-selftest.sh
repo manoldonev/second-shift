@@ -123,6 +123,19 @@ reset_fixture
 echo 'REVIEWER_MODEL=opus ./run.sh "a-run"' > "$SURFACE/README.md"
 expect_rc 1 "floating alias in a *MODEL= assignment reds"
 
+# 6b) Red when a backtick ends the alias — how markdown writes both forms inline.
+reset_fixture
+cat > "$SURFACE/README.md" <<'EOF'
+Use `REVIEWER_MODEL=opus` for a decision row.
+EOF
+expect_rc 1 "a *MODEL= alias before a backtick reds"
+expect_report_contains "demo-eval/README.md" "the violation report names the README"
+reset_fixture
+cat > "$SURFACE/README.md" <<'EOF'
+Pass `--judge-model sonnet`.
+EOF
+expect_rc 1 "a --model flag alias before a backtick reds"
+
 # 7) The false-positive floor. Prose naming the aliases in English, and a note string that
 #    merely contains one, are NOT model positions and must stay green.
 reset_fixture

@@ -22,9 +22,10 @@ REVIEWER_MODEL=<id|alias> JUDGE_MODEL=<id|alias> ./run.sh --calibration-only --s
 ```
 
 Both variables are required. Each may be a version-pinned id or one of the CLI's aliases; the row
-records the id the CLI resolved, never the alias. The judge must be the other model family from the
-reviewer: the harness reads the family from the resolved ids and refuses otherwise
-(`--allow-same-family` overrides, and the row then says so in `judge=`).
+records the id the CLI resolved, never the alias, and says `unresolved` for a session whose CLI
+reports no model usage. The judge must be the other model family from the reviewer: the harness reads
+the family from the resolved ids and refuses otherwise, or when one side has no resolved id
+(`--allow-same-family` overrides both, and the row then says so in `model=` and `judge=`).
 
 `--reviewer` is an alias of `--arm`. `--smoke` runs one PR once and records nothing. `--no-record`
 prints the row without appending it.
@@ -32,8 +33,9 @@ prints the row without appending it.
 ## The two sets
 
 `data/prs.tsv` marks each PR `dev` or `heldout`. The 10 `dev` PRs are for tuning a prompt and for
-the cheap before/after check a PR to review-lead runs. The 40 `heldout` PRs are for a claim about a
-reviewer, and no prompt is ever tuned on them. Compare rows only within one set.
+the rows that a model default change needs
+([the rule](../../../../docs/releasing.md#things-the-derivation-does-not-decide)). The 40 `heldout`
+PRs are for a claim about a reviewer, and no prompt is ever tuned on them. Compare rows only within one set.
 
 ## The calibration gate
 
@@ -99,7 +101,7 @@ Smoke first.
 **Measure on the model production runs.** The lane's review session runs on Opus
 (`REVIEW_MODEL_DEFAULT` in `run.sh`) and an ad hoc `review-lead` runs on the session's model; the
 specialist seats run at their own tiers either way. A row on a more expensive lead model answers a
-question nobody pays for. Use `REVIEWER_MODEL=opus` with a Sonnet or Fable judge for a decision row.
+question nobody pays for. Use an Opus reviewer with a Sonnet or Fable judge for a decision row.
 
 ## Where things land
 

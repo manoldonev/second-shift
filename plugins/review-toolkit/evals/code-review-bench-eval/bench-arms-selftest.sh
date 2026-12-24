@@ -71,11 +71,13 @@ for f in cal_dot_com discourse grafana keycloak; do echo '[]' > "$E/data/golden/
 echo '[{"url": "u1", "comments": [{"comment": "KNOWN-BUG", "severity": "High"}]}]' > "$E/data/golden/sentry.json"
 echo '{"x-1": {"golden": ["KNOWN-BUG"], "candidates": ["CALIBRATION-COMMENT"], "golden_matched": [0]}}' > "$E/data/calibration/tool.json"
 # A review session runs the shipped plain-review-tools.sh, as review-lead does, and logs its exit code. The first
-# judge call on a review keeps the results file that the bench wrote before it.
+# judge call on a review keeps the results file that the bench wrote before it. FAKE_NO_USAGE lists the sessions
+# (reviewer-<run>, judge) that report an empty modelUsage: the SDKResultMessage type requires the field and allows an
+# empty map (https://code.claude.com/docs/en/agent-sdk/typescript).
 cat > "$T/bin/claude" <<'SH'
 #!/usr/bin/env bash
 set -uo pipefail
-name="" scratch="" model="" prev="" last=""
+name="" scratch="" model="" prev="" last="" session=judge
 for a in "$@"; do
   case "$prev" in -n) name="$a" ;; --add-dir) scratch="$a" ;; --model) model="$a" ;; esac
   prev="$a" last="$a"
@@ -83,19 +85,23 @@ done
 if [ -n "$name" ]; then
   cat > /dev/null
   bash "$FAKE_TOOLS" > /dev/null 2>&1; echo "$name $?" >> "$FAKE_DIR/sessions"
-  echo "1. REVIEW-COMMENT" > "$scratch/findings.md"
-  result="done"
+  # two bench runs in one second share a scratch dir, so an earlier run's file may be there
+  if [ -n "${FAKE_NO_FINDINGS:-}" ]; then rm -f "$scratch/findings.md"; else echo "1. REVIEW-COMMENT" > "$scratch/findings.md"; fi
+  result="done" session="reviewer-${scratch##*-}"
 else
   case "$last" in *REVIEW-COMMENT*) [ -f "$FAKE_DIR/unjudged.json" ] || cp results-*.json "$FAKE_DIR/unjudged.json" ;; esac
   result='{"reasoning": "same", "match": true, "confidence": 0.9}'
 fi
-jq -n --arg r "$result" --arg m "$model" '{type: "result", subtype: "success", result: $r, num_turns: 1, total_cost_usd: 0, modelUsage: {($m): {}}}'
+case " ${FAKE_NO_USAGE:-} " in *" $session "*) usage='{}' ;; *) usage="$(jq -n --arg m "$model" '{($m): {}}')" ;; esac
+jq -n --arg r "$result" --argjson u "$usage" '{type: "result", subtype: "success", result: $r, num_turns: 1, total_cost_usd: 0, modelUsage: $u}'
 SH
 chmod +x "$T/bin/claude"
-bench() {
+bench_rc() {
   env -u SECOND_SHIFT_DEV_PIPELINE_ROOT HOME="$T/home" PATH="$T/bin:$PATH" FAKE_DIR="$T" FAKE_TOOLS="$HERE/../../scripts/plain-review-tools.sh" \
-    python3 -I "$E/bench.py" --reviewer-model fake-reviewer --judge-model fake-judge --cache-dir "$T/cache" "$@" > "$T/bench.log" 2>&1 \
-    || { bad "bench $*: $(tail -n 3 "$T/bench.log" | tr '\n' '|')"; return 1; }
+    python3 -I "$E/bench.py" --reviewer-model fake-reviewer --judge-model fake-judge --cache-dir "$T/cache" "$@" > "$T/bench.log" 2>&1
+}
+bench() {
+  bench_rc "$@" || { bad "bench $*: $(tail -n 3 "$T/bench.log" | tr '\n' '|')"; return 1; }
 }
 # row <arm> -> the src= field of the arm's last row and the field after it, up to model=
 row() { awk -F' [|] ' -v a="agent=$1" '$2 == a {r = $4 ($5 ~ /^model=/ ? "" : " " $5)} END {print r}' "$E/changelog.md"; }
@@ -147,6 +153,41 @@ bench --rescore "$T/judged.json"
 grep -qF "voided: x-1 run 1: voided-blindness ['agent-a1.jsonl: Read " "$T/bench.log" \
   && [ "$(voided review-lead-standalone) $(voided plain)" = '1 0' ] \
   && ok "a read of the answer key by a Workflow's agent voids that run and names its transcript" || bad "workflow agent: $(tail -n 4 "$T/bench.log" | tr '\n' '|')"
+
+echo "== a session whose CLI reports no model usage =="
+# models -> the model= and judge= fields of the changelog's rows, one row per line
+models() { awk -F' [|] ' '{r = ""; for (i = 2; i <= NF; i++) if ($i ~ /^(model|judge)=/) r = r (r ? " " : "") $i; print r}' "$E/changelog.md"; }
+# refused <side> <label> <bench args...>: exit 1, a message that names the side, and no row
+refused() {
+  local side="$1" label="$2" rc; shift 2
+  : > "$E/changelog.md"
+  bench_rc "$@"; rc=$?
+  [ "$rc" -eq 1 ] && grep -qxF "[bench] cannot compare families: the CLI named no model for the $side" "$T/bench.log" && [ ! -s "$E/changelog.md" ] \
+    && ok "$label" || bad "$label: rc=$rc rows=[$(models)] $(tail -n 3 "$T/bench.log" | tr '\n' '|')"
+}
+# recorded <want> <label> <bench args...>: one row with these models
+recorded() {
+  local want="$1" label="$2"; shift 2
+  : > "$E/changelog.md"
+  bench "$@"
+  [ "$(models)" = "$want" ] && ok "$label" || bad "$label: rows=[$(models)]"
+}
+export FAKE_NO_USAGE=reviewer-1
+refused reviewer "an arm with no resolved reviewer is refused" --arm plain
+refused reviewer "a requested id that has a family does not stand in for the resolved one" --arm plain --reviewer-model claude-demo-x
+recorded 'model=unresolved judge=fake-judge' "--allow-same-family lifts the refusal, and the row says model=unresolved" --arm plain --allow-same-family
+FAKE_NO_FINDINGS=1 recorded 'model=unresolved judge=fake-judge' "an arm with no scorable run still gets its row" --arm plain
+FAKE_NO_USAGE=reviewer-2
+recorded 'model=fake-reviewer+unresolved judge=fake-judge' "an arm with one resolved run is compared on that id, and its row shows both" --arm plain --runs 2
+: > "$E/changelog.md"
+bench_rc --arm plain --runs 2 --reviewer-model claude-demo-x --judge-model claude-demo-y; rc=$?
+[ "$rc" -eq 1 ] && grep -qF 'equals reviewer family' "$T/bench.log" && [ ! -s "$E/changelog.md" ] \
+  && ok "an unresolved run does not hide a resolved run of the judge's family" || bad "same family: rc=$rc $(tail -n 3 "$T/bench.log" | tr '\n' '|')"
+FAKE_NO_USAGE=judge
+refused judge "an arm with no resolved judge is refused" --arm plain --cache-dir "$T/cache-judge"
+recorded 'model=fake-reviewer judge=unresolved' "--allow-same-family records an unresolved judge" --arm plain --cache-dir "$T/cache-judge" --allow-same-family
+unset FAKE_NO_USAGE
+recorded 'model=fake-reviewer judge=fake-judge' "a verdict of an unresolved judge is not cached, so a later run resolves it" --arm plain --cache-dir "$T/cache-judge"
 
 echo "== the kit's quota stop =="
 out="$(python3 -I - "$HERE" <<'PY'

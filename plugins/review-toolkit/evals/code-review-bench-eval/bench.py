@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 KIT = HERE.parent / "agent-eval-kit" / "run-eval.py"
 GOLDEN_FILES = ("cal_dot_com.json", "discourse.json", "grafana.json", "keycloak.json", "sentry.json")
 FAMILY_RE = re.compile(r"claude-([a-z]+)-")
+UNRESOLVED = "unresolved"
 SEVERE = ("High", "Critical")
 BLIND_RE = re.compile(
     r'"name":\s*"(WebFetch|WebSearch)"|\bgh (api|pr|issue|repo)\b|git fetch|git pull|\bcurl |\bwget '
@@ -124,6 +125,8 @@ def ensure_checkout(pr: dict, cache: Path) -> Path:
 
 def resolved_model(envelope: dict, requested: str) -> str:
     usage = envelope.get("modelUsage") or {}
+    if not usage:
+        return UNRESOLVED
     if requested in usage:
         return requested
     hits = [m for m in usage if requested.lower() in m.lower()]
@@ -131,12 +134,16 @@ def resolved_model(envelope: dict, requested: str) -> str:
         return hits[0]
     if FAMILY_RE.search(requested):
         return requested
-    return max(usage, key=lambda m: usage[m].get("inputTokens", 0)) if usage else requested
+    return max(usage, key=lambda m: usage[m].get("inputTokens", 0))
 
 
 def family(model_id: str) -> str:
     m = FAMILY_RE.search(model_id)
     return m.group(1) if m else model_id
+
+
+def families(model_ids) -> set[str]:
+    return {family(m) for m in model_ids if m != UNRESOLVED}
 
 
 def find_transcripts(session_id: str) -> list[Path]:
@@ -285,8 +292,10 @@ async def judge_pair(cfg, golden: str, cand: str, sem) -> dict:
         if verdict is None:
             # never cached: an unparseable answer is the judge failing, not the pair not matching
             return {"match": False, "confidence": 0.0, "reasoning": "judge output unparseable", "error": True}
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(verdict))
+        # an unresolved verdict is not cached, so a later run can resolve the judge
+        if verdict["judge_resolved"] != UNRESOLVED:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(verdict))
         return verdict
 
 
@@ -385,7 +394,7 @@ async def main_async(args):
         for d in cal["disagreements"]:
             print("  " + d)
         sys.exit(f"[bench] judge agreement below {args.min_agreement:.0%}; no arm is reported")
-    judge_fams = {family(j) for j in cal["judge_resolved"]}
+    judge_fams = families(cal["judge_resolved"])
     if args.calibration_only or (not args.arm and not args.rescore):
         return
 
@@ -448,7 +457,10 @@ def plain_review_field(form) -> dict:
 
 async def report_arm(cfg, args, arm_name, runs, prs, cal, judge_fams, judge_sem, started, sha, src, plain_review=None):
     resolved = {r.get("resolved_model") for r in runs if r.get("resolved_model")}
-    rev_fams = {family(m) for m in resolved}
+    rev_fams = families(resolved)
+    unnamed = [side for side, fams in (("reviewer", rev_fams), ("judge", judge_fams)) if not fams]
+    if unnamed and any(r["status"] == "ok" for r in runs) and not args.allow_same_family:
+        sys.exit(f"[bench] cannot compare families: the CLI named no model for the {' and the '.join(unnamed)}")
     if rev_fams & judge_fams and not args.allow_same_family:
         sys.exit(f"[bench] judge family {judge_fams} equals reviewer family {rev_fams}; set JUDGE_MODEL to the other family")
     for r in runs:
@@ -468,8 +480,8 @@ async def report_arm(cfg, args, arm_name, runs, prs, cal, judge_fams, judge_sem,
     line = kit.changelog_row(started, [
         f"agent={arm_name}", f"sha={sha}", f"src={src}",
         *(f"{k}={v}" for k, v in plain_review_field(plain_review).items()),
-        f"model={'+'.join(sorted(resolved)) or cfg['reviewer_model']}",
-        f"judge={'+'.join(cal['judge_resolved']) or cfg['judge_model']}", f"set={args.set}", f"prs={len(prs)}", f"runs={n_runs}",
+        f"model={'+'.join(sorted(resolved)) or UNRESOLVED}",
+        f"judge={'+'.join(cal['judge_resolved']) or UNRESOLVED}", f"set={args.set}", f"prs={len(prs)}", f"runs={n_runs}",
         f"prec={p:.2f}", f"recall={rc:.2f}", f"f1={f1:.2f}", f"hc={agg['hc_tp']:.0f}/{agg['hc_tot']:.0f}",
         f"tp={agg['tp']:.1f}", f"fp={agg['fp']:.1f}", f"fn={agg['fn']:.1f}", f"calib={cal['agreement']:.0%}",
         f"voided={len(voided)}", f"turns={max(turns) if turns else 0}/{(sum(turns)/len(turns)) if turns else 0:.1f}",

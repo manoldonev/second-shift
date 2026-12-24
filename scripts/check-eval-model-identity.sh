@@ -65,7 +65,7 @@ PIN_RE='claude-[a-z]+-[0-9][a-z0-9.-]*'
 # (2) floating alias in a model position. Single-quoted template with an @A@ placeholder so the
 #     end-of-line anchors stay literal `$` regardless of how the shell would read them.
 ALIASES='opus|sonnet|haiku|fable'
-POS_RE_TMPL='(--[a-z-]*model[=[:space:]]+["'\'']?(@A@)(["'\''[:space:]]|$)|"model"[[:space:]]*:[[:space:]]*"(@A@)"|[A-Z_]*MODEL=["'\'']?(@A@)(["'\''[:space:]]|$))'
+POS_RE_TMPL='(--[a-z-]*model[=[:space:]]+["'\'']?(@A@)(["'\''`[:space:]]|$)|"model"[[:space:]]*:[[:space:]]*"(@A@)"|[A-Z_]*MODEL=["'\'']?(@A@)(["'\''`[:space:]]|$))'
 POS_RE="${POS_RE_TMPL//@A@/$ALIASES}"
 
 # Inside a git work tree the scan set is tracked and untracked-unignored files only, so a
