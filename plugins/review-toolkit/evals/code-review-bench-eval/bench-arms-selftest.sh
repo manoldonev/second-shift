@@ -91,7 +91,7 @@ if [ -n "$name" ]; then
   if [ -n "${FAKE_NO_FINDINGS:-}" ]; then rm -f "$scratch/findings.md"; else echo "1. REVIEW-COMMENT" > "$scratch/findings.md"; fi
   result="done" session="reviewer-${scratch##*-}" reported="${FAKE_USAGE:-}"
 else
-  case "$last" in *REVIEW-COMMENT*) session=judge-arm; [ -f "$FAKE_DIR/unjudged.json" ] || cp results-*.json "$FAKE_DIR/unjudged.json" ;; esac
+  case "$last" in *REVIEW-COMMENT*) session=judge-arm; echo "$model" >> "$FAKE_DIR/arm-judge-calls"; [ -f "$FAKE_DIR/unjudged.json" ] || cp results-*.json "$FAKE_DIR/unjudged.json" ;; esac
   result='{"reasoning": "same", "match": true, "confidence": 0.9}'
 fi
 case " ${FAKE_NO_USAGE:-} " in *" $session "*) usage='{}' ;; *) usage="${reported:-$(jq -n --arg m "$model" '{($m): {}}')}" ;; esac
@@ -208,6 +208,25 @@ FAKE_USAGE='{"claude-helper-x": {"inputTokens": 800, "outputTokens": 90, "cacheR
 same_family "a subagent with more uncached input does not hide the model that ran the review from the gate" --arm plain --reviewer-model claude-demo-x --judge-model claude-other-z
 recorded 'model=claude-other-y judge=fake-judge' "the row names the model that ran the review, not its subagent's" --arm plain --reviewer-model claude-demo-x
 unset FAKE_USAGE
+
+echo "== a refusal that the known ids decide costs no judge call on the arm =="
+# judge_calls <want> <label>: how many sessions judged a comment of the arm since the last call
+judge_calls() {
+  local got=0
+  [ ! -f "$T/arm-judge-calls" ] || got="$(grep -c . "$T/arm-judge-calls")"
+  rm -f "$T/arm-judge-calls"
+  [ "$got" = "$1" ] && ok "$2" || bad "$2: $got calls"
+}
+rm -f "$T/arm-judge-calls"
+same_family "a judge of the reviewer's family is refused with no cached verdict" --arm plain --reviewer-model claude-demo-x --judge-model claude-demo-y --cache-dir "$T/cache-early"
+judge_calls 0 "the same-family refusal comes before the arm is judged"
+export FAKE_NO_USAGE=reviewer-1
+refused reviewer "an unresolved reviewer is refused with no cached verdict" --arm plain --cache-dir "$T/cache-early"
+judge_calls 0 "the unresolved-reviewer refusal comes before the arm is judged"
+FAKE_NO_USAGE=judge-arm
+refused judge "an unresolved judge of the arm is refused with no cached verdict" --arm plain --cache-dir "$T/cache-early"
+judge_calls 1 "only the arm's own judge session can show that it is unresolved"
+unset FAKE_NO_USAGE
 
 echo "== the kit's quota stop =="
 out="$(python3 -I - "$HERE" <<'PY'

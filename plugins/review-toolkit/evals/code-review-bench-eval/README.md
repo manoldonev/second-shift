@@ -27,6 +27,8 @@ reports no model usage. The judge must be the other model family from the review
 the family from the resolved ids and refuses otherwise, or when one side has no resolved id
 (`--allow-same-family` overrides both, and the row then says so in `model=` and `judge=`). The judge's
 ids are those of the sessions that judged the arm, or of the calibration when the arm has no comment to judge.
+The harness also refuses before it judges the arm when the reviewer's ids and the calibration's judge ids
+already decide it.
 
 `--reviewer` is an alias of `--arm`. `--smoke` runs one PR once and records nothing. `--no-record`
 prints the row without appending it.

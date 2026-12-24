@@ -145,6 +145,15 @@ def families(model_ids) -> set[str]:
     return {family(m) for m in model_ids if m != UNRESOLVED}
 
 
+def check_families(reviewer_ids, judge_ids, required) -> None:
+    fams = {"reviewer": families(reviewer_ids), "judge": families(judge_ids)}
+    unnamed = [side for side in required if not fams[side]]
+    if unnamed:
+        sys.exit(f"[bench] cannot compare families: the CLI named no model for the {' and the '.join(unnamed)}")
+    if fams["reviewer"] & fams["judge"]:
+        sys.exit(f"[bench] judge family {fams['judge']} equals reviewer family {fams['reviewer']}; set JUDGE_MODEL to the other family")
+
+
 def find_transcripts(session_id: str) -> list[Path]:
     out = []
     for root in Path.home().glob(".claude*/projects"):
@@ -455,21 +464,18 @@ def plain_review_field(form) -> dict:
 
 async def report_arm(cfg, args, arm_name, runs, prs, cal, judge_sem, started, sha, src, plain_review=None):
     resolved = {r.get("resolved_model") for r in runs if r.get("resolved_model")}
-    for r in runs:
-        pr = next(p for p in prs if p["id"] == r["pr"])
-        if r["status"] == "ok":
-            judged = await judge_review(cfg, pr["golden"], r["candidates"], judge_sem)
-            r["judged"] = judged
-            r["score"] = score(pr["golden"], judged)
     ok = [r for r in runs if r["status"] == "ok"]
+    if not args.allow_same_family:
+        # each judge call on the arm is billed; an unresolved judge is not final here, the arm's own sessions may resolve it
+        check_families(resolved, cal["judge_resolved"], required=("reviewer",) if ok else ())
+    for r in ok:
+        pr = next(p for p in prs if p["id"] == r["pr"])
+        r["judged"] = await judge_review(cfg, pr["golden"], r["candidates"], judge_sem)
+        r["score"] = score(pr["golden"], r["judged"])
     # an arm without a comment to judge has no judge session of its own
     judge_ids = sorted({j for r in ok for j in r["judged"]["judge_resolved"]}) or cal["judge_resolved"]
-    rev_fams, judge_fams = families(resolved), families(judge_ids)
-    unnamed = [side for side, fams in (("reviewer", rev_fams), ("judge", judge_fams)) if not fams]
-    if unnamed and ok and not args.allow_same_family:
-        sys.exit(f"[bench] cannot compare families: the CLI named no model for the {' and the '.join(unnamed)}")
-    if rev_fams & judge_fams and not args.allow_same_family:
-        sys.exit(f"[bench] judge family {judge_fams} equals reviewer family {rev_fams}; set JUDGE_MODEL to the other family")
+    if not args.allow_same_family:
+        check_families(resolved, judge_ids, required=("reviewer", "judge") if ok else ())
     n_runs = max(1, len({r["run"] for r in runs}))
     agg = {k: sum(r["score"][k] for r in ok) / n_runs for k in ("tp", "fp", "fn", "hc_tp", "hc_tot")}
     p, rc, f1 = prf(agg["tp"], agg["fp"], agg["fn"])
