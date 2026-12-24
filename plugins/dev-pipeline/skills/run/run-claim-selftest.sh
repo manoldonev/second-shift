@@ -337,15 +337,18 @@ printf 'build-pr-jira-outside\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mv "$d/m
 OUT="$( cd "$d/main" && RUN_CHECKS_RED_MAX=2 bash "$RUN" GH-42 --build-model opus 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect approved "(x5) the jira ticket line outside the Jira Items heading passes"
 item4="$(grep '^4\. ' "$FAKE_GH/prompt-1.txt")"
-[[ "$item4" == *"'Closes [GH-42]'"*'where the template asks for the ticket'*"'### Jira Items'"* ]] && ok "(x5) the prompt asks for the line at the template's place, with the heading as the fallback" || bad "(x5) item 4: $item4"
+[[ "$item4" == *"'Closes [GH-42](<browse URL>)'"*'where the template asks for the ticket'*"'### Jira Items'"* ]] && ok "(x5) the prompt asks for the line at the template's place, with the heading as the fallback" || bad "(x5) item 4: $item4"
 # The PR body of a build is the lib's, with its ticket section replaced by $FAKE_GH/ticket-part, in which LINE stands for
-# the ticket line that the build prompt names
+# the bare ticket line, LINKED for the linked one that the build prompt names, with a URL filled in, and CODE for its inline-code one
 cat > "$T/bin/claude-ticket-part" <<'EOF'
 #!/usr/bin/env bash
 "$(dirname "$0")/claude" "$@"; rc=$?
 [[ "$*" == *-build-* ]] || exit "$rc"
 line="$(grep -oE 'Closes \[[^]]+\]' "$FAKE_GH/prompt-1.txt" | head -n 1)"
+linked="$(sed -nE "s/^4\. .*'(Closes \[([^]]+)\]\()<browse URL>\)'.*/\1https:\/\/acme.atlassian.net\/browse\/\2)/p" "$FAKE_GH/prompt-1.txt")"
+code="$(grep -oE '`Closes \[[^]]+\]`' "$FAKE_GH/prompt-1.txt" | head -n 1)"
 part="$(cat "$FAKE_GH/ticket-part")"; b="$FAKE_GH/pr-created-body.txt"
+part="${part//LINKED/$linked}"; part="${part//CODE/$code}"
 { sed '/^### Jira Items$/,$d' "$b"; printf '%s\n' "${part//LINE/$line}"; } > "$b.tmp" && mv "$b.tmp" "$b"
 exit "$rc"
 EOF
@@ -364,6 +367,24 @@ jira_refused() {
 jira_passes x5-own GH-42 $'### Jira Items\nLINE'
 jira_passes x5-other GH-42 $'### Ticket\n- LINE\n\n### Jira Items\n(nothing)'
 jira_passes x5-none GH_X-42 $'Text before, LINE and closes [GH_X-7]'
+jira_passes x5-code GH-42 $'### Ticket\n- CODE'
+grep -qxF -- "- \`Closes [GH-42]\`" "$FAKE_GH/pr-created-body.txt" 2>/dev/null && ok "(x5-code) the body holds the inline-code line" || bad "(x5-code) body: $(tail -n 2 "$FAKE_GH/pr-created-body.txt" 2>/dev/null | tr '\n' '|')"
+KEYS_RULE='Write every Jira key in the PR body or in a PR comment as a link or as inline code'
+jira_body x5-linked GH-42 $'### Jira Items\nLINKED' 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n'; expect approved "(x5-linked) the linked line that the prompt names passes, in two rounds"
+grep -qxF 'Closes [GH-42](https://acme.atlassian.net/browse/GH-42)' "$FAKE_GH/pr-created-body.txt" 2>/dev/null && ok "(x5-linked) the body holds the linked line" || bad "(x5-linked) body: $(tail -n 2 "$FAKE_GH/pr-created-body.txt" 2>/dev/null | tr '\n' '|')"
+rule="$(grep "^The ticket line of the PR body is 'Closes \[GH-42\](<browse URL>)'" "$FAKE_GH/prompt-1.txt" 2>/dev/null)"; miss=""
+for x in "'<site>/browse/GH-42'" "the ticket's own web address" 'getAccessibleAtlassianResources' 'a link to this ticket in the ticket text' 'api.atlassian.com address is not a site' 'no site address, write the line as inline code' "\`Closes [GH-42]\`" 'Never guess a host'; do
+  [[ "$rule" == *"$x"* ]] || miss="$miss [$x]"
+done
+[ -z "$miss" ] && ok "(x5-linked) the prompt names the URL, where the site comes from, and the line for a session without one" || bad "(x5-linked) missing:$miss"
+[ -n "$rule" ] && [ "$rule" = "$(grep '^The ticket line of the PR body is ' "$FAKE_GH/prompt-3.txt" 2>/dev/null)" ] && ok "(x5-linked) the second build prompt holds the same rule" || bad "(x5-linked) the rule is not in prompt-3"
+for x in 1 2 3; do
+  grep -qF "$KEYS_RULE, this ticket's own key" "$FAKE_GH/prompt-$x.txt" 2>/dev/null || bad "(x5-linked) prompt-$x lacks the sentence on Jira keys"
+done
+grep -q '^You review PR' "$FAKE_GH/prompt-2.txt" 2>/dev/null && grep -q '^## Review findings' "$FAKE_GH/prompt-3.txt" 2>/dev/null && ok "(x5-linked) both build prompts and the review prompt were read" || bad "(x5-linked) prompts 2 and 3 are not a review and a second build"
+fixture x5-github; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(x5-github) a github run"
+grep -q "^4\. The line 'Closes [#]42', so" "$FAKE_GH/prompt-1.txt" 2>/dev/null && [ -s "$FAKE_GH/prompt-2.txt" ] && ! grep -qE 'browse URL|Jira key' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" \
+  && ok "(x5-github) its prompts hold the github line and neither jira text" || bad "(x5-github) $(grep -oE 'browse URL|Jira key|^4\. .{30}' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" 2>/dev/null | tr '\n' '|')"
 jira_refused x5-missing $'### Jira Items\nGH-42\nCloses []'
 jira_refused x5-longer $'### Jira Items\nCloses [GH-421]\nencloses [GH-42]'
 fixture x6; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; touch "$FAKE_GH/ci-red"; run_case "$d" --max-rounds 1; expect rounds-spent "(x6) an approve on a CI-red head does not end approved"

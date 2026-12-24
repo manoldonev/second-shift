@@ -121,6 +121,11 @@ FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false},"paths":{"plansDir":"d
 lane_pr ann/gh-42 GH-42; pr_body "$BASELINE" $'### Ticket\n- Closes [GH-42]\n\n### Jira Items\n(nothing)'
 printf '<!-- pipeline-cost-block -->\n| D-1 | the body says Closes [GH-43] | x |\n<!-- /pipeline-cost-block -->\n' >> "$FAKE_GH/pr-created-body.txt"
 echo review-approve > "$FAKE_CLAUDE_PLAN"; review_only 7; expect approved "(jira-other) a list item under another heading"
+# (jira-form-*) the two forms that the build prompt asks for
+i=0; for x in 'Closes [GH-42](https://acme.atlassian.net/browse/GH-42)' "\`Closes [GH-42]\`"; do
+  i=$((i+1)); FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false},"paths":{"plansDir":"docs/plans"}}' fixture "jira-form-$i"
+  lane_pr ann/gh-42 GH-42; pr_body "$BASELINE" "$x"; echo review-approve > "$FAKE_CLAUDE_PLAN"; review_only 7; expect approved "(jira-form-$i) $x"
+done
 
 # (dark) two reviews with no verdict
 fixture dark; lane_pr; printf 'review-silent\nreview-silent\n' > "$FAKE_CLAUDE_PLAN"; review_only 7; expect review-unbound "(dark) no verdict, twice"

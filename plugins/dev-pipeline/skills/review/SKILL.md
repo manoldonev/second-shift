@@ -21,7 +21,9 @@ review.
 > **Tracker delta (`tracker.type: jira`).** The checklist is the github default. Under jira, the
 > ticket key comes from `Closes [<KEY>]` in the PR body, not from `Closes #N`. The
 > verdict comment and its commit status are code-host writes, not tracker writes.
-> They post the same way under both adapters. Nothing else is different.
+> They post the same way under both adapters. Write every Jira key in the verdict comment as a link
+> or as inline code, this ticket's own key included: GitHub can link a bare key such as `GH-12` to an
+> unrelated issue or PR of this repo. Nothing else is different.
 > [Adapter contract](../../tools/tracker/jira/README.md).
 
 ## Checklist

@@ -444,6 +444,8 @@ done <<'BODIES'
 PROJ-12|### Jira Items\nCloses [PROJ-12]
 PROJ-12|### Ticket\r\n- Closes [PROJ-12]\r\n
 PROJ-12|Closes [PROJ-12]
+PROJ-12|### Ticket\n- Closes [PROJ-12](https://acme.atlassian.net/browse/PROJ-12)
+PROJ-12|### Jira Items\n`Closes [PROJ-12]`
 MY_APP-7|This closes [MY_APP-7], as asked
 PROJ-123|* CLOSES  [PROJ-123]
 PROJ-1 PROJ-2|### Jira Items\nCloses [PROJ-1]\n### Notes\nCloses [PROJ-2]
