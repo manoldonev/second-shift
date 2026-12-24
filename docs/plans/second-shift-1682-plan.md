@@ -16,3 +16,5 @@
 
 - [ ] 3.1 The comments that no plugin declares a dependency, or that the lane runs with any plugin off (plugins/second-shift/skills/doctor/tools/doctor.sh, plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
 - [ ] 3.2 The opt-out texts say that dev-pipeline needs both toolkits turned on (README.md, docs/team-rollout.md, plugins/second-shift/templates/consumer/SECOND-SHIFT.md, .claude/SECOND-SHIFT.md)
+- [ ] 3.3 Cases for the opt-out line of each toolkit, and for the unchanged line of another plugin (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
+- [ ] 3.4 The opt-out line of doctor names the plugins that need the toolkit, and the way out (plugins/second-shift/skills/doctor/tools/doctor.sh)

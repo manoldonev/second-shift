@@ -263,15 +263,24 @@ else check "settings that list no plugin add no listed WARN" 0; fi
 # colliding name: dev-pipeline ships skills/run.
 mkdir -p "$TMP/shadow-skill/.claude/skills/run"
 scenario shadow-skill     plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "shadows plugin-shipped"
-# An opt-out is informational for every plugin: intake-toolkit off with dev-pipeline on (both
-# fixtures leave it on) warns and exits 0.
+# An opt-out warns and exits 0 for every plugin, also for a toolkit that dev-pipeline needs.
 mkdir -p "$TMP/opt-out/.claude"; cp "$FIX/settings-optout.local.json" "$TMP/opt-out/.claude/settings.local.json"
 scenario opt-out          plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "intake-toolkit disabled in settings.local.json — you're opting out"
+if grep -qF 'dev-pipeline needs intake-toolkit turned on. Fix: delete the "intake-toolkit@second-shift": false entry from that file, or turn dev-pipeline off too' <<< "$LAST_OUT" \
+   && ! grep -qF "That's sanctioned" <<< "$LAST_OUT"; then check "opt-out of intake-toolkit names dev-pipeline and the fix" 0
+else check "opt-out of intake-toolkit names dev-pipeline and the fix" 1; fi
+mkdir -p "$TMP/opt-out-review/.claude"
+echo '{"enabledPlugins": {"review-toolkit@second-shift": false}}' > "$TMP/opt-out-review/.claude/settings.local.json"
+scenario opt-out-review   plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 'dev-pipeline and intake-toolkit need review-toolkit turned on. Fix: delete the "review-toolkit@second-shift": false entry from that file, or turn dev-pipeline and intake-toolkit off too'
+if grep -qF "That's sanctioned" <<< "$LAST_OUT"; then check "opt-out of review-toolkit is not called sanctioned" 1
+else check "opt-out of review-toolkit is not called sanctioned" 0; fi
 # ...and the SAME flip in the COMMITTED settings.json — the file onboard writes and therefore
 # where a hand edit actually lands; a scan of the local/user pair alone says nothing here.
 scenario opt-out-committed plugin-list-green.json  settings-optout-committed.json marketplace-list-pinned.json 0 "intake-toolkit disabled in settings.json — you're opting out"
 # An opted-out plugin need not be installed: the review-only downgrade installs one plugin.
 scenario opt-out-missing  plugin-list-missing.json settings-optout-dev.json marketplace-list-pinned.json 0 "dev-pipeline: not installed, and turned off for this repo"
+if grep -qF "dev-pipeline disabled in settings.json — you're opting out of its capabilities (see .claude/SECOND-SHIFT.md inventory). That's sanctioned" <<< "$LAST_OUT"; then check "opt-out of a plugin that no other one needs stays sanctioned" 0
+else check "opt-out of a plugin that no other one needs stays sanctioned" 1; fi
 # --- config grill ---------------------------------------------------------------------------
 # A grill finding is ADVISORY: it prints as a WARN with its proposal and must NOT move the exit
 # code — the config has no key to declare a deliberate opt-out in, so a FAIL would hold a repo
