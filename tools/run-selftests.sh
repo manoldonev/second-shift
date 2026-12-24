@@ -22,18 +22,23 @@
 #
 # USAGE
 #   run-selftests.sh [--exclude <repo-relative-path>]... [--jobs <n>] [--root <dir>]
-#                    [--full] [--shard <i>/<n>]
+#                    [--full] [--check-timings] [--shard <i>/<n>]
 #
 #   --exclude     repeatable. Lifts a suite out of THIS sweep while leaving it discovered, so it
 #                 can run in its own CI job. An exclusion matching no discovered suite is a HARD
 #                 ERROR — a stale workflow argument fails loudly, not silently.
-#   --full        do NOT apply tools/selftest-suite-timings.tsv. The sweep of record passes this;
-#                 see the slow-suite table below for why the table is on by default and the opt-out is explicit.
+#   --full        defer nothing: tools/selftest-suite-timings.tsv gives the start order and the shard
+#                 deal only. The sweep of record passes this; see the slow-suite table below for why
+#                 the table is on by default and the opt-out is explicit.
+#   --check-timings  with --full: after the sweep, name each suite that took the table's limit or more
+#                 and has no row, with the row to add. Red from twice the limit, so that small timing
+#                 noise turns nothing red. The limit is counted on ubuntu, so only that lane passes it.
 #   --jobs        concurrency; defaults to $SELFTEST_JOBS, itself defaulting to 4 (the recipe).
 #   --root        tree to discover under; defaults to the repo root above this script.
-#   --shard       run only shard <i> of <n>: the i-th, (i+n)-th, ... suite of the sorted,
-#                 post-exclusion list. CI runs every shard of a lane as a matrix, so the n shards
-#                 of one lane together are exactly the unsharded sweep, each suite in one shard.
+#   --shard       run only shard <i> of <n>. Each suite of the post-exclusion list, longest first by the
+#                 table, goes to the shard with the fewest seconds so far. CI runs every shard of a
+#                 lane as a matrix, so the n shards of one lane together are exactly the unsharded
+#                 sweep, each suite in one shard.
 #
 # ENVIRONMENT (environment variables, because a runner that does not know them ignores them, and a
 # configured command also runs on branches with an older runner; no suite inherits either one)
@@ -43,9 +48,10 @@
 #                          and the working tree runs in this sweep. --exclude still wins; --full
 #                          leaves nothing for it to do.
 #
-# EXIT: 0 iff every run suite passed. Non-zero names every failing suite. 2 for a usage error,
-# a stale exclusion, an unusable SELFTEST_BASH or SELFTEST_CHANGED_FROM, or a discovered/run count
-# disagreement.
+# EXIT: 0 iff every run suite passed. Non-zero names every failing suite. 1 also when --check-timings
+# finds a suite at twice the limit with no row. 2 for a usage error, a stale exclusion, an unusable
+# SELFTEST_BASH or SELFTEST_CHANGED_FROM, a shard deal that does not hold each suite once, or a
+# discovered/run count disagreement.
 # 3 when there were failures and EVERY one of them is the no-verdict infrastructure class —
 # the workers died rather than the suites failing, so the sweep learned nothing about the tree.
 # Mixed infra-and-real is 1, because a red branch is still a red branch.
@@ -56,7 +62,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(dirname "$HERE")"   # HERE is already absolute and resolved, so its dirname is too
 JOBS="${SELFTEST_JOBS:-4}"
 EXCLUDES=""   # newline-separated; bash 3.2 has no array-of-args ergonomics worth the noise here
-FULL=0        # 1 = do not apply the slow-suite table
+FULL=0        # 1 = the slow-suite table defers nothing
+CHECK_TIMINGS=0
 SHARD_I=1; SHARD_N=1   # --shard <i>/<n>; 1/1 is the whole sweep
 DEFERRED=""   # newline-separated "<suite><TAB><reason>", for the announcement below
 TAB=$'\t'
@@ -122,6 +129,7 @@ while [[ $# -gt 0 ]]; do
     --root)    [[ $# -ge 2 ]] || die "--root requires a directory"
                ROOT="$2"; shift 2 ;;
     --full)    FULL=1; shift ;;
+    --check-timings) CHECK_TIMINGS=1; shift ;;
     --shard)   [[ $# -ge 2 ]] || die "--shard requires <i>/<n>"
                [[ "$2" =~ ^([0-9]+)/([0-9]+)$ ]] || die "--shard must be <i>/<n>, got: $2"
                SHARD_I="${BASH_REMATCH[1]}"; SHARD_N="${BASH_REMATCH[2]}"; shift 2 ;;
@@ -131,6 +139,7 @@ done
 
 [[ "$JOBS" =~ ^[0-9]+$ ]] && [[ "$JOBS" -ge 1 ]] || die "--jobs/SELFTEST_JOBS must be a positive integer, got: $JOBS"
 [[ "$SHARD_N" -ge 1 && "$SHARD_I" -ge 1 && "$SHARD_I" -le "$SHARD_N" ]] || die "--shard needs 1 <= i <= n, got: $SHARD_I/$SHARD_N"
+[[ "$CHECK_TIMINGS" -eq 0 || "$FULL" -eq 1 ]] || die "--check-timings needs --full: without it the slow suites do not run"
 [[ -d "$ROOT" ]] || die "--root is not a directory: $ROOT"
 ROOT="$(cd "$ROOT" && pwd)"
 if [[ -n "${SELFTEST_BASH:-}" ]]; then
@@ -174,10 +183,12 @@ fi
 # `# threshold-seconds` directive. A row below it is filtered out here at read time.
 SLOW_SUITES="$ROOT/tools/selftest-suite-timings.tsv"
 KEPT=""   # newline-separated slow suites that run because they changed
-if [[ "$FULL" -eq 0 && -f "$SLOW_SUITES" ]]; then
-  SLOW_THRESHOLD_S="$(sed -n "s/^# threshold-seconds${TAB}\\([0-9][0-9]*\\)[[:space:]]*\$/\\1/p" "$SLOW_SUITES" | head -1)"
+if [[ "$CHECK_TIMINGS" -eq 1 || ( "$FULL" -eq 0 && -f "$SLOW_SUITES" ) ]]; then
+  SLOW_THRESHOLD_S="$(sed -n "s/^# threshold-seconds${TAB}\\([0-9][0-9]*\\)[[:space:]]*\$/\\1/p" "$SLOW_SUITES" 2>/dev/null | head -1)"
   [[ -n "$SLOW_THRESHOLD_S" ]] \
     || die "$SLOW_SUITES declares no '# threshold-seconds<TAB><n>' directive — the membership rule is unreadable"
+fi
+if [[ "$FULL" -eq 0 && -f "$SLOW_SUITES" ]]; then
   while IFS="$TAB" read -r sl_suite sl_secs sl_date; do
     case "${sl_suite:-}" in ''|'#'*) continue ;; esac
     [[ -n "$sl_secs" && -n "$sl_date" ]] \
@@ -276,14 +287,8 @@ done <<<"$KEPT"
 
 EXPECTED=$((DISCOVERED - EXCLUDED))
 [[ "$EXPECTED" -gt 0 ]] || die "every discovered suite is excluded — a sweep that runs nothing is never green"
-# THE SHARD'S SHARE IS DERIVED BY ARITHMETIC, not by counting the filter below, so the count
-# reconciliation after the run still compares two independent derivations: positions i, i+n, ...
-# of EXPECTED.
 SWEEP_TOTAL="$EXPECTED"
-if [[ "$SHARD_N" -gt 1 ]]; then
-  [[ "$SHARD_I" -le "$EXPECTED" ]] || die "shard $SHARD_I/$SHARD_N has no suite (only $EXPECTED to run) — a sweep that runs nothing is never green"
-  EXPECTED=$(( (EXPECTED - SHARD_I) / SHARD_N + 1 ))
-fi
+[[ "$SHARD_I" -le "$EXPECTED" ]] || die "shard $SHARD_I/$SHARD_N has no suite (only $EXPECTED to run) — a sweep that runs nothing is never green"
 
 BASE="$(mktemp -d "${TMPDIR:-/tmp}/run-selftests.XXXXXX")" || die "mktemp failed"
 trap 'rm -rf "$BASE"' EXIT
@@ -294,21 +299,42 @@ mkdir -p "$RESULTS" || die "cannot create $RESULTS"
 # of the same set. They are reconciled after the run (see "count reconciliation"), because a
 # sweep that quietly runs fewer suites than it discovered reads as a FASTER GREEN — the single
 # failure mode this work is most exposed to.
-: > "$BASE/worklist"
+: > "$BASE/sweep"
 n=0
-pos=0
 while IFS= read -r suite; do
   [[ -n "$suite" ]] || continue
   if [[ -n "$EXCLUDES" ]] && grep -qxF "${suite#./}" <<<"$EXCLUDES"; then
     continue
   fi
-  pos=$((pos + 1))
-  [[ $(( (pos - 1) % SHARD_N )) -eq $((SHARD_I - 1)) ]] || continue
   n=$((n + 1))
-  printf '%s\t%s\n' "$(printf '%04d' "$n")" "$suite" >> "$BASE/worklist"
+  printf '%s\t%s\n' "$(printf '%04d' "$n")" "$suite" >> "$BASE/sweep"
 done <<EOF
 $ALL
 EOF
+
+# ---- the start order and the shard deal ------------------------------------------------
+# The seconds of the table decide both. This read accepts any table, because the sweep of record must
+# not go red on a cost record: a suite with no readable row counts as 1 second.
+TIMINGS="$SLOW_SUITES"
+[[ -f "$TIMINGS" && -r "$TIMINGS" ]] || TIMINGS=/dev/null
+LC_ALL=C awk -F'\t' -v OFS='\t' '
+  table { sub(/^\.\//, "", $1); if ($2 ~ /^[0-9]+$/ && $2 + 0 >= 1) secs[$1] = $2; next }
+  { print (($2 in secs) ? secs[$2] : 1), $1, $2 }
+' table=1 "$TIMINGS" table=0 "$BASE/sweep" | LC_ALL=C sort -t "$TAB" -k1,1nr -k2,2 > "$BASE/queue"
+# <shard> <index> <suite>, in start order
+LC_ALL=C awk -F'\t' -v OFS='\t' -v n="$SHARD_N" '
+  { best = 1; for (s = 2; s <= n; s++) if (load[s] + 0 < load[best] + 0) best = s
+    load[best] += $1; print best, $2, $3 }
+' "$BASE/queue" > "$BASE/deal"
+# Every shard checks the whole deal: a suite that the deal lost would be missing from a lane whose
+# shards are all green.
+cut -f2- "$BASE/deal" | LC_ALL=C sort > "$BASE/dealt"
+if [[ "$(wc -l < "$BASE/deal" | tr -d ' ')" -ne "$SWEEP_TOTAL" ]] || ! cmp -s "$BASE/dealt" "$BASE/sweep"; then
+  die "the shard deal does not hold each of the $SWEEP_TOTAL suites exactly once"
+fi
+awk -F'\t' -v i="$SHARD_I" '$1 == i { print $2 }' "$BASE/deal" > "$BASE/dispatch"
+awk -F'\t' -v OFS='\t' -v i="$SHARD_I" '$1 == i { print $2, $3 }' "$BASE/deal" | LC_ALL=C sort > "$BASE/worklist"
+[[ "$SHARD_N" -eq 1 ]] || EXPECTED="$(wc -l < "$BASE/dispatch" | tr -d ' ')"
 
 # Rejection-assertion seam. Drops the last worklist entry AFTER the counts are taken, so
 # run-selftests-selftest.sh can prove the reconciliation below actually reds rather than
@@ -332,7 +358,6 @@ if [[ -n "${SELFTEST_BASH:-}" ]]; then
   export PATH="$SUITE_BIN:$PATH"
   echo "[run-selftests] suites run under $SELFTEST_BASH, bash $SUITE_BASH_VERSION"
 fi
-cut -f1 "$BASE/worklist" > "$BASE/dispatch"
 # shellcheck disable=SC2016  # the placeholders are for the inner sh -c, deliberately unexpanded
 xargs -P "$JOBS" -n1 -I{} \
   sh -c 'bash "$0" --run-one "$1" "$2" "$3" "$4"' \
@@ -394,6 +419,20 @@ if [[ "$RAN" -ne "$EXPECTED" ]]; then
   exit 2
 fi
 
+# ---- --check-timings -------------------------------------------------------------------
+FAR_OVER=0
+if [[ "$CHECK_TIMINGS" -eq 1 ]]; then
+  cut -f1 "$SLOW_SUITES" | sed 's|^\./||' > "$BASE/rows"
+  while IFS="$TAB" read -r idx suite; do
+    secs="$(cat "$RESULTS/$idx.secs" 2>/dev/null)"
+    [[ -n "$secs" && "$secs" -ge "$SLOW_THRESHOLD_S" ]] || continue
+    grep -qxF -- "$suite" "$BASE/rows" && continue
+    printf '[run-selftests] slow suite with no row, add this one to tools/selftest-suite-timings.tsv: %s\t%s\t%s\n' "$suite" "$secs" "$(date -u +%Y-%m-%d)"
+    [[ "$secs" -lt $((2 * SLOW_THRESHOLD_S)) ]] || FAR_OVER=$((FAR_OVER + 1))
+  done < "$BASE/worklist"
+  [[ "$FAR_OVER" -eq 0 ]] || echo "[run-selftests] $FAR_OVER suite(s) with no row took at least twice the limit of ${SLOW_THRESHOLD_S}s" >&2
+fi
+
 if [[ -n "$FAILED" ]]; then
   echo "[run-selftests] FAILED suites:" >&2
   printf '%s' "$FAILED" | while IFS= read -r f; do [[ -n "$f" ]] && echo "  $f" >&2; done
@@ -415,3 +454,4 @@ if [[ -n "$FAILED" ]]; then
 fi
 
 echo "[run-selftests] summary: $RAN run, 0 failed"
+[[ "$FAR_OVER" -eq 0 ]] || exit 1

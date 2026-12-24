@@ -31,6 +31,44 @@ else
     bad "$REL fails config-lint: $(grep '✗' <<<"$lint_out" | tr '\n' ' ')"
   fi
   rm -rf "$LINT_DIR"
+
+  # The run suites and the test runners: run.sh's own functions pick the runner and fill its command.
+  RUN_DIR="plugins/dev-pipeline/skills/run"
+  real_fn() { # real_fn <name> -> the text of that function in run.sh
+    awk -v n="$1" 'index($0, n "() {") == 1 { p = 1; one = 1 } p { print; if (/^}/ || (one && /}$/)) exit; one = 0 }' "$ROOT/$RUN_DIR/run.sh"
+  }
+  for fn in commands_key test_runners runner_for test_support shquote subst_many; do eval "$(real_fn "$fn")"; done
+  # shellcheck disable=SC2034  # the functions of run.sh read them
+  CONFIG="$REL" CONFIG_JSON="$CFG" REPO_SLUG=second-shift FWC_TIMEOUT_DEFAULT=600
+  other=""; n=0
+  for f in "$ROOT/$RUN_DIR"/run*-selftest.sh; do
+    n=$((n + 1)); [ "$(runner_for "$RUN_DIR/$(basename "$f")" | cut -f3)" = cases ] || other="$other $(basename "$f")"
+  done
+  if [ "$n" -gt 1 ] && [ -z "$other" ]; then ok "each of the $n run suites has the cases runner"; else bad "run suites without the cases runner ($n found):$other"; fi
+  [ "$(runner_for scripts/x-selftest.sh | cut -f3)" = exit ] && ok "any other selftest is judged by its exit code" || bad "scripts/x-selftest.sh does not have the exit runner"
+  case_lines_of() { # case_lines_of <case> -> the case lines of the base port suite, run through the configured command
+    local cmd; cmd="$(subst_many "$(runner_for "$RUN_DIR/run-base-port-selftest.sh" | cut -f4-)" '{file}' "$(shquote "$RUN_DIR/run-base-port-selftest.sh")" '{cases}' "$(shquote "$1")")"
+    ( cd "$ROOT" && bash -c "$cmd" ) 2>&1 | grep '^case'
+  }
+  picked="$(case_lines_of base-port)"; unpicked="$(case_lines_of another-case)"
+  if [ "$picked" = $'case\tpassed\tbase-port' ] && [ -z "$unpicked" ]; then ok "the cases runner runs the selected case and no other"; else bad "the cases runner: selected gave '$picked', not selected gave '$unpicked'"; fi
+  if test_support | grep -xF "$RUN_DIR/run-selftest-lib.sh" >/dev/null; then ok "testSupport names the library of the run suites"; else bad "testSupport does not name $RUN_DIR/run-selftest-lib.sh"; fi
+
+  # The lint command in a tree whose three linters are stubs with a given exit code
+  LINT_CMD="$(jq -r '.commands["second-shift"].lint' <<<"$CFG")"
+  LINT_TREE="$(mktemp -d "${TMPDIR:-/tmp}/committed-config.XXXXXX")" || exit 2
+  mkdir -p "$LINT_TREE/scripts" "$LINT_TREE/bin"
+  lint_rc() { # lint_rc <shellcheck> <fail-open> <no-archeology> -> the exit code of the lint command
+    printf '#!/bin/sh\nexit %s\n' "$1" > "$LINT_TREE/bin/shellcheck"; chmod +x "$LINT_TREE/bin/shellcheck"
+    printf 'exit %s\n' "$2" > "$LINT_TREE/scripts/check-fail-open-shapes.sh"
+    printf 'exit %s\n' "$3" > "$LINT_TREE/scripts/check-no-archeology.sh"
+    ( cd "$LINT_TREE" && PATH="$LINT_TREE/bin:$PATH" bash -c "$LINT_CMD" ) >/dev/null 2>&1; echo $?
+  }
+  if [ "$(lint_rc 0 0 0)" -eq 0 ]; then ok "the lint command is green when all three linters are"; else bad "the lint command is red on three green linters"; fi
+  if [ "$(lint_rc 1 0 0)" -ne 0 ]; then ok "a red shellcheck reds the lint command"; else bad "the lint command lost a red shellcheck"; fi
+  if [ "$(lint_rc 0 1 0)" -ne 0 ]; then ok "a red fail-open lint reds the lint command"; else bad "the lint command is green on a red fail-open lint"; fi
+  if [ "$(lint_rc 0 0 1)" -ne 0 ]; then ok "a red ticket-id lint reds the lint command"; else bad "the lint command is green on a red ticket-id lint"; fi
+  rm -rf "$LINT_TREE"
 fi
 
 if jq -e '.properties.tracker.properties | has("type") and (has("bot") | not)' "$ROOT/schema/second-shift.config.schema.json" >/dev/null; then ok "the schema defines no tracker.bot"; else bad "the schema defines tracker.bot"; fi

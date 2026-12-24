@@ -406,7 +406,7 @@ fi
 # that says CI's coverage is unchanged by the table's existence.
 run_runner "$RSL" --full
 if [[ "$RC" -eq 0 ]] && ! grep -q 'deferred:' "$OUT" && grep -q '3 discovered, 0 excluded, 3 to run' "$OUT"; then
-  ok "slow-table: --full ignores the table entirely — the sweep of record still runs everything"
+  ok "slow-table: --full defers nothing — the sweep of record still runs everything"
 else
   fail "slow-table: --full must run all 3 suites with no deferral (rc=$RC)"; sed 's/^/    | /' "$OUT"
 fi
@@ -436,11 +436,11 @@ else
   fail "slow-table: stale row must red with a table-specific message (rc=$RC)"; sed 's/^/    | /' "$OUT"
 fi
 
-# ...and --full does not read the table at all, so a stale row cannot red the sweep of record.
-# The opt-out has to be total: a CI lane that reds on the local check's cost record would make
-# the table a merge blocker, which is the opposite of what it is for.
+# ...and --full takes only the order from the table, so a stale row cannot red the sweep of record.
+# A CI lane that reds on the local check's cost record would make the table a merge blocker, which
+# is the opposite of what it is for.
 run_runner "$RSL" --full
-[[ "$RC" -eq 0 ]] && ok "slow-table: --full does not read the table, so a stale row cannot red CI" \
+[[ "$RC" -eq 0 ]] && ok "slow-table: a stale row under --full cannot red CI" \
                   || { fail "slow-table: --full redded on a stale table row (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
 
 # A MALFORMED ROW IS A USAGE ERROR, not a silently-skipped one. A row whose seconds column is
@@ -546,6 +546,96 @@ done
 run_runner "$RSH" --exclude x-selftest.sh --shard 6/6
 [[ "$RC" -eq 2 ]] && ok "--shard: a malformed or empty shard is a usage error" \
                  || { fail "--shard 6/6 over five suites exited $RC"; sed 's/^/    | /' "$OUT"; }
+
+# ---------------------------------------------------------------------------------------
+# The start order and the shard deal come from the seconds of the table. d has no row (1 second), and
+# the other rows are a stale one and two malformed ones, which --full reads past.
+# ---------------------------------------------------------------------------------------
+ROR="$BASE/order"; mkdir -p "$ROR/tools"
+for s in a b c d e f; do make_suite "$ROR" "$s-selftest.sh" 0 "echo $s >> '$BASE/order.started'"; done
+{
+  printf '# threshold-seconds\t9\n'
+  printf 'a-selftest.sh\t30\t2026-12-24\nb-selftest.sh\t20\t2026-12-24\nc-selftest.sh\t19\t2026-12-24\nf-selftest.sh\t100\t2026-12-24\n'
+  printf 'gone-selftest.sh\t500\t2026-12-24\ne-selftest.sh\tsoon\t2026-12-24\nd-selftest.sh\n'
+} > "$ROR/tools/selftest-suite-timings.tsv"
+
+: > "$BASE/order.started"
+run_runner "$ROR" --full --jobs 1
+[[ "$RC" -eq 0 && "$(tr -d '\n' < "$BASE/order.started")" == fabcde ]] \
+  && ok "order: the longest suite starts first, and equal seconds start in alphabetical order" \
+  || { fail "order: started '$(tr -d '\n' < "$BASE/order.started")', not fabcde (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
+[[ "$(sed -n 's/^::group::pass .*[[:space:]]\(.\)-selftest\.sh$/\1/p' "$OUT" | tr -d '\n')" == abcdef ]] \
+  && ok "order: the log stays alphabetical" \
+  || { fail "order: the log is not alphabetical"; sed 's/^/    | /' "$OUT"; }
+
+# f 100 -> 1; a 30, b 20, c 19, d 1, e 1 -> 2, whose 71 never reach the 100 of shard 1.
+# Without f: a 30 -> 1, b 20 and c 19 -> 2, d and e -> 1.
+deal_of() { # deal_of <i>/<n> [args...] -> the letters of the suites that ran, in $DEALT
+  local shard="$1"; shift
+  run_runner "$ROR" --full --shard "$shard" "$@"
+  DEALT="$(sed -n 's/^::group::pass .*[[:space:]]\(.\)-selftest\.sh$/\1/p' "$OUT" | tr -d '\n')"
+}
+deal_of 1/2; d1="$DEALT:$RC"; deal_of 2/2; d2="$DEALT:$RC"
+[[ "$d1" == f:0 && "$d2" == abcde:0 ]] \
+  && ok "deal: a suite goes to the shard with the fewest seconds so far" || fail "deal: got '$d1' and '$d2', not f:0 and abcde:0"
+deal_of 1/2 --exclude f-selftest.sh; d1="$DEALT:$RC"; deal_of 2/2 --exclude f-selftest.sh; d2="$DEALT:$RC"
+[[ "$d1" == ade:0 && "$d2" == bc:0 ]] \
+  && ok "deal: an excluded suite weighs on no shard" || fail "deal: got '$d1' and '$d2', not ade:0 and bc:0"
+
+# A deal that lost a suite, through a sort that drops the last line of the numeric sort.
+mkdir -p "$BASE/lossy"
+# shellcheck disable=SC2016  # the stub expands it
+printf '#!/bin/sh\ncase "$*" in *nr*) "%s" "$@" | sed "\\$d" ;; *) exec "%s" "$@" ;; esac\n' "$(command -v sort)" "$(command -v sort)" > "$BASE/lossy/sort"
+chmod +x "$BASE/lossy/sort"
+PATH="$BASE/lossy:$PATH" deal_of 1/2
+[[ "$RC" -eq 2 ]] && grep -q 'deal does not hold each' "$OUT" && ! grep -q '^::group::' "$OUT" \
+  && ok "deal: a deal that lost a suite is exit 2 before any suite runs" \
+  || { fail "deal: a deal that lost a suite exited $RC"; sed 's/^/    | /' "$OUT"; }
+
+printf 'a-selftest.sh\t30\t2026-12-24\n' > "$ROR/tools/selftest-suite-timings.tsv"
+run_runner "$ROR" --full
+[[ "$RC" -eq 0 ]] && ok "order: a table with no limit cannot red --full" \
+                  || { fail "order: a table with no limit gave rc=$RC under --full"; sed 's/^/    | /' "$OUT"; }
+
+# ---------------------------------------------------------------------------------------
+# --check-timings. The suites take no real time: each one moves a clock that a `date` on the PATH reads.
+# ---------------------------------------------------------------------------------------
+RCT="$BASE/check-timings"; mkdir -p "$RCT/tools" "$BASE/clock"
+echo 1000 > "$BASE/clock/now"
+# shellcheck disable=SC2016  # the stub expands it
+printf '#!/bin/sh\n[ "$1" = +%%s ] || exec /bin/date "$@"\ncat "%s"\n' "$BASE/clock/now" > "$BASE/clock/date"
+chmod +x "$BASE/clock/date"
+for s in under:8 at:9 below-twice:17 twice:18 rowed:40; do
+  make_suite "$RCT" "${s%:*}-selftest.sh" 0 "echo \$(( \$(cat '$BASE/clock/now') + ${s#*:} )) > '$BASE/clock/now'"
+done
+printf '# threshold-seconds\t9\nrowed-selftest.sh\t40\t2026-12-24\n' > "$RCT/tools/selftest-suite-timings.tsv"
+run_clocked() { PATH="$BASE/clock:$PATH" run_runner "$RCT" --jobs 1 "$@"; }
+named() { # each named row as <suite>=<seconds>
+  awk -F'\t' '/^\[run-selftests\] slow suite with no row/ && NF == 3 && $3 ~ /^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ { sub(/.* /, "", $1); printf "%s=%s ", $1, $2 }' "$OUT"
+}
+
+run_clocked --full --check-timings
+[[ "$RC" -eq 1 && "$(named)" == "at-selftest.sh=9 below-twice-selftest.sh=17 twice-selftest.sh=18 " ]] \
+  && ok "--check-timings: each suite at or over the limit with no row is named with its row, and twice the limit is exit 1" \
+  || { fail "--check-timings: rc=$RC, named '$(named)'"; sed 's/^/    | /' "$OUT"; }
+run_clocked --full --check-timings --exclude twice-selftest.sh
+[[ "$RC" -eq 0 && "$(named)" == "at-selftest.sh=9 below-twice-selftest.sh=17 " ]] \
+  && ok "--check-timings: below twice the limit a suite is only named" \
+  || { fail "--check-timings: below twice the limit gave rc=$RC, named '$(named)'"; sed 's/^/    | /' "$OUT"; }
+run_clocked --full
+[[ "$RC" -eq 0 && -z "$(named)" ]] && ok "--check-timings: without the flag nothing is named" \
+  || { fail "--check-timings: the check ran without its flag (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
+
+run_clocked --check-timings
+[[ "$RC" -eq 2 ]] && grep -q -- '--check-timings needs --full' "$OUT" \
+  && ok "--check-timings: without --full it is a usage error" || { fail "--check-timings: accepted without --full (rc=$RC)"; sed 's/^/    | /' "$OUT"; }
+printf 'rowed-selftest.sh\t40\t2026-12-24\n' > "$RCT/tools/selftest-suite-timings.tsv"
+run_clocked --full --check-timings; rc_nolimit="$RC"
+rm "$RCT/tools/selftest-suite-timings.tsv"
+run_clocked --full --check-timings
+[[ "$rc_nolimit" -eq 2 && "$RC" -eq 2 ]] && grep -q 'threshold-seconds' "$OUT" \
+  && ok "--check-timings: a table with no limit, or no table, is exit 2" \
+  || { fail "--check-timings: no limit gave rc=$rc_nolimit, no table rc=$RC"; sed 's/^/    | /' "$OUT"; }
 
 # ---------------------------------------------------------------------------------------
 # Discovery in a git work tree: a gitignored in-tree worktree's copy of a suite is not run, an

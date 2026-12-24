@@ -51,8 +51,7 @@ $out"; fi
 
 echo "== the real tree =="
 
-# The lint has no workflow step of its own: it reaches CI through this case, which the selftest
-# sweep runs.
+# The lint is also a step of the lint job in ci.yml and a part of the configured lint command.
 out="$(bash "$LINT" 2>&1)"; rc=$?
 if [[ $rc -eq 0 ]]; then ok "(r0) the repo itself is clean against its baseline"
 else bad "(r0) the repo is not clean (rc=$rc). Remove the id, or see scripts/no-archeology-baseline.tsv:
