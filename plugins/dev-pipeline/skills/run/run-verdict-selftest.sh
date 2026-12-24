@@ -53,6 +53,14 @@ done
 grep -qF 'no single design file for a bare node id, or a frame that cannot be opened' <<<"$OUT" && grep -qF "add the design file's link to the ticket or a comment, or fix the Figma access, then --resume" <<<"$OUT" \
   && ok "(er) frames-unlocatable: the stop message names both causes and sends the operator to the ticket's link or the access, then --resume" || bad "(er) frames-unlocatable message: $(grep 'frames-unlocatable' <<<"$OUT" | tail -n 1)"
 
+fixture nr1; printf 'build-pr\nreview-body\n' > "$FAKE_CLAUDE_PLAN"
+FAKE_REVIEW_BODY=$'verdict: approve\nreviewed: HEAD\nreviewed-by: second-shift run\n\n## Summary\n\nMergeable as it is.\nNothing to do.\n\n## Findings\n\nNone.\n\n## Notes\n\n- decided: src/a.ts:1 — the change sits in src/a.ts — the ticket: "Do the thing in src/a.ts"' run_case "$d"
+expect approved "(nr1) an approve with no rows section binds"
+grep -q 'state=success' "$FAKE_GH/statuses" 2>/dev/null && grep -q '^verdict: approve$' "$FAKE_GH/pr-comment-bodies" \
+  && ! grep -q '^## Decision record rows' "$FAKE_GH/pr-comment-bodies" && grep -qF -- '- decided: src/a.ts:1 — ' "$FAKE_GH/pr-comment-bodies" \
+  && ok "(nr1) the scheduler posts it with its decided line and no rows section, and posts success" \
+  || bad "(nr1) statuses=$(tr '\n' '|' < "$FAKE_GH/statuses" 2>/dev/null) posted=$(tr '\n' '|' < "$FAKE_GH/pr-comment-bodies" 2>/dev/null)"
+
 # (mv) once a verdict binds, the PR's earlier lane verdicts are minimized as outdated — never a notice, never a stranger's
 mv_seed() { # a stranger's verdict-shaped comment and a lane notice, posted before the run
   jq '. + [{id:1,node_id:"N1",body:"verdict: needs-work\nreviewed: x",user:{login:"stranger",type:"User"},created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"},
@@ -123,6 +131,7 @@ grep -qF "Knowledge-base contributions: when the repo's review-context.md has a 
 
 # (m) rounds spent
 fixture m; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 2; expect rounds-spent "(m) two needs-work rounds"
+[ "$RC" -eq 4 ] && ok "(m) rounds-spent exits 4" || bad "(m) rounds-spent exit $RC"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

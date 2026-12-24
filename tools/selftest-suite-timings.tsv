@@ -33,7 +33,6 @@ plugins/dev-pipeline/skills/run/run-judge-selftest.sh	71	2026-12-24
 plugins/dev-pipeline/skills/run/run-junit-selftest.sh	23	2026-12-24
 plugins/dev-pipeline/skills/run/run-later-round-selftest.sh	62	2026-12-24
 plugins/dev-pipeline/skills/run/run-mcp-access-selftest.sh	17	2026-12-24
-plugins/dev-pipeline/skills/run/run-norows-selftest.sh	12	2026-12-24
 plugins/dev-pipeline/skills/run/run-operator-selftest.sh	12	2026-12-24
 plugins/dev-pipeline/skills/run/run-pass1-selftest.sh	28	2026-12-24
 plugins/dev-pipeline/skills/run/run-pause-selftest.sh	12	2026-12-24

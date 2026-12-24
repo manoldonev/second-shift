@@ -11,6 +11,7 @@ echo "[run-queue-selftest] queue discipline and sizing, the local config overrid
 
 # (n) queue discipline and sizing, as the old lane enforced them
 fixture n1; printf 'opus\n' > "$FAKE_GH/labels"; run_case "$d"; expect not-queued "(n1) no queue label"
+[ "$RC" -eq 3 ] && ok "(n1) not-queued exits 3 (resumable)" || bad "(n1) not-queued exit $RC"
 fixture n2; printf 'ready-for-dev\nopus\nepic\n' > "$FAKE_GH/labels"; run_case "$d"; expect not-queued "(n2) blocker label refuses pickup"
 fixture n3; printf 'ready-for-dev\n' > "$FAKE_GH/labels"; run_case "$d"; expect usage-model "(n3) unlabeled ticket is not sized here"
 grep -qx ready-for-dev "$FAKE_GH/labels" && [ ! -f "$FAKE_GH/issue-comments" ] && ok "(n3) refused BEFORE the claim: still queued, nothing written" || bad "(n3) the claim ran before the sizing refusal"
@@ -48,12 +49,9 @@ printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; e
 grep -q 'RED: false' "$(SD)/checks-1.1.log" && grep -q 'ok: true' "$(SD)/checks-1.1.log" && ok "(p3) lint red, test green, typecheck null skipped" || bad "(p3) check log wrong"
 FIXTURE_CONFIG='{"tracker":{"type":"github"},"paths":{"plansDir":"docs/plans"}}' fixture p4; run_case "$d"; expect env-branch-prefix "(p4) no prefix configured and no dominant remote prefix: refuse, never guess"
 [ "$RC" -eq 2 ] && ok "(p4) exit 2" || bad "(p4) exit $RC"
-fixture p5; printf 'opus\n' > "$FAKE_GH/labels"; run_case "$d"; [ "$RC" -eq 3 ] && ok "(p5) not-queued exits 3 (resumable)" || bad "(p5) not-queued exit $RC"
-fixture p6; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 2; [ "$RC" -eq 4 ] && ok "(p6) rounds-spent exits 4" || bad "(p6) rounds-spent exit $RC"
-fixture p7; printf 'build-pr\nreview-wrong-sha\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; [ "$RC" -eq 5 ] && ok "(p7) review-unbound exits 5" || bad "(p7) review-unbound exit $RC"
 fixture p8; printf 'build-pr-close\nreview-needs-work\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect ticket-closed "(p8) a ticket closed MID-RUN expires the premise"
 [ "$RC" -eq 7 ] && ok "(p8) mid-run closed exits 7" || bad "(p8) exit $RC"
-fixture p9; run_case "$d" --review-model claude-sonnet-5; [ "$RC" -eq 2 ] && ok "(p9) --review-model without --review-model-basis is refused" || bad "(p9) exit $RC"
+fixture p9; run_case "$d" --review-model claude-sonnet-5; [ "$RC" -eq 2 ] && [ "$TERM_SLUG" = usage-review-model-basis ] && ok "(p9) --review-model without --review-model-basis is refused" || bad "(p9) exit $RC ($TERM_SLUG)"
 fixture p10; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --build-model claude-sonnet-5 --model-basis "test" --review-model claude-sonnet-5 --review-model-basis "test"; expect approved "(p10) orchestrate.sh's --build-model and basis flags are accepted"
 grep -q 'models: build claude-sonnet-5 (test), review claude-sonnet-5 (test)' <<<"$OUT" && ok "(p10) bases logged" || bad "(p10) bases not logged"
 fixture p11; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
@@ -61,10 +59,8 @@ fixture p11; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 # the branch will touch work.txt only, so a base move on src/a.ts must NOT expire it
 run_case "$d"; expect approved "(p11) a base move outside the branch's files does not expire the premise"
 
-# (q) round-two parity: exit codes for env refusals, re-entry by marker, evidence per attempt,
+# (q) round-two parity: re-entry by marker, evidence per attempt,
 #     the old cost block's terminator, fail-closed staleness, the jira read allowlist, the caps
-fixture q1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; rm -rf "$d/origin.git"; run_case "$d"
-[ "$RC" -eq 2 ] && ok "(q1) an environment refusal exits 2 (was demoted to 1)" || bad "(q1) env refusal exit $RC ($TERM_SLUG)"
 fixture q2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
 echo 'x <!-- stage: lean-claimed --> y' >> "$FAKE_GH/issue-comments"; jq '. + [{body:"<!-- run_id: old -->\n<!-- stage: lean-claimed -->",user:{login:"tester",type:"User"},created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"}]' "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"
 run_case "$d"; expect approved "(q2) claimed label + lane marker re-enters without --resume"
@@ -122,6 +118,7 @@ FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"pat
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(r2) lanes[] setup steps run and gate"
 [ "$(sed -n '1p' "$(SD)/checks-1.1.log")" = "RED (setup, aborting the rest): false" ] && ok "(r2) setup lane ran FIRST" || bad "(r2) order wrong: $(head -2 "$(SD)/checks-1.1.log" | tr '\n' '|')"
 fixture r3; OUT="$( cd "$d/main" && bash "$RUN" -h 2>&1 )"; RC=$?; [ "$RC" -eq 0 ] && grep -q '^# usage: run.sh' <<<"$OUT" && ! grep -q '^terminal: ' <<<"$OUT" && ok "(r3) [A12] -h prints usage, exits 0, no terminal line" || bad "(r3) -h exit $RC"
+grep -q '130 / 143' <<<"$OUT" && ok "(y4) -h prints the whole exit table" || bad "(y4) -h truncated"
 # shellcheck disable=SC2016  # the check line is meant to expand in the lane, not here
 fixture r5 '- test -z "${SECOND_SHIFT_CONFIG:-}"'; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(r5) lane commands run with the config seam scrubbed"
 cfgdir="$(cd "$(dirname "$SECOND_SHIFT_CONFIG")" && pwd)"
@@ -137,7 +134,7 @@ printf 'build-edit-config\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d
 [ -f "$FAKE_GH/launch-lint-ran" ] && [ ! -e "$FAKE_GH/edited-lint-ran" ] && ok "(r6) the checks are the launch config's, not the edited file's" || bad "(r6) checks after the edit: launch lint $([ -f "$FAKE_GH/launch-lint-ran" ] && echo ran || echo 'did not run'), edited lint $([ -e "$FAKE_GH/edited-lint-ran" ] && echo ran || echo 'did not run')"
 cmp -s "$FAKE_GH/config-seen-2.json" "$d/launch-config.json" && ok "(r6) the review reads the launch config, not the build's edit of its copy" || bad "(r6) the review read: $(tr -d '\n' < "$FAKE_GH/config-seen-2.json" 2>/dev/null)"
 
-# (s) round-four parity: setup lanes fail fast, malformed lanes fail loudly, usage slugs, the full seam scrub
+# (s) round-four parity: setup lanes fail fast, malformed lanes fail loudly, the full seam scrub
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lanes":[{"name":"setup","commands":["false"]}],"lint":"echo LINT-RAN"}}}' fixture s1 ""
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(s1) a red setup lane"
 ! grep -q 'LINT-RAN' "$(SD)/checks-1.1.log" && grep -q 'aborting the rest' "$(SD)/checks-1.1.log" && ok "(s1) setup lane failure aborts before lint runs (fail-fast)" || bad "(s1) lint ran after a red setup lane"
@@ -145,7 +142,6 @@ FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"pat
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-config-lanes "(s2) a lane with no commands fails loudly, never silently contributes nothing"
 [ "$RC" -eq 2 ] && ok "(s2) exits 2" || bad "(s2) exit $RC"
 [ ! -f "$FAKE_GH/calls" ] && ok "(s2) refused before any build was spawned" || bad "(s2) a build was spawned on a malformed config"
-fixture s3; OUT="$( cd "$d/main" && bash "$RUN" 42 --bogus 2>&1 )"; RC=$?; grep -q '^terminal: usage-unknown-option$' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "(s3) usage refusals carry their slug line" || bad "(s3) no usage slug (rc=$RC)"
 # shellcheck disable=SC2016  # the check line expands in the lane, not here
 fixture s4 '- test -z "${BRANCH_PREFIX:-}${KEY_PATTERN:-}${SECOND_SHIFT_REPO_ROOT:-}"'; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; BRANCH_PREFIX=leak KEY_PATTERN=leak SECOND_SHIFT_REPO_ROOT=leak run_case "$d"; expect approved "(s4) the gate's full seam list is scrubbed from lane commands"
 

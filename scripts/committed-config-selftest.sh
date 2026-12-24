@@ -46,12 +46,15 @@ else
   done
   if [ "$n" -gt 1 ] && [ -z "$other" ]; then ok "each of the $n run suites has the cases runner"; else bad "run suites without the cases runner ($n found):$other"; fi
   [ "$(runner_for scripts/x-selftest.sh | cut -f3)" = exit ] && ok "any other selftest is judged by its exit code" || bad "scripts/x-selftest.sh does not have the exit runner"
-  case_lines_of() { # case_lines_of <case> -> the case lines of the base port suite, run through the configured command
-    local cmd; cmd="$(subst_many "$(runner_for "$RUN_DIR/run-base-port-selftest.sh" | cut -f4-)" '{file}' "$(shquote "$RUN_DIR/run-base-port-selftest.sh")" '{cases}' "$(shquote "$1")")"
-    ( cd "$ROOT" && bash -c "$cmd" ) 2>&1 | grep '^case'
-  }
-  picked="$(case_lines_of base-port)"; unpicked="$(case_lines_of another-case)"
-  if [ "$picked" = $'case\tpassed\tbase-port' ] && [ -z "$unpicked" ]; then ok "the cases runner runs the selected case and no other"; else bad "the cases runner: selected gave '$picked', not selected gave '$unpicked'"; fi
+  SUITE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/committed-config.XXXXXX")" || exit 2
+  {
+    printf 'source %s\n' "$(shquote "$ROOT/$RUN_DIR/run-selftest-lib.sh")"
+    printf '%s\n' 'case_begin picked; ok "picked ran"' 'case_begin unpicked; ok "unpicked ran"'
+  } > "$SUITE_DIR/run-example-selftest.sh"
+  cases_cmd="$(subst_many "$(runner_for "$RUN_DIR/run-example-selftest.sh" | cut -f4-)" '{file}' "$(shquote "$SUITE_DIR/run-example-selftest.sh")" '{cases}' "$(shquote picked)")"
+  case_out="$( ( cd "$ROOT" && bash -c "$cases_cmd" ) 2>&1 | grep '^case')"
+  if [ "$case_out" = $'case\tpassed\tpicked' ]; then ok "the cases runner runs the selected case and no other"; else bad "the cases runner: with 'picked' selected, the case lines are '$case_out'"; fi
+  rm -rf "$SUITE_DIR"
   if test_support | grep -xF "$RUN_DIR/run-selftest-lib.sh" >/dev/null; then ok "testSupport names the library of the run suites"; else bad "testSupport does not name $RUN_DIR/run-selftest-lib.sh"; fi
 
   # The lint command in a tree whose three linters are stubs with a given exit code

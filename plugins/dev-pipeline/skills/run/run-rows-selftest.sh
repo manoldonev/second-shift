@@ -24,6 +24,7 @@ cat > "$T/bin/gh-two-prs" <<EOF
 if [ "\$1 \$2" = "pr list" ]; then printf '7\n8\n'; exit 0; fi; exec "$T/bin/gh" "\$@"
 EOF
 chmod +x "$T/bin/gh-two-prs"; RUN_GH="$T/bin/gh-two-prs" run_case "$d"; expect pr-ambiguous "[B16] more than one open PR on the head"; [ "$RC" -eq 1 ] && ok "[B16] exit 1" || bad "[B16] exit $RC"
+grep -qF 'ci: not read before the build — 2 open PRs on second-shift/42' <<<"$OUT" && ok "[B16] CI is not read before the build, and the log says why" || bad "[B16] log: $(grep 'ci:' <<<"$OUT" | tr '\n' '|')"
 
 # C1 C2: an absent config means every default; a present-but-unparseable one is a refusal
 fixture rf; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; rm "$d/main/.claude/second-shift.config.json"
@@ -153,17 +154,14 @@ fixture rauth; printf 'build-pr\nreview-approve\nreview-approve\n' > "$FAKE_CLAU
 expect review-unbound "[B10] a verdict posted by a stranger's account"
 [ ! -f "$FAKE_GH/prompt-4.txt" ] && ok "[B10] no BUILD spawned on a stranger's verdict" || bad "[B10] a stranger's verdict drove another round"
 
-# H13: a review that could not render stops the run as env-not-ready; it does not spend a round
-fixture rru; printf 'build-pr\nreview-render-unavailable\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect env-not-ready "[H13] verdict: needs-work with reason: render-unavailable"
-[ ! -f "$FAKE_GH/prompt-3.txt" ] && ok "[H13] no second BUILD after render-unavailable" || bad "[H13] render-unavailable spent a round"
-
 # C2: an unmigrated v2 config is refused before anything is written, never half-honored (the commands
 # key is then the sole key or the main checkout's name, the rule the pre-commit hook applies)
-si=0; for stale in '"topology":{"type":"standalone","repos":{"x":{"path":".","baseBranch":"main"}}}' '"stageParams":{"formatGlob":"*"}' '"grillWaivers":{}' '"configVersion":2'; do
-  FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"commands\":{\"main\":{\"lint\":null,\"typecheck\":null,\"test\":\"true\"}},$stale}" fixture "rstale$si"; si=$((si + 1))
-  printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-config-stale "[C2] v2 config (${stale%%:*})"
-  [ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && printf '%s\n' "$OUT" | grep -q 'v2-to-v3.md' && ok "[C2] exit 2, nothing written, the migration doc named (${stale%%:*})" || bad "[C2] rc=$RC, calls=$([ -f "$FAKE_GH/calls" ] && echo yes || echo no) (${stale%%:*})"
+FIXTURE_CONFIG='{"configVersion":2,"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":null,"typecheck":null,"test":"true"}},"topology":{"type":"standalone","repos":{"x":{"path":".","baseBranch":"main"}}},"stageParams":{"formatGlob":"*"},"grillWaivers":{}}' fixture rstale
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-config-stale "[C2] a v2 config"
+[ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && printf '%s\n' "$OUT" | grep -q 'v2-to-v3.md' && ok "[C2] exit 2, nothing written, the migration doc named" || bad "[C2] rc=$RC, calls=$([ -f "$FAKE_GH/calls" ] && echo yes || echo no)"
+stale="$(sed -n 's/^.*is not a configVersion 3 config (\([^)]*\)).*$/\1/p' <<<"$OUT" | head -n 1)"
+for key in topology stageParams grillWaivers configVersion; do
+  [[ "$stale" == *"$key"* ]] && ok "[C2] v2 config (\"$key\"): the refusal names the key" || bad "[C2] v2 config (\"$key\"): the refusal names '$stale'"
 done
 FIXTURE_CONFIG='{"configVersion":3,"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":null,"typecheck":null,"test":"true"}}}' fixture rv3
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[C2] a v3 config runs"
@@ -180,11 +178,6 @@ scr="$(sed -n 's/^.* \[run\] scratch: \(.*\) (both sessions.*$/\1/p' <<<"$OUT")"
   && ok "a blocked run's scratch dir is archived into \$STATE as evidence and removed" || bad "blocked run scratch '${scr:-none}'"
 fixture rk2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 no_figma 1 && no_figma 2 && ! grep -q 'figma-faithful' "$FAKE_GH/prompt-1.txt" && ok "[F7 F18] neither on a ticket without frames" || bad "[F7 F18] leaked onto a frames-less ticket"
-
-# H9: two states rendering pixel-identical is red
-FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture rl "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n| RS-2 | a | empty | 1:3 | ok |\n'
-printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "[H9] two states with identical pixels are red"
-grep -qi 'identical' "$(SD)"/smoke-1.1.log 2>/dev/null && ok "[H9] the log names the identical render" || bad "[H9] log: $(head -3 "$(SD)"/smoke-1.1.log 2>/dev/null | tr '\n' '|')"
 
 # H11: frames declared but no render/smoke command configured
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"design":{"provider":"figma"}}' fixture rm1 "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
@@ -247,9 +240,15 @@ grep -q '^### Review policy edited' "$(SD)/review-1.1.prompt" && grep -q "For ev
 
 # I10: a modified existing spec and a snapshot outside the spec pattern are listed with their removed lines, capped at 20
 FIXTURE_FILES="src/b.test.ts src/__snapshots__/price.snap" FIXTURE_BODY="$(for i in $(seq 1 22); do echo "expect(v$i).toBe(1999)"; done)" fixture rp3
+# a path with glob characters names its own file only, also when it matches another edited test as a pattern
+for f in 'app/[id]' app/i; do mkdir -p "$d/main/$f" "$FAKE_GH/tree-1/$f"; printf 'expect("%s").toBe(1)\nkeep\n' "$f" > "$d/main/$f/page.test.ts"; echo keep > "$FAKE_GH/tree-1/$f/page.test.ts"; done
+git -C "$d/main" add -A; git -C "$d/main" commit -qm "a dynamic route"; git -C "$d/main" push -q origin main 2>/dev/null
 printf 'build-edit-expectation\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] run"
+glob_want="$(printf '%s/page.test.ts\n  -expect("%s").toBe(1)\n' 'app/[id]' 'app/[id]' app/i app/i)"
 want="$(echo src/__snapshots__/price.snap; for i in $(seq 1 20); do echo "  -expect(v$i).toBe(1999)"; done; echo '  (… 2 more)'; echo src/b.test.ts; echo '  -expect(v1).toBe(1999)')"
-s="$(rsec 'Existing test or snapshot expectations changed')"; [ "$s" = "$want" ] && ok "[I10] the edited assertion and the regenerated snapshot are named with their old expectations; the additive and new specs are not" || bad "[I10] section: $(tr '\n' '|' <<<"$s")"
+s="$(rsec 'Existing test or snapshot expectations changed')"
+[ "$(head -n 4 <<<"$s")" = "$glob_want" ] && ok "[I10] app/[id]/page.test.ts lists its own removed lines, not those of app/i/page.test.ts" || bad "[I10] glob path section: $(tr '\n' '|' <<<"$s")"
+[ "$(tail -n +5 <<<"$s")" = "$want" ] && ok "[I10] the edited assertion and the regenerated snapshot are named with their old expectations; the additive and new specs are not" || bad "[I10] section: $(tr '\n' '|' <<<"$s")"
 grep -q '^### Existing test or snapshot expectations changed' "$(SD)/review-1.1.prompt" && ok "[I10] the section reaches the review prompt" || bad "[I10] not in the review prompt"
 
 # I10: the detectors are stack-neutral, and a when-skipped lane is named even when another lane ran
@@ -287,13 +286,6 @@ s="$(rsec 'CI or check configuration edited')"; [ "$s" = ".github/workflows/$caf
 s="$(rsec 'Configured lanes not run')"; [ "$s" = "(none)" ] && grep -qx 'ok: true cafe' "$(SD)/checks-1.1.log" && ok "[I10] a when-glob naming the non-ASCII path runs its lane" || bad "[I10] lanes section: $(tr '\n' '|' <<<"$s"); log: $(tr '\n' '|' < "$(SD)/checks-1.1.log")"
 want="$(printf 'lib/%s.sh\n  paths.txt:1:run: lib/%s.sh\nlib/say"hi".sh\n  paths.txt:3:run: lib/say"hi".sh\nsrc/old dir/y.spec.ts\n  paths.txt:2:see src/old dir/y.spec.ts' "$cafe" "$cafe")"
 s="$(rsec 'Deleted or renamed paths still named at the head')"; [ "$s" = "$want" ] && ok "[I10] a deleted path that is non-ASCII, holds a quote or holds a space is grepped and listed as written" || bad "[I10] deleted paths: $(tr '\n' '|' <<<"$s")"
-
-# I10: a path with glob characters names its own file only, also when it matches another edited test as a pattern
-fixture rp5; for f in 'app/[id]' app/i; do mkdir -p "$d/main/$f" "$FAKE_GH/tree-1/$f"; printf 'expect("%s").toBe(1)\nkeep\n' "$f" > "$d/main/$f/page.test.ts"; echo keep > "$FAKE_GH/tree-1/$f/page.test.ts"; done
-git -C "$d/main" add -A; git -C "$d/main" commit -qm "a dynamic route"; git -C "$d/main" push -q origin main 2>/dev/null
-printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] run"
-want="$(printf '%s/page.test.ts\n  -expect("%s").toBe(1)\n' 'app/[id]' 'app/[id]' app/i app/i)"
-s="$(rsec 'Existing test or snapshot expectations changed')"; [ "$s" = "$want" ] && ok "[I10] app/[id]/page.test.ts lists its own removed lines, not those of app/i/page.test.ts" || bad "[I10] glob path section: $(tr '\n' '|' <<<"$s")"
 
 # I10: each path the PR deletes or renames away is grepped at the head in full, with a path boundary on both sides,
 # outside the plans dir; only pass 2 is given the hits

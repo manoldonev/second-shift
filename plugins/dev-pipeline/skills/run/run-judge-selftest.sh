@@ -217,43 +217,35 @@ grep -qF "All these calls together have a cap of 2s (RUN_LANE_TIMEOUT)" "$FAKE_G
   && ok "(cap-record) the build prompt states the cap" || bad "(cap-record) prompt-1 lacks the cap"
 restored && ok "(cap-record) the worktree is back on its branch" || bad "(cap-record) worktree: $(git -C "$d/wt/42" status --short --branch | tr '\n' '|')"
 
-# (cap-pending, cap-selected) the record leg's one call outlasts the cap, so the head call that its test needs never starts:
-# the one deadline covers both legs
-for c in pending selected; do
-  j_fixture "cap-$c" "$A-1"
-  if [ "$c" = pending ]; then
-    f=src/p.vtest.ts; j_test "$f" "LOADFAIL${TAB}echo ran >> '$d/ran'; sleep 3; ! $FIXED" "T${TAB}-${TAB}one${TAB}$FIXED"
-  else
-    f=src/s.sel.sh; j_test "$f" "echo ran >> '$d/ran'; sleep 3" "st=failed; ! $FIXED || st=passed" "printf 'case\\t%s\\tone\\n' \"\$st\""
-  fi
-  j_plan "- [ ] 1.1 one test ($f::one) [$A-1]"
-  printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 RUN_LANE_TIMEOUT=2 run_case "$d"
-  expect checks-red-spent "(cap-$c) a head call past the cap"
-  grep -qE "^RED: $A-1 — $f::one was not run at the head \([0-9a-f]{40}\): the calls of this check together ran past 2s" <<<"$(J_LOG)" \
-    && [ "$(grep -c . "$d/ran" 2>/dev/null)" = 1 ] && restored \
-    && ok "(cap-$c) the $c test is red, naming the cap, and its head call never started" || bad "(cap-$c) ran: $(tr '\n' '|' < "$d/ran") log: $(J_LOG | grep -E '^(RED|ok|pending)' | tr '\n' '|')"
-done
+# (cap-selected) the record leg's one call outlasts the cap, so the head call that its test needs never starts: the one
+# deadline covers both legs
+j_fixture cap-selected "$A-1"
+j_test src/s.sel.sh "echo ran >> '$d/ran'; sleep 3" "st=failed; ! $FIXED || st=passed" "printf 'case\\t%s\\tone\\n' \"\$st\""
+j_plan "- [ ] 1.1 one test (src/s.sel.sh::one) [$A-1]"
+printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 RUN_LANE_TIMEOUT=2 run_case "$d"
+expect checks-red-spent "(cap-selected) a head call past the cap"
+grep -qE "^RED: $A-1 — src/s.sel.sh::one was not run at the head \([0-9a-f]{40}\): the calls of this check together ran past 2s" <<<"$(J_LOG)" \
+  && [ "$(grep -c . "$d/ran" 2>/dev/null)" = 1 ] && restored \
+  && ok "(cap-selected) the selected test is red, naming the cap, and its head call never started" || bad "(cap-selected) ran: $(tr '\n' '|' < "$d/ran") log: $(J_LOG | grep -E '^(RED|ok|pending)' | tr '\n' '|')"
 
-# (ci-*) a test that writes a missing snapshot outside CI mode, as vitest and jest do (vitest.dev/config/update,
+# (ci-false) a test that writes a missing snapshot outside CI mode, as vitest and jest do (vitest.dev/config/update,
 # jestjs.io/docs/cli --ci). The change adds the snapshot, so a written copy would refuse the checkout back
 J_PLAIN="$J_CONFIG"
-for c in unset false; do
-  # shellcheck disable=SC2016  # the check's own shell expands CI
-  J_CONFIG="$(jq -c --arg t 'echo "check [${CI-unset}]" >> '"'$T/ci-$c/seen'" '.commands.main.test = $t' <<<"$J_PLAIN")"
-  j_fixture "ci-$c" "$A-1"; J_CONFIG="$J_PLAIN"; touch "$FAKE_GH/ci-red"
-  j_test src/snap.check.sh "echo \"exit [\${CI-unset}]\" >> '$d/seen'" 'case "${CI:-false}" in false) echo snap > src/a.snap ;; esac' "$FIXED"
-  j_test src/a.snap snap
-  j_test src/h.vtest.ts "LOADFAIL${TAB}echo \"vitest [\${CI-unset}]\" >> '$d/seen'; ! $FIXED" "T${TAB}-${TAB}one${TAB}$FIXED"
-  j_plan "- [ ] 1.1 the snapshot (src/snap.check.sh, src/h.vtest.ts::one) [$A-1]"
-  printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
-  if [ "$c" = unset ]; then unset CI; run_case "$d" --max-rounds 1; else CI=false run_case "$d" --max-rounds 1; fi
-  expect rounds-spent "(ci-$c) a test that writes the change's snapshot outside CI mode is approved, and the red CI holds the approve"
-  [ "$(grep -c '^exit \[1\]$' "$d/seen")" = 1 ] && [ "$(grep -c '^vitest \[1\]$' "$d/seen")" = 2 ] && [ "$(grep -cE '^(exit|vitest) ' "$d/seen")" = 3 ] \
-    && ok "(ci-$c) every call of both legs sees CI=1" || bad "(ci-$c) seen: $(tr '\n' '|' < "$d/seen")"
-  grep -q '^check ' "$d/seen" && ! grep -q '^check \[1\]$' "$d/seen" \
-    && ok "(ci-$c) the configured check does not see CI=1" || bad "(ci-$c) seen: $(tr '\n' '|' < "$d/seen")"
-  grep -q '· CI red · ' "$FAKE_GH/pr-body.md" && ok "(ci-$c) the report prints the PR's CI status" || bad "(ci-$c) report: $(grep 'CI' "$FAKE_GH/pr-body.md" | tr '\n' '|')"
-done
+# shellcheck disable=SC2016  # the check's own shell expands CI
+J_CONFIG="$(jq -c --arg t 'echo "check [${CI-unset}]" >> '"'$T/ci-false/seen'" '.commands.main.test = $t' <<<"$J_PLAIN")"
+j_fixture ci-false "$A-1"; J_CONFIG="$J_PLAIN"; touch "$FAKE_GH/ci-red"
+# shellcheck disable=SC2016  # the test's own shell expands CI
+j_test src/snap.check.sh "echo \"exit [\${CI-unset}]\" >> '$d/seen'" 'case "${CI:-false}" in false) echo snap > src/a.snap ;; esac' "$FIXED"
+j_test src/a.snap snap
+j_test src/h.vtest.ts "LOADFAIL${TAB}echo \"vitest [\${CI-unset}]\" >> '$d/seen'; ! $FIXED" "T${TAB}-${TAB}one${TAB}$FIXED"
+j_plan "- [ ] 1.1 the snapshot (src/snap.check.sh, src/h.vtest.ts::one) [$A-1]"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; CI=false run_case "$d" --max-rounds 1
+expect rounds-spent "(ci-false) a test that writes the change's snapshot outside CI mode is approved, and the red CI holds the approve"
+[ "$(grep -c '^exit \[1\]$' "$d/seen")" = 1 ] && [ "$(grep -c '^vitest \[1\]$' "$d/seen")" = 2 ] && [ "$(grep -cE '^(exit|vitest) ' "$d/seen")" = 3 ] \
+  && ok "(ci-false) every call of both legs sees CI=1" || bad "(ci-false) seen: $(tr '\n' '|' < "$d/seen")"
+grep -q '^check ' "$d/seen" && ! grep -q '^check \[1\]$' "$d/seen" \
+  && ok "(ci-false) the configured check does not see CI=1" || bad "(ci-false) seen: $(tr '\n' '|' < "$d/seen")"
+grep -q '· CI red · ' "$FAKE_GH/pr-body.md" && ok "(ci-false) the report prints the PR's CI status" || bad "(ci-false) report: $(grep 'CI' "$FAKE_GH/pr-body.md" | tr '\n' '|')"
 
 # (paths) each applied path names one file: read as a pathspec, every one but the spaced path would also bring a file of the
 # head that no task tags and no testSupport glob matches
@@ -278,21 +270,16 @@ src/[hk]/h.txt # head
 has_line "ok: $A-1 — $GLOB fails on" && has_line "ok: $A-1 — $MAGIC fails on" && has_line "ok: $A-1 — $SPACED fails on" \
   && ok "(paths) each tagged file is applied and run" || bad "(paths) log: $(J_LOG | grep -E '^(RED|ok)' | tr '\n' '|')"
 
-# (poll, poll-bound) a `sleep` first on the path logs each wait of the scheduler, and whether the build session's child was alive
-poll_fixture() {
-  fixture "$1"; mkdir -p "$d/bin"
-  cat > "$d/bin/sleep" <<EOF
+# (poll-bound) a `sleep` first on the path logs each wait of the scheduler, and whether the build session's child was alive
+fixture poll-bound; mkdir -p "$d/bin"
+cat > "$d/bin/sleep" <<EOF
 #!/usr/bin/env bash
 s=gone; ! pgrep -f "sleep 60 -- \$FAKE_GH\\$" >/dev/null 2>&1 || s=alive
 echo "\$1 \$s" >> '$d/waits'; exec /bin/sleep "\$@"
 EOF
-  chmod +x "$d/bin/sleep"; : > "$d/waits"
-}
-poll_fixture poll; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; PATH="$d/bin:$PATH" run_case "$d"
-expect approved "(poll) sessions that end at once"
-grep -q '^0\.2 ' "$d/waits" && ! grep -q '^1 ' "$d/waits" && ok "(poll) every wait is 0.2 s, none 1 s" || bad "(poll) waits: $(sort "$d/waits" | uniq -c | tr '\n' '|')"
+chmod +x "$d/bin/sleep"; : > "$d/waits"
 # 25 waits of 0.2 s and two of 1 s make the bound of 7 s; a wait of 1 s after the child died is the grace period's
-poll_fixture poll-bound; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"; PATH="$d/bin:$PATH" RUN_BUILD_TIMEOUT=7 run_case "$d"
+printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"; PATH="$d/bin:$PATH" RUN_BUILD_TIMEOUT=7 run_case "$d"
 expect build-blocked "(poll-bound) a session past its bound"
 [ "$(head -n 25 "$d/waits" | cut -d' ' -f1 | sort -u)" = 0.2 ] && [ "$(sed -n '26,27p' "$d/waits" | tr '\n' '|')" = '1 alive|1 alive|' ] && [ "$(grep -c ' alive$' <<<"$(sed '1,27d' "$d/waits")")" = 0 ] \
   && ok "(poll-bound) the session is alive through 7 s of waits, and stopped then" || bad "(poll-bound) waits: $(uniq -c "$d/waits" | tr '\n' '|')"

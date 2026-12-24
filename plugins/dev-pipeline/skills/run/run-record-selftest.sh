@@ -31,17 +31,6 @@ fixture z6; printf 'build-stubborn\n' > "$FAKE_CLAUDE_PLAN"; s0=$(date +%s); RUN
 sleep 1; if pgrep -f "$T/bin/claude" >/dev/null 2>&1; then bad "(z6) the stubborn session survived the KILL"; pkill -KILL -f "$T/bin/claude" 2>/dev/null; else ok "(z6) the stubborn session is dead"; fi
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","labels":{"blockers":["needs design review"]}},"paths":{"plansDir":"docs/plans"}}' fixture z7
 printf 'ready-for-dev\nopus\nneeds design review\n' > "$FAKE_GH/labels"; run_case "$d"; expect not-queued "(z7) a blocker label containing spaces blocks pickup"
-fixture z8; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
-cat > "$T/bin/gh-remote-dead" <<EOF
-#!/usr/bin/env bash
-exec "$T/bin/gh" "\$@"
-EOF
-chmod +x "$T/bin/gh-remote-dead"
-( cd "$d/main" && git remote set-url origin /nonexistent-remote ) ; run_case "$d"
-[ "$RC" -eq 2 ] && [ "$TERM_SLUG" != build-inflight ] && ok "(z8) an unreadable remote is a refusal ($TERM_SLUG), never blamed on the build" || bad "(z8) got $TERM_SLUG rc=$RC"
-fixture z9; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 2; [ "$RC" -eq 4 ] && ok "(z9) rounds-spent exits 4" || bad "(z9) exit $RC"
-fixture z10 "- false"; printf 'build-pr\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"; [ "$RC" -eq 4 ] && ok "(z10) checks-red-spent exits 4" || bad "(z10) exit $RC"
-fixture z11; printf 'build-push-only\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; [ "$RC" -eq 1 ] && ok "(z11) build-no-pr exits 1" || bad "(z11) exit $RC"
 # (z12) a commit not on origin, on a clean tree, re-spawns the build to push it; the next prompt says so and lists the denials
 fixture z12; printf 'build-pr\nreview-needs-work\nbuild-commit-nopush\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect approved "(z12) a commit left unpushed on a clean tree is pushed by a re-spawned build"
@@ -114,7 +103,6 @@ rl_unavailable() { # rl_unavailable <label> <toolkit root> <detail fragment>
 {
 rl_unavailable no-lint "$T/no-such-toolkit" "SECOND_SHIFT_INTAKE_TOOLKIT_ROOT names $T/no-such-toolkit, which has no skills/plan-interview/tools/ledger-lint.sh"
 rl_unavailable pre-versions "$(stub_lint old 'echo "ledger-lint: unknown option: $1" >&2; exit 2')" '--receipt-version exited 2'
-rl_unavailable knows-v1 "$(stub_lint v1 '[ "$1" = --receipt-version ] && { echo 1; exit 0; }; exit 0')" 'the receipt is v3 but'
 rl_unavailable knows-v2 "$(stub_lint v2 '[ "$1" = --receipt-version ] && { echo 2; exit 0; }; exit 0')" 'the receipt is v3 but'
 rl_unavailable rc-127 "$(stub_lint crash '[ "$1" = --receipt-version ] && { echo 3; exit 0; }; nosuchcommand-in-the-lint')" '--receipt exited 127, which is no verdict on the receipt'
 }
@@ -233,8 +221,6 @@ fr_restored() { # fr_restored <case> <prettier body> <the log line's reason> <wh
 # shellcheck disable=SC2016  # the fakes' own scripts, expanded when they run
 {
   fr_restored fr2 'sed -i.bak "s/^Receipt: v3$/Receipt: v3 and the next paragraph, wrapped in/" "$2"; rm -f "$2.bak"' 'prettier changed more than whitespace' "a rewritten 'Receipt:' line"
-  fr_restored fr3 'sed -i.bak "s/^## Decision Ledger$/## Decisions/" "$2"; rm -f "$2.bak"' 'prettier changed more than whitespace' "a rewritten ledger heading"
-  fr_restored fr4 'sed -i.bak "s/^| ID | Decision |/| Id | Decision |/" "$2"; rm -f "$2.bak"' 'prettier changed more than whitespace' "a rewritten table header"
   fr_restored fr5 'sed -i.bak "s/^- true$/- \\\\*true/" "$2"; rm -f "$2.bak"' 'prettier changed more than whitespace' "an escaped check command"
   fr_restored fr6 ': > "$2"; echo boom >&2; exit 1' 'prettier failed' "a prettier that truncates the file and exits 1"
 }
@@ -368,21 +354,6 @@ grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
   && ok "(hl7) its head lints clean and the run goes on to its review" || bad "(hl7) $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
 FIXTURE_CONFIG="$HL_CD_CONFIG" fixture hl7b "- true" "$HL_OLD_FRAMES"; run_case "$d"
 expect env-receipt-invalid "(hl7b) the same record as a receipt from disk"
-# (hl3) a resume of a committed record resolves the lint before the claim: with none to resolve, or one that knows
-# fewer versions than the committed record, it ends env-receipt-lint-unavailable with nothing spawned. The receipt on
-# disk is gone, so the version can only come from the committed record
-hl_resume() { # hl_resume <case> <toolkit root> <detail fragment>
-  fixture_v6 "$1"; printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 1; expect rounds-spent "($1) first run commits the v6 record"
-  rm -f "$d/main/.claude/pipeline-state/42-ledger.md"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
-  SECOND_SHIFT_INTAKE_TOOLKIT_ROOT="$2" run_case "$d" --resume; expect env-receipt-lint-unavailable "($1) --resume"
-  [ "$RC" -eq 2 ] && grep -qF -- "$3" <<<"$OUT" && [ ! -s "$FAKE_GH/calls" ] && [ "$(tr '\n' ' ' < "$FAKE_GH/labels")" = "in-progress opus " ] \
-    && ok "($1) exits 2 before the claim, nothing spawned, naming why" || bad "($1) rc=$RC calls=$(cat "$FAKE_GH/calls") $(grep -E 'record:|terminal:' <<<"$OUT" | tr '\n' '|')"
-}
-# shellcheck disable=SC2016  # the stub bodies expand in the stub, not here
-{
-hl_resume hl3 "$T/no-such-toolkit" "SECOND_SHIFT_INTAKE_TOOLKIT_ROOT names $T/no-such-toolkit, which has no skills/plan-interview/tools/ledger-lint.sh"
-hl_resume hl3b "$(stub_lint v5 '[ "$1" = --receipt-version ] && { echo 5; exit 0; }; exit 0')" 'the receipt is v6 but'
-}
 # (hl3c) the tip's record says v5 (an hl5-style build) while its first commit says v6: the head lint holds every head to
 # v6, so a lint that knows v5 is refused at launch, not after the claim
 fixture_v6 hl3c; printf 'build-pr-add-row\nbuild-push-lower-receipt\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"

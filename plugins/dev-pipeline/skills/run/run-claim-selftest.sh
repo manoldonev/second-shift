@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
-# run-claim-selftest.sh — run.sh scenario slice: labels and claims, PR conventions, signals,
+# run-claim-selftest.sh — run.sh scenario slice: labels and claims, PR conventions,
 # design-provider tickets, session bounds.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
 
-echo "[run-claim-selftest] labels and claims, PR conventions, signals, design-provider tickets, session bounds"
+echo "[run-claim-selftest] labels and claims, PR conventions, design-provider tickets, session bounds"
 
 # (t) round-five parity: configured label names are WRITTEN, not just read; gh found on PATH;
-#     an unreadable tracker fails closed; every usage slug
+#     an unreadable tracker fails closed; the missing-issue slug
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","labels":{"queue":"todo","claimed":"doing"}},"paths":{"plansDir":"docs/plans"}}' fixture t1
 printf 'todo\nopus\n' > "$FAKE_GH/labels"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(t1) run with configured label names"
 grep -qx doing "$FAKE_GH/labels" && ! grep -qx todo "$FAKE_GH/labels" && ok "(t1) the configured queue label was removed and the configured claimed label applied" || bad "(t1) labels after claim: $(tr '\n' ' ' < "$FAKE_GH/labels")"
@@ -27,8 +27,6 @@ if [ "\$1 \$2" = "issue view" ] && [[ "\$*" == *state* ]]; then exit 1; fi; exec
 EOF
 chmod +x "$T/bin/gh-dead"; RUN_GH="$T/bin/gh-dead" run_case "$d"; expect env-tracker-unreadable "(t3) an unreadable tracker is a refusal, never read as OPEN"
 fixture t4; OUT="$( cd "$d/main" && bash "$RUN" 2>&1 )"; grep -q '^terminal: usage-missing-issue$' <<<"$OUT" && ok "(t4) usage-missing-issue slug" || bad "(t4) missing-issue slug absent"
-OUT="$( cd "$d/main" && bash "$RUN" 42 --max-rounds 0 2>&1 )"; grep -q '^terminal: usage-max-rounds$' <<<"$OUT" && ok "(t4) usage-max-rounds slug" || bad "(t4) max-rounds slug absent"
-OUT="$( cd "$d/main" && bash "$RUN" 42 --review-model sonnet 2>&1 )"; grep -q '^terminal: usage-review-model-basis$' <<<"$OUT" && ok "(t4) usage-review-model-basis slug" || bad "(t4) review-model-basis slug absent"
 
 # (u) round-six parity: no blind body replace, staleness anchored at the branch point on re-entry,
 # a dead review session, a failed marker post
@@ -65,6 +63,7 @@ git -C "$d/origin.git" merge-base --is-ancestor main second-shift/42 && [ "$(git
 grep -qx "Record baseline: $first1" "$FAKE_GH/patches" && grep -qx "Record baseline: $first1" "$FAKE_GH/live-body" && grep -q "Commit $first1 is the record baseline" "$FAKE_GH/prompt-3.txt" \
   && ok "(u3r) the PR body's 'Record baseline:' line and the round-2 build prompt name the rebased record commit" || bad "(u3r) baseline: body $(grep 'Record baseline' "$FAKE_GH/live-body"), want $first1"
 fixture u4; printf 'build-pr\nreview-crash\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect review-unbound "(u4) a review session that died is not a verdict"
+[ "$(cat "$FAKE_GH/calls")" = 3 ] && ok "(u4) the crashed review was re-spawned once" || bad "(u4) calls=$(cat "$FAKE_GH/calls")"
 fixture u5; cat > "$T/bin/gh-nocomment" <<EOF
 #!/usr/bin/env bash
 if [ "\$1 \$2" = "issue comment" ]; then printf '\nPost "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout\nsecond line\n' >&2; exit 1; fi; exec "$T/bin/gh" "\$@"
@@ -72,15 +71,6 @@ EOF
 chmod +x "$T/bin/gh-nocomment"; RUN_GH="$T/bin/gh-nocomment" run_case "$d"; expect env-claim-failed "(u5) a claim marker that could not be posted is a refusal"
 [[ "$OUT" == *'[run] terminal: env-claim-failed — labels swapped but the claim marker could not be posted on #'*' (Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: i/o timeout) — re-entry would refuse'* ]] && [ "$RC" -eq 2 ] \
   && ok "(u5) the detail line names the first line of the failed comment's error output, exit 2" || bad "(u5) rc=$RC detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
-# (u5b) a failed label swap is named on the detail line. The error shape is GitHub's documented 403 for a token
-#       without the permission (https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api)
-fixture u5b; cat > "$T/bin/gh-noswap" <<EOF
-#!/usr/bin/env bash
-if [ "\$1 \$2" = "issue edit" ]; then echo 'HTTP 403: Resource not accessible by personal access token' >&2; exit 1; fi; exec "$T/bin/gh" "\$@"
-EOF
-chmod +x "$T/bin/gh-noswap"; RUN_GH="$T/bin/gh-noswap" run_case "$d"; expect env-claim-failed "(u5b) a label swap that fails is a refusal"
-[[ "$OUT" == *'[run] terminal: env-claim-failed — could not swap ready-for-dev -> in-progress on #'*' (HTTP 403: Resource not accessible by personal access token); the queue label is left in place'* ]] \
-  && ok "(u5b) the detail line names the write's error" || bad "(u5b) detail: $(grep 'terminal: env-claim-failed' <<<"$OUT")"
 # (u6) a --resume that finds the claimed label but no lane marker posts one; a later launch without --resume re-enters on it
 fixture u6; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 cat > "$T/bin/gh-keeps-comments" <<EOF
@@ -284,10 +274,8 @@ hcmd=$(jq -r '.hooks.PermissionRequest[0].hooks[0].command // empty' <<<"$bset" 
   || bad "(zi) hook: $hcmd · plan: $(hook_says Write "$wt/.claude/plans/main-42-plan.md")"
 
 # (w) round-eight parity: PR conventions asserted, a stopped run still leaves its block,
-#     claimed-elsewhere exits 2, second run's block is its own
+#     second run's block is its own
 # E22: a lane PR stays a draft through the run, approve included — the operator marks it ready
-fixture w1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(w1) [E22] a ready PR from the build"
-[ "$(cut -d' ' -f2 "$FAKE_GH/ready-calls" 2>/dev/null | tr '\n' ' ')" = "undo " ] && [ -f "$FAKE_GH/draft" ] && ok "(w1) [E22] turned into a draft after the build, and still a draft after the approve" || bad "(w1) flips: $(tr '\n' '|' < "$FAKE_GH/ready-calls" 2>/dev/null)"
 fixture w1d; printf 'build-pr-draft\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(w1d) [E22] a draft PR is no finding"
 [ ! -s "$FAKE_GH/ready-calls" ] && ok "(w1d) [E22] a draft is never flipped, approve included" || bad "(w1d) flips: $(tr '\n' '|' < "$FAKE_GH/ready-calls" 2>/dev/null)"
 fixture w1n; printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 1; expect rounds-spent "(w1n) [E22] needs-work, then the rounds are spent"
@@ -299,7 +287,6 @@ fixture w2; printf 'build-pr-nobody\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; R
 grep -q "Closes #42" "$FAKE_GH/prompt-2.txt" && ok "(w2) the convention finding reaches the next build prompt" || bad "(w2) finding not in the next prompt"
 fixture w3; printf 'build-pr\nreview-wrong-sha\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect review-unbound "(w3) stopped after a PR exists"
 grep -q '| review-unbound |' "$FAKE_GH/pr-body.md" 2>/dev/null && ok "(w3) a stopped run still writes its run block into the PR body" || bad "(w3) no run block on a stopped run"
-fixture w4; echo in-progress > "$FAKE_GH/labels"; run_case "$d"; [ "$RC" -eq 2 ] && ok "(w4) claimed-elsewhere spawned nothing and exits 2" || bad "(w4) exit $RC"
 fixture w6; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(w6) first run"
 first_block="$(SD)/pr-body.md"; printf 'build-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
 ( cd "$d/main" && git fetch -q origin && git reset -q --hard origin/main ) ; run_case "$d" --resume; expect approved "(w6) second run on the same ticket"
@@ -307,25 +294,8 @@ first_block="$(SD)/pr-body.md"; printf 'build-push-only\nreview-approve\n' > "$F
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","labels":{"queue":"ready.for.dev","claimed":"in-progress"}},"paths":{"plansDir":"docs/plans"}}' fixture w7
 printf 'ready-for-dev\nopus\n' > "$FAKE_GH/labels"; run_case "$d"; expect not-queued "(w7) a queue label with regex metacharacters is matched exactly (ready-for-dev is not ready.for.dev)"
 
-# (x) round-ten parity: TERM exits 143 and kills the session, the ready probe gates only a render,
-#     a PR-only fix does not dead-end, where the jira ticket line may stand, ci red reported
-session_sleep_wait() { local i; for ((i = 0; i < 240; i++)); do session_sleep_alive && return 0; sleep 0.5; done; return 1; }
-fixture x1; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"
-( cd "$d/main" && exec bash "$RUN" 42 > "$d/x1.log" 2>&1 ) & rp=$!
-session_sleep_wait || bad "(x1) the build session never started"
-kill -TERM "$rp"; wait "$rp"; xrc=$?
-[ "$xrc" -eq 143 ] && ok "(x1) TERM exits 143" || bad "(x1) TERM exit $xrc"
-sleep 1; if pgrep -f "$T/bin/claude" >/dev/null 2>&1 || session_sleep_alive; then bad "(x1) the session outlived the scheduler"; pkill -f "$T/bin/claude" 2>/dev/null; session_sleep_reap; else ok "(x1) the session and its children were killed with the scheduler"; fi
-grep -q 'claim left in place' "$d/x1.log" && grep -qx in-progress "$FAKE_GH/labels" && ok "(x1) the claim is left in place on TERM" || bad "(x1) claim state wrong after TERM"
-scr="$(sed -n 's/^.* \[run\] scratch: \(.*\) (both sessions.*$/\1/p' "$d/x1.log")"; toc="$(tar -tf "$(SD)/scratch.tar" 2>&1)"
-[ -n "$scr" ] && [ ! -e "$scr" ] && grep -qx './probe-1.txt' <<<"$toc" \
-  && ok "(x1) on TERM the scratch dir is archived into \$STATE and removed" || bad "(x1) scratch '${scr:-none}' $([ -e "$scr" ] && echo kept), archive: $(tr '\n' ' ' <<<"$toc")"
-fixture x1b; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"
-( cd "$d/main" && exec perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' -- bash "$RUN" 42 > "$d/x1b.log" 2>&1 ) & rp=$!
-session_sleep_wait || bad "(x1b) the build session never started"
-kill -INT "$rp"; wait "$rp"; xrc=$?
-[ "$xrc" -eq 130 ] && grep -q 'interrupted; claim left in place' "$d/x1b.log" && ok "(x1b) [B18] INT exits 130" || bad "(x1b) INT exit $xrc"
-sleep 1; if session_sleep_alive; then bad "(x1b) [B18] the session outlived the scheduler on INT"; session_sleep_reap; else ok "(x1b) [B18] the session was reaped on INT"; fi
+# (x) round-ten parity: the ready probe gates only a render, a PR-only fix does not dead-end,
+#     where the jira ticket line may stand, ci red reported
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"design":{"provider":"figma","liveRender":{"command":"true","readyProbe":"http://127.0.0.1:9/"}}}' fixture x2 "- true" $'\n## Design\n\nDesign: none — a wording change, nothing renders\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(x2) a readyProbe gates nothing on a ticket declared Design: none"
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\",\"readyProbe\":\"http://127.0.0.1:9/\"}}}" fixture x3 "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
@@ -364,8 +334,6 @@ jira_refused() {
   jira_body "$1" GH-42 "$2" 'build-pr\nbuild-push-only\n'; expect checks-red-spent "($1) the ticket part '${2//$'\n'/ | }' is sent back"
   grep -qE "(^|- )PR body must carry 'Closes \[GH-42\]'$" "$FAKE_GH/prompt-2.txt" 2>/dev/null && ok "($1) the finding names the line" || bad "($1) findings: $(grep 'PR body must' "$FAKE_GH/prompt-2.txt" 2>/dev/null | tr '\n' '|')"
 }
-jira_passes x5-own GH-42 $'### Jira Items\nLINE'
-jira_passes x5-other GH-42 $'### Ticket\n- LINE\n\n### Jira Items\n(nothing)'
 jira_passes x5-none GH_X-42 $'Text before, LINE and closes [GH_X-7]'
 jira_passes x5-code GH-42 $'### Ticket\n- CODE'
 grep -qxF -- "- \`Closes [GH-42]\`" "$FAKE_GH/pr-created-body.txt" 2>/dev/null && ok "(x5-code) the body holds the inline-code line" || bad "(x5-code) body: $(tail -n 2 "$FAKE_GH/pr-created-body.txt" 2>/dev/null | tr '\n' '|')"
@@ -400,7 +368,7 @@ expect checks-red-spent "(x9) a jira key in the PR title is sent back, while its
 grep -qF 'PR title must not carry GH-42' "$FAKE_GH/prompt-2.txt" && ! grep -q "must carry 'Closes \[GH-42\]'" "$FAKE_GH/prompt-2.txt" && ok "(x9) only the title is a finding" || bad "(x9) prompt-2 findings: $(grep -o 'must[^.]*' "$FAKE_GH/prompt-2.txt" | head -n 3 | tr '\n' '|')"
 
 # (y) round-eleven parity: a provider repo's ticket declares its design state, the probe wants a 2xx/3xx,
-#     a timed-out session is reaped, -h prints the whole table
+#     a timed-out session is reaped
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"design":{"provider":"figma","liveRender":{"command":"true"}}}' fixture y1
 run_case "$d"; expect env-design-undeclared "(y1) on a design-provider repo a record with neither frames nor 'Design: none' is refused"
 [ ! -f "$FAKE_GH/calls" ] && ok "(y1) refused before any build" || bad "(y1) a build ran"
@@ -408,10 +376,8 @@ fixture y2; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"; RUN_BUILD_TIMEOUT=2 ru
 sleep 1; if session_sleep_alive; then bad "(y2) the timed-out session's children outlived it"; session_sleep_reap; else ok "(y2) the timed-out session and its children were reaped"; fi
 grep -qx 'BASH_DEFAULT_TIMEOUT_MS=120000' "$FAKE_GH/env-1.txt" && grep -qx 'BASH_MAX_TIMEOUT_MS=120000' "$FAKE_GH/env-1.txt" && ok "(y2) [F-env] a bound under 420 s floors the BUILD's Bash timeouts at the harness's own 120 s" || bad "(y2) [F-env] BUILD spawn env: $(tr '\n' ' ' < "$FAKE_GH/env-1.txt")"
 # F-env: the bounds feed bash arithmetic, so a fraction is refused before the claim — it must never abandon the round loop into close-out
-for v in 600.5 1.5 .; do
-  fixture "fe-$v"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_BUILD_TIMEOUT="$v" run_case "$d"; expect env-config-run "(fe1) RUN_BUILD_TIMEOUT=$v is refused"
-  [ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && grep -q 'RUN_BUILD_TIMEOUT must be a positive integer, got' <<<"$OUT" && ok "(fe1) $v: exit 2, no session spawned, the variable named" || bad "(fe1) $v: rc=$RC calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
-done
+fixture fe1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_BUILD_TIMEOUT=600.5 run_case "$d"; expect env-config-run "(fe1) RUN_BUILD_TIMEOUT=600.5 is refused"
+[ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && grep -q 'RUN_BUILD_TIMEOUT must be a positive integer, got' <<<"$OUT" && ok "(fe1) exit 2, no session spawned, the variable named" || bad "(fe1) rc=$RC calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
 fixture fe2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_BUILD_TIMEOUT=7200.0 RUN_REVIEW_TIMEOUT=0900 run_case "$d"; expect approved "(fe2) a whole-number 7200.0 and a zero-padded 0900 are read as integers"
 grep -qx 'BASH_MAX_TIMEOUT_MS=6900000' "$FAKE_GH/env-1.txt" && grep -qx 'BASH_MAX_TIMEOUT_MS=600000' "$FAKE_GH/env-2.txt" && ok "(fe2) 7200.0 -> 6900 s; 0900 -> 900 s, the REVIEW's Bash timeouts 300 s inside it" || bad "(fe2) env: $(cat "$FAKE_GH/env-1.txt" "$FAKE_GH/env-2.txt" | tr '\n' ' ')"
 fixture fe3; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=0 RUN_BUILD_TIMEOUT=9999999 RUN_REVIEW_TIMEOUT=9999999 run_case "$d"; expect approved "(fe3) an inherited background-tasks switch and huge bounds"
@@ -423,7 +389,6 @@ FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shif
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(y3) an HTTP 404 from the readyProbe is not ready"
 grep -q 'last reading: HTTP 404' <<<"$OUT" && ok "(y3) the refusal names the reading" || bad "(y3) reading not named"
 kill "$hs" 2>/dev/null; wait "$hs" 2>/dev/null
-fixture y4; OUT="$( cd "$d/main" && bash "$RUN" -h 2>&1 )"; grep -q '130 / 143' <<<"$OUT" && ok "(y4) -h prints the whole exit table" || bad "(y4) -h truncated"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

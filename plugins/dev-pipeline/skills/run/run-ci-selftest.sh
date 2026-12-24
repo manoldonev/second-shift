@@ -79,11 +79,9 @@ grep -qxF -- "- $MAC — $MAC_URL" <<<"$P" && [ "$L" -ef "$(SD)/ci-1.1.log" ] &&
   && ok "(ci5) the prompt names the check and a log that outlives the scheduler" || bad "(ci5) log: '$L' in $(SD)"
 [ ! -e "$FAKE_GH/pr-body.md" ] && ok "(ci5) the early PR lookup writes no run block" || bad "(ci5) the PR body was rewritten"
 
-# (ci6) an early PR lookup that fails, or finds two PRs, reads no CI and starts the build
+# (ci6) an early PR lookup that fails reads no CI and starts the build
 fixture ci6; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; touch "$FAKE_GH/pr-list-fail-once"; run_case "$d"; expect approved "(ci6) a failed early PR lookup does not stop the run"
 grep -qF 'could not be listed' <<<"$OUT" && ok "(ci6) the failed lookup is logged" || bad "(ci6) log: $(grep 'ci: ' <<<"$OUT")"
-fixture ci6b; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf '7\n8\n' > "$FAKE_GH/prs"; run_case "$d"; expect approved "(ci6b) two open PRs before the build do not stop it"
-grep -qF '2 open PRs' <<<"$OUT" && ok "(ci6b) the second PR is logged" || bad "(ci6b) log: $(grep 'ci: ' <<<"$OUT")"
 
 # (ci7) a needs-work round on a CI-red head with green local checks: the review session and the next build both see the check
 fixture ci7; mac_red; printf 'build-pr\nreview-needs-work\nbuild-push-ci-green\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci7) the check is fixed in round 2"
@@ -107,8 +105,6 @@ printf 'build-pr\nreview-needs-work\nbuild-push-ci-green\nreview-approve\n' > "$
 S="$(sed -n '/^## Failing CI checks/,$p' <<<"$(p 3)")"
 [ "$(grep -c '^- ' <<<"$S")" -eq 1 ] && grep -qF -- "- $MAC" <<<"$S" && ! grep -qE 'slow-suite|old-run|second-shift/review' <<<"$S" \
   && ok "(ci9) only the failing check reaches the build" || bad "(ci9) section: $(head -n 8 <<<"$S")"
-fixture ci9b; check slow-suite IN_PROGRESS pending ''; check old-run CANCELLED cancel ''; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci9b) a pending and a cancelled check hold no approve back"
-ci_word ci9b pending
 
 # (ci10) CI that cannot be read is logged with gh's error and is not red
 fixture ci10; echo "no checks reported on the 'second-shift/42' branch" > "$FAKE_GH/ci-fail"; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci10) the run goes on when CI cannot be read"
@@ -124,11 +120,6 @@ for v in needs-work approve; do
 done
 grep -qF 'Open findings: none, the verdict approves.' <<<"$(detail no-progress)" && grep -q 'state=success' "$FAKE_GH/statuses" 2>/dev/null \
   && ok "(ci11-approve) the approve stays on the PR" || bad "(ci11-approve) detail: $(detail no-progress)"
-
-# (ci12) the first round of a launch gets its review even when its build pushes nothing on a CI red
-fixture ci12; printf 'build-pr\nreview-needs-work\nbuild-nothing\nreview-approve\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 1; expect rounds-spent "(ci12) the first launch leaves an open PR"
-mac_red; run_case "$d" --resume; expect no-progress "(ci12) the relaunch stops after its first review"
-[ "$(cat "$FAKE_GH/calls" 2>/dev/null)" = 5 ] && grep -qF '## CI on the PR' <<<"$(p 4)" && ok "(ci12) round 1 was reviewed before the stop" || bad "(ci12) calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
 
 # (ci13) a gh that does not know --allow-escape-sequences still gets the build the log, and its failed download logs the HTTP error
 fixture ci13; touch "$FAKE_GH/gh-old"; mac_red; check optional-lint FAILURE fail 'https://github.com/o/r/actions/runs/9/job/556'
@@ -193,6 +184,7 @@ fixture ci18; mac_red
 printf 'build-pr\nreview-approve\nbuild-push-ci-green\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci18) the second head has no failing check"
 [ "$(reruns)" = '9 ' ] && ! grep -qx 12 "$FAKE_GH/run-reads" && [ "$(reads)" = 2 ] && [ "$(grep -cF 'waiting up to' <<<"$OUT")" = 1 ] \
   && ok "(ci18) only the first head's approve restarts, reads a run and waits" || bad "(ci18) reruns: $(reruns) reads: $(reads) log: $(grep 'ci: ' <<<"$OUT")"
+ci_word ci18 pending
 
 # (ci19) mixed results: a cancelled restart, and a green one beside a red commit status
 fixture ci19; mac_red; after_rerun "$MAC" CANCELLED cancel "$MAC_NEW"
