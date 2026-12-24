@@ -20,6 +20,21 @@ needs_typecheck() {
   grep -qvE '^\.claude/.*\.(mjs|cjs)$' <<<"$relevant"
 }
 
+# java_changed: newline-delimited changed paths on stdin; 0 when one is a JVM source or build file.
+java_changed() {
+  grep -qE '(\.(java|kt|kts|groovy|gradle|versions\.toml)$|(^|/)(pom\.xml|gradle\.properties)$)'
+}
+
+# LOCKSTEP-BEGIN jvm-call-pattern
+JVM_CALL_RE="(^|[[:space:]/\"'\`(;&|])(mvnw?|gradlew?)([[:space:]\"'\`);&|]|\$)"
+# LOCKSTEP-END jvm-call-pattern
+calls_jvm() { grep -qE "$JVM_CALL_RE" <<<"$1"; }
+# What gradlew, mvn, mvnw and macOS's /usr/bin/java print when they find no Java. A launcher
+# can find a Java that this hook's own environment does not show, so only its output tells.
+JAVA_MISSING_RE='JAVA_HOME (environment variable )?is (not defined correctly|set to an invalid directory|not set and no )|nor is JAVA_HOME set|Unable to locate a Java Runtime'
+# What Gradle and Maven print when they ran and the build failed.
+JVM_BUILD_FAILED_RE='^(FAILURE: Build |BUILD FAILED|\[ERROR\])'
+
 # When sourced (e.g. by pre-commit-typecheck-selftest.sh) expose needs_typecheck and
 # stop before the gate body — which reads the hook event JSON from /dev/stdin and
 # would otherwise block. Executed directly, BASH_SOURCE[0] == $0 and this is skipped.
@@ -87,7 +102,9 @@ if CHANGED=$(
   git -C "$ROOT" --no-optional-locks status --porcelain -z --untracked-files=all --no-renames \
     | LC_ALL=C tr '\n\0' ' \n' | LC_ALL=C cut -b4-
 ); then
-  needs_typecheck <<<"$CHANGED" || skip no-relevant-change
+  needs_typecheck <<<"$CHANGED" \
+    || { calls_jvm "$TYPECHECK_CMD" && java_changed <<<"$CHANGED"; } \
+    || skip no-relevant-change
 fi
 
 # Run in $ROOT: a tracked package.json declares dependencies and no install is there.
@@ -107,13 +124,22 @@ dependencies_missing() {
 
 cd "$ROOT" || skip root-missing
 # Claude Code reads the hook's JSON only when stdout holds the object and nothing else.
-bash -c "$TYPECHECK_CMD" >&2
+OUT=$(bash -c "$TYPECHECK_CMD" 2>&1)
 RC=$?
+printf '%s\n' "$OUT" >&2
 [ "$RC" -ne 0 ] || skip passed
 
 # npx and yarn 4 exit 1 for a missing tool, as for a type error, so the exit code alone
-# does not tell the two apart.
-if [ "$RC" -eq 126 ] || [ "$RC" -eq 127 ] || dependencies_missing; then
+# does not tell the two apart. The Maven and Gradle wrappers exit 1 for a missing Java.
+could_not_run() {
+  if [ "$RC" -eq 126 ] || [ "$RC" -eq 127 ]; then return 0; fi
+  if calls_jvm "$TYPECHECK_CMD"; then
+    ! grep -qE "$JVM_BUILD_FAILED_RE" <<<"$OUT" || return 1
+    ! grep -qE "$JAVA_MISSING_RE" <<<"$OUT" || return 0
+  fi
+  dependencies_missing
+}
+if could_not_run; then
   jq -n --arg cmd "$TYPECHECK_CMD" --arg dir "$ROOT" '{
     systemMessage: "The type-check did not run: `\($cmd)` in \($dir). The tool or the dependencies are not installed there. This commit is not type-checked."
   }'

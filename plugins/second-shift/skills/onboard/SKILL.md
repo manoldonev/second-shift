@@ -126,12 +126,13 @@ Build the draft config from detection — the configVersion 3 shape, and only th
   `"writes": false` in the draft (the documented JIRA default) — reviewable on the screen.
   Say what it does on the screen: the pipeline never comments on or transitions the ticket,
   and `/dev-pipeline:run` starts its sessions without Atlassian write tools.
-- `commands.<key>`, where `<key>` is this checkout's directory name —
-  `basename "$(git rev-parse --show-toplevel)"`, or in a linked worktree the MAIN checkout's
-  directory name (`git rev-parse --git-common-dir`, one level up). That is the key
-  `/dev-pipeline:run` reads when there is more than one; a sole key is read whatever it is
-  called, so a RE-onboard whose existing config has exactly one `commands` key keeps that key
-  rather than renaming it. A repo with two independently-verified surfaces (e.g. an
+- `commands.<key>`, where `<key>` is the repo's name on the remote: the last part of the `origin`
+  URL (detection's `git.originUrl`), after the last `/` or `:`, without `.git`. It is the same in
+  every clone, whatever the clone's folder is called. With no `origin`, use the MAIN checkout's
+  directory name (`git rev-parse --git-common-dir`, one level up). A sole key is read whatever it is
+  called. A config with several entries is different: `/dev-pipeline:run` reads the one whose key
+  equals the main checkout's directory name, so that entry needs the directory name. A RE-onboard
+  keeps the keys it finds. A repo with two independently-verified surfaces (e.g. an
   npm-workspaces repo with `apps/api` + `apps/web`) is still ONE entry: root fan-out scripts
   (`yarn workspaces foreach ...`) in `lint`/`test`, or, if the surfaces need distinct verify
   commands, `lanes` (setup steps; each may carry a `cwd` under the worktree) and `extraLanes`
@@ -193,9 +194,9 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      upgrade PR, and keeping the pin is the second option, never the default.
   1. tracker (only if ambiguous — show evidence per option)
   2. branch prefix, two-part. **(a)** the team's `tracker.branchPrefix`, committed (recommended:
-     `claude/<repo-basename>-` for github; a team prefix for jira too, since the config is
-     shared). **(b)** the operator's OWN prefix for their runs — ALWAYS ask, even when (a) was
-     settled by detection: propose `<login>/` (from `gh api user --jq .login`, else the local part
+     `claude/<repo>-` for github, with the repo name of `commands.<key>` above; a team prefix for
+     jira too, since the config is shared; a RE-onboard keeps the prefix it finds). **(b)** the
+     operator's OWN prefix for their runs — ALWAYS ask, even when (a) was settled by detection: propose `<login>/` (from `gh api user --jq .login`, else the local part
      of `git config user.email`) as the recommended option, with "keep the team's prefix" as the
      other. It is written to the gitignored `.claude/second-shift.config.local.json`, never to the
      committed config (docs/config-schema.md#per-engineer-override).
@@ -283,8 +284,8 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      workflow — on issue close, release the pipeline's claimed and queue labels, which nothing
      else does?" Recommended: yes for a repo that runs GitHub Actions. **What it buys: a closed
      issue releases its labels without anyone remembering to** (docs/team-rollout.md). Say that
-     it **writes**, holding `issues: write` to remove two labels from one closing issue, and needs
-     the repo's Actions workflow permissions set to read-and-write. On no / a non-Actions repo /
+     it **writes**, holding `issues: write` to remove two labels from one closing issue. Its own
+     `permissions:` block grants that, so no repo setting has to change. On no / a non-Actions repo /
      a non-github tracker, emit nothing (absent = off). There is no other consumer CI workflow
      to offer: the lane's verdict is a PR comment, not a committed record a CI job could check.
 Then present the **complete draft as one accept-or-edit screen**: a JSONC block where every
@@ -372,10 +373,13 @@ Write the accepted config as PURE JSON (comments stripped) with a `$schema` firs
     "$schema": "https://raw.githubusercontent.com/manoldonev/second-shift/<ref>/schema/second-shift.config.schema.json"
 (<ref> = the pinned ref from Step 2, or the followed ref in following mode, `main` when that entry has none — live editor validation forever, at the right version.)
 
-Then the per-engineer file, from Step 3 item 2(b):
-1. Add `.claude/second-shift.config.local.json` to `.gitignore` when `git check-ignore` says it
-   is not ignored yet (it is committed with the onboarding PR, so every teammate's copy stays out
-   of git).
+Then `.gitignore` and the per-engineer file, from Step 3 item 2(b):
+1. Add each of these two lines to `.gitignore` when `git check-ignore` says that its path is not
+   ignored yet. Only append, never change a line that is there. `.gitignore` is committed with the
+   onboarding PR, so both stay out of git for every teammate.
+   - `.claude/second-shift.config.local.json`, each engineer's own prefix.
+   - `.claude/pipeline-state/`, the working files of intake and the run. Ask with the trailing
+     slash: `git check-ignore -q .claude/pipeline-state/`.
 2. When the operator chose their own prefix, write `.claude/second-shift.config.local.json` as
    `{ "tracker": { "branchPrefix": "<their prefix>" } }`. When they kept the team's,
    write `{}`, which silences the session-start reminder. The file may hold nothing but the
@@ -464,17 +468,27 @@ a name substituted at install would only be a rendered copy that drifts. Tell th
 `issues: write` and removes those two run-state labels from one closing issue (never `blockers`,
 which holds permanent classifications like `epic`), and that nothing else releases them: the
 labels go stale when the item CLOSES, and no lane session is guaranteed to be running at that
-moment — a hand-closed item never had one. Also say that a `permissions:` block only narrows the
-repo maximum — a repo whose Actions workflow permissions are read-only must switch to
-read-and-write, or the removal 403s (visibly, as a red run).
+moment — a hand-closed item never had one. Also say that the workflow's `permissions:` block gives
+its token exactly the access that it names, also when the repo's default workflow permission is
+read-only, so no repo setting has to change.
 
-Then format what this run wrote. A repo whose CI runs a format check fails the onboarding PR on
-files onboard wrote unformatted. Run the formatter behind the `format` command, in write mode, on
-the files this run wrote or changed, and on nothing else: for a `prettier --check` script,
-`<package manager> prettier --write <files>`. Never run a write-mode script over the whole repo.
-Then run the `format` command, and report a red result in the final message. With no `format`
-command, or one whose tool takes no file list, write nothing and say in the final message which
-files to format before committing.
+Then check the format of what this run wrote. A repo whose CI runs a format check fails the
+onboarding PR on files onboard wrote unformatted.
+1. Run the `format` command. When it passes, format nothing: it may not read these files at all.
+2. When it names files that this run wrote or changed, run its formatter in write mode on those
+   files and on nothing else. Never run a write-mode script over the whole repo. For prettier, the
+   command follows the lockfile beside the `package.json` that installs prettier:
+   - `package-lock.json`, or no lockfile: `npx --no-install prettier --write <files>`
+   - `yarn.lock`: `yarn prettier --write <files>`
+   - `pnpm-lock.yaml`: `pnpm exec prettier --write <files>`
+
+   When prettier is installed only in a subdirectory, run the same command there, with absolute
+   file paths: `(cd <dir> && npx --no-install prettier --write <absolute paths>)`.
+3. After a write, run the `format` command again. Report a result that is still red in the final
+   message.
+
+With no `format` command, or a red one whose tool takes no file list, write nothing and say in the
+final message which files to format before committing.
 
 A RE-onboard whose repo still carries `.github/workflows/second-shift-ci.yml`,
 `.claude/tools/second-shift-ci-check.sh` or `second-shift-delta-guard.*` flags them on the
@@ -567,13 +581,14 @@ review screen for deletion: they read a verdict record the lane no longer writes
    `.claude/second-shift.lock.json`, `.claude/tools/second-shift-doctor.sh`, and
    `.claude/SECOND-SHIFT.md` in one PR — **plus**, when the unclaim workflow was accepted at
    Step 3 item 7, `.github/workflows/second-shift-unclaim.yml` +
-   `.claude/tools/second-shift-unclaim.sh` in the same PR, and the `.gitignore` line Step 4 added.
+   `.claude/tools/second-shift-unclaim.sh` in the same PR, and the `.gitignore` lines Step 4
+   added (`.claude/second-shift.config.local.json` and `.claude/pipeline-state/`).
    Never commit `.claude/second-shift.config.local.json` itself: it is the operator's own. Tell
    them teammates get a session-start reminder to create theirs.
 7. **Sibling candidates → offer the sibling's own onboard.** When detection reported
    `topology.siblingCandidates`, print: "The sibling repo needs its own onboard for
    `/dev-pipeline:run`: `cd <sibling path>`, then run `/second-shift:onboard` there. Each checkout
-   carries its own config, keyed by its own directory name, and a ticket runs from the checkout
+   carries its own config, keyed by its own repo's name, and a ticket runs from the checkout
    of the repo it belongs to — the lane routes by the directory it is launched in." Offer to `cd`
    and re-invoke onboard on the sibling now if the session can reach that path; otherwise leave
    it as the next step.

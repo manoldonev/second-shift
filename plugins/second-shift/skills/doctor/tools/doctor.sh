@@ -666,6 +666,33 @@ else
     warn "config: design.liveRender.storageState: the file $ss_path is missing on this machine — the review's headless browser runs without a stored login until it exists. Fix: let the render harness write its storage-state file there"
   fi
 
+  # --- 7.3 Java for the commands that call Maven or Gradle ---------------------------
+  # LOCKSTEP-BEGIN jvm-call-pattern
+  JVM_CALL_RE="(^|[[:space:]/\"'\`(;&|])(mvnw?|gradlew?)([[:space:]\"'\`);&|]|\$)"
+  # LOCKSTEP-END jvm-call-pattern
+  # The wrappers look for Java in the same two places. A `java` that is only present proves
+  # nothing: macOS ships one that prints an error.
+  java_runs() {
+    if [[ -n "${JAVA_HOME:-}" ]]; then "$JAVA_HOME/bin/java" -version; else java -version; fi >/dev/null 2>&1
+  }
+  jvm_cmd="$(java_runs || jq -r --arg re "$JVM_CALL_RE" 'first(
+    ((.commands | objects | to_entries[]) as {$key, $value} | ($value | objects)
+      | (("lint", "typecheck", "test", "format") as $k | [$k, .[$k]]),
+        (("lanes", "extraLanes") as $k | .[$k] | arrays | .[] | objects | .commands | arrays | .[] | [$k, .]),
+        (.testRunners | arrays | .[] | objects | ["testRunners", .command])
+      | .[0] |= "commands.\($key).\(.)"),
+    (.design | objects | .liveRender | objects
+      | (("command", "smokeCommand") as $k | [$k, .[$k]]),
+        (.servers | arrays | .[] | objects | ["servers \"\(.name // "")\" start", .start])
+      | .[0] |= "design.liveRender.\(.)")
+    | select(.[1] | strings | test($re)))
+    | "\(.[0]) (\"\(.[1] | gsub("\n"; "\\n"))\")"' "$CONF" 2>/dev/null)"
+  if [[ -n "$jvm_cmd" ]]; then
+    java_why="there is no JAVA_HOME, and \`java -version\` fails"
+    [[ -z "${JAVA_HOME:-}" ]] || java_why="JAVA_HOME is $JAVA_HOME, and $JAVA_HOME/bin/java -version fails"
+    warn "config: $jvm_cmd calls Maven or Gradle, and no Java runtime was found: $java_why — the command fails on this machine without Java. Fix: install a JDK, or set JAVA_HOME to one. Ignore this when the command finds its own Java, for example by an inline JAVA_HOME, a launcher or a ~/.mavenrc"
+  fi
+
   DP_PATH="$(jq -r --arg id "dev-pipeline@$MKT" --arg root "$ROOT" \
     "$RESOLVE_RECORD | .installPath // empty" <<< "$PLUGLIST")"
   LINT="$DP_PATH/tools/config-lint.sh"

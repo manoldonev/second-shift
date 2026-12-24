@@ -297,6 +297,96 @@ told "nested package, dependencies not installed" "$REPO"
 mkdir "$REPO/packages/web/node_modules"
 run_hook "nested package, dependencies installed" "$REPO"
 
+echo "[self-test] Java changes"
+# java-none has the output and exit code of macOS's /usr/bin/java on a machine with no JDK.
+mkdir -p "$TMP/java-none" "$TMP/jdk/bin"
+printf '#!/bin/sh\necho "Unable to locate a Java Runtime." >&2\nexit 1\n' > "$TMP/java-none/java"
+printf '#!/bin/sh\necho "openjdk version \\"21.0.2\\"" >&2\n' > "$TMP/jdk/bin/java"
+chmod +x "$TMP/java-none/java" "$TMP/jdk/bin/java"
+# The wrappers look for Java as the real ones do, and then fail on a compile error. The texts are
+# those of the real scripts: https://docs.gradle.org/current/userguide/troubleshooting.html and
+# https://apache.googlesource.com/pinot/+/HEAD/mvnw
+wrapper() { # $1 path, $2 message for a bad JAVA_HOME, $3 output of a failed build
+  cat > "$1" <<EOF
+#!/bin/sh
+java=java
+if [ -n "\$JAVA_HOME" ]; then
+  java="\$JAVA_HOME/bin/java"
+  [ -x "\$java" ] || { echo "$2" >&2; exit 1; }
+fi
+"\$java" -version || exit 1
+echo "$3"
+exit 1
+EOF
+  chmod +x "$1"
+}
+# java_repo <name> <changed path>
+java_repo() {
+  new_repo "$1"
+  mkdir -p "$REPO/server" "$REPO/$(dirname "$2")"
+  wrapper "$REPO/gradlew" "ERROR: JAVA_HOME is set to an invalid directory: \$JAVA_HOME" \
+    "FAILURE: Build failed with an exception."
+  wrapper "$REPO/server/mvnw" "The JAVA_HOME environment variable is not defined correctly, so mvnw cannot run." \
+    "[ERROR] COMPILATION ERROR :"
+  git -C "$REPO" add -A; git -C "$REPO" -c user.email=t@t -c user.name=t commit -q -m wrappers
+  echo change > "$REPO/$2"
+}
+# with_java <java dir on the PATH> <JAVA_HOME> <command...>
+with_java() { local dir="$1" home="$2"; shift 2; JAVA_HOME="$home" PATH="$dir:$PATH" "$@"; }
+
+TYPECHECK='./gradlew compileJava'
+n=0
+for f in api/src/A.java A.kt settings.gradle.kts api/build.gradle.kts api/A.groovy build.gradle pom.xml api/pom.xml \
+  gradle.properties api/gradle.properties gradle/libs.versions.toml; do
+  n=$((n + 1)); java_repo "java-$n" "$f"
+  with_java "$TMP/jdk/bin" "" run_hook "./gradlew, changed $f" "$REPO"
+done
+java_repo java-other docs/pom.xml.md
+echo change > "$REPO/config.toml"
+with_java "$TMP/jdk/bin" "" tree_allowed "./gradlew, no Java file changed" "$REPO" no-relevant-change
+TYPECHECK='server/mvnw -f server/pom.xml test-compile'
+java_repo java-mvnw server/A.java
+with_java "$TMP/jdk/bin" "" run_hook "server/mvnw, changed .java" "$REPO"
+n=0
+for TYPECHECK in 'tsc --noEmit' 'make typecheck' 'sh scripts/gradlew-check.sh'; do
+  n=$((n + 1)); java_repo "java-not-called-$n" A.java
+  with_java "$TMP/jdk/bin" "" tree_allowed "$TYPECHECK, changed .java" "$REPO" no-relevant-change
+done
+
+TYPECHECK='./gradlew compileJava'
+java_repo java-missing A.java
+with_java "$TMP/java-none" "" told "./gradlew fails with no Java" "$REPO"
+with_java "$TMP/jdk/bin" "$TMP/no-jdk" told "./gradlew fails with a JAVA_HOME that has no Java" "$REPO"
+with_java "$TMP/java-none" "$TMP/jdk" run_hook "./gradlew fails with a JAVA_HOME that has Java" "$REPO"
+TYPECHECK="JAVA_HOME='$TMP/jdk' ./gradlew compileJava"
+java_repo java-inline-home A.java
+with_java "$TMP/java-none" "" run_hook "a compile error, Java only through the command's own JAVA_HOME" "$REPO"
+TYPECHECK='(echo "a.ts: error TS2322"; exit 1) && ./gradlew compileJava'
+java_repo java-ts-error A.java
+with_java "$TMP/java-none" "" run_hook "no Java, but a type error stops the command before ./gradlew" "$REPO"
+TYPECHECK='server/mvnw test-compile'
+java_repo java-mvnw-missing A.java
+with_java "$TMP/java-none" "" told "server/mvnw fails with no Java" "$REPO"
+with_java "$TMP/jdk/bin" "$TMP/no-jdk" told "server/mvnw fails with a JAVA_HOME that has no Java" "$REPO"
+
+# uninstalled_frontend <name>: a tracked package.json whose dependencies are not installed.
+uninstalled_frontend() {
+  java_repo "$1" A.java
+  mkdir "$REPO/frontend"; printf '%s' "$DEPS" > "$REPO/frontend/package.json"; git -C "$REPO" add frontend
+}
+for TYPECHECK in './gradlew compileJava' 'server/mvnw test-compile'; do
+  n=$((n + 1)); uninstalled_frontend "java-no-install-$n"
+  with_java "$TMP/jdk/bin" "" run_hook "$TYPECHECK, a compile error, frontend not installed" "$REPO"
+  with_java "$TMP/java-none" "" told "$TYPECHECK, no Java, frontend not installed" "$REPO"
+done
+TYPECHECK='(echo cannot find the tool; exit 1) && ./gradlew compileJava'
+uninstalled_frontend java-no-install-mixed
+with_java "$TMP/jdk/bin" "" told "a frontend tool that is not installed stops the command before ./gradlew" "$REPO"
+TYPECHECK='exit 1'
+new_repo java-irrelevant
+echo '// more' >> "$REPO/a.ts"
+with_java "$TMP/java-none" "" run_hook "no Java, a failing type-check that calls no JVM build" "$REPO"
+
 echo "[self-test] PRE_COMMIT_TYPECHECK_LOG gets the reason and changes nothing else"
 # log_modes <desc> <reason> <rc> <stdout: silent|deny|told> <payload> [VAR=value...]
 log_modes() {
