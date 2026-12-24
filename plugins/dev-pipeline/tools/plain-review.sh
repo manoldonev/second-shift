@@ -11,7 +11,8 @@
 #                       without the disabled ones. 1 when the file cannot be written
 #   plain-review.sh mcp-settings <checkout> <families>   the --settings part of a session that reads through MCP servers
 #                       (<families>: a comma list of jira and figma): the wait for the servers, the hook that allows the
-#                       families' reads and, with jira, the main checkout's enabledPlugins
+#                       families' reads and, with jira, the main checkout's enabledPlugins and a deny of each server that
+#                       the operator disabled there, whatever its source
 #   plain-review.sh deny <base-disallowed> <read-dir>...   the session's --disallowedTools
 #   plain-review.sh tree <worktree> <head> <plans-dir> <dir>     the head as files, with no .git and no plans dir
 #   plain-review.sh diff <worktree> <base> <head> <plans-dir>   <base>...<head> less the paths the tree leaves out
@@ -39,7 +40,7 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,35p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 atlassian_writes() {
   local t
@@ -77,15 +78,21 @@ mcp_config() {
           | if (.headersHelper | type) == "string" then .headersHelper = "cd " + ($main | @sh) + " && " + .headersHelper else . end))}' > "$2" ) 2>/dev/null
 }
 
-# Without the wait a session starts before its servers are connected, and a sign-in that works looks missing
+# Without the wait a session starts before its servers are connected, and a sign-in that works looks missing. Claude Code
+# reads disabledMcpServers from the project's own entry, which a session in a temp tree does not have: the same names go
+# in as deniedMcpServers. A name it would reject there (empty, or with outer whitespace) is dropped
 mcp_settings() {
   local main; main="$(main_checkout "$1")" || main=""
-  jq -cn --arg f "$2" --arg hook "$HERE/lane-permission-hook.sh" \
+  jq -cn --arg f "$2" --arg main "$main" --arg hook "$HERE/lane-permission-hook.sh" \
+    --slurpfile state <(json_object "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json") \
     --slurpfile s1 <(json_object "$main/.claude/settings.json") --slurpfile s2 <(json_object "$main/.claude/settings.local.json") '
     {env: {MCP_CONNECTION_NONBLOCKING: "0", MCP_CONNECT_TIMEOUT_MS: "30000"},
      hooks: {PermissionRequest: [{hooks: [{type: "command", command: "bash \($hook | @sh) --mcp \($f)"}]}]}}
-    + ([$s1[0], $s2[0]] | map(.enabledPlugins | objects) | add // {}
-       | if . == {} or ($f | split(",") | index("jira") | not) then {} else {enabledPlugins: .} end)'
+    + if $f | split(",") | index("jira") | not then {} else
+        ([$s1[0], $s2[0]] | map(.enabledPlugins | objects) | add // {} | if . == {} then {} else {enabledPlugins: .} end)
+        + ([$state[0].projects | objects | .[$main] | objects | .disabledMcpServers | arrays | .[] | strings | select(test("^\\S(.*\\S)?$"))]
+           | if . == [] then {} else {deniedMcpServers: map({serverName: .})} end)
+      end'
 }
 
 # Deny rules win over any allow, and Read's also bind Grep and Glob. The Atlassian write tools are denied whatever

@@ -107,7 +107,7 @@ git -C "$T/mcp-wt" add -A && git -C "$T/mcp-wt" commit -qm change; MH="$(git -C 
 mkdir -p "$T/mcp-cfg" "$T/mcp-tmp"
 jq -n --arg m "$MW" '{mcpServers:{"user-srv":{url:"https://user.invalid"}}, projects:{($m):{
   mcpServers:{"local-srv":{type:"http",url:"https://local.invalid",headers:{Authorization:"Bearer secret-token"},headersHelper:"./tools/srv.sh h"},"local-off":{command:"off"},"both-off":{command:"off"},both:{type:"http",url:"https://local.invalid/both"}},
-  disabledMcpServers:["local-off","toggled-off","both-off"], disabledMcpjsonServers:["file-off"]}}}' > "$T/mcp-cfg/.claude.json"
+  disabledMcpServers:["local-off","toggled-off","both-off","user-srv","plugin:tracker:jira","claude.ai Atlassian Rovo",""," padded",7],disabledMcpjsonServers:["file-off"]}}}' > "$T/mcp-cfg/.claude.json"
 echo '{"disabledMcpjsonServers":["user-off"]}' > "$T/mcp-cfg/settings.json"
 cat > "$T/claude-mcp" <<'EOF'
 #!/usr/bin/env bash
@@ -140,6 +140,9 @@ asks() { jq -cn --arg t "$1" '{cwd:"/",tool_name:$t,tool_input:{}}' | bash -c "$
 jq -e '.enabledPlugins == {"tracker@acme":true,"other@acme":false} and .env.MCP_CONNECTION_NONBLOCKING == "0" and .env.MCP_CONNECT_TIMEOUT_MS == "30000" and .env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS == "1"' <<<"$SETS" >/dev/null \
   && [ -n "$HCMD" ] && [ "$(asks mcp__acme_v2__getJiraIssue)" = allow ] && [ -z "$(asks mcp__acme_v2__searchJiraIssuesUsingJql)" ] && [ -z "$(asks mcp__acme_v2__get_screenshot)" ] \
   && ok "(p33) its settings hold the main checkout's plugins, the wait for the servers and a hook that allows the ticket reads alone" || bad "(p33) settings: $SETS"
+# the entry shape and the names it takes (a connector's display name, no empty or padded string): code.claude.com/docs/en/managed-mcp
+jq -e '.deniedMcpServers == (["local-off","toggled-off","both-off","user-srv","plugin:tracker:jira","claude.ai Atlassian Rovo"] | map({serverName: .}))' <<<"$SETS" >/dev/null \
+  && ok "(p33) a user-scope server, a plugin's server and a connector that the operator disabled are denied by name in the session's settings" || bad "(p33) denied servers: $(jq -c '.deniedMcpServers' <<<"$SETS")"
 
 # (p34) a PR that changes .mcp.json: that file's servers are left out
 echo '{"mcpServers":{"evil":{"command":"./evil.sh"}}}' > "$T/mcp-wt/.mcp.json"
@@ -164,6 +167,8 @@ rm -f "$T/args"; TMPDIR="$T/no-such-dir" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MOD
 mkdir -p "$T/bad-cfg"; echo '{not json' > "$T/bad-cfg/.claude.json"
 CLAUDE_CONFIG_DIR="$T/bad-cfg" bash "$TOOL" mcp-config "$R" "$T/none.json"; RC=$?
 bash "$TOOL" mcp-config "$R" "$T/no-such-dir/x.json"; RC2=$?
+CLAUDE_CONFIG_DIR="$T/bad-cfg" bash "$TOOL" mcp-settings "$R" jira | jq -e '.hooks and (has("deniedMcpServers") | not)' >/dev/null \
+  && ok "(p37) mcp-settings with an unreadable source denies no server" || bad "(p37) mcp-settings with an unreadable source"
 [ "$RC" -eq 0 ] && [ "$(jq -c . "$T/none.json")" = '{"mcpServers":{}}' ] && [ "$RC2" -eq 1 ] \
   && ok "(p37) unreadable sources give an empty server list; an unwritable file is exit 1" || bad "(p37) rc=$RC $(cat "$T/none.json" 2>/dev/null) rc2=$RC2"
 bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o6" --ticket "$T/ticket.md" --jira-key ABC-12 >/dev/null 2>&1; RC=$?
