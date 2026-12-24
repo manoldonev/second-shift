@@ -6,6 +6,7 @@ plugins/design-toolkit/agents/design-faithful-reviewer.md	1	data	a hex color in 
 plugins/design-toolkit/skills/design-faithful/SKILL.md	1	data	the row id a new ledger starts from
 plugins/design-toolkit/skills/figma-faithful/SKILL.md	1	data	the row id a new ledger starts from
 plugins/design-toolkit/skills/frame-compare/SKILL.md	1	data	the ordinal of a control in an example label
+plugins/design-toolkit/skills/frame-compare/page-facts-selftest.sh	12	data	fixture hex colors, and the ordinals of the controls that page-facts.js prints
 plugins/dev-pipeline/skills/run/herdr-adapter-selftest.sh	2	data	the PR number in a fixture log and the closes keyword of a fixture PR body
 plugins/dev-pipeline/skills/run/run-block-selftest.sh	2	data	fixture PR body and record row
 plugins/dev-pipeline/skills/run/run-cases-selftest.sh	7	data	the AC ids of its fixture record and plan, and the check-log lines a case asserts
