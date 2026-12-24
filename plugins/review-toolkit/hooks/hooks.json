@@ -1,5 +1,5 @@
 {
-  "description": "review-toolkit commit gates — keep review-lead's reviewer registry and the .mjs model-tier tables in lockstep with agent frontmatter + config overrides, before any git commit. Two-root aware. FAIL OPEN (allow the commit, no deny) in a standalone repo with no second-shift.config.json (reviewer-references). The model-tier tables ship in this plugin, so a missing one denies as a broken install; design-toolkit rows are skipped when design-toolkit is not installed.",
+  "description": "review-toolkit hooks. A tool guard limits scope-completeness-reviewer to its read tools and never blocks another caller. The commit gates keep review-lead's reviewer registry and the .mjs model-tier tables in lockstep with agent frontmatter + config overrides, before any git commit. Two-root aware. FAIL OPEN (allow the commit, no deny) in a standalone repo with no second-shift.config.json (reviewer-references). The model-tier tables ship in this plugin, so a missing one denies as a broken install; design-toolkit rows are skipped when design-toolkit is not installed.",
   "hooks": {
     "PreToolUse": [
       {
@@ -32,6 +32,16 @@
             "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/check-model-tiers.sh\"",
             "timeout": 15,
             "statusMessage": "Checking .mjs model-tier lockstep with agent frontmatter (git -c commit)..."
+          }
+        ]
+      },
+      {
+        "matcher": "^(?!(Read|Grep|Glob|Bash|WebFetch|ToolSearch|StructuredOutput|Edit|Write|NotebookEdit|Agent|Task|Skill)$)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/scope-reviewer-tool-guard.sh\"",
+            "timeout": 15
           }
         ]
       }

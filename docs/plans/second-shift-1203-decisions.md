@@ -34,6 +34,7 @@ Provenance legend: `user-delegated` = the operator gave the choice to the agent.
 | D-18 | Order | The build starts after #1202 is merged. Until then the new guard fails on `run.sh`, `plain-review.sh` and the two tracker READMEs, which name a server at `e33e9dbe`. | user-delegated | intent |
 | D-19 | What `permissionMode: bypassPermissions` in the reviewer's frontmatter does | Nothing. The Claude Code page on subagents says that the field is ignored for an agent that a plugin ships, and that the agent then takes the main session's mode. Tried with a stub plugin agent that has the line, in a session with normal permission checks. run: `claude -p --setting-sources project --plugin-dir plug --permission-prompts none <prompt>` → the agent's `touch` was denied because it needs an approval. So the agent is as free as its session: in `acceptEdits`, auto or bypass mode the session's rules stop little. This build does not change the line | codebase-derived | fact |
 | D-20 | What the reviewer gains without a list, and whether the guard stops it | It gains, among others, `CronCreate`, `RemoteTrigger`, `PushNotification`, `SendMessage`, `EnterWorktree`, `Monitor` and `WebSearch`. Tried with the prototype of the guard, in a stub plugin with the real agent name, in a session that allows the tools below. run: `claude -p --plugin-dir review-toolkit-stub --allowedTools 'CronList,Monitor,WebSearch,ListAgents,mcp__acme-tracker_v2__editJiraIssue' <prompt>` → the agent's `getJiraIssue` ran and its `editJiraIssue`, `CronList`, `ListAgents`, `WebSearch` and `Monitor` were denied; the main session's own `CronList` and `editJiraIssue` ran. The Claude Code page on permissions says that exit 2 stops a call before the permission rules are read | codebase-derived | fact |
+| D-21 | Whether the consent doc names the new hook | Yes. The hook list of review-toolkit in `plugins/second-shift/templates/consumer/SECOND-SHIFT.md` and in this repo's `.claude/SECOND-SHIFT.md` gets two sentences: what starts the hook, and what it limits. Added in build: the doc is the inventory of the hooks that run, and D-5 adds a hook that starts in every session with the plugin. | user-delegated | intent |
 
 Options weighed:
 
@@ -52,6 +53,7 @@ Options weighed:
 - D-16: (a) drive the command from `hooks.json` — also proves the wiring; (b) call only the script — a wrong path in `hooks.json` passes. The agent chose (a) because the wiring can break too.
 - D-17: (a) two builds — each fits one session and is easy to review; (b) one build that closes both — about 25 files and 14 criteria. The agent chose (a) because no function is shared.
 - D-18: (a) after #1202 — the guard is green on the first try; (b) before it, with exempt files — a second change to take them out. The agent chose (a) because it needs no exception.
+- D-21: (a) name the hook in the template and in this repo's copy; (b) leave both, and the doc says that the plugin has only two gates and the hooks of shakedown. The build chose (a) because a reader consents on the basis of this list.
 
 ## Open Regions
 
