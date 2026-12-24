@@ -29,6 +29,8 @@ const BLIND_OPENINGS = {
 const DAY = 864e5;
 const PLUGIN_RE = PLUGINS.join('|');
 const KEY_RE = '[A-Z][A-Z0-9_]+-\\d+';
+// run.sh takes a key in any case, and writes it in lower case in the branch.
+const ANY_KEY_RE = '[A-Za-z][A-Za-z0-9_]+-\\d+';
 
 function fail(code, message) { process.stderr.write(`sweep: ${message}\n`); process.exit(code); }
 
@@ -44,10 +46,17 @@ review root run sandbox scripts sdk server service services shakedown shared sho
 sweep swift template templates temp test testing tests tmp tool toolkit tools tree types ui user users utils var vite vue web website
 work worker workspace workspaces your-org your-repo`.split(/\s+/));
 const NOT_KEYS = /^(?:AC|ADR|CVE|ISO|OR|RFC|SHA|UTF)-/;
+// Parts of the names that run.sh gives its sessions and folders, such as second-shift-42 and pass1-1.
+const LANE_PARTS = /^(?:BUILD|REVIEW|PLAIN|PASS1?|SHIFT)-/;
+// Names that say nothing about the consumer.
+const PUBLIC = new Set([...PLUGINS, '.claude', '.github']);
 const HOST_LABEL = /^(?:www|api|raw|gist|codeload|github|gitlab|bitbucket|githubusercontent|io|com|org|net|co)$/i;
 const NOT_OWNERS = /^(?:about|apps|features|login|marketplace|notifications|orgs|search|settings|sponsors|topics|users)$/i;
 
-const SECRET_WORD = '(?:token|passw(?:or)?d|pwd|passphrase|passcode|secret|credential|(?:api|access|private|signing|encryption|client|auth)[_-]?key|authorization|connection[_-]?string|\\bpass\\b|_pass\\b)';
+const SECRET_NAME = 'token|passw(?:or)?d|pwd|passphrase|passcode|secret|credential|(?:api|access|private|signing|encryption|client|auth)[_\\s-]?key|authorization|connection[_\\s-]?string';
+const SECRET_WORD = `(?:${SECRET_NAME}|\\bpass\\b|_pass\\b)`;
+// Without the bare word "pass": a question about a review pass is not about a secret.
+const ASKS_SECRET = new RegExp(SECRET_NAME, 'i');
 const VALUE = '(?:(?:bearer|basic|token|digest)\\s+)?(?:"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|(?:\\\\+["\'`])[^\\n]*?\\\\+["\'`]|["\'`][^\\n]*|(?:\\\\\\s|\\S)+)';
 const re = (source, flags = 'gi') => new RegExp(source, flags);
 // [what the masked form says, the pattern]. A first group is text that stays.
@@ -55,7 +64,7 @@ const SECRETS = [
   ['private-key', /()-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g],
   ['url-password', /([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/"'<>]+(?=@)/gi],
   ['cookie', /(cookie\s*:\s*)[^\n"']+/gi],
-  ['secret', re(`(${SECRET_WORD}[\\w.-]{0,60}(?:\\\\*["'\`]?\\s*(?:=>|:=|==?|:)\\s*|\\s+is\\s+))${VALUE}`)],
+  ['secret', re(`(${SECRET_WORD}[\\w.-]{0,60}(?:\\*{0,2}\\\\*["'\`]?\\s*(?:=>|:=|==?|:)\\*{0,2}\\s*|\\s+is\\s+))${VALUE}`)],
   ['secret', re(`(--?[\\w-]{0,40}${SECRET_WORD}[\\w-]{0,40}\\s+)${VALUE}`)],
   ['secret', re(`(<[\\w:-]{0,40}${SECRET_WORD}[\\w:-]{0,40}>)[^<]+`)],
   ['secret', /(\blogin\s+\S+\s+password\s+)\S+/gi],
@@ -72,13 +81,15 @@ const SECRETS = [
 ];
 
 const names = new Map(); // lower-case name -> { name, kind }
+// Returns the name that a stand-in is kept for, or null when the name is not masked.
 function register(raw, kind) {
   const name = String(raw ?? '').replace(/\.git$/i, '').replace(/[.]+$/, '').replace(/-worktrees$/, '');
   const k = name.toLowerCase();
-  if (!name || name.startsWith('.') || /^\d+$/.test(name) || !/^[\w.-]+$/.test(name) || PLUGINS.includes(k) || names.has(k)) return;
-  names.set(k, { name, kind });
+  if (!name || PUBLIC.has(k) || (kind === 'org' && /^(?:\.|\d+$)/.test(name))) return null;
+  if (!names.has(k)) names.set(k, { name, kind });
+  return name;
 }
-const isCommon = (k) => k.length < 3 || COMMON.has(k);
+const isCommon = (k) => k.length < 3 || /^\d+$/.test(k) || COMMON.has(k.replace(/^\./, '').replace(/\s+/g, '-'));
 function registerPair(owner, repo) {
   if (/^manoldonev$/i.test(owner) && /^second-shift(?:\.git)?$/i.test(repo)) return;
   register(owner, 'org'); register(repo, 'repo');
@@ -98,9 +109,12 @@ function collectNames(text, keys) {
   }
   for (const [, a, b] of text.matchAll(/(?:repos\/|--repo[ =]|\s-R |"nameWithOwner":\s*")([\w.-]+)\/([\w.-]+)/g)) registerPair(a, b);
   for (const [, org] of text.matchAll(/([\w-]+)\.atlassian\.net/gi)) register(org, 'org');
-  for (const [, key] of text.matchAll(re(`(?:/browse/|/issues?/|selectedIssue=|/(?:${PLUGIN_RE}):[\\w-]+[ \\t]+)(${KEY_RE})\\b`, 'g'))) keys.add(key);
+  for (const [, key] of text.matchAll(re(`(?:/browse/|/issues?/|selectedIssue=|/(?:${PLUGIN_RE}):[\\w-]+[ \\t]+)(${ANY_KEY_RE})\\b`, 'g'))) keys.add(key.toUpperCase());
 }
-const keysIn = (text) => (String(text).match(new RegExp(`(?<![A-Za-z0-9])${KEY_RE}(?![A-Za-z0-9])`, 'g')) ?? []).filter((k) => !NOT_KEYS.test(k));
+const keysLike = (text, shape) => (String(text).match(new RegExp(`(?<![A-Za-z0-9])${shape}(?![A-Za-z0-9])`, 'g')) ?? []).map((k) => k.toUpperCase()).filter((k) => !NOT_KEYS.test(k));
+const keysIn = (text) => keysLike(text, KEY_RE);
+// For a branch, a folder and a session name, where a key in lower case counts too.
+const keysNamed = (text) => [...keysIn(text), ...keysLike(text, ANY_KEY_RE).filter((k) => !LANE_PARTS.test(k))];
 
 const TEMP_ROOTS = [...new Set(['/tmp', '/private/tmp', '/var/tmp', '/var/folders', '/private/var/folders', os.tmpdir()])].filter((d) => d !== '/');
 const inTemp = (cwd) => TEMP_ROOTS.some((d) => cwd === d || cwd.startsWith(d.replace(/\/$/, '') + '/'));
@@ -109,12 +123,12 @@ const inTemp = (cwd) => TEMP_ROOTS.some((d) => cwd === d || cwd.startsWith(d.rep
 function repoOf(cwd) {
   if (inTemp(cwd)) return null;
   const parts = cwd.replace(/^\/(?:Users|home)\/[^/]+/, '').split('/').filter(Boolean);
-  let at = parts.findIndex((p, i) => p.endsWith('-worktrees') || (parts[i + 1] === '.claude' && parts[i + 2] === 'worktrees'));
+  const own = parts.indexOf('.claude'); if (own >= 0) parts.length = own;
+  let at = parts.findIndex((p) => p.endsWith('-worktrees'));
   if (at < 0) at = parts.length - 1;
   if (at < 0) return null;
   for (const above of parts.slice(0, at)) if (!isCommon(above.toLowerCase())) register(above, 'org');
-  register(parts[at], 'repo');
-  return parts[at].replace(/-worktrees$/, '');
+  return register(parts[at], 'repo') ?? parts[at].replace(/-worktrees$/, '');
 }
 
 class StandIns {
@@ -149,38 +163,48 @@ class StandIns {
 }
 
 const quote = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const oneOf = (list) => list.sort((a, b) => b.length - a.length).map(quote).join('|');
+// A space in a folder name is `\ ` in a shell, `%20` in a link and `-` in the name of a transcript folder.
+const SPACE = '(?:\\\\*\\s|%20|-)+';
+const flat = (s) => s.toUpperCase().replace(re(SPACE), '-');
+const oneOf = (list) => list.sort((a, b) => b.length - a.length).map((s) => quote(s).replace(/\s+/g, SPACE)).join('|');
 
 // A masker for one session: `hay` is all of the session's text, so that only the names in it are searched for.
 function masker(standIns, hay, keys, branches) {
   const low = hay.toLowerCase();
-  const here = [...names.keys()].filter((k) => low.includes(k));
+  const here = [...names.keys()].filter((k) => /\s/.test(k) || low.includes(JSON.stringify(k).slice(1, -1)));
+  const byFlat = new Map(here.map((k) => [flat(k), names.get(k)]));
   const plain = oneOf(here.filter((k) => !isCommon(k))); const common = oneOf(here.filter(isCommon));
-  const stand = (k) => { const e = names.get(k.toLowerCase()); return standIns.get(e.name, e.kind); };
-  const keyRe = keys.size && new RegExp(`(?<![A-Za-z0-9])(?:${oneOf([...keys])})(?![A-Za-z0-9])`, 'gi');
+  const stand = (k) => { const e = names.get(k.toLowerCase()) ?? byFlat.get(flat(k)); return standIns.get(e.name, e.kind); };
+  // `shop-88` in `acme-shop-88` can be the end of a repo name, so a key after a dash waits until the names are masked.
+  const keyRe = keys.size && new RegExp(`(?<![A-Za-z0-9-])(?:${oneOf([...keys])})(?![A-Za-z0-9])`, 'gi');
+  const dashedKeyRe = keys.size && new RegExp(`(?<=-)(?:${oneOf([...keys])})(?![A-Za-z0-9])`, 'gi');
   const numbered = branches.filter((b) => /\d/.test(b)); const branchRe = numbered.length && new RegExp(`(?<![\\w.-])(?:${oneOf(numbered)})(?![\\w-])`, 'g');
   const TICKET = '(?:-(\\d+)(?![A-Za-z0-9]|\\.\\d))?';
   const plainRe = plain && new RegExp(`(?<![A-Za-z0-9])(${plain})(?![A-Za-z0-9])${TICKET}`, 'gi');
-  const commonRe = common && new RegExp(`(?:(?<=[/~])(${common})(?:-(\\d+)(?![A-Za-z0-9])|(?![\\w:-]|\\.\\w))|(?<![\\w.-])(${common})(?=/)|(?<![A-Za-z0-9])(${common})(?=-worktrees|\\.git\\b))`, 'gi');
+  // `/app:x` can be a slash command. With a folder before it, as in `code/app:x`, it is a path.
+  const commonRe = common && new RegExp(`(?:(?<=[/~])(${common})(?:-(\\d+)(?![A-Za-z0-9])|(?![\\w-]|[:.]\\w))|(?<=[\\w.~\\u0080-\\uFFFF-]/)(${common})(?=:)|(?<![\\w.-])(${common})(?=/)|(?<![A-Za-z0-9])(${common})(?=-worktrees|\\.git\\b))`, 'gi');
   return (text) => {
     // A masked piece leaves as a private-use token, so that no later rule reads a stand-in as text.
     const held = []; const hold = (s) => `\uE000${held.push(s) - 1}\uE001`;
     const ticket = (n) => hold(standIns.ticket(n));
-    const maskKeys = (s) => (keyRe ? s.replace(keyRe, (k) => ticket(k.toUpperCase())) : s);
+    const maskKeys = (s, pattern = keyRe) => (pattern ? s.replace(pattern, (k) => ticket(k.toUpperCase())) : s);
+    const named = (m, k, n) => hold(stand(k)) + (n ? `-${ticket(n)}` : '');
+    const maskNames = (s) => {
+      if (plainRe) s = s.replace(plainRe, named);
+      if (commonRe) s = s.replace(commonRe, (m, a, n, b, c, d) => named(m, a ?? b ?? c ?? d, n));
+      return maskKeys(s, dashedKeyRe);
+    };
     let s = text.replace(/[\uE000\uE001]/g, '').replace(/manoldonev\/second-shift(?![\w-])/gi, (m) => hold(m));
     for (const [what, pattern] of SECRETS) s = s.replace(pattern, (m, keep) => keep + hold(`[masked ${what}]`));
     s = s.replace(/\/(?:Users|home)\/[^/\s"'`:]+/g, '~').replace(/-(?:Users|home)-[A-Za-z0-9]+(?=-)/g, '-~');
-    if (branchRe) s = s.replace(branchRe, (b) => maskKeys(b).replace(/(^|[/_-])(\d+)(?=$|[/_-])/g, (m, sep, n) => sep + ticket(n)));
+    if (branchRe) s = s.replace(branchRe, (b) => maskNames(maskKeys(b)).replace(/(^|[/_-])(\d+)(?=$|[/_-])/g, (m, sep, n) => sep + ticket(n)));
     s = maskKeys(s)
       .replace(re(`(/(?:${PLUGIN_RE}):[\\w-]+)((?:[ \\t]+(?:--(?:resume|review-only|handoff)[ \\t]+)?#?\\d+(?![\\w.]))+)`), (m, cmd, args) => cmd + args.replace(/\d+/g, ticket))
       .replace(/(?<!&)#(\d{1,7})(?![A-Za-z0-9_])/g, (m, n) => `#${ticket(n)}`)
       .replace(/(\/(?:issues?|pulls?|merge_requests|discussions)\/)(\d+)/g, (m, p, n) => p + ticket(n))
       .replace(/(worktrees[/-]|pipeline-state\/(?:run-)?|second-shift-)(\d+)(?!\d|\.\d)/g, (m, p, n) => p + ticket(n))
       .replace(/(?<!\w)(\d+)(?=-(?:build|review|plain|pass1)-)/g, (m, n) => ticket(n));
-    const named = (m, k, n) => hold(stand(k)) + (n ? `-${ticket(n)}` : '');
-    if (plainRe) s = s.replace(plainRe, named);
-    if (commonRe) s = s.replace(commonRe, (m, a, n, b, c) => named(m, a ?? b ?? c, n));
-    return s.replace(/\uE000(\d+)\uE001/g, (m, i) => held[i]);
+    return maskNames(s).replace(/\uE000(\d+)\uE001/g, (m, i) => held[i]);
   };
 }
 
@@ -190,7 +214,8 @@ function* linesOf(file) {
   const buf = fs.readFileSync(file);
   for (let from = 0, n = 1; from < buf.length; n++) {
     let to = buf.indexOf(10, from); if (to < 0) to = buf.length;
-    const line = buf.toString('utf8', from, to).trim(); from = to + 1;
+    // macOS can give an accented folder name in another Unicode form than the text that names it.
+    const line = buf.toString('utf8', from, to).trim().normalize('NFC'); from = to + 1;
     if (line) yield [n, line];
   }
 }
@@ -250,15 +275,16 @@ function refusalOf(o) {
   return { byOperator: byOperator || decision?.decision === 'cancelled', reason: decision?.reasonCode || kind || 'unknown' };
 }
 
-const SPAWNED = new RegExp(`^(\\d+|${KEY_RE})-(build|review|plain|pass1)-[A-Za-z0-9-]+$`);
+const SPAWNED = new RegExp(`^(\\d+|${ANY_KEY_RE})-(build|review|plain|pass1)-[A-Za-z0-9-]+$`);
 const VERSION_PATH = re(`second-shift/(${PLUGIN_RE})/(\\d+\\.\\d+\\.\\d+)(?=/)`, 'g');
 
 function readSession(id, main, agentFiles, unreadable) {
   const s = {
-    id, name: null, cwd: null, branches: [], keys: new Set(), claude: null, from: null, to: null, skills: [], based: {}, seen: {},
+    id, name: null, cwd: null, branch: null, branches: [], keys: new Set(), claude: null, from: null, to: null, skills: [], based: {}, seen: {},
     turns: new Set(), tools: {}, agents: [], said: [], interrupts: [], errors: [], denials: [], first: null, final: null, broken: 0, read: 0,
   };
   const queued = []; let afterNo = false;
+  const folders = new Map(); // each working folder -> whether a line in it names a git branch
   const addSkill = (skill, how) => { if (new RegExp(`^(?:${PLUGIN_RE}):[\\w-]+$`).test(skill ?? '')) s.skills.push({ skill, how }); };
   const say = (at, kind, text) => {
     const t = text.trim(); if (!t) return;
@@ -289,15 +315,16 @@ function readSession(id, main, agentFiles, unreadable) {
         }
       });
       if (typeof o.prRepository === 'string' && o.prRepository.includes('/')) registerPair(...o.prRepository.split('/'));
+      const branch = typeof o.gitBranch === 'string' && o.gitBranch !== 'HEAD' ? o.gitBranch : '';
+      if (branch && !s.branches.includes(branch)) { s.branches.push(branch); for (const k of keysNamed(branch)) s.keys.add(k); }
+      if (typeof o.cwd === 'string') {
+        if (!folders.has(o.cwd)) for (const k of keysNamed(o.cwd)) s.keys.add(k);
+        folders.set(o.cwd, folders.get(o.cwd) || !!branch);
+      }
       if (!agent) {
         s.name = o.customTitle ?? o.agentName ?? s.name;
-        if (typeof o.cwd === 'string') {
-          s.cwd ??= o.cwd;
-          for (const k of keysIn(o.cwd)) s.keys.add(k);
-        }
-        if (typeof o.gitBranch === 'string' && o.gitBranch && o.gitBranch !== 'HEAD' && !s.branches.includes(o.gitBranch)) {
-          s.branches.push(o.gitBranch); for (const k of keysIn(o.gitBranch)) s.keys.add(k);
-        }
+        if (typeof o.cwd === 'string') s.cwd ??= o.cwd;
+        s.branch ??= branch || null;
         s.claude ??= o.version ?? null;
         if (o.type === 'queue-operation' && o.operation === 'enqueue') enqueue(at, o.content);
         const a = o.attachment;
@@ -307,10 +334,11 @@ function readSession(id, main, agentFiles, unreadable) {
       }
       const content = o.message?.content;
       if (o.type === 'assistant') {
+        afterNo = false;
         if (o.message?.model !== '<synthetic>') turns.add(o.message?.id ?? o.uuid ?? n);
         for (const b of Array.isArray(content) ? content : []) {
           if (b?.type === 'tool_use') {
-            calls.set(b.id, b); s.tools[b.name] = (s.tools[b.name] ?? 0) + 1; afterNo = false;
+            calls.set(b.id, b); s.tools[b.name] = (s.tools[b.name] ?? 0) + 1;
             if (b.name === 'Skill') {
               addSkill(b.input?.skill, 'Skill call');
               for (const k of keysIn(b.input?.args ?? '')) s.keys.add(k);
@@ -331,8 +359,10 @@ function readSession(id, main, agentFiles, unreadable) {
           // dialog that closed by itself, so nobody answered it.
           const r = o.toolUseResult;
           if (tool === 'AskUserQuestion' && !agent && r && typeof r === 'object' && r.afkTimeoutMs == null) {
-            for (const [question, answer] of Object.entries(r.answers ?? {})) say(at, 'answer', `${question} → ${[].concat(answer).join(', ')}`);
-            if (typeof r.response === 'string') say(at, 'answer', r.response);
+            const asked = [].concat(call.input?.questions ?? []);
+            const secret = (question) => ASKS_SECRET.test(question) || asked.some((q) => q?.question === question && ASKS_SECRET.test(q.header ?? ''));
+            for (const [question, answer] of Object.entries(r.answers ?? {})) say(at, 'answer', `${question} → ${secret(question) ? '[masked secret]' : [].concat(answer).join(', ')}`);
+            if (typeof r.response === 'string') say(at, 'answer', asked.some((q) => secret(q?.question ?? '')) ? '[masked secret]' : r.response);
           }
         }
         if (agent || o.isSidechain || o.isMeta || o.isCompactSummary || (o.origin?.kind ?? 'human') !== 'human') continue;
@@ -341,6 +371,7 @@ function readSession(id, main, agentFiles, unreadable) {
           if (!afterNo) s.interrupts.push({ at, text: t.trim() });
           afterNo = false; continue;
         }
+        afterNo = false;
         const command = commandOf(t);
         if (command) { addSkill(command.name, 'slash command'); for (const k of keysIn(command.text)) s.keys.add(k); }
         s.first ??= { at, text: command?.text ?? t };
@@ -354,8 +385,11 @@ function readSession(id, main, agentFiles, unreadable) {
   for (const [file, agent] of [[main, null], ...agentFiles]) {
     try { readFile(file, agent); } catch { unreadable.push(`${id}${agent ? ` agent ${agent}` : ''}`); }
   }
-  if (s.name) for (const k of keysIn(s.name)) s.keys.add(k);
+  if (s.name) for (const k of keysNamed(s.name)) s.keys.add(k);
   s.repo = s.cwd ? repoOf(s.cwd) : null;
+  // A folder below one with a git branch is a part of that repo, and its name is an ordinary word.
+  const roots = [...folders].filter(([, git]) => git).map(([dir]) => dir + '/');
+  for (const dir of folders.keys()) if (!roots.some((root) => dir.startsWith(root))) repoOf(dir);
   const spawned = SPAWNED.exec(s.name ?? '')?.[2];
   const opening = Object.keys(BLIND_OPENINGS).find((k) => s.first?.text.trimStart().startsWith(BLIND_OPENINGS[k]));
   s.blind = ['plain', 'pass1'].includes(spawned) || !!opening;
@@ -367,7 +401,7 @@ function readSession(id, main, agentFiles, unreadable) {
     if (i >= 0) s.said.splice(i, 1);
   }
   s.benchmark = /^bench-/.test(s.name ?? '') || (!!s.cwd && inTemp(s.cwd)
-    && !new RegExp(`/(?:second-shift-(?:\\d+|${KEY_RE})-[^/]*|plain-review-[0-9a-f]+)(?:/|$)`).test(s.cwd));
+    && !new RegExp(`/(?:second-shift-(?:\\d+|${ANY_KEY_RE})-[^/]*|plain-review-[0-9a-f]+(?:-pass-1)?)(?:/|$)`).test(s.cwd));
   s.records = s.blind ? recordFiles(s.first?.text ?? '') : 0;
   return s;
 }
@@ -391,7 +425,7 @@ function digestOf(s, standIns) {
   const versions = Object.fromEntries(PLUGINS.filter((p) => s.based[p] ?? s.seen[p]).map((p) => [p, [...(s.based[p] ?? s.seen[p])]]));
   const list = (items, n) => items.map((x) => ({ ...x, text: headOf(x.text, n) }));
   const raw = {
-    name: or(s.name), branch: or(s.branches[0]), tools: s.tools, said: list(s.said, KEEP.said), interrupts: list(s.interrupts, KEEP.other),
+    name: or(s.name), branch: or(s.branch), tools: s.tools, said: list(s.said, KEEP.said), interrupts: list(s.interrupts, KEEP.other),
     toolErrors: list(s.errors, KEEP.other), denials: list(s.denials, KEEP.other),
     firstPrompt: or(s.first && headOf(s.first.text, KEEP.first)), finalText: or(s.final && headOf(s.final, KEEP.final)),
   };
@@ -423,7 +457,7 @@ function digestOf(s, standIns) {
   };
 }
 
-const cell = (v) => String(v).replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|');
+const cell = (v) => String(v).replace(/[\r\n]+/g, ' ').replace(/[\\|]/g, '\\$&');
 const table = (head, rows) => [`| ${head.join(' | ')} |`, `|${' --- |'.repeat(head.length)}`, ...rows.map((r) => `| ${r.map(cell).join(' | ')} |`)].join('\n');
 const hits = (d) => d.findings.length + d.denials.length;
 function readFirst(digests) {

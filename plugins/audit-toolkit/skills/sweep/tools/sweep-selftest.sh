@@ -97,6 +97,18 @@ has "the report counts the sweep's own session apart" "$R/report.md" "Sessions m
 is "a subagent's pointer names the agent" "$(d s-slash '.toolErrors[1].at')" "s-slash agent a77 line 2"
 is "no pointer is a file path" "$(d s-slash '[.. | .at? // empty | select(test("^s-slash( agent a77)? line [0-9]+$") | not)] | length')" 0
 
+dir interrupts
+sess s-stop; slash dev-pipeline:run
+bash_call t1 "git tag"; result t1 "No, use a branch" true "$USER_NO"
+says "I use a branch."
+typed "[Request interrupted by user]"
+bash_call t2 "git tag"; result t2 "Not that one" true "$USER_NO"
+typed "look again"
+typed "[Request interrupted by user]"
+sweep
+is "an interrupt after an earlier refusal counts on its own" "$(d s-stop '[.interrupts[].text] | join(" | ")')" \
+  "No, use a branch | [Request interrupted by user] | Not that one | [Request interrupted by user]"
+
 # --- masking, one case for each kind --------------------------------------------------------------------------------
 dir secrets
 sess s-secrets; slash dev-pipeline:build
@@ -114,6 +126,14 @@ plant "a Google key" "use " "AI""za$X" " here" "use [masked token] here"
 plant "an npm token" "use " "np""m_$X" " here" "use [masked token] here"
 plant "a Figma token" "use " "fi""gd_$X" " here" "use [masked token] here"
 plant "an Atlassian token" "use " "ATA""TT$X" " here" "use [masked token] here"
+plant "a webhook secret" "use " "wh""sec_$X" " here" "use [masked token] here"
+plant "a Slack app token" "use " "xa""pp-$X" " here" "use [masked token] here"
+plant "a Slack webhook" "post https://" "hooks.slack"".com/services/T0/B0/$X" " here" "post https://[masked token] here"
+plant "a Google access token" "use " "ya""29.$X" " here" "use [masked token] here"
+plant "a PyPI token" "use " "py""pi-$X" " here" "use [masked token] here"
+plant "a Hugging Face token" "use " "h""f_$X" " here" "use [masked token] here"
+plant "a DigitalOcean token" "use " "dop""_v1_0a1b2c3d0a1b2c3d0a1b2c3d" " here" "use [masked token] here"
+plant "a SendGrid key" "use " "S""G.$X.$X" " here" "use [masked token] here"
 plant "a signed web token" "use " "ey""J$X.$X.$X" " here" "use [masked token] here"
 plant "a bearer header" "send Bearer " "$X" " here" "send Bearer [masked token] here"
 plant "a basic header" "send Basic " "$X" " here" "send Basic [masked token] here"
@@ -128,6 +148,10 @@ plant "a JSON field in a string" '{\"api_key\": ' '\"hunt 3r\"' "}" '{\"api_key\
 plant "an authorization field" "authorization: " "Token hunt3r-9" " next" "authorization: [masked secret] next"
 plant "a flag" "cli --db-password " "hunt3r" " next" "cli --db-password [masked secret] next"
 plant "a sentence" "the password is " "hunt3r" " ok" "the password is [masked secret] ok"
+plant "a secret name with a space" "my API key is " "hunt3r" " ok" "my API key is [masked secret] ok"
+plant "a field name with a space" "Access key: " "hunt3r" " ok" "Access key: [masked secret] ok"
+plant "a bold field name" "**Password:** " "hunt3r" " ok" "**Password:** [masked secret] ok"
+plant "a bold field name before the colon" "**Client key**: " "hunt3r" " ok" "**Client key**: [masked secret] ok"
 plant "an XML element" "<dbPassword>" "hunt 3r" "</dbPassword>" "<dbPassword>[masked secret]</dbPassword>"
 plant "a netrc line" "login jo password " "hunt3r" " next" "login jo password [masked secret] next"
 plant "a curl login" "curl -u " "jo:hunt3r" " next" "curl -u [masked secret] next"
@@ -135,7 +159,16 @@ plant "a cookie" "Cookie: " "sid=hunt3r; b=2" "" "Cookie: [masked cookie]"
 bash_call e1 "x"; result e1 "bad key gh""p_$X" true
 bash_call e2 "x"; result e2 "no: gh""p_$X" true "$HOOK_NO"
 says "The key gh""p_$X is dead."
+ask() { # ask <call id> <questions> <the result's fields>
+  call "$1" AskUserQuestion "{\"questions\":$2}"; result "$1" "answered" false "{\"toolUseResult\":$3}"
+}
+ask q1 '[{"question":"What is the staging DB password?"}]' '{"answers":{"What is the staging DB password?":"hunt3r"}}'
+ask q2 '[{"question":"What do I use?","header":"API key"}]' '{"answers":{"What do I use?":"hunt3r"}}'
+ask q3 '[{"question":"Which token do I use?"}]' '{"answers":{},"response":"take hunt3r"}'
+ask q4 '[{"question":"Do I start pass 1?"}]' '{"answers":{"Do I start pass 1?":"Yes"}}'
 sweep
+is "an answer is masked when its question names a secret" "$(d s-secrets '[.said[] | select(.kind == "answer") | .text] | join(" | ")')" \
+  "What is the staging DB password? → [masked secret] | What do I use? → [masked secret] | [masked secret] | Do I start pass 1? → Yes"
 i=0
 while [ "$i" -lt "$P" ]; do
   got="$(d s-secrets "[.said[] | select(.text | startswith(\"plant$((i+1)) \")) | .text][0]")"
@@ -187,6 +220,45 @@ if cmp -s "$T/before.json" "$R/digests/s-hub.json"; then ok "a second sweep give
 is "the key file only grows" "$(jq -n --slurpfile a "$T/key-before.json" --slurpfile b "$C/second-shift/sweeps/key.json" '($b[0] | length) > ($a[0] | length) and ($b[0] + $a[0]) == $b[0]')" true
 printf 'not json\n' > "$C/second-shift/sweeps/key.json"; BEFORE="$(find "$C" -type f | wc -l)"; sweep
 is "a broken key file stops the sweep" "$RC $(find "$C" -type f | wc -l | tr -d ' ')" "1 $(echo "$BEFORE" | tr -d ' ')"
+
+dir folders
+CWD="/Users/dev/code/Zentria Shop"; sess s-space; slash dev-pipeline:run
+typed 'Zentria Shop: cd /Users/dev/code/Zentria\ Shop/src, projects/-Users-dev-code-Zentria-Shop/x'
+CWD=/Users/dev/code/Café; sess s-accent; slash dev-pipeline:run; typed "$(printf 'Cafe\314\201 and Caf\303\251')"
+CWD=/Users/dev/code/2048; sess s-digits; slash dev-pipeline:run; typed "cd /Users/dev/code/2048/src, 2048 files"
+CWD=/Users/dev/code/app; sess s-colon; slash dev-pipeline:run
+bash_call c1 "x"; result c1 "cd: /Users/dev/code/app: Permission denied, /Users/dev/code/app:rw, /app:run" true
+sweep
+SPACE="$(standin "Zentria Shop")"; ACCENT="$(standin Café)"; DIGITS="$(standin 2048)"; APP="$(standin app)"
+is "a repo folder with a space is masked in each form" "$(d s-space '"\(.repo) / \(.said[1].text)"')" "$SPACE / $SPACE: cd ~/code/$SPACE/src, projects/-~-code-$SPACE/x"
+is "a repo folder with an accent is masked in both Unicode forms" "$(d s-accent '"\(.repo) / \(.said[1].text)"')" "$ACCENT / $ACCENT and $ACCENT"
+is "a repo folder of digits is masked in a path only" "$(d s-digits '"\(.repo) / \(.said[1].text)"')" "$DIGITS / cd ~/code/$DIGITS/src, 2048 files"
+is "a common word is masked in a path before a colon" "$(d s-colon '.toolErrors[0].text')" "cd: ~/code/$APP: Permission denied, ~/code/$APP:rw, /app:run"
+sweep
+is "the stand-in of a folder with a space is stable" "$(d s-space .repo)" "$SPACE"
+
+dir moves
+CWD=/Users/dev/code; sess s-moves; slash dev-pipeline:run
+CWD=/Users/dev/code/acme-shop; line '{"type":"user","isMeta":true,"gitBranch":"main","message":{"role":"user","content":"x"}}'
+CWD=/Users/dev/code/acme-shop/checkout-flow; typed "acme-shop and zentria-lib, in checkout-flow"
+agent c1; CWD=/Users/dev/code/zentria-lib; typed "x"
+sweep
+is "every working folder gives a repo name, and a folder in a repo does not" "$(d s-moves '.said[1].text')" "$(standin acme-shop) and $(standin zentria-lib), in checkout-flow"
+
+dir lower
+LOW="shop-"88; CWD=/Users/dev/code/acme-shop
+sess s-branch; line "$(jq -n --arg b "jdoe/$LOW" '{type: "user", isMeta: true, gitBranch: $b, message: {role: "user", content: "x"}}')"
+slash dev-pipeline:review 9; typed "$K is on jdoe/$LOW"
+sess s-prefix; line "$(jq -n --arg b "claude/acme-shop-$LOW" '{type: "user", isMeta: true, gitBranch: $b, message: {role: "user", content: "x"}}')"
+slash dev-pipeline:review 9
+CWD=/Users/dev/code/acme-shop-worktrees/$LOW; sess s-folder; slash dev-pipeline:run; typed "$LOW is next"
+CWD=/Users/dev/code/acme-shop; sess s-low; named "$LOW-build-1-1"; typed "Build it."
+sweep
+KEY="$(standin "$K")"; REPO="$(standin acme-shop)"
+is "a lower-case key in a branch is masked" "$(d s-branch '"\(.branch) / \(.said[1].text)"')" "jdoe/$KEY / $KEY is on jdoe/$KEY"
+is "a lower-case key after a branch prefix that ends in a repo name" "$(d s-prefix .branch)" "claude/$REPO-$KEY"
+is "a lower-case key in a folder is masked" "$(d s-folder '.said[1].text')" "$KEY is next"
+is "a session spawned with a lower-case key gets a digest" "$(d s-low '"\(.started.how) \(.started.what) \(.name)"')" "spawned build $KEY-build-1-1"
 
 # --- a decision record in a blind prompt -----------------------------------------------------------------------------
 # The prompts are the shipped files, filled the way plain-review.sh fills them, so a changed first sentence reds here.
@@ -241,6 +313,10 @@ is "denials form groups by reason and shape" "$(sed -n '/^## Permission denials/
 is "a missing file in a blind tree is no denial" "$(d s-d2 '.denials | length')" 0
 is "a plain shell error and an allowed call are no denial" "$(d s-d1 '[.denials[] | select(.shape == "false" or .shape == "git status")] | length')" 0
 
+dir cells; sess s-cell; slash dev-pipeline:run; bash_call p1 "'a\\|b' x"; result p1 "no" true "$HOOK_NO"
+sweep
+has "a backslash and a pipe in a shape stay inside their cell" "$R/report.md" '| hook:PermissionRequest | a\\\|b | 1 | 0 | s-cell line 3 |'
+
 # --- coverage -----------------------------------------------------------------------------------------------------------
 dir coverage
 sess s-c1; slash dev-pipeline:run; printf '{"type":"user","mess\n' >> "$F"; says "After the break."
@@ -288,7 +364,9 @@ dir bench
 while read -r id cwd; do CWD="$cwd"; sess "$id"; slash dev-pipeline:run; done <<'EOF'
 r-lane /private/var/folders/x/T/second-shift-42-scratch.Ab1
 r-jira /tmp/second-shift-SHOP-7-plain-Ab1/plain-1-1/tree
+r-lower /tmp/second-shift-shop-7-plain-Ab1/plain-1-1/tree
 r-plain /private/tmp/plain-review-0a1b2c3d/tree
+r-pass1 /private/tmp/plain-review-0a1b2c3d-pass-1/tree
 r-home /Users/dev/code/acme-shop
 x-temp /private/var/folders/x/T/replay-9/tree
 x-like /tmp/second-shift-replay-1/tree
@@ -299,7 +377,7 @@ for f in "$R"/digests/*.json; do
   id="$(basename "$f" .json)"; case "$id" in r-*) want=real ;; *) want=benchmark ;; esac
   is "$id counts as $want" "$(d "$id" .class)" "$want"
 done
-has "the report counts the two apart" "$R/report.md" "Sessions matched: 7 (4 real, 3 benchmark)."
+has "the report counts the two apart" "$R/report.md" "Sessions matched: 9 (6 real, 3 benchmark)."
 
 # --- the list to read first ---------------------------------------------------------------------------------------------------
 dir first
