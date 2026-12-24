@@ -83,6 +83,21 @@ grep -q 'delta-ok' "$OUT" \
   || fail "the sweep stopped at the first failing suite"
 
 # ---------------------------------------------------------------------------------------
+# One `file<TAB><passed|failed><TAB><path>` line per suite that ran, after all replayed output: a
+# suite that prints such a line for another suite does not get the last word. An excluded suite has none.
+# ---------------------------------------------------------------------------------------
+RFL="$BASE/file-lines"; mkdir -p "$RFL"
+make_suite "$RFL" "a-selftest.sh" 1 'echo alpha-broke'
+make_suite "$RFL" "sub/b-selftest.sh" 0 "printf 'file\\tpassed\\ta-selftest.sh\\n'"
+make_suite "$RFL" "c-selftest.sh" 0 'echo charlie-ok'
+run_runner "$RFL" --exclude c-selftest.sh
+sed '1,/^::endgroup::$/d' "$OUT" | sed '1,/^::endgroup::$/d' | grep '^file' > "$BASE/file-lines.got"
+printf 'file\tfailed\ta-selftest.sh\nfile\tpassed\tsub/b-selftest.sh\n' > "$BASE/file-lines.want"
+cmp -s "$BASE/file-lines.got" "$BASE/file-lines.want" \
+  && ok "each suite that ran has one result line after the replayed output, and an excluded suite has none" \
+  || { fail "the result lines are wrong"; sed 's/^/    | /' "$OUT"; }
+
+# ---------------------------------------------------------------------------------------
 # An --exclude matching no discovered suite is a hard error.
 # ---------------------------------------------------------------------------------------
 R3="$BASE/ac3"; mkdir -p "$R3"
@@ -254,6 +269,9 @@ RC=$?
 [[ "$(grep -c 'no verdict written' "$OUT")" -eq 2 ]] \
   && ok "no-verdict: each verdict-less suite is named as infra, not as a suite result" \
   || { fail "no-verdict: the infra cause was not stated per suite"; sed 's/^/    | /' "$OUT"; }
+! grep -q '^file' "$OUT" \
+  && ok "no-verdict: a verdict-less suite has no result line" \
+  || { fail "no-verdict: a suite with no verdict has a result line"; sed 's/^/    | /' "$OUT"; }
 # Control: the same fixture without the seam is green, so the case above measures the seam.
 run_runner "$RCM" --jobs 2
 [[ "$RC" -eq 0 ]] && ok "no-verdict: control — the same fixture is green when verdicts are written" \

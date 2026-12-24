@@ -433,6 +433,16 @@ if [[ "$CHECK_TIMINGS" -eq 1 ]]; then
   [[ "$FAR_OVER" -eq 0 ]] || echo "[run-selftests] $FAR_OVER suite(s) with no row took at least twice the limit of ${SLOW_THRESHOLD_S}s" >&2
 fi
 
+# ---- the result lines ------------------------------------------------------------------
+# run.sh reads these and does not run such a suite again. They come after the replay, because the last
+# line for a path counts and a suite's own output can hold such a line. A suite whose worker died has no
+# result, so it gets no line.
+while IFS="$TAB" read -r idx suite; do
+  [[ -f "$RESULTS/$idx.rc" ]] || continue
+  if [[ "$(cat "$RESULTS/$idx.rc")" -eq 0 ]]; then verdict=passed; else verdict=failed; fi
+  printf 'file\t%s\t%s\n' "$verdict" "$suite"
+done < "$BASE/worklist"
+
 if [[ -n "$FAILED" ]]; then
   echo "[run-selftests] FAILED suites:" >&2
   printf '%s' "$FAILED" | while IFS= read -r f; do [[ -n "$f" ]] && echo "  $f" >&2; done

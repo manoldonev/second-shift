@@ -121,8 +121,8 @@ find . -name '*.json' -type f -print0 | xargs -0 -n1 jq empty
 SKIP_STRESS=1 bash tools/run-selftests.sh --full --exclude tools/install-topology-selftest.sh
 ```
 
-The third line takes minutes. A lane build (`run.sh`) runs it in the foreground, with background
-tasks off and its Bash timeouts raised to just inside its bound. In an interactive session a
+The third line takes minutes. A lane build (`run.sh`) runs the test files that it changed, and the
+scheduler runs the sweep in every round. In an interactive session a
 foreground `Bash` call is reaped at 2 minutes whatever its `timeout`, so run it as
 `nohup <cmd> > <log> 2>&1` under `run_in_background` (a bare `&` is reaped too).
 

@@ -23,6 +23,25 @@ Principles:
 - **The scheduler's environment knobs are spelled `RUN_*`:** `RUN_CLAUDE`, `RUN_GH` (alias `GH`), `RUN_WORKTREE_ROOT`, `RUN_BUILD_TIMEOUT`, `RUN_REVIEW_TIMEOUT`, `RUN_COST_CEILING`, `RUN_CHECKS_RED_MAX`, `RUN_LANE_TIMEOUT`, `RUN_WATCH_CMD`, `RUN_WATCH_EDITOR`. `run.sh -h` is the table of record.
 - **The base branch is `baseBranch`, else the remote default branch** (`origin/HEAD`, falling back to `origin/main`, then `origin/master`). Set `baseBranch` (a bare name on origin, e.g. `"develop"`) when the repo integrates on a branch other than the host default: the lane forks from it, opens its PR against it and reviews against it, and a configured branch that does not resolve on origin refuses the run before the claim (`env-base-unreadable`) — never a silent fall back.
 
+## Result lines of a test command
+
+A configured check, usually `test`, can print one line for each test file that it ran:
+`file<TAB><passed|failed><TAB><path from the repo root>`. The scheduler then does not run that file
+again from the record's `## Checks` in the same round. It copies the result into the check log, and a
+`failed` line keeps the round red. When two lines name one path, the last one counts.
+
+This holds only for a `## Checks` command that is `bash <path>`, or the command of a `testRunners`
+entry of the `exit` format whose glob matches the path, with the path in place of `{file}`. Any other
+command runs, for example one with its own settings. A check that prints no such line changes nothing.
+
+## The commands for one test file
+
+The build prompt lists the globs and the command of each `testRunners` entry of the `exit` or `cases`
+format, and the build session is granted these commands. The build runs the test files that it changed
+with them, and does not run `test` for such a file. The scheduler runs `test` in every round. A
+`{file}` that is itself the program, also after `env` or `NAME=value` words, is listed, and granted,
+as `./{file}`. With no such entry, the prompt and the grants do not change.
+
 ## Test runners: the fails-without-the-change check
 
 A record whose `## Test intent` names acceptance criteria has the build tag each one on a test task
