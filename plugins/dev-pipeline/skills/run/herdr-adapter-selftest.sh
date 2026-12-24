@@ -452,6 +452,13 @@ PROJ-1 PROJ-2|Closes [PROJ-1], closes [PROJ-2]
 |### Jira Items\nPROJ-12\nencloses [PROJ-12]\nCloses\n[PROJ-12]
 |### Jira Items\nFixes [PROJ-12]\nCloses [the gap](https://x)
 BODIES
+# (r8) jira: a ticket line that run.sh's run block quotes is not one the PR closes; a line below the block still counts
+i=0; for end in '<!-- /pipeline-cost-block -->' 'Cache-hit rate: 50%'; do
+  i=$((i+1)); bcase "r8-$i"
+  jq -n --arg end "$end" '{body: (["### Notes", "<!-- pipeline-cost-block -->", "## Decisions made for you", "| D-1 | Added. The body says Closes [PROJ-43] | user-delegated |", $end, "### Ticket", "- Closes [PROJ-12]"] | join("\r\n"))}' > "$FAKE_GH/body.json"
+  in_dir "$T/src/jacme-linked" review 7; rc=$?; MAINP_SAVE="$MAINP"; MAINP="$JMAIN"; why="$(chain 'jacme#PROJ-12' SS_PR=7 review "$REVIEW_TEXT")"; MAINP="$MAINP_SAVE"
+  [ "$rc" -eq 0 ] && [ -z "$why" ] && ok "(r8) a run block that ends at '$end' quotes PROJ-43: the review of PROJ-12 opens" || bad "(r8) '$end': rc=$rc $why $(cat "$c/out")"
+done
 
 # (r6) jira: a closed key tracker.keyPattern does not admit opens nothing
 bcase r6; jq -n --arg b $'### Jira Items\nCloses [PROJ-12]' '{body: $b}' > "$FAKE_GH/body.json"

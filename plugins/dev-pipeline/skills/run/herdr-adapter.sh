@@ -20,7 +20,7 @@
 # is variadic. One ticket failing does not stop the others. With RUN_WATCH_EDITOR=code|cursor, a detached waiter opens
 # the worktree once it appears (one waiter per ticket at a time); after SS_EDITOR_WAIT_SECS (default 300) it gives up
 # and writes one line to ${TMPDIR:-/tmp}/herdr-adapter-<repo>-<ticket>-editor.log. review resolves the PR's one ticket
-# (github: gh's closingIssuesReferences; jira: `Closes [<KEY>]` anywhere in the body — the build puts it where the repo's
+# (github: gh's closingIssuesReferences; jira: `Closes [<KEY>]` anywhere in the body but run.sh's run block — the build puts it where the repo's
 # PR template asks for the ticket, else under a `### Jira Items` heading) and opens a `review` tab running
 # `env -u CLAUDE_CONFIG_DIR claude "/dev-pipeline:review $SS_PR"`. Neither writes to run.sh, the lane, the record or the tracker; their herdr calls are workspace list/create, tab create, pane wait-output and pane run.
 #
@@ -310,7 +310,14 @@ cmd_review() {
       || die "gh pr view $pr did not answer JSON: $out"
   else
     out="$(gh pr view "$pr" --json body 2>&1)" || die "gh pr view $pr failed: ${out//$'\n'/ }"
-    tickets="$(jq -r '.body // ""' <<<"$out" 2>/dev/null | grep -oiE '(^|[^a-z])closes[[:space:]]+\[[a-z][a-z0-9_]*-[0-9]+\]' | sed 's/.*\[//; s/\]$//' | sort -u)"
+    # the run block quotes record rows, which can hold a Closes of their own
+    tickets="$(jq -r '.body // ""' <<<"$out" 2>/dev/null | tr -d '\r' | awk '
+      # LOCKSTEP-BEGIN body-without-run-block
+      $0 == "<!-- pipeline-cost-block -->" { off = 1 }
+      !off { print }
+      $0 == "<!-- /pipeline-cost-block -->" || /^Cache-hit rate: / { off = 0 }
+      # LOCKSTEP-END body-without-run-block
+      ' | grep -oiE '(^|[^a-z])closes[[:space:]]+\[[a-z][a-z0-9_]*-[0-9]+\]' | sed 's/.*\[//; s/\]$//' | sort -u)"
   fi
   n="$(grep -c . <<<"$tickets")"
   [ "$n" -gt 0 ] || die "PR #$pr closes no ticket ($([ "$TRACKER" = github ] && echo 'closingIssuesReferences is empty' || echo 'no Closes [<KEY>] in its body')); nothing opened"

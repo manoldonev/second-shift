@@ -315,9 +315,12 @@ if [ "$REVIEW_ONLY" -eq 1 ]; then
   [ "$(jq -r .isCrossRepository <<<"$PR_INFO")" = false ] || not_reviewable "it comes from a fork"
   # the run block quotes record rows, which can hold a Closes of their own; it ends where write_run_block ends it
   pr_text="$(jq -r '.body // ""' <<<"$PR_INFO" | tr -d '\r' | awk '
+    # LOCKSTEP-BEGIN body-without-run-block
     $0 == "<!-- pipeline-cost-block -->" { off = 1 }
     !off { print }
-    $0 == "<!-- /pipeline-cost-block -->" || /^Cache-hit rate: / { off = 0 }')"
+    $0 == "<!-- /pipeline-cost-block -->" || /^Cache-hit rate: / { off = 0 }
+    # LOCKSTEP-END body-without-run-block
+    ')"
   keys="$(closes_keys <<<"$pr_text")"
   case "$(grep -c . <<<"$keys")" in
     0) not_reviewable "its body names no ticket ($([ "$TRACKER" = github ] && echo "'Closes #<n>'" || echo "'Closes [<KEY>]'"))" ;;

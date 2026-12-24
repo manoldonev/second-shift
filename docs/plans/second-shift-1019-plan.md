@@ -9,6 +9,7 @@
 ## 2. Readers of the ticket line
 
 - [ ] 2.1 The launcher and the filter taken from the review skill find the same keys on one set of bodies, and the filter has no lookaround (plugins/dev-pipeline/skills/run/herdr-adapter-selftest.sh) [AC-4] [AC-7]
+- [ ] 2.4 The launcher opens the review when the run block quotes another ticket's line (plugins/dev-pipeline/skills/run/herdr-adapter-selftest.sh) [AC-7]
 - [ ] 2.2 A review-only run finds the key under another heading and refuses a second key (plugins/dev-pipeline/skills/run/run-review-only-selftest.sh)
 - [ ] 2.3 Change the launcher, the review skill and the review-only reader (plugins/dev-pipeline/skills/run/herdr-adapter.sh, plugins/dev-pipeline/skills/review/SKILL.md, plugins/dev-pipeline/skills/run/run.sh)
 
