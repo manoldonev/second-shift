@@ -86,7 +86,7 @@ rather than naming one:
 
 ## Hard limit — you have no handoff access
 
-You are static and have no `DesignSync` access. Everything you check is the plan's **internal**
+You are static and have no access to the design. Everything you check is the plan's **internal**
 coherence against the spec it was written from. You cannot confirm that a recorded dimension is
 the one the handoff shows; you can confirm that a control-bearing screen recorded none.
 

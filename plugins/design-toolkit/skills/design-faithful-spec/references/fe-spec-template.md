@@ -1,14 +1,15 @@
-# FE Spec: <screen/component name>
+# FE Spec: <screen/component names>
 
-> Filled in by the `design-faithful-spec` skill from a sanitized Claude Design handoff
-> contract (the `extractContract` output of the contract lib). One spec per screen/component.
+> Filled in by the `design-faithful-spec` skill from the saved screens of a Claude Design artifact.
+> One spec for all picked screens: section 1 has one inventory for each screen, and section 2 one
+> screen section for each screen.
 > **Faithful = visual/UX fidelity onto the repo's real stack** (per the repo's
 > `.claude/second-shift/design-tokens/*.md` reference, or conservative discovery), never the
-> handoff README's stack claims.
+> design's stack claims.
 >
 > Rules that apply to every section:
-> - **No silent drops.** Every element the handoff renders gets a row in the inventory.
-> - **Infer, never invent.** A static handoff has no interaction edges. Where behavior is
+> - **No silent drops.** Every element the design renders gets a row in the inventory.
+> - **Infer, never invent.** A static design has no interaction edges. Where behavior is
 >   inferred, say so and mark it. Where it is genuinely ambiguous, it goes to **Open
 >   Questions** (and the implementer routes it to the engineer, e.g. via an interview skill
 >   such as `intake-toolkit:grill-me` where installed) — it is never guessed into a
@@ -19,29 +20,29 @@
 
 | Field | Value |
 | --- | --- |
-| Handoff project id | `<projectId>` (opened by id; `list_projects` does not list handoff bundles) |
-| Source files | `<styles.css, screens/<name>.jsx, screenshots/<name>.png>` |
-| Reference screenshot | `<contract.screenshots[] entry for this screen>` |
-| Handoff stack claim | `<what the handoff README declares, e.g. Next15/React19/Convex/Clerk>` |
+| Design artifact | `<claude.ai artifact link>` version `<version>` |
+| Screens | `<project/<Name>.dc.html, one per picked screen>` |
+| Loaded files | `<the components, stylesheets, scripts and images that the screens load>` |
+| Design stack claim | `<what the design declares, e.g. Next15/React19/Convex/Clerk, or "none">` |
 | **Stack-claim mismatch** | `<the delta vs the repo's real stack — flag explicitly, or "none">` |
-| Contract confidence | `<High / Good / Moderate / Low — how much was extracted vs inferred>` |
+| Confidence | `<High / Good / Moderate / Low — how much was read vs inferred>` |
 
 ## 1. Completeness inventory
 
-One row per rendered element — **no silent drops**. `Disposition` is what happens to it in
+One table for each screen. One row per rendered element — **no silent drops**. `Disposition` is what happens to it in
 the real implementation: `reuse` (a primitive from the repo's primitives package / existing
 FE-app component), `compose` (built from primitives), `new` (no analog — justify), or `drop`
 (with reason).
 
 | # | Element | Role / semantics | Source (file:locus) | Disposition | Maps to |
 | - | ------- | ---------------- | ------------------- | ----------- | ------- |
-| 1 | `<e.g. Back button>` | `<button / link / heading / region>` | `<screens/<name>.jsx>` | `<reuse>` | `<Button from the primitives package>` |
+| 1 | `<e.g. Back button>` | `<button / link / heading / region>` | `<project/<Name>.dc.html>` | `<reuse>` | `<Button from the primitives package>` |
 
 ## 2. Screen spec(s)
 
-For each screen/region: layout (container width, padding, the flex/grid structure from the
-contract's `layout.primitives`), the visual hierarchy, and the responsive behavior at the
-contract's `breakpoints`.
+One section for each screen: layout (container width, padding, the flex/grid structure from the
+screen's HTML and CSS), the visual hierarchy, and the responsive behavior at the
+design's `@media` breakpoints.
 
 - **Container:** `<max-width, padding>`
 - **Structure:** `<the row/col/grid composition>`
@@ -49,8 +50,8 @@ contract's `breakpoints`.
 
 ## 3. Behavioral / state contract
 
-The part a static source **cannot** encode — fill from the contract's inferred markers plus
-explicit reasoning. Every inferred row MUST be marked `inferred`.
+The part a static source **cannot** encode — fill from the states and transitions in the HTML and
+CSS plus explicit reasoning. Every inferred row MUST be marked `inferred`.
 
 | Surface | State | Behavior | Default | Source |
 | ------- | ----- | -------- | ------- | ------ |
@@ -58,7 +59,7 @@ explicit reasoning. Every inferred row MUST be marked `inferred`.
 | `<whole screen>` | empty | `<empty-state copy + affordance>` | — | inferred |
 | `<whole screen>` | error | `<message + retry?>` | — | inferred |
 | `<list/repeating group>` | populated | `<row template, ordering, truncation/overflow rule>` | `<n shown>` | `<observed / inferred>` |
-| `<interactive el>` | hover / focus-visible / active | `<token/transition from contract.inferred.states>` | — | inferred |
+| `<interactive el>` | hover / focus-visible / active | `<token/transition from the CSS>` | — | inferred |
 
 - **Repeating-group behavior:** `<how many rendered, sort, truncation, "show more">`
 - **Truncation / overflow:** `<text clamp, ellipsis, scroll>`
@@ -77,9 +78,9 @@ design-tokens extension file (or conservative discovery).
 | `<chart>` | `<the repo's chart-library wrapper component>` | — |
 | `<data fetch>` | `<the repo's established data-fetch pattern>` | — |
 
-- **Tokens:** map handoff CSS custom properties → the repo's global token of the same role
+- **Tokens:** map the design's CSS custom properties → the repo's global token of the same role
   (roles + source file per the design-tokens extension file). Use the repo's tokens, **not
-  the handoff's raw token values**.
+  the design's raw token values**.
 
 ## 5. Copy index
 
@@ -91,7 +92,7 @@ Every literal string the screen renders (so nothing is paraphrased in implementa
 
 ## 6. Accessibility
 
-From the contract's `a11y` block + inferred. Landmarks, roles, focus order, focus-visible
+From the screens' HTML and CSS + inferred. Landmarks, roles, focus order, focus-visible
 treatment, contrast intent, reduced-motion, skip-link, `sr-only` usage.
 
 - **Landmarks / roles:** `<...>`
