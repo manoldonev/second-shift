@@ -61,6 +61,16 @@ A row of a table keeps its old name, so a case that became a row is no cut and h
 | `config-lint` | each separate check of the migration pointer on a retired key | duplicate | the check that every violation of the fixture names the migration doc |
 | `config-lint` | local `tracker.bot` as `{}` and `{"app":{}}` | duplicate | local `tracker.bot` as the full block and as `null` |
 | `config-lint` | the inner run on the fabricated tree, after the schema block | duplicate | the outer run of the same checks; the inner exit code now comes from the schema check alone |
+| `verdict-join` | `r5` | duplicate | `r44` (usage from the flags), `r43` (both verdicts) |
+| `verdict-join` | `r11` | duplicate | `r45`: an empty `--plain-wall` |
+| `verdict-join` | `r16` | duplicate | `r23` (the note is in its blind draft), `r45` (`--ticket`, and the exact keys) |
+| `verdict-join` | `r22` | duplicate | `r43` (`--format report`), `r45` (`--format verdict`): the exact keys |
+| `verdict-join` | `r24b` | duplicate | `r25`: the same draft |
+| `verdict-join` | `r25` on two more drafts | duplicate | `r25`: the dismissal is in its draft now |
+| `verdict-join` | `r46` on an empty file, and with no `--telemetry` | duplicate | `r46` on the bad file, which also lacks four keys; with no flag the tool reads the same empty object |
+| `verdict-join` | `r9b`, `r24`, `r25` | same launch | they read the output of `r1`, `r43` and `r9` |
+| `verdict-join` | `r27`: the usage line does not name the flag | wording | none: `r27` stays as the only case on an unknown flag |
+| `verdict-join` | the fates of `r66` | duplicate | the printed notes of `r66`: one function finds an id to read it and to remove it |
 
 Candidates that stay, because no other case fails on their regression:
 
@@ -74,6 +84,8 @@ Candidates that stay, because no other case fails on their regression:
 - `pre-commit-typecheck`: the list of Java file names. Each name is an alternative of its own in the pattern.
 - `config-lint`: each retired key as a row. Each one has its own message, and one fixture holds them all.
 - `config-lint`: the two retired `commands` tiers and `commands.<repo>.build`. No key in the merged fixture reaches their messages.
+- `verdict-join` `r47`: each of its three files is refused by its own part of the test.
+- `verdict-join` `r66`, `r69`: each form of an id is a row now, in the one draft of `r64` and `r65`.
 
 ## Guards
 
@@ -102,3 +114,10 @@ The build breaks the line in the worktree, runs the case that stays, and restore
 | `config-lint` | `has("default")` as "is not empty" | the row `reviewers.default` |
 | `config-lint` | `grillWaivers` and `lintAutofixes` removed from the lists of known keys (the "does not also say" checks) | the count of violations, the count of migration pointers |
 | `config-lint` | the per-engineer filter skips only the path `tracker.bot` itself (`{"app":{}}`) | local `tracker.bot` as the full block |
+| `verdict-join` | the skip of a ticket-unavailable note in the blind draft removed (`r16`, `r25`) | `r23` |
+| `verdict-join` | `--lane-cost` read but not kept (`r5`) | `r44` |
+| `verdict-join` | an empty cost or wall as 0 (`r11`) | `r45` |
+| `verdict-join` | one more key in the machine line (`r22`, `r16`) | `r43`, `r45` |
+| `verdict-join` | with no blind draft, a dismissal gets no row (`r25` on the lane draft) | `r25` |
+| `verdict-join` | an id after `(` is not found (the fates of `r66`) | `r66` in parentheses |
+| `verdict-join` | only the first id of a later-round note is read | `r64`, so the rows that share its draft do not hide it |
