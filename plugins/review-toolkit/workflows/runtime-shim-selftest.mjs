@@ -321,7 +321,7 @@ const dispatchedConfig = (() => {
     issue: '77',
     config: { reviewers: {} },
   })
-  const p= String(calls[0]?.prompt ?? '')
+  const p = String(calls[0]?.prompt ?? '')
   ok('H3a the scope-completeness prompt was actually dispatched (anti-vacuity)', /Verify scope completeness/.test(p))
   ok('H3b no tracker group words it as a GitHub issue fetched with gh', /GitHub issue #77/.test(p) && /gh issue view 77/.test(p) && !/Atlassian MCP/.test(p), p)
   ok('H3c no spec arg names no decision record', !/Decision record/.test(p))
