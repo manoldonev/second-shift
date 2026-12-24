@@ -73,12 +73,13 @@ echo '{"x-1": {"golden": ["KNOWN-BUG"], "candidates": ["CALIBRATION-COMMENT"], "
 # A review session runs the shipped plain-review-tools.sh, as review-lead does, and logs its exit code. The first
 # judge call on a review keeps the results file that the bench wrote before it. FAKE_NO_USAGE lists the sessions
 # (reviewer-<run>, judge-calibration, judge-arm) that report an empty modelUsage: the SDKResultMessage type requires
-# the field and allows an empty map (https://code.claude.com/docs/en/agent-sdk/typescript). FAKE_REPORTED is the id
-# that a reviewer's modelUsage holds instead of the requested one; that map is keyed by model name.
+# the field and allows an empty map (https://code.claude.com/docs/en/agent-sdk/typescript). FAKE_USAGE is the
+# modelUsage of a reviewer instead of the requested id alone; the same page documents the map by model name, subagents
+# included, and the fields of its ModelUsage values.
 cat > "$T/bin/claude" <<'SH'
 #!/usr/bin/env bash
 set -uo pipefail
-name="" scratch="" model="" prev="" last="" session=judge-calibration
+name="" scratch="" model="" prev="" last="" reported="" session=judge-calibration
 for a in "$@"; do
   case "$prev" in -n) name="$a" ;; --add-dir) scratch="$a" ;; --model) model="$a" ;; esac
   prev="$a" last="$a"
@@ -88,12 +89,12 @@ if [ -n "$name" ]; then
   bash "$FAKE_TOOLS" > /dev/null 2>&1; echo "$name $?" >> "$FAKE_DIR/sessions"
   # two bench runs in one second share a scratch dir, so an earlier run's file may be there
   if [ -n "${FAKE_NO_FINDINGS:-}" ]; then rm -f "$scratch/findings.md"; else echo "1. REVIEW-COMMENT" > "$scratch/findings.md"; fi
-  result="done" session="reviewer-${scratch##*-}" model="${FAKE_REPORTED:-$model}"
+  result="done" session="reviewer-${scratch##*-}" reported="${FAKE_USAGE:-}"
 else
   case "$last" in *REVIEW-COMMENT*) session=judge-arm; [ -f "$FAKE_DIR/unjudged.json" ] || cp results-*.json "$FAKE_DIR/unjudged.json" ;; esac
   result='{"reasoning": "same", "match": true, "confidence": 0.9}'
 fi
-case " ${FAKE_NO_USAGE:-} " in *" $session "*) usage='{}' ;; *) usage="$(jq -n --arg m "$model" '{($m): {}}')" ;; esac
+case " ${FAKE_NO_USAGE:-} " in *" $session "*) usage='{}' ;; *) usage="${reported:-$(jq -n --arg m "$model" '{($m): {}}')}" ;; esac
 jq -n --arg r "$result" --argjson u "$usage" '{type: "result", subtype: "success", result: $r, num_turns: 1, total_cost_usd: 0, modelUsage: $u}'
 SH
 chmod +x "$T/bin/claude"
@@ -199,10 +200,14 @@ FAKE_NO_USAGE=judge-arm
 refused judge "a judge id cached at calibration does not stand in for the sessions that score the arm" --arm plain --cache-dir "$T/cache-calibrated"
 recorded 'model=fake-reviewer judge=unresolved' "the row names the judge of the arm, not of the calibration" --arm plain --cache-dir "$T/cache-calibrated" --allow-same-family
 unset FAKE_NO_USAGE
-export FAKE_REPORTED=claude-other-y
+export FAKE_USAGE='{"claude-other-y": {}}'
 same_family "a review that ran on another model than the requested id is compared on the reported one" --arm plain --reviewer-model claude-demo-x --judge-model claude-other-z
 recorded 'model=claude-other-y judge=fake-judge' "the row names the reported model, not the requested id" --arm plain --reviewer-model claude-demo-x
-unset FAKE_REPORTED
+FAKE_USAGE='{"claude-helper-x": {"inputTokens": 800, "outputTokens": 90, "cacheReadInputTokens": 0, "costUSD": 0.01},
+  "claude-other-y": {"inputTokens": 12, "outputTokens": 5296, "cacheReadInputTokens": 429050, "costUSD": 0.93}}'
+same_family "a subagent with more uncached input does not hide the model that ran the review from the gate" --arm plain --reviewer-model claude-demo-x --judge-model claude-other-z
+recorded 'model=claude-other-y judge=fake-judge' "the row names the model that ran the review, not its subagent's" --arm plain --reviewer-model claude-demo-x
+unset FAKE_USAGE
 
 echo "== the kit's quota stop =="
 out="$(python3 -I - "$HERE" <<'PY'

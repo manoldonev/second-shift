@@ -132,7 +132,8 @@ def resolved_model(envelope: dict, requested: str) -> str:
     hits = [m for m in usage if requested.lower() in m.lower()]
     if len(hits) == 1:
         return hits[0]
-    return max(hits or usage, key=lambda m: usage[m].get("inputTokens", 0))
+    # the usage includes subagents, and cache reads, most of a review's tokens, are not in inputTokens
+    return max(hits or usage, key=lambda m: usage[m].get("costUSD") or 0)
 
 
 def family(model_id: str) -> str:

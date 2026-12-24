@@ -7,6 +7,8 @@
 
 - [ ] 1.3 Add the cases of an arm whose judge sessions are unresolved after a cached calibration, and of a review that ran on another model than the requested id (plugins/review-toolkit/evals/code-review-bench-eval/bench-arms-selftest.sh) [AC-3]
 - [ ] 1.4 Gate and record the judge sessions that scored the arm, and record only an id that the CLI reported (plugins/review-toolkit/evals/code-review-bench-eval/bench.py)
+- [ ] 1.5 Add the case of a review whose subagent has more uncached input tokens than the model that ran it (plugins/review-toolkit/evals/code-review-bench-eval/bench-arms-selftest.sh) [AC-3]
+- [ ] 1.6 Pick the reported id with the highest cost when the usage does not hold the requested one (plugins/review-toolkit/evals/code-review-bench-eval/bench.py)
 
 ## 2. Model-identity guard
 
