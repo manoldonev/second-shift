@@ -31,6 +31,10 @@ Provenance legend: `user-delegated` = the operator gave the choice to the agent.
 | D-15 | Whether a second build is missed today | Yes. T7 stops at the first check that calls Maven or Gradle. run: `grep -n 'T7_CHECKS' plugins/second-shift/skills/onboard/tools/config-grill.sh` → one `any(test(...))` over all four checks | codebase-derived | fact |
 | D-16 | The docs | `onboard/SKILL.md` Step 1 says "at any depth" and names `undraftedBuilds`. There and in `docs/onboarding.md`, the sentence "found no backend build" holds only when that list is empty too. The Java section of `docs/onboarding.md` states D-1 to D-3, D-8 and D-12 in short. The `testRunners` text of `docs/config-schema.md` says that excluded Gradle classes are named and not covered. | user-delegated | intent |
 | D-17 | PR title | `feat(second-shift): onboarding finds Maven and Gradle builds at any depth`. The `Changelog:` trailer names the per-build finding and the excluded test classes. | user-delegated | intent |
+| D-18 | A build one folder down that git ignores, or in a hidden folder | An ignored one does not count, although it counted before: a run's fresh worktree does not hold it. A build directly in a hidden folder such as `.teamcity/` does not count, as today. Added in build: D-1 says both that git must not ignore the file and that today's result stays one folder down. | user-delegated | intent |
+| D-19 | Which plugin executions count for D-12 | Only an execution with the goal `npm`, `yarn`, `pnpm` or `bun`, outside `<profiles>` and `<pluginManagement>`. In every other case both parts stay. Added in build: a profile can be off and `pluginManagement` runs nothing, so leaving the npm part out there could mean that the frontend is never built. | user-delegated | intent |
+| D-20 | A word after a flag of an install | After `npm ci` and `yarn install` it is the value of the flag, as in `yarn install --network-timeout 100000`, and the step is still an install. After the other commands of D-13 it can be a package to add, so the note stays. Added in build: D-13 says "any flags" and does not name their values. | user-delegated | intent |
+| D-21 | A `test` block inside `sourceSets` | An `exclude` there is ignored. Added in build: that block configures a source set, not the `test` task that D-8 means. | user-delegated | intent |
 
 Options weighed:
 
@@ -49,6 +53,10 @@ Options weighed:
 - D-13: (a) no line at all — there is nothing to check in an install; (b) a line with a better text — still noise on each repo that follows the advice. The agent (user-delegated) chose (a) because the skill suggests the command.
 - D-16: (a) edit the present sections — short; (b) a new page — more text for one rule. The agent (user-delegated) chose (a) because these sections state the old limit.
 - D-17: (a) `feat` — onboard finds what it could not find; (b) `fix` — hides a new output field in a patch. The agent (user-delegated) chose (a) because the repo asks for the honest verb.
+- D-18: (a) leave an ignored build out, and keep hidden folders out — each drafted command can run in a fresh worktree; (b) keep an ignored build one folder down — its checks fail on every run; (c) read hidden folders too — a CI definition such as `.teamcity/pom.xml` gets checks.
+- D-19: (a) only what surely runs — at worst the frontend is built twice; (b) every execution in the pom — the frontend may never be built.
+- D-20: (a) accept a value where no package can follow — covers the usual timeout and cache flags; (b) flags only — a note on a plain install; (c) any word — hides a step that adds a package.
+- D-21: (a) ignore it — it reads what the ticket names; (b) count it — a resource pattern would name classes that do run.
 
 ## Open Regions
 

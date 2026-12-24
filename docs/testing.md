@@ -500,9 +500,8 @@ These groups have both copies inside one plugin and stay copies:
 - `receipt-versions`, between `interviewing-baseline` and `ledger-lint.sh`. Code that reads the
   table out of the skill is about as long as the table, and the lint that runs before each claim
   would depend on the layout of a document.
-- `exact-package-manager-pin` and `android-gradle-signal`, between `detect.sh` and
-  `config-grill.sh`. Each is one line of shell. A shared file adds more lines than it saves, and a
-  new way to fail.
+- `exact-package-manager-pin`, between `detect.sh` and `config-grill.sh`. It is one line of shell. A
+  shared file adds more lines than it saves, and a new way to fail.
 
 ### Two things to know before you edit
 

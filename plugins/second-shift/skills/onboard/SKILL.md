@@ -68,7 +68,7 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   next door: say so on the review screen and offer its own onboard at Step 8. Every checkout
   carries its own config.
 - `stacks` lists what detection found (`{kind, dir, buildTool, run}`): a `jvm` entry for each Maven or
-  Gradle build, at the root or in an immediate subdirectory, then a `js` entry for each
+  Gradle build it drafted commands for, at any depth, then a `js` entry for each
   subdirectory `package.json` it read. `run` is the start of each command that reaches that stack
   from the repo root; the grill builds the `testRunners` entries from it. A root `package.json` has
   no entry; `packageManager` stays the JS one. The commands are already in `commands`, the JVM ones ahead of the `package.json`
@@ -76,10 +76,13 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   left out, a yarn or pnpm version that a subdirectory pins, with what the `corepack` command needs or why the
   pin is not used, and any integration task not
   drafted. Show those provenance lines on the review screen. The grill's `T7.jvm-build.<key>`
-  finding names a JVM build that no drafted check runs.
-- A `js` entry with no `jvm` entry: say on the review screen that detection found no backend build,
-  and name the directories that the drafted checks cover. A Python or Go backend beside the frontend
-  is the human's to add.
+  finding names each JVM build that no drafted check runs.
+- `undraftedBuilds` lists each Maven or Gradle build (`{dir, buildTool, buildFile, reason}`) that
+  detection found and drafted no command for. Name each one with its reason on the review screen: the
+  human adds its commands, or leaves it out.
+- A `js` entry with no `jvm` entry, and an empty `undraftedBuilds`: say on the review screen that
+  detection found no backend build, and name the directories that the drafted checks cover. A Python
+  or Go backend beside the frontend is the human's to add.
 - `topology.source` names each subdirectory `package.json` that was not read, and why. Show it on
   the review screen.
 - `git.baseBranch` is the remote default branch (`origin/HEAD`, falling back to `origin/main`, then

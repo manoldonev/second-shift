@@ -1689,16 +1689,16 @@ EOF
 run_grill "$R" "$R/c.json"
 expect_no_finding "t7: a check that runs the backend/ Gradle build is enough" T7.jvm-build.app
 
-# The same through a quoted wrapper path.
-R="$(mkrepo t7-quoted "my api/build.gradle" "my server/pom.xml")"
-while IFS= read -r t7cmd; do
+# The same through a quoted wrapper path. A command covers its own build only.
+while IFS='|' read -r t7file t7cmd; do
+  R="$(mkrepo "t7-quoted-${t7file##*/}" "$t7file")"
   jq -n --arg t "$t7cmd" "{ $STD_HEAD, commands: {app: {lint: null, typecheck: null, test: \$t, format: null}} }" > "$R/c.json"
   run_grill "$R" "$R/c.json"
   expect_no_finding "t7: $t7cmd is enough" T7.jvm-build.app
 done <<'EOF'
-"my api/gradlew" -p "my api" test
-"my server/mvnw" -f "my server/pom.xml" test
-'my api/gradlew' -p 'my api' test
+my api/build.gradle|"my api/gradlew" -p "my api" test
+my server/pom.xml|"my server/mvnw" -f "my server/pom.xml" test
+my api/build.gradle|'my api/gradlew' -p 'my api' test
 EOF
 
 # A React Native shape: android/ is an Android Gradle build, not a JVM backend, so a JS-only config is fine.
