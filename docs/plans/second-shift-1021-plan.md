@@ -8,4 +8,4 @@ AC-1, AC-2, AC-3 and AC-5 are exempt from tests (record row D-8), so no task car
 
 ## 2. Checks
 
-- [ ] 2.1 Run the configured selftest sweep (tools/run-selftests.sh)
+- [x] 2.1 Run the configured selftest sweep (tools/run-selftests.sh)
