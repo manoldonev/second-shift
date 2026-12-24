@@ -372,9 +372,9 @@ fi
 
 # --- 3.5 upgrade skew: a review-toolkit older than the plugins that read it ----------------
 # review-toolkit ships the intake Workflow scripts intake-toolkit copies and the tier alphabet
-# dev-pipeline's config-lint reads. Plugins update one at a time and none declares a dependency,
-# so a machine mid-upgrade can serve a new reader beside a review-toolkit that lacks them. There
-# is no fallback search: the fix is to update the set together.
+# dev-pipeline's config-lint reads. Plugins update one at a time: updating one does not update the
+# plugins it declares, so a machine mid-upgrade can serve a new reader beside a review-toolkit that
+# lacks them. There is no fallback search: the fix is to update the set together.
 rt_rec="$(jq -c --arg id "review-toolkit@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD" <<< "$PLUGLIST")"
 rt_path="$(jq -r '.installPath // empty' <<< "${rt_rec:-null}")"
 if [[ -n "$rt_path" && -d "$rt_path" && "$(jq -r '.enabled != false' <<< "$rt_rec")" == "true" ]]; then
@@ -518,7 +518,8 @@ done
 ok "shadow scan complete"
 
 # --- 6. opt-out scan (informational, once, never shaming) ----------------------
-# Every plugin's opt-out is a warn, never a FAIL: the lane runs with any one of them off.
+# Every plugin's opt-out is a warn, never a FAIL: turning a plugin off is the owner's choice, also
+# for a toolkit that dev-pipeline needs.
 # $SETTINGS (the committed file onboard writes, where a hand edit lands) is read alongside the
 # local/user pair, and any `false` is reported wherever it sits.
 for f in "$SETTINGS" "$LOCAL_SETTINGS" "$USER_SETTINGS"; do

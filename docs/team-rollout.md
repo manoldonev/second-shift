@@ -22,9 +22,11 @@ marketplace. The settings list no plugins, so there are no install prompts. Two 
 - Read `.claude/SECOND-SHIFT.md` first. It says what installs and which hooks run, so the trust
   prompt is an informed decision.
 - Install the lockfile's plugins at user scope (`claude plugin install <plugin>@second-shift`),
-  never `--scope project`, which writes into the shared settings. The session-start check prints
-  the command for anything missing; `/second-shift:doctor` prints the full diagnosis. Restart the
-  session after installing.
+  never `--scope project`, which writes into the shared settings. Installing `dev-pipeline` also
+  installs `review-toolkit` and `intake-toolkit`. Then run `claude plugin list` once more: a plugin
+  that is still missing, for example from an older release, gets its own install command, unless a
+  settings file turns it off. The session-start check prints the command for anything missing;
+  `/second-shift:doctor` prints the full diagnosis. Restart the session after installing.
 
 When the repo's CONTRIBUTING file has a "second-shift toolkit" section with a message to paste, paste
 it into Claude Code instead of installing by hand: the session shows the install commands and runs

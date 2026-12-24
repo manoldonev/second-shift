@@ -146,7 +146,7 @@ else
   scenario ext-crash      plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  1 "extension check could not run (rc=1)"
 fi
 # --- a review-toolkit that predates the fan-out move -----------------------------------------
-# Plugins update one at a time and none declares a dependency, so a new dev-pipeline or
+# Updating a plugin does not update the plugins it declares, so a new dev-pipeline or
 # intake-toolkit can sit beside a review-toolkit that still lacks workflows/ and the alphabet.
 mkdir -p "$INSTALL/predates/review-toolkit/2.0.2"
 scenario rt-predates      plugin-list-rt-predates.json settings-green.json marketplace-list-pinned.json 1 "review-toolkit 2.0.2 predates the fan-out move — update all second-shift plugins together (/second-shift:local-dev-refresh)"

@@ -513,7 +513,12 @@ review screen for deletion: they read a verdict record the lane no longer writes
    registered (`manoldonev/second-shift` when a following entry has no ref), and in following
    mode "then turn on its auto-update: `/plugin` → Marketplaces → second-shift", because a
    registration the CLI adds carries no `autoUpdate`; then
-   `claude plugin install <p>@second-shift` (one per missing plugin). Never `--scope project`.
+   `claude plugin install <p>@second-shift` (one per missing plugin, except one that another
+   printed line brings in). Never `--scope project`.
+   A `dev-pipeline` install line brings in `review-toolkit` and `intake-toolkit`. An
+   `intake-toolkit` install line brings in `review-toolkit`. For each missing plugin that you leave
+   out for this reason, print `<p>: installed with <the plugin that brings it in>`. When
+   `dev-pipeline` is already installed and a toolkit is missing, that toolkit keeps its own line.
    First run `bash "${CLAUDE_PLUGIN_ROOT}/skills/doctor/tools/scope-shadows.sh"` — for any
    plugin it reports `user-served` or `shadowed`, print
    `<p>: served at user scope (<version>) — already installed` **instead of** that
@@ -547,10 +552,11 @@ review screen for deletion: they read a verdict record the lane no longer writes
    2. Compare .claude/second-shift.lock.json with `claude plugin list --json` and `claude plugin marketplace list --json`. Show me the commands that this machine needs:
       - If the second-shift marketplace is not registered: `claude plugin marketplace add <repo>@<ref>`, with the repo and the ref from the lockfile. Leave out `@<ref>` only when the lockfile has no ref.
       - For each plugin in the lockfile that is not installed as `<plugin>@second-shift`, at user scope or for this repo: `claude plugin install <plugin>@second-shift`. Never add `--scope project`.
+      - No command for a plugin that another command in your list brings in. Installing `dev-pipeline` also installs `review-toolkit` and `intake-toolkit`. Installing `intake-toolkit` also installs `review-toolkit`. Tell me which plugins come in this way.
       - No command for a plugin that .claude/settings.json, .claude/settings.local.json or my user settings turn off.
       - No command for a plugin that is installed at another version. Tell me about the difference. `latest` in the lockfile means that any installed version is fine.
       - No command for a marketplace that is registered at another ref, or with no ref when the lockfile has one. Tell me that these installs come from that ref and not from the repo's.
-   3. Wait for my yes. Then run the commands.
+   3. Wait for my yes. Then run the commands. Then read `claude plugin list --json` once more: an older release does not bring in the other plugins. My yes also covers `claude plugin install <plugin>@second-shift` for each lockfile plugin that is still not installed. Still run no command for a plugin that the settings turn off or that is installed at another version.
    4. Tell me what is left: restart Claude Code, then run /second-shift:doctor and fix what it reports.
    ```
    `````
@@ -559,7 +565,8 @@ review screen for deletion: they read a verdict record the lane no longer writes
    `## second-shift toolkit` section, name that file and tell the human to replace the section with
    this snippet. Never write the file yourself.
 4. State the restart verdict plainly: "Restart this Claude Code session after installing
-   plugins — component registration happens at session start."
+   plugins — component registration happens at session start." Then say: "After the restart, run
+   `/second-shift:doctor`. It names each plugin that is still missing, with its install command."
 5. **Print the first-run path — the onboarding finish line.** Print, in order, as post-restart
    steps:
    1. Merge the onboarding PR first: a run cuts its worktree from the remote default branch,

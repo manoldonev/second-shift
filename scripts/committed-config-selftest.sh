@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # committed-config-selftest.sh — this repo's own .claude/second-shift.config.json is committed, and
 # carries no tracker.bot, which the schema does not define. The marketplace list, plugins/ and this
-# repo's lockfile name the same plugins.
+# repo's lockfile name the same plugins, and so do the dependencies that the plugin manifests declare.
 #
 # The config is tracked so the policy the lane runs under (checks, test runners, tracker settings)
 # shows in a diff.
@@ -80,6 +80,25 @@ shipped="$(for m in "$ROOT"/plugins/*/; do basename "$m"; done | sort)"
 if [ -n "$listed" ] && [ "$listed" = "$shipped" ]; then ok "the marketplace lists exactly the directories under plugins/"; else bad "marketplace: $(tr '\n' ' ' <<<"$listed")· plugins/: $(tr '\n' ' ' <<<"$shipped")"; fi
 if jq -e '.renames | has("audit-toolkit") and .["audit-toolkit"] == null' "$MARKET" >/dev/null 2>&1; then ok "renames retires audit-toolkit"; else bad "renames does not map audit-toolkit to null: a machine that has it shows a load error"; fi
 if unlisted="$(jq -r --slurpfile m "$MARKET" '.plugins | keys - [$m[0].plugins[].name] | join(" ")' "$ROOT/.claude/second-shift.lock.json")" && [ -z "$unlisted" ]; then ok "the lockfile names only plugins of the marketplace"; else bad "the lockfile names plugins the marketplace does not list: $unlisted"; fi
+
+# Claude Code disables a plugin at load when a name it declares does not resolve.
+DECLARED="$(jq -n '[inputs | {(.name): (.dependencies // [])}] | add' "$ROOT"/plugins/*/.claude-plugin/plugin.json)"
+if bad_names="$(jq -r --slurpfile m "$MARKET" '[.[][]] - [$m[0].plugins[].name] | map(tojson) | join(" ")' <<<"$DECLARED")" && [ -z "$bad_names" ]; then ok "every declared dependency is the bare name of a plugin of the marketplace"; else bad "declared dependencies that are not the bare name of a marketplace plugin: $bad_names"; fi
+brings_in() { # brings_in <plugin> -> the plugins that installing it also installs, sorted
+  jq -r --arg p "$1" '. as $d
+    | def walk_names: . as $seen | ($seen + [$seen[] | $d[.][]] | unique) | if . == $seen then . else walk_names end;
+      [$p] | walk_names - [$p] | join(" ")' <<<"$DECLARED"
+}
+while IFS='|' read -r p want; do
+  if got="$(brings_in "$p")" && [ "$got" = "$want" ]; then ok "installing $p also installs: ${want:-nothing}"; else bad "installing $p also installs '$got', expected '$want'"; fi
+done <<'EOF'
+dev-pipeline|intake-toolkit review-toolkit
+intake-toolkit|review-toolkit
+review-toolkit|
+second-shift|
+design-toolkit|
+EOF
+if unlocked="$(jq -r --argjson d "$DECLARED" '(.plugins | keys) as $l | [$l[] | $d[.][]] | if . == [] then "(nothing is declared)" else . - $l | join(" ") end' "$ROOT/.claude/second-shift.lock.json")" && [ -z "$unlocked" ]; then ok "the lockfile lists every plugin that one of its plugins declares"; else bad "declared by a plugin of the lockfile, missing from it: $unlocked"; fi
 
 # The config is not ignored (so an edit to it shows in git status); the per-engineer file still is.
 if git -C "$ROOT" check-ignore -q --no-index "$REL"; then bad ".gitignore still ignores $REL"; else ok "$REL is not ignored"; fi

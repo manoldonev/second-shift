@@ -4,7 +4,8 @@ This repo takes the [second-shift](https://github.com/manoldonev/second-shift) p
 marketplace from `{{REF}}` (see `.claude/second-shift.lock.json`). When you trust this
 workspace, Claude Code registers the marketplace; you then install these plugins at user scope. The trust
 dialog says "arbitrary code with your privileges" — this file is the inventory of what
-that actually is, so you can decide BEFORE the prompt.
+that actually is, so you can decide BEFORE the prompt. Installing `dev-pipeline` also installs
+`review-toolkit` and `intake-toolkit`.
 
 The exact plugin→version set is owned by `.claude/second-shift.lock.json` (single source; this
 repo enables {{PLUGIN_LIST}}) — `/second-shift:doctor` verifies the install against it.
@@ -59,4 +60,5 @@ prefix. It may hold nothing else.
 
 The full suite at `{{REF}}` is the supported artifact. A review-only subset
 (review-toolkit alone) is documented but community-supported. Any other subset: possible
-via `enabledPlugins: false`, yours to own.
+via `enabledPlugins: false`, yours to own, but `dev-pipeline` needs both `review-toolkit` and
+`intake-toolkit`.
