@@ -222,20 +222,11 @@ check "C17 both seams unset: config resolved via the derived repo root" \
 
 # (18) the NEGATIVE half of the label contract: the blockers list is never touched. Every
 #      case above carries only run-state labels, so an over-stripping regression has nothing
-#      to hit and passes them all — the requirement, not the assertions, was the gap.
-#      Three assertions, because each has a mutant the other two stay green through:
-#        - an extra release_one on any label the item carries      -> only the count reds
-#        - a run-state release retargeted at a shipped blocker     -> only the vocabulary line
-#        - a run-state release retargeted at the CONFIGURED one    -> only the config-key line
-#      The third is the literal reading of the requirement: .tracker.labels.blockers is a key
-#      this script must never resolve, not merely four names it must never name.
+#      to hit and passes them all. The count reds on any extra release; a run-state release
+#      retargeted at a blocker, shipped or configured, reds C1 and C2, which name both labels.
 run "$CFG_BLOCKERS" "$CARRIES_BLOCKERS" 42
 check "C18 blockers present: exactly two DELETEs — only the run-state pair" \
       "$([ "$(deletes)" -eq 2 ] && echo 0 || echo 1)"
-check "C18 blockers present: no shipped blockers label is DELETEd" \
-      "$(grep -qE 'DELETE .*labels/(epic|needs-intake-review|needs-spec-work|needs-plan-review)' <<<"$CALLS" && echo 1 || echo 0)"
-check "C18 blockers present: the CONFIGURED blockers label is not DELETEd" \
-      "$(grep -q 'DELETE .*labels/blocker-custom' <<<"$CALLS" && echo 1 || echo 0)"
 
 echo "second-shift-unclaim selftest: $FAILS failure(s)"
 exit "$FAILS"

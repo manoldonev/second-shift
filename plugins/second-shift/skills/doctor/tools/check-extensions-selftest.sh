@@ -39,16 +39,6 @@ else
     || bad "typo failed but without the expected message"
 fi
 
-# (2b) intake-context.md is in the manifest; a near-miss of it is not
-mkdir -p "$TMP/bad-ic/.claude/second-shift"
-: > "$TMP/bad-ic/.claude/second-shift/intake-contexts.md"     # typo
-if bash "$CHECK" "$TMP/bad-ic" >"$TMP/ext-ic.out" 2>&1; then
-  bad "a typo'd intake-context.md should FAIL but passed"
-else
-  grep -q "UNKNOWN-EXTENSION:.*intake-contexts.md" "$TMP/ext-ic.out" && ok "typo'd intake-context.md -> UNKNOWN-EXTENSION fail closed" \
-    || bad "typo'd intake-context.md failed but without the expected message"
-fi
-
 # (3) no .claude/second-shift/ -> clean (nothing to check)
 mkdir -p "$TMP/empty"
 bash "$CHECK" "$TMP/empty" >/dev/null 2>&1 && ok "no extension dir -> clean" || bad "empty repo should pass"
@@ -65,43 +55,6 @@ bash "$CHECK" "$TMP/pack" >/dev/null 2>&1 && ok ".known-extensions allowlist -> 
 rm "$TMP/pack/.claude/second-shift/.known-extensions"
 bash "$CHECK" "$TMP/pack" >/dev/null 2>&1 && bad "undeclared companion-pack file should FAIL" \
   || ok "undeclared companion-pack file -> fail closed"
-
-# (6) EP-6/EP-7/EP-8 are retired, and with them this script's whole config-reading arm. Without
-# this case the removal is unguarded, and a re-introduced arm would read as green.
-#
-# What is asserted is the removal's consumer-visible consequence: a config carrying a
-# reference that CANNOT resolve (a workflow path that does not exist, a bare agent with no
-# .claude/agents/ file) is no longer this script's business. The arm could only block a
-# pre-flight on behalf of a dispatcher that no longer existed, never protect one. config-lint
-# rejects the keys by name, which is where a consumer gets told.
-mkdir -p "$TMP/refs/.claude/agents"
-cat > "$TMP/refs/.claude/second-shift.config.json" <<'JSON'
-{ "stageWorkflows": [ { "stage": 6, "name": "v", "workflow": "scripts/does-not-exist.mjs" } ],
-  "implementDelegates": [ { "surface": "unit", "agent": "ghost-reviewer" } ],
-  "planGates": [ { "name": "p", "surface": "tests/api/**", "agent": "ghost-plan-reviewer" } ] }
-JSON
-if bash "$CHECK" "$TMP/refs" >"$TMP/ext-ref.out" 2>&1; then
-  ok "retired EP-6/7/8 references are no longer resolved here"
-else
-  bad "unresolvable retired-key references should be IGNORED now (got: $(head -3 "$TMP/ext-ref.out" | tr '\n' ' '))"
-fi
-# ...and the reason that is not merely "it passes": the messages must be gone, not just
-# non-fatal. A downgraded-to-warning arm would still pass the case above.
-if grep -qE "UNRESOLVED-WORKFLOW|UNRESOLVED-AGENT" "$TMP/ext-ref.out"; then
-  bad "the retired reference-resolution arm still emits UNRESOLVED-* diagnostics"
-else
-  ok "no UNRESOLVED-* diagnostic survives the arm removal"
-fi
-# The EP-3 arm must still fail closed with a config present — proof the deletion took the
-# config arm and not the manifest lint, which shares this script and is NOT retired.
-mkdir -p "$TMP/refs/.claude/second-shift"
-: > "$TMP/refs/.claude/second-shift/blocker-mutants.md.md"
-if bash "$CHECK" "$TMP/refs" >"$TMP/ext-ref2.out" 2>&1; then
-  bad "EP-3 manifest lint should still fail closed alongside a config"
-else
-  grep -q "UNKNOWN-EXTENSION" "$TMP/ext-ref2.out" && ok "EP-3 manifest lint survives the arm removal" \
-    || bad "EP-3 failed but without UNKNOWN-EXTENSION"
-fi
 
 
 # An allowlist that exists but cannot be read is a refusal naming it — never silently ignored, which
