@@ -128,9 +128,18 @@ const keysNamed = (text) => [...keysIn(text), ...keysLike(text, ANY_KEY_RE).filt
 const OURS = new RegExp(`^(?:${PLUGIN_RE}):[\\w-]+$`);
 // A slash command, its argument tag and a Skill call all take their keys from here. The argument of another command,
 // such as a model name, is no key only because it looks like one in lower case.
-const keysGiven = (skill, args) => (OURS.test(skill ?? '') ? keysNamed(args) : keysIn(args));
-// In a sentence the argument ends at the first word that is no flag.
-const GIVEN_INLINE = re(`/((?:${PLUGIN_RE}):[\\w-]+)((?:[ \\t]+--[\\w-]+)*[ \\t]+[^\\s-]\\S*)`, 'g');
+const keysGiven = (skill, args) => (OURS.test(skill ?? '') ? keysNamed(String(args).replace(re(NO_TICKET, 'g'), '')) : keysIn(args));
+// The flags of run.sh that are followed by a model or a count. `opus-5` has the shape of a key, and `3` that of a number.
+const NO_TICKET = '--(?:(?:build-|review-)?model|max-rounds)(?:[ \\t]+|=)[^\\s-]\\S*';
+const QUOTED = '"[^"\\n]*"|\'[^\'\\n]*\'';
+const WORD = '[^\\s-]\\S*';
+// A flag with its value. The first three take none, and the reason after a `basis` flag is often typed without quotes.
+// Any other flag may take one, so the word after it is read as a value and the argument goes on.
+const FLAG = `(?:--(?:resume|detach|handoff)(?![\\w=-])|--[\\w-]*basis(?![\\w-])(?:(?:[ \\t]+|=)(?:${QUOTED}|${WORD}(?:[ \\t]+${WORD})*))?|--?[A-Za-z][\\w-]*(?:(?:[ \\t]+|=)(?:${QUOTED}|${WORD}))?)`;
+// In a sentence the argument ends at the first word that is no flag and no value of one.
+const GIVEN_INLINE = re(`/((?:${PLUGIN_RE}):[\\w-]+)((?:[ \\t]+${FLAG})*(?:[ \\t]+${WORD})?)`, 'g');
+const GIVEN_NUMBERS = re(`(/(?:${PLUGIN_RE}):[\\w-]+)((?:[ \\t]+(?:${FLAG}|#?\\d+(?!\\w|\\.\\d)))+)`);
+const NUMBER_GIVEN = re(`(${NO_TICKET}|basis(?:[ \\t]+|=)(?:${QUOTED}))|(?<![\\w./\\uE000-])\\d+(?!\\w|\\.\\d)`, 'g');
 
 const TEMP_ROOTS = [...new Set(['/tmp', '/private/tmp', '/var/tmp', '/var/folders', '/private/var/folders', os.tmpdir()])].filter((d) => d !== '/');
 const inTemp = (cwd) => TEMP_ROOTS.some((d) => cwd === d || cwd.startsWith(d.replace(/\/$/, '') + '/'));
@@ -183,11 +192,16 @@ const quote = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SPACE = '(?:\\\\*\\s|%20|-)+';
 const flat = (s) => s.toUpperCase().replace(re(SPACE), '-');
 const oneOf = (list) => list.sort((a, b) => b.length - a.length).map((s) => quote(s).replace(/\s+/g, SPACE)).join('|');
+// Claude Code names a transcript folder after the working folder, with `-` for each character that is no letter a-z and
+// no digit. A folder name can hold its accents as separate characters, and each of those is a `-` too.
+const slugsOf = (s) => [...new Set([s, s.normalize('NFD')].map((x) => x.toLowerCase().replace(/[^a-z0-9]/g, '-')))].filter((x) => /[a-z0-9]/.test(x));
+// Such a folder name, after the home folder in it became `~`. It also stands in the path of a session's scratch folder.
+const TRANSCRIPT_FOLDER = /(?:(?<=(?<![\w-])(?:projects|claude-\d+)[/\\]+)(?:-|[A-Za-z]--)|-~)[A-Za-z0-9~\uE000\uE001-]*/g;
 
 // A masker for one session: `hay` is all of the session's text, so that only the names in it are searched for.
 function masker(standIns, hay, keys, branches) {
   const low = hay.toLowerCase();
-  const here = [...names.keys()].filter((k) => /\s/.test(k) || low.includes(JSON.stringify(k).slice(1, -1)));
+  const here = [...names.keys()].filter((k) => /\s/.test(k) || low.includes(JSON.stringify(k).slice(1, -1)) || slugsOf(k).some((x) => low.includes(x)));
   const byFlat = new Map(here.map((k) => [flat(k), names.get(k)]));
   const plain = oneOf(here.filter((k) => !isCommon(k))); const common = oneOf(here.filter(isCommon));
   const stand = (k) => { const e = names.get(k.toLowerCase()) ?? byFlat.get(flat(k)); return standIns.get(e.name, e.kind); };
@@ -199,6 +213,11 @@ function masker(standIns, hay, keys, branches) {
   const plainRe = plain && new RegExp(`(?<![A-Za-z0-9])(${plain})(?![A-Za-z0-9])${TICKET}`, 'gi');
   // `/app:x` can be a slash command. With a folder before it, as in `code/app:x`, it is a path.
   const commonRe = common && new RegExp(`(?:(?<=[/~])(${common})(?:-(\\d+)(?![A-Za-z0-9])|(?![\\w-]|[:.]\\w))|(?<=[\\w.~\\u0080-\\uFFFF-]/)(${common})(?=:)|(?<![\\w.-])(${common})(?=/)|(?<![A-Za-z0-9])(${common})(?=-worktrees|\\.git\\b))`, 'gi');
+  // Two names can have one folder form. The order here makes the same one win in every sweep.
+  const nameOfSlug = new Map([...here].sort().reverse().flatMap((k) => slugsOf(k).map((x) => [x, k])));
+  const keyOfSlug = new Map([...keys].flatMap((k) => slugsOf(k).map((x) => [x, k])));
+  const slugs = oneOf([...new Set([...nameOfSlug.keys(), ...keyOfSlug.keys()])]);
+  const slugRe = slugs && new RegExp(`(?<![A-Za-z0-9\\uE000])(${slugs})(?![A-Za-z0-9\\uE001])${TICKET}`, 'gi');
   return (text) => {
     // A masked piece leaves as a private-use token, so that no later rule reads a stand-in as text.
     const held = []; const hold = (s) => `\uE000${held.push(s) - 1}\uE001`;
@@ -215,11 +234,15 @@ function masker(standIns, hay, keys, branches) {
     s = s.replace(/\/(?:Users|home)\/[^/\s"'`:]+/g, '~').replace(/-(?:Users|home)-[A-Za-z0-9]+(?=-)/g, '-~');
     if (branchRe) s = s.replace(branchRe, (b) => maskNames(maskKeys(b)).replace(/(^|[/_-])(\d+)(?=$|[/_-])/g, (m, sep, n) => sep + ticket(n)));
     s = maskKeys(s)
-      .replace(re(`(/(?:${PLUGIN_RE}):[\\w-]+)((?:[ \\t]+(?:--(?:resume|review-only|handoff)[ \\t]+)?#?\\d+(?![\\w.]))+)`), (m, cmd, args) => cmd + args.replace(/\d+/g, ticket))
+      .replace(GIVEN_NUMBERS, (m, cmd, args) => cmd + args.replace(NUMBER_GIVEN, (n, keep) => keep ?? ticket(n)))
       .replace(/(?<!&)#(\d{1,7})(?![A-Za-z0-9_])/g, (m, n) => `#${ticket(n)}`)
       .replace(/(\/(?:issues?|pulls?|merge_requests|discussions)\/)(\d+)/g, (m, p, n) => p + ticket(n))
       .replace(/(worktrees[/-]|pipeline-state\/(?:run-)?|second-shift-)(\d+)(?!\d|\.\d)/g, (m, p, n) => p + ticket(n))
       .replace(/(?<!\w)(\d+)(?=-(?:build|review|plain|pass1)-)/g, (m, n) => ticket(n));
+    if (slugRe) s = s.replace(TRANSCRIPT_FOLDER, (folder) => folder.replace(slugRe, (m, x, n) => {
+      const key = keyOfSlug.get(x.toLowerCase());
+      return key ? ticket(key) + (n ? `-${n}` : '') : named(m, nameOfSlug.get(x.toLowerCase()), n);
+    }));
     return maskNames(s).replace(/\uE000(\d+)\uE001/g, (m, i) => held[i]);
   };
 }

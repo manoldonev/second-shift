@@ -248,6 +248,39 @@ is "a common word is masked in a path before a colon" "$(d s-colon '.toolErrors[
 sweep
 is "the stand-in of a folder with a space is stable" "$(d s-space .repo)" "$SPACE"
 
+dir slugs
+folder_case() { CWD="$2"; sess "$1"; slash dev-pipeline:run; typed "$3"; }
+folder_case s-under /Users/dev/code/zentria_shop "zentria_shop: projects/-Users-dev-code-zentria-shop/x"
+folder_case s-dot /Users/dev/code/zentria.labs "/private/tmp/claude-501/-Users-dev-code-zentria-labs/x"
+folder_case s-app /Users/dev/code/app "projects/-Users-dev-code-app/x and projects/-Users-dev-code-app-worktrees-$N/x, the app stays"
+folder_case s-root /workspace/code/app "/root/.claude/projects/-workspace-code-app/x"
+folder_case s-marks /Users/dev/code/Café "projects/-Users-dev-code-Caf-/x and projects/-Users-dev-code-Cafe-/x"
+folder_case s-key "/Users/dev/code/acme-shop-worktrees/MY_APP-"12 "projects/-Users-dev-code-acme-shop-worktrees-MY-APP-""12/x"
+sweep
+APP="$(standin app)"; CAFE="$(standin Café)"; UNDER="$(standin zentria_shop)"
+is "a name with an underscore is masked in a transcript folder" "$(d s-under '.said[1].text')" "$UNDER: projects/-~-code-$UNDER/x"
+is "a name with a dot is masked in a scratch folder" "$(d s-dot '.said[1].text')" "/private/tmp/claude-501/-~-code-$(standin zentria.labs)/x"
+is "a common word is masked in a transcript folder only" "$(d s-app '.said[1].text')" "projects/-~-code-$APP/x and projects/-~-code-$APP-worktrees-$(standin "#$N")/x, the app stays"
+is "a transcript folder outside a home folder" "$(d s-root '.said[1].text')" "/root/.claude/projects/-workspace-code-$APP/x"
+is "a name with an accent is masked in a transcript folder" "$(d s-marks '.said[1].text')" "projects/-~-code-$CAFE/x and projects/-~-code-$CAFE/x"
+is "a ticket key with an underscore is masked in a transcript folder" "$(d s-key '.said[1].text')" "projects/-~-code-$(standin acme-shop)-worktrees-$(standin "MY_APP-"12)/x"
+
+dir given; CWD=/Users/dev/code/acme-shop
+sess s-flags; slash dev-pipeline:run "--detach $N"
+typed "/dev-pipeline:run --build-model opus $N"
+typed "then /dev-pipeline:run --build-model opus --model-basis \"touches 3 files\" --max-rounds 3 --detach $N."
+typed "/dev-pipeline:run --model-basis a small change $N"
+typed "/dev-pipeline:run --resume #$N on 5 files"
+sess s-flagkey; slash dev-pipeline:run 9; typed "start /dev-pipeline:run --build-model opus-5 shop-""88"; typed "shop-""88 on opus-5"
+sweep
+NUM="$(standin "#$N")"; KEY="$(standin "$K")"
+is "a number after a flag is masked" "$(d s-flags '"\(.firstPrompt) / \(.said[0].text)"')" "/dev-pipeline:run --detach $NUM / /dev-pipeline:run --detach $NUM"
+is "a number after a flag with a value is masked" "$(d s-flags '.said[1].text')" "/dev-pipeline:run --build-model opus $NUM"
+is "a number after several flags is masked, and their values stay" "$(d s-flags '.said[2].text')" "then /dev-pipeline:run --build-model opus --model-basis \"touches 3 files\" --max-rounds 3 --detach $NUM."
+is "a number after a reason without quotes is masked" "$(d s-flags '.said[3].text')" "/dev-pipeline:run --model-basis a small change $NUM"
+is "a number later in the sentence stays" "$(d s-flags '.said[4].text')" "/dev-pipeline:run --resume #$NUM on 5 files"
+is "a key after a flag with a value is masked, and the value is no key" "$(d s-flagkey '"\(.said[1].text) / \(.said[2].text)"')" "start /dev-pipeline:run --build-model opus-5 $KEY / $KEY on opus-5"
+
 dir moves
 CWD=/Users/dev/code; sess s-moves; slash dev-pipeline:run
 CWD=/Users/dev/code/acme-shop; line '{"type":"user","isMeta":true,"gitBranch":"main","message":{"role":"user","content":"x"}}'
