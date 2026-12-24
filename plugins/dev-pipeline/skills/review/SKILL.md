@@ -410,8 +410,8 @@ review.
    the draft until the checker exits 0. Exit 2 means that it could not read the file. Fix the path.
    Never post on a check that did not run.
    The format matches the lane's own verdicts, but no scheduler reads this comment. A finished run
-   has exited, and a re-launch builds before it reviews. The comment is for the human who decides
-   the merge. Never edit it.
+   has exited, and a re-launch of the ticket builds before it reviews. The comment is for the human
+   who decides the merge. Never edit it.
    Whoever edits a posted verdict in place later re-checks it with `bash <this skill's base directory>/../../tools/post-review-status.sh --recheck <comment id> <pr> <sha> <record at the head> <record at FIRST> <the comment's URL>`, which posts the status the edited comment implies, or `error` when it breaks a rule.
 
    Then collapse the earlier verdicts and build replies of the PR as outdated:
