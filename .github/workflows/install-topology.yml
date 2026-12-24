@@ -105,7 +105,8 @@ jobs:
       github.event_name != 'pull_request' ||
       (github.head_ref == 'release/next' &&
        github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: macos-latest
+    # The Intel pool, as in ci.yml: arm64 jobs are often never acquired by a runner.
+    runs-on: macos-15-intel
     outputs:
       red: ${{ steps.red.outputs.lines }}
     steps:
@@ -116,6 +117,9 @@ jobs:
       # back to the stock binary. Same idiom as ci.yml's selftests-bash32-shard job.
       - name: install-topology class guard under stock bash 3.2
         shell: bash
+        env:
+          # The longest suite took 954s on this runner type, too close to the 1200s default.
+          INSTALL_TOPOLOGY_TIMEOUT: '2400'
         run: |
           mkdir -p /tmp/bash32
           ln -sf /bin/bash /tmp/bash32/bash

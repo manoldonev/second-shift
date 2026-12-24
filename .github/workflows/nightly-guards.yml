@@ -1,20 +1,16 @@
 # Nightly standing guards — model-free, like every other lane here.
 #
-#   wholesale-selftests  the whole sweep on a schedule. It is the one sweep that runs when no
-#                        push or PR does, so it catches a red caused by a moved runner image
-#                        rather than by a change to the tree. Its unique contribution over
-#                        install-topology (see below) is the suites that ship with no plugin —
-#                        those under tools/, scripts/ and tests/.
+#   macos-sweep  the whole selftest sweep under stock bash 3.2. A push to main runs no macOS shard,
+#                so this is main's macOS sweep. It is also the sweep that runs when no push or PR
+#                does, so it catches a red caused by a moved runner image. There is no ubuntu lane:
+#                every push to main runs that sweep in ci.yml.
 #
-# install-topology used to run here too, on this same cron. It moved to
-# .github/workflows/install-topology.yml on event triggers (push on packaging paths, the
-# release PR, workflow_dispatch): a clock is the least relevant trigger for a guard whose
-# answer only moves when packaging/layout changes or a release is cut, and its red was
-# rotting on a cron dashboard nobody here reads. See that file for the class it guards and
-# why both a ubuntu and a bash-3.2 lane run it.
+# A successful run of this workflow at a commit is also what the release PR needs: the macOS
+# aggregate in ci.yml looks for one at the release base. A job added here therefore blocks a
+# release when it is red.
 #
-# wholesale-selftests has ONE lane, deliberately: ci.yml's selftests-bash32 already runs the
-# whole sweep under stock bash 3.2 at PR time. The macos twin was deleted 2026-08-30.
+# install-topology is not here. It runs in .github/workflows/install-topology.yml on event
+# triggers; see that file for why a clock is the least relevant trigger for it.
 name: nightly-guards
 
 on:
@@ -27,19 +23,65 @@ permissions:
   contents: read
 
 jobs:
-  # IT MUST ASK THE PR LANE'S QUESTION, exactly. Same `--exclude` (install-topology.yml's guard
-  # already re-runs that suite), and the same SKIP_STRESS asymmetry as ci.yml — unset on ubuntu,
-  # '1' on macos. Then a nightly red means what a PR red means.
-  wholesale-selftests:
-    runs-on: ubuntu-latest
+  # The shards ask the PR lane's question exactly, so a nightly red means what a PR red means.
+  macos-sweep:
+    name: nightly selftests (macos, bash 3.2, shard ${{ matrix.shard }}/3)
+    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0   # full history + tags: derive-release's suite diffs against the latest release tag
 
-      - name: install shellcheck + jq
-        run: sudo apt-get update -q && sudo apt-get install -y shellcheck jq
+      # LOCKSTEP-BEGIN macos-sweep-step
+      - name: run all selftests under stock bash 3.2
+        env:
+          # Parallel-write stress cases are documented as too flaky for CI.
+          SKIP_STRESS: '1'
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p /tmp/bash32
+          ln -sf /bin/bash /tmp/bash32/bash
+          export PATH="/tmp/bash32:$PATH"
+          bash --version | head -1
+          bash tools/run-selftests.sh --full --exclude tools/install-topology-selftest.sh --shard "$SHARD/3"
+      # LOCKSTEP-END macos-sweep-step
 
-      - name: wholesale selftest sweep
-        run: bash tools/run-selftests.sh --full --exclude tools/install-topology-selftest.sh
+  # `cancelled` counts as a red: GitHub cancels a shard that no runner picks up. `always()` because
+  # the default `needs` gate would skip this job on exactly those results.
+  file-issue-on-red:
+    needs: [macos-sweep]
+    if: always() && (needs.macos-sweep.result == 'failure' || needs.macos-sweep.result == 'cancelled')
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: comment on the open red, or file one
+        id: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          RESULT: ${{ needs.macos-sweep.result }}
+        run: |
+          set -euo pipefail
 
+          BODY="$(mktemp)"
+          {
+            echo "The nightly macOS selftest sweep ended \`$RESULT\` on \`${SHA:0:12}\`."
+            echo
+            echo "Run: https://github.com/$GH_REPO/actions/runs/$RUN_ID"
+          } > "$BODY"
+
+          # Dedup by title substring, as in install-topology.yml: a label has to pre-exist.
+          existing="$(gh issue list --search 'is:open "nightly macOS sweep red" in:title' --json number --jq '.[0].number // empty')"
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" --body-file "$BODY"
+            exit 0
+          fi
+
+          gh issue create \
+            --title "nightly macOS sweep red @ ${SHA:0:12}" \
+            --body-file "$BODY"

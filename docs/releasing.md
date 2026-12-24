@@ -83,14 +83,32 @@ document. The whole maintainer surface is:
 gh pr list --head release/next --state open --json number,title,url
 gh workflow run release-pr.yml          # only if none is open, or to re-derive on demand
 
-# 2. Resolve the checklist in the PR body, merge it (merging tags + publishes), then verify:
+# 2. If `selftests (macos, bash 3.2)` is red on it, see "The macOS sweep before a release" below:
+gh workflow run nightly-guards.yml --ref main
+
+# 3. Resolve the checklist in the PR body, merge it (merging tags + publishes), then verify:
 bash plugins/second-shift/skills/onboard/tools/pin-resolve.sh manoldonev/second-shift \
   dev-pipeline review-toolkit intake-toolkit design-toolkit second-shift
 # expect: refSource "release", ref = the new tag, per-plugin versions matching the tag
 
-# 3. Refresh this machine's plugin state:
+# 4. Refresh this machine's plugin state:
 #    /second-shift:local-dev-refresh
 ```
+
+### The macOS sweep before a release
+
+A push to `main` runs no macOS selftest shard. The required check `selftests (macos, bash 3.2)` holds
+the release PR until a full macOS sweep is green:
+
+- **The release PR has derived changes only.** The check needs a green `nightly-guards` run at the
+  `main` commit that the PR was cut from. It does not wait for one. When the last nightly run does not
+  cover that commit, the check is red, which is normal. After the last feature merge, run
+  `gh workflow run nightly-guards.yml --ref main`. When that run is green, run
+  `gh run rerun <the release PR's ci run id> --failed`. The check's error line holds both commands.
+- **The release PR has other changes, such as an edited script.** The PR runs the macOS shards itself.
+
+The `ci:skip-macos` label does not pass this check on the release PR. If the label made the shards
+skip, remove it and push again.
 
 **Never hand-edit versions (plugin or marketplace) or `CHANGELOG.md`.** On a feature branch CI rejects it
 (`check-frozen-files.sh`); on the release branch the next re-derive erases it.
