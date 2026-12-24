@@ -5,7 +5,6 @@ tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
 maxTurns: 15
-permissionMode: bypassPermissions
 ---
 
 <!-- baseline-non-adoption: intake-lens-writer writes prompts for other agents; it reviews nothing and emits no confidence-scored findings, so it does not adopt `skills: reviewer-baseline`. -->

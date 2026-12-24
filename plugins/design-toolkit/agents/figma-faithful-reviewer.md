@@ -4,7 +4,6 @@ description: Reviews FE code for design-token fidelity — untokenized spacing/c
 tools: Read, Grep, Glob, Bash
 model: sonnet
 maxTurns: 15
-permissionMode: bypassPermissions
 skills: library-conformance, reviewer-baseline
 ---
 

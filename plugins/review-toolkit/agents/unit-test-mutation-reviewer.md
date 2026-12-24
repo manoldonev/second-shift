@@ -4,7 +4,6 @@ description: Advisory mutation review of co-located unit tests — proposes conc
 tools: Read, Grep, Glob, Bash
 model: sonnet
 maxTurns: 30
-permissionMode: bypassPermissions
 skills: mutation-review, reviewer-baseline
 ---
 

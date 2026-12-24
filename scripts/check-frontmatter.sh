@@ -12,6 +12,7 @@
 #   (3) an agent `skills:` name that is no skill under plugins/, or one that sets `disable-model-invocation: true`.
 #       Claude Code skips such a skill with no error, and the agent works without its rules. Only the
 #       comma form (`skills: a, b`) is read; any other form is refused rather than passed unread.
+#   (4) an agent `permissionMode:`, with any value. Claude Code ignores the field in an agent that a plugin ships.
 # Scanned: plugins/*/skills/*/SKILL.md and plugins/*/agents/*.md — test fixtures sit deeper and
 # are not scanned.
 #
@@ -46,6 +47,9 @@ for f in "$ROOT"/plugins/*/skills/*/SKILL.md "$ROOT"/plugins/*/agents/*.md; do
     *" #"*|*": "*) echo "$rel: unquoted description contains ' #' or ': ' — YAML cuts it there; quote it"; bad=1 ;;
   esac
   case "$f" in */SKILL.md) continue ;; esac
+  if grep -qE '^permissionMode[[:blank:]]*:' <<<"$fm"; then
+    echo "$rel: permissionMode: Claude Code ignores this field in an agent that a plugin ships — remove the line"; bad=1
+  fi
   grep -q '^skills:' <<<"$fm" || continue
   skills="$(printf '%s\n' "$fm" | sed -n 's/^skills:[[:blank:]]*//p' | head -n 1)"
   if ! [[ "$skills" =~ ^[A-Za-z0-9_-]+([[:blank:]]*,[[:blank:]]*[A-Za-z0-9_-]+)*[[:blank:]]*$ ]]; then

@@ -5,7 +5,6 @@ tools: Read, Grep, Glob, Bash
 model: opus
 effort: high
 maxTurns: 15
-permissionMode: bypassPermissions
 ---
 
 <!-- review-lead-skip: plan-reviewer is invoked directly (CLI / dev-pipeline), not as a review-lead specialist. -->

@@ -5,7 +5,6 @@ disallowedTools: Edit, Write, NotebookEdit, Agent, Skill
 model: opus
 effort: high
 maxTurns: 30
-permissionMode: bypassPermissions
 skills: reviewer-baseline
 ---
 

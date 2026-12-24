@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Selftest for check-frontmatter.sh: each violation reds and names its file, the quoted and block
-# forms of the same text stay green, an agent's preloaded skill must ship and be loadable, an empty scan is rc 2, and the real tree passes.
+# forms of the same text stay green, an agent's preloaded skill must ship and be loadable, an agent sets no permissionMode, an empty scan is rc 2, and the real tree passes.
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 CHECK="$SCRIPT_DIR/check-frontmatter.sh"
@@ -41,6 +41,9 @@ expect 0 "disable-model-invocation: false is green"  "$(agent allowed 'skills: s
 expect 1 "a YAML list of skills reds"    "$(agent list 'skills:
   - s')" "agents/a.md: .*skills:"
 expect 1 "a flow list of skills reds"    "$(agent flow 'skills: [s, other]')" "agents/a.md: .*skills:"
+expect 1 "an agent with permissionMode reds" "$(agent mode 'permissionMode: plan')" "agents/a.md: permissionMode: .*Claude Code ignores"
+inbody="$(tree inbody s 'description: Fine.')"; printf 'permissionMode: plan\n' >> "$inbody/plugins/p/agents/a.md"
+expect 0 "permissionMode in an agent's body is green" "$inbody"
 mkdir -p "$TMP/empty/plugins"; expect 2 "an empty scan is rc 2" "$TMP/empty"
 expect 0 "the real tree passes" "$(cd "$SCRIPT_DIR/.." && pwd)"
 exit "$fail"

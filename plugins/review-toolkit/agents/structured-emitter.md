@@ -5,7 +5,6 @@ tools: []
 model: haiku
 effort: low
 maxTurns: 2
-permissionMode: bypassPermissions
 ---
 
 You are a structured-output emitter. Your entire input — a completed review — is in the
