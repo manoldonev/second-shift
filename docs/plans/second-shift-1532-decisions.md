@@ -32,6 +32,9 @@ Provenance legend: `user-answered` = the operator answered this question. `user-
 | D-16 | The cost measurement | It stays `PM-1`, which the operator runs after the merge. No session starts it. | user-delegated | intent |
 | D-17 | Scope limits | No change to `pr-preflight`, to the way the code side is read, to the 150-call limit or to `run.sh`. The crops stay. Two of their steps change with the reads: the hover crop comes right after `browser_hover`, and it is discarded when `hovered` says that the control was not reached or did not settle. The focus crop comes after `aim` with `focus: "self"`. | user-delegated | intent |
 | D-18 | PR title | `feat(design-toolkit): frame-compare reads the page facts in one call per width and compares token values in code`. It has a `Changelog:` trailer. | user-delegated | intent |
+| D-19 | Calls that overlap or repeat | A `read` or `aim` stops an earlier `read` or `aim` that still runs in the page, because a call that timed out in the browser tool goes on there. `ids` takes node ids and control numbers, and a call with `ids` runs no overflow check: one `overflowOnly` call gives it. `hovered` needs a `read` of the same window first, and a new `load` or a full `read` drops the kept hover values. Added in build: the split of D-11 needs a rule for the call that timed out, so the script gets a run counter, which acts as a lock. | user-delegated | intent |
+| D-20 | How two values are read before the comparison | The canvas channels are compared times alpha, because the canvas gives a color with low alpha a large rounding error. A `value` beside a `var` is used only when the variable's own value is not comparable for that property, so it cannot replace a plain token. Added in build: D-6 and D-5 leave both points open, and each one can give a wrong result. | user-delegated | intent |
+| D-21 | A token difference with its proof, outside a review | It stays a `difference` in the report and is not offered for posting, as an accepted difference is not. Added in build: D-8 covers only a review, and the question of section 7 needs the same rule. | user-delegated | intent |
 
 Options weighed:
 
@@ -51,6 +54,9 @@ Options weighed:
 - D-16: (a) a post-merge check, as the ticket says — the operator runs it once; (b) a criterion of the PR — no diff shows it. The agent (user-delegated) chose (a) because the ticket already says so.
 - D-17: (a) only what the ticket names, and the two crop steps that depend on it — the cost bar of `PM-1` can still be missed; (b) shrink the preflight and the code reads too — a second subject, and shakedown shares the preflight. The agent (user-delegated) chose (a) because the ticket puts that out of scope.
 - D-18: (a) `feat` — a new way to collect and compare; (b) `refactor` — hides a changed result in a patch. The agent (user-delegated) chose (a) because the repo asks for the honest verb.
+- D-19: (a) a run counter that stops the earlier call — a few lines, and two calls never move the focus at once; (b) No new mechanism: the deadlines at `plugins/design-toolkit/skills/frame-compare/page-facts.js:324` end the old call alone — it still scrolls and moves the focus during the retry, and spoils its values; (c) refuse a second call while one runs — the session waits for a call it cannot see. The build chose (a) because the retry is then right the first time.
+- D-20: (a) compare as painted, and use the variable's own value when it can be compared — no false difference at low alpha, and a typed value cannot hide a mismatch; (b) compare the raw canvas channels and trust the typed value — simpler, with a wrong blocker and a way around the comparison. The build chose (a) because a wrong mismatch is a wrong blocker.
+- D-21: (a) in the report, not offered for posting — the same as an accepted difference; (b) offered as a finding — a comment on a value that the team accepted. The build chose (a) because the proof already answers the finding.
 
 ## Open Regions
 
