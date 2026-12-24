@@ -452,7 +452,7 @@ printf '#!/usr/bin/env bash\necho "catalog not found" >&2; exit 2\n' > "$TMP/rt-
 SECOND_SHIFT_REVIEW_TOOLKIT_ROOT="$TMP/rt-broken" \
 scenario ctx-lint-broken  plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "WARN  the section check of the context files could not run (rc=2): catalog not found"
 
-# --- is the second-shift/review status required? (#915 D-9) — informational in every arm ---------
+# --- is the second-shift/review status required? — informational in every arm ---------
 # The fake answers `repo view`, then the classic branch read and the rulesets read with whatever
 # $GH_CLASSIC / $GH_RULES hold; a value of FAIL makes that read fail (no admin, offline mid-run).
 cat > "$TMP/gh-protect" <<'EOF'

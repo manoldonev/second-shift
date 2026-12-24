@@ -93,10 +93,8 @@ expect_rc() { # $1 label, $2 expected rc, $3 (optional) substring the stderr mes
 
 echo "config-diff-guard selftest:"
 
-# --- AC-2 classification table + the motivating evidence ------------------------------------
-# The audited re-onboard reverted BOTH mutation keys (since retired, #574 — the guard is
-# path-agnostic and this fixture replays the original incident) — one to an explicit null, one by
-# omission — while every other key round-tripped. Both spellings destroy the value, so both are
+# --- classification table ---------------------------------------------------------------------
+# The draft loses two keys, one to an explicit null and one by omission. Both spellings destroy the value, so both are
 # `removed`; distinguishing them in the evidence is what tells the reader which half of the draft
 # to look at. `lint` changing is `changed`, `typecheck` round-tripping is silent.
 cat > "$TMP/e1.json" <<'EOF'
@@ -129,7 +127,7 @@ expect_count "exactly the three destroyed values" 3
 expect_rc "exit 0 with deltas present — deltas are data, not a crash" 0
 expect_list "nothing acknowledged without --ack" acknowledged ""
 
-# --- AC-2 walk table: nested objects descend to scalar leaves --------------------------------
+# --- walk table: nested objects descend to scalar leaves --------------------------------
 # The walk must reach a leaf at any depth, and must report the LEAF path rather than the object
 # that contains it: `design.liveRender` as a whole would name a subtree the human did not change.
 cat > "$TMP/e2.json" <<'EOF'
@@ -147,7 +145,7 @@ expect_delta "a nested scalar leaf is reached and reported at its own path" \
   design.liveRender.readyProbe changed '"http://localhost:1234"' '"http://localhost:9999"'
 expect_count "only the changed leaf, not its enclosing objects" 1
 
-# --- AC-2 walk table: an array is a leaf, compared whole --------------------------------------
+# --- walk table: an array is a leaf, compared whole --------------------------------------
 # commands.<id>.lanes / extraLanes / reviewers.add are arrays of OBJECTS. Descending would report
 # a cascade of shifted element paths on a single insertion, so the array's own path is reported
 # ONCE and no index path ever appears.
@@ -173,7 +171,7 @@ else check "no index-level path is ever emitted (got: $(_paths))" 1; fi
 expect_no_delta "an array that deep-equals is silent" commands.web.extraLanes
 expect_no_delta "an array of scalars that deep-equals is silent" reviewers.add
 
-# --- AC-2: \$schema is excluded, and the exclusion is SCOPED ----------------------------------
+# --- \$schema is excluded, and the exclusion is SCOPED ----------------------------------
 # Step 4 rewrites $schema to the pinned ref on every run, so a pin-upgrade re-onboard would fire
 # a delta every single time. The second half is what proves the exclusion is a key rule and not a
 # document-wide mute: a sibling key changing in the same document still fires.
@@ -298,7 +296,7 @@ expect_list "every dropped tracker.bot leaf is listed in retired[]" retired "tra
 expect_delta "a tracker key beside the retired block is still protected" tracker.branchPrefix removed
 expect_count "and no tracker.bot leaf blocks" 1
 
-# --- AC-3: the ack channel ---------------------------------------------------------------------
+# --- the ack channel ---------------------------------------------------------------------
 # Acks are exact and per-run. One ack drops exactly one delta; an unacked sibling stays blocking,
 # which is what keeps a single confirmation from clearing the whole screen.
 run_guard "$TMP/e1.json" "$TMP/d1.json" --ack commands.web.testFile
@@ -346,13 +344,13 @@ expect_list "a long-form jq option as an ack value is carried across too" unmatc
 expect_count "and a real ack alongside it still suppresses exactly one" 2
 
 # --- a clean re-onboard is silent ---------------------------------------------------------------
-# The AC-4 carry-forward exists so THIS is the common case. A guard that fires on an identical
+# The carry-forward exists so THIS is the common case. A guard that fires on an identical
 # draft would be ack-spam on every re-onboard forever.
 run_guard "$TMP/e1.json" "$TMP/e1.json"
 expect_count "an identical draft yields no delta" 0
 expect_rc "exit 0 with no deltas" 0
 
-# --- AC-1: usage / IO errors all exit 3 ----------------------------------------------------------
+# --- usage / IO errors all exit 3 ----------------------------------------------------------
 # Both of these assert the usage LINE, not the rc: with the argument-count guard gone, one
 # argument falls through to the file check and the tool exits 3 on `no such file: ` with an empty
 # path — same code, a message describing a file the caller never named.
@@ -409,7 +407,7 @@ expect_rc "a bare unknown option is rejected, not silently skipped" 3 "unknown o
 run_guard "$TMP/e1.json" "$TMP/d1.json" --
 expect_rc "-- is an unknown option, not an unimplemented terminator" 3 "unknown option: --"
 
-# --- AC-1: no fail-open on the comparison itself -------------------------------------------------
+# --- no fail-open on the comparison itself -------------------------------------------------
 # The control comes first, and it is what keeps the two kill cases from being vacuous: a shim that
 # failed everything would red these regardless of the guard's arms.
 run_guard_shim --an-argument-no-invocation-carries "$TMP/e1.json" "$TMP/d1.json"

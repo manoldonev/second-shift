@@ -115,7 +115,7 @@ grep -qx in-progress "$FAKE_GH/labels" && ! grep -qx ready-for-dev "$FAKE_GH/lab
 grep -q 'stage: lean-claimed' "$FAKE_GH/issue-comments" && ok "(v1) the claim marker is posted" || bad "(v1) no marker"
 bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1)
 granted() { # granted <command> [<allowlist>, default $bal]: a 'Bash(x)' rule matches exactly; each * in one matches any run
-  # of characters, so 'Bash(x*)' matches by prefix and 'Bash(x * y *)' (#1048 D-3) by its words in order
+  # of characters, so 'Bash(x*)' matches by prefix and 'Bash(x * y *)' by its words in order
   local r p s lit; IFS=, read -r -a r <<<"${2-$bal}"
   for p in ${r[@]+"${r[@]}"}; do   # empty when (v1) is not selected, which bash 3.2 calls unbound
     case "$p" in Bash\(*\)) p="${p#Bash(}"; p="${p%)}" ;; *) continue ;; esac
@@ -156,7 +156,7 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mv "$d/main/.claude/p
 OUT="$( cd "$d/main" && bash "$RUN" GH-42 --build-model opus 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect approved "(v2) jira key"
 grep -q 'Fetch it with the getJiraIssue MCP tool' "$FAKE_GH/prompt-1.txt" && grep -q 'Pass it the fields summary, description and comment' "$FAKE_GH/prompt-1.txt" && grep -q 'Read it with the getJiraIssue MCP tool.*Pass it the fields summary, description and comment' "$FAKE_GH/prompt-2.txt" && ! grep -q 'gh issue view GH-42' "$FAKE_GH/prompt-1.txt" \
-  && ok "(v2) #1048 D-5 D-19: under jira the build and review prompts name getJiraIssue as the ticket fetch, comments included" || bad "(v2) #1048 jira fetch: $(grep -i 'fetch' "$FAKE_GH/prompt-1.txt" | head -n 2 | tr '\n' '|')"
+  && ok "(v2) under jira the build and review prompts name getJiraIssue as the ticket fetch, comments included" || bad "(v2) jira fetch: $(grep -i 'fetch' "$FAKE_GH/prompt-1.txt" | head -n 2 | tr '\n' '|')"
 git -C "$d/origin.git" rev-parse -q --verify refs/heads/jdoe/gh-42 >/dev/null && ok "(v2) the jira key is lowercased in the branch name, as the adapter documents" || bad "(v2) branches: $(git -C "$d/origin.git" branch --list | tr '\n' ' ')"
 fixture v3; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
 jq '. + [{body:"<!-- run_id: x -->\n<!-- stage: lean-claimed -->",user:{login:"stranger",type:"User"},created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"}]' "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"
@@ -164,11 +164,11 @@ run_case "$d"; expect claimed-elsewhere "(v3) a marker posted by another account
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"test {mustShow} = ok\"}}}" fixture v5 "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(v5) route smoke: render, non-empty image, must-show satisfied"
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" fixture v6 "- true" $'\n## Design frames\n\n| RS | route | state | frame |\n| --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 |\n'
-# the launch lint refuses this receipt from disk (#1022), so the smoke's own guard is reached the way a record the lint
+# the launch lint refuses this receipt from disk, so the smoke's own guard is reached the way a record the lint
 # never saw reaches it: committed on the branch already
 run_case "$d"; expect env-receipt-invalid "(v6) the same frames row in a receipt on disk is refused at launch"
 grep -q 'receipt: ledger-lint: VIOLATION: malformed design frames row' <<<"$OUT" && ok "(v6) the refusal prints the lint's violation" || bad "(v6) violation not printed: $(grep 'receipt: ' <<<"$OUT" | head -n 3)"
-commit_record; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(v6) a frames row with no must-show value is red, never silently green (D-4)"
+commit_record; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(v6) a frames row with no must-show value is red, never silently green"
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"true","extraLanes":[{"name":"e2e","when":["src/**"],"commands":["e2e-runner --all"]}]}}}' fixture v7 ""
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 grep -q 'e2e-runner --all' "$FAKE_GH/prompt-1.txt" && grep -q 'Bash(e2e-runner\*)' "$FAKE_GH/args-1.txt" && ok "(v7) a when-globbed lane is named in the round-1 prompt and allowlist before any diff exists" || bad "(v7) lane missing from the prompt or allowlist"
@@ -220,8 +220,8 @@ A=1 => Bash(A=1*)
 true "it => Bash(true*)
 RULES
 
-# (z) #1048: what a build session reaches for is granted, steered or answered with a reason
-# (zg) AC-2 D-2 OR-1: an xargs segment of a check also grants the command it runs on its own, by the same cut prefix — the
+# (z) what a build session reaches for is granted, steered or answered with a reason
+# (zg) an xargs segment of a check also grants the command it runs on its own, by the same cut prefix — the
 #      value -n takes skipped, never a bare word, never one run by rm, a shell, env, eval, exec, sudo, nohup, cd or python3.
 #      xargs -r and empty input keep every check from running anything
 chk=$'- find . -name \'no-such-*.sh\' -type f -print0 | xargs -0 -r shellcheck -e SC1091,SC2015,SC2181\n- printf \'\' | xargs -0 -r -n 1 jq empty\n- printf \'\' | xargs -0 -r sudo ls\n- printf \'\' | xargs -0 -r date'
@@ -233,18 +233,18 @@ for c in 'shellcheck plugins/x.sh' 'sudo ls x' 'date'; do granted "$c" && miss="
 for x in rm sh bash zsh env eval exec sudo nohup cd python3; do
   granted "$x -c a" && miss="$miss [granted: $x -c a]"; granted "xargs -0 -r -n 1 $x -c a" && miss="$miss [granted: xargs -0 -r -n 1 $x -c a]"
 done
-[ -z "$miss" ] && ok "(zg) AC-2: shellcheck -e and jq empty are granted on their own; a bare word, sudo, rm, a shell, env, eval, exec, nohup, cd and python3 are not, through xargs or alone" || bad "(zg) AC-2 allowlist wrong:$miss"
-# (zh) AC-1 AC-3 AC-4 AC-5 AC-6 on a plain github run
+[ -z "$miss" ] && ok "(zg) shellcheck -e and jq empty are granted on their own; a bare word, sudo, rm, a shell, env, eval, exec, nohup, cd and python3 are not, through xargs or alone" || bad "(zg) allowlist wrong:$miss"
+# (zh) the grants, the prompt and the hook of a plain github run
 fixture zh; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(zh) a plain github run"
 bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); wt=$(grep -A1 -x -- '--add-dir' "$FAKE_GH/args-1.txt" | sed -n 2p); scr=$(awk 'p { print; p = 0 } $0 == "--add-dir" { p = 1 }' "$FAKE_GH/args-1.txt" | sed -n 2p)
 [[ ",$bal," == *,Grep,* && ",$bal," == *,Glob,* ]] && ! granted 'grep -n x a.sh' && ! granted 'ls -la' && ! granted 'wc -l a.sh' && ! granted 'head -n 1 a.sh' \
-  && ok "(zh) AC-1: the build has the Grep and Glob tools and no Bash grep, ls, wc or head" || bad "(zh) AC-1 build allowlist: $bal"
+  && ok "(zh) the build has the Grep and Glob tools and no Bash grep, ls, wc or head" || bad "(zh) build allowlist: $bal"
 granted 'gh pr edit 7 --body-file /x/b.md' && ! granted 'gh pr edit 7 --body x' && ! granted 'gh pr edit 7 --add-label x' \
-  && ok "(zh) AC-3: gh pr edit --body-file is granted, gh pr edit otherwise is not" || bad "(zh) AC-3 gh pr edit: $bal"
+  && ok "(zh) gh pr edit --body-file is granted, gh pr edit otherwise is not" || bad "(zh) gh pr edit: $bal"
 grep -q "Run the checks listed below and the tests your change touches, never a verification list from the repo's CLAUDE.md or docs" "$FAKE_GH/prompt-1.txt" \
-  && ok "(zh) AC-4: the build prompt runs the listed checks and the touched tests, never a CLAUDE.md or docs list" || bad "(zh) AC-4 sentence missing from the build prompt"
+  && ok "(zh) the build prompt runs the listed checks and the touched tests, never a CLAUDE.md or docs list" || bad "(zh) checks sentence missing from the build prompt"
 fetch=$(grep -o "Fetch it with exactly '[^']*'" "$FAKE_GH/prompt-1.txt" | sed "s/^Fetch it with exactly '//; s/'\$//")
-[ "$fetch" = 'gh issue view 42 --json title,body,comments' ] && granted "$fetch" && ok "(zh) AC-5: the prompt's ticket fetch is '$fetch', and the build allowlist grants it" || bad "(zh) AC-5 fetch '${fetch:-none}' missing or not granted"
+[ "$fetch" = 'gh issue view 42 --json title,body,comments' ] && granted "$fetch" && ok "(zh) the prompt's ticket fetch is '$fetch', and the build allowlist grants it" || bad "(zh) fetch '${fetch:-none}' missing or not granted"
 bset=$(grep -A1 -x -- '--settings' "$FAKE_GH/args-1.txt" | tail -n 1); rset=$(grep -A1 -x -- '--settings' "$FAKE_GH/args-2.txt" | tail -n 1)
 hcmd=$(jq -r '.hooks.PermissionRequest[0].hooks[0].command // empty' <<<"$bset" 2>/dev/null)
 hook_says() { # hook_says <tool> <file_path-or-command>: what the build's hook command, run as the settings write it, decides
@@ -255,8 +255,8 @@ hook_says() { # hook_says <tool> <file_path-or-command>: what the build's hook c
   && [ "$(hook_says Write "$wt/.claude/NOTES.md")" = 'allow ' ] && [[ "$(hook_says Write "$wt/.claude/settings.json")" == deny* ]] \
   && [[ "$(hook_says Bash "wc -l $scr/log")" == 'deny wc is not granted'* ]] && [[ "$(hook_says Bash "wc -l $d/main/x")" == *'withheld from lane sessions'* ]] \
   && jq -e 'has("hooks") | not' <<<"$rset" >/dev/null 2>&1 \
-  && ok "(zh) AC-6: the build's --settings runs the dev-pipeline tools hook on PermissionRequest, given its worktree and scratch dir; the review's has no hooks" \
-  || bad "(zh) AC-6 build settings: $bset · review settings: $rset"
+  && ok "(zh) the build's --settings runs the dev-pipeline tools hook on PermissionRequest, given its worktree and scratch dir; the review's has no hooks" \
+  || bad "(zh) build settings: $bset · review settings: $rset"
 [ "$(hook_says Bash "chmod +x $wt/scripts/new-selftest.sh")" = 'allow ' ] && [[ "$(hook_says Bash "chmod +x $wt/.claude/hooks/x.sh")" == deny* ]] \
   && ok "(zh) the build's hook allows chmod +x on a worktree file and denies it in a .claude/ subdirectory" \
   || bad "(zh) build hook on chmod +x: $(hook_says Bash "chmod +x $wt/scripts/new-selftest.sh")"
@@ -271,17 +271,17 @@ fixture zk; printf 'build-pr-update-index\nreview-approve\n' > "$FAKE_CLAUDE_PLA
 grep -qF 'build: new-selftest.sh is 100755 in its commit but not executable on disk; set the bit, content unchanged' <<<"$OUT" \
   && ok "(zk) the log names the file whose exec bit the scheduler set" || bad "(zk) no exec-bit line in the log"
 
-# (zi) #1080: a plansDir under .claude/ — the build's hook is given the record and the plan, so the build can write the plan
+# (zi) a plansDir under .claude/ — the build's hook is given the record and the plan, so the build can write the plan
 #      the plan coverage requires and edit the record's rows there; any other file in that dir is still denied
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":".claude/plans"}}' fixture zi
 printf '.claude/*\n!.claude/plans/\n' > "$d/main/.gitignore" && git -C "$d/main" commit -qam 'track .claude/plans' && git -C "$d/main" push -q origin main 2>/dev/null
-printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(zi) #1080: a run whose plansDir is .claude/plans"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(zi) a run whose plansDir is .claude/plans"
 bset=$(grep -A1 -x -- '--settings' "$FAKE_GH/args-1.txt" 2>/dev/null | tail -n 1); wt=$(grep -A1 -x -- '--add-dir' "$FAKE_GH/args-1.txt" 2>/dev/null | sed -n 2p)
 hcmd=$(jq -r '.hooks.PermissionRequest[0].hooks[0].command // empty' <<<"$bset" 2>/dev/null)
 [ "$(hook_says Write "$wt/.claude/plans/main-42-plan.md")" = 'allow ' ] && [ "$(hook_says Edit "$wt/.claude/plans/main-42-decisions.md")" = 'allow ' ] \
   && [[ "$(hook_says Write "$wt/.claude/plans/notes.md")" == 'deny '*'sessions load'* ]] \
-  && ok "(zi) #1080: the build's hook allows the plan and the record in .claude/plans/, and denies any other file there" \
-  || bad "(zi) #1080 hook: $hcmd · plan: $(hook_says Write "$wt/.claude/plans/main-42-plan.md")"
+  && ok "(zi) the build's hook allows the plan and the record in .claude/plans/, and denies any other file there" \
+  || bad "(zi) hook: $hcmd · plan: $(hook_says Write "$wt/.claude/plans/main-42-plan.md")"
 
 # (w) round-eight parity: PR conventions asserted, a stopped run still leaves its block,
 #     claimed-elsewhere exits 2, second run's block is its own
@@ -319,7 +319,7 @@ sleep 1; if pgrep -f "$T/bin/claude" >/dev/null 2>&1 || session_sleep_alive; the
 grep -q 'claim left in place' "$d/x1.log" && grep -qx in-progress "$FAKE_GH/labels" && ok "(x1) the claim is left in place on TERM" || bad "(x1) claim state wrong after TERM"
 scr="$(sed -n 's/^.* \[run\] scratch: \(.*\) (both sessions.*$/\1/p' "$d/x1.log")"; toc="$(tar -tf "$(SD)/scratch.tar" 2>&1)"
 [ -n "$scr" ] && [ ! -e "$scr" ] && grep -qx './probe-1.txt' <<<"$toc" \
-  && ok "(x1) #964 D-2: on TERM the scratch dir is archived into \$STATE and removed" || bad "(x1) #964 D-2: scratch '${scr:-none}' $([ -e "$scr" ] && echo kept), archive: $(tr '\n' ' ' <<<"$toc")"
+  && ok "(x1) on TERM the scratch dir is archived into \$STATE and removed" || bad "(x1) scratch '${scr:-none}' $([ -e "$scr" ] && echo kept), archive: $(tr '\n' ' ' <<<"$toc")"
 fixture x1b; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"
 ( cd "$d/main" && exec perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die' -- bash "$RUN" 42 > "$d/x1b.log" 2>&1 ) & rp=$!
 session_sleep_wait || bad "(x1b) the build session never started"
@@ -402,7 +402,7 @@ grep -qF 'PR title must not carry GH-42' "$FAKE_GH/prompt-2.txt" && ! grep -q "m
 # (y) round-eleven parity: a provider repo's ticket declares its design state, the probe wants a 2xx/3xx,
 #     a timed-out session is reaped, -h prints the whole table
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"design":{"provider":"figma","liveRender":{"command":"true"}}}' fixture y1
-run_case "$d"; expect env-design-undeclared "(y1) on a design-provider repo a record with neither frames nor 'Design: none' is refused (#705's rule)"
+run_case "$d"; expect env-design-undeclared "(y1) on a design-provider repo a record with neither frames nor 'Design: none' is refused"
 [ ! -f "$FAKE_GH/calls" ] && ok "(y1) refused before any build" || bad "(y1) a build ran"
 fixture y2; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"; RUN_BUILD_TIMEOUT=2 run_case "$d"; expect build-blocked "(y2) a build past its ceiling is stopped"
 sleep 1; if session_sleep_alive; then bad "(y2) the timed-out session's children outlived it"; session_sleep_reap; else ok "(y2) the timed-out session and its children were reaped"; fi

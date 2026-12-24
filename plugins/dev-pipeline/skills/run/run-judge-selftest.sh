@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154,SC2034,SC2016,SC2012  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect); the plans' backticks are their text; run ids are plain ASCII
-# run-judge-selftest.sh — run.sh scenario slice (#1053): the fails-without-the-change check judges each named test of a
+# run-judge-selftest.sh — run.sh scenario slice: the fails-without-the-change check judges each named test of a
 # vitest-json or jest-json runner by its row in the runner's JSON report, running the runner's files in one call per leg.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 #
@@ -9,8 +9,8 @@
 # packages/vitest/src/node/reporters/json.ts (JsonTestResults: testResults[] of {name: the file's absolute path, status
 # 'passed'|'failed', message, assertionResults[] of {ancestorTitles, title, fullName, status 'passed'|'failed'|'skipped'|
 # 'pending'|'todo'|'disabled', failureMessages}}) and jest's @jest/test-result FormattedTestResults, written by
-# `--json --outputFile`. Its error and empty shapes are the ones the #1053 record measured in scratch (D-17 on jest 28.1.3;
-# F-1, F-2, F-3 on vitest 4.1.10): a file that does not load is status failed, a message, no rows; a vitest beforeAll
+# `--json --outputFile`. Its error and empty shapes are the ones measured on jest 28.1.3 and
+# vitest 4.1.10: a file that does not load is status failed, a message, no rows; a vitest beforeAll
 # failure leaves the file failed with an empty message and its rows skipped; jest reports those rows failed; a skip is
 # vitest's 'skipped' and jest's 'pending'.
 set -uo pipefail
@@ -88,11 +88,11 @@ J_LOG() { cat "$(SD)/fails-without-1.1.log" 2>/dev/null; }
 has_line() { grep -qF -- "$1" <<<"$(J_LOG)"; }
 TAB=$'\t'; FIXED="grep -qx fixed src/a.ts"
 
-# (j1) AC-1 AC-2 AC-6 AC-3: every per-test red in one record-tree call. AC-1: a named test that passes there is red though an
-# unrelated test of its file fails there; its sibling that reads the change fails there (ok). AC-2: a named test the file
-# does not report, one it skips, one in a file the runner never collected, a bare file under the vitest runner and a
-# file::case under the exit runner. AC-6: two rows match one name. AC-3: a test whose file does not load there and that
-# fails at the head too is red on the head leg
+# (j1) every per-test red in one record-tree call: a named test that passes there is red though an unrelated test of its
+# file fails there; its sibling that reads the change fails there (ok). Red too: a named test the file does not report, one
+# it skips, one in a file the runner never collected, a bare file under the vitest runner, a file::case under the exit
+# runner and a name that two rows match. A test whose file does not load there and that fails at the head too is red on the head
+# leg
 j_fixture j1 "AC-1 AC-2 AC-3 AC-6"
 j_test src/one.vtest.ts "T${TAB}Importer > dup${TAB}rejects (409)${TAB}$FIXED" "T${TAB}Importer > dup${TAB}adds${TAB}true" "T${TAB}-${TAB}unrelated${TAB}false"
 j_test src/two.vtest.ts "T${TAB}-${TAB}twice${TAB}$FIXED" "T${TAB}-${TAB}twice${TAB}$FIXED" "SKIP${TAB}-${TAB}later" "T${TAB}-${TAB}other${TAB}$FIXED"
@@ -107,27 +107,27 @@ printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
 expect checks-red-spent "(j1) a red per-test judge on the last checks-red attempt"
 has_line "ok: AC-1 — src/one.vtest.ts::Importer > dup > rejects (409) fails on the record commit's tree" \
   && has_line "RED: AC-1 — src/one.vtest.ts::Importer > dup > adds passes on the record commit's tree" \
-  && ok "(j1) AC-1: the named test that passes there is red, naming AC-1 and the test, though 'unrelated' fails in its file" || bad "(j1) AC-1 log: $(J_LOG | grep -E 'AC-1' | tr '\n' '|')"
+  && ok "(j1) the named test that passes there is red, naming AC-1 and the test, though 'unrelated' fails in its file" || bad "(j1) AC-1 log: $(J_LOG | grep -E 'AC-1' | tr '\n' '|')"
 has_line "RED: AC-2 — src/two.vtest.ts::missing did not run on the record commit's tree" \
   && has_line "RED: AC-2 — src/two.vtest.ts::later is skipped on the record commit's tree, not failed" \
   && has_line "RED: AC-2 — src/gone.vtest.ts::x was not collected: testRunners[0] (*.vtest.ts) left src/gone.vtest.ts out of its report" \
   && has_line "RED: AC-2 — src/one.vtest.ts is a bare file, but testRunners[0] (*.vtest.ts) has format vitest-json, which judges named tests" \
   && has_line "RED: AC-2 — src/b.check.sh::x names one test, but testRunners[5] (*.check.sh) has format exit, which judges whole files" \
-  && ok "(j1) AC-2: a missing, a skipped, an uncollected and two wrong-form named tests are each red" || bad "(j1) AC-2 log: $(J_LOG | grep -E 'AC-2' | tr '\n' '|')"
+  && ok "(j1) a missing, a skipped, an uncollected and two wrong-form named tests are each red" || bad "(j1) AC-2 log: $(J_LOG | grep -E 'AC-2' | tr '\n' '|')"
 has_line "RED: AC-6 — src/two.vtest.ts::twice is ambiguous: 2 rows of the runner's report match it" \
-  && ok "(j1) AC-6: two matching rows are red 'ambiguous'" || bad "(j1) AC-6 log: $(J_LOG | grep -E 'AC-6' | tr '\n' '|')"
+  && ok "(j1) two matching rows are red 'ambiguous'" || bad "(j1) AC-6 log: $(J_LOG | grep -E 'AC-6' | tr '\n' '|')"
 has_line "pending: AC-3 — src/three.vtest.ts::never: its file does not load there" \
   && has_line "RED: AC-3 — src/three.vtest.ts::never does not pass at the head" \
-  && ok "(j1) AC-3: a test whose file does not load there and that fails at the head is red" || bad "(j1) AC-3 log: $(J_LOG | grep -E 'AC-3' | tr '\n' '|')"
+  && ok "(j1) a test whose file does not load there and that fails at the head is red" || bad "(j1) AC-3 log: $(J_LOG | grep -E 'AC-3' | tr '\n' '|')"
 [ "$(grep -c '^call vitest ' "$d/runner-calls")" -eq 2 ] && grep -qx 'call vitest 4 y' "$d/runner-calls" && grep -qx 'call vitest 1 fixed' "$d/runner-calls" \
   && ok "(j1) the vitest runner ran once over its four files on the record commit's tree, once over the pending one at the head" || bad "(j1) calls: $(tr '\n' '|' < "$d/runner-calls")"
 grep -qF "For a file such a runner matches, name each test as file::case." "$FAKE_GH/prompt-1.txt" \
   && grep -qF "within its runner's time bound (*.vtest.ts: 600s, vitest-json; *.jtest.ts: 600s, jest-json; *.hang.ts: 2s, vitest-json;" "$FAKE_GH/prompt-1.txt" \
-  && ok "(j1) S-3: the build prompt states the file::case grammar and each runner's bound and format" || bad "(j1) S-3 prompt: $(grep -E 'file::case|time bound' "$FAKE_GH/prompt-1.txt" | cut -c1-300 | tr '\n' '|')"
+  && ok "(j1) the build prompt states the file::case grammar and each runner's bound and format" || bad "(j1) prompt: $(grep -E 'file::case|time bound' "$FAKE_GH/prompt-1.txt" | cut -c1-300 | tr '\n' '|')"
 ls "$(SD)"/fails-without-1.1-record-1.json "$(SD)"/fails-without-1.1-head-1.json >/dev/null 2>&1 \
-  && ok "(j1) OR-2: each leg's report is copied into the run's state, per attempt" || bad "(j1) no report copies: $(ls "$(SD)" | tr '\n' ' ')"
+  && ok "(j1) each leg's report is copied into the run's state, per attempt" || bad "(j1) no report copies: $(ls "$(SD)" | tr '\n' ' ')"
 
-# (j2) AC-3 AC-4: three vitest files and three jest files — each runner runs once on the record commit's tree and once at
+# (j2) three vitest files and three jest files — each runner runs once on the record commit's tree and once at
 # the head. On that tree two vitest files and two jest files do not load and one vitest file fails in a beforeAll (its rows
 # skipped, its file failed with an empty message): pending, each passes at the head, labeled file-level. jest reports a
 # beforeAll failure as failed rows, so that test fails there and is not run again
@@ -144,18 +144,18 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect approved "(j2) pending tests that pass at the head"
 [ "$(grep -c '^call vitest ' "$d/runner-calls")" -eq 2 ] && grep -qx 'call vitest 3 y' "$d/runner-calls" && grep -qx 'call vitest 3 fixed' "$d/runner-calls" \
   && [ "$(grep -c '^call jest ' "$d/runner-calls")" -eq 2 ] && grep -qx 'call jest 3 y' "$d/runner-calls" && grep -qx 'call jest 2 fixed' "$d/runner-calls" \
-  && ok "(j2) AC-4: three vitest files and three jest files run in one call per runner on each leg" || bad "(j2) AC-4 calls: $(tr '\n' '|' < "$d/runner-calls")"
+  && ok "(j2) three vitest files and three jest files run in one call per runner on each leg" || bad "(j2) calls: $(tr '\n' '|' < "$d/runner-calls")"
 has_line "pending: AC-3 — src/v1.vtest.ts::a: its file does not load there" \
   && has_line "pending: AC-3 — src/v2.vtest.ts::hooked > b: it is skipped there behind a failing beforeAll" \
   && has_line "ok: AC-3 — src/v1.vtest.ts::a passes at the head" && has_line "ok: AC-3 — src/v2.vtest.ts::hooked > b passes at the head" \
   && has_line "ok: AC-4 — src/j2.jtest.ts::hooked > b fails on the record commit's tree" \
-  && ok "(j2) AC-3: a file that does not load and a vitest beforeAll failure go to the head leg and pass there; jest's beforeAll rows fail" || bad "(j2) AC-3 log: $(J_LOG | tr '\n' '|' | cut -c1-900)"
+  && ok "(j2) a file that does not load and a vitest beforeAll failure go to the head leg and pass there; jest's beforeAll rows fail" || bad "(j2) log: $(J_LOG | tr '\n' '|' | cut -c1-900)"
 grep -qE "^fails without the change at [0-9a-f]{40}: pass — 6 named test\(s\) fail on the record commit's tree [0-9a-f]{40}, 5 of them file-level$" "$FAKE_GH/pr-body.md" \
   && grep -qF "fails without the change: AC-3 file-level — src/v1.vtest.ts::a: its file does not load on the record commit's tree; the test passes at the head" "$FAKE_GH/pr-body.md" \
   && grep -qF "fails without the change: AC-3 file-level — src/v2.vtest.ts::hooked > b: its file fails in a beforeAll on the record commit's tree" "$FAKE_GH/pr-body.md" \
-  && ok "(j2) S-2: the run block carries the pass and labels each pending test file-level" || bad "(j2) run block: $(grep 'without the change' "$FAKE_GH/pr-body.md" | tr '\n' '|')"
+  && ok "(j2) the run block carries the pass and labels each pending test file-level" || bad "(j2) run block: $(grep 'without the change' "$FAKE_GH/pr-body.md" | tr '\n' '|')"
 
-# (j3) AC-7: a call that times out, one that leaves no report, and one that reports failed rows but exits 0 — each ONE red
+# (j3) a call that times out, one that leaves no report, and one that reports failed rows but exits 0 — each ONE red
 # naming its runner, however many tests the call covered
 j_fixture j3 "AC-7"
 j_test src/x.hang.ts "T${TAB}-${TAB}a${TAB}$FIXED"; j_test src/y.hang.ts "T${TAB}-${TAB}b${TAB}$FIXED"
@@ -168,11 +168,11 @@ expect checks-red-spent "(j3) three runner calls that cannot be judged"
   && has_line "RED: AC-7 — testRunners[3] (*.norep.ts) left no readable report at {report} on the record commit's tree" \
   && has_line "RED: AC-7 — testRunners[4] (*.exit0.ts) reported failed tests but exited 0 on the record commit's tree" \
   && grep -q 'fails without the change: RED — 3 problem(s)' <<<"$OUT" \
-  && ok "(j3) AC-7: a timeout, a missing report and failed rows with exit 0 are one red each, naming the runner" || bad "(j3) AC-7 log: $(J_LOG | grep -E '^RED' | tr '\n' '|')"
+  && ok "(j3) a timeout, a missing report and failed rows with exit 0 are one red each, naming the runner" || bad "(j3) log: $(J_LOG | grep -E '^RED' | tr '\n' '|')"
 
-# (j4) AC-1 AC-2 AC-7: a case holding a backslash is matched as written — awk reads it from ENVIRON, so `\t` stays two
+# (j4) a case holding a backslash is matched as written — awk reads it from ENVIRON, so `\t` stays two
 # characters and the test that passes there is red, never dropped; a file the runner lists with no row and no load
-# message is red "did not run" (D-24); an exit runner's timeout is one red naming the runner (D-11)
+# message is red "did not run"; an exit runner's timeout is one red naming the runner
 j_fixture j4 "AC-1 AC-2 AC-7"
 j_test src/bs.vtest.ts "T${TAB}-${TAB}path\\to${TAB}true" "T${TAB}-${TAB}other${TAB}false"
 j_test src/empty.vtest.ts "# no test"
@@ -183,12 +183,12 @@ j_plan '- [ ] 1.1 the escaped title (src/bs.vtest.ts::path\to) [AC-1]
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
 expect checks-red-spent "(j4) a passing backslash case, an empty file and a slow exit file"
 has_line 'RED: AC-1 — src/bs.vtest.ts::path\to passes on the record commit'"'"'s tree' \
-  && ok "(j4) AC-1: a named test whose case holds a backslash and passes there is red, naming its AC" || bad "(j4) AC-1 log: $(J_LOG | grep -E 'bs.vtest' | tr '\n' '|')"
+  && ok "(j4) a named test whose case holds a backslash and passes there is red, naming its AC" || bad "(j4) log: $(J_LOG | grep -E 'bs.vtest' | tr '\n' '|')"
 has_line "RED: AC-2 — src/empty.vtest.ts::x did not run on the record commit's tree" \
-  && ok "(j4) AC-2 D-24: a file listed with no row and no load message is red 'did not run'" || bad "(j4) AC-2 log: $(J_LOG | grep -E 'empty' | tr '\n' '|')"
+  && ok "(j4) a file listed with no row and no load message is red 'did not run'" || bad "(j4) log: $(J_LOG | grep -E 'empty' | tr '\n' '|')"
 has_line "RED: AC-7 — testRunners[6] (*.slow.sh) did not finish within 2s on the record commit's tree, and its process group was killed — tag a smaller file, or bound the wait inside it — the call covered src/z.slow.sh" \
   && [ "$(J_LOG | grep -c '^RED: ')" -eq 3 ] \
-  && ok "(j4) AC-7 D-11: an exit runner's timeout is one red naming the runner" || bad "(j4) AC-7 log: $(J_LOG | grep -E '^RED' | tr '\n' '|')"
+  && ok "(j4) an exit runner's timeout is one red naming the runner" || bad "(j4) log: $(J_LOG | grep -E '^RED' | tr '\n' '|')"
 
 A=AC
 restored() { # the worktree is back on its branch, with no red-tree mark

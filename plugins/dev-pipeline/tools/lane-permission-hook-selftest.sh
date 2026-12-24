@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # the commands fed to the hook carry a literal $( ) and backticks
-# lane-permission-hook-selftest.sh — behavioral coverage for tools/lane-permission-hook.sh (#1048 AC-7 AC-8).
+# lane-permission-hook-selftest.sh — behavioral coverage for tools/lane-permission-hook.sh.
 #
 # The hook is fed PermissionRequest input in the shape the hooks reference documents
 # (code.claude.com/docs/en/hooks, "PermissionRequest input": session_id, cwd, hook_event_name, tool_name, tool_input) and
@@ -45,7 +45,7 @@ expect_allow() { # expect_allow <label> <tool> <tool_input-json>
   [ "$beh" = allow ] && ok "$1" || bad "$1: want allow, got ${beh:-nothing}"
 }
 
-echo "== (h1) AC-7: withheld — a path that resolves outside the worktree and the scratch dir =="
+echo "== (h1) withheld — a path that resolves outside the worktree and the scratch dir =="
 expect_deny "(h1a) a file tool on the main checkout" "$WITHHELD" Read "$(file_in "$MAIN/.claude/second-shift.config.json")" "$MAIN/.claude/second-shift.config.json"
 expect_deny "(h1b) Grep's path on the main checkout" "$WITHHELD" Grep '{"pattern":"x","path":"'"$MAIN"'"}' "$MAIN"
 expect_deny "(h1c) a Bash absolute path, ahead of the lookup reason" "$WITHHELD" Bash "$(bash_in "ls -la $MAIN/.claude/")" "$MAIN/.claude/"
@@ -54,8 +54,8 @@ expect_deny "(h1e) a worktree symlink into the main checkout" "$WITHHELD" Bash "
 expect_deny "(h1f) a path after a redirect or an option's =, ahead of the compound reason" "$WITHHELD" Bash "$(bash_in "gh pr edit 7 --body-file=$MAIN/b.md 2>&1 | tail")" "$MAIN/b.md"
 expect_deny "(h1g) a path inside \$( ), ahead of the compound reason" "$WITHHELD" Bash "$(bash_in "gh issue view \$(cat '$MAIN/n')")" "$MAIN/n"
 
-echo "== (h2) AC-7: run each command on its own =="
-expect_deny "(h2a) \$( ) with a || fallback, /dev/null no path (the build's first command in #1023 and #1040)" "$SINGLE" Bash "$(bash_in 'gh issue view 1040 --repo $(echo) 2>/dev/null || gh issue view 1040')"
+echo "== (h2) run each command on its own =="
+expect_deny "(h2a) \$( ) with a || fallback, /dev/null no path" "$SINGLE" Bash "$(bash_in 'gh issue view 1040 --repo $(echo) 2>/dev/null || gh issue view 1040')"
 expect_deny "(h2b) backticks" "$SINGLE" Bash "$(bash_in 'gh issue view `echo 1`')"
 expect_deny "(h2c) a granted command piped into grep, ahead of the lookup reason" "$SINGLE" Bash "$(bash_in "bash $WT/x-selftest.sh 2>&1 | grep -v PASS")"
 expect_deny "(h2d) ;" "$SINGLE" Bash "$(bash_in "bash $WT/x.sh ; echo rc")"
@@ -64,16 +64,16 @@ expect_deny "(h2f) ||" "$SINGLE" Bash "$(bash_in "false || echo ok")"
 expect_deny "(h2g) cd into the worktree" "$SINGLE" Bash "$(bash_in "cd $WT/sub")"
 expect_deny "(h2h) a scratch-dir path is no withheld path" "$SINGLE" Bash "$(bash_in "cat $SCR/log | head")"
 
-echo "== (h3) AC-7: the read helpers point at the Grep, Glob and Read tools =="
+echo "== (h3) the read helpers point at the Grep, Glob and Read tools =="
 for c in grep find ls wc head cat tail; do expect_deny "(h3) $c" "$LOOKUP" Bash "$(bash_in "$c -n $WT/sub")" "$c is not granted"; done
 expect_deny "(h3q) a | inside quotes is no pipe" "$LOOKUP" Bash "$(bash_in "grep -E 'a|b;c' $WT/sub")"
 
-echo "== (h4) AC-7: anything else is not granted =="
+echo "== (h4) anything else is not granted =="
 expect_deny "(h4a) an ungranted command" "$NOTGRANTED" Bash "$(bash_in 'claude plugin list --json')" 'claude plugin list --json'
 expect_deny "(h4b) an ungranted tool" "$NOTGRANTED" WebFetch '{"url":"https://example.com","prompt":"p"}' WebFetch
 expect_deny "(h4c) an edit in the worktree outside .claude/ is never allowed" "$NOTGRANTED" Edit "$(file_in "$WT/.git/config")"
 
-echo "== (h5) AC-8: a file directly in <wt>/.claude/ =="
+echo "== (h5) a file directly in <wt>/.claude/ =="
 expect_allow "(h5a) Edit <wt>/.claude/SECOND-SHIFT.md" Edit "$(file_in "$WT/.claude/SECOND-SHIFT.md")"
 expect_allow "(h5b) Write <wt>/.claude/SECOND-SHIFT.md" Write "$(file_in "$WT/.claude/SECOND-SHIFT.md")"
 expect_allow "(h5c) a \`..\` that stays in <wt>/.claude/" Write "$(file_in "$WT/sub/../.claude/NEW.md")"
@@ -86,7 +86,7 @@ expect_deny "(h5i) a \`..\` out of .claude/ into the main checkout" "$WITHHELD" 
 expect_deny "(h5j) a symlink in .claude/ into the main checkout" "$WITHHELD" Edit "$(file_in "$WT/.claude/escape.md")" "$P/main/.claude/NOTES.md"
 expect_deny "(h5k) a tool other than Edit and Write is not allowed there" "$NOTGRANTED" NotebookEdit '{"notebook_path":"x","file_path":"'"$WT/.claude/n.ipynb"'"}'
 
-echo "== (h7) #1080: the lane files run.sh names (the record and the plan) under a plansDir in .claude/ =="
+echo "== (h7) the lane files run.sh names (the record and the plan) under a plansDir in .claude/ =="
 mkdir -p "$WT/.claude/plans"
 LANE_REC="$WT/.claude/plans/wt-42-decisions.md"; LANE_PLAN="$WT/.claude/plans/wt-42-plan.md"
 hook_lane() { # hook_lane <tool> <tool_input-json>: the decision behavior, the hook given the two lane files

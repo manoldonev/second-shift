@@ -75,7 +75,7 @@ expect_violation invalid-bad-design-provider.json   "design.provider must be fig
 expect_violation invalid-bad-liverender.json        "design.liveRender: unknown keys"
 expect_violation invalid-bad-liverender.json        "design.liveRender.command: required"
 expect_violation invalid-bad-extralane.json         "extraLanes[0].failureClass: must be a closed failure-taxonomy value"
-# testRunners (#1040 D-3): the file-to-runner map of the fails-without-the-change leg. valid-test-runners.json (in the
+# testRunners: the file-to-runner map of the fails-without-the-change leg. valid-test-runners.json (in the
 # valid-*.json loop) fails when the key is missing from the commands allowlist; each malformed entry is named on its own
 expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[0].command: required, a string that takes the test file as {file}"
 expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[1].when: required, a non-empty array of file globs"
@@ -87,7 +87,7 @@ expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[5]
 expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[6].timeoutSeconds: must be a whole number of seconds, 1 or more"
 expect_violation invalid-bad-test-runners.json      "commands.web.testRunners: must be array"
 expect_no_violation invalid-bad-test-runners.json   "commands.app: unknown keys"
-# #1053 AC-10 / D-5: a runner's format decides its placeholders and, for a reporting format, the flags that keep the report
+# a runner's format decides its placeholders and, for a reporting format, the flags that keep the report
 # whole. valid-reporting-runners.json (in the valid-*.json loop) carries each format's accepted form and testSupport; each
 # entry of the invalid fixture is refused for its own reason
 R=invalid-bad-reporting-runners.json
@@ -344,8 +344,8 @@ else
 fi
 # LOCKSTEP-END monorepo-probe
 SCHEMA="$ROOT/schema/second-shift.config.schema.json"
-# Re-pointed at tierMap (#351): modelOverrides.additionalProperties no longer carries an
-# enum to mirror, and tierMap VALUES are raw dispatch models — expressible, so the schema
+# The mirror is on tierMap: modelOverrides.additionalProperties carries no enum to mirror,
+# and tierMap VALUES are raw dispatch models — expressible, so the schema
 # still declares them and this drives both sides of that copy.
 SCHEMA_Q='.properties.reviewers.properties.tierMap.additionalProperties.enum'
 if [[ ! -f "$SCHEMA" ]]; then

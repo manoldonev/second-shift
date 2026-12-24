@@ -19,7 +19,7 @@ grep -q 'approved' "$FAKE_GH/issue-comments" && grep -q 'https://x/pr/7' "$FAKE_
 grep -q '^acceptEdits$' "$FAKE_GH/args-1.txt" && grep -q -- '--permission-prompts' "$FAKE_GH/args-1.txt" && grep -q '^none$' "$FAKE_GH/args-1.txt" && grep -q '^user,project,local$' "$FAKE_GH/args-2.txt" && ok "(a) [F2 F8] acceptEdits, --permission-prompts none, --setting-sources user,project,local on both sessions" || bad "(a) [F2 F8] spawn flags: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-200)"
 grep -q '| D-1 | a | b | user-answered |' "$FAKE_GH/prompt-1.txt" && grep -q 'They are binding' "$FAKE_GH/prompt-1.txt" && grep -q "Never post a comment starting with 'verdict:'" "$FAKE_GH/prompt-1.txt" && ok "(a) [F16 F17] the record is in the build prompt verbatim, binding, with the verdict ban" || bad "(a) [F16 F17] prompt-1 lacks the record or the rules"
 grep -qx '    The fixture worker retries a 409 forever.' "$FAKE_GH/prompt-1.txt" && grep -qF "The record's '## Knowledge source' and '## Fan-out' sections are context, not binding" "$FAKE_GH/prompt-1.txt" \
-  && ok "(a) #1032 D-4: the knowledge-source answer reaches the build verbatim, and the prompt says it and the fan-out are context, not binding" || bad "(a) #1032 D-4: prompt-1 lacks the indented answer or the context-not-binding sentence"
+  && ok "(a) the knowledge-source answer reaches the build verbatim, and the prompt says it and the fan-out are context, not binding" || bad "(a) prompt-1 lacks the indented answer or the context-not-binding sentence"
 grep -qF 'Only the D-n rows bind.' "$FAKE_GH/prompt-1.txt" && grep -qF "Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on." "$FAKE_GH/prompt-1.txt" \
   && ok "(a) only the D-n rows bind, and the build reads the finding a row cites with From: F-n" || bad "(a) prompt-1 lacks 'Only the D-n rows bind' or the sentence on a row that cites From: F-n"
 grep -q '<!-- dev-pipeline -->$' "$FAKE_GH/issue-comments" && grep -q '^<!-- run_id: ' "$FAKE_GH/issue-comments" && grep -q '^<!-- session_id: ' "$FAKE_GH/issue-comments" && grep -q '^<!-- stage: lean-claimed -->$' "$FAKE_GH/issue-comments" && ok "(a) [D4] claim marker: the four HTML lines, each whole" || bad "(a) [D4] marker lines: $(grep -c '^<!-- ' "$FAKE_GH/issue-comments")"
@@ -87,13 +87,13 @@ lo=$(lnum '^Outcome: approved after 1 round[(]s[)][.] Verdict: approve[.]'); ls_
   && ok "(a) a body with no fold: the run block folds itself under the outcome summary, the outcome line, the status note and the tables inside one fold" || bad "(a) run block order: begin=$lb details=$ld outcome=$lo status=$ls_ table=$lt /details=$le end=$lm"
 grep -q 'ls /' "$(SD)/review-1.1.prompt" && ok "(a) build denials reach the review input" || bad "(a) denials missing from review input"
 grep -qF 'A denied command is not a reason to end your turn: skip a command outside the allowlist and name it in the PR body as skipped. Pushing second-shift/42 and opening the draft PR are never skipped.' "$FAKE_GH/prompt-1.txt" \
-  && ok "(a) #973 D-3: the build prompt says a denial is not a stop, and pushing and the draft PR are never skipped" || bad "(a) #973 D-3: the denial-is-not-a-stop line is missing from the build prompt"
+  && ok "(a) the build prompt says a denial is not a stop, and pushing and the draft PR are never skipped" || bad "(a) the denial-is-not-a-stop line is missing from the build prompt"
 grep -qF 'run the checks below that cover what you changed and make them green; running the whole list is not required.' "$FAKE_GH/prompt-1.txt" \
   && grep -qF 'The scheduler runs every command below at the pushed head before a review starts' "$FAKE_GH/prompt-1.txt" && grep -qF 'a red one comes back to you as findings and spends a checks-red attempt.' "$FAKE_GH/prompt-1.txt" \
   && grep -qx -- '- true' "$FAKE_GH/prompt-1.txt" && ! grep -q 'run every command below and make it green' "$FAKE_GH/prompt-1.txt" \
-  && ok "(a) #1035 D-2: the build prompt keeps the list as the scheduler's pass at the pushed head, and asks the build only for the checks its change touches" || bad "(a) #1035 D-2: the build prompt's checks paragraph still asks for the whole list, or lost the list or the checks-red framing"
+  && ok "(a) the build prompt keeps the list as the scheduler's pass at the pushed head, and asks the build only for the checks its change touches" || bad "(a) the build prompt's checks paragraph still asks for the whole list, or lost the list or the checks-red framing"
 grep -qx 'While iterating, rerun only the test file or suite your change touches.' "$FAKE_GH/prompt-1.txt" \
-  && ok "(a) #1035 D-4: the build prompt tells a build to iterate on the test file or suite it touches" || bad "(a) #1035 D-4: the iteration line is missing from the build prompt"
+  && ok "(a) the build prompt tells a build to iterate on the test file or suite it touches" || bad "(a) the iteration line is missing from the build prompt"
 
 # (ho) --handoff (/dev-pipeline:build): claim, worktree, record, prompt — then stop; the calling session builds
 fixture ho; printf 'ready-for-dev\n' > "$FAKE_GH/labels"; run_case "$d" --handoff
@@ -110,7 +110,7 @@ hb="$(sed -n 's/^baseline: //p' <<<"$OUT")"
 [ -n "$hb" ] && [ "$hb" = "$(git -C "$d/origin.git" rev-parse second-shift/42)" ] && grep -q "Record baseline: $hb" "$hp" && grep -q "never amend, rebase or force-push over it" "$hp" && ok "(ho) the record baseline is printed and pinned in the prompt" || bad "(ho) baseline '$hb'"
 grep -q '^unpriced: build-in-calling-session' "$FAKE_GH/issue-comments" && ok "(ho) the closing comment says the build is unpriced, not \$0" || bad "(ho) closing comment: $(grep -A1 cost_usd "$FAKE_GH/issue-comments" | tr '\n' '|')"
 ! grep -q '\[run\] scratch: ' <<<"$OUT" && grep -q 'Delete every probe or scratch file you created' "$hp" && ! grep -q 'Run every check in the foreground' "$hp" \
-  && ok "(ho) #964 D-10: no scratch dir for a handoff; its prompt keeps the delete sentence and no foreground rule" || bad "(ho) #964 D-10: handoff scratch/prompt wrong"
+  && ok "(ho) no scratch dir for a handoff; its prompt keeps the delete sentence and no foreground rule" || bad "(ho) handoff scratch/prompt wrong"
 lane_says() { jq --arg b "$1" --arg t "$2" '. + [{body:$b,user:{login:"tester",type:"User"},created_at:$t,updated_at:$t}]' "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"; }
 # re-entry reads the marker the handoff itself posted (the fake gh logs comments; it does not list them back)
 hm="$(awk '/--body <!-- dev-pipeline -->/{on=1; sub(/^.*--body /,"")} on{print} on && /^second-shift-run: /{exit}' "$FAKE_GH/issue-comments")"
@@ -188,7 +188,7 @@ jira_case --build-model opus --resume; expect env-state-dir "(ho11) a marker tha
 fixture b; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 run_case "$d"; expect approved "(b) needs-work, fix, approve"
 grep -q 'verdict: needs-work' "$FAKE_GH/prompt-3.txt" && ok "(b) round-2 build prompt carries the findings" || bad "(b) findings not in round-2 prompt"
-printf '%s\n' "$OUT" | grep -q '2 round' && ok "(b) two rounds counted" || bad "(b) round count wrong"
+grep -q '2 round' <<<"$OUT" && ok "(b) two rounds counted" || bad "(b) round count wrong"
 
 # (b3) a mixed needs-work (a blocker, a note) binds, and its round-2 build is ordered to act on every finding, the note included.
 # A grep on the emitted prompt, by necessity: the fake build never reads its prompt, so no run can show what it was told
@@ -222,8 +222,8 @@ fixture c; printf 'build-push-only\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expe
 fixture d; printf 'build-pr-dirty\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-inflight "(d) [E21] a build that left uncommitted work in the worktree is in flight"
 [ -n "$(git -C "$d/wt/42" status --porcelain 2>/dev/null)" ] && ok "(d) [E21] the uncommitted work is still there, never reset away" || bad "(d) [E21] the worktree was cleaned — the build's work was discarded"
 grep -qE '\[run\] terminal: build-inflight — .*its tree is not clean; it was denied 1 command\(s\), listed in .*/denials-1\.1\.txt\) ' <<<"$OUT" \
-  && ok "(d) #973 D-2: the build-inflight detail cites the denials file" || bad "(d) #973 D-2: detail: $(grep 'terminal: build-inflight' <<<"$OUT")"
-# (dn) #973 D-4: a session whose result JSON carried no permission_denials is unread, never "none", and the detail says so
+  && ok "(d) the build-inflight detail cites the denials file" || bad "(d) detail: $(grep 'terminal: build-inflight' <<<"$OUT")"
+# (dn) a session whose result JSON carried no permission_denials is unread, never "none", and the detail says so
 cat > "$T/bin/claude-nodenials" <<EOF
 #!/usr/bin/env bash
 "$T/bin/claude" "\$@" | jq -c 'del(.permission_denials)'
@@ -231,9 +231,9 @@ EOF
 chmod +x "$T/bin/claude-nodenials"
 fixture dn; printf 'build-pr-dirty\n' > "$FAKE_CLAUDE_PLAN"; RUN_CLAUDE="$T/bin/claude-nodenials" run_case "$d"; expect build-inflight "(dn) a dirty tree with unread denials is still in flight"
 grep -qE '\[run\] terminal: build-inflight — .*its tree is not clean; its permission denials are unread ' <<<"$OUT" \
-  && ok "(dn) #973 D-4: the detail says the denials are unread" || bad "(dn) #973 D-4: detail: $(grep 'terminal: build-inflight' <<<"$OUT")"
+  && ok "(dn) the detail says the denials are unread" || bad "(dn) detail: $(grep 'terminal: build-inflight' <<<"$OUT")"
 
-# (dq) #926: untracked files alone, on a tree at the pushed head, are archived and the run goes on. The check fails if the
+# (dq) untracked files alone, on a tree at the pushed head, are archived and the run goes on. The check fails if the
 # probe is still in the tree, so it also proves the archive happens before the checks run
 fixture dq "- test ! -e src/zz-probe.spec.ts"; printf 'build-pr-untracked\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect approved "(dq) a build that left only untracked probes behind is not in flight"
@@ -242,44 +242,44 @@ grep -qx 'src/zz-probe.spec.ts' <<<"$toc" && grep -qx 'src/probe dir/notes.txt' 
 grep -qE 'archived 2 untracked file\(s\) left in .* to .*/quarantine-1\.1\.tar ' <<<"$OUT" && ok "(dq) the log names the count and the archive" || bad "(dq) no archive line in the log"
 sec="$(awk '/^### Untracked files archived/{on=1; next} /^###/{on=0} on' "$(SD)/review-input-1.1.md" 2>/dev/null)"
 grep -qx 'src/zz-probe.spec.ts' <<<"$sec" && ok "(dq) the review input lists the archived path" || bad "(dq) review input lacks the archived path"
-grep -q 'Put scratch files there; the scheduler removes it' "$FAKE_GH/prompt-1.txt" && ! grep -q 'Delete every probe' "$FAKE_GH/prompt-1.txt" && ok "(dq) #964 D-1: the build prompt puts probes in the scratch dir instead of asking the build to delete them" || bad "(dq) #964 D-1: scratch sentence missing from prompt-1, or the delete sentence kept"
-grep -q 'A stored field the change newly reads, or a field it sends across a service boundary, gets a test that moves it through the real schema or model' "$FAKE_GH/prompt-1.txt" && ok "(dq) #950: the build prompt obliges a round-trip test for a newly read stored field" || bad "(dq) #950: round-trip sentence missing from prompt-1"
-grep -q 'A test double of a dependency this repo does not own that returns an error or an empty result cites where that shape comes from' "$FAKE_GH/prompt-1.txt" && ok "(dq) #961: the build prompt asks an unowned dependency's error/empty double to cite its source" || bad "(dq) #961: unowned-double sentence missing from prompt-1"
-grep -q 'Before you write a comment that claims a UI library does or does not do something, open the installed source of that library and check the claim' "$FAKE_GH/prompt-1.txt" && ok "(dq) #1076 AC-5: a ticket with no design frames still gets the UI-library authoring sentence" || bad "(dq) #1076 AC-5: UI-library authoring sentence missing from prompt-1"
+grep -q 'Put scratch files there; the scheduler removes it' "$FAKE_GH/prompt-1.txt" && ! grep -q 'Delete every probe' "$FAKE_GH/prompt-1.txt" && ok "(dq) the build prompt puts probes in the scratch dir instead of asking the build to delete them" || bad "(dq) scratch sentence missing from prompt-1, or the delete sentence kept"
+grep -q 'A stored field the change newly reads, or a field it sends across a service boundary, gets a test that moves it through the real schema or model' "$FAKE_GH/prompt-1.txt" && ok "(dq) the build prompt obliges a round-trip test for a newly read stored field" || bad "(dq) round-trip sentence missing from prompt-1"
+grep -q 'A test double of a dependency this repo does not own that returns an error or an empty result cites where that shape comes from' "$FAKE_GH/prompt-1.txt" && ok "(dq) the build prompt asks an unowned dependency's error/empty double to cite its source" || bad "(dq) unowned-double sentence missing from prompt-1"
+grep -q 'Before you write a comment that claims a UI library does or does not do something, open the installed source of that library and check the claim' "$FAKE_GH/prompt-1.txt" && ok "(dq) a ticket with no design frames still gets the UI-library authoring sentence" || bad "(dq) UI-library authoring sentence missing from prompt-1"
 [ ! -d "$d/wt/42" ] && ok "(dq) the worktree is removed at close-out" || bad "(dq) worktree left in place"
 
-# (sc) #964 D-1 D-2 D-3: one scratch dir per run, outside .claude/, live during both spawns, named in both prompts;
+# (sc) one scratch dir per run, outside .claude/, live during both spawns, named in both prompts;
 # archived into $STATE and removed at exit. Neither session is handed $STATE
 fixture sc; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(sc) a run with a scratch dir"
 scr="$(grep -A1 -x -- '--add-dir' "$FAKE_GH/args-1.txt" | grep -- '-scratch\.' | head -n 1)"
 [ -n "$scr" ] && case "$scr" in */.claude/*) false ;; "$(cd "${TMPDIR:-/tmp}" && pwd -P)"/second-shift-42-scratch.*) true ;; *) false ;; esac \
-  && ok "(sc) D-1: the build is handed a scratch dir under \$TMPDIR, outside .claude/" || bad "(sc) D-1: build scratch dir '${scr:-none}'"
+  && ok "(sc) the build is handed a scratch dir under \$TMPDIR, outside .claude/" || bad "(sc) build scratch dir '${scr:-none}'"
 grep -qxF -- "$scr" "$FAKE_GH/live-dirs-1.txt" 2>/dev/null && grep -qxF -- "$scr" "$FAKE_GH/live-dirs-2.txt" 2>/dev/null && [ "$(grep -A1 -x -- '--add-dir' "$FAKE_GH/args-2.txt" | grep -cxF -- "$scr")" = 1 ] \
-  && ok "(sc) D-1: the same dir is in both spawns' --add-dir and exists while each runs" || bad "(sc) D-1: live dirs: $(cat "$FAKE_GH"/live-dirs-*.txt 2>/dev/null | tr '\n' ' ')"
+  && ok "(sc) the same dir is in both spawns' --add-dir and exists while each runs" || bad "(sc) live dirs: $(cat "$FAKE_GH"/live-dirs-*.txt 2>/dev/null | tr '\n' ' ')"
 grep -qF "$scr" "$FAKE_GH/prompt-1.txt" && grep -qF "$scr" "$FAKE_GH/prompt-2.txt" && grep -q 'Put scratch files there; the scheduler removes it' "$FAKE_GH/prompt-2.txt" \
-  && ok "(sc) D-1: both prompts name the scratch dir as the place for scratch files" || bad "(sc) D-1: a prompt does not name $scr"
+  && ok "(sc) both prompts name the scratch dir as the place for scratch files" || bad "(sc) a prompt does not name $scr"
 toc="$(tar -tf "$(SD)/scratch.tar" 2>/dev/null)"
 [ -n "$scr" ] && [ ! -e "$scr" ] && grep -qx './probe-1.txt' <<<"$toc" && grep -qx './probe-2.txt' <<<"$toc" \
-  && ok "(sc) D-2: at exit the dir is gone and both sessions' files are in \$STATE/scratch.tar" || bad "(sc) D-2: dir $([ -e "$scr" ] && echo kept || echo gone), archive: $(tr '\n' ' ' <<<"$toc")"
+  && ok "(sc) at exit the dir is gone and both sessions' files are in \$STATE/scratch.tar" || bad "(sc) dir $([ -e "$scr" ] && echo kept || echo gone), archive: $(tr '\n' ' ' <<<"$toc")"
 ads="$(grep -h -A1 -x -- '--add-dir' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt")"
 [ -n "$ads" ] && ! grep -qF "/run-42/" <<<"$ads" && grep -qF "Your scratch directory is $scr (already added to this session)." "$FAKE_GH/prompt-2.txt" \
-  && ok "(sc) D-3: the review is handed the scratch dir for its drafts, and not \$STATE" || bad "(sc) D-3: \$STATE still granted, or the review prompt does not name $scr"
-# the prompt lines (S-3), one case each
+  && ok "(sc) the review is handed the scratch dir for its drafts, and not \$STATE" || bad "(sc) \$STATE still granted, or the review prompt does not name $scr"
+# the prompt lines, one case each
 grep -q 'Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables' "$FAKE_GH/prompt-1.txt" && grep -q 'Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables' "$FAKE_GH/prompt-2.txt" \
-  && ok "(sc) S-3: both prompts ask for one command per call, absolute paths, no cd or variables" || bad "(sc) S-3: one-command line missing"
+  && ok "(sc) both prompts ask for one command per call, absolute paths, no cd or variables" || bad "(sc) one-command line missing"
 grep -q 'Edit files only with the Edit and Write tools, never through a shell' "$FAKE_GH/prompt-1.txt" && grep -q 'Write files only with the Write tool, never through a shell' "$FAKE_GH/prompt-2.txt" \
-  && ok "(sc) S-3: files are edited with Edit/Write only, never a shell rewrite" || bad "(sc) S-3: Edit/Write line missing"
+  && ok "(sc) files are edited with Edit/Write only, never a shell rewrite" || bad "(sc) Edit/Write line missing"
 grep -q 'Run every check in the foreground: no nohup, no trailing &' "$FAKE_GH/prompt-1.txt" && grep -q 'no nohup or trailing &' "$FAKE_GH/prompt-2.txt" \
-  && ok "(sc) S-3: no nohup or backgrounded commands" || bad "(sc) S-3: foreground line missing"
+  && ok "(sc) no nohup or backgrounded commands" || bad "(sc) foreground line missing"
 grep -q 'Pass every PR or comment body with --body-file' "$FAKE_GH/prompt-1.txt" && grep -qF "Write your verdict to $scr/verdict-draft-1.1.md with the Write tool. Do not post it" "$FAKE_GH/prompt-2.txt" \
-  && ok "(sc) S-3: PR and comment bodies go through --body-file, and the review writes its verdict to a draft in the scratch dir" || bad "(sc) S-3: --body-file or draft line missing"
+  && ok "(sc) PR and comment bodies go through --body-file, and the review writes its verdict to a draft in the scratch dir" || bad "(sc) --body-file or draft line missing"
 grep -q "Do not run the repo's test suites or checks: the scheduler ran them at this head" "$FAKE_GH/prompt-2.txt" && ! grep -q "Do not run the repo's test suites" "$FAKE_GH/prompt-1.txt" \
-  && ok "(sc) S-3: the review does not re-run the suites" || bad "(sc) S-3: review no-suites line missing (or in the build prompt)"
-# D-4: the review's denials are recorded beside the build's, and the run block counts them per session
+  && ok "(sc) the review does not re-run the suites" || bad "(sc) review no-suites line missing (or in the build prompt)"
+# the review's denials are recorded beside the build's, and the run block counts them per session
 # shellcheck disable=SC2016  # the run block's literal dollar costs
 grep -q 'ls /' "$(SD)/denials-review-1.1.txt" 2>/dev/null && grep -qxF '| session | turns | cost | denials |' "$FAKE_GH/pr-body.md" \
   && grep -qxF '| build-1.1 | 3 | $1.00 | 1 |' "$FAKE_GH/pr-body.md" && grep -qxF '| review-1.1 | 3 | $1.00 | 1 |' "$FAKE_GH/pr-body.md" \
-  && ok "(sc) D-4: denials-review-1.1.txt is written and the run block counts each session's denials" || bad "(sc) D-4: $(grep -E '^\| (session|build|review)' "$FAKE_GH/pr-body.md" | tr '\n' '|')"
+  && ok "(sc) denials-review-1.1.txt is written and the run block counts each session's denials" || bad "(sc) $(grep -E '^\| (session|build|review)' "$FAKE_GH/pr-body.md" | tr '\n' '|')"
 fixture d2; printf 'build-nothing\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-no-pr "(d2) [B14 B15] a build that changed nothing and opened no PR is build-no-pr, not in flight (orch:1515-1545 never tested head movement)"
 
 # (e) verdict names the wrong head
@@ -342,9 +342,9 @@ grep -qE '^[|] build-1[.]1 [|] 3 [|] [$]2[.]44 [|]' "$FAKE_GH/pr-body.md" && ! g
 fixture l3e; printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; FAKE_COST=49.627 RUN_COST_CEILING=100 run_case "$d"; expect cost-spent "(l3e) 100.004 against a \$100 ceiling"
 grep -q '[$]100[.]01 exceeds the [$]100 ceiling' <<<"$OUT" && ok "(l3e) a cost-spent figure is rounded up, never to the ceiling itself" || bad "(l3e) $(grep 'exceeds' <<<"$OUT" | tail -n 1)"
 fixture l4; rm "$d/main/.claude/pipeline-state/42-ledger.md"; run_case "$d"; expect env-no-record "(l4) no intake record"; [ "$RC" -eq 3 ] && ok "(l4) [B6 K8] env-no-record exits 3 (resumable)" || bad "(l4) exit $RC"
-# #1023 AC-13: /intake is the only way in, so the refusal names it, not a retired stage skill
+# /intake is the only way in, so the refusal names it, not a retired stage skill
 grep -q 'run /intake-toolkit:intake 42 first' <<<"$OUT" && ! grep -q 'intake-toolkit:plan-interview' <<<"$OUT" \
-  && ok "(l4) #1023: the refusal names '/intake-toolkit:intake 42'" || bad "(l4) #1023: $(grep 'terminal: env-no-record' <<<"$OUT")"
+  && ok "(l4) the refusal names '/intake-toolkit:intake 42'" || bad "(l4) $(grep 'terminal: env-no-record' <<<"$OUT")"
 fixture l5; run_case "$d" --dry-run; expect usage-dry-run "(l5) the removed --dry-run is refused by name"; [ "$RC" -eq 2 ] && ok "(l5) usage-dry-run exits 2" || bad "(l5) exit $RC"
 [ ! -f "$FAKE_GH/calls" ] && ok "(l5) nothing spawned on --dry-run" || bad "(l5) claude called on --dry-run"
 

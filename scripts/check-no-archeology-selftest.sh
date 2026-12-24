@@ -37,7 +37,7 @@ run_lint() { bash "$LINT" "$1" 2>&1; }
 expect_red() {
   local out rc
   out="$(run_lint "$2")"; rc=$?
-  if [[ $rc -ne 0 ]] && printf '%s' "$out" | grep -qF -- "$3"; then ok "$1"
+  if [[ $rc -ne 0 ]] && grep -qF -- "$3" <<<"$out"; then ok "$1"
   else bad "$1 (rc=$rc, wanted '$3'):
 $out"; fi
 }
@@ -246,7 +246,7 @@ expect_red "(b2) a file over its count reds" "$D" "tools/probe.sh: 3 hit(s), the
 
 D="$(new_fixture under)"; printf '# (#1)\n' >> "$D/tools/probe.sh"; row "$D" tools/probe.sh 2 debt "fixture"
 out="$(run_lint "$D")"; rc=$?
-[[ $rc -eq 0 ]] && printf '%s' "$out" | grep -qF "tools/probe.sh: 1 hit(s), the row allows 2 — lower it" \
+[[ $rc -eq 0 ]] && grep -qF "tools/probe.sh: 1 hit(s), the row allows 2 — lower it" <<<"$out" \
   && ok "(b3) a file under its count is green and the row is named as lowerable" || bad "(b3) rc=$rc:
 $out"
 
