@@ -316,7 +316,9 @@ review.
 
    **Finish the frame comparison.** You may now read the PR body and the PR's comments for it too.
    Mark each difference that they accept, by the skill's own rule: it leaves `## Findings`, and the
-   `### Design frames` topic counts it as accepted. Then compare each frame that only the PR links,
+   `### Design frames` topic counts it as accepted. A `difference` that the skill's page script gave
+   for a variable keeps that result: with the exact accepting sentence or the theme line as its
+   proof, it is a `- held back:` line in `## Notes` and does not block. Then compare each frame that only the PR links,
    also when step 7 found no frame link, unless the record says `Design: none`.
 
    **A later review.** When step 2 printed `reviewed: <sha>`, the lines changed since that sha

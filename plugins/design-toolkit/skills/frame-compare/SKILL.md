@@ -97,7 +97,7 @@ When no started server fits, or the screen is not reached, compare the frames fr
 - **The page's picture.** Take one `browser_take_screenshot` for each frame, at the frame's own width, with no file name, so that it comes back inline. Compare it by eye with the frame's picture, to find a missing or an extra element. Confirm each one in the code or on the page before it becomes a row.
 - **A screenshot with a file name** gets an absolute path under the scratch dir that the caller names. The server refuses a path outside its own output dir.
 
-**The call limit.** With a browser server that the caller names, make at most 150 browser and Figma calls in total, and count them. Compare each frame at its own width first, then the other class widths, then the edge widths (section 4), then hover and focus. At the limit, stop the calls. What is left is `not compared: review budget`, and an edge width that is left is `not compared: overflow check (review budget)`. Finished results stay.
+**The call limit.** With a browser server that the caller names, make at most 150 browser and Figma calls in total, and count them. Compare each frame at its own width first, then the other class widths, then the edge widths (section 4). The states are part of the frame's own width: the focus read is in its `read`, and the hovers and `hovered` follow that `read` before the next width. At the limit, stop the calls. What is left is `not compared: review budget`, and an edge width that is left is `not compared: overflow check (review budget)`. Finished results stay.
 
 **Prior art in sibling repos.** With a worktree that the caller gives, section 4's rule for prior art changes in two points:
 
@@ -112,7 +112,7 @@ A review loads this skill to compare the frames in its own session: review-toolk
 
 **A caller that may not read the PR's account yet.** A caller can say that it may not read the PR body and the PR's comments yet. Until it may, leave them out everywhere: the preflight's step 1 runs without `body` and without its search for a sibling PR, the ticket is the one the caller names, and section 2 reads the ticket, its comments and the record only. A difference then counts as accepted only when the record or the ticket says so. When the caller may read them, read both and do the sibling search. Then mark the differences they accept, and compare each frame that only the PR links.
 
-**Which results become findings.** Three results of section 4 do: a `difference`, a `layout defect` and an `accessibility` result. No other result does: an `accepted` difference, a `follows default` or `follows prior art` row, a `question for the designer`, an `estimate`, a `judgment` and each `not compared` are only counted. The rule for `accepted` is the one in section 4, and a choice that the PR body states counts.
+**Which results become findings.** Three results of section 4 do: a `difference`, a `layout defect` and an `accessibility` result. No other result does: an `accepted` difference, a `follows default` or `follows prior art` row, a `question for the designer`, an `estimate`, a `judgment`, a `difference` with its proof (section 4) and each `not compared` are only counted. The rule for `accepted` is the one in section 4, and a choice that the PR body states counts.
 
 - A finding needs a node whose code the PR's diff changes, or something the ticket asks for that is missing. Any other difference, layout defect or accessibility result is only counted, and the chat report lists it.
 - A frame finding is always a `[blocker]`, whatever the kind or the size of the difference.
@@ -136,6 +136,7 @@ The picture line names files of section 5 by their file name alone. The review's
 - One line with totals over all widths: nodes compared, code-only, matches, differences, accepted, follows default, follows prior art, questions, judgments, layout defects and accessibility results, and how many of these sit on code that the PR did not change.
 - One line with each class width and its source (report item 4), or `widths assumed`.
 - The reasons for what was not compared, grouped, with a count for each. A skipped overflow check is one of them.
+- One `- held back: ` line for each `difference` with its proof: `- held back: <node id> at <width> px — <property> <variable> <frame value> in the frame, <page value> on the page — <the accepting sentence and where it is, or the theme line>`. It does not block. Without the proof, the difference is a finding.
 - One `- held back: ` line for each held-back row of report item 7, with its evidence: `- held back: <node id> at <width> px — <property> <frame value> in the frame, <head value> at the head — follows default, <library path:line>`, or `— follows prior art, <path:line> <value>` for each comparable component. A held-back row is still not a finding. dev-pipeline's `verdict-check.sh` leaves `- held back: ` lines out of the Notes word count, so never cut them to fit the limit.
 
 **What was not compared.** When the whole comparison or one whole frame could not run, the review says so with the reason. `review-lead` says it on the `Not reviewed:` line of its `## Summary`. The other reviews say `not reviewed: design fidelity — <reason>` in the `### Design frames` topic. Where the caller has a reason of its own for the case, the caller's reason stands.
@@ -212,44 +213,84 @@ No finding comes from a page at the wrong head.
 
 Work screen by screen. Frames that map to the same page URL, or that the free text names together, are one screen. Within a screen, frames that draw different states of the page, such as the empty and the filled state (section 2), are told apart by their names, the free text and what they draw. Each width renders each state, and is compared only with frames of the state it renders, so a page is never compared with another state's frame. For each node, read three sides. The frame side and the code side are read once. The page side is read at each width of the screen (see "Widths" below).
 
-**The frame.** Call `get_metadata` on the node and on its parent. The metadata gives each child's position and size, which is enough to measure gaps. Read values with `get_design_context` and `get_variable_defs`. Check that the node you got is the node you asked for: when a call errors, or returns another id, the node is `not compared: frame link does not resolve: <node id>`. Say "does not resolve", never "no longer exists": the frame may have moved. `get_screenshot` renders at 1x only and refuses instance-child ids; cut such a child from its parent's screenshot by the metadata geometry.
+**The frame.** For each top-level frame, make one call each of `get_metadata`, `get_design_context` and `get_variable_defs`. The metadata gives each child's position and size, which is enough to measure gaps. When a result fails or comes back cut short, repeat the read only for the part that is missing. Check that the node you got is the node you asked for: when a call errors, or returns another id, the node is `not compared: frame link does not resolve: <node id>`. Say "does not resolve", never "no longer exists": the frame may have moved. `get_screenshot` renders at 1x only and refuses instance-child ids; cut such a child from its parent's screenshot by the metadata geometry.
+
+**The table of the frame facts.** Write one table for each frame, once, and use it for the rest of the run. Read no frame again for it. It holds each node you compare, with its size, gaps, padding, text style and bound variables:
+
+```js
+{
+  vars: { 'ink/primary': '#1A1A1A', 'space/4': '16', 'text/body': 'Font(family: "Inter", size: 16, …)' },
+  nodes: [
+    { id: '12:34', sel: '#card', props: { width: { value: 343 }, 'padding-left': { var: 'space/4' } } },
+    { id: '12:35', sel: '#card h2', props: { color: { var: 'ink/primary' }, 'font-size': { var: 'text/body', value: 16 }, 'space-y': { to: '#card p', var: 'space/4' } } },
+    { id: '56:78', sel: '#save', state: 'hover', props: { 'background-color': { var: 'ink/primary' } } },
+  ],
+}
+```
+
+- **`vars`** is the result of `get_variable_defs`, copied unchanged.
+- **`sel`** is a CSS selector that matches only the node's element. For an element in open shadow roots it is a list of selectors, one for each root on the way.
+- **`props`** uses CSS property names. For a value that the frame binds to a variable, name the variable in `var`, and never leave it out. Else give the frame's `value`. With a composite variable, such as a text style, give both: `value` is the part for this property, in px where it is a length.
+- **`space-x` and `space-y`** are the distance between the node and the element of `to`.
+- **`state`** is `hover` or `focus`, for a node of a frame that draws that state.
 
 **The expected component and token.** Map each frame component through the catalog and each frame value through the token tables. A name with no entry is `cannot map: <name>`.
 
 **The code.** Find the component and the token the PR head's code uses for the node, read at `headRefOid` (section 3). When the code relies on a library default, read the default from the installed build; when nothing is installed, from the library's source at the version tag. Say which.
 
-**The page.** This is the method for Claude in Chrome. With a browser server that the caller names, or with `playwright-extension`, "The Playwright tools" below says what changes. The overlay, and the window in its place when the page refuses to be framed, are for Claude in Chrome only. Read computed styles with page JavaScript through Claude in Chrome (`getComputedStyle`, `getBoundingClientRect`). When the page sits in shadow roots, walk through each `shadowRoot`. The browser's network tool does not see requests inside them; `performance.getEntriesByType('resource')` does. At each width, every page read and every input runs inside that width's iframe (see "The overlay" below): `iframe.contentDocument`, `iframe.contentWindow.getComputedStyle`.
+**The page.** This is the method for Claude in Chrome. With a browser server that the caller names, or with `playwright-extension`, "The Playwright tools" below says what changes. The overlay, and the window in its place when the page refuses to be framed, are for Claude in Chrome only. The page's values come from the page script below, never from a read of your own for one node. When the page sits in shadow roots, the browser's network tool does not see requests inside them; `performance.getEntriesByType('resource')` does. At each width, every page read and every input runs inside that width's iframe (see "The overlay" below).
+
+**The page script.** Read `<this skill's base directory>/page-facts.js` and paste it unchanged, once for each page load. It is one function. Claude in Chrome calls it on the top page with `javascript_tool`, as `(<the file>)()`, and there it survives each new iframe. The Playwright tools pass the file as the `function` of `browser_evaluate`. After a page reload, paste it and the same table again. Each later call is one short line on `window.__frameCompare`:
+
+| Call | What it does |
+| --- | --- |
+| `load(table)` | Takes the table of one frame. A new `load` replaces the old table, and drops the hover and focus results: call `hovered` before it |
+| `await read({ width, frameWidth, focus: true })` | Takes the focus off the page, reads every node of the table, compares it with the frame, and checks the overflow. `focus: true` also reads the focus of every control: pass it at the frame's own width only. Leave `frameWidth` out at a width with no frame of its class |
+| `await read({ width, overflowOnly: true })` | The overflow check alone |
+| `await read({ width, frameWidth, focus: 'held' })` | Reads the one control that has the focus now |
+| `await aim(<control number>, { focus })` | Scrolls one control into view and gives its center. `focus: 'self'` puts the focus on it, and `focus: 'before'` on the control before it. Without `focus`, nothing keeps the focus |
+| `await hovered()` | The values of every control that the pointer entered since the last `read` without `ids` |
+
+- **One call per width and state.** Call `load` with the table of the frame that the width is compared with, unless it is loaded already, then `read` once. In Claude in Chrome, each call but `load` also takes `win`, the iframe's `contentWindow`. When the page refuses to be framed, leave `win` out.
+- **A retry with `ids`.** `ids` is a list of node ids and control numbers, such as `ids: ['12:34', 3]`. Use it to read again only the nodes or controls whose check failed, after you fixed the cause, and to split a call that timed out. A call with `ids` runs no overflow check: after a split, get it with one `overflowOnly` call.
+- **A wrong entry.** `selector matches <n>`, or a value of the wrong element or property, such as `gap` where a margin makes the space: correct the node's entry, `load` the table again and read that node again. Never drop the row.
+
+**What the script's results mean.** Section 3 comes first: the script does not know which page values that section discards. For a node with a local stub, the page side is `not compared: local stub <file>`, whatever the script gives. When the head moved during the run, no result of the script stays. For every other node:
+
+| Result | What you do with it |
+| --- | --- |
+| no row, only counted in `matches` | The frame and the page agree |
+| `difference` or `judgment` | The value of a variable differs from the page. It is that row of the report, with the variable and both values. Never replace it with `follows default`, `follows prior art`, `accepted`, `brand theme` or another result. A question for the designer can stand beside the row, never in its place |
+| `differs` | A value with no variable differs. Give it its result by the rules below |
+| `not compared: <why>` on a property | Code cannot judge the value. When the reason is the width or a missing frame, the label stands. Else compare the two values yourself, by the rules below |
+| `not compared: <why>` on a node or a control | It was not read. The label stands when a retry gives it again. Never a match |
+| `covered by <element>` on a node | Another element, such as a fixed header, covers it. Name that element in the node's row |
+| `unused variables` | Variables of the frame that no node of the table names. Add the node that you left out, or name the variable in the report |
+
+**A `difference` or a `judgment` with its proof.** A sentence can accept the value by the rule for `accepted` below, or the customer's theme can set it by the rule for `brand theme` below. Then the row keeps its result and both values, and the proof stands beside it in the Result cell: the exact sentence and where it is, or the theme line.
 
 - **Widths.** Each screen renders at a mobile, a tablet and a desktop width, and at the width of each of its frames. Mobile is 375 px. Tablet and desktop are the lower edges of the breakpoints that the theme which wraps the page's route names as tablet and desktop, read at `headRefOid` (section 3), on every path, code-only included: MUI's `breakpoints.values` (`sm` 600 and `md` 900 under MUI's defaults), Tailwind's `screens`, or `@media (min-width: …)` rules. Find the theme provider that wraps the route, and read the breakpoint override that it passes. When the theme imports its breakpoints from a package, follow the import into `node_modules` and read the installed file, as "The code" below reads a library default; when the installed version differs from the lockfile's at the head, read the package's source at that version tag. With no override, the edges are the installed library's defaults. Each class width quotes its source, a file and a line: the override in the repo or in the installed package, or else the installed library default. Under MUI, tablet is `sm` and desktop is `md`. Under any other set, tablet is the edge nearest 768, the lower one on a tie, and desktop is the next edge above it, else 1280. With no breakpoint found, tablet is 768 and desktop is 1280. A width with no quoted source is `widths assumed`, in the report and in the verdict. A frame's width is the width of the top-level frame that holds the node, the screen the designer drew. A frame that draws only part of a page, such as a dialog or a card, is not a screen: it belongs to the desktop class, its full comparison and its state reads run at the desktop width, and the report says so. A width below the tablet edge is mobile, a width below the desktop edge is tablet, and any other width is desktop. A width typed in the free text replaces the width of its class, and each frame's width still renders. Two equal widths render once, with both labels. The report names each class, its width and where the width came from.
-- **Edge widths.** Each screen also renders at the tablet edge and the desktop edge, and at 1 px below each: up to four widths more. A width equal to one already rendered is not rendered again. At an edge width only the overflow script below runs, with no crop and no Nodes or States row. It runs once for each state of the screen, reached again at that width as the State bullet says, over the union of the DOM subtrees that the screen's frames map to.
-- **What each width is compared against.** A width compares with the screen's frame of its class that draws the state the width renders, when the screen has one, and gets the full comparison. When that frame's width differs from the rendered width, a size, position, gap or wrap that stretches with the viewport is `not compared: window <w> px, frame <f> px`. A width with no frame of its class for that state compares only the values that do not depend on the width (color, type, radius, border, the component used), against the screen's nearest frame by width that draws the same state. Each size, position, gap and wrap there is `not compared: no frame at <w>`. Judge how the screen should look at that width as well. Every finding at such a width has the result `judgment` and names the frame it was judged against. The overflow check is not a comparison with a frame, so it keeps its own result, `layout defect`, at every width. The `:focus-visible` rule runs only where hover and focus are read (see "Hover and focus"), with its own result, `accessibility`.
-- **The overlay.** With Claude in Chrome, each width renders in an iframe of the page URL, laid over the page by a page script. A fixed wrapper (`position: fixed; inset: 0; overflow: auto`, the highest `z-index`) holds the iframe: `border: 0`, height `innerHeight`, so the fold sits where it does on a real screen, and no `transform` or `zoom`, so it is unscaled. A scaled iframe returns its own coordinates, and a pointer sent to them misses. After the iframe loads, set its width to the width, then read `iframe.contentWindow.innerWidth - iframe.contentDocument.documentElement.clientWidth` there and add it to the iframe's width, so that a classic scrollbar inside it leaves the layout at the width. Then check that `iframe.contentDocument.documentElement.clientWidth` is the width. When it is not, the width is not reached: compare only the values that do not depend on the width, and list each size, position, gap and wrap as `not compared: layout <l> px, width <w> px`. The iframe loads the page again, so the state reached on the page is lost: reach it again inside the iframe, as the State bullet says. When the iframe is wider than the window, scroll the wrapper sideways to bring the element on screen before its crop (section 5). Remove the wrapper when the screen is done.
-- **When the page refuses to be framed.** When the iframe's document cannot be read (`contentDocument` is null), stays blank, or shows another page than the page URL, the page refuses to be framed, for example by an `X-Frame-Options` or `frame-ancestors` header, or through a redirect to another origin. Remove the wrapper and use the window instead, and say in the report that the overlay was refused. `resize_window` sets the window's outer size, and a side panel or DevTools docked at a side takes its width from the page. The page lays out at `document.documentElement.clientWidth`, which leaves out a classic vertical scrollbar that `innerWidth` includes. So for each width, read `outerWidth - document.documentElement.clientWidth` first, resize the window to the width plus that difference with Claude in Chrome's `resize_window`, then read `document.documentElement.clientWidth`. A full-screen window ignores the resize, and Chrome does not narrow a window below its minimum width. When the layout width still differs from the width, compare only the values that do not depend on the width, and list each size, position, gap and wrap as `not compared: window <w> px, frame <f> px`. Label each row with both widths.
-- **Scroll.** Before each node's read and crop, at every width, scroll the node into view with `el.scrollIntoView({block: 'center', inline: 'center'})`, which scrolls every scroll container that holds it. Never use `window.scrollTo`: the document is not always the scroller. Then wait for lazy content: the node's box and the `complete` flag of each image in it are the same on two reads half a second apart, within 5 seconds. Then call `elementFromPoint` at the center of the node's box. When it returns an element that is neither the node nor inside it, a fixed or sticky element covers the node: name that element in the node's row. A node taller than the viewport is scrolled with `block: 'start'`, and section 5 says what its crop holds. When the node does not come into view or its content does not load, the row is `not compared: below the fold — <why>`.
+- **Edge widths.** Each screen also renders at the tablet edge and the desktop edge, and at 1 px below each: up to four widths more. A width equal to one already rendered is not rendered again. At an edge width only the `overflowOnly` call runs, with no crop and no Nodes or States row. It runs once for each state of the screen, reached again at that width as the State bullet says. It checks the elements of the loaded table. When the screen's frames map to different top elements, load each such table and call it again.
+- **What each width is compared against.** A width compares with the screen's frame of its class that draws the state the width renders, when the screen has one, and gets the full comparison. When that frame's width differs from the rendered width, a `differs` size, position, gap or wrap that stretches with the viewport is `not compared: window <w> px, frame <f> px`. A width with no frame of its class for that state loads the table of the screen's nearest frame by width that draws the same state, and `read` gets no `frameWidth`. Judge how the screen should look at that width as well. Every finding at such a width has the result `judgment` and names the frame it was judged against. The overflow check is not a comparison with a frame, so it keeps its own result, `layout defect`, at every width.
+- **The overlay.** With Claude in Chrome, each width renders in an iframe of the page URL, laid over the page by a page script. A fixed wrapper (`position: fixed; inset: 0; overflow: auto`, the highest `z-index`) holds the iframe: `border: 0`, height `innerHeight`, so the fold sits where it does on a real screen, and no `transform` or `zoom`, so it is unscaled. A scaled iframe returns its own coordinates, and a pointer sent to them misses. After the iframe loads, set its width to the width, then read `iframe.contentWindow.innerWidth - iframe.contentDocument.documentElement.clientWidth` there and add it to the iframe's width, so that a classic scrollbar inside it leaves the layout at the width. Then check that `iframe.contentDocument.documentElement.clientWidth` is the width. When it is not, the width is not reached: call `read` with the width all the same, and the script labels what it does not compare. The iframe loads the page again, so the state reached on the page is lost: reach it again inside the iframe, as the State bullet says. When the iframe is wider than the window, scroll the wrapper sideways to bring the element on screen before its crop (section 5). Remove the wrapper when the screen is done.
+- **When the page refuses to be framed.** When the iframe's document cannot be read (`contentDocument` is null), stays blank, or shows another page than the page URL, the page refuses to be framed, for example by an `X-Frame-Options` or `frame-ancestors` header, or through a redirect to another origin. Remove the wrapper and use the window instead, and say in the report that the overlay was refused. `resize_window` sets the window's outer size, and a side panel or DevTools docked at a side takes its width from the page. The page lays out at `document.documentElement.clientWidth`, which leaves out a classic vertical scrollbar that `innerWidth` includes. So for each width, read `outerWidth - document.documentElement.clientWidth` first, resize the window to the width plus that difference with Claude in Chrome's `resize_window`, then read `document.documentElement.clientWidth`. A full-screen window ignores the resize, and Chrome does not narrow a window below its minimum width. When the layout width still differs from the width, the overlay's rule for a width that is not reached applies. Label each row with both widths.
+- **Scroll before a crop.** The script scrolls for its own reads. Before a crop, scroll the element into view with `el.scrollIntoView({block: 'center', inline: 'center'})`, and with `block: 'start'` when it is taller than the viewport. Never use `window.scrollTo`: the document is not always the scroller.
 - **State.** You may click to navigate and type into fields to reach a frame's state. Never submit, save or send. A state that needs a stored record is compared from code, labeled code-only.
-- **Hover and focus.** At each frame's own width, read every focusable or interactive element in each compared frame's DOM subtree: links, buttons, inputs, `role=button` and `tabindex >= 0`. At the other widths but the edge widths, list them as `not compared: states read at <w> only`. For each element, first bring it into view as the Scroll bullet brings a node: `scrollIntoView` with `block: 'center'`, the lazy-content wait and the `elementFromPoint` test at its center. An element of a tall node often sits below the fold after the node's own scroll, and a pointer sent there lands off screen. When it does not come into view, or another element covers its center, each of its states is `not compared: <state> not reached (below the fold — <why>)` or `(covered by <element>)`. Then read the default rendering, with the pointer away from it and nothing focused, then each state:
-  - **Hover.** Move the real pointer to the element's center with Claude in Chrome's `hover` action: the iframe's box plus the element's box. Page JavaScript cannot reach hover: a synthetic `mouseover` does not set `:hover`. Then check `el.matches(':hover')`.
-  - **Focus.** First move the real pointer off the element with the `hover` action, to a point of the iframe where `elementFromPoint` returns neither the element nor anything inside it, and check that `el.matches(':hover')` is false. A hover style left on the control would count as a focus change and hide a missing focus ring. Then call `el.focus({focusVisible: true})`, then check `iframe.contentDocument.hasFocus()` and `el.matches(':focus-visible')`. `:focus-visible` never matches while the document lacks focus. When the check fails, focus the previous focusable element, press Tab with Claude in Chrome's `key` action, and check again. When it still fails, the state is not reached.
-  - **Not reached.** A state whose check fails is `not compared: <state> not reached (<why>)`, never a match.
-  - **Settle.** A read right after a state change returns the transition's start value. Wait for the element's own transitions, `Promise.all(el.getAnimations().map(a => a.finished))`, for up to 5 seconds. When they do not finish, the state is `not compared: <state> did not settle`.
-  - **Compare.** Read the node's properties and the properties of the `:focus-visible` rule below. Where a linked frame of the inventory (section 2) draws the state, compare with it, as for a node. Fetch no component-set variant: it spends Figma calls. Where no linked frame draws the state, report the rendered values.
-  - **The `:focus-visible` rule.** A control is an `accessibility` finding when none of these changes between its default rendering and its `:focus-visible` rendering: outline style, outline width, outline color, box-shadow, border color and background color. A box-shadow ring counts as a change. Read the changes on the control and on the element that holds it and that element's other children, since a field's focus border is often drawn by a sibling. When the only change between the two renderings is one this list does not hold, such as a focus ripple, the control is still an `accessibility` finding, and its row names that change. A control whose focus was not reached is not judged.
-- **Overflow and overlap.** At every rendered width, the edge widths included, run the overflow script below, as written, over each compared frame's DOM subtree. Claude in Chrome runs it with `javascript_tool` on the iframe's window, and the Playwright tools with `browser_evaluate` on the page's window. Its result per width, and per state at an edge width, is `overflow: none` or the layout defect rows. A width whose check did not run is `not compared: overflow check (<why>)`, never a match. At a width that is not reached (the overlay, the window or `browser_resize` leaves another layout width), the result is `not compared: overflow check (width not reached: layout <l> px)`, never a match and never a defect. The script checks every element:
-  - **Overflow:** an element whose box passes the padding box of an ancestor whose computed `overflow-x` or `overflow-y` is `hidden` or `clip`, on that axis. Only an ancestor on the element's containing-block chain clips it: a `position: fixed` element skips every ancestor below the nearest one with a `transform`, `perspective`, `filter`, `backdrop-filter`, `contain` or `will-change` that holds fixed elements, or every ancestor when none has one. A `position: absolute` element skips every ancestor below the nearest one that is positioned or holds fixed elements.
-  - **Overlap:** two sibling elements in one row of a flex container (`flex-direction` `row` or `row-reverse`) or of a grid, whose boxes intersect. A child with `position: absolute` or `fixed` is not a row item.
-  - **Excluded:** text that `text-overflow: ellipsis` cuts, the content of an `overflow: auto` or `scroll` container on that axis only, and visually hidden elements (`display: none`, `visibility: hidden`, `opacity: 0`, or a box clipped to 1 px or less, such as an `sr-only` class).
-  - **Per axis.** A wrapper with only `overflow-x: hidden` computes `overflow-y: auto`: content past it on x is still an overflow, and only content past it on y is excluded.
-  - Each one is a `layout defect` row: the width, the element, its ancestor or sibling, and by how many px.
-  - **One row per clip.** All elements that pass one ancestor on one axis give one row. It names the element that passes it the most, its px is that largest overflow, and `under` counts the other elements that pass it.
+- **Hover and focus.** Read both at each frame's own width, for every control that the script lists. At the other widths but the edge widths, list them as `not compared: states read at <w> only`. The script numbers the controls of the loaded table from 1, and names each one with its node, its number and a selector that matches only it.
+  - **Focus.** `read` with `focus: true` does all controls. For a control whose result is `focus not reached (…)` because `:focus-visible` does not match, call `aim` with `focus: 'before'`, press Tab with Claude in Chrome's `key` action, and call `read` with `focus: 'held'`. When it fails again, the label stands.
+  - **Hover.** Right after the `read` at that width, and before the next width, `load` or full `read`, move the real pointer to each control in turn: one `aim`, whose center is where the pointer goes, then Claude in Chrome's `hover` action. Page JavaScript cannot reach hover: a synthetic `mouseover` does not set `:hover`. After the last control, one `hovered` call returns the values of all of them. For a control that the pointer left too early, hover it again and call `hovered` again.
+  - **A frame that draws a state.** Where a linked frame of the inventory (section 2) draws the state, load that frame's table first, with `state` on its nodes, and call `read`. The script then compares these nodes in that state. Fetch no component-set variant: it spends Figma calls. Where no linked frame draws the state, report the rendered values.
+  - **`accessibility`** is a control where nothing of the focus rule changes at `:focus-visible`. When the script names another change, such as a focus ripple, the control is still a finding, and its row names that change. A control whose focus was not reached is not judged.
+- **Overflow and overlap.** Every `read` without `ids` gives the overflow result of its width: `overflow: none`, one `layout defect` line for each overflow or overlap, or `not compared: overflow check (<why>)`. Each line is a `layout defect` row: the width, the element, its ancestor or sibling, and by how many px. `under` counts the other elements that pass the same ancestor by less. A width whose check did not run is `not compared: overflow check (<why>)`, never a match and never a defect.
 - **A display that does not paint.** When a capture times out, the screen is locked or asleep: JavaScript still runs, but transitions stop, so a value read after a state change is the start value. Stop reading state-dependent values, wake the display (`caffeinate -u`), and read them again.
 
-**The Playwright tools.** A browser server that the caller names and `playwright-extension` both follow this procedure, with the tools `mcp__<name>__browser_*`. The rules above for widths, scroll, state, hover, focus, overflow and overlap stand, with these tools:
+**The Playwright tools.** A browser server that the caller names and `playwright-extension` both follow this procedure, with the tools `mcp__<name>__browser_*`. The rules above for the page script, widths, scroll, state, hover, focus, overflow and overlap stand, with these tools:
 
 - **Widths.** There is no overlay. Set each width with `browser_resize`, and keep the height that the browser had before. Then check that `document.documentElement.clientWidth` is the width. When it is not, the overlay's rule for a width that is not reached applies. Where the rules above read the iframe's document and window, read the page's own.
-- **The pointer.** A click or a hover leaves the pointer where it was, and a scroll can bring another element under it. So a value, default or focus read counts only when `el.matches(':hover')` is false for the element. Check it inside the evaluation, after the scroll and again after the values are read. For a node that fills the viewport, which the pointer cannot leave, check instead that no control in it matches `:hover`. When the check fails, move the pointer with `browser_hover` to an element that is neither the element nor inside it, wait for the transitions, and read only the failed elements again. When it still fails, the result is `not compared: pointer on the element`, never a match or a finding.
-- **Values.** One `browser_evaluate` for each width reads all nodes. For each node in turn it scrolls, waits, runs the `elementFromPoint` test, makes the pointer check and reads the values. Its last step runs the overflow script below as written, so the script adds no call. At an edge width, the `browser_evaluate` runs the script alone.
-- **Focus.** One `browser_evaluate` reads all controls. It first removes the focus that a click left. For each control in turn it scrolls, waits, makes the pointer check, reads the default rendering, calls `el.focus({focusVisible: true})`, waits for the transitions, checks the focus and the pointer, and reads the values. It then removes the focus and waits again. Only for a control whose focus check fails, focus the previous focusable element, press Tab with `browser_press_key`, and read again, with the same pointer check.
-- **Hover.** For each control, one `browser_hover` and one `browser_evaluate`, which checks `:hover`, waits for the transitions and reads the values. `browser_hover` takes an element, not coordinates. The pointer leaves a control when you hover another element.
+- **The page script.** Each call is one `browser_evaluate` with `format: "string"`, for example `() => window.__frameCompare.read({ width: 375, frameWidth: 375, focus: true })`. Without `format`, the result comes back as JSON, one item for each line. Paste the script in its own call, because the server repeats the called code in each result.
+- **The pointer.** A click or a hover leaves the pointer where it was, and a scroll can bring another element under it. For each `not compared: pointer on the element`, move the pointer with `browser_hover` to an element that is neither the element nor inside it, and read only the failed ones again with `ids`.
+- **Focus.** Press Tab with `browser_press_key`.
+- **Hover.** For each control, one `browser_hover` with the selector that the script gave, and no `aim`. Join a list of selectors with ` >> `. The pointer leaves a control when you hover another element.
 
 **The session's tab.** These rules are for `playwright-extension` only, where the browser is the operator's own:
 
@@ -257,92 +298,9 @@ Work screen by screen. Frames that map to the same page URL, or that the free te
 - **A login page.** When a login page comes in place of the app, ask the operator once to log in in that tab. Then read the page again. When the login page is still there, or the page did not load its data, the labels of "A page that does not show the app" ("Facts a caller gives") apply.
 - **The tab is lost.** Two results mean that Chrome took the tab away, for example because the page holds a frame of another extension: one that says `Current tab was closed`, and a call that fails because its page was closed or detached, such as `Target page, context or browser has been closed`. The server then makes another open tab current, and that tab can be the operator's. So never repeat the failed call first: the next browser call opens the page in a new tab. Then reach the state again and go on. After such a failed call, a later result can still say `Current tab was closed` for the same tab: that is one loss, not two. When the tab is lost a second time, read the rest through Claude in Chrome, with its browser question (section 1). Finished results stay.
 
-**The overflow script.** Paste it unchanged, then call it: `overflowCheck(iframe.contentWindow, roots)` in Claude in Chrome, `overflowCheck(window, roots)` with the Playwright tools. `roots` is the list of elements that the frames' top nodes map to. It returns the layout width, the viewport height and the defect rows.
+**Not covered.** The overflow, hover and focus of what sits in a shadow root below a mapped node, menus that only hover or focus holds open, roving-tabindex widgets, cross-origin stylesheets, `scale` and `rotate` transforms, `em` breakpoints and desktop-first `max-width` breakpoint sets. A page that relies on them still gets the method as written, and the report names each element it could not judge.
 
-```js
-function overflowCheck(win, roots) {
-  const doc = win.document;
-  const css = el => win.getComputedStyle(el);
-  const shown = el => {
-    const r = el.getBoundingClientRect();
-    if (r.width <= 1 || r.height <= 1) return false;
-    if (el.checkVisibility) return el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
-    const s = css(el);
-    return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0';
-  };
-  const label = el => {
-    let s = el.tagName.toLowerCase();
-    if (el.id) s += '#' + el.id;
-    const t = el.getAttribute('data-testid');
-    if (t) s += `[data-testid="${t}"]`;
-    const c = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
-    return c ? s + '.' + c : s;
-  };
-  const holdsFixed = s => s.transform !== 'none' || s.perspective !== 'none' || s.filter !== 'none'
-    || (s.backdropFilter || 'none') !== 'none' || /paint|layout|strict|content/.test(s.contain || '')
-    || /transform|perspective|filter/.test(s.willChange || '');
-  const block = el => {
-    const p = css(el).position;
-    if (p !== 'absolute' && p !== 'fixed') return el.parentElement;
-    for (let a = el.parentElement; a; a = a.parentElement) {
-      const s = css(a);
-      if (holdsFixed(s) || (p === 'absolute' && s.position !== 'static')) return a;
-    }
-    return null;
-  };
-  const clipper = (el, axis) => {
-    for (let a = block(el); a && a !== doc.documentElement; a = block(a)) {
-      const s = css(a);
-      const v = axis === 'x' ? s.overflowX : s.overflowY;
-      if (v !== 'visible' && s.display !== 'inline') return { a, v, s };
-    }
-    return null;
-  };
-  const els = new Set();
-  for (const r of roots) { els.add(r); r.querySelectorAll('*').forEach(e => els.add(e)); }
-  const rows = [];
-  const passes = [];
-  for (const el of els) {
-    if (!shown(el)) continue;
-    const b = el.getBoundingClientRect();
-    for (const axis of ['x', 'y']) {
-      const c = clipper(el, axis);
-      if (!c || !['hidden', 'clip'].includes(c.v)) continue;
-      if (axis === 'x' && c.s.textOverflow === 'ellipsis') continue;
-      const p = c.a.getBoundingClientRect();
-      const lo = axis === 'x' ? p.left + c.a.clientLeft : p.top + c.a.clientTop;
-      const hi = lo + (axis === 'x' ? c.a.clientWidth : c.a.clientHeight);
-      const past = Math.max(lo - (axis === 'x' ? b.left : b.top), (axis === 'x' ? b.right : b.bottom) - hi);
-      if (past > 0.5) passes.push({ el, axis, a: c.a, px: Math.round(past), under: 0 });
-    }
-    const s = css(el);
-    if (!((s.display.endsWith('flex') && s.flexDirection.startsWith('row')) || s.display.endsWith('grid'))) continue;
-    const kids = [...el.children].filter(k => shown(k) && !['absolute', 'fixed'].includes(css(k).position));
-    for (let i = 0; i < kids.length; i++) {
-      for (let j = i + 1; j < kids.length; j++) {
-        const m = kids[i].getBoundingClientRect();
-        const n = kids[j].getBoundingClientRect();
-        const w = Math.min(m.right, n.right) - Math.max(m.left, n.left);
-        const h = Math.min(m.bottom, n.bottom) - Math.max(m.top, n.top);
-        if (w > 0.5 && h > 0.5) rows.push({ kind: 'overlap', element: label(kids[i]), other: label(kids[j]), px: `${Math.round(w)}x${Math.round(h)}` });
-      }
-    }
-  }
-  const clips = [];
-  for (const p of passes) {
-    const top = clips.find(o => o.a === p.a && o.axis === p.axis);
-    if (!top) { clips.push(p); continue; }
-    top.under++;
-    if (p.px > top.px) { top.el = p.el; top.px = p.px; }
-  }
-  for (const p of clips) rows.push({ kind: 'overflow', axis: p.axis, element: label(p.el), other: label(p.a), px: p.px, under: p.under });
-  return { layout: doc.documentElement.clientWidth, height: win.innerHeight, rows };
-}
-```
-
-**Not covered.** Shadow DOM, menus that only hover or focus holds open, roving-tabindex widgets, cross-origin stylesheets, `scale` and `rotate` transforms, `em` breakpoints and desktop-first `max-width` breakpoint sets. A page that relies on them still gets the method as written, and the report names each element it could not judge.
-
-**The library default and prior art.** A stale or loose frame is common. So before a row gets the result `difference` or `judgment`, check two things. Never run this check on a layout defect, an accessibility finding or a question for the designer.
+**The library default and prior art.** A stale or loose frame is common. So before a row gets the result `difference` or `judgment`, check two things. Never run this check on a layout defect, an accessibility finding, a question for the designer, or a `difference` or `judgment` that the page script gave. That row takes only its Code line from here.
 
 - **The library default.** The code uses the UI library's default for the value, and only an override gives the frame's value. Read the default as "The code" above says. A value that the frame binds to a design token or a variable is never held back as `follows default`: the row stays a `difference`. When the code uses the same theme token and the theme leaves it at the library value, the row's Code line is the theme line that leaves it there. When the theme never sets that key, the Code line is the library default's file and line under `node_modules`, and the row names the theme file. When that Code line is outside the PR's diff, the row is counted, not posted.
 - **Prior art.** Find comparable components: the same kind of component, in the same role on its page. Read the value that each one sets. Prior art never comes from the element that the PR changes: an element whose value-setting line the PR's diff changes, or that the ticket names as changing, by name or by screen part, whatever its path. Its version at the base is not prior art either. Other call sites of a shared component stay prior art when the diff leaves the line that sets the value unchanged.
@@ -363,7 +321,7 @@ The first line that fits gives the result:
 
 A `follows default` or `follows prior art` row is **held back**: it stays in the report under that result, and is never posted.
 
-**What each comparison yields:**
+**What each comparison yields.** A row that the page script gave as `difference` or `judgment` keeps that result, unless section 3 discards the page value (see "What the script's results mean"). For every other row:
 
 | Result | When |
 | --- | --- |
@@ -375,8 +333,8 @@ A `follows default` or `follows prior art` row is **held back**: it stays in the
 | question for the designer | the frame is inconsistent with itself, or the code disables a control that the frame draws enabled |
 | estimate | a value read from a screenshot, not from the Figma data. Mark it. An estimate is never raised as a difference on its own |
 | judgment | a finding at a width with no frame of its class. Name the frame it was judged against |
-| layout defect | an overflow or an overlap that the overflow check finds |
-| accessibility | a control with no visible change at `:focus-visible` |
+| layout defect | an overflow or an overlap that the page script finds |
+| accessibility | a control that the page script gives as `accessibility` |
 | not compared: <why> | a width, a state or a node that could not be reached. Never a match |
 | not compared: local stub | a page value of a node whose code an uncommitted edit of the checkout changes (section 3) |
 | not compared: data | copy or rows that come from the test data, not the frame's data |
@@ -388,16 +346,16 @@ A `follows default` or `follows prior art` row is **held back**: it stays in the
 
 Skip this section when the caller names a browser server.
 
-Each compared node gets a pair at each width but the edge widths, and each reached state of a control gets one: the frame and the rendered element. Write both to the session scratchpad, as `<node id>-<width>[-<state>-<n>]-frame.png` and `<node id>-<width>[-<state>-<n>]-page.png`, where `<n>` is the control's place in document order among the controls of the node's subtree, from 1, so two controls of one node never share a name. For example `12:34-375-frame.png` and `12:34-1440-hover-2-page.png`. At a width with no frame of its class, the frame side is the frame the width was compared against.
+Each compared node gets a pair at each width but the edge widths, and each reached state of a control gets one: the frame and the rendered element. Write both to the session scratchpad, as `<node id>-<width>[-<state>-<n>]-frame.png` and `<node id>-<width>[-<state>-<n>]-page.png`, where `<n>` is the number that the page script gives the control, so two controls never share a name. For example `12:34-375-frame.png` and `12:34-1440-hover-2-page.png`. At a width with no frame of its class, the frame side is the frame the width was compared against.
 
 Both crops of a pair are at 1 px per CSS px.
+
+**The crop of a state.** Take a hover crop right after the hover of its control, before the pointer moves on. Discard it when `hovered` says that the control was not reached or did not settle. For a focus crop, call `aim` with `focus: 'self'`, then take the crop. The next call of the script removes the focus. When `aim` says that the focus check failed, the state gets no crop, and its crop cell says why.
 
 **The page crop with `playwright-extension`.** Each crop is one `browser_take_screenshot`, with the element as `target` (a CSS selector that matches only it, or its ref from a page snapshot), `scale: "css"` and no `filename`. The server refuses a name in the scratchpad.
 
 1. **The file.** The result holds the picture and a link to its file. Move the file to its `-page.png` name in the scratchpad. A relative link starts at the server's workspace root: read it from the project directory. When no file is there, "A side with no file" below applies.
 2. **A tall node.** The crop holds the whole node, also when the node is taller than the viewport. When a scroll container cuts the node, the crop holds its visible part, labeled partial.
-3. **A hover crop.** Take it right after the hover read, before the next `browser_hover`.
-4. **A focus crop.** After the focus read of section 4, one `browser_evaluate` focuses the control again, waits for the transitions, and makes the focus check and the pointer check. Then take the screenshot, and then remove the focus. When a check fails, the state gets no crop, and its crop cell says why.
 
 **The page crop with Claude in Chrome.** Its `computer` action `zoom` with `save_to_disk: true` writes a PNG and gives its path. Leave `scale` out: it shrinks the saved file.
 
@@ -442,17 +400,17 @@ In the chat. Post nothing here: section 7 posts only where the operator chooses.
    | Node | Width | State | Property | Frame | Code | Code line | Page | Token or component | Result |
    | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 
-   One row for each difference, accepted difference, held-back row, question, estimate, judgment, layout defect and accessibility finding. The Code line cell is the `path:line` at `headRefOid` that sets the prop or the style. When no line sets it, it is the line that opens the component in the PR's code. A held-back row's Frame and Code cells hold the frame value and the value the code uses at the head, and its Result cell holds its source: the library's file and line, or each comparable component's repo, file, line and value. The node's value at the base is not stated. An accepted row's Result cell quotes the sentence that accepts it. The State cell is `<state> #<n>` for a hover or focus row, `focus #<n>` for an accessibility row, and `—` for a node row, a layout defect included. A row's crop pair is the crop cells of its Nodes row (node and width) or of its States row (control, width and state).
+   One row for each difference, accepted difference, held-back row, question, estimate, judgment, layout defect and accessibility finding. The Code line cell is the `path:line` at `headRefOid` that sets the prop or the style. When no line sets it, it is the line that opens the component in the PR's code. A held-back row's Frame and Code cells hold the frame value and the value the code uses at the head, and its Result cell holds its source: the library's file and line, or each comparable component's repo, file, line and value. The node's value at the base is not stated. An accepted row's Result cell quotes the sentence that accepts it. A `difference` or `judgment` with its proof holds the proof there. The State cell is `<state> #<n>` for a hover or focus row, `focus #<n>` for an accessibility row, and `—` for a node row, a layout defect included. A row's crop pair is the crop cells of its Nodes row (node and width) or of its States row (control, width and state).
 
    Below the table, name each repo whose prior art was read, with its branch and SHA, and each sibling repo that was not read, with the reason. A named branch that could not be read is listed there too, as `<owner>/<repo> at <branch>`. When no sibling repo was read, write `prior art: this repo only — <why>`.
-8. **Cannot map:** each `cannot map: <name>`.
+8. **Cannot map:** each `cannot map: <name>`. Then each unused variable that the page script named, with its frame.
 9. **Counts:** for each width: nodes compared, code-only, not compared, matches, differences, accepted, follows default, follows prior art, questions, judgments, layout defects, accessibility findings, states reached and states not reached. Then cannot map, once.
 
 ## 7. Posting the crops
 
 The crops go to one of two places, or nowhere: a PR comment, or the operator's pending review on the PR. The operator chooses.
 
-A **crop row** is a row of the Differences table whose result is a difference, a judgment, a layout defect, an accessibility finding or a question for the designer. A match, an accepted difference, a held-back row and an estimate are not crop rows. A row's **crop pair** is its `-frame.png` and `-page.png` files of section 5, named by the crop cells of its Nodes or States row (item 7). Only a crop file that a crop cell of the report cites counts. A page crop the report discarded, because the head moved during the run, the target is `SHA not verified` or the node is a local stub, is a missing side.
+A **crop row** is a row of the Differences table whose result is a difference, a judgment, a layout defect, an accessibility finding or a question for the designer. A match, an accepted difference, a difference or judgment with its proof, a held-back row and an estimate are not crop rows. A row's **crop pair** is its `-frame.png` and `-page.png` files of section 5, named by the crop cells of its Nodes or States row (item 7). Only a crop file that a crop cell of the report cites counts. A page crop the report discarded, because the head moved during the run, the target is `SHA not verified` or the node is a local stub, is a missing side.
 
 **When nothing is asked.** Ask nothing and post nothing when:
 

@@ -647,7 +647,9 @@ until the lead pass is done. Print its report in the chat when it is done, and g
 **Finish it after the lead pass**, once you have read the record, unless the record says `Design: none — <reason>`:
 
 - A difference that a sentence of the record accepts, by that skill's own rule for `accepted`, leaves the findings,
-  and the `### Design frames` topic counts it as accepted.
+  and the `### Design frames` topic counts it as accepted. A `difference` that the skill's page script gave for a
+  variable keeps that result: with the exact accepting sentence or the theme line as its proof, it is a `- held back:`
+  line in `## Notes` and does not block.
 - A `follows default` or `follows prior art` row whose frame value the record asks for goes through that skill's
   table again, and can become a finding.
 - Compare each frame that only another part of the record links, also when no comparison ran before the lead pass.
