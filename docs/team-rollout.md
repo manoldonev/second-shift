@@ -42,6 +42,10 @@ cannot override the project's enable; local scope is the right lever. The uninst
 "disable for you alone" writes exactly this. Never edit the shared `.claude/settings.json` for a
 personal preference. Doctor notes what you opted out of, once.
 
+Keep `review-toolkit` and `intake-toolkit` on wherever `dev-pipeline` is on: it needs both, and Claude
+Code reports a dependency error on it when one is off. `intake-toolkit` needs `review-toolkit` in the
+same way. To turn `review-toolkit` off, turn the other two off as well.
+
 ## Upgrades
 
 A repo that follows `stable` with auto-update, the onboard default, needs no upgrade PR: each

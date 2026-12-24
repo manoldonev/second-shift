@@ -51,6 +51,10 @@ project precedence wins; and never edit the shared `.claude/settings.json` for a
 preference). The uninstall dialog's "disable for you alone" writes exactly this.
 `/second-shift:doctor` will note what you gave up, once, and stop there.
 
+Keep `review-toolkit` and `intake-toolkit` on wherever `dev-pipeline` is on: it needs both, and Claude
+Code reports a dependency error on it when one is off. `intake-toolkit` needs `review-toolkit` in the
+same way. To turn `review-toolkit` off, turn the other two off as well.
+
 Your own branch namespace goes in `.claude/second-shift.config.local.json`, kept out of git:
 `{ "tracker": { "branchPrefix": "you/" } }`. Your runs use it instead of the committed
 prefix. It may hold nothing else.
