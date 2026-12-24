@@ -58,6 +58,20 @@ rm -rf "$CACHE/dev-pipeline/2.1.0"
 out="$(cd "$TMP/repo-retired" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"
 check "retired: another missing plugin is still named, alone" "$(grep -qF 'accelerators — dev-pipeline not installed' <<< "$out" && echo 0 || echo 1)"
 
+# (g) the plugin cache and the user settings come from the directories that Claude Code uses
+ALT="$TMP/alt-home"; ROOT="$TMP/plugins-root"; mkdir -p "$TMP/empty-home"
+located() { (cd "$TMP/repo" && env -u SECOND_SHIFT_CACHE_DIR -u SECOND_SHIFT_USER_SETTINGS -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_PLUGIN_CACHE_DIR HOME="$TMP/empty-home" "$@" bash "$TOOL"); }
+mkdir -p "$ALT/plugins/cache/second-shift/dev-pipeline/2.1.0" "$ALT/plugins/cache/second-shift/review-toolkit/2.0.0"
+check "nothing under HOME: the nudge fires" "$(grep -q 'dev-pipeline review-toolkit' <<< "$(located)" && echo 0 || echo 1)"
+check "CLAUDE_CONFIG_DIR: its plugin cache is read" "$([[ -z "$(located CLAUDE_CONFIG_DIR="$ALT")" ]] && echo 0 || echo 1)"
+rm -rf "$ALT/plugins/cache/second-shift/dev-pipeline"
+echo '{"enabledPlugins":{"dev-pipeline@second-shift":false}}' > "$ALT/settings.json"
+check "CLAUDE_CONFIG_DIR: its user settings are read" "$([[ -z "$(located CLAUDE_CONFIG_DIR="$ALT")" ]] && echo 0 || echo 1)"
+rm "$ALT/settings.json"
+mkdir -p "$ROOT/cache/second-shift/dev-pipeline/2.1.0" "$ROOT/cache/second-shift/review-toolkit/2.0.0"
+check "CLAUDE_CODE_PLUGIN_CACHE_DIR: names the plugins directory, over CLAUDE_CONFIG_DIR" "$([[ -z "$(located CLAUDE_CONFIG_DIR="$ALT" CLAUDE_CODE_PLUGIN_CACHE_DIR="$ROOT")" ]] && echo 0 || echo 1)"
+check "SECOND_SHIFT_CACHE_DIR: wins over both" "$(grep -q 'dev-pipeline review-toolkit' <<< "$(located CLAUDE_CONFIG_DIR="$ALT" CLAUDE_CODE_PLUGIN_CACHE_DIR="$ROOT" SECOND_SHIFT_CACHE_DIR="$TMP/no-cache")" && echo 0 || echo 1)"
+
 # (d) "latest" lockfile (canary form): any cached version satisfies the check
 mkdir -p "$TMP/repo-latest/.claude" "$CACHE/review-toolkit/2.0.0"
 cat > "$TMP/repo-latest/.claude/second-shift.lock.json" <<'EOF'
