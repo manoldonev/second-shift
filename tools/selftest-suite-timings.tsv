@@ -29,3 +29,4 @@ plugins/dev-pipeline/skills/run/run-verdict-selftest.sh	243	2026-10-13
 plugins/dev-pipeline/skills/run/run-second-run-selftest.sh	236	2026-12-23
 plugins/dev-pipeline/skills/run/run-stop-selftest.sh	68	2026-12-23
 plugins/dev-pipeline/skills/run/run-shared-text-selftest.sh	29	2026-12-23
+plugins/dev-pipeline/skills/run/run-review-only-selftest.sh	69	2026-12-24

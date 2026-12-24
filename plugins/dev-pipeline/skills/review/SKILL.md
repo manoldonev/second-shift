@@ -11,6 +11,9 @@ fixed lines, a summary, then the findings. The same verdict goes on the
 when the comment supports its own verdict line. Nothing is committed. After that, the operator can
 have the frame findings posted as a pending review under their own login (step 9).
 
+For a verdict that the scheduler checked, with the configured checks run at the head, the operator
+launches `run.sh --review-only <pr>` (`/dev-pipeline:run`) instead, also after `review-unbound`.
+
 Run this as its own top-level session. That is the entire point: the session that wrote the code
 does not grade it. Never run it inside the build's session. Never resume the context of an earlier
 review.
@@ -217,7 +220,8 @@ review.
    `false`:
    `gh pr view <pr> --json body --jq '.body | test("(^|\n)## second-shift run\\b")'`.
    On `false`, no result of the check exists. A PR built through `/dev-pipeline:build` has no run
-   block, under every tracker, and a lane run that was killed before its end leaves none either.
+   block until a `run.sh --review-only` run reviews it, under every tracker, and a lane run that was
+   killed before its end leaves none either.
    Write in `## Notes`:
    `fails without the change: no result — the PR body has no run block, as on the handoff path`.
    It is a line in `## Notes`, never a finding.

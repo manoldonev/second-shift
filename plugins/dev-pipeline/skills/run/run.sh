@@ -17,6 +17,14 @@
 #   removes it. The file holds this checkout only: a run in another clone or on another machine does
 #   not see it.
 #
+#        run.sh --review-only <pr> [--review-model <id>] [--review-model-basis <text>] [--detach]
+#   Reviews the current head of an open lane PR as a run does, and never builds: the checks at the head, the review,
+#   the verdict comment, the commit status and the run block. The ticket, the branch and the record baseline come from
+#   the PR. No claim, no ticket write, no push, no rebase; the PR conventions and the draft hold do not run. The first
+#   red check ends it checks-red-spent, and so does a CI check that fails again after its restart. A needs-work ends it
+#   review-needs-work. Unsaved work in the lane worktree ends it build-inflight before the checks. It does not detect a
+#   run or build of the ticket that is still working in that worktree.
+#
 # env:  SECOND_SHIFT_CONFIG   config path (default <main>/.claude/second-shift.config.json)
 #       RUN_CLAUDE, RUN_GH (alias GH)   the binaries (tests inject fakes)
 #       RUN_WORKTREE_ROOT     default <parent of main>/<repo>-worktrees
@@ -98,11 +106,13 @@
 #         env-not-ready, env-worktree*, env-remote-unreadable, env-tracker-unreadable, env-shallow-history,
 #         env-smoke-unconfigured, env-state-dir, env-shared-text and env-receipt-lint-unavailable can fire after a paid session;
 #         env-receipt-lint-unavailable: no trusted lint for the record; env-shared-text: a text block that the prompts
-#         take from the review or build skill beside this one cannot be read), claimed-elsewhere
+#         take from the review or build skill beside this one cannot be read; env-pr-not-reviewable: the PR given to
+#         --review-only is not an open lane PR of this repo, and the detail names the reason), claimed-elsewhere
 #       3 RESUMABLE — not-queued, env-no-record, env-receipt-invalid: pay off intake and re-launch the same command
 #       4 budget spent — rounds-spent, checks-red-spent, cost-spent
 #       5 review-unbound — no verdict usable against the current head, after one re-spawn (a verdict
-#         whose body breaks the verdict grammar is not usable)
+#         whose body breaks the verdict grammar is not usable). The operator can launch --review-only <pr>
+#       6 review-needs-work — a --review-only run posted a needs-work verdict
 #       7 the premise expired mid-run — ticket-closed, staleness-expired (the base moved into this branch's
 #         files and the rebase onto it conflicts, or could not be made on a clean tree; a clean one goes on)
 #       129 / 130 / 143 interrupted by HUP / INT / TERM; the session is reaped, the claim is left in place. A
@@ -116,25 +126,34 @@ CLAUDE="${RUN_CLAUDE:-claude}"; GH="${RUN_GH:-${GH:-gh}}"
 REVIEW_MODEL_DEFAULT="opus"
 ISSUE=""; MAX_ROUNDS=3; BUILD_MODEL=""; MODEL_BASIS=""
 REVIEW_MODEL="$REVIEW_MODEL_DEFAULT"; REVIEW_MODEL_BASIS=""; RESUME=0; DETACH=0; HANDOFF=0
+REVIEW_ONLY=0; ONLY_PR=""; BUILD_FLAG=""
 KEEP_ARGS=()   # what a detached run re-executes with: everything but --detach
 while [ $# -gt 0 ]; do
   case "$1" in
-    --build-model|--model)  BUILD_MODEL="${2-}"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
-    --model-basis)          MODEL_BASIS="${2-}"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
+    --review-only)
+      [[ "${2-}" =~ ^[1-9][0-9]*$ ]] || usage_refusal usage-review-only "--review-only takes a PR number, got '${2-}'."
+      REVIEW_ONLY=1; ONLY_PR="$2"; KEEP_ARGS+=("$1" "$2"); shift 2 ;;
+    --build-model|--model)  BUILD_MODEL="${2-}"; BUILD_FLAG="$1"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
+    --model-basis)          MODEL_BASIS="${2-}"; BUILD_FLAG="$1"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
     --review-model)         REVIEW_MODEL="${2-}"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
     --review-model-basis)   REVIEW_MODEL_BASIS="${2-}"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
-    --max-rounds)           MAX_ROUNDS="${2-}"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
+    --max-rounds)           MAX_ROUNDS="${2-}"; BUILD_FLAG="$1"; KEEP_ARGS+=("$1" "${2-}"); shift 2 ;;
     --max-continuations)    usage_refusal usage-max-continuations "--max-continuations was removed along with the continuation budget it bounded: BUILD is spawned once per round, and a spawn that leaves no PR ends the run for a human to read. There is no value of this flag to pass." ;;
     --dry-run)              usage_refusal usage-dry-run "--dry-run was removed: the real run makes the same preflight checks before it claims anything, and stops on the first one that fails." ;;
-    --resume)               RESUME=1; KEEP_ARGS+=("$1"); shift ;;
+    --resume)               RESUME=1; BUILD_FLAG="$1"; KEEP_ARGS+=("$1"); shift ;;
     --detach)               DETACH=1; shift ;;
-    --handoff)              HANDOFF=1; shift ;;
+    --handoff)              HANDOFF=1; BUILD_FLAG="$1"; shift ;;
     -h|--help)              awk 'NR>1 && /^set -uo pipefail/{exit} NR>1' "$0"; exit 0 ;;
     -*)                     usage_refusal usage-unknown-option "unknown option: $1" ;;
     *) if [ -z "$ISSUE" ]; then ISSUE="$1"; KEEP_ARGS+=("$1"); shift; else usage_refusal usage-unexpected-argument "unexpected argument: $1"; fi ;;
   esac
 done
-[ -n "$ISSUE" ] || usage_refusal usage-missing-issue "usage: run.sh <issue> [options] (run.sh -h for the table)"
+if [ "$REVIEW_ONLY" -eq 1 ]; then
+  [ -z "$ISSUE" ] || usage_refusal usage-review-only "--review-only reads the ticket from the PR: leave out '$ISSUE'."
+  [ -z "$BUILD_FLAG" ] || usage_refusal usage-review-only "$BUILD_FLAG concerns a build or a claim, and a --review-only run has neither: leave it out."
+  MAX_ROUNDS=1
+fi
+[ -n "$ISSUE$ONLY_PR" ] || usage_refusal usage-missing-issue "usage: run.sh <issue> [options] (run.sh -h for the table)"
 [ -n "$REVIEW_MODEL" ] || usage_refusal usage-empty-review-model "--review-model was given an empty value."
 if [ "$REVIEW_MODEL" != "$REVIEW_MODEL_DEFAULT" ] && [ -z "$REVIEW_MODEL_BASIS" ]; then
   usage_refusal usage-review-model-basis "--review-model '$REVIEW_MODEL' departs from the shipped default ('$REVIEW_MODEL_DEFAULT'): say why via --review-model-basis."
@@ -153,6 +172,7 @@ exit_code_for() { # the taxonomy a wrapper branches on
     usage-*|env-*|claimed-elsewhere) echo 2 ;;
     rounds-spent|checks-red-spent|cost-spent) echo 4 ;;
     review-unbound) echo 5 ;;
+    review-needs-work) echo 6 ;;
     ticket-closed|staleness-expired) echo 7 ;;
     *) echo 1 ;;
   esac
@@ -180,6 +200,7 @@ public_text() { # public_text <text>
 }
 terminal() { # terminal <slug> <detail> — the run block on the PR whenever one exists, one closing comment when the run claimed
   [ -z "$SERVER_PGIDS" ] || servers_stop
+  [ "$REVIEW_ONLY" -eq 0 ] || set -- "$1" "${2//--resume/launch the same command again}"   # --resume starts a build
   say "terminal: $1 — $2"; echo "terminal: $1"
   if [ -n "$PR" ] && [ "${BLOCK_DONE:-0}" -eq 0 ]; then BLOCK_DONE=1; write_run_block "$1"; fi
   if [ "$CLAIMED" -eq 1 ] && [ "$TRACKER" = github ]; then
@@ -280,6 +301,41 @@ L_QUEUE="$(cfg .tracker.labels.queue)"; L_QUEUE="${L_QUEUE:-ready-for-dev}"
 L_CLAIMED="$(cfg .tracker.labels.claimed)"; L_CLAIMED="${L_CLAIMED:-in-progress}"
 if [ -n "$CONFIG" ] && [ "$(jq -r '.tracker.labels.blockers | type' <<<"$CONFIG_JSON" 2>/dev/null)" = array ]; then L_BLOCKERS="$(jq -r '.tracker.labels.blockers | join("\n")' <<<"$CONFIG_JSON")"   # [] means none
 else L_BLOCKERS="$(printf 'epic\nneeds-intake-review\nneeds-spec-work\nneeds-plan-review')"; fi
+# A review-only run takes the ticket, the branch and the baseline from the PR
+not_reviewable() { terminal env-pr-not-reviewable "PR #$ONLY_PR cannot be reviewed with --review-only: $1"; }
+closes_keys() { # closes_keys < body: each ticket key after 'closes', once, in the two forms pr_conventions accepts
+  if [ "$TRACKER" = github ]; then grep -oiE '(^|[^a-z])closes[[:space:]]+#[0-9]+' | sed 's/.*#//'
+  else LC_ALL=C awk '
+    { l = tolower($0) }
+    l ~ /^#+[[:space:]]+jira items[[:space:]]*$/ { on = 1; next }
+    on && l ~ /^#+[[:space:]]/ { on = 0 }
+    on { while (match(l, /closes[[:space:]]+\[[^]]+\]/)) {
+           k = substr($0, RSTART, RLENGTH); sub(/^[^[]*\[/, "", k); sub(/\]$/, "", k); print k
+           $0 = substr($0, RSTART + RLENGTH); l = tolower($0) } }'
+  fi | awk '!seen[tolower($0)]++'
+}
+if [ "$REVIEW_ONLY" -eq 1 ]; then
+  PR_INFO="$("$GH" pr view "$ONLY_PR" --json state,isCrossRepository,baseRefName,headRefName,url,body 2>/dev/null)" && jq -e '.state and .baseRefName and .headRefName' <<<"$PR_INFO" >/dev/null 2>&1 \
+    || terminal env-tracker-unreadable "could not read PR #$ONLY_PR (gh pr view)"
+  pr_state="$(jq -r .state <<<"$PR_INFO")"; [ "$pr_state" = OPEN ] || not_reviewable "it is not open ($pr_state)"
+  [ "$(jq -r .isCrossRepository <<<"$PR_INFO")" = false ] || not_reviewable "it comes from a fork"
+  # the run block quotes record rows, which can hold a Closes of their own; it ends where write_run_block ends it
+  pr_text="$(jq -r '.body // ""' <<<"$PR_INFO" | tr -d '\r' | awk '
+    $0 == "<!-- pipeline-cost-block -->" { off = 1 }
+    !off { print }
+    $0 == "<!-- /pipeline-cost-block -->" || /^Cache-hit rate: / { off = 0 }')"
+  keys="$(closes_keys <<<"$pr_text")"
+  case "$(grep -c . <<<"$keys")" in
+    0) not_reviewable "its body names no ticket ($([ "$TRACKER" = github ] && echo "'Closes #<n>'" || echo "'Closes [<KEY>]' under '### Jira Items'"))" ;;
+    1) ISSUE="$keys" ;;
+    *) not_reviewable "its body names more than one ticket: $(paste -sd ' ' - <<<"$keys")" ;;
+  esac
+  # the key names the state folder and the worktree, and it comes from a PR body
+  [[ "$ISSUE" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] && { [ "$TRACKER" != github ] || [[ "$ISSUE" =~ ^[1-9] ]]; } || not_reviewable "'$ISSUE' in its Closes line is no ticket key"
+  [ -z "$KEY_PATTERN" ] || grep -qiE "^($KEY_PATTERN)$" <<<"$ISSUE" || not_reviewable "its ticket '$ISSUE' does not match tracker.keyPattern '$KEY_PATTERN'"
+  PR_BASELINE="$(sed -nE 's/^Record baseline: ([0-9a-f]{7,40})[[:space:]]*$/\1/p' <<<"$pr_text" | head -n 1)"
+  [ -n "$PR_BASELINE" ] || not_reviewable "its body has no 'Record baseline: <sha>' line"
+fi
 # tracker.keyPattern, plus the github key shape: a zero-padded or non-numeric key would derive a lane nobody can reconstruct
 if [ -n "$KEY_PATTERN" ] && ! printf '%s' "$ISSUE" | grep -qiE "^($KEY_PATTERN)$"; then terminal usage-key "'$ISSUE' does not match tracker.keyPattern '$KEY_PATTERN'"; fi
 if [ "$TRACKER" = github ] && ! printf '%s' "$ISSUE" | grep -qE '^[1-9][0-9]*$'; then terminal usage-key "'$ISSUE' is not a github issue number"; fi
@@ -287,18 +343,19 @@ if [ "$TRACKER" = github ] && ! printf '%s' "$ISSUE" | grep -qE '^[1-9][0-9]*$';
 # prefix among remote branches, else REFUSE
 BP_RESOLVER="$TOOLS/branch-prefix.sh"
 PREFIX="$(cfg .tracker.branchPrefix)"
-if [ -n "$LOCAL_PREFIX" ]; then
+if [ -n "$LOCAL_PREFIX" ] && [ "$REVIEW_ONLY" -eq 0 ]; then
   overrides=""; [ -z "$PREFIX" ] || overrides=" (overrides the committed '$PREFIX')"
   say "branch prefix '$LOCAL_PREFIX' from $(basename "$CONFIG_LOCAL")$overrides"
   PREFIX="$LOCAL_PREFIX"
 fi
-if [ -z "$PREFIX" ]; then
+if [ -z "$PREFIX" ] && [ "$REVIEW_ONLY" -eq 0 ]; then
   bp_err="$(mktemp "${TMPDIR:-/tmp}/run-bp.XXXXXX")"
   PREFIX="$(bash "$BP_RESOLVER" --configured "" --tracker "$TRACKER" ${KEY_PATTERN:+--key-pattern "$KEY_PATTERN"} --repo "$MAIN_ROOT" 2>"$bp_err")" \
     || { msg="$(tr '\n' ' ' < "$bp_err" | cut -c1-300)"; rm -f "$bp_err"; terminal env-branch-prefix "tracker.branchPrefix is unset and no dominant prefix exists among remote branches: $msg"; }
   rm -f "$bp_err"
 fi
 BRANCH="${PREFIX}$(printf '%s' "$ISSUE" | tr '[:upper:]' '[:lower:]')"
+[ "$REVIEW_ONLY" -eq 0 ] || BRANCH="$(jq -r .headRefName <<<"$PR_INFO")"
 WT_ROOT="${RUN_WORKTREE_ROOT:-$(dirname "$MAIN_ROOT")/${REPO_SLUG}-worktrees}"; WT="$WT_ROOT/$ISSUE"
 RECORD_REL="$PLANS_DIR/$REPO_SLUG-$ISSUE-decisions.md"
 PLAN_REL="$PLANS_DIR/$REPO_SLUG-$ISSUE-plan.md"   # the build's test-first task plan, beside the record
@@ -1491,7 +1548,8 @@ review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt
     policy_edited "$ns"; echo
     echo "### Configured lanes not run on this diff (when-scoped; no changed file matched their globs)"
     lanes="$(skipped_lanes)"; [ -n "$lanes" ] && printf '%s\n' "$lanes" || echo "(none)"; echo
-    echo "### Build session permission denials"; [ -s "$STATE/denials-$A.txt" ] && cat "$STATE/denials-$A.txt" || echo "(none)"; echo
+    echo "### Build session permission denials"
+    if [ "$REVIEW_ONLY" -eq 1 ]; then echo "(no build in this run)"; elif [ -s "$STATE/denials-$A.txt" ]; then cat "$STATE/denials-$A.txt"; else echo "(none)"; fi; echo
     echo "### Untracked files archived after the build (in no commit: a stray probe, or a file the build forgot to add)"
     [ -s "$STATE/quarantine-$A.list" ] && tr '\0' '\n' < "$STATE/quarantine-$A.list" || echo "(none)"
   } > "$out"
@@ -1973,6 +2031,18 @@ sync_to_remote() { # after a collected build: the worktree at the pushed head, w
   git -C "$WT" merge -q --ff-only "origin/$BRANCH" >/dev/null 2>&1 || terminal env-worktree-diverged "$WT and origin/$BRANCH have diverged after the build"
   HEAD_SHA="$(git -C "$WT" rev-parse --verify "refs/remotes/origin/$BRANCH" 2>/dev/null)" || terminal env-remote-unreadable "origin/$BRANCH does not resolve after the fetch"
   [ "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" = "$HEAD_SHA" ] || terminal env-worktree-diverged "$WT is not at origin/$BRANCH ($HEAD_SHA) after the fast-forward"
+}
+review_worktree() { # review_worktree <attempt>: a review-only run's worktree at the pushed head, with its untracked files archived; unsaved work is terminal
+  local rc ahead after="Nothing was reviewed. Push that work, or move it away, then launch the same command again"
+  # asked of the branch, since a worktree detached at a pushed commit does not show them
+  ahead="$(git -C "$WT" log --oneline "refs/remotes/origin/$BRANCH..refs/heads/$BRANCH" 2>/dev/null)"
+  [ -z "$ahead" ] || terminal build-inflight "the local branch $BRANCH carries commits that are not on origin/$BRANCH. $after"
+  worktree_inflight "$1"; rc=$?
+  case "$rc" in
+    0) worktree_ready ;;
+    8) terminal build-inflight "$WT holds work nothing else has a copy of ($INFLIGHT_REASON). $after" ;;
+    *) terminal build-inflight-unreadable "whether $WT holds unsaved work could not be evaluated ($INFLIGHT_REASON). Nothing was reviewed" ;;
+  esac
 }
 head_record_lint() { # head_record_lint <attempt> -> 0 clean, 1 red (the log is the next build's findings); a lint that gives no verdict is terminal
   # a head with no record is the verdict check's (verdict-uncheckable). The lint refuses a process substitution, so the
@@ -2522,6 +2592,9 @@ else
   for b in "$base" origin/main origin/master; do [ -n "$b" ] && git -C "$MAIN_ROOT" rev-parse -q --verify "$b" >/dev/null 2>&1 && { base="$b"; break; }; done
 fi
 BASE_NAME="${base#origin/}"
+if [ "$REVIEW_ONLY" -eq 1 ]; then
+  pr_base="$(jq -r .baseRefName <<<"$PR_INFO")"; [ "$pr_base" = "$BASE_NAME" ] || not_reviewable "it targets $pr_base, and the lane's base is $BASE_NAME"
+fi
 committed_record_exists() { # the branch on origin already committed its own record: the receipt on disk is no longer read at all
   # asked of the remote, never of a local ref — a failed fetch keeps a stale refs/remotes/origin/$BRANCH, and
   # fetch exits 128 for both "unreachable" and "no such branch"; ls-remote --exit-code gives the second its own 2
@@ -2554,7 +2627,13 @@ committed_record_exists() { # the branch on origin already committed its own rec
   esac
 }
 if committed_record_exists; then RECORD_SOURCE=committed; say "record: already committed on $BRANCH — the receipt on disk is not consulted"
+elif [ "$REVIEW_ONLY" -eq 1 ]; then not_reviewable "its branch $BRANCH carries no decision record of its own at $RECORD_REL"
 else RECORD_SOURCE=receipt; [ -f "$RECORD" ] || terminal env-no-record "no intake record at $RECORD — run /intake-toolkit:intake $ISSUE first"; fi
+if [ "$REVIEW_ONLY" -eq 1 ]; then
+  pushed_first="$(record_first_commit "$MAIN_ROOT" "$PUSHED_TIP")"; first_rc=$?
+  [ "$first_rc" -ne 2 ] || terminal env-shallow-history "$(shallow_history)"
+  [[ "$pushed_first" == "$PR_BASELINE"* ]] || not_reviewable "its 'Record baseline:' line names $PR_BASELINE, but the first commit of the record on $BRANCH is ${pushed_first:-none}"
+fi
 bad_lane="$(lanes_malformed)"; [ -z "$bad_lane" ] || terminal env-config-lanes "commands.$(commands_key): $bad_lane"
 # on the receipt, so a fresh run refuses before it claims; the committed record is re-checked in phase 5 and is what counts
 if [ "$RECORD_SOURCE" = receipt ] && ! design_declared; then
@@ -2596,14 +2675,15 @@ if [ "$RECORD_SOURCE" = receipt ] && { { base_record="$(git -C "$MAIN_ROOT" show
   terminal env-receipt-invalid "the receipt at $RECORD is the one of an earlier run, whose record is already merged into $BASE_NAME ($RECORD_REL), so it does not say what this run is for — run /intake-toolkit:intake $ISSUE again"
 fi
 gh_login >/dev/null || terminal env-tracker-unreadable "could not read the account gh is logged in as (gh api user), so the lane could not recognize its own claim or verdict — log gh in as a user, not as a GitHub App, then re-launch"
-if [ -z "$BUILD_MODEL" ] && [ "$HANDOFF" -eq 0 ]; then # an unsized ticket is refused with nothing written to the tracker
+if [ -z "$BUILD_MODEL" ] && [ "$HANDOFF" -eq 0 ] && [ "$REVIEW_ONLY" -eq 0 ]; then # an unsized ticket is refused with nothing written to the tracker
   if has_label opus; then BUILD_MODEL=opus; MODEL_BASIS=label
   elif has_label sonnet; then BUILD_MODEL=sonnet; MODEL_BASIS=label
   elif [ "$TRACKER" != github ]; then terminal usage-model "under $TRACKER pass --build-model: there is no sizing label to read"
   else terminal usage-model "#$ISSUE carries neither opus nor sonnet — intake sizes tickets, this scheduler does not (pass --build-model to override)"; fi
 fi
 bb="${MODEL_BASIS:-flag}"; [ -n "$BUILD_MODEL" ] || bb=handoff
-say "models: build ${BUILD_MODEL:-the calling session} ($bb), review $REVIEW_MODEL (${REVIEW_MODEL_BASIS:-default})"
+no_build="the calling session"; [ "$REVIEW_ONLY" -eq 0 ] || { no_build=none; bb="review only"; }
+say "models: build ${BUILD_MODEL:-$no_build} ($bb), review $REVIEW_MODEL (${REVIEW_MODEL_BASIS:-default})"
 
 # a handoff build is checked by nobody but the calling session: with no check to hand it, refuse before the claim, as a run would refuse its first round
 if [ "$HANDOFF" -eq 1 ] && [ -z "$(checks_list all)" ] && ! allow_unverified; then
@@ -2649,7 +2729,8 @@ if [ "$TRACKER" = jira ] && [ "$HANDOFF" -eq 0 ]; then
 fi
 
 # ============================ 4. claim ============================
-if [ "$TRACKER" != github ]; then
+if [ "$REVIEW_ONLY" -eq 1 ]; then say "claim: none — a review-only run reads and writes no label, claim or hold of $ISSUE"
+elif [ "$TRACKER" != github ]; then
   if [ "$HANDOFF" -eq 0 ] && [ -e "$HANDOFF_MARK" ]; then
     held="$(cat "$HANDOFF_MARK" 2>/dev/null)"; held="${held:-run=unknown worktree=$WT}"
     [ "$RESUME" -eq 1 ] || terminal claimed-elsewhere "$ISSUE was handed to an in-session build (/dev-pipeline:build; $held) that may still be writing to that worktree; when that session is finished or its worktree is gone, pass --resume to hand the ticket back to the lane"
@@ -2707,12 +2788,13 @@ else
     git -C "$MAIN_ROOT" worktree add -q -b "$BRANCH" "$WT" "$base" || terminal env-worktree "could not create $WT from $base"
   fi
 fi
+[ "$REVIEW_ONLY" -eq 0 ] || { A="1.1"; review_worktree "$A"; }   # before the servers, which must serve the pushed head
 # the staleness anchor is the branch point (merge-base), re-derived on re-entry so a move between runs is still seen
 BASE_START="$(git -C "$WT" merge-base "origin/$BASE_NAME" HEAD 2>/dev/null)" || BASE_START=""
 [ -n "$BASE_START" ] || terminal env-base-unreadable "cannot resolve the merge-base of origin/$BASE_NAME and $BRANCH"
 FIRST="$(record_first_commit)"; first_rc=$?
 [ "$first_rc" -ne 2 ] || terminal env-shallow-history "$(shallow_history)"
-if [ -z "$FIRST" ] || ! git -C "$WT" cat-file -e "HEAD:$RECORD_REL" 2>/dev/null; then # the record is the branch's first commit, pushed before any build
+if [ "$REVIEW_ONLY" -eq 0 ] && { [ -z "$FIRST" ] || ! git -C "$WT" cat-file -e "HEAD:$RECORD_REL" 2>/dev/null; }; then # the record is the branch's first commit, pushed before any build
   mkdir -p "$WT/$(dirname "$RECORD_REL")" && cp "$RECORD" "$WT/$RECORD_REL" || terminal env-record-commit "could not place the record at $RECORD_REL"
   format_record
   git -C "$WT" add "$RECORD_REL" || terminal env-record-commit "could not stage the record"
@@ -2739,6 +2821,7 @@ if servers_wanted; then servers_stale_stop; servers_start; fi
 
 # ============================ 6. rounds ============================
 red_attempt() { # a red check, smoke or convention spends the checks-red counter, never a round; its log goes to the next build beside the review's findings
+  [ "$REVIEW_ONLY" -eq 0 ] || terminal checks-red-spent "$1 red at the head $HEAD_SHA (cost \$$(usd "$COST")) — the log is $2"
   CHECKS_RED=$((CHECKS_RED+1)); [ "$CHECKS_RED" -lt "$CHECKS_RED_MAX" ] || terminal checks-red-spent "$1 red $CHECKS_RED times (cost \$$(usd "$COST"))"
   RED_LOG="$(findings_excerpt "$2")"; NEED_BUILD=1; say "$1 red — the findings are the log; another BUILD attempt of round $ROUND"
 }
@@ -2863,6 +2946,11 @@ spawn() { # spawn <role> <model> <id> <allowlist> <max-turns> <prompt-file> -> r
   add_cost "$STATE/$1-$3.json"; return $rc
 }
 FINDINGS=""; RED_LOG=""; NEED_BUILD=1; NEED_CHECKS=1; INPUT=""
+if [ "$REVIEW_ONLY" -eq 1 ]; then # PR is set here and no earlier: until the checks start, a stop leaves the PR body as it is
+  NEED_BUILD=0; PR="$ONLY_PR"; RUN_NOTES="${RUN_NOTES}review only: this run only reviews the PR, and it started no build."$'\n'
+  PR_URL="$(jq -r '.url // ""' <<<"$PR_INFO")"
+  watch_once
+fi
 while :; do
   ROUND=$((ROUND+1))
   if [ "$ROUND" -gt "$MAX_ROUNDS" ]; then
@@ -2890,7 +2978,7 @@ while :; do
         if [ "$TRACKER" != github ]; then
           printf 'run=%s worktree=%s\n' "$RUN_ID" "$WT" > "$HANDOFF_MARK" || terminal env-state-dir "cannot write $HANDOFF_MARK, so nothing would stop a run from building into $WT; the build is not handed over"
         fi
-        terminal build-handoff "BUILD handed to the calling session in $WT; review with /dev-pipeline:review <pr> in a fresh session"
+        terminal build-handoff "BUILD handed to the calling session in $WT; then the operator launches 'run.sh --review-only <pr>' for the scheduler's checks and review, or runs /dev-pipeline:review <pr> in a fresh session"
       fi
       spawn build "$BUILD_MODEL" "$A" "$(build_allowlist)" 400 "$STATE/build-$A.prompt"; brc=$?
       read_denials "$STATE/build-$A.json" "$STATE/denials-$A.txt"
@@ -3024,7 +3112,7 @@ while :; do
     fi
     [ -n "$miss" ] || break
     review_tries=$((review_tries+1))
-    [ "$review_tries" -le "$MAX_REVIEW_RETRIES" ] || terminal review-unbound "$miss. This happened twice. No round was spent and no build was spawned. Run /dev-pipeline:review $PR by hand"
+    [ "$review_tries" -le "$MAX_REVIEW_RETRIES" ] || terminal review-unbound "$miss. This happened twice. No round was spent and no build was spawned. The operator launches 'run.sh --review-only $PR' to review this head again without a build, or runs /dev-pipeline:review $PR in a fresh session"
     say "$miss — re-spawning REVIEW ($review_tries of $MAX_REVIEW_RETRIES). No round spent, no BUILD spawn."
     over_ceiling && terminal cost-spent "\$$(usd_up "$COST") exceeds the \$$COST_CEIL ceiling"
   done
@@ -3035,6 +3123,7 @@ while :; do
   if [ "$VERDICT" = approve ]; then # a CI check that fails again after a restart holds the approve back: it spends a round, and the next build gets the check
     ci_read "$PR"; [ -n "$CI_RED" ] || break
     ! ci_settle || break
+    [ "$REVIEW_ONLY" -eq 0 ] || terminal checks-red-spent "$HEAD_SHA is approved, but its CI is red again after a restart: $(ci_red_names) (cost \$$(usd "$COST")). No build was started, and the verdict stays at ${BOUND_URL:-(no URL)}"
     CI_HELD=1; say "ci: red on the approved head — $(ci_red_names); the run does not end approved"
   fi
   # a review that could not render, read the ticket, dispatch its seat or open its frames is the environment's failure, not the
@@ -3045,6 +3134,7 @@ while :; do
     "reason: seat-unavailable") terminal env-not-ready "the review could not dispatch its design-fidelity reviewer at $HEAD_SHA (reason: seat-unavailable) — install or enable design-toolkit and re-launch" ;;
     "reason: frames-unlocatable") terminal env-not-ready "the review could not open the design frames at $HEAD_SHA (reason: frames-unlocatable): no single design file for a bare node id, or a frame that cannot be opened (no access, a deleted node, or no Figma server) — add the design file's link to the ticket or a comment, or fix the Figma access, then --resume" ;;
   esac
+  [ "$REVIEW_ONLY" -eq 0 ] || terminal review-needs-work "PR #$PR needs work at $HEAD_SHA: the verdict is at ${BOUND_URL:-(no URL)} (cost \$$(usd "$COST")). No build was started. Push a fix, then launch the same command again. $WT is left in place"
   awk '/^lane vs blind: / { exit } { print }' "$STATE/verdict-body.md" > "$STATE/verdict-findings.md" && FINDINGS="$STATE/verdict-findings.md" || FINDINGS="$STATE/verdict-body.md"
   RED_LOG=""; NEED_BUILD=1
   why=""; [ "$CI_HELD" -eq 0 ] || why="; $HEAD_SHA is approved, but its CI is red: $(ci_red_names)"
@@ -3056,7 +3146,8 @@ done
 worktree_inflight closeout; ifrc=$?
 case "$ifrc" in
   0) git -C "$MAIN_ROOT" worktree remove "$WT" >/dev/null 2>&1 && say "worktree $WT removed; the branch and PR #$PR stay" || say "worktree $WT left in place (a lock, or a removal that failed); remove it by hand" ;;
-  8) terminal closeout-inflight "approved, but $WT still holds work nothing else has a copy of ($INFLIGHT_REASON) — the ticket is still claimed and PR #$PR is still open" ;;
+  8) claimed="the ticket is still claimed and "; [ "$REVIEW_ONLY" -eq 0 ] || claimed=""
+     terminal closeout-inflight "approved, but $WT still holds work nothing else has a copy of ($INFLIGHT_REASON) — ${claimed}PR #$PR is still open" ;;
   *) terminal closeout-inflight-unreadable "approved, but whether $WT still holds work could not be evaluated ($INFLIGHT_REASON)" ;;
 esac
 terminal approved "PR #$PR approved at $HEAD_SHA after $ROUND round(s), \$$(usd "$COST")${CI_OPEN:+. $CI_OPEN}"

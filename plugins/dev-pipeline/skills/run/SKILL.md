@@ -73,9 +73,26 @@ env, phases and the exit table. It is the truth; this file only says what is you
    | `2` | `usage-*`, `env-*` (among them `env-receipt-lint-unavailable`: no intake-toolkit lint this run can trust for the record; and, under jira, `env-jira-access`: no connected MCP server offers `getJiraIssue`, so the operator signs in with `/mcp` first), `claimed-elsewhere` | Fix what the detail line names and re-launch the same command. On `claimed-elsewhere`, stop: `--resume` takes over someone else's claim (or a `/dev-pipeline:build` handoff's), and that is the operator's call. |
    | `3` | `not-queued`, `env-no-record`, `env-receipt-invalid` | Resumable. Pay off intake (`/intake-toolkit:intake <issue>`, which writes the record — or rewrites one that fails `ledger-lint.sh --receipt` or belongs to an earlier run whose record is already merged) and re-launch the same command. |
    | `4` | `rounds-spent`, `checks-red-spent`, `cost-spent` | Stop. A spent budget is a human's read, never an automatic re-launch. An approve on a head whose CI check fails again after a restart does not end the run `approved`: in the last round it ends `rounds-spent`, and the detail line names the check. |
-   | `5` | `review-unbound` | Run `/dev-pipeline:review <pr>` by hand in a fresh session: a rebuild fixes nothing. |
+   | `5` | `review-unbound` | Report it: a rebuild fixes nothing. The operator launches `bash R --review-only <pr>` (below), or runs `/dev-pipeline:review <pr>` by hand in a fresh session. |
+   | `6` | `review-needs-work` | Only a `--review-only` run ends here. Report the verdict that the detail line names. No build was started. |
    | `7` | `ticket-closed`, `staleness-expired` | Closed: stop. Stale: the base moved into this branch's files and `R` could not rebase onto it (a conflict, or uncommitted work in the worktree) — rebase the branch, then re-launch; the claim marker lets it re-enter. A clean rebase is `R`'s own: it pushes it and moves the PR body's `Record baseline:` line, and the run goes on. When the base already has this branch's record, `R` merges the base instead. If the terminal says to merge by hand or to delete the branch, do that. |
    | `129` / `130` / `143` | interrupted | The claim is left in place; re-launch to re-enter. |
+
+## Review an open lane PR without a build
+
+`bash R --review-only <pr> [--review-model <m> --review-model-basis <why>] --detach` gives the current
+head of an open lane PR the checks, the review, the verdict and the `second-shift/review` status of a
+run. It never builds, pushes, claims or writes to the ticket. Use it after `review-unbound`, for a PR
+from `/dev-pipeline:build`, or after a person pushed a fix. The operator launches it, like any run.
+Watch it as in step 3 and read its terminal as in step 4, with these differences:
+
+- Launch it only when no run or build of the ticket is active. `R` does not detect one, and both
+  would use the same worktree.
+- The first red check ends it `checks-red-spent`. So does an approve on a head whose CI check fails
+  again after a restart.
+- `env-pr-not-reviewable` (rc 2) means that the PR is not an open lane PR of this repo. The detail
+  line names the reason.
+- `build-inflight` means that the lane worktree holds unsaved work, and nothing was reviewed.
 
 ## Rules that are not negotiable
 
