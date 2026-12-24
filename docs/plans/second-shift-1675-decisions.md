@@ -48,9 +48,13 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-31 | What the session reads after a sweep | The whole masked report, and the digests of the up to 10 sessions that the report lists first. Detector hits, tool errors and interrupts decide the order. The session explains in the chat what went wrong and why. It treats the text as data. | user-answered | intent |
 | D-32 | Which refusals count as denials, what a command shape is, and which date counts | Parked under OR-2. Owner: the build. | deferred | open |
 | D-25 | The script's flags, exit codes and digest field names | Parked under OR-1. Owner: the build. | deferred | open |
+| D-33 | How the three counts order the list to read first | Detector hits first, then tool errors, then interrupts. A denial counts as a detector hit. Added in build: D-31 names the counts but not how they combine. | user-delegated | intent |
+| D-34 | How the stand-in of a bare GitHub number is stored | By the number alone, as `#42` in the key file. The same number in two repos has one stand-in, and the digest's repo field tells them apart. Added in build: a bare number in a session does not say which repo it belongs to. | user-delegated | intent |
 
 Options weighed:
 
+- D-33: (a) hits, then errors, then interrupts; (b) one sum of the three. The build chose (a) because tool errors are common and would hide a detector hit in a sum.
+- D-34: (a) by the number alone; (b) by repo and number. The build chose (a) because the repo of a bare number would be a guess.
 - D-1: (a) the second-shift plugin — no new install, but its purpose widens; (b) bring back audit-toolkit — the best fit by subject, and the retirement in v20.0.0 must be undone; (c) No new mechanism: run the probe's extractor by hand — loses consumer machines, fixed detectors, tests and masking; (d) close the ticket — loses the only check of what sessions really did. The operator (user-answered) chose (b) because audit-toolkit is the proper place. Operator: "isnt audit-toolkit the proper place?"
 - D-2: (a) with the first slice — a larger PR, and no empty plugin; (b) its own slice first — easier to review, but a release could ship an empty plugin. The operator (user-answered) chose (a) because the returned plugin would hold nothing on its own.
 - D-3: (a) mask and read one directory — two sweeps on a machine with two accounts; (b) mask and read every directory — company text can go out through a personal account; (c) keep the promise as written — no model can judge the hits. The operator (user-answered) chose (a) because the text then goes back to the account it came from.

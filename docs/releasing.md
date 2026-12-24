@@ -88,7 +88,7 @@ gh workflow run nightly-guards.yml --ref main
 
 # 3. Resolve the checklist in the PR body, merge it (merging tags + publishes), then verify:
 bash plugins/second-shift/skills/onboard/tools/pin-resolve.sh manoldonev/second-shift \
-  dev-pipeline review-toolkit intake-toolkit design-toolkit second-shift
+  dev-pipeline review-toolkit intake-toolkit design-toolkit audit-toolkit second-shift
 # expect: refSource "release", ref = the new tag, per-plugin versions matching the tag
 
 # 4. Refresh this machine's plugin state:

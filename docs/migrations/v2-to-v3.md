@@ -315,19 +315,22 @@ in the run's state directory first.
 - **Delete `.claude/lane-overrides.tsv`** if you have one. The operator-override tool is gone: the
   queue label is the only go, and a design ticket that renders nothing says
   `Design: none — <reason>` in its record.
-- **audit-toolkit is retired.** Nothing replaces the plugin. A major release removed it, with its
-  hooks and the `/audit-toolkit:audit` and `/audit-toolkit:audit-history` skills.
-  `/second-shift:doctor` names each step below that still applies:
+- **audit-toolkit is back, as a different plugin.** v20.0.0 removed it. It returns with one skill,
+  `/audit-toolkit:sweep`, which reads your session transcripts and reports how second-shift's skills
+  ran. Its old hook and the `/audit-toolkit:audit` and `/audit-toolkit:audit-history` skills are gone
+  and do not return.
 
-  1. Delete the `audit-toolkit` line from `.claude/second-shift.lock.json` and commit it. Until
-     then, the copied session-start check, `.claude/tools/second-shift-doctor.sh`, goes on asking
-     for an install.
-  2. On each machine that has the plugin, run
-     `claude plugin uninstall audit-toolkit@second-shift --scope <scope>`, with the scope that
-     `claude plugin list` shows. The installed copy stays until you do.
-  3. Claude Code drops `audit-toolkit@second-shift` from the user and the project settings by
-     itself. When that changes a committed `.claude/settings.json`, commit the change. Delete the
-     key from `.claude/settings.local.json` by hand if it is there.
-  4. Delete the old logs: `rm -r .claude/audit`.
+  1. The plugin is optional, and no other plugin needs it. To get it back on your machine, run
+     `claude plugin marketplace update second-shift`, then
+     `claude plugin install audit-toolkit@second-shift`, and restart Claude Code. When
+     `claude plugin list` still shows an old copy, run
+     `claude plugin update audit-toolkit@second-shift` instead of the install.
+  2. Leave `audit-toolkit` out of `.claude/second-shift.lock.json`. A line there asks every teammate
+     to install it.
+  3. When your repo took its session-start check, `.claude/tools/second-shift-doctor.sh`, from
+     v20.0.0, copy it again: that copy calls the plugin retired. Run `/second-shift:onboard`, or copy
+     `templates/consumer/second-shift-doctor.sh` from the installed `second-shift` plugin over it, and
+     commit the file.
+  4. Delete the logs of the old hook: `rm -r .claude/audit`.
 - **Committed records from earlier runs stay.** Verdict records, render receipts and progress
   files under `docs/plans/` are history; nothing reads or rewrites them.
