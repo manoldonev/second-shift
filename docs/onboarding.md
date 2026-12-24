@@ -289,7 +289,14 @@ claude plugin install second-shift@second-shift
 claude plugin install dev-pipeline@second-shift
 ```
 
-The second command also installs `review-toolkit` and `intake-toolkit`.
+The second command also installs `review-toolkit` and `intake-toolkit`. An older release, such as
+`v20.0.0`, does not bring them in. So run `claude plugin list` afterwards, and install each toolkit
+that is still missing with its own command, unless a settings file turns it off:
+
+```bash
+claude plugin install review-toolkit@second-shift
+claude plugin install intake-toolkit@second-shift
+```
 
 Add `design-toolkit` for a repo that renders a UI ([`live-render.md`](live-render.md)
 covers its optional render check). Once `design.provider` is set, every ticket in that repo must
