@@ -23,15 +23,116 @@ check() { # $1 = label, $2 = expectation result (0 ok / 1 fail)
   if [[ "$2" -eq 0 ]]; then echo "  ✓ $1"; else echo "  ✗ $1"; FAILS=$((FAILS + 1)); fi
 }
 
+finish() {
+  if [[ "$FAILS" -gt 0 ]]; then echo "config-lint selftest: $FAILS FAILURE(S)"; exit 1; fi
+  if [[ -n "$SKIP_REASON" ]]; then
+    echo "$SKIP_REASON"
+    echo "config-lint selftest: all green apart from the skipped lockstep"
+    exit 77
+  fi
+  echo "config-lint selftest: all green"
+  exit 0
+}
+
 echo "config-lint selftest:"
+
+# --- the modelOverrides tier enum is mirrored in schema/second-shift.config.schema.json
+# (config-lint.sh's header declares the two must stay in lockstep). Nothing enforced that
+# mirror mechanically, so a one-sided edit was silent — and the enum is exactly the kind of
+# thing that gets widened on one side only. Drive BOTH artifacts instead of grepping either:
+#   forward  — every tier the SCHEMA declares must be ACCEPTED by config-lint;
+#   backward — config-lint's rejection message must name exactly the schema's enum, in order.
+# A tier added to config-lint alone fails backward; one added to the schema alone fails forward.
+#
+# The schema is a REPO artifact and ships inside no plugin, so from a marketplace install it
+# is structurally absent and its absence says nothing about drift. Distinguish the two by
+# probing the tree INTRINSICALLY — never by an environment variable a harness could export,
+# which would drain the signal for the consumer who runs this suite straight from their own
+# install, the exact case the skip exists for. The `ROOT=` up-count is this suite's own walk
+# to its artifact; the marker test below is byte-shared with the review-toolkit copy under the
+# `monorepo-probe` LOCKSTEP markers. The differing `ROOT=` assignment sits ABOVE them on purpose,
+# so only the shared test is inside the block — a widened or renamed marker on one side alone is
+# exactly the drift that would let one suite skip where the other still fails.
+ROOT="$HERE/../../.."
+# LOCKSTEP-BEGIN monorepo-probe
+if [[ -f "$ROOT/.claude-plugin/marketplace.json" && -d "$ROOT/plugins" ]]; then
+  IN_MONOREPO=1
+else
+  IN_MONOREPO=0
+fi
+# LOCKSTEP-END monorepo-probe
+SCHEMA="$ROOT/schema/second-shift.config.schema.json"
+# The mirror is on tierMap: modelOverrides.additionalProperties carries no enum to mirror,
+# and tierMap VALUES are raw dispatch models — expressible, so the schema
+# still declares them and this drives both sides of that copy.
+SCHEMA_Q='.properties.reviewers.properties.tierMap.additionalProperties.enum'
+if [[ ! -f "$SCHEMA" ]]; then
+  if [[ "$IN_MONOREPO" -eq 1 ]]; then
+    check "tierMap enum mirror: schema readable at $SCHEMA" 1
+  else
+    SKIP_REASON="SKIP: schema/second-shift.config.schema.json is a repo-only artifact, unreachable from an install — the tierMap enum lockstep did not run"
+  fi
+else
+  TIER_TMP="$TMPROOT/tier"
+  mkdir -p "$TIER_TMP"
+  while IFS= read -r tier; do
+    [[ -n "$tier" ]] || continue
+    jq -n --arg t "$tier" '{
+      configVersion: 3,
+      tracker: { type: "github" },
+      commands: { app: {} },
+      reviewers: { tierMap: { code: $t } }
+    }' > "$TIER_TMP/tier.json"
+    if "$LINT" "$TIER_TMP/tier.json" > /dev/null 2>&1; then
+      check "schema dispatch model '$tier' accepted as a tierMap value" 0
+    else
+      check "schema dispatch model '$tier' accepted as a tierMap value" 1
+    fi
+  done < <(jq -r "${SCHEMA_Q}[]" "$SCHEMA")
+
+  # Backward: config-lint's rejection message must enumerate the schema's enum EXACTLY.
+  # Compared with `=`, not a grep — the substring form is the same false-green this repo
+  # already hit once (the assertion above used to pin a strict PREFIX of the real message,
+  # and so pinned nothing). A prefix match here is worse than useless: dropping a tier from the
+  # schema alone leaves the schema's shorter list a substring of config-lint's longer one,
+  # and the whole mirror check goes silently green in the exact direction it exists to catch.
+  EXPECTED_ENUM="$(jq -r "$SCHEMA_Q | join(\"|\")" "$SCHEMA")"
+  # `|| true`: the fixture is INVALID by construction, so $LINT exits 1 — and under the
+  # file's `set -e` a failing command substitution aborts the whole suite silently (it did,
+  # swallowing this check and every line after it until the demo exposed it).
+  ACTUAL_ENUM="$(
+    { "$LINT" "$FIX/invalid-bad-tiermap-value.json" 2>&1 || true; } \
+      | sed -n 's/.*reviewers\.tierMap\.code: must be //p' \
+      | head -1 | tr -d '[:space:]'
+  )"
+  if [[ -n "$ACTUAL_ENUM" && "$ACTUAL_ENUM" == "$EXPECTED_ENUM" ]]; then
+    check "tierMap enum mirror: config-lint reports exactly the schema's '$EXPECTED_ENUM'" 0
+  else
+    check "tierMap enum mirror: schema says '$EXPECTED_ENUM' but config-lint reports '$ACTUAL_ENUM'" 1
+  fi
+fi
+
+# The fabricated tree below runs this suite again, for the block above only.
+[[ -z "${SECOND_SHIFT_SELFTEST_FABRICATED_TREE:-}" ]] || finish
 
 for f in "$FIX"/valid-*.json; do
   if "$LINT" "$f" > /dev/null 2>&1; then check "$(basename "$f") passes" 0; else check "$(basename "$f") passes" 1; fi
 done
 
+lint_once() { # $1 = fixture; sets out and rc from its one launch of the lint
+  local seen="$TMPROOT/seen.$1"
+  if [[ ! -f "$seen.rc" ]]; then
+    rc=0
+    "$LINT" "$FIX/$1" > "$seen" 2>&1 || rc=$?
+    echo "$rc" > "$seen.rc"
+  fi
+  out=$(cat "$seen"); rc=$(cat "$seen.rc")
+}
+
 expect_violation() { # $1 = fixture, $2 = expected substring in error output
-  local out
-  if out=$("$LINT" "$FIX/$1" 2>&1); then
+  local out rc
+  lint_once "$1"
+  if [[ "$rc" -eq 0 ]]; then
     check "$1 fails" 1
   elif grep -qF "$2" <<< "$out"; then
     check "$1 fails mentioning '$2'" 0
@@ -40,15 +141,12 @@ expect_violation() { # $1 = fixture, $2 = expected substring in error output
   fi
 }
 
-# The negative form. A retired top-level key is rejected by NAME, and the generic
-# "unknown top-level keys" must stay silent on it — an assertion expect_violation cannot
-# make, since both messages come out of the same failing run and grep would find either.
 expect_no_violation() { # $1 = fixture, $2 = substring that must NOT appear in any VIOLATION line
   # Violation lines only (`✗ …`): the header line carries the fixture's path, and the install-topology
   # guard stages suites under a mktemp dir literally named `install-topology.XXXXXX` — a whole-output
   # grep for 'topology' matched the path and redded the guard on every run.
-  local out violations
-  out=$("$LINT" "$FIX/$1" 2>&1) || true
+  local out rc violations
+  lint_once "$1"
   violations=$(grep -E '^[[:space:]]*✗' <<< "$out" || true)
   if grep -qF "$2" <<< "$violations"; then
     check "$1 does NOT also say '$2' (got: $(head -3 <<< "$out" | tr '\n' ' '))" 1
@@ -163,101 +261,59 @@ expect_violation invalid-configversion-4.json       "configVersion 4 is newer th
 # topology is REQUIRED — it is told the block is gone.
 expect_no_violation valid-standalone-minimal.json   "topology"
 
-# --- Retired keys. Each is rejected by NAME with the migration pointer, never by the generic
-# unknown-keys arm, which would name the key without saying what happened to it or what to write
-# instead. Each fixture carries WELL-FORMED values, because the key itself is the violation.
-expect_violation invalid-removed-topology.json      "topology was removed in configVersion 3"
-expect_violation invalid-removed-topology.json      "topology.type was removed in configVersion 3"
-expect_violation invalid-removed-topology.json      "topology.repos.be.path was removed in configVersion 3"
-expect_violation invalid-removed-topology.json      "topology.repos.be.baseBranch was removed in configVersion 3"
-expect_violation invalid-removed-topology.json      "topology.repos.be.worktreesDir was removed in configVersion 3"
-expect_violation invalid-removed-topology.json      "topology.repos.be.ticketTag was removed in configVersion 3"
-expect_violation invalid-removed-topology.json      "topology.repos.fe.baseBranch was removed in configVersion 3"
-expect_no_violation invalid-removed-topology.json   "unknown top-level keys"
-expect_violation invalid-removed-gates.json         "gates was removed in configVersion 3"
-expect_violation invalid-removed-gates.json         "gates.mutation was removed in configVersion 3"
-expect_violation invalid-removed-gates.json         "gates.costTracking was removed in v2.1.6"
-expect_no_violation invalid-removed-gates.json      "gates: unknown keys"
-expect_violation invalid-v1-gates-figma.json        'gates.figma was removed in v2 — use design: {"provider": ...} (docs/migrations/v1-to-v2.md)'
-expect_violation invalid-removed-grillwaivers.json  "grillWaivers was removed in configVersion 3"
-expect_no_violation invalid-removed-grillwaivers.json "unknown top-level keys"
-expect_violation invalid-removed-stageparams.json   "stageParams was removed in configVersion 3"
-expect_violation invalid-removed-stageparams.json   "stageParams.planFilePattern was removed in configVersion 3"
-expect_violation invalid-removed-stageparams.json   "stageParams.requiredLabels was removed in configVersion 3"
-expect_violation invalid-removed-stageparams.json   "tracker.labels.blockers"
-expect_violation invalid-removed-stageparams.json   "stageParams.webComponentGlobs moved to reviewers.webComponentGlobs in configVersion 3"
-expect_violation invalid-removed-stageparams.json   "stageParams.formatGlob was removed in configVersion 3"
-expect_violation invalid-removed-stageparams.json   "stageParams.inertPattern was removed in configVersion 3"
-expect_no_violation invalid-removed-stageparams.json "unknown top-level keys"
-expect_no_violation invalid-removed-stageparams.json "stageParams: unknown keys"
-expect_violation invalid-bad-viewport.json          "stageParams.visualCapture was removed —"
-expect_violation invalid-removed-liverender-keys.json "design.liveRender.tolerancePx was removed in configVersion 3"
-expect_violation invalid-removed-liverender-keys.json "design.liveRender.cwd was removed in configVersion 3"
-expect_no_violation invalid-removed-liverender-keys.json "design.liveRender: unknown keys"
-# Every retirement above points at the one doc that says what to write instead.
-expect_violation invalid-removed-liverender-keys.json "(docs/migrations/v2-to-v3.md)"
+# --- Retired keys, all in one fixture. Each is rejected by NAME with the migration pointer, whatever
+# its value (run, tracker.bot and paths.runtimeData are null there). As many violations as rows means
+# that no key also gets the generic "unknown keys", which would not say what to write instead.
+R=invalid-removed-keys.json
+REMOVED=0
+while IFS= read -r row; do
+  REMOVED=$((REMOVED + 1))
+  expect_violation "$R" "✗ $row"
+done <<'EOF'
+stageWorkflows was removed —
+planGates was removed —
+topology was removed in configVersion 3
+topology.type was removed in configVersion 3
+topology.repos.be.path was removed in configVersion 3
+topology.repos.be.baseBranch was removed in configVersion 3
+topology.repos.be.worktreesDir was removed in configVersion 3
+topology.repos.be.ticketTag was removed in configVersion 3
+topology.repos.fe.path was removed in configVersion 3
+topology.repos.fe.baseBranch was removed in configVersion 3
+gates was removed in configVersion 3
+gates.mutation was removed in configVersion 3
+gates.costTracking was removed in v2.1.6
+gates.figma was removed in v2 — use design: {"provider": ...}
+grillWaivers was removed in configVersion 3
+stageParams was removed in configVersion 3
+stageParams.planFilePattern was removed in configVersion 3
+stageParams.requiredLabels was removed in configVersion 3 — the label vocabulary is tracker.labels (queue, claimed, and tracker.labels.blockers
+stageParams.webComponentGlobs moved to reviewers.webComponentGlobs in configVersion 3
+stageParams.formatGlob was removed in configVersion 3
+stageParams.inertPattern was removed in configVersion 3
+stageParams.visualCapture was removed —
+design.liveRender.tolerancePx was removed in configVersion 3
+design.liveRender.cwd was removed in configVersion 3
+commands.app.unitTestScope was removed —
+commands.app.testFile was removed —
+commands.app.lintAutofixes was removed in configVersion 3
+reviewers.default was removed
+paths.pipelineStateDir was removed
+paths.runtimeData was removed — close-out no longer keeps a worktree for ignored data
+run was removed — each limit keeps its default, and you change one at launch with RUN_BUILD_TIMEOUT, RUN_REVIEW_TIMEOUT, RUN_LANE_TIMEOUT, RUN_CHECKS_RED_MAX, RUN_COST_CEILING or --max-rounds
+tracker.bot was removed — second-shift writes as your own gh and git login
+EOF
+lint_once "$R"
+VIOLATIONS=$(grep -c '✗' <<< "$out" || true)
+POINTERS=$(grep '✗' <<< "$out" | grep -c '(docs/migrations/v[12]-to-v[23]\.md' || true)
+check "$R: $REMOVED retired keys, $VIOLATIONS violations" "$([[ "$VIOLATIONS" -eq "$REMOVED" ]] && echo 0 || echo 1)"
+check "$R: $POINTERS of $VIOLATIONS violations name the migration doc" "$([[ "$POINTERS" -eq "$VIOLATIONS" ]] && echo 0 || echo 1)"
 
 # --- reviewers.webComponentGlobs: the new home of the web-component surface. The valid fixture
 # (valid-schema-key-standalone.json, in the valid-*.json loop) fails when the key is missing from
 # the reviewers allowlist; these pin the type checks it carried under stageParams.
 expect_no_violation valid-schema-key-standalone.json "reviewers: unknown keys"
 expect_violation invalid-webcomponentglobs-entry.json "reviewers.webComponentGlobs: every entry must be a string"
-
-# EP-6/7/8 retired earlier. Same mechanic: the key is the violation, the rejection names it, and
-# the generic rejection must NOT also fire.
-expect_violation invalid-bad-stageworkflow.json     "stageWorkflows was removed —"
-expect_violation invalid-bad-plangate.json          "planGates was removed —"
-expect_no_violation invalid-bad-stageworkflow.json  "unknown top-level keys"
-expect_no_violation invalid-bad-plangate.json       "unknown top-level keys"
-# commands.<id>.unitTestScope / .testFile — the nested-key sibling of the same mechanic.
-expect_violation invalid-removed-mutation-keys.json "commands.host.unitTestScope was removed —"
-expect_violation invalid-removed-mutation-keys.json "commands.host.testFile was removed —"
-expect_no_violation invalid-removed-mutation-keys.json "commands.host: unknown keys"
-# commands.<id>.lintAutofixes left with configVersion 3: rejected by NAME whatever its value, and never
-# as the generic unknown-keys message.
-expect_violation invalid-removed-lintautofixes.json "commands.app.lintAutofixes was removed in configVersion 3"
-expect_violation invalid-removed-lintautofixes.json "docs/migrations/v2-to-v3.md"
-expect_no_violation invalid-removed-lintautofixes.json "commands.app: unknown keys"
-expect_violation invalid-removed-lintautofixes-false.json "commands.app.lintAutofixes was removed in configVersion 3"
-expect_violation invalid-removed-reviewers-default.json "reviewers.default was removed"
-expect_violation invalid-removed-reviewers-default.json "Delete the key (docs/migrations/v2-to-v3.md)"
-expect_no_violation invalid-removed-reviewers-default.json "reviewers: unknown keys"
-expect_violation invalid-removed-reviewers-default-empty.json "reviewers.default was removed"
-expect_no_violation invalid-removed-reviewers-default-empty.json "reviewers: unknown keys"
-expect_violation invalid-removed-pipelinestatedir.json "paths.pipelineStateDir was removed"
-expect_violation invalid-removed-pipelinestatedir.json "Delete the key (docs/migrations/v2-to-v3.md)"
-expect_no_violation invalid-removed-pipelinestatedir.json "paths: unknown keys"
-# run and paths.runtimeData: rejected by name whatever the value, null included, with one violation and no generic one
-expect_one_removed() { # $1 = label, $2 = config, $3... = substrings the one violation carries
-  local out rc=0 violations s label="$1" file="$2"; shift 2
-  out=$("$LINT" "$file" 2>&1) || rc=$?
-  violations=$(grep '✗' <<< "$out" || true)
-  if [[ "$rc" -ne 1 || "$(grep -c '✗' <<< "$violations")" -ne 1 ]]; then check "$label is one violation (rc=$rc, got: $(tr '\n' ' ' <<< "$out"))" 1; return; fi
-  for s in "$@"; do grep -qF -- "$s" <<< "$violations" || { check "$label names '$s' (got: $violations)" 1; return; }; done
-  check "$label is rejected by name, once, with the migration step" 0
-}
-RUN_WANT=("run was removed —" RUN_BUILD_TIMEOUT RUN_REVIEW_TIMEOUT RUN_LANE_TIMEOUT RUN_CHECKS_RED_MAX RUN_COST_CEILING --max-rounds "Delete the key (docs/migrations/v2-to-v3.md)")
-RTD_WANT=("paths.runtimeData was removed —" "no longer keeps a worktree for ignored data" "Delete the key (docs/migrations/v2-to-v3.md)")
-expect_one_removed invalid-removed-run.json "$FIX/invalid-removed-run.json" "${RUN_WANT[@]}"
-expect_one_removed invalid-removed-runtimedata.json "$FIX/invalid-removed-runtimedata.json" "${RTD_WANT[@]}"
-for v in null '{}' '"x"'; do
-  jq --argjson v "$v" '.run = $v' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/removed.json"
-  expect_one_removed "run = $v" "$TMPROOT/removed.json" "${RUN_WANT[@]}"
-done
-for v in null '[]' '"x"'; do
-  jq --argjson v "$v" '.paths = {runtimeData: $v}' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/removed.json"
-  expect_one_removed "paths.runtimeData = $v" "$TMPROOT/removed.json" "${RTD_WANT[@]}"
-done
-# tracker.bot: rejected by name whatever its value and tracker, with one violation and no generic one
-BOT_MSG="tracker.bot was removed — second-shift writes as your own gh and git login. Delete the block (docs/migrations/v2-to-v3.md)"
-for t in github jira; do
-  for v in null '{}' '{"enabled":false}' '{"enabled":true,"wrapperPath":"~/w.sh","app":{"appName":"acme"}}' '"x"'; do
-    jq --arg t "$t" --argjson v "$v" '.tracker = {type: $t, bot: $v}' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/bot.json"
-    bot_out=$("$LINT" "$TMPROOT/bot.json" 2>&1) && bot_rc=0 || bot_rc=$?
-    if [[ "$bot_rc" -eq 1 && "$(grep '✗' <<< "$bot_out")" == "  ✗ $BOT_MSG" ]]; then check "$t: tracker.bot = $v is rejected by name, once" 0
-    else check "$t: tracker.bot = $v is rejected by name, once (rc=$bot_rc, got: $(tr '\n' ' ' <<< "$bot_out"))" 1; fi
-  done
-done
 
 # --- the config-lint type-check gaps. One packed fixture, one assertion per mutant class it
 # must KILL.
@@ -318,82 +374,6 @@ expect_violation invalid-lane-no-commands.json      "commands.host.lanes[1].comm
 expect_violation invalid-removed-commands-tiers.json "integrationTest/apiTest were removed in v2.1.6"
 expect_violation invalid-removed-commands-build.json "commands.<repo>.build was removed"
 
-# --- the modelOverrides tier enum is mirrored in schema/second-shift.config.schema.json
-# (config-lint.sh's header declares the two must stay in lockstep). Nothing enforced that
-# mirror mechanically, so a one-sided edit was silent — and the enum is exactly the kind of
-# thing that gets widened on one side only. Drive BOTH artifacts instead of grepping either:
-#   forward  — every tier the SCHEMA declares must be ACCEPTED by config-lint;
-#   backward — config-lint's rejection message must name exactly the schema's enum, in order.
-# A tier added to config-lint alone fails backward; one added to the schema alone fails forward.
-#
-# The schema is a REPO artifact and ships inside no plugin, so from a marketplace install it
-# is structurally absent and its absence says nothing about drift. Distinguish the two by
-# probing the tree INTRINSICALLY — never by an environment variable a harness could export,
-# which would drain the signal for the consumer who runs this suite straight from their own
-# install, the exact case the skip exists for. The `ROOT=` up-count is this suite's own walk
-# to its artifact; the marker test below is byte-shared with the review-toolkit copy under the
-# `monorepo-probe` LOCKSTEP markers. The differing `ROOT=` assignment sits ABOVE them on purpose,
-# so only the shared test is inside the block — a widened or renamed marker on one side alone is
-# exactly the drift that would let one suite skip where the other still fails.
-ROOT="$HERE/../../.."
-# LOCKSTEP-BEGIN monorepo-probe
-if [[ -f "$ROOT/.claude-plugin/marketplace.json" && -d "$ROOT/plugins" ]]; then
-  IN_MONOREPO=1
-else
-  IN_MONOREPO=0
-fi
-# LOCKSTEP-END monorepo-probe
-SCHEMA="$ROOT/schema/second-shift.config.schema.json"
-# The mirror is on tierMap: modelOverrides.additionalProperties carries no enum to mirror,
-# and tierMap VALUES are raw dispatch models — expressible, so the schema
-# still declares them and this drives both sides of that copy.
-SCHEMA_Q='.properties.reviewers.properties.tierMap.additionalProperties.enum'
-if [[ ! -f "$SCHEMA" ]]; then
-  if [[ "$IN_MONOREPO" -eq 1 ]]; then
-    check "tierMap enum mirror: schema readable at $SCHEMA" 1
-  else
-    SKIP_REASON="SKIP: schema/second-shift.config.schema.json is a repo-only artifact, unreachable from an install — the tierMap enum lockstep did not run"
-  fi
-else
-  TIER_TMP="$TMPROOT/tier"
-  mkdir -p "$TIER_TMP"
-  while IFS= read -r tier; do
-    [[ -n "$tier" ]] || continue
-    jq -n --arg t "$tier" '{
-      configVersion: 3,
-      tracker: { type: "github" },
-      commands: { app: {} },
-      reviewers: { tierMap: { code: $t } }
-    }' > "$TIER_TMP/tier.json"
-    if "$LINT" "$TIER_TMP/tier.json" > /dev/null 2>&1; then
-      check "schema dispatch model '$tier' accepted as a tierMap value" 0
-    else
-      check "schema dispatch model '$tier' accepted as a tierMap value" 1
-    fi
-  done < <(jq -r "${SCHEMA_Q}[]" "$SCHEMA")
-
-  # Backward: config-lint's rejection message must enumerate the schema's enum EXACTLY.
-  # Compared with `=`, not a grep — the substring form is the same false-green this repo
-  # already hit once (the assertion above used to pin a strict PREFIX of the real message,
-  # and so pinned nothing). A prefix match here is worse than useless: dropping a tier from the
-  # schema alone leaves the schema's shorter list a substring of config-lint's longer one,
-  # and the whole mirror check goes silently green in the exact direction it exists to catch.
-  EXPECTED_ENUM="$(jq -r "$SCHEMA_Q | join(\"|\")" "$SCHEMA")"
-  # `|| true`: the fixture is INVALID by construction, so $LINT exits 1 — and under the
-  # file's `set -e` a failing command substitution aborts the whole suite silently (it did,
-  # swallowing this check and every line after it until the demo exposed it).
-  ACTUAL_ENUM="$(
-    { "$LINT" "$FIX/invalid-bad-tiermap-value.json" 2>&1 || true; } \
-      | sed -n 's/.*reviewers\.tierMap\.code: must be //p' \
-      | head -1 | tr -d '[:space:]'
-  )"
-  if [[ -n "$ACTUAL_ENUM" && "$ACTUAL_ENUM" == "$EXPECTED_ENUM" ]]; then
-    check "tierMap enum mirror: config-lint reports exactly the schema's '$EXPECTED_ENUM'" 0
-  else
-    check "tierMap enum mirror: schema says '$EXPECTED_ENUM' but config-lint reports '$ACTUAL_ENUM'" 1
-  fi
-fi
-
 # --- where the tier alphabet comes from. It ships in review-toolkit, another plugin, so each
 # resolution route gets a fixture tier only THAT route's doc declares: a pass proves the route was
 # read, not that some other copy happened to carry the same name.
@@ -453,21 +433,19 @@ check "missing file exits 3" "$([[ "$rc" -eq 3 ]] && echo 0 || echo 1)"
 # survive into whatever tree the probe reads. So FABRICATE one — a root carrying the monorepo
 # markers and NOT the artifact, with a copy of this directory at exactly the depth the probe
 # walks. The copy must hard-FAIL: an rc that is neither 0 nor 77, and no SKIP line at all.
-# The inline guard below stops the inner run re-entering this case. It gates a FIXTURE, never
-# the skip discriminator, which stays intrinsic.
-if [[ -z "${SECOND_SHIFT_SELFTEST_FABRICATED_TREE:-}" ]]; then
-  FAB="$TMPROOT/fab"
-  mkdir -p "$FAB/.claude-plugin" "$FAB/plugins/dev-pipeline"
-  printf '{}\n' > "$FAB/.claude-plugin/marketplace.json"
-  cp -R "$HERE" "$FAB/plugins/dev-pipeline/tools"
-  fab_rc=0
-  fab_out="$(SECOND_SHIFT_SELFTEST_FABRICATED_TREE=1 \
-    bash "$FAB/plugins/dev-pipeline/tools/$(basename "${BASH_SOURCE[0]}")" 2>&1)" || fab_rc=$?
-  if [[ "$fab_rc" -ne 0 && "$fab_rc" -ne 77 ]] && ! grep -q '^SKIP: ' <<< "$fab_out"; then
-    check "monorepo markers + absent schema still hard-FAILs, never skips (rc=$fab_rc)" 0
-  else
-    check "monorepo markers + absent schema must hard-FAIL, not skip (rc=$fab_rc, skip line: $(grep -c '^SKIP: ' <<< "$fab_out"))" 1
-  fi
+# The variable ends the inner run after the schema block. It gates a FIXTURE, never the skip
+# discriminator, which stays intrinsic.
+FAB="$TMPROOT/fab"
+mkdir -p "$FAB/.claude-plugin" "$FAB/plugins/dev-pipeline"
+printf '{}\n' > "$FAB/.claude-plugin/marketplace.json"
+cp -R "$HERE" "$FAB/plugins/dev-pipeline/tools"
+fab_rc=0
+fab_out="$(SECOND_SHIFT_SELFTEST_FABRICATED_TREE=1 \
+  bash "$FAB/plugins/dev-pipeline/tools/$(basename "${BASH_SOURCE[0]}")" 2>&1)" || fab_rc=$?
+if [[ "$fab_rc" -ne 0 && "$fab_rc" -ne 77 ]] && ! grep -q '^SKIP: ' <<< "$fab_out"; then
+  check "monorepo markers + absent schema still hard-FAILs, never skips (rc=$fab_rc)" 0
+else
+  check "monorepo markers + absent schema must hard-FAIL, not skip (rc=$fab_rc, skip line: $(grep -c '^SKIP: ' <<< "$fab_out"))" 1
 fi
 
 # The per-engineer <config>.local.json beside a valid config (run.sh C6a). Built in scratch space, not
@@ -475,8 +453,8 @@ fi
 LC="$TMPROOT/local"
 mkdir -p "$LC"
 cp "$FIX/valid-standalone-minimal.json" "$LC/second-shift.config.json"
-lint_local() { # $1 = label, $2 = local file content, $3 = expected substring ("" = must pass)
-  local out rc=0
+lint_local() { # $1 = label, $2 = local file content, $3 = expected substring ("" = must pass); sets out
+  local rc=0
   printf '%s\n' "$2" > "$LC/second-shift.config.local.json"
   out=$("$LINT" "$LC/second-shift.config.json" 2>&1) || rc=$?
   if [[ -z "$3" ]]; then
@@ -492,18 +470,13 @@ lint_local "local file setting a team key" '{"tracker":{"branchPrefix":"jdoe/"},
 lint_local "local file setting another tracker key" '{"tracker":{"type":"jira"}}' "tracker.type: the per-engineer file may set tracker.branchPrefix only"
 lint_local "local empty branchPrefix" '{"tracker":{"branchPrefix":""}}' "tracker.branchPrefix: must be a non-empty string"
 lint_local "local non-JSON file" 'jdoe/' "not valid JSON"
-for v in null '{}' '{"app":{}}' '{"app":{"clientId":"Iv1-test","appName":"acme-bot","privateKeyFilename":"acme-bot.pem","installationId":7}}'; do
-  lint_local "local tracker.bot = $v" "{\"tracker\":{\"branchPrefix\":\"jdoe/\",\"bot\":$v}}" "$BOT_MSG"
-  bot_out=$("$LINT" "$LC/second-shift.config.json" 2>&1) || true
-  check "local tracker.bot = $v is one violation" "$([[ "$(grep -c '✗' <<< "$bot_out")" -eq 1 ]] && echo 0 || echo 1)"
+# null is itself a leaf of the file, and the block holds leaves below it: neither may add a second violation.
+for v in null '{"app":{"clientId":"Iv1-test","appName":"acme-bot","privateKeyFilename":"acme-bot.pem","installationId":7}}'; do
+  lint_local "local tracker.bot = $v" "{\"tracker\":{\"branchPrefix\":\"jdoe/\",\"bot\":$v}}" \
+    "tracker.bot was removed — second-shift writes as your own gh and git login. Delete the block (docs/migrations/v2-to-v3.md)"
+  check "local tracker.bot = $v is one violation" "$([[ "$(grep -c '✗' <<< "$out")" -eq 1 ]] && echo 0 || echo 1)"
 done
 git -C "$LC" init -q && git -C "$LC" add second-shift.config.local.json
 lint_local "committed local file" '{"tracker":{"branchPrefix":"jdoe/"}}' "committed to git"
 
-if [[ "$FAILS" -gt 0 ]]; then echo "config-lint selftest: $FAILS FAILURE(S)"; exit 1; fi
-if [[ -n "$SKIP_REASON" ]]; then
-  echo "$SKIP_REASON"
-  echo "config-lint selftest: all green apart from the skipped lockstep"
-  exit 77
-fi
-echo "config-lint selftest: all green"
+finish

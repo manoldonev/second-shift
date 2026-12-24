@@ -48,6 +48,19 @@ A row of a table keeps its old name, so a case that became a row is no cut and h
 | `dup-scan` | `ds-z` | impossible | none: the tool reads no clock and no random value, so two runs cannot differ |
 | `dup-scan` | `ds-ac` | wording | none: it looks for one word in the text of the report |
 | `dup-scan` | `ds-s2`, `ds-ab` | same launch | they read the output of `ds-q` and `ds-k` |
+| `pre-commit-typecheck` | empty diff | duplicate | docs + shell only |
+| `pre-commit-typecheck` | inert .claude .mjs only, inert .claude .cjs only, inert .mjs + docs + shell | duplicate | two inert .claude scripts |
+| `pre-commit-typecheck` | package.json present | duplicate | .json under .claude present |
+| `pre-commit-typecheck` | inert .cjs + package.json | duplicate | inert .mjs + real .ts |
+| `pre-commit-typecheck` | two of the three log modes of each row but one | duplicate | "tool not installed", in all three modes |
+| `pre-commit-typecheck` | the search for the carve-out pattern in the hook's text | copy | none: it compares the hook with a hand copy of its own pattern |
+| `config-lint` | the two retired-key fixtures with another value (`lintAutofixes: true`, a filled `reviewers.default`) | duplicate | the rows of `invalid-removed-keys.json`, which hold `false` and `[]` |
+| `config-lint` | `run` as `{}`, `"x"` and the full block; `paths.runtimeData` as `[]`, `"x"` and a list | duplicate | the rows `run` and `paths.runtimeData`, which hold `null` |
+| `config-lint` | the `tracker.bot` matrix of two trackers and five values | duplicate | the row `tracker.bot`, which holds `null` |
+| `config-lint` | each "does not also say unknown keys" on a retired key | duplicate | the check that the fixture gives as many violations as it has retired keys |
+| `config-lint` | each separate check of the migration pointer on a retired key | duplicate | the check that every violation of the fixture names the migration doc |
+| `config-lint` | local `tracker.bot` as `{}` and `{"app":{}}` | duplicate | local `tracker.bot` as the full block and as `null` |
+| `config-lint` | the inner run on the fabricated tree, after the schema block | duplicate | the outer run of the same checks; the inner exit code now comes from the schema check alone |
 
 Candidates that stay, because no other case fails on their regression:
 
@@ -58,6 +71,9 @@ Candidates that stay, because no other case fails on their regression:
 - `dup-scan` `ds-b2`, `ds-d`, `ds-e`, `ds-f`: each one is a refusal line of its own.
 - `dup-scan` `ds-p`, `ds-s2`, `ds-s3`, `ds-y`: each one is the only case on its flag or on its half of the score.
 - `dup-scan` `ds-ab`: it proves that the instruction to the reader appears.
+- `pre-commit-typecheck`: the list of Java file names. Each name is an alternative of its own in the pattern.
+- `config-lint`: each retired key as a row. Each one has its own message, and one fixture holds them all.
+- `config-lint`: the two retired `commands` tiers and `commands.<repo>.build`. No key in the merged fixture reaches their messages.
 
 ## Guards
 
@@ -76,3 +92,13 @@ The build breaks the line in the worktree, runs the case that stays, and restore
 | `exitplan-ledger-gate` | the `/tmp` fallback of the first mktemp as a missing directory, suite run with no TMPDIR (`t1e`) | `t1a` |
 | `dup-scan` | the threshold test as `-ge 0` (`ds-o`) | `ds-l`, `ds-p` |
 | `dup-scan` | the candidate's title not split into tokens (`ds-m`) | `ds-k` |
+| `pre-commit-typecheck` | the test for an empty list of relevant files removed (empty diff) | docs + shell only |
+| `pre-commit-typecheck` | `mjs` removed from the pattern of the inert files (the single inert cases) | two inert .claude scripts |
+| `pre-commit-typecheck` | `json` removed from the pattern of the source files (package.json present) | .json under .claude present |
+| `pre-commit-typecheck` | `grep -qvE` as `! grep -qE` (inert .cjs + package.json) | inert .mjs + real .ts |
+| `pre-commit-typecheck` | `2>/dev/null` removed from the log write (the log modes) | tool not installed |
+| `config-lint` | `has("run")`, `has("runtimeData")` and `has("bot")` as `!= null` | the rows `run`, `paths.runtimeData`, `tracker.bot` |
+| `config-lint` | `has("lintAutofixes")` as `== true` | the row `commands.app.lintAutofixes` |
+| `config-lint` | `has("default")` as "is not empty" | the row `reviewers.default` |
+| `config-lint` | `grillWaivers` and `lintAutofixes` removed from the lists of known keys (the "does not also say" checks) | the count of violations, the count of migration pointers |
+| `config-lint` | the per-engineer filter skips only the path `tracker.bot` itself (`{"app":{}}`) | local `tracker.bot` as the full block |
