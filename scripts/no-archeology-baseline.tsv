@@ -7,21 +7,16 @@ plugins/design-toolkit/skills/design-faithful/SKILL.md	1	data	the row id a new l
 plugins/design-toolkit/skills/design-faithful/lib/emit-card.mjs	2	data	hex colors
 plugins/design-toolkit/skills/figma-faithful/SKILL.md	1	data	the row id a new ledger starts from
 plugins/design-toolkit/skills/frame-compare/SKILL.md	1	data	the ordinal of a control in an example label
-plugins/dev-pipeline/skills/run/herdr-adapter-selftest.sh	75	debt	selftest labels; fixture ids among them become data rows when swept
-plugins/dev-pipeline/skills/run/run-audit-selftest.sh	3	debt	selftest labels; fixture ids among them become data rows when swept
+plugins/dev-pipeline/skills/run/herdr-adapter-selftest.sh	2	data	the PR number in a fixture log and the closes keyword of a fixture PR body
 plugins/dev-pipeline/skills/run/run-block-selftest.sh	2	data	fixture PR body and record row
-plugins/dev-pipeline/skills/run/run-cases-selftest.sh	19	debt	selftest labels; fixture ids among them become data rows when swept
-plugins/dev-pipeline/skills/run/run-claim-selftest.sh	24	debt	selftest labels; fixture ids among them become data rows when swept
-plugins/dev-pipeline/skills/run/run-detach-selftest.sh	27	debt	selftest labels; fixture ids among them become data rows when swept
-plugins/dev-pipeline/skills/run/run-judge-selftest.sh	46	debt	selftest labels; fixture ids among them become data rows when swept
+plugins/dev-pipeline/skills/run/run-cases-selftest.sh	7	data	the AC ids of its fixture record and plan, and the check-log lines a case asserts
+plugins/dev-pipeline/skills/run/run-claim-selftest.sh	4	data	the fixture ticket number in the PR body, the PR title and the commit messages
+plugins/dev-pipeline/skills/run/run-judge-selftest.sh	31	data	the AC ids of its fixture records and plans, and the check-log lines a case asserts
 plugins/dev-pipeline/skills/run/run-pause-selftest.sh	3	data	fixture record rows and the verdict-check message a case asserts
-plugins/dev-pipeline/skills/run/run-record-selftest.sh	102	debt	selftest labels; fixture ids among them become data rows when swept
+plugins/dev-pipeline/skills/run/run-record-selftest.sh	37	data	the row and AC ids of its fixture records and plans, and the lines a case asserts for them
 plugins/dev-pipeline/skills/run/run-review-only-selftest.sh	6	data	fixture PR bodies, a PR number given as an argument, and the detail text a case asserts
 plugins/dev-pipeline/skills/run/run-selftest-lib.sh	14	data	fixture record rows, AC lines and the Closes keyword of the fake PR body
-plugins/dev-pipeline/skills/run/run-selftest.sh	26	debt	selftest labels; fixture ids among them become data rows when swept
-plugins/dev-pipeline/skills/run/run-verdict-selftest.sh	20	debt	selftest labels; fixture ids among them become data rows when swept
-plugins/dev-pipeline/tools/config-lint-selftest.sh	3	debt	selftest labels; fixture ids among them become data rows when swept
-plugins/dev-pipeline/tools/lane-permission-hook-selftest.sh	9	debt	selftest labels; fixture ids among them become data rows when swept
+plugins/dev-pipeline/skills/run/run-selftest.sh	3	data	the row id of its fixture record and the Closes keyword the build prompt asks for
 plugins/dev-pipeline/tools/plan-coverage-selftest.sh	41	data	the ids of its fixture records and plans, and the lines plan-coverage prints for them
 plugins/dev-pipeline/tools/plan-coverage.sh	3	data	the AC syntax the tool documents and prints
 plugins/dev-pipeline/tools/post-review-status-selftest.sh	8	data	the ids of its fixture records and plans, and the plan-coverage line a case asserts
@@ -37,8 +32,6 @@ plugins/review-toolkit/agents/scope-completeness-reviewer.md	2	data	the issue-nu
 plugins/review-toolkit/scripts/post-pending-review-selftest.sh	5	data	the fixture PR number in asserted output
 plugins/review-toolkit/skills/review-lead/SKILL.md	3	data	the issue-number input forms
 plugins/review-toolkit/workflows/runtime-shim-selftest.mjs	1	data	the fixture issue number a case asserts in the prompt
-plugins/second-shift/skills/doctor/tools/doctor-selftest.sh	1	debt	selftest labels; fixture ids among them become data rows when swept
-plugins/second-shift/skills/onboard/tools/config-diff-guard-selftest.sh	9	debt	selftest labels; fixture ids among them become data rows when swept
 scripts/check-frontmatter-selftest.sh	3	data	fixture descriptions that test an unquoted hash
 scripts/check-no-archeology-selftest.sh	52	data	the lint's own examples and fixtures
 scripts/check-no-archeology.sh	7	data	the lint's own examples and fixtures

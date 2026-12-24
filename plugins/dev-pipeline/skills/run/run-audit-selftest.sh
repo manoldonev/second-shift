@@ -76,7 +76,7 @@ printf 'build-pr\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_
 [ "$(grep -c '^scaled smoke: not configured (smokeCommand takes no {textScale})$' "$FAKE_GH/pr-body.md" 2>/dev/null)" -eq 1 ] && ok "[H14] the run block carries the note once" || bad "[H14] run block: $(grep -c 'scaled smoke' "$FAKE_GH/pr-body.md" 2>/dev/null)"
 ! grep -q 'scaled smoke' "$(SD)"/smoke-*.log 2>/dev/null && ok "[H14] the note never enters a smoke log (the build's findings)" || bad "[H14] the note is in a smoke log"
 
-# H14 (D-5): a stdin-reading render or smoke command must not swallow the rows still to run
+# H14: a stdin-reading render or smoke command must not swallow the rows still to run
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cat > /dev/null; printf %s {state} > {out}\",\"smokeCommand\":\"cat > /dev/null; echo {route} >> $T/h14d.calls\"}}}" fixture h14d "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n| RS-2 | b | empty | 1:3 | ok |\n| RS-3 | c | error | 1:4 | ok |\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[H14] stdin-reading render and smoke commands over three rows"
 [ "$(tr '\n' '|' < "$T/h14d.calls" 2>/dev/null)" = "a|b|c|" ] && ok "[H14] all three rows are smoked when the commands read stdin" || bad "[H14] calls: $(tr '\n' '|' < "$T/h14d.calls" 2>/dev/null)"
@@ -84,13 +84,13 @@ FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shif
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[H14] a stdin-reading smokeCommand with {textScale} over three rows"
 [ "$(tr '\n' '|' < "$T/h14f.calls" 2>/dev/null)" = "a 1|a 2|b 1|b 2|c 1|c 2|" ] && ok "[H14] all three rows are smoked at both scales when the scaled smoke reads stdin" || bad "[H14] calls: $(tr '\n' '|' < "$T/h14f.calls" 2>/dev/null)"
 
-# H14 (D-10): a red at text scale 1 does not skip text scale 2
+# H14: a red at text scale 1 does not skip text scale 2
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"test {textScale} = 2\"}}}" fixture h14e "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "[H14] a smoke red only at text scale 1 ends the round red"
 grep -qx "RED: RS-1 at text scale 1: smoke failed: test 1 = 2" "$(SD)/smoke-1.1.log" 2>/dev/null && grep -q "^ok: RS-1 at text scale 2 " "$(SD)/smoke-1.1.log" \
   && ok "[H14] after a scale-1 red, scale 2 still runs and is logged ok" || bad "[H14] log: $(tr '\n' '|' < "$(SD)/smoke-1.1.log" 2>/dev/null | cut -c1-240)"
 
-# H14 (D-6): the not-configured note needs armed rows; a 'Design: none' record carries none
+# H14: the not-configured note needs armed rows; a 'Design: none' record carries none
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"design":{"provider":"figma","liveRender":{"command":"true","smokeCommand":"true"}}}' fixture h14g "- true" $'\n## Design\n\nDesign: none — a wording change, nothing renders\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[H14] Design: none with a smokeCommand that takes no {textScale}"
 ! grep -q 'scaled smoke: not configured' <<<"$OUT" && ! grep -q 'scaled smoke' "$FAKE_GH/pr-body.md" 2>/dev/null \

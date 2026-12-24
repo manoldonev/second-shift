@@ -22,27 +22,27 @@ grep -qx ready-for-dev "$FAKE_GH/labels" && ! grep -qx in-progress "$FAKE_GH/lab
 fixture bb3; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(bb3) no baseBranch"
 grep -q "gh pr create --draft --base main" "$FAKE_GH/prompt-1.txt" && ok "(bb3) unset, the PR targets the remote default" || bad "(bb3) default PR base: $(grep -o "against [^ ]*" "$FAKE_GH/prompt-1.txt")"
 
-# (cs) #915: the bound verdict is posted as the second-shift/review commit status on the sha it names
+# (cs) the bound verdict is posted as the second-shift/review commit status on the sha it names
 fixture cs1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(cs1) an approved run"
 cs_head="$(git -C "$d/origin.git" rev-parse second-shift/42)"
 [ "$(wc -l < "$FAKE_GH/statuses" 2>/dev/null)" -eq 1 ] && grep -q "^operator $cs_head .*state=success .*context=second-shift/review .*description=approved at this head — see the verdict .*target_url=https://x/pr/7#verdict" "$FAKE_GH/statuses" \
-  && ok "(cs1) [D-1 D-3 D-4] success posted once on the reviewed head, linking the verdict comment" || bad "(cs1) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
-grep -qx "status: second-shift/review=success on $cs_head" "$FAKE_GH/pr-body.md" && ok "(cs1) [D-13] the run block names the posted status" || bad "(cs1) run block: $(grep status "$FAKE_GH/pr-body.md")"
+  && ok "(cs1) success posted once on the reviewed head, linking the verdict comment" || bad "(cs1) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
+grep -qx "status: second-shift/review=success on $cs_head" "$FAKE_GH/pr-body.md" && ok "(cs1) the run block names the posted status" || bad "(cs1) run block: $(grep status "$FAKE_GH/pr-body.md")"
 fixture cs2; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(cs2) needs-work, then approve"
 cs_l1="$(sed -n 1p "$FAKE_GH/statuses" 2>/dev/null)"; cs_l2="$(sed -n 2p "$FAKE_GH/statuses" 2>/dev/null)"
 cs_r1="$(cut -d' ' -f2 <<<"$cs_l1")"; cs_r2="$(cut -d' ' -f2 <<<"$cs_l2")"
 [ "$(wc -l < "$FAKE_GH/statuses" 2>/dev/null)" -eq 2 ] && grep -q 'state=failure .*description=needs-work at this head' <<<"$cs_l1" && grep -q 'state=success' <<<"$cs_l2" \
   && [ "$cs_r2" = "$(git -C "$d/origin.git" rev-parse second-shift/42)" ] && [ "$cs_r1" != "$cs_r2" ] \
-  && ok "(cs2) [D-3] failure on the needs-work head, success on the later approved head" || bad "(cs2) statuses: $(tr '\n' '|' < "$FAKE_GH/statuses" 2>/dev/null)"
+  && ok "(cs2) failure on the needs-work head, success on the later approved head" || bad "(cs2) statuses: $(tr '\n' '|' < "$FAKE_GH/statuses" 2>/dev/null)"
 fixture cs3; printf 'build-pr\nreview-approve-and-push\nreview-approve-and-push\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect review-unbound "(cs3) every verdict voided by a moved head"
-[ ! -s "$FAKE_GH/statuses" ] && ok "(cs3) [D-1] a verdict voided by a moved head posts no status" || bad "(cs3) statuses: $(cat "$FAKE_GH/statuses")"
+[ ! -s "$FAKE_GH/statuses" ] && ok "(cs3) a verdict voided by a moved head posts no status" || bad "(cs3) statuses: $(cat "$FAKE_GH/statuses")"
 fixture cs4; printf 'build-pr\nreview-approve-and-push\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(cs4) the second review binds"
 [ "$(wc -l < "$FAKE_GH/statuses" 2>/dev/null)" -eq 1 ] && grep -q "^operator $(git -C "$d/origin.git" rev-parse second-shift/42) " "$FAKE_GH/statuses" && ok "(cs4) only the bound head gets the status, never the voided one" || bad "(cs4) statuses: $(tr '\n' '|' < "$FAKE_GH/statuses" 2>/dev/null)"
 fixture cs5; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; echo 'gh: Validation Failed (HTTP 422)' > "$FAKE_GH/status-fail"; run_case "$d"
-expect approved "(cs5) [D-5] a failed status post leaves the terminal unchanged"
-grep -q "^status: NOT posted (second-shift/review=success on $(git -C "$d/origin.git" rev-parse second-shift/42)) — gh: Validation Failed (HTTP 422)$" "$FAKE_GH/pr-body.md" && ok "(cs5) [D-5] the failed post is reported in the run block" || bad "(cs5) run block: $(grep status "$FAKE_GH/pr-body.md")"
+expect approved "(cs5) a failed status post leaves the terminal unchanged"
+grep -q "^status: NOT posted (second-shift/review=success on $(git -C "$d/origin.git" rev-parse second-shift/42)) — gh: Validation Failed (HTTP 422)$" "$FAKE_GH/pr-body.md" && ok "(cs5) the failed post is reported in the run block" || bad "(cs5) run block: $(grep status "$FAKE_GH/pr-body.md")"
 fixture cs6; printf 'build-pr\nreview-render-unavailable\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(cs6) render-unavailable"
-grep -q 'state=failure' "$FAKE_GH/statuses" 2>/dev/null && ok "(cs6) [D-3] a render-unavailable needs-work posts failure" || bad "(cs6) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
+grep -q 'state=failure' "$FAKE_GH/statuses" 2>/dev/null && ok "(cs6) a render-unavailable needs-work posts failure" || bad "(cs6) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
 # (er) a review that cannot read the ticket, dispatch its design-fidelity reviewer or open its frames stops the run like one that cannot
 # render: env-not-ready, no round spent, no BUILD spawned
 for r in ticket-unreadable seat-unavailable frames-unlocatable; do
@@ -53,24 +53,24 @@ done
 grep -qF 'no single design file for a bare node id, or a frame that cannot be opened' <<<"$OUT" && grep -qF "add the design file's link to the ticket or a comment, or fix the Figma access, then --resume" <<<"$OUT" \
   && ok "(er) frames-unlocatable: the stop message names both causes and sends the operator to the ticket's link or the access, then --resume" || bad "(er) frames-unlocatable message: $(grep 'frames-unlocatable' <<<"$OUT" | tail -n 1)"
 
-# (mv) #946: once a verdict binds, the PR's earlier lane verdicts are minimized as outdated — never a notice, never a stranger's
+# (mv) once a verdict binds, the PR's earlier lane verdicts are minimized as outdated — never a notice, never a stranger's
 mv_seed() { # a stranger's verdict-shaped comment and a lane notice, posted before the run
   jq '. + [{id:1,node_id:"N1",body:"verdict: needs-work\nreviewed: x",user:{login:"stranger",type:"User"},created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"},
            {id:2,node_id:"N2",body:"the head moved during the review; verdict: approve no longer binds",user:{login:"tester",type:"User"},created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"}]' \
     "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"; }
 fixture mv1; mv_seed; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(mv1) needs-work, then approve"
-[ "$(cat "$FAKE_GH/minimized" 2>/dev/null)" = "operator N3" ] && ok "(mv1) [D-3 D-4 D-1] the earlier needs-work is minimized; the bound approve, the notice and the stranger's are not" \
+[ "$(cat "$FAKE_GH/minimized" 2>/dev/null)" = "operator N3" ] && ok "(mv1) the earlier needs-work is minimized; the bound approve, the notice and the stranger's are not" \
   || bad "(mv1) minimized: $(tr '\n' '|' < "$FAKE_GH/minimized" 2>/dev/null)"
 fixture mv2; printf 'build-pr\nreview-two-verdicts\n' > "$FAKE_CLAUDE_PLAN"; FAKE_ORDER=needs-work,approve run_case "$d"; expect approved "(mv2) two verdicts in one window"
-[ "$(cat "$FAKE_GH/minimized" 2>/dev/null)" = "operator N1" ] && ok "(mv2) [D-9] the earlier verdict of the same window is minimized, the bound one is not" \
+[ "$(cat "$FAKE_GH/minimized" 2>/dev/null)" = "operator N1" ] && ok "(mv2) the earlier verdict of the same window is minimized, the bound one is not" \
   || bad "(mv2) minimized: $(tr '\n' '|' < "$FAKE_GH/minimized" 2>/dev/null)"
 fixture mv3; mv_seed; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve-and-push\nreview-approve-and-push\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect review-unbound "(mv3) the later verdicts voided by a moved head"
-[ ! -s "$FAKE_GH/minimized" ] && ok "(mv3) [D-3] a voided verdict minimizes nothing: the bound needs-work stays expanded" || bad "(mv3) minimized: $(tr '\n' '|' < "$FAKE_GH/minimized")"
+[ ! -s "$FAKE_GH/minimized" ] && ok "(mv3) a voided verdict minimizes nothing: the bound needs-work stays expanded" || bad "(mv3) minimized: $(tr '\n' '|' < "$FAKE_GH/minimized")"
 fixture mv4; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; echo 'gh: Resource not accessible by integration (HTTP 403)' > "$FAKE_GH/minimize-fail"; run_case "$d"
-expect approved "(mv4) [D-7] a failed minimize leaves the terminal unchanged"
-grep -q "state=success" "$FAKE_GH/statuses" 2>/dev/null && ok "(mv4) [D-7] the commit status still posts" || bad "(mv4) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
+expect approved "(mv4) a failed minimize leaves the terminal unchanged"
+grep -q "state=success" "$FAKE_GH/statuses" 2>/dev/null && ok "(mv4) the commit status still posts" || bad "(mv4) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
 grep -q "^verdicts: earlier ones NOT all minimized — comment 1 NOT minimized — gh: Resource not accessible by integration (HTTP 403)" "$FAKE_GH/pr-body.md" \
-  && ok "(mv4) [D-7] the failed minimize is one run-block line" || bad "(mv4) run block: $(grep verdicts "$FAKE_GH/pr-body.md")"
+  && ok "(mv4) the failed minimize is one run-block line" || bad "(mv4) run block: $(grep verdicts "$FAKE_GH/pr-body.md")"
 # (mv6) a lane build reply posted before the bound verdict is minimized with the earlier verdict
 fixture mv6; mv_seed
 jq '. + [{id:3,node_id:"N3",body:"build: reply\nB1 is fixed; N1 is wrong",user:{login:"tester",type:"User"},created_at:"2020-01-02T00:00:00Z",updated_at:"2020-01-02T00:00:00Z"}]' \
@@ -80,7 +80,7 @@ printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE
 [ "$(sort -u "$FAKE_GH/minimized" 2>/dev/null | tr '\n' ' ')" = "operator N3 operator N4 " ] && ok "(mv6) the earlier reply and needs-work are minimized; the bound approve, the notice and the stranger's are not" \
   || bad "(mv6) minimized: $(tr '\n' '|' < "$FAKE_GH/minimized" 2>/dev/null)"
 
-# (vc) #991: a verdict binds only when its own comment backs it. Each inconsistent body, drafted by both the review and its
+# (vc) a verdict binds only when its own comment backs it. Each inconsistent body, drafted by both the review and its
 # re-spawn: no status, no BUILD, the re-spawn told which rule broke, nothing posted on the PR, review-unbound
 vc_case() { # vc_case <id> <build plan> <review plan> <rule>
   fixture "$1"; printf '%s\n%s\n%s\n' "$2" "$3" "$3" > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect review-unbound "($1) $3, twice"
@@ -95,13 +95,13 @@ vc_case() { # vc_case <id> <build plan> <review plan> <rule>
 vc_case vc1 build-pr review-bad-approve-blocker "approve with a blocker"
 vc_case vc4 build-pr review-bad-needs-work-nofinding "needs-work with no finding"
 grep -qF 'Bash(bash *verdict-check.sh*)' "$FAKE_GH/args-2.txt" && grep -q "^Before you post, check your draft: run 'bash .*/tools/verdict-check.sh " "$FAKE_GH/prompt-2.txt" \
-  && grep -qx 'The verdict comment has these parts, in this order and nothing else:' "$FAKE_GH/prompt-2.txt" && ! grep -q 'LOCKSTEP-' "$FAKE_GH/prompt-2.txt" && ok "(vc4) [D-2] the review may run the checker on its draft and is told to; the grammar reaches it without its markers" \
-  || bad "(vc4) [D-2] allowlist/prompt: $(grep -c 'verdict-check' "$FAKE_GH/prompt-2.txt")"
+  && grep -qx 'The verdict comment has these parts, in this order and nothing else:' "$FAKE_GH/prompt-2.txt" && ! grep -q 'LOCKSTEP-' "$FAKE_GH/prompt-2.txt" && ok "(vc4) the review may run the checker on its draft and is told to; the grammar reaches it without its markers" \
+  || bad "(vc4) allowlist/prompt: $(grep -c 'verdict-check' "$FAKE_GH/prompt-2.txt")"
 fixture vc5; printf 'build-pr\nreview-bad-approve-blocker\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(vc5) a rejected verdict, then a consistent approve from the re-spawn"
 [ "$(wc -l < "$FAKE_GH/statuses" 2>/dev/null)" -eq 1 ] && grep -q 'state=success' "$FAKE_GH/statuses" && ok "(vc5) one status, from the verdict that binds" || bad "(vc5) statuses: $(tr '\n' '|' < "$FAKE_GH/statuses" 2>/dev/null)"
 fixture vc6; printf 'build-pr-rm-record\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect verdict-uncheckable "(vc6) no record at the head to check the verdict against"
 [ "$RC" -eq 1 ] && [ ! -s "$FAKE_GH/statuses" ] && [ "$(cat "$FAKE_GH/calls")" -eq 2 ] && grep -q '| verdict-uncheckable | 1 | none |' "$FAKE_GH/pr-body.md" \
-  && ok "(vc6) [D-5] exit 1, no status, no re-spawn, the run block names no verdict" || bad "(vc6) rc=$RC calls=$(cat "$FAKE_GH/calls") block=$(grep '| verdict-uncheckable' "$FAKE_GH/pr-body.md")"
+  && ok "(vc6) exit 1, no status, no re-spawn, the run block names no verdict" || bad "(vc6) rc=$RC calls=$(cat "$FAKE_GH/calls") block=$(grep '| verdict-uncheckable' "$FAKE_GH/pr-body.md")"
 fixture vc7; printf 'build-pr\nreview-needs-work-notes-reason\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect approved "(vc7) 'reason: render-unavailable' as prose under ## Notes is not the render reason: the needs-work goes to a BUILD"
 # (vc8) a note gates: a needs-work whose only finding is a convention [note] binds, posts failure and starts round 2
@@ -119,7 +119,7 @@ grep -qF "Knowledge-base contributions: when the repo's review-context.md has a 
   && ! grep -q "review-lead's report" "$FAKE_GH/prompt-2.txt" && ! grep -q 'LOCKSTEP-' "$FAKE_GH/prompt-2.txt" \
   && ok "(kb) the review prompt has the session apply the inclusion test itself and carry the whole list on every verdict" || bad "(kb) the contributions instruction is missing from the review prompt, or still reads review-lead's report"
 [ "$(wc -l < "$FAKE_GH/statuses" 2>/dev/null)" -eq 1 ] && grep -q 'state=success' "$FAKE_GH/statuses" && jq -e '.[0].body | split("\n") | any(. == "Knowledge-base contributions:")' "$FAKE_GH/comments.json" >/dev/null \
-  && ok "(kb) AC-10: verdict-check binds the verdict with its contributions lines: one success status" || bad "(kb) AC-10: statuses=$(tr '\n' '|' < "$FAKE_GH/statuses" 2>/dev/null)"
+  && ok "(kb) verdict-check binds the verdict with its contributions lines: one success status" || bad "(kb) statuses=$(tr '\n' '|' < "$FAKE_GH/statuses" 2>/dev/null)"
 
 # (m) rounds spent
 fixture m; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 2; expect rounds-spent "(m) two needs-work rounds"
