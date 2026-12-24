@@ -149,6 +149,17 @@ rc=$RC
   && pass "(ds-f) unknown option → 2, named" \
   || fail "(ds-f) unknown option — rc=$rc out=$OUT"
 
+# `--help` serves the header comment by line range, which is a contract between the arm
+# and the file it slices: both ends are asserted, because the two ways that slice breaks
+# fail in opposite directions. Serving too little (a range that no longer reaches the
+# explanation) and serving the whole file (the range silently ignored) are both wrong, and
+# an rc-only check sees neither.
+run "$LIVE" "$GH" --help
+rc=$RC
+[ "$rc" -eq 0 ] && grep -q "WHY THIS EXISTS" <<< "$OUT" && ! grep -q "^THRESHOLD=" <<< "$OUT" \
+  && pass "(ds-f2) --help → 0, serves the header excerpt and stops before the code" \
+  || fail "(ds-f2) --help — rc=$rc out=$OUT"
+
 echo "[dup-scan-selftest] a failed look is never a clean scan"
 
 set +e

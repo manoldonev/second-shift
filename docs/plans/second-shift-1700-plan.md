@@ -7,7 +7,7 @@
 - [ ] 1.3 Cut the duplicate resolver cases (plugins/dev-pipeline/tools/branch-prefix-selftest.sh) [AC-2]
 - [ ] 1.4 One log mode for each row, one row in all modes (plugins/dev-pipeline/tools/pre-commit-typecheck-selftest.sh) [AC-2]
 - [ ] 1.5 Cut the duplicate plan-lookup cases and the waits (plugins/intake-toolkit/hooks/exitplan-ledger-gate-selftest.sh) [AC-2]
-- [ ] 1.6 Cut the usage and wording cases (plugins/intake-toolkit/skills/plan-interview/tools/dup-scan-selftest.sh) [AC-2]
+- [ ] 1.6 Cut the duplicate, wording and impossible cases (plugins/intake-toolkit/skills/plan-interview/tools/dup-scan-selftest.sh) [AC-2]
 - [ ] 1.7 One launch for each fixture, and one fixture for the retired keys (plugins/dev-pipeline/tools/config-lint-selftest.sh) [AC-2]
 
 ## 2. Large suites
@@ -36,13 +36,11 @@ A row of a table keeps its old name, so a case that became a row is no cut and h
 | `branch-prefix` | `c2` | duplicate | `c1` (the parse), `d1` (the refusal on zero candidates) |
 | `branch-prefix` | `d3` | duplicate | `b1`: a scan with one winner resolves |
 | `branch-prefix` | `e4` | duplicate | `c1`: `release/1.2.0` votes when the end anchor is gone |
-| `branch-prefix` | `g` | wording | none: the text of `--help` |
 | `exitplan-ledger-gate` | `t1e` | duplicate | `t1a`, on each runner with no TMPDIR, such as the ubuntu CI job |
 | `exitplan-ledger-gate` | `t2d`, `t3b` | duplicate | `t2c`, which now also expects the text "no transcript_path" |
 | `exitplan-ledger-gate` | `t2s` | duplicate | `t2e`: the same input with a bad plan file beside it |
 | `exitplan-ledger-gate` | `t3j` | duplicate | `t3i`: the hook prints one of the two texts and exits |
 | `exitplan-ledger-gate` | `t3k` | same launch | it is in the row of `t3g` |
-| `dup-scan` | `ds-f2` | wording | none: the text of `--help` |
 | `dup-scan` | `ds-m` | duplicate | `ds-k`: one score, from the same two token lists |
 | `dup-scan` | `ds-o` | duplicate | `ds-l` and `ds-p` (a score below the threshold), `ds-n` (the flag) |
 | `dup-scan` | `ds-z` | impossible | none: the tool reads no clock and no random value, so two runs cannot differ |
@@ -58,7 +56,7 @@ A row of a table keeps its old name, so a case that became a row is no cut and h
 | `config-lint` | `run` as `{}`, `"x"` and the full block; `paths.runtimeData` as `[]`, `"x"` and a list | duplicate | the rows `run` and `paths.runtimeData`, which hold `null` |
 | `config-lint` | the `tracker.bot` matrix of two trackers and five values | duplicate | the row `tracker.bot`, which holds `null` |
 | `config-lint` | each "does not also say unknown keys" on a retired key | duplicate | the check that the fixture gives as many violations as it has retired keys |
-| `config-lint` | each separate check of the migration pointer on a retired key | duplicate | the check that every violation of the fixture names the migration doc |
+| `config-lint` | each separate check of the migration pointer on a retired key | duplicate | the rows that name the exact doc of each key that had such a check |
 | `config-lint` | local `tracker.bot` as `{}` and `{"app":{}}` | duplicate | local `tracker.bot` as the full block and as `null` |
 | `config-lint` | the inner run on the fabricated tree, after the schema block | duplicate | the outer run of the same checks; the inner exit code now comes from the schema check alone |
 | `verdict-join` | `r5` | duplicate | `r44` (usage from the flags), `r43` (both verdicts) |
@@ -94,6 +92,7 @@ Candidates that stay, because no other case fails on their regression:
 
 - `clone-grader`, `grader-patterns`: each other line reaches its own part of the pattern.
 - `branch-prefix` `e2`: `e1` and `e2b` pass when the tool ignores the configured key pattern.
+- `branch-prefix` `g`, `dup-scan` `ds-f2`: each one is the only case that runs `--help` of its tool. It proves exit 0 and that the output is the header with no code after it.
 - `exitplan-ledger-gate` `t3f`: the only case with two fresh plans.
 - `exitplan-ledger-gate` `t3l` to `t3o`: each one is a step of the order. They are rows now.
 - `dup-scan` `ds-b2`, `ds-d`, `ds-e`, `ds-f`: each one is a refusal line of its own.
@@ -134,6 +133,7 @@ The build breaks the line in the worktree, runs the case that stays, and restore
 | `config-lint` | `has("lintAutofixes")` as `== true` | the row `commands.app.lintAutofixes` |
 | `config-lint` | `has("default")` as "is not empty" | the row `reviewers.default` |
 | `config-lint` | `grillWaivers` and `lintAutofixes` removed from the lists of known keys (the "does not also say" checks) | the count of violations, the count of migration pointers |
+| `config-lint` | `$v3doc` names `v1-to-v2.md` (the separate pointer checks) | the rows "points at v2-to-v3.md" |
 | `config-lint` | the per-engineer filter skips only the path `tracker.bot` itself (`{"app":{}}`) | local `tracker.bot` as the full block |
 | `verdict-join` | the skip of a ticket-unavailable note in the blind draft removed (`r16`, `r25`) | `r23` |
 | `verdict-join` | `--lane-cost` read but not kept (`r5`) | `r44` |

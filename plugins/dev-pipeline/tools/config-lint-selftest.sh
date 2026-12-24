@@ -308,6 +308,19 @@ VIOLATIONS=$(grep -c '✗' <<< "$out" || true)
 POINTERS=$(grep '✗' <<< "$out" | grep -c '(docs/migrations/v[12]-to-v[23]\.md' || true)
 check "$R: $REMOVED retired keys, $VIOLATIONS violations" "$([[ "$VIOLATIONS" -eq "$REMOVED" ]] && echo 0 || echo 1)"
 check "$R: $POINTERS of $VIOLATIONS violations name the migration doc" "$([[ "$POINTERS" -eq "$VIOLATIONS" ]] && echo 0 || echo 1)"
+while read -r doc key; do
+  line=$(grep -F "✗ $key was removed" <<< "$out" || true)
+  check "$R: $key points at $doc.md" "$([[ "$line" == *"(docs/migrations/$doc.md)"* ]] && echo 0 || echo 1)"
+done <<'EOF'
+v1-to-v2 gates.figma
+v2-to-v3 design.liveRender.cwd
+v2-to-v3 commands.app.lintAutofixes
+v2-to-v3 reviewers.default
+v2-to-v3 paths.pipelineStateDir
+v2-to-v3 paths.runtimeData
+v2-to-v3 run
+v2-to-v3 tracker.bot
+EOF
 
 # --- reviewers.webComponentGlobs: the new home of the web-component surface. The valid fixture
 # (valid-schema-key-standalone.json, in the valid-*.json loop) fails when the key is missing from
