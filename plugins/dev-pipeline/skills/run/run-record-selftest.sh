@@ -261,6 +261,12 @@ grep -qE '^plan coverage at [0-9a-f]{40}: pass — 2 covered, 1 exempt$' "$FAKE_
 grep -q "Your first commit after the record commit [0-9a-f]* is a task plan at docs/plans/main-42-plan.md" "$FAKE_GH/prompt-1.txt" \
   && grep -q "each AC's tagged test proves the behavior its line states" "$FAKE_GH/prompt-1.txt" \
   && ok "(pc1) D-12: the build prompt asks for the plan at its path and for tests that prove each stated behavior" || bad "(pc1) the build prompt has no plan instruction"
+grep "^3\. '## Before you merge'" "$FAKE_GH/prompt-1.txt" \
+  | grep -qF "Name also each record row whose Resolution holds a 'Verify:' sentence: say what a person must set up, whether it is due before the merge or before the deploy, and how to check it." \
+  && ok "(pc1) the '## Before you merge' item asks for each row that a person must set up" || bad "(pc1) the '## Before you merge' item does not ask for the 'Verify:' rows"
+grep '^Your first commit after the record commit' "$FAKE_GH/prompt-1.txt" \
+  | grep -qF "A task is work that you can do in this session. A record row whose Resolution holds a 'Verify:' sentence is setup work for a person, not a task." \
+  && ok "(pc1) the task-plan paragraph keeps a person's setup work out of the tasks" || bad "(pc1) the task-plan paragraph does not say that a 'Verify:' row is not a task"
 grep -q 'fails without the change: not-applicable — no test runner is configured (commands.<id>.testRunners)' <<<"$OUT" \
   && grep -qx 'fails without the change: not-applicable — no test runner is configured (commands.<id>.testRunners)' "$FAKE_GH/pr-body.md" \
   && ok "(pc1) #1040 D-3: with no testRunners the fails-without-the-change check is not-applicable, logged and noted" || bad "(pc1) #1040: $(grep 'without the change' <<<"$OUT" | tr '\n' '|')"
