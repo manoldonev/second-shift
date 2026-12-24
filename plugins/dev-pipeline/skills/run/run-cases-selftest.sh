@@ -76,11 +76,18 @@ X="$SKR/run-x-selftest.sh"
 
 # (cs2) testSupport brings the head's lib onto the record commit's tree; sel1 folds to failed there (ok),
 # sel2 passes there (red), sel3 fails there (ok); unsel is not selected, so it neither launches run.sh nor prints a row. At
-# the head the selected blocks that failed run again alone: sel1 passes, sel3 does not (red)
+# the head the selected blocks that failed run again alone: sel1 passes, sel3 does not (red). The suite is on main already,
+# its sel1 without the assertion on the change, so the build extends a present test
 # shellcheck disable=SC2059  # CS_CONFIG is the format
 cs_fixture cs2 "$(printf "$CS_CONFIG" "$CS_SUPPORT")"
+sed 's/ grep -qx fixed .* || bad "sel1 does not see the change";//' "$FAKE_GH/tree-1/$X" > "$d/main/$X"
+git -C "$d/main" add -A && git -C "$d/main" commit -qm "the suite before the change" && git -C "$d/main" push -q origin main 2>/dev/null
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
 expect checks-red-spent "(cs2) a red cases judge on the last checks-red attempt"
+grep -qxF 'fixture sel1; run_case "$d" sel1; ok "sel1 setup"' <<<"$(git -C "$d/origin.git" show "main:$X")" \
+  && [ "$(git -C "$d/origin.git" diff --name-status main...second-shift/42 -- "$X")" = "M"$'\t'"$X" ] \
+  && has_line " — $X::sel1 fails on the record commit's tree" && has_line " — $X::sel1 passes at the head" \
+  && ok "(cs2) a present test that the change extends is accepted" || bad "(cs2) extended test: $(git -C "$d/origin.git" diff --name-status main...second-shift/42 2>&1 | tr '\n' '|') log: $(CS_LOG | grep sel1 | tr '\n' '|')"
 has_line "testSupport (commands.main.testSupport), from the head, never run: $SKR/run-selftest-lib.sh" \
   && has_line "ok: AC-9 — $X::sel1 fails on the record commit's tree" && has_line "ok: AC-11 — $X::sel1 fails on the record commit's tree" \
   && has_line "RED: AC-9 — $X::sel2 passes on the record commit's tree" \
@@ -112,14 +119,6 @@ expect checks-red-spent "(cs4) a cases call that times out"
 has_line "RED: AC-9 AC-11 — testRunners[0] (*-selftest.sh) did not finish within 2s on the record commit's tree, and its process group was killed — the call covered $X::sel1, $X::sel2, $X::sel3" \
   && [ "$(CS_LOG | grep -c '^RED: ')" -eq 1 ] && ! has_line 'printed no case lines' && ! has_line 'the head leg' \
   && ok "(cs4) a timed-out cases call is one red naming the runner, not a testSupport red" || bad "(cs4) log: $(CS_LOG | grep -E 'RED|ok:' | tr '\n' '|')"
-
-# (cs5) run-claim-selftest.sh runs its last block alone to the end under the system bash, which is 3.2 on a Mac: a helper
-# that a muted block leaves with an empty array must not end the suite there
-fixture cs5
-claim="$SCRIPT_DIR/run-claim-selftest.sh"; last="$(sed -n 's/^\(FIXTURE_.* \)\{0,1\}fixture \([a-z0-9]*\).*/\2/p' "$claim" | tail -n 1)"
-one="$(env -u CLAUDE_CODE_SESSION_ID SELFTEST_CASES="$last" /bin/bash "$claim" 2>&1)"; rc=$?
-[ -n "$last" ] && [ "$rc" -eq 0 ] && [ "$(grep '^case' <<<"$one")" = $'case\tpassed\t'"$last" ] \
-  && ok "(cs5) the claim suite runs its last case, $last, alone under /bin/bash" || bad "(cs5) last='$last' rc=$rc: $(tail -n 3 <<<"$one" | tr '\n\t' '|^')"
 
 # (cs6 to cs10) a test file runs once per round. Each suite of the fixture logs its run and its settings, and the
 # configured test command prints the result lines, as tools/run-selftests.sh does

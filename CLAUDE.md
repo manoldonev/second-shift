@@ -81,6 +81,9 @@ noticed when it changes one of these:
 - a write to git or the tracker
 - what a session may do, or is told to do by the scheduler
 
+A message counts because it appears, when it appears and for the value in it, not for its words.
+Extend a present case before you add one.
+
 Wording and small helper changes need no test. For `plugins/dev-pipeline/skills/run/run.sh`, a
 change that is noticed lands with a `run*-selftest.sh` case that fails without it.
 

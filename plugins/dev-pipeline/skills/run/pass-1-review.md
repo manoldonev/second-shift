@@ -18,6 +18,7 @@ The ticket this pull request implements:
 </ticket>
 
 Review the diff for completeness. Check every acceptance criterion of the ticket against the diff. An acceptance criterion that the diff does not implement is a finding. An acceptance criterion with no test that proves it is a completeness finding, not a test-coverage problem, so it can be a `[blocker]`. An item under the ticket's `## Post-merge checks` heading is checked after the merge: it gets no finding.
+A test that existed before the change can prove an acceptance criterion. An acceptance criterion that is only documentation, instruction text or the wording of a message needs no test. That a message appears, when it appears and the value in it are behavior, not wording.
 
 <!-- LOCKSTEP-BEGIN review-correctness -->
 Review the diff for correctness. For each unit that the diff changes, read its callers and its consumers. Check that each of them still works with the change. When the change adds a rule over stored data, read the data that the rule meets. Check the rule against the data that already exists. Walk every path through the change: each branch, each early return, each error and each empty input. Report each problem as a finding with its file:line and a concrete scenario: the input or state, and the wrong outcome it produces. A problem with no scenario is not a finding.

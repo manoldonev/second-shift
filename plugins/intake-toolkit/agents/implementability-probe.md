@@ -91,8 +91,9 @@ is not a guess-point: do not list it under Guess-points or count it as blocking.
 
 Then read each `exempt`, `holds` and `unchecked` line of the record's `## Test intent` beside the
 ticket's criterion and each `D-n` row the line cites. When the criterion is about behavior, not only
-docs or instruction text, report the line as a `[human]` guess-point unless a cited row records the
-operator's decision on this very line:
+docs, instruction text or the wording of a message, report the line as a `[human]` guess-point
+unless a cited row records the operator's decision on this very line. That a message appears, when
+it appears and the value in it are behavior. The rest of its text is wording.
 
 - A `user-answered` or `ticket-sourced` row counts when its text says that this criterion is
   `exempt`, `holds` or `unchecked`, as the line does. A row on another subject does not count.
