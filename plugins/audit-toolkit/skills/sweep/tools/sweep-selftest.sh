@@ -201,7 +201,8 @@ typed "Build it."
 bash_call g1 "git remote -v"; result g1 "origin	git@github.com:Zentria/acme-shop.git (fetch)" false
 line "$(jq -n --argjson n "$N" '{type: "pr-link", prNumber: $n, prRepository: "Zentria/widgets-api", prUrl: "https://github.com/Zentria/widgets-api/pull/\($n)"}')"
 typed "acme-shop of Zentria and WIDGETS-API: fix #$N, see https://github.com/Zentria/acme-shop/issues/$N on claude/acme-shop-$N"
-typed "then /dev-pipeline:run $N and /second-shift:doctor for $ONE, docs/plans/acme-shop-$N-decisions.md, ticket 42 stays"
+typed "then /dev-pipeline:run $N and /second-shift:doctor for $ONE, docs/plans/acme-shop-$N-decisions.md
+ticket 42 stays"
 typed "see https://github.com/manoldonev/second-shift/blob/main/README.md in second-shift"
 bash_call g2 "acme-shop deploy"; result g2 "no" true "$HOOK_NO"
 agent b12; bash_call g3 "x"; result g3 "acme-shop broke" true
@@ -217,7 +218,8 @@ for n in acme-shop Zentria widgets-api zentra-team "$N" "$K"; do
 done
 REPO="$(standin acme-shop)"; ORG="$(standin Zentria)"; WID="$(standin widgets-api)"; NUM="$(standin "#$N")"; KEY="$(standin "$K")"; APP="$(standin app)"
 is "each name has its stand-in" "$(d s-hub '.said[0].text')" "$REPO of $ORG and $WID: fix #$NUM, see https://github.com/$ORG/$REPO/issues/$NUM on claude/$REPO-$NUM"
-is "a command and a plain id stay readable" "$(d s-hub '.said[1].text')" "then /dev-pipeline:run $NUM and /second-shift:doctor for $ONE, docs/plans/$REPO-$NUM-decisions.md, ticket 42 stays"
+is "a command and a plain id stay readable" "$(d s-hub '.said[1].text')" "then /dev-pipeline:run $NUM and /second-shift:doctor for $ONE, docs/plans/$REPO-$NUM-decisions.md
+ticket 42 stays"
 is "second-shift is not masked" "$(d s-hub '.said[2].text')" "see https://github.com/manoldonev/second-shift/blob/main/README.md in second-shift"
 is "the fields for the repo, the branch and the name" "$(d s-hub '"\(.repo) \(.branch) \(.name)"')" "$REPO claude/$REPO-$NUM $NUM-build-1-1"
 is "a repo named with a common word is masked in a path only" "$(d s-jira '.said[1].text')" "$KEY at https://$(standin zentra-team).atlassian.net/browse/$KEY: edit ~/code/$APP/src/x.ts, the app stays"
@@ -241,7 +243,7 @@ CWD=/Users/dev/code/app; sess s-colon; slash dev-pipeline:run
 bash_call c1 "x"; result c1 "cd: /Users/dev/code/app: Permission denied, /Users/dev/code/app:rw, /app:run" true
 sweep
 SPACE="$(standin "Zentria Shop")"; ACCENT="$(standin Café)"; DIGITS="$(standin 2048)"; APP="$(standin app)"
-is "a repo folder with a space is masked in each form" "$(d s-space '"\(.repo) / \(.said[1].text)"')" "$SPACE / $SPACE: cd ~/code/$SPACE/src, projects/-~-code-$SPACE/x"
+is "a repo folder with a space is masked in each form" "$(d s-space '"\(.repo) / \(.said[1].text)"')" "$SPACE / $SPACE: cd ~/code/$SPACE/src, projects/[folder]/x"
 is "a repo folder with an accent is masked in both Unicode forms" "$(d s-accent '"\(.repo) / \(.said[1].text)"')" "$ACCENT / $ACCENT and $ACCENT"
 is "a repo folder of digits is masked in a path only" "$(d s-digits '"\(.repo) / \(.said[1].text)"')" "$DIGITS / cd ~/code/$DIGITS/src, 2048 files"
 is "a common word is masked in a path before a colon" "$(d s-colon '.toolErrors[0].text')" "cd: ~/code/$APP: Permission denied, ~/code/$APP:rw, /app:run"
@@ -249,37 +251,41 @@ sweep
 is "the stand-in of a folder with a space is stable" "$(d s-space .repo)" "$SPACE"
 
 dir slugs
-folder_case() { CWD="$2"; sess "$1"; slash dev-pipeline:run; typed "$3"; }
-folder_case s-under /Users/dev/code/zentria_shop "zentria_shop: projects/-Users-dev-code-zentria-shop/x"
-folder_case s-dot /Users/dev/code/zentria.labs "/private/tmp/claude-501/-Users-dev-code-zentria-labs/x"
-folder_case s-app /Users/dev/code/app "projects/-Users-dev-code-app/x and projects/-Users-dev-code-app-worktrees-$N/x, the app stays"
-folder_case s-root /workspace/code/app "/root/.claude/projects/-workspace-code-app/x"
-folder_case s-marks /Users/dev/code/Café "projects/-Users-dev-code-Caf-/x and projects/-Users-dev-code-Cafe-/x"
-folder_case s-key "/Users/dev/code/acme-shop-worktrees/MY_APP-"12 "projects/-Users-dev-code-acme-shop-worktrees-MY-APP-""12/x"
+CWD=/Users/dev/code/acme-shop; sess s-slugs; slash dev-pipeline:run
+folder_case() { FOLDER_CASES+=("$1" "$3"); typed "$2"; }
+FOLDER_CASES=()
+folder_case "a transcript folder of a repo that no session shows" "ls ~/.claude/projects/-Users-dev-code-zentria-billing/x.jsonl" "ls ~/.claude/projects/[folder]/x.jsonl"
+folder_case "a transcript folder with a dash in the login" "projects/-Users-jo-doe-code-app is gone, the app stays" "projects/[folder] is gone, the app stays"
+folder_case "a transcript folder in quotes" "cd \"/x/projects/-Users-dev-code-app-worktrees-$N\" now" "cd \"/x/projects/[folder]\" now"
+folder_case "a transcript folder outside a home folder" "/root/.claude/projects/-workspace-code-app/x" "/root/.claude/projects/[folder]/x"
+folder_case "a transcript folder of Windows" "projects/C--work-zentria-billing/x" "projects/[folder]/x"
+folder_case "a scratch folder" "/private/tmp/claude-501/-Users-dev-code-zentria-labs/x" "/private/tmp/claude-501/[folder]/x"
+folder_case "a transcript folder in a listing" "-Users-dev-code-zentria-billing
+-home-dev-code-zentria-billing" "[folder]
+[folder]"
+folder_case "a folder with an ordinary name, and a flag" "cd projects/notes --home-dir x" "cd projects/notes --home-dir x"
 sweep
-APP="$(standin app)"; CAFE="$(standin Café)"; UNDER="$(standin zentria_shop)"
-is "a name with an underscore is masked in a transcript folder" "$(d s-under '.said[1].text')" "$UNDER: projects/-~-code-$UNDER/x"
-is "a name with a dot is masked in a scratch folder" "$(d s-dot '.said[1].text')" "/private/tmp/claude-501/-~-code-$(standin zentria.labs)/x"
-is "a common word is masked in a transcript folder only" "$(d s-app '.said[1].text')" "projects/-~-code-$APP/x and projects/-~-code-$APP-worktrees-$(standin "#$N")/x, the app stays"
-is "a transcript folder outside a home folder" "$(d s-root '.said[1].text')" "/root/.claude/projects/-workspace-code-$APP/x"
-is "a name with an accent is masked in a transcript folder" "$(d s-marks '.said[1].text')" "projects/-~-code-$CAFE/x and projects/-~-code-$CAFE/x"
-is "a ticket key with an underscore is masked in a transcript folder" "$(d s-key '.said[1].text')" "projects/-~-code-$(standin acme-shop)-worktrees-$(standin "MY_APP-"12)/x"
+i=0
+while [ "$i" -lt "${#FOLDER_CASES[@]}" ]; do
+  is "${FOLDER_CASES[$i]}" "$(d s-slugs ".said[$((i / 2 + 1))].text")" "${FOLDER_CASES[$((i+1))]}"
+  i=$((i+2))
+done
 
 dir given; CWD=/Users/dev/code/acme-shop
 sess s-flags; slash dev-pipeline:run "--detach $N"
-typed "/dev-pipeline:run --build-model opus $N"
-typed "then /dev-pipeline:run --build-model opus --model-basis \"touches 3 files\" --max-rounds 3 --detach $N."
-typed "/dev-pipeline:run --model-basis a small change $N"
-typed "/dev-pipeline:run --resume #$N on 5 files"
-sess s-flagkey; slash dev-pipeline:run 9; typed "start /dev-pipeline:run --build-model opus-5 shop-""88"; typed "shop-""88 on opus-5"
+typed "then /dev-pipeline:run --build-model opus --model-basis \"touches $N\" --max-rounds $N --detach $N."
+typed "/dev-pipeline:review PR $N, #$N and $N-$N or $N/$N on v20.1.0 with 2.5
+issue $N stays"
+sess s-word; slash intake-toolkit:intake "issue $N"
+sess s-wordkey; slash dev-pipeline:run 9; typed "then /dev-pipeline:review the ticket shop-""88 for $ONE"; typed "shop-""88 is next"
 sweep
 NUM="$(standin "#$N")"; KEY="$(standin "$K")"
 is "a number after a flag is masked" "$(d s-flags '"\(.firstPrompt) / \(.said[0].text)"')" "/dev-pipeline:run --detach $NUM / /dev-pipeline:run --detach $NUM"
-is "a number after a flag with a value is masked" "$(d s-flags '.said[1].text')" "/dev-pipeline:run --build-model opus $NUM"
-is "a number after several flags is masked, and their values stay" "$(d s-flags '.said[2].text')" "then /dev-pipeline:run --build-model opus --model-basis \"touches 3 files\" --max-rounds 3 --detach $NUM."
-is "a number after a reason without quotes is masked" "$(d s-flags '.said[3].text')" "/dev-pipeline:run --model-basis a small change $NUM"
-is "a number later in the sentence stays" "$(d s-flags '.said[4].text')" "/dev-pipeline:run --resume #$NUM on 5 files"
-is "a key after a flag with a value is masked, and the value is no key" "$(d s-flagkey '"\(.said[1].text) / \(.said[2].text)"')" "start /dev-pipeline:run --build-model opus-5 $KEY / $KEY on opus-5"
+is "a number in the value of a flag is masked too" "$(d s-flags '.said[1].text')" "then /dev-pipeline:run --build-model opus --model-basis \"touches $NUM\" --max-rounds $NUM --detach $NUM."
+is "each number is masked up to the end of the line, and a version is none" "$(d s-flags '.said[2].text')" "/dev-pipeline:review PR $NUM, #$NUM and $NUM-$NUM or $NUM/$NUM on v20.1.0 with 2.5
+issue $N stays"
+is "a number after a word is masked" "$(d s-word '"\(.firstPrompt) / \(.said[0].text)"')" "/intake-toolkit:intake issue $NUM / /intake-toolkit:intake issue $NUM"
+is "a key later in the sentence is masked" "$(d s-wordkey '"\(.said[1].text) / \(.said[2].text)"')" "then /dev-pipeline:review the ticket $KEY for $ONE / $KEY is next"
 
 dir moves
 CWD=/Users/dev/code; sess s-moves; slash dev-pipeline:run
