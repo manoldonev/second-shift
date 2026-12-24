@@ -357,6 +357,17 @@ fixture_v6 hl6; printf 'build-pr-cite-head-file\nreview-approve\n' > "$FAKE_CLAU
 expect approved "(hl6) a contract row citing a file only the head carries"
 [ ! -e "$d/main/docs/head-only.md" ] && grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
   && ok "(hl6) the head-only cited file resolves, and the run goes on to its review" || bad "(hl6) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
+# (hl7) a claude-design branch whose committed record predates the saved-screen lines: its heads lint clean, since no
+# build can save a screen. The same record as a receipt from disk is refused before the claim
+HL_OLD_FRAMES=$'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | detail | ok |\n'
+HL_CD_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"claude-design\",\"liveRender\":{\"command\":\"$PX\",\"smokeCommand\":\"true\"}}}"
+FIXTURE_CONFIG="$HL_CD_CONFIG" fixture hl7 "- true" "$HL_OLD_FRAMES"; commit_record
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(hl7) a committed claude-design record with a bare frame name"
+grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
+  && ok "(hl7) its head lints clean and the run goes on to its review" || bad "(hl7) $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
+FIXTURE_CONFIG="$HL_CD_CONFIG" fixture hl7b "- true" "$HL_OLD_FRAMES"; run_case "$d"
+expect env-receipt-invalid "(hl7b) the same record as a receipt from disk"
 # (hl3) a resume of a committed record resolves the lint before the claim: with none to resolve, or one that knows
 # fewer versions than the committed record, it ends env-receipt-lint-unavailable with nothing spawned. The receipt on
 # disk is gone, so the version can only come from the committed record

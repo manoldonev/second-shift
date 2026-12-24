@@ -344,7 +344,7 @@ of the section is a saved-file line, one per file. Its path starts with `project
 The files are in `.claude/pipeline-state/<issue>-design/` of the main checkout, on the machine that ran
 intake. The lint applies these rules on every receipt version, so an older receipt with a bare frame
 name is refused: run intake again. Under `figma`, the lint refuses a source line and a saved-file
-line.
+line. A record that a branch already carries is not held to these rules at its later heads.
 
 With neither rows nor a disarm on a provider repo, the scheduler refuses the run (`env-design-undeclared`). The
 lint reads the same config the scheduler does (`SECOND_SHIFT_CONFIG`, else

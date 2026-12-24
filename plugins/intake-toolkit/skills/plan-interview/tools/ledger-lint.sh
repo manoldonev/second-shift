@@ -90,7 +90,8 @@
 #   `Design source: <claude.ai artifact link> version <version>` line and one
 #   `` - `project/<path>` sha256 <64 hex digits> `` line per saved file. It has no other bullet, and
 #   each frame cell is a listed `project/<Name>.dc.html`. Under `figma` both lines are refused.
-#   With no provider neither rule applies.
+#   With no provider neither rule applies, nor on the committed record of a pushed head, which the
+#   scheduler marks by setting LEDGER_LINT_REPO_ROOT.
 #
 # RECEIPT VERSIONS. A receipt names its version once, on a `Receipt: v<N>` line before
 # its first `##` heading; a receipt with no such line is v1. A section is mandated only on a
@@ -972,10 +973,13 @@ if (( RECEIPT == 1 )); then
     if [[ -n "$rs_frame" ]]; then FRAME_CELLS+=("$rs_id|$rs_frame"); else violate "$rs_id row has an empty frame cell"; fi
     [[ -n "$(trim "${cells[5]}")" ]] || violate "$rs_id row has an empty must-show cell — the record's only per-row assertion; name a data-test id or a copy string taken from the frame"
   done < <(grep -E '^\|[[:space:]]*RS-[0-9]+[[:space:]]*\|' <<< "$DESIGN_SEC" || true)
-  case "$PROVIDER" in
-    claude-design) (( FRAME_ROW_COUNT == 0 )) || check_saved_design ;;
-    figma) check_no_saved_design ;;
-  esac
+  # A committed record can predate these lines, and no unattended build can save a screen to add them.
+  if [[ -z "${LEDGER_LINT_REPO_ROOT:-}" ]]; then
+    case "$PROVIDER" in
+      claude-design) (( FRAME_ROW_COUNT == 0 )) || check_saved_design ;;
+      figma) check_no_saved_design ;;
+    esac
+  fi
   if [[ -n "$PROVIDER" ]] && (( FRAME_ROW_COUNT == 0 && DISARMED == 0 )); then
     violate "config sets design.provider '$PROVIDER', so the receipt needs a Design frames section carrying at least one '| RS-n | route | state | frame | must-show |' row, or the disarm 'Design: none — <reason>'"
   fi

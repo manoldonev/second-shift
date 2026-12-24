@@ -966,6 +966,11 @@ cd_ok "(ll-cd5) figma: another bullet" config-design "$FIG_ROW" '- the project/ 
 # (ll-cd6) with no provider neither rule applies
 cd_ok "(ll-cd6) no provider: a source line and a malformed bullet" config-no-design "$CD_SOURCE" "$FIG_ROW" "- \`project/canvas.json\` sha256 none"
 
+# (ll-cd7) LEDGER_LINT_REPO_ROOT marks the committed record of a pushed head, which may predate both rules
+LEDGER_LINT_REPO_ROOT="$TMP" cd_ok "(ll-cd7) claude-design: a committed record with a bare frame name and prose bullets" config-claude-design "${CD_ROW/project\/ImportsEmpty.dc.html/detail}" '- the empty state is the first board'
+LEDGER_LINT_REPO_ROOT="$TMP" cd_ok "(ll-cd7) figma: a committed record with a source line" config-design 'Design source: https://www.figma.com/design/AbC123/Imports' "$FIG_ROW"
+LEDGER_LINT_REPO_ROOT="$TMP" cd_bad "(ll-cd7) claude-design: a committed record still owes its frame cell" 'RS-1 row has an empty frame cell' config-claude-design "${CD_ROW/project\/ImportsEmpty.dc.html/}"
+
 echo "[ledger-lint-selftest] receipt mode: ## Fan-out"
 
 # What the intake fan-out achieved over plain intake, per ticket. Each case breaks one rule
