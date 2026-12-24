@@ -1,0 +1,17 @@
+# Task plan: one rule for the code-review bench, and rows that name only a resolved model
+
+## 1. Unresolved model in the bench
+
+- [ ] 1.1 Drive the real bench with a fake CLI that reports no model usage: the family gate refuses, the row says unresolved under the override, and the judge verdict is not cached (plugins/review-toolkit/evals/code-review-bench-eval/bench-arms-selftest.sh) [AC-3]
+- [ ] 1.2 Record unresolved without model usage, and refuse in the family gate when one side has no resolved id (plugins/review-toolkit/evals/code-review-bench-eval/bench.py)
+
+## 2. Model-identity guard
+
+- [ ] 2.1 Add the cases of an alias before a backtick, in the assignment form and in the flag form (scripts/check-eval-model-identity-selftest.sh) [AC-4]
+- [ ] 2.2 Let a backtick end an alias in both forms (scripts/check-eval-model-identity.sh)
+- [ ] 2.3 Name the reviewer for a decision row in words, and state what the row and the gate do with an unresolved model (plugins/review-toolkit/evals/code-review-bench-eval/README.md)
+
+## 3. The rule in the documents
+
+- [ ] 3.1 Let the lead of the rule name only the model default change (docs/releasing.md)
+- [ ] 3.2 Point to that rule, and drop the sentences that ask a PR to run the bench (docs/testing.md, plugins/review-toolkit/evals/code-review-bench-eval/README.md)
