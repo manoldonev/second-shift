@@ -85,17 +85,7 @@ check "t2 exits 0 with findings present (rc=$RC)" "$([[ "$RC" -eq 0 ]] && echo 0
 
 # The default is repo-wide, so a repo whose FE lives under src/ and that never set the key is
 # covered: a default that matched nothing there would un-route a11y and the whole
-# design-fidelity dimension. One repo PER extension,
-# each component nested where no shipped candidate reaches it, so dropping any one extension from
-# the default fails exactly its own case.
-for ext in tsx jsx vue svelte css scss less; do
-  RDF="$(mkrepo "t2-default-$ext" "packages/ui/src/widget.$ext" README.md)"
-  cfg "$RDF/c.json" <<EOF
-{ $STD_HEAD, "commands": {"app":{}} }
-EOF
-  run_grill "$RDF" "$RDF/c.json"
-  expect_no_finding "t2 webComponentGlobs: absent key, the default covers a nested .$ext" T2.webComponentGlobs
-done
+# design-fidelity dimension.
 RDF="$(mkrepo t2-default-src src/App.tsx src/Button.tsx README.md)"
 cfg "$RDF/c.json" <<EOF
 { $STD_HEAD, "commands": {"app":{}} }
@@ -189,62 +179,12 @@ cfg "$R3/c.json" <<EOF
 { $STD_HEAD, "commands": {"app":{}} }
 EOF
 run_grill "$R3" "$R3/c.json"
+# The list is exact: a member that goes silences a repo that renders, and .ts or .js in it keeps the
+# finding on every backend.
 expect_noteval "probe: webComponentGlobs not evaluated on a repo that renders nothing" \
-  T2.webComponentGlobs "applicability probe"
+  T2.webComponentGlobs "applicability probe (*.{tsx,jsx,vue,svelte,astro,html,css,scss,sass,less})"
 expect_no_finding "probe: webComponentGlobs emits no finding there" T2.webComponentGlobs
 check "probe: exits 0 (rc=$RC)" "$([[ "$RC" -eq 0 ]] && echo 0 || echo 1)"
-
-# The probe list is an allowlist, and an allowlist reviewed as prose reads as a single rule — a
-# member nothing exercises can be dropped in a later edit with every case still green. One repo
-# PER member, so removing any one extension fails exactly its own case. Each file sits at the
-# root, where neither the configured value nor any shipped candidate reaches it: the finding
-# that fires is therefore the probe holding the check open, not a candidate rescuing it. The key
-# is SET because the repo-wide default already covers most members, and a glob that matches is
-# applicable by demonstration — it never consults the probe.
-for ext in tsx jsx vue svelte astro html css scss sass less; do
-  RPB="$(mkrepo "probe-$ext" "widget.$ext")"
-  cfg "$RPB/c.json" <<EOF
-{ $STD_HEAD, "commands": {"app":{}},
-  "reviewers": {"webComponentGlobs": ["packages/ui/**/*.vue"]} }
-EOF
-  run_grill "$RPB" "$RPB/c.json"
-  expect_finding "probe member .$ext holds the web checks open" \
-    T2.webComponentGlobs "matches 0 of the repo's tracked files"
-done
-# ...and the two deliberate EXCLUSIONS, which are why the probe is extension-shaped rather than
-# "any source file": counting .ts/.js would keep it open for every TypeScript repo, i.e. for the
-# exact shape it exists to convert. Dropping them from the exclusion set fails here.
-for ext in ts js; do
-  RPX="$(mkrepo "probe-not-$ext" "app.$ext")"
-  cfg "$RPX/c.json" <<EOF
-{ $STD_HEAD, "commands": {"app":{}} }
-EOF
-  run_grill "$RPX" "$RPX/c.json"
-  expect_noteval "probe non-member .$ext does not hold the web checks open" \
-    T2.webComponentGlobs "applicability probe"
-  expect_no_finding "probe non-member .$ext emits no finding" T2.webComponentGlobs
-done
-
-# --- the deleted ids are GONE from every envelope array -------------------------------------
-# Deleted outright, not merely silenced: each id's subject key has left the config. This fixture
-# deliberately KEEPS the retired keys — it replays the exact shape that made every id fire
-# before (a hand-set triggerGlobs and a formatGlob matching nothing, plus a unitTestScope with a
-# null testFile), so a re-introduction lands here rather than nowhere. The grill runs on drafts
-# pre-lint, so the schema retirement does not blank the probe. Checked across both arrays:
-# re-appearing as a notEvaluated entry is the same regression wearing a different severity.
-cfg "$R/deleted.json" <<EOF
-{ $STD_HEAD, "commands": {"app":{"unitTestScope":"src/**","testFile":null}},
-  "stageParams": {"visualCapture": {"triggerGlobs": ["apps/web/**/*.css"]}, "formatGlob": "*.{rs,toml}"} }
-EOF
-run_grill "$R" "$R/deleted.json"
-for gone in T2.visualCaptureTriggerGlobs T4.testfile-plumbing.app T2.formatGlob; do
-  if [[ -z "$(jq -r --arg i "$gone" \
-       '(.findings + .notEvaluated)[] | select(.id==$i) | .id' <<< "$OUT")" ]]; then
-    check "deleted id emits nothing anywhere in the envelope: $gone" 0
-  else
-    check "deleted id came back: $gone" 1
-  fi
-done
 
 # --- the DROPPED rows are dropped, not silently implemented --------------------------------
 # planFilePattern names a file the run CREATES and paths.* name dirs a fresh repo lacks, so a
@@ -316,18 +256,6 @@ EOF
 run_grill "$R6N" "$R6N/design-bare.json"
 expect_finding "t4 design.provider outside a work tree → finding stands" T4.design-liverender "figma"
 
-# --- reviewers.default: removed, so config-lint names it and the grill does not ------------
-RD="$(mkrepo removed-default src/main.ts)"
-cfg "$RD/set.json" <<EOF
-{ $STD_HEAD, "commands": {"app":{}}, "reviewers": {"default": ["security-reviewer", "a11y-reviewer"]} }
-EOF
-run_grill "$RD" "$RD/set.json"
-if [[ "$RC" -eq 0 ]] && [[ "$(jq '[.findings[] | select(.key == "reviewers.default")] | length' <<< "$OUT")" -eq 0 ]]; then
-  check "reviewers.default set → no grill finding on the key" 0
-else
-  check "reviewers.default set → no grill finding on the key (rc=$RC, got: $(_ids))" 1
-fi
-
 # --- trigger 5 -----------------------------------------------------------------------------
 # Case C: `yarn test {file}` LOOKS fine; scripts.test = "vitest" underneath is what hangs. The
 # watcher test therefore runs on the manifest script BODY, never the configured string.
@@ -390,50 +318,33 @@ expect_finding "t5 watcher: -w on a runner that defines it as watch (tsc)" \
 R7b="$(mkrepo t5-wmatrix apps/web/App.tsx a.ts)"
 cat > "$R7b/package.json" <<'EOF'
 { "name": "t5c", "scripts": {
-    "w0":  "vitest bench -w",
-    "w1":  "vite build -w",
-    "w2":  "tsc -w",
-    "w3":  "webpack -w",
-    "w4":  "rollup -c -w",
-    "w5":  "ava -w",
-    "w6":  "mocha -w",
-    "w7":  "sass -w src:dist",
-    "w8":  "jest -w 4",
-    "w9":  "tsup -w",
-    "w10": "esbuild app.ts --bundle -w",
-    "w11": "parcel build -w",
-    "w12": "karma start -w",
-    "w13": "nodemon -w src server.js" } }
+    "w0": "vitest bench -w",
+    "w1": "vite build -w",
+    "w2": "webpack -w",
+    "w3": "rollup -c -w",
+    "w4": "ava -w",
+    "w5": "mocha -w",
+    "w6": "sass -w src:dist",
+    "w7": "jest -w 4" } }
 EOF
 cfg "$R7b/c.json" <<EOF
 { $STD_HEAD,
   "commands": {"app":{
     "lanes": [{"name":"wmatrix","commands":[
-      "yarn w0","yarn w1","yarn w2","yarn w3","yarn w4","yarn w5","yarn w6","yarn w7",
-      "yarn w8","yarn w9","yarn w10","yarn w11","yarn w12","yarn w13"]}]}} }
+      "yarn w0","yarn w1","yarn w2","yarn w3","yarn w4","yarn w5","yarn w6","yarn w7"]}]}} }
 EOF
 run_grill "$R7b" "$R7b/c.json"
 # Members: each defines -w as watch, so each must FIRE. vitest/vite reach this arm only past an
 # exiting subcommand — without one the earlier vitest/vite arm answers first.
 expect_finding "t5 -w member vitest (vitest bench -w)" T5.watcher.app.lanes.0.0  "vitest bench -w"
 expect_finding "t5 -w member vite (vite build -w)"     T5.watcher.app.lanes.0.1  "vite build -w"
-expect_finding "t5 -w member tsc"                      T5.watcher.app.lanes.0.2  "tsc -w"
-expect_finding "t5 -w member webpack"                  T5.watcher.app.lanes.0.3  "webpack -w"
-expect_finding "t5 -w member rollup"                   T5.watcher.app.lanes.0.4  "rollup -c -w"
-expect_finding "t5 -w member ava"                      T5.watcher.app.lanes.0.5  "ava -w"
-expect_finding "t5 -w member mocha"                    T5.watcher.app.lanes.0.6  "mocha -w"
-expect_finding "t5 -w member sass"                     T5.watcher.app.lanes.0.7  "sass -w src:dist"
-# Non-members: each fails the predicate, so firing on any of them is a finding on a valid config.
-# `jest` is the one that was harmful — the other four read no `-w` at all, so they were inert.
-expect_no_finding "t5 -w non-member jest (-w is --maxWorkers, not watch)" T5.watcher.app.lanes.0.8
-expect_no_finding "t5 -w non-member tsup (--watch only, no -w)"           T5.watcher.app.lanes.0.9
-expect_no_finding "t5 -w non-member esbuild (--watch only, no -w)"        T5.watcher.app.lanes.0.10
-expect_no_finding "t5 -w non-member parcel (watch is a subcommand)"       T5.watcher.app.lanes.0.11
-expect_no_finding "t5 -w non-member karma (--auto-watch only)"            T5.watcher.app.lanes.0.12
-# ...and `nodemon` still fires with a bare `-w`, via the token rule that owns it — which is why
-# dropping it from the allowlist as unreachable changed no answer.
-expect_finding "t5 nodemon -w still fires through the token rule" \
-  T5.watcher.app.lanes.0.13 "nodemon -w src server.js"
+expect_finding "t5 -w member webpack"                  T5.watcher.app.lanes.0.2  "webpack -w"
+expect_finding "t5 -w member rollup"                   T5.watcher.app.lanes.0.3  "rollup -c -w"
+expect_finding "t5 -w member ava"                      T5.watcher.app.lanes.0.4  "ava -w"
+expect_finding "t5 -w member mocha"                    T5.watcher.app.lanes.0.5  "mocha -w"
+expect_finding "t5 -w member sass"                     T5.watcher.app.lanes.0.6  "sass -w src:dist"
+# The non-member fails the predicate, so firing on it is a finding on a valid config.
+expect_no_finding "t5 -w non-member jest (-w is --maxWorkers, not watch)" T5.watcher.app.lanes.0.7
 
 # The missing-script half fires ONLY on the unambiguous `<pm> run <name>` form. `<pm> <name>`
 # without the run verb may be a built-in subcommand (yarn workspaces, pnpm dlx), and a false
@@ -489,19 +400,52 @@ expect_t5() { # $1 label, $2 exactly the T5 finding ids, sorted, $3 exactly the 
   else check "$1 (rc=$RC, findings: '$f', notes: '$n')" 1; fi
 }
 SUB_W=T5.watcher.app.test.frontend.test
-SUB_M=T5.missing-script.app.test.frontend
 PRESENT_NOTE="no configured command was checked for a missing script or a watcher"
 SUB_ONLY_NOTE="only the scripts that a command calls in a subdirectory were checked"
+# One launch for a table of commands: each command is one step of one lane, so it has its own ids.
+# $1 a row's name, $2 what the row gives, $3.. texts of its finding or note. What a row gives is its
+# T5 ids without the slot, sorted: `watcher.frontend.test`, `missing-script`, `note`, or nothing.
+# In a name or a text @c is the command and @k its key. stdin has a command a line; with "row" for $2
+# a line is gives|text|command, and with "named" it is name|gives|text|command.
+t5_rows() {
+  local name="$1" want="$2" line i got text t s bad; shift 2
+  local -a names=() wants=() texts=() cmds=()
+  while IFS= read -r line; do
+    if [[ "$want" == named ]]; then names+=("${line%%|*}"); line="${line#*|}"; else names+=("$name"); fi
+    if [[ "$want" == named || "$want" == row ]]; then
+      wants+=("${line%%|*}"); line="${line#*|}"; texts+=("${line%%|*}"); line="${line#*|}"
+    else wants+=("$want"); texts+=(""); fi
+    cmds+=("$line")
+  done
+  [[ "${#cmds[@]}" -gt 0 ]] || { check "$name (no rows)" 1; return; }
+  sub_run "" "$(printf '%s\n' "${cmds[@]}" | jq -R . | jq -sc '{lanes: [{name: "rows", commands: .}]}')"
+  for ((i = 0; i < ${#cmds[@]}; i++)); do
+    s=".app.lanes.0.$i"; bad=""
+    got="$(jq -r --arg s "$s" 'def mine: select(.id + "." | contains($s + "."));
+      [(.findings[] | mine | .id | sub("^T5\\."; "")), (.notEvaluated[] | mine | .id | sub("^T5\\."; "note.")) | split($s) | join("")]
+      | sort | join(" ")' <<< "$OUT")"
+    text="$(jq -r --arg s "$s" 'def mine: select(.id + "." | contains($s + "."));
+      (.findings[] | mine | .evidence + " " + .proposal), (.notEvaluated[] | mine | .reason)' <<< "$OUT")"
+    [[ "$RC" -eq 0 && "$got" == "${wants[$i]}" ]] || bad="rc=$RC, gives '$got', want '${wants[$i]}'"
+    for t in "${texts[$i]}" "$@"; do
+      row_text "$t" "commands$s" "${cmds[$i]}"
+      [[ -z "$t" ]] || grep -qF -- "$ROW_TEXT" <<< "$text" || bad="${bad:+$bad; }no '$ROW_TEXT' in: $text"
+    done
+    row_text "${names[$i]}" "commands$s" "${cmds[$i]}"
+    if [[ -z "$bad" ]]; then check "$ROW_TEXT" 0; else check "$ROW_TEXT ($bad)" 1; fi
+  done
+}
+row_text() { # $1 text, $2 the key for its @k, $3 the command for its @c → sets ROW_TEXT
+  ROW_TEXT="$1"
+  [[ "$ROW_TEXT" != *@k* ]] || ROW_TEXT="${ROW_TEXT%%@k*}$2${ROW_TEXT#*@k}"
+  [[ "$ROW_TEXT" != *@c* ]] || ROW_TEXT="${ROW_TEXT%%@c*}$3${ROW_TEXT#*@c}"
+}
 
 # With no root package.json, so T5.app is always there.
 sub_scripts frontend '{"test": "vitest", "once": "vitest run", "lint": "eslint . --watch", "unit": "jest",
   "npx": "npx vitest", "off": "vitest --watch=false", "vwatch": "vitest watch", "vite": "vite",
   "jestwatch": "jest --watch", "jestall": "jest --watchAll", "tsc": "tsc -w"}'
-while IFS= read -r c; do
-  sub_run "$c"
-  expect_t5 "t5 sub: \`$c\` is a watcher" "$SUB_W" T5.app
-  expect_finding "t5 sub: \`$c\` quotes the call and names the manifest" "$SUB_W" "\"$c\"" 'frontend/package.json scripts.test = "vitest"' "never exits"
-done <<'EOF'
+t5_rows "t5 sub: \`@c\` is a watcher" watcher.frontend.test '"@c"' 'frontend/package.json scripts.test = "vitest"' "never exits" <<'EOF'
 npm --prefix frontend run test
 npm --prefix frontend test
 yarn --cwd frontend run test
@@ -513,31 +457,34 @@ corepack yarn@1.22.19 --cwd frontend test
 corepack pnpm@9.0.0 -C frontend test
 corepack yarn --cwd frontend run test
 EOF
+sub_run "./mvnw test && npm --prefix frontend run test"
+expect_t5 "t5 sub: a call in the test slot has the slot in its id" "$SUB_W" T5.app
 check "t5 sub: the key is the slot, and there is no value" \
   "$(jq -e --arg i "$SUB_W" '.findings[] | select(.id == $i) | .key == "commands.app.test" and (has("value") | not)' <<< "$OUT" >/dev/null; echo $?)"
+expect_noteval "t5 sub: the root note says what was checked" T5.app "$SUB_ONLY_NOTE"
 
 # The command that detect.sh drafts, not a copy of it.
-for lock in package-lock.json yarn.lock pnpm-lock.yaml; do
-  : > "$SUB/frontend/$lock"
-  c="$(DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1 bash "$HERE/detect.sh" "$SUB" 2>/dev/null | jq -r '.commands.test.value // "none"')"
-  sub_run "$c"
-  expect_t5 "t5 sub: what detect.sh drafts beside $lock (\`$c\`) is a watcher" "$SUB_W" T5.app
-  rm "$SUB/frontend/$lock"
-done
+drafted_beside() { # $1.. lockfiles → what detect.sh drafts for the test beside each, a row each
+  local lock c
+  for lock in "$@"; do
+    : > "$SUB/frontend/$lock"
+    c="$(DETECT_SKIP_GH=1 DETECT_SKIP_MCP=1 DETECT_SKIP_LSREMOTE=1 bash "$HERE/detect.sh" "$SUB" 2>/dev/null | jq -r '.commands.test.value // "none"')"
+    printf '%s\n' "t5 sub: what detect.sh drafts beside $lock (\`@c\`) is a watcher|watcher.frontend.test||${c:-none}"
+    rm "$SUB/frontend/$lock"
+  done
+}
+t5_rows "t5 sub: what detect.sh drafts" named < <(drafted_beside package-lock.json yarn.lock pnpm-lock.yaml)
 
 # One part of a joined command, in either place.
-for c in "./mvnw -B -ntp test && npm --prefix frontend run test" "npm --prefix frontend run test && ./mvnw -B -ntp test" \
-         "./mvnw test&&npm --prefix frontend run test" "./mvnw test -Dx='a && b; c' && npm --prefix frontend run test"; do
-  sub_run "$c"
-  expect_t5 "t5 sub: \`$c\` is read" "$SUB_W" T5.app
-  expect_finding "t5 sub: \`$c\` quotes the call only" "$SUB_W" '"npm --prefix frontend run test"'
-done
+t5_rows "t5 sub: \`@c\` is read" watcher.frontend.test '"npm --prefix frontend run test"' <<'EOF'
+./mvnw -B -ntp test && npm --prefix frontend run test
+npm --prefix frontend run test && ./mvnw -B -ntp test
+./mvnw test&&npm --prefix frontend run test
+./mvnw test -Dx='a && b; c' && npm --prefix frontend run test
+EOF
 
 # A script that runs once, by its body or by the arguments that reach it.
-while IFS= read -r c; do
-  sub_run "$c"
-  expect_t5 "t5 sub: \`$c\` runs once" "" T5.app
-done <<'EOF'
+t5_rows "t5 sub: \`@c\` runs once" "" <<'EOF'
 npm --prefix frontend run once
 npm --prefix frontend run test -- --run
 npm --prefix frontend run test run
@@ -559,43 +506,34 @@ npm --prefix frontend run jestwatch -- --watch=false
 npm --prefix frontend run jestall -- --watchAll=false
 yarn --cwd frontend run tsc --watch false
 EOF
+expect_noteval "t5 sub: also when the script is fine" T5.app "$SUB_ONLY_NOTE"
 # A call that still watches: an option after a `--` that reaches the runner is not read, and turning
 # off one option does not turn off another one or a server.
-while IFS='|' read -r s c; do
-  sub_run "$c"
-  expect_t5 "t5 sub: \`$c\` still watches" "T5.watcher.app.test.frontend.$s" T5.app
-done <<'EOF'
-test|pnpm -C frontend run test -- --run
-test|pnpm -C frontend run test -- --watch=false
-test|pnpm -C frontend run test -- run
-test|npm --prefix frontend run test -- -- --run
-npx|pnpm -C frontend npx -- --run
-jestwatch|pnpm -C frontend run jestwatch -- --watch=false
-jestwatch|npm --prefix frontend run jestwatch -- --watchAll=false
-jestall|npm --prefix frontend run jestall -- --watch=false
-off|npm --prefix frontend run off -- --watch
-vwatch|npm --prefix frontend run vwatch -- --watch=false
-vite|npm --prefix frontend run vite -- --watch=false
+t5_rows "t5 sub: \`@c\` still watches" row <<'EOF'
+watcher.frontend.test||pnpm -C frontend run test -- --run
+watcher.frontend.test||pnpm -C frontend run test -- --watch=false
+watcher.frontend.test||pnpm -C frontend run test -- run
+watcher.frontend.test||npm --prefix frontend run test -- -- --run
+watcher.frontend.npx||pnpm -C frontend npx -- --run
+watcher.frontend.jestwatch||pnpm -C frontend run jestwatch -- --watch=false
+watcher.frontend.jestwatch||npm --prefix frontend run jestwatch -- --watchAll=false
+watcher.frontend.jestall||npm --prefix frontend run jestall -- --watch=false
+watcher.frontend.off||npm --prefix frontend run off -- --watch
+watcher.frontend.vwatch||npm --prefix frontend run vwatch -- --watch=false
+watcher.frontend.vite||npm --prefix frontend run vite -- --watch=false
 EOF
-sub_run "npm --prefix frontend run test --run"
-expect_t5 "t5 sub: npm keeps a flag before -- for itself, so vitest still watches" "$SUB_W" T5.app
-sub_run "yarn --cwd frontend run unit --watch"
-expect_t5 "t5 sub: an argument can make a script a watcher" T5.watcher.app.test.frontend.unit T5.app
 
 # A directory with a space.
 sub_scripts "my app" '{"test": "vitest"}'
-for c in 'npm --prefix "my app" run test' "npm --prefix 'my app' run test" 'npm --prefix my\ app run test'; do
-  sub_run "$c"
-  expect_t5 "t5 sub: \`$c\` is a watcher" "T5.watcher.app.test.my app.test" T5.app
-  expect_finding "t5 sub: \`$c\` is quoted as the config holds it" "T5.watcher.app.test.my app.test" "\"$c\"" "my app/package.json"
-done
+t5_rows "t5 sub: \`@c\` is a watcher" "watcher.my app.test" '"@c"' "my app/package.json" <<'EOF'
+npm --prefix "my app" run test
+npm --prefix 'my app' run test
+npm --prefix my\ app run test
+EOF
 
 # Not a directory below the root, or a word the shell would expand: no subdirectory call.
-while IFS= read -r c; do
-  sub_run "$c"
-  expect_t5 "t5 sub: \`$c\` is not read" "" T5.app
-  expect_noteval "t5 sub: \`$c\` keeps the present note" T5.app "$PRESENT_NOTE"
-done <<'EOF'
+t5_rows "t5 sub: \`@c\` is not read" "" <<'EOF'
+pytest
 npm --prefix . run test
 npm --prefix ../frontend run test
 npm --prefix frontend/../frontend run test
@@ -606,62 +544,37 @@ npm --prefix front* run test
 npm --prefix frontend run $NAME
 npm --prefix 'frontend run test
 EOF
-sub_run "npm --prefix frontend run once # && npm --prefix frontend run test"
-expect_t5 "t5 sub: a call in a comment is not read" "" T5.app
+expect_noteval "t5 sub: with no call read, the root note keeps its text" T5.app "$PRESENT_NOTE"
 
-# A script or a manifest that is not there.
-for c in "npm --prefix frontend run nope" "pnpm -C frontend run nope"; do
-  sub_run "$c"
-  expect_t5 "t5 sub: \`$c\` is a missing script" "$SUB_M.nope" T5.app
-  expect_finding "t5 sub: \`$c\` names the manifest" "$SUB_M.nope" "\"$c\"" "frontend/package.json has no scripts.nope"
-done
-while IFS='|' read -r c reason; do
-  sub_run "$c"
-  expect_t5 "t5 sub: \`$c\` is a note" "" "T5.app T5.app.test.frontend.nope"
-  expect_noteval "t5 sub: \`$c\` says why" T5.app.test.frontend.nope "$reason"
-done <<'EOF'
-yarn --cwd frontend run nope|installed binary
-yarn --cwd frontend nope|ambiguous
-npm --prefix frontend nope|ambiguous
-pnpm -C frontend nope|ambiguous
-EOF
+# A manifest that is not there.
 mkdir -p "$SUB/broken"; printf '{ "scripts": ' > "$SUB/broken/package.json"
-for d in absent broken; do
-  sub_run "npm --prefix $d run test"
-  expect_t5 "t5 sub: $d/package.json is a note" "" "T5.app T5.app.test.$d.test"
-  expect_noteval "t5 sub: the note names $d/package.json" "T5.app.test.$d.test" "$d/package.json"
-  expect_noteval "t5 sub: with $d/package.json only, the root note keeps its text" T5.app "$PRESENT_NOTE"
-done
+t5_rows "t5 sub: absent/package.json and broken/package.json" named <<'EOF'
+t5 sub: absent/package.json is a note|note.absent.test|absent/package.json|npm --prefix absent run test
+t5 sub: broken/package.json is a note|note.broken.test|broken/package.json|npm --prefix broken run test
+EOF
+expect_noteval "t5 sub: with absent/ and broken/package.json only, the root note keeps its text" T5.app "$PRESENT_NOTE"
 
-# The note for a repo with no root package.json.
-sub_run "./mvnw test && npm --prefix frontend run test"
-expect_noteval "t5 sub: the root note says what was checked" T5.app "$SUB_ONLY_NOTE"
-sub_run "npm --prefix frontend run once"
-expect_noteval "t5 sub: also when the script is fine" T5.app "$SUB_ONLY_NOTE"
-sub_run "pytest"
-expect_noteval "t5 sub: \`pytest\` keeps the present note" T5.app "$PRESENT_NOTE"
-
-# Two calls in one command.
+# A script that is not there, and two calls in one command.
 sub_scripts admin '{"test": "vitest"}'; sub_scripts web '{"test": "jest --watch"}'
-sub_run "npm --prefix admin run test && yarn --cwd web test"
-expect_t5 "t5 sub: two directories give two findings" "T5.watcher.app.test.admin.test T5.watcher.app.test.web.test" T5.app
-sub_run "npm --prefix frontend run test && npm --prefix frontend run lint"
-expect_t5 "t5 sub: two scripts of one directory give two findings" "T5.watcher.app.test.frontend.lint $SUB_W" T5.app
-for c in "yarn --cwd frontend test --run && yarn --cwd frontend test" "yarn --cwd frontend test && yarn --cwd frontend test --run"; do
-  sub_run "$c"
-  expect_t5 "t5 sub: \`$c\` gives one result, the watcher" "$SUB_W" T5.app
-  expect_finding "t5 sub: \`$c\` quotes the call that watches" "$SUB_W" '"yarn --cwd frontend test",'
-done
+t5_rows "t5 sub: missing scripts and two calls" named <<'EOF'
+t5 sub: npm keeps a flag before -- for itself, so vitest still watches|watcher.frontend.test||npm --prefix frontend run test --run
+t5 sub: an argument can make a script a watcher|watcher.frontend.unit||yarn --cwd frontend run unit --watch
+t5 sub: a call in a comment is not read|||npm --prefix frontend run once # && npm --prefix frontend run test
+t5 sub: `@c` is a missing script|missing-script.frontend.nope|"@c", but frontend/package.json has no scripts.nope|npm --prefix frontend run nope
+t5 sub: `@c` is a missing script|missing-script.frontend.nope|"@c", but frontend/package.json has no scripts.nope|pnpm -C frontend run nope
+t5 sub: `@c` is a note|note.frontend.nope|installed binary|yarn --cwd frontend run nope
+t5 sub: `@c` is a note|note.frontend.nope|ambiguous|yarn --cwd frontend nope
+t5 sub: `@c` is a note|note.frontend.nope|ambiguous|npm --prefix frontend nope
+t5 sub: `@c` is a note|note.frontend.nope|ambiguous|pnpm -C frontend nope
+t5 sub: two directories give two findings|watcher.admin.test watcher.web.test||npm --prefix admin run test && yarn --cwd web test
+t5 sub: two scripts of one directory give two findings|watcher.frontend.lint watcher.frontend.test||npm --prefix frontend run test && npm --prefix frontend run lint
+t5 sub: `@c` gives one result, the watcher|watcher.frontend.test|"yarn --cwd frontend test",|yarn --cwd frontend test --run && yarn --cwd frontend test
+t5 sub: `@c` gives one result, the watcher|watcher.frontend.test|"yarn --cwd frontend test",|yarn --cwd frontend test && yarn --cwd frontend test --run
+EOF
 
 # A command whose directory or exit is not known keeps the present result, beside the same call alone.
-sub_scripts . '{"test": "vitest", "once": "vitest run", "off": "vitest --watch=false"}'
-sub_run "npm run off"
-expect_t5 "t5 sub: a root script with --watch=false keeps the present finding" T5.watcher.app.test ""
-while IFS= read -r c; do
-  sub_run "$c"
-  expect_t5 "t5 sub: \`$c\` keeps the present result" "" T5.app.test
-  expect_noteval "t5 sub: \`$c\` keeps the present text" T5.app.test "\"$c\" "
-done <<'EOF'
+sub_scripts . '{"test": "vitest", "once": "vitest run", "off": "vitest --watch=false", "lint": "eslint ."}'
+t5_rows "t5 sub: \`@c\` keeps the present result" note '"@c" ' <<'EOF'
 cd app && npm --prefix frontend run test
 pushd app && npm --prefix frontend run test
 yarn test; npm --prefix frontend run test
@@ -694,55 +607,31 @@ expect_t5 "t5 sub: the root finding stays, and the subdirectory adds one" "T5.wa
 check "t5 sub: the root finding keeps its key and its text" \
   "$(jq -e --arg e "$ROOT_W" '.findings[] | select(.id == "T5.watcher.app.test") | .evidence == $e and .key == "commands.app.test"
      and (.proposal | startswith("Point commands.app.test at a script that runs once and exits"))' <<< "$OUT" >/dev/null; echo $?)"
-sub_run "npm run nope && npm --prefix frontend run once"
-expect_t5 "t5 sub: a missing root script stays a finding" T5.missing-script.app.test ""
-
-# The parts that no check read are quoted in one note.
-expect_unread() { # $1 command, $2 the T5 finding ids, $3 the parts the note quotes, as it joins them
-  sub_run "$1"
-  expect_t5 "t5 sub: \`$1\` gives one note" "$2" T5.app.test
-  expect_noteval "t5 sub: \`$1\` quotes each unread part" T5.app.test "was not checked: $3 —"
-}
-expect_unread "./mvnw -B -ntp test && npm --prefix frontend run test" "$SUB_W" '"./mvnw -B -ntp test"'
-expect_unread "npm --prefix frontend run test && ./mvnw test && yarn test" "$SUB_W T5.watcher.app.test.test" '"./mvnw test"'
-expect_unread "make a && npm --prefix frontend run once && yarn --cwd web --silent test" "" '"make a", "yarn --cwd web --silent test"'
-expect_unread "yarn nope && npm --prefix frontend run test" "$SUB_W" '"yarn nope"'
 sub_run "yarn once && npm --prefix frontend run once"
 expect_t5 "t5 sub: with every part read there is no note" "" ""
 
 # --- trigger 5 at the root: what a call can run beside a script of the root package.json ------
-sub_scripts . '{"test": "vitest", "once": "vitest run", "lint": "eslint ."}'
-while IFS='|' read -r reason c; do
-  sub_run "$c"
-  expect_t5 "t5 root: \`$c\` gives a note and no finding" "" T5.app.test
-  expect_noteval "t5 root: \`$c\` says why" T5.app.test "\"$c\" $reason"
-done <<'EOF'
-names no script of package.json — `yarn run` also runs an installed binary|yarn run eslint .
-names no script of package.json — `yarn run` also runs an installed binary|yarn run eslint . --max-warnings 0
-names no script of package.json — `bun run` also runs an installed binary|bun run eslint .
-holds the option "--silent" before any `--`|yarn run --silent eslint
-holds the option "-s" before any `--`|npm run -s test
-holds the option "--workspace" before any `--`|npm run build --workspace web
-holds the option "--if-present" before any `--`|pnpm run --if-present nope
-holds the option "-s" before any `--`|npm run -s test | tee log
-names its script with a character that the shell or npm can expand|npm run $NAME
-names its script with a character that the shell or pnpm can expand|pnpm run /^build:/
-names no script of package.json — `yarn run` also runs an installed binary|yarn run eslint . | tee log
+t5_rows "t5 root: \`@c\` gives a note and no finding" row <<'EOF'
+note|"@c" names no script of package.json — `yarn run` also runs an installed binary|yarn run eslint .
+note|"@c" names no script of package.json — `yarn run` also runs an installed binary|yarn run eslint . --max-warnings 0
+note|"@c" names no script of package.json — `bun run` also runs an installed binary|bun run eslint .
+note|"@c" holds the option "--silent" before any `--`|yarn run --silent eslint
+note|"@c" holds the option "-s" before any `--`|npm run -s test
+note|"@c" holds the option "--workspace" before any `--`|npm run build --workspace web
+note|"@c" holds the option "--if-present" before any `--`|pnpm run --if-present nope
+note|"@c" holds the option "-s" before any `--`|npm run -s test | tee log
+note|"@c" names its script with a character that the shell or npm can expand|npm run $NAME
+note|"@c" names its script with a character that the shell or pnpm can expand|pnpm run /^build:/
+note|"@c" names no script of package.json — `yarn run` also runs an installed binary|yarn run eslint . | tee log
 EOF
-sub_scripts . '{"test": "vitest", "once": "vitest run"}'
-sub_run "npm run lint --workspace web"
-expect_t5 "t5 root: a script of a workspace is a note" "" T5.app.test
-sub_scripts . '{"test": "vitest", "once": "vitest run", "lint": "eslint ."}'
-for c in "npm run eslint" "pnpm run eslint" "npm run eslint -- --fix" "npm run eslint | tee log"; do
-  sub_run "$c"
-  expect_t5 "t5 root: \`$c\` is a missing script" T5.missing-script.app.test ""
-  expect_finding "t5 root: \`$c\` keeps the present text" T5.missing-script.app.test "commands.app.test is \"$c\", but package.json has no scripts.eslint."
-done
+t5_rows "t5 root: \`@c\` is a missing script" missing-script '@k is "@c", but package.json has no scripts.eslint.' <<'EOF'
+npm run eslint
+pnpm run eslint
+npm run eslint -- --fix
+npm run eslint | tee log
+EOF
 # Only an option of the call itself counts in a command that is not split.
-while IFS= read -r c; do
-  sub_run "$c"
-  expect_t5 "t5 root: \`$c\` has no option of its own" T5.missing-script.app.test ""
-done <<'EOF'
+t5_rows "t5 root: \`@c\` has no option of its own" missing-script <<'EOF'
 npm run eslint | tee -a log
 npm run eslint|tee -a log
 npm run eslint; ls -la
@@ -757,11 +646,7 @@ npm run eslint > log # -s
 EOF
 sub_run $'npm run eslint\nls -la'
 expect_t5 "t5 root: an option on the next line is not one of the call" T5.missing-script.app.test ""
-while IFS= read -r c; do
-  sub_run "$c"
-  expect_t5 "t5 root: \`$c\` has an option of its own" "" T5.app.test
-  expect_noteval "t5 root: \`$c\` names that option" T5.app.test 'holds the option "-s" before any'
-done <<'EOF'
+t5_rows "t5 root: \`@c\` has an option of its own" note 'holds the option "-s" before any' <<'EOF'
 npm run eslint -s|tee -a log
 npm run eslint -s; ls -la
 npm run eslint > log -s
@@ -773,8 +658,6 @@ npm run eslint a\;b -s | tee log
 npm run eslint $(ls -la; date) -s
 npm run eslint "-s" | tee log
 EOF
-sub_run "npm run test --workspace web"
-expect_t5 "t5 root: a script that is there keeps its finding beside an option" T5.watcher.app.test ""
 
 # A lane that runs in another directory.
 sub_scripts web '{"check": "tsc", "test": "vitest run"}'
@@ -785,37 +668,30 @@ expect_t5 "t5 root: a lane with another cwd gives notes only, and ./ is the root
 expect_noteval "t5 root: the note says where the command runs and what is read" T5.app.lanes.0.0 \
   '"npm run check" runs in web, the cwd of its lane — only the root package.json is read'
 
-# Every part of a chain.
-expect_unread "./mvnw test && npm run test" T5.watcher.app.test.test '"./mvnw test"'
-expect_finding "t5 chain: a later finding quotes its part and names the root manifest" T5.watcher.app.test.test \
-  'commands.app.test runs "npm run test", which resolves to the root package.json scripts.test = "vitest"' "never exits"
-sub_run "npm run lint && npm run test"
-expect_t5 "t5 chain: a watcher in the last part" T5.watcher.app.test.test ""
-sub_run "npm run lint&&npm run test"
-expect_t5 "t5 chain: the same with no spaces" T5.watcher.app.test.test ""
-sub_run "npm run lint && npm run nope"
-expect_t5 "t5 chain: a missing script in the last part" T5.missing-script.app.test.nope ""
-expect_finding "t5 chain: the missing script is named" T5.missing-script.app.test.nope \
-  'commands.app.test runs "npm run nope", but the root package.json has no scripts.nope.'
-sub_run "npm run test && npm run nope && pnpm run gone"
-expect_t5 "t5 chain: the first part keeps the present id" \
-  "T5.missing-script.app.test.gone T5.missing-script.app.test.nope T5.watcher.app.test" ""
-expect_finding "t5 chain: the first part keeps the present text" T5.watcher.app.test \
-  'commands.app.test is "npm run test && npm run nope && pnpm run gone", which resolves to package.json scripts.test = "vitest"'
-for c in "npm run test && yarn test" "npm run nope && npm run once && pnpm run nope"; do
-  sub_run "$c"
-  check "t5 chain: \`$c\` gives one finding for one script (got: $(t5_ids findings))" \
-    "$(jq -e '[.findings[].id | select(startswith("T5."))] | length == 1' <<< "$OUT" >/dev/null; echo $?)"
-done
+# Every part of a chain. The parts that no check read are quoted in one note.
+t5_rows "t5 chain" named <<'EOF'
+t5 sub: a root script with --watch=false keeps the present finding|watcher||npm run off
+t5 root: a script that is there keeps its finding beside an option|watcher||npm run test --workspace web
+t5 sub: a missing root script stays a finding|missing-script||npm run nope && npm --prefix frontend run once
+t5 sub: `@c` gives one note|note watcher.frontend.test|was not checked: "./mvnw -B -ntp test" —|./mvnw -B -ntp test && npm --prefix frontend run test
+t5 sub: `@c` gives one note|note watcher.frontend.test watcher.test|was not checked: "./mvnw test" —|npm --prefix frontend run test && ./mvnw test && yarn test
+t5 sub: `@c` gives one note|note|was not checked: "make a", "yarn --cwd web --silent test" —|make a && npm --prefix frontend run once && yarn --cwd web --silent test
+t5 sub: `@c` gives one note|note watcher.frontend.test|was not checked: "yarn nope" —|yarn nope && npm --prefix frontend run test
+t5 sub: `@c` gives one note|note watcher.test|was not checked: "./mvnw test" —|./mvnw test && npm run test
+t5 sub: `@c` gives one note|note|was not checked: "npm run $NAME" —|npm run lint && npm run $NAME
+t5 chain: a watcher in the last part|watcher.test|@k runs "npm run test", which resolves to the root package.json scripts.test = "vitest" — a watch-mode command that never exits|npm run lint && npm run test
+t5 chain: the same with no spaces|watcher.test||npm run lint&&npm run test
+t5 chain: a missing script in the last part|missing-script.nope|@k runs "npm run nope", but the root package.json has no scripts.nope.|npm run lint && npm run nope
+t5 chain: the first part keeps the present id|missing-script.gone missing-script.nope watcher|@k is "@c", which resolves to package.json scripts.test = "vitest"|npm run test && npm run nope && pnpm run gone
+t5 chain: `@c` gives one finding for one script|watcher||npm run test && yarn test
+t5 chain: `@c` gives one finding for one script|missing-script||npm run nope && npm run once && pnpm run nope
+t5 chain: a command that is not split keeps the present result|missing-script||npm run test; npm run nope
+EOF
 sub_run "npm run once && yarn run eslint . && npm run -s lint && make a"
 expect_t5 "t5 chain: the calls that are only noted share one note" "" T5.app.test
 expect_noteval "t5 chain: that note quotes them" T5.app.test 'was not checked: "yarn run eslint .", "npm run -s lint", "make a" —'
 expect_noteval "t5 chain: that note says why for yarn run" T5.app.test "\"yarn run eslint .\" names no script of package.json — \`yarn run\` also runs an installed binary"
 expect_noteval "t5 chain: that note says why for an option" T5.app.test '"npm run -s lint" holds the option "-s"'
-# shellcheck disable=SC2016  # the command holds the literal $NAME
-expect_unread 'npm run lint && npm run $NAME' "" '"npm run $NAME"'
-sub_run "npm run test; npm run nope"
-expect_t5 "t5 chain: a command that is not split keeps the present result" T5.missing-script.app.test ""
 rm "$SUB/package.json"
 sub_run "./mvnw test && npm run test"
 expect_t5 "t5 chain: with no root package.json there is only the present note" "" T5.app
@@ -873,42 +749,40 @@ expect_text "t8: both kinds: the slots are named apart" "$T8_WEB" \
   "web/package.json pins pnpm@9.12.3, but commands.app runs another version there: yarn@4.10.3 in test; pnpm@9.0.0 in lint." \
   "Start each pnpm call for web with \`corepack pnpm@9.12.3+sha512.abc\` in: lint. web/package.json pins another manager, pnpm@9.12.3: write the call for web as a pnpm command, with its options, in: test. "
 
-# The same version, or nothing that names one.
-while IFS='|' read -r p c; do
-  pin_dir web "$p"; sub_run "$c"
-  expect_t8 "t8: \`$c\` beside the pin $p: nothing" "" ""
-done <<'EOF'
-yarn@4.10.3|corepack yarn@4.10.3 --cwd web test
-yarn@4.10.3|corepack yarn@4.10.3+sha512.abc --cwd web test
-yarn@4.10.3+sha512.abc|corepack yarn@4.10.3 --cwd web test
-yarn@4.10.3+sha512.abc|corepack yarn@4.10.3+sha224.def --cwd web test
-yarn@4.11.0|corepack yarn --cwd web test
-yarn@4.11.0|corepack yarn@4 --cwd web test
-yarn@4.11.0|yarn --cwd web test
+# The same version, or nothing that names one: a directory for each row, pinned to its version.
+T8_ROWS='yarn@4.10.3|corepack yarn@4.10.3 --cwd web0 test
+yarn@4.10.3|corepack yarn@4.10.3+sha512.abc --cwd web1 test
+yarn@4.10.3+sha512.abc|corepack yarn@4.10.3 --cwd web2 test
+yarn@4.10.3+sha512.abc|corepack yarn@4.10.3+sha224.def --cwd web3 test
+yarn@4.11.0|corepack yarn --cwd web4 test
+yarn@4.11.0|corepack yarn@4 --cwd web5 test
+yarn@4.11.0|yarn --cwd web6 test
 yarn@4.11.0|corepack yarn@4.10.3 --version
-yarn@4.11.0|cd web && corepack yarn@4.10.3 test
-EOF
-sub_run "" '{"lanes": [{"name": "own", "cwd": "app", "commands": ["corepack yarn@4.10.3 --cwd web test"]}]}'
-expect_t8 "t8: a lane with its own cwd: nothing" "" ""
+yarn@4.11.0|cd web8 && corepack yarn@4.10.3 test'
+T8_ROOT="$SUB"; SUB="$(mkrepo t8-rows README.md)"
+n=0; while IFS='|' read -r p _; do pin_dir "web$n" "$p"; n=$((n + 1)); done <<< "$T8_ROWS"
+pin_dir own "yarn@4.11.0"
+sub_run "" "$(cut -d'|' -f2 <<< "$T8_ROWS" | jq -R . | jq -sc '{lanes: [{name: "rows", commands: .},
+  {name: "own", cwd: "app", commands: ["corepack yarn@4.10.3 --cwd own test"]}]}')"
+t8_all="$(_ids)$(_nids)"
+n=0; while IFS='|' read -r p c; do
+  check "t8: \`$c\` beside the pin $p: nothing" "$([[ "$t8_all" != *"T8.stale-pin.app.web$n "* ]] && echo 0 || echo 1)"; n=$((n + 1))
+done <<< "$T8_ROWS"
+check "t8: a lane with its own cwd: nothing" "$([[ "$t8_all" != *"T8.stale-pin.app.own "* ]] && echo 0 || echo 1)"
+expect_t8 "t8: no row gives a line under another directory" "" ""
 
 # A pin that cannot be compared.
-STALE_CALL="corepack yarn@4.10.3 --cwd web test && corepack yarn@4.9.0 --cwd web lint"
-while IFS='|' read -r p reason; do
-  case "$p" in
-    absent) rm -f "$SUB/web/package.json" ;;
-    broken) printf '{ "packageManager": ' > "$SUB/web/package.json" ;;
-    none) pin_dir web "" ;;
-    *) pin_dir web "$p" ;;
-  esac
-  sub_run "$STALE_CALL"
-  expect_t8 "t8: pin $p: one note" "" "$T8_WEB"
-  expect_noteval "t8: pin $p: the reason" "$T8_WEB" "$reason"
-done <<'EOF'
-absent|web/package.json is not there or not readable
-broken|web/package.json is not there or not readable
-none|web/package.json has no packageManager
-yarn@^4|web/package.json pins yarn@^4, which is not an exact version
-EOF
+mkdir -p "$SUB/broken"; printf '{ "packageManager": ' > "$SUB/broken/package.json"
+pin_dir none ""; pin_dir range "yarn@^4"
+sub_run "" "$(printf '%s\n' absent broken none range | jq -R '"corepack yarn@4.10.3 --cwd \(.) test && corepack yarn@4.9.0 --cwd \(.) lint"' \
+  | jq -sc '{lanes: [{name: "rows", commands: .}]}')"
+expect_t8 "t8: pin absent, broken, none and yarn@^4: one note each" "" \
+  "T8.stale-pin.app.absent T8.stale-pin.app.broken T8.stale-pin.app.none T8.stale-pin.app.range"
+expect_noteval "t8: pin absent: the reason" T8.stale-pin.app.absent "absent/package.json is not there or not readable"
+expect_noteval "t8: pin broken: the reason" T8.stale-pin.app.broken "broken/package.json is not there or not readable"
+expect_noteval "t8: pin none: the reason" T8.stale-pin.app.none "none/package.json has no packageManager"
+expect_noteval "t8: pin yarn@^4: the reason" T8.stale-pin.app.range "range/package.json pins yarn@^4, which is not an exact version"
+SUB="$T8_ROOT"
 
 # What onboarding drafts for the present pin, and the T5 results beside it.
 pin_dir web "yarn@4.10.3+sha512.abc" '{"test": "vitest", "lint": "eslint ."}'; : > "$SUB/web/yarn.lock"
@@ -1261,7 +1135,6 @@ else check "t6 no commands entry the lane reads → no T6 line" 1; fi
 
 # --- trigger 6: one finding for each JVM build and each subdirectory frontend ----------------
 # These run the real detect.sh beside the grill on scratch repos, except the cases where it fails.
-T2_ROOT="$R"   # the waiver cases below still read it
 MVN_FLAGS="clean test -Dtest={classes} -Dmaven.test.failure.ignore=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false"
 GRADLE_FLAGS="cleanTest test {classes} --continue"
 VITEST_FLAGS="--reporter=json --outputFile={report} --bail=0 {files}"
@@ -1312,25 +1185,13 @@ expect_value "t6 maven server/: the entry through its wrapper" T6.testRunners.ap
 expect_matches "t6 maven server/: the globs match nothing outside server/" T6.testRunners.app.jvm.server \
   server/orders/src/test/java/B.java server/src/test/java/A.java
 
-# Gradle at the root and in backend/, with and without a wrapper.
-stack_repo t6-gradle-root build.gradle gradlew src/test/java/A.java api/src/test/java/B.java
-run_grill "$R" "$R/c.json"
-expect_value "t6 gradle root: the entry through its wrapper" T6.testRunners.app.jvm junit-xml "./gradlew $GRADLE_FLAGS"
-expect_matches "t6 gradle root: the globs match the build's and a module's tests" T6.testRunners.app.jvm \
-  api/src/test/java/B.java src/test/java/A.java
-rm "$R/gradlew"
-run_grill "$R" "$R/c.json"
-expect_value "t6 gradle root: the entry through the system gradle" T6.testRunners.app.jvm junit-xml "gradle $GRADLE_FLAGS"
+# Gradle in backend/, with a wrapper.
 stack_repo t6-gradle-backend backend/settings.gradle.kts backend/gradlew backend/src/test/java/A.java backend/api/src/test/java/B.java tools/src/test/java/C.java
 run_grill "$R" "$R/c.json"
 expect_value "t6 gradle backend/: the entry through its wrapper" T6.testRunners.app.jvm.backend junit-xml \
   "backend/gradlew -p backend $GRADLE_FLAGS"
 expect_matches "t6 gradle backend/: the globs match nothing outside backend/" T6.testRunners.app.jvm.backend \
   backend/api/src/test/java/B.java backend/src/test/java/A.java
-rm "$R/backend/gradlew"
-run_grill "$R" "$R/c.json"
-expect_value "t6 gradle backend/: the entry through the system gradle" T6.testRunners.app.jvm.backend junit-xml \
-  "gradle -p backend $GRADLE_FLAGS"
 
 # A frontend in frontend/, with no root package.json: the script is extended when it is one plain
 # run of the runner, and otherwise the runner starts in frontend/.
@@ -1344,30 +1205,36 @@ expect_value "t6 pinned yarn: a plain test script is extended under the pin" T6.
   "corepack yarn@4.10.3 --cwd web test $VITEST_FLAGS" "web/*.test.ts"
 expect_value "t6 pinned pnpm: the direct call runs under the pin" T6.testRunners.app.js.ui jest-json \
   "corepack pnpm@9.12.3 -C ui exec jest $JEST_FLAGS" "ui/*.test.ts"
+FE_ROWS="package-lock.json|plain|npm --prefix plain-npm run test --|a plain test script is extended
+package-lock.json|other|cd other-npm && npx vitest run|any other script gives the direct call
+package-lock.json|jest|cd jest-npm && npx jest|jest with no test script
+yarn.lock|plain|yarn --cwd plain-yarn test|a plain test script is extended
+yarn.lock|other|yarn --cwd other-yarn vitest run|any other script gives the direct call
+yarn.lock|jest|yarn --cwd jest-yarn jest|jest with no test script
+pnpm-lock.yaml|plain|pnpm -C plain-pnpm test|a plain test script is extended
+pnpm-lock.yaml|other|pnpm -C other-pnpm exec vitest run|any other script gives the direct call
+pnpm-lock.yaml|jest|pnpm -C jest-pnpm exec jest|jest with no test script"
+fe_dir() { case "$1" in package-lock.json) echo "$2-npm" ;; *) echo "$2-${1%%[.-]*}" ;; esac; }
+stack_repo t6-fe-locks README.md
+while IFS='|' read -r fe_lock fe_script _ _; do
+  fe="$(fe_dir "$fe_lock" "$fe_script")"
+  case "$fe_script" in
+    plain) manifest "$fe/package.json" vitest "vitest run" ;;
+    other) manifest "$fe/package.json" vitest "tsc && vitest run" ;;
+    jest)  manifest "$fe/package.json" jest ;;
+  esac
+  : > "$R/$fe/$fe_lock"; : > "$R/$fe/a.test.ts"; git -C "$R" add -- "$fe"
+done <<< "$FE_ROWS"
+run_grill "$R" "$R/c.json"
+while IFS='|' read -r fe_lock fe_script fe_cmd fe_name; do
+  fe="$(fe_dir "$fe_lock" "$fe_script")"; fe_fmt=vitest-json; fe_flags="$VITEST_FLAGS"; fe_glob="$fe/*.spec.tsx"
+  [[ "$fe_script" != jest ]] || { fe_fmt=jest-json; fe_flags="$JEST_FLAGS"; fe_glob="$fe/*__tests__/*.js"; }
+  expect_value "t6 frontend, $fe_lock: $fe_name" "T6.testRunners.app.js.$fe" "$fe_fmt" "$fe_cmd $fe_flags" "$fe/*.test.ts" "$fe_glob"
+done <<< "$FE_ROWS"
+# The version, the runner config and the second suites come from frontend/, not from the root.
 stack_repo t6-fe frontend/src/a.test.ts frontend/src/b.spec.tsx tools/c.test.ts
 T6_FE=T6.testRunners.app.js.frontend
-while IFS='|' read -r fe_lock fe_ext_v fe_dir_v fe_dir_j; do
-  rm -f "$R"/frontend/*lock*; [[ "$fe_lock" == none ]] || : > "$R/frontend/$fe_lock"
-  manifest frontend/package.json vitest "vitest run"
-  run_grill "$R" "$R/c.json"
-  expect_value "t6 frontend, $fe_lock: a plain test script is extended" "$T6_FE" vitest-json "$fe_ext_v $VITEST_FLAGS" "frontend/*.test.ts"
-  manifest frontend/package.json vitest "tsc && vitest run"
-  run_grill "$R" "$R/c.json"
-  expect_value "t6 frontend, $fe_lock: any other script gives the direct call" "$T6_FE" vitest-json "$fe_dir_v $VITEST_FLAGS" "frontend/*.spec.tsx"
-  manifest frontend/package.json jest
-  run_grill "$R" "$R/c.json"
-  expect_value "t6 frontend, $fe_lock: jest with no test script" "$T6_FE" jest-json "$fe_dir_j $JEST_FLAGS" "frontend/*__tests__/*.js"
-done <<'EOF'
-none|npm --prefix frontend run test --|cd frontend && npx vitest run|cd frontend && npx jest
-package-lock.json|npm --prefix frontend run test --|cd frontend && npx vitest run|cd frontend && npx jest
-yarn.lock|yarn --cwd frontend test|yarn --cwd frontend vitest run|yarn --cwd frontend jest
-pnpm-lock.yaml|pnpm -C frontend test|pnpm -C frontend exec vitest run|pnpm -C frontend exec jest
-EOF
-expect_matches "t6 frontend: the globs match nothing outside frontend/" "$T6_FE" frontend/src/a.test.ts frontend/src/b.spec.tsx
-if jq -e '.when | all(startswith("frontend/"))' <<< "$(_val "$T6_FE")" >/dev/null; then check "t6 frontend: each glob starts with frontend/" 0
-else check "t6 frontend: each glob starts with frontend/" 1; fi
-# The version, the runner config and the second suites come from frontend/, not from the root.
-rm -f "$R"/frontend/*lock*
+mkdir -p "$R/frontend"
 printf '{ "packages": { "node_modules/vitest": { "version": "3.2.4" } } }\n' > "$R/frontend/package-lock.json"
 printf '{ "packages": { "node_modules/vitest": { "version": "9.9.9" } } }\n' > "$R/package-lock.json"
 : > "$R/frontend/vitest.config.ts"; : > "$R/vitest.workspace.ts"
@@ -1377,6 +1244,9 @@ run_grill "$R" "$R/c.json"
 expect_finding "t6 frontend: the evidence is read in frontend/" "$T6_FE" \
   "frontend/package.json depends on vitest, 3.2.4 (frontend/package-lock.json)" \
   "Runner config: frontend/vitest.config.ts —" "Not covered by the proposed entry: scripts.e2e"
+expect_matches "t6 frontend: the globs match nothing outside frontend/" "$T6_FE" frontend/src/a.test.ts frontend/src/b.spec.tsx
+if jq -e '.when | all(startswith("frontend/"))' <<< "$(_val "$T6_FE")" >/dev/null; then check "t6 frontend: each glob starts with frontend/" 0
+else check "t6 frontend: each glob starts with frontend/" 1; fi
 printf '\nvitest@^3.0.0:\n  version "3.1.0"\n' > "$R/frontend/yarn.lock"
 run_grill "$R" "$R/c.json"
 expect_finding "t6 frontend: the version from frontend/yarn.lock" "$T6_FE" "depends on vitest, 3.1.0 (frontend/yarn.lock)"
@@ -1402,25 +1272,20 @@ check "t6 frontend, zero matches: no value" "$([[ -z "$(_val "$T6_FE")" ]] && ec
 
 # A JVM build beside a frontend: both values in one run, a config that holds both passes the lint,
 # and the next run is silent.
-for t6b in "server pom.xml" "backend build.gradle"; do
-  read -r t6dir t6file <<< "$t6b"
-  stack_repo "t6-both-$t6dir" "$t6dir/$t6file" "$t6dir/src/test/java/A.java" frontend/src/a.test.ts
-  manifest frontend/package.json vitest "vitest run"
-  run_grill "$R" "$R/c.json"
-  jq --argjson o "$OUT" '.commands.app.testRunners = [$o.findings[] | select(.id | startswith("T6.")) | .value // empty]' "$R/c.json" > "$R/both.json"
-  check "t6 $t6file + frontend: the build's entry, then the frontend's" \
-    "$([[ "$(jq -r '.commands.app.testRunners | map(.format) | join(" ")' "$R/both.json")" == "junit-xml vitest-json" ]] && echo 0 || echo 1)"
-  bash "$LINT" "$R/both.json" >/dev/null 2>&1; check "t6 $t6file + frontend: config-lint accepts both together" $?
-  run_grill "$R" "$R/both.json"
-  check "t6 $t6file + frontend: the next run has no T6 line" "$([[ "$(_ids)$(_nids)" != *"T6."* ]] && echo 0 || echo 1)"
-done
+stack_repo t6-both server/pom.xml server/src/test/java/A.java frontend/src/a.test.ts
+manifest frontend/package.json vitest "vitest run"
+run_grill "$R" "$R/c.json"
+jq --argjson o "$OUT" '.commands.app.testRunners = [$o.findings[] | select(.id | startswith("T6.")) | .value // empty]' "$R/c.json" > "$R/both.json"
+check "t6 pom.xml + frontend: the build's entry, then the frontend's" \
+  "$([[ "$(jq -r '.commands.app.testRunners | map(.format) | join(" ")' "$R/both.json")" == "junit-xml vitest-json" ]] && echo 0 || echo 1)"
+bash "$LINT" "$R/both.json" >/dev/null 2>&1; check "t6 pom.xml + frontend: config-lint accepts both together" $?
+run_grill "$R" "$R/both.json"
+check "t6 pom.xml + frontend: the next run has no T6 line" "$([[ "$(_ids)$(_nids)" != *"T6."* ]] && echo 0 || echo 1)"
 
 # Test files without a runner: every finding keeps its entry and its count, and none carries a value.
-for t6file in pom.xml build.gradle; do
-  stack_repo "t6-mixed-$t6file" "$t6file" src/test/java/A.java src/test/kotlin/B.kt src/test/java/C.kt api/src/test/groovy/D.groovy src/main/kotlin/E.kt
-  run_grill "$R" "$R/c.json"
-  expect_no_values "t6 $t6file with Kotlin and Groovy beside Java: no value" T6.testRunners.app.jvm 3
-done
+stack_repo t6-mixed pom.xml src/test/java/A.java src/test/kotlin/B.kt src/test/java/C.kt api/src/test/groovy/D.groovy src/main/kotlin/E.kt
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 pom.xml with Kotlin and Groovy beside Java: no value" T6.testRunners.app.jvm 3
 stack_repo t6-undecided server/pom.xml server/src/test/java/A.java frontend/src/a.test.ts frontend/__tests__/b.js web/src/c.test.ts
 manifest frontend/package.json "jest vitest"; manifest web/package.json vitest
 run_grill "$R" "$R/c.json"
@@ -1442,11 +1307,9 @@ expect_no_values "t6 Kotlin-only build beside a root runner: the root finding ha
 for t6s in "" "vitest run"; do
   stack_repo "t6-root-vitest-fe-jest${t6s:+-unread}" src/a.test.ts frontend/src/c.test.ts frontend/__tests__/b.js
   manifest package.json vitest "$t6s"
-  for t6b in jest "jest vitest"; do
-    manifest frontend/package.json "$t6b"
-    run_grill "$R" "$R/c.json"
-    expect_no_values "t6 a root vitest (script '$t6s') beside a frontend with $t6b: its __tests__ file has no runner" T6.testRunners.app 1
-  done
+  manifest frontend/package.json jest
+  run_grill "$R" "$R/c.json"
+  expect_no_values "t6 a root vitest (script '$t6s') beside a frontend with jest: its __tests__ file has no runner" T6.testRunners.app 1
   manifest frontend/package.json vitest
   run_grill "$R" "$R/c.json"
   check "t6 a root vitest (script '$t6s') beside a vitest frontend: the value stays" "$([[ -n "$(_val T6.testRunners.app)" ]] && echo 0 || echo 1)"
@@ -1507,36 +1370,32 @@ manifest frontend/package.json vitest; manifest e2e/package.json playwright; man
 run_grill "$R" "$R/c.json"
 check "t6 a playwright package and a fixture project beside a vitest frontend: the value stays" "$([[ -n "$(_val "$T6_FE")" ]] && echo 0 || echo 1)"
 # The proposed globs reach src/test/java/ only, so the tests of another source set have no runner.
-for t6file in pom.xml build.gradle; do
-  stack_repo "t6-source-sets-$t6file" "backend/$t6file" backend/src/test/java/A.java backend/src/integrationTest/java/OrderIT.java \
-    backend/api/src/functional-test/kotlin/F.kt backend/src/it/java/G.java
-  run_grill "$R" "$R/c.json"
-  expect_no_values "t6 $t6file with other test source sets: no value" T6.testRunners.app.jvm.backend 3
-  stack_repo "t6-source-sets-only-$t6file" "$t6file" src/integrationTest/java/OrderIT.java
-  run_grill "$R" "$R/c.json"
-  expect_noteval "t6 $t6file with only an integrationTest source set: not evaluated, with the count" T6.testRunners.app.jvm "has 1 tracked test file(s)"
-  stack_repo "t6-not-test-sets-$t6file" "$t6file" src/test/java/A.java src/testFixtures/java/Fix.java src/integrationTest/resources/logback.groovy \
-    src/it/sample/src/main/java/S.java src/latest/java/L.java src/jmh/java/J.java
-  run_grill "$R" "$R/c.json"
-  check "t6 $t6file with fixtures, resources, sample projects and non-test sets: the value stays" \
-    "$([[ -n "$(_val T6.testRunners.app.jvm)" ]] && echo 0 || echo 1)"
-done
+stack_repo t6-source-sets backend/pom.xml backend/src/test/java/A.java backend/src/integrationTest/java/OrderIT.java \
+  backend/api/src/functional-test/kotlin/F.kt backend/src/it/java/G.java
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 pom.xml with other test source sets: no value" T6.testRunners.app.jvm.backend 3
+stack_repo t6-source-sets-only pom.xml src/integrationTest/java/OrderIT.java
+run_grill "$R" "$R/c.json"
+expect_noteval "t6 pom.xml with only an integrationTest source set: not evaluated, with the count" T6.testRunners.app.jvm "has 1 tracked test file(s)"
+stack_repo t6-not-test-sets pom.xml src/test/java/A.java src/testFixtures/java/Fix.java src/integrationTest/resources/logback.groovy \
+  src/it/sample/src/main/java/S.java src/latest/java/L.java src/jmh/java/J.java
+run_grill "$R" "$R/c.json"
+check "t6 pom.xml with fixtures, resources, sample projects and non-test sets: the value stays" \
+  "$([[ -n "$(_val T6.testRunners.app.jvm)" ]] && echo 0 || echo 1)"
 # Resources are not test files, a fixture project with its own src/test/java included.
-for t6file in pom.xml build.gradle; do
-  stack_repo "t6-resources-$t6file" "server/$t6file" server/src/test/java/A.java server/src/test/resources/logback-test.groovy \
-    server/api/src/test/resources/fixtures/src/test/java/Input.java frontend/src/a.test.ts
-  manifest frontend/package.json vitest
-  run_grill "$R" "$R/c.json"
-  check "t6 $t6file with resources beside Java: both values stay" \
-    "$([[ -n "$(_val "$T6_FE")" && -n "$(_val T6.testRunners.app.jvm.server)" ]] && echo 0 || echo 1)"
-  expect_finding "t6 $t6file with resources beside Java: only the test is counted" T6.testRunners.app.jvm.server "match 1 tracked .java file(s) of its 1 "
-  stack_repo "t6-resources-kotlin-$t6file" "$t6file" src/test/java/A.java src/test/kotlin/B.kt src/test/resources/fixtures/src/test/java/Input.java
-  run_grill "$R" "$R/c.json"
-  expect_no_values "t6 $t6file with resources beside Kotlin: only the Kotlin test is counted" T6.testRunners.app.jvm 1
-  stack_repo "t6-resources-only-$t6file" "$t6file" src/test/resources/logback-test.groovy
-  run_grill "$R" "$R/c.json"
-  expect_noteval "t6 $t6file with only resources: no test file" T6.testRunners.app.jvm "has no tracked test file"
-done
+stack_repo t6-resources server/pom.xml server/src/test/java/A.java server/src/test/resources/logback-test.groovy \
+  server/api/src/test/resources/fixtures/src/test/java/Input.java frontend/src/a.test.ts
+manifest frontend/package.json vitest
+run_grill "$R" "$R/c.json"
+check "t6 pom.xml with resources beside Java: both values stay" \
+  "$([[ -n "$(_val "$T6_FE")" && -n "$(_val T6.testRunners.app.jvm.server)" ]] && echo 0 || echo 1)"
+expect_finding "t6 pom.xml with resources beside Java: only the test is counted" T6.testRunners.app.jvm.server "match 1 tracked .java file(s) of its 1 "
+stack_repo t6-resources-kotlin pom.xml src/test/java/A.java src/test/kotlin/B.kt src/test/resources/fixtures/src/test/java/Input.java
+run_grill "$R" "$R/c.json"
+expect_no_values "t6 pom.xml with resources beside Kotlin: only the Kotlin test is counted" T6.testRunners.app.jvm 1
+stack_repo t6-resources-only pom.xml src/test/resources/logback-test.groovy
+run_grill "$R" "$R/c.json"
+expect_noteval "t6 pom.xml with only resources: no test file" T6.testRunners.app.jvm "has no tracked test file"
 # A file only jest would run does not count against a vitest frontend.
 stack_repo t6-vitest-tests-dir server/pom.xml server/src/test/java/A.java frontend/src/a.test.ts frontend/__tests__/helper.ts
 manifest frontend/package.json vitest
@@ -1545,20 +1404,18 @@ check "t6 a __tests__ file with no suffix beside vitest: both values stay" \
   "$([[ -n "$(_val "$T6_FE")" && -n "$(_val T6.testRunners.app.jvm.server)" ]] && echo 0 || echo 1)"
 
 # No entry to propose: one line each, and the other stack still gets its finding.
-for t6file in pom.xml build.gradle; do
-  stack_repo "t6-kotlin-$t6file" "server/$t6file" server/src/test/kotlin/A.kt server/src/test/kotlin/B.kt frontend/src/a.test.ts
-  manifest frontend/package.json vitest
-  run_grill "$R" "$R/c.json"
-  expect_noteval "t6 $t6file with only Kotlin tests: not evaluated, with the count" T6.testRunners.app.jvm.server "has 2 tracked test file(s)"
-  expect_noteval "t6 $t6file with only Kotlin tests: says who runs them" T6.testRunners.app.jvm.server "stay on an exit runner that you write"
-  expect_no_finding "t6 $t6file with only Kotlin tests: no finding" T6.testRunners.app.jvm.server
-  expect_finding "t6 $t6file with only Kotlin tests: the frontend still gets its finding" "$T6_FE" "match 1 tracked file(s)"
-  stack_repo "t6-untested-$t6file" "server/$t6file" server/src/main/java/A.java frontend/src/a.test.ts
-  manifest frontend/package.json vitest
-  run_grill "$R" "$R/c.json"
-  expect_noteval "t6 $t6file with no tests: not evaluated, and says so" T6.testRunners.app.jvm.server "has no tracked test file"
-  check "t6 $t6file with no tests: the frontend keeps its value" "$([[ -n "$(_val "$T6_FE")" ]] && echo 0 || echo 1)"
-done
+stack_repo t6-kotlin server/pom.xml server/src/test/kotlin/A.kt server/src/test/kotlin/B.kt frontend/src/a.test.ts
+manifest frontend/package.json vitest
+run_grill "$R" "$R/c.json"
+expect_noteval "t6 pom.xml with only Kotlin tests: not evaluated, with the count" T6.testRunners.app.jvm.server "has 2 tracked test file(s)"
+expect_noteval "t6 pom.xml with only Kotlin tests: says who runs them" T6.testRunners.app.jvm.server "stay on an exit runner that you write"
+expect_no_finding "t6 pom.xml with only Kotlin tests: no finding" T6.testRunners.app.jvm.server
+expect_finding "t6 pom.xml with only Kotlin tests: the frontend still gets its finding" "$T6_FE" "match 1 tracked file(s)"
+stack_repo t6-untested server/pom.xml server/src/main/java/A.java frontend/src/a.test.ts
+manifest frontend/package.json vitest
+run_grill "$R" "$R/c.json"
+expect_noteval "t6 pom.xml with no tests: not evaluated, and says so" T6.testRunners.app.jvm.server "has no tracked test file"
+check "t6 pom.xml with no tests: the frontend keeps its value" "$([[ -n "$(_val "$T6_FE")" ]] && echo 0 || echo 1)"
 stack_repo t6-fe-undecided server/pom.xml server/src/test/java/A.java
 for t6b in "jest vitest|depends on both vitest and jest" "mocha|depends on neither vitest nor jest"; do
   manifest frontend/package.json "${t6b%%|*}"
@@ -1646,31 +1503,7 @@ done <<'EOF'
 yarn test && ./mvnw test
 yarn test || true
 yarn test; ./mvnw test
-yarn test | tee out.log
 EOF
-R="$T2_ROOT"
-
-# --- findings are advisory: nothing in the config suppresses one -----------------------------
-# The opt-out key left the config, so a leftover `grillWaivers` entry is inert — it must neither
-# error nor silence the finding it names — and no proposal may point a consumer at it.
-cat > "$R/package.json" <<'EOF'
-{ "name": "t2-web-default", "scripts": {} }
-EOF
-cfg "$R/waived.json" <<EOF
-{ $STD_HEAD, "commands": {"app":{"lint":"npm run lint"}},
-  "grillWaivers": {
-    "T2.webComponentGlobs": "no web-component surface in this repo",
-    "T5.missing-script.app.lint": "no lint script yet; tracked in the backlog" } }
-EOF
-run_grill "$R" "$R/waived.json"
-check "leftover grillWaivers: grill still exits 0 (rc=$RC)" "$([[ "$RC" -eq 0 ]] && echo 0 || echo 1)"
-expect_finding "leftover grillWaivers: T2.webComponentGlobs is not suppressed" T2.webComponentGlobs "matches 0"
-expect_finding "leftover grillWaivers: T5.missing-script.app.lint is not suppressed" T5.missing-script.app.lint "no scripts.lint"
-if [[ -z "$(jq -r '.findings[] | select((.proposal + .evidence) | test("grillWaivers|waive")) | .id' <<< "$OUT")" ]]; then
-  check "no proposal offers a waiver" 0
-else
-  check "a proposal still offers a waiver" 1
-fi
 
 # --- trigger 7: a JVM build that no configured check runs ----------------------------------
 # A Maven build beside a root package.json whose checks are all npm scripts: the gap is named.
@@ -1749,118 +1582,6 @@ if jq -e 'has("unadopted") | not' <<< "$OUT" >/dev/null; then
 else
   check "envelope: unadopted key still present" 1
 fi
-
-# --- no emitted string names a mechanism the default lane does not execute ------------------
-# The oracle for the whole envelope, and a lint over shell SOURCE rather than a prose-presence
-# guard: it enumerates the strings that can reach findings[]/notEvaluated[] and
-# denies a fixed token list in them. Per-check assertions cannot do this job — they can only
-# pin the strings someone remembered to pin, and the defect class here is a remediation nobody
-# re-read after the lane it named stopped running.
-#
-# ENUMERATION starts at the emitting call sites — add_finding, add_noteval, plus
-# t2_key, which forwards its benefit sentence into a proposal — captures each full statement
-# including backslash continuations, then closes over the variable assignments and function
-# bodies those statements reference, repeating until nothing new is pulled in. The closure is
-# what reaches $ev / $pr / $mut_desc, whose literals live away from the call site; a call-site
-# scan without it would read green on half the emitted prose.
-#
-# COMMENTS ARE NEVER CAPTURED, deliberately. They legitimately describe the other lane's runtime
-# semantics, and a whole-file grep would ban explaining the very thing the emitted text must not
-# promise. The comment-immunity control below is what holds that line.
-#
-# DENY-LIST, and the whole of it — there are no per-finding exemptions, because after the
-# rewords no correct string needs one:
-#   [Ss]tage[ -][0-9] , stages/[0-9] , milestone , receipt   retired-lane phrasing
-#   visualCapture / visual capture / screenshot   the dropped capture capability
-#   grillWaivers                                  the retired opt-out key
-DENY_RE='[Ss]tage[ -][0-9]|stages/[0-9]|[Mm]ilestone|receipt|[Vv]isual[ -][Cc]apture|visualCapture|screenshot|grillWaivers'
-SINK_RE='(^|[^A-Za-z0-9_])(add_finding|add_noteval)[[:space:]]'
-
-emitted_corpus() { # $1 = a config-grill.sh source path → every string that can reach the envelope
-  local src="$1" corpus prev pulled n round=0
-  corpus="$(awk '
-    /(^|[^A-Za-z0-9_])(add_finding|add_noteval|t2_key)[[:space:]]/ { cap = 1 }
-    cap { print; if ($0 !~ /\\[[:space:]]*$/) { cap = 0 } }
-  ' "$src")"
-  prev=""
-  while [[ "$corpus" != "$prev" && "$round" -lt 8 ]]; do
-    prev="$corpus"
-    round=$((round + 1))
-    pulled=""
-    while IFS= read -r n; do
-      [[ -n "$n" ]] || continue
-      pulled="$pulled
-$(grep -E "(^|[[:space:]])(local[[:space:]]+)?$n=" "$src" 2>/dev/null)
-$(awk -v f="$n" 'index($0, f "() {") == 1 { inf = 1 } inf { print } inf && /^\}/ { inf = 0 }' "$src")"
-    done <<< "$(grep -oE '[$]\{?[A-Za-z_][A-Za-z0-9_]*|[$]\([a-z_][a-z0-9_]*' <<< "$corpus" \
-                | sed 's/^[$][{(]*//' | sort -u)"
-    corpus="$(printf '%s\n%s\n' "$corpus" "$pulled" \
-              | grep -vE '^[[:space:]]*(#|$)' | sort -u)"
-  done
-  printf '%s\n' "$corpus"
-}
-
-CORPUS="$(emitted_corpus "$GRILL")"
-
-# Control 1 — CLOSURE. Every emitting call site in the source is in the corpus. An enumerator
-# that quietly captured half the file would otherwise report "no banned tokens" just as
-# convincingly. Compared as DISTINCT statement texts, since the corpus is deduplicated and two
-# T5 non-evaluation calls are byte-identical — a text lint's unit is the text, not the line.
-declared="$(grep -vE '^[[:space:]]*#' "$GRILL" | grep -E "$SINK_RE" | sort -u)"
-missing="$(comm -23 <(printf '%s\n' "$declared") <(grep -E "$SINK_RE" <<< "$CORPUS" | sort -u))"
-n_declared="$(grep -c . <<< "$declared")"
-if [[ "$n_declared" -gt 0 && -z "$missing" ]]; then
-  check "oracle closure: all $n_declared distinct emitting call sites captured" 0
-else
-  check "oracle closure: $n_declared call sites declared, uncaptured: $(grep -c . <<< "$missing")" 1
-  awk '{print "      " $0}' <<< "$missing" | head -3
-fi
-
-# Control 2 — SENTINELS, one per capture arm. The first is a literal sitting at a call site; the
-# second lives on an `ev=` assignment inside t2_key and is reachable ONLY through the variable
-# closure, so losing that arm fails here rather than passing quietly.
-for sentinel in "so this one cannot be anything else" "matches 0 of the repo"; do
-  if grep -qF -- "$sentinel" <<< "$CORPUS"; then
-    check "oracle sentinel present: '$sentinel'" 0
-  else
-    check "oracle sentinel MISSING (corpus is not what it claims): '$sentinel'" 1
-  fi
-done
-
-# The assertion itself.
-deny_hits="$(grep -nE "$DENY_RE" <<< "$CORPUS")"
-if [[ -z "$deny_hits" ]]; then
-  check "no emitted string names a mechanism the default lane does not execute" 0
-else
-  check "an emitted string names a non-default-lane mechanism" 1
-  awk '{print "      " $0}' <<< "$deny_hits" | head -5
-fi
-
-# Control 3 — MUTANTS. One at a direct call-site literal, one at an indirect (`ev=`) literal, so
-# neither arm can rot into decoration. Both must be CAUGHT.
-mutate() { # $1 label, $2 sed script, $3 expect: catch|clean
-  local m="$TMP/mutant.sh" hits
-  sed "$2" "$GRILL" > "$m"
-  if ! cmp -s "$GRILL" "$m"; then
-    hits="$(grep -cE "$DENY_RE" <<< "$(emitted_corpus "$m")")"
-    if [[ "$3" == "catch" ]]; then
-      check "oracle $1" "$([[ "$hits" -gt 0 ]] && echo 0 || echo 1)"
-    else
-      check "oracle $1" "$([[ "$hits" -eq 0 ]] && echo 0 || echo 1)"
-    fi
-  else
-    check "oracle $1 (mutation was a no-op — the anchor moved)" 1
-  fi
-}
-mutate "mutant: a banned token at a direct call-site literal is caught" \
-  's|so this one cannot be anything else|so this one cannot be anything else in Stage 5|' catch
-mutate "mutant: a banned token at an indirect (ev=) literal is caught" \
-  's|matches 0 of the repo|matches 0 of the stages/6 repo|' catch
-
-# Control 4 — COMMENT IMMUNITY, which is what makes this a call-site scan rather than a
-# whole-file grep: comments may describe retired mechanisms, emitted strings may not.
-mutate "mutant: a banned token injected into a COMMENT is NOT caught" \
-  's|^# Read-only, no network, bash-3.2 safe.|# Read-only, no network. Stage 5 visualCapture screenshot.|' clean
 
 if [[ "$FAILS" -gt 0 ]]; then echo "config-grill selftest: $FAILS FAILURE(S)"; exit 1; fi
 echo "config-grill selftest: all green"

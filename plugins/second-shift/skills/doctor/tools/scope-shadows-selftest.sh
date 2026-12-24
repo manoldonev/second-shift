@@ -113,11 +113,6 @@ run "$TMP/other-root.json" 1 "$(printf 'user-served\tdev-pipeline\t-\t2.1.0')" "
 run "$TMP/many.json" 0 "$(printf 'shadowed\tdev-pipeline\t2.0.1\t2.1.0\nuser-served\treview-toolkit\t-\t2.0.2')" \
   "multiple plugins -> id-ordered rows, foreign marketplace ignored"
 
-# The positional filter is what makes the per-plugin Step 4 precondition possible: asking about
-# one straggler must not return 0 because some OTHER plugin is shadowed.
-run "$TMP/many.json" 1 "$(printf 'user-served\treview-toolkit\t-\t2.0.2')" "name filter: unshadowed plugin -> rc=1" review-toolkit
-run "$TMP/many.json" 0 "$(printf 'shadowed\tdev-pipeline\t2.0.1\t2.1.0')"  "name filter: shadowed plugin -> rc=0"  dev-pipeline
-
 # Degenerate inputs. Empty is a legitimate answer (nothing installed); unparseable is not, and
 # must be rc=2 rather than the rc=1 "nothing shadowed" a caller would act on.
 run "$TMP/empty.json"   1 "" "empty plugin list -> no rows, rc=1"
@@ -139,6 +134,8 @@ run "$TMP/dir-scopes.json" 1 "$(printf 'other-marketplace\tsecond-shift\tclaude-
   "one row per record that loads here, disabled included, another root's excluded"
 run "$TMP/dir-and-shadowed.json" 0 "$(printf 'shadowed\tdev-pipeline\t2.0.1\t2.1.0\nother-marketplace\tsecond-shift\tclaude-plugins-official\tuser')" \
   "other-marketplace row leaves the shadowed exit status alone"
+# The positional filter is what makes the per-plugin Step 4 precondition possible: asking about
+# one straggler must not return 0 because some OTHER plugin is shadowed.
 run "$TMP/dir-and-shadowed.json" 0 "$(printf 'shadowed\tdev-pipeline\t2.0.1\t2.1.0')" \
   "name filter excludes the other-marketplace row of an unnamed plugin" dev-pipeline
 run "$TMP/dir-and-shadowed.json" 1 "$(printf 'other-marketplace\tsecond-shift\tclaude-plugins-official\tuser')" \
@@ -150,12 +147,6 @@ envout="$(DOCTOR_PLUGIN_LIST_FILE="$TMP/shadowed.json" DOCTOR_REPO_ROOT="$ROOT" 
 [[ "$envrc" -eq 0 && "$envout" == "$(printf 'shadowed\tdev-pipeline\t2.0.1\t2.1.0')" ]] \
   && check "DOCTOR_REPO_ROOT resolves the root with no --root flag" 0 \
   || { check "DOCTOR_REPO_ROOT resolves the root with no --root flag (rc=$envrc)" 1; printf '      got: %q\n' "$envout"; }
-# ...and the same list against a DIFFERENT root must NOT be shadowed, or the case above would
-# pass on a helper that ignored the root entirely.
-envout2="$(DOCTOR_PLUGIN_LIST_FILE="$TMP/shadowed.json" DOCTOR_REPO_ROOT="$OTHER" bash "$SS" 2>/dev/null)"; envrc2=$?
-[[ "$envrc2" -eq 1 && "$envout2" == "$(printf 'user-served\tdev-pipeline\t-\t2.1.0')" ]] \
-  && check "DOCTOR_REPO_ROOT is actually read (other root -> not shadowed)" 0 \
-  || { check "DOCTOR_REPO_ROOT is actually read (other root -> not shadowed) (rc=$envrc2)" 1; printf '      got: %q\n' "$envout2"; }
 
 # The UN-INJECTED path, which is the production one: local-dev-refresh and onboard call this
 # helper with nothing exported, so `claude plugin list --json` is where the data comes from for

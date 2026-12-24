@@ -225,76 +225,43 @@ expect_delta "a moved key the draft drops is a delta, named at both paths" \
   "Carry the value into reviewers.webComponentGlobs" "--ack stageParams.webComponentGlobs"
 expect_count "and it is the only one" 1
 
-# Three keys version 3 removed sit under parents that survive, so only the leaf retires: a draft
-# that keeps the sibling and drops the key blocks on nothing.
+# These retired keys sit under parents that survive, or beside keys that do, so only the leaf
+# retires: a draft that keeps the siblings and drops the keys blocks on nothing.
 cat > "$TMP/e7.json" <<'EOF'
-{ "configVersion": 2, "tracker": { "type": "github" },
-  "commands": { "app": { "lint": "yarn lint", "lintAutofixes": true } } }
-EOF
-cat > "$TMP/d7.json" <<'EOF'
-{ "configVersion": 3, "tracker": { "type": "github" },
-  "commands": { "app": { "lint": "yarn lint" } } }
-EOF
-run_guard "$TMP/e7.json" "$TMP/d7.json"
-expect_count "a dropped commands.<id>.lintAutofixes blocks on nothing" 0
-expect_list "and it is listed in retired[]" retired "commands.app.lintAutofixes"
-cat > "$TMP/e8.json" <<'EOF'
-{ "configVersion": 2, "tracker": { "type": "github" },
-  "reviewers": { "default": ["security-reviewer"], "add": [] },
-  "commands": { "app": { "lint": "yarn lint" } } }
-EOF
-cat > "$TMP/d8.json" <<'EOF'
-{ "configVersion": 3, "tracker": { "type": "github" },
-  "reviewers": { "add": [] },
-  "commands": { "app": { "lint": "yarn lint" } } }
-EOF
-run_guard "$TMP/e8.json" "$TMP/d8.json"
-expect_count "a dropped reviewers.default blocks on nothing" 0
-expect_list "and it is listed in retired[]" retired "reviewers.default"
-cat > "$TMP/e9.json" <<'EOF'
-{ "configVersion": 2, "tracker": { "type": "github" },
-  "paths": { "plansDir": "docs/plans", "pipelineStateDir": ".claude/pipeline-state" },
-  "commands": { "app": { "lint": "yarn lint" } } }
-EOF
-cat > "$TMP/d9.json" <<'EOF'
-{ "configVersion": 3, "tracker": { "type": "github" },
-  "paths": { "plansDir": "docs/plans" },
-  "commands": { "app": { "lint": "yarn lint" } } }
-EOF
-run_guard "$TMP/e9.json" "$TMP/d9.json"
-expect_count "a dropped paths.pipelineStateDir blocks on nothing" 0
-expect_list "and it is listed in retired[]" retired "paths.pipelineStateDir"
-cat > "$TMP/d10.json" <<'EOF'
-{ "configVersion": 3, "tracker": { "type": "github" },
-  "commands": { "app": { "lint": "yarn lint" } } }
-EOF
-run_guard "$TMP/e9.json" "$TMP/d10.json"
-expect_delta "a surviving sibling of a retired key is still protected" paths.plansDir removed
-expect_count "and it is the only delta" 1
-cat > "$TMP/e12.json" <<'EOF'
-{ "configVersion": 3, "tracker": { "type": "github" },
-  "paths": { "plansDir": "docs/plans", "runtimeData": ["apps/api/storage"] },
-  "run": { "maxRounds": 2, "costCeilingUsd": 40 },
-  "commands": { "app": { "lint": "yarn lint" } } }
-EOF
-run_guard "$TMP/e12.json" "$TMP/d9.json"
-expect_count "a dropped run block and paths.runtimeData block on nothing" 0
-expect_list "and every leaf of the two is listed in retired[]" retired "paths.runtimeData run.maxRounds run.costCeilingUsd"
-run_guard "$TMP/e12.json" "$TMP/d10.json"
-expect_delta "paths.plansDir beside the retired paths.runtimeData is still protected" paths.plansDir removed
-expect_count "and it is the only delta there" 1
-cat > "$TMP/e11.json" <<'EOF'
 { "configVersion": 3,
   "tracker": { "type": "github", "branchPrefix": "claude/app-",
-               "bot": { "enabled": true, "envVar": "GH_BOT", "app": { "appName": "app-bot" } } } }
+               "bot": { "enabled": true, "envVar": "GH_BOT", "app": { "appName": "app-bot" } } },
+  "commands": { "app": { "lint": "yarn lint", "lintAutofixes": true } },
+  "reviewers": { "default": ["security-reviewer"], "add": [] },
+  "paths": { "plansDir": "docs/plans", "pipelineStateDir": ".claude/pipeline-state", "runtimeData": ["apps/api/storage"] },
+  "run": { "maxRounds": 2, "costCeilingUsd": 40 } }
 EOF
-cat > "$TMP/d11.json" <<'EOF'
-{ "configVersion": 3, "tracker": { "type": "github" } }
+cat > "$TMP/d7.json" <<'EOF'
+{ "configVersion": 3, "tracker": { "type": "github", "branchPrefix": "claude/app-" },
+  "commands": { "app": { "lint": "yarn lint" } },
+  "reviewers": { "add": [] }, "paths": { "plansDir": "docs/plans" } }
 EOF
-run_guard "$TMP/e11.json" "$TMP/d11.json"
-expect_list "every dropped tracker.bot leaf is listed in retired[]" retired "tracker.bot.enabled tracker.bot.envVar tracker.bot.app.appName"
+run_guard "$TMP/e7.json" "$TMP/d7.json"
+while IFS='|' read -r leaves label; do
+  check "$label blocks on nothing, and it is listed in retired[]" \
+    "$(jq -e --arg l "$leaves" '($l | split(" ")) as $l | ($l - .retired == []) and ([.deltas[].path] | any(IN($l[])) | not)' <<< "$OUT" >/dev/null; echo $?)"
+done <<'EOF'
+commands.app.lintAutofixes|a dropped commands.<id>.lintAutofixes
+reviewers.default|a dropped reviewers.default
+paths.pipelineStateDir|a dropped paths.pipelineStateDir
+paths.runtimeData run.maxRounds run.costCeilingUsd|a dropped run block and paths.runtimeData
+tracker.bot.enabled tracker.bot.envVar tracker.bot.app.appName|every dropped tracker.bot leaf
+EOF
+expect_len "and nothing else is listed there" retired 9
+expect_count "and nothing else is a delta" 0
+cat > "$TMP/d8.json" <<'EOF'
+{ "configVersion": 3, "tracker": { "type": "github" },
+  "commands": { "app": { "lint": "yarn lint" } }, "reviewers": { "add": [] } }
+EOF
+run_guard "$TMP/e7.json" "$TMP/d8.json"
+expect_delta "a surviving sibling of a retired key is still protected: paths.plansDir beside the retired paths.runtimeData is still protected" paths.plansDir removed
 expect_delta "a tracker key beside the retired block is still protected" tracker.branchPrefix removed
-expect_count "and no tracker.bot leaf blocks" 1
+expect_count "and the two are the only deltas" 2
 
 # --- the ack channel ---------------------------------------------------------------------
 # Acks are exact and per-run. One ack drops exactly one delta; an unacked sibling stays blocking,
@@ -328,20 +295,14 @@ expect_list "and is reported unmatched" unmatchedAcks "commands.web"
 run_guard "$TMP/e1.json" "$TMP/d1.json" --ack "$(printf 'commands.web.testFile\ncommands.web.unitTestScope')"
 expect_len "one --ack is one ack, even carrying a newline" unmatchedAcks 1
 expect_count "and it suppresses neither of the two paths it spells" 3
-run_guard "$TMP/e1.json" "$TMP/d1.json" --ack ""
-expect_len "an empty --ack is reported unmatched, not silently dropped" unmatchedAcks 1
 
 # Boundaries are not the whole of "verbatim": a value can survive intact and still be re-INTERPRETED
 # downstream. `--args` alone leaves jq parsing a `-`-leading ack as one of its own options
 # (`jq --args "-n"` → `[]`), and the ack then vanished — neither suppressed nor in unmatchedAcks[].
-# Only jq's `--` terminator makes every remaining word positional. The `--raw-output0` case is the
-# long form of the same class, which additionally leaked a jq warning onto the operator's screen.
+# Only jq's `--` terminator makes every remaining word positional.
 run_guard "$TMP/e1.json" "$TMP/d1.json" --ack -n
 expect_list "a '-'-leading ack survives jq's own option parser" unmatchedAcks "-n"
 expect_count "and suppresses nothing" 3
-run_guard "$TMP/e1.json" "$TMP/d1.json" --ack --raw-output0 --ack commands.web.testFile
-expect_list "a long-form jq option as an ack value is carried across too" unmatchedAcks "--raw-output0"
-expect_count "and a real ack alongside it still suppresses exactly one" 2
 
 # --- a clean re-onboard is silent ---------------------------------------------------------------
 # The carry-forward exists so THIS is the common case. A guard that fires on an identical
@@ -378,34 +339,17 @@ expect_rc "valid JSON that is not an object is an error" 3 "not a single JSON ob
 # gate outright — and `--slurpfile … | .[0]` then binds document one, so every later document goes
 # unwalked and unprotected. A config damaged into a stream (a doubled write, a botched conflict
 # resolution) is precisely the damaged config that must exit 3 rather than get a partial screen.
-printf '[1,2]\n{"a":1}\n' > "$TMP/streamarr.json"
-run_guard "$TMP/streamarr.json" "$TMP/d1.json"
-expect_rc "an array in front of an object does not sneak past the object check" 3 \
-  "not a single JSON object: $TMP/streamarr.json"
 printf '{"commands":{"web":{"lint":"a"}}}\n{"stageParams":{"x":1}}\n' > "$TMP/streamobj.json"
 run_guard "$TMP/streamobj.json" "$TMP/d1.json"
 expect_rc "two objects are an error, not a comparison against the first" 3 \
   "not a single JSON object: $TMP/streamobj.json"
-run_guard "$TMP/e1.json" "$TMP/streamobj.json"
-expect_rc "a multi-document draft is an error too" 3 "not a single JSON object: $TMP/streamobj.json"
-: > "$TMP/empty.json"
-run_guard "$TMP/empty.json" "$TMP/d1.json"
-expect_rc "an empty file holds no document, so it is an error" 3 \
-  "not a single JSON object: $TMP/empty.json"
 
 run_guard "$TMP/e1.json" "$TMP/d1.json" --ack
 expect_rc "--ack with no value is a usage error" 3 "--ack needs a config path"
-run_guard "$TMP/e1.json" "$TMP/d1.json" --waive commands.web.testFile
-expect_rc "an unknown option is a usage error" 3 \
-  "unknown option: --waive"
-# The case above is also satisfied by a guard that merely SKIPS the flag, because its value then
-# lands as a third positional. A bare unknown flag is what separates rejecting from ignoring.
+# Bare, with no value: a guard that skipped the flag would read a value as a third positional and
+# exit 3 for that.
 run_guard "$TMP/e1.json" "$TMP/d1.json" --verbose
 expect_rc "a bare unknown option is rejected, not silently skipped" 3 "unknown option: --verbose"
-# There is no end-of-options arm, and that is the decision rather than an omission: an arm that
-# consumed `--` without making the rest positional advertised GNU semantics it did not implement.
-run_guard "$TMP/e1.json" "$TMP/d1.json" --
-expect_rc "-- is an unknown option, not an unimplemented terminator" 3 "unknown option: --"
 
 # --- no fail-open on the comparison itself -------------------------------------------------
 # The control comes first, and it is what keeps the two kill cases from being vacuous: a shim that

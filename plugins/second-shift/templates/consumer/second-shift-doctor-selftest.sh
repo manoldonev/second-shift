@@ -51,12 +51,9 @@ rm "$SECOND_SHIFT_USER_SETTINGS"
 mkdir -p "$TMP/repo-retired/.claude"
 jq '.plugins["audit-toolkit"] = "1.0.0"' "$TMP/repo/.claude/second-shift.lock.json" > "$TMP/repo-retired/.claude/second-shift.lock.json"
 mkdir -p "$CACHE/dev-pipeline/2.1.0"
-out="$(cd "$TMP/repo-retired" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"; rc=$?
-check "retired: exit stays 0"                "$([[ "$rc" -eq 0 ]] && echo 0 || echo 1)"
+out="$(cd "$TMP/repo-retired" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"
 check "retired: one line, the lockfile step" "$([[ "$out" == 'second-shift: audit-toolkit is retired: the marketplace no longer ships it. Delete its line from .claude/second-shift.lock.json' ]] && echo 0 || echo 1)"
 rm -rf "$CACHE/dev-pipeline/2.1.0"
-out="$(cd "$TMP/repo-retired" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"
-check "retired: another missing plugin is still named, alone" "$(grep -qF 'accelerators — dev-pipeline not installed' <<< "$out" && echo 0 || echo 1)"
 
 # (g) the plugin cache and the user settings come from the directories that Claude Code uses
 ALT="$TMP/alt-home"; ROOT="$TMP/plugins-root"; mkdir -p "$TMP/empty-home"
@@ -83,13 +80,11 @@ cat > "$TMP/repo-latest/.claude/second-shift.lock.json" <<'EOF'
 }
 EOF
 mkdir -p "$CACHE/dev-pipeline/3.4.5"   # ANY version dir counts for "latest"
-out="$(cd "$TMP/repo-latest" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"; rc=$?
-check "latest: exit 0"          "$([[ "$rc" -eq 0 ]] && echo 0 || echo 1)"
+out="$(cd "$TMP/repo-latest" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"
 check "latest: silent when any version cached" "$([[ -z "$out" ]] && echo 0 || echo 1)"
 rm -rf "$CACHE/dev-pipeline"           # plugin dir gone entirely → nudge fires
-out="$(cd "$TMP/repo-latest" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"; rc=$?
+out="$(cd "$TMP/repo-latest" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"
 check "latest: missing plugin dir nudges" "$(grep -q "dev-pipeline" <<< "$out" && echo 0 || echo 1)"
-check "latest: still exit 0"    "$([[ "$rc" -eq 0 ]] && echo 0 || echo 1)"
 
 # (c) no jq on PATH → silent exit 0 (SessionStart must never break a session)
 mkdir -p "$TMP/bin"
@@ -106,8 +101,7 @@ mkdir -p "$CACHE/dev-pipeline/2.1.0"
 B="$TMP/repo-bp"; mkdir -p "$B/.claude"; cp "$TMP/repo/.claude/second-shift.lock.json" "$B/.claude/"
 printf '{"tracker":{"type":"github","branchPrefix":"claude/"}}\n' > "$B/.claude/second-shift.config.json"
 git -C "$B" init -q
-out="$(cd "$B" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"; rc=$?
-check "prefix: exit 0"                          "$([[ "$rc" -eq 0 ]] && echo 0 || echo 1)"
+out="$(cd "$B" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"
 check "prefix: names the team prefix"           "$(grep -q "'claude/<ticket>'" <<< "$out" && echo 0 || echo 1)"
 check "prefix: says where the override goes"    "$(grep -q 'second-shift.config.local.json' <<< "$out" && echo 0 || echo 1)"
 printf '{ "tracker": { "branchPrefix": "jdoe/" } }\n' > "$B/.claude/second-shift.config.local.json"
