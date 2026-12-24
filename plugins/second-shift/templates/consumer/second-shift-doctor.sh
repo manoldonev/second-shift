@@ -5,13 +5,15 @@
 # Wired as a SessionStart hook in .claude/settings.json — project hooks run even when
 # plugins aren't installed, which makes this the only channel that reaches someone
 # who skipped the trust prompt.
-CACHE="${SECOND_SHIFT_CACHE_DIR:-$HOME/.claude/plugins/cache/second-shift}"
+CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+# Despite its name, CLAUDE_CODE_PLUGIN_CACHE_DIR is the plugins root, not the cache/ under it.
+CACHE="${SECOND_SHIFT_CACHE_DIR:-${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$CLAUDE_HOME/plugins}/cache/second-shift}"
 LOCK="${1:-.claude/second-shift.lock.json}"
 command -v jq >/dev/null 2>&1 || exit 0
 [ -f "$LOCK" ] || exit 0
 missing=""
 # A plugin the repo, local or user settings turn off is an opt-out, not a missing install.
-USER_SETTINGS="${SECOND_SHIFT_USER_SETTINGS:-$HOME/.claude/settings.json}"
+USER_SETTINGS="${SECOND_SHIFT_USER_SETTINGS:-$CLAUDE_HOME/settings.json}"
 opted=" $(for f in "$(dirname "$LOCK")/settings.json" "$(dirname "$LOCK")/settings.local.json" "$USER_SETTINGS"; do
   [ -f "$f" ] && jq -r '(.enabledPlugins // {}) | to_entries[] | select(.value == false and (.key | endswith("@second-shift"))) | .key | sub("@second-shift$"; "")' "$f" 2>/dev/null
 done | tr '\n' ' ')"
