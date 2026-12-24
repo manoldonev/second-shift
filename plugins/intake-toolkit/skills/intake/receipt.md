@@ -213,8 +213,11 @@ The interview resolved 2 gaps."
   labeled (holes stay holes; a `PM-n` item is never one), or `ACs: none — <reason>` when the ticket
   has no AC block. Under it, one line per id: draft `AC-n: <the observable behavior its test must
   prove>` from the AC's own text. Each `AC-n` line keeps the meaning of the ticket's criterion with
-  that id, unless the operator chose a departure that a `D-n` row records. An AC no test can prove
-  (docs, config) is an exemption, and **every exemption is the operator's**: put it to them as a
+  that id, unless the operator chose a departure that a `D-n` row records. The line states a
+  behavior and does not ask for a new test: the build may extend a present test, and one test can
+  prove several criteria. That a message appears, when it appears and the value in it are behavior.
+  The rest of its text is wording. An AC no test can prove (docs, config), or one that is only the
+  wording of a message, is an exemption, and **every exemption is the operator's**: put it to them as a
   question, record the answer as an `intent` row, and only then write
   `AC-n: exempt — <reason> (D-n)`, citing that row. The row is `user-answered`, or `user-delegated`
   when the operator says "your call". An answer in a ticket comment is `ticket-sourced`. Never
@@ -248,11 +251,11 @@ The interview resolved 2 gaps."
   names the path. Under the second and the third option, the `AC-n` line keeps stating the behavior.
   An unattended intake leaves this question under a `pause-and-ask` region, as below.
   **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
-  operator to answer. The operator has delegated one exemption to it: a criterion that is only docs
-  or instruction text. Record a `user-delegated` row, cite it on the `exempt` line, and list the
-  exemption in the report. For any other criterion write no `exempt`, `holds` or `unchecked` line.
-  When one would need such a line, write the behavior on its `AC-n` line, add a `deferred` row under
-  a `pause-and-ask` region that holds the question, and name the question in the report. **The
+  operator to answer. The operator has delegated one exemption to it: a criterion that is only docs,
+  instruction text or the wording of a message. Record a `user-delegated` row, cite it on the
+  `exempt` line, and list the exemption in the report. For any other criterion write no
+  `exempt`, `holds` or `unchecked` line. When one would need such a line, write the behavior on its
+  `AC-n` line, add a `deferred` row under a `pause-and-ask` region that holds the question, and name the question in the report. **The
   operator must settle that question in this receipt before the launch.** The scheduler reads the
   form of each line from the record's first commit, so an answer written on the branch later cannot
   make the line `exempt`, `holds` or `unchecked`. To settle it, make the row `user-answered` with

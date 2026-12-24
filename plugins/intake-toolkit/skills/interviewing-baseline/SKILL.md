@@ -584,7 +584,7 @@ after the receipt lints clean, not a step of its own.
 ### Test intent
 
 From v4 the receipt fixes, per acceptance criterion, the behavior its test must prove, so the
-build plans a test for every AC before its code:
+build plans the test that proves each AC before its code:
 
 ```
 ## Test intent
@@ -605,23 +605,27 @@ AC-8: run.sh's checks phase runs the coverage check (a run-selftest case)
   holds the plan to.
 - **One line per id**, at the start of the line, keeping the ticket's meaning for that id unless
   the operator chose a departure that a `D-n` row records, in one of four forms: the observable
-  behavior; `exempt — <reason>` (no test can prove it);
+  behavior; `exempt — <reason>` (no test can prove it, or it is only the wording of a message);
   `holds — <the existing behavior its test keeps>` (an AC like "X still works": its test passes
   without the change, so the scheduler keeps its files off the fails-without-the-change check and
   the checks at the head prove it); or
   `unchecked — <tier and reason>` (its test sits on a tier the scheduler cannot run, such as a
   black-box API suite that needs the running app: its files are noted, not run). A
   holds or unchecked AC must still be tagged on a test task.
+- **A line states a behavior and does not ask for a new test.** The build may extend a present test,
+  and one test can prove several criteria. That a message appears, when it appears and the value in
+  it are behavior. The rest of its text is wording.
 - **An exempt, holds or unchecked line rests on the operator's decision.** The line cites the `D-n`
   row of Kind `intent` that records it: `user-answered`, `user-delegated`, or `ticket-sourced` when
   the operator answered in a ticket comment. From v7 the lint refuses a line that cites no such row,
   or that gives only the citation.
   An intake that can ask puts each one to the operator as a question.
 - **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
-  operator to answer. It may exempt a criterion that is only docs or instruction text. It records a
-  `user-delegated` row and lists the exemption in its report. It never writes an exempt, holds or
-  unchecked line about behavior. When a criterion would need one, its line states the behavior, a
-  `deferred` row under a `pause-and-ask` region holds the question, and the report names the question.
+  operator to answer. It may exempt a criterion that is only docs, instruction text or the
+  wording of a message. It records a `user-delegated` row and lists the exemption in its report. It
+  never writes an exempt, holds or unchecked line about behavior. When a criterion would
+  need one, its line states the behavior, a `deferred` row under a `pause-and-ask` region holds the
+  question, and the report names the question.
   The operator must settle that question in the receipt before the launch: the row becomes
   `user-answered` with Kind `intent`, the region goes, and the criterion's line takes the form that
   the answer gives. After the launch it is too late, because the scheduler reads each line's form
