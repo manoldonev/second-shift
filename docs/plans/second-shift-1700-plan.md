@@ -71,6 +71,24 @@ A row of a table keeps its old name, so a case that became a row is no cut and h
 | `verdict-join` | `r9b`, `r24`, `r25` | same launch | they read the output of `r1`, `r43` and `r9` |
 | `verdict-join` | `r27`: the usage line does not name the flag | wording | none: `r27` stays as the only case on an unknown flag |
 | `verdict-join` | the fates of `r66` | duplicate | the printed notes of `r66`: one function finds an id to read it and to remove it |
+| `ledger-lint` | `ll-n` | duplicate | `ll-m` (the cells are read with the quotes in them), `ll-e` (the refusal) |
+| `ledger-lint` | `ll-aj` | duplicate | `ll-r`: the same empty form on the same row |
+| `ledger-lint` | `ll-ev1`: a value-first row | duplicate | `ll-ev1`: 'Run:' in another case, which also starts with the value |
+| `ledger-lint` | `ll-ev1`: an escaped pipe in the output | duplicate | `ll-ev1`: an escaped pipe in the command (one mask for the whole row) |
+| `ledger-lint` | `ll-ev1`: 'cited (adr)', 'cited (kb)' | duplicate | `ll-ct`: a cited path with no line suffix (`adr`), a 'cited (kb)' pointer |
+| `ledger-lint` | `ll-ev2`: an empty 'run:' command | duplicate | `ll-ev2`: a blank 'run:' command |
+| `ledger-lint` | `ll-ev2`: the reasons `design-intent` and `external-doc` | duplicate | `ll-ev2`: the reason `knowledge-base` |
+| `ledger-lint` | `ll-rv5`: 'Duplicate scan:' for 'Dup-scan:' | duplicate | `ll-rv3`: no 'Split:' line |
+| `ledger-lint` | `ll-rv6`: skipped by the orchestrator | duplicate | `ll-rv6`: skipped by the session |
+| `ledger-lint` | `ll-rv6`: skipped by the operator at the intake notice | duplicate | `ll-rv6`: 'Skipped — By The Operator's call' |
+| `ledger-lint` | `ll-ks4`: 'Knowledge source: skipped' | duplicate | `ll-ks4`: a bare 'failed', and 'none' |
+| `ledger-lint` | `ll-ks4`: prose in place of a form | duplicate | `ll-ks4`: an answer pasted unindented |
+| `ledger-lint` | `ll-ks4`: a heading in the answer pasted unindented | duplicate | `ll-ck6c` (each heading closes a section), `ll-ks4`: a provider with no answer |
+| `ledger-lint` | `ll-ti5`: prose in the section | duplicate | `ll-ti5`: a bulleted AC line |
+| `ledger-lint` | `ll-ex3` on `holds` and `unchecked` | duplicate | `ll-ex3` on `exempt`, and `ll-ex1`, which cites an intent row on each form |
+| `ledger-lint` | `ll-ex6`: one id in parentheses, at v7 | duplicate | `ll-ex6`: two ids, on each form |
+| `ledger-lint` | `ll-ex6`: one id in parentheses, at v6, on `holds` and `unchecked` | duplicate | the same case on `exempt`: one line removes the ids for all three forms |
+| `ledger-lint` | `ll-c`, `ll-p`, `ll-ck1`, `ll-ck3`, `ll-fo1`, `ll-rv1`, `ll-ks1`, `ll-ti1`, the last `ll-f5i` case | same launch | they read the output of `ll-a`, `ll-o` and `ll-r` |
 
 Candidates that stay, because no other case fails on their regression:
 
@@ -86,6 +104,9 @@ Candidates that stay, because no other case fails on their regression:
 - `config-lint`: the two retired `commands` tiers and `commands.<repo>.build`. No key in the merged fixture reaches their messages.
 - `verdict-join` `r47`: each of its three files is refused by its own part of the test.
 - `verdict-join` `r66`, `r69`: each form of an id is a row now, in the one draft of `r64` and `r65`.
+- `ledger-lint` `ll-ck6a` to `ll-ck6d`: each one is a rule of its own for the heading. They are rows now.
+- `ledger-lint` `ll-fo10`: each of its rows reaches a refusal line of its own.
+- `ledger-lint` `ll-ow8`: the only case that fails when the example in the baseline skill stops passing the lint.
 
 ## Guards
 
@@ -121,3 +142,22 @@ The build breaks the line in the worktree, runs the case that stays, and restore
 | `verdict-join` | with no blind draft, a dismissal gets no row (`r25` on the lane draft) | `r25` |
 | `verdict-join` | an id after `(` is not found (the fates of `r66`) | `r66` in parentheses |
 | `verdict-join` | only the first id of a later-round note is read | `r64`, so the rows that share its draft do not hide it |
+| `ledger-lint` | the test of the provenance list removed (`ll-n`) | `ll-e` |
+| `ledger-lint` | `trim` returns nothing for a cell with a double quote (`ll-n`) | `ll-m` |
+| `ledger-lint` | the surface empty form refused (`ll-aj`) | `ll-r` |
+| `ledger-lint` | 'run:' read only at the start of the cell (value-first) | 'Run:' in another case |
+| `ledger-lint` | the mask of an escaped pipe removed (pipe in the output) | an escaped pipe in the command |
+| `ledger-lint` | `adr` and `kb` removed from the list of reasons (the two green rows) | `ll-ct`: no line suffix, a 'cited (kb)' pointer |
+| `ledger-lint` | a blank code span accepted (empty command) | a blank 'run:' command |
+| `ledger-lint` | each cited reason accepted (`design-intent`, `external-doc`) | the reason `knowledge-base` |
+| `ledger-lint` | the refusal of a missing step removed ('Duplicate scan:') | no 'Split:' line |
+| `ledger-lint` | the test of who skipped, on the step line, removed (the orchestrator) | by the session, operatorless |
+| `ledger-lint` | the operator's skip accepted only with nothing after it (the intake notice) | 'Skipped — By The Operator's call' |
+| `ledger-lint` | the refusal "is neither" removed ('Knowledge source: skipped') | a bare 'failed', 'none' |
+| `ledger-lint` | the refusal "is not indented four spaces" removed (prose) | an answer pasted unindented |
+| `ledger-lint` | the refusal "carries no answer" removed (the heading) | a provider with no answer |
+| `ledger-lint` | a heading does not close a section (the heading) | `ll-ck6c` |
+| `ledger-lint` | the refusal "Test intent line is neither" removed (prose) | a bulleted AC line |
+| `ledger-lint` | only `user-answered` counts, and only the first cited row (`ll-ex3`) | `ll-ex3` on `exempt` |
+| `ledger-lint` | the ids stay in the reason at v7 (`ll-ex6`) | `ll-ex6`: two ids, on each form |
+| `ledger-lint` | the ids are removed below v7 too (`ll-ex6`) | `ll-ex6` at v6 on `exempt` |
