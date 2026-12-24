@@ -135,29 +135,37 @@
     return root.host ? [].concat(pathTo(root.host), path) : path;
   };
 
-  // getImageData gives low-alpha colors with a large rounding error, so the channels are compared as painted: times alpha.
+  // The canvas gives an sRGB color back as #rrggbb or rgba(), which is exact. Any other notation, such as oklch(), has to
+  // be painted, and a painted pixel is rounded. Channels are times alpha, so that all fully transparent colors are equal.
   const paint = (win, value) => {
     const canvas = win.document.createElement('canvas');
     canvas.width = canvas.height = 1;
     const c = canvas.getContext('2d', { willReadFrequently: true });
     const read = ['#000000', '#ffffff'].map(start => { c.fillStyle = start; c.fillStyle = value; return c.fillStyle; });
     if (read[0] !== read[1]) return null;
-    c.clearRect(0, 0, 1, 1);
-    c.fillRect(0, 0, 1, 1);
-    const [r, g, b, a] = c.getImageData(0, 0, 1, 1).data;
-    return [r, g, b].map(v => v * a / 255).concat(a);
+    const hex = /^#(..)(..)(..)$/.exec(read[0]);
+    const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(read[0]);
+    let channels;
+    if (hex) channels = [...hex.slice(1).map(x => parseInt(x, 16)), 255];
+    else if (rgba) channels = [...rgba.slice(1, 4).map(Number), Math.round(rgba[4] * 255)];
+    else {
+      c.clearRect(0, 0, 1, 1);
+      c.fillRect(0, 0, 1, 1);
+      channels = c.getImageData(0, 0, 1, 1).data;
+    }
+    const [r, g, b, a] = channels;
+    return { parts: [r, g, b].map(v => v * a / 255).concat(a), slack: 0, rounded: !hex && !rgba };
   };
 
   const parse = (win, prop, raw) => {
     const v = show(raw).trim();
-    if (COLOR.test(prop)) {
-      const parts = paint(win, v);
-      return parts ? { parts, slack: 1 } : { why: /gradient/i.test(v) ? 'a gradient' : 'not one color' };
-    }
+    if (COLOR.test(prop)) return paint(win, v) || { why: /gradient/i.test(v) ? 'a gradient' : 'not one color' };
     if (LENGTH.test(prop)) {
-      if (v === 'normal' && NORMAL_IS_ZERO.test(prop)) return { parts: [0], slack: 0.1 };
+      // Letter spacing tokens are as small as 0.1 px.
+      const slack = /^(letter|word)-spacing$/.test(prop) ? 0.01 : 0.1;
+      if (v === 'normal' && NORMAL_IS_ZERO.test(prop)) return { parts: [0], slack };
       const m = /^([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(?:px)?$/i.exec(v);
-      if (m) return { parts: [Number(m[1])], slack: 0.1 };
+      if (m) return { parts: [Number(m[1])], slack };
       return { why: v.endsWith('%') ? 'a percentage' : v === 'normal' ? `${prop} is normal` : 'not one px length' };
     }
     if (prop === 'font-weight') return /^\d+$/.test(v) ? { parts: [Number(v)], slack: 0 } : { why: 'not a number' };
@@ -170,6 +178,18 @@
 
   const same = (a, b) => a.text !== undefined ? a.text === b.text
     : a.parts.every((v, i) => Math.abs(v - b.parts[i]) <= a.slack + 1e-6);
+
+  // Why two values that are not the same still do not prove a mismatch.
+  const unsure = (a, b) => {
+    if (a.text !== undefined) {
+      const [x, y] = [a.text, b.text].map(t => t.replace(/[^\p{L}\p{N}]/gu, ''));
+      // next/font renames a family to `__Inter_d65c78`, and Fontsource to `Inter Variable`.
+      if (x.includes(y) || y.includes(x) || /^__.+_[0-9a-z]+$/.test(b.text)) return 'the page may use the same font under another name';
+      return /^(system-ui|-apple-system|blinkmacsystemfont|ui-[a-z-]+)$/.test(b.text) ? 'the page uses a system font' : '';
+    }
+    return (a.rounded || b.rounded) && a.parts.every((v, i) => Math.abs(v - b.parts[i]) <= 1 + 1e-6)
+      ? 'the colors are closer than the rounding of the browser' : '';
+  };
 
   const frameSide = (win, prop, p) => {
     if (p.var === undefined) return { value: p.value, text: show(p.value) };
@@ -209,6 +229,7 @@
       else if (bound && c.frameWidth === undefined) row(`not compared: no frame at ${c.width}`);
       else if (f.why || g.why) row(`not compared: ${f.why || g.why}`);
       else if (same(f, g)) out.matches++;
+      else if (unsure(f, g)) row(`not compared: ${unsure(f, g)}`);
       else if (p.var === undefined) row('differs');
       else row(c.frameWidth === undefined ? 'judgment' : 'difference');
     }
@@ -341,9 +362,11 @@
 
   const around = el => [el, ...(el.parentElement ? [el.parentElement, ...[...el.parentElement.children].filter(k => k !== el)] : [])];
 
+  // A framework can apply its state class after the event, so the transitions are listed only after a paint.
   // An endless animation beside the control, such as a spinner, must not hold the read back.
   const settled = async (c, el) => {
     const { win } = c;
+    await paintTick(win);
     const end = win.performance.now() + 5000;
     for (;;) {
       goOn(c);
@@ -454,7 +477,6 @@
     const h = { k, pending: true, lines: [], nodes: [] };
     hovers.set(k.el, h);
     h.done = (async () => {
-      await paintTick(win);
       const calm = await settled({ win }, k.el);
       if (!k.el.matches(':hover')) h.why = 'hover not reached (the pointer left the control)';
       else if (activeOf(doc) === k.el) h.why = 'hover not reached (the control has the focus)';

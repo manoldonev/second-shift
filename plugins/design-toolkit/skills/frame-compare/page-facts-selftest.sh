@@ -24,8 +24,10 @@ const BASE = {
 const camel = p => p.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 
 class El {
-  constructor(win, tag, { id = '', box = [0, 0, 10, 10], css = {}, hover = {}, focus = {}, text = '', attrs = {} } = {}, kids = []) {
-    Object.assign(this, { win, localName: tag, tagName: tag.toUpperCase(), id, box, css, hoverCss: hover, focusCss: focus, own: text, attrs, className: '' });
+  constructor(win, tag, { id = '', box = [0, 0, 10, 10], css = {}, hover = {}, focus = {}, lateFocus = null, text = '', attrs = {} } = {}, kids = []) {
+    Object.assign(this, { win, localName: tag, tagName: tag.toUpperCase(), id, box, css, hoverCss: hover, focusCss: focus, lateFocus, own: text, attrs, className: '' });
+    this.lateOn = false;
+    this.moving = [];
     this.children = kids;
     this.parentNode = null;
     for (const k of kids) k.parentNode = this;
@@ -45,7 +47,7 @@ class El {
     const [left, top, width, height] = this.box;
     return { left, top, width, height, right: left + width, bottom: top + height };
   }
-  getAnimations() { return []; }
+  getAnimations() { return this.moving; }
   scrollIntoView() {}
   all() { return this.children.flatMap(k => [k, ...k.all()]); }
   querySelectorAll(sel) { return this.all().filter(e => e.matches(sel)); }
@@ -59,13 +61,28 @@ class El {
       return s === '*' || /^[a-z]+/.exec(s)?.[0] === this.localName;
     });
   }
-  focus() { if (!('disabled' in this.attrs)) this.win.document.activeElement = this; }
-  blur() { this.win.document.activeElement = this.win.document.body; }
+  focus() {
+    if ('disabled' in this.attrs) return;
+    this.win.document.activeElement = this;
+    if (this.lateFocus) this.win.requestAnimationFrame(() => this.startLateFocus());
+  }
+  // The framework sets its focus class one frame after the event, and a transition of 250 ms leads to the new value.
+  startLateFocus() {
+    const finished = new Promise(done => this.win.setTimeout(() => { this.moving = []; this.lateOn = true; done(); }, 250));
+    this.moving = [{ playState: 'running', finished, effect: { getComputedTiming: () => ({ endTime: 250 }) } }];
+  }
+  blur() { this.win.document.activeElement = this.win.document.body; this.lateOn = false; }
 }
 
 // A canvas ignores a fillStyle that it cannot parse and keeps the old one:
 // https://html.spec.whatwg.org/multipage/canvas.html#dom-context-2d-fillstyle
+// It gives an sRGB color back as #rrggbb or rgba(), and an oklch() color as oklch():
+// https://drafts.csswg.org/css-color-4/#serializing-color-values
+const OKLCH = 'oklch(0.985 0.002 247.839)';
+const serialize = c => (c.text ? c.text : c[3] === 255 ? '#' + c.slice(0, 3).map(x => x.toString(16).padStart(2, '0')).join('')
+  : `rgba(${c.slice(0, 3).join(', ')}, ${Math.round(c[3] / 2.55) / 100})`);
 const rgba = v => {
+  if (v === OKLCH) return Object.assign([249, 250, 251, 255], { text: v });
   let m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})?$/i.exec(v);
   if (m) return m.slice(1, 5).map((x, i) => (x === undefined ? (i === 3 ? 255 : 0) : parseInt(x, 16)));
   m = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(v);
@@ -74,7 +91,7 @@ const rgba = v => {
 const canvas = () => {
   let style = [0, 0, 0, 255];
   return { getContext: () => ({
-    get fillStyle() { return style.join(); },
+    get fillStyle() { return serialize(style); },
     set fillStyle(v) { style = rgba(v) || style; },
     clearRect() {}, fillRect() {}, getImageData: () => ({ data: style }),
   }) };
@@ -89,7 +106,7 @@ const makeWindow = (width, build) => {
     setTimeout: (f, ms) => setImmediate(() => { now += ms; f(); }),
     requestAnimationFrame: f => setImmediate(f),
     getComputedStyle: (el, pseudo) => {
-      const s = pseudo ? {} : { ...BASE, ...el.css, ...(el.matches(':hover') ? el.hoverCss : {}), ...(win.document.activeElement === el ? el.focusCss : {}) };
+      const s = pseudo ? {} : { ...BASE, ...el.css, ...(el.matches(':hover') ? el.hoverCss : {}), ...(win.document.activeElement === el ? el.focusCss : {}), ...(el.lateOn ? el.lateFocus : {}) };
       const out = Object.keys(s);
       for (const [k, v] of Object.entries(s)) out[camel(k)] = v;
       out.getPropertyValue = p => s[p] ?? '';
@@ -225,6 +242,45 @@ const has = (name, text, start, rest) => check(name, line(text, start) === start
   out = await win.__frameCompare.read({ width: 375, frameWidth: 375 });
   has('a typed value does not replace the value of a plain variable', out, '4:1 padding-left: ', 'difference | frame space/6 = 24 | page 16px');
   check('a new read stops the one that still runs', (await timedOut) === 'frame-compare: a later call replaced this one', await timedOut);
+
+  const compareOne = async (prop, frame, page) => {
+    const w = makeWindow(375, el => [el('p', { id: 'one', css: { [prop]: page } })]);
+    w.__frameCompare.load({ vars: { token: frame }, nodes: [{ id: '5:1', sel: '#one', props: { [prop]: { var: 'token' } } }] });
+    return line(await w.__frameCompare.read({ width: 375, frameWidth: 375 }), `5:1 ${prop}: `).replace(/^.*?: /, '');
+  };
+  const RENAMED = 'not compared: the page may use the same font under another name';
+  for (const [name, prop, frame, page, result] of [
+    ['two opaque colors one step apart are a difference', 'color', '#FAFAFA', 'rgb(249, 250, 251)', 'difference'],
+    ['two colors with alpha one step apart are a difference', 'color', '#1A1A1A80', 'rgba(27, 26, 26, 0.5)', 'difference'],
+    ['an equal color with alpha gives no row', 'color', '#1A1A1A80', 'rgba(26, 26, 26, 0.5)', ''],
+    ['an oklch color that paints the same gives no row', 'color', '#F9FAFB', OKLCH, ''],
+    ['an oklch color one step apart is not compared', 'color', '#FAFAFA', OKLCH, 'not compared: the colors are closer than the rounding of the browser'],
+    ['another oklch color is a difference', 'color', '#EEEEEE', OKLCH, 'difference'],
+    ['a missing letter spacing of 0.1 px is a difference', 'letter-spacing', '0.1', 'normal', 'difference'],
+    ['a letter spacing that is 0.1 px off is a difference', 'letter-spacing', '0.5', '0.4px', 'difference'],
+    ['a letter spacing that an em value rounds gives no row', 'letter-spacing', '0.15', '0.14994px', ''],
+    ['a family that next/font renamed is not compared', 'font-family', 'Inter', '"__Inter_d65c78", "__Inter_Fallback_d65c78"', RENAMED],
+    ['a variable font of Fontsource is not compared', 'font-family', 'Inter', '"Inter Variable", sans-serif', RENAMED],
+    ['a local font that next/font named is not compared', 'font-family', 'SF Pro', '__brand_d65c78', RENAMED],
+    ['a system font is not compared', 'font-family', 'SF Pro', '-apple-system, sans-serif', 'not compared: the page uses a system font'],
+    ['another family is a difference', 'font-family', 'Inter', 'Arial, sans-serif', 'difference'],
+  ]) {
+    out = await compareOne(prop, frame, page);
+    check(name, out === (result && `${result} | frame token = ${frame} | page ${page}`), out);
+  }
+
+  const late = () => {
+    const w = makeWindow(375, el => [el('button', { id: 'late', text: 'Late', lateFocus: { 'box-shadow': 'blue 0px 0px 0px 2px' } })]);
+    w.__frameCompare.load({ vars, nodes: [{ id: '6:1', sel: '#late', props: {} }] });
+    return w;
+  };
+  out = await late().__frameCompare.read({ width: 375, frameWidth: 375, focus: true });
+  check('focus: a style that the framework applies after the event, with a transition, is visible',
+    out.includes('"#late" focus: visible: box-shadow none → blue 0px 0px 0px 2px'), out);
+  win = late();
+  out = await win.__frameCompare.aim(1, { focus: 'self' });
+  check('aim returns when that style is final, so a focus crop shows it',
+    out.endsWith('focus check passed') && win.document.querySelectorAll('#late')[0].lateOn, out);
 
   const error = f => { try { f(); return ''; } catch (e) { return e.message; } };
   check('a table with a missing field throws one sentence that names it',
