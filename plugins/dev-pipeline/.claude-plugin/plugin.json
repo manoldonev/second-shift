@@ -4,5 +4,6 @@
   "version": "20.0.0",
   "author": {
     "name": "Manol Donev"
-  }
+  },
+  "dependencies": ["review-toolkit", "intake-toolkit"]
 }

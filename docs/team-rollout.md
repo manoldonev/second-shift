@@ -22,9 +22,11 @@ marketplace. The settings list no plugins, so there are no install prompts. Two 
 - Read `.claude/SECOND-SHIFT.md` first. It says what installs and which hooks run, so the trust
   prompt is an informed decision.
 - Install the lockfile's plugins at user scope (`claude plugin install <plugin>@second-shift`),
-  never `--scope project`, which writes into the shared settings. The session-start check prints
-  the command for anything missing; `/second-shift:doctor` prints the full diagnosis. Restart the
-  session after installing.
+  never `--scope project`, which writes into the shared settings. Installing `dev-pipeline` also
+  installs `review-toolkit` and `intake-toolkit`. Then run `claude plugin list` once more: a plugin
+  that is still missing, for example from an older release, gets its own install command, unless a
+  settings file turns it off. The session-start check prints the command for anything missing;
+  `/second-shift:doctor` prints the full diagnosis. Restart the session after installing.
 
 When the repo's CONTRIBUTING file has a "second-shift toolkit" section with a message to paste, paste
 it into Claude Code instead of installing by hand: the session shows the install commands and runs
@@ -39,6 +41,10 @@ Put `"<plugin>@second-shift": false` in `.claude/settings.local.json`. That file
 cannot override the project's enable; local scope is the right lever. The uninstall dialog's
 "disable for you alone" writes exactly this. Never edit the shared `.claude/settings.json` for a
 personal preference. Doctor notes what you opted out of, once.
+
+Keep `review-toolkit` and `intake-toolkit` on wherever `dev-pipeline` is on: it needs both, and Claude
+Code reports a dependency error on it when one is off. `intake-toolkit` needs `review-toolkit` in the
+same way. To turn `review-toolkit` off, turn the other two off as well.
 
 ## Upgrades
 

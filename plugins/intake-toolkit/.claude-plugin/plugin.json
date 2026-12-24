@@ -4,5 +4,6 @@
   "version": "8.16.0",
   "author": {
     "name": "Manol Donev"
-  }
+  },
+  "dependencies": ["review-toolkit"]
 }

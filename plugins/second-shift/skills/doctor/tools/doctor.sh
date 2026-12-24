@@ -372,9 +372,9 @@ fi
 
 # --- 3.5 upgrade skew: a review-toolkit older than the plugins that read it ----------------
 # review-toolkit ships the intake Workflow scripts intake-toolkit copies and the tier alphabet
-# dev-pipeline's config-lint reads. Plugins update one at a time and none declares a dependency,
-# so a machine mid-upgrade can serve a new reader beside a review-toolkit that lacks them. There
-# is no fallback search: the fix is to update the set together.
+# dev-pipeline's config-lint reads. Plugins update one at a time: updating one does not update the
+# plugins it declares, so a machine mid-upgrade can serve a new reader beside a review-toolkit that
+# lacks them. There is no fallback search: the fix is to update the set together.
 rt_rec="$(jq -c --arg id "review-toolkit@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD" <<< "$PLUGLIST")"
 rt_path="$(jq -r '.installPath // empty' <<< "${rt_rec:-null}")"
 if [[ -n "$rt_path" && -d "$rt_path" && "$(jq -r '.enabled != false' <<< "$rt_rec")" == "true" ]]; then
@@ -518,7 +518,9 @@ done
 ok "shadow scan complete"
 
 # --- 6. opt-out scan (informational, once, never shaming) ----------------------
-# Every plugin's opt-out is a warn, never a FAIL: the lane runs with any one of them off.
+# Every plugin's opt-out is a warn, never a FAIL: turning a plugin off is the owner's choice. For a
+# toolkit that another plugin declares, the line names that plugin and the way out, whether or not
+# that plugin is on.
 # $SETTINGS (the committed file onboard writes, where a hand edit lands) is read alongside the
 # local/user pair, and any `false` is reported wherever it sits.
 for f in "$SETTINGS" "$LOCAL_SETTINGS" "$USER_SETTINGS"; do
@@ -526,7 +528,16 @@ for f in "$SETTINGS" "$LOCAL_SETTINGS" "$USER_SETTINGS"; do
   opted="$(jq -r --arg m "@$MKT" '(.enabledPlugins // {}) | to_entries[] | select(.value==false and (.key | endswith($m))) | .key' "$f" 2>/dev/null)"
   for k in $opted; do
     is_retired "${k%@*}" && continue
-    warn "${k%@*} disabled in $(basename "$f") — you're opting out of its capabilities (see .claude/SECOND-SHIFT.md inventory). That's sanctioned; doctor won't mention it again this run."
+    case "${k%@*}" in
+      review-toolkit) needed_by="dev-pipeline and intake-toolkit"; verb="need" ;;
+      intake-toolkit) needed_by="dev-pipeline"; verb="needs" ;;
+      *) needed_by="" ;;
+    esac
+    if [[ -n "$needed_by" ]]; then
+      warn "${k%@*} disabled in $(basename "$f") — you're opting out of its capabilities (see .claude/SECOND-SHIFT.md inventory). $needed_by $verb ${k%@*} turned on. Fix: delete the \"$k\": false entry from that file, or turn $needed_by off too"
+    else
+      warn "${k%@*} disabled in $(basename "$f") — you're opting out of its capabilities (see .claude/SECOND-SHIFT.md inventory). That's sanctioned; doctor won't mention it again this run."
+    fi
   done
 done
 

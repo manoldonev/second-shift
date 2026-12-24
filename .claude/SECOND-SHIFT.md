@@ -4,7 +4,8 @@ This repo takes the [second-shift](https://github.com/manoldonev/second-shift) p
 marketplace from `main` (see `.claude/second-shift.lock.json`). When you trust this
 workspace, Claude Code registers the marketplace; you then install these plugins at user scope. The trust
 dialog says "arbitrary code with your privileges" — this file is the inventory of what
-that actually is, so you can decide BEFORE the prompt.
+that actually is, so you can decide BEFORE the prompt. Installing `dev-pipeline` also installs
+`review-toolkit` and `intake-toolkit`.
 
 This repo is the second-shift marketplace itself: it takes every plugin from `main` to try each change before it is released, while other repos follow `stable` or pin a release.
 
@@ -50,6 +51,10 @@ project precedence wins; and never edit the shared `.claude/settings.json` for a
 preference). The uninstall dialog's "disable for you alone" writes exactly this.
 `/second-shift:doctor` will note what you gave up, once, and stop there.
 
+Keep `review-toolkit` and `intake-toolkit` on wherever `dev-pipeline` is on: it needs both, and Claude
+Code reports a dependency error on it when one is off. `intake-toolkit` needs `review-toolkit` in the
+same way. To turn `review-toolkit` off, turn the other two off as well.
+
 Your own branch namespace goes in `.claude/second-shift.config.local.json`, kept out of git:
 `{ "tracker": { "branchPrefix": "you/" } }`. Your runs use it instead of the committed
 prefix. It may hold nothing else.
@@ -58,4 +63,5 @@ prefix. It may hold nothing else.
 
 The full suite at `main` is the supported artifact. A review-only subset
 (review-toolkit alone) is documented but community-supported. Any other subset: possible
-via `enabledPlugins: false`, yours to own.
+via `enabledPlugins: false`, yours to own, but `dev-pipeline` needs both `review-toolkit` and
+`intake-toolkit`.

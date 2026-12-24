@@ -22,10 +22,11 @@ Setup takes about 10 minutes on a JS repo, where your commands are detected, and
 A teammate already did steps 2 and 3. If the repo's CONTRIBUTING file has a "second-shift toolkit" section with a message to paste, follow that section: Claude Code shows you the install commands and runs them after your yes. The restart and the rest of the last step below are still yours. Without that message, do these steps by hand in each repo you work in:
 
 - Read `.claude/SECOND-SHIFT.md` before you trust the folder. It says what installs and which hooks run, at the ref the repo follows.
-- Run `claude` there and trust the folder: the repo's settings register the marketplace. Then install each plugin in `.claude/second-shift.lock.json` at user scope: `claude plugin install <plugin>@second-shift`. Never `--scope project`, which writes into the shared settings.
+- Run `claude` there and trust the folder: the repo's settings register the marketplace. Then install the plugins in `.claude/second-shift.lock.json` at user scope: `claude plugin install <plugin>@second-shift`. Never `--scope project`, which writes into the shared settings. Installing `dev-pipeline` also installs `review-toolkit` and `intake-toolkit`, so those two need no command of their own.
+- Run `claude plugin list` once more. A plugin in the lockfile can still be missing, for example when the repo is pinned to an older release. Install it with its own command, unless a settings file turns it off.
 - Restart Claude Code, run `/second-shift:doctor` until it shows no FAIL, and pick up at [step 5](#5-pick-a-first-ticket). The tracker, commands and branch prefix come from the repo; `gh`, the tracker connection and Figma (step 1) are yours to set up. To branch under your own prefix instead of the team's, put `{ "tracker": { "branchPrefix": "you/" } }` in `.claude/second-shift.config.local.json`, which stays out of git; the session-start check reminds you until the file exists.
 
-To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignores it), never the shared settings. This README follows the newest release; the [CHANGELOG](CHANGELOG.md) lists what changed since your repo's `ref`.
+To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignores it), never the shared settings. Keep `review-toolkit` and `intake-toolkit` on wherever `dev-pipeline` is on, because it needs both. This README follows the newest release; the [CHANGELOG](CHANGELOG.md) lists what changed since your repo's `ref`.
 
 ### 1. Check the prerequisites
 
@@ -62,7 +63,7 @@ It detects your tracker and commands, asks its questions in one batch (the team'
 - `.claude/tools/second-shift-doctor.sh`: a session-start check that tells teammates when a plugin is missing
 - `.claude/SECOND-SHIFT.md`: a plain note on what gets installed, for whoever clones the repo next
 
-It ends by printing one `claude plugin install <plugin>@second-shift` line (user scope) per plugin you still need. Run them in your shell (or prefix each with `!` at the Claude prompt), then **restart Claude Code**: plugins load at session start.
+It ends by printing one `claude plugin install <plugin>@second-shift` line (user scope) per plugin you still need, except for a plugin that another line brings in: `dev-pipeline` also installs `review-toolkit` and `intake-toolkit`. Run them in your shell (or prefix each with `!` at the Claude prompt), then **restart Claude Code**: plugins load at session start.
 
 Every run starts in a fresh checkout with no `node_modules` or `.venv`, so the config needs an install step. On the review screen it is a commented-out `lanes` line (for example `npm ci`): uncomment it before you accept. If your stack was not detected, the commands are all `null` too; fill them in. Both are a few lines: [onboarding.md → Finish the command table](docs/onboarding.md#finish-the-command-table-and-give-it-a-setup-step).
 
@@ -143,7 +144,7 @@ An approve leaves the PR a draft; you mark it ready for review. What you give up
 | You see | What it means | Fix |
 | --- | --- | --- |
 | `Unknown skill` | Plugins were installed mid-session | Restart Claude Code |
-| `you're missing your accelerators` at session start | A pinned plugin is not installed | Install each plugin it names at user scope (`claude plugin install <plugin>@second-shift`), or `/second-shift:doctor` |
+| `you're missing your accelerators` at session start | A pinned plugin is not installed | Install each plugin it names at user scope (`claude plugin install <plugin>@second-shift`), or `/second-shift:doctor`. When it names `dev-pipeline`, install that first: it also installs `review-toolkit` and `intake-toolkit` |
 | `terminal: env-no-record` | No intake record for the ticket | `/intake-toolkit:intake 42` |
 | `terminal: not-queued` | No `ready-for-dev` label (GitHub) | `gh issue edit 42 --add-label ready-for-dev` |
 | `terminal: not-queued`, naming a blocker label such as `epic` | Someone marked the ticket not ready | Ask whoever added the label; don't just remove it |
@@ -164,7 +165,7 @@ Any other stop explains itself on the line just above `terminal:`, and a claimed
 | Plugin | What you get |
 | --- | --- |
 | **intake-toolkit** | `/intake-toolkit:intake`: the questions before the build, written into the intake record. |
-| **dev-pipeline** | `/dev-pipeline:run`: a ticket to a reviewed PR. `/dev-pipeline:build` and `/dev-pipeline:review`: the build and the review by hand. |
+| **dev-pipeline** | `/dev-pipeline:run`: a ticket to a reviewed PR. `/dev-pipeline:build` and `/dev-pipeline:review`: the build and the review by hand. Installing it also installs `review-toolkit` and `intake-toolkit`. |
 | **review-toolkit** | The reviewers, and `/review-toolkit:review-lead` to run them on any PR. The lane's review is one session and runs none of them, except a design reviewer on a ticket with design frames. `/review-toolkit:shakedown` does manual QA of a PR against the stack you run. To set it up for a repo, ask `/second-shift:onboard` for `qa-context.md`. |
 | **design-toolkit** | Builds screens faithful to a Claude Design or Figma handoff (Figma needs a Dev or Full seat). Offered when the repo has a UI. `/design-toolkit:frame-compare` compares the frames with the running page, and can [use your own Chrome](docs/live-render.md#your-own-chrome-for-an-interactive-comparison). |
 | **second-shift** | `/second-shift:onboard` and `/second-shift:doctor`. Installed once per machine. |
