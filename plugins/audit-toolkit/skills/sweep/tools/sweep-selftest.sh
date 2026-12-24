@@ -260,6 +260,27 @@ is "a lower-case key after a branch prefix that ends in a repo name" "$(d s-pref
 is "a lower-case key in a folder is masked" "$(d s-folder '.said[1].text')" "$KEY is next"
 is "a session spawned with a lower-case key gets a digest" "$(d s-low '"\(.started.how) \(.started.what) \(.name)"')" "spawned build $KEY-build-1-1"
 
+dir tooling; sess s-words; slash dev-pipeline:run
+typed "claude, mcp, actions and anthropics, in github.com/claude/mcp, github.com/actions/cache and github.com/anthropics/sdk"
+bash_call w1 "claude plugin install x"; result w1 "no" true "$HOOK_NO"
+call w2 mcp__claude-in-chrome__navigate '{}'; result w2 "no" true "$HOOK_NO"
+sweep
+is "a word of this tooling is masked in a link only" "$(d s-words '.said[1].text')" \
+  "claude, mcp, actions and anthropics, in github.com/$(standin claude)/$(standin mcp), github.com/$(standin actions)/$(standin cache) and github.com/$(standin anthropics)/$(standin sdk)"
+is "a command and a tool named with such a word stay readable" "$(d s-words '"\([.denials[].shape] | join(" | ")) / \(.tools | keys | join(" "))"')" "claude plugin | mcp__claude-in-chrome__navigate / Bash mcp__claude-in-chrome__navigate"
+
+dir hosts; sess s-hosts; slash dev-pipeline:run
+typed 'git.zentria-corp.github.test:8443/Acme-Labs/shop-web\ngithub.com/Zentria/widgets-api shows zentria-corp, Acme-Labs, shop-web, Zentria, widgets-api'
+sweep
+is "a host gives its names, also after an escaped line break" "$(d s-hosts '.said[1].text | sub("^.* shows "; "")')" \
+  "$(standin zentria-corp), $(standin Acme-Labs), $(standin shop-web), $(standin Zentria), $(standin widgets-api)"
+
+# A pattern that tries a long word again from each of its characters needs more than half a minute for this line.
+dir long; sess s-long; slash dev-pipeline:run
+jq -cn --arg t "$TS" '{type: "user", isMeta: true, timestamp: $t, message: {role: "user", content: (("x" * 150000) + " github atlassian.net")}}' >> "$F"
+START=$SECONDS; sweep; TOOK=$((SECONDS - START))
+if [ "$RC" = 0 ] && [ "$TOOK" -lt 15 ]; then ok "a very long word does not slow the sweep"; else bad "a sweep over a very long word: exit $RC after ${TOOK}s"; fi
+
 # --- a decision record in a blind prompt -----------------------------------------------------------------------------
 # The prompts are the shipped files, filled the way plain-review.sh fills them, so a changed first sentence reds here.
 RUN_DIR=""
@@ -370,6 +391,8 @@ r-pass1 /private/tmp/plain-review-0a1b2c3d-pass-1/tree
 r-home /Users/dev/code/acme-shop
 x-temp /private/var/folders/x/T/replay-9/tree
 x-like /tmp/second-shift-replay-1/tree
+x-replay /private/var/folders/x/T/replay-9/runs/shop-lead-1/tmp/plain-review-0a1b2c3d/tree
+x-replay-home /Users/dev/replay-9/runs/shop-lead-1/tmp/plain-review-0a1b2c3d-pass-1/tree
 EOF
 CWD=/Users/dev/code/acme-shop; sess x-name; named "bench-plain-shop-7"; slash dev-pipeline:run
 sweep
@@ -377,7 +400,7 @@ for f in "$R"/digests/*.json; do
   id="$(basename "$f" .json)"; case "$id" in r-*) want=real ;; *) want=benchmark ;; esac
   is "$id counts as $want" "$(d "$id" .class)" "$want"
 done
-has "the report counts the two apart" "$R/report.md" "Sessions matched: 9 (6 real, 3 benchmark)."
+has "the report counts the two apart" "$R/report.md" "Sessions matched: 11 (6 real, 5 benchmark)."
 
 # --- the list to read first ---------------------------------------------------------------------------------------------------
 dir first

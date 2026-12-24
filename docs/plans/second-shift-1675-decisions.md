@@ -51,9 +51,11 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-33 | How the three counts order the list to read first | Detector hits first, then tool errors, then interrupts. A denial counts as a detector hit. Added in build: D-31 names the counts but not how they combine. | user-delegated | intent |
 | D-34 | How the stand-in of a bare GitHub number is stored | By the number alone, as `#42` in the key file. The same number in two repos has one stand-in, and the digest's repo field tells them apart. Added in build: a bare number in a session does not say which repo it belongs to. | user-delegated | intent |
 | D-35 | Which working folders give a repo name | Every working folder of the session and its subagents, but not a folder below one where the session shows a git branch. Such a folder is a part of that repo. A second repo nested inside the first is therefore masked only when a link or a remote names it. Added in build: a session often works in a subfolder, and its name is an ordinary word such as `components`. | user-delegated | intent |
+| D-36 | How a blind review inside a replay is counted | As a benchmark. The sweep knows it by the folder that `replay.py` gives each run, `runs/<run>/tmp/plain-review-<sha>`, inside or outside the temporary folder. Every other `plain-review-<sha>` folder is a real run. Added in build: D-14 counts replays apart but also calls each `plain-review-<sha>` folder a real run. | user-delegated | intent |
 
 Options weighed:
 
+- D-36: (a) by the replay's own folder layout — a change to that layout must also change the rule; (b) a real run only directly in the temporary folder — a real review under a custom TMPDIR counts as a benchmark. The build chose (a) because it never moves a real run to the benchmark column.
 - D-35: (a) every folder but those inside a known repo — the name of a nested repo can stay; (b) every folder — ordinary folder names are replaced in all text of the sweep. The build chose (a) because the digests stay readable.
 - D-33: (a) hits, then errors, then interrupts; (b) one sum of the three. The build chose (a) because tool errors are common and would hide a detector hit in a sum.
 - D-34: (a) by the number alone; (b) by repo and number. The build chose (a) because the repo of a bare number would be a guess.

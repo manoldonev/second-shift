@@ -37,10 +37,10 @@ function fail(code, message) { process.stderr.write(`sweep: ${message}\n`); proc
 // ---- masking -------------------------------------------------------------------------------------------------
 
 // A name in this list, or one shorter than three characters, is masked only in a path, a link or an owner/repo form.
-const COMMON = new Set(`admin agent agents android api apis app apps assets auth backend base bench bin blog board bot build cache ci
-cli client cloud code common config console core dashboard data demo dev dir docs desktop design doctor engine example examples
+const COMMON = new Set(`actions admin agent agents android anthropics api apis app apps assets auth backend base bench bin blog board bot
+build cache ci claude claude-code cli client cloud code common config console core dashboard data demo dev dir docs desktop design doctor engine example examples
 extension files folder frontend git github gitlab go home host infra intake internal ios java jest job jobs kit lib libs library
-local log logs main mobile model models module modules my-app name next node onboard org owner packages page pages pipeline platform
+local log logs main mcp mobile model models module modules my-app name next node onboard org owner packages page pages pipeline platform
 playground plugin plugins private product products project projects prototype public python react release repo repos repository
 review root run sandbox scripts sdk server service services shakedown shared shop site source src staging starter storage store
 sweep swift template templates temp test testing tests tmp tool toolkit tools tree types ui user users utils var vite vue web website
@@ -96,10 +96,14 @@ function registerPair(owner, repo) {
 }
 
 const REPO_HINT = /github|gitlab|bitbucket|git@|atlassian\.net|repos\/|--repo|-R |nameWithOwner|browse\/|issues?\/|selectedIssue|second-shift|-toolkit:|dev-pipeline:/i;
+// Both host patterns find the fixed part first and then look back. One that starts with `[\w-]+` tries a long word again
+// from each of its characters.
+const HOST_RE = /(?:github(?:usercontent)?|gitlab|bitbucket)(?=\.)(?<=((?:[\w-]+\.)*)(?:github(?:usercontent)?|gitlab|bitbucket))(\.[\w.-]+)(?::\d+)?\/([\w.-]+)\/([\w.-]+)/gi;
+const ATLASSIAN_RE = /\.atlassian\.net(?<=([\w-]+)\.atlassian\.net)/gi;
 function collectNames(text, keys) {
   if (!REPO_HINT.test(text)) return;
-  for (const [, host, a, b] of text.matchAll(/((?:[\w-]+\.)*(?:github|gitlab|bitbucket|githubusercontent)\.[\w.-]+)(?::\d+)?\/([\w.-]+)\/([\w.-]+)/gi)) {
-    for (const label of host.split('.')) if (!HOST_LABEL.test(label)) register(label, 'org');
+  for (const [, left, right, a, b] of text.matchAll(HOST_RE)) {
+    for (const label of (left + right).split('.')) if (!HOST_LABEL.test(label)) register(label, 'org');
     if (/^(?:orgs|apps)$/i.test(a)) register(b, 'org');
     else if (!NOT_OWNERS.test(a) && a !== 'repos') registerPair(a, b);
   }
@@ -108,7 +112,7 @@ function collectNames(text, keys) {
     for (const group of parts.slice(1, -1)) register(group, 'org');
   }
   for (const [, a, b] of text.matchAll(/(?:repos\/|--repo[ =]|\s-R |"nameWithOwner":\s*")([\w.-]+)\/([\w.-]+)/g)) registerPair(a, b);
-  for (const [, org] of text.matchAll(/([\w-]+)\.atlassian\.net/gi)) register(org, 'org');
+  for (const [, org] of text.matchAll(ATLASSIAN_RE)) register(org, 'org');
   for (const [, key] of text.matchAll(re(`(?:/browse/|/issues?/|selectedIssue=|/(?:${PLUGIN_RE}):[\\w-]+[ \\t]+)(${ANY_KEY_RE})\\b`, 'g'))) keys.add(key.toUpperCase());
 }
 const keysLike = (text, shape) => (String(text).match(new RegExp(`(?<![A-Za-z0-9])${shape}(?![A-Za-z0-9])`, 'g')) ?? []).map((k) => k.toUpperCase()).filter((k) => !NOT_KEYS.test(k));
@@ -276,7 +280,9 @@ function refusalOf(o) {
 }
 
 const SPAWNED = new RegExp(`^(\\d+|${ANY_KEY_RE})-(build|review|plain|pass1)-[A-Za-z0-9-]+$`);
-const VERSION_PATH = re(`second-shift/(${PLUGIN_RE})/(\\d+\\.\\d+\\.\\d+)(?=/)`, 'g');
+// replay.py gives each run <out>/runs/<run>/tmp as its TMPDIR, so the run's blind reviews get their usual folder in there.
+const REPLAYED = /\/runs\/[^/]+\/tmp\/plain-review-[0-9a-f]+(?:-pass-1)?(?:\/|$)/;
+const VERSION_PATH =re(`second-shift/(${PLUGIN_RE})/(\\d+\\.\\d+\\.\\d+)(?=/)`, 'g');
 
 function readSession(id, main, agentFiles, unreadable) {
   const s = {
@@ -400,7 +406,7 @@ function readSession(id, main, agentFiles, unreadable) {
     const i = s.said.findIndex((x) => x.at === s.first.at || x.text === s.first.text.trim());
     if (i >= 0) s.said.splice(i, 1);
   }
-  s.benchmark = /^bench-/.test(s.name ?? '') || (!!s.cwd && inTemp(s.cwd)
+  s.benchmark = /^bench-/.test(s.name ?? '') || REPLAYED.test(s.cwd ?? '') || (!!s.cwd && inTemp(s.cwd)
     && !new RegExp(`/(?:second-shift-(?:\\d+|${ANY_KEY_RE})-[^/]*|plain-review-[0-9a-f]+(?:-pass-1)?)(?:/|$)`).test(s.cwd));
   s.records = s.blind ? recordFiles(s.first?.text ?? '') : 0;
   return s;

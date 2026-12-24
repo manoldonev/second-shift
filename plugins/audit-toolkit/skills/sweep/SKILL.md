@@ -10,6 +10,8 @@ You are `/audit-toolkit:sweep`. A script does the reading, the masking, the dete
 
    `node "${CLAUDE_PLUGIN_ROOT}/skills/sweep/tools/sweep.mjs" [days]`
 
+   A sweep of many sessions can take longer than the 2 minutes that a command gets by default. Set the `timeout` of the Bash call to `600000`. If the script moves to the background, wait for the notice that it has ended, then read its output. Until then, do not report a result, and do not start a second sweep.
+
    On a non-zero exit, relay its message and stop. It prints the path of the report, then the paths of up to 10 digests.
 
 2. **Read the whole report**, then each digest that the script printed, in that order. When the report says that no session matched, say so and stop. That is not a clean result.
