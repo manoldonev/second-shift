@@ -26,6 +26,7 @@ plugins/dev-pipeline/skills/run/run-block-selftest.sh	24	2026-12-24
 plugins/dev-pipeline/skills/run/run-cases-selftest.sh	24	2026-12-24
 plugins/dev-pipeline/skills/run/run-ci-selftest.sh	180	2026-12-24
 plugins/dev-pipeline/skills/run/run-claim-selftest.sh	156	2026-12-24
+plugins/dev-pipeline/skills/run/run-design-selftest.sh	20	2026-12-24
 plugins/dev-pipeline/skills/run/run-detach-selftest.sh	78	2026-12-24
 plugins/dev-pipeline/skills/run/run-joined-selftest.sh	58	2026-12-24
 plugins/dev-pipeline/skills/run/run-judge-selftest.sh	71	2026-12-24
@@ -35,6 +36,7 @@ plugins/dev-pipeline/skills/run/run-mcp-access-selftest.sh	17	2026-12-24
 plugins/dev-pipeline/skills/run/run-norows-selftest.sh	12	2026-12-24
 plugins/dev-pipeline/skills/run/run-operator-selftest.sh	12	2026-12-24
 plugins/dev-pipeline/skills/run/run-pass1-selftest.sh	28	2026-12-24
+plugins/dev-pipeline/skills/run/run-pause-selftest.sh	12	2026-12-24
 plugins/dev-pipeline/skills/run/run-queue-selftest.sh	87	2026-12-24
 plugins/dev-pipeline/skills/run/run-record-selftest.sh	181	2026-12-24
 plugins/dev-pipeline/skills/run/run-review-only-selftest.sh	48	2026-12-24
