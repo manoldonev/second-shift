@@ -32,7 +32,7 @@ pipeline; the scheduler's own tracker-sensitive operations follow it.
 | **create-sub-tickets** — decomposition into `sub-issues` | auto-create ≤5 sub-issues with `ready-for-dev`; parent → `epic` | present ≤5 sub-ticket specs to the operator; no JIRA writes |
 | **close-out** — release the work item | the pipeline removes nothing — the optional `second-shift-unclaim` workflow releases the claimed and queue labels when the issue closes | *no-op* |
 | **branch name** — the work branch | `<branchPrefix><key>` (`claude/acme-42`) | `<branchPrefix><key>` (`jdoe/gh-540`) |
-| **PR ticket reference** — link the PR back | `Closes #<key>` | `Closes [<KEY>]` where the repo’s PR template asks for the ticket, else under a `### Jira Items` heading |
+| **PR ticket reference** — link the PR back | `Closes #<key>` | `Closes [<KEY>](<browse URL>)`, or `Closes [<KEY>]` as inline code when the session has no address of the Jira site, where the repo’s PR template asks for the ticket, else under a `### Jira Items` heading |
 
 ### The pipeline (`/dev-pipeline:run`)
 
@@ -46,7 +46,7 @@ verdict comment — is adapter-insensitive.
 | **entry** — the queue-label confirm | the queue label, or a claim this run can re-enter; neither stops the run (`not-queued`, exit 3), no prompting. A claimed label with no lane claim marker stops as `claimed-elsewhere` (exit 2) unless `--resume` is passed, which posts the missing marker | *not applicable* — no queue, no label; the operator supplies the key |
 | **claim** | two writes: the label swap plus a `lean-claimed` marker comment | *no tracker write* — operator-attested. A `/dev-pipeline:build` handoff holds the ticket with a file, `.claude/pipeline-state/run-<KEY>/handoff` in the main checkout: while it exists, a run stops as `claimed-elsewhere` (exit 2) unless `--resume` is passed, which removes it. It covers only the checkout that made the handoff, not another clone or machine |
 | **build model** | the ticket's `opus` / `sonnet` label | `--build-model` is required: there is no label to read |
-| **exit** | a PR carrying `Closes #<key>` + the record link, held as a draft for the operator to mark ready; a closing comment on the issue with the terminal and the cost | a PR, held as a draft the same way, carrying `Closes [<KEY>]` + the record link; nothing is written to the ticket |
+| **exit** | a PR carrying `Closes #<key>` + the record link, held as a draft for the operator to mark ready; a closing comment on the issue with the terminal and the cost | a PR, held as a draft the same way, carrying the ticket line of **PR ticket reference** above + the record link; nothing is written to the ticket |
 
 The **draft-PR** hold is adapter-independent: on either adapter only the operator marks the PR ready.
 
