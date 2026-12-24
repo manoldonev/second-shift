@@ -35,6 +35,7 @@ Provenance legend: `user-answered` = the operator decided it. `user-delegated` =
 | D-19 | Which plugin executions count for D-12 | Only an execution with the goal `npm`, `yarn`, `pnpm` or `bun`, outside `<profiles>` and `<pluginManagement>`. In every other case both parts stay. Added in build: a profile can be off and `pluginManagement` runs nothing, so leaving the npm part out there could mean that the frontend is never built. | user-delegated | intent |
 | D-20 | A word after a flag of an install | The step gets the note of today. The grill does not know which flags take a value. Changed after the second review: it follows from the operator's choice of plain notes, and the agent settled this detail. | user-delegated | intent |
 | D-21 | An `exclude` in a Gradle block that is not about the `test` task | It gets the note of D-9 too, because the grill does not read blocks. A note for an exclusion that is not about tests, such as one for a jar, is accepted. Changed after the second review: it follows from the operator's choice of plain notes, and the agent settled this detail. | user-delegated | intent |
+| D-22 | What names a build's folder for D-6 | The folder, or a path below it, as the value of `-f`, `--file`, `-p`, `--project-dir`, `-b` or `--build-file`, or the path of the `mvnw` or `gradlew` in it. A goal, a task, another option's value or an output file does not name it, so `mvn -f server/pom.xml test` does not cover a build in `test/`. Added in build: a goal such as `test` can have the name of a build's folder, and D-6 does not say how to tell them apart. | user-delegated | intent |
 
 Options weighed:
 
@@ -57,6 +58,7 @@ Options weighed:
 - D-19: (a) only what surely runs — at worst the frontend is built twice; (b) every execution in the pom — the frontend may never be built.
 - D-20: (a) keep the note — no table of flags; (b) accept a value where no package can follow — more forms to get wrong. The agent (user-delegated) chose (a) because of D-13.
 - D-21: (a) give the note — no block is read; (b) leave it out — needs the parser of D-8. The agent (user-delegated) chose (a) because of D-8.
+- D-22: (a) only a folder option or a wrapper path — a call that names its folder in another way gets a finding; (b) any word equal to the folder, except known goals and tasks — a list that a custom task or a property value escapes. The build chose (a) because each drafted command has that form.
 
 ## Open Regions
 

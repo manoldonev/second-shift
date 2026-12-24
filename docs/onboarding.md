@@ -167,9 +167,9 @@ provenance asks you to check `pom.xml`. Gradle keeps both parts.
 
 The grill warns, in onboard and in doctor, about each tracked build that no `lint`, `typecheck`,
 `test` or `format` command calls. A command calls a build below the root when one of its parts, cut at
-`&&`, `||`, `;`, `|` and line breaks, calls Maven or Gradle and names the build's folder. When a check
-runs `make` or a script, or calls Maven or Gradle beside a `cd`, a variable or a parenthesis, the grill
-reports those builds as not evaluated.
+`&&`, `||`, `;`, `|` and line breaks, calls Maven or Gradle and names the build's folder, in an option
+such as `-f` or `-p` or in the path of the wrapper. When a check runs `make` or a script, or calls Maven
+or Gradle beside a `cd`, a variable or a parenthesis, the grill reports those builds as not evaluated.
 
 ## GitHub: labels
 

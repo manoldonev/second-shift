@@ -1168,12 +1168,16 @@ fi
 # shellcheck disable=SC2016  # a jq program
 T7_DEFS='def checks: (.commands[$r] // {}) as $c | ("lint", "typecheck", "test", "format") as $key | $c[$key] | strings | {$key, value: .};
   def calls: test("(^|[\\s/\"\u0027`(;&|])(mvnw?|gradlew?)([\\s\"\u0027`);&|]|$)");'
-t7_covered() { # $1 dir → 0 when one part of a check calls Maven or Gradle and, below the root, holds the dir as a whole path
+# A bare word is not enough for a folder: `test` is a goal and a task too.
+t7_covered() { # $1 dir → 0 when one part of a check calls Maven or Gradle and, below the root, names the dir in a folder option or a wrapper path
   local q; printf -v q '%q' "$1"
   jq -e --arg r "$REPO_ID" --arg d "$1" --arg q "$q" "$T7_DEFS"'
     def lit: gsub("(?<c>[\\]\\[\\\\.^$|?*+(){}])"; "\\" + .c);
-    any(checks | .value | splits("&&|[;|\n]");
-      calls and ($d == "." or test("(^|[\\s\"\u0027=(])(\\./)*(" + ($d | lit) + "|" + ($q | lit) + ")([/\\s\"\u0027)]|$)")))' \
+    ("(\\./)*(" + ($d | lit) + "|" + ($q | lit) + ")") as $dir
+    | any(checks | .value | splits("&&|[;|\n]");
+      calls and ($d == "."
+        or test("(^|[\\s\"\u0027(])(-f|--file|-p|--project-dir|-b|--build-file)(=|\\s+)[\"\u0027]?" + $dir + "([/\\s\"\u0027)]|$)")
+        or test("(^|[\\s\"\u0027(])" + $dir + "/(mvnw|gradlew)([\\s\"\u0027)]|$)")))' \
     "$CONFIG" >/dev/null 2>&1
 }
 t7_complex() { # → each check that calls Maven or Gradle and can do so in a folder that its text does not show

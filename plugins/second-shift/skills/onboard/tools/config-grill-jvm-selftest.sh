@@ -88,6 +88,24 @@ has "t7: a \`cd\` with no Maven or Gradle call keeps the finding" "$T7" "finding
 grill '{"test": "cd api && mvn test", "lint": "mvn -f web/pom.xml checkstyle:check && mvn -f deep/api/pom.xml checkstyle:check", "format": "npm run format"}'
 has "t7: only the complex command is named" "$T7" "note whether a check runs each Maven or Gradle build named here (api/pom.xml) was not evaluated: the grill does not follow a \`cd\`, a variable or a parenthesis. Check that these commands run it: commands.app.test (\"cd api && mvn test\")."
 
+# A folder can have the name of a goal or a task, so only a folder option or a wrapper path names it.
+repo goal package.json server/pom.xml test/pom.xml
+while IFS='~' read -r want c; do
+  grill_test "$c"
+  is "t7: \`$c\` beside a folder named test leaves out '$want'" "[$T7 | sub(\"^finding .*no check runs \\\\((?<l>[^)]*)\\\\).*\"; .l)] | join(\" \")" "$want"
+done <<'EOF'
+test/pom.xml~mvn -f server/pom.xml test && npm run test
+test/pom.xml~mvn -f server/pom.xml "test"
+test/pom.xml~gradle -p server test
+test/pom.xml~mvn -f server/pom.xml -Dspring.profiles.active=test verify
+test/pom.xml~mvn -f server/pom.xml verify > test/log
+server/pom.xml~mvn -f test test
+server/pom.xml~mvn --file=test/pom.xml verify
+server/pom.xml~gradle --project-dir "./test" check
+server/pom.xml~test/mvnw verify
+~mvn -f server/pom.xml test && mvn -f test/pom.xml test
+EOF
+
 # shellcheck disable=SC2016  # a literal folder name
 repo odd 'a$b/pom.xml'
 grill "$(bash "$HERE/detect.sh" "$R" | jq '{test: .commands.test.value}')"
