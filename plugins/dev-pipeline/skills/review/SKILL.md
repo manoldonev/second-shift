@@ -19,8 +19,8 @@ does not grade it. Never run it inside the build's session. Never resume the con
 review.
 
 > **Tracker delta (`tracker.type: jira`).** The checklist is the github default. Under jira, the
-> ticket key comes from `Closes [<KEY>]` under the `### Jira Items` heading of the PR body, not from
-> `Closes #N`. The verdict comment and its commit status are code-host writes, not tracker writes.
+> ticket key comes from `Closes [<KEY>]` in the PR body, not from `Closes #N`. The
+> verdict comment and its commit status are code-host writes, not tracker writes.
 > They post the same way under both adapters. Nothing else is different.
 > [Adapter contract](../../tools/tracker/jira/README.md).
 
@@ -29,9 +29,10 @@ review.
 1. Record when the review started, for the join: `date +%s > <your scratch dir>/t0`.
    Run `gh pr view <pr> --json number,headRefName,headRefOid,url`. Then take only the references
    from the body, not its prose. The filter prints the tokens alone, never the line around them:
-   `gh pr view <pr> --json body --jq '.body | split("\n")[] | (capture("^\\s*(?<l>(closes|fixes|resolves)\\s+(#\\d+|\\[[A-Za-z][A-Za-z0-9]*-\\d+\\]))\\s*$"; "i").l), (capture("^(?<l>Record baseline: [0-9a-f]{7,40})\\s*$").l), scan("[^\\s()<>\\[\\]]*decisions\\.md")'`.
+   `gh pr view <pr> --json body --jq '.body | split("\n")[] | (capture("^\\s*(?<l>(closes|fixes|resolves)\\s+#\\d+)\\s*$"; "i").l), (match("(^|[^a-z])(closes\\s+\\[[a-z][a-z0-9_]*-\\d+\\])"; "gi").captures[1].string), (capture("^(?<l>Record baseline: [0-9a-f]{7,40})\\s*$").l), scan("[^\\s()<>\\[\\]]*decisions\\.md")'`.
    The tokens name the ticket (`Closes #N`), the `Record baseline:` and the decision record
-   (`<plansDir>/<repo>-<key>-decisions.md`).
+   (`<plansDir>/<repo>-<key>-decisions.md`). When the filter prints more than one `Closes [<KEY>]`,
+   the ticket is the one whose key stands in the record's file name.
    **Refuse the command for a PR that is not a lane PR.** A lane PR always names its decision
    record, because the build commits the record as the first commit of its branch. When the filter
    prints no `decisions.md` token, the PR is not a lane PR. Refuse this command at once. Tell the

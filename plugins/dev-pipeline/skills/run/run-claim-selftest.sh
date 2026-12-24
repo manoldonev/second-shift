@@ -308,7 +308,7 @@ FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/","labe
 printf 'ready-for-dev\nopus\n' > "$FAKE_GH/labels"; run_case "$d"; expect not-queued "(w7) a queue label with regex metacharacters is matched exactly (ready-for-dev is not ready.for.dev)"
 
 # (x) round-ten parity: TERM exits 143 and kills the session, the ready probe gates only a render,
-#     a PR-only fix does not dead-end, jira Closes outside its heading, ci red reported
+#     a PR-only fix does not dead-end, where the jira ticket line may stand, ci red reported
 session_sleep_wait() { local i; for ((i = 0; i < 240; i++)); do session_sleep_alive && return 0; sleep 0.5; done; return 1; }
 fixture x1; printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"
 ( cd "$d/main" && exec bash "$RUN" 42 > "$d/x1.log" 2>&1 ) & rp=$!
@@ -333,9 +333,39 @@ printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "
 [ "$RC" -eq 2 ] && ok "(x3) infra stop, exit 2, no attempt spent" || bad "(x3) exit $RC"
 fixture x4; printf 'build-pr-nobody\nbuild-pr-fixbody\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(x4) a PR-only fix (the body) is accepted without the head moving"
 FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/","keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture x5
-printf 'build-pr-jira-outside\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
+printf 'build-pr-jira-outside\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
 OUT="$( cd "$d/main" && RUN_CHECKS_RED_MAX=2 bash "$RUN" GH-42 --build-model opus 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
-expect checks-red-spent "(x5) jira Closes outside its heading is a finding, as the old gate ruled"
+expect approved "(x5) the jira ticket line outside the Jira Items heading passes"
+item4="$(grep '^4\. ' "$FAKE_GH/prompt-1.txt")"
+[[ "$item4" == *"'Closes [GH-42]'"*'where the template asks for the ticket'*"'### Jira Items'"* ]] && ok "(x5) the prompt asks for the line at the template's place, with the heading as the fallback" || bad "(x5) item 4: $item4"
+# The PR body of a build is the lib's, with its ticket section replaced by $FAKE_GH/ticket-part, in which LINE stands for
+# the ticket line that the build prompt names
+cat > "$T/bin/claude-ticket-part" <<'EOF'
+#!/usr/bin/env bash
+"$(dirname "$0")/claude" "$@"; rc=$?
+[[ "$*" == *-build-* ]] || exit "$rc"
+line="$(grep -oE 'Closes \[[^]]+\]' "$FAKE_GH/prompt-1.txt" | head -n 1)"
+part="$(cat "$FAKE_GH/ticket-part")"; b="$FAKE_GH/pr-created-body.txt"
+{ sed '/^### Jira Items$/,$d' "$b"; printf '%s\n' "${part//LINE/$line}"; } > "$b.tmp" && mv "$b.tmp" "$b"
+exit "$rc"
+EOF
+chmod +x "$T/bin/claude-ticket-part"
+jira_body() { # jira_body <case> <key> <ticket part> <plan>: a jira run whose build writes that ticket part
+  FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/","keyPattern":"[A-Z_]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture "$1"
+  [ "$CASE_ON" -eq 1 ] || return 0
+  printf '%s\n' "$3" > "$FAKE_GH/ticket-part"; printf '%b' "$4" > "$FAKE_CLAUDE_PLAN"; mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/$2-ledger.md"
+  OUT="$( cd "$d/main" && RUN_CLAUDE="$T/bin/claude-ticket-part" RUN_CHECKS_RED_MAX=2 bash "$RUN" "$2" --build-model opus 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
+}
+jira_passes() { jira_body "$1" "$2" "$3" 'build-pr\nreview-approve\n'; expect approved "($1) the ticket part '${3//$'\n'/ | }' passes"; }
+jira_refused() {
+  jira_body "$1" GH-42 "$2" 'build-pr\nbuild-push-only\n'; expect checks-red-spent "($1) the ticket part '${2//$'\n'/ | }' is sent back"
+  grep -qE "(^|- )PR body must carry 'Closes \[GH-42\]'$" "$FAKE_GH/prompt-2.txt" 2>/dev/null && ok "($1) the finding names the line" || bad "($1) findings: $(grep 'PR body must' "$FAKE_GH/prompt-2.txt" 2>/dev/null | tr '\n' '|')"
+}
+jira_passes x5-own GH-42 $'### Jira Items\nLINE'
+jira_passes x5-other GH-42 $'### Ticket\n- LINE\n\n### Jira Items\n(nothing)'
+jira_passes x5-none GH_X-42 $'Text before, LINE and closes [GH_X-7]'
+jira_refused x5-missing $'### Jira Items\nGH-42\nCloses []'
+jira_refused x5-longer $'### Jira Items\nCloses [GH-421]\nencloses [GH-42]'
 fixture x6; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; touch "$FAKE_GH/ci-red"; run_case "$d" --max-rounds 1; expect rounds-spent "(x6) an approve on a CI-red head does not end approved"
 grep -q '| red |' "$FAKE_GH/pr-body.md" && ok "(x6) a red CI is reported in the run block" || bad "(x6) CI red not reported"
 fixture x7; printf 'build-pr-keyed-title\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"; expect checks-red-spent "(x7) a PR title carrying the ticket key is sent back"

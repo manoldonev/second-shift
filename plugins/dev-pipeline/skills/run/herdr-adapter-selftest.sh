@@ -422,15 +422,42 @@ i=0; for args in "abc" "" "7 8" "0"; do
   [ "$rc" -eq 2 ] && [ ! -f "$FAKE_HERDR/calls" ] && [ ! -f "$FAKE_GH/calls" ] || bad "(r4) review '$args': rc=$rc"
 done
 [ "$FAIL" -eq "$f0" ] && ok "(r4) review 'abc', none, '7 8', 0: exit 2, nothing called"
-# (r5) AC-7 D-30 D-31: jira — `Closes [<KEY>]` under the Jira Items heading only, any heading depth, case-insensitive
-bcase r5; jq -n --arg b $'built-by: x\n\nCloses [PROJ-99] in prose\n\n### Jira Items\n- closes [PROJ-12]\n\n## Other\nCloses [PROJ-77]' '{body: $b}' > "$FAKE_GH/body.json"
+# (r5) jira — `Closes [<KEY>]` in the body, any letter case, under any heading or none
+bcase r5; jq -n --arg b $'built-by: x\n\n### Ticket\n- closes [PROJ-12]\n\n### Jira Items\n(nothing)' '{body: $b}' > "$FAKE_GH/body.json"
 in_dir "$T/src/jacme-linked" review 7; rc=$?; MAINP_SAVE="$MAINP"; MAINP="$JMAIN"; why="$(chain 'jacme#PROJ-12' SS_PR=7 review "$REVIEW_TEXT")"; MAINP="$MAINP_SAVE"
 [ "$rc" -eq 0 ] && [ -z "$why" ] && [ "$(cat "$FAKE_GH/calls")" = "pr view 7 --json body" ] \
-  && ok "(r5) [AC-7 D-31] jira: the one key under ### Jira Items names jacme#PROJ-12 (prose and other sections ignored)" || bad "(r5) rc=$rc $why $(cat "$c/out")"
-i=0; for b in $'### Jira Items\n(nothing)\n### Notes\nCloses [PROJ-1]' $'#### jira items\nCloses [PROJ-1]\nCloses [PROJ-2]'; do
-  i=$((i+1)); bcase "r5-bad-$i"; jq -n --arg b "$b" '{body: $b}' > "$FAKE_GH/body.json"; in_dir "$T/src/jacme-linked" review 7; rc=$?
-  [ "$rc" -eq 1 ] && [ ! -f "$FAKE_HERDR/calls" ] && grep -qE 'closes (no ticket|2 tickets \(PROJ-1 PROJ-2\))' "$c/out" \
-    && ok "(r5) [AC-8] jira: $(grep -oE 'closes (no ticket|2 tickets)' "$c/out"), exit 1, no herdr call" || bad "(r5-bad) rc=$rc $(cat "$c/out")"
+  && ok "(r5) jira: the one key in the body names jacme#PROJ-12, whatever its heading" || bad "(r5) rc=$rc $why $(cat "$c/out")"
+# (r7) the filter that step 1 of the review skill gives `gh --jq`, taken from the skill, and the launcher find the same keys
+FILTER="$(sed -n "s/.*gh pr view <pr> --json body --jq '\([^']*\)'.*/\1/p" "$SCRIPT_DIR/../review/SKILL.md" | head -n 1)"
+# gh runs the filter in Go's regexp engine, which refuses a lookaround that jq accepts
+[ -n "$FILTER" ] && ! grep -qE '\(\?<?[=!]' <<<"$FILTER" && ok "(r7) the review skill's filter is found and has no lookaround" || bad "(r7) filter: $FILTER"
+i=0; while IFS='|' read -r want b; do
+  i=$((i+1)); bcase "r7-$i"; jq -n --arg b "$(printf '%b' "$b")" '{body: $b}' > "$FAKE_GH/body.json"
+  tokens="$(jq -r "$FILTER" "$FAKE_GH/body.json" 2>&1)"; skill="$(sed -E 's/^[A-Za-z]+[[:space:]]+\[(.*)\]$/\1/' <<<"$tokens" | sort -u | tr '\n' ' ' | sed 's/ $//')"
+  in_dir "$T/src/jacme-linked" review 7; rc=$?
+  launcher="$(sed -nE 's/^herdr: jacme#([^:]*): .*/\1/p; s/.*closes [0-9]+ tickets \((.*)\); nothing opened$/\1/p' "$c/out")"
+  case "$want" in ''|*' '*) erc=1 ;; *) erc=0 ;; esac
+  opened=0; [ ! -f "$FAKE_HERDR/calls" ] || opened=1
+  [ "$skill" = "$want" ] && [ "$launcher" = "$want" ] && [ "$rc" -eq "$erc" ] && [ "$opened" -ne "$erc" ] && { [ -n "$want" ] || grep -q 'closes no ticket' "$c/out"; } \
+    && ok "(r7) '$b': both find '${want:-no key}', exit $rc" || bad "(r7) '$b': want '$want', skill '$skill', launcher '$launcher', rc=$rc $(cat "$c/out")"
+done <<'BODIES'
+PROJ-12|### Jira Items\nCloses [PROJ-12]
+PROJ-12|### Ticket\r\n- Closes [PROJ-12]\r\n
+PROJ-12|Closes [PROJ-12]
+MY_APP-7|This closes [MY_APP-7], as asked
+PROJ-123|* CLOSES  [PROJ-123]
+PROJ-1 PROJ-2|### Jira Items\nCloses [PROJ-1]\n### Notes\nCloses [PROJ-2]
+PROJ-1 PROJ-2|Closes [PROJ-1], closes [PROJ-2]
+|### Jira Items\nCloses []
+|### Jira Items\nPROJ-12\nencloses [PROJ-12]\nCloses\n[PROJ-12]
+|### Jira Items\nFixes [PROJ-12]\nCloses [the gap](https://x)
+BODIES
+# (r8) jira: a ticket line that run.sh's run block quotes is not one the PR closes; a line below the block still counts
+i=0; for end in '<!-- /pipeline-cost-block -->' 'Cache-hit rate: 50%'; do
+  i=$((i+1)); bcase "r8-$i"
+  jq -n --arg end "$end" '{body: (["### Notes", "<!-- pipeline-cost-block -->", "## Decisions made for you", "| D-1 | Added. The body says Closes [PROJ-43] | user-delegated |", $end, "### Ticket", "- Closes [PROJ-12]"] | join("\r\n"))}' > "$FAKE_GH/body.json"
+  in_dir "$T/src/jacme-linked" review 7; rc=$?; MAINP_SAVE="$MAINP"; MAINP="$JMAIN"; why="$(chain 'jacme#PROJ-12' SS_PR=7 review "$REVIEW_TEXT")"; MAINP="$MAINP_SAVE"
+  [ "$rc" -eq 0 ] && [ -z "$why" ] && ok "(r8) a run block that ends at '$end' quotes PROJ-43: the review of PROJ-12 opens" || bad "(r8) '$end': rc=$rc $why $(cat "$c/out")"
 done
 
 # (r6) jira: a closed key tracker.keyPattern does not admit opens nothing

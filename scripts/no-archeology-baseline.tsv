@@ -7,7 +7,7 @@ plugins/design-toolkit/skills/design-faithful/SKILL.md	1	data	the row id a new l
 plugins/design-toolkit/skills/design-faithful/lib/emit-card.mjs	2	data	hex colors
 plugins/design-toolkit/skills/figma-faithful/SKILL.md	1	data	the row id a new ledger starts from
 plugins/design-toolkit/skills/frame-compare/SKILL.md	1	data	the ordinal of a control in an example label
-plugins/dev-pipeline/skills/run/herdr-adapter-selftest.sh	78	debt	selftest labels; fixture ids among them become data rows when swept
+plugins/dev-pipeline/skills/run/herdr-adapter-selftest.sh	75	debt	selftest labels; fixture ids among them become data rows when swept
 plugins/dev-pipeline/skills/run/run-audit-selftest.sh	3	debt	selftest labels; fixture ids among them become data rows when swept
 plugins/dev-pipeline/skills/run/run-block-selftest.sh	2	data	fixture PR body and record row
 plugins/dev-pipeline/skills/run/run-cases-selftest.sh	19	debt	selftest labels; fixture ids among them become data rows when swept
