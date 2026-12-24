@@ -240,6 +240,122 @@ expect_sweep "any other deleted file runs it" true <<<"$CLEARED"$'\n'"removed sc
 expect_sweep "a list of 299 deleted records skips it" false < <(records 299)
 expect_sweep "a list of 300 deleted records runs it" true < <(records 300)
 
+# Steps that call `gh`, run as they stand in the workflow against a fake that answers from files. The
+# fake applies --jq itself, so each step's own filter runs. Shapes: workflow_runs[] with head_sha,
+# conclusion and html_url is https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow
+# (head_sha is a filter of that call); labels[].name and number are the --json fields that
+# https://cli.github.com/manual/gh_pr_view and https://cli.github.com/manual/gh_issue_list name.
+STEP_DIR="$(mktemp -d)" || exit 1
+trap 'rm -f "$SAMPLE"; rm -rf "$SCOPE_DIR" "$STEP_DIR"' EXIT
+CI_JSON="$(workflow_json "$PARSER" "$WORKFLOW_DIR/ci.yml")"
+NIGHTLY_JSON="$(workflow_json "$PARSER" "$WORKFLOW_DIR/nightly-guards.yml")"
+cat > "$STEP_DIR/gh" <<'EOF'
+#!/usr/bin/env bash
+d="$(dirname "$0")"
+echo "$*" >> "$d/calls"
+filter=. body=""
+args=("$@")
+for ((i = 0; i < $#; i++)); do
+  case "${args[i]}" in
+    --jq) filter="${args[i+1]}" ;;
+    --body-file) body="${args[i+1]}" ;;
+  esac
+done
+case "$1 $2" in
+  "api repos/o/r/actions/workflows/nightly-guards.yml/runs?head_sha="*)
+    jq --arg sha "${2##*head_sha=}" '{workflow_runs: map(select(.head_sha == $sha))}' "$d/runs.json" | jq -r "$filter" ;;
+  "pr view") jq -r "$filter" "$d/labels.json" ;;
+  "issue list") jq -r "$filter" "$d/issues.json" ;;
+  "issue comment" | "issue create") cp "$body" "$d/body" ;;
+  *) echo "fake gh: unexpected call: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$STEP_DIR/gh"
+
+check() { # check <label> <0 when it holds> [detail]
+  if [[ "$2" -eq 0 ]]; then
+    echo "  ok: $1"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: $1${3:+: $3}" >&2
+    FAIL=$((FAIL + 1))
+  fi
+}
+
+jq -r '.jobs["selftests-bash32"].steps[0].run' <<<"$CI_JSON" > "$STEP_DIR/aggregate.sh"
+RUN_AT_BASE='{"head_sha":"abc","conclusion":"success","html_url":"https://github.com/o/r/actions/runs/7"}'
+
+expect_macos() { # expect_macos <label> <green|red> <text the log must hold> <shard result> <release PR> <sweep> <base swept> <runs> <labels>
+  local rc=0 got=green
+  echo "$8" > "$STEP_DIR/runs.json"
+  echo "$9" > "$STEP_DIR/labels.json"
+  PATH="$STEP_DIR:$PATH" RESULT="$4" RELEASE_PR="$5" SWEEP="$6" BASE=abc BASE_SWEPT="$7" PR=5 \
+    GH_REPO=o/r GITHUB_RUN_ID=42 bash "$STEP_DIR/aggregate.sh" > "$STEP_DIR/log" 2>&1 || rc=$?
+  [[ "$rc" -eq 0 ]] || got=red
+  [[ "$got" == "$2" ]] && grep -qF -- "$3" "$STEP_DIR/log"
+  check "macOS aggregate: $1" "$?" "wanted $2 with '$3', got $got: $(tr '\n' ' ' < "$STEP_DIR/log" | cut -c1-400)"
+}
+
+SKIP_LABEL='{"labels":[{"name":"ci:skip-macos"}]}'
+NO_LABEL='{"labels":[]}'
+expect_macos "a derived release PR with no nightly run at its base is red" red "gh workflow run nightly-guards.yml --ref main" \
+  skipped true false success '[]' "$NO_LABEL"
+expect_macos "the red also names the command that runs the job again" red "gh run rerun 42 --failed" \
+  skipped true false success '[]' "$NO_LABEL"
+expect_macos "a green nightly run at another commit does not count" red "no green macOS sweep at the release base abc" \
+  skipped true false success "[${RUN_AT_BASE/abc/def}]" "$NO_LABEL"
+expect_macos "a red or unfinished nightly run at the base does not count" red "no green macOS sweep at the release base abc" \
+  skipped true false success "[${RUN_AT_BASE/success/failure},{\"head_sha\":\"abc\",\"conclusion\":null,\"html_url\":\"u\"}]" "$NO_LABEL"
+expect_macos "a derived release PR with a green nightly run at its base is green" green "https://github.com/o/r/actions/runs/7" \
+  skipped true false success "[${RUN_AT_BASE/success/cancelled},$RUN_AT_BASE]" "$NO_LABEL"
+expect_macos "a red main blocks a derived release PR that has a green nightly run" red "release-base-swept is failure" \
+  skipped true false failure "[$RUN_AT_BASE]" "$NO_LABEL"
+expect_macos "the label does not pass a derived release PR" red "no green macOS sweep" \
+  skipped true false success '[]' "$SKIP_LABEL"
+expect_macos "the label does not pass a release PR with other changes" red "Remove the label and push again" \
+  skipped true true skipped "[$RUN_AT_BASE]" "$SKIP_LABEL"
+expect_macos "a release PR whose shards no runner picked up is red, label or not" red "were cancelled" \
+  cancelled true true skipped '[]' "$SKIP_LABEL"
+expect_macos "a release PR that ran green shards is green" green "shards: success" \
+  success true true skipped '[]' "$NO_LABEL"
+expect_macos "the label passes another PR with skipped shards" green "passed by the ci:skip-macos label" \
+  skipped false "" skipped '[]' "$SKIP_LABEL"
+expect_macos "the label passes another PR with cancelled shards" green "passed by the ci:skip-macos label" \
+  cancelled false "" skipped '[]' "$SKIP_LABEL"
+expect_macos "the label does not pass a failed shard" red "shards: failure" \
+  failure false "" skipped '[]' "$SKIP_LABEL"
+expect_macos "another PR with cancelled shards and no label is red" red "shards: cancelled" \
+  cancelled false "" skipped '[]' "$NO_LABEL"
+
+# Only GitHub evaluates a job's `if:` and `env:` expressions, so these read their text.
+for job in selftests-bash32-shard selftests-bash32; do
+  jq -e --arg job "$job" '.jobs[$job].if | startswith("${{ !cancelled() && github.event_name == '\''pull_request'\''") and (contains("||") | not)' <<<"$CI_JSON" >/dev/null
+  check "ci.yml: $job runs on pull requests only" "$?"
+done
+jq -e '(.jobs["selftests-bash32"].steps[0].env.RELEASE_PR | ltrimstr("${{ ") | rtrimstr(" }}")) as $release
+  | (.jobs["release-scope"].if | gsub("\\s+"; " ") | sub(" $"; "")) == "github.event_name == '\''pull_request'\'' && " + $release' <<<"$CI_JSON" >/dev/null
+check "ci.yml: the macOS aggregate and release-scope name the same release PR" "$?"
+jq -e '.jobs["file-issue-on-red"].if | contains("'\''failure'\''") and contains("'\''cancelled'\''")' <<<"$NIGHTLY_JSON" >/dev/null
+check "nightly-guards.yml: a failed and a cancelled sweep are both reported" "$?"
+jq -e '[.permissions, .jobs[].permissions // empty] | map(select(tostring | test("write"))) == [{issues: "write"}]' <<<"$NIGHTLY_JSON" >/dev/null
+check "nightly-guards.yml: only one job can write, and only issues" "$?"
+
+jq -r '.jobs["file-issue-on-red"].steps[] | select(.id == "report") | .run' <<<"$NIGHTLY_JSON" > "$STEP_DIR/report.sh"
+report() { # report <open issues JSON>
+  echo "$1" > "$STEP_DIR/issues.json"
+  : > "$STEP_DIR/calls"; : > "$STEP_DIR/body"
+  PATH="$STEP_DIR:$PATH" GH_REPO=o/r RUN_ID=42 SHA=0123456789abcdef RESULT=cancelled bash "$STEP_DIR/report.sh" > "$STEP_DIR/log" 2>&1
+}
+report '[{"number":9}]' && grep -q '^issue comment 9 ' "$STEP_DIR/calls" && ! grep -q '^issue create' "$STEP_DIR/calls"
+check "nightly report: it comments on the open issue" "$?" "$(tr '\n' ' ' < "$STEP_DIR/calls")"
+report '[]' && grep -q '^issue create --title nightly macOS sweep red @ 0123456789ab ' "$STEP_DIR/calls" && ! grep -q '^issue comment' "$STEP_DIR/calls"
+check "nightly report: it files an issue when none is open" "$?" "$(tr '\n' ' ' < "$STEP_DIR/calls")"
+grep -qF 'is:open "nightly macOS sweep red" in:title' "$STEP_DIR/calls"
+check "nightly report: it looks for the title that it files" "$?"
+# shellcheck disable=SC2016 # the backticks are markdown
+grep -qF '`cancelled` on `0123456789ab`' "$STEP_DIR/body" && grep -qF 'https://github.com/o/r/actions/runs/42' "$STEP_DIR/body"
+check "nightly report: the text gives the result, the commit and the run" "$?" "$(cat "$STEP_DIR/body")"
+
 if [[ "$PASS" -eq 0 && "$FAIL" -eq 0 ]]; then
   echo "check-workflows-selftest: no workflow files found. PASS."
   exit 0

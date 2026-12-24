@@ -185,6 +185,7 @@ jobs:
   # When the release PR skips the sweep, the sweep that vouches for it is main's push run at the
   # commit release/next was cut from. That run starts with the same push that re-derived the PR, so
   # this waits for it. Both required aggregates need this job, so a red main blocks the release.
+  # Main's push run has no macOS shard: the macOS aggregate looks for that sweep itself.
   release-base-swept:
     needs: [release-scope]
     if: ${{ needs.release-scope.outputs.sweep == 'false' }}
@@ -346,10 +347,11 @@ jobs:
   # from the acme vendored-era workflow, widened from one suite to the full selftest set.)
   selftests-bash32-shard:
     name: selftests (macos, bash 3.2, shard ${{ matrix.shard }}/3)
+    # Pull requests only: main's macOS sweep is the nightly one, in nightly-guards.yml.
     # Same skip as selftests-ubuntu, plus the `ci:skip-macos` label. The label is read from the
     # event payload, so it takes effect from the next push, not on a re-run of this run.
     needs: [release-scope]
-    if: ${{ !cancelled() && needs.release-scope.outputs.sweep != 'false' && !contains(github.event.pull_request.labels.*.name, 'ci:skip-macos') }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.release-scope.outputs.sweep != 'false' && !contains(github.event.pull_request.labels.*.name, 'ci:skip-macos') }}
     # The Intel pool: macos-latest is arm64, and its jobs are often never acquired by a runner.
     runs-on: macos-15-intel
     strategy:
@@ -366,6 +368,9 @@ jobs:
       # The runner is bash-3.2 compatible by construction (no `wait -n`, no associative arrays
       # on the dispatch path) — the xargs-over-indices idiom is lifted from
       # install-topology-selftest.sh, which already runs under this shim.
+      #
+      # A green nightly run vouches for a release PR, so the nightly shards run this same step.
+      # LOCKSTEP-BEGIN macos-sweep-step
       - name: run all selftests under stock bash 3.2
         env:
           # Parallel-write stress cases are documented as too flaky for CI.
@@ -377,34 +382,65 @@ jobs:
           export PATH="/tmp/bash32:$PATH"
           bash --version | head -1
           bash tools/run-selftests.sh --full --exclude tools/install-topology-selftest.sh --shard "$SHARD/3"
+      # LOCKSTEP-END macos-sweep-step
 
   # The required-check name for the macOS lane, as `lint-and-selftests` is for the ubuntu one. The
-  # aggregate itself needs no macOS runner.
-  # Skipped shards pass on the same condition as in `lint-and-selftests`.
-  # Skipped or cancelled shards (labeled away, or no runner acquired them) pass when the PR
-  # carries `ci:skip-macos`. The label is read at run time, so re-running this job alone applies
-  # it; a failed shard stays red.
+  # aggregate itself needs no macOS runner. It skips on a push, where no macOS shard ran: a green
+  # name must mean a sweep.
+  # On the release PR it is the gate before a publish, so the label does not pass it. Shards that
+  # release-scope skipped pass only with a green nightly-guards run at the release base. It does not
+  # wait for that run: nothing starts one until the operator dispatches it.
+  # On any other PR, skipped or cancelled shards (labeled away, or no runner acquired them) pass
+  # when the PR carries `ci:skip-macos`. The label is read at run time, so re-running this job alone
+  # applies it; a failed shard stays red.
   selftests-bash32:
     name: selftests (macos, bash 3.2)
-    needs: [selftests-bash32-shard, release-base-swept]
-    if: ${{ !cancelled() }}
+    needs: [release-scope, selftests-bash32-shard, release-base-swept]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       pull-requests: read
     steps:
       - name: every macOS selftest shard passed
         env:
           RESULT: ${{ needs.selftests-bash32-shard.result }}
+          RELEASE_PR: ${{ github.head_ref == 'release/next' && github.event.pull_request.head.repo.full_name == github.repository }}
+          SWEEP: ${{ needs.release-scope.outputs.sweep }}
+          BASE: ${{ needs.release-scope.outputs.base }}
           BASE_SWEPT: ${{ needs.release-base-swept.result }}
           PR: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          echo "shards: $RESULT, release base swept: $BASE_SWEPT"
-          if [[ "$RESULT" == success || ( "$RESULT" == skipped && "$BASE_SWEPT" == success ) ]]; then
+          set -euo pipefail
+          echo "shards: $RESULT, release PR: $RELEASE_PR, release base swept: $BASE_SWEPT"
+          if [[ "$RESULT" == success ]]; then
             exit 0
           fi
-          if [[ ( "$RESULT" == cancelled || "$RESULT" == skipped ) && -n "$PR" ]]; then
+          if [[ "$RELEASE_PR" == true && "$SWEEP" == false ]]; then
+            if [[ "$BASE_SWEPT" != success ]]; then
+              echo "::error::release-base-swept is $BASE_SWEPT; see that job."
+              exit 1
+            fi
+            url="$(gh api "repos/$GH_REPO/actions/workflows/nightly-guards.yml/runs?head_sha=$BASE" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success")][0].html_url // empty')"
+            if [[ -n "$url" ]]; then
+              echo "the macOS sweep is green at the release base $BASE ($url)"
+              exit 0
+            fi
+            echo "::error::no green macOS sweep at the release base $BASE. Run: gh workflow run nightly-guards.yml --ref main. When that run is green, run: gh run rerun $GITHUB_RUN_ID --failed"
+            exit 1
+          fi
+          if [[ "$RELEASE_PR" == true ]]; then
+            if [[ "$RESULT" == skipped ]]; then
+              echo "::error::the ci:skip-macos label does not pass the release PR. Remove the label and push again, so the macOS shards run."
+            else
+              echo "::error::the macOS shards were $RESULT, and the release PR needs them green."
+            fi
+            exit 1
+          fi
+          if [[ "$RESULT" == cancelled || "$RESULT" == skipped ]]; then
             skip=$(gh pr view "$PR" --json labels --jq 'any(.labels[]; .name == "ci:skip-macos")')
             if [[ "$skip" == true ]]; then
               echo "::warning::macOS shards were $RESULT; passed by the ci:skip-macos label on PR #$PR"

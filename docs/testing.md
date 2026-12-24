@@ -34,7 +34,7 @@ SKIP_STRESS=1 bash tools/run-selftests.sh --full
 
 **`--full` is what makes that a full sweep.** The bare invocation is the *bounded quick check*: it
 applies `tools/selftest-suite-timings.tsv` as exclusions by default. Every caller that wants the
-whole set — both CI selftest jobs, the nightly wholesale lane, and the local recipe in
+whole set — both CI selftest jobs, the nightly macOS lane, and the local recipe in
 [`CLAUDE.md`](../CLAUDE.md) — passes `--full`. See [the slow-suite table](#the-slow-suite-table)
 below.
 
@@ -58,11 +58,19 @@ renaming a lane's jobs means editing the ruleset too. The shards skip on the rel
 `derive-release.sh` output only; the aggregates then pass only once `release-base-swept` has seen
 main's push run green at the commit `release/next` was cut from.
 
+**When the full macOS sweep runs.** On a pull request, each night, and once before a release. A push to
+`main` runs no macOS shard, so a break that only macOS shows can be found up to a day later. The nightly
+run (`macos-sweep` in `nightly-guards.yml`) uses the same three shards. A failed or cancelled run
+comments on the open "nightly macOS sweep red" issue, or files one. On a release PR whose shards were
+skipped for its derived diff, the macOS aggregate also needs a green nightly run at that same commit;
+[`releasing.md`](releasing.md#the-macos-sweep-before-a-release) has the steps.
+
 **When no macOS runner picks up a shard.** GitHub then cancels the shard, and the macOS aggregate goes
 red with no test result. To pass it, add the `ci:skip-macos` label to the PR and re-run only the
 aggregate job (`gh run rerun --job <its job id>`). The aggregate reads the label at run time and passes
 cancelled or skipped shards only; a shard that failed a test stays red. From the next push on, the
-label also keeps the shards from queuing at all: they skip, and the aggregate passes them.
+label also keeps the shards from queuing at all: they skip, and the aggregate passes them. The label
+does not pass the aggregate on the release PR.
 
 **Why a script and not a `-P` flag.** Bolting `-P 4` onto a `find … | xargs` loop fixes the clock
 and destroys the log: at four concurrent suites the raw streams braid, and a FAIL line no longer
@@ -85,7 +93,7 @@ follows:
 
 `--exclude` has three in-repo callers, all passing `--full` and `--exclude
 tools/install-topology-selftest.sh`: both CI selftest lanes (`selftests-ubuntu`,
-`selftests-bash32-shard` in `ci.yml`) and the nightly wholesale lane (`wholesale-selftests` in
+`selftests-bash32-shard` in `ci.yml`) and the nightly macOS lane (`macos-sweep` in
 `nightly-guards.yml`). Inside the sweep the install-topology guard would contend with the very
 suites it re-runs from the install cache, which is what the install-topology section below
 measures. `install-topology-selftest.sh` itself runs in its own event-triggered jobs
@@ -185,7 +193,7 @@ the shard is red; below that the line is only a notice, so timing noise reds not
 | --- | --- | --- |
 | a bare invocation | nothing | the table is applied — the bounded quick check |
 | both CI selftest jobs | `--full` | everything |
-| the nightly wholesale lane | `--full` | everything |
+| the nightly macOS lane | `--full` | everything |
 | CLAUDE.md's contributor recipe | `--full` | everything |
 | the lane, through this repo's `commands.test` | `SELFTEST_BASH=/bin/bash SELFTEST_CHANGED_FROM=origin/main`, no `--full` | the fast set, and each slow suite that the branch changed, under `/bin/bash` |
 
@@ -224,7 +232,7 @@ table changes that order and never the exit code, so it cannot red the sweep of 
 exception is `--check-timings`, above. Cases: `run-selftests-selftest.sh`'s `slow-table:`, `order:`,
 `deal:` and `--check-timings:` blocks.
 
-`SKIP_STRESS` is never set by the runner. The ubuntu lane omits it and the macos lane sets it.
+`SKIP_STRESS` is never set by the runner. The ubuntu lane omits it and the macos lanes set it.
 
 Discovery is `*-selftest.sh` only. The `*-selftest.mjs` files are executed by
 `plugins/review-toolkit/workflows/workflows-mjs-selftest.sh`, which is itself in the glob; widening discovery would run them twice.
@@ -397,7 +405,7 @@ your change touches a shipped suite and you want the answer before the release P
 Both lanes (ubuntu and macos bash 3.2) are retained, because the environment-dependent suites above
 carry signal the bash-3.2 lane has and ubuntu does not.
 
-`INSTALL_TOPOLOGY_TIMEOUT` (default 1200s) is the per-suite bound. Its job is to turn a hang into
+`INSTALL_TOPOLOGY_TIMEOUT` (default 1200s, 2400s in the slower macOS job) is the per-suite bound. Its job is to turn a hang into
 one named timeout line instead of a CI job that dies at its own timeout with no attributable
 cause. It is sized at ≈2x the worst contended run observed: **a bound that ambient machine load
 can cross intermittently is not a hang detector, it is a flaky test** — every crossing has to be
