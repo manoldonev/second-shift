@@ -38,9 +38,9 @@ command runs, for example one with its own settings. A check that prints no such
 
 The build prompt lists the globs and the command of each `testRunners` entry of the `exit` or `cases`
 format, and the build session is granted these commands. The build runs the test files that it changed
-with them, and does not run `test` for such a file. The scheduler runs `test` in every round. Start a
-command that sets `{cases}` in a variable with `env`: no grant fits one that starts with
-`NAME={cases}`. With no such entry, the prompt and the grants do not change.
+with them, and does not run `test` for such a file. The scheduler runs `test` in every round. A
+command that starts with `{file}` is listed, and granted, as `./{file}`. With no such entry, the
+prompt and the grants do not change.
 
 ## Test runners: the fails-without-the-change check
 
@@ -61,7 +61,7 @@ at the head is the configured checks' job. Then it puts the worktree back on the
         "command": "yarn vitest run --reporter=json --outputFile={report} --bail=0 {files}" },
       { "when": ["*.spec.ts"], "format": "jest-json",
         "command": "yarn jest --ci --json --outputFile={report} --runTestsByPath --bail=0 {files}" },
-      { "when": ["run*-selftest.sh"], "format": "cases", "command": "env SELFTEST_CASES={cases} bash {file}" },
+      { "when": ["run*-selftest.sh"], "format": "cases", "command": "SELFTEST_CASES={cases} bash {file}" },
       { "when": ["*-selftest.sh"], "command": "bash {file}" }
     ],
     "testSupport": ["plugins/dev-pipeline/skills/run/run-selftest-lib.sh"]

@@ -50,8 +50,6 @@ read the answer, not only the key:
   passes each session's env through `--settings`, above the user, project and local settings
   files, and its comments say why; that env turns background tasks off and raises the Bash
   timeouts;
-- the live `CLAUDE.md`, whose Verification section says that a lane build runs with background
-  tasks off and its Bash timeouts raised to just inside its bound;
 - the live `CHANGELOG.md`, whose release entries describe the fix: build checks in the
   foreground, the review's longer background wait, and the env applied through `--settings`.
 

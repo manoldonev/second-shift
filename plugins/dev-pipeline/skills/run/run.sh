@@ -507,6 +507,22 @@ cmd_grants() { # cmd_grants <command> [xargs]: one ',Bash(...)' rule per command
     printf ',Bash(%s*)' "$run"
   done < <(awk '{ gsub(/&&|\|\||[|;]/, "\n"); print }' <<<"$1")
 }
+file_grants() { # file_grants <one-file command>: one ',Bash(...)' rule per command of it, as typed, with a * for each placeholder
+  # and for each , ( ) { or }, which would break the rule. Separators in quotes do not split; a redirection becomes a *
+  awk -v sq="'" '
+    { gsub(/[{](file|cases)[}]/, "*"); n = length($0); seg = ""; q = ""; cut = 0
+      for (i = 1; i <= n + 1; i++) {
+        c = substr($0, i, 1); near = (i > 1 ? substr($0, i - 1, 1) : "") substr($0, i + 1, 1)
+        if (i > n || (q == "" && (c ~ /[|;()]/ || (c == "&" && near !~ /[<>]/)))) {
+          gsub(/[,(){}]/, "*", seg); gsub(/[*]+/, "*", seg); gsub(/^[ \t]+|[ \t]+$/, "", seg)
+          if (seg != "" && seg !~ /^[*]/) printf ",Bash(%s)", seg
+          seg = ""; cut = 0; continue
+        }
+        if (q != "") { if (c == q) q = "" } else if (c == "\"" || c == sq) q = c
+        else if (!cut && c ~ /[<>]/) { sub(/[ \t]*[0-9&]*$/, "", seg); seg = seg "*"; cut = 1 }
+        if (!cut) seg = seg c
+      } }' <<<"$1"
+}
 # -- session flags --
 DISALLOWED="AskUserQuestion,EnterWorktree,ExitWorktree"
 ATLASSIAN_WRITES="$(bash "$TOOLS/plain-review.sh" atlassian-writes)" || terminal env-session-flags "cannot read the Atlassian write tools from $TOOLS/plain-review.sh"
@@ -892,7 +908,11 @@ $(test_runners)
 EOF
   return 1
 }
-file_runners() { test_runners | jq -c 'select((.format // "exit") | . == "exit" or . == "cases")'; }   # the entries a build can call itself: the other formats need paths the scheduler fills in
+file_runners() { # the entries a build can call itself: the other formats need paths the scheduler fills in
+  # a file that is itself the program gets ./, because the only rule that fits a bare path grants every command
+  test_runners | jq -c 'select((.format // "exit") | . == "exit" or . == "cases") | select(.command | type == "string")
+    | .command |= gsub("(?<before>^\\s*|[&|;(]\\s*)[{]file[}]"; .before + "./{file}")'
+}
 runner_name() { # runner_name <index, from 1> -> 'testRunners[<n>] (<when globs>)', the name a red gives the runner
   printf 'testRunners[%s] (%s)' "$(($1 - 1))" "$(test_runners | sed -n "${1}p" | jq -r '[.when[]? | strings] | join(", ")')"
 }
@@ -1701,9 +1721,11 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   echo; echo "While iterating, rerun only the test file or suite your change touches."
   # a repo's CLAUDE.md or docs may list more; those commands are not granted
   echo "Run the checks listed below and the tests your change touches, never a verification list from the repo's CLAUDE.md or docs."
-  local files key; files="$(file_runners | jq -r '"- \([.when[]? | strings] | join(", ")): \(.command)"')"; key="$(commands_key)"
+  local files key cases=""; files="$(file_runners | jq -r '"- \([.when[]? | strings] | join(", ")): \(.command)"')"; key="$(commands_key)"
   if [ -n "$files" ]; then
-    echo "These commands run one test file. Each line gives the globs of the files that a command covers, then the command. For a file, use the first line with a glob that matches it. In place of {file}, put the file's path from the repo root.$(case "$files" in *'{cases}'*) echo " In place of {cases}, put the case ids of that file as one quoted, space-separated word." ;; esac)"
+    # not a case inside "$(...)": bash 3.2 ends the substitution at the pattern's )
+    case "$files" in *'{cases}'*) cases=" In place of {cases}, put the case ids of that file as one quoted, space-separated word." ;; esac
+    echo "These commands run one test file. Each line gives the globs of the files that a command covers, then the command. For a file, use the first line with a glob that matches it. In place of {file}, put the file's path from the repo root.$cases"
     printf '%s\n' "$files"
     if [ "$HANDOFF" -eq 0 ]; then
       echo "Run each test file that you changed, and the test files or cases that cover the behavior you changed, with that command."
@@ -1877,8 +1899,9 @@ build_allowlist() { # derived from what the record and config name
   local allow="Read,Grep,Glob,Edit,Write,Agent,Bash(git *),Bash(gh pr create*),Bash(gh pr view*),Bash(gh pr comment*),Bash(gh pr edit * --body-file *),Bash(gh issue view*),Bash(bash $WT/*)" c
   while IFS= read -r c; do [ -n "$c" ] && allow="$allow$(cmd_grants "$c" xargs)"; done <<EOF
 $(checks_list all)
-$(file_runners | jq -r '.command // empty')
+$(file_runners | jq -r '.command')
 EOF
+  while IFS= read -r c; do allow="$allow$(file_grants "$c")"; done < <(file_runners | jq -r '.command')
   [ -n "$RENDER_CMD" ] && allow="$allow$(cmd_grants "$RENDER_CMD" xargs)"
   printf '%s' "$allow"
 }

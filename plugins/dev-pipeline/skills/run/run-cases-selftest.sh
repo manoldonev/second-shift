@@ -126,7 +126,9 @@ one="$(env -u CLAUDE_CODE_SESSION_ID SELFTEST_CASES="$last" /bin/bash "$claim" 2
 SO_FILES="t/a-selftest.sh t/b-selftest.sh t/c-selftest.sh"
 # shellcheck disable=SC2016
 SO_BODY='echo "$0 mode=${MODE:-none} strict=${STRICT:-none}" >> "$FAKE_GH/ran"'
-SO_RUNNERS='{"when":["t/a*-selftest.sh"],"format":"cases","command":"env SELFTEST_CASES={cases} bash {file}"},{"when":["t/*-selftest.sh","u/*.sh"],"command":"probe-one {file} && env MODE=own bash {file}"}'
+SO_EXIT='{"when":["t/*-selftest.sh","u/*.sh"],"command":"probe-one {file} && env MODE=own bash {file}"}'
+SO_RUNNERS='{"when":["t/a*-selftest.sh"],"format":"cases","command":"SELFTEST_CASES={cases} bash {file}"},'"$SO_EXIT"',{"when":["v/*"],"command":"{file} --all 2>&1 | (probe-two -k '"'a;b,c'"')"}'
+SO_LEAD="These commands run one test file. Each line gives the globs of the files that a command covers, then the command. For a file, use the first line with a glob that matches it. In place of {file}, put the file's path from the repo root."
 so_config() { # so_config <test command, JSON-escaped> <testRunners entries>
   printf '{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"test":"%s","testRunners":[%s]}}}' "$1" "$2"
 }
@@ -158,20 +160,22 @@ FIXTURE_CONFIG="$(so_config "printf 'file\\\\tpassed\\\\tt/a-selftest.sh\\\\nfil
 printf 'build-pr\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"
 P="$FAKE_GH/prompt-1.txt"
 # shellcheck disable=SC2016
-grep -qxF -- '- t/a*-selftest.sh: env SELFTEST_CASES={cases} bash {file}' "$P" && grep -qxF -- '- t/*-selftest.sh, u/*.sh: probe-one {file} && env MODE=own bash {file}' "$P" \
-  && grep -qF 'In place of {cases}, put the case ids' "$P" && grep -qF 'Do not run the configured test command (commands.main.test, one of the checks below) for a file that such a command covers' "$P" \
+grep -qxF -- '- t/a*-selftest.sh: SELFTEST_CASES={cases} bash {file}' "$P" && grep -qxF -- '- t/*-selftest.sh, u/*.sh: probe-one {file} && env MODE=own bash {file}' "$P" \
+  && grep -qxF -- "- v/*: ./{file} --all 2>&1 | (probe-two -k 'a;b,c')" "$P" \
+  && grep -qxF "$SO_LEAD In place of {cases}, put the case ids of that file as one quoted, space-separated word." "$P" && grep -qF 'Do not run the configured test command (commands.main.test, one of the checks below) for a file that such a command covers' "$P" \
   && ok "(cs8) the prompt lists the globs and commands and keeps the test command to the scheduler" || bad "(cs8) prompt: $(grep -F 'selftest' "$P" | cut -c1-200 | tr '\n' '|')"
 allow="$(flag_of "$FAKE_GH/args-1.txt" --allowedTools)"
-[[ "$allow" == *",Bash(env*)"* && "$allow" == *",Bash(probe-one*)"* ]] && ok "(cs8) the session is granted both commands" || bad "(cs8) allowedTools: $allow"
+[[ "$allow" == *",Bash(SELFTEST_CASES=* bash *),Bash(probe-one *),Bash(env MODE=own bash *),Bash(./* --all*),Bash(probe-two -k 'a;b*c')"* && "$allow" != *"Bash(*"* ]] \
+  && ok "(cs8) the session is granted each part of each listed command as typed, and no rule fits every command" || bad "(cs8) allowedTools: $allow"
 grep -qF 'Reproduce a red test file that a one-file command above covers with that command.' "$FAKE_GH/prompt-2.txt" \
   && grep -qx $'file\tfailed\tt/b-selftest.sh' "$FAKE_GH/prompt-2.txt" && ! grep -q $'^file\tpassed' "$FAKE_GH/prompt-2.txt" \
   && ok "(cs8) after a red the build reproduces the one file, and its findings leave out the passed lines" || bad "(cs8) second prompt: $(grep -E 'cannot be rebutted|^file' "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
 
-# (cs9) a handoff has only the list: no scheduler check runs between it and the PR
-FIXTURE_CONFIG="$(so_config true "$SO_RUNNERS")" fixture cs9
+# (cs9) a handoff has only the list: no scheduler check runs between it and the PR. No command takes {cases} here
+FIXTURE_CONFIG="$(so_config true "$SO_EXIT")" fixture cs9
 run_case "$d" --handoff; P="$(find "$(SD)" -name 'build-*.prompt' | head -n 1)"
-grep -qxF -- '- t/*-selftest.sh, u/*.sh: probe-one {file} && env MODE=own bash {file}' "$P" && ! grep -qF 'Do not run the configured test command' "$P" \
-  && ok "(cs9) a handoff prompt lists the commands and keeps the configured test command" || bad "(cs9) prompt $P: $(grep -F 'configured test command' "$P")"
+grep -qxF -- '- t/*-selftest.sh, u/*.sh: probe-one {file} && env MODE=own bash {file}' "$P" && grep -qxF "$SO_LEAD" "$P" && ! grep -qF 'Do not run the configured test command' "$P" \
+  && ok "(cs9) a handoff prompt lists the commands, says nothing of {cases} and keeps the configured test command" || bad "(cs9) prompt $P: $(grep -E 'configured test command|run one test file' "$P")"
 
 # (cs10) with only a runner whose paths the scheduler fills in, the prompt and the grants say nothing new
 FIXTURE_CONFIG="$(so_config false '{"when":["*.spec.ts"],"format":"vitest-json","command":"probe-all --reporter=json --outputFile={report} --bail=0 {files}"}')" fixture cs10
