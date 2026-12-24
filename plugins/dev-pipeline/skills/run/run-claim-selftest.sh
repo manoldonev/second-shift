@@ -377,9 +377,9 @@ for x in "'<site>/browse/GH-42'" "the ticket's own web address" 'getAccessibleAt
   [[ "$rule" == *"$x"* ]] || miss="$miss [$x]"
 done
 [ -z "$miss" ] && ok "(x5-linked) the prompt names the URL, where the site comes from, and the line for a session without one" || bad "(x5-linked) missing:$miss"
-[ "$rule" = "$(grep '^The ticket line of the PR body is ' "$FAKE_GH/prompt-3.txt" 2>/dev/null)" ] && ok "(x5-linked) the second build prompt holds the same rule" || bad "(x5-linked) the rule is not in prompt-3"
+[ -n "$rule" ] && [ "$rule" = "$(grep '^The ticket line of the PR body is ' "$FAKE_GH/prompt-3.txt" 2>/dev/null)" ] && ok "(x5-linked) the second build prompt holds the same rule" || bad "(x5-linked) the rule is not in prompt-3"
 for x in 1 2 3; do
-  grep -F "$KEYS_RULE" "$FAKE_GH/prompt-$x.txt" 2>/dev/null | grep -q "this ticket's own key" || bad "(x5-linked) prompt-$x lacks the sentence on Jira keys"
+  grep -qF "$KEYS_RULE, this ticket's own key" "$FAKE_GH/prompt-$x.txt" 2>/dev/null || bad "(x5-linked) prompt-$x lacks the sentence on Jira keys"
 done
 grep -q '^You review PR' "$FAKE_GH/prompt-2.txt" 2>/dev/null && grep -q '^## Review findings' "$FAKE_GH/prompt-3.txt" 2>/dev/null && ok "(x5-linked) both build prompts and the review prompt were read" || bad "(x5-linked) prompts 2 and 3 are not a review and a second build"
 fixture x5-github; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(x5-github) a github run"
