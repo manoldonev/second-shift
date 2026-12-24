@@ -374,22 +374,9 @@ java_scenario java-extra-lanes "$TMP/java-none" "" '{"app":{"extraLanes":[{"name
   'commands.app.extraLanes ("(cd api && gradle build)")'
 java_scenario java-runners "$TMP/java-none" "" '{"app":{"test":"npm run test"},"api":{"testRunners":[{"when":["*"],"command":"\"my api/mvnw\" test"}]}}' \
   'commands.api.testRunners (""my api/mvnw" test")'
-# own-java/mvn sets its own JAVA_HOME, as Homebrew's launcher does. The api/gradlew reads JAVA_HOME, as the real one does.
-mkdir -p "$TMP/own-java" "$TMP/java-inline/api" "$TMP/java-later/api"
-cp "$TMP/java-none/java" "$TMP/own-java/java"
-printf '#!/bin/sh\nJAVA_HOME="%s" exec "%s/jdk/bin/java" "$@"\n' "$TMP/jdk" "$TMP" > "$TMP/own-java/mvn"
-# shellcheck disable=SC2016
-printf '#!/bin/sh\n[ "$*" = --version ] || exit 1\nexec "${JAVA_HOME:-/nonexistent}/bin/java" -version\n' > "$TMP/java-inline/api/gradlew"
-chmod +x "$TMP/own-java/mvn" "$TMP/java-inline/api/gradlew"
-cp "$TMP/java-inline/api/gradlew" "$TMP/java-later/api/gradlew"
-java_scenario java-own-launcher "$TMP/own-java" "" '{"app":{"typecheck":"npm run typecheck && mvn -q test-compile"}}' "summary: 0 failed"
-no_java_line "an mvn that brings its own Java adds no Java line"
-java_scenario java-inline "$TMP/java-none" "" \
-  "$(jq -n --arg h "$TMP/jdk" '{app:{typecheck:"(cd api && JAVA_HOME=\"\($h)\" ./gradlew compileJava)", test:"export JAVA_HOME=\($h); cd api && ./gradlew test"}}')" "summary: 0 failed"
-no_java_line "a command that sets a JAVA_HOME that runs adds no Java line"
-java_scenario java-later "$TMP/java-none" "" \
-  "$(jq -n --arg h "$TMP/jdk" '{app:{typecheck:"cd api && JAVA_HOME=\($h) ./gradlew compileJava", test:"cd api && ./gradlew test"}}')" \
-  'commands.app.test ("cd api && ./gradlew test")'
+# The check does not see a command's own Java, so the warning says when to ignore it.
+java_scenario java-inline "$TMP/java-none" "" '{"app":{"typecheck":"JAVA_HOME=/opt/jdk ./gradlew compileJava"}}' \
+  "Ignore this when the command finds its own Java, for example by an inline JAVA_HOME"
 
 # render_scenario <label> <liveRender as JSON> <expected substring>: only npm commands, and no Java.
 render_scenario() {
