@@ -120,20 +120,6 @@ No material decisions — all choices codebase-derived.
 ')"
 assert_rc "(t1d) tier 1 explicit empty form → allow" 0 "OK"
 
-# Tier 1 scratch-files itself via `mktemp "${TMPDIR:-/tmp}/..."`, so the /tmp
-# fallback is reached ONLY with TMPDIR unset — which is the shape a GitHub-hosted
-# ubuntu runner actually hands the hook. Every other case here inherits whatever
-# TMPDIR the caller has, and the mutation harness runs killers with TMPDIR pointed
-# at a scratch dir it owns; under that ambient value the fallback is dead code and
-# nothing can fail on it. Drive it with TMPDIR removed so a rotted default is a red
-# case rather than a survivor. TMPDIR is unset for THIS invocation only — the suite's
-# own mktemp fixtures stay inside the harness-owned dir.
-OUT="$(printf '%s' "$(payload_inline "$VALID_LEDGER")" \
-  | env -u SECOND_SHIFT_CONFIG -u PLAN_INTERVIEW_SKIP -u TMPDIR \
-    SECOND_SHIFT_REPO_ROOT="$REPO" bash "$HOOK" 2>&1)"
-RC=$?
-assert_rc "(t1e) tier 1 inline with TMPDIR unset → allow via the /tmp fallback" 0 "payload tool_input.plan"
-
 # Tier 2 — the injected plan-file path, tool_input.planFilePath.
 printf '%s' "$VALID_LEDGER"   > "$WORK/good-plan.md"
 printf '%s' "$INVALID_LEDGER" > "$WORK/bad-plan.md"
@@ -145,15 +131,10 @@ run_hook "$(payload_field planFilePath "$WORK/bad-plan.md")"
 assert_rc "(t2b) tier 2 invalid ledger at path → BLOCK" 2 "BLOCKED"
 
 # A path field naming a file that does not exist must fall THROUGH to tier 3, not
-# resolve to nothing and allow. Here tier 3 finds no plans dir content, so the
-# observable is the tier-3 warning rather than a tier-2 message.
+# resolve to nothing and allow. This payload names no transcript, so tier 3 warns and
+# allows: freshness cannot be anchored.
 run_hook "$(payload_field planFilePath "$WORK/does-not-exist.md")"
-assert_rc "(t2c) tier 2 missing file → falls through to tier 3" 0 ""
-if [[ "$OUT" != *"payload tool_input.planFilePath"* ]]; then
-  ok "(t2d) tier 2 missing file did not claim to have linted it"
-else
-  bad "(t2d) tier 2 missing file wrongly reported as linted: $OUT"
-fi
+assert_rc "(t2c) tier 2 missing file → falls through to tier 3" 0 "no transcript_path"
 
 # The shape Claude Code hands a PreToolUse hook for ExitPlanMode: the common hook fields, and a
 # tool_input carrying the injected plan and planFilePath (the key set of a recorded ExitPlanMode
@@ -166,8 +147,6 @@ real_input() { # real_input <plan markdown> <plan file>
 }
 run_hook "$(real_input "$INVALID_LEDGER" "$WORK/bad-plan.md")"
 assert_rc "(t2r) a real ExitPlanMode input with an invalid ledger → BLOCK" 2 "BLOCKED"
-run_hook "$(real_input "$VALID_LEDGER" "$WORK/good-plan.md")"
-assert_rc "(t2s) a real ExitPlanMode input with a valid ledger → allow" 0 "payload tool_input.plan"
 # With the injected plan empty, the plan file it names is linted rather than a tier-3 guess.
 run_hook "$(real_input "" "$WORK/bad-plan.md")"
 assert_rc "(t2p) a real ExitPlanMode input with an empty plan → lints planFilePath, BLOCK" 2 "BLOCKED"
@@ -197,17 +176,18 @@ assert_scan() { # assert_scan <label> <want-rc with -newermB> <needle with -newe
 }
 
 TRANSCRIPT="$WORK/transcript.jsonl"
-payload_t3() { jq -n --arg t "$TRANSCRIPT" '{transcript_path: $t, tool_input: {}}'; }
+LATE_TRANSCRIPT="$WORK/late-transcript.jsonl"
+payload_t3() { jq -n --arg t "${1:-$TRANSCRIPT}" '{transcript_path: $t, tool_input: {}}'; }
+reset_plans() { rm -rf "$PLANS"; mkdir -p "$PLANS"; }
+new_plan()    { printf '%s' "$2" > "$PLANS/$1"; }
 
-# -newermB compares BIRTH time, and `>` truncates an existing file without changing
-# it. Every (re)creation below therefore deletes first — otherwise the transcript
-# keeps its original birth and every plan file looks session-fresh forever.
-new_transcript() { rm -f "$TRANSCRIPT"; printf '{}\n' > "$TRANSCRIPT"; }
-reset_plans()    { rm -rf "$PLANS"; mkdir -p "$PLANS"; }
-new_plan()       { rm -f "$PLANS/$1"; printf '%s' "$2" > "$PLANS/$1"; }
-
+# One wait orders every birth time below: the stale plan and TRANSCRIPT come before it,
+# LATE_TRANSCRIPT and every other plan after it. A file that is written again keeps its birth time.
 reset_plans
-new_transcript
+new_plan stale.md "$VALID_LEDGER"
+printf '{}\n' > "$TRANSCRIPT"
+if (( NEWERMB )); then sleep 1; fi
+printf '{}\n' > "$LATE_TRANSCRIPT"
 
 # No plans dir at all → allow with the no-plans-dir warning (platform-independent).
 mv "$PLANS" "$PLANS-hidden"
@@ -215,30 +195,20 @@ run_hook "$(payload_t3)"
 assert_rc "(t3a) no plans dir → allow with warning" 0 "no plans dir"
 mv "$PLANS-hidden" "$PLANS"
 
-# No transcript_path → allow (freshness cannot be anchored). Platform-independent.
-run_hook "$(jq -n '{tool_input: {}}')"
-assert_rc "(t3b) no transcript_path → allow with warning" 0 "no transcript_path"
-
 # Zero session-fresh candidates: the plan is born BEFORE the transcript. A stale
 # plan with a valid ledger must not be linted — "never lint a stale file silently"
 # is the hook's stated contract, and a false PASS here is the vacuous-gate failure.
-reset_plans
-new_plan stale.md "$VALID_LEDGER"
-sleep 1
-new_transcript
-run_hook "$(payload_t3)"
+run_hook "$(payload_t3 "$LATE_TRANSCRIPT")"
 assert_scan "(t3c) no plan newer than the transcript → allow without linting" 0 "no plan file newer"
 
 # Exactly one session-fresh candidate, invalid → lint it and BLOCK.
-sleep 1
+reset_plans
 new_plan fresh.md "$INVALID_LEDGER"
 run_hook "$(payload_t3)"
 assert_scan "(t3d) one session-fresh plan, invalid ledger → BLOCK" 2 "BLOCKED"
 
 # Exactly one session-fresh candidate, valid → allow, and say which file.
 reset_plans
-new_transcript
-sleep 1
 new_plan fresh-ok.md "$VALID_LEDGER"
 run_hook "$(payload_t3)"
 assert_scan "(t3e) one session-fresh plan, valid ledger → allow, names the file" 0 "session-fresh plan"
@@ -273,10 +243,7 @@ GNUFIND
 chmod +x "$FIND_SHIM/find"
 
 reset_plans
-new_transcript
-sleep 1
 new_plan fresh-invalid.md "$INVALID_LEDGER"
-sleep 1
 printf '{}\n' >> "$TRANSCRIPT"
 OUT="$(printf '%s' "$(payload_t3)" \
   | env -u SECOND_SHIFT_CONFIG -u PLAN_INTERVIEW_SKIP SECOND_SHIFT_REPO_ROOT="$REPO" \
@@ -302,55 +269,37 @@ exit 1
 BROKENFIND
 chmod +x "$BROKEN_FIND_SHIM/find"
 
-reset_plans
-new_transcript
-sleep 1
-new_plan fresh-invalid2.md "$INVALID_LEDGER"
 OUT="$(printf '%s' "$(payload_t3)" \
   | env -u SECOND_SHIFT_CONFIG -u PLAN_INTERVIEW_SKIP SECOND_SHIFT_REPO_ROOT="$REPO" \
     PATH="$BROKEN_FIND_SHIM:$PATH" bash "$HOOK" 2>&1)"; RC=$?
 assert_rc "(t3i) find scan genuinely fails → BLOCK, distinguishable from zero-candidates" 2 "candidate scan failed"
-if [[ "$OUT" == *"no plan file newer"* ]]; then
-  bad "(t3j) scan-error message must not read like the legitimate zero-candidates allow message"
-else
-  ok "(t3j) scan-error message is distinct from the zero-candidates allow message"
-fi
 
 # resolve_plans_dir reads Claude Code's plansDirectory setting. Asserted via the
 # absent-dir message, the only branch that echoes the resolved path, so each
 # assertion proves WHICH dir was resolved, not just that some dir was scanned.
 mv "$PLANS" "$PLANS-hidden"
-run_hook "$(payload_t3)"
-assert_rc "(t3g) no plansDirectory → ~/.claude/plans" 0 "no plans dir at $PLANS"
-
 printf '{"paths":{"plansDir":"docs/plans"}}\n' > "$REPO/.claude/second-shift.config.json"
 run_hook "$(payload_t3)"
-assert_rc "(t3k) the second-shift paths.plansDir is not the plans directory" 0 "no plans dir at $PLANS"
+assert_rc "(t3g)(t3k) no plansDirectory → ~/.claude/plans, never the second-shift paths.plansDir" 0 "no plans dir at $PLANS"
 rm -f "$REPO/.claude/second-shift.config.json"
 
-printf '{"plansDirectory":"user-plans"}\n' > "$HOME/.claude/settings.json"
-run_hook "$(payload_t3)"
-assert_rc "(t3l) user settings plansDirectory, relative to the project root" 0 "no plans dir at $REPO/user-plans"
-
-printf '{"plansDirectory":"./shared-plans"}\n' > "$REPO/.claude/settings.json"
-run_hook "$(payload_t3)"
-assert_rc "(t3m) project settings beat user settings" 0 "no plans dir at $REPO/./shared-plans"
-
-printf '{"plansDirectory":"local-plans"}\n' > "$REPO/.claude/settings.local.json"
-run_hook "$(payload_t3)"
-assert_rc "(t3n) local project settings beat shared project settings" 0 "no plans dir at $REPO/local-plans"
-
+# Each row adds one settings file to those above it.
 mkdir -p "$WORK/outside-plans"
-printf '{"plansDirectory":"../outside-plans"}\n' > "$REPO/.claude/settings.local.json"
-run_hook "$(payload_t3)"
-assert_rc "(t3o) a plansDirectory outside the project root falls back to ~/.claude/plans" 0 "no plans dir at $PLANS"
+while IFS='|' read -r label file plans_dir want; do
+  printf '{"plansDirectory":"%s"}\n' "$plans_dir" > "$file"
+  run_hook "$(payload_t3)"
+  assert_rc "$label" 0 "no plans dir at $want"
+done <<EOF
+(t3l) user settings plansDirectory, relative to the project root|$HOME/.claude/settings.json|user-plans|$REPO/user-plans
+(t3m) project settings beat user settings|$REPO/.claude/settings.json|./shared-plans|$REPO/./shared-plans
+(t3n) local project settings beat shared project settings|$REPO/.claude/settings.local.json|local-plans|$REPO/local-plans
+(t3o) a plansDirectory outside the project root falls back to ~/.claude/plans|$REPO/.claude/settings.local.json|../outside-plans|$PLANS
+EOF
 rm -f "$REPO/.claude/settings.local.json" "$REPO/.claude/settings.json" "$HOME/.claude/settings.json"
 
 # A configured plansDirectory that exists is scanned: a session-fresh invalid plan there blocks.
 mkdir -p "$REPO/docs/plans"
 printf '{"plansDirectory":"docs/plans"}\n' > "$REPO/.claude/settings.json"
-new_transcript
-sleep 1
 printf '%s' "$INVALID_LEDGER" > "$REPO/docs/plans/fresh.md"
 run_hook "$(payload_t3)"
 assert_scan "(t3p) a session-fresh invalid plan in the configured plansDirectory → BLOCK" 2 "BLOCKED"

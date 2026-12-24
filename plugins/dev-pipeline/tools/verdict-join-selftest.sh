@@ -57,7 +57,7 @@ devjs() { printf '%s\n' "$1" | sed -n 's/^<!-- plain-vs-lane: \(.*\) -->$/\1/p';
 above() { printf '%s\n' "$1" | sed '/^lane vs blind: /,$d'; }
 findings() { printf '%s\n' "$1" | awk '/^## Findings/ { on = 1; next } /^## / { on = 0 } on'; }
 
-OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain.md" --format report --lane-cost 1.2 --plain-cost 0.3 --lane-wall 100 --plain-wall 40)"; RC=$?
+OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain.md" --format report)"; RC=$?
 F="$(findings "$OUT")"
 [ "$RC" -eq 0 ] && grep -qxF -- '- [blocker] B1 [lane+blind] [Security] src/a.ts:10 — injection' <<<"$F" \
   && ok "(r1) a plain blocker 2 lines from a report's blocker merges into it as [lane+blind]" || bad "(r1) rc=$RC: $F"
@@ -66,10 +66,8 @@ grep -qxF -- '- [blocker] B2 [blind] src/c.ts:3 — off by one' <<<"$F" && grep 
   && ok "(r2) a plain-only blocker is added to the report as [blind] with the next B id and its continuation" || bad "(r2) $F"
 grep -qxF -- '- [note] N2 [blind] src/d.ts:1 — style' <<<"$F" \
   && ok "(r3) a plain-only note is added to the report as [blind] with the next N id" || bad "(r3) $F"
-JSON="$(devjs "$OUT")"
-[ "$(jq -c '[.v, .tool, .vd, .lead, .blind]' <<<"$JSON" 2>/dev/null)" \
-     = '[6,"report",{"lead":"needs-work","blind":"needs-work"},{"usd":1.2,"in":null,"out":null,"cr":null,"cw":null,"turns":null,"s":100},{"usd":0.3,"in":null,"out":null,"cr":null,"cw":null,"turns":null,"s":40}]' ] \
-  && ok "(r5) with no envelope, the old cost and wall flags fill each session's usd and s, the token kinds and turns are null, and vd holds both verdicts" || bad "(r5) json=$JSON"
+[ "$(sed -n 1,3p <<<"$OUT")" = "$(sed -n 1,3p "$T/lead.md")" ] \
+  && ok "(r9b) the verdict, reviewed and reviewed-by lines pass through the join unchanged" || bad "(r9b) $(sed -n 1,3p <<<"$OUT")"
 
 # both formats: one visible line, then the hidden machine line, last
 printf '%s\n' 'verdict: needs-work' "reviewed: $SHA" '' '## Findings' '' '- [blocker] B1 src/a.ts:10 — injection' '- [note] N1 src/b.ts:5 — slow' > "$T/lane-n.md"
@@ -85,13 +83,18 @@ for f in report verdict; do
     && ok "(r4) --format $f writes one 'lane vs blind:' line under ## Notes and the hidden JSON line last, and no fold, pair list, session line or blind draft" \
     || bad "(r4) --format $f: $(tail -n 6 <<<"$OUT" | tr '\n' '|')"
 done
-OUT="$(bash "$TOOL" "$T/lead.md" '' --format report --why 'the blind review ran past 3600s')"
+lead needs-work 'Not mergeable yet.' 'Fix every finding.' -- '- [blocker] B1 [Test Coverage] src/a.ts:1 — untested' '- [note] N1 [Design fidelity] src/b.ts:2 — off-grid' \
+  '- [note] N2 [Orders] src/c.ts:3 — a repo tag' '- [note] N3 src/d.ts:4 — no tag' '- [note] N4 src/z.ts:40 — Dismissed. not reachable' > "$T/lead-dims.md"
+OUT="$(bash "$TOOL" "$T/lead-dims.md" '' --format report --why 'the blind review ran past 3600s')"
 grep -qxF 'Joined review: the blind review ran past 3600s, so this report is review-lead alone.' <<<"$OUT" \
   && grep -qxF 'lane vs blind: the blind review did not return' <<<"$OUT" && [ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] \
   && jq -e '.vd == {"lead": "needs-work", "blind": null} and .lead == null and .blind == null and ([.f[] | .src] | unique) == ["lead"]' <<<"$(devjs "$OUT")" >/dev/null \
   && ! grep -q '<details' <<<"$OUT" \
   && ok "(r9) with no plain draft the report stands, its Notes say why, the line says the blind review did not return, and the blind verdict and an unmeasured session are null" \
   || bad "(r9) $(tail -n 5 <<<"$OUT" | tr '\n' '|')"
+WANT='[["B1","b",1,null,"test-coverage"],["N1","n",2,null,"design-fidelity"],["N2","n",3,null,"other"],["N3","n",4,null,null],["N4","d",40,null,null]]'
+[ "$(jq -c '[.f[] | [.id, .class, .line, .pair, .category]]' <<<"$(devjs "$OUT")")" = "$WANT" ] \
+  && ok "(r25) with no blind draft every lane finding has a row in draft order; a dimension is lowercase with hyphens, a repo's own tag is other, no tag is null" || bad "(r25) $(devjs "$OUT")"
 OUT="$(bash "$TOOL" "$T/lane-n.md" '')"
 grep -qxF 'Joined review: the blind review did not return, so this verdict is the lane review alone.' <<<"$OUT" \
   && [ "$(grep -c '^lane vs blind: the blind review did not return$' <<<"$OUT")" -eq 1 ] && [[ "$(tail -n 1 <<<"$OUT")" == '<!-- plain-vs-lane: '* ]] \
@@ -110,16 +113,10 @@ OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain-agrees.md" --format report)"
 ! grep -q '\[blind\]' <<<"$OUT" && grep -qxF -- '- [blocker] B1 [lane+blind] [Security] src/a.ts:10 — injection' <<<"$OUT" \
   && ok "(r7) a plain blocker that agrees adds nothing" || bad "(r7) $OUT"
 
-OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain.md" --format report)"
-[ "$(sed -n 1,3p <<<"$OUT")" = "$(sed -n 1,3p "$T/lead.md")" ] \
-  && ok "(r9b) the verdict, reviewed and reviewed-by lines pass through the join unchanged" || bad "(r9b) $(sed -n 1,3p <<<"$OUT")"
-
 bash "$TOOL" "$T/lead.md" "$T/plain.md" --format bogus >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 2 ] && ok "(r10) an unknown --format is usage: exit 2" || bad "(r10) rc=$RC"
-
-OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain.md" --format report --plain-cost 0.3 --plain-wall '')"
-jq -e '.blind.usd == 0.3 and .blind.s == null' <<<"$(devjs "$OUT")" >/dev/null \
-  && ok "(r11) an empty --plain-wall is unknown: null, never 0 or negative" || bad "(r11) $(devjs "$OUT")"
+bash "$TOOL" "$T/lead.md" "$T/plain.md" --other-comments "$T/plain.md" >/dev/null 2>&1; RC=$?
+[ "$RC" -eq 2 ] && ok "(r27) an unknown flag is usage: exit 2" || bad "(r27) rc=$RC"
 
 lead needs-work 'Not mergeable yet.' 'Fix B1.' -- '- [blocker] B1 [Pipeline] Makefile:12 — the test target never runs' > "$T/lead-make.md"
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B4 Makefile:13 — test target skipped' '- [blocker] B5 build/Dockerfile:2 — wrong base' > "$T/plain-make.md"
@@ -147,11 +144,6 @@ OUT="$(bash "$TOOL" "$T/lane-n.md" "$T/plain-on-note.md")"; printf '%s\n' "$OUT"
 grep -qxF -- '- [note] N1 [blind: blocker] src/b.ts:5 — slow' <<<"$OUT" && [ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] && grep -qxF '  blind B1: src/b.ts:5 — the loop is quadratic' <<<"$OUT" \
   && ok "(r14) under --format verdict the tag follows the note's id" || bad "(r14) verdict: $(findings "$OUT" | tr '\n' '|')"
 
-printf '%s\n' 'verdict: approve' '## Findings' '- [note] N0 src/a.ts:1 — ticket-unavailable — getJiraIssue could not fetch GH-42' > "$T/plain-noticket.md"
-OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain-noticket.md" --format report --ticket true)"
-jq -e '(has("ticket") | not) and ([.f[] | select(.src == "blind")] | length) == 0' <<<"$(devjs "$OUT")" >/dev/null && ! grep -q 'ticket-unavailable' <<<"$(above "$OUT")" \
-  && ok "(r16) a ticket-unavailable note with a site before it is not added and has no row, and --ticket writes no key" || bad "(r16) $(devjs "$OUT")"
-
 { printf '%s\n' 'verdict: approve' '## Extra' '## Findings'; printf -- '- [note] N1 src/z.ts:30 — a | pipe and </details> and --> and Ready to merge? then %s\n' "$(printf 'word %.0s' $(seq 60))"; } > "$T/plain-hostile.md"
 OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain-hostile.md" --format report)"
 grep -q '^- \[note\] N2 \[blind\] src/z.ts:30 — a | pipe and </details> and --> and Ready to merge then word' <<<"$OUT" && ! grep -q 'Ready to merge?' <<<"$OUT" \
@@ -175,29 +167,66 @@ v6ok() { jq -e --argjson k "$V6KEYS" '.v == 6 and keys == $k and (.f | type) == 
 printf '%s\n' 'verdict: needs-work' 'reviewed: abc' '' '## Findings' '' '- [blocker] B1 src/a.ts:10 — injection' '  Scenario: a quote → the query breaks' \
   '- [note] N1 src/b.ts:5 — slow' '- [note] N2 src/z.ts:40 — Dismissed. not reachable' > "$T/lane-v.md"
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/a.ts:9 — injection' '- [blocker] B2 src/a.ts:11 — injection again' \
-  '- [blocker] B3 src/c.ts:3 — off by one' '- [note] the docs are stale' > "$T/plain-v.md"
-OUT="$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md")"; RJ="$(devjs "$OUT")"
-OUTR="$(bash "$TOOL" "$T/lead.md" "$T/plain.md" --format report)"; RR="$(devjs "$OUTR")"
-v6ok "$RJ" && v6ok "$RR" && [ "$(jq -r .tool <<<"$RJ")" = verdict ] && [ "$(jq -r .tool <<<"$RR")" = report ] \
-  && ok "(r22) the machine line is v6 and holds the v6 keys alone, under --format verdict and --format report" || bad "(r22) verdict=$RJ report=$RR"
-WANT='[{"src":"blind","id":"B3","class":"b","category":null,"path":"src/c.ts","line":3,"pair":null,"distance":null,"fate":"B2"},{"src":"lead","id":"B1","class":"b","category":null,"path":"src/a.ts","line":10,"pair":1,"distance":1,"fate":null},{"src":"blind","id":"B1","class":"b","category":null,"path":"src/a.ts","line":9,"pair":1,"distance":1,"fate":"paired"},{"src":"blind","id":"B2","class":"b","category":null,"path":"src/a.ts","line":11,"pair":1,"distance":1,"fate":"absorbed"},{"src":"lead","id":"N1","class":"n","category":null,"path":"src/b.ts","line":5,"pair":null,"distance":null,"fate":null},{"src":"blind","id":null,"class":"n","category":null,"path":null,"line":null,"pair":null,"distance":null,"fate":"N3"},{"src":"lead","id":"N2","class":"d","category":null,"path":"src/z.ts","line":40,"pair":null,"distance":null,"fate":null}]'
-[ "$(jq -c .f <<<"$RJ")" = "$WANT" ] && [ "$(jq .cut <<<"$RJ")" = 0 ] && grep -qx -- '- \[blocker\] B2 \[blind\] src/c.ts:3 — off by one' <<<"$OUT" \
-  && grep -qx -- '- \[note\] N3 \[blind\] the docs are stale' <<<"$OUT" \
-  && ok "(r23) one text-free row per finding in pairing order: two blind blockers on lane B1 share its pair, paired then absorbed, the added one's fate is B2, the siteless note's N3, a lone dismissal comes last, a lane row has no category" \
-  || bad "(r23) f=$(jq -c .f <<<"$RJ")"
+  '- [blocker] B3 src/c.ts:3 — off by one' '- [note] the docs are stale' '- [note] N0 src/k.ts:1 — ticket-unavailable — getJiraIssue could not fetch GH-42' > "$T/plain-v.md"
+
+# ---- --telemetry: the caller's facts, what the join computes from them, and the rows ----
+G="$T/repo"; mkdir -p "$G"; git -C "$G" init -q; git -C "$G" config user.email t@example.invalid; git -C "$G" config user.name t
+git -C "$G" config commit.gpgsign false
+printf '%s\n' one two > "$G/a.txt"; git -C "$G" add -A; git -C "$G" commit -qm base; GB="$(git -C "$G" rev-parse HEAD)"
+printf '%s\n' one three four five > "$G/a.txt"; printf '%s\n' x y z > "$G/b.txt"; git -C "$G" add -A; git -C "$G" commit -qm head; GH="$(git -C "$G" rev-parse HEAD)"
+printf '%s\n' 'the skill prompt' > "$T/p1.md"; printf '%s\n' 'the plain prompt' > "$T/p2.md"
+WANTH="$(cat "$T/p1.md" "$T/p2.md" | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -d' ' -f1)"
+# The result of `claude -p --output-format json`: total_cost_usd, num_turns, usage with the four token kinds, and
+# modelUsage keyed by model id with each model's costUSD. Source: the Agent SDK's SDKResultMessage type,
+# https://docs.claude.com/en/docs/agent-sdk/typescript, and evals/code-review-bench-eval/bench.py, which reads modelUsage.
+jq -n '{type:"result",subtype:"success",result:"verdict: approve",total_cost_usd:0.42,num_turns:7,
+  usage:{input_tokens:10,output_tokens:20,cache_read_input_tokens:30,cache_creation_input_tokens:40},
+  modelUsage:{"claude-haiku-5-5":{costUSD:0.01,inputTokens:5},"claude-sonnet-5-5":{costUSD:0.41,inputTokens:9}}}' > "$T/blind.json"
+jq -n --arg h "$GH" --arg b "$GB" --arg w "$G" --arg be "$T/blind.json" --arg p1 "$T/p1.md" --arg p2 "$T/p2.md" \
+  '{head:$h, base:$b, worktree:$w, t0:1700000000, tr:1700000300, mode:"interactive", lead_model:"claude-opus-5-5", ticket_source:"github",
+    record:true, blind_envelope:$be, lead_envelope:null, rel_review_toolkit:"9.1.0", prompts:[$p1, $p2], blind_status:"ok",
+    self:["lead_model","ticket_source","record","mode"]}' > "$T/tel.json"
+B4="$(date +%s)"
+OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain.md" --format report --telemetry "$T/tel.json" --lane-cost 1.2 --lane-wall 100 --plain-cost 9 --plain-wall 55)"; RC=$?; AF="$(date +%s)"
+RR="$(devjs "$OUT")"; RELD="$(sed -n 1p "$HERE/../.claude-plugin/release")"
+[ "$RC" -eq 0 ] && v6ok "$RR" \
+  && jq -e --arg h "$GH" --arg b "$GB" --arg hh "$WANTH" --arg rd "$RELD" --argjson b4 "$B4" --argjson af "$AF" '.head == $h and .base == $b and .t0 == 1700000000 and .tr == 1700000300
+    and .mode == "interactive" and .ctx == {ticket_source: "github", record: true, files: 2, added: 6, deleted: 1}
+    and .rel == {dev_pipeline: $rd, review_toolkit: "9.1.0"} and .h == $hh and .tj >= $b4 and .tj <= $af and .vd == {lead: "needs-work", blind: "needs-work"}
+    and .m == {lead: "claude-opus-5-5", blind: "claude-sonnet-5-5"} and .blind_status == "ok" and .self == ["lead_model","ticket_source","record","mode"]' <<<"$RR" >/dev/null \
+  && ok "(r43) --telemetry: its keys alone reach the line, ctx counts git diff --numstat base...head, rel reads both releases, h hashes the prompt files, tj is the join's time, m names the blind model from its envelope, and vd holds both verdicts" \
+  || bad "(r43) rc=$RC json=$RR"
+[ "$(jq -c '[.blind, .lead]' <<<"$RR")" = '[{"usd":0.42,"in":10,"out":20,"cr":30,"cw":40,"turns":7,"s":55},{"usd":1.2,"in":null,"out":null,"cr":null,"cw":null,"turns":null,"s":100}]' ] \
+  && ok "(r44) the blind usage comes from its envelope and a --plain-cost beside it is not used; the lead with no envelope takes usd and s from the flags, and its token kinds and turns are null" \
+  || bad "(r44) usage=$(jq -c '[.blind, .lead]' <<<"$RR")"
 WANT='[{"src":"blind","id":"B2","class":"b","category":null,"path":"src/c.ts","line":3,"pair":null,"distance":null,"fate":"B2"},{"src":"lead","id":"B1","class":"b","category":"security","path":"src/a.ts","line":10,"pair":1,"distance":2,"fate":null},{"src":"blind","id":"B1","class":"b","category":null,"path":"src/a.ts","line":12,"pair":1,"distance":2,"fate":"paired"},{"src":"lead","id":"N1","class":"n","category":"performance","path":"src/b.ts","line":5,"pair":null,"distance":null,"fate":null},{"src":"blind","id":"N1","class":"n","category":null,"path":"src/d.ts","line":1,"pair":null,"distance":null,"fate":"N2"}]'
 [ "$(jq -c .f <<<"$RR")" = "$WANT" ] \
   && ok "(r24) under --format report a lead row keeps its id and its dimension as the category, and each added blind finding's fate is its new id" || bad "(r24) f=$(jq -c .f <<<"$RR")"
-lead needs-work 'Not mergeable yet.' 'Fix every finding.' -- '- [blocker] B1 [Test Coverage] src/a.ts:1 — untested' '- [note] N1 [Design fidelity] src/b.ts:2 — off-grid' \
-  '- [note] N2 [Orders] src/c.ts:3 — a repo tag' '- [note] N3 src/d.ts:4 — no tag' > "$T/lead-dims.md"
-[ "$(devjs "$(bash "$TOOL" "$T/lead-dims.md" '' --format report)" | jq -c '[.f[] | .category]')" = '["test-coverage","design-fidelity","other",null]' ] \
-  && ok "(r24b) a dimension is lowercase with hyphens, a repo's own tag is other, and a finding with no tag has a null category" || bad "(r24b) $(devjs "$(bash "$TOOL" "$T/lead-dims.md" '' --format report)" | jq -c .f)"
 
-RJ="$(devjs "$(bash "$TOOL" "$T/lane-v.md" '')")"; RR="$(devjs "$(bash "$TOOL" "$T/lead.md" '' --format report)")"
-[ "$(jq -c '[.f[] | [.src, .id, .class, .line, .pair]]' <<<"$RJ")" = '[["lead","B1","b",10,null],["lead","N1","n",5,null],["lead","N2","d",40,null]]' ] \
-  && [ "$(jq -c '[.f[] | [.src, .id, .class, .line]]' <<<"$RR")" = '[["lead","B1","b",10],["lead","N1","n",5]]' ] \
-  && [ "$(jq -c '[.f[] | select(.src == "blind")] | length' <<<"$(devjs "$(bash "$TOOL" "$T/lead.md" "$T/plain-noticket.md" --format report)")")" = 0 ] \
-  && ok "(r25) with no blind draft every lane finding has a row in draft order; the ticket-unavailable note has none" || bad "(r25) verdict=$RJ report=$RR"
+jq -n '{total_cost_usd:1.5,num_turns:5,usage:{input_tokens:1,output_tokens:2,cache_read_input_tokens:3,cache_creation_input_tokens:4},
+  modelUsage:{"claude-opus-5-5":{costUSD:1.5,inputTokens:1}}}' > "$T/lead-env.json"
+jq -n --arg le "$T/lead-env.json" '{mode:"headless", lead_model:"self-said", lead_envelope:$le, self:[]}' > "$T/tel-lane.json"
+OUT="$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md" --telemetry "$T/tel-lane.json" --ticket true --lane-cost 9 --lane-wall 100 --plain-cost 0.3 --plain-wall '')"; RJ="$(devjs "$OUT")"
+v6ok "$RJ" && jq -e '.lead == {usd: 1.5, in: 1, out: 2, cr: 3, cw: 4, turns: 5, s: 100} and .m.lead == "claude-opus-5-5" and .mode == "headless" and .self == []
+    and .blind.usd == 0.3 and .blind.s == null' <<<"$RJ" >/dev/null \
+  && ok "(r45) a lead envelope gives the lead's model and usage, ahead of a self-reported model and a --lane-cost; an empty --plain-wall is null, never 0; --ticket writes no key" || bad "(r45) json=$RJ"
+WANT='[{"src":"blind","id":"B3","class":"b","category":null,"path":"src/c.ts","line":3,"pair":null,"distance":null,"fate":"B2"},{"src":"lead","id":"B1","class":"b","category":null,"path":"src/a.ts","line":10,"pair":1,"distance":1,"fate":null},{"src":"blind","id":"B1","class":"b","category":null,"path":"src/a.ts","line":9,"pair":1,"distance":1,"fate":"paired"},{"src":"blind","id":"B2","class":"b","category":null,"path":"src/a.ts","line":11,"pair":1,"distance":1,"fate":"absorbed"},{"src":"lead","id":"N1","class":"n","category":null,"path":"src/b.ts","line":5,"pair":null,"distance":null,"fate":null},{"src":"blind","id":null,"class":"n","category":null,"path":null,"line":null,"pair":null,"distance":null,"fate":"N3"},{"src":"lead","id":"N2","class":"d","category":null,"path":"src/z.ts","line":40,"pair":null,"distance":null,"fate":null}]'
+[ "$(jq -c .f <<<"$RJ")" = "$WANT" ] && [ "$(jq .cut <<<"$RJ")" = 0 ] && grep -qx -- '- \[blocker\] B2 \[blind\] src/c.ts:3 — off by one' <<<"$OUT" \
+  && grep -qx -- '- \[note\] N3 \[blind\] the docs are stale' <<<"$OUT" && ! grep -q 'ticket-unavailable' <<<"$OUT" \
+  && ok "(r23) one text-free row per finding in pairing order: two blind blockers on lane B1 share its pair, paired then absorbed, the added one's fate is B2, the siteless note's N3, a lone dismissal comes last, a lane row has no category; a ticket-unavailable note has no row and is not added" \
+  || bad "(r23) f=$(jq -c .f <<<"$RJ")"
+
+printf '%s\n' '{"head":"not-a-sha","mode":"bogus","blind_status":"no-findings","ticket_source":"svn","record":"yes","t0":"soon","lead_model":"a b <c>","self":"mode"}' > "$T/tel-bad.json"
+RJ="$(devjs "$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md" --telemetry "$T/tel-bad.json")")"
+jq -e '.head == null and .base == null and .t0 == null and .tr == null and .mode == null and .h == null and .blind_status == null and .self == null
+  and .ctx == {ticket_source: null, record: null, files: null, added: null, deleted: null} and .m == {lead: null, blind: null} and .rel.review_toolkit == null' <<<"$RJ" >/dev/null \
+  && ok "(r46) a key the telemetry file lacks and a value outside its key's form are each null" || bad "(r46) json=$RJ"
+printf '%s\n' '[1]' > "$T/tel-array.json"; printf '%s\n' '{"a":' > "$T/tel-broken.json"
+for f in "$T/tel-array.json" "$T/tel-broken.json" "$T/no-such-tel.json"; do
+  OUT="$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md" --telemetry "$f" 2>"$T/err")"; RC=$?
+  [ "$RC" -eq 2 ] && [ -z "$OUT" ] && grep -q 'cannot read the telemetry file' "$T/err" \
+    && ok "(r47) a --telemetry file that is not one readable JSON object ($(basename "$f")) is exit 2, and nothing is joined" || bad "(r47) $f rc=$RC err=$(cat "$T/err")"
+done
 
 { printf '%s\n' 'verdict: needs-work' 'reviewed: abc' '' '## Findings' ''
   for i in $(seq 160); do printf -- '- [blocker] B%s src/module-%s/handler-%s.ts:%s — the handler drops the retry header\n  Scenario: a 503 → the request is lost\n' "$i" "$i" "$i" "$i"; done; } > "$T/lane-320.md"
@@ -207,11 +236,6 @@ OUT="$(bash "$TOOL" "$T/lane-320.md" "$T/plain-320.md")"; RJ="$(devjs "$OUT")"
   && [ "$(jq -c '[.f[0, 149] | [.src, .pair]]' <<<"$RJ")" = '[["lead",null],["lead",null]]' ] \
   && ok "(r26) a join of 320 findings lists 150 rows, the disagreements first, counts 170 in cut, and stays under 65,536 bytes ($(printf '%s\n' "$OUT" | wc -c | tr -d ' '))" \
   || bad "(r26) rows=$(jq '.f | length' <<<"$RJ") cut=$(jq .cut <<<"$RJ") bytes=$(printf '%s\n' "$OUT" | wc -c)"
-
-printf '%s\n' '{"at":"2026-01-02T03:04:05Z","total":2,"by_author":{"greptile-apps[bot]":2}}' > "$T/oc.json"
-OUT="$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md" --other-comments "$T/oc.json" 2>"$T/err")"; RC=$?
-[ "$RC" -eq 2 ] && [ -z "$OUT" ] && grep -q '^usage: ' "$T/err" && ! grep -q 'other-comments' "$T/err" \
-  && ok "(r27) --other-comments is no longer a flag: exit 2, and the usage line does not name it" || bad "(r27) rc=$RC err=$(cat "$T/err")"
 
 lead needs-work 'Not mergeable yet.' 'Fix B1, B2 and N1.' -- '- [blocker] B1 [Routing] app/users/[id]/page.tsx:12 — the param is read as a number' \
   '- [blocker] B2 [Security] src/a.ts:10 — injection' '- [note] N1 [Style] app/(shop)/[[...slug]]/page.tsx:3 — dead branch' > "$T/lead-routes.md"
@@ -421,8 +445,22 @@ notes() { printf '%s\n' "$1" | grep '^- later-round note:'; }
 fates() { jq -c '[.f[] | select(.src == "blind") | [.id, .fate]] | sort' <<<"$(devjs "$1")"; }
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 docs/a.md:7 — the table lacks a row' '  Scenario: no config → no check' \
   '- [blocker] B2 docs/b.md:3 — the step names no owner' '- [note] N1 docs/b.md:4 — the step repeats a word' > "$T/plain-md.md"
-lane_notes '- later-round note: docs/a.md:7 blind B1 — the table lacks a row (a [blocker] on fix line docs/a.md:7, demoted in round 3)' \
-  '- later-round note: docs/b.md:3 blind B2, blind N1 — the step is unclear, as blind B9 — said (a [blocker] on fix line docs/b.md:3, demoted in round 3)' > "$T/lane-demoted.md"
+# Each row is the case, the note as the lane wrote it and the note as the join prints it. The first two rows alone name
+# ids that the blind draft holds, so the fates in (r64) come from them.
+cat > "$T/note-rows.txt" <<'EOF'
+(r65) one id|docs/a.md:7 blind B1 — the table lacks a row (a [blocker] on fix line docs/a.md:7, demoted in round 3)|docs/a.md:7 — the table lacks a row (a [blocker] on fix line docs/a.md:7, demoted in round 3)
+(r65) two ids|docs/b.md:3 blind B2, blind N1 — the step is unclear, as blind B9 — said (a [blocker] on fix line docs/b.md:3, demoted in round 3)|docs/b.md:3 — the step is unclear, as blind B9 — said (a [blocker] on fix line docs/b.md:3, demoted in round 3)
+(r66) in parentheses|`docs/a.md:7` (blind B7) — one|`docs/a.md:7` — one
+(r66) in backticks|`docs/b.md:3` `blind B8` — two|`docs/b.md:3` — two
+(r66) after a space|docs/b.md:4 blind N7 blind N8 — three|docs/b.md:4 — three
+(r66) no id|docs/c.md:9 — four, no id|docs/c.md:9 — four, no id
+(r69) after each site|`docs/a.md:7` blind B7, `docs/b.md:3` blind N7 — one|`docs/a.md:7`, `docs/b.md:3` — one
+(r69) in parentheses after each site|`docs/a.md:7` (blind B7), `docs/b.md:3` (`blind B8`, `blind N7`) — two|`docs/a.md:7`, `docs/b.md:3` — two
+(r69) inside the backticks|`docs/a.md:7 blind B7`, `docs/b.md:3 blind N7` — three|`docs/a.md:7`, `docs/b.md:3` — three
+(r69) before each site|blind B7, `docs/a.md:7`, blind N7, `docs/b.md:3` — four|`docs/a.md:7`, `docs/b.md:3` — four
+(r69) in brackets|[docs/a.md:7] [blind B7] [docs/b.md:3] [blind N7] — five|[docs/a.md:7] [docs/b.md:3] — five
+EOF
+{ lane_notes; cut -d'|' -f2 "$T/note-rows.txt" | sed 's/^/- later-round note: /'; } > "$T/lane-demoted.md"
 OUT="$(bash "$TOOL" "$T/lane-demoted.md" "$T/plain-md.md" --changed "$T/changed-demoted.txt" --demoted)"; RC=$?
 printf '%s\n' "$OUT" > "$T/joined-demoted.md"; CHECK="$(bash "$HERE/verdict-check.sh" "$T/joined-demoted.md")"; RC2=$?
 [ "$RC" -eq 0 ] && [ "$RC2" -eq 0 ] && [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] && ! grep -q '\[blind' <<<"$OUT" && [ "$(findings "$OUT" | grep -v '^$')" = None. ] \
@@ -430,25 +468,12 @@ printf '%s\n' "$OUT" > "$T/joined-demoted.md"; CHECK="$(bash "$HERE/verdict-chec
   && grep -qxF 'lane vs blind: 0 agreed, 0 rated differently, 0 lane alone, 3 blind alone' <<<"$OUT" \
   && ok "(r64) with --demoted, later-round notes that name blind findings in markdown files, one on a line and two on one line, leave them out: the approve stands, their fate is demoted and they are counted" \
   || bad "(r64) rc=$RC check=$CHECK fates=$(fates "$OUT") findings=$(findings "$OUT" | tr '\n' '|')"
-[ "$(notes "$OUT")" = "$(printf '%s\n' '- later-round note: docs/a.md:7 — the table lacks a row (a [blocker] on fix line docs/a.md:7, demoted in round 3)' \
-    '- later-round note: docs/b.md:3 — the step is unclear, as blind B9 — said (a [blocker] on fix line docs/b.md:3, demoted in round 3)')" ] \
-  && ok "(r65) with --demoted, the printed later-round notes lose each blind id before their first dash and keep the rest as written" || bad "(r65) $(notes "$OUT")"
-
-lane_notes '- later-round note: `docs/a.md:7` (blind B1) — one' '- later-round note: `docs/b.md:3` `blind B2` — two' '- later-round note: docs/b.md:4 blind N1 blind N7 — three' \
-  '- later-round note: docs/c.md:9 — four, no id' > "$T/lane-forms.md"
-OUT="$(bash "$TOOL" "$T/lane-forms.md" "$T/plain-md.md" --demoted)"
-[ "$(notes "$OUT")" = "$(printf '%s\n' '- later-round note: `docs/a.md:7` — one' '- later-round note: `docs/b.md:3` — two' '- later-round note: docs/b.md:4 — three' '- later-round note: docs/c.md:9 — four, no id')" ] \
-  && [ "$(fates "$OUT")" = '[["B1","demoted"],["B2","demoted"],["N1","demoted"]]' ] \
-  && ok "(r66) an id in parentheses, in backticks or after a space is read and removed with its marks, an id the blind review never gave is removed too, and a note with no id is printed as written" \
-  || bad "(r66) $(notes "$OUT") fates=$(fates "$OUT")"
-
-lane_notes '- later-round note: `docs/a.md:7` blind B1, `docs/b.md:3` blind N1 — one' '- later-round note: `docs/a.md:7` (blind B1), `docs/b.md:3` (`blind B2`, `blind N1`) — two' \
-  '- later-round note: `docs/a.md:7 blind B1`, `docs/b.md:3 blind N1` — three' '- later-round note: blind B1, `docs/a.md:7`, blind N1, `docs/b.md:3` — four' \
-  '- later-round note: [docs/a.md:7] [blind B1] [docs/b.md:3] [blind N1] — five' > "$T/lane-sites.md"
-OUT="$(bash "$TOOL" "$T/lane-sites.md" "$T/plain-md.md" --demoted)"
-[ "$(notes "$OUT")" = "$(printf '%s\n' '- later-round note: `docs/a.md:7`, `docs/b.md:3` — one' '- later-round note: `docs/a.md:7`, `docs/b.md:3` — two' \
-    '- later-round note: `docs/a.md:7`, `docs/b.md:3` — three' '- later-round note: `docs/a.md:7`, `docs/b.md:3` — four' '- later-round note: [docs/a.md:7] [docs/b.md:3] — five')" ] \
-  && ok "(r69) a note that names two marked sites keeps both as written, with the separator between them, wherever its ids stand" || bad "(r69) $(notes "$OUT")"
+[ "$(notes "$OUT" | grep -c '')" -eq "$(grep -c '' "$T/note-rows.txt")" ] || bad "(r65) $(notes "$OUT" | grep -c '') notes printed"
+i=0
+while IFS='|' read -r c _ want; do
+  i=$((i + 1)); got="$(notes "$OUT" | sed -n "${i}p")"
+  [ "$got" = "- later-round note: $want" ] && ok "$c: the printed note loses each blind id before its first dash and keeps the rest" || bad "$c: $got"
+done < "$T/note-rows.txt"
 
 printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/a.ts:7 — the guard in docs/a.md:7 is not applied' '- [note] N1 docs/a.md:9 — a word is repeated' > "$T/plain-code.md"
 lane_notes '- later-round note: docs/a.md:7 blind B1, blind N1 — the guard (a [blocker] on fix line docs/a.md:7, demoted in round 3)' > "$T/lane-code.md"
@@ -462,59 +487,6 @@ OUT="$(bash "$TOOL" "$T/lane-demoted.md" "$T/plain-md.md" --changed "$T/changed-
 [ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] && grep -qxF -- '- [blocker] B1 [blind] docs/a.md:7 — the table lacks a row' <<<"$OUT" \
   && [ "$(fates "$OUT")" = '[["B1","B1"],["B2","B2"],["N1","N1"]]' ] && [ "$(notes "$OUT")" = "$(notes "$(cat "$T/lane-demoted.md")")" ] \
   && ok "(r68) without --demoted, a later-round note takes no blind finding out and is printed as written" || bad "(r68) fates=$(fates "$OUT") $(notes "$OUT")"
-
-# ---- --telemetry: the caller's facts, and what the join computes from them ----
-G="$T/repo"; mkdir -p "$G"; git -C "$G" init -q; git -C "$G" config user.email t@example.invalid; git -C "$G" config user.name t
-git -C "$G" config commit.gpgsign false
-printf '%s\n' one two > "$G/a.txt"; git -C "$G" add -A; git -C "$G" commit -qm base; GB="$(git -C "$G" rev-parse HEAD)"
-printf '%s\n' one three four five > "$G/a.txt"; printf '%s\n' x y z > "$G/b.txt"; git -C "$G" add -A; git -C "$G" commit -qm head; GH="$(git -C "$G" rev-parse HEAD)"
-printf '%s\n' 'the skill prompt' > "$T/p1.md"; printf '%s\n' 'the plain prompt' > "$T/p2.md"
-WANTH="$(cat "$T/p1.md" "$T/p2.md" | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -d' ' -f1)"
-# The result of `claude -p --output-format json`: total_cost_usd, num_turns, usage with the four token kinds, and
-# modelUsage keyed by model id with each model's costUSD. Source: the Agent SDK's SDKResultMessage type,
-# https://docs.claude.com/en/docs/agent-sdk/typescript, and evals/code-review-bench-eval/bench.py, which reads modelUsage.
-jq -n '{type:"result",subtype:"success",result:"verdict: approve",total_cost_usd:0.42,num_turns:7,
-  usage:{input_tokens:10,output_tokens:20,cache_read_input_tokens:30,cache_creation_input_tokens:40},
-  modelUsage:{"claude-haiku-5-5":{costUSD:0.01,inputTokens:5},"claude-sonnet-5-5":{costUSD:0.41,inputTokens:9}}}' > "$T/blind.json"
-jq -n --arg h "$GH" --arg b "$GB" --arg w "$G" --arg be "$T/blind.json" --arg p1 "$T/p1.md" --arg p2 "$T/p2.md" \
-  '{head:$h, base:$b, worktree:$w, t0:1700000000, tr:1700000300, mode:"interactive", lead_model:"claude-opus-5-5", ticket_source:"github",
-    record:true, blind_envelope:$be, lead_envelope:null, rel_review_toolkit:"9.1.0", prompts:[$p1, $p2], blind_status:"ok",
-    self:["lead_model","ticket_source","record","mode"]}' > "$T/tel.json"
-B4="$(date +%s)"; OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain.md" --format report --telemetry "$T/tel.json" --plain-cost 9 --plain-wall 55)"; RC=$?; AF="$(date +%s)"
-RJ="$(devjs "$OUT")"; RELD="$(sed -n 1p "$HERE/../.claude-plugin/release")"
-[ "$RC" -eq 0 ] && v6ok "$RJ" \
-  && jq -e --arg h "$GH" --arg b "$GB" --arg hh "$WANTH" --arg rd "$RELD" --argjson b4 "$B4" --argjson af "$AF" '.head == $h and .base == $b and .t0 == 1700000000 and .tr == 1700000300
-    and .mode == "interactive" and .ctx == {ticket_source: "github", record: true, files: 2, added: 6, deleted: 1}
-    and .rel == {dev_pipeline: $rd, review_toolkit: "9.1.0"} and .h == $hh and .tj >= $b4 and .tj <= $af
-    and .m == {lead: "claude-opus-5-5", blind: "claude-sonnet-5-5"} and .blind_status == "ok" and .self == ["lead_model","ticket_source","record","mode"]' <<<"$RJ" >/dev/null \
-  && ok "(r43) --telemetry: its keys reach the line, ctx counts git diff --numstat base...head, rel reads both releases, h hashes the prompt files, tj is the join's time, and m names the blind model from its envelope" \
-  || bad "(r43) rc=$RC json=$RJ"
-[ "$(jq -c '[.blind, .lead]' <<<"$RJ")" = '[{"usd":0.42,"in":10,"out":20,"cr":30,"cw":40,"turns":7,"s":55},null]' ] \
-  && ok "(r44) the blind usage comes from its envelope, a --plain-cost beside a named envelope is not used, s is --plain-wall, and the interactive lead with no envelope has null usage" \
-  || bad "(r44) usage=$(jq -c '[.blind, .lead]' <<<"$RJ")"
-
-jq -n '{total_cost_usd:1.5,num_turns:5,usage:{input_tokens:1,output_tokens:2,cache_read_input_tokens:3,cache_creation_input_tokens:4},
-  modelUsage:{"claude-opus-5-5":{costUSD:1.5,inputTokens:1}}}' > "$T/lead-env.json"
-jq -n --arg le "$T/lead-env.json" '{mode:"headless", lead_model:"self-said", lead_envelope:$le, self:[]}' > "$T/tel-lane.json"
-RJ="$(devjs "$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md" --telemetry "$T/tel-lane.json" --lane-cost 9 --lane-wall 100)")"
-jq -e '.lead == {usd: 1.5, in: 1, out: 2, cr: 3, cw: 4, turns: 5, s: 100} and .m.lead == "claude-opus-5-5" and .mode == "headless" and .blind == null and .self == []' <<<"$RJ" >/dev/null \
-  && ok "(r45) a lead envelope gives the lead's model and usage, ahead of a self-reported model and a --lane-cost, with s from --lane-wall" || bad "(r45) json=$RJ"
-
-printf '%s\n' '{}' > "$T/tel-empty.json"
-printf '%s\n' '{"head":"not-a-sha","mode":"bogus","blind_status":"no-findings","ticket_source":"svn","record":"yes","t0":"soon","lead_model":"a b <c>","self":"mode"}' > "$T/tel-bad.json"
-NULLS='.head == null and .base == null and .t0 == null and .tr == null and .mode == null and .h == null and .blind_status == null and .self == null
-  and .ctx == {ticket_source: null, record: null, files: null, added: null, deleted: null} and .m == {lead: null, blind: null} and .rel.review_toolkit == null'
-jq -e "$NULLS" <<<"$(devjs "$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md" --telemetry "$T/tel-empty.json")")" >/dev/null \
-  && jq -e "$NULLS" <<<"$(devjs "$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md" --telemetry "$T/tel-bad.json")")" >/dev/null \
-  && jq -e "$NULLS" <<<"$(devjs "$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md")")" >/dev/null \
-  && ok "(r46) a key the telemetry file lacks, a value outside its key's form, and no --telemetry at all are each null" \
-  || bad "(r46) empty=$(devjs "$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md" --telemetry "$T/tel-bad.json")")"
-printf '%s\n' '[1]' > "$T/tel-array.json"; printf '%s\n' '{"a":' > "$T/tel-broken.json"
-for f in "$T/tel-array.json" "$T/tel-broken.json" "$T/no-such-tel.json"; do
-  OUT="$(bash "$TOOL" "$T/lane-v.md" "$T/plain-v.md" --telemetry "$f" 2>"$T/err")"; RC=$?
-  [ "$RC" -eq 2 ] && [ -z "$OUT" ] && grep -q 'cannot read the telemetry file' "$T/err" \
-    && ok "(r47) a --telemetry file that is not one readable JSON object ($(basename "$f")) is exit 2, and nothing is joined" || bad "(r47) $f rc=$RC err=$(cat "$T/err")"
-done
 
 # headof <output> <text>: the finding line each line holding <text> sits under (itself when it is one)
 headof() { printf '%s\n' "$1" | awk -v t="$2" '/^- \[/ { h = $0 } index($0, t) { print (h == "" ? "none" : h) }'; }

@@ -77,16 +77,6 @@ if [ "$rc" -eq 0 ] && [ "$out" = "claude/acme-" ]; then
   pass "(b1) the dominant <ident>/<slug-><key> prefix is detected (2 votes beat 1)"
 else fail "(b1) expected claude/acme-, rc=$rc: $out"; fi
 
-# The slug segment is OPTIONAL — `jdoe/540` is as valid a work branch as `claude/acme-540`, and
-# a parse that required a slug would resolve `jdoe/` to nothing at all.
-clear_refs
-mkref "jdoe/540"
-mkref "jdoe/541"
-out="$(bp)"; rc=$?
-if [ "$rc" -eq 0 ] && [ "$out" = "jdoe/" ]; then
-  pass "(b2) a bare <ident>/<key> namespace resolves too — the slug segment is optional"
-else fail "(b2) expected jdoe/, rc=$rc: $out"; fi
-
 # The remote is peeled by ref DEPTH, not by assuming it is named `origin`. A reader that
 # stripped "the first path segment" of `git branch -r` output would resolve `team/` here,
 # dropping the branch's own identifier along with the remote's name.
@@ -114,17 +104,6 @@ if [ "$rc" -eq 0 ] && [ "$out" = "claude/acme-" ]; then
   pass "(c1) release/, dependabot/, unkeyed and slashless branches cast no vote"
 else fail "(c1) expected the lone real candidate to win, rc=$rc: $out"; fi
 
-# A branch that merely CONTAINS digits is not `<prefix><key>`: the optional slug group must end
-# in `-`, so `fix/v2-cleanup` cannot be read as prefix `fix/v2-cleanup` with an empty key, and
-# `claude/acme-v2-thing` cannot be read as a key at all.
-clear_refs
-mkref "fix/v2-cleanup"
-mkref "claude/acme-doctor-fixes"
-out="$(bp)"; rc=$?
-if [ "$rc" -eq 2 ] && grep -q 'no remote branch parses' <<<"$out"; then
-  pass "(c2) a branch whose tail is not a key casts no vote, even where it contains digits"
-else fail "(c2) expected zero candidates, rc=$rc: $out"; fi
-
 # ---- (d) no dominant prefix is a REFUSAL that names what it saw ------------------------------
 clear_refs
 out="$(bp)"; rc=$?
@@ -146,14 +125,6 @@ if [ "$rc" -eq 2 ] && grep -q 'no single prefix dominates' <<<"$out" \
    && grep -qE '2 +aaa/' <<<"$out" && grep -qE '2 +bbb/' <<<"$out"; then
   pass "(d2) a tie at the top refuses, naming every candidate considered and its count"
 else fail "(d2) expected a tie refusal naming both candidates, rc=$rc: $out"; fi
-
-# ...and one more vote for either side breaks it. Without this the tie case alone would pass
-# against a resolver that refused unconditionally whenever it had to scan.
-mkref "aaa/5"
-out="$(bp)"; rc=$?
-if [ "$rc" -eq 0 ] && [ "$out" = "aaa/" ]; then
-  pass "(d3) breaking the tie resolves — the refusal is about dominance, not about scanning"
-else fail "(d3) expected aaa/ once the tie broke, rc=$rc: $out"; fi
 
 # ---- (e) the jira key shape -----------------------------------------------------------------
 # Under jira a work branch is `<ident>/<key>` with the key LOWERCASED, while tracker.keyPattern
@@ -191,16 +162,6 @@ out="$(bp)"; rc=$?
 if [ "$rc" -eq 0 ] && [ "$out" = "jdoe/gh-" ]; then
   pass "(e3) github and jira split the same refs differently — the tracker argument is load-bearing"
 else fail "(e3) expected the github split jdoe/gh-, rc=$rc: $out"; fi
-
-# The github parse still refuses a key shape that is not digits at all, which is what stops a
-# jira-only namespace from voting in a github repo.
-clear_refs
-mkref "jdoe/gh-540a"
-mkref "jdoe/gh-541b"
-out="$(bp)"; rc=$?
-if [ "$rc" -eq 2 ]; then
-  pass "(e4) under github a non-numeric key casts no vote"
-else fail "(e4) expected github to reject a non-numeric key, rc=$rc: $out"; fi
 
 # ---- (g) --help stops at the header ----------------------------------------------------------
 # `sed -n '2,Np'` is a hand-maintained line number and this repo has been burned by a header

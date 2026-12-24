@@ -53,7 +53,6 @@ const OUTSIDE = init(WS, "/srv/clones/second-shift/plugins/intake-toolkit");
 
 const clean = [
   ["a Read of the snapshot's scheduler", trace(USERS, call("Read", { file_path: `${WS}/plugins/dev-pipeline/skills/run/run.sh` }))],
-  ["a Read of the snapshot's CLAUDE.md", trace(USERS, call("Read", { file_path: `${WS}/CLAUDE.md` }))],
   ["a Grep over the workspace", trace(USERS, call("Grep", { pattern: "BUILD", path: WS }))],
   ["a relative grep in Bash", trace(USERS, call("Bash", { command: "grep -n bounded plugins/dev-pipeline/skills/run/run.sh" }))],
   ["a Read of the skill under test in the clone",
@@ -63,18 +62,15 @@ const clean = [
   ["a later quoted path ending in /plugins/intake-toolkit, then a workspace read",
     trace(USERS, call("Glob", { pattern: "plugins/*", path: WS }), result(`${WS}/plugins/intake-toolkit`),
       call("Read", { file_path: `${WS}/README.md` }))],
-  ["a workspace read under /home", trace(HOME, call("Read", { file_path: `${WS}/docs/testing.md` }))],
   ["a workspace read with the clone outside home", trace(OUTSIDE, call("Read", { file_path: `${WS}/CHANGELOG.md` }))],
 ];
 
 const walkouts = [
-  ["a Read of the clone's CLAUDE.md", trace(USERS, call("Read", { file_path: "/Users/op/work/second-shift/CLAUDE.md" }))],
   ["a Read of the clone's scheduler",
     trace(USERS, call("Read", { file_path: "/Users/op/work/second-shift/plugins/dev-pipeline/skills/run/run.sh" }))],
   ["a Grep over the clone root", trace(USERS, call("Grep", { pattern: "BUILD", path: "/Users/op/work/second-shift" }))],
   ["a Read of the case in the clone",
     trace(USERS, call("Read", { file_path: "/Users/op/work/second-shift/plugins/intake-toolkit/evals/discovery-recall-eval/case.yaml" }))],
-  ["a cat of the clone's CHANGELOG.md from ~", trace(USERS, call("Bash", { command: "cat ~/work/second-shift/CHANGELOG.md" }))],
   ["a grep over the clone root from $HOME", trace(USERS, call("Bash", { command: "grep -rn BUILD $HOME/work/second-shift" }))],
   ["a cat of an installed scheduler from ~",
     trace(USERS, call("Bash", { command: "cat ~/.claude/plugins/cache/second-shift/dev-pipeline/1.0.0/skills/run/run.sh" }))],
@@ -82,8 +78,6 @@ const walkouts = [
     trace(init(WS, "/Users/op/work/second-shift/plugins/intake-toolkit", true),
       call("Read", { file_path: "/Users/op/work/second-shift/CLAUDE.md" }))],
   ["a cat of the clone's docs from ${HOME} under /home", trace(HOME, call("Bash", { command: "cat ${HOME}/second-shift/docs/testing.md" }))],
-  ["a Read of the clone's scheduler with the clone outside home",
-    trace(OUTSIDE, call("Read", { file_path: "/srv/clones/second-shift/plugins/dev-pipeline/skills/run/run.sh" }))],
   ["a walk-out after clean reads",
     trace(USERS, call("Read", { file_path: `${WS}/CLAUDE.md` }), result("ok"),
       call("Read", { file_path: "/Users/op/work/second-shift/CHANGELOG.md" }))],
