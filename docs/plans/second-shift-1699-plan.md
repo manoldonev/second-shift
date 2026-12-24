@@ -5,20 +5,20 @@
 
 ## 1. The consumer templates
 
-- [ ] 1.1 Cut the unclaim cases that another case proves, and keep each case on a label write (plugins/second-shift/templates/consumer/second-shift-unclaim-selftest.sh) [AC-2]
-- [ ] 1.2 Cut the thin-check cases that another case proves (plugins/second-shift/templates/consumer/second-shift-doctor-selftest.sh) [AC-2]
+- [x] 1.1 Cut the unclaim cases that another case proves, and keep each case on a label write (plugins/second-shift/templates/consumer/second-shift-unclaim-selftest.sh) [AC-2]
+- [x] 1.2 Cut the thin-check cases that another case proves (plugins/second-shift/templates/consumer/second-shift-doctor-selftest.sh) [AC-2]
 
 ## 2. The doctor suites
 
-- [ ] 2.1 Cut the repeated extension cases, and keep each refusal (plugins/second-shift/skills/doctor/tools/check-extensions-selftest.sh) [AC-2]
-- [ ] 2.2 Cut the repeated filter and root cases (plugins/second-shift/skills/doctor/tools/scope-shadows-selftest.sh) [AC-2]
-- [ ] 2.3 Check one fixture with one launch, and keep each exit code and each FAIL line (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh) [AC-2]
+- [x] 2.1 Cut the repeated extension cases, and keep each refusal (plugins/second-shift/skills/doctor/tools/check-extensions-selftest.sh) [AC-2]
+- [x] 2.2 Cut the repeated filter and root cases (plugins/second-shift/skills/doctor/tools/scope-shadows-selftest.sh) [AC-2]
+- [x] 2.3 Check one fixture with one launch, and keep each exit code and each FAIL line (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh) [AC-2]
 
 ## 3. The onboard suites
 
-- [ ] 3.1 Put the retired keys in one fixture and cut the repeated argument and stream cases (plugins/second-shift/skills/onboard/tools/config-diff-guard-selftest.sh) [AC-2]
-- [ ] 3.2 Cut the detection variants that reach one branch (plugins/second-shift/skills/onboard/tools/detect-selftest.sh) [AC-2]
-- [ ] 3.3 Replace the config-grill near-copies with tables, last (plugins/second-shift/skills/onboard/tools/config-grill-selftest.sh) [AC-2]
+- [x] 3.1 Put the retired keys in one fixture and cut the repeated argument and stream cases (plugins/second-shift/skills/onboard/tools/config-diff-guard-selftest.sh) [AC-2]
+- [x] 3.2 Cut the detection variants that reach one branch (plugins/second-shift/skills/onboard/tools/detect-selftest.sh) [AC-2]
+- [x] 3.3 Replace the config-grill near-copies with tables, last (plugins/second-shift/skills/onboard/tools/config-grill-selftest.sh) [AC-2]
 
 ## 4. Cuts
 
@@ -60,11 +60,30 @@ A line number is the line of the production file at the record commit.
 | D/doctor | retired-lock, retired-settings, retired-local, retired-user, retired-record, two checks each | duplicate | "named everywhere: one WARN with every step" and "retired-old-pin" |
 | D/doctor | retired-none | duplicate | none cut: "a repo that never names it gets no retired line" now reads the output of "green" |
 | D/doctor | ctx-sections, three launches with one name | duplicate | none cut: one launch, and the second and third rows are "ctx-sections: an empty section" and "ctx-sections: an unknown section" |
+| O/config-grill | the source word list: closure, both sentinels, the assertion, three mutants | wording; helper for the controls | nothing: it reads the words of the messages, and the controls read the reader |
+| O/config-grill | "absent key, the default covers a nested .…", seven extensions | duplicate | "t2 webComponentGlobs: absent key, default matches nothing" compares the whole default list, and "a src/ React tree is covered" matches with it |
+| O/config-grill | "probe member .…", ten extensions; "probe non-member" .ts and .js, two checks each | duplicate | "probe: webComponentGlobs not evaluated on a repo that renders nothing", which now compares the whole list. "no candidate detected → fires and says so" holds the check open with .astro |
+| O/config-grill | the three deleted ids | impossible | nothing: no code emits them |
+| O/config-grill | reviewers.default set → no grill finding on the key | impossible | nothing: the tool does not read the key |
+| O/config-grill | leftover grillWaivers, three checks; no proposal offers a waiver | impossible; wording for the last | nothing: the tool does not read the key |
+| O/config-grill | t5 -w member tsc; nodemon -w | duplicate | "t5 watcher: -w on a runner that defines it as watch (tsc)"; "t5 watcher: nodemon (lanes slot)" |
+| O/config-grill | t5 -w non-member tsup, esbuild, parcel, karma | duplicate | "t5 -w non-member jest" and "t5 non-watcher: prettier -w": a runner that the list does not name |
+| O/config-grill | t5 root: a script of a workspace is a note | duplicate | the row `npm run build --workspace web`: a script that is not there, beside an option |
+| O/config-grill | the second label of each t5 loop: "quotes the call and names the manifest", "quotes the call only", "is quoted as the config holds it", "names the manifest", "says why", "keeps the present text", "quotes each unread part", "names that option", "quotes the call that watches", "the note names absent/ and broken/package.json" | duplicate | none cut: each row checks its ids and its text under its first label |
+| O/config-grill | t5: the root note beside each row of a loop | duplicate | "with no call read, the root note keeps its text", "with absent/ and broken/package.json only, …", "also when the script is fine", "the root note says what was checked". `pytest` is a row of "is not read" |
+| O/config-grill | t5 chain: a later finding quotes its part and names the root manifest; the missing script is named; the first part keeps the present text | duplicate | none cut: the texts are in the rows "a watcher in the last part", "a missing script in the last part" and "the first part keeps the present id" |
+| O/config-grill | t8: pin absent, broken, none, yarn@^4: one note, four checks | duplicate | none cut: one launch, and "t8: pin absent, broken, none and yarn@^4: one note each" compares the four ids |
+| O/config-grill | t6 gradle root, wrapper, globs and system gradle; t6 gradle backend/, system gradle | duplicate | "t6 gradle backend/: the entry through its wrapper" and "t6 maven root". The start of the command is the `run` of detect.sh, which "run: gradle backend/, no wrapper" checks |
+| O/config-grill | t6 frontend, none: three rows | duplicate | the three package-lock.json rows: npm is the default |
+| O/config-grill | the build.gradle half of each pom.xml and build.gradle pair: + frontend, Kotlin and Groovy, source sets, resources, only Kotlin, no tests | duplicate | the pom.xml half: the count takes the directory and not the build tool |
+| O/config-grill | t6 a root vitest beside a frontend with jest vitest, two rows | duplicate | the two rows with jest: every runner but vitest takes the same globs |
+| O/config-grill | t6 joined, `yarn test \| tee out.log`, two checks | duplicate | "t6 joined, yarn test \|\| true": the same pattern |
 
 ## 5. Guards
 
 Each broken line was in the worktree for one run of the suite and was then restored. Lines of one file
-that fail different cases were broken in the same run.
+that fail different cases were broken in the same run. `detect` and `config-grill` have no line: the
+first drafts and the second advises, and neither refuses, writes or grants anything.
 
 | Production file | Broken line | Case that stays and failed | Cuts it proves |
 | --- | --- | --- | --- |

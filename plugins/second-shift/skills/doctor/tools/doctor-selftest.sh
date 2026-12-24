@@ -54,7 +54,7 @@ scenario() { # $1 label, $2 plugin-list fixture, $3 settings fixture, $4 marketp
   else check "$1 (rc=$rc want $5; grep '$6' failed)" 1; echo "$out" | sed 's/^/      /' | head -12; fi
 }
 # Further checks on the output of the last scenario: $1 label, $2 substring.
-says()  { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1" 0; else check "$1 (no '$2')" 1; sed 's/^/      /' <<< "$LAST_OUT"; fi; }
+says()  { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1" 0; else check "$1 (no '$2')" 1; awk '{print "      " $0}' <<< "$LAST_OUT"; fi; }
 quiet() { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1 (found '$2')" 1; else check "$1" 0; fi; }
 report() { # $1 label, $2 config fixture, $3 extra-present (optional), $4 extra-present2 (optional), $5 must-be-absent (optional)
   local root="$TMP/$1"; mkdir -p "$root/.claude"
