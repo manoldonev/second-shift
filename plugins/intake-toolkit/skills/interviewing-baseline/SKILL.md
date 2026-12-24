@@ -76,6 +76,14 @@ The ledger records every decision an interview makes, and who made it. It is a m
 
   Give every option that was shown, each with its letter, and name the chosen option by its letter. On a row whose options add a unit of mechanism, the bullet labels the "No new mechanism" option and says what it loses. When that path was not shown as an option, one unlettered clause follows the lettered options: `No new mechanism: in the question text — loses <x>` or `No new mechanism: none found — search <cmd>`. A fact row gets no bullet. The list does not bind the build: only the rows do.
 
+  **The operator's own words.** Quote the operator when the answer adds a condition, or is free text that does more than pick a shown option or delegate. The answer to a fact question counts too. The bullet then ends with `Operator: "<exact words>"`, on the same line. Quote only the words on that decision. Write the condition in the row's Resolution too, because only the rows bind the build. A plain pick and "your call" get no quote.
+
+  ```
+  - D-n: (a) refuse the import with 409 — the client can show the duplicate; (b) overwrite the document — the first import is lost. The operator (user-answered) chose (a) because no import may be lost. Operator: "409, but <user-name>'s nightly sync must still overwrite"
+  ```
+
+  Redact before you quote. The redaction rule of the ticket body holds inside the quote, with the same placeholders (`intake/requirements.md`, "Redaction, title and body"). A name that the repo's own rules keep out of committed text becomes `<redacted>`.
+
   From receipt v6 the lint enforces the list. Every `intent` row with provenance `user-answered` or `user-delegated` needs a `- D-n:` bullet at the start of a line, inside the Decision Ledger section. The row's first bullet names at least two lettered options. Only a lowercase `(a)`, `(b)` marker counts as an option. Two other forms pass. A user's answer to a fact question is `- D-n: fact question — <answer>`. A confirmed single option has one lettered option and the words `only viable option`. A `ticket-sourced` row needs no bullet, because the comment it cites shows the options.
 - **Precedence when sources disagree:** Two comments that conflict, or one that is ambiguous, resolve to `deferred` naming the conflict in the Resolution cell — never to a `ticket-sourced` row that picks a side. The issue's own text ranks above its parent ticket's text. Where they conflict, recommend the issue's text and ask the operator, quoting the parent's sentence; never settle it with a `ticket-sourced` row.
 - **Explicit empty form** for trivial work — the section must still exist, containing exactly this line instead of a table:

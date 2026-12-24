@@ -218,6 +218,17 @@ The interview resolved 2 gaps."
   that needs the running app). Both must still be tagged on a test task. The lint refuses a line in
   one of these three forms that cites no declared `intent` row, or that gives only the citation.
   The build's test-first plan is held to these ids (`interviewing-baseline`, "Test intent").
+  **A test that no runner takes.** Do this only when the config entry that the lane reads has
+  `testRunners`: under `commands`, the sole id, else the id equal to the main checkout's directory
+  name. For each line that states a behavior, find where a sibling test of such behavior lives. With
+  no sibling, take the place where the repo keeps tests of that kind. Match the path of a test there
+  against each runner's `when` globs as the scheduler does: a shell `case` pattern on the path from
+  the repo root, so `*` also crosses `/`. When one fitting place matches, ask nothing and write
+  nothing extra. When no fitting place matches, ask the operator now, with three options: the
+  `unchecked` line; a test in a place that a runner matches; a new runner that the operator adds to
+  the config before the launch. Record the answer as an `intent` row. For the second option, the row
+  names the path. Under the second and the third option, the `AC-n` line keeps stating the behavior.
+  An unattended intake leaves this question under a `pause-and-ask` region, as below.
   **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
   operator to answer. The operator has delegated one exemption to it: a criterion that is only docs
   or instruction text. Record a `user-delegated` row, cite it on the `exempt` line, and list the

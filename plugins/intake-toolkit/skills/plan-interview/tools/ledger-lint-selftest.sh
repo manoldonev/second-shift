@@ -1349,6 +1349,14 @@ ow_case "the receipt with no bullets, as v5" "$TMP/ow-v5.md" 0
 grep -vE '^- D-[0-9]+: ' "$V6" > "$TMP/ow-v6-bare.md"
 ow_case "the receipt with no bullets, as v6" "$TMP/ow-v6-bare.md" 1 "$OWES_ANSWERED"
 
+# (ll-ow8) the baseline's own example of a quoted answer is a legal bullet → 0
+QUOTED="$(sed -n 's/^ *- D-n: \(.*Operator: "[^"]*"\)$/\1/p' "$HERE/../../interviewing-baseline/SKILL.md")"
+if [[ -n "$QUOTED" && "$(wc -l <<< "$QUOTED")" -eq 1 ]]; then
+  ow_answered "the baseline's example of a bullet that ends with the operator's words" "$QUOTED" 0
+else
+  fail "(ll-ow8) the baseline has not exactly one '- D-n:' example that ends with 'Operator: \"…\"' — got: $QUOTED"
+fi
+
 echo "[ledger-lint-selftest] receipt mode: ## Knowledge source"
 
 # Each case is the v4 fixture with its Knowledge source section swapped for one body (moved to the
