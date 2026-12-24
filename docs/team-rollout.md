@@ -7,7 +7,7 @@ How second-shift goes from your machine to the whole team. It assumes you onboar
 
 1. Merge the PR with what onboard wrote ([README step 3](../README.md#3-onboard-the-repo)). If you
    accepted the unclaim workflow on a GitHub tracker, it is in that PR too, and it writes
-   (`issues: write`), so the repo's Actions workflow permissions must be set to read-and-write.
+   (`issues: write`). Its own `permissions:` block grants that, so no repo setting has to change.
 2. Paste the CONTRIBUTING snippet onboard printed.
 3. Run one ticket end to end before inviting the team.
 

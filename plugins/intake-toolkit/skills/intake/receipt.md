@@ -227,12 +227,21 @@ The interview resolved 2 gaps."
   that needs the running app). Both must still be tagged on a test task. The lint refuses a line in
   one of these three forms that cites no declared `intent` row, or that gives only the citation.
   The build's test-first plan is held to these ids (`interviewing-baseline`, "Test intent").
+  **A Java criterion.** Do this only when a runner of the config has the format `junit-xml`. Java
+  test code compiles as one unit. A test that names a class that does not exist yet stops the whole
+  test compile. Every tagged Java test of that runner then gets a verdict for its file and not for
+  its case. So word the `AC-n` line as behavior that a test sees through code that exists already,
+  such as a request to an endpoint, when there is such a way. When the only proof is a unit test of
+  a new class, keep that criterion and accept the file-level verdicts.
   **A test that no runner takes.** Do this only when the config entry that the lane reads has
   `testRunners`: under `commands`, the sole id, else the id equal to the main checkout's directory
   name. For each line that states a behavior, find where a sibling test of such behavior lives. With
   no sibling, take the place where the repo keeps tests of that kind. Match the path of a test there
   against each runner's `when` globs as the scheduler does: a shell `case` pattern on the path from
-  the repo root, so `*` also crosses `/`. When one fitting place matches, ask nothing and write
+  the repo root, so `*` also crosses `/`. For a Java integration test a match is not enough. When
+  the build excludes the class from the `test` task, or the test needs a service that the run does
+  not have (a database in Docker, say), that place does not match: the runner would report the test
+  red or not run it. When one fitting place matches, ask nothing and write
   nothing extra. When no fitting place matches, ask the operator now, with three options: the
   `unchecked` line; a test in a place that a runner matches; a new runner that the operator adds to
   the config before the launch. Record the answer as an `intent` row. For the second option, the row

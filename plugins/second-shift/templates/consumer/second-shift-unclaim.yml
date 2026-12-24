@@ -25,10 +25,9 @@ on:
     types: [closed]
 # LOCKSTEP-END unclaim-workflow-trigger
 
-# A workflow `permissions:` block can only narrow the repo's maximum, never widen it. If
-# Settings → Actions → Workflow permissions is "read repository contents", this grant is
-# refused and the removal fails with HTTP 403 — a red run, not a silent no-op, so it is
-# visible. Switch that setting to read-and-write to use this workflow.
+# A `permissions:` block gives the workflow's token exactly the access that it names, also when
+# Settings → Actions → Workflow permissions is "read repository contents". That setting does
+# not have to change.
 # LOCKSTEP-BEGIN unclaim-workflow-permissions
 permissions:
   contents: read

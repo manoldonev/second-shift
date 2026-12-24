@@ -32,9 +32,8 @@ on:
 
 # issues:write is the whole point of this workflow and its entire blast radius: the job
 # removes the two run-state labels from one issue. contents:read is for the checkout that
-# supplies the script. Never widen either. Note a `permissions:` block only NARROWS the
-# repo maximum — with Actions workflow permissions set to read-only this grant is refused
-# and the removal 403s, which the script surfaces as a red run rather than a silent pass.
+# supplies the script. Never widen either. A `permissions:` block gives the
+# token exactly the access that it names, also when the repo's default is read-only.
 #
 # LOCKSTEP with the shipped template — the entire blast radius. A widening on one side that the
 # other does not carry is the drift with real consequences here; nothing else in these two files

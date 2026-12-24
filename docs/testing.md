@@ -503,6 +503,11 @@ These groups have both copies inside one plugin and stay copies:
 - `exact-package-manager-pin`, between `detect.sh` and `config-grill.sh`. It is one line of shell. A
   shared file adds more lines than it saves, and a new way to fail.
 
+`java-runtime-probe` has its copies in two plugins: `doctor.sh` in second-shift and
+`pre-commit-typecheck.sh` in dev-pipeline. Two plugins cannot load each other's files safely, because
+each one is installed and updated on its own. `config-grill.sh` keeps its own `jq` form of the
+Maven and Gradle pattern, outside the pair.
+
 ### Two things to know before you edit
 
 - **Deleting BOTH markers of a live pair silently drops it.** Discovery has nothing left to notice.

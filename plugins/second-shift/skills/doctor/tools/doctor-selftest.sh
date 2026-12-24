@@ -340,6 +340,41 @@ scenario storage-state-present plugin-list-green.json settings-green.json market
 if grep -qF 'design.liveRender.storageState' <<< "$LAST_OUT"; then check "a storage-state file on disk adds no WARN" 1
 else check "a storage-state file on disk adds no WARN" 0; fi
 
+# --- Java for a configured Maven or Gradle call ----------------------------------------------
+# java-none has the output and exit code of macOS's /usr/bin/java on a machine with no JDK.
+mkdir -p "$TMP/java-none" "$TMP/jdk/bin" "$TMP/fix-java"
+printf '#!/bin/sh\necho "Unable to locate a Java Runtime." >&2\nexit 1\n' > "$TMP/java-none/java"
+printf '#!/bin/sh\necho "openjdk version \\"21.0.2\\"" >&2\n' > "$TMP/jdk/bin/java"
+chmod +x "$TMP/java-none/java" "$TMP/jdk/bin/java"
+cp "$FIX"/* "$TMP/fix-java/"
+# java_scenario <label> <java dir on the PATH> <JAVA_HOME> <commands as JSON> <expected substring>
+java_scenario() {
+  jq --argjson c "$4" '.commands = $c' "$FIX/config-valid.json" > "$TMP/fix-java/$1.json"
+  JAVA_HOME="$3" PATH="$2:$PATH" FIX="$TMP/fix-java" \
+    scenario "$1" plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "$5" lock-v1.json "$1.json"
+}
+no_java_line() { if grep -qF "Java" <<< "$LAST_OUT"; then check "$1" 1; else check "$1" 0; fi; }
+NPM='{"app":{"lint":"npm run lint","test":"npm run test","lanes":[{"name":"i","commands":["npm ci"]}]}}'
+GRADLE='{"app":{"lint":"npm run lint","typecheck":"./gradlew compileJava","test":"./gradlew test"}}'
+java_scenario java-missing "$TMP/java-none" "" "$GRADLE" \
+  "WARN  config: commands.app.typecheck (\"./gradlew compileJava\") calls Maven or Gradle, and no Java runtime was found: there is no JAVA_HOME, and \`java -version\` fails"
+if [[ "$(grep -c "Java runtime" <<< "$LAST_OUT")" -eq 1 ]]; then check "two Gradle commands give one Java WARN" 0
+else check "two Gradle commands give one Java WARN" 1; fi
+java_scenario java-present "$TMP/jdk/bin" "" "$GRADLE" "summary: 0 failed"
+no_java_line "a Java that runs adds no Java line"
+java_scenario java-npm-only "$TMP/java-none" "" "$NPM" "summary: 0 failed"
+no_java_line "only npm commands add no Java line"
+# JAVA_HOME decides alone, in both directions, as it does for the wrappers.
+java_scenario java-home-bad "$TMP/jdk/bin" "$TMP/no-jdk" "$GRADLE" "JAVA_HOME is $TMP/no-jdk, and $TMP/no-jdk/bin/java -version fails"
+java_scenario java-home-good "$TMP/java-none" "$TMP/jdk" "$GRADLE" "summary: 0 failed"
+no_java_line "a JAVA_HOME that runs adds no Java line"
+java_scenario java-lanes "$TMP/java-none" "" '{"app":{"lint":null,"lanes":[{"name":"i","commands":["npm ci","mvn -B install"]}]}}' \
+  'commands.app.lanes ("mvn -B install")'
+java_scenario java-extra-lanes "$TMP/java-none" "" '{"app":{"extraLanes":[{"name":"b","commands":["(cd api && gradle build)"]}]}}' \
+  'commands.app.extraLanes ("(cd api && gradle build)")'
+java_scenario java-runners "$TMP/java-none" "" '{"app":{"test":"npm run test"},"api":{"testRunners":[{"when":["*"],"command":"\"my api/mvnw\" test"}]}}' \
+  'commands.api.testRunners (""my api/mvnw" test")'
+
 # --- consumer CI from the retired verdict-record lane ---------------------------------------
 # An installed evidence workflow / delta guard reads a record the lane no longer writes: one FAIL
 # for the set, naming every file. The unclaim pair is current and must stay silent.

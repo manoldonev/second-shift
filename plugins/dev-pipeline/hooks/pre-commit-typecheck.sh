@@ -20,6 +20,21 @@ needs_typecheck() {
   grep -qvE '^\.claude/.*\.(mjs|cjs)$' <<<"$relevant"
 }
 
+# java_changed: newline-delimited changed paths on stdin; 0 when one is a JVM source or build file.
+java_changed() {
+  grep -qE '(\.(java|kt|kts|groovy|gradle|versions\.toml)$|(^|/)(pom\.xml|gradle\.properties)$)'
+}
+
+# The Maven and Gradle wrappers look for Java in the same two places. A `java` that is only
+# present proves nothing: macOS ships one that prints an error.
+# LOCKSTEP-BEGIN java-runtime-probe
+JVM_CALL_RE="(^|[[:space:]/\"'\`(;&|])(mvnw?|gradlew?)([[:space:]\"'\`);&|]|\$)"
+java_runs() {
+  if [ -n "${JAVA_HOME:-}" ]; then "$JAVA_HOME/bin/java" -version; else java -version; fi >/dev/null 2>&1
+}
+# LOCKSTEP-END java-runtime-probe
+calls_jvm() { grep -qE "$JVM_CALL_RE" <<<"$1"; }
+
 # When sourced (e.g. by pre-commit-typecheck-selftest.sh) expose needs_typecheck and
 # stop before the gate body — which reads the hook event JSON from /dev/stdin and
 # would otherwise block. Executed directly, BASH_SOURCE[0] == $0 and this is skipped.
@@ -87,7 +102,9 @@ if CHANGED=$(
   git -C "$ROOT" --no-optional-locks status --porcelain -z --untracked-files=all --no-renames \
     | LC_ALL=C tr '\n\0' ' \n' | LC_ALL=C cut -b4-
 ); then
-  needs_typecheck <<<"$CHANGED" || skip no-relevant-change
+  needs_typecheck <<<"$CHANGED" \
+    || { calls_jvm "$TYPECHECK_CMD" && java_changed <<<"$CHANGED"; } \
+    || skip no-relevant-change
 fi
 
 # Run in $ROOT: a tracked package.json declares dependencies and no install is there.
@@ -112,8 +129,9 @@ RC=$?
 [ "$RC" -ne 0 ] || skip passed
 
 # npx and yarn 4 exit 1 for a missing tool, as for a type error, so the exit code alone
-# does not tell the two apart.
-if [ "$RC" -eq 126 ] || [ "$RC" -eq 127 ] || dependencies_missing; then
+# does not tell the two apart. The Maven and Gradle wrappers exit 1 for a missing Java.
+if [ "$RC" -eq 126 ] || [ "$RC" -eq 127 ] || dependencies_missing \
+  || { calls_jvm "$TYPECHECK_CMD" && ! java_runs; }; then
   jq -n --arg cmd "$TYPECHECK_CMD" --arg dir "$ROOT" '{
     systemMessage: "The type-check did not run: `\($cmd)` in \($dir). The tool or the dependencies are not installed there. This commit is not type-checked."
   }'

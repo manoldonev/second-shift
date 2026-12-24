@@ -66,7 +66,7 @@ It ends by printing one `claude plugin install <plugin>@second-shift` line (user
 
 Every run starts in a fresh checkout with no `node_modules` or `.venv`, so the config needs an install step. On the review screen it is a commented-out `lanes` line (for example `npm ci`): uncomment it before you accept. If your stack was not detected, the commands are all `null` too; fill them in. Both are a few lines: [onboarding.md → Finish the command table](docs/onboarding.md#finish-the-command-table-and-give-it-a-setup-step).
 
-Commit the files it wrote in one PR, and add `.claude/pipeline-state/` to `.gitignore` in it: that is where intake and the run keep their working files. Onboard already added `.claude/second-shift.config.local.json`, the file that holds your own branch prefix; never commit the file itself. **Merge the PR before step 8.** Each run works in a fresh checkout of your base branch (`baseBranch` when set, else the default branch), so the plugin settings must already be there.
+Commit the files it wrote in one PR, `.gitignore` included. Onboard added two lines there: `.claude/pipeline-state/`, where intake and the run keep their working files, and `.claude/second-shift.config.local.json`, the file that holds your own branch prefix. Never commit either of them. **Merge the PR before step 8.** Each run works in a fresh checkout of your base branch (`baseBranch` when set, else the default branch), so the plugin settings must already be there.
 
 ### 4. Check the install
 
