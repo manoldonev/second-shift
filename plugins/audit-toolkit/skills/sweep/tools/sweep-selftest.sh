@@ -141,17 +141,28 @@ PEM="$(printf -- '-----%s RSA PRIVATE %s-----\n' BEGIN KEY; echo "$X"; printf --
 plant "a private key" "file " "$PEM" " here" "file [masked private-key] here"
 plant "a password in a URL" "open postgres://" "admin:hunt3r" "@db.test:5432/x" "open postgres://[masked url-password]@db.test:5432/x"
 plant "an email address" "ask " "jo.doe+qa@mail.test" " now" "ask [masked email] now"
-plant "an assignment" "DB_PASSWORD=" "hunt,3r;x" " next" "DB_PASSWORD=[masked secret] next"
+plant "an assignment" "DB_PASSWORD=" "hunt,3r;x" " next" "DB_PASSWORD=[masked secret]"
+plant "a value of more words" "DB_PASSWORD=" "hunt it 3r" "
+next line" "DB_PASSWORD=[masked secret]
+next line"
 plant "a quoted value with a quote in it" "client_secret: " '"hunt\"3r x"' " next" "client_secret: [masked secret] next"
-plant "a JSON field" '{"accessToken": ' '"hunt 3r"' "}" '{"accessToken": [masked secret]}'
-plant "a JSON field in a string" '{\"api_key\": ' '\"hunt 3r\"' "}" '{\"api_key\": [masked secret]}'
-plant "an authorization field" "authorization: " "Token hunt3r-9" " next" "authorization: [masked secret] next"
+plant "a value of joined quoted parts" "client_secret=" "'hunt'\\''3r'" " next" "client_secret=[masked secret]"
+plant "a JSON field" '{"accessToken": ' '"hunt 3r"' ', "count": 2}' '{"accessToken": [masked secret], "count": 2}'
+plant "a JSON field in a string" '{\"api_key\": ' '\"hunt \\\"3r\"' ', \"count\": 2}' '{\"api_key\": [masked secret], \"count\": 2}'
+plant "an authorization field" "authorization: " "Token hunt3r-9" " next" "authorization: [masked secret]"
+plant "an authorization field with another scheme" "Authorization: " "ApiKey hunt3r" " next" "Authorization: [masked secret]"
 plant "a flag" "cli --db-password " "hunt3r" " next" "cli --db-password [masked secret] next"
-plant "a sentence" "the password is " "hunt3r" " ok" "the password is [masked secret] ok"
-plant "a secret name with a space" "my API key is " "hunt3r" " ok" "my API key is [masked secret] ok"
-plant "a field name with a space" "Access key: " "hunt3r" " ok" "Access key: [masked secret] ok"
-plant "a bold field name" "**Password:** " "hunt3r" " ok" "**Password:** [masked secret] ok"
-plant "a bold field name before the colon" "**Client key**: " "hunt3r" " ok" "**Client key**: [masked secret] ok"
+plant "a sentence" "the password is " "hunt3r" " ok" "the password is [masked secret]"
+plant "a sentence with a colon" "the password is: " "hunt3r" " ok" "the password is: [masked secret]"
+plant "a sentence with an equals sign" "the token is = " "hunt3r" " ok" "the token is = [masked secret]"
+plant "a sentence with a name in code marks" "the \`password\` is " "hunt3r" " ok" "the \`password\` is [masked secret]"
+plant "a hash arrow" "secret => " "hunt3r" " ok" "secret => [masked secret]"
+plant "a short declaration" "token := " "hunt3r" " ok" "token := [masked secret]"
+plant "a comparison" "token == " "hunt3r" " ok" "token == [masked secret]"
+plant "a secret name with a space" "my API key is " "hunt3r" " ok" "my API key is [masked secret]"
+plant "a field name with a space" "Access key: " "hunt3r" " ok" "Access key: [masked secret]"
+plant "a bold field name" "**Password:** " "hunt3r" " ok" "**Password:** [masked secret]"
+plant "a bold field name before the colon" "**Client key**: " "hunt3r" " ok" "**Client key**: [masked secret]"
 plant "an XML element" "<dbPassword>" "hunt 3r" "</dbPassword>" "<dbPassword>[masked secret]</dbPassword>"
 plant "a netrc line" "login jo password " "hunt3r" " next" "login jo password [masked secret] next"
 plant "a curl login" "curl -u " "jo:hunt3r" " next" "curl -u [masked secret] next"
@@ -253,12 +264,20 @@ sess s-prefix; line "$(jq -n --arg b "claude/acme-shop-$LOW" '{type: "user", isM
 slash dev-pipeline:review 9
 CWD=/Users/dev/code/acme-shop-worktrees/$LOW; sess s-folder; slash dev-pipeline:run; typed "$LOW is next"
 CWD=/Users/dev/code/acme-shop; sess s-low; named "$LOW-build-1-1"; typed "Build it."
+sess s-given; slash intake-toolkit:intake "$LOW"
+sess s-called; typed "start $LOW"; call k1 Skill "{\"skill\":\"dev-pipeline:review\",\"args\":\"$LOW\"}"
+sess s-inline; slash dev-pipeline:run 9; typed "then /dev-pipeline:run --resume $LOW"
+sess s-model; slash dev-pipeline:run 9; slash model big-5; typed "big-5 it is"
 sweep
 KEY="$(standin "$K")"; REPO="$(standin acme-shop)"
 is "a lower-case key in a branch is masked" "$(d s-branch '"\(.branch) / \(.said[1].text)"')" "jdoe/$KEY / $KEY is on jdoe/$KEY"
 is "a lower-case key after a branch prefix that ends in a repo name" "$(d s-prefix .branch)" "claude/$REPO-$KEY"
 is "a lower-case key in a folder is masked" "$(d s-folder '.said[1].text')" "$KEY is next"
 is "a session spawned with a lower-case key gets a digest" "$(d s-low '"\(.started.how) \(.started.what) \(.name)"')" "spawned build $KEY-build-1-1"
+is "a lower-case key given to a slash command is masked" "$(d s-given '"\(.firstPrompt) / \(.said[0].text)"')" "/intake-toolkit:intake $KEY / /intake-toolkit:intake $KEY"
+is "a lower-case key given to a Skill call is masked" "$(d s-called '.said[0].text')" "start $KEY"
+is "a lower-case key after a flag of a command in a sentence is masked" "$(d s-inline '.said[1].text')" "then /dev-pipeline:run --resume $KEY"
+is "the argument of another command is no ticket key" "$(d s-model '.said[2].text')" "big-5 it is"
 
 dir tooling; sess s-words; slash dev-pipeline:run
 typed "claude, mcp, actions and anthropics, in github.com/claude/mcp, github.com/actions/cache and github.com/anthropics/sdk"
@@ -268,6 +287,13 @@ sweep
 is "a word of this tooling is masked in a link only" "$(d s-words '.said[1].text')" \
   "claude, mcp, actions and anthropics, in github.com/$(standin claude)/$(standin mcp), github.com/$(standin actions)/$(standin cache) and github.com/$(standin anthropics)/$(standin sdk)"
 is "a command and a tool named with such a word stay readable" "$(d s-words '"\([.denials[].shape] | join(" | ")) / \(.tools | keys | join(" "))"')" "claude plugin | mcp__claude-in-chrome__navigate / Bash mcp__claude-in-chrome__navigate"
+
+dir kit; CWD=/Users/dev/replay-9/runs/shop-lane-1/checkout; sess s-kit; slash dev-pipeline:run
+bash_call k1 "git checkout x"; result k1 "the runs in the tree" true "$HOOK_NO"
+CWD=/Users/dev/replay-9/runs/shop-lane-1/blind/pass1-1/tree; sess s-kit-blind; named "$N-pass1-1-1"; typed "Review."
+CWD=/Users/dev/code/acme-shop
+sweep
+is "the folder names of a replay stay readable in text" "$(d s-kit '.denials[0] | "\(.shape) / \(.text)"') / $(d s-kit-blind .name)" "git checkout / the runs in the tree / $(standin "#$N")-pass1-1-1"
 
 dir hosts; sess s-hosts; slash dev-pipeline:run
 typed 'git.zentria-corp.github.test:8443/Acme-Labs/shop-web\ngithub.com/Zentria/widgets-api shows zentria-corp, Acme-Labs, shop-web, Zentria, widgets-api'
@@ -393,6 +419,11 @@ x-temp /private/var/folders/x/T/replay-9/tree
 x-like /tmp/second-shift-replay-1/tree
 x-replay /private/var/folders/x/T/replay-9/runs/shop-lead-1/tmp/plain-review-0a1b2c3d/tree
 x-replay-home /Users/dev/replay-9/runs/shop-lead-1/tmp/plain-review-0a1b2c3d-pass-1/tree
+x-replay-run /Users/dev/replay-9/runs/shop-lane-1
+x-replay-checkout /Users/dev/replay-9/runs/shop-lane-1/checkout
+x-replay-blind /Users/dev/replay-9/runs/shop-lane-1/blind/pass1-1/tree
+x-replay-blind-out /Users/dev/replay-9/runs/shop-blind-1/blind-out/tree
+r-runs /Users/dev/code/runs/acme-shop
 EOF
 CWD=/Users/dev/code/acme-shop; sess x-name; named "bench-plain-shop-7"; slash dev-pipeline:run
 sweep
@@ -400,7 +431,7 @@ for f in "$R"/digests/*.json; do
   id="$(basename "$f" .json)"; case "$id" in r-*) want=real ;; *) want=benchmark ;; esac
   is "$id counts as $want" "$(d "$id" .class)" "$want"
 done
-has "the report counts the two apart" "$R/report.md" "Sessions matched: 11 (6 real, 5 benchmark)."
+has "the report counts the two apart" "$R/report.md" "Sessions matched: 16 (7 real, 9 benchmark)."
 
 # --- the list to read first ---------------------------------------------------------------------------------------------------
 dir first

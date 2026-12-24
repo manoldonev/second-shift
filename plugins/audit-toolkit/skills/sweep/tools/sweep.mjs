@@ -44,7 +44,7 @@ local log logs main mcp mobile model models module modules my-app name next node
 playground plugin plugins private product products project projects prototype public python react release repo repos repository
 review root run sandbox scripts sdk server service services shakedown shared shop site source src staging starter storage store
 sweep swift template templates temp test testing tests tmp tool toolkit tools tree types ui user users utils var vite vue web website
-work worker workspace workspaces your-org your-repo`.split(/\s+/));
+work worker workspace workspaces your-org your-repo blind blind-out checkout pass1-1 runs tree`.split(/\s+/));
 const NOT_KEYS = /^(?:AC|ADR|CVE|ISO|OR|RFC|SHA|UTF)-/;
 // Parts of the names that run.sh gives its sessions and folders, such as second-shift-42 and pass1-1.
 const LANE_PARTS = /^(?:BUILD|REVIEW|PLAIN|PASS1?|SHIFT)-/;
@@ -57,15 +57,20 @@ const SECRET_NAME = 'token|passw(?:or)?d|pwd|passphrase|passcode|secret|credenti
 const SECRET_WORD = `(?:${SECRET_NAME}|\\bpass\\b|_pass\\b)`;
 // Without the bare word "pass": a question about a review pass is not about a secret.
 const ASKS_SECRET = new RegExp(SECRET_NAME, 'i');
-const VALUE = '(?:(?:bearer|basic|token|digest)\\s+)?(?:"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|(?:\\\\+["\'`])[^\\n]*?\\\\+["\'`]|["\'`][^\\n]*|(?:\\\\\\s|\\S)+)';
+// A quoted value ends at its own closing quote, so that the next fields of a JSON text stay. Any other value ends with
+// the line: where it ends inside the line is a guess, and a wrong one writes a secret to disk.
+const VALUE = String.raw`(?:"(?:\\.|[^"\\\n])*"(?![\w\\"'])|'(?:\\.|[^'\\\n])*'(?![\w\\"'])|(?<esc>\\+)(?<q>["'])[^\n]*?(?<!\\)\k<esc>\k<q>|[^\n]+)`;
+const CLOSE = '\\*{0,2}\\\\*["\'`]?\\*{0,2}';
+const GIVES = `(?:${CLOSE}(?:\\s+is)?\\s*(?:=>|:=|==?|:)\\*{0,2}\\s*|${CLOSE}\\s+is\\s+)`;
+const ARGUMENT = '(?:(?:bearer|basic|token|digest)\\s+)?(?:"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|(?:\\\\+["\'`])[^\\n]*?\\\\+["\'`]|["\'`][^\\n]*|(?:\\\\\\s|\\S)+)';
 const re = (source, flags = 'gi') => new RegExp(source, flags);
 // [what the masked form says, the pattern]. A first group is text that stays.
 const SECRETS = [
   ['private-key', /()-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g],
   ['url-password', /([a-z][a-z0-9+.-]{0,30}:\/\/)[^\s/"'<>]+(?=@)/gi],
   ['cookie', /(cookie\s*:\s*)[^\n"']+/gi],
-  ['secret', re(`(${SECRET_WORD}[\\w.-]{0,60}(?:\\*{0,2}\\\\*["'\`]?\\s*(?:=>|:=|==?|:)\\*{0,2}\\s*|\\s+is\\s+))${VALUE}`)],
-  ['secret', re(`(--?[\\w-]{0,40}${SECRET_WORD}[\\w-]{0,40}\\s+)${VALUE}`)],
+  ['secret', re(`(${SECRET_WORD}[\\w.-]{0,60}${GIVES})${VALUE}`)],
+  ['secret', re(`(--?[\\w-]{0,40}${SECRET_WORD}[\\w-]{0,40}\\s+)${ARGUMENT}`)],
   ['secret', re(`(<[\\w:-]{0,40}${SECRET_WORD}[\\w:-]{0,40}>)[^<]+`)],
   ['secret', /(\blogin\s+\S+\s+password\s+)\S+/gi],
   ['secret', /(\s(?:-u|--user)\s+)\S+:\S+/g],
@@ -113,12 +118,19 @@ function collectNames(text, keys) {
   }
   for (const [, a, b] of text.matchAll(/(?:repos\/|--repo[ =]|\s-R |"nameWithOwner":\s*")([\w.-]+)\/([\w.-]+)/g)) registerPair(a, b);
   for (const [, org] of text.matchAll(ATLASSIAN_RE)) register(org, 'org');
-  for (const [, key] of text.matchAll(re(`(?:/browse/|/issues?/|selectedIssue=|/(?:${PLUGIN_RE}):[\\w-]+[ \\t]+)(${ANY_KEY_RE})\\b`, 'g'))) keys.add(key.toUpperCase());
+  for (const [, key] of text.matchAll(re(`(?:/browse/|/issues?/|selectedIssue=)(${ANY_KEY_RE})\\b`, 'g'))) keys.add(key.toUpperCase());
+  for (const [, skill, args] of text.matchAll(GIVEN_INLINE)) for (const k of keysGiven(skill, args)) keys.add(k);
 }
 const keysLike = (text, shape) => (String(text).match(new RegExp(`(?<![A-Za-z0-9])${shape}(?![A-Za-z0-9])`, 'g')) ?? []).map((k) => k.toUpperCase()).filter((k) => !NOT_KEYS.test(k));
 const keysIn = (text) => keysLike(text, KEY_RE);
 // For a branch, a folder and a session name, where a key in lower case counts too.
 const keysNamed = (text) => [...keysIn(text), ...keysLike(text, ANY_KEY_RE).filter((k) => !LANE_PARTS.test(k))];
+const OURS = new RegExp(`^(?:${PLUGIN_RE}):[\\w-]+$`);
+// A slash command, its argument tag and a Skill call all take their keys from here. The argument of another command,
+// such as a model name, is no key only because it looks like one in lower case.
+const keysGiven = (skill, args) => (OURS.test(skill ?? '') ? keysNamed(args) : keysIn(args));
+// In a sentence the argument ends at the first word that is no flag.
+const GIVEN_INLINE = re(`/((?:${PLUGIN_RE}):[\\w-]+)((?:[ \\t]+--[\\w-]+)*[ \\t]+[^\\s-]\\S*)`, 'g');
 
 const TEMP_ROOTS = [...new Set(['/tmp', '/private/tmp', '/var/tmp', '/var/folders', '/private/var/folders', os.tmpdir()])].filter((d) => d !== '/');
 const inTemp = (cwd) => TEMP_ROOTS.some((d) => cwd === d || cwd.startsWith(d.replace(/\/$/, '') + '/'));
@@ -236,7 +248,7 @@ function commandOf(t) {
   if (!COMMAND.test(t)) return null;
   const name = /<command-name>\s*\/?([^<]*?)\s*<\/command-name>/.exec(t)?.[1]; if (!name) return null;
   const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(t)?.[1].trim() ?? '';
-  return { name, text: `/${name}${args ? ' ' + args : ''}` };
+  return { name, args, text: `/${name}${args ? ' ' + args : ''}` };
 }
 
 const SUBCOMMANDS = /^(?:aws|brew|bun|cargo|claude|docker|dotnet|gcloud|gh|git|go|gradle|gradlew|helm|kubectl|make|mvn|mvnw|npm|npx|pip3?|pnpm|poetry|systemctl|terraform|uv|yarn)$/;
@@ -280,9 +292,9 @@ function refusalOf(o) {
 }
 
 const SPAWNED = new RegExp(`^(\\d+|${ANY_KEY_RE})-(build|review|plain|pass1)-[A-Za-z0-9-]+$`);
-// replay.py gives each run <out>/runs/<run>/tmp as its TMPDIR, so the run's blind reviews get their usual folder in there.
-const REPLAYED = /\/runs\/[^/]+\/tmp\/plain-review-[0-9a-f]+(?:-pass-1)?(?:\/|$)/;
-const VERSION_PATH =re(`second-shift/(${PLUGIN_RE})/(\\d+\\.\\d+\\.\\d+)(?=/)`, 'g');
+// replay.py gives each run the folder <out>/runs/<case>-<arm>-<number>, and every session of the run works in or below it.
+const REPLAYED = /\/runs\/[^/]+-[^/]+-\d+(?:\/|$)/;
+const VERSION_PATH = re(`second-shift/(${PLUGIN_RE})/(\\d+\\.\\d+\\.\\d+)(?=/)`, 'g');
 
 function readSession(id, main, agentFiles, unreadable) {
   const s = {
@@ -291,7 +303,7 @@ function readSession(id, main, agentFiles, unreadable) {
   };
   const queued = []; let afterNo = false;
   const folders = new Map(); // each working folder -> whether a line in it names a git branch
-  const addSkill = (skill, how) => { if (new RegExp(`^(?:${PLUGIN_RE}):[\\w-]+$`).test(skill ?? '')) s.skills.push({ skill, how }); };
+  const addSkill = (skill, how) => { if (OURS.test(skill ?? '')) s.skills.push({ skill, how }); };
   const say = (at, kind, text) => {
     const t = text.trim(); if (!t) return;
     const i = queued.indexOf(t);
@@ -347,7 +359,7 @@ function readSession(id, main, agentFiles, unreadable) {
             calls.set(b.id, b); s.tools[b.name] = (s.tools[b.name] ?? 0) + 1;
             if (b.name === 'Skill') {
               addSkill(b.input?.skill, 'Skill call');
-              for (const k of keysIn(b.input?.args ?? '')) s.keys.add(k);
+              for (const k of keysGiven(b.input?.skill, b.input?.args ?? '')) s.keys.add(k);
             }
           }
         }
@@ -379,7 +391,7 @@ function readSession(id, main, agentFiles, unreadable) {
         }
         afterNo = false;
         const command = commandOf(t);
-        if (command) { addSkill(command.name, 'slash command'); for (const k of keysIn(command.text)) s.keys.add(k); }
+        if (command) { addSkill(command.name, 'slash command'); for (const k of keysGiven(command.name, command.args)) s.keys.add(k); }
         s.first ??= { at, text: command?.text ?? t };
         say(at, command ? 'command' : 'typed', command?.text ?? t);
       }
@@ -486,7 +498,8 @@ function reportOf(digests, c, first) {
     `- Transcripts that could not be read: ${c.unreadable.length}${c.unreadable.length ? ` (${c.unreadable.join(', ')})` : ''}.`,
     `- Broken lines skipped: ${c.broken}, in ${c.brokenIn} session${c.brokenIn === 1 ? '' : 's'}. The rest of each session was read.`,
     `- Sessions with no known plugin version: ${digests.filter((d) => d.pluginVersions === 'unknown').length}.`, '',
-    'Not covered: other Claude directories on this machine, and deleted transcripts. A name or a ticket key that is only in free text is not masked.', '');
+    'Not covered: other Claude directories on this machine, and deleted transcripts. A name or a ticket key that is only in free text is not masked.',
+    'A secret that no name announces and that has no known shape is not masked. A name inside a longer word, such as a repo name with a number attached, is not masked either.', '');
   if (!digests.length) return out.join('\n');
 
   out.push('A pointer is a session id, the agent id for a subagent, and a line. The digest of a session is `digests/<session id>.json`, beside this report.', '',
