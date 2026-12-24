@@ -295,11 +295,10 @@ EOF
 #             browser or skill grant, and the old sentence
 p="$(base_port)"
 cd_cfg="$(srv_config "$(srv web "$STUB" "$p")" | jq -c '.design.provider = "claude-design"')"
-cd_frames="${FRAMES/1:2/project/A.dc.html}"$'\nDesign source: https://claude.ai/artifact/abc123 version 1\n\n- `project/A.dc.html` sha256 '"$(printf 'ab%.0s' {1..32})"$'\n'
 ns_cfg="$(srv_config "$(srv web "$STUB" "$p")" | jq -c 'del(.design.liveRender.servers)')"
 for c in sv21 sv22 sv23; do
   case "$c" in
-    sv21) FIXTURE_CONFIG="$cd_cfg" fixture "$c" "- true" "$cd_frames"; what="claude-design" ;;
+    sv21) FIXTURE_CONFIG="$cd_cfg" fixture "$c" "- true" $'\n## Design frames\n\n'"$(cd_frames project/A.dc.html project/A.dc.html)"$'\n'; save_screens project/A.dc.html; what="claude-design" ;;
     sv22) FIXTURE_CONFIG="$(srv_config "$(srv web "$STUB" "$p")")" fixture "$c" "- true" $'\n## Design\n\nDesign: none — a wording change, nothing renders\n'; what="no frames" ;;
     sv23) FIXTURE_CONFIG="$ns_cfg" fixture "$c" "- true" "$FRAMES"; what="no servers" ;;
   esac

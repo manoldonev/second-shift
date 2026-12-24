@@ -28,7 +28,7 @@ Provenance legend: `user-answered` = the operator chose. `user-delegated` = the 
 | D-12 | A design that changed after intake | Nobody is told. The record names the version. The manual review of D-11 finds a changed file only when it has to read the artifact. | user-delegated | intent |
 | D-13 | The docs | `README.md`: a row for `env-design-unsaved` in the table of terminals. `docs/live-render.md`: the build, the frame cell, the review and the new stop. `docs/extending.md` and the schema text of `design.provider`: `claude-design` needs a session with the artifact tools at intake. `docs/privacy.md`: the saved copy stays on the machine, also inside the run's archived scratch directory. | user-delegated | intent |
 | D-14 | Criteria without a test | AC-14 is exempt. It is only instruction text for an interactive session. The operator said for this kind: "Delegate wording-only skips". | user-delegated | intent |
-| D-15 | Test cases that change | `rkc` and `rkg` in `run-rows-selftest.sh` assert the `DesignSync` grant today. They assert its absence and get saved files in the state directory. `sv21` in `run-servers-selftest.sh` gets saved files too, and keeps its asserts. | user-delegated | intent |
+| D-15 | Test cases that change | `rkc` and `rkg` in `run-rows-selftest.sh` assert the `DesignSync` grant today. They assert its absence and get saved files in the state directory. `sv21` in `run-servers-selftest.sh` gets saved files too, and keeps its asserts. `hl7` in `run-record-selftest.sh` keeps its asserts on a record that has its saved files but no `Design source:` line. A new case, `ds-unlisted`, covers the record with no saved-file line, which `hl7` used before. Changed in build: `hl7` expected an approve on a record that D-3 now stops. | user-delegated | intent |
 | D-16 | PR title and trailer | `feat(dev-pipeline): a claude-design run builds and reviews from the screens that intake saved`. The `Changelog:` trailer names the new stop. | user-delegated | intent |
 
 Options weighed:
@@ -46,7 +46,7 @@ Options weighed:
 - D-12: (a) tell nobody — follows the direction of the parent ticket; (b) compare versions before a run — the scheduler cannot read claude.ai. The agent (user-delegated) chose (a) because an edit must not change a planned ticket.
 - D-13: (a) the places that describe the provider — short edits; (b) a new page — more text for one path. The agent (user-delegated) chose (a) because these pages state the old tool today.
 - D-14: (a) exempt AC-14 — no test of prose; (b) search the text for words — this repo does not allow such a test. The agent (user-delegated) chose (a) because the operator delegated this kind.
-- D-15: (a) change the present cases — one fixture per behavior; (b) add new cases beside them — the old ones assert a grant that goes. The agent (user-delegated) chose (a) because the old asserts would be false.
+- D-15: (a) change the present cases, and give `hl7` a record that breaks another receipt rule — `hl7` still proves that a committed record lints clean at its later heads; (b) add new cases beside them — the old ones assert a grant that goes; (c) expect the new stop in `hl7` — loses its proof about the lint. The agent (user-delegated) chose (a) because the old asserts would be false and the lint rule still needs its test.
 - D-16: (a) `feat` — a run can do what no run can do today; (b) `fix` — hides a new stop behind a patch release. The agent (user-delegated) chose (a) because the repo asks for the honest verb.
 
 ## Open Regions
