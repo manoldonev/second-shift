@@ -77,6 +77,27 @@ if [ -d "$d/wt/42" ]; then
 fi
 run_case "$d" --resume; expect approved "(ds-unlisted) the frame committed on the branch alone, then --resume"
 
+# (ds-dir) a directory is no frame file
+FIXTURE_FILES="$HTML" design_fixture ds-dir "$(tree_frames "$HTML" design)"; run_case "$d"; expect env-design-unsaved "(ds-dir) a cell that names a committed directory"
+no_session && unclaimed && grep -qF "'design' of row RS-2" <<<"$(detail)" && ! grep -qF "$HTML" <<<"$(detail)" \
+  && ok "(ds-dir) no claim and no session, and the stop names that row alone" || bad "(ds-dir) rc=$RC $(detail)"
+
+# (ds-pushed, ds-pushed-dirty, ds-pushed-blocked) the frame reaches the pushed branch from another clone, and the worktree of
+# the stopped run is behind it
+push_frame() {
+  git clone -q -b second-shift/42 "$d/origin.git" "$d/other" 2>/dev/null; mkdir -p "$d/other/design"; printf '%s' "$SCREEN" > "$d/other/$HTML"
+  git -C "$d/other" add "$HTML"; git -C "$d/other" commit -qm "add the frame"; git -C "$d/other" push -q origin second-shift/42 2>/dev/null
+}
+design_fixture ds-pushed "$(tree_frames "$HTML")"; commit_record; run_case "$d"; expect env-design-unsaved "(ds-pushed) the branch lacks the frame"
+push_frame; run_case "$d" --resume; expect approved "(ds-pushed) the frame pushed from another clone, then --resume"
+design_fixture ds-pushed-dirty "$(tree_frames "$HTML")"; commit_record; run_case "$d"
+push_frame; [ ! -d "$d/wt/42" ] || echo "unsaved" >> "$d/wt/42/src/a.ts"
+run_case "$d" --resume; expect approved "(ds-pushed-dirty) the same, with uncommitted work in another file"
+design_fixture ds-pushed-blocked "$(tree_frames "$HTML")"; commit_record; run_case "$d"
+push_frame; [ ! -d "$d/wt/42" ] || { mkdir -p "$d/wt/42/design"; echo mine > "$d/wt/42/$HTML"; }
+run_case "$d" --resume; expect env-worktree-diverged "(ds-pushed-blocked) the same, with an uncommitted file at the frame's path"
+no_session && grep -qx mine "$d/wt/42/$HTML" 2>/dev/null && ok "(ds-pushed-blocked) no session, and the uncommitted file is kept" || bad "(ds-pushed-blocked) rc=$RC $(detail)"
+
 # (ds-tree-unopened) the stop of a review that cannot open a committed frame names its path
 FIXTURE_FILES="$HTML" design_fixture ds-tree-unopened "$(tree_frames "$HTML")"; printf 'build-pr\nreview-frames-unlocatable\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect env-not-ready "(ds-tree-unopened) a review that cannot open a committed frame"

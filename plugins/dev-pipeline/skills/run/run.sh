@@ -1906,12 +1906,22 @@ design_cells() { # design_cells saved|committed: 'RS-n|<frame cell>' of each row
     [ "$kind" != "$1" ] || echo "$rs|$frame"
   done <<<"$(frames_rows)"
 }
-design_uncommitted() { # design_uncommitted <checkout> <rev>: each row that is no saved screen and names no path in the tree of <rev>
+design_uncommitted() { # design_uncommitted <checkout> <rev>: each row that is no saved screen and names no file in the tree of <rev>
   local rs frame
   while IFS='|' read -r rs frame; do
     [ -n "$rs" ] || continue
-    [ -n "$frame" ] && git -C "$1" cat-file -e "$2:$frame" 2>/dev/null || echo "'$frame' of row $rs"
+    # the type, because -e also succeeds for a directory
+    [ -n "$frame" ] && [ "$(git -C "$1" cat-file -t "$2:$frame" 2>/dev/null)" = blob ] || echo "'$frame' of row $rs"
   done <<<"$(design_cells committed)"
+}
+design_catch_up() { # when $WT lacks a frame, bring it to origin/$BRANCH, which can hold the frame already
+  design_armed && [ -n "$(design_uncommitted "$WT" HEAD)" ] || return 0
+  worktree_ready
+  # worktree_ready leaves a dirty tree where it is; git keeps uncommitted work through a fast-forward, or refuses it
+  if ! git -C "$WT" merge -q --ff-only "origin/$BRANCH" >/dev/null 2>&1 && [ -z "$(design_uncommitted "$WT" "origin/$BRANCH")" ]; then
+    terminal env-worktree-diverged "origin/$BRANCH holds the design frames, but $WT cannot be fast-forwarded to it over its uncommitted work or unpushed commits — reconcile by hand and --resume"
+  fi
+  BASE_START="$(git -C "$WT" merge-base "origin/$BASE_NAME" HEAD 2>/dev/null)" || terminal env-base-unreadable "cannot resolve the merge-base of origin/$BASE_NAME and $BRANCH"
 }
 design_unsaved() { # design_unsaved <dir>: each saved file of the record that is not there with its recorded bytes
   local sha path h
@@ -1935,7 +1945,7 @@ design_check() { # design_check <dir> [<checkout> <rev>]: the run ends here unle
   if [ -n "$rows" ]; then
     fix="commit the file on $BASE_NAME and push it, or correct the cell in $RECORD, then re-launch the same command"
     [ -z "$FIRST" ] || fix="commit the file on $BRANCH in $WT and push it, then --resume. A wrong cell cannot be corrected on the branch, because the rows come from the record's first commit. For that, $drop, which drops the work on the branch, correct the cell in $RECORD, then launch a new run"
-    detail="$detail${detail:+. Also, }these frame cells name neither a saved file of the record nor a path committed on ${3/#HEAD/$BRANCH}: $(paste -sd ';' - <<<"$rows" | sed 's/;/; /g') — $fix"
+    detail="$detail${detail:+. Also, }these frame cells name neither a saved file of the record nor a file committed on ${3/#HEAD/$BRANCH}: $(paste -sd ';' - <<<"$rows" | sed 's/;/; /g') — $fix"
   fi
   terminal env-design-unsaved "$detail"
 }
@@ -3051,7 +3061,7 @@ fi
 [ -n "$FIRST" ] || terminal env-no-first-commit "the record has no commit of its own on $BRANCH"
 say "record baseline: $FIRST"
 design_declared || terminal env-design-undeclared "the committed record at $FIRST carries neither RS rows nor a 'Design: none — <reason>' line in its design section — the receipt on disk is not what the run reads"
-[ "$RECORD_SOURCE" != committed ] || design_check "$DESIGN_SAVED" "$WT" HEAD
+[ "$RECORD_SOURCE" != committed ] || { design_catch_up; design_check "$DESIGN_SAVED" "$WT" HEAD; }
 # the frames rows (read at $FIRST) and smokeCommand are fixed from here, so the note is set once per process, before any
 # terminal that reaches a PR; never in the smoke log, which becomes the build's findings on a red
 if [ -n "$SMOKE_CMD" ] && [ -n "$(frames_rows)" ]; then

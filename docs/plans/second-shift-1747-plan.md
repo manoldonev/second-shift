@@ -8,7 +8,7 @@
 ## 2. The scheduler
 
 - [ ] 2.1 A run from committed frames reaches approved, and both prompts name the worktree (plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-tree) [AC-2]
-- [ ] 2.2 A frame that is not committed stops the run, and a committed record reads its own branch (plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-uncommitted, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-unlisted, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-tree-unopened) [AC-3]
+- [ ] 2.2 A frame that is not committed stops the run, and a committed record reads its own branch (plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-uncommitted, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-unlisted, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-dir, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-pushed, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-tree-unopened) [AC-3]
 - [ ] 2.3 A saved screen and a committed frame work in one record (plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-mixed, plugins/dev-pipeline/skills/run/run-design-selftest.sh::ds-mixed-missing) [AC-4]
 - [ ] 2.4 An older receipt with no source line launches (plugins/dev-pipeline/skills/run/run-record-selftest.sh)
 - [ ] 2.5 Tell the two kinds of frame apart in the launch check, the prompts and the stops (plugins/dev-pipeline/skills/run/run.sh)

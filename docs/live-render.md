@@ -200,8 +200,8 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   kinds, and one record can hold both: a file committed in the repo, or a screen that intake saved.
 - **A committed frame.** The cell is the path of the file from the repo root, such as
   `docs/design/imports.html` or `docs/design/imports.png`. It needs no other line in the record: git
-  pins it. A fresh run checks before the claim that the base branch holds the path. A run with a
-  committed record checks the ticket's branch instead. A cell that names neither a committed path nor
+  pins it. A fresh run checks before the claim that the base branch holds the file. A run with a
+  committed record checks the ticket's branch instead. A cell that names neither a committed file nor
   a saved screen ends the run as `env-design-unsaved` (exit 2). The message names the row and the
   cell, and says to commit the file or correct the cell. Both sessions read the file in the ticket's
   worktree, as data. A pull request that changes a frame file gets a `[blocker]` when neither the

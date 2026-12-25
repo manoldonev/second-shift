@@ -364,7 +364,7 @@ From receipt v8 the lint refuses a malformed saved-file line and a second line f
 with a wrong or missing `project/`, `sha256` or hash is malformed too, and a prose bullet passes. Under
 `figma`, it refuses a source line and a saved-file line. It never checks that a frame is there,
 because a frame can arrive with a pull request that merges before the launch. The scheduler checks
-that before it claims the ticket: a cell that is neither a saved-file line's path nor a path
+that before it claims the ticket: a cell that is neither a saved-file line's path nor a file
 committed on the base branch ends the run (`env-design-unsaved`). A run whose branch already carries
 the record looks in that branch instead.
 
