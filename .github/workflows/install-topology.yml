@@ -44,7 +44,10 @@
 # output. Job outputs are evaluated when a job completes, failed or not, so they exist while
 # this run is still in progress; `gh run view --log-failed` does not (gh refuses logs until the
 # whole run is complete). file-issue-on-red files one issue per red state: when one is already
-# open it comments the new SHA, run and suites there instead of filing a duplicate.
+# open it comments the new SHA, run and suites there instead of filing a duplicate. A `failure` is
+# reported on each trigger. A job that no runner picks up ends `abandoned`: that, and each other
+# result except `success`, is reported on push and workflow_dispatch only. On the release PR it is
+# frequent, and the PR shows the job itself.
 #
 # BOTH LANES. Several install-topology-known-red.tsv rows were explicitly environment-dependent
 # historically, so the bash-3.2 copy carries signal ubuntu does not. Splitting by lane costs
@@ -140,10 +143,15 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   # `always()` because the default `needs` gate would otherwise skip this job the moment either
-  # upstream job fails.
+  # upstream job fails or is `abandoned`. Outside a pull request neither job skips, so there each
+  # result except `success` is a red.
   file-issue-on-red:
     needs: [install-topology, install-topology-bash32]
-    if: always() && contains(needs.*.result, 'failure')
+    if: >-
+      always() &&
+      (contains(needs.*.result, 'failure') ||
+      (github.event_name != 'pull_request' &&
+      (needs.install-topology.result != 'success' || needs.install-topology-bash32.result != 'success')))
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -163,10 +171,14 @@ jobs:
 
           lane_section() {
             local lane="$1" result="$2" red="$3"
-            [[ "$result" == "failure" ]] || return 0
+            [[ "$result" != "success" && "$result" != "skipped" ]] || return 0
             echo "**$lane**"
             echo
-            if [[ -n "$red" ]]; then
+            if [[ "$result" == "abandoned" ]]; then
+              echo "This job got no machine and ran no test."
+            elif [[ "$result" != "failure" ]]; then
+              echo "This job ended \`$result\`."
+            elif [[ -n "$red" ]]; then
               echo '```'
               echo "$red"
               echo '```'
@@ -178,7 +190,11 @@ jobs:
 
           BODY="$(mktemp)"
           {
-            echo "The install-topology class guard failed on \`${SHA:0:12}\`."
+            if [[ "$UBUNTU_RESULT" == "failure" || "$BASH32_RESULT" == "failure" ]]; then
+              echo "The install-topology class guard failed on \`${SHA:0:12}\`."
+            else
+              echo "No job failed, but the install-topology class guard did not run in full on \`${SHA:0:12}\`."
+            fi
             echo
             echo "Run: https://github.com/$GH_REPO/actions/runs/$RUN_ID"
             echo

@@ -48,13 +48,15 @@ jobs:
           bash tools/run-selftests.sh --full --exclude tools/install-topology-selftest.sh --shard "$SHARD/3"
       # LOCKSTEP-END macos-sweep-step
 
-  # `cancelled` counts as a red: GitHub cancels a shard that no runner picks up. `always()` because
-  # the default `needs` gate would skip this job on exactly those results.
+  # Each result except `success` is a red. When no runner picks up a shard, GitHub gives the matrix
+  # `abandoned`, also when another shard failed, so the text takes each shard's outcome from the jobs
+  # API. `always()` because the default `needs` gate would skip this job on exactly those results.
   file-issue-on-red:
     needs: [macos-sweep]
-    if: always() && (needs.macos-sweep.result == 'failure' || needs.macos-sweep.result == 'cancelled')
+    if: always() && needs.macos-sweep.result != 'success'
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       issues: write
     steps:
       - name: comment on the open red, or file one
@@ -68,11 +70,30 @@ jobs:
         run: |
           set -euo pipefail
 
+          # A shard that no runner picked up is `cancelled` with no steps. On an HTTP error `gh api`
+          # writes the error body to stdout, so that output is dropped.
+          if ! shards="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("nightly selftests (macos, bash 3.2, shard "))
+              | "- \(.name): \(if .conclusion == "cancelled" and (.steps | length) == 0 then "got no machine" else .conclusion end)"')"; then
+            shards=""
+          fi
+
           BODY="$(mktemp)"
           {
             echo "The nightly macOS selftest sweep ended \`$RESULT\` on \`${SHA:0:12}\`."
             echo
             echo "Run: https://github.com/$GH_REPO/actions/runs/$RUN_ID"
+            echo
+            if [[ -z "$shards" ]]; then
+              echo "The outcome of each shard could not be read. Look at the run."
+            else
+              if grep -q ': got no machine$' <<<"$shards" \
+                && ! grep -qvE ': (success|cancelled|skipped|got no machine)$' <<<"$shards"; then
+                echo "No shard failed. At least one shard got no machine, so the sweep did not run in full."
+                echo
+              fi
+              echo "$shards"
+            fi
           } > "$BODY"
 
           # Dedup by title substring, as in install-topology.yml: a label has to pre-exist.

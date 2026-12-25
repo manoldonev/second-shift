@@ -389,9 +389,10 @@ jobs:
   # On the release PR it is the gate before a publish, so the label does not pass it. Shards that
   # release-scope skipped pass only with a green nightly-guards run at the release base. It does not
   # wait for that run: nothing starts one until the operator dispatches it.
-  # On any other PR, skipped or cancelled shards (labeled away, or no runner acquired them) pass
-  # when the PR carries `ci:skip-macos`. The label is read at run time, so re-running this job alone
-  # applies it; a failed shard stays red.
+  # On any other PR, shards that were labeled away (`skipped`) or that no runner acquired
+  # (`abandoned`) pass when the PR carries `ci:skip-macos`. `abandoned` can hide a failed shard, so
+  # for each result except `failure` and `skipped` the step reads the shards from the jobs API, and a
+  # failed shard stays red. The label is read at run time, so re-running this job alone applies it.
   selftests-bash32:
     name: selftests (macos, bash 3.2)
     needs: [release-scope, selftests-bash32-shard, release-base-swept]
@@ -439,9 +440,25 @@ jobs:
             fi
             exit 1
           fi
-          if [[ "$RESULT" == cancelled || "$RESULT" == skipped ]]; then
+          if [[ "$RESULT" != failure ]]; then
             skip=$(gh pr view "$PR" --json labels --jq 'any(.labels[]; .name == "ci:skip-macos")')
             if [[ "$skip" == true ]]; then
+              if [[ "$RESULT" != skipped ]]; then
+                if ! shards="$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+                  --jq '.jobs[] | select(.name | startswith("selftests (macos, bash 3.2, shard ")) | "\(.name): \(.conclusion)"')"; then
+                  echo "::error::the macOS shards of this run could not be read, so the label does not pass them."
+                  exit 1
+                fi
+                if [[ -z "$shards" ]]; then
+                  echo "::error::the jobs API names no macOS shard of this run, so the label does not pass them."
+                  exit 1
+                fi
+                echo "$shards"
+                if grep -qvE ': (success|cancelled|skipped)$' <<<"$shards"; then
+                  echo "::error::a macOS shard failed, and the ci:skip-macos label does not pass a failed shard."
+                  exit 1
+                fi
+              fi
               echo "::warning::macOS shards were $RESULT; passed by the ci:skip-macos label on PR #$PR"
               exit 0
             fi
