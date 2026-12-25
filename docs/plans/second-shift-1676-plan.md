@@ -23,6 +23,7 @@
 - [x] 3.5 Cases for the two lists to read first and the free places (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-40]
 - [x] 3.6 The history, the tracker check, the report form and the lists (plugins/audit-toolkit/skills/sweep/tools/sweep.mjs)
 - [x] 3.7 Remove the script rules in batches and check that a case fails for each (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-24]
+- [x] 3.8 The row for the slower suite in the table of slow suites (tools/selftest-suite-timings.tsv)
 
 ## 4. Skill and docs
 
