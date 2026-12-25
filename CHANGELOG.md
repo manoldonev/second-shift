@@ -4,6 +4,287 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v20.1.0
+
+### `audit-toolkit` (new) → 8.0.0
+
+- **feat(audit-toolkit,second-shift): audit-toolkit returns with a sweep of the session transcripts** (#1711)
+  audit-toolkit is back as an optional plugin with one skill,
+  /audit-toolkit:sweep, which reports how second-shift's skills ran on your
+  machine. The old audit hook and the two old skills do not return, and doctor no
+  longer calls the plugin retired.
+  Migration: optional. To get it, run claude plugin install
+  audit-toolkit@second-shift. A repo whose session-start check comes from v20.0.0
+  copies it again (docs/migrations/v2-to-v3.md).
+
+### `design-toolkit` 9.6.0 → 9.7.0
+
+- **feat(intake-toolkit,design-toolkit): intake saves the screens of a design artifact** (#1672)
+  on a `claude-design` repo, intake reads a Claude Design artifact
+  (`claude.ai/artifact/<id>`), saves the picked screens in
+  `.claude/pipeline-state/<issue>-design/`, and lists the source, the version
+  and the hash of each file in the receipt. The receipt lint checks these lines.
+  `design-faithful` and `design-faithful-spec` read the saved copy.
+  The code that used the closed `DesignSync` tool is gone.
+  Migration: an older `claude-design` receipt with frames rows is refused; run
+  intake again. The push of a design system from `design-faithful` is removed;
+  use Claude Code's `/design-sync`.
+  the saved-screen rules of the receipt lint do not apply to a record
+  that a branch already carries, so an open `claude-design` pull request keeps
+  passing the record lint.
+  Migration: none.
+- **feat(design-toolkit): frame-compare reads the page in your own Chrome through Playwright MCP** (#1694)
+  in a session with an operator, frame-compare reads the page in
+  your own Chrome through a Playwright MCP server named
+  playwright-extension. It sets each width with no iframe and no reload,
+  and takes each page crop with one call. Without that server entry
+  nothing changes: it uses Claude in Chrome. The setup is the section
+  "Your own Chrome for an interactive comparison" in docs/live-render.md.
+  Migration: none.
+- **feat(design-toolkit): frame-compare reads the page facts in one call per width and compares token values in code** (#1702)
+  frame-compare reads all nodes of a width in one browser call, and
+  compares each value that the frame binds to a variable in code. Such a
+  mismatch is always a `difference` row, or a `judgment` at a width with no
+  frame of its class. A label such as `follows prior art` no longer holds it
+  back. In a review, a sentence that accepts the value, or the customer's theme
+  line, makes it a `- held back:` line that does not block.
+  Migration: none.
+
+### `dev-pipeline` 20.0.0 → 20.1.0
+
+- **test(dev-pipeline,second-shift): the last 13 selftests carry no ticket ids** (#1668)
+- **feat(intake-toolkit,design-toolkit): intake saves the screens of a design artifact** (#1672)
+  on a `claude-design` repo, intake reads a Claude Design artifact
+  (`claude.ai/artifact/<id>`), saves the picked screens in
+  `.claude/pipeline-state/<issue>-design/`, and lists the source, the version
+  and the hash of each file in the receipt. The receipt lint checks these lines.
+  `design-faithful` and `design-faithful-spec` read the saved copy.
+  The code that used the closed `DesignSync` tool is gone.
+  Migration: an older `claude-design` receipt with frames rows is refused; run
+  intake again. The push of a design system from `design-faithful` is removed;
+  use Claude Code's `/design-sync`.
+  the saved-screen rules of the receipt lint do not apply to a record
+  that a branch already carries, so an open `claude-design` pull request keeps
+  passing the record lint.
+  Migration: none.
+- **test: the selftest runner starts the longest suites first and names a slow suite with no row** (#1690)
+- **feat(dev-pipeline): a claude-design run builds and reviews from the screens that intake saved** (#1692)
+  a run with design.provider claude-design and design frames builds and
+  reviews from the screens that intake saved, never from claude.ai. The run stops
+  with the new slug env-design-unsaved (exit 2) when a saved file is missing or is
+  not the one that the decision record names.
+  Migration: a claude-design ticket whose intake saved no screens needs a new
+  /intake-toolkit:intake before its next run.
+  when no machine has the saved screens of a committed record any
+  more, `env-design-unsaved` also says how to start over.
+  Migration: none.
+  /dev-pipeline:review can approve a claude-design PR whose screens load
+  an uploaded image or font, which intake does not save.
+  Migration: none.
+- **feat(second-shift,dev-pipeline,intake-toolkit): doctor and the commit hook know Java** (#1693)
+  doctor warns when a configured command, a `design.liveRender` command
+  or a server start calls Maven or Gradle and no Java runs on this machine. The
+  warning says to ignore it when the command finds its own Java. The commit hook
+  runs the type-check on Java, Kotlin, Groovy, Maven and Gradle changes when the
+  `typecheck` command calls Maven or Gradle. It denies the commit when that build
+  ran and failed, and allows it with a message when the tool reports that Java is
+  missing. The texts about the unclaim workflow no longer ask for read-and-write
+  workflow permissions: its `permissions:` block is enough. Onboard names a new
+  config entry after the repo on the remote, adds `.claude/pipeline-state/` to
+  `.gitignore`, and formats only the files that the format check names. Intake
+  says how to word a Java criterion.
+  Migration: none.
+- **feat(dev-pipeline): a lane round runs each test file once** (#1695)
+  with a testRunners entry of the exit or cases format, a build session
+  runs the test files that it changed with that entry's command, and leaves
+  commands.<id>.test to the scheduler, which runs it in every round. The session
+  is granted each such command as it is typed, also one that starts with
+  `NAME={cases}`, and nothing for its first word alone. A `{file}` that is itself
+  the program is listed and granted as `./{file}`. A test command can print
+  `file<TAB><passed|failed><TAB><path>` lines; the scheduler then does not run
+  such a file again from the record's `## Checks`.
+  Migration: none.
+- **feat(design-toolkit): frame-compare reads the page facts in one call per width and compares token values in code** (#1702)
+  frame-compare reads all nodes of a width in one browser call, and
+  compares each value that the frame binds to a variable in code. Such a
+  mismatch is always a `difference` row, or a `judgment` at a width with no
+  frame of its class. A label such as `follows prior art` no longer holds it
+  back. In a review, a sentence that accepts the value, or the customer's theme
+  line, makes it a `- held back:` line that does not block.
+  Migration: none.
+- **fix(dev-pipeline): a second stop signal leaves no process of a session alive** (#1704)
+  a second stop signal to a run, such as a second Ctrl-C, no longer
+  cuts short the time that its session has to end its own commands. On macOS
+  such a command could stay alive after the run.
+  Migration: none.
+- **feat(dev-pipeline,intake-toolkit,second-shift): installing dev-pipeline also installs the plugins it needs** (#1703)
+  installing dev-pipeline also installs review-toolkit and
+  intake-toolkit, and installing intake-toolkit also installs review-toolkit, so
+  onboard prints fewer install commands. dev-pipeline now needs both toolkits
+  turned on, and intake-toolkit needs review-toolkit turned on. doctor names
+  this when one of them is off.
+  Migration: only if you turned one of the two toolkits off and kept
+  dev-pipeline on. Remove the `"<plugin>@second-shift": false` entry from your
+  settings, or turn dev-pipeline off too. Otherwise Claude Code reports a
+  dependency error on dev-pipeline.
+- **feat(dev-pipeline,intake-toolkit): a present test can prove a criterion** (#1707)
+  the build prompt, the intake texts and pass 1 of the review say that
+  a present test can prove an acceptance criterion, and that the wording of a
+  message needs no test.
+  Migration: none.
+- **test(intake-toolkit,dev-pipeline): the suites keep only the cases that guard something** (#1705)
+- **test(dev-pipeline): the suites keep only the cases that guard something** (#1710)
+
+### `intake-toolkit` 8.16.0 → 8.17.0
+
+- **feat(intake-toolkit): recommendations follow the repo's nearest example** (#1669)
+  when an interview recommends a write path, error semantics, a data
+  shape or where code lives, it names the repo's nearest example of that kind
+  of change, and follows it or says why it differs.
+  Migration: none.
+- **feat(intake-toolkit,design-toolkit): intake saves the screens of a design artifact** (#1672)
+  on a `claude-design` repo, intake reads a Claude Design artifact
+  (`claude.ai/artifact/<id>`), saves the picked screens in
+  `.claude/pipeline-state/<issue>-design/`, and lists the source, the version
+  and the hash of each file in the receipt. The receipt lint checks these lines.
+  `design-faithful` and `design-faithful-spec` read the saved copy.
+  The code that used the closed `DesignSync` tool is gone.
+  Migration: an older `claude-design` receipt with frames rows is refused; run
+  intake again. The push of a design system from `design-faithful` is removed;
+  use Claude Code's `/design-sync`.
+  the saved-screen rules of the receipt lint do not apply to a record
+  that a branch already carries, so an open `claude-design` pull request keeps
+  passing the record lint.
+  Migration: none.
+- **feat(second-shift,dev-pipeline,intake-toolkit): doctor and the commit hook know Java** (#1693)
+  doctor warns when a configured command, a `design.liveRender` command
+  or a server start calls Maven or Gradle and no Java runs on this machine. The
+  warning says to ignore it when the command finds its own Java. The commit hook
+  runs the type-check on Java, Kotlin, Groovy, Maven and Gradle changes when the
+  `typecheck` command calls Maven or Gradle. It denies the commit when that build
+  ran and failed, and allows it with a message when the tool reports that Java is
+  missing. The texts about the unclaim workflow no longer ask for read-and-write
+  workflow permissions: its `permissions:` block is enough. Onboard names a new
+  config entry after the repo on the remote, adds `.claude/pipeline-state/` to
+  `.gitignore`, and formats only the files that the format check names. Intake
+  says how to word a Java criterion.
+  Migration: none.
+- **feat(dev-pipeline): a lane round runs each test file once** (#1695)
+  with a testRunners entry of the exit or cases format, a build session
+  runs the test files that it changed with that entry's command, and leaves
+  commands.<id>.test to the scheduler, which runs it in every round. The session
+  is granted each such command as it is typed, also one that starts with
+  `NAME={cases}`, and nothing for its first word alone. A `{file}` that is itself
+  the program is listed and granted as `./{file}`. A test command can print
+  `file<TAB><passed|failed><TAB><path>` lines; the scheduler then does not run
+  such a file again from the record's `## Checks`.
+  Migration: none.
+- **feat(dev-pipeline,intake-toolkit,second-shift): installing dev-pipeline also installs the plugins it needs** (#1703)
+  installing dev-pipeline also installs review-toolkit and
+  intake-toolkit, and installing intake-toolkit also installs review-toolkit, so
+  onboard prints fewer install commands. dev-pipeline now needs both toolkits
+  turned on, and intake-toolkit needs review-toolkit turned on. doctor names
+  this when one of them is off.
+  Migration: only if you turned one of the two toolkits off and kept
+  dev-pipeline on. Remove the `"<plugin>@second-shift": false` entry from your
+  settings, or turn dev-pipeline off too. Otherwise Claude Code reports a
+  dependency error on dev-pipeline.
+- **feat(dev-pipeline,intake-toolkit): a present test can prove a criterion** (#1707)
+  the build prompt, the intake texts and pass 1 of the review say that
+  a present test can prove an acceptance criterion, and that the wording of a
+  message needs no test.
+  Migration: none.
+- **test(intake-toolkit,dev-pipeline): the suites keep only the cases that guard something** (#1705)
+
+### `review-toolkit` 12.18.0 → 12.19.0
+
+- **fix(review-toolkit): the code-review bench records an unresolved model instead of the requested one** (#1666)
+  code-review-bench-eval writes `unresolved` in `model=` and `judge=`
+  when the CLI reports no model usage, and its family gate refuses an arm when
+  one side has no resolved id, unless `--allow-same-family` is given. A judge
+  verdict with an unresolved model is not cached.
+  Migration: none.
+  the family gate and the `judge=` field of code-review-bench-eval use
+  the judge sessions that scored the arm, and `model=` never names a requested
+  id that the CLI's usage does not hold.
+  Migration: none.
+  when a review ran on another model than the requested one, the
+  code-review bench records the reported model with the highest cost, so a
+  subagent's model no longer reaches the row or the family gate.
+  Migration: none.
+  code-review-bench-eval refuses an arm before its judge calls when the
+  reviewer has no resolved id, or when the calibration's judge is of the
+  reviewer's family. The arm's own judge ids are still checked afterwards.
+  Migration: none.
+- **feat(design-toolkit): frame-compare reads the page facts in one call per width and compares token values in code** (#1702)
+  frame-compare reads all nodes of a width in one browser call, and
+  compares each value that the frame binds to a variable in code. Such a
+  mismatch is always a `difference` row, or a `judgment` at a width with no
+  frame of its class. A label such as `follows prior art` no longer holds it
+  back. In a review, a sentence that accepts the value, or the customer's theme
+  line, makes it a `- held back:` line that does not block.
+  Migration: none.
+- **test(review-toolkit): the suites keep only the cases that guard something** (#1706)
+
+### `second-shift` 14.12.0 → 14.13.0
+
+- **fix(second-shift): the session-start check reads the Claude directories that are in use** (#1662)
+  the session-start check finds the plugin cache and the user settings
+  when CLAUDE_CONFIG_DIR or CLAUDE_CODE_PLUGIN_CACHE_DIR is set.
+  Migration: a repo keeps its old copy of the check until
+  /second-shift:onboard runs there again.
+- **test(dev-pipeline,second-shift): the last 13 selftests carry no ticket ids** (#1668)
+- **feat(second-shift): onboarding finds Maven and Gradle builds at any depth** (#1673)
+  onboarding finds a Maven or Gradle build at any folder depth. The
+  grill names each build that no check calls, one by one, so a repo with a
+  second build can get a new warning. When a check calls Maven or Gradle beside
+  a `cd`, a variable or a parenthesis, a build that it may not reach is reported
+  as not evaluated. The grill names each Gradle build file that mentions a class
+  exclusion, because the drafted runner cannot run a test class that the file
+  excludes from the test task. The drafted build command leaves out an npm build
+  that the root pom plainly runs; when the pom uses frontend-maven-plugin in
+  another way, both parts stay and the provenance names pom.xml as the file to
+  check. A plain install step such as npm ci gets no report line.
+  Migration: none.
+- **feat(second-shift,dev-pipeline,intake-toolkit): doctor and the commit hook know Java** (#1693)
+  doctor warns when a configured command, a `design.liveRender` command
+  or a server start calls Maven or Gradle and no Java runs on this machine. The
+  warning says to ignore it when the command finds its own Java. The commit hook
+  runs the type-check on Java, Kotlin, Groovy, Maven and Gradle changes when the
+  `typecheck` command calls Maven or Gradle. It denies the commit when that build
+  ran and failed, and allows it with a message when the tool reports that Java is
+  missing. The texts about the unclaim workflow no longer ask for read-and-write
+  workflow permissions: its `permissions:` block is enough. Onboard names a new
+  config entry after the repo on the remote, adds `.claude/pipeline-state/` to
+  `.gitignore`, and formats only the files that the format check names. Intake
+  says how to word a Java criterion.
+  Migration: none.
+- **feat(dev-pipeline,intake-toolkit,second-shift): installing dev-pipeline also installs the plugins it needs** (#1703)
+  installing dev-pipeline also installs review-toolkit and
+  intake-toolkit, and installing intake-toolkit also installs review-toolkit, so
+  onboard prints fewer install commands. dev-pipeline now needs both toolkits
+  turned on, and intake-toolkit needs review-toolkit turned on. doctor names
+  this when one of them is off.
+  Migration: only if you turned one of the two toolkits off and kept
+  dev-pipeline on. Remove the `"<plugin>@second-shift": false` entry from your
+  settings, or turn dev-pipeline off too. Otherwise Claude Code reports a
+  dependency error on dev-pipeline.
+- **test(second-shift): the suites keep only the cases that guard something** (#1709)
+- **feat(audit-toolkit,second-shift): audit-toolkit returns with a sweep of the session transcripts** (#1711)
+  audit-toolkit is back as an optional plugin with one skill,
+  /audit-toolkit:sweep, which reports how second-shift's skills ran on your
+  machine. The old audit hook and the two old skills do not return, and doctor no
+  longer calls the plugin retired.
+  Migration: optional. To get it, run claude plugin install
+  audit-toolkit@second-shift. A repo whose session-start check comes from v20.0.0
+  copies it again (docs/migrations/v2-to-v3.md).
+- **fix(second-shift): the session-start check no longer calls audit-toolkit retired** (#1715)
+  the session-start check no longer calls audit-toolkit retired. When
+  the lockfile pins it and it is missing, the check names it with the install
+  command.
+  Migration: a repo whose session-start check comes from v20.0.0 copies it again
+  (docs/migrations/v2-to-v3.md).
+
 ## v20.0.0
 
 ### `design-toolkit` 9.5.1 → 9.6.0
