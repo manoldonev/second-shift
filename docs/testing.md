@@ -51,8 +51,8 @@ alone. A suite with no row counts as 1 second.
 **`--shard <i>/<n>` is how CI spreads one sweep over runners.** Each suite of the post-exclusion list,
 longest first, goes to the shard with the fewest seconds so far, so the `n` shards of a lane are
 exactly the unsharded sweep. Every shard computes the whole deal and checks that it holds each suite
-once. All lanes use the same ubuntu seconds, so the macOS shards are less even. Each CI lane is a
-matrix of shards (`selftests-ubuntu`, `selftests-bash32-shard`). An aggregate job carries the
+once. All lanes use the same seconds, most of them from ubuntu, so the macOS shards are less even.
+Each CI lane is a matrix of shards (`selftests-ubuntu`, `selftests-bash32-shard`). An aggregate job carries the
 check name the `main` ruleset requires (`lint-and-selftests`, `selftests (macos, bash 3.2)`), so
 renaming a lane's jobs means editing the ruleset too. The shards skip on the release PR when its diff is
 `derive-release.sh` output only; the aggregates then pass only once `release-base-swept` has seen
@@ -197,7 +197,9 @@ treated as fast.
 **A slow suite with no row is named by CI.** The ubuntu shards pass `--check-timings`. After the sweep
 it prints the row to add for each suite that took the limit or more and has none. From twice the limit
 the shard is red; below that the line is only a notice, so timing noise reds nothing. The flag needs
-`--full`, and a table with a limit. Copy the printed row into the table.
+`--full`, and a table with a limit. Copy the printed row into the table. A row can also hold the
+seconds of the machine that built the change, because the session that adds or changes a suite times
+it there and adds the row itself.
 
 | Caller | Passes | Runs |
 | --- | --- | --- |
