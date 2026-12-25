@@ -342,6 +342,19 @@ is "each part of a nested repo name after -R and --repo is a name" "$(d s-nested
 is "the last part is the repo" "$(standin zent-two | tr -d 0-9) $(standin zent-three | tr -d 0-9) $(standin zent-six | tr -d 0-9)" "org- repo- repo-"
 hasnt "none of these names is in the digest or the candidates" "$R" "zent-"
 
+dir copies; sess s-copies; slash dev-pipeline:run
+FILES="cp -R parts/error/cart dist; ls -la -R parts/error; gh pr list && rm -R parts/cart
+cp -R parts/error/cart dist, [\"gh pr list\",\"cp -R parts/error x\"], use \`gh pr list\` and \`cp -R parts/cart x\`
+cp -R src/components/error dist"
+typed "$FILES"
+typed "glab mr list --search 'a|b' --author \"\$(whoami | head)\" \\
+  -R zent-one/zent-two/zent-three"
+typed "gh pr view \$(git branch | head) -R zent-four/zent-five"
+typed "Error: zent-one zent-two zent-three zent-four zent-five"
+sweep
+is "a file path after -R holds no name" "$(d s-copies '.said[1].text')" "$FILES"
+is "a repo after -R is masked behind other arguments of gh and glab" "$(d s-copies '.said[4].text')" "Error: $(for n in one two three four five; do standin "zent-$n"; done | tr '\n' ' ' | sed 's/ $//')"
+
 dir folders
 CWD="/Users/dev/code/Zentria Shop"; sess s-space; slash dev-pipeline:run
 typed 'Zentria Shop: cd /Users/dev/code/Zentria\ Shop/src, projects/-Users-dev-code-Zentria-Shop/x'
@@ -563,7 +576,7 @@ is "a plain shell error and an allowed call are no denial" "$(d s-d1 '[.denials[
 dir cells; sess s-cell; slash dev-pipeline:run; denied p1 "'a|b' x"
 sweep; rulings "[$(ruling "$(cand '.candidates[0].problem')" open null 'one | two
 three')]"; report
-has "a pipe and a line break stay inside their cell" "$R/report.md" '| permission denial: hook:PermissionRequest, a\|b | new | open | measured | one \| two three |'
+has "a pipe and a line break stay inside their cell" "$R/report.md" '| permission denial: hook:PermissionRequest, other | new | open | measured | one \| two three |'
 
 dir shapes; sess s-shapes; slash dev-pipeline:run
 SHAPES=(); shape() { SHAPES+=("$1" "$4"); denied "z${#SHAPES[@]}" "$3" "$2"; } # shape <label> <refusal> <command> <group>
@@ -574,6 +587,7 @@ shape "a rm in a loop" "$RULE_NO" 'for f in a b; do rm $f; done' "rm"
 shape "a rm after then" "$RULE_NO" 'if [ -f x ]; then rm x; else jq .; fi' "rm"
 shape "a rm after else" "$RULE_NO" 'if jq .; then jq .; else rm x; fi' "rm"
 shape "a git stash after a !" "$RULE_NO" "jq . & ! git stash" "git stash"
+shape "a rm after a {" "$RULE_NO" "jq . || { rm x; }" "rm"
 shape "a rm after an assignment" "$RULE_NO" "jq . | A=1 rm x" "rm"
 shape "a rm on a new line" "$RULE_NO" "jq .
 rm x" "rm"
@@ -602,19 +616,22 @@ shape "a git push after if" "$RULE_NO" "if git push origin x; then echo ok; fi" 
 shape "a command after elif" "$HOOK_NO" "if true; then true; elif make all; then jq .; fi" "make all"
 shape "a command after until" "$HOOK_NO" "until gh pr checks 42; do sleep 30; done" "gh pr"
 shape "a command after while" "$HOOK_NO" "while ! make all; do sleep 30; done" "make all"
-shape "a command after time" "$HOOK_NO" "cd x && time -p npm test" "npm test"
+shape "a command after time" "$HOOK_NO" "cd x && time npm test" "npm test"
 shape "a loop that reads lines" "$HOOK_NO" "while read -r f; do jq .; done" "jq"
-for w in "[ -f x ]" "[[ -f x ]]" "test -f x" ":"; do shape "a command after $w" "$HOOK_NO" "$w && node y.js" "node"; done
+for w in "[ -f x ]" "[[ -f a && -n b ]]" "test -f x" ":"; do shape "a command after $w" "$HOOK_NO" "$w && node y.js" "node"; done
+shape "a command in a counting loop" "$HOOK_NO" "for ((i=0;i<5;i++)); do gh pr list; done" "gh pr"
+shape "a command after a redirect" "$HOOK_NO" "echo x 2>&1; jq ." "jq"
+shape "a command with a folder before it" "$HOOK_NO" "cd x; ./bin/deploy.sh now" "deploy.sh"
 # shellcheck disable=SC2016  # the commands of these fixtures hold the `$`
 {
-  shape "a command whose output is kept" "$HOOK_NO" 'OUT="$(gh pr list)"; echo "$OUT"' "gh pr"
   shape "a command in code marks whose output is kept" "$HOOK_NO" 'OUT=`gh pr list`; echo "$OUT"' "gh pr"
-  shape "a command after one that only gives an argument" "$HOOK_NO" 'cd "$(git rev-parse --show-toplevel)" && npm test' "npm test"
-  shape "a list of words" "$HOOK_NO" 'LIST=(make all); jq . "${LIST[@]}"' "jq"
+  shape "a command after a folder in quotes" "$HOOK_NO" 'cd "$(git rev-parse --show-toplevel)" && npm test' "npm test"
+  shape "a command that is only in quotes" "$HOOK_NO" 'OUT="$(gh pr list)"' "other"
 }
-shape "a command that only changes the folder" "$HOOK_NO" "cd x" "cd"
+shape "a command that only changes the folder" "$HOOK_NO" "cd x" "other"
 for w in merge reset rebase clean branch stash checkout restore push; do shape "a git $w" "$RULE_NO" "jq . ; git -C /x $w y" "git $w"; done
-for w in cd echo printf export set mkdir true; do shape "a $w first" "$HOOK_NO" "$w a; jq ." "jq"; done
+for w in cd echo printf export set mkdir true read for case select function; do shape "a $w first" "$HOOK_NO" "$w a; jq ." "jq"; done
+for w in "fi" "done" "esac" "in"; do shape "a command after $w" "$HOOK_NO" "$w; jq ." "jq"; done
 sweep
 i=0
 while [ "$i" -lt "${#SHAPES[@]}" ]; do

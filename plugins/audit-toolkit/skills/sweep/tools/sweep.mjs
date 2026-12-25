@@ -165,6 +165,10 @@ const REPO_HINT = /github|gitlab|bitbucket|git@|atlassian\.net|repos\/|--repo|-R
 // from each of its characters.
 const HOST_RE = /(?:github(?:usercontent)?|gitlab|bitbucket)(?=\.)(?<=((?:[\w-]+\.)*)(?:github(?:usercontent)?|gitlab|bitbucket))(\.[\w.-]+)(?::\d+)?\/([\w.-]+(?:(?:\/|%2F)[\w.-]+)*)/gi;
 const ATLASSIAN_RE = /\.atlassian\.net(?<=([\w-]+)\.atlassian\.net)/gi;
+// `-R` names a repo only for gh and glab. For cp, ls and rm a file path follows it. Between the program and `-R` no new
+// command starts, but a quoted or bracketed argument can hold any character. A quote right after a word ends a text such
+// as "gh pr list", and what follows is no argument.
+const REPO_OPTION = /\s-R (?<=(?<![\w.-])(?:gh|glab)(?=\s)(?:[ =]'[^']*'|[ =]"[^"]*"|\([^()]*\)|\\\n|[^\n;|&'"`()])*)([\w.-]+(?:\/[\w.-]+)+)/g;
 function collectNames(text, keys) {
   if (!REPO_HINT.test(text)) return;
   for (const [link, left, right, path] of text.matchAll(HOST_RE)) {
@@ -175,7 +179,8 @@ function collectNames(text, keys) {
   }
   for (const [, p] of text.matchAll(/git@[\w.-]+:(?:\d+\/)?([\w.-]+(?:\/[\w.-]+)+)/g)) registerPath(p.split('/'));
   for (const [, a, b] of text.matchAll(/(?:repos\/|"nameWithOwner":\s*")([\w.-]+)\/([\w.-]+)/g)) registerPair(a, b);
-  for (const [, p] of text.matchAll(/(?:--repo[ =]|\s-R )([\w.-]+(?:\/[\w.-]+)+)/g)) registerPath(p.split('/'));
+  for (const [, p] of text.matchAll(/--repo[ =]([\w.-]+(?:\/[\w.-]+)+)/g)) registerPath(p.split('/'));
+  for (const [, p] of text.matchAll(REPO_OPTION)) registerPath(p.split('/'));
   for (const [, org] of text.matchAll(ATLASSIAN_RE)) register(org, 'org');
   for (const [, key] of text.matchAll(re(`(?:/browse/|/issues?/|selectedIssue=)(${ANY_KEY_RE})\\b`, 'g'))) if (!STAND_IN.test(key)) keys.add(key.toUpperCase());
   for (const [, skill, args] of text.matchAll(GIVEN_INLINE)) for (const k of keysGiven(skill, args)) keys.add(k);
@@ -326,65 +331,21 @@ function commandOf(t) {
 
 const SUBCOMMANDS = /^(?:aws|brew|bun|cargo|claude|docker|dotnet|gcloud|gh|git|go|gradle|gradlew|helm|kubectl|make|mvn|mvnw|npm|npx|pip3?|pnpm|poetry|systemctl|terraform|uv|yarn)$/;
 const TAKES_VALUE = /^(?:-C|-c|-R|-f|-n|--repo|--cwd|--prefix|--git-dir|--work-tree|--context|--namespace)$/;
-const HERE_DOC = /<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/y;
-// The parts of a command, each a list of words, split outside quotes and here-documents. A command substitution starts a
-// part of its own, and what follows it belongs to the outer part again. The parts of a substitution in double quotes
-// come last, because it mostly gives an argument to the command that does the work.
-function partsOf(cmd) {
-  const parts = []; const quotedParts = []; const outer = []; let docs = [];
-  let words; let word = null; let q = ''; let into = parts; let ticked = false;
-  const add = (s) => { word = (word ?? '') + s; };
-  const push = () => { if (word !== null) words.push(word); word = null; };
-  const begin = () => { words = []; into?.push(words); };
-  const enter = (list, tick = false) => { outer.push([words, word ?? '', q, into, ticked]); word = null; q = ''; into = list; ticked = tick; begin(); };
-  const leave = () => { push(); [words, word, q, into, ticked] = outer.pop(); };
-  const substitutes = () => (q === '"' && into === parts ? quotedParts : into);
-  begin();
-  for (let i = 0; i < cmd.length; i++) {
-    const c = cmd[i];
-    if (c === '\\' && q !== "'") { i++; if (cmd[i] !== '\n') add(cmd[i] ?? ''); }
-    else if (q !== "'" && cmd.startsWith('$((', i)) { const end = cmd.indexOf('))', i); add('$(())'); i = end < 0 ? cmd.length : end + 1; }
-    else if (q !== "'" && cmd.startsWith('$(', i)) { i++; enter(substitutes()); }
-    else if (q !== "'" && c === '`') { if (ticked) leave(); else enter(substitutes(), true); }
-    else if (q) { if (c === q) q = ''; else add(c); }
-    else if (c === '"' || c === "'") { q = c; add(''); }
-    else if (c === '#' && word === null) { while (i + 1 < cmd.length && cmd[i + 1] !== '\n') i++; }
-    else if (cmd.startsWith('<<<', i)) { add('<<<'); i += 2; }
-    else if (cmd.startsWith('<<', i)) {
-      HERE_DOC.lastIndex = i; const doc = HERE_DOC.exec(cmd);
-      if (doc) { docs.push([doc[1] ? '\\t*' : '', doc[2] ?? doc[3] ?? doc[4]]); i += doc[0].length - 1; } else add(c);
-    }
-    else if (c === '(' && word?.endsWith('=')) enter(null);
-    else if (c === '(' && word === null) begin();
-    else if (c === ')' && outer.length) leave();
-    else if (c === ')' && word?.includes('(')) add(c);
-    else if (c === '&' && (cmd[i - 1] === '>' || cmd[i + 1] === '>')) add(c);
-    else if (';|&\n)'.includes(c)) {
-      push(); begin();
-      if (c !== '\n') continue;
-      for (const [indent, tag] of docs) {
-        const end = re(`^${indent}${quote(tag)}$`, 'gm'); end.lastIndex = i + 1;
-        const last = end.exec(cmd); i = last ? end.lastIndex : cmd.length;
-      }
-      docs = [];
-    }
-    else if (/\s/.test(c)) push(); else add(c);
-  }
-  push();
-  return [...parts, ...quotedParts].filter((p) => p.length);
-}
-
-// Claude Code does not say which part of a command it refused, so the part is a guess: one that a deny rule often
-// names, else the first one that does work.
+const HERE_DOC = /(?<!<)<<-?[ \t]*\\?(['"]?)([\w.-]+)\1([^\n]*)\n(?:[\s\S]*?\n)??[ \t]*\2(?=\n|$)/g;
+const QUOTED_TEXT = /"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g;
+const BEFORE_COMMAND = /^(?:[A-Za-z_]\w*=.*|if|elif|while|until|time|do|then|else|[!{])$/;
+const PROGRAM = /^[A-Za-z./][\w./-]*$/;
+const NO_WORK = /^(?:cd|echo|printf|export|set|mkdir|true|test|read|for|in|done|case|esac|fi|select|function)$/;
 const OFTEN_DENIED = /^(?:rm|git (?:merge|reset|rebase|clean|branch|stash|checkout|restore|push))$/;
-const NO_WORK = /^(?:cd|echo|printf|export|set|mkdir|true|:|test|\[|read|fi|for|case|esac|select|in|done|function|coproc|\[\[|\]\]|\})?$/;
-// What can stand before the command of a part. `-p` is the option of `time`.
-const BEFORE_COMMAND = /^(?:[A-Za-z_]\w*=.*|if|elif|while|until|time|-p|do|then|else|[!{])$/s;
+// Claude Code does not say which part of a command it refused, so the group is a guess by a small closed rule and not by
+// a shell parser: a form that the rule does not name can get another group, and the example shows the whole command.
 function shapeOf(tool, input, reason) {
   if (tool !== 'Bash' || typeof input?.command !== 'string') return tool;
-  const shapes = partsOf(input.command).map((words) => {
+  const shapes = input.command.replace(HERE_DOC, ' $3').replace(QUOTED_TEXT, '""').split(/[;&|()`\n]/).flatMap((piece) => {
+    const words = piece.trim().split(/\s+/);
     while (words.length && BEFORE_COMMAND.test(words[0])) words.shift();
     const program = path.basename(words[0] ?? '');
+    if (!PROGRAM.test(words[0] ?? '') || !program || NO_WORK.test(program)) return [];
     let sub = '';
     if (SUBCOMMANDS.test(program)) {
       for (let w = 1; w < words.length; w++) {
@@ -392,9 +353,9 @@ function shapeOf(tool, input, reason) {
         else if (!words[w].startsWith('-')) { if (/^[\w:.@/-]+$/.test(words[w])) sub = ' ' + words[w]; break; }
       }
     }
-    return program + sub;
+    return [program + sub];
   });
-  return (reason.startsWith('rule:') && shapes.find((s) => OFTEN_DENIED.test(s))) || shapes.find((s) => !NO_WORK.test(s)) || shapes[0] || 'unknown';
+  return (reason.startsWith('rule:') && shapes.find((s) => OFTEN_DENIED.test(s))) || shapes[0] || 'other';
 }
 const callText = (tool, input) => `${tool}: ${typeof input?.command === 'string' ? input.command : JSON.stringify(input ?? {})}`;
 
