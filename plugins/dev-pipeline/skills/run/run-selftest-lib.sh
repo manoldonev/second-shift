@@ -308,6 +308,7 @@ case "$plan" in
                    for a in orders-reviewer billing-reviewer unlisted; do echo "$a" > ".claude/agents/$a.md"; done   # and three agents, one a bare reviewers.add[] name
                    git add -f .claude/second-shift .claude/second-shift.config.json .claude/agents; push; openpr ;;   # forced: the fixture gitignores .claude/
   build-pr-add-row) awk '{print} /^\| D-[0-9]+ \| .* \| user-answered \| intent \|$/ && !done {print "| D-2 | added by the build | x. Added in build: the fixture says so. | user-delegated | intent |"; done = 1}' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;   # a row only the head carries, with no bullet
+  build-pr-add-edit-row) awk '/^\| D-1 \| a \| b \| user-answered \| intent \|$/ {print "| D-1 | a | c. Operator: \"make it c\" | user-answered | intent |"; print "| D-2 | added by the build | x. Added in build: the fixture says so. | user-delegated | intent |"; next} {print}' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;   # the same row, and D-1 changed on the operator's words
   build-push-add-bullet) id=$(sed -n 's/^| \(D-[0-9]*\) | added by the build | .*/\1/p' "$rec")   # the bullet the row build-pr-add-row added owes
                    awk -v b="- $id: (a) x; (b) y. Chosen (user-delegated): (a) because the fixture says so." '{print} /^- D-[0-9]+: / && !done {print b; done = 1}' "$rec" > r.tmp && mv r.tmp "$rec"; push ;;
   build-pr-cite-head-file) mkdir -p docs; echo 'the shape' > docs/head-only.md   # a contract row citing a file only the head carries, bulleted

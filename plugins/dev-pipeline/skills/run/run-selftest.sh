@@ -97,6 +97,8 @@ fixture ho6; run_case "$d" --handoff; expect build-handoff "(ho6) a handoff"
 hp="$(sed -n 's/^prompt: //p' <<<"$OUT")"; hw="$(sed -n 's/^worktree: //p' <<<"$OUT")"
 [ -n "$hw" ] && grep -qF "start each Bash call with 'cd $hw && '" "$hp" && ! grep -qF 'no cd (use git -C' "$hp" \
   && ok "(ho6) the handoff prompt runs each command from the worktree, never forbids the cd" || bad "(ho6) shell line: $(grep -i 'shell command\|Bash call' "$hp" | head -n 2)"
+grep -qF 'run it as written after that cd, in one call' "$hp" && grep -qF 'do not rewrite or split it. Skip it, name it in the PR body and leave it to the scheduler' "$hp" && ! grep -qF "'cd $hw' alone" "$hp" \
+  && ok "(ho6) a listed check runs as written after the session's own cd, and a refused one is left to the scheduler" || bad "(ho6) check line: $(grep -i 'as written' "$hp" | cut -c1-600)"
 fixture ho7 ""; commit_record; printf -- '- true\n' >> "$d/main/.claude/pipeline-state/42-ledger.md"; printf 'ready-for-dev\n' > "$FAKE_GH/labels"; run_case "$d" --handoff
 expect env-no-checks "(ho7) a re-entered handoff reads the committed record's checks, not a receipt edited after the commit"
 fixture ho8; commit_record; rm "$d/main/.claude/pipeline-state/42-ledger.md"; printf 'ready-for-dev\n' > "$FAKE_GH/labels"; run_case "$d" --handoff
@@ -229,6 +231,12 @@ ads="$(grep -h -A1 -x -- '--add-dir' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt"
 # the prompt lines, one case each
 grep -q 'Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables' "$FAKE_GH/prompt-1.txt" && grep -q 'Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables' "$FAKE_GH/prompt-2.txt" \
   && ok "(sc) both prompts ask for one command per call, absolute paths, no cd or variables" || bad "(sc) one-command line missing"
+scw="$(flag_of "$FAKE_GH/args-1.txt" --add-dir)"
+[ -n "$scw" ] && grep -qF 'run it as written, in one call' "$FAKE_GH/prompt-1.txt" && grep -qF "'cd $scw' alone" "$FAKE_GH/prompt-1.txt" \
+  && grep -qF 'do not rewrite or split it, also when the refusal asks for one command at a time. Skip it, name it in the PR body and leave it to the scheduler' "$FAKE_GH/prompt-1.txt" \
+  && ok "(sc) the build runs a listed check as written, returns to its worktree after a cd, and leaves a refused check to the scheduler" || bad "(sc) check line for '$scw': $(grep -i 'as written' "$FAKE_GH/prompt-1.txt" | cut -c1-600)"
+grep -qF 'with the Grep, Glob and Read tools, not with a Bash command' "$FAKE_GH/prompt-2.txt" && grep -qF "in single quotes, for example ':(exclude)docs/plans'" "$FAKE_GH/prompt-2.txt" \
+  && ok "(sc) the review searches with the Grep, Glob and Read tools and quotes a git pathspec" || bad "(sc) the review prompt names no search tools or no quotes"
 grep -q 'Edit files only with the Edit and Write tools, never through a shell' "$FAKE_GH/prompt-1.txt" && grep -q 'Write files only with the Write tool, never through a shell' "$FAKE_GH/prompt-2.txt" \
   && ok "(sc) files are edited with Edit/Write only, never a shell rewrite" || bad "(sc) Edit/Write line missing"
 grep -q 'Run every check in the foreground: no nohup, no trailing &' "$FAKE_GH/prompt-1.txt" && grep -q 'no nohup or trailing &' "$FAKE_GH/prompt-2.txt" \

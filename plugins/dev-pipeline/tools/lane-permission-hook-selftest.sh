@@ -27,8 +27,9 @@ ln -s settings.json "$WT/.claude/alias.md"                # a .claude/ file that
 ln -s "$WT/.claude/agents" "$WT/sub/agents-link"          # a worktree path that is a .claude/ subdirectory
 P="$(cd "$T" && pwd -P)"   # the physical temp root: on macOS $TMPDIR sits under the /var -> /private/var link
 
+PROJ="$T/projects/p"; OWN="$PROJ/s1/tool-results"; OTHER="$PROJ/s2/tool-results"; mkdir -p "$OWN" "$OTHER"
 hook() { # hook <tool> <tool_input-json>: the decision object, or nothing
-  jq -cn --arg t "$1" --argjson i "$2" --arg cwd "$WT" '{session_id:"s",transcript_path:"/x.jsonl",cwd:$cwd,permission_mode:"acceptEdits",hook_event_name:"PermissionRequest",tool_name:$t,tool_input:$i}' \
+  jq -cn --arg t "$1" --argjson i "$2" --arg cwd "$WT" --arg tp "$PROJ/s1.jsonl" '{session_id:"s1",transcript_path:$tp,cwd:$cwd,permission_mode:"acceptEdits",hook_event_name:"PermissionRequest",tool_name:$t,tool_input:$i}' \
     | bash "$HOOK" "$WT" "$SCR"
 }
 bash_in() { jq -cn --arg c "$1" '{command:$c,description:"d"}'; }
@@ -53,6 +54,15 @@ expect_deny "(h1d) a \`..\` escape from the worktree" "$WITHHELD" Edit "$(file_i
 expect_deny "(h1e) a worktree symlink into the main checkout" "$WITHHELD" Bash "$(bash_in "wc -l $WT/link/x.txt")" "$P/main/x.txt"
 expect_deny "(h1f) a path after a redirect or an option's =, ahead of the compound reason" "$WITHHELD" Bash "$(bash_in "gh pr edit 7 --body-file=$MAIN/b.md 2>&1 | tail")" "$MAIN/b.md"
 expect_deny "(h1g) a path inside \$( ), ahead of the compound reason" "$WITHHELD" Bash "$(bash_in "gh issue view \$(cat '$MAIN/n')")" "$MAIN/n"
+OWNTEXT="this session's own saved tool output"
+expect_deny "(h1h) jq on the session's own saved output" "$OWNTEXT" Bash "$(bash_in "jq .a[0] $OWN/b1.txt")" "the Grep tool to search it, or the Read tool"
+expect_deny "(h1i) jq on another session's saved output" "$WITHHELD" Bash "$(bash_in "jq .a[0] $OTHER/b1.txt")" "$OTHER/b1.txt"
+expect_deny "(h1j) an own file, then a withheld path" "$WITHHELD" Bash "$(bash_in "cp $OWN/b1.txt $MAIN/x.txt")" "$MAIN/x.txt"
+expect_deny "(h1k) a withheld path, then an own file" "$WITHHELD" Bash "$(bash_in "cp $MAIN/x.txt $OWN/b1.txt")" "$MAIN/x.txt"
+expect_deny "(h1l) a \`..\` out of the session's own folder" "$WITHHELD" Bash "$(bash_in "jq . $OWN/../../s2/tool-results/b1.txt")" "$P/projects/p/s2/tool-results/b1.txt"
+expect_deny "(h1m) a Write to the session's own saved output" "$WITHHELD" Write "$(file_in "$OWN/b1.txt")" "$OWN/b1.txt"
+[[ "$(jq -cn --arg c "jq . $OWN/b1.txt" --arg cwd "$WT" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$c}}' | bash "$HOOK" "$WT" "$SCR")" == *"$WITHHELD"* ]] \
+  && ok "(h1n) with no transcript_path in the input the folder is withheld" || bad "(h1n) the folder is not withheld without a transcript_path"
 
 echo "== (h2) run each command on its own =="
 expect_deny "(h2a) \$( ) with a || fallback, /dev/null no path" "$SINGLE" Bash "$(bash_in 'gh issue view 1040 --repo $(echo) 2>/dev/null || gh issue view 1040')"
