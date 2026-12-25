@@ -245,6 +245,10 @@ expect_sweep "a list of 300 deleted records runs it" true < <(records 300)
 # conclusion and html_url is https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow
 # (head_sha is a filter of that call); labels[].name and number are the --json fields that
 # https://cli.github.com/manual/gh_pr_view and https://cli.github.com/manual/gh_issue_list name.
+# jobs[] with name, conclusion and steps is https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run
+# and a shard without a machine is recorded in `gh run view 51763202896 --attempt 1 --json jobs`. On an
+# HTTP error `gh api` skips --jq and copies the response body to stdout (processResponse in
+# https://github.com/cli/cli/blob/trunk/pkg/cmd/api/api.go).
 STEP_DIR="$(mktemp -d)" || exit 1
 trap 'rm -f "$SAMPLE"; rm -rf "$SCOPE_DIR" "$STEP_DIR"' EXIT
 CI_JSON="$(workflow_json "$PARSER" "$WORKFLOW_DIR/ci.yml")"
@@ -264,6 +268,13 @@ done
 case "$1 $2" in
   "api repos/o/r/actions/workflows/nightly-guards.yml/runs?head_sha="*)
     jq --arg sha "${2##*head_sha=}" '{workflow_runs: map(select(.head_sha == $sha))}' "$d/runs.json" | jq -r "$filter" ;;
+  "api repos/o/r/actions/runs/42/jobs?per_page=100")
+    if [[ ! -s "$d/jobs.json" ]]; then
+      echo '{"message":"Resource not accessible by integration","documentation_url":"https://docs.github.com/rest","status":"403"}'
+      echo "gh: Resource not accessible by integration (HTTP 403)" >&2
+      exit 1
+    fi
+    jq -r "$filter" "$d/jobs.json" ;;
   "pr view") jq -r "$filter" "$d/labels.json" ;;
   "issue list") jq -r "$filter" "$d/issues.json" ;;
   "issue comment" | "issue create") cp "$body" "$d/body" ;;
@@ -282,11 +293,29 @@ check() { # check <label> <0 when it holds> [detail]
   fi
 }
 
+# The jobs of a run, named as the workflow names them. Each job that is not a shard ended `failure`,
+# so a step that counts one of them as a shard shows it.
+run_jobs() { # run_jobs <workflow JSON> <shard job id> [success|failure|cancelled|no-machine per shard]...
+  local workflow="$1" job="$2"
+  shift 2
+  # shellcheck disable=SC2016 # $job, $shard, $i and $ARGS are jq variables
+  jq -c --arg job "$job" '.jobs[$job] as $shard
+    | {jobs: ([$ARGS.positional | to_entries[] | .key as $i | {
+          name: ($shard.name | sub("\\$\\{\\{ matrix\\.shard \\}\\}"; "\($shard.strategy.matrix.shard[$i])")),
+          conclusion: (if .value == "no-machine" then "cancelled" else .value end),
+          steps: (if .value == "no-machine" then [] else [{name: "Set up job"}] end)}]
+        + [.jobs | to_entries[] | select(.key != $job)
+          | {name: (.value.name // .key), conclusion: "failure", steps: [{name: "Set up job"}]}])}' \
+    --args ${1+"$@"} <<<"$workflow"
+}
+pr_jobs() { run_jobs "$CI_JSON" selftests-bash32-shard ${1+"$@"}; }
+
 jq -r '.jobs["selftests-bash32"].steps[0].run' <<<"$CI_JSON" > "$STEP_DIR/aggregate.sh"
 RUN_AT_BASE='{"head_sha":"abc","conclusion":"success","html_url":"https://github.com/o/r/actions/runs/7"}'
 
-expect_macos() { # expect_macos <label> <green|red> <text the log must hold> <shard result> <release PR> <sweep> <base swept> <runs> <labels>
+expect_macos() { # expect_macos <label> <green|red> <text the log must hold> <shard result> <release PR> <sweep> <base swept> <runs> <labels> [jobs; the jobs API fails without it]
   local rc=0 got=green
+  printf '%s' "${10:-}" > "$STEP_DIR/jobs.json"
   echo "$8" > "$STEP_DIR/runs.json"
   echo "$9" > "$STEP_DIR/labels.json"
   PATH="$STEP_DIR:$PATH" RESULT="$4" RELEASE_PR="$5" SWEEP="$6" BASE=abc BASE_SWEPT="$7" PR=5 \
@@ -316,16 +345,30 @@ expect_macos "the label does not pass a release PR with other changes" red "Remo
   skipped true true skipped "[$RUN_AT_BASE]" "$SKIP_LABEL"
 expect_macos "a release PR whose shards no runner picked up is red, label or not" red "were cancelled" \
   cancelled true true skipped '[]' "$SKIP_LABEL"
+expect_macos "a release PR with abandoned shards is red, label or not" red "were abandoned" \
+  abandoned true true skipped '[]' "$SKIP_LABEL" "$(pr_jobs success no-machine success)"
 expect_macos "a release PR that ran green shards is green" green "shards: success" \
   success true true skipped '[]' "$NO_LABEL"
 expect_macos "the label passes another PR with skipped shards" green "passed by the ci:skip-macos label" \
   skipped false "" skipped '[]' "$SKIP_LABEL"
 expect_macos "the label passes another PR with cancelled shards" green "passed by the ci:skip-macos label" \
-  cancelled false "" skipped '[]' "$SKIP_LABEL"
+  cancelled false "" skipped '[]' "$SKIP_LABEL" "$(pr_jobs success cancelled no-machine)"
+expect_macos "the label passes another PR with abandoned shards" green "passed by the ci:skip-macos label" \
+  abandoned false "" skipped '[]' "$SKIP_LABEL" "$(pr_jobs success no-machine success)"
 expect_macos "the label does not pass a failed shard" red "shards: failure" \
-  failure false "" skipped '[]' "$SKIP_LABEL"
+  failure false "" skipped '[]' "$SKIP_LABEL" "$(pr_jobs success failure success)"
+for result in abandoned cancelled; do
+  expect_macos "the label does not pass a failed shard behind $result" red "shard 2/3): failure" \
+    "$result" false "" skipped '[]' "$SKIP_LABEL" "$(pr_jobs no-machine failure success)"
+done
+expect_macos "the label does not pass abandoned shards that the jobs API does not name" red "no macOS shard" \
+  abandoned false "" skipped '[]' "$SKIP_LABEL" "$(pr_jobs)"
+expect_macos "the label does not pass abandoned shards when the jobs API fails" red "could not be read" \
+  abandoned false "" skipped '[]' "$SKIP_LABEL"
 expect_macos "another PR with cancelled shards and no label is red" red "shards: cancelled" \
-  cancelled false "" skipped '[]' "$NO_LABEL"
+  cancelled false "" skipped '[]' "$NO_LABEL" "$(pr_jobs success no-machine success)"
+expect_macos "another PR with abandoned shards and no label is red" red "shards: abandoned" \
+  abandoned false "" skipped '[]' "$NO_LABEL" "$(pr_jobs success no-machine success)"
 
 # Only GitHub evaluates a job's `if:` and `env:` expressions, so these read their text.
 for job in selftests-bash32-shard selftests-bash32; do
@@ -335,16 +378,23 @@ done
 jq -e '(.jobs["selftests-bash32"].steps[0].env.RELEASE_PR | ltrimstr("${{ ") | rtrimstr(" }}")) as $release
   | (.jobs["release-scope"].if | gsub("\\s+"; " ") | sub(" $"; "")) == "github.event_name == '\''pull_request'\'' && " + $release' <<<"$CI_JSON" >/dev/null
 check "ci.yml: the macOS aggregate and release-scope name the same release PR" "$?"
-jq -e '.jobs["file-issue-on-red"].if | contains("'\''failure'\''") and contains("'\''cancelled'\''")' <<<"$NIGHTLY_JSON" >/dev/null
-check "nightly-guards.yml: a failed and a cancelled sweep are both reported" "$?"
-jq -e '[.permissions, .jobs[].permissions // empty] | map(select(tostring | test("write"))) == [{issues: "write"}]' <<<"$NIGHTLY_JSON" >/dev/null
+expect_report_if() { # expect_report_if <label> <workflow JSON> <the whole condition of file-issue-on-red>
+  local got
+  got="$(jq -r '.jobs["file-issue-on-red"].if | gsub("\\s+"; " ") | sub(" $"; "")' <<<"$2")"
+  [[ "$got" == "$3" ]]
+  check "$1" "$?" "$got"
+}
+expect_report_if "nightly-guards.yml: each result of the sweep except success is reported" "$NIGHTLY_JSON" \
+  "always() && needs.macos-sweep.result != 'success'"
+jq -e '[.permissions, .jobs[].permissions // empty] | map(select(tostring | test("write"))) == [{actions: "read", issues: "write"}]' <<<"$NIGHTLY_JSON" >/dev/null
 check "nightly-guards.yml: only one job can write, and only issues" "$?"
 
 jq -r '.jobs["file-issue-on-red"].steps[] | select(.id == "report") | .run' <<<"$NIGHTLY_JSON" > "$STEP_DIR/report.sh"
-report() { # report <open issues JSON>
+report() { # report <open issues JSON> [result of the sweep] [jobs; the jobs API fails without it]
   echo "$1" > "$STEP_DIR/issues.json"
+  printf '%s' "${3:-}" > "$STEP_DIR/jobs.json"
   : > "$STEP_DIR/calls"; : > "$STEP_DIR/body"
-  PATH="$STEP_DIR:$PATH" GH_REPO=o/r RUN_ID=42 SHA=0123456789abcdef RESULT=cancelled bash "$STEP_DIR/report.sh" > "$STEP_DIR/log" 2>&1
+  PATH="$STEP_DIR:$PATH" GH_REPO=o/r RUN_ID=42 SHA=0123456789abcdef RESULT="${2:-cancelled}" bash "$STEP_DIR/report.sh" > "$STEP_DIR/log" 2>&1
 }
 report '[{"number":9}]' && grep -q '^issue comment 9 ' "$STEP_DIR/calls" && ! grep -q '^issue create' "$STEP_DIR/calls"
 check "nightly report: it comments on the open issue" "$?" "$(tr '\n' ' ' < "$STEP_DIR/calls")"
@@ -355,6 +405,46 @@ check "nightly report: it looks for the title that it files" "$?"
 # shellcheck disable=SC2016 # the backticks are markdown
 grep -qF '`cancelled` on `0123456789ab`' "$STEP_DIR/body" && grep -qF 'https://github.com/o/r/actions/runs/42' "$STEP_DIR/body"
 check "nightly report: the text gives the result, the commit and the run" "$?" "$(cat "$STEP_DIR/body")"
+
+nightly_jobs() { run_jobs "$NIGHTLY_JSON" macos-sweep ${1+"$@"}; }
+in_body() { grep -qF -- "$1" "$STEP_DIR/body"; }
+report '[]' abandoned "$(nightly_jobs no-machine success cancelled)" && grep -q '^issue create' "$STEP_DIR/calls" \
+  && in_body "No shard failed" && in_body "shard 1/3): got no machine" && in_body "shard 2/3): success" \
+  && in_body "shard 3/3): cancelled" && ! in_body "file-issue-on-red"
+check "nightly report: an abandoned sweep names the shard without a machine and says that none failed" "$?" "$(cat "$STEP_DIR/body")"
+report '[{"number":9}]' abandoned "$(nightly_jobs no-machine failure success)" && grep -q '^issue comment 9 ' "$STEP_DIR/calls" \
+  && in_body "shard 1/3): got no machine" && in_body "shard 2/3): failure" && ! in_body "No shard failed"
+check "nightly report: an abandoned sweep that hides a failed shard names it" "$?" "$(cat "$STEP_DIR/body")"
+report '[]' cancelled "$(nightly_jobs success cancelled success)" && in_body "shard 2/3): cancelled" && ! in_body "No shard failed"
+check "nightly report: a shard cancelled on its machine does not read as one without a machine" "$?" "$(cat "$STEP_DIR/body")"
+report '[]' abandoned && grep -q '^issue create' "$STEP_DIR/calls" && in_body "could not be read" \
+  && ! in_body "No shard failed" && ! in_body "not accessible"
+check "nightly report: it files the issue when the jobs API fails" "$?" "$(cat "$STEP_DIR/body")"
+report '[]' abandoned "$(nightly_jobs)" && grep -q '^issue create' "$STEP_DIR/calls" && in_body "could not be read" \
+  && ! in_body "No shard failed"
+check "nightly report: an answer without a shard reads as shards that could not be read" "$?" "$(cat "$STEP_DIR/body")"
+
+TOPOLOGY_JSON="$(workflow_json "$PARSER" "$WORKFLOW_DIR/install-topology.yml")"
+expect_report_if "install-topology.yml: a failure is reported on each trigger, another result only outside a pull request" "$TOPOLOGY_JSON" \
+  "always() && (contains(needs.*.result, 'failure') || (github.event_name != 'pull_request' && (needs.install-topology.result != 'success' || needs.install-topology-bash32.result != 'success')))"
+jq -r '.jobs["file-issue-on-red"].steps[0].run' <<<"$TOPOLOGY_JSON" > "$STEP_DIR/topology.sh"
+topology_report() { # topology_report <ubuntu result> <macOS result> [ubuntu RED lines]
+  echo '[]' > "$STEP_DIR/issues.json"
+  : > "$STEP_DIR/calls"; : > "$STEP_DIR/body"
+  PATH="$STEP_DIR:$PATH" GH_REPO=o/r RUN_ID=42 SHA=0123456789abcdef UBUNTU_RESULT="$1" BASH32_RESULT="$2" \
+    UBUNTU_RED="${3:-}" BASH32_RED="" bash "$STEP_DIR/topology.sh" > "$STEP_DIR/log" 2>&1 \
+    && grep -q '^issue create --title install-topology guard red @ 0123456789ab ' "$STEP_DIR/calls"
+}
+topology_report success abandoned && in_body "No job failed" && in_body "install-topology-bash32 (macos, bash 3.2)" \
+  && in_body "got no machine" && ! in_body "guard failed" && ! in_body "(ubuntu)"
+check "install-topology report: a job without a machine is named, and the guard did not fail" "$?" "$(cat "$STEP_DIR/body")"
+topology_report failure abandoned "RED: a-selftest.sh" && in_body "guard failed" && in_body "RED: a-selftest.sh" \
+  && in_body "got no machine" && ! in_body "No job failed"
+check "install-topology report: a failed job beside a job without a machine" "$?" "$(cat "$STEP_DIR/body")"
+# shellcheck disable=SC2016 # the backticks are markdown
+topology_report cancelled success && in_body "No job failed" && in_body '`cancelled`' && in_body "(ubuntu)" \
+  && ! in_body "got no machine" && ! in_body "bash32"
+check "install-topology report: a job with another result is named with it" "$?" "$(cat "$STEP_DIR/body")"
 
 if [[ "$PASS" -eq 0 && "$FAIL" -eq 0 ]]; then
   echo "check-workflows-selftest: no workflow files found. PASS."

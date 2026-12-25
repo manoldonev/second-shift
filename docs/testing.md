@@ -60,15 +60,19 @@ main's push run green at the commit `release/next` was cut from.
 
 **When the full macOS sweep runs.** On a pull request, each night, and once before a release. A push to
 `main` runs no macOS shard, so a break that only macOS shows can be found up to a day later. The nightly
-run (`macos-sweep` in `nightly-guards.yml`) uses the same three shards. A failed or cancelled run
-comments on the open "nightly macOS sweep red" issue, or files one. On a release PR whose shards were
+run (`macos-sweep` in `nightly-guards.yml`) uses the same three shards. A run with
+any result except `success`, `abandoned` included, comments on the open "nightly macOS sweep red" issue,
+or files one. The text names the outcome of each shard, and says so when no shard failed and one got no
+machine. On a release PR whose shards were
 skipped for its derived diff, the macOS aggregate also needs a green nightly run at that same commit;
 [`releasing.md`](releasing.md#the-macos-sweep-before-a-release) has the steps.
 
-**When no macOS runner picks up a shard.** GitHub then cancels the shard, and the macOS aggregate goes
-red with no test result. To pass it, add the `ci:skip-macos` label to the PR and re-run only the
-aggregate job (`gh run rerun --job <its job id>`). The aggregate reads the label at run time and passes
-cancelled or skipped shards only; a shard that failed a test stays red. From the next push on, the
+**When no macOS runner picks up a shard.** GitHub then gives the combined result of the shards as
+`abandoned`, and the macOS aggregate goes red. `abandoned` does not say whether another shard failed. To
+pass the aggregate, add the `ci:skip-macos` label to the PR and re-run only the aggregate job
+(`gh run rerun --job <its job id>`). The aggregate reads the label at run time, and then the outcome of
+each shard from the jobs API. It passes when no shard failed; a shard that failed a test stays red, and
+so does a run whose shards cannot be read. From the next push on, the
 label also keeps the shards from queuing at all: they skip, and the aggregate passes them. The label
 does not pass the aggregate on the release PR.
 
@@ -394,7 +398,9 @@ that touches a plugin manifest (`plugins/*/.claude-plugin/plugin.json`, whose `v
 the guard stages under) or the guard script itself; the release PR (head `release/next`, from this
 repo); and `workflow_dispatch`. The workflow file states why each path is in scope and why
 `.claude-plugin/marketplace.json` and a shipped suite's own content are not. A red run files a
-deduplicated GitHub issue (`file-issue-on-red`), so the failure has somewhere to be read. Both CI
+deduplicated GitHub issue (`file-issue-on-red`), so the failure has somewhere to be read. On a
+push or a manual run, a job that got no machine (`abandoned`) is reported there too, and the text says
+that no test ran; on the release PR only a `failure` is. Both CI
 selftest jobs exclude it by path, the documented local recipe excludes it too, and it carries a
 `tools/selftest-suite-timings.tsv` row, so a bare sweep defers it without the flag.
 
