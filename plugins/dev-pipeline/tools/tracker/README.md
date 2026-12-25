@@ -27,7 +27,7 @@ pipeline; the scheduler's own tracker-sensitive operations follow it.
 | Operation | github (`tracker.type: github`) | jira (`tracker.type: jira`) |
 | --- | --- | --- |
 | **pickup** — select the next unit of work | queue query (`gh issue list --label ready-for-dev`) then the claim (one `gh issue edit`, label swap `ready-for-dev`→`in-progress`) | operator supplies the JIRA key; no queue, no claim |
-| **fetch-ticket** — load body + comments | `gh api repos/{o}/{r}/issues/$KEY` (+ `/comments`) | `getJiraIssue` (+ `listJiraIssueComments` when its answer does not hold all the comments, + remote links → `getConfluencePage`), on whichever MCP server offers it — see the note below |
+| **fetch-ticket** — load body + comments | `gh api repos/{o}/{r}/issues/$KEY` (+ `/comments`) | `getJiraIssue` (+ `listJiraIssueComments` when its answer does not hold all the comments, + remote links → `getConfluencePage`, or `getConfluenceContent` on version 2 of the Atlassian MCP server), on whichever MCP server offers it — see the note below |
 | **set-status** — advance the tracker’s own status | label swaps via `gh issue edit` | *no-op* — operator moves the ticket manually |
 | **create-sub-tickets** — decomposition into `sub-issues` | auto-create ≤5 sub-issues with `ready-for-dev`; parent → `epic` | present ≤5 sub-ticket specs to the operator; no JIRA writes |
 | **close-out** — release the work item | the pipeline removes nothing — the optional `second-shift-unclaim` workflow releases the claimed and queue labels when the issue closes | *no-op* |
@@ -60,7 +60,8 @@ The **draft-PR** hold is adapter-independent: on either adapter only the operato
 - `tracker.type` — selects the adapter (`github` | `jira`).
 - `tracker.writes` — `true` for github’s queue/comment model, `false` for the read-only
   JIRA model (the defaults). The scheduler reads it only
-  to withhold the Atlassian write tools from its sessions when `false`; `true` under jira allows
+  to withhold the Atlassian write tools from its sessions when `false`, with deny rules by verb and
+  product that cover versions 1 and 2 of the Atlassian MCP server; `true` under jira allows
   no write either: only an allow rule in the operator's Claude Code settings does. On github it
   still swaps the claim labels and posts the claim marker and the closing comment.
 - `tracker.keyPattern` — anchored regex the ticket key must match (`[0-9]+` github,

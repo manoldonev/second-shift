@@ -36,9 +36,9 @@ Every scope item must be satisfied by the current PR's diff in this repo, unless
 **Which fetch depends on the tracker** — resolve it from the repo-local config (`jq -r '.tracker.type // "github"' .claude/second-shift.config.json`), or trust the tracker/key named in your dispatch prompt:
 
 - **`tracker.type: github`** — `gh issue view $ISSUE_NUMBER --json body,title,number,labels`.
-- **`tracker.type: jira`** — fetch the ticket via the Atlassian MCP. Its server can have any name, so find the tools by their bare names: unless they are already on your tool surface, run `ToolSearch` with the query `getJiraIssue getAccessibleAtlassianResources getJiraIssueRemoteIssueLinks` and `max_results` 15, then call the exact names it returns.
+- **`tracker.type: jira`** — fetch the ticket via the Atlassian MCP. Its server can have any name, so find the tools by their bare names: unless they are already on your tool surface, run `ToolSearch` with the query `getJiraIssue getAccessibleAtlassianResources getJiraIssueRemoteIssueLinks listJiraIssueRemoteIssueLinks discover executeRead` and `max_results` 15, then call the exact names it returns.
 
-  Call `getJiraIssue` (pass the ticket key; `responseContentFormat: "markdown"`). Resolve `cloudId` via the same server's `getAccessibleAtlassianResources` if you don't already have one, and fetch `getJiraIssueRemoteIssueLinks` — it surfaces any PRs/branches the ticket links, candidate sibling-PR evidence. When more than one server offers `getJiraIssue` and a call fails, try the next server.
+  Call `getJiraIssue` (pass the ticket key; `responseContentFormat: "markdown"`). Resolve `cloudId` via the same server's `getAccessibleAtlassianResources` if you don't already have one, and fetch the remote links — they surface any PRs/branches the ticket links, candidate sibling-PR evidence. The tool is `getJiraIssueRemoteIssueLinks` on version 1 of the Atlassian MCP server and `listJiraIssueRemoteIssueLinks` on version 2. When the server lists neither, find `listJiraIssueRemoteIssueLinks` with `discover` and run it through `executeRead` with that `name`. A hook refuses `executeRead` for any other name. When more than one server offers `getJiraIssue` and a call fails, try the next server.
 
 If the fetch genuinely fails — auth/network error, ticket not found, or no `getJiraIssue` found, and no other server gives the ticket — do not fall back to the dispatch prompt's content. Return:
 
@@ -46,7 +46,7 @@ If the fetch genuinely fails — auth/network error, ticket not found, or no `ge
 Verdict: BLOCKED — <GitHub issue #N | JIRA ticket KEY> could not be fetched (<error reason>). Scope completeness cannot be verified without it. Re-run from an environment where the tracker is accessible (`gh` authenticated, or the Atlassian MCP connected).
 ```
 
-**For a JIRA ticket, the `<error reason>` MUST name the tool names you searched for** (`getJiraIssue`, `getAccessibleAtlassianResources`, `getJiraIssueRemoteIssueLinks`) and say which of the two failures it was: no such tool was found, or the call failed, with its error. The first is a session with no Jira access, the second a Jira that did not answer, and each has its own fix.
+**For a JIRA ticket, the `<error reason>` MUST name the tool names you searched for** (`getJiraIssue`, `getAccessibleAtlassianResources`, `getJiraIssueRemoteIssueLinks`, `listJiraIssueRemoteIssueLinks`, `discover`, `executeRead`) and say which of the two failures it was: no such tool was found, or the call failed, with its error. The first is a session with no Jira access, the second a Jira that did not answer, and each has its own fix.
 
 A BLOCKED verdict is treated by review-lead the same as FAIL — the merge gate stays "No."
 

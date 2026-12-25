@@ -125,12 +125,14 @@ expect_deny "(h8o) a leading =, which zsh expands to a command's path" "$NOTGRAN
 expect_deny "(h8p) a sibling that shares the worktree's prefix" "$WITHHELD" Bash "$(bash_in "chmod +x ../wt-other/x.sh")" "$P/wt-other/x.sh"
 
 echo "== (h9) --mcp: a family's reads under any server name, and nothing else =="
-hook_mcp() { # hook_mcp <families> <tool> [<hook-arg>...]: the decision's behavior, or nothing
-  local f="$1" t="$2"; shift 2
-  jq -cn --arg t "$t" --arg cwd "$WT" '{cwd:$cwd,hook_event_name:"PermissionRequest",tool_name:$t,tool_input:{}}' \
+hook_in() { # hook_in <families> <tool> <tool_input-json> [<hook-arg>...]: the decision's behavior, or nothing
+  local f="$1" t="$2" i="$3"; shift 3
+  jq -cn --arg t "$t" --argjson i "$i" --arg cwd "$WT" '{cwd:$cwd,hook_event_name:"PermissionRequest",tool_name:$t,tool_input:$i}' \
     | bash "$HOOK" --mcp "$f" "$@" | jq -r '.hookSpecificOutput.decision.behavior'
 }
-JIRA_READS="getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage"
+hook_mcp() { local f="$1" t="$2"; shift 2; hook_in "$f" "$t" '{}' "$@"; }   # hook_mcp <families> <tool> [<hook-arg>...]
+INNER_READS="getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks listJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage getConfluenceContent"
+JIRA_READS="$INNER_READS discover"
 FIGMA_READS="create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami"
 for s in mcp__acme-tracker_v2__ mcp__plugin_acme_tracker__ mcp__claude_ai_Acme__Tracker__; do
   wrong=""
@@ -142,10 +144,23 @@ for s in mcp__acme-tracker_v2__ mcp__plugin_acme_tracker__ mcp__claude_ai_Acme__
     [ "$(hook_mcp jira,figma "$s$t")" = allow ] || wrong="$wrong $t"
     [ "$(hook_mcp jira "$s$t" "$WT" "$SCR")" = deny ] || wrong="$wrong jira:$t"
   done
-  for t in searchJiraIssuesUsingJql editJiraIssue addCommentToJiraIssue getJiraIssueX XgetJiraIssue use_figma; do
+  for t in searchJiraIssuesUsingJql editJiraIssue addCommentToJiraIssue getJiraIssueX XgetJiraIssue use_figma executeWrite executeDestructive; do
     [ "$(hook_mcp jira,figma "$s$t" "$WT" "$SCR")" = deny ] && [ -z "$(hook_mcp jira,figma "$s$t")" ] || wrong="$wrong other:$t"
   done
   [ -z "$wrong" ] && ok "(h9) $s: each family allows its own reads alone" || bad "(h9) $s:$wrong"
+  # name beside cloudId and inputs: github.com/atlassian/atlassian-mcp-server, skills/teamwork-graph-context/adapters/claude.md
+  wrong=""
+  for t in $INNER_READS; do
+    i="$(jq -cn --arg n "$t" '{name:$n,cloudId:"c",inputs:{}}')"
+    [ "$(hook_in jira "${s}executeRead" "$i")" = allow ] && [ "$(hook_in jira "${s}executeRead" "$i" "$WT" "$SCR")" = allow ] || wrong="$wrong $t"
+    [ "$(hook_in figma "${s}executeRead" "$i" "$WT" "$SCR")" = deny ] || wrong="$wrong figma:$t"
+    [ "$(hook_in jira "${s}executeWrite" "$i" "$WT" "$SCR")" = deny ] || wrong="$wrong executeWrite:$t"
+  done
+  for i in '{}' '{"name":""}' '{"name":"editJiraIssue"}' '{"name":"searchJiraIssuesUsingJql"}' '{"name":"discover"}' '{"name":"executeRead"}' '{"name":"get_design_context"}' \
+    '{"name":"getJiraIssue listJiraIssueComments"}' '{"name":"getJiraIssue\n"}' '{"name":["getJiraIssue"]}' '{"name":7}' '{"inputs":{"name":"getJiraIssue"}}' '"getJiraIssue"'; do
+    [ "$(hook_in jira,figma "${s}executeRead" "$i" "$WT" "$SCR")" = deny ] && [ -z "$(hook_in jira,figma "${s}executeRead" "$i")" ] || wrong="$wrong $i"
+  done
+  [ -z "$wrong" ] && ok "(h9) ${s}executeRead: allowed for a ticket read by its name, and for nothing else" || bad "(h9) ${s}executeRead:$wrong"
 done
 [ "$(hook_mcp jira getJiraIssue "$WT")" = deny ] && ok "(h9) a tool with no MCP prefix is not on the list" || bad "(h9) a bare getJiraIssue was allowed"
 said=""

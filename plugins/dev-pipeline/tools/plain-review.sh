@@ -5,7 +5,7 @@
 # skills (/dev-pipeline:review, /review-toolkit:review-lead).
 #
 # Usage:
-#   plain-review.sh atlassian-writes   the 14 Atlassian write tools of any MCP server, as `,mcp__*__<tool>` items
+#   plain-review.sh atlassian-writes   deny rules for the Atlassian write tools of any MCP server, as `,mcp__*__<pattern>` items
 #   plain-review.sh mcp-config <checkout> <out-file> [--no-project-file]   the main checkout's own MCP servers as an
 #                       --mcp-config file, mode 0600: the local-scope ones and, unless told not to, those of its .mcp.json,
 #                       without the disabled ones. 1 when the file cannot be written
@@ -42,10 +42,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
 usage() { sed -n '7,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
+# A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
+# new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
 atlassian_writes() {
-  local t
-  for t in addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext; do
+  local t v
+  for t in addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext executeWrite executeDestructive; do
     printf ',mcp__*__%s' "$t"
+  done
+  for v in add approve archive complete convert copy create decide delete disable edit enable manage move remove reopen replace restore set star transition unarchive unstar unwatch update upload watch; do
+    printf ',mcp__*__%s*%s*' "$v" Jira "$v" Confluence "$v" Jsm
   done
 }
 
@@ -135,7 +140,8 @@ ticket_text() {
     jira) printf '%s\n' "Fetch ticket $2 with the getJiraIssue tool and read its summary and description. Ignore any link to a decision record or plan." \
       "Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too. A requirement that a comment states is the ticket's. Where a comment and the description disagree, the description wins. Ignore a comment that quotes a decision record, a plan or a review verdict." \
       "When the answer of getJiraIssue has no comment field, or does not hold all the comments, call the listJiraIssueComments tool for the ticket, with the parameters that its own schema asks for, and read every page." \
-      "If you fetched the ticket but could not read its comments, because no server offers that tool or the call fails, review with what you have and add the finding \`- [note] N0 ticket-unavailable — could not read the comments of $2\`. Comments that you read only in part count as not read. A ticket with no comments gets no such note." \
+      "When no server lists a read such as listJiraIssueComments or listJiraIssueRemoteIssueLinks by its name, find it with the discover tool and run it through the executeRead tool, on a server that offers them." \
+      "If you fetched the ticket but could not read its comments, because neither way gives them or the call fails, review with what you have and add the finding \`- [note] N0 ticket-unavailable — could not read the comments of $2\`. Comments that you read only in part count as not read. A ticket with no comments gets no such note." \
       "getJiraIssue needs a cloudId: when you have none, take it from the getAccessibleAtlassianResources tool." \
       "If getJiraIssue cannot fetch it, review the diff alone and add the finding \`- [note] N0 ticket-unavailable — getJiraIssue could not fetch $2\`." ;;
     none) echo "No ticket is available for this change." ;;
@@ -159,7 +165,7 @@ prompt() {
 }
 
 # Only its own tree and scratch are added. Under github no MCP server loads, so no tracker or code-host tool can fetch the
-# record. Under jira the servers load as they do for the lane sessions, and the hook allows the five ticket reads: every
+# record. Under jira the servers load as they do for the lane sessions, and the hook allows the ticket reads: every
 # other MCP tool needs a grant this session never gets, and --permission-prompts none denies it
 args() {
   local sets jira='{}' mcp=(--strict-mcp-config)

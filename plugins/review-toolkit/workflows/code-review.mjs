@@ -66,7 +66,7 @@ const resolveAgentType = (t) => (String(t).includes(':') ? String(t) : QUALIFIED
 
 // Bare tool names: the operator chooses the server's name, and a `select:` of full names misses every
 // server it does not list. The tools are deferred in a Workflow subagent, so the search is needed.
-const ATLASSIAN_MCP_TOOLSEARCH = 'getJiraIssue getAccessibleAtlassianResources getJiraIssueRemoteIssueLinks'
+const ATLASSIAN_MCP_TOOLSEARCH = 'getJiraIssue getAccessibleAtlassianResources getJiraIssueRemoteIssueLinks listJiraIssueRemoteIssueLinks discover executeRead'
 
 // Findings contract. Kept permissive (only severity/description/confidence required)
 // so reviewers don't burn retries on over-strict shapes; file/line/title are optional.
@@ -368,7 +368,7 @@ const dispatchReviewer = async (requested) => {
     const ref = trackerType === 'jira' ? `JIRA ticket ${issue}` : `GitHub issue #${issue}`
     const fetchInstr =
       trackerType === 'jira'
-        ? `Fetch the ticket yourself via the Atlassian MCP for key \`${issue}\` (responseContentFormat "markdown"). The tools are deferred, and their server can have any name. FIRST call ToolSearch with query "${ATLASSIAN_MCP_TOOLSEARCH}" and max_results 15, then call the exact names it returns for these three tools`
+        ? `Fetch the ticket yourself via the Atlassian MCP for key \`${issue}\` (responseContentFormat "markdown"). The tools are deferred, and their server can have any name. FIRST call ToolSearch with query "${ATLASSIAN_MCP_TOOLSEARCH}" and max_results 15, then call the exact names it returns for these tools`
         : `Fetch the issue yourself with \`gh issue view ${issue}\``
     prompt =
       `Verify scope completeness for ${ref}. ` +
