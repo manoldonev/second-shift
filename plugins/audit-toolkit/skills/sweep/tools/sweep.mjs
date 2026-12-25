@@ -1470,12 +1470,12 @@ function issueOf(number) {
 
 // A closed issue sets the date of the fix, but not when the last ruling only kept it: that issue can be the fix that did
 // not hold. It does not show that a secret is rotated. Returns whether a hit is later than the fix.
-// A pattern that is fixed keeps the later of its two dates: the last agent saw the fix in the installed code on that day.
+// A pattern whose issue no user named keeps the later of its two dates: the last agent saw the fix in the installed code
+// on that day.
 function cameBack(known, found) {
-  const isPattern = known.detector === PATTERN;
-  if ((isPattern ? known.issue : known.issueNamed) && !SEVERITY[known.detector] && ['ticketed', 'fixed'].includes(known.status)) {
-    const { doneAt } = issueOf(known.issue);
-    if (doneAt && !(isPattern && known.status === 'fixed' && Date.parse(doneAt) < Date.parse(known.fixedAt))) { known.status = 'fixed'; known.fixedAt = doneAt; }
+  if ((known.detector === PATTERN ? known.issue : known.issueNamed) && !SEVERITY[known.detector] && ['ticketed', 'fixed'].includes(known.status)) {
+    const { doneAt } = issueOf(known.issue); const isLater = known.status === 'fixed' && Date.parse(known.fixedAt) > Date.parse(doneAt);
+    if (doneAt && (known.issueNamed || !isLater)) { known.status = 'fixed'; known.fixedAt = doneAt; }
   }
   return known.status === 'fixed' && found.some((h) => h.time > Date.parse(known.fixedAt));
 }
@@ -1814,7 +1814,8 @@ function settlePatterns(place, run, { plugins, missing, issues: issueFile, patte
     const proven = proofStands(v.proof, plugins); const status = proven ? v.status : 'open';
     if (status === 'fixed') k.fixedAt = now; else delete k.fixedAt;
     if (v.issue != null) k.issue = v.issue;
-    Object.assign(k, { status, basis: v.basis, issueNamed: v.issue != null, cause: forHistory(v.cause.trim()), ruledIn: folder, ruledAt: now });
+    // Only an issue that the user names in a ruling counts as named, see cameBack.
+    Object.assign(k, { status, basis: v.basis, issueNamed: false, cause: forHistory(v.cause.trim()), ruledIn: folder, ruledAt: now });
     rows.push({ id: p.id, mark: p.mark, name: mask(p.name), what: mask(p.what), cause: mask(v.cause), basis: v.basis, fix: mask(p.fix), quote: mask(p.sessions[0].quote), sessions: p.sessions.map((s) => s.session),
       proof: proven ? v.proof : v.proof != null || v.status !== 'open' ? 'not found. Without it the pattern counts as open' : 'none', holds: v.holds === 'partly' ? `partly: ${mask(v.why)}` : 'yes' });
   }

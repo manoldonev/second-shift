@@ -1844,6 +1844,11 @@ WAS="$(cksum < "$HISTORY")"; prepared; rm "$T/gh/list"; grouped
 is "with no pattern to check the report is written at once, also when the issues cannot be read" "$RC $(cat "$T/out") $(grep -c 'could not be read' "$R/patterns.md") $(cksum < "$HISTORY")" "0 Report: $R/patterns.md 1 $WAS"
 prepared; grouped "$(pt "Not searched" - "f-1=$Q" "f-2=$Q")"; judged "$(vd "$(pid "Not searched")" yes open)"
 is "no issue is called missing when the issues were not read" "$(pcol "$(pid "Not searched")" 12)" "not searched"
+FLAT="$T/checkout/plugins"; for p in dev-pipeline audit-toolkit; do mkdir -p "$FLAT/$p/.claude-plugin"; echo '{"version": "21.0.0"}' > "$FLAT/$p/.claude-plugin/plugin.json"; done
+mkdir -p "$FLAT/audit-toolkit/skills/sweep/tools"; cp "$SWEEP" "$FLAT/audit-toolkit/skills/sweep/tools/"
+prepared; PATTERNS="$FLAT/audit-toolkit/skills/sweep/tools/sweep.mjs" grouped "$(pt "In a checkout" - "f-1=$Q" "f-2=$Q")"
+is "outside a plugin cache the checker gets the plugins beside this one" "$(to_check '[.plugins[] | "\(.plugin) \(.version) \(.folder)"] | join(", ")') / $(to_check '.missing | join(" ")')" \
+  "dev-pipeline 21.0.0 $(cd "$FLAT" && pwd -P)/dev-pipeline, audit-toolkit 21.0.0 $(cd "$FLAT" && pwd -P)/audit-toolkit / review-toolkit intake-toolkit design-toolkit second-shift"
 
 # --- patterns: the date of a fix ----------------------------------------------------------------------------------------------
 dir p-dates; talk d-1; talk d-2; issue 41 CLOSED COMPLETED "$(ago -1)"; issue 42 OPEN "" ""; issue 43 CLOSED COMPLETED "$(ago 5)"; PROOF=dev-pipeline/skills/run/run.sh:1
@@ -1858,13 +1863,29 @@ is "the later of the two dates is the fix, and an old session does not make a pa
 is "a ticketed pattern is fixed on the day when its issue was closed" "$(hist ".problems[\"$TICKETED\"] | \"\(.status) \(.fixedAt)\"")" "fixed $(jq -r .closedAt "$T/gh/42")"
 prepared; grouped "$(pt Ticketed - "d-3=$Q")" "$(pt Early - "d-3=$Q")"; is "a session after it makes it back" "$(marks)" "Ticketed back, Early back"
 talk d-4 -2; sweep; prepared; grouped "$(pt Late - "d-4=$Q")"; is "and so does a session after the closing date" "$(marks)" "Late back"
-issue 44 CLOSED COMPLETED "$(ago 2)"; rulings "[$(ruling "$TICKETED" ticketed 44),$(ruling "$EARLY" fixed 43)]"; report
+issue 44 CLOSED COMPLETED "$(ago 2)"; rulings "[$(ruling "$TICKETED" ticketed 44),$(ruling "$EARLY" fixed)]"; report
 is "the report of a sweep uses the same dates for a pattern" "$(col "$TICKETED" 3) $(col "$TICKETED" 4), $(col "$EARLY" 3) $(col "$EARLY" 4)" "back fixed, seen before fixed"
+rulings "[$(ruling "$EARLY" open)]"; report; rulings "[$(ruling "$EARLY" fixed 43)]"; report
+is "a pattern that the user rules fixed takes the closing date of the issue in the ruling, so a later session is back" "$(col "$EARLY" 3) $(col "$EARLY" 4) $(hist ".problems[\"$EARLY\"].fixedAt")" "back fixed $(jq -r .closedAt "$T/gh/43")"
+prepared; grouped "$(pt Early - "d-1=$Q")"; is "and the next run asks for a verdict on it" "$(marks)" "Early back"
+prepared; grouped "$(pt Noisy - "d-1=$Q" "d-2=$Q")"; NOISY="$(pid Noisy)"; judged "$(vd "$NOISY" yes open)"; rulings "[$(ruling "$NOISY" noise)]"; report; check verdicts
+is "a pattern that the user ruled noise leaves the table and is named" "$(rest "as noise") $(pcol "$NOISY" 1)" "Noisy. "
 
 # --- patterns: what an agent may leave in the files ------------------------------------------------------------------------------
-dir p-private; talk v-1; talk v-2; sweep; prepared
+dir p-private; talk v-1; typed "the acme shop is closed"; denied a1 "git push"; talk v-2; sweep; prepared
 LEAK="gh""p_$X of acme-shop in lib/zz-dir after /dev-pipeline:run"
-grouped "$(pt "$LEAK" - "v-1=$Q" "v-2=$Q")" "$(pt "few: $LEAK" - "v-1=$Q")"; judged "$(vd "$(to_check '.patterns[0].id')" yes open "" null "Caused by $LEAK")"
+grouped "$(pt "$LEAK" - "v-1=the acme-shop is closed" "v-2=$Q" | jq -c --arg l "$LEAK" '.what = "What: " + $l | .fix = "Fix: " + $l')" "$(pt "few: $LEAK" - "v-1=$Q")" \
+  "$(pt "no: $LEAK" - "v-1=$Q" "v-2=$Q")" "$(pt "same: $LEAK" "$(id_of 'hook:PermissionRequest, git push')" "v-1=$Q")"
+LEAKED="$(to_check '.patterns[0].id')"
+judged "$(vd "$LEAKED" partly open "" null "Caused by $LEAK" | jq -c --arg l "$LEAK" '.why = "Why: " + $l')" "$(vd "$(to_check '.patterns[1].id')" no open)"
+SHOWN="[masked token] of $(standin acme-shop) in lib/zz-dir after /dev-pipeline:run"
+is "each text of an agent in the table is masked" "$(for i in 1 2 5 6 8 9; do pcol "$LEAKED" "$i"; done)" "$SHOWN
+What: $SHOWN
+partly: Why: $SHOWN
+Caused by $SHOWN
+Fix: $SHOWN
+the $(standin acme-shop) is closed"
+is "and each name below the tables" "$(rest Refuted) $(rest "too few") $(rest "by a detector")" "no: $SHOWN. few: $SHOWN. same: $SHOWN ($(id_of 'hook:PermissionRequest, git push'))."
 MASKED="[masked token] of $(standin acme-shop) in [path] after /dev-pipeline:run"
 is "the name and the cause are masked in the history" "$(hist '.problems[] | "\(.key) / \(.cause)"')" "$MASKED / Caused by $MASKED"
 is "a masked pattern is known again by its name" "$(prepared; grouped "$(pt "$LEAK" - "v-1=$Q")"; to_check '[.patterns[].mark] | join(",")')" "seen before"
