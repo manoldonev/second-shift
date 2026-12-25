@@ -74,13 +74,13 @@ r="$(awk '$0 == "<!-- pipeline-cost-block -->" { s = 1 } s { print } $0 == "<!--
   && ok "(b3) the region wraps only its own block in one fold under the outcome summary" || bad "(b3) region: $(tr '\n' '|' <<<"$r" | cut -c1-400)"
 
 # (b4) the scheduler derives '## Decisions made for you' from the record at FIRST and at the head. Since FIRST, the build
-# edits one row, deletes one, adds one and re-pads one whose cell holds an escaped pipe; one row is user-delegated at
+# edits one row, adds one and re-pads one whose cell holds an escaped pipe; one row is user-delegated at
 # FIRST and unchanged. The knowledge source's indented row is not a row
 fixture b4
 L="$d/main/.claude/pipeline-state/42-ledger.md"; cp "$L" "$d/ledger-0.md"
 with_rows() { NEW_ROWS="$(printf '%s\n' "$@")" awk '{ print } $0 == "| D-1 | a | b | user-answered | intent |" { print ENVIRON["NEW_ROWS"] }' "$d/ledger-0.md"; }
 delegated='| D-2 | Retry cap | Three tries. | user-delegated | intent |'
-with_rows "$delegated" '| D-3 | Cache key | The user id. | user-answered | intent |' '| D-4 | Log level | Info. | user-answered | intent |' \
+with_rows "$delegated" '| D-3 | Cache key | The user id. | user-answered | intent |' \
   '| D-5 | Timeout | 30 s \| 60 s under load. | user-answered | intent |' > "$L"
 commit_record
 mkdir -p "$FAKE_GH/tree-1/docs/plans"
@@ -89,7 +89,7 @@ with_rows "$delegated" '| D-3 | Cache key | The tenant id \| the user id. Change
   '| D-6 | Batch size | 50. Added in build: the API caps a page at 50. | user-delegated | intent |' > "$FAKE_GH/tree-1/docs/plans/main-42-decisions.md"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 run_case "$d"
-expect approved "(b4) a build that adds, edits, deletes and re-pads record rows"
+expect approved "(b4) a build that adds, edits and re-pads record rows"
 B="$FAKE_GH/pr-body.md"
 region="$(awk '$0 == "<!-- pipeline-cost-block -->" { s = 1; next } $0 == "<!-- /pipeline-cost-block -->" { s = 0 } s' "$B")"
 got="$(awk '/^## Decisions made for you$/ { s = 1 } /^## second-shift run$/ { s = 0 } s' <<<"$region")"
@@ -98,10 +98,9 @@ want="$(printf '%s\n' '## Decisions made for you' '' \
   '| Row | Decision | Provenance |' '| --- | --- | --- |' \
   '| D-2 | Retry cap. Three tries. | user-delegated |' \
   '| D-3 | Edited. Cache key. Was: The user id. Now: The tenant id \| the user id. Changed in build: the user id collides across tenants. | user-delegated |' \
-  '| D-6 | Added. Batch size. 50. Added in build: the API caps a page at 50. | user-delegated |' \
-  '| D-4 | Deleted. Log level. Was: Info. | deleted (was user-answered) |' '')"
+  '| D-6 | Added. Batch size. 50. Added in build: the API caps a page at 50. | user-delegated |' '')"
 [ "$(grep -c '^## Decisions made for you$' "$B")" = 1 ] && [ "$got" = "$want" ] \
-  && ok "(b4) the run block holds the derived table: the count line, the row delegated at FIRST, the added, edited and deleted rows, and no re-padded row" \
+  && ok "(b4) the run block holds the derived table: the count line, the row delegated at FIRST, the added and edited rows, and no re-padded row" \
   || bad "(b4) section: $(diff <(printf '%s\n' "$want") <(printf '%s\n' "$got") | tr '\n' '|')"
 
 # (b5) the build deletes the record: the section says why it holds no table, and the rest of the run block is written
@@ -127,12 +126,16 @@ grep -q 'A row the build listed' "$FAKE_GH/live-body.md" && [ "$(grep -c '^## De
 [ "$(outside "$B")" = "$kept" ] \
   && ok "(b6) every other line the build wrote, its '## Checks' table included, is unchanged and in place" || bad "(b6) outside the region: $(diff <(printf '%s\n' "$kept") <(outside "$B") | tr '\n' '|')"
 
-# (b7) round 1 binds needs-work at its head; round 2's build edits a row, adds a delegated row and pushes, and the run
-# ends on the cost ceiling before any check reads that head. The table reads the branch's pushed head, not the last
-# checked one
-fixture b7; commit_record
+# (b7) round 1 binds needs-work at its head; round 2's build edits a row, adds a delegated row, deletes a row and pushes,
+# and the run ends on the cost ceiling before any check reads that head. The table reads the branch's pushed head, not the
+# last checked one
+fixture b7
+L="$d/main/.claude/pipeline-state/42-ledger.md"; cp "$L" "$d/ledger-0.md"
+with_rows '| D-4 | Log level | Info. | user-answered | intent |' > "$L"
+commit_record
 mkdir -p "$FAKE_GH/tree-3/docs/plans"
-awk '$0 == "| D-1 | a | b | user-answered | intent |" { print "| D-1 | a | c. Changed in build: b broke. | user-delegated | intent |"
+awk '$0 == "| D-4 | Log level | Info. | user-answered | intent |" { next }
+  $0 == "| D-1 | a | b | user-answered | intent |" { print "| D-1 | a | c. Changed in build: b broke. | user-delegated | intent |"
   print "| D-2 | Page size | 50. Added in build: the API caps a page at 50. | user-delegated | intent |"; next } { print }' \
   "$d/main/.claude/pipeline-state/42-ledger.md" > "$FAKE_GH/tree-3/docs/plans/main-42-decisions.md"
 printf 'build-pr\nreview-needs-work\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; FAKE_COST=40 RUN_COST_CEILING=100 run_case "$d"
@@ -141,7 +144,8 @@ B="$FAKE_GH/pr-body.md"
 got="$(awk '/^## Decisions made for you$/ { s = 1 } /^## second-shift run$/ { s = 0 } s' "$B" 2>/dev/null)"
 grep -qF '| D-1 | Edited. a. Was: b. Now: c. Changed in build: b broke. | user-delegated |' <<<"$got" \
   && grep -qF '| D-2 | Added. Page size. 50. Added in build: the API caps a page at 50. | user-delegated |' <<<"$got" \
-  && ok "(b7) the table lists the rows the last pushed head changed, though no check read that head" || bad "(b7) section: $(tr '\n' '|' <<<"$got")"
+  && grep -qF '| D-4 | Deleted. Log level. Was: Info. | deleted (was user-answered) |' <<<"$got" \
+  && ok "(b7) the table lists the rows the last pushed head changed or deleted, though no check read that head" || bad "(b7) section: $(tr '\n' '|' <<<"$got")"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

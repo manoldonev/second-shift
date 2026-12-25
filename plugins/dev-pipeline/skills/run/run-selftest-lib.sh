@@ -307,11 +307,11 @@ case "$plan" in
                    echo 'accepted: raw SQL' > .claude/second-shift/review-context.md; echo '{}' > .claude/second-shift.config.json   # added policy files,
                    for a in orders-reviewer billing-reviewer unlisted; do echo "$a" > ".claude/agents/$a.md"; done   # and three agents, one a bare reviewers.add[] name
                    git add -f .claude/second-shift .claude/second-shift.config.json .claude/agents; push; openpr ;;   # forced: the fixture gitignores .claude/
-  build-pr-add-row) awk '{print} /^\| D-[0-9]+ \| .* \| user-answered \| intent \|$/ && !done {print "| D-2 | added by the build | x | user-delegated | intent |"; done = 1}' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;   # a row only the head carries, with no bullet
+  build-pr-add-row) awk '{print} /^\| D-[0-9]+ \| .* \| user-answered \| intent \|$/ && !done {print "| D-2 | added by the build | x. Added in build: the fixture says so. | user-delegated | intent |"; done = 1}' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;   # a row only the head carries, with no bullet
   build-push-add-bullet) id=$(sed -n 's/^| \(D-[0-9]*\) | added by the build | .*/\1/p' "$rec")   # the bullet the row build-pr-add-row added owes
                    awk -v b="- $id: (a) x; (b) y. Chosen (user-delegated): (a) because the fixture says so." '{print} /^- D-[0-9]+: / && !done {print b; done = 1}' "$rec" > r.tmp && mv r.tmp "$rec"; push ;;
   build-pr-cite-head-file) mkdir -p docs; echo 'the shape' > docs/head-only.md   # a contract row citing a file only the head carries, bulleted
-                   awk 'BEGIN {row = "| D-2 | the head-only API | Inputs: none — x. Outputs: x. Errors: none — x. cited (convention): docs/head-only.md:1 | user-delegated | intent |"; split(row, c, "|"); id = c[2]; gsub(/ /, "", id)}
+                   awk 'BEGIN {row = "| D-2 | the head-only API | Inputs: none — x. Outputs: x. Errors: none — x. cited (convention): docs/head-only.md:1. Added in build: the fixture says so. | user-delegated | intent |"; split(row, c, "|"); id = c[2]; gsub(/ /, "", id)}
                         /^\| D-[0-9]+ \| .* \| intent \|$/ && !r {print; print row; r = 1; next}
                         /^- D-[0-9]+: / && !b {print; print "- " id ": (a) x; (b) y. Chosen (user-delegated): (a) because the fixture says so."; b = 1; next}
                         /^No user-visible surface/ {print "| ID | Surface | Disposition |"; print "| --- | --- | --- |"; print "| S-1 | the head-only API | contract (D-2) |"; next} {print}' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
@@ -327,7 +327,7 @@ case "$plan" in
     else printf 'paused: %s\n\nOldest first,\nor newest first?\n' "${FAKE_PAUSE:-OR-1}" > "$f"; fi; echo half >> work.txt ;;
   build-pr-operator-departure) # the operator restored a guard mid-build — the head's record carries the decision as a
                    # user-answered D-2 row and its AC-9 under Test intent; the record at FIRST is untouched, and the plan tags AC-9
-                   awk '$0 == "| D-1 | a | b | user-answered | intent |" { print; print "| D-2 | the guard | restored by the operator | user-answered | intent |"; next }
+                   awk '$0 == "| D-1 | a | b | user-answered | intent |" { print; print "| D-2 | the guard | restored by the operator. Operator: \"put the guard back\" | user-answered | intent |"; next }
                         /^ACs: / { print $0 " AC-9"; print "AC-9: the restored guard refuses an over-size layout"; next } { print }' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
   build-pr-add-ac-no-row) # the same AC-9 added at the head with no ledger row to decide it — a build inventing an AC
                    awk '{ print } $0 == "AC-8: the scheduler runs the coverage check" { print "AC-9: the restored guard refuses an over-size layout" }' "$rec" \

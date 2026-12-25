@@ -49,14 +49,16 @@
 #   0 parse      (reads argv only; a usage error exits 2 with nothing written)
 #   1 environment(every config read fails closed under a named slug; nothing written)
 #   2 detach     (re-exec under setsid; the log's last line carries the run's exit code, a forwarded signal's too)
-#   3 preflight  (read-only, fixed order: the skills' shared text, the clone's fetch setting (env-fetch-refspec), base, record, lanes, design, receipt lint, ticket open, unchanged receipt, model, the servers' env files,
+#   3 preflight  (read-only, fixed order: the skills' shared text, the clone's fetch setting (env-fetch-refspec), base, record, lanes, design, receipt lint, ticket open, unchanged receipt,
+#                 a pointer to the operator's words in each user-answered row that the branch's record changed, model, the servers' env files,
 #                 and under jira a short session that shows whether a connected MCP server offers getJiraIssue (env-jira-access);
 #                 the one write is a missing env file copied from its envTemplate)
 #   4 claim      (the first write: the label swap and the claim marker, or a re-entry; a --resume re-entry posts a missing marker)
 #   5 baseline   (worktree on the branch; the record is the branch's first commit, pushed; on a ticket with design frames,
 #                 the design.liveRender.servers started, each its own process group, stopped at every exit)
 #   6 rounds     (premise; worktree at the pushed head; BUILD; its stop on a pause-and-ask region; in-flight check; one PR;
-#                 conventions; record lint at the head; checks from the first commit; the plan's AC coverage
+#                 conventions; record lint at the head, with a reason or the operator's words in each row changed
+#                 since the first commit (tools/record-changes.sh); checks from the first commit; the plan's AC coverage
 #                 (tools/plan-coverage.sh: the record at the first commit, the plan at the head, and
 #                 the record at the head for an AC added under a recorded departure);
 #                 fails without the change (the head's tagged test files on the record commit's
@@ -108,7 +110,8 @@
 #         env-receipt-lint-unavailable: no trusted lint for the record; env-shared-text: a text block that the prompts
 #         take from the review or build skill beside this one cannot be read; env-pr-not-reviewable: the PR given to
 #         --review-only is not an open lane PR of this repo, and the detail names the reason), claimed-elsewhere
-#       3 RESUMABLE — not-queued, env-no-record, env-receipt-invalid: pay off intake and re-launch the same command
+#       3 RESUMABLE — not-queued, env-no-record, env-receipt-invalid: pay off intake and re-launch the same command. When
+#         env-receipt-invalid names a row of the branch's own record, add the operator's words there and push instead
 #       4 budget spent — rounds-spent, checks-red-spent, cost-spent
 #       5 review-unbound — no verdict usable against the current head, after one re-spawn (a verdict
 #         whose body breaks the verdict grammar is not usable). The operator can launch --review-only <pr>
@@ -653,7 +656,7 @@ pause_detail() { # pause_detail <the build's pause file> -> the terminal's detai
   region=""; [ -z "$or" ] || region="$(pause_regions | grep -m 1 -- "^$or — ")"
   ask="$(sed '1d' "$1" 2>/dev/null | tr '\n' ' ' | sed 's/^ *//; s/  */ /g; s/ *$//' | cut -c1-400)"
   if [ -n "$region" ]; then
-    echo "the build stopped on $region. The record marks that region pause-and-ask, so only the requester decides it. The build's question: ${ask:-(none written)} — write the answer into the deferred row that cites $or in $RECORD_REL on $BRANCH. When no deferred row cites $or, add a new five-cell row that cites it and carries the answer. In both cases, set the row's provenance to user-answered and its Kind cell to intent, and write its '- D-n:' bullet under 'Options weighed:'. When the answer departs from the ticket text, also rewrite that text in the ticket body in place: keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. Then push, and --resume. Worktree and claim left in place"
+    echo "the build stopped on $region. The record marks that region pause-and-ask, so only the requester decides it. The build's question: ${ask:-(none written)} — write the answer into the deferred row that cites $or in $RECORD_REL on $BRANCH. When no deferred row cites $or, add a new five-cell row that cites it and carries the answer. In both cases, set the row's provenance to user-answered and its Kind cell to intent, and write its '- D-n:' bullet under 'Options weighed:'. When the answer departs from the ticket text, also rewrite that text in the ticket body in place: keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. Then push, and --resume. That launch refuses the answered row when it has no pointer to the requester's words: in its Resolution or its bullet, quote their exact words, also for a plain pick, in the form Operator: \"1 yes\", or write the https:// link of the comment that holds the answer. Worktree and claim left in place"
   else
     echo "the build stopped and wrote $PAUSE_FILE, but its first line names no pause-and-ask region of the record ('$(head -n 1 "$1" 2>/dev/null | cut -c1-80)'). What it wrote: ${ask:-(nothing)} — a human decides what happens next. Worktree and claim left in place"
   fi
@@ -1688,7 +1691,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     if [ -n "$SCRATCH" ]; then
       echo "To stop, commit and push the work that does not depend on the decision. Then write the file $SCRATCH/$PAUSE_FILE with the Write tool. Its first line is exactly 'paused: OR-n', the region that stopped you. Under it, write the question the requester must answer and the options you see. Then end your turn. The scheduler stops the run on that file and reports the region. Nobody answers inside this session."
     else
-      echo "To stop, tell the operator which region stopped you and the question to answer. Go on only after the operator answers. Then write the answer into the deferred row that cites the region. When no deferred row cites it, add a new five-cell row that cites it and carries the answer. In both cases, set the row's provenance to user-answered and its Kind cell to intent, and write its '- D-n:' bullet under 'Options weighed:'."
+      echo "To stop, tell the operator which region stopped you and the question to answer. Go on only after the operator answers. Then write the answer into the deferred row that cites the region. When no deferred row cites it, add a new five-cell row that cites it and carries the answer. In both cases, set the row's provenance to user-answered and its Kind cell to intent, and write its '- D-n:' bullet under 'Options weighed:'. End the bullet with the operator's own words, also for a plain pick: Operator: \"<exact words>\". When the operator answered in a comment, put its https:// link in the bullet instead. Never write words that the operator did not say."
       if [ "$TRACKER" = jira ] && [ "$TRACKER_WRITES" = false ]; then
         echo "When the answer departs from the ticket text, make no ticket write: tracker.writes is false. Add the ticket edit as a request to the PR body's '## Before you merge' section."
       elif [ "$TRACKER" = jira ]; then
@@ -2184,10 +2187,17 @@ head_record_lint() { # head_record_lint <attempt> -> 0 clean, 1 red (the log is 
   # the copy sits under the main checkout, so its contract citations resolve against the worktree, which is at the head
   out="$(LEDGER_LINT_REPO_ROOT="$WT" bash "$INTAKE_LINT" --receipt "$rec" 2>&1)"; rc=$?
   case "$rc" in
-    0) say "record lint: the record at $HEAD_SHA lints clean"; return 0 ;;
+    0) say "record lint: the record at $HEAD_SHA lints clean" ;;
     1) printf 'The record at the pushed head (%s, %s) fails ledger-lint.sh --receipt. Fix these in %s:\n%s\n' "$HEAD_SHA" "$RECORD_REL" "$RECORD_REL" "$out" > "$log"
        say "record lint: the record at $HEAD_SHA fails ledger-lint.sh --receipt ($log)"; return 1 ;;
     *) terminal env-receipt-lint-unavailable "$INTAKE_LINT --receipt exited $rc on the record at $HEAD_SHA, which is no verdict on it: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)" ;;
+  esac
+  out="$(bash "$TOOLS/record-changes.sh" <(printf '%s\n' "$first") "$rec" 2>&1)"; rc=$?
+  case "$rc" in
+    0) say "record lint: $(tail -n 1 <<<"$out")"; return 0 ;;
+    1) printf 'The record at the pushed head (%s, %s) changes decision rows of the record at %s and does not say who decided or why. Fix these in %s:\n%s\n' "$HEAD_SHA" "$RECORD_REL" "$FIRST" "$RECORD_REL" "$out" > "$log"
+       say "record lint: the record at $HEAD_SHA has changed rows that do not say who decided or why ($log)"; return 1 ;;
+    *) terminal env-receipt-lint-unavailable "tools/record-changes.sh exited $rc on the record at $HEAD_SHA, which is no verdict on it: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)" ;;
   esac
 }
 premise_holds() { # re-asked before every build spawn; a predicate that cannot be evaluated is not one that passed
@@ -2811,6 +2821,19 @@ st="$(issue_state)"; [ -n "$st" ] || terminal env-tracker-unreadable "could not 
 if [ "$RECORD_SOURCE" = receipt ] && { { base_record="$(git -C "$MAIN_ROOT" show "origin/$BASE_NAME:$RECORD_REL" 2>/dev/null)" \
    && [ "$(record_shape <(printf '%s\n' "$base_record"))" = "$(record_shape "$RECORD")" ]; } || receipt_already_ran; }; then
   terminal env-receipt-invalid "the receipt at $RECORD is the one of an earlier run, whose record is already merged into $BASE_NAME ($RECORD_REL), so it does not say what this run is for — run /intake-toolkit:intake $ISSUE again"
+fi
+# only the operator has the words, so a build handed this red would relabel or undo a real answer. A missing reason is left
+# to the build, which can write it
+if [ "$RECORD_SOURCE" = committed ] && [ -n "$pushed_first" ]; then
+  first_text="$(git -C "$MAIN_ROOT" show "$pushed_first:$RECORD_REL" 2>/dev/null)" && tip_text="$(record_at_pushed_tip)" \
+    || terminal env-remote-unreadable "cannot read the record on $BRANCH at $pushed_first and at $PUSHED_TIP"
+  answers="$(bash "$TOOLS/record-changes.sh" --answers-only <(printf '%s\n' "$first_text") <(printf '%s\n' "$tip_text") 2>&1)"; answers_rc=$?
+  case "$answers_rc" in
+    0) : ;;
+    1) while IFS= read -r l; do say "record: $l"; done <<<"$answers"
+       terminal env-receipt-invalid "the record on $BRANCH ($RECORD_REL) credits the operator with no pointer to their words in $(sed -n 's/^record-changes: RED: \(D-[0-9]*\) .*/\1/p' <<<"$answers" | paste -s -d ' ' - | sed 's/ /, /g') — in each row's Resolution or its '- D-n:' bullet, add Operator: \"<exact words>\", or the https:// link of the comment that holds the answer. Push $BRANCH, then launch again" ;;
+    *) terminal env-receipt-lint-unavailable "tools/record-changes.sh --answers-only exited $answers_rc, which is no verdict on the record on $BRANCH: $(printf '%s' "$answers" | tr '\n' ' ' | cut -c1-300)" ;;
+  esac
 fi
 [ "$RECORD_SOURCE" != receipt ] || design_check "$DESIGN_SAVED"   # a committed record is checked in phase 5
 gh_login >/dev/null || terminal env-tracker-unreadable "could not read the account gh is logged in as (gh api user), so the lane could not recognize its own claim or verdict — log gh in as a user, not as a GitHub App, then re-launch"
