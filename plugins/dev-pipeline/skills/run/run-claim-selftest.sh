@@ -353,7 +353,7 @@ for x in 1 2 3; do
 done
 grep -q '^You review PR' "$FAKE_GH/prompt-2.txt" 2>/dev/null && grep -q '^## Review findings' "$FAKE_GH/prompt-3.txt" 2>/dev/null && ok "(x5-linked) both build prompts and the review prompt were read" || bad "(x5-linked) prompts 2 and 3 are not a review and a second build"
 fixture x5-github; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(x5-github) a github run"
-grep -q "^4\. The line 'Closes [#]42', so" "$FAKE_GH/prompt-1.txt" 2>/dev/null && [ -s "$FAKE_GH/prompt-2.txt" ] && ! grep -qE 'browse URL|Jira key' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" \
+grep -q "^4\. The line 'Closes [#]42'\. Put" "$FAKE_GH/prompt-1.txt" 2>/dev/null && [ -s "$FAKE_GH/prompt-2.txt" ] && ! grep -qE 'browse URL|Jira key' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" \
   && ok "(x5-github) its prompts hold the github line and neither jira text" || bad "(x5-github) $(grep -oE 'browse URL|Jira key|^4\. .{30}' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" 2>/dev/null | tr '\n' '|')"
 jira_refused x5-missing $'### Jira Items\nGH-42\nCloses []'
 jira_refused x5-longer $'### Jira Items\nCloses [GH-421]\nencloses [GH-42]'

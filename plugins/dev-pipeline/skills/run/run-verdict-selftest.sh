@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
-# run-verdict-selftest.sh — run.sh scenario slice: baseBranch, the commit status, minimized
-# verdicts, the verdict grammar, rounds spent.
+# run-verdict-selftest.sh — run.sh scenario slice: baseBranch, the clone's fetch setting, the commit
+# status, minimized verdicts, the verdict grammar, rounds spent.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
 
-echo "[run-verdict-selftest] baseBranch, the commit status, minimized verdicts, the verdict grammar, rounds spent"
+echo "[run-verdict-selftest] baseBranch, the clone's fetch setting, the commit status, minimized verdicts, the verdict grammar, rounds spent"
 
 # (bb) baseBranch: the lane forks from, targets and reviews against the configured branch, not the remote default
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"baseBranch":"develop"}' fixture bb
@@ -16,11 +16,59 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect
 git -C "$d/origin.git" merge-base --is-ancestor develop second-shift/42 && ok "(bb) the branch is cut from origin/develop" || bad "(bb) the branch does not contain origin/develop"
 grep -q "gh pr create --draft --base develop" "$FAKE_GH/prompt-1.txt" && ok "(bb) the build opens its PR against develop" || bad "(bb) build prompt PR base: $(grep -o "against [^ ]*" "$FAKE_GH/prompt-1.txt")"
 grep -q "base branch is develop" "$FAKE_GH/prompt-2.txt" && ok "(bb) the review diffs against develop" || bad "(bb) review prompt names no base"
+bb_said="$(grep 'does not close this ticket' "$FAKE_GH/issue-comments")"
+grep -q "'develop'" <<<"$bb_said" && grep -q "'main'" <<<"$bb_said" && grep -q 'by hand' <<<"$bb_said" && grep -q 'only when the unclaim workflow is on' <<<"$bb_said" \
+  && ok "(bb) the closing comment names both branches and says the merge does not close the ticket" || bad "(bb) closing comment: $(tail -n 4 "$FAKE_GH/issue-comments" | tr '\n' '|')"
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"baseBranch":"nope"}' fixture bb2
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-base-unreadable "(bb2) a configured baseBranch missing on origin refuses"
 grep -qx ready-for-dev "$FAKE_GH/labels" && ! grep -qx in-progress "$FAKE_GH/labels" && [ ! -f "$FAKE_GH/calls" ] && ok "(bb2) refused before the claim, nothing spawned" || bad "(bb2) claimed or spawned on an unresolvable base"
 fixture bb3; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(bb3) no baseBranch"
 grep -q "gh pr create --draft --base main" "$FAKE_GH/prompt-1.txt" && ok "(bb3) unset, the PR targets the remote default" || bad "(bb3) default PR base: $(grep -o "against [^ ]*" "$FAKE_GH/prompt-1.txt")"
+grep -q ': approved ' "$FAKE_GH/issue-comments" && ! grep -q 'does not close this ticket' "$FAKE_GH/issue-comments" && ok "(bb3) on the default branch the closing comment says nothing about the merge" || bad "(bb3) closing comment: $(tail -n 4 "$FAKE_GH/issue-comments" | tr '\n' '|')"
+fixture bb4; git -C "$d/origin.git" symbolic-ref HEAD refs/heads/gone; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(bb4) a remote that names no default branch"
+grep -q ': approved ' "$FAKE_GH/issue-comments" && ! grep -q 'does not close this ticket' "$FAKE_GH/issue-comments" && grep -q 'origin names no default branch' <<<"$OUT" \
+  && ok "(bb4) the closing comment says nothing about the merge, and the log says why" || bad "(bb4) log: $(grep -c 'names no default branch' <<<"$OUT"), comment: $(tail -n 4 "$FAKE_GH/issue-comments" | tr '\n' '|')"
+
+# (sb) a clone whose fetch setting covers only some branches is refused before the claim, and the command in the message clears it
+single_branch() { # single_branch <branch>: the fixture's main checkout becomes a --single-branch clone of it
+  git clone -q --single-branch -b "$1" "$d/origin.git" "$d/single" 2>/dev/null && cp -R "$d/main/.claude" "$d/single/.claude" && rm -rf "$d/main" && mv "$d/single" "$d/main"
+}
+sb_refused() { # sb_refused <id> <names the message must list> <arguments of set-branches --add origin>
+  [ "$RC" -eq 2 ] && grep -qx ready-for-dev "$FAKE_GH/labels" && [ ! -e "$FAKE_GH/issue-comments" ] && [ ! -f "$FAKE_GH/calls" ] \
+    && ok "($1) exit 2, still queued, no comment and no session" || bad "($1) rc=$RC labels=$(tr '\n' ' ' < "$FAKE_GH/labels") calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
+  sb_cmd="$(sed -n 's/.*terminal: env-fetch-refspec — .*run \(git -C .*\), then re-launch.*/\1/p' <<<"$OUT")"
+  grep -qF "not $2:" <<<"$OUT" && [ "${sb_cmd##*--add origin }" = "$3" ] && ok "($1) the message names $2 and one command" || bad "($1) message: $(grep 'terminal: env' <<<"$OUT" | head -n 1)"
+}
+sb_fixed() { bash -c "$sb_cmd"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "($1) the same launch after the command"; }
+fixture sb1; git -C "$d/main" push -q origin main:rel 2>/dev/null; single_branch rel
+run_case "$d"; expect env-fetch-refspec "(sb1) a clone of one other branch"
+sb_refused sb1 "second-shift/42 and main" "'second-shift/*' main"; sb_fixed sb1
+FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"baseBranch":"develop"}' fixture sb2
+git -C "$d/main" push -q origin main:develop 2>/dev/null; single_branch main; git -C "$d/main" remote set-branches --add origin 'second-shift/*'
+run_case "$d"; expect env-fetch-refspec "(sb2) only the configured baseBranch is not covered"
+sb_refused sb2 "develop" "develop"; sb_fixed sb2
+fixture sb3; single_branch main; run_case "$d"; expect env-fetch-refspec "(sb3) only the lane's branch is not covered"
+sb_refused sb3 "second-shift/42" "'second-shift/*'"; sb_fixed sb3
+fixture sb4; git -C "$d/main" remote remove origin; run_case "$d"; expect env-remote-unreadable "(sb4) a repo with no origin keeps its own refusal"
+# followRemoteHEAD=never: git 2.48 and later would create the local origin/HEAD on a fetch, which an older git does not
+default_develop() { # the remote's default becomes develop, one commit ahead of main
+  git -C "$d/main" switch -q -c develop && echo dev > "$d/main/src/dev-only.ts" && git -C "$d/main" add src/dev-only.ts && git -C "$d/main" commit -qm dev \
+    && git -C "$d/main" push -q origin develop 2>/dev/null && git -C "$d/main" switch -q main && git -C "$d/origin.git" symbolic-ref HEAD refs/heads/develop
+}
+fixture sb5; default_develop; single_branch main; git -C "$d/main" config remote.origin.followRemoteHEAD never
+run_case "$d"; expect env-fetch-refspec "(sb5) no baseBranch, and the remote's default is not in the clone"
+sb_refused sb5 "second-shift/42 and develop" "'second-shift/*' develop"; sb_fixed sb5
+git -C "$d/origin.git" merge-base --is-ancestor develop second-shift/42 && grep -q "gh pr create --draft --base develop" "$FAKE_GH/prompt-1.txt" \
+  && ok "(sb5) the run forks from and targets the branch that the message named" || bad "(sb5) PR base: $(grep -o "against [^ ]*" "$FAKE_GH/prompt-1.txt")"
+fixture sb6; single_branch main; git -C "$d/main" remote set-head origin main; git -C "$d/main" remote set-branches --add origin 'second-shift/*'
+git -C "$d/origin.git" branch develop main; git -C "$d/origin.git" symbolic-ref HEAD refs/heads/develop
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(sb6) a local origin/HEAD on a covered branch is the base, and the remote's default is not asked for"
+grep -q "gh pr create --draft --base main" "$FAKE_GH/prompt-1.txt" && ok "(sb6) the PR targets the local origin/HEAD" || bad "(sb6) PR base: $(grep -o "against [^ ]*" "$FAKE_GH/prompt-1.txt")"
+fixture sb7; default_develop; git -C "$d/main" push -q origin main:rel 2>/dev/null; single_branch rel; git -C "$d/main" config remote.origin.followRemoteHEAD never
+git -C "$d/main" remote set-branches --add origin 'second-shift/*' main; git -C "$d/main" fetch -q origin 2>/dev/null
+git -C "$d/main" remote set-branches --add origin develop; git -C "$d/origin.git" branch -q -D rel   # the fetch now fails on the deleted branch
+run_case "$d"; expect env-base-unreadable "(sb7) a default branch that the fetch cannot bring refuses, with origin/main present"
+grep -q "default branch is 'develop'" <<<"$OUT" && grep -qx ready-for-dev "$FAKE_GH/labels" && [ ! -f "$FAKE_GH/calls" ] && ok "(sb7) the message names it, before the claim" || bad "(sb7) $(grep 'terminal: env' <<<"$OUT" | head -n 1)"
 
 # (cs) the bound verdict is posted as the second-shift/review commit status on the sha it names
 fixture cs1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(cs1) an approved run"

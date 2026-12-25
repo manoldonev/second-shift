@@ -18,7 +18,7 @@
     "baseBranch": {
       "type": "string",
       "pattern": "^(?!origin/|refs/)[^\\s~^:?*\\[\\\\]+$",
-      "description": "The branch the lane forks from, opens its PR against and reviews against — a bare name on origin (e.g. \"develop\"), never origin/ or refs/. Omit it to use the remote default branch (origin/HEAD, falling back to origin/main, then origin/master). A configured branch that does not resolve on origin refuses the run (env-base-unreadable)."
+      "description": "The branch the lane forks from, opens its PR against and reviews against — a bare name on origin (e.g. \"develop\"), never origin/ or refs/. Omit it to use the remote default branch (origin/HEAD, falling back to origin/main, then origin/master). A configured branch that does not resolve on origin refuses the run (env-base-unreadable). With a branch other than the remote default, a merge does not close the GitHub ticket: someone closes it by hand. The run-state labels go at the close only when the unclaim workflow is on the default branch; else remove them by hand."
     },
     "tracker": {
       "type": "object",
