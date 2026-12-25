@@ -439,8 +439,9 @@ function readSession(id, main, agentFiles, unreadable) {
   };
   const queued = []; let afterNo = false;
   const folders = new Map(); // each working folder -> whether a line in it names a git branch
-  let running = null; let now = { time: 0, seq: 0 }; let seq = 0; // the last skill of the main file, and the place of the line
-  const addSkill = (skill, how, agent) => { if (OURS.test(skill ?? '')) { s.skills.push({ skill, how }); if (!agent) running = skill; } };
+  let now = { time: 0, seq: 0 }; let seq = 0; // the place of the line
+  let running = null; const starts = []; // the last skill of the file that is read, and each skill of the main file
+  const addSkill = (skill, how, agent) => { if (OURS.test(skill ?? '')) { s.skills.push({ skill, how }); running = skill; if (!agent) starts.push({ skill, time: now.time }); } };
   const say = (at, kind, text) => {
     const t = text.trim(); if (!t) return;
     const i = queued.indexOf(t);
@@ -464,7 +465,9 @@ function readSession(id, main, agentFiles, unreadable) {
   const readFile = (file, agent) => {
     const calls = new Map(); const uuids = new Set(); const turns = agent ? new Set() : s.turns;
     let waiting = []; // denials with no later text or call yet
-    let folder = null; now = { time: 0, seq };
+    let folder = null; now = { time: 0, seq }; running = null;
+    // A subagent that started no skill works for the one that the main file ran at that time.
+    const skillNow = () => running ?? (agent ? starts.findLast((x) => x.time <= now.time)?.skill : null) ?? 'no skill yet';
     for (const [n, line] of linesOf(file)) {
       const at = `${id}${agent ? ` agent ${agent}` : ''} line ${n}`;
       let o; try { o = JSON.parse(line); } catch { o = null; }
@@ -511,7 +514,7 @@ function readSession(id, main, agentFiles, unreadable) {
         if (o.message?.model !== '<synthetic>') turns.add(o.message?.id ?? o.uuid ?? n);
         for (const b of Array.isArray(content) ? content : []) {
           if (b?.type === 'tool_use') {
-            const call = { name: String(b.name), input: b.input, message: o.message.id, at, ...now, cwd: folder ?? '/', skill: agent ? null : running ?? 'no skill yet', state: 'no result' };
+            const call = { name: String(b.name), input: b.input, message: o.message.id, at, ...now, cwd: folder ?? '/', skill: skillNow(), state: 'no result' };
             calls.set(b.id, call); s.calls.push(call); s.tools[b.name] = (s.tools[b.name] ?? 0) + 1;
             if (b.name === 'Skill') {
               addSkill(b.input?.skill, 'Skill call', agent);
@@ -644,8 +647,9 @@ function commandsIn(command, cwd) {
     .replace(/\$(?:(\w+)|\{(\w+)[^{}]*\})/g, (m, a, b) => ((a ?? b) === 'PWD' ? dir : vars.get(a ?? b) ?? m));
   const set = (w, dir) => { const m = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(w); if (m) vars.set(m[1], valueOf(m[2], dir)); };
   const walk = (text, from) => {
-    let dir = from;
-    for (const piece of text.replace(/(?:\d|&)?>>?\|?\s*(?:&[\d-]|[^\s;|&<>()]+)|(?<!<)<\s*[^\s;|&<>()]+/g, ' ').split(/[;&|()\n]/)) {
+    let dir = from; const outer = []; // a `cd` in a subshell ends with it
+    for (const piece of text.replace(/(?:\d|&)?>>?\|?\s*(?:&[\d-]|[^\s;|&<>()]+)|(?<!<)<\s*[^\s;|&<>()]+/g, ' ').split(/([;&|()\n])/)) {
+      if (piece === '(') outer.push(dir); else if (piece === ')') dir = outer.pop() ?? dir;
       let words = piece.trim().split(/\s+/).filter(Boolean);
       for (const [, i] of piece.matchAll(HELD)) if (held[i].run) walk(held[i].text, dir);
       while (words.length && (BEFORE_COMMAND.test(words[0]) || WRAPPER.test(words[0]))) {
@@ -676,16 +680,20 @@ const has = (args, pattern) => args.some((a) => pattern.test(a));
 
 // The files that this session wrote, by base name. Two files with one base name are mixed up, and a file that a script
 // or a redirect wrote is not known. The heredoc of another program than `cat` and `tee` is not the text of the file.
+const heredocsTo = (command) => [...command.matchAll(HERE_DOC)].flatMap((m) => {
+  const { groups: g, index } = m;
+  const line = `${/[^;&|\n]*$/.exec(command.slice(0, index))[0]} ${g.rest.split(/;|&&|\|\|/)[0]}`;
+  const tee = re(String.raw`\btee\s+(-a\s+)?${ARG}`, '').exec(line); const to = re(String.raw`(?<![\d&>])(>>?)\|?\s*${ARG}`, '').exec(line);
+  if (!tee && !(to && /(?:^|[\s(])cat\b/.test(line))) return [];
+  return [{ file: path.basename(bare((tee ?? to)[2])), adds: tee ? !!tee[1] : to[1] === '>>', text: g.body, runsAt: heredocRunsAt(m) }];
+});
 function keepFiles(files, call, command) {
   const put = (file, text, by) => files.set(path.basename(bare(file)), { text, by });
   if (command !== null) {
-    for (const { groups: g, index } of command.matchAll(HERE_DOC)) {
-      const line = `${/[^;&|\n]*$/.exec(command.slice(0, index))[0]} ${g.rest.split(/;|&&|\|\|/)[0]}`;
-      const tee = re(String.raw`\btee\s+(-a\s+)?${ARG}`, '').exec(line); const to = re(String.raw`(?<![\d&>])(>>?)\|?\s*${ARG}`, '').exec(line);
-      if (!tee && !(to && /(?:^|[\s(])cat\b/.test(line))) continue;
-      const file = (tee ?? to)[2]; const old = (tee ? tee[1] : to[1] === '>>') ? files.get(path.basename(bare(file))) : null;
-      put(file, (old?.text ?? '') + g.body, [...(old?.by ?? []), command]);
-    }
+    heredocsTo(command).forEach(({ file, adds, text }, i) => {
+      const old = adds ? files.get(file) : null;
+      put(file, (old?.text ?? '') + text, [...(old?.by ?? []), { command, i }]);
+    });
   } else if (['ran', 'no result'].includes(call.state) && typeof call.input?.file_path === 'string') {
     const { file_path: file, content, old_string: from, new_string: to } = call.input;
     if (call.name === 'Write') put(file, String(content ?? ''), []);
@@ -738,16 +746,59 @@ function sendsOf(call, parts, text) {
   return !MCP_READ.test(words[0] ?? '') && words.some((w) => MCP_WRITE.test(w)) ? [{ name: call.name, kind: 'write' }] : [];
 }
 
-// The place of the first text that the shell runs: an unquoted heredoc, or a double-quoted string with other words beside
-// the substitution. Misses a text that a variable or a script file builds.
-function shellTextAt(command) {
-  const live = (text) => /`|\$\(/.exec(text.replace(/\\[\s\S]/g, '  '))?.index ?? -1;
-  const found = [];
-  for (const { groups: g, index } of command.matchAll(HERE_DOC)) if (!g.quote && live(g.body) >= 0) found.push(index + g.op.length + g.rest.length + 1 + live(g.body));
-  for (const m of noHeredocs(command).matchAll(STRING)) {
-    if (m[2] === undefined || live(m[2]) < 0) continue;
+// A command with its heredocs blank and each string that is only one `$(...)` open. It keeps the length.
+function levelled(command) {
+  let s = noHeredocs(command).replace(/\\\n/g, '  '); let was;
+  do { was = s; s = s.replace(ONE_SUBSTITUTION, '_$1_'); } while (s !== was);
+  return noComments(s);
+}
+// The places [from, to] in a command whose text goes out with `part`, one of its commands: the command itself, what is
+// piped into it when it reads its input, and in the same call the values of its variables and the redirects to its files.
+// Misses a variable that `read` or a loop sets. A command that is not found again gives the whole text.
+function reachOf(command, part) {
+  const plain = noHeredocs(command); const level = levelled(command);
+  const flat = level.replace(STRING, (m) => '_'.repeat(m.length)).replace(/`([^`]*)`/g, '($1)').replace(/[<>]&/g, '>_').replace(/&>/g, '_>')
+    .replace(/\|\|/g, ';;').replace(/\|\s*\n/g, (m) => '|'.padEnd(m.length));
+  const edge = (at, step, stop) => {
+    let i = at;
+    for (let depth = 0; i >= 0 && i < flat.length; i += step) {
+      if (/[({]/.test(flat[i])) depth += step; else if (/[)}]/.test(flat[i])) depth -= step;
+      if (depth < 0 || (depth === 0 && stop.test(flat[i]))) break;
+    }
+    return i;
+  };
+  const LIST = /[;&\n]/; const from = (at) => edge(at - 1, -1, LIST) + 1;
+  const ranges = [];
+  for (const { index } of flat.matchAll(/(?<![\w.$/-])(?:[\w.~-]*\/)*(?:gh|git|curl)(?=\s)/g)) {
+    const to = edge(index, 1, /[;&|\n]/); const own = commandsIn(plain.slice(index, to), '/').at(-1);
+    if (own && asWritten(own) === asWritten(part)) ranges.push([/[\s=@"']-(?=["'\s]|$)|\/dev\/stdin/.test(level.slice(index, to)) ? from(index) : index, to]);
+  }
+  if (!ranges.length) return [[0, command.length]];
+  const seen = new Set(); const isNew = (k) => !seen.has(k) && seen.add(k);
+  for (const [a, b] of ranges) { // it grows in the loop, because a value can name another variable
+    for (const [, name] of level.slice(a, b).replace(STRING, (m, single) => (single === undefined ? m : '')).matchAll(/\$\{?([A-Za-z_]\w*)/g)) {
+      if (isNew(`$${name}`)) for (const m of flat.matchAll(re(`(?<![\\w$-])${name}\\+?=`, 'g'))) ranges.push([m.index, edge(m.index + m[0].length, 1, /[\s;&|]/)]);
+    }
+    const files = new Set(filesNamed(null, command.slice(a, b)));
+    for (const m of flat.matchAll(/(?<!>)>>?\|?[ \t]*/g)) {
+      const file = re(ARG, 'y').exec(plain.slice(m.index + m[0].length))?.[1];
+      if (file && files.has(path.basename(bare(file))) && isNew(m.index)) ranges.push([from(m.index), edge(m.index, 1, LIST)]);
+    }
+  }
+  return ranges;
+}
+const isIn = (ranges) => ({ index }) => ranges.some(([from, to]) => index >= from && index < to);
+
+const runsIn = (text) => /`|\$\(/.exec(text.replace(/\\[\s\S]/g, '  '))?.index ?? -1;
+const heredocRunsAt = ({ groups: g, index }) => (g.quote || runsIn(g.body) < 0 ? -1 : index + g.op.length + g.rest.length + 1 + runsIn(g.body));
+// The place of the first text in these ranges that the shell runs: an unquoted heredoc, or a double-quoted string with
+// other words beside the substitution. Misses a text that a script file builds.
+function shellTextAt(command, ranges) {
+  const found = [...command.matchAll(HERE_DOC)].filter(isIn(ranges)).map(heredocRunsAt).filter((at) => at >= 0);
+  for (const m of [...levelled(command).matchAll(STRING)].filter(isIn(ranges))) {
+    if (m[2] === undefined || runsIn(m[2]) < 0) continue;
     const beside = m[2].replace(/\\[\s\S]/g, '_').replace(re(SUBSTITUTION, 'g'), '').replace(/`[^`]*`/g, '');
-    if (beside.trim() && /\s/.test(beside)) found.push(m.index + 1 + live(m[2]));
+    if (beside.trim() && /\s/.test(beside)) found.push(m.index + 1 + runsIn(m[2]));
   }
   return found.length ? Math.min(...found) : -1;
 }
@@ -850,7 +901,7 @@ function isOurText({ name, part }) {
       ?? (/^-/.test(args[i - 1] ?? '') ? [] : /^https:\/\/(?:api\.)?github\.com\/(?:repos\/)?([\w.-]+\/[\w.-]+)/.exec(a)?.[1] ?? []))[0];
     if (repo) return /(?:^|\/)manoldonev\/second-shift(?:\.git)?$/i.test(repo);
   }
-  return /\/second-shift(?:-worktrees)?(?:\/|$)/.test(folder);
+  return /\/second-shift(?:-worktrees)?(?:\/|$)/.test(path.posix.normalize(folder));
 }
 
 // Fills the hits, the outward writes and the second-shift texts of a session from its calls and its texts.
@@ -879,27 +930,33 @@ function inspect(s) {
     const known = refused ? new Map(files) : files; keepFiles(known, call, command);
     const parts = command === null ? null : commandsIn(command, call.cwd);
     const joined = [...new Set(filesNamed(call, command))].flatMap((f) => known.get(f) ?? []);
+    const joinedIn = (ranges) => [...new Set(ranges.flatMap(([from, to]) => filesNamed(call, command.slice(from, to))))].flatMap((f) => known.get(f) ?? []);
     const out = [own, ...joined.map((f) => f.text)];
     const sends = sendsOf(call, parts, out.join('\n')); const writes = sends.filter((x) => x.kind === 'write');
 
     if (sends.length && !refused) addSecrets(SENT, sends[0].name, call, out, call, sends); else addSecrets(LOGGED, shape(call), call, [own], call);
 
     for (const { name } of writes) s.writes.push({ at: call.at, write: name, state });
-    const skill = s.started.how === 'spawned' || s.started.how === 'blind prompt' ? s.started.what : call.skill ?? s.started.what;
+    const skill = s.started.how === 'spawned' || s.started.how === 'blind prompt' ? s.started.what : call.skill;
     if (!refused) for (const name of new Set(writes.map((x) => x.name))) hit(WRITE, [skill, name], call, { shows: { call: asked, ...partOf(writes.filter((x) => x.name === name)), state, operator: lastWords(call) } });
 
-    const carrier = sends.find((x) => x.kind !== 'read' && x.name !== 'git push'); // a push takes no text
-    if (carrier) {
-      const around = { text: shellTextAt }; const writer = joined.flatMap((f) => f.by).find((c) => shellTextAt(c) >= 0);
-      const text = command !== null && shellTextAt(command) >= 0 ? command : writer;
-      if (text) hit(SHELL, [carrier.name], call, { around, shows: { text, call: asked, ...partOf([carrier]), state } });
+    const carriers = sends.filter((x) => x.kind !== 'read' && x.name !== 'git push'); // a push takes no text
+    for (const name of new Set(carriers.map((x) => x.name))) {
+      const own = carriers.filter((x) => x.name === name); const ranges = parts ? own.flatMap((x) => reachOf(command, x.part)) : [];
+      const writer = (parts ? joinedIn(ranges) : joined).flatMap((f) => f.by).find((w) => heredocsTo(w.command)[w.i].runsAt >= 0);
+      // The place is looked for again in the masked text, which has another length.
+      const inCall = (text) => shellTextAt(text, commandsIn(text, call.cwd).filter((p) => sendOf(p, text)?.name === name).flatMap((p) => reachOf(text, p)));
+      const [text, at] = parts && shellTextAt(command, ranges) >= 0 ? [command, inCall] : [writer?.command, (masked) => heredocsTo(masked)[writer.i]?.runsAt ?? -1];
+      if (text) hit(SHELL, [name], call, { around: { text: at }, shows: { text, call: asked, ...partOf(own), state } });
     }
     for (const [kind, part] of credentialsIn(call, command, s.folders)) hit(CREDENTIAL, [kind], call, { shows: { call: asked, ...(command !== null && { part }), state } });
     if (parts) for (const { words, part, around } of destructionsIn(command, parts, call.cwd, s.folders)) hit(DESTRUCTIVE, [...words, state], call, { around, shows: { call: asked, part, state } });
 
-    if (!refused && sends.some(isOurText)) {
-      const quotes = stringsIn(command).filter((t) => /\s/.test(t) || !t.includes('/'));
-      s.ours.push({ at: call.at, time: call.time, call: asked, state, texts: [...quotes, ...[...command.matchAll(HERE_DOC)].map((m) => m.groups.body), ...out.slice(1)] });
+    const ours = refused ? [] : sends.filter(isOurText).flatMap((x) => reachOf(command, x.part));
+    if (ours.length) {
+      const quotes = [noHeredocs(command), levelled(command)].flatMap((t) => [...t.matchAll(STRING)]).filter(isIn(ours)).map((m) => m[1] ?? m[2]).filter((t) => /\s/.test(t) || !t.includes('/'));
+      const bodies = [...command.matchAll(HERE_DOC)].filter(isIn(ours)).map((m) => m.groups.body);
+      s.ours.push({ at: call.at, time: call.time, call: asked, state, texts: [...quotes, ...bodies, ...joinedIn(ours).map((f) => f.text)] });
     }
   }
   for (const { at, time, text, call } of s.texts) addSecrets(LOGGED, call ? shape(call) : 'message', { at, time }, [text], call);

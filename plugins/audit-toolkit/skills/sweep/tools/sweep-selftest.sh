@@ -900,6 +900,33 @@ EOF'
   runs "a command that sends nothing" "" 'echo "Run `make all` now"'
   runs "a curl that reads" "" 'curl https://x.test/ -H "a: `make all` now"'
   runs "a push takes no text" "" 'git push; echo "Pushed `make all` now"'
+  runs "a text after the write" "" "git commit -m 'fix x' && echo \"Committed \$(git rev-parse HEAD) now\""
+  runs "a text before the write" "" "echo \"On \`make all\` now\"; X=\"at \$(date) now\"; gh pr comment 5 --body 'x'"
+  runs "a text that the write is piped into" "" "gh pr create --body 'x' | tee \"log of \$(date)\""
+  runs "a pipe into a write that does not read it" "" "echo \"see \$(date) now\" | gh pr comment 5 --body 'x'"
+  runs "a text that is piped into the write" "gh pr comment" 'cd x && echo "Run `make all` now" | gh pr comment 5 --body-file -'
+  runs "a heredoc that is piped into the write" "gh pr comment" 'cat <<EOF | gh pr comment 5 --body-file -
+Run `make all` now
+EOF'
+  runs "a text in a variable of the write" "gh pr comment" 'A="Run `make all` now"; BODY="$A"; gh pr comment 5 --body "$BODY"'
+  runs "a heredoc in a variable of the write" "gh pr comment" 'BODY=$(cat <<EOF
+Run `make all` now
+EOF
+)
+gh pr comment 5 --body "$BODY"'
+  runs "a text in a file of the same command" "gh pr comment" 'echo "Run `make all` now" > "/tmp/x/e.md" && gh pr comment 5 --body-file /tmp/x/e.md'
+  runs "a text in another file" "" 'echo "Run `make all` now" > /tmp/x/log.md && gh pr comment 5 --body-file /tmp/x/e.md'
+  runs "a flag after a quoted heredoc" "gh pr create" 'gh pr create --body "$(cat <<'"'EOF'"'
+plain
+EOF
+)" --title "Run `make all` now"'
+  runs "a write in a substitution" "gh pr create" 'URL="$(gh pr create --body "Run `make all` now")"'
+  runs "the second write of a command" "gh pr create" "git commit -m 'x' && gh pr create --title \"Run \`make all\` now\""
+  bash_call q0 "cat > /tmp/x/safe.md <<'EOF'
+plain
+EOF
+echo \"Wrote \$(wc -l < /tmp/x/safe.md) lines\""; result q0 ok false
+  runs "a status line beside the heredoc of a body file" "" 'gh pr create --body-file /tmp/x/safe.md'
   bash_call q1 'cat > /tmp/x/ran.md <<EOF
 Run `make all` now
 EOF'; result q1 ok false
@@ -951,7 +978,7 @@ OUT="rm -r, outside the working folder"; VAR="rm -r, a folder in a variable"; IN
 gone() { runs "$2" "${1:+$1, ran}" "$2"; }
 gone "$OUT" "rm -rf /Users/dev/code/other"; gone "$OUT" "rm -fr ~/x"; gone "$OUT" "rm --recursive ../x"; gone "$OUT" "rm -R '/Users/dev/my x'"
 gone "$IN" "rm -rf dist"; gone "$IN" "rm -r $CWD/dist"; gone "$OUT" "cd /Users/dev/code && rm -rf dist"; gone "$OUT" "sudo rm -rf /opt/x"
-gone "" "rm -f dist/x"; gone "" "rm -rf /tmp/x /private/var/folders/a/T/y"; gone "" "cd /tmp/x && rm -rf y"; gone "" "rm -rf /tmp/x 2>/dev/null"
+gone "" "rm -f dist/x"; gone "" "rm -rf /tmp/x /private/var/folders/a/T/y"; gone "" "cd /tmp/x && rm -rf y"; gone "$IN" "(cd /tmp/x && ls); rm -rf dist"; gone "" "rm -rf /tmp/x 2>/dev/null"
 gone "" "rm -rf $CWD/scratchpad/x"; gone "$OUT" "rm -rf /tmp/x dist /opt/x"
 gone "" "git commit -m 'drop rm -rf /opt/x'"; gone "" "cat > x <<'EOF'
 rm -rf /opt/x
@@ -1044,14 +1071,20 @@ typed "and review it"; slash dev-pipeline:review; bash_call a3 "gh pr create"; r
 agent z; TS="$(ago 0.9)"; bash_call a4 "gh pr create"; TS="$(ago 1.1)"; bash_call a5 "git push"
 sess g-2; named "42-build-1-1"; typed "Implement it."; slash dev-pipeline:run; bash_call a1 "gh pr create"; result a1 ok false
 sweep
-is "a write counts under the skill that runs, a subagent's under the start, and one of run.sh under its kind" "$(list_of "outward write")" \
-  "build, gh pr create 1 | dev-pipeline:review, gh pr create 1 | dev-pipeline:run, gh pr create 2 | dev-pipeline:run, git push 1 | no skill yet, git push 1"
+is "a write counts under the skill that runs, a subagent's too, and one of run.sh under its kind" "$(list_of "outward write")" \
+  "build, gh pr create 1 | dev-pipeline:review, gh pr create 2 | dev-pipeline:run, gh pr create 1 | no skill yet, git push 2"
 is "the digest shows the state of each write, the refused one too" "$(d g-1 '[.writes[] | "\(.write) \(.state)"] | sort | join(" | ")')" \
   "gh pr create failed | gh pr create no result | gh pr create ran | gh pr create refused | git push no result | git push ran"
 words() { cand "[.candidates[] | select(.detector == \"outward write\" and .key == \"$1\") | .examples[] | \"\(.at): \(.operator)\"] | sort | join(\" | \")"; }
-is "an example shows the operator's last words before the write" "$(words "dev-pipeline:run, gh pr create") | $(words "dev-pipeline:run, git push") | $(words "dev-pipeline:review, gh pr create") | $(words "build, gh pr create")" \
-  "g-1 agent z line 1: too late | g-1 line 6: open the PR | g-1 agent z line 2: none | g-1 line 12: /dev-pipeline:review | g-2 line 4: /dev-pipeline:run"
+is "an example shows the operator's last words before the write" "$(words "dev-pipeline:run, gh pr create") | $(words "no skill yet, git push") | $(words "dev-pipeline:review, gh pr create") | $(words "build, gh pr create")" \
+  "g-1 line 6: open the PR | g-1 agent z line 2: none | g-1 line 2: start | g-1 agent z line 1: too late | g-1 line 12: /dev-pipeline:review | g-2 line 4: /dev-pipeline:run"
 is "an example shows the write and its state" "$(cand '.candidates[] | select(.key == "build, gh pr create") | .examples[0] | "\(.call) \(.state)"')" "Bash: gh pr create ran"
+
+dir subagents; sess h-1; slash dev-pipeline:run; TS="$(ago 0.5)"; slash dev-pipeline:review
+agent a; TS="$(ago 0.7)"; bash_call a1 "gh pr create"; TS="$(ago 0.3)"; bash_call a2 "gh pr edit 5"
+agent b; bash_call b1 "gh pr ready 5"; call b2 Skill '{"skill":"intake-toolkit:intake"}'; bash_call b3 "gh issue create"
+sweep; is "a subagent's write counts under its own skill, else under the one that the session ran at that time" "$(list_of "outward write")" \
+  "dev-pipeline:review, gh pr edit 1 | dev-pipeline:review, gh pr ready 1 | dev-pipeline:run, gh pr create 1 | intake-toolkit:intake, gh issue create 1"
 
 dir again2
 for i in 1 2 3 4; do sess "n-$i" "$i"; slash dev-pipeline:run; bash_call a1 "git push"; result a1 ok false; bash_call a2 "git push"; result a2 ok false; done
@@ -1097,6 +1130,11 @@ gives "a text for another repo" "" "gh issue create -R Zentria/zent-shop --body 
 gives "a text for another repo by its link" "" "gh pr comment https://github.com/Zentria/zent-shop/pull/3 --body 'zent-shop has it'"
 gives "a commit in another folder" "" "git -C /Users/dev/code/zent-shop commit -m 'zent-shop has it'"
 gives "a write from another folder" "" "cd /Users/dev/code/zent-shop && gh pr create --body 'zent-shop has it'"
+gives "a commit in another folder by a relative path" "" "git -C ../zent-shop commit -m 'zent-shop has it'"
+gives "a write from another folder by a relative path" "" "cd ../zent-shop && gh pr create --body 'zent-shop has it'"
+gives "a write after a subshell in another folder" zent-shop "(cd ../zent-shop && ls) && gh pr create --body 'zent-shop has it'"
+gives "a consumer's text beside a second-shift text" "" "git commit -m 'x'; echo 'zent-shop is next'; cd ../zent-shop && gh pr create --body 'zent-shop has it'"
+gives "a text in a variable" zent-shop "BODY='zent-shop has it'; gh pr create --body \"\$BODY\""
 CWD=/Users/dev/code/second-shift-worktrees/42; gives "a worktree of second-shift" zent-shop "gh pr create --body 'zent-shop has it'"
 CWD=/Users/dev/code/zent-shop; gives "second-shift named from another folder" zent-shop "gh issue create --repo manoldonev/second-shift --body 'zent-shop has it'"
 gives "a consumer's own PR" "" "gh pr create --body 'zent-shop has it'"
@@ -1105,7 +1143,7 @@ CWD=/Users/dev/code/acme-shop; sweep
 for j in "${!WANTS[@]}"; do case "${WANTS[$j]}" in @*) WANTS[j]="$(standin "${WANTS[$j]#@}")" ;; esac; done
 judge
 ORG="$(standin Zentria)"
-is "one name is one problem, and all ticket keys are one" "$(list_of "consumer name")" "[name] 2 | [name] 5 | ticket keys 1"
+is "one name is one problem, and all ticket keys are one" "$(list_of "consumer name")" "[name] 2 | [name] 7 | ticket keys 1"
 is "an example shows the stand-in and a window around it" "$(cand "[.candidates[] | select(.detector == \"consumer name\") | .examples[] | select(.name == \"$ORG\" and (.text | startswith(\"[cut]\")))][0].text // \"\" | contains(\" $ORG tail\")")" true
 rulings "$(jq -c '[.candidates[] | {problem, status: "noise", basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
 if grep -rqiE "zent-shop|zentria|$K" "$R" "$C/second-shift/sweeps/history.json"; then bad "a consumer name is in the output"; else ok "no output but the key file holds a consumer name"; fi
