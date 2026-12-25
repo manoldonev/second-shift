@@ -731,7 +731,8 @@ function settle(folder, sweep, rulings, history, standIns) {
   const named = new Set();
   for (const { problem, status, basis, cause, issue } of rulings) {
     named.add(problem); const k = known[problem];
-    const stillFixed = k.status === 'fixed' && (k.ruledIn === folder || found.get(problem)?.mark !== 'back');
+    const sameIssue = !k.issueNamed || issue === k.issue; // else the date can be that of the issue it no longer names
+    const stillFixed = k.status === 'fixed' && sameIssue && (k.ruledIn === folder || found.get(problem)?.mark !== 'back');
     if (status !== 'fixed') delete k.fixedAt; else if (!stillFixed) k.fixedAt = now;
     if (issue === null) delete k.issue; else if (issue !== undefined) k.issue = issue;
     Object.assign(k, { status, basis, issueNamed: issue != null, cause: mask(cause.trim()), ruledIn: folder, ruledAt: now });
