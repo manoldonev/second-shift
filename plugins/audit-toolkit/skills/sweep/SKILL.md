@@ -21,7 +21,7 @@ You are `/audit-toolkit:sweep`. A script does the reading, the masking, the dete
    - `status`: `open` is a real problem. `expected` works as designed. `noise` means that the detector was wrong. Set `ticketed` or `fixed` only when the user says so.
    - `basis`: `measured` when the examples or a digest show the cause, `inferred` when you conclude it.
    - `cause`: the most likely cause in the skill, the prompt or the setup, in one or two sentences. Use the stand-ins, and no path.
-   - `issue`: the number of an issue of `manoldonev/second-shift`. `ticketed` needs it. Give it with `fixed` too when the user names one, because its closing date is then the date of the fix.
+   - `issue`: the number of an issue of `manoldonev/second-shift`. `ticketed` needs it. Give it with `fixed` too when the user names one, because its closing date is then the date of the fix. When you leave `issue` out, the problem keeps the issue that it has. Write `null` only when the user says that the issue is wrong: it removes the issue.
 
 3. **Write the report** with the folder that holds `candidates.json`:
 

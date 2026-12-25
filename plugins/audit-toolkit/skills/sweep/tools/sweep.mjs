@@ -675,9 +675,10 @@ function issueOf(number) {
   return issues.get(number);
 }
 
-// A closed issue sets the date of the fix. Returns whether a hit is later than the fix.
+// A closed issue sets the date of the fix, but not when the last ruling only kept it: that issue can be the fix that did
+// not hold. Returns whether a hit is later than the fix.
 function cameBack(known, found) {
-  if (known.issue && ['ticketed', 'fixed'].includes(known.status)) {
+  if (known.issueNamed && ['ticketed', 'fixed'].includes(known.status)) {
     const { doneAt } = issueOf(known.issue);
     if (doneAt) { known.status = 'fixed'; known.fixedAt = doneAt; }
   }
@@ -732,8 +733,8 @@ function settle(folder, sweep, rulings, history, standIns) {
     named.add(problem); const k = known[problem];
     const stillFixed = k.status === 'fixed' && (k.ruledIn === folder || found.get(problem)?.mark !== 'back');
     if (status !== 'fixed') delete k.fixedAt; else if (!stillFixed) k.fixedAt = now;
-    if (issue == null) delete k.issue; else k.issue = issue;
-    Object.assign(k, { status, basis, cause: mask(cause.trim()), ruledIn: folder, ruledAt: now });
+    if (issue === null) delete k.issue; else if (issue !== undefined) k.issue = issue;
+    Object.assign(k, { status, basis, issueNamed: issue != null, cause: mask(cause.trim()), ruledIn: folder, ruledAt: now });
   }
 
   const rows = []; const quiet = { expected: 0, noise: 0, fixed: 0 };

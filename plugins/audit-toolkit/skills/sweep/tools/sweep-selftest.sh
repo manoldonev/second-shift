@@ -816,6 +816,15 @@ issue 11 CLOSED COMPLETED "$(ago 2)"; sweep
 is "the closing date of the issue is the date of the fix" "$(cand '[.candidates[] | "\(.problem) \(.mark)"] | join(" | ")')" "${P[0]} back"
 issue 15 CLOSED COMPLETED "$(ago 2)"; rulings "[$(ruling "${P[0]}" open),$(ruling "${P[3]}" fixed 15)]"; report
 is "a problem that is ruled fixed takes the closing date of its issue, so a later hit is back" "$(col "${P[3]}" 3) $(col "${P[3]}" 4) $(hist ".problems[\"${P[3]}\"].fixedAt")" "back fixed $(jq -r .closedAt "$T/gh/15")"
+linked() { echo "$(col "$1" 3) $(col "$1" 4) $(col "$1" 10 | tr -d '#')"; }
+is "a problem that came back keeps its issue when the new ruling names none" "$(linked "${P[0]}")" "back open 11 closed"
+sweep; rulings "[$(ruling "${P[3]}" noise)]"; report
+is "a later sweep still shows the issue" "$(linked "${P[0]}") / $(linked "${P[3]}")" "seen before open 11 closed / back noise 15 closed"
+rulings "[$(ruling "${P[0]}" fixed),$(ruling "${P[3]}" noise)]"; report
+is "a fixed ruling that names no issue keeps the issue" "$(linked "${P[0]}")" "seen before fixed 11 closed"
+sweep; is "the closing date of a kept issue is not the date of a new fix" "$(cand '.candidates | length')" 0
+rulings "[$(ruling "${P[0]}" open | jq -c '.issue = null')]"; report
+is "a ruling with a null issue removes the issue" "$(linked "${P[0]}")" "seen before open none"
 wait "$HANGS"; read -r HUNG TOOK STATE < "$T/hung"
 if [ "$HUNG" = 0 ] && [ "$TOOK" -lt 40 ] && [ "${STATE#?}" = "99 state not read" ]; then ok "a tracker that hangs does not stop the report"; else bad "a tracker that hangs: exit $HUNG after ${TOOK}s, '$STATE'"; fi
 
