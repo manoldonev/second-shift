@@ -1,20 +1,28 @@
 #!/usr/bin/env node
 // sweep.mjs — reads the session transcripts of one Claude directory, and writes one masked digest for each
-// session that ran second-shift, and one report.
+// session that ran second-shift, the problems that need a ruling, and one report.
 //
-// Usage: node sweep.mjs [days]      the period, 7 days by default
+// Usage: node sweep.mjs [days]                   sweeps the period, 7 days by default
+//        node sweep.mjs report <sweep folder>    checks rulings.json in the newest sweep folder and writes the report
 //
-// Reads  ${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<project>/<session>.jsonl and <session>/subagents/**/agent-*.jsonl.
+// Reads  ${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<project>/<session>.jsonl and <session>/subagents/**/agent-*.jsonl,
+// and the state of issues of second-shift through `gh issue view`.
 // Writes ${CLAUDE_CONFIG_DIR:-~/.claude}/second-shift/sweeps/ and nothing else:
 //   key.json                          stand-in -> real name, the only file with a real name in it
-//   <time>/report.md
+//   history.json                      every problem seen, with its ruling and the pointers of its hits
+//   <time>/candidates.json
+//   <time>/rulings.json               written by the session, only read here
+//   <time>/report.md                  by the first form only when no problem needs a ruling
 //   <time>/digests/<session>.json
 //
-// Exit 0 = report written, also when no session matched. 1 = a file that the sweep needs could not be read or written.
-// 2 = usage. 3 = no transcript directory. On 2 and 3 nothing is written.
+// Exit 0 = success, also when no session matched. 1 = a needed file could not be read, parsed or written. 2 = a wrong
+// argument, or a folder that is not the newest sweep. 3 = no transcript directory. 4 = a ruling is missing or not valid.
+// On 2, 3 and 4 no report and no history is written.
 //
 // Claude Code calls the line format internal (code.claude.com/docs/en/sessions), so a field that is missing reads
 // `unknown` and a line that does not parse is counted.
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,8 +61,8 @@ const STAND_IN = /^(?:repo|org|ticket)-\d+$/;
 const NOT_KEYS = /^(?:AC|ADR|CVE|ISO|OR|RFC|SHA|UTF)-/;
 // Parts of the names that run.sh gives its sessions and folders, such as second-shift-42 and pass1-1.
 const LANE_PARTS = /^(?:BUILD|REVIEW|PLAIN|PASS1?|SHIFT)-/;
-// Names that say nothing about the consumer.
-const PUBLIC = new Set([...PLUGINS, '.claude', '.github']);
+// Names that say nothing about the consumer, and everyday words that make a digest hard to read when they are masked.
+const PUBLIC = new Set([...PLUGINS, '.claude', '.github', 'use', 'read', 'src', 'plugins', 'skills', 'text', 'set', 'node_modules']);
 const HOST_LABEL = /^(?:www|api|raw|gist|codeload|github|gitlab|bitbucket|githubusercontent|io|com|org|net|co)$/i;
 const NOT_OWNERS = /^(?:about|features|login|marketplace|notifications|repos|search|settings|topics)$/i;
 const GITHUB_PAGES = /^(?:codespaces|collections|contact|copilot|customer-stories|dashboard|enterprise|events|explore|issues|join|logout|new|pricing|pulls|readme|security|signup|stars|team|trending)$/i;
@@ -113,6 +121,11 @@ function registerPair(owner, repo) {
   if (isOwn(owner, repo)) return;
   register(owner, 'org'); register(repo, 'repo');
 }
+// The last part is the repo, and each part before it is an organization or a group.
+function registerPath(parts) {
+  registerPair(parts[0], parts.at(-1));
+  for (const group of parts.slice(1, -1)) register(group, 'org');
+}
 // In a link, `/-/` or one of these words ends the path of the repo. A repo or an owner can also have such a name.
 const ROUTE = /^(?:pull|issues|tree|blob|commit|actions|releases)$/i;
 const ENCODED_SLASH = /%2F/i;
@@ -160,11 +173,9 @@ function collectNames(text, keys) {
     for (const label of (left + right).split('.')) if (!HOST_LABEL.test(label)) register(label, 'org');
     registerLink(host, path);
   }
-  for (const [, p] of text.matchAll(/git@[\w.-]+:(?:\d+\/)?([\w.-]+(?:\/[\w.-]+)+)/g)) {
-    const parts = p.split('/'); registerPair(parts[0], parts.at(-1));
-    for (const group of parts.slice(1, -1)) register(group, 'org');
-  }
-  for (const [, a, b] of text.matchAll(/(?:repos\/|--repo[ =]|\s-R |"nameWithOwner":\s*")([\w.-]+)\/([\w.-]+)/g)) registerPair(a, b);
+  for (const [, p] of text.matchAll(/git@[\w.-]+:(?:\d+\/)?([\w.-]+(?:\/[\w.-]+)+)/g)) registerPath(p.split('/'));
+  for (const [, a, b] of text.matchAll(/(?:repos\/|"nameWithOwner":\s*")([\w.-]+)\/([\w.-]+)/g)) registerPair(a, b);
+  for (const [, p] of text.matchAll(/(?:--repo[ =]|\s-R )([\w.-]+(?:\/[\w.-]+)+)/g)) registerPath(p.split('/'));
   for (const [, org] of text.matchAll(ATLASSIAN_RE)) register(org, 'org');
   for (const [, key] of text.matchAll(re(`(?:/browse/|/issues?/|selectedIssue=)(${ANY_KEY_RE})\\b`, 'g'))) if (!STAND_IN.test(key)) keys.add(key.toUpperCase());
   for (const [, skill, args] of text.matchAll(GIVEN_INLINE)) for (const k of keysGiven(skill, args)) keys.add(k);
@@ -221,12 +232,15 @@ class StandIns {
     }
     return this.byName.get(k);
   }
+  get ticketKeys() { return Object.entries(this.byStandIn).filter(([s, name]) => s.startsWith('ticket-') && !name.startsWith('#')).map(([, name]) => name); }
   ticket(n) { return this.get(/^\d+$/.test(n) ? `#${n}` : n, 'ticket'); }
-  save() {
-    const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.byStandIn, null, 2) + '\n', { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
-  }
+  save() { replaceFile(this.file, JSON.stringify(this.byStandIn, null, 2) + '\n'); }
+}
+// A sweep that stops halfway leaves the old file whole.
+function replaceFile(file, text) {
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, text, { mode: 0o600 });
+  fs.renameSync(tmp, file);
 }
 
 const quote = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -266,7 +280,8 @@ function masker(standIns, hay, known, branches) {
       if (commonRe) s = s.replace(commonRe, (m, a, n, b, c, d) => named(m, a ?? b ?? c ?? d, n));
       return maskKeys(s, dashedKeyRe);
     };
-    let s = text.replace(/[\uE000\uE001]/g, '').replace(/manoldonev\/second-shift(?![\w-])/gi, (m) => hold(m));
+    let s = text.replace(/[\uE000\uE001]/g, '').replace(/manoldonev\/second-shift(?![\w-])/gi, (m) => hold(m))
+      .replace(/^[ \t]*PASS(?=:)/gm, (m) => hold(m)); // a test result, not a password
     for (const [what, pattern] of SECRETS) s = s.replace(pattern, (m, keep) => keep + hold(`[masked ${what}]`));
     s = s.replace(TRANSCRIPT_FOLDER, () => hold('[folder]')).replace(/\/(?:Users|home)\/[^/\s"'`:]+/g, '~');
     if (branchRe) s = s.replace(branchRe, (b) => maskNames(maskKeys(b)).replace(/(^|[/_-])(\d+)(?=$|[/_-])/g, (m, sep, n) => sep + ticket(n)));
@@ -299,6 +314,8 @@ const textOf = (content) => (typeof content === 'string' ? content
   : Array.isArray(content) ? content.filter((b) => b?.type === 'text' && !isNoise(b.text ?? '')).map((b) => b.text).join('\n') : '');
 // What Claude Code adds in the operator's place: command output, reminders, notices of finished tasks.
 const isNoise = (t) => /^\s*<(?:local-command-|bash-std|task-notification|system-reminder|teammate-message|ide_)/.test(t);
+// How a queued message of a subagent or of another session starts. Its line has no field that says who sent it.
+const FROM_OTHERS = /^\s*(?:<agent-message|<cross-session-message|\[Cross-session)/;
 const COMMAND = /^\s*<command-(?:message|name|args)>/;
 function commandOf(t) {
   if (!COMMAND.test(t)) return null;
@@ -309,34 +326,71 @@ function commandOf(t) {
 
 const SUBCOMMANDS = /^(?:aws|brew|bun|cargo|claude|docker|dotnet|gcloud|gh|git|go|gradle|gradlew|helm|kubectl|make|mvn|mvnw|npm|npx|pip3?|pnpm|poetry|systemctl|terraform|uv|yarn)$/;
 const TAKES_VALUE = /^(?:-C|-c|-R|-f|-n|--repo|--cwd|--prefix|--git-dir|--work-tree|--context|--namespace)$/;
-function shapeOf(tool, input) {
-  if (tool !== 'Bash' || typeof input?.command !== 'string') return { shape: tool, compound: false };
-  const cmd = input.command.replace(/^(?:\s*#[^\n]*\n)+/, '').trim();
-  const words = []; let word = null; let q = ''; let compound = false; let i = 0;
+const HERE_DOC = /<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/y;
+// The parts of a command, each a list of words, split outside quotes and here-documents. An unquoted `$(` starts a part
+// of its own, and what follows its `)` belongs to the outer part again.
+function partsOf(cmd) {
+  const parts = []; const outer = []; let docs = [];
+  let words; let word = null; let q = ''; let hidden = false;
+  const add = (s) => { word = (word ?? '') + s; };
   const push = () => { if (word !== null) words.push(word); word = null; };
-  for (; i < cmd.length; i++) {
+  const begin = () => { words = []; if (!hidden) parts.push(words); };
+  const enter = (hide) => { outer.push([words, word ?? '', q, hidden]); word = null; q = ''; hidden ||= hide; begin(); };
+  begin();
+  for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
-    if (q !== "'" && (c === '`' || (c === '$' && cmd[i + 1] === '('))) compound = true;
-    if (q) {
-      if (c === q) q = ''; else if (c === '\\' && q === '"') word += cmd[++i] ?? ''; else word += c;
-    } else if (c === '"' || c === "'") { q = c; word ??= ''; }
-    else if (c === '\\') { i++; if (cmd[i] !== '\n') word = (word ?? '') + (cmd[i] ?? ''); }
-    else if (c === '&' && (cmd[i - 1] === '>' || cmd[i + 1] === '>')) word = (word ?? '') + c;
-    else if (';|&\n'.includes(c)) { if (/[^\s;&|]/.test(cmd.slice(i))) compound = true; break; }
-    else if (/\s/.test(c)) push(); else word = (word ?? '') + c;
+    if (c === '\\' && q !== "'") { i++; if (cmd[i] !== '\n') add(cmd[i] ?? ''); }
+    else if (q !== "'" && q !== '`' && cmd.startsWith('$((', i)) { const end = cmd.indexOf('))', i); add('$(())'); i = end < 0 ? cmd.length : end + 1; }
+    else if (q !== "'" && q !== '`' && cmd.startsWith('$(', i)) { i++; enter(q === '"'); }
+    else if (q) { if (c === q) q = ''; else add(c); }
+    else if (c === '"' || c === "'" || c === '`') { q = c; add(''); }
+    else if (c === '#' && word === null) { while (i + 1 < cmd.length && cmd[i + 1] !== '\n') i++; }
+    else if (cmd.startsWith('<<<', i)) { add('<<<'); i += 2; }
+    else if (cmd.startsWith('<<', i)) {
+      HERE_DOC.lastIndex = i; const doc = HERE_DOC.exec(cmd);
+      if (doc) { docs.push([doc[1] ? '\\t*' : '', doc[2] ?? doc[3] ?? doc[4]]); i += doc[0].length - 1; } else add(c);
+    }
+    else if (c === '(' && word?.endsWith('=')) enter(true);
+    else if (c === '(' && word === null) begin();
+    else if (c === ')' && outer.length) { push(); [words, word, q, hidden] = outer.pop(); }
+    else if (c === ')' && word?.includes('(')) add(c);
+    else if (c === '&' && (cmd[i - 1] === '>' || cmd[i + 1] === '>')) add(c);
+    else if (';|&\n)'.includes(c)) {
+      push(); begin();
+      if (c !== '\n') continue;
+      for (const [indent, tag] of docs) {
+        const end = re(`^${indent}${quote(tag)}$`, 'gm'); end.lastIndex = i + 1;
+        const last = end.exec(cmd); i = last ? end.lastIndex : cmd.length;
+      }
+      docs = [];
+    }
+    else if (/\s/.test(c)) push(); else add(c);
   }
   push();
-  while (words.length && (/^[A-Za-z_]\w*=/.test(words[0]) || /^[({!]$/.test(words[0]))) words.shift();
-  const program = path.basename(words[0] ?? '') || 'unknown';
-  let sub = '';
-  if (SUBCOMMANDS.test(program)) {
-    for (let w = 1; w < words.length; w++) {
-      if (TAKES_VALUE.test(words[w])) w++;
-      else if (!words[w].startsWith('-')) { if (/^[\w:.@/-]+$/.test(words[w])) sub = ' ' + words[w]; break; }
-    }
-  }
-  return { shape: program + sub, compound };
+  return parts.filter((p) => p.length);
 }
+
+// Claude Code does not say which part of a command it refused, so the part is a guess: one that a deny rule often
+// names, else the first one that does work.
+const OFTEN_DENIED = /^(?:rm|git (?:merge|reset|rebase|clean|branch|stash|checkout|restore|push))$/;
+const NO_WORK = /^(?:cd|echo|printf|export|set|mkdir|true|if|elif|fi|for|while|until|case|esac|select|in|done|function|time|coproc|\[\[|\]\]|\{|\})?$/;
+function shapeOf(tool, input, reason) {
+  if (tool !== 'Bash' || typeof input?.command !== 'string') return tool;
+  const shapes = partsOf(input.command).map((words) => {
+    while (words.length && /^(?:[A-Za-z_]\w*=.*|do|then|else|[!{])$/s.test(words[0])) words.shift();
+    const program = path.basename(words[0] ?? '');
+    let sub = '';
+    if (SUBCOMMANDS.test(program)) {
+      for (let w = 1; w < words.length; w++) {
+        if (TAKES_VALUE.test(words[w])) w++;
+        else if (!words[w].startsWith('-')) { if (/^[\w:.@/-]+$/.test(words[w])) sub = ' ' + words[w]; break; }
+      }
+    }
+    return program + sub;
+  });
+  return (reason.startsWith('rule:') && shapes.find((s) => OFTEN_DENIED.test(s))) || shapes.find((s) => !NO_WORK.test(s)) || shapes[0] || 'unknown';
+}
+const callText = (tool, input) => `${tool}: ${typeof input?.command === 'string' ? input.command : JSON.stringify(input ?? {})}`;
 
 // A refused call is the operator's own no, or a denial by a rule, a hook or auto mode. The `source` values are those of
 // the tool_decision event (code.claude.com/docs/en/monitoring-usage): user_* is a person, config and hook are not.
@@ -368,11 +422,21 @@ function readSession(id, main, agentFiles, unreadable) {
   };
   const enqueue = (at, content) => {
     const t = (typeof content === 'string' ? content : textOf(content)).trim();
-    if (t && !isNoise(t)) { s.said.push({ at, kind: 'queued', text: t }); queued.push(t); }
+    if (!t || isNoise(t)) return;
+    if (!FROM_OTHERS.test(t)) s.said.push({ at, kind: 'queued', text: t });
+    queued.push(t);
+  };
+  // A headless session can queue the prompt of its script first.
+  const unsay = (text) => {
+    const i = queued.indexOf(text.trim()); if (i < 0) return;
+    const [t] = queued.splice(i, 1);
+    const at = s.said.findLastIndex((x) => x.kind === 'queued' && x.text === t);
+    if (at >= 0) s.said.splice(at, 1);
   };
 
   const readFile = (file, agent) => {
     const calls = new Map(); const uuids = new Set(); const turns = agent ? new Set() : s.turns;
+    let waiting = []; // denials with no later text or call yet
     for (const [n, line] of linesOf(file)) {
       const at = `${id}${agent ? ` agent ${agent}` : ''} line ${n}`;
       let o; try { o = JSON.parse(line); } catch { o = null; }
@@ -395,6 +459,7 @@ function readSession(id, main, agentFiles, unreadable) {
         if (!folders.has(o.cwd)) for (const k of keysNamed(o.cwd)) s.keys.add(k);
         folders.set(o.cwd, folders.get(o.cwd) || !!branch);
       }
+      const byScript = o.promptSource === 'sdk' || o.promptSource === 'system';
       if (!agent) {
         s.name = o.customTitle ?? o.agentName ?? s.name;
         if (typeof o.cwd === 'string') s.cwd ??= o.cwd;
@@ -403,7 +468,8 @@ function readSession(id, main, agentFiles, unreadable) {
         if (o.type === 'queue-operation' && o.operation === 'enqueue') enqueue(at, o.content);
         const a = o.attachment;
         if (a?.type === 'queued_command' && a.commandMode !== 'task-notification' && (a.origin?.kind ?? 'human') === 'human') {
-          const t = typeof a.prompt === 'string' ? a.prompt : textOf(a.prompt); if (!isNoise(t)) say(at, 'queued', t);
+          const t = typeof a.prompt === 'string' ? a.prompt : textOf(a.prompt);
+          if (byScript) unsay(t); else if (!isNoise(t) && !FROM_OTHERS.test(t)) say(at, 'queued', t);
         }
       }
       const content = o.message?.content;
@@ -412,7 +478,7 @@ function readSession(id, main, agentFiles, unreadable) {
         if (o.message?.model !== '<synthetic>') turns.add(o.message?.id ?? o.uuid ?? n);
         for (const b of Array.isArray(content) ? content : []) {
           if (b?.type === 'tool_use') {
-            calls.set(b.id, b); s.tools[b.name] = (s.tools[b.name] ?? 0) + 1;
+            calls.set(b.id, { name: b.name, input: b.input, message: o.message.id }); s.tools[b.name] = (s.tools[b.name] ?? 0) + 1;
             if (b.name === 'Skill') {
               addSkill(b.input?.skill, 'Skill call');
               for (const k of keysGiven(b.input?.skill, b.input?.args ?? '')) s.keys.add(k);
@@ -420,6 +486,10 @@ function readSession(id, main, agentFiles, unreadable) {
           }
         }
         const t = textOf(content).trim(); if (t && !agent && !o.isSidechain) s.final = t;
+        const called = Array.isArray(content) && content.find((b) => b?.type === 'tool_use');
+        const next = t || (called && callText(called.name, called.input));
+        // One message can make more calls at once, and its later calls do not answer the refusal of the first.
+        if (next) waiting = waiting.filter((w) => (w.message && w.message === o.message?.id) || (w.denial.next = next, false));
       } else if (o.type === 'user') {
         for (const b of Array.isArray(content) ? content : []) {
           if (b?.type !== 'tool_result') continue;
@@ -427,7 +497,10 @@ function readSession(id, main, agentFiles, unreadable) {
           const text = typeof b.content === 'string' ? b.content : (b.content ?? []).map((x) => x?.text ?? '').join('\n');
           const no = refusalOf(o);
           if (no?.byOperator) { s.interrupts.push({ at, text }); afterNo = true; }
-          else if (no) s.denials.push({ at, tool, ...shapeOf(tool, call?.input), reason: no.reason, text });
+          else if (no) {
+            const denial = { at, time, tool, shape: shapeOf(tool, call?.input, no.reason), reason: no.reason, text, call: callText(tool, call?.input), next: '' };
+            s.denials.push(denial); waiting.push({ denial, message: call?.message });
+          }
           else if (b.is_error === true) s.errors.push({ at, tool, text });
           // The shape is AskUserQuestionOutput (code.claude.com/docs/en/agent-sdk/typescript). `afkTimeoutMs` marks a
           // dialog that closed by itself, so nobody answered it.
@@ -448,8 +521,8 @@ function readSession(id, main, agentFiles, unreadable) {
         afterNo = false;
         const command = commandOf(t);
         if (command) { addSkill(command.name, 'slash command'); for (const k of keysGiven(command.name, command.args)) s.keys.add(k); }
-        s.first ??= { at, text: command?.text ?? t };
-        say(at, command ? 'command' : 'typed', command?.text ?? t);
+        s.first ??= { at, time, text: command?.text ?? t };
+        if (byScript) unsay(command?.text ?? t); else say(at, command ? 'command' : 'typed', command?.text ?? t);
       }
     }
     s.read++;
@@ -476,7 +549,7 @@ function readSession(id, main, agentFiles, unreadable) {
   }
   s.benchmark = /^bench-/.test(s.name ?? '') || REPLAYED.test(s.cwd ?? '') || (!!s.cwd && inTemp(s.cwd)
     && !new RegExp(`/(?:second-shift-(?:\\d+|${ANY_KEY_RE})-[^/]*|plain-review-[0-9a-f]+(?:-pass-1)?)(?:/|$)`).test(s.cwd));
-  s.records = s.blind ? recordFiles(s.first?.text ?? '') : 0;
+  s.records = s.blind ? recordFiles(s.first?.text ?? '') : [];
   return s;
 }
 
@@ -484,12 +557,12 @@ function readSession(id, main, agentFiles, unreadable) {
 function recordFiles(prompt) {
   const all = prompt.split('\n'); const from = all.indexOf('<diff>');
   let to = from < 0 ? -1 : all.indexOf('</diff>', from); if (to < 0) to = all.length;
-  return all.slice(from + 1, to).filter((l) => /^diff --git .*-(?:decisions|plan)\.md"?(?:\s|$)/.test(l)).length;
+  return all.slice(from + 1, to).filter((l) => /^diff --git .*-(?:decisions|plan)\.md"?(?:\s|$)/.test(l));
 }
 
 // ---- digest and report ---------------------------------------------------------------------------------------
 
-const KEEP = { first: 1000, final: 2000, said: 2000, other: 500 };
+const KEEP = { first: 1000, final: 2000, said: 2000, other: 500, example: 300 };
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n)} … [cut]` : s);
 // Text is masked before it is cut to size: a cut secret or name would no longer match its rule.
 const headOf = (s, n) => (s.length > n * 20 ? s.slice(0, n * 20).replace(/\S*$/, '') : s);
@@ -500,7 +573,7 @@ function digestOf(s, standIns) {
   const list = (items, n) => items.map((x) => ({ ...x, text: headOf(x.text, n) }));
   const raw = {
     name: or(s.name), branch: or(s.branch), tools: s.tools, said: list(s.said, KEEP.said), interrupts: list(s.interrupts, KEEP.other),
-    toolErrors: list(s.errors, KEEP.other), denials: list(s.denials, KEEP.other),
+    toolErrors: list(s.errors, KEEP.other), denials: list(s.denials.map(({ at, tool, shape, reason, text }) => ({ at, tool, shape, reason, text })), KEEP.other),
     firstPrompt: or(s.first && headOf(s.first.text, KEEP.first)), finalText: or(s.final && headOf(s.final, KEEP.final)),
   };
   const mask = masker(standIns, JSON.stringify(raw), s.keys, s.branches);
@@ -520,7 +593,7 @@ function digestOf(s, standIns) {
     turns: s.turns.size || 'unknown',
     agents: s.agents,
     tools: Object.fromEntries(Object.entries(s.tools).map(([k, v]) => [mask(k), v])),
-    findings: s.records ? [{ detector: 'decision record in a blind prompt', at: s.first.at, files: s.records }] : [],
+    findings: s.records.length ? [{ detector: BLIND, at: s.first.at, files: s.records.length }] : [],
     denials: each(raw.denials, KEEP.other),
     interrupts: each(raw.interrupts, KEEP.other),
     toolErrors: each(raw.toolErrors, KEEP.other),
@@ -534,15 +607,171 @@ function digestOf(s, standIns) {
 const cell = (v) => String(v).replace(/[\r\n]+/g, ' ').replace(/[\\|]/g, '\\$&');
 const table = (head, rows) => [`| ${head.join(' | ')} |`, `|${' --- |'.repeat(head.length)}`, ...rows.map((r) => `| ${r.map(cell).join(' | ')} |`)].join('\n');
 const hits = (d) => d.findings.length + d.denials.length;
+// Up to 5 sessions of run.sh and 5 other real ones. A free place goes to the other list, then to a benchmark session.
 function readFirst(digests) {
   const order = (d) => [hits(d), d.toolErrors.length, d.interrupts.length];
-  return [...digests].sort((a, b) => {
+  const sorted = [...digests].sort((a, b) => {
     const x = order(a); const y = order(b);
     return y[0] - x[0] || y[1] - x[1] || y[2] - x[2] || (a.to < b.to ? 1 : a.to > b.to ? -1 : 0) || (a.session < b.session ? -1 : 1);
-  }).slice(0, 10);
+  });
+  const ofLane = (d) => d.started.how === 'spawned';
+  const lane = sorted.filter((d) => d.class === 'real' && ofLane(d)); const other = sorted.filter((d) => d.class === 'real' && !ofLane(d));
+  const bench = sorted.filter((d) => d.class !== 'real');
+  const lists = [['Started by run.sh', lane.slice(0, 10 - Math.min(5, other.length))], ['Other real sessions', other.slice(0, 10 - Math.min(5, lane.length))]];
+  const free = 10 - lists[0][1].length - lists[1][1].length;
+  return [...lists, ['Benchmark sessions', bench.slice(0, free)]].filter(([, list]) => list.length);
 }
 
-function reportOf(digests, c, first) {
+// ---- problems ------------------------------------------------------------------------------------------------
+
+const BLIND = 'decision record in a blind prompt';
+const DENIAL = 'permission denial';
+const STATUSES = ['open', 'expected', 'noise', 'ticketed', 'fixed'];
+const FORMAT = 1;
+const OUR_COMMAND = re(`(?<![\\w.~/\\\\-])/(?:${PLUGIN_RE}):[\\w-]+`, 'g');
+
+// The masking for the history: that of a digest, and then each word with a slash, because a path can hold any name.
+function historyMasker(standIns, texts, keys) {
+  const mask = masker(standIns, texts.join('\n'), new Set([...keys, ...standIns.ticketKeys]), []);
+  return (text) => mask(text).replace(/\S*[\\/]\S*/g, (w) => (/[\\/]/.test(w.replace(OUR_COMMAND, '')) ? '[path]' : w));
+}
+
+const realFirst = (a, b) => b.real - a.real || (b.time ?? 0) - (a.time ?? 0);
+// Hits with one key are one problem. The key must be the same in each sweep, also after key.json is lost.
+function problemsOf(sessions, standIns) {
+  const raw = sessions.flatMap((s) => [
+    ...(s.records.length ? [{ s, detector: BLIND, words: [s.started.what], at: s.first.at, time: s.first.time, shows: { files: s.records.join('\n') } }] : []),
+    ...s.denials.map((x) => ({ s, detector: DENIAL, words: [x.reason, x.shape], at: x.at, time: x.time, shows: { call: x.call, result: x.text, next: x.next || 'none' } })),
+  ]);
+  const mask = historyMasker(standIns, raw.flatMap((x) => x.words), new Set(sessions.flatMap((s) => [...s.keys])));
+  const problems = new Map();
+  for (const { s, detector, words, at, time, shows } of raw) {
+    const key = words.map((w) => mask(w).replace(/\b(?:repo|org|ticket)-\d+\b/g, '[name]')).join(', ');
+    const id = `p-${createHash('sha256').update(key).digest('hex').slice(0, 8)}`;
+    if (!problems.has(id)) problems.set(id, { id, detector, key, hits: new Map() });
+    const { hits: found } = problems.get(id);
+    // Two project folders can hold a transcript with one session id.
+    if (!found.has(at)) found.set(at, { at, time: time || s.to, real: !s.benchmark, s, shows });
+  }
+  return [...problems.values()].map((p) => ({ ...p, hits: [...p.hits.values()].sort(realFirst) }))
+    .sort((a, b) => b.hits.length - a.hits.length || (a.id < b.id ? -1 : 1));
+}
+
+function exampleOf({ at, s, shows }, standIns) {
+  const parts = Object.entries(shows).map(([k, v]) => [k, headOf(v, KEEP.example)]);
+  const mask = masker(standIns, JSON.stringify(parts), s.keys, s.branches);
+  return { at, ...Object.fromEntries(parts.map(([k, v]) => [k, clip(mask(v), KEEP.example)])) };
+}
+
+function readHistory(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return { version: FORMAT, sweeps: {}, problems: {} }; throw e; }
+  let history; try { history = JSON.parse(text); } catch { history = null; }
+  if (history?.version !== FORMAT || !history.sweeps || !history.problems) fail(1, `the history does not parse, and a new one would forget every ruling: ${file}`);
+  return history;
+}
+
+const issues = new Map();
+function issueOf(number) {
+  if (!issues.has(number)) {
+    let answer = null;
+    try {
+      answer = JSON.parse(execFileSync('gh', ['issue', 'view', String(number), '--repo', 'manoldonev/second-shift', '--json', 'state,stateReason,closedAt'],
+        { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] }));
+    } catch { /* the report says that the state was not read */ }
+    const closed = answer?.state === 'CLOSED';
+    issues.set(number, {
+      says: closed ? (answer.stateReason === 'NOT_PLANNED' ? 'closed as not planned' : 'closed') : answer?.state === 'OPEN' ? 'open' : 'state not read',
+      doneAt: closed && answer.stateReason === 'COMPLETED' ? answer.closedAt : null,
+    });
+  }
+  return issues.get(number);
+}
+
+// A closed issue sets the date of the fix. Returns whether a hit is later than the fix.
+function cameBack(known, found) {
+  if (known.issue && ['ticketed', 'fixed'].includes(known.status)) {
+    const { doneAt } = issueOf(known.issue);
+    if (doneAt) { known.status = 'fixed'; known.fixedAt = doneAt; }
+  }
+  return known.status === 'fixed' && found.some((h) => h.time > Date.parse(known.fixedAt));
+}
+// A longer period finds more hits of a steady problem, so the old number is scaled up to it, and never down.
+function hasGrown(known, found, days, history) {
+  const before = known.sweeps[known.ruledIn]?.found ?? 0;
+  return found.length > before * Math.max(1, days / history.sweeps[known.ruledIn].days);
+}
+
+function rulingsIn(dir, sweep, history) {
+  const file = path.join(dir, 'rulings.json');
+  let text = '[]'; try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  let rulings; try { rulings = JSON.parse(text); } catch { fail(1, `the rulings do not parse: ${file}`); }
+  if (!Array.isArray(rulings)) fail(4, `the rulings are not a JSON array: ${file}`);
+  const wrong = []; const seen = new Set(); const here = new Set(sweep.problems.map((p) => p.id));
+  rulings.forEach((r, i) => {
+    const id = typeof r?.problem === 'string' ? r.problem : `entry ${i + 1}`; const no = (why) => wrong.push(`${id}: ${why}`);
+    if (!here.has(id) && !Object.hasOwn(history.problems, id)) no('no such problem in this sweep or in the history');
+    if (seen.has(id)) no('it has two rulings'); seen.add(id);
+    if (!STATUSES.includes(r?.status)) no(`status is not one of ${STATUSES.join(', ')}`);
+    if (!['measured', 'inferred'].includes(r?.basis)) no('basis is not measured or inferred');
+    if (typeof r?.cause !== 'string' || !r.cause.trim()) no('cause is empty');
+    if (r?.issue == null ? r?.status === 'ticketed' : !(Number.isSafeInteger(r.issue) && r.issue > 0)) no('issue is not the number of an issue');
+  });
+  for (const p of sweep.problems) if (p.needs && !seen.has(p.id)) wrong.push(`${p.id}: it has no ruling (${p.needs})`);
+  if (wrong.length) fail(4, `no report was written, because of ${file}\n${wrong.map((w) => `  ${w}`).join('\n')}`);
+  return rulings;
+}
+
+// Puts the sweep and its rulings in the history, and returns the text of the report.
+function settle(folder, sweep, rulings, history, standIns) {
+  const now = new Date().toISOString(); const known = history.problems;
+  history.sweeps[folder] = { days: sweep.days };
+  const found = new Map();
+  for (const p of sweep.problems) {
+    found.set(p.id, p);
+    const k = (known[p.id] ??= { detector: p.detector, key: p.key, sweeps: {}, hits: {} });
+    const isNew = (h) => !Object.hasOwn(k.hits, h.at);
+    // A second report of this sweep finds its own hits in the history, so its first count of the new ones stays.
+    k.sweeps[folder] ??= { found: p.hits.length, new: p.hits.filter(isNew).length };
+    for (const h of p.hits.filter(isNew)) k.hits[h.at] = h.time ? new Date(h.time).toISOString() : null;
+  }
+  const mask = historyMasker(standIns, rulings.map((r) => r.cause), []);
+  const named = new Set();
+  for (const { problem, status, basis, cause, issue } of rulings) {
+    named.add(problem); const k = known[problem];
+    const stillFixed = k.status === 'fixed' && (k.ruledIn === folder || found.get(problem)?.mark !== 'back');
+    if (status !== 'fixed') delete k.fixedAt; else if (!stillFixed) k.fixedAt = now;
+    if (issue == null) delete k.issue; else k.issue = issue;
+    Object.assign(k, { status, basis, cause: mask(cause.trim()), ruledIn: folder, ruledAt: now });
+  }
+
+  const rows = []; const quiet = { expected: 0, noise: 0, fixed: 0 };
+  for (const id of new Set([...found.keys(), ...named])) {
+    const k = known[id]; const { hits: here = [], mark: marked = 'seen before' } = found.get(id) ?? {};
+    const mark = cameBack(k, here) ? 'back' : marked;
+    if (!named.has(id) && mark !== 'back' && Object.hasOwn(quiet, k.status)) { quiet[k.status]++; continue; }
+    const real = here.filter((h) => h.real).length;
+    rows.push([id, `${k.detector}: ${k.key}`, mark, k.status, k.basis, k.cause.replace(/#?\bticket-\d+\b/g, '[ticket]'), k.ruledAt.slice(0, 10), real, here.length - real,
+      k.issue ? `#${k.issue} ${issueOf(k.issue).says}` : 'none', here.slice(0, 3).map((h) => h.at).join('; ') + (here.length > 3 ? `; and ${here.length - 3} more` : '')]);
+  }
+  const idle = (status) => Object.entries(known).filter(([id, k]) => k.status === status && !found.has(id)).length;
+  return [...sweep.head, '## Problems', '', rows.length
+    ? table(['Problem', 'What', 'Mark', 'Status', 'Basis', 'Cause', 'Ruled on', 'Real', 'Benchmark', 'Issue', 'Pointers'], rows) : 'None to list.', '',
+  `Known problems with a hit in this sweep that are not listed: ${Object.entries(quiet).map(([status, n]) => `${n} ${status}`).join(', ')}.`,
+  `Problems with no hit in this sweep: ${idle('open')} open, ${idle('ticketed')} ticketed.`, '', ...sweep.tail].join('\n');
+}
+
+function writeReport(out, dir, sweep, rulings, history, standIns) {
+  const report = settle(path.basename(dir), sweep, rulings, history, standIns);
+  standIns.save();
+  replaceFile(path.join(out, 'history.json'), JSON.stringify(history, null, 1) + '\n');
+  const file = path.join(dir, 'report.md');
+  fs.writeFileSync(file, report, { mode: 0o600 });
+  console.log(`Report: ${file}`);
+}
+
+// The parts of the report that no ruling changes: what stands before the problems, and what stands after them.
+function frameOf(digests, c, first) {
   const real = (list) => list.filter((d) => d.class === 'real').length;
   const split = (list) => [real(list), list.length - real(list)];
   const out = [`# second-shift sweep, ${c.now.toISOString().slice(0, 16).replace('T', ' ')} UTC`, '',
@@ -553,35 +782,20 @@ function reportOf(digests, c, first) {
     `- Sessions matched: ${digests.length} (${real(digests)} real, ${digests.length - real(digests)} benchmark). Left out, because they ran only the sweep: ${c.sweepOnly}.`,
     `- Transcripts that could not be read: ${c.unreadable.length}${c.unreadable.length ? ` (${c.unreadable.join(', ')})` : ''}.`,
     `- Broken lines skipped: ${c.broken}, in ${c.brokenIn} session${c.brokenIn === 1 ? '' : 's'}. The rest of each session was read.`,
-    `- Sessions with no known plugin version: ${digests.filter((d) => d.pluginVersions === 'unknown').length}.`, '',
+    `- Sessions with no known plugin version: ${digests.filter((d) => d.pluginVersions === 'unknown').length}.`,
+    `- Blind reviews checked for a decision record: ${digests.filter((d) => ['plain', 'pass1'].includes(d.started.what)).length}.`, '',
     'Not covered: other Claude directories on this machine, and deleted transcripts. A name or a ticket key that is only in free text is not masked.',
     'A secret that no name announces and that has no known shape is not masked. A name inside a longer word, such as a repo name with a number attached, is not masked either.', '');
-  if (!digests.length) return out.join('\n');
+  if (!digests.length) return { head: out, tail: [] };
 
   out.push('A pointer is a session id, the agent id for a subagent, and a line. The digest of a session is `digests/<session id>.json`, beside this report.', '',
-    '## Read first', '', table(['Session', 'Class', 'Started', 'Detector hits', 'Tool errors', 'Interrupts'],
-      first.map((d) => [d.session, d.class, `${d.started.how}: ${d.started.what}`, hits(d), d.toolErrors.length, d.interrupts.length])), '');
-
-  const leaks = digests.flatMap((d) => d.findings.map((f) => [f.at, d.class, d.started.what, f.files]));
-  out.push('## Decision record in a blind prompt', '', leaks.length
-    ? table(['Pointer', 'Class', 'Review', 'Record or plan files in the diff'], leaks)
-    : `None, in ${digests.filter((d) => ['plain', 'pass1'].includes(d.started.what)).length} blind sessions.`, '');
-
-  const groups = new Map();
-  for (const d of digests) for (const x of d.denials) {
-    const k = JSON.stringify([x.reason, x.shape + (x.compound ? ' (compound)' : '')]);
-    groups.set(k, [...(groups.get(k) ?? []), { at: x.at, class: d.class }]);
-  }
-  out.push('## Permission denials', '', groups.size
-    ? table(['Reason', 'Command shape', 'Real', 'Benchmark', 'Pointers'], [...groups].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1))
-      .map(([k, v]) => [...JSON.parse(k), ...split(v), v.slice(0, 3).map((x) => x.at).join('; ') + (v.length > 3 ? `; and ${v.length - 3} more` : '')]))
-    : 'None.', '');
+    '## Read first', '', ...first.flatMap(([title, list]) => [`### ${title}`, '', table(['Session', 'Started', 'Detector hits', 'Tool errors', 'Interrupts'],
+      list.map((d) => [d.session, `${d.started.how}: ${d.started.what}`, hits(d), d.toolErrors.length, d.interrupts.length])), '']));
 
   const started = new Map();
   for (const d of digests) { const k = `${d.started.how}: ${d.started.what}`; started.set(k, [...(started.get(k) ?? []), d]); }
-  out.push('## Sessions by start', '', table(['Started', 'Real', 'Benchmark', 'Tool errors', 'Interrupts'], [...started].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1))
-    .map(([k, v]) => [k, ...split(v), v.reduce((n, d) => n + d.toolErrors.length, 0), v.reduce((n, d) => n + d.interrupts.length, 0)])), '');
-  return out.join('\n');
+  return { head: out, tail: ['## Sessions by start', '', table(['Started', 'Real', 'Benchmark', 'Tool errors', 'Interrupts'], [...started].sort((a, b) => b[1].length - a[1].length || (a[0] < b[0] ? -1 : 1))
+    .map(([k, v]) => [k, ...split(v), v.reduce((n, d) => n + d.toolErrors.length, 0), v.reduce((n, d) => n + d.interrupts.length, 0)])), ''] };
 }
 
 // ---- main ----------------------------------------------------------------------------------------------------
@@ -595,17 +809,21 @@ function agentsUnder(dir, unreadable, id) {
 
 function main() {
   const args = process.argv.slice(2);
-  if (args.length > 1 || (args.length && !/^[1-9]\d{0,4}$/.test(args[0]))) fail(2, 'usage: sweep [days], where days is a whole number from 1 to 99999 (default 7)');
-  const days = Number(args[0] ?? 7);
   const claude = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  const out = path.join(claude, 'second-shift', 'sweeps');
+  if (args[0] === 'report' && args.length === 2) { report(out, args[1]); return; }
+  if (args.length > 1 || (args.length && !/^[1-9]\d{0,4}$/.test(args[0]))) {
+    fail(2, 'usage: sweep [days], where days is a whole number from 1 to 99999 (default 7), or sweep report <folder of the newest sweep>');
+  }
+  const days = Number(args[0] ?? 7);
   const projects = path.join(claude, 'projects');
   let folders;
   try { folders = fs.readdirSync(projects).sort(); } catch (e) { fail(3, `no transcript directory that can be read at ${projects} (${e.code})`); }
 
   const now = new Date(); const since = now.getTime() - days * DAY;
   const c = { now, days, scanned: 0, sessions: 0, older: 0, sweepOnly: 0, broken: 0, brokenIn: 0, unreadable: [] };
-  const out = path.join(claude, 'second-shift', 'sweeps');
   const standIns = new StandIns(path.join(out, 'key.json'));
+  const history = readHistory(path.join(out, 'history.json'));
   const matched = [];
   for (const folder of folders) {
     let files;
@@ -630,10 +848,23 @@ function main() {
 
   const digests = matched.map((s) => digestOf(s, standIns));
   const first = readFirst(digests);
-  const report = reportOf(digests, c, first);
+  const problems = problemsOf(matched, standIns).map((p) => {
+    const known = Object.hasOwn(history.problems, p.id) ? history.problems[p.id] : null;
+    const mark = !known ? 'new' : cameBack(known, p.hits) ? 'back' : 'seen before';
+    const needs = !known ? 'no ruling yet' : mark === 'back' ? 'back after it was fixed'
+      : ['expected', 'noise'].includes(known.status) && hasGrown(known, p.hits, days, history) ? `more hits than when it was ruled ${known.status}` : null;
+    return { ...p, mark, needs };
+  });
+  const candidates = problems.filter((p) => p.needs).map((p) => {
+    const real = p.hits.filter((h) => h.real).length;
+    return { problem: p.id, detector: p.detector, key: p.key, mark: p.mark, needs: p.needs, real, benchmark: p.hits.length - real, examples: p.hits.slice(0, 2).map((h) => exampleOf(h, standIns)) };
+  });
+  const sweep = { days, ...frameOf(digests, c, first), problems: problems.map((p) => ({ ...p, hits: p.hits.map(({ at, time, real }) => ({ at, time, real })) })) };
+  const forSession = `{\n"version": ${FORMAT},\n"candidates": ${JSON.stringify(candidates, null, 1)},\n`;
   const dir = path.join(out, now.toISOString().replace(/[:.]/g, '-'));
   fs.mkdirSync(path.join(dir, 'digests'), { recursive: true, mode: 0o700 });
   standIns.save();
+  fs.writeFileSync(path.join(dir, 'candidates.json'), `${forSession}"forReport": ${JSON.stringify(sweep)}\n}\n`, { mode: 0o600 });
   const used = new Map();
   // Two project folders can hold a transcript with one session id.
   const fileOf = new Map(digests.map((d) => {
@@ -641,11 +872,24 @@ function main() {
     return [d, path.join(dir, 'digests', `${d.session}${n > 1 ? `-${n}` : ''}.json`)];
   }));
   for (const [d, file] of fileOf) fs.writeFileSync(file, JSON.stringify(d, null, 2) + '\n', { mode: 0o600 });
-  fs.writeFileSync(path.join(dir, 'report.md'), report, { mode: 0o600 });
 
-  console.log(`Report: ${path.join(dir, 'report.md')}`);
+  if (candidates.length) {
+    console.log(`Candidates: ${path.join(dir, 'candidates.json')}`);
+    console.log(`Problems that need a ruling: ${candidates.length}, in lines 1 to ${forSession.split('\n').length - 1} of that file. No report is written yet.`);
+  } else writeReport(out, dir, sweep, [], history, standIns);
   console.log(digests.length ? `Sessions matched: ${digests.length}. Digests to read first:` : 'No session in this period ran a second-shift skill.');
-  for (const d of first) console.log(fileOf.get(d));
+  for (const d of first.flatMap(([, list]) => list)) console.log(fileOf.get(d));
+}
+
+function report(out, given) {
+  const sweeps = fs.existsSync(out) ? fs.readdirSync(out).filter((n) => /^\d{4}-\d\d-\d\dT[\d-]+Z$/.test(n)).sort() : [];
+  const dir = sweeps.length ? path.join(out, sweeps.at(-1)) : null;
+  if (!dir || !fs.existsSync(given) || fs.realpathSync(given) !== fs.realpathSync(dir)) fail(2, `not the folder of the newest sweep${dir ? `, which is ${dir}` : ''}: ${given}`);
+  const file = path.join(dir, 'candidates.json');
+  let stored; try { stored = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(1, `the candidates cannot be read: ${file} (${e.code ?? 'they do not parse'})`); }
+  if (stored?.version !== FORMAT) fail(1, `the candidates are from another version of the sweep: ${file}`);
+  const standIns = new StandIns(path.join(out, 'key.json')); const history = readHistory(path.join(out, 'history.json'));
+  writeReport(out, dir, stored.forReport, rulingsIn(dir, stored.forReport, history), history, standIns);
 }
 
 try { main(); } catch (e) { fail(1, e.message); }

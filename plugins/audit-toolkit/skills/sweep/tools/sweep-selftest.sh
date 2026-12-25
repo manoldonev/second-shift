@@ -4,7 +4,8 @@
 #
 # The two refusal shapes of `denied` below are the ones Claude Code 2.1.292 and later wrote on a tool_result line: a
 # hook's denial carries {"decision":"reject","source":"hook","reasonType":"hook","reasonCode":"hook:PermissionRequest"}
-# and "toolDenialKind":"permission-rule"; an older line carries the kind alone.
+# and "toolDenialKind":"permission-rule"; an older line carries the kind alone. A deny rule's denial was recorded as
+# {"decision":"reject","source":"config","reasonType":"rule","ruleSource":"userSettings","reasonCode":"rule:userSettings"}.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SWEEP="$HERE/sweep.mjs"
@@ -45,8 +46,41 @@ USER_NO='{"toolDenialKind":"user-rejected","permissionDecision":{"decision":"rej
 sweep() { CLAUDE_CONFIG_DIR="$C" node "$SWEEP" "$@" > "$T/out" 2> "$T/err"; RC=$?; R=""; for d in "$C"/second-shift/sweeps/2*/; do [ -d "$d" ] && R="${d%/}"; done; }
 d() { jq -r "$2" "$R/digests/$1.json" 2>/dev/null; }
 standin() { jq -r --arg n "$1" 'to_entries[] | select(.value == $n) | .key' "$C/second-shift/sweeps/key.json"; }
+RULE_NO='{"toolDenialKind":"permission-rule","permissionDecision":{"decision":"reject","source":"config","reasonType":"rule","ruleSource":"userSettings","reasonCode":"rule:userSettings"}}'
+denied() { bash_call "$1" "$2"; result "$1" "${4:-no}" true "${3:-$HOOK_NO}"; } # denied <call id> <command> [line fields] [text]
+report() { CLAUDE_CONFIG_DIR="$C" node "$SWEEP" report "${1-$R}" > "$T/out" 2> "$T/err"; RC=$?; }
+cand() { jq -r "$1" "$R/candidates.json"; }
+hist() { jq -r "$1" "$C/second-shift/sweeps/history.json"; }
+id_of() { cand ".forReport.problems[] | select(.key == \"$1\") | .id"; }
+rulings() { printf '%s\n' "$1" > "$R/rulings.json"; }
+ruling() { # ruling <problem> <status> [issue] [cause]
+  jq -cn --arg p "$1" --arg s "$2" --argjson i "${3:-null}" --arg c "${4:-a cause}" '{problem: $p, status: $s, basis: "measured", cause: $c} + (if $i then {issue: $i} else {} end)'
+}
+rule_all() { rulings "$(jq -c '[.candidates[] | {problem, status: "open", basis: "inferred", cause: "a cause"}]' "$R/candidates.json")"; report; }
+# col <problem> <column>: 2 what, 3 mark, 4 status, 5 basis, 6 cause, 8 real, 9 benchmark, 10 issue, 11 pointers
+col() { grep "^| $1 |" "$R/report.md" | cut -d'|' -f"$(($2 + 1))" | sed 's/^ //; s/ $//'; }
+
+# The answers have the shape that `gh issue view 1675 --repo manoldonev/second-shift --json state,stateReason,closedAt`
+# printed: {"closedAt":"2026-12-25T10:44:48Z","state":"CLOSED","stateReason":"COMPLETED"}. An issue with no file fails.
+mkdir -p "$T/bin" "$T/gh"
+cat > "$T/bin/gh" <<EOF
+#!/bin/sh
+[ "\$1 \$2 \$4 \$5" = "issue view --repo manoldonev/second-shift" ] || exit 1
+[ "\$3" = 99 ] && exec sleep 60
+cat "$T/gh/\$3" 2>/dev/null
+EOF
+chmod +x "$T/bin/gh"; export PATH="$T/bin:$PATH"
+issue() { jq -cn --arg s "$2" --arg r "$3" --arg t "$4" '{closedAt: (if $t == "" then null else $t end), state: $s, stateReason: $r}' > "$T/gh/$1"; }
 
 echo "sweep selftest:"
+
+# The time limit of a tracker call takes 10 seconds to pass, so this case runs beside the others.
+dir hangs; sess g-1; slash dev-pipeline:run; denied a1 "git push"; sweep; ID="$(cand '.candidates[0].problem')"; rulings "[$(ruling "$ID" ticketed 99)]"
+(
+  FROM=$SECONDS; CLAUDE_CONFIG_DIR="$C" node "$SWEEP" report "$R" > /dev/null 2>&1; CODE=$?
+  echo "$CODE $((SECONDS - FROM)) $(col "$ID" 10)" > "$T/hung"
+) &
+HANGS=$!
 
 # --- start kinds and the fields of a digest -----------------------------------------------------------------------
 dir fields
@@ -93,9 +127,26 @@ is "the first prompt and the final text" "$(d s-slash '"\(.firstPrompt) / \(.fin
 is "nobody typed a spawned session's prompt" "$(d s-spawn '"\(.said | length) \(.firstPrompt)"')" "0 Implement ticket 42 of this repository."
 is "a missing field reads unknown" "$(d s-bare '[.branch, .claudeVersion, .pluginVersions, .turns, .firstPrompt, .finalText] | unique | join(",")')" unknown
 if [ -e "$R/digests/s-sweep.json" ] || [ -e "$R/digests/s-other.json" ]; then bad "a session with only the sweep, or with no second-shift skill, has a digest"; else ok "a session with only the sweep, or with no second-shift skill, has no digest"; fi
+rule_all
 has "the report counts the sweep's own session apart" "$R/report.md" "Sessions matched: 4 (4 real, 0 benchmark). Left out, because they ran only the sweep: 1."
 is "a subagent's pointer names the agent" "$(d s-slash '.toolErrors[1].at')" "s-slash agent a77 line 2"
 is "no pointer is a file path" "$(d s-slash '[.. | .at? // empty | select(test("^s-slash( agent a77)? line [0-9]+$") | not)] | length')" 0
+
+dir voices; sess s-voices
+line '{"type":"queue-operation","operation":"enqueue","content":"/dev-pipeline:run 42"}'
+line '{"type":"user","promptSource":"sdk","message":{"role":"user","content":"<command-name>/dev-pipeline:run</command-name><command-args>42</command-args>"}}'
+line '{"type":"user","promptSource":"system","message":{"role":"user","content":"a prompt of the harness"}}'
+line '{"type":"user","origin":{"kind":"agent"},"message":{"role":"user","content":"a prompt of another agent"}}'
+for t in '<agent-message from=\"a1\">done</agent-message>' '<cross-session-message>hi</cross-session-message>' '[Cross-session message] hi'; do
+  line "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":\"$t\"}"
+done
+line '{"type":"attachment","attachment":{"type":"queued_command","prompt":"<agent-message from=\"a1\">done</agent-message>"}}'
+line '{"type":"attachment","attachment":{"type":"queued_command","prompt":"<agent-message from=\"a2\">never enqueued</agent-message>"}}'
+line '{"type":"queue-operation","operation":"enqueue","content":"check the cart"}'
+line '{"type":"user","promptSource":"typed","message":{"role":"user","content":"and the shop"}}'
+sweep
+is "only what the operator typed or queued counts as the operator's words" "$(d s-voices '[.said[] | "\(.kind): \(.text)"] | join(" | ")')" "queued: check the cart | typed: and the shop"
+is "the prompt of a script still starts the session" "$(d s-voices '"\(.started.what) \(.firstPrompt)"')" "dev-pipeline:run /dev-pipeline:run ticket-1"
 
 dir interrupts
 sess s-stop; slash dev-pipeline:run
@@ -238,7 +289,7 @@ line "$(jq -n --arg b "feat/$K-cart" '{type: "user", isMeta: true, gitBranch: $b
 slash intake-toolkit:intake "$K"
 typed "$K at https://zentra-team.atlassian.net/browse/$K: edit /Users/dev/code/app/src/x.ts, the app stays"
 CWD=/Users/dev/code/acme-shop
-sweep
+sweep; rule_all
 for n in acme-shop Zentria widgets-api zentra-team "$N" "$K"; do
   if grep -rqiF -- "$n" "$R"; then bad "the name $n is in the digest or the report"; else ok "the name $n is in neither the digest nor the report"; fi
 done
@@ -250,7 +301,8 @@ is "second-shift is not masked" "$(d s-hub '.said[2].text')" "see https://github
 is "the fields for the repo, the branch and the name" "$(d s-hub '"\(.repo) \(.branch) \(.name)"')" "$REPO claude/$REPO-$NUM $NUM-build-1-1"
 is "a repo named with a common word is masked in a path only" "$(d s-jira '.said[1].text')" "$KEY at https://$(standin zentra-team).atlassian.net/browse/$KEY: edit ~/code/$APP/src/x.ts, the app stays"
 is "a common word is masked in the repo field, and a key in the branch" "$(d s-jira '"\(.repo) \(.branch)"')" "$APP feat/$KEY-cart"
-has "a command shape is masked in the report" "$R/report.md" "| hook:PermissionRequest | $REPO | 1 | 0 | s-hub line 11 |"
+is "a command shape is masked in the digest" "$(d s-hub '.denials[0].shape')" "$REPO"
+is "a name in a problem is no stand-in, which another key file would change" "$(col "$(id_of 'hook:PermissionRequest, [name]')" 11)" "s-hub line 11"
 is "a pointer into a subagent" "$(d s-hub '.toolErrors[0].at')" "s-hub agent b12 line 2"
 cp "$R/digests/s-hub.json" "$T/before.json"; cp "$C/second-shift/sweeps/key.json" "$T/key-before.json"
 CWD=/Users/dev/code/aaa-first; sess s-aaa; slash dev-pipeline:run 9; typed "aaa-first is new"; CWD=/Users/dev/code/acme-shop
@@ -259,6 +311,36 @@ if cmp -s "$T/before.json" "$R/digests/s-hub.json"; then ok "a second sweep give
 is "the key file only grows" "$(jq -n --slurpfile a "$T/key-before.json" --slurpfile b "$C/second-shift/sweeps/key.json" '($b[0] | length) > ($a[0] | length) and ($b[0] + $a[0]) == $b[0]')" true
 printf 'not json\n' > "$C/second-shift/sweeps/key.json"; BEFORE="$(find "$C" -type f | wc -l)"; sweep
 is "a broken key file stops the sweep" "$RC $(find "$C" -type f | wc -l | tr -d ' ')" "1 $(echo "$BEFORE" | tr -d ' ')"
+
+dir everyday
+mkdir -p "$C/second-shift/sweeps"; echo '{"repo-1": "src", "org-1": "plugins", "org-2": "skills"}' > "$C/second-shift/sweeps/key.json"
+CWD=/Users/dev/code/src; sess s-everyday; slash dev-pipeline:run
+EVERYDAY="https://github.com/plugins/skills https://gitlab.com/use/read/set https://github.com/text/node_modules in ~/code/src/x and plugins/y"
+typed "$EVERYDAY"
+CWD=/Users/dev/code/acme-shop
+typed "PASS: the cart opens
+  PASS: the cart closes
+pass: hunt3r
+Pass: hunt3r
+SMTP_PASS=hunt3r
+the PASS: hunt3r"
+sweep
+is "an everyday word is no name, also when the key file holds it" "$(d s-everyday '"\(.repo) / \(.said[1].text)"')" "src / $EVERYDAY"
+is "PASS: at the start of a line is a test result, and each other form names a password" "$(d s-everyday '.said[2].text')" "PASS: the cart opens
+  PASS: the cart closes
+pass: [masked secret]
+Pass: [masked secret]
+SMTP_PASS=[masked secret]
+the PASS: [masked secret]"
+
+dir nested; sess s-nested; slash dev-pipeline:run
+denied n1 "glab mr list -R zent-one/zent-two/zent-three"
+denied n2 "glab mr list --repo zent-four/zent-five/zent-six"
+typed "zent-one zent-two zent-three zent-four zent-five zent-six"
+sweep
+is "each part of a nested repo name after -R and --repo is a name" "$(d s-nested '.said[1].text')" "$(for n in one two three four five six; do standin "zent-$n"; done | tr '\n' ' ' | sed 's/ $//')"
+is "the last part is the repo" "$(standin zent-two | tr -d 0-9) $(standin zent-three | tr -d 0-9) $(standin zent-six | tr -d 0-9)" "org- repo- repo-"
+hasnt "none of these names is in the digest or the candidates" "$R" "zent-"
 
 dir folders
 CWD="/Users/dev/code/Zentria Shop"; sess s-space; slash dev-pipeline:run
@@ -444,13 +526,16 @@ else
 $(diff_of records/x-plan.md)
 </diff>"
   sess b-build; named "42-build-1-1"; typed "$(diff_of docs/plans/x-plan.md)"
+  sess b-sdk; line "$(jq -n --arg t "$(blind_prompt "$RUN_DIR/plain-review.md" docs/plans/x-decisions.md)" '{type: "user", promptSource: "sdk", message: {role: "user", content: $t}}')"
   sweep
   is "the two blind prompts are known by their first sentence" "$(d b-pass-1-review-hit .started.what) $(d b-plain-review-hit .started.what)" "pass1 plain"
   for s in b-pass-1-review-hit b-plain-review-hit b-named; do
     case "$s" in b-named) at=2 ;; *) at=1 ;; esac
     is "$s is reported" "$(d "$s" '.findings | tojson')" "[{\"detector\":\"decision record in a blind prompt\",\"at\":\"$s line $at\",\"files\":1}]"
-    has "$s is in the report" "$R/report.md" "| $s line $at | real |"
   done
+  is "each kind of blind review is one problem, also when a script sent the prompt" "$(cand '[.forReport.problems[] | "\(.key): \([.hits[].at] | sort | join(", "))"] | sort | join(" | ")')" \
+    "pass1: b-named line 2, b-pass-1-review-hit line 1 | plain: b-plain-review-hit line 1, b-sdk line 1"
+  is "the example shows the file header of the record" "$(cand '.candidates[] | select(.key == "plain") | .examples[] | select(.at == "b-sdk line 1") | .files')" "diff --git a/docs/plans/x-decisions.md b/docs/plans/x-decisions.md"
   is "a blind prompt that only mentions a record, and a build, are not reported" "$(d b-pass-1-review-clean '.findings | length')$(d b-plain-review-clean '.findings | length')$(d b-build '.findings | length')" 000
 fi
 
@@ -470,14 +555,168 @@ CWD=/private/var/folders/x/T/second-shift-42-plain-Ab1/pass1-1-1/tree
 sess s-d2; named "42-pass1-1-1"; typed "Review."; call c1 Read '{"file_path":"docs/plans/x.md"}'; result c1 "File does not exist." true
 CWD=/Users/dev/code/acme-shop
 sweep
-is "denials form groups by reason and shape" "$(sed -n '/^## Permission denials/,/^## Sessions by start/p' "$R/report.md" | grep '^| [^R-]' | cut -d'|' -f2-4 | sort)" \
-"$(printf ' %s \n' "hook:PermissionRequest | git commit | 1" "hook:PermissionRequest | git push (compound) | 1" "hook:PermissionRequest | git push | 2" "permission-rule | WebFetch | 1" "permission-rule | git push | 1" | sort)"
+is "denials form groups by reason and shape" "$(cand '[.candidates[] | "\(.key) \(.real)"] | sort | join(" | ")')" \
+  "hook:PermissionRequest, git commit 1 | hook:PermissionRequest, git push 3 | permission-rule, WebFetch 1 | permission-rule, git push 1"
 is "a missing file in a blind tree is no denial" "$(d s-d2 '.denials | length')" 0
 is "a plain shell error and an allowed call are no denial" "$(d s-d1 '[.denials[] | select(.shape == "false" or .shape == "git status")] | length')" 0
 
-dir cells; sess s-cell; slash dev-pipeline:run; bash_call p1 "'a\\|b' x"; result p1 "no" true "$HOOK_NO"
+dir cells; sess s-cell; slash dev-pipeline:run; denied p1 "'a|b' x"
+sweep; rulings "[$(ruling "$(cand '.candidates[0].problem')" open null 'one | two
+three')]"; report
+has "a pipe and a line break stay inside their cell" "$R/report.md" '| permission denial: hook:PermissionRequest, a\|b | new | open | measured | one \| two three |'
+
+dir shapes; sess s-shapes; slash dev-pipeline:run
+SHAPES=(); shape() { SHAPES+=("$1" "$4"); denied "z${#SHAPES[@]}" "$3" "$2"; } # shape <label> <refusal> <command> <group>
+shape "a rm after cd" "$RULE_NO" "cd x && rm -rf y" "rm"
+shape "a part with no risky command" "$RULE_NO" "X=1; cd y; jq ." "jq"
+# shellcheck disable=SC2016  # the command of the fixture holds the `$`
+shape "a rm in a loop" "$RULE_NO" 'for f in a b; do rm $f; done' "rm"
+shape "a rm after then" "$RULE_NO" 'if [ -f x ]; then rm x; else jq .; fi' "rm"
+shape "a rm after else" "$RULE_NO" 'if jq .; then jq .; else rm x; fi' "rm"
+shape "a git stash after a !" "$RULE_NO" "jq . & ! git stash" "git stash"
+shape "a rm after an assignment" "$RULE_NO" "jq . | A=1 rm x" "rm"
+shape "a rm on a new line" "$RULE_NO" "jq .
+rm x" "rm"
+shape "a quoted rm" "$RULE_NO" "echo 'a; rm b' \"c; rm d\"; jq ." "jq"
+shape "a rm in a here-document" "$RULE_NO" "cat <<'EOF' > x
+it's here
+rm y
+EOF
+jq ." "cat"
+shape "a rm after a here-document" "$RULE_NO" "cat <<-EOF > x
+	it's here
+	EOF
+rm y" "rm"
+shape "a rm in a quoted here-document" "$RULE_NO" "git commit -m \"\$(cat <<'EOF'
+a \"b
+rm c
+EOF
+)\"" "git commit"
+# shellcheck disable=SC2016  # the command of the fixture holds the `$`
+shape "a rm in a substitution" "$RULE_NO" 'X=$(jq . | rm y)' "rm"
+shape "a harmless git command" "$RULE_NO" "jq . && git status" "jq"
+shape "a rm that no deny rule refused" "$HOOK_NO" "jq . && rm x" "jq"
+shape "a command after a comment" "$HOOK_NO" "# it's a note
+make all" "make all"
+shape "a command in a condition" "$HOOK_NO" "if true; then make all; fi" "make all"
+shape "a command that only changes the folder" "$HOOK_NO" "cd x" "cd"
+for w in merge reset rebase clean branch stash checkout restore push; do shape "a git $w" "$RULE_NO" "jq . ; git -C /x $w y" "git $w"; done
+for w in cd echo printf export set mkdir true; do shape "a $w first" "$HOOK_NO" "$w a; jq ." "jq"; done
 sweep
-has "a backslash and a pipe in a shape stay inside their cell" "$R/report.md" '| hook:PermissionRequest | a\\\|b | 1 | 0 | s-cell line 3 |'
+i=0
+while [ "$i" -lt "${#SHAPES[@]}" ]; do
+  is "the group of ${SHAPES[$i]}" "$(d s-shapes ".denials[$((i / 2))].shape")" "${SHAPES[$((i+1))]}"
+  i=$((i+2))
+done
+
+# --- candidates and rulings --------------------------------------------------------------------------------------------
+dir judge; sess j-1; slash dev-pipeline:run
+line '{"type":"assistant","message":{"id":"both","content":[{"type":"tool_use","id":"j1","name":"Bash","input":{"command":"git push gh''p_'"$X"'"}}]}}'
+result j1 "not $(printf 'long %.0s' $(seq 80))" true "$HOOK_NO"
+line '{"type":"assistant","message":{"id":"both","content":[{"type":"tool_use","id":"j2","name":"Bash","input":{"command":"git status"}}]}}'
+call j3 Read '{"file_path":"x.md"}'
+says "later"
+for i in 2 3; do sess "j-$i" 2; slash dev-pipeline:run; denied h1 "git push"; done
+CWD=/tmp/replay/tree; sess j-bench 0.5; slash dev-pipeline:run; denied h1 "git push"; CWD=/Users/dev/code/acme-shop
+sweep; ID="$(cand '.candidates[0].problem')"
+is "a problem with no ruling gets no report and no history" "$RC $(find "$C/second-shift/sweeps" -name report.md -o -name history.json | wc -l | tr -d ' ')" "0 0"
+has "the command prints the candidates" "$T/out" "Candidates: $R/candidates.json"
+is "real and benchmark hits are one problem and are counted apart" "$(cand '[.candidates[] | "\(.key) \(.mark) \(.real) \(.benchmark)"] | join(" | ")')" "hook:PermissionRequest, git push new 3 1"
+is "the id is made from the key" "$ID" "p-$(printf 'hook:PermissionRequest, git push' | node -e 'process.stdout.write(require("crypto").createHash("sha256").update(require("fs").readFileSync(0)).digest("hex").slice(0, 8))')"
+is "two examples, the last real hit first" "$(cand '[.candidates[0].examples[].at] | join(", ")')" "j-1 line 3, j-2 line 3"
+is "an example shows the masked call, and what the session did next" "$(cand '.candidates[0].examples[0] | "\(.call) / \(.next)"')" "Bash: git push [masked token] / Read: {\"file_path\":\"x.md\"}"
+is "a part of an example is cut at 300 characters" "$(cand '.candidates[0].examples[0].result | "\(length) \(.[-7:])"')" "308 … [cut]"
+GOOD="$(ruling "$ID" open)"
+refused() { rulings "$2"; report; is "exit 4 for $1" "$RC $(grep -c "$3" "$T/err") $(find "$C/second-shift/sweeps" -name report.md -o -name history.json | wc -l | tr -d ' ')" "4 1 0"; }
+report; is "exit 4 for no rulings file" "$RC $(grep -c "$ID: it has no ruling" "$T/err")" "4 1"
+refused "a problem with no ruling" "[]" "$ID"
+refused "a basis outside the list" "[$(jq -c '.basis = "guess"' <<<"$GOOD")]" "$ID"
+refused "a status outside the list" "[$(jq -c '.status = "new"' <<<"$GOOD")]" "$ID"
+refused "an empty cause" "[$(jq -c '.cause = " "' <<<"$GOOD")]" "$ID"
+refused "a ticketed problem with no issue" "[$(jq -c '.status = "ticketed"' <<<"$GOOD")]" "$ID"
+refused "an issue that is no number" "[$(jq -c '.issue = "12"' <<<"$GOOD")]" "$ID"
+refused "two rulings for one problem" "[$GOOD,$GOOD]" "$ID"
+refused "an unknown problem" "[$GOOD,$(ruling p-00000000 open)]" "p-00000000"
+refused "rulings that are no list" "$GOOD" "array"
+rulings "not json"; report; is "rulings that do not parse are exit 1" "$RC" 1
+rulings "[$GOOD]"; report
+is "with every ruling the report is written" "$RC $(cat "$T/out")" "0 Report: $R/report.md"
+is "the report shows the ruling and its basis" "$(for i in 3 4 5 6 8 9 10; do col "$ID" "$i"; done | tr '\n' ',')" "new,open,measured,a cause,3,1,none,"
+is "the report shows up to 3 pointers" "$(col "$ID" 11)" "j-1 line 3; j-2 line 3; j-3 line 3; and 1 more"
+OLD="$R"; sweep
+for a in "$OLD" "$C/none"; do report "$a"; is "a folder that is not the newest sweep is exit 2" "$RC" 2; done
+CLAUDE_CONFIG_DIR="$C" node "$SWEEP" report > "$T/out" 2> "$T/err"; is "report with no folder is a usage error" "$? $(grep -c usage "$T/err")" "2 1"
+rm "$R/candidates.json"; report; is "a sweep folder with no candidates is exit 1" "$RC" 1
+
+# --- the history -------------------------------------------------------------------------------------------------------
+dir memory; sess m-1; slash dev-pipeline:run; denied a1 "git push"; denied a2 "git push"; denied a3 "npm test"
+sweep; PUSH="$(id_of 'hook:PermissionRequest, git push')"; NPM="$(id_of 'hook:PermissionRequest, npm test')"
+numbers() { hist "[.problems[\"$PUSH\"], .problems[\"$NPM\"]] | map(\"\(.hits | length) \([.sweeps[] | \"\(.found)+\(.new)\"] | join(\" \"))\") | join(\" / \")"; }
+rulings "[$(ruling "$PUSH" fixed),$(ruling "$NPM" noise)]"; report
+is "a problem that was just ruled is in the report" "$(col "$PUSH" 4) $(col "$NPM" 4)" "fixed noise"
+sweep
+is "the same window asks for no ruling, and the first run writes the report" "$(cand '.candidates | length') $(head -n 1 "$T/out")" "0 Report: $R/report.md"
+is "a quiet problem is counted and not listed" "$(col "$PUSH" 1)$(col "$NPM" 1)$(grep -c 'not listed: 0 expected, 1 noise, 1 fixed\.' "$R/report.md")" 1
+is "a sweep of the same window counts no hit again" "$(numbers)" "2 2+2 2+0 / 1 1+1 1+0"
+sess m-2 -0.01; slash dev-pipeline:run; denied b1 "git push"; denied b2 "npm test"
+sweep
+is "a hit after the fix is back, and more noise needs a ruling" "$(cand '[.candidates[] | "\(.key[23:]) \(.mark), \(.needs)"] | join(" | ")')" \
+  " git push back, back after it was fixed |  npm test seen before, more hits than when it was ruled noise"
+rulings "[$(ruling "$PUSH" open),$(ruling "$NPM" noise)]"; report; report
+is "a second report keeps the mark" "$(col "$PUSH" 3) $(col "$PUSH" 4)" "back open"
+is "a second report of one sweep counts nothing again" "$(numbers)" "3 2+2 2+0 3+1 / 2 1+1 1+0 2+1"
+sweep
+is "an open problem is listed with its last ruling, and asks for no new one" "$(cand '.candidates | length') $(col "$PUSH" 3) $(col "$PUSH" 4) $(col "$PUSH" 7)" "0 seen before open $(hist ".problems[\"$PUSH\"].ruledAt[:10]")"
+rulings "[$(ruling "$PUSH" fixed)]"; report; sess m-3 -0.02; slash dev-pipeline:run; denied c1 "git push"; sweep
+rulings "[$(ruling "$PUSH" fixed)]"; report
+sleep 1; report
+FIXED="$(hist ".problems[\"$PUSH\"] | .fixedAt < .ruledAt")"
+is "a second report does not move the date of the fix" "$FIXED" true
+echo 'not json' > "$C/second-shift/sweeps/history.json"; BEFORE="$(find "$C" -type f | wc -l)"; sweep
+is "a broken history stops the sweep" "$RC $(find "$C" -type f | wc -l)" "1 $BEFORE"
+
+dir scale; sess p-1; slash dev-pipeline:run; denied a1 "git push"
+sweep; ID="$(cand '.candidates[0].problem')"; rulings "[$(ruling "$ID" expected)]"; report
+sess p-10 10; slash dev-pipeline:run; denied a1 "git push"
+sweep 14; is "twice the hits in twice the period is no growth" "$(cand '.forReport.problems[0].hits | length') $(cand '.candidates | length')" "2 0"
+is "periods that overlap count each hit once" "$(hist ".problems[\"$ID\"] | \"\(.hits | length) \([.sweeps[] | \"\(.found)+\(.new)\"] | join(\" \"))\"")" "2 1+1 2+1"
+sess p-11 11; slash dev-pipeline:run; denied a1 "git push"
+sweep 14; is "more than that is growth" "$(cand '.candidates | length')" 1
+rulings "[$(ruling "$ID" expected)]"; report
+sess p-2; slash dev-pipeline:run; denied a1 "git push"
+sweep; is "a shorter period does not lower the old number" "$(cand '.forReport.problems[0].hits | length') $(cand '.candidates | length')" "2 0"
+
+dir later; sess l-1 10; slash dev-pipeline:run; denied a1 "git push"
+sweep 14; ID="$(cand '.candidates[0].problem')"; rule_all; sweep
+has "an open problem with no hit is counted" "$R/report.md" "Problems with no hit in this sweep: 1 open, 0 ticketed."
+rulings "[$(ruling "$ID" expected)]"; report
+is "the user can change a problem that has no hit in the sweep" "$(col "$ID" 3) $(col "$ID" 4) $(hist ".problems[\"$ID\"].status")" "seen before expected expected"
+
+# --- what the history may hold -----------------------------------------------------------------------------------------
+dir private; CWD=/Users/dev/code/acme-shop-worktrees/$K; sess h-1; slash dev-pipeline:run "$K"
+denied a1 "gh gh""p_$X"; denied a2 "acme-shop deploy"; denied a3 "npm ./zz-dir/x"; denied a4 "gh /dev-pipeline:run"
+sweep
+is "a key holds no secret, no name and no path, and a command stays" "$(cand '[.candidates[].key[24:]] | sort | join(" | ")')" "[name] | gh /dev-pipeline:run | gh [masked token] | npm [path]"
+CAUSE="gh""p_$X of acme-shop and $K in /Users/dev/zz-dir/x.ts, C:\\zz-dir and lib/zz-dir: \`/dev-pipeline:run\` or a/dev-pipeline:run"
+rulings "$(jq -c --arg c "$CAUSE" '[.candidates[] | {problem, status: "open", basis: "measured", cause: $c}]' "$R/candidates.json")"; report
+is "a cause is masked in the same way" "$(hist '[.problems[].cause] | unique | join("|")')" "[masked token] of $(standin acme-shop) and $(standin "$K") in [path] [path] and [path] \`/dev-pipeline:run\` or [path]"
+for n in "$X" acme-shop "$K" zz-dir; do hasnt "the history does not hold ${n:0:9}" "$C/second-shift/sweeps/history.json" "$n"; done
+is "only the user can read the history" "$(find "$C/second-shift/sweeps/history.json" -perm 600 | wc -l | tr -d ' ')" 1
+rm "$C/second-shift/sweeps/key.json"; CWD=/Users/dev/code/zz-other; sess h-0 0.1; slash dev-pipeline:run; typed "zz-other"; CWD=/Users/dev/code/acme-shop
+sweep; is "a problem is known again when the key file is lost" "$(cand '.candidates | length')" 0
+
+# --- the tracker -------------------------------------------------------------------------------------------------------
+dir tracker; sess t-1; slash dev-pipeline:run; denied a1 "git push"; denied a2 "npm test"; denied a3 "make all"; denied a4 "cargo build"
+issue 11 OPEN "" ""; issue 12 CLOSED COMPLETED "$(ago 0)"; issue 13 CLOSED NOT_PLANNED "$(ago 2)"
+sweep; P=(); for k in "git push" "npm test" "make all" "cargo build"; do P+=("$(id_of "hook:PermissionRequest, $k")"); done
+rulings "[$(ruling "${P[0]}" ticketed 11 "see ticket-3 and #15"),$(ruling "${P[1]}" ticketed 12),$(ruling "${P[2]}" ticketed 13),$(ruling "${P[3]}" ticketed 14)]"; report
+is "each issue has its state, also when it cannot be read" "$RC $(for p in "${P[@]}"; do echo "$(col "$p" 4) $(col "$p" 10)"; done | tr '\n' ',')" \
+  "0 ticketed #11 open,fixed #12 closed,ticketed #13 closed as not planned,ticketed #14 state not read,"
+is "a ticket stand-in has no state, so the report hides its number" "$(col "${P[0]}" 6)" "see [ticket] and [ticket]"
+issue 11 CLOSED COMPLETED "$(ago 2)"; sweep
+is "the closing date of the issue is the date of the fix" "$(cand '[.candidates[] | "\(.problem) \(.mark)"] | join(" | ")')" "${P[0]} back"
+wait "$HANGS"; read -r HUNG TOOK STATE < "$T/hung"
+if [ "$HUNG" = 0 ] && [ "$TOOK" -lt 40 ] && [ "$STATE" = "#99 state not read" ]; then ok "a tracker that hangs does not stop the report"; else bad "a tracker that hangs: exit $HUNG after ${TOOK}s, '$STATE'"; fi
 
 # --- coverage -----------------------------------------------------------------------------------------------------------
 dir coverage
@@ -503,7 +742,7 @@ dir writes; sess s-w; slash dev-pipeline:run; echo '{}' > "$C/settings.json"
 snapshot() { find "$C" "$HOME" -type f ! -path "$C/second-shift/sweeps/*" -exec cksum {} \; | sort; }
 snapshot > "$T/snap"; sweep
 if snapshot | cmp -s - "$T/snap"; then ok "nothing changes outside second-shift/sweeps"; else bad "the sweep changed a file outside second-shift/sweeps"; fi
-is "the digest stays beside the report" "$(cd "$R" && find . -type f | sort | tr '\n' ' ')" "./digests/s-w.json ./report.md "
+is "the digest stays beside the report" "$(cd "$R" && find . -type f | sort | tr '\n' ' ')" "./candidates.json ./digests/s-w.json ./report.md "
 is "the command prints the report and the digest" "$(cat "$T/out")" "Report: $R/report.md
 Sessions matched: 1. Digests to read first:
 $R/digests/s-w.json"
@@ -555,11 +794,26 @@ sess f-07; for i in 1 2; do bash_call "h$i" "git push"; result "h$i" no true "$H
 sess f-03; bash_call h1 "git push"; result h1 no true "$HOOK_NO"
 sess f-05; bash_call e1 "x"; result e1 bad true
 sess f-09; typed "[Request interrupted by user]"
-sweep
-FIRST="$(sed -n '/^## Read first/,/^## Decision/p' "$R/report.md" | grep '^| f-' | cut -d'|' -f2 | tr -d ' ')"
+sweep; PRINTED="$(sed -n 's|.*/digests/\(.*\)\.json$|\1|p' "$T/out")"; rule_all
+listed() { sed -n '/^## Read first/,/^## Problems/p' "$R/report.md" | grep '^| [flob]-' | cut -d'|' -f2 | tr -d ' '; }
+FIRST="$(listed)"
 is "10 of 11 sessions are listed" "$(printf '%s\n' "$FIRST" | wc -l | tr -d ' ')" 10
 is "hits, then errors, then interrupts decide the order" "$(printf '%s\n' "$FIRST" | head -n 4 | tr '\n' ' ')" "f-07 f-03 f-05 f-09 "
-is "the command prints the same digests in the same order" "$(sed -n 's|.*/digests/\(.*\)\.json$|\1|p' "$T/out")" "$FIRST"
+
+# lists <sessions of run.sh> <other real sessions> <benchmark sessions> -> the number listed in each table
+lists() {
+  dir "lists-$1-$2"
+  for i in $(seq "$1"); do sess "l-$i"; named "$i-build-1-1"; typed "Implement it."; done
+  for i in $(seq "$2"); do sess "o-$i"; slash dev-pipeline:run; done
+  CWD=/tmp/replay/tree; for i in $(seq "$3"); do sess "b-$i"; slash dev-pipeline:run; bash_call e1 x; result e1 bad true; done; CWD=/Users/dev/code/acme-shop
+  sweep
+  sed -n '/^## Read first/,/^## Problems/p' "$R/report.md" | awk '/^### / { sub("### ", ""); t = $0; k[++n] = t } /^\| [lob]-/ { c[t]++ } END { for (i = 1; i <= n; i++) printf "%s %d; ", k[i], c[k[i]] }'
+}
+is "the sessions of run.sh and the other real ones have 5 places each" "$(lists 6 9 1)" "Started by run.sh 5; Other real sessions 5; "
+is "a free place goes to the other real sessions" "$(lists 2 9 1)" "Started by run.sh 2; Other real sessions 8; "
+is "a free place goes to the sessions of run.sh" "$(lists 9 1 1)" "Started by run.sh 9; Other real sessions 1; "
+is "a benchmark session is listed when a place is still free" "$(lists 2 3 1)" "Started by run.sh 2; Other real sessions 3; Benchmark sessions 1; "
+is "the command prints the digests of the report in the same order" "$PRINTED" "$FIRST"
 
 if [ "$FAILS" -gt 0 ]; then echo "sweep selftest: $FAILS FAILURE(S)"; exit 1; fi
 if [ -n "$SKIPPED" ]; then echo "SKIP: $SKIPPED"; exit 77; fi
