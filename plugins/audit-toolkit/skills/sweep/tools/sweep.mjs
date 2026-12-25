@@ -4,9 +4,15 @@
 //
 // Usage: node sweep.mjs [days]                   sweeps the period, 7 days by default
 //        node sweep.mjs report <sweep folder>    checks rulings.json in the newest sweep folder and writes the report
+//        node sweep.mjs patterns [sessions]      prepares a search for patterns in the digests of the newest sweep, in up
+//                                                to 100 sessions. It replaces an earlier one of that sweep
+//        node sweep.mjs patterns check <notes|patterns|verdicts> <sweep folder>
+//                                                checks what the agents of that stage wrote, and prepares the next stage.
+//                                                The last stage puts the patterns in the history and writes their report
 //
 // Reads  ${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<project>/<session>.jsonl and <session>/subagents/**/agent-*.jsonl,
-// and the state of issues of second-shift through `gh issue view`. Outside the Claude directory it reads the run logs of
+// and the state of issues of second-shift through `gh issue view`. The check of patterns reads all issues of second-shift
+// through `gh issue list`, and the installed plugins. Outside the Claude directory the sweep reads the run logs of
 // run.sh, <checkout>/.claude/pipeline-state/run-<ticket>/<run id>/, of only the launches that a build or a review session
 // of the period names: its verdicts, their checks, and the cost in its result files. Of these it keeps the pointer, the
 // time and a hash of the repo and the ticket in the history, the totals in the report, and masked blocker lines of a
@@ -18,10 +24,14 @@
 //   <time>/rulings.json               written by the session, only read here
 //   <time>/report.md                  by the first form only when no problem needs a ruling
 //   <time>/digests/<session>.json
+//   <time>/patterns.md                the report of the patterns
+//   <time>/patterns/                  what the agents of the patterns step read and write: list-<n>.txt, notes-<n>.json,
+//                                     patterns.json and verdicts.json by the agents, the other files by the script
 //
 // Exit 0 = success, also when no session matched. 1 = a needed file could not be read, parsed or written. 2 = a wrong
-// argument, or a folder that is not the newest sweep. 3 = no transcript directory. 4 = a ruling is missing or not valid.
-// On 2, 3 and 4 no report and no history is written.
+// argument, a folder that is not the newest sweep or has no prepared run, no sweep, or too few sessions for patterns.
+// 3 = no transcript directory. 4 = a ruling, or a file of an agent, is missing or not valid. On 2, 3 and 4 no report and
+// no history is written.
 //
 // Claude Code calls the line format internal (code.claude.com/docs/en/sessions), so a field that is missing reads
 // `unknown` and a line that does not parse is counted.
@@ -30,9 +40,10 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const PLUGINS = ['dev-pipeline', 'review-toolkit', 'intake-toolkit', 'design-toolkit', 'audit-toolkit', 'second-shift'];
-const SWEEP_SKILL = 'audit-toolkit:sweep';
+const OWN_SKILL = /^audit-toolkit:/;
 // The first sentence of pass-1-review.md and of plain-review.md, for a blind review that has no session name.
 const BLIND_OPENINGS = {
   pass1: 'You review a proposed code change made by another engineer, before it merges.',
@@ -1351,6 +1362,7 @@ const hidePaths = (text) => text.replace(/\S+/g, (w) => (/[\\/]/.test(w.replace(
 // Without the values that this sweep found: an id must not depend on what else is in the period.
 const hideSecrets = (text) => SECRETS.reduce((s, [what, pattern]) => s.replace(pattern, (m, keep) => `${keep}[masked ${what}]`), text);
 
+const idOf = (words) => `p-${createHash('sha256').update(words.join(', ')).digest('hex').slice(0, 8)}`;
 const realFirst = (a, b) => b.real - a.real || (b.time ?? 0) - (a.time ?? 0);
 // Hits with one id are one problem. The names that a sweep knows change from sweep to sweep, so the id is made before
 // they are masked. The key is only what a reader sees.
@@ -1370,7 +1382,7 @@ function problemsOf(sessions, standIns) {
     const key = label ?? (detector === CONSUMER ? '[name]' : words.map(shown).join(', '));
     // The words of a request have no line ends left, and a pattern for a secret would take the rest of the text.
     const named = [...(salt ? [salt] : []), ...words].map((w) => (detector === REPEAT ? w : hidePaths(hideSecrets(w))));
-    const id = `p-${createHash('sha256').update(named.join(', ')).digest('hex').slice(0, 8)}`;
+    const id = idOf(named);
     if (!problems.has(id)) problems.set(id, { id, detector, ...(SEVERITY[detector] && { severity: SEVERITY[detector] }), key, ...(totals && { totals }), hits: new Map(), values: new Map() });
     const { hits: found, values } = problems.get(id);
     // Two project folders can hold a transcript with one session id.
@@ -1458,10 +1470,12 @@ function issueOf(number) {
 
 // A closed issue sets the date of the fix, but not when the last ruling only kept it: that issue can be the fix that did
 // not hold. It does not show that a secret is rotated. Returns whether a hit is later than the fix.
+// A pattern that is fixed keeps the later of its two dates: the last agent saw the fix in the installed code on that day.
 function cameBack(known, found) {
-  if (known.issueNamed && !SEVERITY[known.detector] && ['ticketed', 'fixed'].includes(known.status)) {
+  const isPattern = known.detector === PATTERN;
+  if ((isPattern ? known.issue : known.issueNamed) && !SEVERITY[known.detector] && ['ticketed', 'fixed'].includes(known.status)) {
     const { doneAt } = issueOf(known.issue);
-    if (doneAt) { known.status = 'fixed'; known.fixedAt = doneAt; }
+    if (doneAt && !(isPattern && known.status === 'fixed' && Date.parse(doneAt) < Date.parse(known.fixedAt))) { known.status = 'fixed'; known.fixedAt = doneAt; }
   }
   return known.status === 'fixed' && found.some((h) => h.time > Date.parse(known.fixedAt));
 }
@@ -1521,7 +1535,7 @@ function settle(folder, sweep, rulings, history, standIns) {
 
   const rows = []; const quiet = { expected: 0, noise: 0, fixed: 0 };
   for (const id of new Set([...found.keys(), ...named])) {
-    const k = known[id]; const { hits: here = [], mark: marked = 'seen before' } = found.get(id) ?? {};
+    const k = known[id]; const { hits: here = k.detector === PATTERN ? Object.entries(k.hits).map(([at, time]) => ({ at, time: Date.parse(time), real: true })) : [], mark: marked = 'seen before' } = found.get(id) ?? {};
     const mark = cameBack(k, here) ? 'back' : marked;
     if (!named.has(id) && mark !== 'back' && Object.hasOwn(quiet, k.status)) { quiet[k.status]++; continue; }
     const real = here.filter((h) => h.real).length;
@@ -1532,11 +1546,12 @@ function settle(folder, sweep, rulings, history, standIns) {
   const leaked = sweep.problems.filter((p) => ['open', 'ticketed'].includes(known[p.id].status))
     .flatMap((p) => (p.secrets ?? []).map((v) => [v.text, SEVERITY[p.detector], p.id, pointers(v.at)]));
   const totals = rows.flatMap(([id]) => { const t = found.get(id)?.totals; return t ? [[id, t.launches, t.rounds, t.cost]] : []; });
-  const idle = (status) => Object.entries(known).filter(([id, k]) => k.status === status && !found.has(id)).length;
+  const idle = (status, patterns = false) => Object.entries(known).filter(([id, k]) => k.status === status && (k.detector === PATTERN) === patterns && !found.has(id)).length;
   return [...sweep.head, '## Problems', '', rows.length
     ? table(['Problem', 'Severity', 'What','Mark', 'Status', 'Basis', 'Cause', 'Ruled on', 'Real', 'Benchmark', 'Issue', 'Pointers'], rows) : 'None to list.', '',
   `Known problems with a hit in this sweep that are not listed: ${Object.entries(quiet).map(([status, n]) => `${n} ${status}`).join(', ')}.`,
-  `Problems with no hit in this sweep: ${idle('open')} open, ${idle('ticketed')} ticketed.`, '',
+  `Problems with no hit in this sweep: ${idle('open')} open, ${idle('ticketed')} ticketed.`,
+  `Patterns in the history: ${idle('open', true)} open, ${idle('ticketed', true)} ticketed.`, '',
   ...(totals.length ? ['## Tickets whose reviews do not converge', '', 'Of the launches that this sweep read. A round is a posted verdict.', '',
     table(['Problem', 'Launches', 'Rounds', 'Cost'], totals), ''] : []),
   ...(leaked.length ? ['## Secrets to rotate', '', 'Rotate each value below, also one with the severity note: a transcript keeps it in plain text.', '',
@@ -1562,7 +1577,7 @@ function frameOf(digests, c, first) {
   if (!digests.length) out.push('**No session in this period ran a second-shift skill.** The detectors had nothing to read, so this is not a clean result.', '');
   out.push(
     `- Transcripts scanned: ${c.scanned}, of ${c.sessions} session${c.sessions === 1 ? '' : 's'} in the period. Older sessions not read: ${c.older}.`,
-    `- Sessions matched: ${digests.length} (${real(digests)} real, ${digests.length - real(digests)} benchmark). Left out, because they ran only the sweep: ${c.sweepOnly}.`,
+    `- Sessions matched: ${digests.length} (${real(digests)} real, ${digests.length - real(digests)} benchmark). Left out, because they ran only audit-toolkit: ${c.sweepOnly}.`,
     `- Transcripts that could not be read: ${c.unreadable.length}${c.unreadable.length ? ` (${c.unreadable.join(', ')})` : ''}.`,
     `- Broken lines skipped: ${c.broken}, in ${c.brokenIn} session${c.brokenIn === 1 ? '' : 's'}. The rest of each session was read.`,
     `- Sessions with no known plugin version: ${digests.filter((d) => d.pluginVersions === 'unknown').length}.`,
@@ -1582,6 +1597,262 @@ function frameOf(digests, c, first) {
     .map(([k, v]) => [k, ...split(v), v.reduce((n, d) => n + d.toolErrors.length, 0), v.reduce((n, d) => n + d.interrupts.length, 0)])), ''] };
 }
 
+// ---- patterns ------------------------------------------------------------------------------------------------
+
+const PATTERN = 'pattern';
+const KINDS = ['builds', 'reviews', 'blind reviews', 'sessions that a person started'];
+const kindOf = ({ started: { how, what } }) => KINDS[['pass1', 'plain'].includes(what) ? 2 : how !== 'spawned' ? 3 : what === 'build' ? 0 : 1];
+const PER_READER = 20;
+// Measured in one trial: the tokens of one reader, and those of the grouper and the checker together.
+const COST = { reader: 115000, others: 313000 };
+// Each stage, with the file that shows that the stage before it passed, and the files that it writes new.
+const STAGES = {
+  notes: { needs: 'run.json', writes: ['notes.json', 'known.json', 'issues.txt', 'to-check.json'] },
+  patterns: { needs: 'notes.json', writes: ['issues.txt', 'to-check.json'] },
+  verdicts: { needs: 'to-check.json', writes: [] },
+};
+const SETTLED = 'settled.json';
+
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return fail(1, `this file cannot be read: ${file} (${e.code ?? 'it does not parse'})`); }
+}
+const writeJson = (file, value) => replaceFile(file, JSON.stringify(value, null, 1) + '\n');
+
+// One session of each kind in turn, the newest first, until the limit.
+function pickSessions(real, limit) {
+  const ended = (d) => Date.parse(d.to) || 0;
+  const waiting = KINDS.map((kind) => real.filter((d) => kindOf(d) === kind).sort((a, b) => ended(b) - ended(a))); const picked = KINDS.map(() => []);
+  for (let left = Math.min(limit, real.length), i = 0; left; i = (i + 1) % KINDS.length) if (waiting[i].length) { picked[i].push(waiting[i].shift()); left--; }
+  return picked;
+}
+
+function preparePatterns(out, limit) {
+  const name = sweepsIn(out).at(-1); if (!name) fail(2, `no sweep in ${out}. Run /audit-toolkit:sweep first`);
+  const dir = path.join(out, name); const { days } = storedSweep(dir); const digests = path.join(dir, 'digests');
+  const real = fs.readdirSync(digests).sort().map((file) => ({ ...readJson(path.join(digests, file)), file })).filter((d) => d.class === 'real');
+  if (real.length < 2) fail(2, `a pattern needs two real sessions, and the newest sweep has ${real.length}: ${dir}`);
+  const picked = pickSessions(real, limit); const all = picked.flat();
+  // Dealt kind by kind, so that each list has a mix of them.
+  const lists = Array.from({ length: Math.ceil(all.length / PER_READER) }, () => []);
+  all.forEach((d, i) => lists[i % lists.length].push({ file: d.file, session: d.session, from: d.from === 'unknown' ? null : d.from }));
+  const kinds = KINDS.map((kind, i) => ({ kind, picked: picked[i].length, real: real.filter((d) => kindOf(d) === kind).length }));
+
+  const at = (file) => path.join(dir, 'patterns', file);
+  fs.rmSync(at(''), { recursive: true, force: true }); fs.mkdirSync(at(''), { mode: 0o700 });
+  lists.forEach((list, i) => fs.writeFileSync(at(`list-${i + 1}.txt`), list.map((d) => `${path.join(digests, d.file)}\n`).join(''), { mode: 0o600 }));
+  writeJson(at('run.json'), { days, kinds, lists });
+  console.log(`Sweep: ${sweptOn(name)}, ${periodOf(days)}.`);
+  console.log(`Sessions: ${all.length} of ${real.length} real ones (${readOf(kinds)}).`);
+  console.log(`Readers: ${lists.length}`);
+  console.log(`Estimated tokens: ${lists.length * COST.reader + COST.others}, an estimate from one trial.`);
+  lists.forEach((list, i) => console.log(`Reader ${i + 1}: reads ${at(`list-${i + 1}.txt`)} and writes ${at(`notes-${i + 1}.json`)}`));
+}
+const sweptOn = (name) => `${name.slice(0, 10)} ${name.slice(11, 16).replace('-', ':')} UTC`;
+const periodOf = (days) => `the last ${days} day${days === 1 ? '' : 's'}`;
+const readOf = (kinds) => kinds.map((k) => `${k.picked} of ${k.real} ${k.kind}`).join(', ');
+
+const isText = (v) => typeof v === 'string' && !!v.trim();
+const BASES = ['measured', 'inferred'];
+function agentRows(file, wrong) {
+  let text; try { text = fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; wrong.push(`${path.basename(file)}: the file is missing`); return []; }
+  let rows; try { rows = JSON.parse(text); } catch { wrong.push(`${path.basename(file)}: it does not parse`); return []; }
+  if (!Array.isArray(rows)) { wrong.push(`${path.basename(file)}: it is not a JSON array`); return []; }
+  return rows;
+}
+function stopOn(wrong, folder) {
+  if (wrong.length) fail(4, `no report was written, because of the files in ${folder}\n${wrong.map((w) => `  ${w}`).join('\n')}`);
+}
+
+// An agent copies a quote from a JSON file, with or without its escapes, and can change its spaces and marks.
+const lettersOf = (text) => text.replace(/\\[nrt]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+function quoteFinder(digests) {
+  const read = new Map();
+  return (file, words) => {
+    if (!read.has(file)) read.set(file, lettersOf(fs.readFileSync(path.join(digests, file), 'utf8')));
+    const letters = lettersOf(words); return [...letters].length >= 10 && read.get(file).includes(letters);
+  };
+}
+
+function checkPatterns(out, stage, given) {
+  const folder = path.basename(path.resolve(given)); const dir = path.join(out, folder); const at = (file) => path.join(dir, 'patterns', file);
+  if (!sweepsIn(out).includes(folder) || !isFolder(given, dir) || !fs.existsSync(at('run.json'))) fail(2, `not the folder of a sweep with a prepared run of patterns: ${given}`);
+  const { needs, writes } = STAGES[stage];
+  if (!fs.existsSync(at(needs))) fail(2, `the stage before ${stage} has not passed: ${given}`);
+  const place = { folder, dir, at, history: readHistory(path.join(out, 'history.json')), historyFile: path.join(out, 'history.json'), keyFile: path.join(out, 'key.json') };
+  // The history has this run already, so each mark and each count stays.
+  if (fs.existsSync(at(SETTLED))) { writePatterns(place); return; }
+  for (const file of writes) fs.rmSync(at(file), { force: true });
+  ({ notes: checkNotes, patterns: checkGroups, verdicts: checkVerdicts })[stage](place, readJson(at('run.json')));
+}
+
+function checkNotes({ dir, at, history }, run) {
+  const wrong = []; const kept = []; let dropped = 0; const isIn = quoteFinder(path.join(dir, 'digests'));
+  run.lists.forEach((list, i) => {
+    const name = `notes-${i + 1}.json`; const before = wrong.length; const rows = agentRows(at(name), wrong); if (wrong.length > before) return;
+    const seen = new Set();
+    rows.forEach((r, j) => {
+      const file = isText(r?.file) ? r.file : `entry ${j + 1}`; const no = (why) => wrong.push(`${name}, ${file}: ${why}`);
+      if (!list.some((d) => d.file === file)) { no(`it is not in list-${i + 1}.txt`); return; }
+      if (seen.has(file)) no('it has two objects'); seen.add(file);
+      if (!Array.isArray(r.notes) || !r.notes.every((x) => isText(x?.what) && isText(x.quote))) { no('notes is not a list in which each note has what and quote'); return; }
+      const notes = r.notes.filter((x) => isIn(file, x.quote)).map(({ what, quote: words }) => ({ file, what, quote: words }));
+      dropped += r.notes.length - notes.length; kept.push(...notes);
+    });
+    for (const { file } of list) if (!seen.has(file)) wrong.push(`${name}, ${file}: the session has no object`);
+  });
+  stopOn(wrong, at(''));
+  const known = new Map(storedSweep(dir).problems.map(({ id, detector, key }) => [id, { id, detector, key, status: 'no ruling yet' }]));
+  for (const [id, { detector, key, status, cause }] of Object.entries(history.problems)) known.set(id, { id, detector, key, status, cause });
+  writeJson(at('known.json'), [...known.values()]);
+  writeJson(at('notes.json'), { dropped, notes: kept });
+  console.log(`Notes: ${kept.length} kept, ${dropped} dropped because their quote is not in the digest.`);
+  console.log(`Next: the grouper reads ${at('notes.json')} and ${at('known.json')}, and writes ${at('patterns.json')}`);
+}
+
+// In the plugin cache, each version of a plugin has a folder, and old versions can stay. Elsewhere the plugins stand
+// beside this one.
+function installedPlugins() {
+  const isVersion = (name) => /^\d+\.\d+\.\d+/.test(name);
+  const own = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..'); const cached = isVersion(path.basename(own));
+  const base = path.resolve(own, cached ? '../..' : '..');
+  return PLUGINS.map((plugin) => {
+    const folder = path.join(base, plugin); if (!fs.existsSync(folder)) return { plugin };
+    if (!cached) return { plugin, folder, version: readJson(path.join(folder, '.claude-plugin', 'plugin.json')).version };
+    const version = fs.readdirSync(folder).filter(isVersion).sort(attempts.compare).at(-1);
+    return version ? { plugin, folder: path.join(folder, version), version } : { plugin };
+  });
+}
+
+// No word of a session is in this call, so the agent searches a file and not GitHub.
+function issueLines() {
+  try {
+    return JSON.parse(execFileSync('gh', ['issue', 'list', '--repo', 'manoldonev/second-shift', '--state', 'all', '--limit', '5000', '--json', 'number,title,state,body'],
+      { encoding: 'utf8', timeout: 60000, maxBuffer: 2 ** 28, stdio: ['ignore', 'pipe', 'ignore'] }))
+      .map(({ number, state, title, body }) => `#${number} ${state} ${title} | ${(body ?? '').slice(0, 500)}`.replace(/\s+/g, ' ') + '\n').join('');
+  } catch { return null; }
+}
+
+function checkGroups(place, run) {
+  const { dir, at, history } = place; const wrong = []; const isIn = quoteFinder(path.join(dir, 'digests'));
+  const sessions = new Map(run.lists.flat().map((d) => [d.file, d])); const known = new Map(readJson(at('known.json')).map((k) => [k.id, k]));
+  const seen = new Set(); let dropped = 0; const patterns = []; const few = []; const same = []; const quiet = [];
+  agentRows(at('patterns.json'), wrong).forEach((p, i) => {
+    const name = isText(p?.name) ? p.name.trim() : ''; const no = (why) => wrong.push(`patterns.json, ${name || `entry ${i + 1}`}: ${why}`);
+    for (const field of ['name', 'what', 'cause', 'fix']) if (!isText(p?.[field])) no(`${field} is empty`);
+    if (!BASES.includes(p?.basis)) no(`basis is not ${BASES.join(' or ')}`);
+    if (!Array.isArray(p?.sessions) || !p.sessions.every((s) => isText(s?.file) && isText(s.quote))) { no('sessions is not a list in which each one has file and quote'); return; }
+    const strange = p.sessions.filter((s) => !sessions.has(s.file)); for (const { file } of strange) no(`${file} is in no list of a reader`);
+    if (p.known != null && !known.has(p.known)) no(`known names no problem of known.json: ${p.known}`);
+    const id = p.known ?? idOf([PATTERN, hidePaths(hideSecrets(name))]);
+    if (seen.has(name) || seen.has(id)) no('another pattern has the same name or is the same known problem'); seen.add(name).add(id);
+    if (strange.length || wrong.length) return;
+
+    const cited = new Map();
+    for (const { file, quote: words } of p.sessions) {
+      const { session, from } = sessions.get(file);
+      if (!isIn(file, words)) dropped++; else if (!cited.has(session)) cited.set(session, { file: path.join(dir, 'digests', file), session, from, quote: words });
+    }
+    if (known.has(id) && known.get(id).detector !== PATTERN) { same.push({ name, id }); return; }
+    const old = Object.hasOwn(history.problems, id) ? structuredClone(history.problems[id]) : null; const list = [...cited.values()];
+    if (list.length < (old ? 1 : 2)) { few.push(name); return; }
+    const mark = !old ? 'new' : cameBack(old, list.map((s) => ({ time: Date.parse(s.from) }))) ? 'back' : 'seen before';
+    if (mark === 'seen before' && old.status !== 'open') quiet.push({ id, sessions: list });
+    else patterns.push({ id, mark, name, what: p.what, cause: p.cause, basis: p.basis, fix: p.fix, sessions: list });
+  });
+  stopOn(wrong, at(''));
+  const issueList = issueLines(); if (issueList !== null) fs.writeFileSync(at('issues.txt'), issueList, { mode: 0o600 });
+  const installed = installedPlugins();
+  const toCheck = {
+    plugins: installed.filter((p) => p.folder), missing: installed.filter((p) => !p.folder).map((p) => p.plugin), issues: issueList === null ? null : at('issues.txt'),
+    patterns, forReport: { quiet, few, same, dropped: { notes: readJson(at('notes.json')).dropped, citations: dropped } },
+  };
+  writeJson(at('to-check.json'), toCheck);
+  if (!patterns.length) { settlePatterns(place, run, toCheck, []); return; }
+  console.log(`Patterns to check: ${patterns.length}.${issueList === null ? ' The issues of second-shift could not be read.' : ''}`);
+  console.log(`Next: the checker reads ${at('to-check.json')} and the files and folders that it names, and writes ${at('verdicts.json')}`);
+}
+
+function checkVerdicts(place, run) {
+  const { at } = place; const wrong = []; const toCheck = readJson(at('to-check.json')); const verdicts = agentRows(at('verdicts.json'), wrong);
+  const ids = toCheck.patterns.map((p) => p.id); const seen = new Set();
+  verdicts.forEach((v, i) => {
+    const id = isText(v?.pattern) ? v.pattern : `entry ${i + 1}`; const no = (why) => wrong.push(`verdicts.json, ${id}: ${why}`);
+    if (!ids.includes(id)) no('no such pattern in to-check.json');
+    if (seen.has(id)) no('it has two verdicts'); seen.add(id);
+    for (const [field, values] of [['holds', ['yes', 'partly', 'no']], ['basis', BASES], ['status', ['open', 'expected', 'fixed']]]) if (!values.includes(v?.[field])) no(`${field} is not one of ${values.join(', ')}`);
+    for (const field of ['why', 'cause']) if (!isText(v?.[field])) no(`${field} is empty`);
+    if (v?.issue != null && !(Number.isSafeInteger(v.issue) && v.issue > 0)) no('issue is not the number of an issue');
+  });
+  for (const { id, name } of toCheck.patterns) if (!seen.has(id)) wrong.push(`verdicts.json, ${id}: the pattern has no verdict (${name})`);
+  stopOn(wrong, at(''));
+  settlePatterns(place, run, toCheck, verdicts);
+}
+
+function proofStands(proof, plugins) {
+  const [, plugin, file, line] = /^([\w-]+)\/(.+):([1-9]\d*)$/.exec(typeof proof === 'string' ? proof : '') ?? [];
+  const folder = plugins.find((p) => p.plugin === plugin)?.folder; if (!folder || !within(path.resolve(folder, file), folder)) return false;
+  try { return Number(line) <= fs.readFileSync(path.resolve(folder, file), 'utf8').replace(/\n$/, '').split('\n').length; } catch { return false; }
+}
+
+// Puts the run in the history once. What the report needs and the history does not hold goes to the settled file.
+function settlePatterns(place, run, { plugins, missing, issues: issueFile, patterns, forReport }, verdicts) {
+  const { folder, at, history, historyFile, keyFile } = place; const known = history.problems; const now = new Date().toISOString();
+  const texts = []; eachString([patterns, verdicts, forReport], (t) => texts.push(t));
+  const standIns = new StandIns(keyFile); const forHistory = historyMasker(standIns, texts, []);
+  const mask = masker(standIns, texts.join('\n'), new Set(standIns.ticketKeys), []);
+  const cite = (k, list) => {
+    const added = list.filter((s) => !Object.hasOwn(k.hits, s.session));
+    k.sweeps[folder] ??= { found: list.length, new: added.length };
+    for (const { session, from } of added) k.hits[session] = from;
+  };
+
+  const rows = []; const refuted = [];
+  for (const p of patterns) {
+    const v = verdicts.find((x) => x.pattern === p.id);
+    if (v.holds === 'no') { refuted.push(mask(p.name)); continue; }
+    const k = (known[p.id] ??= { detector: PATTERN, key: forHistory(p.name), sweeps: {}, hits: {} }); cite(k, p.sessions);
+    const proven = proofStands(v.proof, plugins); const status = proven ? v.status : 'open';
+    if (status === 'fixed') k.fixedAt = now; else delete k.fixedAt;
+    if (v.issue != null) k.issue = v.issue;
+    Object.assign(k, { status, basis: v.basis, issueNamed: v.issue != null, cause: forHistory(v.cause.trim()), ruledIn: folder, ruledAt: now });
+    rows.push({ id: p.id, mark: p.mark, name: mask(p.name), what: mask(p.what), cause: mask(v.cause), basis: v.basis, fix: mask(p.fix), quote: mask(p.sessions[0].quote), sessions: p.sessions.map((s) => s.session),
+      proof: proven ? v.proof : v.proof != null || v.status !== 'open' ? 'not found. Without it the pattern counts as open' : 'none', holds: v.holds === 'partly' ? `partly: ${mask(v.why)}` : 'yes' });
+  }
+  for (const { id, sessions } of forReport.quiet) { cameBack(known[id], []); cite(known[id], sessions); }
+  standIns.save();
+  replaceFile(historyFile, JSON.stringify(history, null, 1) + '\n');
+  writeJson(at(SETTLED), {
+    days: run.days, kinds: run.kinds, plugins: plugins.map((p) => `${p.plugin} ${p.version}`), missing, issuesRead: issueFile !== null, dropped: forReport.dropped,
+    rows, refuted, few: forReport.few.map(mask), same: forReport.same.map(({ id, name }) => `${mask(name)} (${id})`), quiet: forReport.quiet.map((q) => q.id),
+  });
+  writePatterns(place);
+}
+
+const MARKS = ['back', 'new', 'seen before'];
+function writePatterns({ folder, dir, at, history: { problems: known } }) {
+  const s = readJson(at(SETTLED)); const listed = (names) => (names.length ? names.map(cell).join('; ') : 'none');
+  const issue = (k) => (k.issue ? `#${k.issue} ${issueOf(k.issue).says}` : s.issuesRead ? 'none found' : 'not searched');
+  const rows = (...statuses) => s.rows.filter((r) => statuses.includes(known[r.id].status)).sort((a, b) => MARKS.indexOf(a.mark) - MARKS.indexOf(b.mark));
+  const tableOf = (list) => (list.length ? table(['Pattern', 'Name', 'What', 'Mark', 'Status', 'Holds', 'Cause', 'Basis', 'Fix', 'Quote', 'Sessions', 'Proof', 'Issue'],
+    list.map((r) => [r.id, r.name, r.what, r.mark, known[r.id].status, r.holds, r.cause, r.basis, r.fix, r.quote, pointers(r.sessions), r.proof, issue(known[r.id])])) : 'None to list.');
+  const again = STATUSES.map((status) => `${s.quiet.filter((id) => known[id].status === status).length} ${status}`).join(', ');
+  const file = path.join(dir, 'patterns.md');
+  fs.writeFileSync(file, [`# second-shift patterns, from the sweep of ${sweptOn(folder)}`, '',
+    'Agents read a part of the sessions, so a pattern that is not here can still exist. A session is named by its id, and its digest is `digests/<session id>.json`, beside this report.', '', '## Coverage', '',
+    `- Period: ${periodOf(s.days)} before the sweep.`,
+    `- Sessions read: ${readOf(s.kinds)}. Only real sessions are read.`,
+    `- Installed plugins that were read: ${listed(s.plugins)}. Not installed: ${listed(s.missing)}.`,
+    `- Issues of second-shift: ${s.issuesRead ? 'read' : 'they could not be read, so no pattern was compared with them'}.`,
+    `- Dropped, because the quote is not in the digest: ${s.dropped.notes} notes of the readers, ${s.dropped.citations} citations of patterns.`, '',
+    '## Open patterns', '', tableOf(rows('open', 'ticketed')), '', '## Fixed, or as designed', '', tableOf(rows('fixed', 'expected')), '', '## Not in the tables', '',
+    `- Refuted by the last agent: ${listed(s.refuted)}.`,
+    `- Dropped, because too few sessions show them: ${listed(s.few)}.`,
+    `- Already found by a detector: ${listed(s.same)}.`,
+    `- Ruled as noise since: ${listed(rows('noise').map((r) => r.name))}.`,
+    `- Known patterns that these sessions show again, with their last ruling: ${again}.`, ''].join('\n'), { mode: 0o600 });
+  console.log(`Report: ${file}`);
+}
+
 // ---- main ----------------------------------------------------------------------------------------------------
 
 function agentsUnder(dir, unreadable, id) {
@@ -1596,8 +1867,10 @@ function main() {
   const claude = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
   const out = path.join(claude, 'second-shift', 'sweeps');
   if (args[0] === 'report' && args.length === 2) { report(out, args[1]); return; }
+  if (args[0] === 'patterns' && args.length < 3 && /^(?:[2-9]|[1-9]\d|100)$/.test(args[1] ?? 100)) { preparePatterns(out, Number(args[1] ?? 100)); return; }
+  if (args[0] === 'patterns' && args[1] === 'check' && args.length === 4 && Object.hasOwn(STAGES, args[2])) { checkPatterns(out, args[2], args[3]); return; }
   if (args.length > 1 || (args.length && !/^[1-9]\d{0,4}$/.test(args[0]))) {
-    fail(2, 'usage: sweep [days], where days is a whole number from 1 to 99999 (default 7), or sweep report <folder of the newest sweep>');
+    fail(2, `usage: sweep [days], where days is a whole number from 1 to 99999 (default 7), or sweep report <folder of the newest sweep>, or sweep patterns [sessions], where sessions is a whole number from 2 to 100 (default 100), or sweep patterns check <${Object.keys(STAGES).join('|')}> <sweep folder>`);
   }
   const days = Number(args[0] ?? 7);
   const projects = path.join(claude, 'projects');
@@ -1628,7 +1901,7 @@ function main() {
       for (const repo of s.repos) repos.add(repo);
       if (s.repo !== 'second-shift') for (const key of s.keys) keys.add(key);
       if (!s.started) continue;
-      if (s.started.how !== 'spawned' && !s.blind && s.skills.every((x) => x.skill === SWEEP_SKILL)) { c.sweepOnly++; continue; }
+      if (s.started.how !== 'spawned' && !s.blind && s.skills.every((x) => OWN_SKILL.test(x.skill))) { c.sweepOnly++; continue; }
       inspect(s); matched.push(s);
     }
   }
@@ -1673,15 +1946,21 @@ function main() {
   for (const d of first.flatMap(([, list]) => list)) console.log(fileOf.get(d));
 }
 
-function report(out, given) {
-  const sweeps = fs.existsSync(out) ? fs.readdirSync(out).filter((n) => /^\d{4}-\d\d-\d\dT[\d-]+Z$/.test(n)).sort() : [];
-  const dir = sweeps.length ? path.join(out, sweeps.at(-1)) : null;
-  if (!dir || !fs.existsSync(given) || fs.realpathSync(given) !== fs.realpathSync(dir)) fail(2, `not the folder of the newest sweep${dir ? `, which is ${dir}` : ''}: ${given}`);
+const sweepsIn = (out) => (fs.existsSync(out) ? fs.readdirSync(out).filter((n) => /^\d{4}-\d\d-\d\dT[\d-]+Z$/.test(n)).sort() : []);
+const isFolder = (given, dir) => fs.existsSync(given) && fs.realpathSync(given) === fs.realpathSync(dir);
+function storedSweep(dir) {
   const file = path.join(dir, 'candidates.json');
   let stored; try { stored = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { fail(1, `the candidates cannot be read: ${file} (${e.code ?? 'they do not parse'})`); }
   if (stored?.version !== FORMAT) fail(1, `the candidates are from another version of the sweep: ${file}`);
+  return stored.forReport;
+}
+function report(out, given) {
+  const sweeps = sweepsIn(out);
+  const dir = sweeps.length ? path.join(out, sweeps.at(-1)) : null;
+  if (!dir || !isFolder(given, dir)) fail(2, `not the folder of the newest sweep${dir ? `, which is ${dir}` : ''}: ${given}`);
+  const sweep = storedSweep(dir);
   const standIns = new StandIns(path.join(out, 'key.json')); const history = readHistory(path.join(out, 'history.json'));
-  writeReport(out, dir, stored.forReport, rulingsIn(dir, stored.forReport, history), history, standIns);
+  writeReport(out, dir, sweep, rulingsIn(dir, sweep, history), history, standIns);
 }
 
 try { main(); } catch (e) { fail(1, e.message); }

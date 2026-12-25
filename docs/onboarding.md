@@ -304,8 +304,9 @@ covers its optional render check). Once `design.provider` is set, every ticket i
 list its screens or say `Design: none — <reason>`, or the run stops with `env-design-undeclared`.
 
 `audit-toolkit` is optional and personal: `/audit-toolkit:sweep` reads the session transcripts on
-your machine and reports how second-shift's skills ran ([what it reads](privacy.md)). Install it
-with `claude plugin install audit-toolkit@second-shift`, and leave it out of the repo's lockfile.
+your machine and reports how second-shift's skills ran ([what it reads](privacy.md)). After a sweep,
+`/audit-toolkit:patterns` looks for kinds of problems that the sweep does not name. Install it with
+`claude plugin install audit-toolkit@second-shift`, and leave it out of the repo's lockfile.
 
 A minimal config:
 

@@ -62,9 +62,15 @@ col() { grep "^| $1 |" "$R/report.md" | cut -d'|' -f"$(($2 + 2))" | sed 's/^ //;
 
 # The answers have the shape that `gh issue view 1675 --repo manoldonev/second-shift --json state,stateReason,closedAt`
 # printed: {"closedAt":"2026-12-25T10:44:48Z","state":"CLOSED","stateReason":"COMPLETED"}. An issue with no file fails.
+# The list has the shape that `gh issue list --repo manoldonev/second-shift --state all --json number,title,state,body`
+# printed: [{"body":"The install-topology ...\n\nRun: ...","number":1734,"state":"OPEN","title":"install-topology ..."}].
 mkdir -p "$T/bin" "$T/gh"
 cat > "$T/bin/gh" <<EOF
 #!/bin/sh
+if [ "\$*" = "issue list --repo manoldonev/second-shift --state all --limit 5000 --json number,title,state,body" ]; then
+  [ -z "\$GH_HANGS" ] || exec sleep 90
+  cat "$T/gh/list" 2>/dev/null; exit
+fi
 [ "\$1 \$2 \$4 \$5" = "issue view --repo manoldonev/second-shift" ] || exit 1
 [ "\$3" = 99 ] && exec sleep 60
 cat "$T/gh/\$3" 2>/dev/null
@@ -72,7 +78,50 @@ EOF
 chmod +x "$T/bin/gh"; export PATH="$T/bin:$PATH"
 issue() { jq -cn --arg s "$2" --arg r "$3" --arg t "$4" '{closedAt: (if $t == "" then null else $t end), state: $s, stateReason: $r}' > "$T/gh/$1"; }
 
+# The patterns step runs from a plugin cache, as an installed plugin does. design-toolkit is not installed in it.
+CACHE="$T/cache/second-shift"; PATTERNS="$CACHE/audit-toolkit/20.1.0/skills/sweep/tools/sweep.mjs"
+mkdir -p "${PATTERNS%/*}" "$CACHE"/dev-pipeline/19.7.0/skills/run "$CACHE"/dev-pipeline/19.11.0/skills/run "$CACHE"/{review-toolkit,intake-toolkit,second-shift}/20.1.0
+cp "$SWEEP" "$PATTERNS"; for v in 19.7.0 19.11.0; do printf 'one\ntwo\nthree\n' > "$CACHE/dev-pipeline/$v/skills/run/run.sh"; done
+Q="cart broke again"
+talk() { # talk <session> [days ago]: the words differ in each session, so that they are no repeated request
+  sess "$1" "${2:-1}"; slash dev-pipeline:run; typed "In $1: The cart broke again
+and the plan went missing"
+}
+patterns() { CLAUDE_CONFIG_DIR="$C" node "$PATTERNS" patterns "$@" > "$T/out" 2> "$T/err"; RC=$?; }
+check() { patterns check "$1" "${2:-$R}"; }
+notes_of() { # notes_of <JSON: session -> quotes>: the files of all readers, with an empty list for each other session
+  local l n; for l in "$R"/patterns/list-*.txt; do
+    n="${l##*list-}"; jq -Rn --argjson q "$1" '[inputs | (split("/") | last) as $f | {file: $f, notes: [($q[$f | rtrimstr(".json")] // [])[] | {what: "it broke", quote: .}]}]' "$l" > "$R/patterns/notes-${n%.txt}.json"
+  done
+}
+prepared() { patterns; notes_of '{}'; check notes; }
+pt() { # pt <name> <known id, or -> <session=quote>...
+  local name="$1" known="$2"; shift 2
+  jq -cn --arg n "$name" --arg k "$known" '{name: $n, what: "what it is", cause: "a guess", basis: "inferred", fix: "a fix", sessions: [$ARGS.positional[] | index("=") as $i | {file: "\(.[:$i]).json", quote: .[$i + 1:]}]}
+    + (if $k == "-" then {} else {known: $k} end)' --args "$@"
+}
+vd() { # vd <id> <holds> <status> [proof] [issue] [cause]
+  jq -cn --arg p "$1" --arg h "$2" --arg s "$3" --arg f "${4:-}" --argjson i "${5:-null}" --arg c "${6:-the cause}" \
+    '{pattern: $p, holds: $h, why: "a reason", cause: $c, basis: "measured", status: $s} + (if $f == "" then {} else {proof: $f} end) + (if $i then {issue: $i} else {} end)'
+}
+list_in() { local f="$1"; shift; printf '%s\n' "$@" | jq -s . > "$R/patterns/$f.json"; }
+grouped() { list_in patterns "$@"; check patterns; }
+judged() { list_in verdicts "$@"; check verdicts; }
+to_check() { jq -r "$1" "$R/patterns/to-check.json"; }
+pid() { to_check ".patterns[] | select(.name == \"$1\") | .id"; }
+part() { sed -n "/^## $1/,/^## /p" "$R/patterns.md"; } # part <heading of patterns.md>
+# pcol <pattern> <column>: 1 name, 3 mark, 4 status, 5 holds, 6 cause, 9 quote, 10 sessions, 11 proof, 12 issue
+pcol() { grep "^| $1 |" "$R/patterns.md" | cut -d'|' -f"$(($2 + 2))" | sed 's/^ //; s/ $//'; }
+
 echo "sweep selftest:"
+
+# The time limit of the list of issues takes 60 seconds to pass, so this case runs beside the others too.
+dir p-hangs; talk h-1; talk h-2; sweep; prepared; list_in patterns "$(pt "Cart breaks" - "h-1=$Q" "h-2=$Q")"
+(
+  FROM=$SECONDS; GH_HANGS=1 CLAUDE_CONFIG_DIR="$C" node "$PATTERNS" patterns check patterns "$R" > /dev/null 2>&1; CODE=$?
+  echo "$CODE $((SECONDS - FROM)) $(to_check .issues)" > "$T/list-hung"
+) &
+LIST_HANGS=$!
 
 # The time limit of a tracker call takes 10 seconds to pass, so this case runs beside the others.
 dir hangs; sess g-1; slash dev-pipeline:run; denied a1 "git push"; sweep; ID="$(cand '.candidates[0].problem')"; rulings "[$(ruling "$ID" ticketed 99)]"
@@ -109,6 +158,7 @@ for i in 1 2; do line '{"type":"user","uuid":"u-1","message":{"role":"user","con
 sess s-spawn; named "42-build-1-1"; typed "Implement ticket 42 of this repository."; says "Pushed."
 sess s-bare; line '{"type":"custom-title","customTitle":"42-review-1"}'
 sess s-sweep; slash audit-toolkit:sweep 7; says "Here is what went wrong."
+sess s-patterns; slash audit-toolkit:patterns 20; slash audit-toolkit:sweep; says "Here are the patterns."
 sess s-other; typed "hello"; says "Hi."
 sweep
 is "a sweep exits 0" "$RC" 0
@@ -126,9 +176,9 @@ is "a denial with its reason" "$(d s-slash '[.denials[] | "\(.reason) \(.shape)"
 is "the first prompt and the final text" "$(d s-slash '"\(.firstPrompt) / \(.finalText)"')" "/intake-toolkit:intake ticket-1 / All of it is done."
 is "nobody typed a spawned session's prompt" "$(d s-spawn '"\(.said | length) \(.firstPrompt)"')" "0 Implement ticket 42 of this repository."
 is "a missing field reads unknown" "$(d s-bare '[.branch, .claudeVersion, .pluginVersions, .turns, .firstPrompt, .finalText] | unique | join(",")')" unknown
-if [ -e "$R/digests/s-sweep.json" ] || [ -e "$R/digests/s-other.json" ]; then bad "a session with only the sweep, or with no second-shift skill, has a digest"; else ok "a session with only the sweep, or with no second-shift skill, has no digest"; fi
+if [ -e "$R/digests/s-sweep.json" ] || [ -e "$R/digests/s-patterns.json" ] || [ -e "$R/digests/s-other.json" ]; then bad "a session with only audit-toolkit, or with no second-shift skill, has a digest"; else ok "a session with only audit-toolkit, or with no second-shift skill, has no digest"; fi
 rule_all
-has "the report counts the sweep's own session apart" "$R/report.md" "Sessions matched: 4 (4 real, 0 benchmark). Left out, because they ran only the sweep: 1."
+has "the report counts the sessions of audit-toolkit apart" "$R/report.md" "Sessions matched: 4 (4 real, 0 benchmark). Left out, because they ran only audit-toolkit: 2."
 is "a subagent's pointer names the agent" "$(d s-slash '.toolErrors[1].at')" "s-slash agent a77 line 2"
 is "no pointer is a file path" "$(d s-slash '[.. | .at? // empty | select(test("^s-slash( agent a77)? line [0-9]+$") | not)] | length')" 0
 
@@ -1647,6 +1697,183 @@ sweep; is "nor in the next sweep" "$(cand '.candidates | length') $(linked "$ID"
 rulings "[$(ruling "$ID" fixed 22)]"; report; is "a ruling does" "$(linked "$ID") $(rotated | wc -l | tr -d ' ')" "seen before fixed 22 closed 0"
 wait "$HANGS"; read -r HUNG TOOK STATE < "$T/hung"
 if [ "$HUNG" = 0 ] && [ "$TOOK" -lt 40 ] && [ "${STATE#?}" = "99 state not read" ]; then ok "a tracker that hangs does not stop the report"; else bad "a tracker that hangs: exit $HUNG after ${TOOK}s, '$STATE'"; fi
+
+# --- patterns: a prepared run ------------------------------------------------------------------------------------------
+is "only the user can start the patterns skill" "$(awk 'NR > 1 && /^---$/ { exit } /^disable-model-invocation:/ { print $2 }' "$HERE/../../patterns/SKILL.md")" true
+crowd() { # crowd <prefix> <count> <first message> [end of the session name]: number 1 is the newest
+  jq -nr --arg p "$1" --argjson n "$2" --arg t "$3" --arg name "${4:-}" --arg c "$CWD" 'range(1; $n + 1) | . as $i | "\($p)-\($i)" as $s
+    | [$s, ({type: "user", sessionId: $s, timestamp: (now - 600 * $i | todate), cwd: $c, message: {role: "user", content: $t}} + (if $name == "" then {} else {customTitle: "\($i)-\($name)"} end) | tojson)] | join("\t")' \
+    | while IFS=$'\t' read -r id json; do printf '%s\n' "$json" > "$C/projects/p/$id.jsonl"; done
+}
+RUN="<command-name>/dev-pipeline:run</command-name>"
+no_run() { is "$1 is exit 2 and makes no folder" "$RC $(find "$C" -name patterns | wc -l | tr -d ' ')" "2 0"; }
+dir p-none; patterns; no_run "a machine with no sweep"
+dir p-one; talk o-1; CWD=/tmp/replay/tree; talk o-2; CWD=/Users/dev/code/acme-shop; sweep; patterns; no_run "a sweep with one real session"
+dir p-count; crowd c 45 "$RUN"; sweep
+is "a sweep makes no patterns folder" "$(find "$C" -name patterns | wc -l | tr -d ' ')" 0
+for a in 1 101 0 2.5 all; do patterns "$a"; no_run "the number of sessions '$a'"; done
+patterns 10 20; no_run "a second number"
+shown() { grep -E '^(Sessions|Readers|Estimated)' "$T/out" | sed 's/^[^:]*: \([0-9]*\).*/\1/' | tr '\n' ' '; }
+patterns; is "45 sessions need 3 readers" "$RC $(shown)$(grep -c '^Reader [1-3]: ' "$T/out")" "0 45 3 658000 3"
+is "each reader has 15 of them" "$(wc -l "$R"/patterns/list-*.txt | awk '{ print $1 }' | tr '\n' ' ')" "15 15 15 45 "
+is "the script names the files of a reader" "$(grep '^Reader 1:' "$T/out")" "Reader 1: reads $R/patterns/list-1.txt and writes $R/patterns/notes-1.json"
+echo '[]' > "$R/patterns/notes-1.json"
+patterns 10; is "10 sessions need one reader, and the earlier run is gone" "$RC $(shown)$(cd "$R/patterns" && find . -type f | sort | tr '\n' ' ')" "0 10 1 428000 ./list-1.txt ./run.json "
+
+dir p-pick; crowd b 70 "Implement it." build-1-1; crowd r 5 "Review it." review-1-1; crowd l 3 "Review it." plain-1-1; crowd u 3 "You review a proposed code change made by another engineer, before it merges."; crowd o 60 "$RUN"
+CWD=/tmp/replay/tree; crowd x 5 "$RUN"; CWD=/Users/dev/code/acme-shop
+F="$C/projects/p/b-70.jsonl"; SID=b-70; TS="$(ago 0)"; says "Pushed." # began first, and ended last
+sweep; patterns
+lists_hold() { cat "$R"/patterns/list-*.txt | sed 's|.*/\(.*\)\.json$|\1|' | grep "^$1-" | sort -t- -k2n | tr '\n' ' '; }
+many() { local i; for i in $(seq "$2"); do printf '%s-%s ' "$1" "$i"; done; }
+is "of 141 real sessions 100 are picked, in 5 lists of 20" "$(shown)$(wc -l "$R"/patterns/list-*.txt | awk '{ print $1 }' | tr '\n' ' ')" "100 5 888000 20 20 20 20 20 100 "
+is "a kind with few sessions is picked whole, blind reviews with no name too" "$(lists_hold r)$(lists_hold l)$(lists_hold u)" "$(many r 5)$(many l 3)$(many u 3)"
+is "the free places go to the other kinds in turn, the last activity first" "$(lists_hold b)/ $(lists_hold o)" "$(many b 44)b-70 / $(many o 44)"
+is "no benchmark session is in a list" "$(lists_hold x)" ""
+is "each list has a mix of the kinds" "$(for l in "$R"/patterns/list-*.txt; do sed 's|.*/\([a-z]\)-.*|\1|; s/u/l/' "$l" | sort -u | tr -d '\n'; echo; done | sort -u)" blor
+has "the command says how many of each kind are read" "$T/out" "45 of 70 builds, 5 of 5 reviews, 6 of 6 blind reviews, 44 of 60 sessions that a person started"
+
+# --- patterns: what the agents write ---------------------------------------------------------------------------------------
+jq -n --arg b "$(printf 'x%.0s' $(seq 497))ENDmore" '[{number: 31, state: "OPEN", title: "The cart", body: "a\nb"}, {number: 32, state: "CLOSED", title: "Long", body: $b}]' > "$T/gh/list"
+issue 31 OPEN "" ""; issue 33 OPEN "" ""
+dir p-flow; for i in 1 2 3 4; do talk "f-$i"; done; sess f-1; denied a1 "git push"
+sweep; PUSH="$(id_of 'hook:PermissionRequest, git push')"; patterns
+outputs() { local f; for f in patterns/notes.json patterns/to-check.json patterns/settled.json patterns.md ../history.json; do [ -e "$R/$f" ] && printf '%s ' "$f"; done; }
+stops() { is "exit 4 for $1" "$RC $(grep -cE -- "$2" "$T/err") $(outputs)" "4 1 ${3:-}"; } # stops <label> <what the message names> [files that stay]
+check notes; stops "missing notes" 'notes-1.json: '
+no_notes() { notes_of '{}'; jq -c "$2" "$R/patterns/notes-1.json" > "$T/n"; cp "$T/n" "$R/patterns/notes-1.json"; check notes; stops "$1" "$3"; }
+echo 'not json' > "$R/patterns/notes-1.json"; check notes; stops "notes that do not parse" 'notes-1.json: '
+no_notes "notes that are no list" '{}' 'notes-1.json: '
+no_notes "a session with no object" '.[:2] + .[3:]' 'f-3.json'
+no_notes "a session of no list" '. + [{file: "f-9.json", notes: []}]' 'f-9.json'
+no_notes "a session with two objects" '. + .[:1]' 'f-1.json'
+no_notes "a session with no notes field" 'del(.[0].notes)' 'f-1.json'
+no_notes "a note with an empty text" '.[0].notes = [{what: " ", quote: "The cart broke again"}]' 'f-1.json'
+no_notes "a note with no quote" '.[0].notes = [{what: "it broke"}]' 'f-1.json'
+notes_of '{}'; check notes; PASSED="$RC $(outputs)"; echo '[' > "$R/patterns/notes-1.json"; check notes; stops "notes that passed once ($PASSED)" 'notes-1.json: '
+for s in patterns verdicts; do check "$s"; is "the stage $s before the stage before it passed is exit 2" "$RC" 2; done
+for a in "notes $T" "notes $C/none" "all $R"; do patterns check "${a% *}" "${a#* }"; is "check ${a%% *} of a wrong folder or stage is exit 2" "$RC" 2; done
+notes_of '{"f-1": ["the CART"], "f-2": ["The  cart, broke - again"], "f-3": ["again\\nand the plan", "again\nand the plan", "cart broke a", "cart broke", "cart is broken again", "CART BROKE AGAIN"]}'; check notes
+is "a quote counts with other spaces and marks, and not with another word, another case or fewer than 10 letters" "$RC $(jq -c '[.dropped, (.notes[] | .file + ": " + .quote)]' "$R/patterns/notes.json")" \
+  '0 [4,"f-2.json: The  cart, broke - again","f-3.json: again\\nand the plan","f-3.json: again\nand the plan","f-3.json: cart broke a"]'
+is "the grouper gets the problems of a sweep that has no report" "$(jq -r --arg p "$PUSH" '.[] | select(.id == $p) | "\(.detector), \(.key), \(.status)"' "$R/patterns/known.json")" "permission denial, hook:PermissionRequest, git push, no ruling yet"
+
+GOOD="$(pt "Cart breaks" - "f-1=$Q" "f-2=$Q")"; KEEPS="patterns/notes.json "
+check patterns; stops "a missing patterns.json" 'patterns.json: ' "$KEEPS"
+echo '[' > "$R/patterns/patterns.json"; check patterns; stops "a patterns.json that does not parse" 'patterns.json: ' "$KEEPS"
+no_group() { grouped "${@:3}"; stops "$1" "$2" "$KEEPS"; }
+no_group "a cited file of no list" 'Cart breaks.*f-9.json' "$(pt "Cart breaks" - "f-1=$Q" "f-9=$Q")"
+no_group "two patterns with one name" 'Cart breaks' "$GOOD" "$(pt "Cart breaks" "$PUSH" "f-3=$Q")"
+no_group "two patterns with one known id" 'Other' "$(pt "Cart breaks" "$PUSH" "f-3=$Q")" "$(pt Other "$PUSH" "f-3=$Q")"
+no_group "an unknown id" 'Cart breaks.*p-00000000' "$(pt "Cart breaks" p-00000000 "f-1=$Q")"
+no_group "a basis outside the list" 'Cart breaks' "$(jq -c '.basis = "sure"' <<<"$GOOD")"
+for f in what cause fix sessions; do no_group "a pattern with no $f" 'Cart breaks' "$(jq -c "del(.$f)" <<<"$GOOD")"; done
+no_group "a pattern with no name" 'entry 1' "$(jq -c '.name = ""' <<<"$GOOD")"
+
+grouped "$GOOD" "$(pt "One session" - "f-1=$Q" "f-1=went missing")" "$(pt "False quote" - "f-1=$Q" "f-2=cart is broken again")" "$(pt Refuted - "f-1=$Q" "f-3=$Q")" "$(pt "Already fixed" - "f-2=$Q" "f-3=$Q")" \
+  "$(pt "By design" - "f-2=$Q" "f-3=$Q")" "$(pt "No proof" - "f-2=$Q" "f-3=$Q")" "$(pt "No file" - "f-2=$Q" "f-3=$Q")" "$(pt "No line" - "f-2=$Q" "f-3=$Q")" "$(pt "Old version" - "f-2=$Q" "f-3=$Q")" "$(pt Partly - "f-2=$Q" "f-3=$Q")" "$(pt "A denial" "$PUSH" "f-1=$Q")"
+is "a pattern with two sessions needs a verdict" "$RC $(to_check '[.patterns[] | "\(.name) \(.mark)"] | join(", ")')" "0 Cart breaks new, Refuted new, Already fixed new, By design new, No proof new, No file new, No line new, Old version new, Partly new"
+is "the checker gets the highest version of each installed plugin" "$(to_check '[.plugins[] | "\(.plugin) \(.version)"] | join(", ")') / $(to_check '.missing | join(" ")') / $(to_check '.plugins[0].folder')" \
+  "dev-pipeline 19.11.0, review-toolkit 20.1.0, intake-toolkit 20.1.0, audit-toolkit 20.1.0, second-shift 20.1.0 / design-toolkit / $(cd "$CACHE" && pwd -P)/dev-pipeline/19.11.0"
+is "the list of issues has one line for each, with the first 500 characters of its body" "$(tr -d '#' < "$(to_check .issues)")" "31 OPEN The cart | a b
+32 CLOSED Long | $(printf 'x%.0s' $(seq 497))END"
+V=(); for n in "Cart breaks:yes:open::31" "Refuted:no:open" "Already fixed:yes:fixed:dev-pipeline/skills/run/run.sh:3" "By design:yes:expected:dev-pipeline/skills/run/run.sh:1" "No proof:yes:expected" "No file:yes:fixed:dev-pipeline/skills/run/none.sh:1" \
+  "No line:yes:fixed:dev-pipeline/skills/run/run.sh:4" "Old version:yes:fixed:dev-pipeline/../19.7.0/skills/run/run.sh:1" "Partly:partly:open"; do
+  IFS=: read -r name holds status proof line <<<"$n"; [ -z "$proof" ] && V+=("$(vd "$(pid "$name")" "$holds" "$status" "" "${line:-null}")") || V+=("$(vd "$(pid "$name")" "$holds" "$status" "$proof:$line")")
+done
+CART="$(pid "Cart breaks")"; KEEPS="patterns/notes.json patterns/to-check.json "
+check verdicts; stops "a missing verdicts.json" 'verdicts.json: ' "$KEEPS"
+no_verdict() { judged "${@:3}"; stops "$1" "$2" "$KEEPS"; }
+no_verdict "a new pattern with no verdict" "$CART" "${V[@]:1}"
+no_verdict "a verdict for no pattern" "p-00000000" "${V[@]}" "$(vd p-00000000 yes open)"
+no_verdict "two verdicts for one pattern" "$CART" "${V[@]}" "${V[0]}"
+for f in '.holds = "maybe"' '.basis = "sure"' '.status = "ticketed"' '.why = ""' 'del(.cause)' '.issue = "31"'; do no_verdict "a verdict with $f" "$CART" "$(jq -c "$f" <<<"${V[0]}")" "${V[@]:1}"; done
+
+judged "${V[@]}"
+is "the last stage writes the report" "$RC $(cat "$T/out")" "0 Report: $R/patterns.md"
+names_in() { part "$1" | grep '^| p-' | cut -d'|' -f3 | sed 's/^ //; s/ $//' | sort | paste -sd, -; }
+is "the open patterns, also each one whose proof does not stand" "$(names_in "Open patterns")" "Cart breaks,No file,No line,No proof,Old version,Partly"
+is "a table of their own for the fixed and the expected ones" "$(names_in "Fixed, or as designed")" "Already fixed,By design"
+for n in "No proof" "No file" "No line" "Old version"; do is "the report says that the proof of '$n' was not found" "$(pcol "$(pid "$n")" 11 | grep -c 'not found')" 1; done
+is "a proof that stands is shown" "$(pcol "$(pid "Already fixed")" 11)" "dev-pipeline/skills/run/run.sh:3"
+is "the row of a pattern has the values of the last agent" "$(for i in 3 4 5 6 9 10 12; do pcol "$CART" "$i"; done | tr -d '#' | paste -sd, -)" "new,open,yes,the cause,$Q,f-1; f-2,31 open"
+is "a pattern that holds partly says why, and one with no issue says so" "$(pcol "$(pid Partly)" 5), $(pcol "$(pid Partly)" 12)" "partly: a reason, none found"
+rest() { part "Not in the tables" | grep -F -- "$1" | sed 's/^[^:]*: //'; }
+is "the refuted pattern is named" "$(rest Refuted)" "Refuted."
+is "a pattern with two quotes of one session, and one with a false quote, are named" "$(rest "too few")" "One session; False quote."
+is "the detector's own problem is named, and is not in the history" "$(rest "by a detector") $(hist ".problems | has(\"$PUSH\")")" "A denial ($PUSH). false"
+has "the report counts the quotes that were dropped" "$R/patterns.md" "4 notes of the readers, 1 citations of patterns."
+has "the report names the plugin that is missing" "$R/patterns.md" "Not installed: design-toolkit."
+is "the history has the patterns that hold, and not the refuted one" "$(hist '[.problems[] | "\(.detector) \(.key) \(.status)"] | sort | join(", ")')" \
+  "pattern Already fixed fixed, pattern By design expected, pattern Cart breaks open, pattern No file open, pattern No line open, pattern No proof open, pattern Old version open, pattern Partly open"
+is "a hit is a session with the time when it began" "$(hist ".problems[\"$CART\"].hits | tojson")" "$(jq -n --arg a "$(d f-1 .from)" --arg b "$(d f-2 .from)" '{"f-1": $a, "f-2": $b}' | jq -c .)"
+
+# --- patterns: from one run to the next ---------------------------------------------------------------------------------------
+FIXED="$(pid "Already fixed")"; PARTLY="$(pid Partly)"
+rulings "$(jq -c --argjson p "$(ruling "$PARTLY" ticketed 33)" '[.candidates[] | {problem, status: "open", basis: "inferred", cause: "a cause"}] + [$p]' "$R/candidates.json")"; report
+is "the user rules on a pattern in the sweep" "$RC $(for i in 2 3 4 8 10; do col "$PARTLY" "$i"; done | tr -d '#' | paste -sd, -)" "0 pattern: Partly,seen before,ticketed,2,33 open"
+is "the report of a sweep counts patterns apart from problems with no hit" "$(grep -E '^(Problems with no hit|Patterns in)' "$R/report.md" | paste -sd' ' -)" "Problems with no hit in this sweep: 0 open, 0 ticketed. Patterns in the history: 5 open, 1 ticketed."
+WAS="$(cksum < "$C/second-shift/sweeps/history.json")"
+for s in verdicts notes; do
+  check "$s"; is "a second check ($s) changes no mark and no count, and shows the user's status" "$RC $(cksum < "$C/second-shift/sweeps/history.json") $(pcol "$CART" 3) $(pcol "$PARTLY" 4)" "0 $WAS new ticketed"
+done
+prepared; grouped "$(pt "Another name" "$CART" "f-4=$Q")" "$(pt "Already fixed" - "f-1=$Q")" "$(pt Partly - "f-1=$Q")" "$(pt "No file" - "f-9=x")"; stops "a file of no list in a later run" 'f-9.json' "patterns/notes.json patterns.md ../history.json " # the report of the run before
+grouped "$(pt "Another name" "$CART" "f-4=$Q")" "$(pt "Already fixed" - "f-1=$Q")" "$(pt Partly - "f-1=$Q")" "$(pt "No file" - "f-1=x")"
+is "a known open pattern needs a verdict with one session, and one that the user ticketed or that stays fixed needs none" "$(to_check '[.patterns[] | "\(.id) \(.mark)"] | join(", ")')" "$CART seen before"
+check patterns; is "a second check of the patterns gives the same marks" "$(to_check '[.patterns[] | "\(.id) \(.mark)"] | join(", ")')" "$CART seen before"
+is "a known pattern with no valid quote is dropped" "$(to_check '.forReport.few | join(",")')" "No file"
+judged; is "exit 4 for an open pattern with no verdict, and the history stays" "$RC $(grep -c "$CART" "$T/err") $(cksum < "$C/second-shift/sweeps/history.json")" "4 1 $WAS"
+judged "$(vd "$CART" yes open)"
+is "a known pattern keeps its first name and its issue, and gets the new session" "$RC $(hist ".problems[\"$CART\"] | \"\(.key) \(.issue) \(.hits | keys | join(\" \"))\"") $(pcol "$CART" 12 | tr -d '#')" "0 Cart breaks 31 f-1 f-2 f-4 31 open"
+is "a known pattern that needs no verdict is counted" "$(rest "last ruling")" "0 open, 0 expected, 0 noise, 1 ticketed, 1 fixed."
+is "it keeps its status and gets the new session" "$(hist "[.problems[\"$PARTLY\", \"$FIXED\"] | \"\(.status) \(.hits | length)\"] | join(\", \")")" "ticketed 3, fixed 3"
+
+OLD="$R"; talk f-5 -0.01; sweep; prepared; HISTORY="$C/second-shift/sweeps/history.json"
+GROUPS_NOW=("$(pt "Cart breaks" - "f-1=$Q")" "$(pt "Brand new" - "f-1=$Q" "f-2=$Q")" "$(pt "Already fixed" - "f-5=$Q")")
+grouped "${GROUPS_NOW[@]}"
+is "a session that began after the fix makes a pattern back" "$(to_check '[.patterns[].mark] | join(", ")')" "seen before, new, back"
+WAS="$(cksum < "$HISTORY")"; OTHERS=("$(vd "$CART" yes open)" "$(vd "$(pid "Brand new")" yes open)")
+judged "${OTHERS[@]}"; is "exit 4 for a pattern that is back with no verdict" "$RC $(grep -c "$FIXED" "$T/err") $(cksum < "$HISTORY")" "4 1 $WAS"
+ENTRY="$(hist ".problems[\"$FIXED\"] | tojson")"; judged "${OTHERS[@]}" "$(vd "$FIXED" no open)"
+is "a known pattern that is refuted keeps its entry" "$(rest Refuted) $(hist ".problems[\"$FIXED\"] | tojson")" "Already fixed. $ENTRY"
+prepared; grouped "${GROUPS_NOW[@]}"; judged "${OTHERS[@]}" "$(vd "$FIXED" yes open)"
+is "the patterns that are back stand first" "$(part "Open patterns" | grep '^| p-' | cut -d'|' -f5 | paste -sd, -)" " back , seen before , seen before "
+is "a pattern that is open again has no date of a fix" "$(hist ".problems[\"$FIXED\"] | \"\(.status) \(.fixedAt)\"")" "open null"
+check verdicts "$OLD"; is "a check also takes a sweep that is not the newest" "$RC $(cat "$T/out")" "0 Report: $OLD/patterns.md"
+WAS="$(cksum < "$HISTORY")"; prepared; rm "$T/gh/list"; grouped
+is "with no pattern to check the report is written at once, also when the issues cannot be read" "$RC $(cat "$T/out") $(grep -c 'could not be read' "$R/patterns.md") $(cksum < "$HISTORY")" "0 Report: $R/patterns.md 1 $WAS"
+prepared; grouped "$(pt "Not searched" - "f-1=$Q" "f-2=$Q")"; judged "$(vd "$(pid "Not searched")" yes open)"
+is "no issue is called missing when the issues were not read" "$(pcol "$(pid "Not searched")" 12)" "not searched"
+
+# --- patterns: the date of a fix ----------------------------------------------------------------------------------------------
+dir p-dates; talk d-1; talk d-2; issue 41 CLOSED COMPLETED "$(ago -1)"; issue 42 OPEN "" ""; issue 43 CLOSED COMPLETED "$(ago 5)"; PROOF=dev-pipeline/skills/run/run.sh:1
+sweep; prepared; grouped "$(pt Late - "d-1=$Q" "d-2=$Q")" "$(pt Ticketed - "d-1=$Q" "d-2=$Q")" "$(pt Early - "d-1=$Q" "d-2=$Q")"
+LATE="$(pid Late)"; TICKETED="$(pid Ticketed)"; EARLY="$(pid Early)"
+judged "$(vd "$LATE" yes fixed "$PROOF" 41)" "$(vd "$TICKETED" yes open)" "$(vd "$EARLY" yes fixed "$PROOF" 43)"
+rulings "[$(ruling "$TICKETED" ticketed 42)]"; report
+issue 42 CLOSED COMPLETED "$(ago 0)"; talk d-3 -0.5; sweep; prepared
+marks() { to_check '[.patterns[] | "\(.name) \(.mark)"] | join(", ")'; }
+grouped "$(pt Late - "d-3=$Q")" "$(pt Ticketed - "d-1=$Q")" "$(pt Early - "d-1=$Q")"
+is "the later of the two dates is the fix, and an old session does not make a pattern back" "$(rest "last ruling")" "0 open, 0 expected, 0 noise, 0 ticketed, 3 fixed."
+is "a ticketed pattern is fixed on the day when its issue was closed" "$(hist ".problems[\"$TICKETED\"] | \"\(.status) \(.fixedAt)\"")" "fixed $(jq -r .closedAt "$T/gh/42")"
+prepared; grouped "$(pt Ticketed - "d-3=$Q")" "$(pt Early - "d-3=$Q")"; is "a session after it makes it back" "$(marks)" "Ticketed back, Early back"
+talk d-4 -2; sweep; prepared; grouped "$(pt Late - "d-4=$Q")"; is "and so does a session after the closing date" "$(marks)" "Late back"
+issue 44 CLOSED COMPLETED "$(ago 2)"; rulings "[$(ruling "$TICKETED" ticketed 44),$(ruling "$EARLY" fixed 43)]"; report
+is "the report of a sweep uses the same dates for a pattern" "$(col "$TICKETED" 3) $(col "$TICKETED" 4), $(col "$EARLY" 3) $(col "$EARLY" 4)" "back fixed, seen before fixed"
+
+# --- patterns: what an agent may leave in the files ------------------------------------------------------------------------------
+dir p-private; talk v-1; talk v-2; sweep; prepared
+LEAK="gh""p_$X of acme-shop in lib/zz-dir after /dev-pipeline:run"
+grouped "$(pt "$LEAK" - "v-1=$Q" "v-2=$Q")" "$(pt "few: $LEAK" - "v-1=$Q")"; judged "$(vd "$(to_check '.patterns[0].id')" yes open "" null "Caused by $LEAK")"
+MASKED="[masked token] of $(standin acme-shop) in [path] after /dev-pipeline:run"
+is "the name and the cause are masked in the history" "$(hist '.problems[] | "\(.key) / \(.cause)"')" "$MASKED / Caused by $MASKED"
+is "a masked pattern is known again by its name" "$(prepared; grouped "$(pt "$LEAK" - "v-1=$Q")"; to_check '[.patterns[].mark] | join(",")')" "seen before"
+for n in "$X" acme-shop zz-dir; do hasnt "the history does not hold ${n:0:9} of an agent" "$C/second-shift/sweeps/history.json" "$n"; done
+for n in "$X" acme-shop; do hasnt "the report does not hold ${n:0:9} of an agent" "$R/patterns.md" "$n"; done
+is "a stand-in that the masking needs is in the key file" "$(prepared; grouped "$(pt "See #$N" - "v-1=$Q" "v-2=$Q")"; judged "$(vd "$(pid "See #$N")" yes open)"; standin "#$N" | grep -c ticket-)" 1
+
+wait "$LIST_HANGS"; read -r HUNG TOOK STATE < "$T/list-hung"
+if [ "$HUNG" = 0 ] && [ "$TOOK" -lt 85 ] && [ "$STATE" = null ]; then ok "a list of issues that hangs does not stop the run"; else bad "a list of issues that hangs: exit $HUNG after ${TOOK}s, '$STATE'"; fi
 
 # --- coverage -----------------------------------------------------------------------------------------------------------
 dir coverage
