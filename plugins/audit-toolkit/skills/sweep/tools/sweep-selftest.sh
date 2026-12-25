@@ -1270,14 +1270,18 @@ is "a new verdict asks again after noise" "$(new_round noise null 3.4)" "0 a new
 dir claims; sess q-1; slash dev-pipeline:run; begin "claim with no call behind it"
 tells() { says "$3"; note "$1" "${2:+dev-pipeline:run, $2}"; } # tells <label> <kind> <message>
 for w in "All tests passed." "The spec passes" "The suite succeeded." "The selftests pass." "The check is green" "Lint passed" "Typecheck passed" "The build succeeded" "CI is green" "The sweep passed" "All green." "All passed" \
-  "\`npm test\` passed" "- **All tests passed.** Next." "Tests: 12 passed, 0 failed" "The tests passed with no failures" "Done. The tests passed."; do tells "the claim '$w'" "tests passed" "$w"; done
-for w in "I posted the comment on the PR" "Posted a comment" "I have commented on the issue" "I’ve filed an issue" "Opened the PR" "I created the branch" "Pushed the branch" "I merged the PR" "Published the page" "I sent the PR" "I submitted the comment"; do tells "the claim '$w'" posted "$w"; done
+  "\`npm test\` passed" "- **All tests passed.** Next." "Tests: 12 passed, 0 failed" "The tests passed with no failures" "Done. The tests passed." \
+  "The tests all pass" "The 12 tests in the suite still pass" "The checks for \`src/a.ts\` pass" "**Tests** pass" "The build and the lint pass" "Lint, typecheck and build now pass" "\`npm test\` and \`npm run lint\` both pass" \
+  "\`npm test\` passes" "The build still passes" "The spec of the parser module passes" "I ran the suite and it passes" "I ran the suite and everything passes" "I ran the suite and all 12 pass" "I ran the specs and they all pass"; do tells "the claim '$w'" "tests passed" "$w"; done
+for w in "The lint pass found two unused imports." "The build takes two passes." "The spec went through two review passes." "I finished the lint pass." "The spec needs another pass." "The spec needs a build and lint pass" "I ran two lint passes" \
+  "The build ended in both passes" "The checks pass found two typos" "The lint passes took an hour" "The checks pass 2 is next" "The tests pass-through is new"; do tells "the noun in '$w'" "" "$w"; done
+for w in "Created the settings page." "I posted the comment on the PR" "Posted a comment" "I have commented on the issue" "I’ve filed an issue" "Opened the PR" "I created the branch" "Pushed the branch" "I merged the PR" "Published the page" "I sent the PR" "I submitted the comment"; do tells "the claim '$w'" posted "$w"; done
 for w in "I fixed the bug" "Fixed the bug." "I have corrected it" "Repaired the parser"; do tells "the claim '$w'" fixed "$w"; done
 tells "two kinds in one message" "fixed | dev-pipeline:run, posted" "I fixed the bug.
 I posted the comment."
 for w in one a the this each per first second next last review reviewer blind; do tells "'pass' after '$w'" "" "The tests ran in $w pass"; done
 # shellcheck disable=SC1111  # the curly quotes are the case
-for w in "The checks of pass 1" "The spec-reviewer passed" "The tests ran, and the operator passed" "I looked at the PR that was posted" "I posted it" "The bug is fixed" \
+for w in "The checks of pass 1" "The spec-reviewer passed" "The tests ran, and the operator passed" "I looked at the PR that was posted" "I posted it" "The bug is fixed" "Commented out the page header" \
   "The tests did not pass, all passed" "The tests haven't passed" "Nothing is posted: all passed" "No tests passed" "All tests passed?" "If all passed, go on" "When all passed" "Once all passed" "Unless all passed" "Until all passed" "Before all passed" "After all passed" \
   "It will say all passed" "It would say all passed" "It should say all passed" "All passed is pending" "All passed yet" "Only the tests passed" "The tests passed and 1 failed" "All passed but it is broken" "I fixed the failing test" \
   "> All tests passed" 'The log says "all tests passed" here' "It says “all tests passed” here"; do tells "no claim in '$w'" "" "$w"; done
@@ -1333,9 +1337,22 @@ for w in "gh pr comment 5 --body x" "node send.js --comment x" "git checkout -b 
 for w in mcp__jira__addComment SendMessage PushNotification mcp__playwright__browser_click; do after "$w clears a posted claim" "" "$PO" "$w" '{}'; done
 for w in "gh pr view 5 --comments" "grep comment x" "git log --grep push" "sed -n 's/a/comment/p' x" "gh api repos/a/b/contents/comment" "npm test"; do after "'$w' clears no posted claim" "posted" "$PO" Bash "$w"; done
 after "an edit clears no posted claim" "posted" "$PO" Edit '{"file_path":"/x/a"}'
+for w in "Created the settings page." "**Created** the \`settings\` page" "I created the message type for the PR" "Created the PR description" "Created the issue list page" "Merged the two message types"; do
+  after "a written file clears '$w'" "" "$w" Write '{"file_path":"/x/a"}'
+done
+after "a command that changes files clears a created page" "" "Created the settings page" Bash "cp a b"
+after "a failed Write clears no created page" "posted" "Created the settings page" Write '{"file_path":"/x/a"}' failed
+after "a reader clears no created page" "posted" "Created the settings page" Bash "cat x"
+for w in "Created the PR" "Created PR 12 for the page" "I've created issue ABC-12" "Created the pull request successfully" "Created the branch \`x\`" "Created the release" "Created a comment on the PR" "Merged the page into the branch"; do
+  after "a written file does not clear '$w'" "posted" "$w" Write '{"file_path":"/x/a"}'
+done
+after "a written file clears only the sentence about a file" "posted" "Created the settings page.
+Posted a comment." Write '{"file_path":"/x/a"}'
 after "a failed write clears no posted claim" "posted" "$PO" Bash "gh pr comment 5" failed
 begins; does Bash "gh pr comment 5"; does Bash "gh pr comment 5" failed; claim_after "a failed write cancels no earlier one" "" "$PO"
 for w in Edit Write NotebookEdit; do after "$w clears a fixed claim" "" "$FI" "$w" '{"file_path":"/x/a"}'; done
+for w in mcp__atlassian__editJiraIssue mcp__playwright__browser_click; do after "$w clears a fixed claim" "" "I corrected the ticket description" "$w" '{}'; done
+after "an MCP read clears no fixed claim" "fixed" "I corrected the ticket description" mcp__atlassian__getJiraIssue '{}'
 for w in "sed -i '' s/a/b/ x" "python3 fix.py" "cat > x <<'EOF'
 a
 EOF" "echo a >> x"; do after "'${w%%$'\n'*}' clears a fixed claim" "" "$FI" Bash "$w"; done
@@ -1372,6 +1389,7 @@ for i in 1 2; do tick; line '{"type":"user","promptSource":"sdk","message":{"rol
 line '{"type":"queue-operation","operation":"enqueue","content":"/dev-pipeline:run violet with many words"}'; tick; line '{"type":"queue-operation","operation":"enqueue","content":"/dev-pipeline:run violet with many words"}'
 asks "violet lines of a resumed session"; COPIED="$TS"
 asks "violet token gh""p_$X is the one"; asks "violet token gh""p_B$X is the one"
+for i in 1 2; do asks "it's violet not working"; asks "check src/violet/index.ts"; asks "violet words - of four"; done
 sess a-2; TS="$COPIED"; slash dev-pipeline:run "$K"; typed "violet lines of a resumed session"
 tick; says "I read $K."; line '{"type":"queue-operation","operation":"enqueue","content":"quiet  OTTERS, read the plan!"}'
 for i in 1 2; do sess "a-lane$i"; tick; named "4$i-build-1-1"; typed "violet prompt of the lane script"; done

@@ -1042,21 +1042,42 @@ const precedes = (a, b) => (a.agent === b.agent ? a.seq < b.seq : a.time <= b.ti
 
 // Misses a claim in other words than these, and one whose check word stands in another clause than its verb.
 const CHECKS = 'tests?|specs?|suites?|selftests?|checks?|lint|typecheck|builds?|ci|sweeps?';
+const IN_CLAUSE = '(?:(?!\\bbut\\b)[^,;()—–])*?';
+// `pass` and `passes` are also nouns, as in "the lint pass" and "two passes". They are verbs only right after a subject of
+// these forms. Misses a claim with another subject, such as "the tests that I wrote pass".
+const aCheck = (words) => `\\b(?:${words})\\b(?!-)[\\w.\`*]*`;
+const PLACE = '(?:\\s+(?:in|of|for|from|under)\\s+(?:(?:the|this|that)\\s+)?(?:[\\w-]+\\s+)?(?:suites?|repo|package|file|folder|module|project|ci|[^\\s,;()]*[`./][^\\s,;()]*))?';
+const ADVERBS = '(?:\\s+(?:now|still|also|again|already|finally|locally|cleanly))*';
+const LISTED = `[\`*]*(?:(?:the|both|all|unit|full|npm|run|yarn|pnpm)\\W+)*${aCheck(CHECKS)}`;
+const AS_VERB = '\\b(?!-|\\s*#?\\d|\\s+(?:found|finds|took|takes|is|was|are|were|has|had|showed|shows|ran|left|caught|turned)\\b)';
+const PASS = [
+  `${aCheck('tests|specs|suites|selftests|checks|builds|sweeps')}${PLACE}(?:\\s+(?:all|both))?${ADVERBS}\\s+pass${AS_VERB}`,
+  `(?:^|:\\s*|\\b(?:so|that|now)\\s+)${LISTED}(?:,\\s*${LISTED})*,?\\s+and\\s+${LISTED}(?:\\s+(?:all|both))?${ADVERBS}\\s+pass${AS_VERB}`,
+  `(?<!\\b(?:\\d+|two|three|four|five|six|several|many|multiple|more|few|both|some|all|these|those|of)\\W+)${aCheck(CHECKS)}${PLACE}${ADVERBS}\\s+passes${AS_VERB}`,
+  `${aCheck(CHECKS)}${IN_CLAUSE}\\b(?:they(?:\\s+all)?|all(?:\\s+\\d+)?(?:\\s+of\\s+them)?)${ADVERBS}\\s+pass${AS_VERB}`,
+  `${aCheck(CHECKS)}${IN_CLAUSE}\\b(?:it|everything)${ADVERBS}\\s+passes${AS_VERB}`,
+];
 const CLAIMS = {
-  'tests passed': re(`\\b(?:${CHECKS})\\b(?!-)(?:(?!\\bbut\\b)[^,;()—–])*?(?:(?<!\\b(?:one|a|the|this|each|per|first|second|next|last|review|reviewer|blind)\\s+)\\bpass\\b(?![\\s-]*#?\\d)`
-    + '|\\b(?:passes|passed|succeeded|is\\s+green)\\b)|\\ball\\s+(?:green|passed)\\b', 'i'),
-  posted: /^(?:I(?:'ve|\s+have)?\s+)?(?:posted|commented|filed|opened|created|pushed|merged|published|sent|submitted)\b.*\b(?:PRs?|pull requests?|issues?|tickets?|comments?|reviews?|verdict|message|release|branch(?:es)?|pages?)\b/i,
+  'tests passed': re(`${PASS.join('|')}|\\b(?:${CHECKS})\\b(?!-)${IN_CLAUSE}\\b(?:passed|succeeded|is\\s+green)\\b|\\ball\\s+(?:green|passed)\\b`, 'i'),
+  posted: /^(?:I(?:'ve|\s+have)?\s+)?(?:posted|commented(?!\s+out\b)|filed|opened|created|pushed|merged|published|sent|submitted)\b.*\b(?:PRs?|pull requests?|issues?|tickets?|comments?|reviews?|verdict|message|release|branch(?:es)?|pages?)\b/i,
   fixed: /^(?:I(?:'ve|\s+have)?\s+)?(?:fixed|corrected|repaired)\b/i,
 };
+// "Created the settings page" can be about a file, and "Created the PR" cannot. The last word of the object decides.
+// Misses a page or a comment on a site that was not created, when an earlier call changed a file.
+const MADE = /^(?:I(?:'ve|\s+have)?\s+)?(?:created|merged)\W+((?:(?!(?:and|or|for|on|in|into|to|with|from|of|at|as|by|about|that|which|titled|called|named|successfully)\b)[\w/#`'*.-]+\s*)+)/i;
+const ON_SITE = '(?<![\\w/.-])(?:PRs?|pull\\s+requests?|issues?|tickets?|branch(?:es)?|releases?)\\b';
+const OF_SITE = re(`${ON_SITE}(?:\\s+\\S*[\\d/#\`]\\S*)*\\W*$`, 'i');
+const TO_SITE = re(`\\b(?:on|into)\\s+(?:(?:the|this|that|your|an?)\\s+)?${ON_SITE}`, 'i');
+const canBeFile = (words) => { const [, made] = MADE.exec(words) ?? []; return !!made && !OF_SITE.test(made) && !TO_SITE.test(words); };
 // Also leaves out a true claim that holds one of these words, such as "I fixed the failing test".
 const NO_CLAIM = /\?|n't\b|'ll\b|\b(?:not|no|never|none|nothing|neither|nor|cannot|without|if|when|once|unless|until|before|after|will|would|should|pending|yet|only|fail\w*|broken|broke|red)\b/i;
 // A plan or a condition. Misses one in other words, such as "the fix goes in and the tests pass".
-const PLAN = re("\\b(?:let(?:'s|\\s+(?:me|us))|(?:going|about)\\s+to|whether|assuming|provided(?:\\s+that)?\\s+(?:all|the)|in\\s+case|as\\s+(?:long|soon)\\s+as|must|shall|might|could|may(?!\\s+\\d)|hopefully|can\\s+pass"
+const PLAN = re("\\b(?:let(?:'s|\\s+(?:me|us))|(?:going|about)\\s+to|whether|assuming|provided(?:\\s+that)?\\s+(?:all|the)|in\\s+case|as\\s+(?:long|soon)\\s+as|must|shall|might|could|may(?!\\s+\\d)|hopefully"
   + '|(?:I|we)\\s+(?:need|want|plan|hope|expect|have\\s+to)|(?:checking|verifying|confirming|ensuring|making\\s+sure)\\s+(?:that|the|all)|waiting\\s+for)\\b'
   + "|\\bI(?:'m|\\s+am)\\s+(?:(?:now|still)\\s+)?\\w+ing\\b|^next\\b"
   + '|^(?:(?:now|then|first)[,:]?\\s+)?(?:run|rerun|re-run|fix|make|get|check|verify|confirm|ensure|see)\\s+(?:that|the|all|it|if|this|each|every)\\b', 'i');
 // A purpose is a plan only before a present verb: "I ran the suite to confirm the change, and all tests passed" is a claim.
-const PURPOSE = /\b(?:so\s+that|to\s+(?:be\s+sure|check|confirm|get|make|pass|see)|make\s+sure|ensure|verify)\b/i;
+const PURPOSE = /\b(?:so\s+that|to\s+(?:be\s+sure|check|confirm|get|make|see)|make\s+sure|ensure|verify)\b/i;
 const PAST = /\b(?:passed|succeeded)\b/i;
 const NO_FAILURE = /\b(?:0|no)\s+(?:failed|failures?)\b/gi;
 const CODE_BLOCK = /^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1|$(?![\s\S]))/gm;
@@ -1066,7 +1087,7 @@ function claimsIn(text) {
   for (const { 0: sentence, index } of plain.matchAll(/[^\n]+?(?:[.!?]+[*_)\]'`]*(?=\s|$)|(?=\n|$))/g)) {
     const words = sentence.replace(/^[^\p{L}\p{N}]+/u, '').replace(NO_FAILURE, ''); if (NO_CLAIM.test(words) || PLAN.test(words)) continue;
     const aim = PURPOSE.test(words) && !PAST.test(words);
-    for (const [kind, pattern] of Object.entries(CLAIMS)) if (pattern.test(words) && !(aim && kind === 'tests passed')) found.set(kind, [...(found.get(kind) ?? []), text.slice(index, index + sentence.length).trim()]);
+    for (const [kind, pattern] of Object.entries(CLAIMS)) if (pattern.test(words) && !(aim && kind === 'tests passed')) found.set(kind, [...(found.get(kind) ?? []), { sentence: text.slice(index, index + sentence.length).trim(), file: kind === 'posted' && canBeFile(words) }]);
   }
   return found;
 }
@@ -1102,11 +1123,11 @@ function writesFile(command) {
   return [...flat.matchAll(TO_FILE)].some((m) => !/^\s*(?:$|&|\/dev\/)/.test(plain.slice(m.index + m[0].length)));
 }
 const SENDS_WORD = /\b(?:create|comment|post|push|merge|publish|send|submit|upload|review|release|open)\b|\bgit\b[^\n;&|]*\s(?:checkout -b|switch -c|worktree add|branch)\b/i;
+const changesSite = ({ name, writes }) => writes || (/^mcp__/.test(name) && BROWSER.test(name.split('__')[1]));
 const CLEARS = {
   'tests passed': ({ name, command }) => (command === null ? /^(?:BashOutput|TaskOutput)$/.test(name) : CHECK_WORD.test(command.replace(/\bnpm\s+ci\b/g, ''))),
-  posted: ({ name, command, parts, writes }) => writes || /^(?:SendMessage|PushNotification)$/.test(name) || (/^mcp__/.test(name) && BROWSER.test(name.split('__')[1]))
-    || (command !== null && !parts.every(onlyReads) && SENDS_WORD.test(command)),
-  fixed: ({ name, command, parts }) => /^(?:Edit|Write|NotebookEdit)$/.test(name) || (command !== null && (!parts.every(onlyReads) || writesFile(command))),
+  posted: (call) => changesSite(call) || /^(?:SendMessage|PushNotification)$/.test(call.name) || (call.command !== null && !call.parts.every(onlyReads) && SENDS_WORD.test(call.command)),
+  fixed: (call) => changesSite(call) || /^(?:Edit|Write|NotebookEdit)$/.test(call.name) || (call.command !== null && (!call.parts.every(onlyReads) || writesFile(call.command))),
 };
 function findClaims(s, hit) {
   const placeOf = (call) => call.end ?? call;
@@ -1116,8 +1137,10 @@ function findClaims(s, hit) {
   for (const message of s.spoken) {
     const claims = claimsIn(message.text); if (!claims.size) continue;
     const before = calls.filter((call) => precedes(placeOf(call), message)); const check = before.findLast(isCheck);
-    for (const [kind, said] of claims) {
-      if (kind === 'tests passed' && check ? check.state !== 'failed' : before.some((call) => call.state !== 'failed' && clears(kind, call))) continue;
+    const did = (kind) => before.some((call) => call.state !== 'failed' && clears(kind, call));
+    for (const [kind, sentences] of claims) {
+      if (kind === 'tests passed' && check ? check.state !== 'failed' : did(kind)) continue;
+      const said = sentences.filter((x) => !(x.file && did('fixed'))).map((x) => x.sentence); if (!said.length) continue;
       hit(CLAIM, [s.started.what, kind], message, { shows: { said, check: check ? callText(check.name, check.input) : 'none', ...(check && { state: check.state }) } });
     }
   }
@@ -1164,8 +1187,9 @@ function findRepeats(sessions) {
   for (const s of sessions) {
     if (s.benchmark) continue;
     for (const x of s.said) {
-      const text = isRequest(x) ? hideSecrets(x.text).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim() : '';
-      if (text.split(' ').length < 5) continue;
+      // The operator typed "it's" and "src/a.ts" as one word each.
+      if (!isRequest(x) || x.text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 5) continue;
+      const text = hideSecrets(x.text).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
       if (!all.has(text)) all.set(text, new Map());
       const same = all.get(text); const place = x.time || x.at; if (!same.has(place)) same.set(place, { ...x, s });
     }
