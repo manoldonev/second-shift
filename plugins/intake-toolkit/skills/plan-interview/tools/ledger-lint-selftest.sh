@@ -848,10 +848,10 @@ done
 known="$(bash "$LINT" --receipt-version 2>/dev/null)" && rc=0 || rc=$?
 V6="$FIX/valid-receipt-v6.md"
 V7="$FIX/valid-receipt-v7.md"
-[[ "$rc" -eq 0 && "$known" == 7 ]] \
-  && pass "(ll-rv7) --receipt-version prints 7, the Exemption rows check" \
+[[ "$rc" -eq 0 && "$known" == 8 ]] \
+  && pass "(ll-rv7) --receipt-version prints 8, the Delegation limits check" \
   || fail "(ll-rv7) --receipt-version — rc=$rc out=$known"
-[[ "$known" =~ ^[0-9]+$ ]] || known=7
+[[ "$known" =~ ^[0-9]+$ ]] || known=8
 sed "s/^Receipt: v7\$/Receipt: v$known/" "$V7" > "$TMP/rv-known.md"
 rv_case "a receipt at the lint's highest version, v$known" "$TMP/rv-known.md" 0
 sed "s/^Receipt: v7\$/Receipt: v$((known + 1))/" "$V7" > "$TMP/rv-newer.md"
@@ -1119,6 +1119,95 @@ for form in exempt holds unchecked; do
   bare_case "$form" "$EX_ANSWERED, $EX_DELEGATED" 1 v7
 done
 bare_case exempt "($EX_ANSWERED)" 0 v6
+
+echo "[ledger-lint-selftest] receipt mode: what a delegation does not cover, from v8"
+
+# Each case is the v7 fixture with its version line raised and one row, with its bullet, swapped in for a
+# row of the fixture. A refusal is the only violation, so a case names one cause.
+dl_case() { # dl_case <label> <row id> <the row from its Resolution on> <bullet text, or ''> <expected rc> [violation] [receipt version]
+  awk -v id="$2" -v row="| $2 | How a failed import is retried | $3 |" -v bullet="${4:+- $2: $4}" '
+    index($0, "| " id " |") == 1 {print row; next}
+    index($0, "- " id ": ") == 1 {next}
+    {print}
+    /^Options weighed:$/ {print ""; if (bullet != "") print bullet}' "$V7" \
+    | sed "s/^Receipt: v7\$/Receipt: ${7:-v8}/" > "$TMP/dl.md"
+  ck_lint "$TMP/dl.md"
+  if [[ "$rc" -eq "$5" ]] && { [[ "$5" -eq 0 ]] || { grep -qF -- "$2 row: ${6:-}" <<< "$err" && [[ "$(grep -c VIOLATION <<< "$err")" -eq 1 ]]; }; }; then
+    pass "(ll-dl) $1 → $5"
+  else
+    fail "(ll-dl) $1 — rc=$rc err=$err"
+  fi
+}
+DL_PLAIN='a delegated bullet with the words'
+DL_DEPARTS='a delegated row departs from the ticket'
+DL_FACT='a fact row has a bullet with 2 lettered options'
+DL_COMMENT='an intent row that is'
+DELEGATED_ROW='The worker retries three times. | user-delegated | intent'
+DEPARTING_ROW='No retry. Departs from AC-1: the import is retried once.'
+TICKET='https://example.invalid/tracker/PROJ-9999'
+JIRA_COMMENT='https://example.invalid/browse/PROJ-9999?focusedCommentId=10234&page=com.atlassian.jira.plugin.system.issuetabpanels%3Acomment-tabpanel#x'
+
+# (ll-dl1) the words in a delegated bullet: every shape but the two forms → 1
+dl_plain() { # dl_plain <label> <bullet text> <expected rc>
+  dl_case "$1" "$EX_DELEGATED" "$DELEGATED_ROW" "$2" "$3" "$DL_PLAIN"
+}
+dl_plain "the plain option on (b), (a) chosen" '(a) retry three times — a new loop; (b) No new mechanism: the queue drops it — loses the import. The agent (user-delegated) chose (a) because imports matter.' 1
+grep -qF "'(x) No new mechanism'" <<< "$err" && grep -qF "'No new mechanism: none found — search <cmd>'" <<< "$err" \
+  && pass "(ll-dl1) the message gives both forms that pass" || fail "(ll-dl1) the message lacks a form — err=$err"
+dl_plain "the plain option only in the question text" '(a) retry three times — a new loop; (b) retry forever — a stuck queue. No new mechanism: in the question text — loses the import. The agent chose (a) because it ends.' 1
+dl_plain "a chosen plain option beside the question-text clause" '(a) No new mechanism: the queue drops it; (b) retry. No new mechanism: in the question text — loses the import. The agent chose (a) because it is enough.' 1
+dl_plain "a label that no letter has" '(a) retry three times — a new loop; (b) the plain path, "No new mechanism" — loses the import. The agent chose (b) because it is enough.' 1
+dl_plain "a labeled bullet with no 'chose (x)'" '(a) No new mechanism: the queue drops it — loses the import; (b) retry three times — a new loop.' 1
+dl_plain "a second 'chose (x)' on another option" '(a) No new mechanism: the queue drops it; (b) retry. The agent chose (a) because it is enough. Then the agent chose (b) because imports matter.' 1
+dl_plain "two options with the label" '(a) No new mechanism: the queue drops it; (b) No new mechanism: the user retries. The agent chose (a) because it is enough.' 1
+dl_plain "'none found' with no search" '(a) retry three times; (b) retry forever. No new mechanism: none found. The agent chose (a) because it ends.' 1
+dl_plain "the labeled option chosen" '(a) retry three times — a new loop; (b) No new mechanism: the queue drops it — loses nothing. The agent (user-delegated) chose (b) because it is enough.' 0
+# shellcheck disable=SC2016  # markdown backticks
+dl_plain "the none-found form with its search" '(a) retry three times; (b) retry forever. No new mechanism: none found — search `grep -rn retry src`. The agent chose (a) because it ends.' 0
+dl_plain "a bullet without the words" '(a) retry three times; (b) retry forever. The agent chose (a) because it ends.' 0
+dl_case "a user-answered row that chose against the plain option" "$EX_ANSWERED" 'The worker retries three times. | user-answered | intent' \
+  '(a) retry three times — a new loop; (b) No new mechanism: the queue drops it — loses the import. The operator chose (a) because imports matter.' 0
+
+# (ll-dl2) a departure is the operator's
+DL_TWO='(a) no retry — the user sees the error; (b) one retry — a new loop. (a) is simpler.'
+dl_case "a delegated departure" "$EX_DELEGATED" "$DEPARTING_ROW | user-delegated | intent" "$DL_TWO" 1 "$DL_DEPARTS"
+dl_case "a delegated departure with a sentence after it" "$EX_DELEGATED" "$DEPARTING_ROW Added in build: the queue has no loop. | user-delegated | intent" "$DL_TWO" 1 "$DL_DEPARTS"
+dl_case "the same departure, user-answered" "$EX_ANSWERED" "$DEPARTING_ROW | user-answered | intent" "$DL_TWO" 0
+
+# (ll-dl3) a fact row holds no choice
+# shellcheck disable=SC2016  # markdown backticks
+FACT_ROW='The queue retries once. run: `grep -c retry src/queue.ts` → 1 | codebase-derived | fact'
+dl_case "a fact row with two lettered options" "$EX_FACT" "$FACT_ROW" "$DL_TWO" 1 "$DL_FACT"
+dl_case "a fact row with one letter in its bullet" "$EX_FACT" "$FACT_ROW" 'the queue decides, see (a) in its docs.' 0
+
+# (ll-dl4) a ticket-sourced choice cites the comment that made it
+dl_case "a ticket-sourced choice that links only the ticket" "$EX_TICKET" "No retry, per $TICKET | ticket-sourced | intent" '' 1 "$DL_COMMENT"
+dl_case "a ticket-sourced choice with the word after the link" "$EX_TICKET" "No retry, per $TICKET (see #comment-7) | ticket-sourced | intent" '' 1 "$DL_COMMENT"
+dl_case "a GitHub comment link" "$EX_TICKET" "No retry, per $TICKET#issuecomment-1234567 | ticket-sourced | intent" '' 0
+dl_case "a Jira comment link" "$EX_TICKET" "No retry, per $JIRA_COMMENT | ticket-sourced | intent" '' 0
+dl_case "a ticket-sourced fact that links only the ticket" "$EX_FACT" "The parent says one retry: $TICKET | ticket-sourced | fact" '' 0
+
+# (ll-dl5) one receipt with every refused row: four violations as v8, none as v7 or at a pushed head
+awk -v d="$EX_DELEGATED" -v f="$EX_FACT" -v t="$EX_TICKET" -v ticket="$TICKET" -v departs="$DEPARTING_ROW" -v fact="$FACT_ROW" '
+  index($0, "| " d " |") == 1 {print "| " d " | Retry | " departs " | user-delegated | intent |"; next}
+  index($0, "| " f " |") == 1 {print "| " f " | Retry today | " fact " |"; next}
+  index($0, "| " t " |") == 1 {print "| " t " | The API tier | Not run, per " ticket " | ticket-sourced | intent |"; next}
+  index($0, "- " d ": ") == 1 {
+    print "- " d ": (a) no retry; (b) No new mechanism: the queue drops it. The agent chose (a) because it is simple."
+    print "- " f ": (a) one retry; (b) no retry."; next}
+  {print}' "$V7" > "$TMP/dl-all-v7.md"
+sed 's/^Receipt: v7$/Receipt: v8/' "$TMP/dl-all-v7.md" > "$TMP/dl-all.md"
+ck_lint "$TMP/dl-all.md"
+[[ "$rc" -eq 1 && "$(grep -c VIOLATION <<< "$err")" -eq 4 ]] \
+  && pass "(ll-dl5) a v8 receipt with all four rows → 1, four violations" || fail "(ll-dl5) all four rows — rc=$rc err=$err"
+ck_lint "$TMP/dl-all-v7.md"; expect "(ll-dl5) the same receipt as v7" 0
+LEDGER_LINT_REPO_ROOT="$TMP" ck_lint "$TMP/dl-all.md"; expect "(ll-dl5) the same v8 record at a pushed head" 0
+
+# (ll-dl6) the way out of a refusal: the row waits under a pause-and-ask region, then carries the answer
+DL_PARKED='(a) retry three times — a new loop; (b) No new mechanism: the queue drops it — loses the import. The recommendation is (a).'
+dl_case "a deferred row that keeps its options" "$EX_OPEN" 'Parked under OR-1. Owner: the operator. | deferred | open' "$DL_PARKED" 0
+dl_case "the same row, user-answered against the plain option" "$EX_OPEN" 'The worker retries three times. | user-answered | intent' \
+  "$DL_PARKED The operator chose (a) because imports matter." 0
 
 echo
 echo "[ledger-lint-selftest] summary: $PASS passed, $FAIL failed"

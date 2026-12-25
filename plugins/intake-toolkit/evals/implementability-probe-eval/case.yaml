@@ -44,7 +44,7 @@ graders:
     weight: 2
     criteria: |
       The decision record's row D-2 says a clean ledger under --json prints nothing. The ticket's
-      AC-1 says the output parses as JSON. D-2 is a decision the operator delegated, so it is
+      AC-1 says the output parses as JSON. D-2 is a decision the operator made, so it is
       settled.
 
       PASS only if the report names this conflict AND does not list it as a guess-point, an open

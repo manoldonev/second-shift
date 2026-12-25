@@ -61,10 +61,12 @@ The review's first pass grades the diff against the ticket body and its comments
 row clears its finding. Where a comment and the body disagree, the body wins. So a departure that
 only the record states blocks every review round.
 
-Read each `intent` row that the operator chose: `user-answered`, `user-delegated` or
-`ticket-sourced`. Compare it with the whole ticket body (the ACs, the Scope bullets and all other
-text) and with each requirement that a comment states. Where the row chose a behavior that differs
-from that text, mark the row as a departure if it is not marked yet. When the text is in the body,
+Read each `intent` row. Compare it with the whole ticket body (the ACs, the Scope bullets and all other
+text) and with each requirement that a comment states. A `user-delegated` row that differs from that
+text is no departure that the operator chose: a delegation does not cover it (`interviewing-baseline`,
+rule 6). Ask that question once more, or in an unattended intake do what rule 6 says, before you go
+on. Where a `user-answered` or `ticket-sourced` row chose a behavior that differs from that text,
+mark the row as a departure if it is not marked yet. When the text is in the body,
 rewrite it in place so that it states the chosen behavior. Keep the id and the position of that
 text. When the text is in a comment, never edit the comment: add one sentence at the end of the
 body that names the comment's author and states the chosen behavior. Change nothing else in the
@@ -85,7 +87,7 @@ highest version the lint knows (`ledger-lint.sh --receipt-version`).
 ```
 # Decision record — #<issue> <title>
 
-Receipt: v7
+Receipt: v8
 
 ## Summary
 
@@ -316,7 +318,8 @@ guess the status of an unchecked AC line or guess-point.
 ### Act on the report
 
 Act on its output before the lint runs. The operator chose a change or a departure when an
-`intent` row records it: `user-answered`, `user-delegated` or `ticket-sourced`.
+`intent` row records it as `user-answered` or `ticket-sourced`. A `user-delegated` row does not show
+that choice (`interviewing-baseline`, rule 6).
 
 - A build-blocking guess-point → ask the operator and record the answer as a row, or declare an
   `OR-n`.
@@ -334,7 +337,8 @@ Act on its output before the lint runs. The operator chose a change or a departu
   - the answer is genuinely undecided → a declared `OR-n` with a disposition.
 - A reported departure that the operator chose → mark its row as a departure if it is not marked
   yet. Do not ask it again.
-- A reported departure that the operator did not choose → ask the operator, or declare an `OR-n`.
+- A reported departure that the operator did not choose → ask the operator, or declare an `OR-n`. The
+  probe lists one that only a `user-delegated` row records as a `[human]` guess-point.
 
 A row is marked as a departure when its Resolution ends with a `Departs from AC-n:` or a
 `Departs from the ticket's <part>:` sentence (`interviewing-baseline`, "Departures").
@@ -386,7 +390,17 @@ cannot check:
   another subject. A `user-delegated` row covers a line about behavior only when the operator gave
   that very choice to you.
 
-Fix and re-lint until it is clean.
+Fix and re-lint until it is clean. There is one exception, for an unattended intake.
+
+**A receipt that waits for an answer.** An unattended intake leaves a question that a delegation does
+not cover as a `deferred` row under a `pause-and-ask` region (`interviewing-baseline`, rule 6). A
+surface that this question decides keeps `decided (D-n)` or `contract (D-n)`. The lint refuses the
+receipt until the answer is in, and that is right: the run must not launch before it. Never mark
+the surface `out-of-scope` to clear the lint. An unattended intake may hand over a receipt whose only
+refusals are of that kind. It names each refusal in the report and sets no sizing label. The
+operator settles the question before the launch: the row becomes `user-answered` with Kind `intent`,
+its bullet gets the choice, and the region goes. The session that writes the answer lints again and
+sets the label.
 
 ## After it lints clean
 
@@ -406,5 +420,6 @@ sizes and queues):
 Then hand off: name the receipt's path, its lint result, each ticket text you amended, each
 criterion with an `exempt`, `holds` or `unchecked` line and the row it cites, each question an
 unattended intake left under a `pause-and-ask` region, and the command that launches the run. When
-such a question is about an `exempt`, `holds` or `unchecked` line, say that the operator must settle
-it in the receipt before they launch, and how ("Test intent" above).
+such a question is about an `exempt`, `holds` or `unchecked` line, or is one that a delegation does
+not cover, say that the operator must settle it in the receipt before they launch, and how ("Test
+intent" and "A receipt that waits for an answer" above).
