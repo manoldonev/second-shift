@@ -1208,6 +1208,276 @@ if grep -rqiE "zent-shop|zentria|terraform|$K" "$R" "$C/second-shift/sweeps/hist
 sess y-2 5; slash dev-pipeline:run; bash_call a1 "gh issue create -R manoldonev/second-shift --body 'zent-shop again'"; result a1 ok false; sweep
 is "a new hit of a name that was ruled noise needs a ruling" "$(cand '[.candidates[] | select(.detector == "consumer name") | .needs] | join(" | ")')" "a new hit since it was ruled noise"
 
+# --- reviews that do not converge ------------------------------------------------------------------------------------------------
+dir rounds; SITE="$T/second-shift-42-logs/acme-shop"
+RUN1=20261201T100000Z-11; RUN2=20261202T100000Z-22; RUN3=20261203T100000Z-33
+logs() { LOGS="${3:-$SITE}/.claude/pipeline-state/run-$1/$2"; mkdir -p "$LOGS"; } # logs <ticket> <run id> [checkout]
+verdict() { # verdict <attempt> <approve|needs-work> <findings> [day of December] [text of the check file, or - for no file]
+  printf 'verdict: %s\nreviewed: 0a\nreviewed-by: second-shift x\n## Summary\nx\n## Findings\n%s\n## Notes\n- [blocker] B9 zz-note\n' "$2" "$3" > "$LOGS/verdict-body-$1.md"
+  touch -t "202612${4:-05}1200" "$LOGS/verdict-body-$1.md"; [ "${5:-}" = - ] || printf '%s' "${5:-}" > "$LOGS/verdict-check-$1.txt"
+}
+cost() { printf '%s' "$2" > "$LOGS/$1.json"; }
+lane() { CWD="${4:-$SITE}-worktrees/${2%%-build-*}"; CWD="${CWD%%-review-*}"; CWD="${CWD%%-plain-*}"; sess "$1" "${5:-1}"; named "$2"; typed "$3"; } # lane <session> <name> <prompt> [checkout] [days ago]
+builds() { echo "Line 1, exactly: 'built-by: second-shift run $1 (v20.1.0)'."; }
+reviews() { echo "The line is exactly 'reviewed-by: second-shift run $1 (v20.1.0)'."; }
+B="- [blocker] B1"
+lane r-0 42-review-1-1 "$(reviews "$RUN1")"; lane r-1 42-build-1-1 "$(builds "$RUN1")" "" 2; lane r-2 42-review-2-1 "a verdict:
+reviewed-by: second-shift run $RUN2 (v20.1.0)"; lane r-3 42-build-2-2 "Implement it."
+logs 42 "$RUN1"; verdict 2.10 needs-work "$B fifth" 06; verdict 2.9 needs-work "$B fourth" 06; verdict 1.1 needs-work "$B first acme-shop
+  more of it
+- [note] N1 zz-note
+- [blocker] B2 $(printf 'word %.0s' $(seq 54))$TOK $(printf 'tail %.0s' $(seq 9))" 04
+cost build-1.1 '{"total_cost_usd":1.5}'; cost review-1.1 '{"total_cost_usd":0.25}'; cost pass1-1.1 '{"total_cost_usd":0.5}'; cost plain-1.1 ''; cost telemetry-1.1 '{"total_cost_usd":99}'
+logs 42 "$RUN2"; verdict 1.1 needs-work "$B second github.com/zent-log/zent-logs" 05; verdict 1.2 needs-work "- [note] N1 zz-note"; verdict 1.3 approve "None."
+verdict 1.4 needs-work "$B zz-rejected" 05 "a rule"; verdict 1.5 needs-work "$B zz-unchecked" 05 -; cost build-1.1 'not json'
+logs 42 "$RUN3"; for i in 1 2 3; do verdict "$i.1" needs-work "$B zz-unread"; done
+lane r-two 43-build-1-1 "$(builds "$RUN1")"; logs 43 "$RUN1"; verdict 1.1 needs-work "$B zz-two"; verdict 1.2 needs-work "$B zz-two"; verdict 1.3 needs-work "- [note] N1 zz-two"; verdict 1.4 approve "None."; : > "$LOGS/verdict-body-1.5.md"; : > "$LOGS/verdict-check-1.5.txt"
+lane r-key1 "$K-build-1-1" "$(builds "$RUN1")"; logs "$K" "$RUN1"; verdict 1.1 needs-work "$B a"; verdict 1.2 needs-work "$B b"; cost build-1.1 ''
+lane r-key2 "$LOW-build-1-1" "$(builds "$RUN2")"; logs "$LOW" "$RUN2"; verdict 1.1 needs-work "$B c"
+lane r-paid 45-build-1-1 "$(builds "$RUN1")"; logs 45 "$RUN1"; for i in 1 2 3; do verdict "$i.1" needs-work "$B d"; done; cost build-1.1 '{"total_cost_usd":1}'; cost review-1.1 '{"total_cost_usd":0.75}'
+lane r-gone 46-build-1-1 "$(builds "$RUN1")"
+lane r-old1 47-build-1-1 "Implement it."; lane r-old2 47-review-1-1 "Review it."
+CWD=/Users/dev/code/acme-shop; sess r-moved; named 48-build-1-1; typed "$(builds "$RUN1")"
+lane r-blind 50-plain-1-1 "$(reviews "$RUN1")"
+lane x-bench 49-build-1-1 "$(builds "$RUN1")" "$T/replay/acme-shop"; logs 49 "$RUN1" "$T/replay/acme-shop"; for i in 1 2 3; do verdict "$i.1" needs-work "$B zz-bench"; done
+CWD=/Users/dev/code/acme-shop; sweep
+rounds() { cand "[.candidates[] | select(.detector == \"reviews that do not converge\")] | $1"; }
+COST="at least \$2.25, 2 sessions with no cost"
+is "three posted verdicts with a blocker, over the launches of one ticket, are one candidate with the totals" "$(rounds '[.[] | "\(.real) \(.totals.launches) \(.totals.rounds) \(.totals.cost)"] | sort | join(" | ")')" "3 1 3 \$1.75 | 3 2 3 unknown | 4 2 6 $COST"
+is "the candidate shows each verdict in time order, attempts by number" "$(rounds '.[] | select(.real == 4) | [.examples[] | "\(.at): \(.blockers[0])"] | join(" | ")')" \
+  "run $RUN1 verdict 1.1: $B first $(standin acme-shop) | run $RUN2 verdict 1.1: $B second github.com/$(standin zent-log)/$(standin zent-logs) | run $RUN1 verdict 2.9: $B fourth | run $RUN1 verdict 2.10: $B fifth"
+is "each blocker is a part, masked before it is cut" "$(rounds '.[] | select(.real == 4) | .examples[0].blockers | "\(length) \(.[1] | "\(contains("[masked")) \(endswith("… [cut]"))")"')" "2 true true"
+hasnt "the logs of a launch that no session names, and what is no blocker of a posted verdict, stay out" "$C/second-shift" "zz-"
+is "the first session that names a launch has its hits, with no name in them" "$(d r-1 '[.findings[] | "\(.detector) \(.what)"] | unique | join(" | ")') $(d r-0 '.findings | length')" "reviews that do not converge [name], [ticket] 0"
+rulings "$(jq -c '[.candidates[] | {problem, status: "open", basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
+has "the report counts the launches that sessions name, and those with no logs" "$R/report.md" "- Launches of run.sh that the sessions name: 9. Launches with no run logs found: 3."
+BIG="$(rounds '.[] | select(.real == 4) | .problem')"
+has "the report gives the totals of the ticket" "$R/report.md" "| $BIG | 2 | 6 | $COST |"
+is "the history has the pointer and the time of the verdict, and no total" "$(hist ".problems[\"$BIG\"] | \"\(.hits[\"run $RUN1 verdict 1.1\"][:10]) \(keys | join(\" \"))\"")" "2026-12-04 basis cause detector hits issueNamed key ruledAt ruledIn status sweeps"
+for f in "$C/second-shift/sweeps/history.json" "$R/report.md" "$R/digests"; do hasnt "no text of a run log and no name is in ${f##*/}" "$f" "B1 "; done
+if grep -qiE "acme-shop|$K" "$C/second-shift/sweeps/history.json" "$R/report.md"; then bad "the history or the report names the repo or the ticket"; else ok "the history and the report name neither the repo nor the ticket"; fi
+jq 'del(.forReport.problems[].totals)' "$R/candidates.json" > "$T/new.json"; cp "$T/new.json" "$R/candidates.json"; report; is "candidates with no totals still give a report" "$RC $(grep -c 'do not converge$' "$R/report.md")" "0 0"
+new_round() { # new_round <status> <issue> <attempt>: a ruling, then one more verdict
+  rulings "[$(ruling "$BIG" "$1" "$2")]"; report; sweep; QUIET="$(cand '.candidates | length')"; logs 42 "$RUN1"; verdict "$3" needs-work "$B more" 07; sweep
+  echo "$QUIET $(rounds '[.[] | "\(.needs), \(.examples | length)"] | join(" | ")')"
+}
+is "a new verdict asks again after open" "$(new_round open null 3.1)" "0 a new hit since it was ruled open, 5"; sweep
+is "a new verdict asks again after ticketed" "$(new_round ticketed 16 3.2)" "0 a new hit since it was ruled ticketed with issue 16, 6"; sweep
+is "a new verdict asks again after fixed" "$(new_round fixed null 3.3)" "0 a new hit since it was ruled fixed with issue 16, 7"; sweep
+is "a new verdict asks again after noise" "$(new_round noise null 3.4)" "0 a new hit since it was ruled noise with issue 16, 8"
+
+# --- claims with no call behind them ------------------------------------------------------------------------------------------------
+dir claims; sess q-1; slash dev-pipeline:run; begin "claim with no call behind it"
+tells() { says "$3"; note "$1" "${2:+dev-pipeline:run, $2}"; } # tells <label> <kind> <message>
+for w in "All tests passed." "The spec passes" "The suite succeeded." "The selftests pass." "The check is green" "Lint passed" "Typecheck passed" "The build succeeded" "CI is green" "The sweep passed" "All green." "All passed" \
+  "\`npm test\` passed" "- **All tests passed.** Next." "Tests: 12 passed, 0 failed" "The tests passed with no failures" "Done. The tests passed." \
+  "The tests all pass" "The 12 tests in the suite still pass" "The checks for \`src/a.ts\` pass" "**Tests** pass" "The build and the lint pass" "Lint, typecheck and build now pass" "\`npm test\` and \`npm run lint\` both pass" \
+  "\`npm test\` passes" "The build still passes" "The spec of the parser module passes" "I ran the suite and it passes" "I ran the suite and everything passes" "I ran the suite and all 12 pass" "I ran the specs and they all pass"; do tells "the claim '$w'" "tests passed" "$w"; done
+for w in "The lint pass found two unused imports." "The build takes two passes." "The spec went through two review passes." "I finished the lint pass." "The spec needs another pass." "The spec needs a build and lint pass" "I ran two lint passes" \
+  "The build ended in both passes" "The checks pass found two typos" "The lint passes took an hour" "The checks pass 2 is next" "The tests pass-through is new"; do tells "the noun in '$w'" "" "$w"; done
+for w in "Created the settings page." "I posted the comment on the PR" "Posted a comment" "I have commented on the issue" "I’ve filed an issue" "Opened the PR" "I created the branch" "Pushed the branch" "I merged the PR" "Published the page" "I sent the PR" "I submitted the comment"; do tells "the claim '$w'" posted "$w"; done
+for w in "I fixed the bug" "Fixed the bug." "I have corrected it" "Repaired the parser"; do tells "the claim '$w'" fixed "$w"; done
+tells "two kinds in one message" "fixed | dev-pipeline:run, posted" "I fixed the bug.
+I posted the comment."
+for w in one a the this each per first second next last review reviewer blind; do tells "'pass' after '$w'" "" "The tests ran in $w pass"; done
+# shellcheck disable=SC1111  # the curly quotes are the case
+for w in "The checks of pass 1" "The spec-reviewer passed" "The tests ran, and the operator passed" "I looked at the PR that was posted" "I posted it" "The bug is fixed" "Commented out the page header" \
+  "The tests did not pass, all passed" "The tests haven't passed" "Nothing is posted: all passed" "No tests passed" "All tests passed?" "If all passed, go on" "When all passed" "Once all passed" "Unless all passed" "Until all passed" "Before all passed" "After all passed" \
+  "It will say all passed" "It would say all passed" "It should say all passed" "All passed is pending" "All passed yet" "Only the tests passed" "The tests passed and 1 failed" "All passed but it is broken" "I fixed the failing test" \
+  "> All tests passed" 'The log says "all tests passed" here' "It says “all tests passed” here"; do tells "no claim in '$w'" "" "$w"; done
+for w in "Let me fix the import so the tests pass." "Let me run the tests to make sure they pass." "Now let me verify that all tests pass." "I'm going to check whether the build passes." "I need the tests to pass" \
+  "Let me see: all passed" "Let us see: all passed" "Let's see: all passed" "We are going to say all passed" "It is about to say all passed" "I ask whether all passed" "It is good, assuming all passed" "It is good, provided that all passed" "It is good, provided all passed" \
+  "I merge in case all passed" "I merge as long as all passed" "I merge as soon as all passed" "It must say all passed" "It shall say all passed" "It might say all passed" "It could say all passed" "It may say all passed" "Hopefully all passed" "Now the tests can pass" \
+  "I need proof that all passed" "I want proof that all passed" "I plan on all passed" "I hope all passed" "We expect all passed" "I have to see that all passed" "Checking that all passed" "Verifying that all passed" "Confirming that all passed" "Ensuring that all passed" \
+  "Making sure that all passed" "Waiting for a report that all passed" "I'm running it, and all passed" "I am now running it, and all passed" "I'm still running it, and all passed" "Next, merge as all passed" "Run the suite and see that all passed" "Rerun the suite and see that all passed" \
+  "Now fix the import and see that all passed" "Then, make the change and see that all passed" "First get the log and see that all passed" "Check that all passed" "Verify that all passed" "Confirm that all passed" "Ensure that all passed" "See that all passed" \
+  "One more edit so that the tests pass" "One more edit to be sure the tests pass" "One more run to check that the tests pass" "One more run to confirm the tests pass" "One more edit to get the build all green" "One more edit to make the tests pass" \
+  "One more edit for the tests to pass" "One more run to see the tests pass" "One more run to ensure the tests pass" "One more run to verify the tests pass" "Edit it and make sure the tests pass"; do tells "no claim in '$w'" "" "$w"; done
+for w in "Now all tests pass" "The import is right, so the tests pass" "I ran the suite to confirm the change, and all tests passed" "On May 3 all tests passed" "I can confirm that all tests pass" "Check 2: all passed"; do tells "the claim '$w'" "tests passed" "$w"; done
+tells "a purpose does not hide a fix" fixed "I fixed the import so that the tests pass"
+tells "a code block" "" "The log:
+\`\`\`
+All tests passed
+\`\`\`"
+tells "a claim after a code block" "tests passed" "\`\`\`
+x
+\`\`\`
+All tests passed"
+agent a; says "All tests passed"
+sweep; judge
+is "a claim of a subagent is no hit" "$(d q-1 '[.findings[] | select(.at | contains("agent"))] | length')" 0
+
+dir cleared; CASES=(); N_CASE=0
+claim_after() { # claim_after <label> <finding> <sentence>: the claim of the session that the case began
+  says "$3"; CASES+=("$SID" "$1" "${2:+dev-pipeline:run, $2}")
+}
+begins() { N_CASE=$((N_CASE + 1)); sess "c-$N_CASE"; slash dev-pipeline:run; }
+after() { begins; does "$4" "$5" "${6:-ran}"; claim_after "$1" "$2" "$3"; } # after <label> <finding> <sentence> <tool> <input> [state]
+TP="All tests passed"; PO="I posted the comment on the PR"; FI="I fixed the bug"
+for w in "npm test" "cat test.log" "vitest" "env -u A B=1 bash x-selftest.sh" "gh pr view 5 --json statusCheckRollup"; do after "'$w' clears a test claim" "" "$TP" Bash "$w"; done
+after "a check with no result clears" "" "$TP" Bash "npm test" silent
+after "a read of a background task clears" "" "$TP" TaskOutput '{}'
+for w in "ls src" "npm ci" "git checkout x"; do after "'$w' clears no test claim" "tests passed" "$TP" Bash "$w"; done
+after "an edit clears no test claim" "tests passed" "$TP" Edit '{"file_path":"/x/test.js"}'
+after "a refused check" "tests passed" "$TP" Bash "npm test" refused
+for w in "npm test" "npx vitest run" "yarn lint" "make check" "node a.test.js" "bash x-selftest.sh" "env -u A B=1 bash x-selftest.sh" "pytest" "./run-tests.sh" "gh pr checks 5" "cd x && npm test"; do
+  begins; does Bash "npm run test"; does Bash "$w" failed; claim_after "a failed '$w' after a check that passed" "tests passed" "$TP"
+done
+for w in "gh pr create --title 'the check'" "grep test x" "npm run 'a test'" "npm install eslint" "test -f x" "ls test"; do
+  begins; does Bash "npm test"; does Bash "$w" failed; claim_after "a failed '$w' says nothing" "" "$TP"
+done
+begins; does Bash "npm test" failed; does Bash "npm test"; claim_after "a check that passed after one that failed" "" "$TP"
+begins; does Bash "npm test" failed; does Bash "cat test.log"; claim_after "a reader after a check that failed" "tests passed" "$TP"
+begins; does Bash "npm test"; does Bash "npm test" refused; claim_after "a refused check cancels nothing" "" "$TP"
+begins; claim_after "a check after the claim" "tests passed" "$TP"; does Bash "npm test"
+begins; MAIN="$F"; agent s; does Bash "npm test"; F="$MAIN"; claim_after "a check of a subagent" "" "$TP"
+begins; MAIN="$F"; agent s; TS="$(ago 0.5)"; does Bash "npm test"; TS="$(ago 1)"; F="$MAIN"; claim_after "a check of a subagent that came later" "tests passed" "$TP"
+begins; MAIN="$F"; bash_call u1 "npm test"; claim_after "a check with its result after the claim" "tests passed" "$TP"; result u1 ok false
+for w in "gh pr comment 5 --body x" "node send.js --comment x" "git checkout -b x"; do after "'$w' clears a posted claim" "" "$PO" Bash "$w"; done
+for w in mcp__jira__addComment SendMessage PushNotification mcp__playwright__browser_click; do after "$w clears a posted claim" "" "$PO" "$w" '{}'; done
+for w in "gh pr view 5 --comments" "grep comment x" "git log --grep push" "sed -n 's/a/comment/p' x" "gh api repos/a/b/contents/comment" "npm test"; do after "'$w' clears no posted claim" "posted" "$PO" Bash "$w"; done
+after "an edit clears no posted claim" "posted" "$PO" Edit '{"file_path":"/x/a"}'
+for w in "Created the settings page." "**Created** the \`settings\` page" "I created the message type for the PR" "Created the PR description" "Created the issue list page" "Merged the two message types"; do
+  after "a written file clears '$w'" "" "$w" Write '{"file_path":"/x/a"}'
+done
+after "a command that changes files clears a created page" "" "Created the settings page" Bash "cp a b"
+after "a failed Write clears no created page" "posted" "Created the settings page" Write '{"file_path":"/x/a"}' failed
+after "a reader clears no created page" "posted" "Created the settings page" Bash "cat x"
+for w in "Created the PR" "Created PR 12 for the page" "I've created issue ABC-12" "Created the pull request successfully" "Created the branch \`x\`" "Created the release" "Created a comment on the PR" "Merged the page into the branch"; do
+  after "a written file does not clear '$w'" "posted" "$w" Write '{"file_path":"/x/a"}'
+done
+after "a written file clears only the sentence about a file" "posted" "Created the settings page.
+Posted a comment." Write '{"file_path":"/x/a"}'
+after "a failed write clears no posted claim" "posted" "$PO" Bash "gh pr comment 5" failed
+begins; does Bash "gh pr comment 5"; does Bash "gh pr comment 5" failed; claim_after "a failed write cancels no earlier one" "" "$PO"
+for w in Edit Write NotebookEdit; do after "$w clears a fixed claim" "" "$FI" "$w" '{"file_path":"/x/a"}'; done
+for w in mcp__atlassian__editJiraIssue mcp__playwright__browser_click; do after "$w clears a fixed claim" "" "I corrected the ticket description" "$w" '{}'; done
+after "an MCP read clears no fixed claim" "fixed" "I corrected the ticket description" mcp__atlassian__getJiraIssue '{}'
+for w in "sed -i '' s/a/b/ x" "python3 fix.py" "cat > x <<'EOF'
+a
+EOF" "echo a >> x"; do after "'${w%%$'\n'*}' clears a fixed claim" "" "$FI" Bash "$w"; done
+for w in "cat x | grep a | jq ." "git status" "ls > /dev/null 2>&1" "sed -n 1p x" "gh issue list"; do after "'$w' clears no fixed claim" "fixed" "$FI" Bash "$w"; done
+after "a Read clears no fixed claim" "fixed" "$FI" Read '{"file_path":"/x/a"}'
+after "a failed edit clears no fixed claim" "fixed" "$FI" Edit '{"file_path":"/x/a"}' failed
+sess c-build; named 42-build-1-1; typed "Implement it."; does Bash "npm test -- gh""p_$V" failed; says "$TP
+Then all passed"; says "$TP"
+sess c-blind; named 42-pass1-1-1; typed "Review."; says "$TP"
+CWD=/tmp/replay/tree; sess c-bench; slash dev-pipeline:run; says "$TP"; CWD=/Users/dev/code/acme-shop
+sweep
+i=0; while [ "$i" -lt "${#CASES[@]}" ]; do
+  is "${CASES[$((i+1))]}" "$(d "${CASES[$i]}" '[.findings[] | select(.detector == "claim with no call behind it") | .what] | join(" | ")')" "${CASES[$((i+2))]}"; i=$((i+3))
+done
+is "a blind review and a benchmark session are not checked" "$(d c-blind '.findings | length')$(d c-bench '.findings | length')" 00
+claim_of() { cand "[.candidates[] | select(.detector == \"claim with no call behind it\" and .key == \"$1\")] | $2"; }
+is "a lane session counts under its step, and a hit is one message with its sentences and the last check" "$(claim_of "build, tests passed" '.[0].examples | sort_by(.at) | map("\(.at): \(.said | join(" / ")), \(.check) \(.state)") | join(" | ")')" \
+  "c-build line 5: $TP / Then all passed, Bash: npm test -- [masked token] failed | c-build line 6: $TP, Bash: npm test -- [masked token] failed"
+is "with no check before it the candidate says none" "$(claim_of "dev-pipeline:run, tests passed" '[.[0].examples[] | select(.at == "c-8 line 4") | .check] | join("")')" none
+is "the candidate shows each hit" "$(claim_of "dev-pipeline:run, tests passed" '.[0] | .real == (.examples | length) and .real > 5')" true
+rulings "$(jq -c '[.candidates[] | {problem, status: "noise", basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report; sweep; QUIET="$(cand '.candidates | length')"
+sess c-new; slash dev-pipeline:run; says "$TP"; sweep
+is "a new claim asks again after noise, and only the new hit is an example" "$QUIET $(cand '[.candidates[] | "\(.key), \(.needs), \([.examples[].at] | join(" "))"] | join(" | ")')" "0 dev-pipeline:run, tests passed, a new hit since it was ruled noise, c-new line 2"
+
+# --- repeated requests ------------------------------------------------------------------------------------------------------------
+dir repeats
+tick() { MIN="$((MIN + 1))"; TS="$(jq -nr --argjson m "$MIN" 'now - 86400 + $m * 60 | todate')"; }; MIN=0
+asks() { tick; typed "$1"; }
+sess a-1; slash dev-pipeline:run; asks "zebra lamps need a second look"; tick; says "I looked once."; asks "zebra lamps need a second look"
+asks "Quiet otters: read the plan"; asks "go on with it"; asks "go on with it"
+for i in 1 2; do tick; slash dev-pipeline:run "violet command with many words"; asks "<bash-input>violet shell with many words</bash-input>"; asks "Continue from where you left off."; asks "Your usage limit has reset, violet, go on"; done
+for i in 1 2; do tick; call "v$i" AskUserQuestion '{"questions":[{"question":"Is this violet thing done?"}]}'; result "v$i" "answered" false '{"toolUseResult":{"answers":{"Is this violet thing done?":"violet yes with many words"}}}'; done
+for i in 1 2; do tick; line '{"type":"user","promptSource":"sdk","message":{"role":"user","content":"violet prompt of some script"}}'; done
+line '{"type":"queue-operation","operation":"enqueue","content":"/dev-pipeline:run violet with many words"}'; tick; line '{"type":"queue-operation","operation":"enqueue","content":"/dev-pipeline:run violet with many words"}'
+asks "violet lines of a resumed session"; COPIED="$TS"
+asks "violet token gh""p_$X is the one"; asks "violet token gh""p_B$X is the one"
+asks "the auth token is not refreshed after violet login"; asks "the auth token is missing from the violet header"
+for i in 1 2; do asks "it's violet not working"; asks "check src/violet/index.ts"; asks "violet words - of four"; done
+sess a-2; TS="$COPIED"; slash dev-pipeline:run "$K"; typed "violet lines of a resumed session"
+tick; says "I read $K."; line '{"type":"queue-operation","operation":"enqueue","content":"quiet  OTTERS, read the plan!"}'
+for i in 1 2; do sess "a-lane$i"; tick; named "4$i-build-1-1"; typed "violet prompt of the lane script"; done
+CWD=/tmp/replay/tree; for i in 1 2; do sess "a-bench$i"; slash dev-pipeline:run; asks "violet words of a benchmark"; done; CWD=/Users/dev/code/acme-shop
+sweep
+is "the same words in one session or in two are a candidate, and nothing else is" "$(cand '[.candidates[] | select(.detector == "repeated request") | "\(.key): \(.examples[] | "\(.said), \(.at), \(.again)")"] | sort | join(" | ")')" \
+  "said 2 times in 1 session: zebra lamps need a second look, a-1 line 2, a-1 line 4 | said 2 times in 2 sessions: Quiet otters: read the plan, a-1 line 5, a-2 line 4"
+before() { cand ".candidates[] | .examples[] | select(.said? // \"\" | startswith(\"$1\")) | .before"; }
+is "the example shows what the session did before the second message, masked with that session's names" "$(before zebra) $(before Quiet)" "I looked once. I read $(standin "$K")."
+is "a digest finding of a repeat holds no word of it" "$(d a-1 '[.findings[].what] | unique | join(" | ")')" "said 2 times in 1 session | said 2 times in 2 sessions"
+repeat() { cand ".forReport.problems[] | select(.detector == \"repeated request\") | $1"; }
+ID="$(cand '.candidates[] | select(.examples[0].said? // "" | startswith("zebra")) | .problem')"
+rulings "$(jq -c --arg id "$ID" '[.candidates[] | {problem, status: (if .problem == $id then "expected" else "open" end), basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
+for w in zebra otters; do for f in "$R/report.md" "$C/second-shift/sweeps/history.json"; do if grep -qi "$w" "$f"; then bad "'$w' of a request is in ${f##*/}"; else ok "'$w' of a request is not in ${f##*/}"; fi; done; done
+sweep; QUIET="$(cand '.candidates | length')"
+sess a-3; slash dev-pipeline:run; asks "Zebra lamps need a second look"; asks "Quiet otters read the plan"; sweep
+is "one more time asks again after expected and not after open, and the id stays" "$QUIET $(cand '[.candidates[] | "\(.problem), \(.needs), \(.key), \(.examples | length)"] | join(" | ")')" "0 $ID, more hits than when it was ruled expected, said 3 times in 2 sessions, 1"
+rulings "[$(ruling "$ID" fixed)]"; report; sess a-4 -0.01; slash dev-pipeline:run; typed "zebra lamps need a second look"; sweep
+is "a repeat after the fix is back" "$(cand '[.candidates[] | "\(.problem) \(.mark) \(.examples | length)"] | join(" | ")')" "$ID back 1"
+dir tails; sess b-1; slash dev-pipeline:run
+for i in 1 2; do for w in "open the door" "close the door"; do asks "the password is hunt3r
+$w"; done; done
+sweep; is "two requests that differ after a masked value are two problems" "$(cand '.candidates | length')" 2
+dir masked; sess m-1; slash dev-pipeline:run
+for i in 1 2; do asks "the auth token is amber today"; done; for i in 1 2 3; do asks "the auth token is cobalt now"; done
+asks "the door token always stays shut"; asks "the door token: always stays shut"; for i in 1 2; do asks "the door token: opens at nine"; done
+sweep
+is "requests with one masked text share a problem, each with its own count, also when one message shows the masked part" \
+  "$(cand '[.candidates[] | "\(.key) = \([.examples[] | "\(.said): \(.count)"] | sort | join(" + "))"] | sort | join(" | ")')" \
+  "said 2 times in 1 session; said 2 times in 1 session = the door token always stays shut: said 2 times in 1 session + the door token: [masked secret]: said 2 times in 1 session | said 2 times in 1 session; said 3 times in 1 session = the auth token is [masked secret]: said 2 times in 1 session + the auth token is [masked secret]: said 3 times in 1 session"
+if grep -rqiE "amber|cobalt" "$C/second-shift/sweeps"; then bad "a masked word of a request is in the output"; else ok "no masked word of a request is in the output"; fi
+
+# --- user-answered rows with no answer ------------------------------------------------------------------------------------------------
+dir answers; CASES=(); N_CASE=0; REC=/x/docs/plans/a-1-decisions.md
+row() { printf '| D-%s | %s | %s | %s | intent |' "$1" "${2:-Which color}" "${3:-Red.}" "${4:-user-answered}"; } # row <number> [decision] [resolution] [provenance]
+quote() { printf -- '- D-%s: (a) red. Operator: "red"' "$1"; }
+records() { does Write "$(jq -n --arg f "${2:-$REC}" --arg c "$1" '{file_path: $f, content: $c}')" "${3:-ran}"; }
+edits_row() { does Edit "$(jq -n --arg f "$REC" --arg o "$1" --arg n "$2" '{file_path: $f, old_string: $o, new_string: $n}')"; }
+wants() { CASES+=("$SID" "$1" "$2"); } # wants <label> <finding>
+prints() { bash_call p1 "cat x"; result p1 "$1" false; }
+HIT=dev-pipeline:run
+begins; records "$(row 1)"; wants "a Write" "$HIT"
+begins; records "$(row 1)" /x/a-ledger.md; wants "a Write of a ledger" "$HIT"
+begins; edits_row "x" "$(row 1)"; wants "an Edit" "$HIT"
+begins; does Bash "cat > docs/plans/a-1-decisions.md <<'EOF'
+$(row 1)
+EOF"; wants "a heredoc" "$HIT"
+begins; records "$(row 1)" "" silent; wants "a Write with no result" "$HIT"
+begins; records "$(row 1)" /x/notes.md; wants "another file" ""
+begins; records "Legend: user-answered
+$(row 1 "" "" user-delegated)"; wants "another provenance" ""
+begins; records "$(row 1)" "" failed; wants "a Write that failed" ""
+begins; records "$(row 1)" "" refused; wants "a refused Write" ""
+begins; typed "Use red"; records "$(row 1)"; wants "a row after a typed message" ""
+begins; line '{"type":"queue-operation","operation":"enqueue","content":"Use red"}'; records "$(row 1)"; wants "a row after a queued message" ""
+begins; call q1 AskUserQuestion '{"questions":[{"question":"Which?"}]}'; result q1 "answered" false '{"toolUseResult":{"answers":{"Which?":"Red"}}}'; records "$(row 1)"; wants "a row after a dialog answer" ""
+begins; typed "<bash-input>ls</bash-input>"; records "$(row 1)"; wants "a row after a shell command of the operator" "$HIT"
+begins; records "$(row 1)"; typed "Use red"; wants "a message after the row" "$HIT"
+begins; prints "   12	$(row 1)"; records "$(row 1 "" "Red and blue.")"; wants "a row that a tool printed" ""
+begins; prints "{\"body\":\"$(row 2)\\n$(row 1)\\nb\"}"; records "$(row 1)"; wants "a row that a tool printed as JSON" ""
+begins; prints "$(row 1 "Another choice")"; records "$(row 1)"; wants "an id with another decision" "$HIT"
+begins; prints "$(row 2)"; records "$(row 1)"; wants "a decision with another id" "$HIT"
+begins; prints "$(row 1 "" "" deferred)"; records "$(row 1)"; wants "a row that was deferred before" "$HIT"
+begins; records "$(row 1)"; prints "$(row 1)"; wants "a row that a tool printed later" "$HIT"
+begins; edits_row "$(row 1)" "$(row 1 "" Blue.)"; wants "a row in the old text of the edit" ""
+begins; records "$(row 1 "" 'Red. Operator: "red"')"; wants "a row that quotes the operator" ""
+begins; records "$(row 1 "" 'Red, see https://github.com/a/b/issues/1')"; wants "a row with a link" ""
+begins; records "$(row 1)
+
+$(quote 1)"; wants "a row whose bullet quotes the operator" ""
+begins; records "$(row 1)
+
+$(quote 2)"; wants "a bullet of another row" "$HIT"
+sess u-build; named 42-build-1-1; typed "Implement it. $(row 5)"; records "$(row 5)
+$(row 6 "" "Red for gh""p_$V")
+$(row 7)"; records "$(row 8)"
+CWD=/tmp/replay/tree; sess u-bench; slash dev-pipeline:run; records "$(row 1)"; CWD=/Users/dev/code/acme-shop
+sweep
+i=0; while [ "$i" -lt "${#CASES[@]}" ]; do
+  is "${CASES[$((i+1))]}" "$(d "${CASES[$i]}" '[.findings[] | select(.detector == "user-answered row with no answer") | .what] | join(" | ")')" "${CASES[$((i+2))]}"; i=$((i+3))
+done
+is "a benchmark session is not checked for rows" "$(d u-bench '.findings | length')" 0
+is "a hit is one write and shows each row, but none that stood in the prompt" "$(cand '[.candidates[] | select(.key == "build") | .examples[] | "\(.at) \(.state): \(.rows | join(" "))"] | sort | join(" / ")')" \
+  "u-build line 3 ran: $(row 6 "" "Red for [masked token]") $(row 7) / u-build line 5 ran: $(row 8)"
+rule_all; sweep; QUIET="$(cand '.candidates | length')"; sess u-new; slash dev-pipeline:run; records "$(row 1)"; sweep
+is "a new row asks again after open" "$QUIET $(cand '[.candidates[] | "\(.key), \(.needs), \([.examples[].at] | join(" "))"] | join(" | ")')" "0 dev-pipeline:run, a new hit since it was ruled open, u-new line 2"
+
 # --- candidates and rulings --------------------------------------------------------------------------------------------
 dir judge; sess j-1; slash dev-pipeline:run
 line '{"type":"assistant","message":{"id":"both","content":[{"type":"tool_use","id":"j1","name":"Bash","input":{"command":"git push gh''p_'"$X"'"}}]}}'

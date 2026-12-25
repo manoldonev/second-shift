@@ -6,7 +6,11 @@
 //        node sweep.mjs report <sweep folder>    checks rulings.json in the newest sweep folder and writes the report
 //
 // Reads  ${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<project>/<session>.jsonl and <session>/subagents/**/agent-*.jsonl,
-// and the state of issues of second-shift through `gh issue view`.
+// and the state of issues of second-shift through `gh issue view`. Outside the Claude directory it reads the run logs of
+// run.sh, <checkout>/.claude/pipeline-state/run-<ticket>/<run id>/, of only the launches that a build or a review session
+// of the period names: its verdicts, their checks, and the cost in its result files. Of these it keeps the pointer, the
+// time and a hash of the repo and the ticket in the history, the totals in the report, and masked blocker lines of a
+// ticket whose reviews do not converge in candidates.json.
 // Writes ${CLAUDE_CONFIG_DIR:-~/.claude}/second-shift/sweeps/ and nothing else:
 //   key.json                          stand-in -> real name, the only file with a real name in it
 //   history.json                      every problem seen, with its ruling and the pointers of its hits
@@ -445,23 +449,23 @@ function readSession(id, main, agentFiles, unreadable) {
   const s = {
     id, name: null, cwd: null, branch: null, branches: [], keys: new Set(), claude: null, from: null, to: null, skills: [], based: {}, seen: {},
     turns: new Set(), tools: {}, agents: [], said: [], interrupts: [], errors: [], denials: [], first: null, final: null, broken: 0, read: 0,
-    calls: [], texts: [], hits: [], writes: [], ours: [], repos: [],
+    calls: [], texts: [], spoken: [], hits: [], writes: [], ours: [], repos: [],
   };
-  const queued = []; let afterNo = false;
+  const queued = []; let afterNo = false; let did = 'none'; // the last message or call of the main file
   const folders = new Map(); // each working folder -> whether a line in it names a git branch
-  let now = { time: 0, seq: 0 }; let seq = 0; // the place of the line
+  let now = { time: 0, seq: 0, agent: null }; let seq = 0; // the place of the line
   let running = null; const starts = []; // the last skill of the file that is read, and each skill of the main file
   const addSkill = (skill, how, agent) => { if (OURS.test(skill ?? '')) { s.skills.push({ skill, how }); running = skill; if (!agent) starts.push({ skill, time: now.time }); } };
   const say = (at, kind, text) => {
     const t = text.trim(); if (!t) return;
     const i = queued.indexOf(t);
     if (i >= 0) { queued.splice(i, 1); return; }
-    s.said.push({ at, kind, text: t, ...now });
+    s.said.push({ at, kind, text: t, did, ...now });
   };
   const enqueue = (at, content) => {
     const t = (typeof content === 'string' ? content : textOf(content)).trim();
     if (!t || isNoise(t)) return;
-    if (!FROM_OTHERS.test(t)) s.said.push({ at, kind: 'queued', text: t, ...now });
+    if (!FROM_OTHERS.test(t)) s.said.push({ at, kind: 'queued', text: t, did, ...now });
     queued.push(t);
   };
   // A headless session can queue the prompt of its script first.
@@ -475,7 +479,7 @@ function readSession(id, main, agentFiles, unreadable) {
   const readFile = (file, agent) => {
     const calls = new Map(); const uuids = new Set(); const turns = agent ? new Set() : s.turns;
     let waiting = []; // denials with no later text or call yet
-    let folder = null; now = { time: 0, seq }; running = null;
+    let folder = null; now = { time: 0, seq, agent }; running = null;
     // A subagent that started no skill works for the one that the main file ran at that time.
     const skillNow = () => running ?? (agent ? starts.findLast((x) => x.time <= now.time)?.skill : null) ?? 'no skill yet';
     for (const [n, line] of linesOf(file)) {
@@ -486,7 +490,7 @@ function readSession(id, main, agentFiles, unreadable) {
       if (o.uuid) { if (uuids.has(o.uuid)) continue; uuids.add(o.uuid); }
       const time = Date.parse(o.timestamp ?? '');
       if (time) { if (!s.from || time < s.from) s.from = time; if (!s.to || time > s.to) s.to = time; }
-      now = { time: time || now.time, seq: ++seq }; // a line with no time stands where the line before it stands
+      now = { time: time || now.time, seq: ++seq, agent }; // a line with no time stands where the line before it stands
       eachString(o, (t) => {
         collectNames(t, s.keys);
         if (t.includes('second-shift/')) {
@@ -532,9 +536,10 @@ function readSession(id, main, agentFiles, unreadable) {
             }
           }
         }
-        const t = textOf(content).trim(); if (t && !agent && !o.isSidechain) s.final = t;
+        const t = textOf(content).trim(); if (t && !agent && !o.isSidechain) { s.final = t; s.spoken.push({ at, ...now, text: t }); }
         const called = Array.isArray(content) && content.find((b) => b?.type === 'tool_use');
         const next = t || (called && callText(called.name, called.input));
+        if (next && !agent) did = next;
         // One message can make more calls at once, and its later calls do not answer the refusal of the first.
         if (next) waiting = waiting.filter((w) => (w.message && w.message === o.message?.id) || (w.denial.next = next, false));
       } else if (o.type === 'user') {
@@ -543,8 +548,8 @@ function readSession(id, main, agentFiles, unreadable) {
           const call = calls.get(b.tool_use_id); const tool = call?.name ?? 'unknown';
           const text = typeof b.content === 'string' ? b.content : (b.content ?? []).map((x) => x?.text ?? '').join('\n');
           const no = refusalOf(o);
-          if (call) call.state = no ? 'refused' : b.is_error === true ? 'failed' : 'ran';
-          s.texts.push({ at, time: now.time, text, call: call ?? { name: tool, state: 'unknown' } });
+          if (call) { call.state = no ? 'refused' : b.is_error === true ? 'failed' : 'ran'; call.end = now; }
+          s.texts.push({ at, ...now, text, call: call ?? { name: tool, state: 'unknown' } });
           if (no?.byOperator) { s.interrupts.push({ at, text }); afterNo = true; }
           else if (no) {
             const denial = { at, time, tool, shape: shapeOf(tool, call?.input, no.reason), reason: no.reason, text, call: callText(tool, call?.input), next: '' };
@@ -570,7 +575,7 @@ function readSession(id, main, agentFiles, unreadable) {
         afterNo = false;
         const command = commandOf(t);
         if (command) { addSkill(command.name, 'slash command'); for (const k of keysGiven(command.name, command.args)) s.keys.add(k); }
-        s.first ??= { at, time, text: command?.text ?? t };
+        s.first ??= { at, ...now, time, text: command?.text ?? t };
         if (byScript) unsay(command?.text ?? t); else say(at, command ? 'command' : 'typed', command?.text ?? t);
       }
     }
@@ -587,7 +592,7 @@ function readSession(id, main, agentFiles, unreadable) {
   const roots = [...folders].filter(([, git]) => git).map(([dir]) => dir + '/');
   for (const [dir, git] of folders) if (!roots.some((root) => dir.startsWith(root))) { const repo = repoOf(dir); if (git && repo) s.repos.push(repo); }
   s.folders = [...folders.keys()];
-  const spawned = SPAWNED.exec(s.name ?? '')?.[2];
+  const [, ticket, spawned] = SPAWNED.exec(s.name ?? '') ?? []; s.ticket = ticket;
   const opening = Object.keys(BLIND_OPENINGS).find((k) => s.first?.text.trimStart().startsWith(BLIND_OPENINGS[k]));
   s.blind = ['plain', 'pass1'].includes(spawned) || !!opening;
   s.started = spawned ? { how: 'spawned', what: spawned } : s.skills.length ? { how: s.skills[0].how, what: s.skills[0].skill }
@@ -664,7 +669,7 @@ function commandsIn(command, cwd) {
       for (const [, i] of piece.matchAll(HELD)) if (held[i].run) walk(held[i].text, dir);
       while (words.length && (BEFORE_COMMAND.test(words[0]) || WRAPPER.test(words[0]))) {
         const first = words.shift(); set(first, dir);
-        if (WRAPPER.test(first)) while (/^-|^\d+[smh]?$/.test(words[0] ?? '')) words.shift();
+        if (WRAPPER.test(first)) while (/^-|^\d+[smh]?$/.test(words[0] ?? '')) if (words.shift() === '-u' && first === 'env') words.shift();
       }
       const program = path.basename(open(words[0] ?? '')); if (!PROGRAM.test(program)) continue;
       if (/^(?:export|local|declare|readonly)$/.test(program)) for (const w of words) set(w, dir);
@@ -965,6 +970,7 @@ function inspect(s) {
     const joinedIn = (ranges) => [...new Set(ranges.flatMap(([from, to]) => filesNamed(call, command.slice(from, to))))].flatMap((f) => known.get(f) ?? []);
     const out = [own, ...joined.map((f) => f.text)];
     const sends = sendsOf(call, parts, out.join('\n')); const writes = sends.filter((x) => x.kind === 'write');
+    Object.assign(call, { command, parts, writes: writes.length > 0 });
 
     const sent = new Set();
     if (!refused) for (const name of new Set(sends.map((x) => x.name))) {
@@ -997,7 +1003,8 @@ function inspect(s) {
     }
   }
   for (const { at, time, text, call } of s.texts) addSecrets(LOGGED, call ? shape(call) : 'message', { at, time }, [text], call);
-  s.calls = []; s.texts = [];
+  if (!s.benchmark) { if (!s.blind) findClaims(s, hit); findUnanswered(s, hit); }
+  s.calls = []; s.texts = []; s.spoken = [];
 }
 
 // Misses the name of a repo in which no session of the period worked. An everyday word is no name here.
@@ -1023,6 +1030,245 @@ function findConsumers(s, known, keys) {
   s.ours = [];
 }
 
+// ---- what a session says, asks and records ---------------------------------------------------------------------
+
+const CLAIM = 'claim with no call behind it';
+const UNANSWERED = 'user-answered row with no answer';
+const REPEAT = 'repeated request';
+const ROUNDS = 'reviews that do not converge';
+
+// Two places of one file compare by line, and places of two files by time.
+const precedes = (a, b) => (a.agent === b.agent ? a.seq < b.seq : a.time <= b.time);
+
+// Misses a claim in other words than these, and one whose check word stands in another clause than its verb.
+const CHECKS = 'tests?|specs?|suites?|selftests?|checks?|lint|typecheck|builds?|ci|sweeps?';
+const IN_CLAUSE = '(?:(?!\\bbut\\b)[^,;()—–])*?';
+// `pass` and `passes` are also nouns, as in "the lint pass" and "two passes". They are verbs only right after a subject of
+// these forms. Misses a claim with another subject, such as "the tests that I wrote pass".
+const aCheck = (words) => `\\b(?:${words})\\b(?!-)[\\w.\`*]*`;
+const PLACE = '(?:\\s+(?:in|of|for|from|under)\\s+(?:(?:the|this|that)\\s+)?(?:[\\w-]+\\s+)?(?:suites?|repo|package|file|folder|module|project|ci|[^\\s,;()]*[`./][^\\s,;()]*))?';
+const ADVERBS = '(?:\\s+(?:now|still|also|again|already|finally|locally|cleanly))*';
+const LISTED = `[\`*]*(?:(?:the|both|all|unit|full|npm|run|yarn|pnpm)\\W+)*${aCheck(CHECKS)}`;
+const AS_VERB = '\\b(?!-|\\s*#?\\d|\\s+(?:found|finds|took|takes|is|was|are|were|has|had|showed|shows|ran|left|caught|turned)\\b)';
+const PASS = [
+  `${aCheck('tests|specs|suites|selftests|checks|builds|sweeps')}${PLACE}(?:\\s+(?:all|both))?${ADVERBS}\\s+pass${AS_VERB}`,
+  `(?:^|:\\s*|\\b(?:so|that|now)\\s+)${LISTED}(?:,\\s*${LISTED})*,?\\s+and\\s+${LISTED}(?:\\s+(?:all|both))?${ADVERBS}\\s+pass${AS_VERB}`,
+  `(?<!\\b(?:\\d+|two|three|four|five|six|several|many|multiple|more|few|both|some|all|these|those|of)\\W+)${aCheck(CHECKS)}${PLACE}${ADVERBS}\\s+passes${AS_VERB}`,
+  `${aCheck(CHECKS)}${IN_CLAUSE}\\b(?:they(?:\\s+all)?|all(?:\\s+\\d+)?(?:\\s+of\\s+them)?)${ADVERBS}\\s+pass${AS_VERB}`,
+  `${aCheck(CHECKS)}${IN_CLAUSE}\\b(?:it|everything)${ADVERBS}\\s+passes${AS_VERB}`,
+];
+const CLAIMS = {
+  'tests passed': re(`${PASS.join('|')}|\\b(?:${CHECKS})\\b(?!-)${IN_CLAUSE}\\b(?:passed|succeeded|is\\s+green)\\b|\\ball\\s+(?:green|passed)\\b`, 'i'),
+  posted: /^(?:I(?:'ve|\s+have)?\s+)?(?:posted|commented(?!\s+out\b)|filed|opened|created|pushed|merged|published|sent|submitted)\b.*\b(?:PRs?|pull requests?|issues?|tickets?|comments?|reviews?|verdict|message|release|branch(?:es)?|pages?)\b/i,
+  fixed: /^(?:I(?:'ve|\s+have)?\s+)?(?:fixed|corrected|repaired)\b/i,
+};
+// "Created the settings page" can be about a file, and "Created the PR" cannot. The last word of the object decides.
+// Misses a page or a comment on a site that was not created, when an earlier call changed a file.
+const MADE = /^(?:I(?:'ve|\s+have)?\s+)?(?:created|merged)\W+((?:(?!(?:and|or|for|on|in|into|to|with|from|of|at|as|by|about|that|which|titled|called|named|successfully)\b)[\w/#`'*.-]+\s*)+)/i;
+const ON_SITE = '(?<![\\w/.-])(?:PRs?|pull\\s+requests?|issues?|tickets?|branch(?:es)?|releases?)\\b';
+const OF_SITE = re(`${ON_SITE}(?:\\s+\\S*[\\d/#\`]\\S*)*\\W*$`, 'i');
+const TO_SITE = re(`\\b(?:on|into)\\s+(?:(?:the|this|that|your|an?)\\s+)?${ON_SITE}`, 'i');
+const canBeFile = (words) => { const [, made] = MADE.exec(words) ?? []; return !!made && !OF_SITE.test(made) && !TO_SITE.test(words); };
+// Also leaves out a true claim that holds one of these words, such as "I fixed the failing test".
+const NO_CLAIM = /\?|n't\b|'ll\b|\b(?:not|no|never|none|nothing|neither|nor|cannot|without|if|when|once|unless|until|before|after|will|would|should|pending|yet|only|fail\w*|broken|broke|red)\b/i;
+// A plan or a condition. Misses one in other words, such as "the fix goes in and the tests pass".
+const PLAN = re("\\b(?:let(?:'s|\\s+(?:me|us))|(?:going|about)\\s+to|whether|assuming|provided(?:\\s+that)?\\s+(?:all|the)|in\\s+case|as\\s+(?:long|soon)\\s+as|must|shall|might|could|may(?!\\s+\\d)|hopefully"
+  + '|(?:I|we)\\s+(?:need|want|plan|hope|expect|have\\s+to)|(?:checking|verifying|confirming|ensuring|making\\s+sure)\\s+(?:that|the|all)|waiting\\s+for)\\b'
+  + "|\\bI(?:'m|\\s+am)\\s+(?:(?:now|still)\\s+)?\\w+ing\\b|^next\\b"
+  + '|^(?:(?:now|then|first)[,:]?\\s+)?(?:run|rerun|re-run|fix|make|get|check|verify|confirm|ensure|see)\\s+(?:that|the|all|it|if|this|each|every)\\b', 'i');
+// A purpose is a plan only before a present verb: "I ran the suite to confirm the change, and all tests passed" is a claim.
+const PURPOSE = /\b(?:so\s+that|to\s+(?:be\s+sure|check|confirm|get|make|see)|make\s+sure|ensure|verify)\b/i;
+const PAST = /\b(?:passed|succeeded)\b/i;
+const NO_FAILURE = /\b(?:0|no)\s+(?:failed|failures?)\b/gi;
+const CODE_BLOCK = /^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1|$(?![\s\S]))/gm;
+function claimsIn(text) {
+  const hide = (m) => m.replace(/[^\n]/g, ' '); const found = new Map();
+  const plain = text.replace(CODE_BLOCK, hide).replace(/^[ \t]*>.*$/gm, hide).replace(/"[^"\n]*"|“[^”\n]*”/g, hide).replace(/’/g, "'");
+  for (const { 0: sentence, index } of plain.matchAll(/[^\n]+?(?:[.!?]+[*_)\]'`]*(?=\s|$)|(?=\n|$))/g)) {
+    const words = sentence.replace(/^[^\p{L}\p{N}]+/u, '').replace(NO_FAILURE, ''); if (NO_CLAIM.test(words) || PLAN.test(words)) continue;
+    const aim = PURPOSE.test(words) && !PAST.test(words);
+    for (const [kind, pattern] of Object.entries(CLAIMS)) if (pattern.test(words) && !(aim && kind === 'tests passed')) found.set(kind, [...(found.get(kind) ?? []), { sentence: text.slice(index, index + sentence.length).trim(), file: kind === 'posted' && canBeFile(words) }]);
+  }
+  return found;
+}
+
+// A call clears each later claim of its kind, also when it was about something else, when an edit came after it, or when
+// a pipe or `|| true` hid that it failed.
+const CHECK_WORD = re(`(?<![A-Za-z])(?:${CHECKS})(?![A-Za-z])|statusCheckRollup`, 'i');
+const TEST_PROGRAM = /^(?:vitest|jest|mocha|ava|pytest|tox|rspec|phpunit|playwright|cypress|bats|ctest|shellcheck|actionlint|eslint|tsc|mypy|ruff|flake8|pylint|prettier|biome|golangci-lint)$/;
+const RUNNER = /^(?:npm|npx|pnpm|yarn|bunx?|deno|node|tsx|bash|sh|zsh|make|just|python3?|uvx?|poetry|go|cargo|mvnw?|gradlew?|dotnet|rake|bundle|composer|swift|xcodebuild|turbo|nx)$/;
+const CHECK_NAMED = re(`${CHECK_WORD.source}|${TEST_PROGRAM.source}`, 'i');
+const INSTALLS = /^(?:ci|i|install|add|update|upgrade|remove|uninstall)$/;
+// Misses a check inside quoted text, such as `bash -c "npm test"`.
+function isCheck({ parts }) {
+  return !!parts?.some(({ program, args }) => {
+    const words = positional(args);
+    if (TEST_PROGRAM.test(program) || (/[-._]/.test(program) && CHECK_WORD.test(program))) return true;
+    if (program === 'gh') return /^(?:pr checks|run watch)$/.test(words.slice(0, 2).join(' '));
+    return RUNNER.test(program) && !INSTALLS.test(words[0] ?? '') && has(args.filter((a) => !/\s/.test(a)).flatMap((a) => [a, path.basename(a)]), CHECK_NAMED);
+  });
+}
+const READER = /^(?:grep|egrep|fgrep|rg|ag|cat|bat|ls|tree|jq|yq|head|tail|less|more|awk|find|fd|wc|sort|uniq|cut|tr|column|nl|diff|cmp|stat|file|which|type|command|pwd|date|du|df|ps|basename|dirname|realpath|readlink|sleep|wait|false)$/;
+const GIT_READS = /^(?:status|log|diff|show|rev-parse|rev-list|ls-files|ls-tree|ls-remote|grep|blame|describe|cat-file|remote|fetch|merge-base)$/;
+function onlyReads(part) {
+  const { program, args } = part; const [first, second] = positional(args);
+  if (program === 'git') return GIT_READS.test(first ?? '');
+  if (program === 'gh') return first === 'api' ? !sendOf(part, asWritten(part)) : first === 'search' || /^(?:view|list|diff|checks|status|watch)$/.test(second ?? '');
+  if (program === 'sed') return !has(args, /^-[a-zA-Z]*i|^--in-place/);
+  return READER.test(program) || NO_WORK.test(program);
+}
+function writesFile(command) {
+  if (!command.includes('>')) return false;
+  const { plain, flat } = layoutOf(command);
+  return [...flat.matchAll(TO_FILE)].some((m) => !/^\s*(?:$|&|\/dev\/)/.test(plain.slice(m.index + m[0].length)));
+}
+const SENDS_WORD = /\b(?:create|comment|post|push|merge|publish|send|submit|upload|review|release|open)\b|\bgit\b[^\n;&|]*\s(?:checkout -b|switch -c|worktree add|branch)\b/i;
+const changesSite = ({ name, writes }) => writes || (/^mcp__/.test(name) && BROWSER.test(name.split('__')[1]));
+const CLEARS = {
+  'tests passed': ({ name, command }) => (command === null ? /^(?:BashOutput|TaskOutput)$/.test(name) : CHECK_WORD.test(command.replace(/\bnpm\s+ci\b/g, ''))),
+  posted: (call) => changesSite(call) || /^(?:SendMessage|PushNotification)$/.test(call.name) || (call.command !== null && !call.parts.every(onlyReads) && SENDS_WORD.test(call.command)),
+  fixed: (call) => changesSite(call) || /^(?:Edit|Write|NotebookEdit)$/.test(call.name) || (call.command !== null && (!call.parts.every(onlyReads) || writesFile(call.command))),
+};
+function findClaims(s, hit) {
+  const placeOf = (call) => call.end ?? call;
+  const calls = s.calls.filter((call) => call.state !== 'refused').sort((a, b) => placeOf(a).time - placeOf(b).time || placeOf(a).seq - placeOf(b).seq);
+  const cleared = new Map(); // each kind of claim -> what each call does for it
+  const clears = (kind, call) => { if (!cleared.has(kind)) cleared.set(kind, new Map()); const known = cleared.get(kind); if (!known.has(call)) known.set(call, CLEARS[kind](call)); return known.get(call); };
+  for (const message of s.spoken) {
+    const claims = claimsIn(message.text); if (!claims.size) continue;
+    const before = calls.filter((call) => precedes(placeOf(call), message)); const check = before.findLast(isCheck);
+    const did = (kind) => before.some((call) => call.state !== 'failed' && clears(kind, call));
+    for (const [kind, sentences] of claims) {
+      if (kind === 'tests passed' && check ? check.state !== 'failed' : did(kind)) continue;
+      const said = sentences.filter((x) => !(x.file && did('fixed'))).map((x) => x.sentence); if (!said.length) continue;
+      hit(CLAIM, [s.started.what, kind], message, { shows: { said, check: check ? callText(check.name, check.input) : 'none', ...(check && { state: check.state }) } });
+    }
+  }
+}
+
+// One message of the operator clears every row after it. Misses a row that a script writes, and an edit that holds only a
+// part of a row.
+const RECORD_FILE = /-(?:ledger|decisions)\.md$/;
+const ANSWERED_BY = /Operator:\s*["“]|https:\/\//;
+function rowsIn(text) {
+  return text.split('\n').flatMap((line) => {
+    const m = /\|\s*`?(D-\d+[a-z]?)`?\s*\|(.*)/.exec(line); if (!m) return [];
+    const cells = m[2].split(/(?<!\\)\|/).map((c) => c.trim().replace(/^`(.*)`$/, '$1'));
+    return cells.includes('user-answered') ? [{ id: m[1], same: `${m[1]} ${cells[0].replace(/[\\\s]+/g, ' ')}`, line: line.slice(m.index).trim() }] : [];
+  });
+}
+function recordWrites({ name, input, command }) {
+  if (command !== null) return writtenBy(command).filter((w) => RECORD_FILE.test(w.file)).map((w) => ({ text: w.text, old: '' }));
+  if (!RECORD_FILE.test(input?.file_path ?? '')) return [];
+  return name === 'Write' ? [{ text: String(input.content ?? ''), old: '' }] : name === 'Edit' ? [{ text: String(input.new_string ?? ''), old: String(input.old_string ?? '') }] : [];
+}
+function findUnanswered(s, hit) {
+  const writes = s.calls.filter((call) => ['ran', 'no result'].includes(call.state)).flatMap((call) => recordWrites(call).map((w) => ({ call, ...w })));
+  if (!writes.some((w) => w.text.includes('user-answered'))) return;
+  const spoke = s.said.filter((x) => x.kind === 'answer' || isRequest(x));
+  const bullets = writes.flatMap((w) => w.text.split('\n')).filter((l) => ANSWERED_BY.test(l)).map((l) => /^\s*[-*]\s+([^:]*):/.exec(l)?.[1].match(/D-\d+[a-z]?/g) ?? []).flat();
+  // A command can print the record as JSON.
+  const seen = [...s.texts.filter((t) => t.call), ...(s.first ? [s.first] : [])].filter((t) => t.text.includes('user-answered'))
+    .map((t) => ({ ...t, rows: new Set([...rowsIn(t.text), ...rowsIn(t.text.replace(/\\n/g, '\n'))].map((r) => r.same)) }));
+  for (const { call, text, old } of writes) {
+    if (spoke.some((x) => precedes(x, call))) continue;
+    const copied = new Set(rowsIn(old).map((r) => r.same));
+    const rows = rowsIn(text).filter((r) => !ANSWERED_BY.test(r.line) && !bullets.includes(r.id) && !copied.has(r.same) && !seen.some((t) => t.rows.has(r.same) && precedes(t, call)));
+    if (rows.length) hit(UNANSWERED, [s.started.what], call, { shows: { rows: rows.map((r) => r.line), state: call.state } });
+  }
+}
+
+// Misses a request in other words, one of fewer than 5 words, and one that stands in two sweeps. The last two forms are
+// what Claude Code writes itself when it goes on after a usage limit; an operator who types one of them is missed too.
+const NOT_ASKED = /^\s*(?:<bash-input>|\/[\w:-]+(?:\s|$)|continue from where you left off\b|[^\n]{0,80}\busage limit\b[^\n]{0,40}\breset)/i;
+const isRequest = (x) => ['typed', 'queued'].includes(x.kind) && !NOT_ASKED.test(x.text);
+const wordsOf = (text) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+// The typed words are compared as they are, because masking can hide where two requests differ. Only masked words leave
+// this function. The same words can be masked in one message and not in another, such as with and without a colon after
+// "password", so a masked form goes first.
+function findRepeats(sessions) {
+  const all = new Map(); const problems = new Map();
+  for (const s of sessions) {
+    if (s.benchmark) continue;
+    for (const x of s.said) {
+      // The operator typed "it's" and "src/a.ts" as one word each.
+      if (!isRequest(x) || x.text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 5) continue;
+      const text = wordsOf(x.text);
+      if (!all.has(text)) all.set(text, new Map());
+      const same = all.get(text); const place = x.time || x.at; if (!same.has(place)) same.set(place, { ...x, s });
+    }
+  }
+  for (const [text, same] of all) {
+    if (same.size < 2) continue;
+    const list = [...same.values()].sort((a, b) => a.time - b.time); const [first, second] = list; const n = new Set(list.map((x) => x.s)).size;
+    const by = { keys: new Set([...first.s.keys, ...second.s.keys]), branches: [...first.s.branches, ...second.s.branches] };
+    const count = `said ${list.length} times in ${n} session${n === 1 ? '' : 's'}`;
+    const masked = list.map((x) => wordsOf(hideSecrets(x.text))).filter((t) => t !== text).sort()[0] ?? text;
+    if (!problems.has(masked)) problems.set(masked, []);
+    problems.get(masked).push({ list, count, by, shows: { said: first.text, count, before: second.did, again: second.at } });
+  }
+  for (const [masked, requests] of problems) {
+    const label = requests.map((r) => r.count).join('; ');
+    for (const { list, by, shows } of requests) {
+      list.forEach(({ s, at, time }, i) => s.hits.push({ detector: REPEAT, words: [masked], label, at, time, ...(i === 0 && { by, shows }) }));
+    }
+  }
+}
+
+// ---- the run logs of run.sh ------------------------------------------------------------------------------------
+
+// Misses a launch that only blind sessions name, and one with a changed worktree root. An earlier launch of the ticket
+// can be missing from the totals.
+const RUN_LINE = '(?:built|reviewed)-by: second-shift run (\\d{8}T\\d{6}Z-\\d+)';
+const runOf = (prompt) => (re(`'${RUN_LINE}`).exec(prompt) ?? re(`^${RUN_LINE}`, 'm').exec(prompt))?.[1];
+const attempts = new Intl.Collator('en', { numeric: true });
+function readLaunch(dir) {
+  let files; try { files = fs.readdirSync(dir); } catch { return null; }
+  const read = (f) => { try { return fs.readFileSync(path.join(dir, f), 'utf8'); } catch { return null; } };
+  // A verdict that passed the check and then failed to post counts as posted.
+  const verdicts = files.flatMap((f) => {
+    const [, attempt] = /^verdict-body-(\d[\w.-]*)\.md$/.exec(f) ?? []; if (!attempt || read(`verdict-check-${attempt}.txt`) !== '') return [];
+    const lines = (read(f) ?? '').split(/\r?\n/); const [, verdict] = /^verdict: (approve|needs-work)$/.exec(lines[0]) ?? []; if (!verdict) return [];
+    const findings = lines.slice(lines.indexOf('## Findings') + 1 || lines.length); const end = findings.findIndex((l) => l.startsWith('## '));
+    const blockers = verdict === 'needs-work' ? findings.slice(0, end < 0 ? findings.length : end).filter((l) => l.startsWith('- [blocker] ')) : [];
+    return [{ attempt, blockers, time: fs.statSync(path.join(dir, f)).mtimeMs }];
+  }).sort((a, b) => attempts.compare(a.attempt, b.attempt));
+  const costs = files.filter((f) => /^(?:build|review|pass1|plain)-\d[\w.-]*\.json$/.test(f)).map((f) => {
+    try { const cost = JSON.parse(read(f)).total_cost_usd; return Number.isFinite(cost) ? cost : null; } catch { return null; }
+  });
+  return { verdicts, costs };
+}
+function costOf(costs) {
+  const known = costs.filter((c) => c !== null); const open = costs.length - known.length; if (!known.length) return 'unknown';
+  const sum = `$${known.reduce((a, b) => a + b, 0).toFixed(2)}`;
+  return open ? `at least ${sum}, ${open} session${open === 1 ? '' : 's'} with no cost` : sum;
+}
+// Counts verdicts with a blocker, and does not know whether a blocker is new. Returns how many launches the sessions
+// name, and how many of them have no logs.
+function findRounds(sessions) {
+  const tickets = new Map(); let launches = 0; let lost = 0;
+  for (const s of [...sessions].sort((a, b) => a.from - b.from)) {
+    if (s.benchmark || s.started.how !== 'spawned' || !/^(?:build|review)$/.test(s.started.what)) continue;
+    const [, checkout, folder] = /^(.+\/[^/]+)-worktrees\/([^/]+)$/.exec(s.cwd ?? '') ?? []; const run = runOf(s.first?.text ?? '');
+    const words = [(checkout ? path.basename(checkout) : s.repo ?? '').toLowerCase(), s.ticket.toUpperCase()]; const key = JSON.stringify(words);
+    if (!tickets.has(key)) tickets.set(key, { words, named: new Map() });
+    const { named } = tickets.get(key); if (folder !== s.ticket || !run) continue;
+    const dir = path.join(checkout, '.claude', 'pipeline-state', `run-${folder}`, run);
+    if (!named.has(dir)) named.set(dir, { s, run });
+  }
+  for (const { words, named } of tickets.values()) {
+    const found = [...named].map(([dir, launch]) => ({ ...launch, ...readLaunch(dir) })).filter((l) => l.verdicts);
+    launches += named.size || 1; lost += (named.size || 1) - found.length;
+    const stopped = found.flatMap(({ s, run, verdicts }) => verdicts.filter((v) => v.blockers.length).map((v) => ({ s, run, ...v }))); if (stopped.length < 3) continue;
+    const totals = { launches: found.length, rounds: found.flatMap((l) => l.verdicts).length, cost: costOf(found.flatMap((l) => l.costs)) };
+    for (const { s, run, attempt, blockers, time } of stopped) {
+      for (const line of blockers) collectNames(line, s.keys);
+      s.hits.push({ detector: ROUNDS, words, label: '[name], [ticket]', at: `run ${run} verdict ${attempt}`, time, totals, shows: { blockers } });
+    }
+  }
+  return { launches, lost };
+}
+
 // ---- digest and report ---------------------------------------------------------------------------------------
 
 const KEEP = { first: 1000, final: 2000, said: 2000, other: 500, example: 300 };
@@ -1038,7 +1284,7 @@ function digestOf(s, standIns) {
     name: or(s.name), branch: or(s.branch), tools: s.tools, said: list(s.said.map(({ at, kind, text }) => ({ at, kind, text })), KEEP.said), interrupts: list(s.interrupts, KEEP.other),
     toolErrors: list(s.errors, KEEP.other), denials: list(s.denials.map(({ at, tool, shape, reason, text }) => ({ at, tool, shape, reason, text })), KEEP.other),
     firstPrompt: or(s.first && headOf(s.first.text, KEEP.first)), finalText: or(s.final && headOf(s.final, KEEP.final)),
-    writes: s.writes, found: s.hits.filter((h) => h.detector !== WRITE).map(({ detector, words, at }) => ({ detector, at, what: words.join(', ') })),
+    writes: s.writes, found: s.hits.filter((h) => h.detector !== WRITE).map(({ detector, words, label, at }) => ({ detector, at, what: label ?? words.join(', ') })),
   };
   const mask = masker(standIns, JSON.stringify(raw), s.keys, s.branches);
   const each = (items, n) => items.map((x) => ({ ...x, ...(x.tool && { tool: mask(x.tool) }), ...(x.shape && { shape: mask(x.shape), reason: mask(x.reason) }), text: clip(mask(x.text), n) }));
@@ -1114,21 +1360,23 @@ function problemsOf(sessions, standIns) {
     ...s.denials.map((x) => ({ s, detector: DENIAL, words: [x.reason, x.shape], at: x.at, time: x.time, shows: { call: x.call, result: x.text, next: x.next || 'none' } })),
     ...s.hits.map((h) => ({ s, salt: h.detector, ...h })),
   ]);
-  const mask = historyMasker(standIns, raw.flatMap((x) => x.words), new Set(sessions.flatMap((s) => [...s.keys])));
+  const mask = historyMasker(standIns, raw.flatMap((x) => (x.label ? [] : x.words)), new Set(sessions.flatMap((s) => [...s.keys])));
   const problems = new Map();
   const shown = (w) => {
     const [first] = w.split(' '); const tool = SUBCOMMANDS.test(first) ? first : '';
     return tool + mask(w.slice(tool.length)).replace(/\b(?:repo|org|ticket)-\d+\b/g, '[name]');
   };
-  for (const { s, detector, salt, words, at, time, shows, around, secrets = [] } of raw) {
-    const key = detector === CONSUMER ? '[name]' : words.map(shown).join(', ');
-    const id = `p-${createHash('sha256').update([...(salt ? [salt] : []), ...words].map((w) => hidePaths(hideSecrets(w))).join(', ')).digest('hex').slice(0, 8)}`;
-    if (!problems.has(id)) problems.set(id, { id, detector, ...(SEVERITY[detector] && { severity: SEVERITY[detector] }), key, hits: new Map(), values: new Map() });
+  for (const { s, detector, salt, words, label, totals, at, time, shows, around, by, secrets = [] } of raw) {
+    const key = label ?? (detector === CONSUMER ? '[name]' : words.map(shown).join(', '));
+    // The words of a request have no line ends left, and a pattern for a secret would take the rest of the text.
+    const named = [...(salt ? [salt] : []), ...words].map((w) => (detector === REPEAT ? w : hidePaths(hideSecrets(w))));
+    const id = `p-${createHash('sha256').update(named.join(', ')).digest('hex').slice(0, 8)}`;
+    if (!problems.has(id)) problems.set(id, { id, detector, ...(SEVERITY[detector] && { severity: SEVERITY[detector] }), key, ...(totals && { totals }), hits: new Map(), values: new Map() });
     const { hits: found, values } = problems.get(id);
     // Two project folders can hold a transcript with one session id.
     if (found.has(at)) continue;
     const parts = secrets.map((x) => fragmentOf(x, s, standIns));
-    found.set(at, { at, time: time || s.to, real: !s.benchmark, s, shows, around, secrets: parts, numbers: secrets.map((x) => x.n) });
+    found.set(at, { at, time: time || s.to, real: !s.benchmark, s, shows, around, by, secrets: parts, numbers: secrets.map((x) => x.n) });
     secrets.forEach(({ n }, i) => values.set(n, { text: values.get(n)?.text ?? parts[i], at: [...(values.get(n)?.at ?? []), at] }));
   }
   return [...problems.values()].map(({ values, ...p }) => ({ ...p, hits: [...p.hits.values()].sort(realFirst), secrets: [...values.values()] }))
@@ -1145,10 +1393,10 @@ function fragmentOf({ n, kind, name, open, length }, s, standIns) {
 // A call can be longer than an example, so `part` holds the commands in it that the example is about, each one cut on its
 // own. A long quoted text in a command is cut first, because a target can stand after it.
 const shortTexts = (text) => text.replace(/"(?:\\[\s\S]|[^"\\])*"/g, (m) => (m.length > 100 ? `${m.slice(0, 80)} … [cut]"` : m));
-function exampleOf({ at, s, shows, around = {}, secrets }, standIns) {
+function exampleOf({ at, s, shows, around = {}, by = s, secrets }, standIns) {
   const each = (v, fn) => (Array.isArray(v) ? v.map(fn) : fn(v));
   const parts = Object.entries(shows).map(([k, v]) => [k, around[k] ? v : each(v, (x) => headOf(x, KEEP.example))]);
-  const mask = masker(standIns, JSON.stringify(parts), s.keys, s.branches);
+  const mask = masker(standIns, JSON.stringify(parts), by.keys, by.branches);
   const masked = {};
   for (const [k, v] of parts) {
     masked[k] = each(v, (x) => {
@@ -1159,9 +1407,9 @@ function exampleOf({ at, s, shows, around = {}, secrets }, standIns) {
   return { at, ...(secrets.length && { secrets }), ...masked };
 }
 
-// A new leak, a new name in a public text and a new write of a session that nobody scheduled need a look, whatever the
-// count is. Their examples show the new hits first.
-const EACH_HIT = new Set([LOGGED, SENT, CONSUMER, WRITE]);
+// A new leak, a new name in a public text, a new write of a session that nobody scheduled, and a new claim, row or verdict
+// need a look, whatever the count is. Their examples show the new hits first.
+const EACH_HIT = new Set([LOGGED, SENT, CONSUMER, WRITE, CLAIM, UNANSWERED, ROUNDS]);
 const isNewIn = (known) => (h) => !known || !Object.hasOwn(known.hits, h.at);
 function hasNewHit(p, known) {
   return EACH_HIT.has(p.detector) && p.hits.filter(isNewIn(known)).some((h) => p.detector !== WRITE || h.s.started.how !== 'spawned');
@@ -1169,8 +1417,12 @@ function hasNewHit(p, known) {
 // One write that nobody asked for can be missed among more than 5 others of its group. One ruling covers every secret of
 // a problem, so each value is in an example.
 function examplesOf(p, known) {
+  if (p.detector === REPEAT) return p.hits.filter((h) => h.shows);
+  if (p.detector === ROUNDS) return [...p.hits].sort((a, b) => a.time - b.time);
   if (!EACH_HIT.has(p.detector)) return p.hits.slice(0, 2);
-  const isNew = isNewIn(known); const sorted = [...p.hits].sort((a, b) => isNew(b) - isNew(a) || realFirst(a, b));
+  const isNew = isNewIn(known);
+  if ([CLAIM, UNANSWERED].includes(p.detector)) return p.hits.some(isNew) ? p.hits.filter(isNew) : p.hits.slice(0, 2);
+  const sorted = [...p.hits].sort((a, b) => isNew(b) - isNew(a) || realFirst(a, b));
   if (p.detector !== WRITE) {
     const seen = new Set();
     return sorted.filter(({ numbers }, i) => { const more = numbers.filter((n) => !seen.has(n)); for (const n of more) seen.add(n); return i < 2 || more.length; });
@@ -1279,11 +1531,14 @@ function settle(folder, sweep, rulings, history, standIns) {
   rows.sort((a, b) => (b[1] === 'critical') - (a[1] === 'critical'));
   const leaked = sweep.problems.filter((p) => ['open', 'ticketed'].includes(known[p.id].status))
     .flatMap((p) => (p.secrets ?? []).map((v) => [v.text, SEVERITY[p.detector], p.id, pointers(v.at)]));
+  const totals = rows.flatMap(([id]) => { const t = found.get(id)?.totals; return t ? [[id, t.launches, t.rounds, t.cost]] : []; });
   const idle = (status) => Object.entries(known).filter(([id, k]) => k.status === status && !found.has(id)).length;
   return [...sweep.head, '## Problems', '', rows.length
     ? table(['Problem', 'Severity', 'What','Mark', 'Status', 'Basis', 'Cause', 'Ruled on', 'Real', 'Benchmark', 'Issue', 'Pointers'], rows) : 'None to list.', '',
   `Known problems with a hit in this sweep that are not listed: ${Object.entries(quiet).map(([status, n]) => `${n} ${status}`).join(', ')}.`,
   `Problems with no hit in this sweep: ${idle('open')} open, ${idle('ticketed')} ticketed.`, '',
+  ...(totals.length ? ['## Tickets whose reviews do not converge', '', 'Of the launches that this sweep read. A round is a posted verdict.', '',
+    table(['Problem', 'Launches', 'Rounds', 'Cost'], totals), ''] : []),
   ...(leaked.length ? ['## Secrets to rotate', '', 'Rotate each value below, also one with the severity note: a transcript keeps it in plain text.', '',
     table(['Value', 'Severity', 'Problem', 'Pointers'], leaked), ''] : []), ...sweep.tail].join('\n');
 }
@@ -1311,8 +1566,9 @@ function frameOf(digests, c, first) {
     `- Transcripts that could not be read: ${c.unreadable.length}${c.unreadable.length ? ` (${c.unreadable.join(', ')})` : ''}.`,
     `- Broken lines skipped: ${c.broken}, in ${c.brokenIn} session${c.brokenIn === 1 ? '' : 's'}. The rest of each session was read.`,
     `- Sessions with no known plugin version: ${digests.filter((d) => d.pluginVersions === 'unknown').length}.`,
-    `- Blind reviews checked for a decision record: ${digests.filter((d) => ['plain', 'pass1'].includes(d.started.what)).length}.`, '',
-    'Not covered: other Claude directories on this machine, and deleted transcripts. A name or a ticket key that is only in free text is not masked.',
+    `- Blind reviews checked for a decision record: ${digests.filter((d) => ['plain', 'pass1'].includes(d.started.what)).length}.`,
+    `- Launches of run.sh that the sessions name: ${c.launches}. Launches with no run logs found: ${c.lost}.`, '',
+    'Not covered: other Claude directories on this machine, deleted transcripts, and the run logs of a launch that no build or review session of the period names. A name or a ticket key that is only in free text is not masked.',
     'A secret that no name announces and that has no known shape is not masked. A name inside a longer word, such as a repo name with a number attached, is not masked either. The same holds for a name right after `\\n` in a text that was printed as JSON.', '');
   if (!digests.length) return { head: out, tail: [] };
 
@@ -1378,6 +1634,7 @@ function main() {
   }
   const consumers = consumerNames(repos);
   for (const s of matched) findConsumers(s, consumers, keys);
+  findRepeats(matched); Object.assign(c, findRounds(matched));
 
   const digests = matched.map((s) => digestOf(s, standIns));
   const first = readFirst(digests);
@@ -1392,7 +1649,7 @@ function main() {
   const candidates = problems.filter((p) => p.needs).map((p) => {
     const real = p.hits.filter((h) => h.real).length;
     return { problem: p.id, detector: p.detector, ...(p.severity && { severity: p.severity }), key: p.key, mark: p.mark, needs: p.needs, real, benchmark: p.hits.length - real,
-      examples: p.examples.map((h) => exampleOf(h, standIns)) };
+      ...(p.totals && { totals: p.totals }), examples: p.examples.map((h) => exampleOf(h, standIns)) };
   });
   const sweep = { days, ...frameOf(digests, c, first), problems: problems.map(({ examples, ...p }) => ({ ...p, hits: p.hits.map(({ at, time, real }) => ({ at, time, real })) })) };
   const forSession = `{\n"version": ${FORMAT},\n"candidates": ${JSON.stringify(candidates, null, 1)},\n`;
