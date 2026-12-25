@@ -32,7 +32,7 @@
     {
       "name": "audit-toolkit",
       "source": "./plugins/audit-toolkit",
-      "description": "On-request audit of second-shift's own runs: /audit-toolkit:sweep reads one Claude directory's session transcripts, rules on the problems that a script finds, remembers them from one sweep to the next, and writes masked digests and one local report."
+      "description": "On-request audit of second-shift's own runs: /audit-toolkit:sweep reads one Claude directory's session transcripts, rules on the problems that a script finds, remembers them from one sweep to the next, and writes masked digests and one local report. /audit-toolkit:patterns starts three kinds of agents, pattern-reader, pattern-grouper and pattern-checker, that find patterns in these digests which no detector names."
     },
     {
       "name": "second-shift",
