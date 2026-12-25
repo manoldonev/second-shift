@@ -348,7 +348,8 @@ hasnt "none of these names is in the digest or the candidates" "$R" "zent-"
 dir copies; sess s-copies; slash dev-pipeline:run
 FILES="cp -R parts/error/cart dist; ls -la -R parts/error; gh pr list && rm -R parts/cart
 cp -R parts/error/cart dist, [\"gh pr list\",\"cp -R parts/error x\"], use \`gh pr list\` and \`cp -R parts/cart x\`
-cp -R src/components/error dist"
+cp -R src/components/error dist
+[\"gh pr list\", \"cp -R 'parts/error' x\"] {\\\"a\\\": \\\"gh pr list\\\", \\\"b\\\": \\\"cp -R parts/cart x\\\"}"
 typed "$FILES"
 typed "glab mr list --search 'a|b' --author \"\$(whoami | head)\" \\
   -R zent-one/zent-two/zent-three"
@@ -357,6 +358,28 @@ typed "Error: zent-one zent-two zent-three zent-four zent-five"
 sweep
 is "a file path after -R holds no name" "$(d s-copies '.said[1].text')" "$FILES"
 is "a repo after -R is masked behind other arguments of gh and glab" "$(d s-copies '.said[4].text')" "Error: $(for n in one two three four five; do standin "zent-$n"; done | tr '\n' ' ' | sed 's/ $//')"
+
+dir quotes
+quoted_repo() { # quoted_repo <what> <session> <command>, which names the repo zent-<session>/zent-<session>x
+  sess "$2"; slash dev-pipeline:run; typed "$3"; typed "zent-$2 zent-$2x"; QUOTED+=("$1"); SESSIONS+=("$2")
+}
+QUOTED=(); SESSIONS=()
+quoted_repo "after an escaped double quote" q1 'gh pr comment 5 --body "say \"hi\"" -R zent-q1/zent-q1x'
+quoted_repo "after an escaped single quote" q2 "gh pr comment 5 --body 'it'\\''s' --title Don\\'t -R zent-q2/zent-q2x"
+quoted_repo "after a here-document with quotes" q3 "gh pr comment 5 --body \"\$(cat <<'EOF'
+say \"hi\" (it's; a | b)
+EOF
+)\" -R zent-q3/zent-q3x"
+quoted_repo "in a command inside a JSON text" q4 '{"command": "gh pr comment 5 --body \"hi\" -R \"zent-q4/zent-q4x\""}'
+quoted_repo "in double quotes after --repo" q5 'glab mr list --repo "zent-q5/zent-q5x"'
+quoted_repo "in single quotes after --repo=" q6 "gh pr list --repo='zent-q6/zent-q6x'"
+quoted_repo "in single quotes after -R" q7 "gh pr list -R 'zent-q7/zent-q7x'"
+quoted_repo "in double quotes after -R" q8 'glab mr list -R "zent-q8/zent-q8x"'
+sweep
+for i in "${!SESSIONS[@]}"; do
+  q="${SESSIONS[$i]}"; is "a repo name ${QUOTED[$i]} is masked" "$(d "$q" '.said[2].text')" "$(standin "zent-$q") $(standin "zent-${q}x")"
+done
+hasnt "no quoted repo name is in the output of the sweep" "$R" "zent-"
 
 dir folders
 CWD="/Users/dev/code/Zentria Shop"; sess s-space; slash dev-pipeline:run
@@ -517,8 +540,15 @@ is "the key file holds no stand-in as a name" "$(jq '[.[] | select(test("^(repo|
 # A pattern that tries a long word again from each of its characters needs more than half a minute for this line.
 dir long; sess s-long; slash dev-pipeline:run
 jq -cn --arg t "$TS" '{type: "user", isMeta: true, timestamp: $t, message: {role: "user", content: (("x" * 150000) + " github atlassian.net")}}' >> "$F"
+# A pattern that can read one argument in two ways doubles its work with each argument, and never ends here.
+for arg in ' "a"' " 'a'" ' "a \"b"' " 'it'\\''s'" " \"\$(x)\"" ' \"hi\"' ' "(a)"' ' "\\"' " \"\$(cat <<'E'
+x \"y\"
+E
+)\""; do
+  jq -cn --arg t "$TS" --arg a "$arg" '{type: "user", isMeta: true, timestamp: $t, message: {role: "user", content: ("cp" + ($a * 1000) + " -R src/x")}}' >> "$F"
+done
 START=$SECONDS; sweep; TOOK=$((SECONDS - START))
-if [ "$RC" = 0 ] && [ "$TOOK" -lt 15 ]; then ok "a very long word does not slow the sweep"; else bad "a sweep over a very long word: exit $RC after ${TOOK}s"; fi
+if [ "$RC" = 0 ] && [ "$TOOK" -lt 15 ]; then ok "a very long word or a long list of arguments does not slow the sweep"; else bad "a sweep over a very long word and a long list of arguments: exit $RC after ${TOOK}s"; fi
 
 # --- a decision record in a blind prompt -----------------------------------------------------------------------------
 # The prompts are the shipped files, filled the way plain-review.sh fills them, so a changed first sentence reds here.

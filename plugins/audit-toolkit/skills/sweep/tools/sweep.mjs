@@ -168,7 +168,17 @@ const ATLASSIAN_RE = /\.atlassian\.net(?<=([\w-]+)\.atlassian\.net)/gi;
 // `-R` names a repo only for gh and glab. For cp, ls and rm a file path follows it. Between the program and `-R` no new
 // command starts, but a quoted or bracketed argument can hold any character. A quote right after a word ends a text such
 // as "gh pr list", and what follows is no argument.
-const REPO_OPTION = /\s-R (?<=(?<![\w.-])(?:gh|glab)(?=\s)(?:[ =]'[^']*'|[ =]"[^"]*"|\([^()]*\)|\\\n|[^\n;|&'"`()])*)([\w.-]+(?:\/[\w.-]+)+)/g;
+const HERE_TEXT = String.raw`"\$\(cat <<`;
+const ARGUMENTS = '(?:' + [
+  String.raw`[ =]'[^']*'(?:(?:\\'|"'")'[^']*')*`,
+  String.raw`[ =](?!${HERE_TEXT})"(?:\\[\s\S]|[^"\\])*"`,
+  String.raw`[ =]${HERE_TEXT}(?:(?!${HERE_TEXT})[\s\S])*\n[ \t]*\)"`,
+  String.raw`[ =]\\"[^"]*"`, // a command inside a JSON text
+  String.raw`\([^()]*\)|\\['\n]|[^\n;|&'"${'`'}()]`,
+].join('|') + ')*';
+const REPO_PATH = String.raw`\\?["']?([\w.-]+(?:\/[\w.-]+)+)`;
+const REPO_FLAG = re(`--repo[ =]${REPO_PATH}`, 'g');
+const REPO_OPTION = re(String.raw`\s-R (?<=(?<![\w.-])(?:gh|glab)(?=\s)${ARGUMENTS})${REPO_PATH}`, 'g');
 function collectNames(text, keys) {
   if (!REPO_HINT.test(text)) return;
   for (const [link, left, right, path] of text.matchAll(HOST_RE)) {
@@ -179,7 +189,7 @@ function collectNames(text, keys) {
   }
   for (const [, p] of text.matchAll(/git@[\w.-]+:(?:\d+\/)?([\w.-]+(?:\/[\w.-]+)+)/g)) registerPath(p.split('/'));
   for (const [, a, b] of text.matchAll(/(?:repos\/|"nameWithOwner":\s*")([\w.-]+)\/([\w.-]+)/g)) registerPair(a, b);
-  for (const [, p] of text.matchAll(/--repo[ =]([\w.-]+(?:\/[\w.-]+)+)/g)) registerPath(p.split('/'));
+  for (const [, p] of text.matchAll(REPO_FLAG)) registerPath(p.split('/'));
   for (const [, p] of text.matchAll(REPO_OPTION)) registerPath(p.split('/'));
   for (const [, org] of text.matchAll(ATLASSIAN_RE)) register(org, 'org');
   for (const [, key] of text.matchAll(re(`(?:/browse/|/issues?/|selectedIssue=)(${ANY_KEY_RE})\\b`, 'g'))) if (!STAND_IN.test(key)) keys.add(key.toUpperCase());
