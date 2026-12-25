@@ -33,7 +33,7 @@ ANSWERS_ONLY=0
 case "$1$2" in -*) usage ;; esac
 
 perl - "$ANSWERS_ONLY" "$1" "$2" <<'PL'
-use strict; use warnings; use Encode ();
+use strict; use warnings; use utf8; use Encode ();
 # perl's own exit code for a die can be 1, which here means a red
 $SIG{__DIE__} = sub { print STDERR "record-changes: $_[0]"; exit 2 };
 binmode STDOUT, ':encoding(UTF-8)';

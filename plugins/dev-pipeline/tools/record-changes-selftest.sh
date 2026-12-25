@@ -89,6 +89,8 @@ record "$T/head.md" "$(delegated 'New.')"$'\n| D-2 | b | y | user-answered | int
 run "$T/first.md" "$T/head.md"
 [ "$RC" -eq 1 ] && [ "$(sed -n 's/^record-changes: RED: \(D-[0-9]*\) .*/\1/p' <<< "$OUT" | tr '\n' ' ')" = "D-1 D-2 D-3 " ] \
   && ok "each refused row gets its own line, and the row with a reason gets none" || bad "refused rows: rc=$RC out=$OUT"
+[ "$(tail -n 1 <<< "$OUT")" = "record-changes: RED — 3 row(s) refused, 3 row(s) changed or added since the first commit" ] \
+  && ok "the red summary line is readable and counts the refused and the changed rows" || bad "red summary: out=$OUT"
 run --answers-only "$T/first.md" "$T/head.md"
 [ "$RC" -eq 1 ] && [ "$(sed -n 's/^record-changes: RED: \(D-[0-9]*\) .*/\1/p' <<< "$OUT" | tr '\n' ' ')" = "D-2 " ] \
   && ok "--answers-only refuses only the answer with no pointer" || bad "--answers-only: rc=$RC out=$OUT"
