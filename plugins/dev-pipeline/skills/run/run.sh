@@ -1623,7 +1623,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   echo "Implement ticket $ISSUE of this repository. Fetch the ticket text yourself from the tracker (${TRACKER})."
   # the fetch is named, so the build's first command is never composed
   if [ "$TRACKER" = github ]; then echo "Fetch it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
-  else echo "Fetch it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too."; fi
+  else echo "Fetch it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too. When its answer has no comment field, or does not hold all the comments, call the listJiraIssueComments tool for the ticket, with the parameters that its own schema asks for, and read every page. When no server offers that tool, or the call fails, build with what you have."; fi
   echo "Do not merge. Do not delete, skip or weaken a test to make a check pass. If a test is wrong, say so in the PR."
   if [ -n "$SCRATCH" ]; then
     echo "Your scratch directory is $SCRATCH. It is already added to this session. Put all logs, probes, and PR or comment bodies in it. Never put them in the worktree or in /tmp. Put scratch files there; the scheduler removes it at the end of the run. A probe that you never committed is not a test that the PR deletes."
@@ -1754,7 +1754,11 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   echo "You review PR #$1 of this repository at its current head. Your session is separate from the session that built it. The worktree $WT is already checked out at the head $HEAD_SHA, the commit you review: check nothing out. Confirm it with 'git -C $WT rev-parse HEAD'. The review has two passes. Pass 1 and the blind review ran before you, each in its own session, and their findings are below. You run pass 2."
   echo "Read ticket $ISSUE yourself from the tracker (${TRACKER}). Never read the PR body to find the ticket."
   if [ "$TRACKER" = github ]; then echo "Read it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
-  else echo "Read it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too."; fi
+  else
+    echo "Read it with the getJiraIssue MCP tool, under whichever Atlassian namespace this session exposes. Pass it the fields summary, description and comment, so that it returns the ticket's comments too. When its answer has no comment field, or does not hold all the comments, call the listJiraIssueComments tool for the ticket, with the parameters that its own schema asks for, and read every page. When no server offers that tool, or the call fails, review with what you have."
+    echo "When you could not read all the comments of a ticket that you did read, write the line 'Not read: the ticket's comments (<why>).' in '## Notes'. It is not a finding and does not change the verdict. Keep it although it changed no finding."
+    echo "A ticket-unavailable note of pass 1 or the blind review is not a finding: leave it out of '## Findings'. It says what that session could not read. Read the ticket and its comments yourself."
+  fi
   echo "If you cannot read the ticket, you cannot review the PR: post 'verdict: needs-work' with line 3 'reason: ticket-unreadable'."
   echo "Read .claude/second-shift/review-context.md at the head when it exists. It is the repo's context for this review."
   shared_text "$rules" review-claim-expiry

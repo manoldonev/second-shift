@@ -147,6 +147,10 @@ OUT="$( cd "$d/main" && bash "$RUN" GH-42 --build-model opus 2>&1 )"; RC=$?; TER
 expect approved "(v2) jira key"
 grep -q 'Fetch it with the getJiraIssue MCP tool' "$FAKE_GH/prompt-1.txt" && grep -q 'Pass it the fields summary, description and comment' "$FAKE_GH/prompt-1.txt" && grep -q 'Read it with the getJiraIssue MCP tool.*Pass it the fields summary, description and comment' "$FAKE_GH/prompt-2.txt" && ! grep -q 'gh issue view GH-42' "$FAKE_GH/prompt-1.txt" \
   && ok "(v2) under jira the build and review prompts name getJiraIssue as the ticket fetch, comments included" || bad "(v2) jira fetch: $(grep -i 'fetch' "$FAKE_GH/prompt-1.txt" | head -n 2 | tr '\n' '|')"
+grep -q 'getJiraIssue.*listJiraIssueComments' "$FAKE_GH/prompt-1.txt" && grep -q 'getJiraIssue.*listJiraIssueComments' "$FAKE_GH/prompt-2.txt" \
+  && ok "(v2) under jira the build and review prompts name listJiraIssueComments as the second way to read the comments" || bad "(v2) comments: $(grep -h 'getJiraIssue' "$FAKE_GH/prompt-1.txt" "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
+grep -qF "'Not read: the ticket's comments (<why>).'" "$FAKE_GH/prompt-2.txt" && grep -q 'ticket-unavailable note.* is not a finding' "$FAKE_GH/prompt-2.txt" \
+  && ok "(v2) under jira the review prompt asks for the not-read line, and says that a ticket-unavailable note is no finding" || bad "(v2) not-read rules: $(grep -i 'not read:\|ticket-unavailable' "$FAKE_GH/prompt-2.txt" | cut -c1-300 | tr '\n' '|')"
 git -C "$d/origin.git" rev-parse -q --verify refs/heads/jdoe/gh-42 >/dev/null && ok "(v2) the jira key is lowercased in the branch name, as the adapter documents" || bad "(v2) branches: $(git -C "$d/origin.git" branch --list | tr '\n' ' ')"
 fixture v3; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"
 jq '. + [{body:"<!-- run_id: x -->\n<!-- stage: lean-claimed -->",user:{login:"stranger",type:"User"},created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"}]' "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"

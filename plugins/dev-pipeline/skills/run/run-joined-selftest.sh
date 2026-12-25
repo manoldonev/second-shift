@@ -167,6 +167,12 @@ grep -qx 'Fetch ticket GH-42 with the getJiraIssue tool and read its summary and
   && grep -q "^Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too\. A requirement that a comment states is the ticket's\." "$pp" \
   && grep -q '^Also flag a requirement the ticket states' "$pp" && ! grep -q 'No ticket is available' "$pp" \
   && ok "(j8) the prompt names the key, asks for the ticket's comments and keeps the ticket-requirement paragraph" || bad "(j8) prompt: $(sed -n '/<ticket>/,/^Ignore style/p' "$pp" | tr '\n' '|')"
+for s in pass1 plain; do
+  sp="$FAKE_GH/$s-prompt-1.txt"
+  grep -q '^Pass getJiraIssue the fields summary, description and comment' "$sp" && grep -q 'listJiraIssueComments' "$sp" \
+    && grep -qF -- '- [note] N0 ticket-unavailable — could not read the comments of GH-42' "$sp" && grep -q 'read only in part' "$sp" && grep -q 'no comments gets no such note' "$sp" \
+    && ok "(j8) the $s prompt names the second way to read the comments, and asks for the note with the key when they were not all read, never for a ticket with none" || bad "(j8) $s prompt: $(sed -n '/<ticket>/,/<\/ticket>/p' "$sp" | tr '\n' '|')"
+done
 [ "$(jq length "$FAKE_GH/comments.json")" -eq 1 ] && grep -q 'state=success' "$FAKE_GH/statuses" && join_tail 1 && jq -e '.ctx.ticket_source == "jira" and .vd.blind == "approve"' <<<"$(devjson 1)" >/dev/null \
   && ok "(j8) the scheduler posts and binds the joined verdict; its JSON line names jira as the ticket source" || bad "(j8) comments=$(jq length "$FAKE_GH/comments.json") dev=$(devjson 1)"
 # (j8v) a plain session that cannot fetch its Jira ticket says so after a site, as its finding grammar puts one first

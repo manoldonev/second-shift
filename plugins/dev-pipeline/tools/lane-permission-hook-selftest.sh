@@ -130,7 +130,7 @@ hook_mcp() { # hook_mcp <families> <tool> [<hook-arg>...]: the decision's behavi
   jq -cn --arg t "$t" --arg cwd "$WT" '{cwd:$cwd,hook_event_name:"PermissionRequest",tool_name:$t,tool_input:{}}' \
     | bash "$HOOK" --mcp "$f" "$@" | jq -r '.hookSpecificOutput.decision.behavior'
 }
-JIRA_READS="getJiraIssue getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage"
+JIRA_READS="getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage"
 FIGMA_READS="create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami"
 for s in mcp__acme-tracker_v2__ mcp__plugin_acme_tracker__ mcp__claude_ai_Acme__Tracker__; do
   wrong=""
@@ -142,7 +142,7 @@ for s in mcp__acme-tracker_v2__ mcp__plugin_acme_tracker__ mcp__claude_ai_Acme__
     [ "$(hook_mcp jira,figma "$s$t")" = allow ] || wrong="$wrong $t"
     [ "$(hook_mcp jira "$s$t" "$WT" "$SCR")" = deny ] || wrong="$wrong jira:$t"
   done
-  for t in searchJiraIssuesUsingJql editJiraIssue getJiraIssueX XgetJiraIssue use_figma; do
+  for t in searchJiraIssuesUsingJql editJiraIssue addCommentToJiraIssue getJiraIssueX XgetJiraIssue use_figma; do
     [ "$(hook_mcp jira,figma "$s$t" "$WT" "$SCR")" = deny ] && [ -z "$(hook_mcp jira,figma "$s$t")" ] || wrong="$wrong other:$t"
   done
   [ -z "$wrong" ] && ok "(h9) $s: each family allows its own reads alone" || bad "(h9) $s:$wrong"
@@ -154,7 +154,9 @@ for i in "Edit $(file_in "$WT/.claude/NOTES.md")" "Write $(file_in "$WT/.claude/
 done
 [ -z "$said" ] && ok "(h9) with no worktree an edit, a write, a chmod and a lookup get no answer" || bad "(h9) decided without a worktree: $said"
 expect_allow "(h9) a worktree with no --mcp still answers as before" Write "$(file_in "$WT/.claude/NOTES.md")"
-expect_deny "(h9) with no --mcp an MCP read is not granted" "$NOTGRANTED" mcp__acme__getJiraIssue '{}' mcp__acme__getJiraIssue
+for t in getJiraIssue listJiraIssueComments; do
+  expect_deny "(h9) with no --mcp an MCP read is not granted: $t" "$NOTGRANTED" "mcp__acme__$t" '{}' "mcp__acme__$t"
+done
 
 echo "== (h6) no worktree or unreadable input: the hook says nothing, the flow proceeds unchanged =="
 [ -z "$(printf '{}' | bash "$HOOK")" ] && [ -z "$(printf 'not json' | bash "$HOOK" "$WT")" ] && ok "(h6) silent" || bad "(h6) the hook decided without a worktree or on unreadable input"

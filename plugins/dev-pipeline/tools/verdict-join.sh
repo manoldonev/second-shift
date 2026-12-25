@@ -60,7 +60,7 @@
 # every finding of both reviews, notes, dismissals and judged-out findings included, one to one, by the same site rule
 # (nearest first, then the same severity); a lane note a plain blocker tagged is that blocker's pair, rated
 # differently. The comment names the plain review "blind". A plain `ticket-unavailable` note, with or without a
-# site before it, means plain reviewed the diff alone; it is in no count and no row. Sites are a proxy: two findings
+# site before it, means plain read no ticket, or not all its comments; it is in no count and no row. Sites are a proxy: two findings
 # at one site are paired whatever they say.
 #
 # --telemetry is one JSON object of the caller's facts: head, base, worktree, t0, tr, mode, lead_model, ticket_source,

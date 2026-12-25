@@ -11,7 +11,7 @@ posts on it and the review's verdict comment.
 > to a single outward-facing write — the PR — and avoids a redundant approval gate.
 > **What enforces it:** under `tracker.writes: false`, `/dev-pipeline:run` starts every BUILD
 > and REVIEW session without the Atlassian write tools (the scheduler's `--disallowedTools`
-> list, on any server); the read tools stay. The lane allows only the four reads of
+> list, on any server); the read tools stay. The lane allows only the five reads of
 > **Prerequisite**, so with `tracker.writes: true` a session can write only when the operator's
 > Claude Code settings allow `mcp__<server>__<tool>`. **Where it stops:** a
 > `/dev-pipeline:review` or `/dev-pipeline:build` the operator invokes directly is
@@ -32,8 +32,8 @@ name does not matter, and neither does where it comes from: a configured server,
 claude.ai connector. Call whichever `getJiraIssue` the session exposes (`ToolSearch` to discover it
 when it is a deferred tool).
 
-`/dev-pipeline:run` allows its sessions four reads on any server: `getJiraIssue`,
-`getJiraIssueRemoteIssueLinks`, `getAccessibleAtlassianResources` and `getConfluencePage`. Before the
+`/dev-pipeline:run` allows its sessions five reads on any server: `getJiraIssue`,
+`listJiraIssueComments`, `getJiraIssueRemoteIssueLinks`, `getAccessibleAtlassianResources` and `getConfluencePage`. Before the
 claim it starts one short session in the main checkout to see whether a connected server offers
 `getJiraIssue`. When none does, the run ends with `env-jira-access` and names the servers that need a
 sign-in or failed. Sign in with `/mcp` in an interactive session, then launch the run again. A server
@@ -44,7 +44,7 @@ that is still connecting does not stop the run.
 | Operation | jira implementation |
 | --- | --- |
 | **pickup** | Operator supplies the JIRA key on invocation (`/dev-pipeline:run PROJ-540 --build-model sonnet` — there is no sizing label to read). No queue, no claim, no label mutation. |
-| **fetch-ticket** | `getJiraIssue` for the body; `getJiraIssueRemoteIssueLinks` → `getConfluencePage` for linked design/spec pages — on whichever server offers them (see **Prerequisite**). |
+| **fetch-ticket** | `getJiraIssue` for the body and the comments; `listJiraIssueComments` when its answer does not hold all the comments; `getJiraIssueRemoteIssueLinks` → `getConfluencePage` for linked design/spec pages — on whichever server offers them (see **Prerequisite**). |
 | **sequential ordering** (`sub-issues-sequential`) | **Operator-enforced:** the ordered sub-ticket specs presented at decomposition carry the `Predecessor:` / `Successor:` trailers and the "start this only once `<predecessor>` is done" note, and the operator honors that sequence when supplying the next key. |
 | **post-status-comment** | *no-op.* Progress is on the PR only. |
 | **set-status** | *no-op.* The ticket stays in its current JIRA status for the whole run. |
