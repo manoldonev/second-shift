@@ -385,6 +385,29 @@ is "a link with one part names an organization" "$(standin Solo-Org | sed 's/[0-
 is "a deep link is masked in place" "$(d s-links '.said[1].text | split("\n")[0]')" "https://gitlab.com/$(standin acme-org)/$(standin plat-form)/$(standin shop-front)/-/merge_requests/$(standin "#$N")"
 is "a page, an API route and a file are no names" "$(d s-links '.said[4].text')" "rest overview graphql pricing version cart.txt guide intro some-dir wiki"
 
+# A first word that GitHub keeps for its own pages can be a group on another host.
+dir reserved; sess s-reserved; slash dev-pipeline:run
+typed "https://gitlab.zentria-git.test/apps/pay-group/billing-api/-/issues/3
+https://gitlab.com/marketplace/checkout-service/-/merge_requests/$N
+https://gitlab.com/orgs/orgs-sub/orgs-repo https://bitbucket.org/search/find-repo
+https://github.zentria-git.test/features/flag-repo/pull/7
+https://github.com/sponsors/spon-org https://gitlab.com/users/lab-user/projects"
+typed "https://gitlab.com/api/v4/groups/api-org/projects
+https://gitlab.com/api/v4/projects/enc-org%2Fenc-group%2Fenc-repo/merge_requests/$N
+https://gitlab.com/api/v4/projects/4242/pipelines
+https://api.github.com/orgs/hub-api-org/repos https://github.zentria-git.test/api/v3/repos/ghe-org/ghe-repo/issues
+https://api.bitbucket.org/2.0/repositories/bit-org/bit-repo/commits"
+RESERVED="pay-group billing-api checkout-service orgs-sub orgs-repo find-repo flag-repo spon-org lab-user api-org enc-org enc-group enc-repo hub-api-org ghe-org ghe-repo bit-org bit-repo"
+typed "$RESERVED"
+typed "https://github.com/marketplace/some-action https://github.com/features/some-page
+marketplace search features version 2.0 repositories some-action some-page /4242/"
+sweep
+WANT=""; for n in $RESERVED; do WANT="$WANT${WANT:+ }$(standin "$n")"; done
+is "a word that GitHub reserves is a group on another host, and an API address gives its names" "$(d s-reserved '.said[3].text')" "$WANT"
+is "a group with such a name is masked in its link" "$(d s-reserved '.said[1].text | split("\n")[1]')" "https://gitlab.com/$(standin marketplace)/$(standin checkout-service)/-/merge_requests/$(standin "#$N")"
+is "an encoded path in an API address is masked in place" "$(d s-reserved '.said[2].text | split("\n")[1]')" "https://gitlab.com/api/v4/projects/$(standin enc-org)%2F$(standin enc-group)%2F$(standin enc-repo)/merge_requests/$(standin "#$N")"
+is "such a word stays readable in text, and GitHub's own pages and an id give no name" "$(d s-reserved '.said[4].text | split("\n")[1]')" "marketplace search features version 2.0 repositories some-action some-page /4242/"
+
 # A session that read an earlier digest holds stand-ins where a name or a key stands.
 dir again; CWD=/Users/dev/code/repo-2; sess s-again; slash dev-pipeline:run ticket-4
 AGAIN="https://github.com/org-3/repo-2/issues/ticket-4, https://org-3.atlassian.net/browse/ticket-4, repo-2 of org-3"

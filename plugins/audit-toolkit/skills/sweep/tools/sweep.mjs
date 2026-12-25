@@ -46,7 +46,8 @@ review root run sandbox scripts sdk server service services shakedown shared sho
 sweep swift template templates temp test testing tests tmp tool toolkit tools tree types ui user users utils var vite vue web website
 work worker workspace workspaces your-org your-repo blind blind-out checkout pass1-1 runs tree
 archive blame branches browse commits compare contents discussions edit graphs heads history labels license merge_requests milestone
-milestones network new pipelines projects pull-requests pulls raw readme readme.md refs scm security settings stargazers tags wiki wikis`.split(/\s+/));
+milestones network new pipelines projects pull-requests pulls raw readme readme.md refs scm security settings stargazers tags wiki wikis
+about features login marketplace notifications orgs search sponsors topics`.split(/\s+/));
 // What this sweep writes for a name. A session that reads an earlier digest holds them.
 const STAND_IN = /^(?:repo|org|ticket)-\d+$/;
 const NOT_KEYS = /^(?:AC|ADR|CVE|ISO|OR|RFC|SHA|UTF)-/;
@@ -55,9 +56,9 @@ const LANE_PARTS = /^(?:BUILD|REVIEW|PLAIN|PASS1?|SHIFT)-/;
 // Names that say nothing about the consumer.
 const PUBLIC = new Set([...PLUGINS, '.claude', '.github']);
 const HOST_LABEL = /^(?:www|api|raw|gist|codeload|github|gitlab|bitbucket|githubusercontent|io|com|org|net|co)$/i;
-const NOT_OWNERS = /^(?:about|features|login|marketplace|notifications|repos|search|settings|sponsors|topics)$/i;
+const NOT_OWNERS = /^(?:about|features|login|marketplace|notifications|repos|search|settings|topics)$/i;
 const GITHUB_PAGES = /^(?:codespaces|collections|contact|copilot|customer-stories|dashboard|enterprise|events|explore|issues|join|logout|new|pricing|pulls|readme|security|signup|stars|team|trending)$/i;
-const NOT_CODE_HOST = /^(?:cli|docs|education|resources|skills|status|support)\.git(?:hub|lab)\.com$/i;
+const NOT_CODE_HOST = /^(?:about|cli|docs|education|resources|skills|status|support)\.git(?:hub|lab)\.com$/i;
 
 const SECRET_NAME = 'token|passw(?:or)?d|pwd|passphrase|passcode|secret|credential|(?:api|access|private|signing|encryption|client|auth)[_\\s-]?key|authorization|connection[_\\s-]?string';
 const SECRET_WORD = `(?:${SECRET_NAME}|\\bpass\\b|_pass\\b)`;
@@ -114,27 +115,42 @@ function registerPair(owner, repo) {
 }
 // In a link, `/-/` or one of these words ends the path of the repo. A repo or an owner can also have such a name.
 const ROUTE = /^(?:pull|issues|tree|blob|commit|actions|releases)$/i;
+const ENCODED_SLASH = /%2F/i;
+const API_RESOURCE = /^(?:apps|enterprises|groups|namespaces|orgs|projects|repos|repositories|teams|users|workspaces)$/;
+// GitLab takes the whole path of a group or a project as one part, with `%2F` for each slash. A number is an id.
+function registerApi(parts) {
+  const [resource, id, next] = parts.slice(parts.findIndex((p) => API_RESOURCE.test(p)));
+  if (!API_RESOURCE.test(resource) || !id || /^\d+$/.test(id)) return;
+  if (/^repos/.test(resource)) { registerPair(id, next); return; }
+  const path = id.split(ENCODED_SLASH);
+  if (isOwn(path[0], path[1])) return;
+  path.forEach((p, i) => register(p, resource === 'projects' && i === path.length - 1 ? 'repo' : 'org'));
+}
 function registerLink(host, path) {
-  let parts = path.split('/'); const [first, second] = parts;
-  if (isOwn(first, second)) return;
-  if (/^(?:orgs|apps|users)$/i.test(first)) { register(second, 'org'); return; }
-  if (NOT_OWNERS.test(first) || /^api\.github\.com$/i.test(host) || (first === 'api' && /^(?:v\d+|graphql)$/.test(second ?? ''))) return;
-  if (parts.length === 1 && /^(?:www\.)?github\.com$/i.test(host) && GITHUB_PAGES.test(first)) return;
+  let parts = path.split('/');
   // A Pages site has the repo first, then its own pages.
-  if (/\.git(?:hub|lab)\.io$/i.test(host)) { register(first, 'repo'); return; }
+  if (/\.git(?:hub|lab)\.io$/i.test(host)) { register(parts[0], 'repo'); return; }
+  if (/^api\./i.test(host) || (parts[0] === 'api' && /^(?:v\d+|graphql)$/.test(parts[1] ?? ''))) { registerApi(parts); return; }
+  parts = path.split(ENCODED_SLASH).join('/').split('/'); const [first, second] = parts;
+  if (isOwn(first, second)) return;
+  // A word that one host reserves can be a group on another host, or on a company's own server.
+  const github = /github/i.test(host); const githubCom = /^(?:www\.)?github\.com$/i.test(host);
+  if ((github && /^(?:orgs|enterprises)$/i.test(first)) || (githubCom && /^(?:apps|sponsors)$/i.test(first))
+    || (/github|gitlab/i.test(host) && /^users$/i.test(first))) { register(second, 'org'); return; }
+  if (githubCom && (NOT_OWNERS.test(first) || (parts.length === 1 && GITHUB_PAGES.test(first)))) return;
   const end = parts.findIndex((p, i) => p === '-' || (i > 1 && ROUTE.test(p)));
   if (end >= 0) parts = parts.slice(0, end);
   // After the repo, these hosts have a git ref and the path of a file.
   if (/githubusercontent\.com$|^codeload\./i.test(host)) parts = parts.slice(0, 2);
   const group = first === 'groups'; if (group) parts.shift();
-  const repo = /github/i.test(host) ? 1 : parts.length - 1;
+  const repo = github ? 1 : parts.length - 1;
   parts.forEach((p, i) => register(p, i === 0 || i < repo || group ? 'org' : 'repo'));
 }
 
 const REPO_HINT = /github|gitlab|bitbucket|git@|atlassian\.net|repos\/|--repo|-R |nameWithOwner|browse\/|issues?\/|selectedIssue|second-shift|-toolkit:|dev-pipeline:/i;
 // Both host patterns find the fixed part first and then look back. One that starts with `[\w-]+` tries a long word again
 // from each of its characters.
-const HOST_RE = /(?:github(?:usercontent)?|gitlab|bitbucket)(?=\.)(?<=((?:[\w-]+\.)*)(?:github(?:usercontent)?|gitlab|bitbucket))(\.[\w.-]+)(?::\d+)?\/([\w.-]+(?:\/[\w.-]+)*)/gi;
+const HOST_RE = /(?:github(?:usercontent)?|gitlab|bitbucket)(?=\.)(?<=((?:[\w-]+\.)*)(?:github(?:usercontent)?|gitlab|bitbucket))(\.[\w.-]+)(?::\d+)?\/([\w.-]+(?:(?:\/|%2F)[\w.-]+)*)/gi;
 const ATLASSIAN_RE = /\.atlassian\.net(?<=([\w-]+)\.atlassian\.net)/gi;
 function collectNames(text, keys) {
   if (!REPO_HINT.test(text)) return;
@@ -236,9 +252,9 @@ function masker(standIns, hay, known, branches) {
   const dashedKeyRe = keys.size && new RegExp(`(?<=-)(?:${oneOf([...keys])})(?![A-Za-z0-9])`, 'gi');
   const numbered = branches.filter((b) => /\d/.test(b)); const branchRe = numbered.length && new RegExp(`(?<![\\w.-])(?:${oneOf(numbered)})(?![\\w-])`, 'g');
   const TICKET = '(?:-(\\d+)(?![A-Za-z0-9]|\\.\\d))?';
-  const plainRe = plain && new RegExp(`(?<![A-Za-z0-9])(${plain})(?![A-Za-z0-9])${TICKET}`, 'gi');
+  const plainRe = plain && new RegExp(`(?:(?<![A-Za-z0-9])|(?<=%2F))(${plain})(?![A-Za-z0-9])${TICKET}`, 'gi');
   // `/app:x` can be a slash command. With a folder before it, as in `code/app:x`, it is a path.
-  const commonRe = common && new RegExp(`(?:(?<=[/~])(${common})(?:-(\\d+)(?![A-Za-z0-9])|(?![\\w-]|[:.]\\w))|(?<=[\\w.~\\u0080-\\uFFFF-]/)(${common})(?=:)|(?<![\\w.-])(${common})(?=/)|(?<![A-Za-z0-9])(${common})(?=-worktrees|\\.git\\b))`, 'gi');
+  const commonRe = common && new RegExp(`(?:(?<=[/~]|%2F)(${common})(?:-(\\d+)(?![A-Za-z0-9])|(?![\\w-]|[:.]\\w))|(?<=[\\w.~\\u0080-\\uFFFF-]/)(${common})(?=:)|(?<![\\w.-])(${common})(?=/)|(?<![A-Za-z0-9])(${common})(?=-worktrees|\\.git\\b))`, 'gi');
   return (text) => {
     // A masked piece leaves as a private-use token, so that no later rule reads a stand-in as text.
     const held = []; const hold = (s) => `\uE000${held.push(s) - 1}\uE001`;
