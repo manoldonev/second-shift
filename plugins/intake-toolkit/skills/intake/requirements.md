@@ -191,10 +191,15 @@ continues to Split — the handoff does not leave the sequence.
 
 ### The screens of a Claude Design beside a ticket
 
+Skip this section when the ticket or the operator names committed files as the frames (`SKILL.md`,
+"Design handoffs", "Named frames").
+
 On a repo whose `design.provider` is `claude-design`, a ticket can carry a Claude Design link and not
 be the handoff itself. Once the ticket body exists, and before the knowledge source, load
 `design-faithful-spec` (Skill tool) and follow only its "Read and save the screens". Write no FE
-spec: the ticket already states the requirements. Keep the result in memory for the Receipt, as
+spec: the ticket already states the requirements. Its question about the screens also takes files
+committed in the repo as the answer. Then save no screen for them, and keep their paths for the
+Receipt. Keep the result in memory for the Receipt, as
 above. For each upload that it names as not saved, record a `deferred` row with the upload's place
 on the screen, under a `reversible-default-and-flag` region.
 
@@ -205,12 +210,13 @@ On any other repo, do not run this procedure: the link only travels beside the i
 `design-faithful-spec`, "When the design cannot be read", lists the reasons. Name the reason, and ask
 the operator for a design that this session can read. For a colleague's design, the operator makes a
 copy that they own. A missing design-toolkit on a `claude-design` repo is a reason too: nothing can
-save the screens.
+save the screens. On a `claude-design` repo, the operator can also name files committed in the repo as
+the frames.
 
 When the operator chooses to continue without the design, a `claude-design` repo's record says
 `Design: none — the design could not be read: <reason>`, and the choice is a `user-answered` row. A
 handoff that was the input then takes the rough-input route. Never write a frames row for a screen
-that was not saved.
+of the design that was not saved.
 
 ## The parent ticket, under jira
 

@@ -335,8 +335,13 @@ reason — a disarm is a decision, and an undocumented one is indistinguishable 
 Design: none — <reason>
 ```
 
-Under `claude-design`, the build and the review read the screens that intake saved, never claude.ai.
-So a section with rows also states the source and each saved file:
+Under `claude-design`, the build and the review read files, never claude.ai. A `frame` cell is one of
+two kinds, and one record can hold both:
+
+- **A committed file**: its path from the repo root, with no backticks. It can be an HTML screen, a
+  picture or another file. git pins it, so it needs no other line.
+- **A saved screen**: a screen of a Claude Design that intake saved. Its cell is the path of a
+  saved-file line in the same section. This kind is an option, never a requirement.
 
 ```
 Design source: https://claude.ai/artifact/<id> version <version>
@@ -344,18 +349,23 @@ Design source: https://claude.ai/artifact/<id> version <version>
 | RS | route | state | frame | must-show |
 | --- | --- | --- | --- | --- |
 | RS-1 | /imports | empty | project/ImportsEmpty.dc.html | Nothing imported yet |
+| RS-2 | /imports | loaded | docs/design/imports-loaded.png | data-test=import-row |
 
 - `project/ImportsEmpty.dc.html` sha256 <64 hex digits>
 - `project/canvas.json` sha256 <64 hex digits>
 ```
 
-The source line is there once, with a `claude.ai/artifact/<id>` or `claude.ai/code/artifact/<id>`
-link and the version. Each frame cell is the path of a listed `project/<Name>.dc.html`. Each bullet
-of the section is a saved-file line, one per file. Its path starts with `project/` and holds no `..`.
-The files are in `.claude/pipeline-state/<issue>-design/` of the main checkout, on the machine that ran
-intake. The lint applies these rules on every receipt version, so an older receipt with a bare frame
-name is refused: run intake again. Under `figma`, the lint refuses a source line and a saved-file
-line. A record that a branch already carries is not held to these rules at its later heads.
+A section with only committed files has the rows alone. A saved screen adds one saved-file line for
+each file. The path of that line starts with `project/` and holds no `..`. The files are in
+`.claude/pipeline-state/<issue>-design/` of the main checkout, on the machine that ran intake. The
+source line is optional. With it, the manual review can read the saved files on another machine.
+
+From receipt v8 the lint refuses a malformed saved-file line and a second line for one file. Under
+`figma`, it refuses a source line and a saved-file line. It never checks that a frame is there,
+because a frame can arrive with a pull request that merges before the launch. The scheduler checks
+that before it claims the ticket: a cell that is neither a saved-file line's path nor a path
+committed on the base branch ends the run (`env-design-unsaved`). A run whose branch already carries
+the record looks in that branch instead.
 
 With neither rows nor a disarm on a provider repo, the scheduler refuses the run (`env-design-undeclared`). The
 lint reads the same config the scheduler does (`SECOND_SHIFT_CONFIG`, else
@@ -553,7 +563,13 @@ version instead of failing every receipt written before it:
 | Options weighed | v6 |
 | Exemption rows | v7 |
 | Delegation limits | v8 |
+| Design section lines | v8 |
 <!-- LOCKSTEP-END receipt-versions -->
+
+A lint rule that refuses what an earlier lint accepted takes a new receipt version too, as a row of
+this table. The `Receipt: v<n>` line records which lint the receipt was written for, so a later lint
+never refuses an older receipt for a rule that came after it. A version that no release knows yet can
+take more than one row.
 
 The lint (`ledger-lint.sh`) holds the same table and is what enforces it.
 `ledger-lint.sh --receipt-version` prints the highest version it knows. The scheduler
@@ -562,6 +578,7 @@ refuses (`env-receipt-lint-unavailable`) when that lint knows fewer versions tha
 It lints the record at every pushed head before a review too, and a violation goes back to the build.
 `Delegation limits` does not hold the record at a pushed head: a build session has nobody to ask, so
 it records its own choices and departures as `user-delegated`, and the review reads them.
+`Design section lines` does not hold it there either: a build cannot save a screen again.
 Write the highest version, so every section it mandates is there.
 
 A receipt also uses each section title once: every reader takes the first copy of a title, so a

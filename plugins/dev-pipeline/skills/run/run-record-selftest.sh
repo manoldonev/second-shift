@@ -348,8 +348,7 @@ fixture_v6 hl6; printf 'build-pr-cite-head-file\nreview-approve\n' > "$FAKE_CLAU
 expect approved "(hl6) a contract row citing a file only the head carries"
 [ ! -e "$d/main/docs/head-only.md" ] && grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
   && ok "(hl6) the head-only cited file resolves, and the run goes on to its review" || bad "(hl6) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
-# (hl7) a claude-design branch whose committed record breaks a saved-screen rule of the receipt, here no source line: its
-# heads lint clean, since no build can read the design again. The same record as a receipt from disk is refused before the claim
+# (hl7) an older claude-design record with a saved screen and no source line runs, on a branch and as a receipt from disk
 HL_OLD_FRAMES=$'\n## Design frames\n\n'"$(cd_frames project/A.dc.html project/A.dc.html | sed 1d)"$'\n'
 HL_CD_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"claude-design\",\"liveRender\":{\"command\":\"$PX\",\"smokeCommand\":\"true\"}}}"
 FIXTURE_CONFIG="$HL_CD_CONFIG" fixture hl7 "- true" "$HL_OLD_FRAMES"; commit_record; save_screens project/A.dc.html
@@ -357,8 +356,9 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect approved "(hl7) a committed claude-design record with no source line"
 grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
   && ok "(hl7) its head lints clean and the run goes on to its review" || bad "(hl7) $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
-FIXTURE_CONFIG="$HL_CD_CONFIG" fixture hl7b "- true" "$HL_OLD_FRAMES"; run_case "$d"
-expect env-receipt-invalid "(hl7b) the same record as a receipt from disk"
+FIXTURE_CONFIG="$HL_CD_CONFIG" fixture hl7b "- true" "$HL_OLD_FRAMES"; save_screens project/A.dc.html
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(hl7b) the same record as a receipt from disk"
 # (hl3c) the tip's record says v5 (an hl5-style build) while its first commit says v6: the head lint holds every head to
 # v6, so a lint that knows v5 is refused at launch, not after the claim
 fixture_v6 hl3c; printf 'build-pr-add-row\nbuild-push-lower-receipt\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"
