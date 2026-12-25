@@ -28,7 +28,8 @@ writes:
 
 Commit those five files, plus the two unclaim files if you took them, in one PR, and merge it
 before the first run: a run's sessions read the plugin settings from the base branch (`baseBranch` when set, else
-the default branch). Onboard also
+the default branch). The two unclaim files must also be on the default branch, because GitHub runs
+an `issues` workflow only from there. Onboard also
 prints a CONTRIBUTING snippet to paste; it does not write it.
 
 If the settings write is blocked, the merged document goes to
@@ -322,7 +323,9 @@ An engineer who wants their own namespace overrides it for their runs only, in a
 Without it the run borrows the prefix most of the remote's `<prefix>/<key>` branches already use,
 usually one person's; with nothing to derive from, or a tie, every run stops
 with `env-branch-prefix`. The base branch
-is `baseBranch` when set, else the remote's default branch.
+is `baseBranch` when set, else the remote's default branch. With a `baseBranch` other than the default
+branch, a merge does not close the GitHub ticket: someone closes it by hand. The run-state labels go
+at the close only when the unclaim workflow is on the default branch; else remove them by hand.
 
 **The supported install is the full suite following `stable`**, which is what onboard writes.
 The one documented downgrade is review-only: install just `review-toolkit`, and turn the others

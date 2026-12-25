@@ -49,7 +49,7 @@
 #   0 parse      (reads argv only; a usage error exits 2 with nothing written)
 #   1 environment(every config read fails closed under a named slug; nothing written)
 #   2 detach     (re-exec under setsid; the log's last line carries the run's exit code, a forwarded signal's too)
-#   3 preflight  (read-only, fixed order: the skills' shared text, base, record, lanes, design, receipt lint, ticket open, unchanged receipt, model, the servers' env files,
+#   3 preflight  (read-only, fixed order: the skills' shared text, the clone's fetch setting (env-fetch-refspec), base, record, lanes, design, receipt lint, ticket open, unchanged receipt, model, the servers' env files,
 #                 and under jira a short session that shows whether a connected MCP server offers getJiraIssue (env-jira-access);
 #                 the one write is a missing env file copied from its envTemplate)
 #   4 claim      (the first write: the label swap and the claim marker, or a re-entry; a --resume re-entry posts a missing marker)
@@ -204,8 +204,11 @@ terminal() { # terminal <slug> <detail> — the run block on the PR whenever one
   say "terminal: $1 — $2"; echo "terminal: $1"
   if [ -n "$PR" ] && [ "${BLOCK_DONE:-0}" -eq 0 ]; then BLOCK_DONE=1; write_run_block "$1"; fi
   if [ "$CLAIMED" -eq 1 ] && [ "$TRACKER" = github ]; then
-    "$GH" issue comment "$ISSUE" --body "$(printf 'second-shift run %s: %s — %s\n%s\ncost_usd: %s\n%s' "$RUN_ID" "$1" "$(public_text "$2")" "${PR_URL:-${PR:+PR #$PR}}" "$(usd "$COST")" "${UNPRICED:+unpriced: $UNPRICED (no total_cost_usd; cost_usd is a lower bound)
-}")" >/dev/null 2>&1 || say "could not post the closing comment on #$ISSUE"
+    local stays=""
+    [ -z "$DEFAULT_BRANCH" ] || [ "$DEFAULT_BRANCH" = "$BASE_NAME" ] \
+      || stays=$'\n'"The merge does not close this ticket: the base of this run is '$BASE_NAME', and GitHub closes a ticket only on a merge into the default branch, '$DEFAULT_BRANCH'. Someone must close it by hand. The labels $L_CLAIMED and $L_QUEUE go at the close only when the unclaim workflow is on '$DEFAULT_BRANCH'; else remove them by hand."
+    "$GH" issue comment "$ISSUE" --body "$(printf 'second-shift run %s: %s — %s\n%s\ncost_usd: %s\n%s%s' "$RUN_ID" "$1" "$(public_text "$2")" "${PR_URL:-${PR:+PR #$PR}}" "$(usd "$COST")" "${UNPRICED:+unpriced: $UNPRICED (no total_cost_usd; cost_usd is a lower bound)
+}" "$stays")" >/dev/null 2>&1 || say "could not post the closing comment on #$ISSUE"
   fi
   scratch_close
   exit "$(exit_code_for "$1")"
@@ -579,6 +582,18 @@ post_claim_marker() {
 }
 first_err_line() { local l; l="$(printf '%s\n' "$1" | grep -m 1 '[^[:space:]]' | cut -c1-300)"; printf '%s' "${l:-no error output}"; }
 open_prs() { "$GH" pr list --head "$BRANCH" --state open --json number --jq '.[].number' 2>/dev/null; }
+fetch_covers() { # fetch_covers <branch>: a value of remote.origin.fetch maps the branch to refs/remotes/origin/<branch>, exactly or with one *
+  local v src dst mid want="refs/heads/$1" to="refs/remotes/origin/$1"
+  while IFS= read -r v; do
+    v="${v#+}"; src="${v%%:*}"; dst="${v#*:}"
+    [ "$src" != "$want" ] || [ "$dst" != "$to" ] || return 0
+    case "$src" in *\**) : ;; *) continue ;; esac
+    [[ "$want" == "${src%%\**}"*"${src#*\*}" ]] || continue
+    mid="${want#"${src%%\**}"}"; mid="${mid%"${src#*\*}"}"
+    [ "${dst%%\**}$mid${dst#*\*}" != "$to" ] || return 0
+  done < <(git -C "$MAIN_ROOT" config --get-all remote.origin.fetch 2>/dev/null)
+  return 1
+}
 remote_head() { local out; out="$(git -C "$WT" ls-remote origin "refs/heads/$BRANCH" 2>/dev/null)" || return 1; printf '%s' "$out" | cut -f1; }
 
 # -- the record: read at its FIRST commit once one exists, before that at the pushed tip when origin carries it, else the receipt --
@@ -1653,7 +1668,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "1. Line 1, exactly: '$BUILT_BY'."
     echo "2. The repo's pull request template, when it has one. Keep its headings and their order. Fill its sections with what changes for the users of this code and why, and with the changes. Do not add a '## What this changes' heading of your own. When the repo has no template, write '## What this changes' and then '## Changes'. What this changes has at most 80 words. It says what changes for the users of this code, and why. It does not describe the implementation. Give the changes grouped by area, in at most 8 bullets, with at most 20 words in each bullet. Do not repeat a decision or a default that another section states. When you cite a record row or an acceptance criterion, put its id in parentheses after the sentence that states it. Do not write a list of ids without the facts they stand for."
     echo "3. '## Before you merge', only when it has something to say. Leave the section out when there is nothing. It names each thing the reviewer must decide or do before the merge. For each record row with provenance deferred, name its open region. Name also each pause-and-ask region of the record's '## Open Regions' table that no deferred row cites. Leave out a region whose question is answered: a user-answered row of the record at the head carries the requester's answer, also when another row that cites the region is still deferred. Leave out a region that states a condition that did not occur. If the region's disposition is pause-and-ask, say what the build stopped on or left unbuilt, and what it asks. If it is reversible-default-and-flag, name the default you used. Name also each record row whose Resolution holds a 'Verify:' sentence: say what a person must set up, whether it is due before the merge or before the deploy, and how to check it. Include each deploy, migration or other PR that must land first."
-    if [ "$TRACKER" = github ]; then echo "4. The line 'Closes #$ISSUE', so the ticket closes on merge. Put it where the template asks for linked issues. When it does not ask, or there is no template, put it here."; else echo "4. The line 'Closes [$ISSUE](<browse URL>)', or its inline-code form, as said above. Put it where the template asks for the ticket. It replaces the template's own ticket line, also when that line has another form. When the template does not ask, or there is no template, put the line here, under the heading '### Jira Items'."; fi
+    if [ "$TRACKER" = github ]; then echo "4. The line 'Closes #$ISSUE'. Put it where the template asks for linked issues. When it does not ask, or there is no template, put it here."; else echo "4. The line 'Closes [$ISSUE](<browse URL>)', or its inline-code form, as said above. Put it where the template asks for the ticket. It replaces the template's own ticket line, also when that line has another form. When the template does not ask, or there is no template, put the line here, under the heading '### Jira Items'."; fi
     echo "5. One collapsed fold that holds every pipeline section. Open it with the line '<details><summary>second-shift</summary>' and a blank line. Never write '<details open>'. Items 6 to 9 go inside the fold."
     echo "6. '## Review focus': start with 'The build suggests:', then one to three bullets. Each bullet names a file or an area where a human check adds the most, and says why in one sentence. Examples: a security boundary, an assumption that no test covers, a choice that is easy to get wrong."
     echo "7. '## Checks': a table '| Check | Result |' with each check you ran. Then a line 'Skipped:' that names each skipped command and its reason. If you skipped nothing, write 'Skipped: none.' If you think a test is wrong, name it here and give the reason."
@@ -2680,6 +2695,17 @@ write_run_block() { # <terminal slug>; a body that cannot be read is never repla
 # ============================ 3. preflight, read-only ============================
 say "run $RUN_ID: issue $ISSUE, tracker $TRACKER (writes $TRACKER_WRITES), branch $BRANCH, worktree $WT, record $RECORD_REL"
 shared_texts_readable || terminal env-shared-text "$SHARED_MISS"
+# the default branch is asked of the remote: a single-branch clone can have no local origin/HEAD
+DEFAULT_BRANCH="$(git -C "$MAIN_ROOT" ls-remote --symref origin HEAD 2>/dev/null)" && default_why="origin names no default branch" || default_why="origin could not be read"
+DEFAULT_BRANCH="$(awk '$1 == "ref:" && $3 == "HEAD" { sub("^refs/heads/", "", $2); print $2 }' <<<"$DEFAULT_BRANCH")"
+[ -n "$DEFAULT_BRANCH" ] || [ "$TRACKER" != github ] || say "default branch: unknown, $default_why (git ls-remote --symref origin HEAD) — a closing comment on the ticket will not say whether the merge closes it"
+if git -C "$MAIN_ROOT" remote get-url origin >/dev/null 2>&1; then
+  missed=""; missed_args=""; key_lc="$(printf '%s' "$ISSUE" | tr '[:upper:]' '[:lower:]')"
+  fetch_covers "$BRANCH" || { missed="$BRANCH"; missed_args=" '${BRANCH%"$key_lc"}*'"; }
+  b="${BASE_CFG:-$DEFAULT_BRANCH}"
+  [ -z "$b" ] || fetch_covers "$b" || { missed="${missed:+$missed and }$b"; missed_args="$missed_args $b"; }
+  [ -z "$missed" ] || terminal env-fetch-refspec "this clone fetches only some branches of origin (remote.origin.fetch), and not $missed: the run would read a missing or an old origin/<branch> — run git -C $(printf '%q' "$MAIN_ROOT") remote set-branches --add origin$missed_args, then re-launch"
+fi
 # the base first, because the branch's own record commit is one the base does not have. A configured baseBranch that does not
 # resolve refuses — never a silent fall back to the default
 git -C "$MAIN_ROOT" fetch -q origin 2>/dev/null || true
