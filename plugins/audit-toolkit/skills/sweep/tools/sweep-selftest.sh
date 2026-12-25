@@ -142,6 +142,9 @@ for t in '<agent-message from=\"a1\">done</agent-message>' '<cross-session-messa
 done
 line '{"type":"attachment","attachment":{"type":"queued_command","prompt":"<agent-message from=\"a1\">done</agent-message>"}}'
 line '{"type":"attachment","attachment":{"type":"queued_command","prompt":"<agent-message from=\"a2\">never enqueued</agent-message>"}}'
+line '{"type":"queue-operation","operation":"enqueue","content":"Implement it"}'
+line '{"type":"attachment","promptSource":"sdk","attachment":{"type":"queued_command","prompt":"Implement it"}}'
+line '{"type":"attachment","promptSource":"sdk","attachment":{"type":"queued_command","prompt":"Implement it, never enqueued"}}'
 line '{"type":"queue-operation","operation":"enqueue","content":"check the cart"}'
 line '{"type":"user","promptSource":"typed","message":{"role":"user","content":"and the shop"}}'
 sweep
@@ -771,6 +774,8 @@ is "each issue has its state, also when it cannot be read" "$RC $(for p in "${P[
 is "a ticket stand-in has no state, so the report hides its number" "$(col "${P[0]}" 6)" "see [ticket] and [ticket]"
 issue 11 CLOSED COMPLETED "$(ago 2)"; sweep
 is "the closing date of the issue is the date of the fix" "$(cand '[.candidates[] | "\(.problem) \(.mark)"] | join(" | ")')" "${P[0]} back"
+issue 15 CLOSED COMPLETED "$(ago 2)"; rulings "[$(ruling "${P[0]}" open),$(ruling "${P[3]}" fixed 15)]"; report
+is "a problem that is ruled fixed takes the closing date of its issue, so a later hit is back" "$(col "${P[3]}" 3) $(col "${P[3]}" 4) $(hist ".problems[\"${P[3]}\"].fixedAt")" "back fixed $(jq -r .closedAt "$T/gh/15")"
 wait "$HANGS"; read -r HUNG TOOK STATE < "$T/hung"
 if [ "$HUNG" = 0 ] && [ "$TOOK" -lt 40 ] && [ "${STATE#?}" = "99 state not read" ]; then ok "a tracker that hangs does not stop the report"; else bad "a tracker that hangs: exit $HUNG after ${TOOK}s, '$STATE'"; fi
 
