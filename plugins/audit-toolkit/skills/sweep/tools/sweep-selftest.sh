@@ -629,7 +629,7 @@ result j1 "not $(printf 'long %.0s' $(seq 80))" true "$HOOK_NO"
 line '{"type":"assistant","message":{"id":"both","content":[{"type":"tool_use","id":"j2","name":"Bash","input":{"command":"git status"}}]}}'
 call j3 Read '{"file_path":"x.md"}'
 says "later"
-for i in 2 3; do sess "j-$i" 2; slash dev-pipeline:run; denied h1 "git push"; done
+for i in 2 3; do sess "j-$i" "$i"; slash dev-pipeline:run; denied h1 "git push"; done
 CWD=/tmp/replay/tree; sess j-bench 0.5; slash dev-pipeline:run; denied h1 "git push"; CWD=/Users/dev/code/acme-shop
 sweep; ID="$(cand '.candidates[0].problem')"
 is "a problem with no ruling gets no report and no history" "$RC $(find "$C/second-shift/sweeps" -name report.md -o -name history.json | wc -l | tr -d ' ')" "0 0"
