@@ -47,12 +47,12 @@ out="$(cd "$TMP/repo" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"; rc=$?
 check "opted out in user settings: no nudge" "$([[ -z "$out" ]] && echo 0 || echo 1)"
 rm "$SECOND_SHIFT_USER_SETTINGS"
 
-# (f) a plugin the marketplace no longer ships: one line with the lockfile step, never a missing install
-mkdir -p "$TMP/repo-retired/.claude"
-jq '.plugins["audit-toolkit"] = "1.0.0"' "$TMP/repo/.claude/second-shift.lock.json" > "$TMP/repo-retired/.claude/second-shift.lock.json"
+# (f) audit-toolkit in the lockfile is a missing install like any other
+mkdir -p "$TMP/repo-audit/.claude"
+jq '.plugins["audit-toolkit"] = "1.0.0"' "$TMP/repo/.claude/second-shift.lock.json" > "$TMP/repo-audit/.claude/second-shift.lock.json"
 mkdir -p "$CACHE/dev-pipeline/2.1.0"
-out="$(cd "$TMP/repo-retired" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"
-check "retired: one line, the lockfile step" "$([[ "$out" == 'second-shift: audit-toolkit is retired: the marketplace no longer ships it. Delete its line from .claude/second-shift.lock.json' ]] && echo 0 || echo 1)"
+out="$(cd "$TMP/repo-audit" && SECOND_SHIFT_CACHE_DIR="$CACHE" bash "$TOOL")"
+check "a missing audit-toolkit is named with the install command" "$([[ "$out" == *"missing your accelerators — audit-toolkit not installed"*"claude plugin install"* && "$out" != *retired* ]] && echo 0 || echo 1)"
 rm -rf "$CACHE/dev-pipeline/2.1.0"
 
 # (g) the plugin cache and the user settings come from the directories that Claude Code uses

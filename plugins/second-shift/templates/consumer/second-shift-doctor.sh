@@ -19,10 +19,6 @@ opted=" $(for f in "$(dirname "$LOCK")/settings.json" "$(dirname "$LOCK")/settin
 done | tr '\n' ' ')"
 while IFS='	' read -r p v; do
   [ -n "$p" ] || continue
-  if [ "$p" = audit-toolkit ]; then
-    echo "second-shift: $p is retired: the marketplace no longer ships it. Delete its line from $LOCK"
-    continue
-  fi
   case "$opted" in *" $p "*) continue ;; esac
   # "latest" (canary lockfile): any installed version counts — check the plugin dir only.
   if [ "$v" = "latest" ]; then
