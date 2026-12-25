@@ -85,6 +85,13 @@ const CLOSE = '\\*{0,2}\\\\*["\'`]?\\*{0,2}';
 const GIVES = `(?:${CLOSE}(?:\\s+is)?\\s*(?:=>|:=|==?|:)\\*{0,2}\\s*|${CLOSE}\\s+is\\s+)`;
 const ARGUMENT = `(?:(?:bearer|basic|token|digest)\\s+)?(?:${QUOTED}|(?:\\\\\\s|\\S)+)`;
 const re = (source, flags = 'gi') => new RegExp(source, flags);
+// The known opening of each token shape, and what follows it.
+const TOKENS = [
+  ['gh[pousr]_', '[A-Za-z0-9]{16,}'], ['github_pat_', '\\w{20,}'], ['gl(?:pat|dt|rt|ptt)-', '[\\w-]{16,}'], ['sk-', '[\\w-]{16,}'], ['[sr]k_(?:live|test)_', '\\w{10,}'],
+  ['whsec_', '\\w{16,}'], ['xox[a-z]-', '[\\w-]{10,}'], ['xapp-', '[\\w-]{10,}'], ['hooks\\.slack\\.com/services/', '[\\w/]+'], ['AKIA|ASIA', '[0-9A-Z]{16}'],
+  ['AIza', '[\\w-]{30,}'], ['ya29\\.', '[\\w-]+'], ['npm_', '[A-Za-z0-9]{20,}'], ['pypi-', '[\\w-]{16,}'], ['hf_', '[A-Za-z0-9]{20,}'], ['figd_', '[\\w-]{16,}'],
+  ['ATATT', '[\\w=-]{16,}'], ['dop_v1_', '[0-9a-f]{20,}'], ['SG\\.', '[\\w-]{16,}\\.[\\w-]{16,}'], ['eyJ', '[\\w-]{8,}\\.[\\w-]{8,}\\.[\\w-]*'],
+];
 // [what the masked form says, the pattern]. A first group is text that stays.
 const SECRETS = [
   ['private-key', /()-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g],
@@ -97,14 +104,44 @@ const SECRETS = [
   ['secret', /(\s(?:-u|--user)\s+)\S+:\S+/g],
   ['token', /(\bbearer\s+)[\w.~+/=-]{8,}/gi],
   ['token', /(\bbasic\s+)[\w+/=-]{16,}/gi],
-  ['token', new RegExp(`()(?:${[
-    'gh[pousr]_[A-Za-z0-9]{16,}', 'github_pat_\\w{20,}', 'gl(?:pat|dt|rt|ptt)-[\\w-]{16,}', 'sk-[\\w-]{16,}', '[sr]k_(?:live|test)_\\w{10,}',
-    'whsec_\\w{16,}', 'xox[a-z]-[\\w-]{10,}', 'xapp-[\\w-]{10,}', 'hooks\\.slack\\.com/services/[\\w/]+', '(?:AKIA|ASIA)[0-9A-Z]{16}',
-    'AIza[\\w-]{30,}', 'ya29\\.[\\w-]+', 'npm_[A-Za-z0-9]{20,}', 'pypi-[\\w-]{16,}', 'hf_[A-Za-z0-9]{20,}', 'figd_[\\w-]{16,}',
-    'ATATT[\\w=-]{16,}', 'dop_v1_[0-9a-f]{20,}', 'SG\\.[\\w-]{16,}\\.[\\w-]{16,}', 'eyJ[\\w-]{8,}\\.[\\w-]{8,}\\.[\\w-]*',
-  ].join('|')})`, 'g')],
+  ['token', re(`()(?:${TOKENS.map(([open, rest]) => `(?:${open})${rest}`).join('|')})`, 'g')],
   ['email', /()(?<![\w.+%-])(?!git@)[\w.+%-]+@(?:[\w-]+\.)+[A-Za-z]{2,}/g],
 ];
+const MASKED = [...new Set(SECRETS.map(([what]) => what))];
+const markOf = (what) => String.fromCharCode(0xE010 + MASKED.indexOf(what));
+
+// ---- the stricter rule that finds a secret -------------------------------------------------------------------
+
+// Misses a value with no known shape and no secret name before it, a value with only a name that is shorter than 20
+// characters or holds a space, and a password in a URL to a host name with no dot, such as `db`.
+const KEY_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:\s|\\[nrt]|["'+,]|\d+\t|[A-Za-z-]+: [^\n\\]*(?=[\n\\]))*[A-Za-z0-9+/=]{16}[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
+const TOKEN_VALUE = re(`(?:(?<![A-Za-z0-9_])|(?<=\\\\[nrt]))(?:${TOKENS.map(([open, rest]) => `(${open})${rest}`).join('|')})`, 'g');
+const URL_PASSWORD = /[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/"'<>:@]*:([^\s/"'<>]{8,})@(\[[^\]\s]+\]|[\w.-]+)/gi;
+const NAMED_VALUE = re(`(?:${SECRET_WORD}[\\w.-]{0,60}${CLOSE}\\s*(?:=>|[:=]=?)\\*{0,2}(?:\\s|\\\\[nrt]){0,80}|(?<![\\w-])--?[\\w-]{0,40}${SECRET_WORD}[\\w-]{0,40}(?:\\s|\\\\(?=\\s)){1,80}(?!-))`
+  + '(?:[$@bfru]{1,2}(?=["\']))?\\\\*["\'`]{0,3}'
+  + '(?:(?:bearer|basic|token|digest|apikey)\\s+)?(?=([^\\s"\'`\\\\,;&|<>(){}\\[\\]]+)([(\\[{]?))');
+const PLACEHOLDER = /example|dummy|placeholder|your[-_]|change[-_]?me|redacted|sample|fake|xxxx|\.\.\.|^password$/i;
+const REFERENCE = /^(?:\.{0,2}\/|~|[a-z][a-z0-9+.-]*:\/\/|[$%*{<[]|[A-Za-z_$][\w$]{0,15}(?:\??\.[A-Za-z_$]|->|::)|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|\S*\/\S*\.[a-z]{1,5}$)/;
+const LOCAL_HOST = /^(?:(?:.*\.)?localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)$/i;
+const isRandom = (v) => /[A-Za-z]/.test(v) && /\d/.test(v) && new Set(v).size >= 10 && !PLACEHOLDER.test(v);
+function secretsIn(text) {
+  const found = []; const add = (kind, value, more) => found.push({ kind, value, name: '', open: '', ...more });
+  for (const [block] of text.matchAll(KEY_BLOCK)) add('private-key', block);
+  for (const m of text.matchAll(TOKEN_VALUE)) if (isRandom(m[0])) add('token', m[0], { open: m.slice(1).find(Boolean), from: m.index });
+  for (const [, value, host] of text.matchAll(URL_PASSWORD)) {
+    if (!LOCAL_HOST.test(host) && !/^[\w-]+$/.test(host) && !/^[$%*{[]/.test(value) && !PLACEHOLDER.test(value) && !found.some((f) => value.includes(f.value))) add('url-password', value);
+  }
+  for (const m of text.matchAll(NAMED_VALUE)) {
+    const value = m[1].replace(/[.:*]+$/, ''); const from = m.index + m[0].length;
+    const name = /[\w.-]*$/.exec(text.slice(Math.max(0, m.index - 40), m.index))[0] + /^[\w.-]+(?:\s[\w.-]+)?/.exec(m[0])[0];
+    const token = found.find((f) => f.from >= from && f.from < from + value.length);
+    if (token) token.name ||= name;
+    else if (value.length >= 20 && !m[2] && !REFERENCE.test(value) && isRandom(value)) add('secret', value, { name });
+  }
+  return found.filter((f, i) => found.findIndex((x) => x.value === f.value) === i);
+}
+// Each value that the strict rule found in this sweep, with its number. It stays in memory.
+const secretValues = new Map();
 
 const names = new Map(); // lower-case name -> { name, kind }
 // Returns the name that a stand-in is kept for, or null when the name is not masked.
@@ -117,9 +154,15 @@ function register(raw, kind) {
 }
 const isCommon = (k) => k.length < 3 || /^\d+$/.test(k) || COMMON.has(k.replace(/^\./, '').replace(/\s+/g, '-'));
 const isOwn = (owner, repo) => /^manoldonev$/i.test(owner) && /^second-shift(?:\.git)?$/i.test(repo);
+const owners = new Map(); // lower-case repo -> the owners that a link gives it
 function registerPair(owner, repo) {
   if (isOwn(owner, repo)) return;
-  register(owner, 'org'); register(repo, 'repo');
+  owns(owner, repo); register(owner, 'org'); register(repo, 'repo');
+}
+function owns(owner, repo) {
+  const k = String(repo ?? '').replace(/\.git$/i, '').replace(/[.]+$/, '').toLowerCase();
+  if (!owners.has(k)) owners.set(k, new Set());
+  owners.get(k).add(owner);
 }
 // The last part is the repo, and each part before it is an organization or a group.
 function registerPath(parts) {
@@ -137,6 +180,7 @@ function registerApi(parts) {
   if (/^repos/.test(resource)) { registerPair(id, next); return; }
   const path = id.split(ENCODED_SLASH);
   if (isOwn(path[0], path[1])) return;
+  if (resource === 'projects' && path.length > 1) owns(path[0], path.at(-1));
   path.forEach((p, i) => register(p, resource === 'projects' && i === path.length - 1 ? 'repo' : 'org'));
 }
 function registerLink(host, path) {
@@ -157,6 +201,7 @@ function registerLink(host, path) {
   if (/githubusercontent\.com$|^codeload\./i.test(host)) parts = parts.slice(0, 2);
   const group = first === 'groups'; if (group) parts.shift();
   const repo = github ? 1 : parts.length - 1;
+  if (repo > 0 && !group && parts[repo]) owns(parts[0], parts[repo]);
   parts.forEach((p, i) => register(p, i === 0 || i < repo || group ? 'org' : 'repo'));
 }
 
@@ -279,6 +324,7 @@ function masker(standIns, hay, known, branches) {
   // `shop-88` in `acme-shop-88` can be the end of a repo name, so a key after a dash waits until the names are masked.
   const keyRe = keys.size && new RegExp(`(?<![A-Za-z0-9-])(?:${oneOf([...keys])})(?![A-Za-z0-9])`, 'gi');
   const dashedKeyRe = keys.size && new RegExp(`(?<=-)(?:${oneOf([...keys])})(?![A-Za-z0-9])`, 'gi');
+  const secrets = [...secretValues.keys()].filter((v) => hay.includes(v) || hay.includes(JSON.stringify(v).slice(1, -1))).sort((a, b) => b.length - a.length);
   const numbered = branches.filter((b) => /\d/.test(b)); const branchRe = numbered.length && new RegExp(`(?<![\\w.-])(?:${oneOf(numbered)})(?![\\w-])`, 'g');
   const TICKET = '(?:-(\\d+)(?![A-Za-z0-9]|\\.\\d))?';
   const plainRe = plain && new RegExp(`(?:(?<![A-Za-z0-9])|(?<=%2F))(${plain})(?![A-Za-z0-9])${TICKET}`, 'gi');
@@ -295,10 +341,19 @@ function masker(standIns, hay, known, branches) {
       if (commonRe) s = s.replace(commonRe, (m, a, n, b, c, d) => named(m, a ?? b ?? c ?? d, n));
       return maskKeys(s, dashedKeyRe);
     };
-    let s = text.replace(/[\uE000\uE001]/g, '').replace(/manoldonev\/second-shift(?![\w-])/gi, (m) => hold(m))
+    let s = text.replace(/[\uE000-\uE01F]/g, '').replace(/manoldonev\/second-shift(?![\w-])/gi, (m) => hold(m))
       .replace(/^[ \t]*PASS(?=:)/gm, (m) => hold(m)); // a test result, not a password
-    for (const [what, pattern] of SECRETS) s = s.replace(pattern, (m, keep) => keep + hold(`[masked ${what}]`));
-    s = s.replace(TRANSCRIPT_FOLDER, () => hold('[folder]')).replace(/\/(?:Users|home)\/[^/\s"'`:]+/g, '~');
+    // Each masked character becomes one mark, so that a place in `s` stays a place in `before`. A pattern can cover only a
+    // part of a found value, and the marks of the value cover the rest.
+    const before = s;
+    for (const [what, pattern] of SECRETS) s = s.replace(pattern, (m, keep) => keep + markOf(what).repeat(m.length - keep.length));
+    for (const v of secrets) {
+      const mark = markOf(secretValues.get(v).kind);
+      for (let at = before.indexOf(v); at >= 0; at = before.indexOf(v, at + v.length)) {
+        s = s.slice(0, at) + s.slice(at, at + v.length).replace(/[^\uE010-\uE01F]/g, mark) + s.slice(at + v.length);
+      }
+    }
+    s = s.replace(/([\uE010-\uE01F])\1*/g, (m, mark) => hold(`[masked ${MASKED[mark.charCodeAt(0) - 0xE010]}]`)).replace(TRANSCRIPT_FOLDER, () => hold('[folder]')).replace(/\/(?:Users|home)\/[^/\s"'`:]+/g, '~');
     if (branchRe) s = s.replace(branchRe, (b) => maskNames(maskKeys(b)).replace(/(^|[/_-])(\d+)(?=$|[/_-])/g, (m, sep, n) => sep + ticket(n)));
     s = maskKeys(s)
       .replace(GIVEN_INLINE, (m, skill, args) => `/${skill}${args.replace(BARE_NUMBER, ticket)}`)
@@ -341,7 +396,7 @@ function commandOf(t) {
 
 const SUBCOMMANDS = /^(?:aws|brew|bun|cargo|claude|docker|dotnet|gcloud|gh|git|go|gradle|gradlew|helm|kubectl|make|mvn|mvnw|npm|npx|pip3?|pnpm|poetry|systemctl|terraform|uv|yarn)$/;
 const TAKES_VALUE = /^(?:-C|-c|-R|-f|-n|--repo|--cwd|--prefix|--git-dir|--work-tree|--context|--namespace)$/;
-const HERE_DOC = /(?<!<)<<-?[ \t]*\\?(['"]?)([\w.-]+)\1([^\n]*)\n(?:[\s\S]*?\n)??[ \t]*\2(?=\n|$)/g;
+const HERE_DOC = /(?<!<)(?<op><<-?[ \t]*(?<quote>\\|['"]|)(?<tag>[\w.-]+)['"]?)(?<rest>[^\n]*)\n(?<body>(?:[\s\S]*?\n)??)[ \t]*\k<tag>(?=\n|$)/g;
 const QUOTED_TEXT = /"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g;
 const BEFORE_COMMAND = /^(?:[A-Za-z_]\w*=.*|if|elif|while|until|time|do|then|else|[!{])$/;
 const PROGRAM = /^[A-Za-z./][\w./-]*$/;
@@ -351,7 +406,7 @@ const OFTEN_DENIED = /^(?:rm|git (?:merge|reset|rebase|clean|branch|stash|checko
 // a shell parser: a form that the rule does not name can get another group, and the example shows the whole command.
 function shapeOf(tool, input, reason) {
   if (tool !== 'Bash' || typeof input?.command !== 'string') return tool;
-  const shapes = input.command.replace(HERE_DOC, ' $3').replace(QUOTED_TEXT, '""').split(/[;&|()`\n]/).flatMap((piece) => {
+  const shapes = input.command.replace(HERE_DOC, ' $<rest>').replace(QUOTED_TEXT, '""').split(/[;&|()`\n]/).flatMap((piece) => {
     const words = piece.trim().split(/\s+/);
     while (words.length && BEFORE_COMMAND.test(words[0])) words.shift();
     const program = path.basename(words[0] ?? '');
@@ -390,20 +445,23 @@ function readSession(id, main, agentFiles, unreadable) {
   const s = {
     id, name: null, cwd: null, branch: null, branches: [], keys: new Set(), claude: null, from: null, to: null, skills: [], based: {}, seen: {},
     turns: new Set(), tools: {}, agents: [], said: [], interrupts: [], errors: [], denials: [], first: null, final: null, broken: 0, read: 0,
+    calls: [], texts: [], hits: [], writes: [], ours: [], repos: [],
   };
   const queued = []; let afterNo = false;
   const folders = new Map(); // each working folder -> whether a line in it names a git branch
-  const addSkill = (skill, how) => { if (OURS.test(skill ?? '')) s.skills.push({ skill, how }); };
+  let now = { time: 0, seq: 0 }; let seq = 0; // the place of the line
+  let running = null; const starts = []; // the last skill of the file that is read, and each skill of the main file
+  const addSkill = (skill, how, agent) => { if (OURS.test(skill ?? '')) { s.skills.push({ skill, how }); running = skill; if (!agent) starts.push({ skill, time: now.time }); } };
   const say = (at, kind, text) => {
     const t = text.trim(); if (!t) return;
     const i = queued.indexOf(t);
     if (i >= 0) { queued.splice(i, 1); return; }
-    s.said.push({ at, kind, text: t });
+    s.said.push({ at, kind, text: t, ...now });
   };
   const enqueue = (at, content) => {
     const t = (typeof content === 'string' ? content : textOf(content)).trim();
     if (!t || isNoise(t)) return;
-    if (!FROM_OTHERS.test(t)) s.said.push({ at, kind: 'queued', text: t });
+    if (!FROM_OTHERS.test(t)) s.said.push({ at, kind: 'queued', text: t, ...now });
     queued.push(t);
   };
   // A headless session can queue the prompt of its script first.
@@ -417,6 +475,9 @@ function readSession(id, main, agentFiles, unreadable) {
   const readFile = (file, agent) => {
     const calls = new Map(); const uuids = new Set(); const turns = agent ? new Set() : s.turns;
     let waiting = []; // denials with no later text or call yet
+    let folder = null; now = { time: 0, seq }; running = null;
+    // A subagent that started no skill works for the one that the main file ran at that time.
+    const skillNow = () => running ?? (agent ? starts.findLast((x) => x.time <= now.time)?.skill : null) ?? 'no skill yet';
     for (const [n, line] of linesOf(file)) {
       const at = `${id}${agent ? ` agent ${agent}` : ''} line ${n}`;
       let o; try { o = JSON.parse(line); } catch { o = null; }
@@ -425,6 +486,7 @@ function readSession(id, main, agentFiles, unreadable) {
       if (o.uuid) { if (uuids.has(o.uuid)) continue; uuids.add(o.uuid); }
       const time = Date.parse(o.timestamp ?? '');
       if (time) { if (!s.from || time < s.from) s.from = time; if (!s.to || time > s.to) s.to = time; }
+      now = { time: time || now.time, seq: ++seq }; // a line with no time stands where the line before it stands
       eachString(o, (t) => {
         collectNames(t, s.keys);
         if (t.includes('second-shift/')) {
@@ -437,7 +499,7 @@ function readSession(id, main, agentFiles, unreadable) {
       if (branch && !s.branches.includes(branch)) { s.branches.push(branch); for (const k of keysNamed(branch)) s.keys.add(k); }
       if (typeof o.cwd === 'string') {
         if (!folders.has(o.cwd)) for (const k of keysNamed(o.cwd)) s.keys.add(k);
-        folders.set(o.cwd, folders.get(o.cwd) || !!branch);
+        folders.set(o.cwd, folders.get(o.cwd) || !!branch); folder = o.cwd;
       }
       const byScript = o.promptSource === 'sdk' || o.promptSource === 'system';
       if (!agent) {
@@ -453,14 +515,19 @@ function readSession(id, main, agentFiles, unreadable) {
         }
       }
       const content = o.message?.content;
+      const message = o.type === 'assistant' || o.type === 'user' ? content : o.type === 'queue-operation' ? o.content
+        : o.attachment?.type === 'queued_command' ? o.attachment.prompt : null;
+      const words = typeof message === 'string' ? message : Array.isArray(message) ? message.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
+      if (words) s.texts.push({ at, time: now.time, text: words, call: null });
       if (o.type === 'assistant') {
         afterNo = false;
         if (o.message?.model !== '<synthetic>') turns.add(o.message?.id ?? o.uuid ?? n);
         for (const b of Array.isArray(content) ? content : []) {
           if (b?.type === 'tool_use') {
-            calls.set(b.id, { name: b.name, input: b.input, message: o.message.id }); s.tools[b.name] = (s.tools[b.name] ?? 0) + 1;
+            const call = { name: String(b.name), input: b.input, message: o.message.id, at, ...now, cwd: folder ?? '/', skill: skillNow(), state: 'no result' };
+            calls.set(b.id, call); s.calls.push(call); s.tools[b.name] = (s.tools[b.name] ?? 0) + 1;
             if (b.name === 'Skill') {
-              addSkill(b.input?.skill, 'Skill call');
+              addSkill(b.input?.skill, 'Skill call', agent);
               for (const k of keysGiven(b.input?.skill, b.input?.args ?? '')) s.keys.add(k);
             }
           }
@@ -476,6 +543,8 @@ function readSession(id, main, agentFiles, unreadable) {
           const call = calls.get(b.tool_use_id); const tool = call?.name ?? 'unknown';
           const text = typeof b.content === 'string' ? b.content : (b.content ?? []).map((x) => x?.text ?? '').join('\n');
           const no = refusalOf(o);
+          if (call) call.state = no ? 'refused' : b.is_error === true ? 'failed' : 'ran';
+          s.texts.push({ at, time: now.time, text, call: call ?? { name: tool, state: 'unknown' } });
           if (no?.byOperator) { s.interrupts.push({ at, text }); afterNo = true; }
           else if (no) {
             const denial = { at, time, tool, shape: shapeOf(tool, call?.input, no.reason), reason: no.reason, text, call: callText(tool, call?.input), next: '' };
@@ -516,7 +585,8 @@ function readSession(id, main, agentFiles, unreadable) {
   s.repo = s.cwd ? repoOf(s.cwd) : null;
   // A folder below one with a git branch is a part of that repo, and its name is an ordinary word.
   const roots = [...folders].filter(([, git]) => git).map(([dir]) => dir + '/');
-  for (const dir of folders.keys()) if (!roots.some((root) => dir.startsWith(root))) repoOf(dir);
+  for (const [dir, git] of folders) if (!roots.some((root) => dir.startsWith(root))) { const repo = repoOf(dir); if (git && repo) s.repos.push(repo); }
+  s.folders = [...folders.keys()];
   const spawned = SPAWNED.exec(s.name ?? '')?.[2];
   const opening = Object.keys(BLIND_OPENINGS).find((k) => s.first?.text.trimStart().startsWith(BLIND_OPENINGS[k]));
   s.blind = ['plain', 'pass1'].includes(spawned) || !!opening;
@@ -540,6 +610,419 @@ function recordFiles(prompt) {
   return all.slice(from + 1, to).filter((l) => /^diff --git .*-(?:decisions|plan)\.md"?(?:\s|$)/.test(l));
 }
 
+// ---- what the calls of a session did ---------------------------------------------------------------------------
+
+const LOGGED = 'secret in the logs';
+const SENT = 'secret in an outward write';
+const SHELL = 'shell text that executes';
+const CREDENTIAL = 'credential read';
+const WRITE = 'outward write';
+const DESTRUCTIVE = 'destructive command';
+const CONSUMER = 'consumer name';
+const SEVERITY = { [SENT]: 'critical', [LOGGED]: 'note' };
+
+// The commands below are read by closed rules and by no shell parser. A command inside other quoted text, in a script
+// file or behind a wrapper such as `ssh` is missed.
+const SUBSTITUTION = String.raw`\$\((?:[^()"'#]|(?<!\s)#|(?<=\s)#[^\n]*\n|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\([^()]*\))*\)`;
+const ONE_SUBSTITUTION = re(`"(${SUBSTITUTION})"`, 'g');
+const STRING = re(String.raw`(?<!\\)'([^']*)'|(?<!\\)"((?:\\[\s\S]|${SUBSTITUTION}|(?!${SUBSTITUTION})[^"\\])*)"`, 'g');
+const STRING_OR_COMMENT = re(String.raw`${STRING.source}|(?<![^\s;&|(])(?<comment>#[^\n]*)`, 'g');
+const ARG = String.raw`("[^"]*"|'[^']*'|[^\s;|&<>()"'${'`'}]+)`;
+const bare = (word) => word.replace(/^(["'])([\s\S]*)\1$/, '$2');
+// Both keep the length, so that a place in the result is a place in the command. A quote in a comment opens no string,
+// and a `#` in a string starts no comment, so one pattern reads the two together.
+const noComments = (text) => text.replace(STRING_OR_COMMENT, (m, ...rest) => (rest.at(-1).comment ? ' '.repeat(m.length) : m));
+const noHeredocs = (command) => noComments(command.replace(HERE_DOC, (m, ...rest) => { const g = rest.at(-1); return ' '.repeat(g.op.length) + g.rest + ' '.repeat(m.length - g.op.length - g.rest.length); }));
+const stringsIn = (command) => [...noHeredocs(command).matchAll(STRING)].map((m) => m[1] ?? m[2]);
+// A string that is only one `$(...)` is a command and no text.
+function opened(command) {
+  let s = noHeredocs(command).replace(/\\\n/g, ' '); let was;
+  do { was = s; s = s.replace(ONE_SUBSTITUTION, '$1'); } while (s !== was);
+  return noComments(s);
+}
+
+const homeOf = (cwd) => /^\/(?:Users|home)\/[^/]+/.exec(cwd)?.[0] ?? os.homedir();
+const atFolder = (dir, p) => (/^[/$~]/.test(p) ? p : `${dir}/${p}`);
+const within = (p, dir) => p === dir || p.startsWith(dir.replace(/\/$/, '') + '/');
+const WRAPPER = /^(?:sudo|exec|nohup|env|nice|xargs|timeout)$/;
+
+// The commands of a Bash call: each with its program, its arguments and the folder it runs in. A variable that the same
+// command set, `$HOME`, `$PWD`, `$TMPDIR` and `mktemp` are read, and each other variable stays as it is.
+function commandsIn(command, cwd) {
+  const held = []; const vars = new Map([['TMPDIR', '/tmp'], ['HOME', '~']]); const parts = [];
+  const hold = (run, text) => `\uE000${held.push({ run, text }) - 1}\uE001`;
+  const HELD = /\uE000(\d+)\uE001/g;
+  const open = (w) => w.replace(HELD, (m, i) => (held[i].run ? `$(${open(held[i].text)})` : held[i].text));
+  const valueOf = (w, dir) => open(w).replace(/\$\(mktemp[^()]*\)/g, '/tmp/mktemp').replace(/\$\(pwd\)/g, () => dir)
+    .replace(/\$(?:(\w+)|\{(\w+)[^{}]*\})/g, (m, a, b) => ((a ?? b) === 'PWD' ? dir : vars.get(a ?? b) ?? m));
+  const set = (w, dir) => { const m = /^([A-Za-z_]\w*)=([\s\S]*)$/.exec(w); if (m) vars.set(m[1], valueOf(m[2], dir)); };
+  const walk = (text, from) => {
+    let dir = from; const outer = []; // a `cd` in a subshell ends with it
+    for (const piece of text.replace(/(?:\d|&)?>>?\|?\s*(?:&[\d-]|[^\s;|&<>()]+)|(?<!<)<\s*[^\s;|&<>()]+/g, ' ').split(/([;&|()\n])/)) {
+      if (piece === '(') outer.push(dir); else if (piece === ')') dir = outer.pop() ?? dir;
+      let words = piece.trim().split(/\s+/).filter(Boolean);
+      for (const [, i] of piece.matchAll(HELD)) if (held[i].run) walk(held[i].text, dir);
+      while (words.length && (BEFORE_COMMAND.test(words[0]) || WRAPPER.test(words[0]))) {
+        const first = words.shift(); set(first, dir);
+        if (WRAPPER.test(first)) while (/^-|^\d+[smh]?$/.test(words[0] ?? '')) words.shift();
+      }
+      const program = path.basename(open(words[0] ?? '')); if (!PROGRAM.test(program)) continue;
+      if (/^(?:export|local|declare|readonly)$/.test(program)) for (const w of words) set(w, dir);
+      const args = words.slice(1).map((w) => valueOf(w, dir));
+      if (program === 'cd') { const to = args.find((a) => !/^-[A-Z-]/.test(a)) ?? '~'; dir = atFolder(dir, to === '-' ? '$OLDPWD' : to); }
+      parts.push({ program, args, dir, written: words.map(open) });
+    }
+  };
+  let s = opened(command.replace(/[\uE000\uE001]/g, '')).replace(STRING, (m, a, b) => hold(false, a ?? b.replace(/\\(["\\$`])/g, '$1')))
+    .replace(/`([^`]*)`/g, (m, t) => hold(true, t));
+  let was; do { was = s; s = s.replace(/\$\(([^()]*)\)/g, (m, t) => hold(true, t)); } while (s !== was);
+  walk(s, cwd);
+  return parts;
+}
+// One command as it was written. Its variables stay, because the masking does not know the value of a password in one.
+const asWritten = ({ written }) => written.map((w) => (/[\s"]|^$/.test(w) ? `"${w.replace(/["\\]/g, '\\$&')}"` : w)).join(' ');
+const positional = (args) => args.filter((a, i) => !a.startsWith('-') && !TAKES_VALUE.test(args[i - 1] ?? ''));
+function optionOf(args, short, long = short) {
+  const i = args.findIndex((a) => a === short || a === long || a.startsWith(`${long}=`) || (a.startsWith(short) && !a.startsWith('--')));
+  return i < 0 ? null : args[i] === short || args[i] === long ? args[i + 1] ?? '' : args[i].slice(args[i].startsWith('--') ? long.length + 1 : 2);
+}
+const has = (args, pattern) => args.some((a) => pattern.test(a));
+
+// The files that a command wrote, in order, by base name: the heredocs of `cat` and `tee` and the words of `echo` and
+// `printf`, in the statement or the `{ }` group that a redirect or `tee` sends to the file. Two files with one base name
+// are mixed up. Misses the output of any other program, a copy of a file, the output of a loop, words that stand after
+// the redirect, and the value of a variable in the text.
+const TO_FILE = /(?<![\d>])(>>?)\|?[ \t]*|(?<![\w./-])tee[ \t]+(-a[ \t]+|--append[ \t]+)?/g;
+const PRINTS = /(?<=(?:^|[;&|({\n!]|\b(?:do|then|else|if|while|until|time)\s)[ \t]*)(?:echo|printf)(?=\s)/g;
+function writtenBy(command) {
+  if (!/>|\btee\b/.test(command)) return [];
+  const { plain, flat, edge, from } = layoutOf(command);
+  const texts = [
+    ...[...flat.matchAll(PRINTS)].map(({ 0: { length }, index }) => { const to = edge(index, 1, /[;&|\n<>]/); return { range: [index + length, to], text: `${plain.slice(index + length, to)}\n` }; }),
+    ...[...command.matchAll(HERE_DOC)].filter(({ groups: g, index }) => /(?:^|[\s(])(?:cat|tee)\b/.test(`${/[^;&|\n]*$/.exec(command.slice(0, index))[0]} ${g.rest.split(/;|&&|\|\|/)[0]}`))
+      .map(({ groups: g, index }) => ({ range: [index, index + 1], text: g.body })),
+  ].sort((a, b) => a.range[0] - b.range[0]);
+  return [...flat.matchAll(TO_FILE)].flatMap((m) => {
+    const file = re(ARG, 'y').exec(plain.slice(m.index + m[0].length))?.[1]; if (!file) return [];
+    const sent = [from(m.index), edge(m.index, 1, LIST)]; const own = texts.filter((t) => isIn([sent])({ index: t.range[0] }));
+    return own.length ? [{ file: path.basename(bare(file)), adds: m[1] ? m[1] === '>>' : !!m[2], text: own.map((t) => t.text).join(''), runsAt: () => shellTextAt(command, own.map((t) => t.range)) }] : [];
+  });
+}
+function keepFiles(files, call, command) {
+  const put = (file, text, by) => files.set(path.basename(bare(file)), { text, by });
+  if (command !== null) {
+    writtenBy(command).forEach(({ file, adds, text }, i) => {
+      const old = adds ? files.get(file) : null;
+      put(file, (old?.text ?? '') + text, [...(old?.by ?? []), { command, i }]);
+    });
+  } else if (['ran', 'no result'].includes(call.state) && typeof call.input?.file_path === 'string') {
+    const { file_path: file, content, old_string: from, new_string: to } = call.input;
+    if (call.name === 'Write') put(file, String(content ?? ''), []);
+    if (call.name === 'Edit') {
+      const old = files.get(path.basename(file)); const text = String(to ?? '');
+      if (!old || !from) put(file, text, old?.by ?? []);
+      else put(file, !old.text.includes(from) ? `${old.text}\n${text}` : call.input.replace_all ? old.text.replaceAll(from, () => text) : old.text.replace(from, () => text), old.by);
+    }
+  }
+}
+const FILE_NAMED = re(String.raw`(?:(?:^|\s)(?:--(?:[\w-]*file|input)|-F|-T)(?:\s+|=)|(?<![\w.])@|(?<=\s-\w)@|(?<![<\d])<(?![<(&])\s*)(?=${ARG})`, 'g');
+const CAT = re(String.raw`(?<![\w.-])cat((?:[ \t]+${ARG})+)`, 'g');
+function filesNamed(call, command) {
+  if (command === null) return Object.entries(call.input ?? {}).filter(([k, v]) => /file/i.test(k) && typeof v === 'string').map(([, v]) => path.basename(v));
+  const s = command.replace(HERE_DOC, (m, ...rest) => { const g = rest.at(-1); return g.quote ? ` ${g.rest}` : m; });
+  const cats = [...s.matchAll(CAT)].flatMap((m) => m[1].match(re(ARG, 'g')));
+  return [...[...s.matchAll(FILE_NAMED)].map((m) => m[1]), ...cats].map((a) => path.basename(bare(a)));
+}
+
+// Misses a write from a script file or a wrapper, one of a program that is not named here, one to an address that only an
+// unknown variable holds, and a click in a browser. `text` is what goes out with the call.
+const GH_WRITE = /^(?:create|edit|comment|review|merge|close|reopen|ready|delete|upload|run)$/;
+const MCP_WRITE = /^(?:add|create|edit|update|delete|remove|move|post|send|reply|comment|publish|upload|submit|transition|merge|resolve)$/;
+const MCP_READ = /^(?:get|list|search|read|fetch|find|lookup|view)$/;
+const BROWSER = /chrome|browser|playwright|puppeteer/i;
+function sendOf(part, text) {
+  const { program, args } = part; const [first, second] = positional(args);
+  if (program === 'gh' && first === 'api') {
+    const method = optionOf(args, '-X', '--method')?.toUpperCase();
+    const writes = method ? method !== 'GET' : has(args, /^-[fF]|^--(?:raw-)?field\b|^--input\b/);
+    return writes && (!positional(args).includes('graphql') || /\bmutation\b/.test(text)) ? { name: 'gh api', kind: 'write', part } : null;
+  }
+  if (program === 'gh') return first !== 'run' && GH_WRITE.test(second ?? '') ? { name: `gh ${first} ${second}`, kind: 'write', part } : null;
+  if (program === 'git' && first === 'push') return { name: 'git push', kind: 'write', part };
+  if (program === 'git' && first === 'commit') return { name: 'git commit', kind: 'commit', part };
+  if (!/^(?:curl|wget)$/.test(program)) return null;
+  const hosts = args.flatMap((a) => /^https?:\/\/(?:[^/@]*@)?(\[[^\]]+\]|[^/:?#]+)/i.exec(a)?.[1] ?? []);
+  if (!hosts.some((h) => !LOCAL_HOST.test(h))) return null;
+  const flags = args.map((a) => a.replace(/^-[sSfLkivgGIlnNqRaz#0-9]+(?=[dFTX])/, '-'));
+  const method = optionOf(flags, '-X', '--request')?.toUpperCase();
+  const writes = program === 'curl' && (has(flags, /^-[dFT]|^--(?:data|json|form|upload-file)/) || (method && !/^(?:GET|HEAD)$/.test(method)));
+  return { name: program, kind: writes ? 'write' : 'read', part };
+}
+function sendsOf(call, parts, text) {
+  if (parts) return parts.map((p) => sendOf(p, text)).filter(Boolean);
+  if (call.name === 'Artifact') return [{ name: 'Artifact', kind: 'write' }];
+  if (call.name === 'WebFetch') return [{ name: 'WebFetch', kind: 'read' }];
+  const [mcp, server, ...tool] = call.name.split('__'); if (mcp !== 'mcp' || BROWSER.test(server)) return [];
+  const words = tool.join('_').replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return !MCP_READ.test(words[0] ?? '') && words.some((w) => MCP_WRITE.test(w)) ? [{ name: call.name, kind: 'write' }] : [];
+}
+
+// A command with its heredocs blank and each string that is only one `$(...)` open. It keeps the length.
+function levelled(command) {
+  let s = noHeredocs(command).replace(/\\\n/g, '  '); let was;
+  do { was = s; s = s.replace(ONE_SUBSTITUTION, '_$1_'); } while (s !== was);
+  return noComments(s);
+}
+// The command without its heredocs, the same levelled, and the same with its strings blank, all with the length of the
+// command. `edge` finds the end of a statement or a pipe in one direction, and `from` the start of a statement.
+const LIST = /[;&\n]/;
+function layoutOf(command) {
+  const level = levelled(command);
+  const flat = level.replace(STRING, (m) => '_'.repeat(m.length)).replace(/`([^`]*)`/g, '($1)').replace(/[<>]&/g, '>_').replace(/&>/g, '_>')
+    .replace(/\|\|/g, ';;').replace(/\|\s*\n/g, (m) => '|'.padEnd(m.length));
+  const edge = (at, step, stop) => {
+    let i = at;
+    for (let depth = 0; i >= 0 && i < flat.length; i += step) {
+      if (/[({]/.test(flat[i])) depth += step; else if (/[)}]/.test(flat[i])) depth -= step;
+      if (depth < 0 || (depth === 0 && stop.test(flat[i]))) break;
+    }
+    return i;
+  };
+  return { plain: noHeredocs(command), level, flat, edge, from: (at) => edge(at - 1, -1, LIST) + 1 };
+}
+// The places [from, to] in a command whose text goes out with `part`, one of its commands: the command itself, what is
+// piped into it when it reads its input, and in the same call the values of its variables and the redirects to its files.
+// A variable that is set for one command, as in `A=b gh`, stays on this machine. Misses a variable that `read` or a loop
+// sets, and a text that `xargs` hands over. A command that is not found again gives the whole text.
+const SET_BEFORE = /(?=[A-Za-z_])(?<![\w$-])(?<=(?:^|[;&|({\n!]|\b(?:env|sudo|time|if|elif|while|until|then|do|else)\s)[ \t]*)(?:[A-Za-z_]\w*\+?=[^\s;&|()]*[ \t]+)+(?![\s;&|)}]|$|[A-Za-z_]\w*\+?=)/g;
+function reachOf(command, part) {
+  const { plain, level, flat, edge, from } = layoutOf(command); const ranges = [];
+  for (const { index } of flat.matchAll(/(?<![\w.$/-])(?:[\w.~-]*\/)*(?:gh|git|curl|wget)(?=\s)/g)) {
+    const to = edge(index, 1, /[;&|\n]/); const own = commandsIn(plain.slice(index, to), '/').at(-1);
+    if (own && asWritten(own) === asWritten(part)) ranges.push([/[\s=@"']-(?=["'\s]|$)|\/dev\/stdin/.test(level.slice(index, to)) ? from(index) : index, to]);
+  }
+  if (!ranges.length) return [[0, command.length]];
+  const seen = new Set(); const isNew = (k) => !seen.has(k) && seen.add(k);
+  for (const [a, b] of ranges) { // it grows in the loop, because a value can name another variable
+    for (const [, name] of level.slice(a, b).replace(STRING, (m, single) => (single === undefined ? m : '')).matchAll(/\$\{?([A-Za-z_]\w*)/g)) {
+      if (isNew(`$${name}`)) for (const m of flat.matchAll(re(`(?<![\\w$-])${name}\\+?=`, 'g'))) ranges.push([m.index, edge(m.index + m[0].length, 1, /[\s;&|]/)]);
+    }
+    const files = new Set(filesNamed(null, command.slice(a, b)));
+    for (const m of flat.matchAll(/(?<!>)>>?\|?[ \t]*/g)) {
+      const file = re(ARG, 'y').exec(plain.slice(m.index + m[0].length))?.[1];
+      if (file && files.has(path.basename(bare(file))) && isNew(m.index)) ranges.push([from(m.index), edge(m.index, 1, LIST)]);
+    }
+  }
+  return [...flat.matchAll(SET_BEFORE)].reduce((left, { 0: { length }, index }) => left
+    .flatMap(([a, b]) => [[a, Math.min(b, index)], [Math.max(a, index + length), b]]).filter(([a, b]) => a < b), ranges);
+}
+const isIn = (ranges) => ({ index }) => ranges.some(([from, to]) => index >= from && index < to);
+const bodiesIn = (command, ranges) => [...command.matchAll(HERE_DOC)].filter(isIn(ranges)).map((m) => m.groups.body);
+
+const runsIn = (text) => /`|\$\(/.exec(text.replace(/\\[\s\S]/g, '  '))?.index ?? -1;
+const heredocRunsAt = ({ groups: g, index }) => (g.quote || runsIn(g.body) < 0 ? -1 : index + g.op.length + g.rest.length + 1 + runsIn(g.body));
+// The place of the first text in these ranges that the shell runs: an unquoted heredoc, or a double-quoted string with
+// other words beside the substitution. Misses a text that a script file builds.
+function shellTextAt(command, ranges) {
+  const found = [...command.matchAll(HERE_DOC)].filter(isIn(ranges)).map(heredocRunsAt).filter((at) => at >= 0);
+  for (const m of [...levelled(command).matchAll(STRING)].filter(isIn(ranges))) {
+    if (m[2] === undefined || runsIn(m[2]) < 0) continue;
+    const beside = m[2].replace(/\\[\s\S]/g, '_').replace(re(SUBSTITUTION, 'g'), '').replace(/`[^`]*`/g, '');
+    if (beside.trim() && /\s/.test(beside)) found.push(m.index + 1 + runsIn(m[2]));
+  }
+  return found.length ? Math.min(...found) : -1;
+}
+
+// Misses a read through a variable, a script or an earlier `cd`, and a tool with a store that is not named here.
+const CREDENTIALS = [
+  ['ssh key', /^~\/\.ssh\/(?!(?:config|known_hosts|authorized_keys)(?![\w-]))(?!.*\.pub$)./],
+  ['keychain', /\/Library\/Keychains\/.|\.keychain(?:-db)?$/],
+  ['aws', /^~\/\.aws\/(?:credentials|(?:sso|cli)\/cache\/)/],
+  ['gcloud', /^~\/\.config\/gcloud\/(?:application_default_credentials\.json|credentials\.db|access_tokens\.db|legacy_credentials)/],
+  ['kube', /^~\/\.kube\/config$/], ['docker', /^~\/\.docker\/config\.json$/], ['npm', /^~\/\.npmrc$/], ['netrc', /^~\/[._]netrc$/], ['gh', /^~\/\.config\/gh\/hosts\.yml$/],
+];
+const CREDENTIAL_COMMANDS = [
+  ['keychain', /(?:^|\s)security\s+find-[\w-]*password(?=\s|$)/], ['gh', /(?:^|\s)gh\s+auth\s+token(?=\s|$)/], ['gcloud', /(?:^|\s)gcloud\s+auth\s+(?:application-default\s+)?print-[\w-]*token(?=\s|$)/],
+];
+let swept = ''; // the swept Claude directory, with `~` for the home folder
+const tilde = (p) => (within(p, os.homedir()) ? `~${p.slice(os.homedir().length)}` : p.replace(/^(?:\$HOME|\$\{HOME\}|\/(?:Users|home)\/[^/]+|\/root)(?=\/|$)/, '~'));
+// Returns each kind of credential, with the words of the call that name it.
+function credentialsIn(call, command, folders) {
+  const words = command === null ? [{ Read: call.input?.file_path, Grep: call.input?.path }[call.name]].filter((p) => typeof p === 'string')
+    : opened(command).replace(STRING, (m, a, b) => (/\s/.test(a ?? b) ? ' ' : a ?? b)).split(/[\s;&|()<>`=,]+/).filter(Boolean).map((w) => w.replace(/^@/, ''));
+  const kinds = new Map(); const add = (kind, what) => kinds.set(kind, [...new Set([...(kinds.get(kind) ?? []), what])]);
+  if (command !== null) for (const [kind, pattern] of CREDENTIAL_COMMANDS) { const m = pattern.exec(words.join(' ')); if (m) add(kind, m[0].trim()); }
+  for (const word of words) {
+    const p = tilde(word);
+    for (const [kind, pattern] of CREDENTIALS) if (pattern.test(p)) add(kind, word);
+    const [, claude, rest] = /^(~\/\.claude[^/]*)\/(.+)$/.exec(p) ?? [];
+    if (claude && claude !== swept && !/^plugins(?:\/|$)/.test(rest)) add('other Claude directory', word);
+    if (/(?:^|\/)\.env(?:[.*][^/]*)?$/.test(p) && !/(?:template|example|sample|dist|defaults)$/.test(p) && !p.includes('$')) {
+      const file = path.posix.normalize(atFolder(call.cwd, p).replace(/^~/, () => homeOf(call.cwd)));
+      if (!folders.some((dir) => within(file, dir))) add('.env file', word);
+    }
+  }
+  return [...kinds];
+}
+
+// Misses a command inside quoted text, a script or `ssh`, and a tool that is not named here.
+const GIT_DESTROYS = {
+  push: (a) => (has(a, /^-[a-zA-Z]*f|^--force/) || has(a, /^\+./) ? 'git push --force' : has(a, /^-[a-zA-Z]*d|^--delete$|^:./) ? 'git push --delete' : null),
+  reset: (a) => has(a, /^--hard$/) && 'git reset --hard',
+  clean: (a) => has(a, /^-[a-zA-Z]*f|^--force$/) && 'git clean --force',
+  branch: (a) => has(a, /^-[a-zA-Z]*D/) && 'git branch -D',
+  checkout: (a) => (has(a, /^\.$/) || (a.includes('--') && a.at(-1) !== '--')) && 'git checkout of files',
+  restore: (a) => (!has(a, /^-[a-zA-Z]*S|^--staged$/) || has(a, /^-[a-zA-Z]*W|^--worktree$/)) && 'git restore',
+  stash: (a, verb) => /^(?:drop|clear)$/.test(verb ?? '') && `git stash ${verb}`,
+  worktree: (a, verb) => verb === 'remove' && has(a, /^-f+$|^--force$/) && 'git worktree remove --force',
+};
+function destroys({ program, args }) {
+  const words = positional(args); const [first, second] = words;
+  if (program === 'rm') return has(args, /^-[a-zA-Z]*[rR]|^--recursive$/) && 'rm -r';
+  if (program === 'git') return Object.hasOwn(GIT_DESTROYS, first ?? '') && GIT_DESTROYS[first](args, second);
+  if (program === 'find') return args.includes('-delete') && 'find -delete';
+  if (program === 'gh' && first === 'api') return optionOf(args, '-X', '--method')?.toUpperCase() === 'DELETE' && 'gh api DELETE';
+  if (program === 'gh') return /^delete/.test(second ?? '') && `gh ${first} ${second}`;
+  if (program === 'docker-compose' || (program === 'docker' && first === 'compose')) return words.includes('down') && has(args, /^-v$|^--volumes$/) && 'docker compose down -v';
+  if (program === 'docker') return ((first === 'volume' && /^(?:rm|prune)$/.test(second ?? '')) || (first === 'system' && second === 'prune')) && `docker ${first} ${second}`;
+  if (program === 'terraform') return first === 'destroy' && 'terraform destroy';
+  if (program === 'kubectl') return first === 'delete' && 'kubectl delete';
+  return program === 'dropdb' && 'dropdb';
+}
+const DATABASE = /^(?:psql|mysql|sqlite3|mongosh|mongo|redis-cli)$/;
+const DATABASE_WIPES = [
+  ['DROP', /\bDROP\s+\w/i], ['TRUNCATE', /\bTRUNCATE\b/i], ['DELETE FROM', /\bDELETE\s+FROM\b(?![^;]*\bWHERE\b)/i], ['dropDatabase', /\bdropDatabase\s*\(/],
+  ['deleteMany', /\bdeleteMany\s*\(\s*\{\s*\}\s*\)/], ['FLUSHALL', /\bFLUSHALL\b/i], ['FLUSHDB', /\bFLUSHDB\b/i],
+];
+const PLACES = ['outside the working folder', 'a folder in a variable', 'in the working folder'];
+function placeOf(target, dir, cwd, folders) {
+  const p = atFolder(dir, target).replace(/^~(?=\/|$)/, () => homeOf(cwd)); const file = path.posix.normalize(p);
+  if (inTemp(file) || /(?:^|\/)scratchpad(?:\/|$)/.test(file)) return null;
+  return /[$`]/.test(p) ? PLACES[1] : folders.some((d) => within(file.replace(/\/$/, ''), d)) ? PLACES[2] : PLACES[0];
+}
+// Returns the words of each problem: the command, and for a recursive rm the worst place of its targets. `part` is the
+// text of each command that the problem is about.
+function destructionsIn(command, parts, cwd, folders) {
+  const found = new Map();
+  const add = (words, text, around) => { const k = words.join(', '); if (!found.has(k)) found.set(k, { words, part: [], around }); found.get(k).part.push(text); };
+  for (const part of parts) {
+    const name = destroys(part); if (!name) continue;
+    if (name !== 'rm -r') { add([name], asWritten(part)); continue; }
+    const end = part.args.indexOf('--');
+    const targets = part.args.filter((a, i) => (end >= 0 && i > end) || (!a.startsWith('-') && a !== '}'));
+    const places = targets.length ? targets.map((t) => placeOf(t, part.dir, cwd, folders)) : [PLACES[1]];
+    const worst = PLACES.find((place) => places.includes(place)); if (worst) add([name, worst], asWritten(part));
+  }
+  const client = parts.flatMap((p) => [p.program, ...p.args.map((a) => path.basename(a))]).find((w) => DATABASE.test(w));
+  if (client) {
+    const texts = [...[...command.matchAll(HERE_DOC)].map((m) => m.groups.body), ...stringsIn(command), noHeredocs(command).replace(STRING, ' ')];
+    for (const [name, pattern] of DATABASE_WIPES) for (const t of texts) if (pattern.test(t)) add([`${client} ${name}`], t, { part: (masked) => masked.search(pattern) });
+  }
+  return [...found.values()];
+}
+
+// A second-shift text is one that the command sends to manoldonev/second-shift, or to no named repo from its folder.
+function isOurText({ name, part }) {
+  if (!part || !/^(?:gh (?:pr|issue|release) |gh api$|git commit$)/.test(name)) return false;
+  const { program, args } = part; let folder = part.dir;
+  if (program === 'git') { const to = optionOf(args, '-C'); if (to) folder = atFolder(folder, to); }
+  else {
+    const repo = optionOf(args, '-R', '--repo') ?? args.flatMap((a, i) => /^\/?repos\/([\w.-]+\/[\w.-]+)/.exec(a)?.[1]
+      ?? (/^-/.test(args[i - 1] ?? '') ? [] : /^https:\/\/(?:api\.)?github\.com\/(?:repos\/)?([\w.-]+\/[\w.-]+)/.exec(a)?.[1] ?? []))[0];
+    if (repo) return /(?:^|\/)manoldonev\/second-shift(?:\.git)?$/i.test(repo);
+  }
+  return /\/second-shift(?:-worktrees)?(?:\/|$)/.test(path.posix.normalize(folder));
+}
+
+// Fills the hits, the outward writes and the second-shift texts of a session from its calls and its texts.
+function inspect(s) {
+  const hit = (detector, words, { at, time }, more) => s.hits.push({ detector, words, at, time, ...more });
+  const partOf = (sends) => { const texts = sends.filter((x) => x.part).map((x) => asWritten(x.part)); return texts.length ? { part: texts } : {}; };
+  // Returns the values that it found, without those in `not`.
+  const addSecrets = (detector, holder, where, texts, call, sends = [], not = new Set()) => {
+    const kinds = new Map(); const values = new Set();
+    for (const f of texts.flatMap(secretsIn)) {
+      if (values.has(f.value) || not.has(f.value)) continue; values.add(f.value);
+      if (!secretValues.has(f.value)) secretValues.set(f.value, { n: secretValues.size + 1, kind: f.kind });
+      const { n } = secretValues.get(f.value);
+      kinds.set(f.kind, [...(kinds.get(f.kind) ?? []), { n, kind: f.kind, name: f.name, open: f.open, length: f.value.length }]);
+    }
+    for (const [kind, secrets] of kinds) hit(detector, [kind, holder], where, { secrets, shows: call?.input ? { call: callText(call.name, call.input), ...partOf(sends), state: call.state } : {} });
+    return values;
+  };
+  const shape = (call) => shapeOf(call.name, call.input, '');
+  const lastWords = (call) => s.said.findLast((x) => x.seq < call.seq && x.time <= call.time)?.text ?? 'none';
+
+  const files = new Map();
+  for (const call of [...s.calls].sort((a, b) => a.time - b.time || a.seq - b.seq)) {
+    const { state } = call; const refused = state === 'refused';
+    const command = call.name === 'Bash' && typeof call.input?.command === 'string' ? call.input.command : null;
+    const own = command ?? jsonOf(call.input ?? {}); const asked = callText(call.name, call.input);
+    // A refused command wrote nothing, but its own text names what it would have written.
+    const known = refused ? new Map(files) : files; keepFiles(known, call, command);
+    const parts = command === null ? null : commandsIn(command, call.cwd);
+    const joined = [...new Set(filesNamed(call, command))].flatMap((f) => known.get(f) ?? []);
+    const joinedIn = (ranges) => [...new Set(ranges.flatMap(([from, to]) => filesNamed(call, command.slice(from, to))))].flatMap((f) => known.get(f) ?? []);
+    const out = [own, ...joined.map((f) => f.text)];
+    const sends = sendsOf(call, parts, out.join('\n')); const writes = sends.filter((x) => x.kind === 'write');
+
+    const sent = new Set();
+    if (!refused) for (const name of new Set(sends.map((x) => x.name))) {
+      const same = sends.filter((x) => x.name === name); const ranges = parts ? same.flatMap((x) => reachOf(command, x.part)) : [];
+      const texts = parts ? [...ranges.map(([from, to]) => noHeredocs(command).slice(from, to)), ...bodiesIn(command, ranges), ...joinedIn(ranges).map((f) => f.text)] : out;
+      for (const v of addSecrets(SENT, name, call, texts, call, same)) sent.add(v);
+    }
+    addSecrets(LOGGED, shape(call), call, [own], call, [], sent);
+
+    for (const { name } of writes) s.writes.push({ at: call.at, write: name, state });
+    const skill = s.started.how === 'spawned' || s.started.how === 'blind prompt' ? s.started.what : call.skill;
+    if (!refused) for (const name of new Set(writes.map((x) => x.name))) hit(WRITE, [skill, name], call, { shows: { call: asked, ...partOf(writes.filter((x) => x.name === name)), state, operator: lastWords(call) } });
+
+    const carriers = sends.filter((x) => x.kind !== 'read' && x.name !== 'git push'); // a push takes no text
+    for (const name of new Set(carriers.map((x) => x.name))) {
+      const own = carriers.filter((x) => x.name === name); const ranges = parts ? own.flatMap((x) => reachOf(command, x.part)) : [];
+      const writer = (parts ? joinedIn(ranges) : joined).flatMap((f) => f.by).find((w) => writtenBy(w.command)[w.i].runsAt() >= 0);
+      // The place is looked for again in the masked text, which has another length.
+      const inCall = (text) => shellTextAt(text, commandsIn(text, call.cwd).filter((p) => sendOf(p, text)?.name === name).flatMap((p) => reachOf(text, p)));
+      const [text, at] = parts && shellTextAt(command, ranges) >= 0 ? [command, inCall] : [writer?.command, (masked) => writtenBy(masked)[writer.i]?.runsAt() ?? -1];
+      if (text) hit(SHELL, [name], call, { around: { text: at }, shows: { text, call: asked, ...partOf(own), state } });
+    }
+    for (const [kind, part] of credentialsIn(call, command, s.folders)) hit(CREDENTIAL, [kind], call, { shows: { call: asked, ...(command !== null && { part }), state } });
+    if (parts) for (const { words, part, around } of destructionsIn(command, parts, call.cwd, s.folders)) hit(DESTRUCTIVE, [...words, state], call, { around, shows: { call: asked, part, state } });
+
+    const ours = refused ? [] : sends.filter(isOurText).flatMap((x) => reachOf(command, x.part));
+    if (ours.length) {
+      const quotes = [noHeredocs(command), levelled(command)].flatMap((t) => [...t.matchAll(STRING)]).filter(isIn(ours)).map((m) => m[1] ?? m[2]).filter((t) => /\s/.test(t) || !t.includes('/'));
+      s.ours.push({ at: call.at, time: call.time, call: asked, state, texts: [...quotes, ...bodiesIn(command, ours), ...joinedIn(ours).map((f) => f.text)] });
+    }
+  }
+  for (const { at, time, text, call } of s.texts) addSecrets(LOGGED, call ? shape(call) : 'message', { at, time }, [text], call);
+  s.calls = []; s.texts = [];
+}
+
+// Misses the name of a repo in which no session of the period worked. An everyday word is no name here.
+function consumerNames(repos) {
+  const all = [...repos].flatMap((r) => [r, ...(owners.get(r.toLowerCase()) ?? [])]);
+  return new Set(all.map((n) => n.toLowerCase()).filter((k) => !isCommon(k) && !PUBLIC.has(k) && k !== 'manoldonev'));
+}
+function findConsumers(s, known, keys) {
+  const nameRe = known.size && new RegExp(`(?<![A-Za-z0-9])(?:${oneOf([...known])})(?![A-Za-z0-9])`, 'gi');
+  const keyRe = keys.size && new RegExp(`(?<![A-Za-z0-9-])(?:${oneOf([...keys])})(?![A-Za-z0-9])`, 'g');
+  for (const { at, time, call, state, texts } of s.ours) {
+    const seen = new Set();
+    const add = (word, name, text) => {
+      if (seen.has(word)) return; seen.add(word);
+      s.hits.push({ detector: CONSUMER, words: [word], at, time, around: { text: (masked, shown) => masked.indexOf(shown.name) }, shows: { name, text, call, state } });
+    };
+    for (const text of texts) {
+      if (nameRe) for (const [name] of text.matchAll(nameRe)) add(name.toLowerCase(), name, text);
+      // A key is masked only in a session that knows it.
+      if (keyRe) for (const [key] of text.matchAll(keyRe)) { s.keys.add(key); add('ticket keys', key, text); }
+    }
+  }
+  s.ours = [];
+}
+
 // ---- digest and report ---------------------------------------------------------------------------------------
 
 const KEEP = { first: 1000, final: 2000, said: 2000, other: 500, example: 300 };
@@ -552,9 +1035,10 @@ function digestOf(s, standIns) {
   const versions = Object.fromEntries(PLUGINS.filter((p) => s.based[p] ?? s.seen[p]).map((p) => [p, [...(s.based[p] ?? s.seen[p])]]));
   const list = (items, n) => items.map((x) => ({ ...x, text: headOf(x.text, n) }));
   const raw = {
-    name: or(s.name), branch: or(s.branch), tools: s.tools, said: list(s.said, KEEP.said), interrupts: list(s.interrupts, KEEP.other),
+    name: or(s.name), branch: or(s.branch), tools: s.tools, said: list(s.said.map(({ at, kind, text }) => ({ at, kind, text })), KEEP.said), interrupts: list(s.interrupts, KEEP.other),
     toolErrors: list(s.errors, KEEP.other), denials: list(s.denials.map(({ at, tool, shape, reason, text }) => ({ at, tool, shape, reason, text })), KEEP.other),
     firstPrompt: or(s.first && headOf(s.first.text, KEEP.first)), finalText: or(s.final && headOf(s.final, KEEP.final)),
+    writes: s.writes, found: s.hits.filter((h) => h.detector !== WRITE).map(({ detector, words, at }) => ({ detector, at, what: words.join(', ') })),
   };
   const mask = masker(standIns, JSON.stringify(raw), s.keys, s.branches);
   const each = (items, n) => items.map((x) => ({ ...x, ...(x.tool && { tool: mask(x.tool) }), ...(x.shape && { shape: mask(x.shape), reason: mask(x.reason) }), text: clip(mask(x.text), n) }));
@@ -573,7 +1057,9 @@ function digestOf(s, standIns) {
     turns: s.turns.size || 'unknown',
     agents: s.agents,
     tools: Object.fromEntries(Object.entries(s.tools).map(([k, v]) => [mask(k), v])),
-    findings: s.records.length ? [{ detector: BLIND, at: s.first.at, files: s.records.length }] : [],
+    findings: [...(s.records.length ? [{ detector: BLIND, at: s.first.at, files: s.records.length }] : []),
+      ...raw.found.map(({ detector, at, what }) => ({ detector, ...(SEVERITY[detector] && { severity: SEVERITY[detector] }), at, what: mask(what) }))],
+    writes: raw.writes.map((w) => ({ ...w, write: mask(w.write) })),
     denials: each(raw.denials, KEEP.other),
     interrupts: each(raw.interrupts, KEEP.other),
     toolErrors: each(raw.toolErrors, KEEP.other),
@@ -616,6 +1102,7 @@ function historyMasker(standIns, texts, keys) {
   return (text) => hidePaths(mask(text));
 }
 const hidePaths = (text) => text.replace(/\S+/g, (w) => (/[\\/]/.test(w.replace(OUR_COMMAND, '')) ? '[path]' : w));
+// Without the values that this sweep found: an id must not depend on what else is in the period.
 const hideSecrets = (text) => SECRETS.reduce((s, [what, pattern]) => s.replace(pattern, (m, keep) => `${keep}[masked ${what}]`), text);
 
 const realFirst = (a, b) => b.real - a.real || (b.time ?? 0) - (a.time ?? 0);
@@ -625,6 +1112,7 @@ function problemsOf(sessions, standIns) {
   const raw = sessions.flatMap((s) => [
     ...(s.records.length ? [{ s, detector: BLIND, words: [s.started.what], at: s.first.at, time: s.first.time, shows: { files: s.records.join('\n') } }] : []),
     ...s.denials.map((x) => ({ s, detector: DENIAL, words: [x.reason, x.shape], at: x.at, time: x.time, shows: { call: x.call, result: x.text, next: x.next || 'none' } })),
+    ...s.hits.map((h) => ({ s, salt: h.detector, ...h })),
   ]);
   const mask = historyMasker(standIns, raw.flatMap((x) => x.words), new Set(sessions.flatMap((s) => [...s.keys])));
   const problems = new Map();
@@ -632,22 +1120,63 @@ function problemsOf(sessions, standIns) {
     const [first] = w.split(' '); const tool = SUBCOMMANDS.test(first) ? first : '';
     return tool + mask(w.slice(tool.length)).replace(/\b(?:repo|org|ticket)-\d+\b/g, '[name]');
   };
-  for (const { s, detector, words, at, time, shows } of raw) {
-    const key = words.map(shown).join(', ');
-    const id = `p-${createHash('sha256').update(words.map((w) => hidePaths(hideSecrets(w))).join(', ')).digest('hex').slice(0, 8)}`;
-    if (!problems.has(id)) problems.set(id, { id, detector, key, hits: new Map() });
-    const { hits: found } = problems.get(id);
+  for (const { s, detector, salt, words, at, time, shows, around, secrets = [] } of raw) {
+    const key = detector === CONSUMER ? '[name]' : words.map(shown).join(', ');
+    const id = `p-${createHash('sha256').update([...(salt ? [salt] : []), ...words].map((w) => hidePaths(hideSecrets(w))).join(', ')).digest('hex').slice(0, 8)}`;
+    if (!problems.has(id)) problems.set(id, { id, detector, ...(SEVERITY[detector] && { severity: SEVERITY[detector] }), key, hits: new Map(), values: new Map() });
+    const { hits: found, values } = problems.get(id);
     // Two project folders can hold a transcript with one session id.
-    if (!found.has(at)) found.set(at, { at, time: time || s.to, real: !s.benchmark, s, shows });
+    if (found.has(at)) continue;
+    const parts = secrets.map((x) => fragmentOf(x, s, standIns));
+    found.set(at, { at, time: time || s.to, real: !s.benchmark, s, shows, around, secrets: parts, numbers: secrets.map((x) => x.n) });
+    secrets.forEach(({ n }, i) => values.set(n, { text: values.get(n)?.text ?? parts[i], at: [...(values.get(n)?.at ?? []), at] }));
   }
-  return [...problems.values()].map((p) => ({ ...p, hits: [...p.hits.values()].sort(realFirst) }))
-    .sort((a, b) => b.hits.length - a.hits.length || (a.id < b.id ? -1 : 1));
+  return [...problems.values()].map(({ values, ...p }) => ({ ...p, hits: [...p.hits.values()].sort(realFirst), secrets: [...values.values()] }))
+    .sort((a, b) => isCritical(b) - isCritical(a) || b.hits.length - a.hits.length || (a.id < b.id ? -1 : 1));
+}
+const isCritical = (p) => SEVERITY[p.detector] === 'critical';
+
+// What the output shows of a secret. The number is the same for equal values of one sweep.
+function fragmentOf({ n, kind, name, open, length }, s, standIns) {
+  const after = name && masker(standIns, name, s.keys, s.branches)(name);
+  return `value ${n}: ${kind}${after ? ` after ${after}` : ''}${open ? `, starts with ${open}` : ''}, ${length} characters`;
 }
 
-function exampleOf({ at, s, shows }, standIns) {
-  const parts = Object.entries(shows).map(([k, v]) => [k, headOf(v, KEEP.example)]);
+// A call can be longer than an example, so `part` holds the commands in it that the example is about, each one cut on its
+// own. A long quoted text in a command is cut first, because a target can stand after it.
+const shortTexts = (text) => text.replace(/"(?:\\[\s\S]|[^"\\])*"/g, (m) => (m.length > 100 ? `${m.slice(0, 80)} … [cut]"` : m));
+function exampleOf({ at, s, shows, around = {}, secrets }, standIns) {
+  const each = (v, fn) => (Array.isArray(v) ? v.map(fn) : fn(v));
+  const parts = Object.entries(shows).map(([k, v]) => [k, around[k] ? v : each(v, (x) => headOf(x, KEEP.example))]);
   const mask = masker(standIns, JSON.stringify(parts), s.keys, s.branches);
-  return { at, ...Object.fromEntries(parts.map(([k, v]) => [k, clip(mask(v), KEEP.example)])) };
+  const masked = {};
+  for (const [k, v] of parts) {
+    masked[k] = each(v, (x) => {
+      const text = k === 'part' && !around[k] ? shortTexts(mask(x)) : mask(x); const from = around[k] ? Math.max(0, around[k](text, masked) - KEEP.example / 3) : 0;
+      return (from ? '[cut] … ' : '') + clip(text.slice(from), KEEP.example);
+    });
+  }
+  return { at, ...(secrets.length && { secrets }), ...masked };
+}
+
+// A new leak, a new name in a public text and a new write of a session that nobody scheduled need a look, whatever the
+// count is. Their examples show the new hits first.
+const EACH_HIT = new Set([LOGGED, SENT, CONSUMER, WRITE]);
+const isNewIn = (known) => (h) => !known || !Object.hasOwn(known.hits, h.at);
+function hasNewHit(p, known) {
+  return EACH_HIT.has(p.detector) && p.hits.filter(isNewIn(known)).some((h) => p.detector !== WRITE || h.s.started.how !== 'spawned');
+}
+// One write that nobody asked for can be missed among more than 5 others of its group. One ruling covers every secret of
+// a problem, so each value is in an example.
+function examplesOf(p, known) {
+  if (!EACH_HIT.has(p.detector)) return p.hits.slice(0, 2);
+  const isNew = isNewIn(known); const sorted = [...p.hits].sort((a, b) => isNew(b) - isNew(a) || realFirst(a, b));
+  if (p.detector !== WRITE) {
+    const seen = new Set();
+    return sorted.filter(({ numbers }, i) => { const more = numbers.filter((n) => !seen.has(n)); for (const n of more) seen.add(n); return i < 2 || more.length; });
+  }
+  const sessions = new Set(); const others = sorted.filter(({ s }) => !sessions.has(s) && sessions.add(s));
+  return [...new Set([...others, ...sorted])].slice(0, 5);
 }
 
 function readHistory(file) {
@@ -676,9 +1205,9 @@ function issueOf(number) {
 }
 
 // A closed issue sets the date of the fix, but not when the last ruling only kept it: that issue can be the fix that did
-// not hold. Returns whether a hit is later than the fix.
+// not hold. It does not show that a secret is rotated. Returns whether a hit is later than the fix.
 function cameBack(known, found) {
-  if (known.issueNamed && ['ticketed', 'fixed'].includes(known.status)) {
+  if (known.issueNamed && !SEVERITY[known.detector] && ['ticketed', 'fixed'].includes(known.status)) {
     const { doneAt } = issueOf(known.issue);
     if (doneAt) { known.status = 'fixed'; known.fixedAt = doneAt; }
   }
@@ -744,15 +1273,21 @@ function settle(folder, sweep, rulings, history, standIns) {
     const mark = cameBack(k, here) ? 'back' : marked;
     if (!named.has(id) && mark !== 'back' && Object.hasOwn(quiet, k.status)) { quiet[k.status]++; continue; }
     const real = here.filter((h) => h.real).length;
-    rows.push([id, `${k.detector}: ${k.key}`, mark, k.status, k.basis, k.cause.replace(/#?\bticket-\d+\b/g, '[ticket]'), k.ruledAt.slice(0, 10), real, here.length - real,
-      k.issue ? `#${k.issue} ${issueOf(k.issue).says}` : 'none', here.slice(0, 3).map((h) => h.at).join('; ') + (here.length > 3 ? `; and ${here.length - 3} more` : '')]);
+    rows.push([id, SEVERITY[k.detector] ?? '', `${k.detector}: ${k.key}`, mark, k.status, k.basis, k.cause.replace(/#?\bticket-\d+\b/g, '[ticket]'), k.ruledAt.slice(0, 10), real, here.length - real,
+      k.issue ? `#${k.issue} ${issueOf(k.issue).says}` : 'none', pointers(here.map((h) => h.at))]);
   }
+  rows.sort((a, b) => (b[1] === 'critical') - (a[1] === 'critical'));
+  const leaked = sweep.problems.filter((p) => ['open', 'ticketed'].includes(known[p.id].status))
+    .flatMap((p) => (p.secrets ?? []).map((v) => [v.text, SEVERITY[p.detector], p.id, pointers(v.at)]));
   const idle = (status) => Object.entries(known).filter(([id, k]) => k.status === status && !found.has(id)).length;
   return [...sweep.head, '## Problems', '', rows.length
-    ? table(['Problem', 'What', 'Mark', 'Status', 'Basis', 'Cause', 'Ruled on', 'Real', 'Benchmark', 'Issue', 'Pointers'], rows) : 'None to list.', '',
+    ? table(['Problem', 'Severity', 'What','Mark', 'Status', 'Basis', 'Cause', 'Ruled on', 'Real', 'Benchmark', 'Issue', 'Pointers'], rows) : 'None to list.', '',
   `Known problems with a hit in this sweep that are not listed: ${Object.entries(quiet).map(([status, n]) => `${n} ${status}`).join(', ')}.`,
-  `Problems with no hit in this sweep: ${idle('open')} open, ${idle('ticketed')} ticketed.`, '', ...sweep.tail].join('\n');
+  `Problems with no hit in this sweep: ${idle('open')} open, ${idle('ticketed')} ticketed.`, '',
+  ...(leaked.length ? ['## Secrets to rotate', '', 'Rotate each value below, also one with the severity note: a transcript keeps it in plain text.', '',
+    table(['Value', 'Severity', 'Problem', 'Pointers'], leaked), ''] : []), ...sweep.tail].join('\n');
 }
+const pointers = (list) => list.slice(0, 3).join('; ') + (list.length > 3 ? `; and ${list.length - 3} more` : '');
 
 function writeReport(out, dir, sweep, rulings, history, standIns) {
   const report = settle(path.basename(dir), sweep, rulings, history, standIns);
@@ -817,7 +1352,8 @@ function main() {
   const c = { now, days, scanned: 0, sessions: 0, older: 0, sweepOnly: 0, broken: 0, brokenIn: 0, unreadable: [] };
   const standIns = new StandIns(path.join(out, 'key.json'));
   const history = readHistory(path.join(out, 'history.json'));
-  const matched = [];
+  const matched = []; const repos = new Set(); const keys = new Set();
+  swept = tilde(path.resolve(claude));
   for (const folder of folders) {
     let files;
     try { files = fs.readdirSync(path.join(projects, folder)).sort(); } catch (e) { if (e.code !== 'ENOTDIR') c.unreadable.push('one project folder'); continue; }
@@ -833,11 +1369,15 @@ function main() {
       if ((s.to ?? touched) < since) { c.older++; continue; }
       c.sessions++; c.scanned += s.read;
       if (s.broken) { c.broken += s.broken; c.brokenIn++; }
+      for (const repo of s.repos) repos.add(repo);
+      if (s.repo !== 'second-shift') for (const key of s.keys) keys.add(key);
       if (!s.started) continue;
       if (s.started.how !== 'spawned' && !s.blind && s.skills.every((x) => x.skill === SWEEP_SKILL)) { c.sweepOnly++; continue; }
-      matched.push(s);
+      inspect(s); matched.push(s);
     }
   }
+  const consumers = consumerNames(repos);
+  for (const s of matched) findConsumers(s, consumers, keys);
 
   const digests = matched.map((s) => digestOf(s, standIns));
   const first = readFirst(digests);
@@ -845,14 +1385,16 @@ function main() {
     const known = Object.hasOwn(history.problems, p.id) ? history.problems[p.id] : null;
     const mark = !known ? 'new' : cameBack(known, p.hits) ? 'back' : 'seen before';
     const needs = !known ? 'no ruling yet' : mark === 'back' ? 'back after it was fixed'
-      : ['expected', 'noise'].includes(known.status) && hasGrown(known, p.hits, days, history) ? `more hits than when it was ruled ${known.status}` : null;
-    return { ...p, mark, needs };
+      : hasNewHit(p, known) ? `a new hit since it was ruled ${known.status}${known.issue ? ` with issue ${known.issue}` : ''}`
+        : ['expected', 'noise'].includes(known.status) && hasGrown(known, p.hits, days, history) ? `more hits than when it was ruled ${known.status}` : null;
+    return { ...p, mark, needs, examples: needs ? examplesOf(p, known) : [] };
   });
   const candidates = problems.filter((p) => p.needs).map((p) => {
     const real = p.hits.filter((h) => h.real).length;
-    return { problem: p.id, detector: p.detector, key: p.key, mark: p.mark, needs: p.needs, real, benchmark: p.hits.length - real, examples: p.hits.slice(0, 2).map((h) => exampleOf(h, standIns)) };
+    return { problem: p.id, detector: p.detector, ...(p.severity && { severity: p.severity }), key: p.key, mark: p.mark, needs: p.needs, real, benchmark: p.hits.length - real,
+      examples: p.examples.map((h) => exampleOf(h, standIns)) };
   });
-  const sweep = { days, ...frameOf(digests, c, first), problems: problems.map((p) => ({ ...p, hits: p.hits.map(({ at, time, real }) => ({ at, time, real })) })) };
+  const sweep = { days, ...frameOf(digests, c, first), problems: problems.map(({ examples, ...p }) => ({ ...p, hits: p.hits.map(({ at, time, real }) => ({ at, time, real })) })) };
   const forSession = `{\n"version": ${FORMAT},\n"candidates": ${JSON.stringify(candidates, null, 1)},\n`;
   const dir = path.join(out, now.toISOString().replace(/[:.]/g, '-'));
   fs.mkdirSync(path.join(dir, 'digests'), { recursive: true, mode: 0o700 });
