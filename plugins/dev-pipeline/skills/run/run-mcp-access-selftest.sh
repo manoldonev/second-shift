@@ -9,7 +9,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
 
 echo "[run-mcp-access-selftest] the launch check and each session's MCP access"
 
-JIRA_READS="getJiraIssue getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage"
+JIRA_READS="getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage"
 JIRA_OTHERS="searchJiraIssuesUsingJql editJiraIssue addCommentToJiraIssue createJiraIssue"
 FIGMA_READS="create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami"
 WRITES="addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext"
@@ -43,7 +43,7 @@ for s in $SESSIONS; do
   f="$FAKE_GH/$s.txt"
   # shellcheck disable=SC2086  # the lists are words
   hook_allows "$f" "$ANY" $JIRA_READS && hook_allows_none "$f" "$ANY" $JIRA_OTHERS \
-    && ok "(ma1) $s: the hook allows the four ticket reads under a new server name and none of that server's other tools" || bad "(ma1) $s: settings $(flag_of "$f" --settings)"
+    && ok "(ma1) $s: the hook allows the five ticket reads under a new server name and none of that server's other tools" || bad "(ma1) $s: settings $(flag_of "$f" --settings)"
   ! grep -qi 'atlassian' <<<"$(flag_of "$f" --allowedTools; flag_of "$f" --disallowedTools)" || bad "(ma1) $s names an Atlassian server"
   waits "$s" && flag_of "$f" --settings | jq -e '.enabledPlugins == {"tracker@acme":true}' >/dev/null || bad "(ma1) $s lacks the wait or the main checkout's plugins"
 done

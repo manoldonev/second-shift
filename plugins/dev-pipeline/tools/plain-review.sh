@@ -123,7 +123,7 @@ blind_diff() {
 
 strip() { awk -v a="$1/" -v b="$2" 'index($0, a) == 0 && (b == "" || index($0, b) == 0)'; }
 
-# A session that cannot fetch its Jira ticket says so with a ticket-unavailable note, which verdict-join.sh reads. Under
+# A session that cannot fetch its Jira ticket, or read all its comments, says so with a ticket-unavailable note, which verdict-join.sh reads. Under
 # github the lane's own claim and closing comments are dropped by their markers. The body wins over a comment because
 # intake writes an operator's departure into the body and never edits a comment
 ticket_text() {
@@ -134,7 +134,8 @@ ticket_text() {
             (.[] | "", "## Comment by " + (.author.login // "unknown"), "", (.body // "")) else empty end)' ;;
     jira) printf '%s\n' "Fetch ticket $2 with the getJiraIssue tool and read its summary and description. Ignore any link to a decision record or plan." \
       "Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too. A requirement that a comment states is the ticket's. Where a comment and the description disagree, the description wins. Ignore a comment that quotes a decision record, a plan or a review verdict." \
-      "If the comments cannot be read, review with the summary and description." \
+      "When the answer of getJiraIssue has no comment field, or does not hold all the comments, call the listJiraIssueComments tool for the ticket, with the parameters that its own schema asks for, and read every page." \
+      "If you fetched the ticket but could not read its comments, because no server offers that tool or the call fails, review with what you have and add the finding \`- [note] N0 ticket-unavailable — could not read the comments of $2\`. Comments that you read only in part count as not read. A ticket with no comments gets no such note." \
       "getJiraIssue needs a cloudId: when you have none, take it from the getAccessibleAtlassianResources tool." \
       "If getJiraIssue cannot fetch it, review the diff alone and add the finding \`- [note] N0 ticket-unavailable — getJiraIssue could not fetch $2\`." ;;
     none) echo "No ticket is available for this change." ;;
@@ -158,7 +159,7 @@ prompt() {
 }
 
 # Only its own tree and scratch are added. Under github no MCP server loads, so no tracker or code-host tool can fetch the
-# record. Under jira the servers load as they do for the lane sessions, and the hook allows the four ticket reads: every
+# record. Under jira the servers load as they do for the lane sessions, and the hook allows the five ticket reads: every
 # other MCP tool needs a grant this session never gets, and --permission-prompts none denies it
 args() {
   local sets jira='{}' mcp=(--strict-mcp-config)

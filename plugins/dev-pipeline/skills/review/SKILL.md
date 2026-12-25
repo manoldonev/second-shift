@@ -41,7 +41,15 @@ review.
    operator in one line that the PR is not a lane PR, and end the turn. Do nothing else.
    **Read the ticket yourself.** Under github, run `gh issue view <N> --json title,body,comments`.
    Under jira, use the `getJiraIssue` MCP tool, under whichever Atlassian namespace this session
-   exposes, with the `fields` summary, description and comment, so that it returns the comments too. If you cannot read the ticket, you cannot review the PR: post `verdict: needs-work`
+   exposes, with the `fields` summary, description and comment, so that it returns the comments too.
+   When its answer has no comment field, or does not hold all the comments, call the
+   `listJiraIssueComments` tool for the ticket, with the parameters that its own schema asks for, and
+   read every page. When no server offers that tool, or the call fails, review with what you have. When
+   you could not read all the comments of a ticket that you did read, write the line
+   `Not read: the ticket's comments (<why>).` in `## Notes`. It is not a finding and does not change
+   the verdict. Keep it although it changed no finding. A `ticket-unavailable` note of pass 1 or the
+   plain review is not a finding: leave it out of `## Findings`. It says what that session could not
+   read. If you cannot read the ticket, you cannot review the PR: post `verdict: needs-work`
    with line 3 `reason: ticket-unreadable`.
    The filter is not a read of the build's account. Read no other part of the body before step 8.
 2. Check out the PR head. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
@@ -71,7 +79,7 @@ review.
    bash <this skill's base directory>/../../tools/plain-review.sh ticket-text github > <file>`, and
    pass it as `--ticket <file>`. It holds the title, the body and the comments, less the lane's own
    comments. Under jira, pass `--jira-key <KEY>` instead: each
-   session may then read that issue with `getJiraIssue`, its remote links with
+   session may then read that issue with `getJiraIssue`, its comments with `listJiraIssueComments`, its remote links with
    `getJiraIssueRemoteIssueLinks` and a linked page with `getConfluencePage`, look up its cloudId with
    `getAccessibleAtlassianResources`, and call nothing else. Then run each of these two blocks with
    `run_in_background`, never in the foreground. Pass 1:

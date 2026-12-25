@@ -57,7 +57,7 @@ FAMILIES=""; [ "${1:-}" != --mcp ] || { FAMILIES="${2:-}"; shift; [ $# -eq 0 ] |
 IN="$(cat)"; jq -e 'type == "object"' >/dev/null 2>&1 <<<"$IN" || exit 0
 TOOL="$(jq -r '.tool_name // ""' <<<"$IN")"
 READS=""
-case ",$FAMILIES," in *,jira,*) READS="$READS getJiraIssue getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage " ;; esac
+case ",$FAMILIES," in *,jira,*) READS="$READS getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage " ;; esac
 case ",$FAMILIES," in *,figma,*) READS="$READS create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami " ;; esac
 case "$TOOL" in mcp__*__*) case "$READS" in *" ${TOOL##*__} "*) decide allow ;; esac ;; esac
 [ -n "${1:-}" ] || exit 0
