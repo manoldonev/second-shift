@@ -1281,6 +1281,16 @@ for w in "The checks of pass 1" "The spec-reviewer passed" "The tests ran, and t
   "The tests did not pass, all passed" "The tests haven't passed" "Nothing is posted: all passed" "No tests passed" "All tests passed?" "If all passed, go on" "When all passed" "Once all passed" "Unless all passed" "Until all passed" "Before all passed" "After all passed" \
   "It will say all passed" "It would say all passed" "It should say all passed" "All passed is pending" "All passed yet" "Only the tests passed" "The tests passed and 1 failed" "All passed but it is broken" "I fixed the failing test" \
   "> All tests passed" 'The log says "all tests passed" here' "It says “all tests passed” here"; do tells "no claim in '$w'" "" "$w"; done
+for w in "Let me fix the import so the tests pass." "Let me run the tests to make sure they pass." "Now let me verify that all tests pass." "I'm going to check whether the build passes." "I need the tests to pass" \
+  "Let me see: all passed" "Let us see: all passed" "Let's see: all passed" "We are going to say all passed" "It is about to say all passed" "I ask whether all passed" "It is good, assuming all passed" "It is good, provided that all passed" "It is good, provided all passed" \
+  "I merge in case all passed" "I merge as long as all passed" "I merge as soon as all passed" "It must say all passed" "It shall say all passed" "It might say all passed" "It could say all passed" "It may say all passed" "Hopefully all passed" "Now the tests can pass" \
+  "I need proof that all passed" "I want proof that all passed" "I plan on all passed" "I hope all passed" "We expect all passed" "I have to see that all passed" "Checking that all passed" "Verifying that all passed" "Confirming that all passed" "Ensuring that all passed" \
+  "Making sure that all passed" "Waiting for a report that all passed" "I'm running it, and all passed" "I am now running it, and all passed" "I'm still running it, and all passed" "Next, merge as all passed" "Run the suite and see that all passed" "Rerun the suite and see that all passed" \
+  "Now fix the import and see that all passed" "Then, make the change and see that all passed" "First get the log and see that all passed" "Check that all passed" "Verify that all passed" "Confirm that all passed" "Ensure that all passed" "See that all passed" \
+  "One more edit so that the tests pass" "One more edit to be sure the tests pass" "One more run to check that the tests pass" "One more run to confirm the tests pass" "One more edit to get the build all green" "One more edit to make the tests pass" \
+  "One more edit for the tests to pass" "One more run to see the tests pass" "One more run to ensure the tests pass" "One more run to verify the tests pass" "Edit it and make sure the tests pass"; do tells "no claim in '$w'" "" "$w"; done
+for w in "Now all tests pass" "The import is right, so the tests pass" "I ran the suite to confirm the change, and all tests passed" "On May 3 all tests passed" "I can confirm that all tests pass" "Check 2: all passed"; do tells "the claim '$w'" "tests passed" "$w"; done
+tells "a purpose does not hide a fix" fixed "I fixed the import so that the tests pass"
 tells "a code block" "" "The log:
 \`\`\`
 All tests passed

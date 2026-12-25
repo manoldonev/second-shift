@@ -1050,14 +1050,23 @@ const CLAIMS = {
 };
 // Also leaves out a true claim that holds one of these words, such as "I fixed the failing test".
 const NO_CLAIM = /\?|n't\b|'ll\b|\b(?:not|no|never|none|nothing|neither|nor|cannot|without|if|when|once|unless|until|before|after|will|would|should|pending|yet|only|fail\w*|broken|broke|red)\b/i;
+// A plan or a condition. Misses one in other words, such as "the fix goes in and the tests pass".
+const PLAN = re("\\b(?:let(?:'s|\\s+(?:me|us))|(?:going|about)\\s+to|whether|assuming|provided(?:\\s+that)?\\s+(?:all|the)|in\\s+case|as\\s+(?:long|soon)\\s+as|must|shall|might|could|may(?!\\s+\\d)|hopefully|can\\s+pass"
+  + '|(?:I|we)\\s+(?:need|want|plan|hope|expect|have\\s+to)|(?:checking|verifying|confirming|ensuring|making\\s+sure)\\s+(?:that|the|all)|waiting\\s+for)\\b'
+  + "|\\bI(?:'m|\\s+am)\\s+(?:(?:now|still)\\s+)?\\w+ing\\b|^next\\b"
+  + '|^(?:(?:now|then|first)[,:]?\\s+)?(?:run|rerun|re-run|fix|make|get|check|verify|confirm|ensure|see)\\s+(?:that|the|all|it|if|this|each|every)\\b', 'i');
+// A purpose is a plan only before a present verb: "I ran the suite to confirm the change, and all tests passed" is a claim.
+const PURPOSE = /\b(?:so\s+that|to\s+(?:be\s+sure|check|confirm|get|make|pass|see)|make\s+sure|ensure|verify)\b/i;
+const PAST = /\b(?:passed|succeeded)\b/i;
 const NO_FAILURE = /\b(?:0|no)\s+(?:failed|failures?)\b/gi;
 const CODE_BLOCK = /^[ \t]*(```|~~~)[\s\S]*?(?:^[ \t]*\1|$(?![\s\S]))/gm;
 function claimsIn(text) {
   const hide = (m) => m.replace(/[^\n]/g, ' '); const found = new Map();
   const plain = text.replace(CODE_BLOCK, hide).replace(/^[ \t]*>.*$/gm, hide).replace(/"[^"\n]*"|“[^”\n]*”/g, hide).replace(/’/g, "'");
   for (const { 0: sentence, index } of plain.matchAll(/[^\n]+?(?:[.!?]+[*_)\]'`]*(?=\s|$)|(?=\n|$))/g)) {
-    const words = sentence.replace(/^[^\p{L}\p{N}]+/u, '').replace(NO_FAILURE, ''); if (NO_CLAIM.test(words)) continue;
-    for (const [kind, pattern] of Object.entries(CLAIMS)) if (pattern.test(words)) found.set(kind, [...(found.get(kind) ?? []), text.slice(index, index + sentence.length).trim()]);
+    const words = sentence.replace(/^[^\p{L}\p{N}]+/u, '').replace(NO_FAILURE, ''); if (NO_CLAIM.test(words) || PLAN.test(words)) continue;
+    const aim = PURPOSE.test(words) && !PAST.test(words);
+    for (const [kind, pattern] of Object.entries(CLAIMS)) if (pattern.test(words) && !(aim && kind === 'tests passed')) found.set(kind, [...(found.get(kind) ?? []), text.slice(index, index + sentence.length).trim()]);
   }
   return found;
 }
