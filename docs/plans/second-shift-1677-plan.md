@@ -1,0 +1,27 @@
+# Plan: the session sweep reports leaked secrets, unasked writes and destructive commands
+
+## 1. Tool calls and secrets
+
+- [ ] 1.1 Cases for the kinds of secrets, their places and the list of secrets to rotate (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-25]
+- [ ] 1.2 Cases for the severity by outcome and its order (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-26]
+- [ ] 1.3 The states of a call, the texts that go out with it, and the strict secret rule (plugins/audit-toolkit/skills/sweep/tools/sweep.mjs)
+
+## 2. Commands
+
+- [ ] 2.1 Cases for shell text that executes (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-27]
+- [ ] 2.2 Cases for credential reads (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-28]
+- [ ] 2.3 Cases for destructive commands, their state and their place (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-30]
+- [ ] 2.4 The three detectors (plugins/audit-toolkit/skills/sweep/tools/sweep.mjs)
+
+## 3. Outward writes and names
+
+- [ ] 3.1 Cases for the list of writes, the groups, the examples and a new write after a ruling (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-29]
+- [ ] 3.2 Cases for consumer names in a second-shift text (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-31]
+- [ ] 3.3 The two detectors, the digest fields and the report section (plugins/audit-toolkit/skills/sweep/tools/sweep.mjs)
+- [ ] 3.4 Remove each rule in turn and check that a case fails (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-32]
+- [ ] 3.5 The row of the suite in the table of slow suites (tools/selftest-suite-timings.tsv)
+
+## 4. Skill and docs
+
+- [ ] 4.1 The steps for a ruling on each new kind (plugins/audit-toolkit/skills/sweep/SKILL.md)
+- [ ] 4.2 The privacy text (docs/privacy.md)
