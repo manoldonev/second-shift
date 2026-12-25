@@ -711,6 +711,16 @@ for a in "$OLD" "$C/none"; do report "$a"; is "a folder that is not the newest s
 CLAUDE_CONFIG_DIR="$C" node "$SWEEP" report > "$T/out" 2> "$T/err"; is "report with no folder is a usage error" "$? $(grep -c usage "$T/err")" "2 1"
 rm "$R/candidates.json"; report; is "a sweep folder with no candidates is exit 1" "$RC" 1
 
+# A name, a key or a secret stands at the start of a line, after a tab or after a control character in the input of a tool.
+dir inputs; sess i-1; line "$(jq -n --arg b "feat/$K-cart" '{type: "user", isMeta: true, gitBranch: $b, message: {role: "user", content: "x"}}')"
+slash dev-pipeline:run
+INPUT="$(jq -n --arg k "$K" '{content: "Notes, a\\nb\nacme-shop uses it\r\n\($k) is next\n\tacme-shop\n\u001bacme-shop\npass=hunt3r"}')"
+call w1 Write "$INPUT"; result w1 "no" true "$HOOK_NO"; call w2 Edit "$INPUT"
+sweep; REPO="$(standin acme-shop)"
+INPUT="$(printf '{"content":"Notes, a\\\\nb\n%s uses it\r\n%s is next\n\t%s\n\033%s\npass=[masked secret]' "$REPO" "$(standin "$K")" "$REPO" "$REPO")"
+is "the input of a refused tool is masked at the start of each line" "$(cand '.candidates[0].examples[0].call')" "Write: $INPUT"
+is "the input of the next call is masked in the same way" "$(cand '.candidates[0].examples[0].next')" "Edit: $INPUT"
+
 # --- the history -------------------------------------------------------------------------------------------------------
 dir memory; sess m-1; slash dev-pipeline:run; denied a1 "git push"; denied a2 "git push"; denied a3 "npm test"
 sweep; PUSH="$(id_of 'hook:PermissionRequest, git push')"; NPM="$(id_of 'hook:PermissionRequest, npm test')"

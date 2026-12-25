@@ -367,7 +367,10 @@ function shapeOf(tool, input, reason) {
   });
   return (reason.startsWith('rule:') && shapes.find((s) => OFTEN_DENIED.test(s))) || shapes[0] || 'other';
 }
-const callText = (tool, input) => `${tool}: ${typeof input?.command === 'string' ? input.command : JSON.stringify(input ?? {})}`;
+// In JSON a line break is `\n`, and that letter would hide the start of the next word from the masking. So each control
+// character is written as itself.
+const jsonOf = (input) => JSON.stringify(input).replace(/\\(?:u[\da-f]{4}|[\s\S])/g, (m) => (/["\\]$/.test(m) ? m : JSON.parse(`"${m}"`)));
+const callText = (tool, input) => `${tool}: ${typeof input?.command === 'string' ? input.command : jsonOf(input ?? {})}`;
 
 // A refused call is the operator's own no, or a denial by a rule, a hook or auto mode. The `source` values are those of
 // the tool_decision event (code.claude.com/docs/en/monitoring-usage): user_* is a person, config and hook are not.
@@ -773,7 +776,7 @@ function frameOf(digests, c, first) {
     `- Sessions with no known plugin version: ${digests.filter((d) => d.pluginVersions === 'unknown').length}.`,
     `- Blind reviews checked for a decision record: ${digests.filter((d) => ['plain', 'pass1'].includes(d.started.what)).length}.`, '',
     'Not covered: other Claude directories on this machine, and deleted transcripts. A name or a ticket key that is only in free text is not masked.',
-    'A secret that no name announces and that has no known shape is not masked. A name inside a longer word, such as a repo name with a number attached, is not masked either.', '');
+    'A secret that no name announces and that has no known shape is not masked. A name inside a longer word, such as a repo name with a number attached, is not masked either. The same holds for a name right after `\\n` in a text that was printed as JSON.', '');
   if (!digests.length) return { head: out, tail: [] };
 
   out.push('A pointer is a session id, the agent id for a subagent, and a line. The digest of a session is `digests/<session id>.json`, beside this report.', '',
