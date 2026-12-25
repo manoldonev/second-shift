@@ -447,7 +447,7 @@ review.
    The format matches the lane's own verdicts, but no scheduler reads this comment. A finished run
    has exited, and a re-launch of the ticket builds before it reviews. The comment is for the human
    who decides the merge. Never edit it.
-   Whoever edits a posted verdict in place later re-checks it with `bash <this skill's base directory>/../../tools/post-review-status.sh --recheck <comment id> <pr> <sha> <record at the head> <record at FIRST> <the comment's URL>`, which posts the status the edited comment implies, or `error` when it breaks a rule.
+   Whoever edits a posted verdict in place later re-checks it with `bash <this skill's base directory>/../../tools/post-review-status.sh --recheck <comment id> <pr> <sha> <record at the head> <record at FIRST> <the comment's URL>`, which posts the status the edited comment implies, or `error` when it breaks a rule. `<record at the head>` is the record file in the checkout, not a copy: the script reads the plan beside that file.
 
    Then collapse the earlier verdicts and build replies of the PR as outdated:
    `bash <this skill's base directory>/../../tools/minimize-verdicts.sh <pr> <comment id>`
@@ -461,7 +461,8 @@ review.
    moved during your review. Post no status, and say so in a plain PR comment. Otherwise, post the
    same verdict as a commit status on that sha. Never use a raw `gh api` call:
    `bash <this skill's base directory>/../../tools/post-review-status.sh <pr> <sha> <body file> <record at the head> <record at FIRST> <your comment's URL>`
-   ([the script](../../tools/post-review-status.sh)). The script runs the checker again on the
+   ([the script](../../tools/post-review-status.sh)). `<record at the head>` is the record file in
+   the checkout, not a copy: the script reads the plan beside that file. The script runs the checker again on the
    body you posted. Under `second-shift/review` it posts `success` for approve and `failure` for
    needs-work. An approve with red plan coverage posts nothing. A consumer that requires
    `second-shift/review` in branch protection cannot merge a PR without this status.

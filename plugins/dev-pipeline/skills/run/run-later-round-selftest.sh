@@ -38,6 +38,12 @@ unset FAKE_PLAIN_PLAN
 [ "$CASE_ON" -eq 0 ] || { [ "$(cat "$FAKE_GH/calls")" -eq 2 ] && [ "$(cat "$FAKE_GH/pass1-calls")" -eq 2 ] && [ "$(reviewed 2)" = "$s1" ] \
   && ok "(lr2) the resumed round 1 reviews the head the earlier launch's verdict reviewed" \
   || bad "(lr2) resume: calls=$(cat "$FAKE_GH/calls") pass1=$(cat "$FAKE_GH/pass1-calls" 2>/dev/null) reviewed=$(reviewed 2) s1=$s1"; }
+[ "$CASE_ON" -eq 0 ] || { P="$(cat "$FAKE_GH/prompt-1.txt")"; F="$(sed -n '/^## Review findings$/,$p' <<<"$P")"
+  grep -qF -- '- [blocker] B1 src/a.ts:3 — mixed blocker' <<<"$F" && grep -qF -- '- [note] N1 src/a.ts:9 — mixed note' <<<"$F" && ! grep -q '^lane vs blind: ' <<<"$F" \
+    && grep -qF "It reviewed the head $s1." <<<"$F" && ! grep -qF 'moved past that head' <<<"$F" \
+    && ok "(lr2) the resumed launch's first build gets the stored findings without the join's lines, and the head they reviewed" || bad "(lr2) findings: $(head -n 20 <<<"$F" | tr '\n' '|')"
+  grep -qF 'fix each finding, [blocker] or [note], or rebut it' <<<"$P" && grep -qF 'build: reply' <<<"$P" && ! grep -qF 'no-progress' <<<"$P" && grep -qF 'round 1 of ' <<<"$OUT" && ! grep -qF 'round 2 of ' <<<"$OUT" \
+    && ok "(lr2) that build gets the review-reply instructions, no promise of a no-progress stop, and the round is still 1" || bad "(lr2) reply text: $(grep -c 'build: reply' <<<"$P") no-progress: $(grep -c 'no-progress' <<<"$P") $(grep 'round [0-9]* of' <<<"$OUT" | tr '\n' '|')"; }
 # the earlier launch read round 1's lane verdict: the resumed launch's first review is a later review from the head that
 # verdict reviewed, nothing changed since, and the join drops plain's blocker on an unchanged line
 [ "$CASE_ON" -eq 0 ] || { set1="$(find "$(SD)" -name 'changed-lines-*' | head -n 1)"; [ "$(SD)" != "$sd1" ] && [ -f "$set1" ] && [ ! -s "$set1" ] \
@@ -87,6 +93,11 @@ rm -f "$FAKE_GH/pr-url-fail"
   && ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && [ -z "$(find "$(SD)" -name 'changed-lines-*' | head -n 1)" ] \
   && ok "(lr7) with no PR URL the first review is a full review, and the log says the URL could not be read" \
   || bad "(lr7) no URL: review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') sets=$(find "$(SD)" -name 'changed-lines-*' | tr '\n' ' ')"; }
+no_findings() { # no_findings <reason>: the first build's prompt has no findings, and the log names the reason
+  local line; line="$(grep 'build: no findings of an earlier review for the first build — ' <<<"$OUT")"
+  [ -s "$(SD)/build-1.1.prompt" ] && ! grep -q '^## Review findings$' "$(SD)/build-1.1.prompt" && [[ "$line" == *"$1"* ]]
+}
+no_findings 'the PR URL could not be read' && ok "(lr7) with no PR URL the first build gets no findings, and the log names the reason" || bad "(lr7) no URL: $(grep 'build: ' <<<"$OUT" | tr '\n' '|')"
 if [ "$CASE_ON" -eq 1 ]; then
   nv="$(jq 'map(select(.body | startswith("verdict: "))) | length' "$FAKE_GH/comments.json")"
   for f in "$d/main/.claude/pipeline-state/run-42"/*/verdict.tsv; do : > "$f"; done
@@ -98,6 +109,10 @@ run_case "$d" --resume; expect approved "(lr7) the resume after the verdict.tsv 
   && ! grep -q '^## A later review$' "$FAKE_GH/prompt-2.txt" && [ -z "$(find "$(SD)" -name 'changed-lines-*' | head -n 1)" ] \
   && ok "(lr7) the PR's lane verdicts alone seed no baseline: a full review, and the log names each emptied verdict.tsv" \
   || bad "(lr7) emptied: review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') verdicts before=$nv"; }
+no_findings ': its verdict.tsv is empty' && ok "(lr7) with every stored verdict emptied the first build gets no findings, and the log names the reason" || bad "(lr7) emptied: $(grep 'build: ' <<<"$OUT" | tr '\n' '|')"
+[ "$CASE_ON" -eq 0 ] || rm -f "$d/main/.claude/pipeline-state/run-42"/*/verdict.tsv
+printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; run_case "$d" --resume --handoff; expect build-handoff "(lr7) a handoff on an open PR with no stored verdict"
+no_findings 'no earlier launch on this machine stored a verdict' && ok "(lr7) with no stored verdict the log says so" || bad "(lr7) none stored: $(grep 'build: ' <<<"$OUT" | tr '\n' '|')"
 
 # (lr4) round 2's build posts a comment shaped like a lane verdict that names its own head. The review still diffs from
 # the head round 1's bound verdict reviewed, so the set is not empty

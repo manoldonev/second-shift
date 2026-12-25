@@ -14,7 +14,9 @@
 # A PermissionRequest hook fires only on a call the allowlist would deny, so it can never block a granted command; the
 # allowlist stays the only grant. It denies with one reason, the first that applies:
 #   1. withheld   — a file-tool path (file_path, path), or an absolute-path word of a Bash command, that resolves (`..`
-#                   and symlinks) outside the worktree and the scratch dir; /dev/null and /dev/std* are no path
+#                   and symlinks) outside the worktree and the scratch dir; /dev/null and /dev/std* are no path. When the
+#                   only such words of a Bash command are in the session's own tool-results folder, which the input's
+#                   transcript_path gives, the reason names the Grep and Read tools instead
 #   2. compound   — a Bash command holding $( ), backticks, |, ;, &&, || or a newline, or led by cd
 #   3. lookup     — a Bash grep, find, ls, wc, head, cat or tail: the Grep, Glob or Read tool does that
 #   4. not granted — anything else: skip it and name it in the PR body
@@ -71,6 +73,9 @@ SCR=""; [ -n "${2:-}" ] && { SCR="$(resolve "$2")" || exit 0; }
 LANE=(); for f in "${@:3}"; do case "$f" in /*) lf="$(resolve "$f")" || exit 0; LANE+=("$lf") ;; esac; done
 CWD="$(jq -r '.cwd // ""' <<<"$IN")"; case "$CWD" in /*) ;; *) CWD="$1" ;; esac
 
+OWN="$(jq -r '.transcript_path // ""' <<<"$IN")"   # where Claude Code saves this session's long tool results
+case "$OWN" in /*.jsonl) OWN="$(resolve "${OWN%.jsonl}/tool-results")" || OWN="" ;; *) OWN="" ;; esac
+
 inside() { # inside <resolved-path>: under the worktree or the scratch dir
   case "$1" in "$WT"|"$WT"/*) return 0 ;; esac
   [ -n "$SCR" ] && case "$1" in "$SCR"|"$SCR"/*) return 0 ;; esac
@@ -102,11 +107,15 @@ fi
 CMD="$(jq -r '.tool_input.command // ""' <<<"$IN")"
 # 1. every absolute-path word, its quotes dropped and split at the shell's operators, redirects and an option's `=`
 read -r -a words <<<"$(tr "'\"\`;|&()<>=\n" '            ' <<<"$CMD")"
+saved=""
 for w in ${words[@]+"${words[@]}"}; do
   case "$w" in /dev/null|/dev/stdin|/dev/stdout|/dev/stderr) continue ;; /*) ;; *) continue ;; esac
   r="$(resolve "$w")" || withheld "$w" "an unresolvable path"
-  inside "$r" || withheld "$w" "$r"
+  inside "$r" && continue
+  [ -n "$OWN" ] && case "$r" in "$OWN"|"$OWN"/*) saved="$w"; continue ;; esac
+  withheld "$w" "$r"
 done
+[ -z "$saved" ] || decide deny "$saved is this session's own saved tool output, and this Bash command is not granted on it: use the Grep tool to search it, or the Read tool to read it or a part of it."
 # 2. a quoted string is no operator: substitution is looked for outside single quotes, the rest outside any quotes
 unsq="$(sed "s/'[^']*'//g" <<<"$CMD")"; unq="$(sed 's/"[^"]*"//g' <<<"$unsq")"
 read -r -a cw <<<"$CMD"; first=""

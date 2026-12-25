@@ -56,12 +56,19 @@ p() { cat "$FAKE_GH/prompt-$1.txt" 2>/dev/null; }
 ci_log_path() { sed -n 's/^The full logs are in \(.*\.log\), each one under.*/\1/p' <<<"$1"; }
 
 # (ci4) a relaunch on an open PR: the first build prompt carries every failing check, with a log where one can be had
-fixture ci4; printf 'build-pr\nreview-needs-work\nbuild-push-ci-green\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+# although the base moved into the branch's file between the launches: the rebase pushes a head that has no CI result yet
+FIXTURE_FILES=work.txt FIXTURE_BODY=$'a\nb\nc\nd\ne' fixture ci4; printf 'build-pr\nreview-needs-work-move-base\nbuild-push-ci-green\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 run_case "$d" --max-rounds 1; expect rounds-spent "(ci4) the first launch leaves an open PR"
 ! grep -q '## Failing CI checks' <<<"$(p 1)" && ok "(ci4) with no PR open, nothing is read" || bad "(ci4) prompt-1 carries a CI section"
 mac_red; check optional-lint TIMED_OUT fail 'https://github.com/o/r/actions/runs/9/job/556'; check CodeQL FAILURE fail 'https://github.com/o/r/runs/557'
+old="$(git -C "$d/origin.git" rev-parse second-shift/42 2>/dev/null)"
+mkdir -p "$d/hooks"; printf '#!/usr/bin/env bash\nrm -f "%s"\n' "$FAKE_GH/ci-checks" > "$d/hooks/post-receive"; chmod +x "$d/hooks/post-receive"; git -C "$d/origin.git" config core.hooksPath "$d/hooks"
 run_case "$d" --resume; expect approved "(ci4) the relaunch goes on"
 P="$(p 3)"
+grep -q 'staleness: .*rebased cleanly onto' <<<"$OUT" && grep -qF "These checks ran on the older head $old." <<<"$P" \
+  && ok "(ci4) the prompt names the older head that the failing checks ran on" || bad "(ci4) older head $old: $(grep 'staleness' <<<"$OUT") $(grep 'older head' <<<"$P")"
+grep -qF "It reviewed the head $old. The branch has moved past that head." <<<"$P" && grep -qF -- '- [blocker] B1 fake finding' <<<"$P" \
+  && ok "(ci4) the findings name the reviewed head and say that the branch moved" || bad "(ci4) findings: $(grep -A3 '^## Review findings' <<<"$P")"
 grep -qxF -- "- $MAC — $MAC_URL" <<<"$P" && grep -qxF -- '- optional-lint — https://github.com/o/r/actions/runs/9/job/556' <<<"$P" && grep -qxF -- '- CodeQL — https://github.com/o/r/runs/557' <<<"$P" \
   && ok "(ci4) the first build gets each failing check with its link" || bad "(ci4) prompt-3 CI section: $(grep -A8 '## Failing CI checks' <<<"$P")"
 grep -qF 'log line 400.' <<<"$P" && ! grep -qF 'log line 200.' <<<"$P" && ok "(ci4) the prompt carries the end of the log only" || bad "(ci4) the log excerpt is wrong"
@@ -77,6 +84,9 @@ mac_red; rm -f "$FAKE_GH/pr-body.md"; run_case "$d" --resume --handoff; expect b
 P="$(cat "$(SD)/build-1.1.prompt" 2>/dev/null)"; L="$(ci_log_path "$P")"
 grep -qxF -- "- $MAC — $MAC_URL" <<<"$P" && [ "$L" -ef "$(SD)/ci-1.1.log" ] && grep -qF 'log line 1.' "$L" \
   && ok "(ci5) the prompt names the check and a log that outlives the scheduler" || bad "(ci5) log: '$L' in $(SD)"
+! grep -qF 'These checks ran on the older head' <<<"$P" && ok "(ci5) with no rebase the prompt names no older head" || bad "(ci5) $(grep 'older head' <<<"$P")"
+grep -qF -- '- [blocker] B1 fake finding' <<<"$P" && grep -qF 'build: reply' <<<"$(sed '/^## Failing CI checks$/,$d' <<<"$P")" && grep -qF "It reviewed the head $(git -C "$d/origin.git" rev-parse second-shift/42 2>/dev/null)." <<<"$P" \
+  && ok "(ci5) the hand-off gets the last review's findings, the reply instructions and the reviewed head" || bad "(ci5) findings: $(grep -A3 '^## Review findings' <<<"$P")"
 [ ! -e "$FAKE_GH/pr-body.md" ] && ok "(ci5) the early PR lookup writes no run block" || bad "(ci5) the PR body was rewritten"
 
 # (ci6) an early PR lookup that fails reads no CI and starts the build
@@ -175,6 +185,8 @@ run_case "$d" --resume --max-rounds 1; expect rounds-spent "(ci17) an approve on
 run_case "$d" --resume; expect approved "(ci17) a relaunch that approves the same head"
 [ "$(reruns)" = '9 ' ] && [ "$(calls)" = 8 ] && grep -qxF -- "- $MAC — $MAC_URL" <<<"$(p 7)" \
   && ok "(ci17) the relaunch restarts nothing and the next build gets the check" || bad "(ci17) calls=$(calls) reruns: $(reruns)"
+[ -n "$(p 5)" ] && ! grep -q '^## Review findings$' <<<"$(p 5)" && grep -qxF -- "- $MAC — $MAC_URL" <<<"$(p 5)" \
+  && ok "(ci17) after an approve the relaunch's first build gets the check and no findings, although an older launch read a needs-work" || bad "(ci17) prompt-5: $(grep -A3 -E '^## (Review findings|Failing CI)' <<<"$(p 5)")"
 
 # (ci18) an approve on a head with no failing check waits for nothing, in the same run as one that does
 fixture ci18; mac_red

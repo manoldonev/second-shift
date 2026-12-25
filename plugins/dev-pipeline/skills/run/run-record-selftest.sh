@@ -324,12 +324,17 @@ grep -q 'receipt: v6, lints clean' <<<"$OUT" && grep -q 'terminal: checks-red-sp
   && [ "$(cat "$FAKE_GH/calls")" = 1 ] && ! grep -q '^ok: ' "$(SD)/checks-1.1.log" 2>/dev/null \
   && ok "(hl1) the head lint names the row, spends the attempt, and no check or review ran" || bad "(hl1) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
 # (hl2) the next build reads the violation and adds the bullet: the head lints clean and the run goes on to its review
-fixture_v6 hl2; printf 'build-pr-add-row\nbuild-push-add-bullet\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+fixture_v6 hl2; printf 'build-pr-add-edit-row\nbuild-push-add-bullet\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 expect approved "(hl2) a head-lint red, then a build that writes the bullet"
 grep -q 'record lint red — the findings are the log; another BUILD attempt of round 1' <<<"$OUT" \
   && grep -qE "$HL_OWES" <<<"$(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt")" \
   && grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
   && ok "(hl2) the next build is handed the lint's violation, and its head lints clean" || bad "(hl2) $(grep -E 'record lint' <<<"$OUT" | tr '\n' '|') prompt-2: $(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt" | tr '\n' '|' | cut -c1-400)"
+SINCE='## Changes to the record since its first commit'; P="$(cat "$FAKE_GH/prompt-2.txt" 2>/dev/null)"; S="$(sed -n "/^$SINCE\$/,\$p" <<<"$P")"
+ROW="$(grep '^| D-' "$d/main/.claude/pipeline-state/42-ledger.md")"; NEW='| c. Operator: "make it c" |'; NEW="${ROW/| b |/$NEW}"
+[ "$ROW" != "$NEW" ] && grep -qxF -- "$ROW" <<<"${P%%"$SINCE"*}" && grep -qxF -- "-$ROW" <<<"$S" && grep -qxF -- "+$NEW" <<<"$S" \
+  && [ -s "$FAKE_GH/prompt-1.txt" ] && ! grep -qxF "$SINCE" "$FAKE_GH/prompt-1.txt" \
+  && ok "(hl2) the next build gets the first commit's record, then the old and the new text of the changed row; the first build has no such section" || bad "(hl2) record changes: $(head -n 12 <<<"$S" | tr '\n' '|' | cut -c1-600)"
 # (hl5) the next build lowers the record's Receipt: line below v6 instead: the head is red on the version the record carries
 # at the first commit, so the bullet check stays on
 fixture_v6 hl5; printf 'build-pr-add-row\nbuild-push-lower-receipt\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"
@@ -577,8 +582,8 @@ sg_edit() { # the lane branch gains, after its record commit, a commit that edit
 }
 sg_push() { git -C "$d/main" push -q origin second-shift/42 2>/dev/null; git -C "$d/main" checkout -q main; git -C "$d/main" branch -q -D second-shift/42; }
 sg_first() { git -C "$d/origin.git" log --format=%H --diff-filter=A second-shift/42 -- "$SG_REC" | tail -n 1; }
-sg_read() { # sg_read <case> <first as pushed>: the run's baseline and the record the build is handed are the pushed record commit's
-  grep -q "record baseline: $2" <<<"$OUT" && grep -qF "$SG_ROW" "$FAKE_GH/prompt-1.txt" && ! grep -qF "$SG_EDITED" "$FAKE_GH/prompt-1.txt" \
+sg_read() { # sg_read <case> <first as pushed>: the run's baseline and the record the build is handed are the pushed record commit's; the edit is only an added line of the changes since
+  grep -q "record baseline: $2" <<<"$OUT" && grep -q "^$SG_ROW" "$FAKE_GH/prompt-1.txt" && ! grep -q "^$SG_EDITED" "$FAKE_GH/prompt-1.txt" && grep -qF -- "+$SG_EDITED" "$FAKE_GH/prompt-1.txt" \
     && ok "($1) the run reads the record commit as pushed" || bad "($1) want $2, got $(grep 'record baseline' <<<"$OUT"); the row handed to the build: $(grep -F "${SG_ROW% b |}" "$FAKE_GH/prompt-1.txt" 2>/dev/null | tr '\n' '|')"
 }
 fixture sg1; commit_record; sg_edit; sg_push; sg1_first="$(sg_first)"

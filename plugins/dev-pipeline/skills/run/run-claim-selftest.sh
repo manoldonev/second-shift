@@ -241,6 +241,11 @@ bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); wt=$(g
   && ok "(zh) the build has the Grep and Glob tools and no Bash grep, ls, wc or head" || bad "(zh) build allowlist: $bal"
 granted 'gh pr edit 7 --body-file /x/b.md' && ! granted 'gh pr edit 7 --body x' && ! granted 'gh pr edit 7 --add-label x' \
   && ok "(zh) gh pr edit --body-file is granted, gh pr edit otherwise is not" || bad "(zh) gh pr edit: $bal"
+ral="$(flag_of "$FAKE_GH/args-2.txt" --allowedTools)"
+[ -n "$scr" ] && granted "bash $scr/p.sh" && ! granted "node $scr/a.js" && ! granted "node --check $scr/a.js" && grep -qF "bash $scr/<name>.sh" "$FAKE_GH/prompt-1.txt" \
+  && ok "(zh) the build may run a bash script of its scratch dir and no node there, and its prompt gives that form" || bad "(zh) scratch '$scr': $bal"
+[ -n "$ral" ] && ! granted "bash $scr/p.sh" "$ral" && ! grep -qw 'probes' "$FAKE_GH/prompt-2.txt" \
+  && ok "(zh) the review may not run a scratch script, and its prompt names no place for probes" || bad "(zh) review allowlist: $ral · $(grep -w probes "$FAKE_GH/prompt-2.txt" | cut -c1-300)"
 grep -q "Run the checks listed below and the tests your change touches, never a verification list from the repo's CLAUDE.md or docs" "$FAKE_GH/prompt-1.txt" \
   && ok "(zh) the build prompt runs the listed checks and the touched tests, never a CLAUDE.md or docs list" || bad "(zh) checks sentence missing from the build prompt"
 fetch=$(grep -o "Fetch it with exactly '[^']*'" "$FAKE_GH/prompt-1.txt" | sed "s/^Fetch it with exactly '//; s/'\$//")

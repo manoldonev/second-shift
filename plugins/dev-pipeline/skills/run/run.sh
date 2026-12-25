@@ -1637,7 +1637,8 @@ shared_texts_readable() { # every block the two prompts take from a skill; 1 wit
   done
   shared_text "$SKILL_DIR/../build/SKILL.md" build-reply >/dev/null
 }
-build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-check-file-or-empty>; the CI section comes from CI_RED and CI_LOG
+build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-check-file-or-empty>; the CI section comes from CI_RED, CI_LOG and MOVED_FROM, the record's changes from RECORD_DIFF
+  local refused="When such a check is still refused, do not rewrite or split it"
   echo "Implement ticket $ISSUE of this repository. Fetch the ticket text yourself from the tracker (${TRACKER})."
   # the fetch is named, so the build's first command is never composed
   if [ "$TRACKER" = github ]; then echo "Fetch it with exactly 'gh issue view $ISSUE --json title,body,comments', as written."
@@ -1645,12 +1646,15 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   echo "Do not merge. Do not delete, skip or weaken a test to make a check pass. If a test is wrong, say so in the PR."
   if [ -n "$SCRATCH" ]; then
     echo "Your scratch directory is $SCRATCH. It is already added to this session. Put all logs, probes, and PR or comment bodies in it. Never put them in the worktree or in /tmp. Put scratch files there; the scheduler removes it at the end of the run. A probe that you never committed is not a test that the PR deletes."
+    echo "Run a probe as a script in that directory, in this form: bash $SCRATCH/<name>.sh. No other interpreter is granted there. Such a script can call one, for example node."
     echo "Run every check in the foreground: no nohup, no trailing &."
   else echo "Delete every probe or scratch file you created before you end your turn. A probe that you never committed is not a test that the PR deletes."; fi
   if [ "$HANDOFF" -eq 1 ]; then
     echo "Run each shell command in the worktree: start each Bash call with 'cd $WT && ', then the command. The working directory resets between calls, and a call without the cd runs in the main checkout. Use no other chain, no shell variables and no \$( ) substitution. Run each check below exactly as written, after that cd."
+    echo "The rule against another chain does not cover a check of the list below or a one-file test command that this prompt gives. When it holds cd, && or a pipe, run it as written after that cd, in one call. $refused. Skip it, name it in the PR body and leave it to the scheduler."
   else
     echo "Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables. Do not chain commands with ; or &&. Do not use \$( ) substitution. Run each check below exactly as written."
+    echo "The rule against cd, chains and pipes does not cover a check of the list below or a one-file test command that this prompt gives. When it holds cd, && or a pipe, run it as written, in one call. After a check that holds cd, run 'cd $WT' alone, because the directory stays changed for your next call. $refused, also when the refusal asks for one command at a time. Skip it, name it in the PR body and leave it to the scheduler."
   fi
   echo "Read an issue or PR comment with gh issue view or gh pr view --json comments, never gh api."
   echo "A denied command is not a reason to end your turn: skip a command outside the allowlist and name it in the PR body as skipped. Pushing $BRANCH and opening the draft PR are never skipped."
@@ -1665,7 +1669,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "The ticket line of the PR body is 'Closes [$ISSUE](<browse URL>)', also when you edit the body later. The browse URL is '<site>/browse/$ISSUE'. Take the site from what a Jira tool returned in this session: the ticket's own web address, or the site URL that getAccessibleAtlassianResources lists for the ticket's cloudId. You can also take it from a link to this ticket in the ticket text. An api.atlassian.com address is not a site. When you have no site address, write the line as inline code, with the backticks: \`Closes [$ISSUE]\`. Never guess a host. A missing address is no reason to stop, and it is not a skipped command."
     echo "Write every Jira key in the PR body or in a PR comment as a link or as inline code, this ticket's own key outside the ticket line included: GitHub can link a bare key such as GH-12 to an unrelated issue or PR of this repo."
   fi
-  if [ "$1" -eq 1 ]; then
+  if [ "$1" -eq 1 ] && [ -z "$2" ]; then
     echo "When the checks you ran are green, commit and push branch $BRANCH to origin. If no PR is open for this branch, open a DRAFT PR against $BASE_NAME with 'gh pr create --draft --base $BASE_NAME'. Leave it a draft: the operator marks it ready for review."
     echo "Write the PR body for the human who reviews it. Use short sentences and the active voice. Put one fact in each sentence. Use the same word for the same thing. Do not use idioms, metaphors or abstract words. Put what the reviewer must know first. State each fact once: a later section cites the row id and does not repeat the fact. Keep the body under 500 words, not counting the Checks table. A limit never removes a record row, a deferred decision, a skipped command or a test you think is wrong. If they do not fit, shorten the wording and cut the changes first. Write the body in this order:"
     echo "1. Line 1, exactly: '$BUILT_BY'."
@@ -1678,7 +1682,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "8. A line 'Decision record:' with a link to $RECORD_REL that opens on GitHub, then the line 'Record baseline: $FIRST'."
     echo "9. A blank line, the line '<!-- pipeline-cost-block -->', the line '<!-- /pipeline-cost-block -->', a blank line, and the line '</details>' that closes the fold. Write nothing between the two marker lines. The scheduler writes its run report there$([ "$HANDOFF" -eq 1 ] || echo ", with the table of the record rows decided for you or changed since $FIRST,") and its outcome into the fold's summary."
   else
-    echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A finding that offers 'accept the gap, or add <unit>', in its Fix line or in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the line 'Accept the gap, or add <unit>: <the finding>' to the PR body's '## Before you merge' section. The next review accepts that reply as a rebuttal. When such a gap is the only open finding, push nothing: the run then stops no-progress, and the requester chooses. A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. Then commit and push $BRANCH. When you edit the PR body, keep every other line of it, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'."
+    echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A finding that offers 'accept the gap, or add <unit>', in its Fix line or in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the line 'Accept the gap, or add <unit>: <the finding>' to the PR body's '## Before you merge' section. The next review accepts that reply as a rebuttal. When such a gap is the only open finding, push nothing: $([ -n "$BOUND_SHA" ] && echo "the run then stops no-progress, and the requester chooses" || echo "the next review reads this head again, with your reply"). A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. Then commit and push $BRANCH. When you edit the PR body, keep every other line of it, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'."
     shared_text "$SKILL_DIR/../build/SKILL.md" build-reply
   fi
   echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution, set the provenance to user-delegated and set the Kind cell to intent. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated and Kind intent, five cells like the other rows. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, write or replace its bullet. A delegated or build-time choice takes the smallest mechanism that delivers the outcome for the callers that exist. A unit of mechanism is one from this closed list: a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control. A row you add or edit, in any round, whose resolution adds such a unit gives each option its consequence in its bullet. One option is \"No new mechanism\", and it names the existing thing at path:line. The bullet ends with 'the build chose (x) because <reason>' on a user-delegated row, and with 'the operator chose (x) because <reason>' on a row whose steer picked an option. The row's own 'Added in build:' or 'Changed in build:' sentence names the unit. Such a row does not stop the run. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
@@ -1702,6 +1706,12 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     fi
   fi
   echo; record_at_first
+  if [ -n "$RECORD_DIFF" ]; then
+    echo; echo "## Changes to the record since its first commit"
+    echo "The record above is the one of commit $FIRST. The record on the branch changed since then. The git diff below shows how: a line that starts with '-' is the old text, and a line that starts with '+' is the text at the head. For your work, a changed or added row at the head binds in place of the row above, whoever changed it. A deleted row no longer binds. A review finding about a changed row is still a finding."
+    echo "Two limits. The scheduler still grades the PR against the '## Checks' and '## Test intent' sections of commit $FIRST, plus an acceptance criterion that the head adds with a recorded departure. Only a user-answered row settles the question of a pause-and-ask region."
+    echo; printf '%s\n' "$RECORD_DIFF"
+  fi
   if record_has_test_intent; then # the plan is a coverage map the scheduler checks, never a tick list
     echo; echo "For each acceptance criterion (AC), the record's '## Test intent' section names the observable behavior that its test must prove. For an exempt AC, it names the exemption and its reason."
     echo "Look first for a present test that covers the behavior, and extend it. One test can prove several ACs. Write a new test only when no present test fits. Write no test that checks only the words of a message. That a message appears, when it appears and the value in it are behavior. The rest of its text is wording."
@@ -1756,11 +1766,18 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   fi
   echo "Before you push, run the checks below that cover what you changed and make them green; running the whole list is not required. The scheduler runs every command below at the pushed head before a review starts. A lane with changed-file globs runs only when a changed file matches its globs. Of these commands, a red one comes back to you as findings and spends a checks-red attempt."; checks_list all | sed 's/^/- /'
   [ -n "$SETUP_RED" ] && { echo; echo "## Setup lanes red before this build"; echo "The scheduler ran the setup lanes in $WT before this build and one failed, so dependencies may be missing. A check that cannot start is skipped: name it in the PR body. The scheduler runs the setup lanes again before its checks at the pushed head. The end of the setup log:"; tail -n 80 "$SETUP_RED"; }
-  [ -n "$2" ] && { echo; echo "## Review findings"; cat "$2"; }
+  if [ -n "$2" ]; then
+    echo; echo "## Review findings"
+    if [ -z "$BOUND_SHA" ]; then # an earlier launch's verdict: a later round of this launch builds on the head its own review read
+      echo "This review is from an earlier launch. It reviewed the head $EARLIER_SHA.$([ "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" = "$EARLIER_SHA" ] || echo " The branch has moved past that head. Later commits may have fixed a finding, so check each finding against the code.")"; echo
+    fi
+    cat "$2"
+  fi
   [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. $([ -n "$files" ] && echo "Reproduce a red test file that a one-file command above covers with that command. Reproduce every other red check with its own command. Then fix the cause." || echo "Reproduce it with its command, then fix the cause.") If the check itself is wrong, say so in the PR."; cat "$3"; }
   if [ -n "$CI_RED" ]; then
     echo; echo "## Failing CI checks"
     echo "These checks fail in CI on the PR's head, although the same command can pass on this machine. Find the cause of each one and fix it:"; ci_red_list
+    [ -z "$MOVED_FROM" ] || echo "These checks ran on the older head $MOVED_FROM. The scheduler has since put the newer $BASE_NAME under the branch. Check that each failure still applies before you change code for it."
     if [ -n "$CI_LOG" ]; then echo "The full logs are in $CI_LOG, each one under its 'RED (CI): <check>' line. A check with no such line has no log here. Search that file when the end of a log, below, does not show the failure."
     else echo "No log could be downloaded. Work from the check's name and the repo's CI configuration."; fi
     echo "A check can fail for a cause outside this repo's code, such as a runner that never started. Change no code for such a check, and give the reason in a PR comment whose first line is exactly 'build: reply'. When nothing else is left to fix, push nothing: once a review of this launch has read the head, the run then stops no-progress and names the check."
@@ -1780,8 +1797,9 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   echo "If you cannot read the ticket, you cannot review the PR: post 'verdict: needs-work' with line 3 'reason: ticket-unreadable'."
   echo "Read .claude/second-shift/review-context.md at the head when it exists. It is the repo's context for this review."
   shared_text "$rules" review-claim-expiry
-  echo "Your scratch directory is $SCRATCH (already added to this session). It is the only place for logs, probes, and your verdict and comment drafts. Never use the worktree or /tmp for them. Put scratch files there; the scheduler removes it at the end of the run."
+  echo "Your scratch directory is $SCRATCH (already added to this session). It is the only place for logs and your verdict and comment drafts. Never use the worktree or /tmp for them. Put scratch files there; the scheduler removes it at the end of the run."
   echo "Do not run the repo's test suites or checks: the scheduler ran them at this head before spawning you, and CI runs them on the PR. Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables, no ; or && chains, no | pipes, no \$( ) substitution, no nohup or trailing &. Write files only with the Write tool, never through a shell (no python, heredoc or > redirect)."
+  echo "Search and read files with the Grep, Glob and Read tools, not with a Bash command such as grep. git grep is allowed. Put a git pathspec or format that holds (, ) or | in single quotes, for example ':(exclude)docs/plans'."
   echo "Read an issue or PR comment with gh issue view or gh pr view --json comments, never gh api."
   local compare="Compare each screen with its frame."
   browser_armed && compare="Then load design-toolkit:frame-compare with the Skill tool, and follow its sections \"Facts a caller gives\" and \"When a review loads this skill\" to compare each screen with its frame."
@@ -1922,6 +1940,7 @@ build_allowlist() { # derived from what the record and config name
   # bash $WT/*: a build runs the scripts it writes in its worktree, which the checks already execute.
   # Grep and Glob are its lookups, never a Bash grep, ls, wc or head; a later round may edit the PR body
   local allow="Read,Grep,Glob,Edit,Write,Agent,Bash(git *),Bash(gh pr create*),Bash(gh pr list*),Bash(gh pr view*),Bash(gh pr comment*),Bash(gh pr edit * --body-file *),Bash(gh issue view*),Bash(bash $WT/*)" c
+  [ -z "$SCRATCH" ] || allow="$allow,Bash(bash $SCRATCH/*)"   # an empty value would grant bash on every absolute path
   while IFS= read -r c; do [ -n "$c" ] && allow="$allow$(cmd_grants "$c" xargs)"; done <<EOF
 $(checks_list all)
 EOF
@@ -2007,15 +2026,15 @@ blind_collect() { # blind_collect <plain|pass1> <attempt> <pid>: waits for the s
   blind_status "$1" "$2" ok
 }
 earlier_verdict() { # earlier_verdict: 0 with EARLIER_SHA, the head the verdict the newest earlier launch read on this PR reviewed,
-  # and EARLIER_RUN, that launch's run id; 1 with EARLIER_WHY. The body is read as that launch stored it, never fetched again:
+  # EARLIER_RUN, that launch's run id, and EARLIER_BODY; 1 with EARLIER_WHY, and EARLIER_SEEN 0 when no launch stored one. The body is read as that launch stored it, never fetched again:
   # a minimize moves a comment's updated_at, not what the scheduler read
-  local dirs i dir run tsv url body sha l3 seen=0 why=""
-  EARLIER_SHA=""; EARLIER_RUN=""; EARLIER_WHY=""
+  local dirs i dir run tsv url body sha l3 why=""
+  EARLIER_SHA=""; EARLIER_RUN=""; EARLIER_WHY=""; EARLIER_BODY=""; EARLIER_SEEN=0
   dirs=("$LOG_DIR/run-$ISSUE"/*/)
   for ((i = ${#dirs[@]} - 1; i >= 0; i--)); do
     dir="${dirs[$i]%/}"; run="${dir##*/}"; tsv="$dir/verdict.tsv"
     [ "$run" != "$RUN_ID" ] && [ -f "$tsv" ] || continue
-    seen=1; [ -n "$PR_URL" ] || continue
+    EARLIER_SEEN=1; [ -n "$PR_URL" ] || continue
     [ -s "$tsv" ] || { why="$why; $run: its verdict.tsv is empty"; continue; }
     url="$(head -n 1 "$tsv" | cut -f3)"
     [[ "$url" == "$PR_URL#"* ]] || { why="$why; $run: its verdict is at ${url:-no URL}, not on $PR_URL"; continue; }
@@ -2025,12 +2044,29 @@ earlier_verdict() { # earlier_verdict: 0 with EARLIER_SHA, the head the verdict 
     sha="$(sed -n '2s/^reviewed: //p' <<<"$body")"; l3="$(sed -n 3p <<<"$body")"
     [[ "$l3" != "reason: "* ]] || { why="$why; $run: its verdict did not finish ($l3)"; continue; }
     git -C "$WT" cat-file -e "$sha^{commit}" 2>/dev/null || { why="$why; $run: its verdict reviewed $sha, which the worktree does not hold"; continue; }
-    EARLIER_SHA="$sha"; EARLIER_RUN="$run"; return 0
+    EARLIER_SHA="$sha"; EARLIER_RUN="$run"; EARLIER_BODY="$body"; return 0
   done
-  if [ "$seen" -eq 0 ]; then EARLIER_WHY="this launch has bound no verdict yet"
+  if [ "$EARLIER_SEEN" -eq 0 ]; then EARLIER_WHY="this launch has bound no verdict yet"
   elif [ -z "$PR_URL" ]; then EARLIER_WHY="no earlier launch read a usable verdict on PR #$PR: the PR URL could not be read"
   else EARLIER_WHY="no earlier launch read a usable verdict on PR #$PR: ${why#; }"; fi
   return 1
+}
+earlier_findings() { # earlier_findings: before a launch's first build, FINDINGS from the last verdict an earlier launch read on the open PR, when it is needs-work.
+  # PR and PR_URL are local, and earlier_verdict reads them here: a stop before the build ends must write no run block
+  local PR PR_URL="" n none="build: no findings of an earlier review for the first build"
+  PR="$(open_prs)" || { say "$none — the open PRs on $BRANCH could not be listed"; return 0; }
+  n="$(printf '%s\n' "$PR" | grep -c .)"
+  [ "$n" -ne 0 ] || return 0
+  [ "$n" -eq 1 ] || { say "$none — $n open PRs on $BRANCH"; return 0; }
+  PR_URL="$("$GH" pr view "$PR" --json url --jq .url 2>/dev/null)" || PR_URL=""
+  if ! earlier_verdict; then
+    [ "$EARLIER_SEEN" -eq 1 ] || EARLIER_WHY="no earlier launch on this machine stored a verdict"
+    say "$none — $EARLIER_WHY"; return 0
+  fi
+  [[ "$EARLIER_BODY" == "verdict: needs-work"* ]] || { say "$none — the verdict launch $EARLIER_RUN read approves $EARLIER_SHA"; return 0; }
+  awk '/^lane vs blind: / { exit } { print }' <<<"$EARLIER_BODY" > "$STATE/earlier-findings.md" || { say "$none — $STATE/earlier-findings.md could not be written"; return 0; }
+  FINDINGS="$STATE/earlier-findings.md"
+  say "build: the first build gets the findings of the verdict launch $EARLIER_RUN read, which reviewed $EARLIER_SHA"
 }
 first_verdict() { # first_verdict: 0 with FIRST_SHA, the head the PR's first lane verdict reviewed, and FIRST_FROM, the launch and
   # body it was read from; 1 when no launch on this machine, this one included, saved a usable one. verdict.tsv keeps a launch's
@@ -2243,7 +2279,7 @@ rebase_onto_base() { # rebase_onto_base <base sha> <why>: a rebase git completes
   fi
   say "staleness: $why — rebased cleanly onto $onto and pushed; record baseline $FIRST -> $new_first"
   baseline_follows "$FIRST" "$new_first"
-  FIRST="$new_first"; BASE_START="$onto"
+  FIRST="$new_first"; BASE_START="$onto"; MOVED_FROM="$old"
 }
 base_took_record() { # base_took_record <base sha>: this branch's PR was merged, so the base has its record commit, or a squash of a record it committed
   local blob
@@ -2265,7 +2301,7 @@ merge_base_in() { # merge_base_in <base sha> <why> <old head>: a rebase would dr
     terminal env-push "merged $1 into $BRANCH but could not push it (origin/$BRANCH may have moved since $3); $WT is back at $3"
   fi
   say "staleness: $2 — the base already has this branch's record, so $1 is merged into the branch and pushed; record baseline still $FIRST"
-  BASE_START="$1"
+  BASE_START="$1"; MOVED_FROM="$3"
 }
 baseline_follows() { # baseline_follows <old> <new>: the open PR's 'Record baseline:' line naming <old> is rewritten to <new>; no PR yet, nothing to follow
   local pr="$PR" repo body f="$STATE/pr-body-rebased.md" rc
@@ -3111,6 +3147,7 @@ spawn() { # spawn <role> <model> <id> <allowlist> <max-turns> <prompt-file> -> r
   add_cost "$STATE/$1-$3.json"; return $rc
 }
 FINDINGS=""; RED_LOG=""; NEED_BUILD=1; NEED_CHECKS=1; INPUT=""
+RECORD_DIFF=""; MOVED_FROM=""   # MOVED_FROM: the head before premise_holds rebased the branch or merged the base in, in this pass
 if [ "$REVIEW_ONLY" -eq 1 ]; then # PR is set here and no earlier: until the checks start, a stop leaves the PR body as it is
   NEED_BUILD=0; PR="$ONLY_PR"; RUN_NOTES="${RUN_NOTES}review only: this run only reviews the PR, and it started no build."$'\n'
   PR_URL="$(jq -r '.url // ""' <<<"$PR_INFO")"
@@ -3126,14 +3163,19 @@ while :; do
   review_tries=0; VERDICT=""; REJECTED=""
   while :; do
     if [ "$NEED_BUILD" -eq 1 ]; then # ---- BUILD, until its work is collected on one draft PR ----
+      ATTEMPT=$((ATTEMPT+1)); A="$ROUND.$ATTEMPT"; MOVED_FROM=""
+      ci_before_build "$A"   # before premise_holds, whose push gives the PR a head that CI has not run on
       premise_holds
       worktree_ready
       watch_once   # guarded: a later attempt or round makes the worktree ready again, and the launch is watched once
-      ATTEMPT=$((ATTEMPT+1)); A="$ROUND.$ATTEMPT"
       record_at_first >/dev/null || terminal env-worktree "cannot read the record at $FIRST:$RECORD_REL — a build must not be handed an empty record as binding"
       pause_regions >/dev/null || terminal env-worktree "cannot read the Open Regions of the record at $FIRST:$RECORD_REL — a region that cannot be read must not reach the build as no pause-and-ask region"
+      RECORD_DIFF=""
+      if git -C "$WT" cat-file -e "HEAD:$RECORD_REL" 2>/dev/null; then
+        RECORD_DIFF="$(git -C "$WT" diff --no-ext-diff --no-color -U0 "$FIRST" HEAD -- "$RECORD_REL" 2>/dev/null)" || terminal env-worktree "cannot diff the record $RECORD_REL from $FIRST to the head — a build must not be handed an old row as binding"
+      fi
       setup_before_build "$A"
-      ci_before_build "$A"
+      [ "$ATTEMPT" -gt 1 ] || earlier_findings
       build_prompt "$ROUND" "$FINDINGS" "$RED_LOG" > "$STATE/build-$A.prompt"; SETUP_RED=""
       [ -z "$SHARED_MISS" ] || terminal env-shared-text "$SHARED_MISS"
       if [ "$HANDOFF" -eq 1 ]; then # the calling session builds; nothing after this is the scheduler's
