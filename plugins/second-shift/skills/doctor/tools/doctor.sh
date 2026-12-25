@@ -216,23 +216,6 @@ if [[ "$SETTINGS_OK" -eq 1 ]]; then
   SET_AUTO="$(jq -r --arg m "$MKT" '.extraKnownMarketplaces[$m].autoUpdate == true' "$SETTINGS" 2>/dev/null)"
 fi
 
-# --- 1.5 plugins the marketplace no longer ships -----------------------------------
-# Every other check skips these names, so this WARN is the only line about one of them.
-RETIRED_PLUGINS="audit-toolkit"
-is_retired() { [[ " $RETIRED_PLUGINS " == *" $1 "* ]]; }
-for p in $RETIRED_PLUGINS; do
-  steps=""
-  while IFS= read -r s; do
-    [[ -z "$s" ]] || steps+="; claude plugin uninstall $p@$MKT --scope $s"
-  done < <(jq -r --arg id "$p@$MKT" --arg root "$ROOT" \
-    '[.[] | select(.id == $id and (.projectPath // $root) == $root) | .scope // empty] | unique[]' <<< "$PLUGLIST" 2>/dev/null)
-  if jq -e --arg p "$p" '.plugins | has($p)' "$LOCK" >/dev/null 2>&1; then steps+="; delete the \"$p\" line from $LOCK"; fi
-  for f in "$SETTINGS" "$LOCAL_SETTINGS" "$USER_SETTINGS"; do
-    if [[ -f "$f" ]] && jq -e --arg k "$p@$MKT" '.enabledPlugins | has($k)' "$f" >/dev/null 2>&1; then steps+="; delete \"$p@$MKT\" from enabledPlugins in $f"; fi
-  done
-  [[ -z "$steps" ]] || warn "$p is retired: this marketplace no longer ships it. Fix: ${steps#; } (docs/migrations/v2-to-v3.md)"
-done
-
 # --- 2. settings ref ↔ lockfile ref lockstep (skip when settings missing:
 #        one root cause, one FAIL — the exit code is a count of distinct problems) ---
 if [[ "$SETTINGS_OK" -eq 1 ]]; then
@@ -249,12 +232,12 @@ FROZEN_REF=0
 # Wider than §4's FOLLOW: a repo on stable that never turned auto-update on still means to follow it.
 # Without auto-update, a repo on main updates by hand, and a repo with no ref already FAILs above.
 MOVING_REPO=0
-if [[ "$SETTINGS_OK" -eq 1 ]] && { [[ "$FROZEN_REF" -eq 1 ]] || { [[ "$SET_AUTO" != "true" ]] && jq -e --arg retired "$RETIRED_PLUGINS" '[.plugins | del(.[$retired | split(" ")[]]) | .[] | select(. != "latest")] | length > 0' "$LOCK" >/dev/null 2>&1; }; }; then
+if [[ "$SETTINGS_OK" -eq 1 ]] && { [[ "$FROZEN_REF" -eq 1 ]] || { [[ "$SET_AUTO" != "true" ]] && jq -e '[.plugins[] | select(. != "latest")] | length > 0' "$LOCK" >/dev/null 2>&1; }; }; then
   warn "this repo is pinned to ${LOCK_REF:-a release}: teammates stay on it until someone opens an upgrade PR, and with user-scope installs it holds per machine, not per repo. Recommended: follow stable with auto-update — re-run /second-shift:onboard and choose it"
 elif [[ "$SETTINGS_OK" -eq 1 ]] && [[ "$SET_AUTO" == "true" || ( -n "$SET_REF" && "$SET_REF" != "main" ) ]]; then
   MOVING_REPO=1
 fi
-LISTED="$([[ "$SETTINGS_OK" -eq 1 ]] && jq -r --arg m "@$MKT" --arg retired "$RETIRED_PLUGINS" '(.enabledPlugins // {}) | del(.[($retired | split(" ")[]) + $m]) | to_entries[] | select(.value == true and (.key | endswith($m))) | .key' "$SETTINGS" 2>/dev/null | paste -sd, - | sed 's/,/, /g')"
+LISTED="$([[ "$SETTINGS_OK" -eq 1 ]] && jq -r --arg m "@$MKT" '(.enabledPlugins // {}) | to_entries[] | select(.value == true and (.key | endswith($m))) | .key' "$SETTINGS" 2>/dev/null | paste -sd, - | sed 's/,/, /g')"
 if [[ -n "$LISTED" ]]; then
   warn "the committed $SETTINGS enables $LISTED, which steers installs to project scope. second-shift installs at user scope — re-run /second-shift:onboard, which removes those entries"
 fi
@@ -298,7 +281,6 @@ reinstall_fix() { # $1 plugin, $2 record scope
 }
 LATEST_ROWS=""
 for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
-  is_retired "$p" && continue
   want="$(jq -r --arg p "$p" '.plugins[$p]' "$LOCK")"
   entry="$(jq -c --arg id "$p@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD" <<< "$PLUGLIST")"
   enabled_in_settings=false
@@ -359,7 +341,7 @@ done
 # of FAILs, and a FAIL here would take every repo on a user-scope machine non-zero for a
 # condition whose own remediation edits a committed file.
 while IFS=$'\t' read -r kind sp spv suv; do
-  [[ "$kind" == "shadowed" ]] && ! is_retired "$sp" || continue
+  [[ "$kind" == "shadowed" ]] || continue
   warn "$sp: the project-scope record ($spv) is redundant — a user-scope record ($suv) already serves this plugin, and only the CURRENT repo is ever realigned, so the project one rots behind it. Fix: claude plugin uninstall $sp@$MKT --scope project — that also deletes \"$sp@$MKT\" from the committed .claude/settings.json enabledPlugins; commit that deletion, since second-shift installs at user scope"
 done <<< "$SHADOW_ROWS"
 # While second-shift@second-shift is not served, the not-installed FAIL above carries this uninstall.
@@ -498,7 +480,6 @@ fi
 
 # --- 5. shadow scan: repo-local names colliding with plugin-shipped names ------
 for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
-  is_retired "$p" && continue
   entry_path="$(jq -r --arg id "$p@$MKT" --arg root "$ROOT" \
     "$RESOLVE_RECORD | .installPath // empty" <<< "$PLUGLIST")"
   [[ -z "$entry_path" || ! -d "$entry_path" ]] && continue
@@ -527,7 +508,6 @@ for f in "$SETTINGS" "$LOCAL_SETTINGS" "$USER_SETTINGS"; do
   [[ -f "$f" ]] || continue
   opted="$(jq -r --arg m "@$MKT" '(.enabledPlugins // {}) | to_entries[] | select(.value==false and (.key | endswith($m))) | .key' "$f" 2>/dev/null)"
   for k in $opted; do
-    is_retired "${k%@*}" && continue
     case "${k%@*}" in
       review-toolkit) needed_by="dev-pipeline and intake-toolkit"; verb="need" ;;
       intake-toolkit) needed_by="dev-pipeline"; verb="needs" ;;

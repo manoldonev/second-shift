@@ -81,7 +81,10 @@ MARKET="$ROOT/.claude-plugin/marketplace.json"
 listed="$(jq -r '.plugins[].name' "$MARKET" | sort)"
 shipped="$(for m in "$ROOT"/plugins/*/; do basename "$m"; done | sort)"
 if [ -n "$listed" ] && [ "$listed" = "$shipped" ]; then ok "the marketplace lists exactly the directories under plugins/"; else bad "marketplace: $(tr '\n' ' ' <<<"$listed")· plugins/: $(tr '\n' ' ' <<<"$shipped")"; fi
-if jq -e '.renames | has("audit-toolkit") and .["audit-toolkit"] == null' "$MARKET" >/dev/null 2>&1; then ok "renames retires audit-toolkit"; else bad "renames does not map audit-toolkit to null: a machine that has it shows a load error"; fi
+if jq -e 'any(.plugins[]; .name == "audit-toolkit") and ((.renames // {}) | has("audit-toolkit") | not)' "$MARKET" >/dev/null 2>&1; then ok "audit-toolkit is listed, and renames does not name it"; else bad "audit-toolkit is not listed, or renames still turns it off"; fi
+SWEEP="$ROOT/plugins/audit-toolkit/skills/sweep/tools/sweep.mjs"
+swept="$(sed -n "s/^const PLUGINS = \[\(.*\)\];\$/\1/p" "$SWEEP" | tr -d "' " | tr ',' '\n' | sort)"
+if [ -n "$swept" ] && [ "$swept" = "$listed" ]; then ok "the sweep looks for the skills of every plugin of the marketplace"; else bad "PLUGINS in $SWEEP is not the marketplace's plugin list: $(tr '\n' ' ' <<<"$swept")"; fi
 if unlisted="$(jq -r --slurpfile m "$MARKET" '.plugins | keys - [$m[0].plugins[].name] | join(" ")' "$ROOT/.claude/second-shift.lock.json")" && [ -z "$unlisted" ]; then ok "the lockfile names only plugins of the marketplace"; else bad "the lockfile names plugins the marketplace does not list: $unlisted"; fi
 
 # Claude Code disables a plugin at load when a name it declares does not resolve.
@@ -100,6 +103,7 @@ intake-toolkit|review-toolkit
 review-toolkit|
 second-shift|
 design-toolkit|
+audit-toolkit|
 EOF
 if unlocked="$(jq -r --argjson d "$DECLARED" '(.plugins | keys) as $l | [$l[] | $d[.][]] | if . == [] then "(nothing is declared)" else . - $l | join(" ") end' "$ROOT/.claude/second-shift.lock.json")" && [ -z "$unlocked" ]; then ok "the lockfile lists every plugin that one of its plugins declares"; else bad "declared by a plugin of the lockfile, missing from it: $unlocked"; fi
 

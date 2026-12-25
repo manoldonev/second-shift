@@ -129,7 +129,6 @@ says grill-clean "config grill: no findings"
 # root is not a git work tree, so the trigger-2 check lands here by construction.
 says grill-noteval "config grill not evaluated [T2.webComponentGlobs]"
 says rs-offline "whether the default branch requires the second-shift/review status is unknown: the GitHub repo could not be read"
-quiet "a repo that never names it gets no retired line" "is retired"
 # --- extension file names ----------------------------------------------------------------
 # No .claude/second-shift/ at all: the check says nothing, not even "clean".
 if grep -qi "extension" <<< "$LAST_OUT"; then check "no .claude/second-shift/ adds no extension line" 1
@@ -644,41 +643,12 @@ DOCTOR_GH="$TMP/gh-newer" scenario refless-no-lines plugin-list-behind.json sett
 quiet "a repo with no ref and no autoUpdate gets no auto-update line" "auto-update is o"
 no_lookup "none of the three looks up the newest release"
 
-# --- a plugin the marketplace no longer ships --------------------------------------------------
-# The lockfile, each settings file and each installed record add their step to the one WARN, and no
-# other line names the plugin.
-OLD=audit-toolkit; OLD_KEY="$OLD@second-shift"
-RFIX="$TMP/retired-fixtures"; cp -R "$FIX" "$RFIX"
-jq --arg p "$OLD" '.plugins[$p] = "2.0.0"' "$FIX/lock-follow-stable.json" > "$RFIX/lock-follow-stable-old.json"
-jq --arg k "$OLD_KEY" '.enabledPlugins[$k] = true' "$FIX/settings-follow-stable.json" > "$RFIX/settings-follow-stable-old.json"
-old_list() { # $1 base list, $2 out, $3... scopes of the retired plugin's records
-  local base="$1" out="$2"; shift 2
-  jq --arg k "$OLD_KEY" 'map(select(.id != $k)) + [$ARGS.positional[] | {id: $k, version: "1.0.0", scope: ., enabled: true, installPath: "__INSTALL__/old-plugin"}
-    | if .scope == "user" then . else .projectPath = "__ROOT__" end]' --args "$@" < "$FIX/$base" > "$RFIX/$out"
-}
-old_list plugin-list-behind.json list-old-both.json project user
-old_list plugin-list-behind.json list-old-none.json
-mkdir -p "$INSTALL/old-plugin/skills/audit"
-old_settings() { mkdir -p "$(dirname "$1")"; printf '{"enabledPlugins":{"%s":%s}}\n' "$OLD_KEY" "$2" > "$1"; }
-retired() { FIX="$RFIX" scenario "$@"; }
-one_line() { # $1 label, $2 the whole Fix text
-  local lines; lines="$(grep -F "$OLD" <<< "$LAST_OUT" || true)"
-  if [[ "$lines" == "[doctor] WARN  $OLD is retired: this marketplace no longer ships it. Fix: $2 (docs/migrations/v2-to-v3.md)" ]]; then check "$1" 0
-  else check "$1" 1; printf '%s\n' "${lines:-(no line)}" | sed 's/^/      /'; fi
-}
-
-mkdir -p "$TMP/retired-all/.claude/skills/audit"
-old_settings "$TMP/retired-all/.claude/settings.local.json" false
-old_settings "$TMP/old-user-settings.json" true
-DOCTOR_GH="$TMP/gh-newer" USER_FIXTURE="$TMP/old-user-settings.json" \
-  retired retired-all list-old-both.json settings-follow-stable-old.json marketplace-list-stable.json 0 "dev-pipeline: installed 2.0.1 is older than 2.1.0" lock-follow-stable-old.json
-D="$TMP/retired-all/.claude"
-one_line "named everywhere: one WARN with every step" "claude plugin uninstall $OLD_KEY --scope project; claude plugin uninstall $OLD_KEY --scope user; delete the \"$OLD\" line from $D/second-shift.lock.json; delete \"$OLD_KEY\" from enabledPlugins in $D/settings.json; delete \"$OLD_KEY\" from enabledPlugins in $D/settings.local.json; delete \"$OLD_KEY\" from enabledPlugins in $TMP/old-user-settings.json"
-quiet "a retired plugin alone does not make the settings list plugins" "steers installs to project scope"
-quiet "a retired plugin is no shadowed skill" "shadows plugin-shipped"
-
-retired retired-old-pin list-old-none.json settings-stable-no-auto.json marketplace-list-stable.json 0 "is retired" lock-follow-stable-old.json
-quiet "a retired plugin's old version pins nothing" "this repo is pinned to"
+# --- a lockfile that names audit-toolkit ---------------------------------------------------------
+AFIX="$TMP/audit-fixtures"; cp -R "$FIX" "$AFIX"
+jq '.plugins["audit-toolkit"] = "8.0.0"' "$FIX/lock-v1.json" > "$AFIX/lock-audit.json"
+FIX="$AFIX" scenario audit-missing plugin-list-green.json settings-green.json marketplace-list-pinned.json 1 \
+  "FAIL  audit-toolkit: in the lockfile but neither installed nor enabled here. Fix: claude plugin install audit-toolkit@second-shift --scope user" lock-audit.json
+quiet "a missing audit-toolkit is not called retired" "is retired"
 
 if [[ "$FAILS" -gt 0 ]]; then echo "doctor selftest: $FAILS FAILURE(S)"; exit 1; fi
 
