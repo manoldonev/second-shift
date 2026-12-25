@@ -56,11 +56,14 @@ write "second-shift/risk NOT posted on $SHA" POST "repos/$REPO/statuses/$SHA" -f
 
 label="risk:$effective"
 labeled=1
+# all three, not only the one this PR gets: a person can add risk:high only when the repo has it
+for l in high normal low; do
+  "$GH" api "repos/$REPO/labels/risk:$l" >/dev/null 2>&1 && continue
+  case "$l" in high) color=b60205 ;; normal) color=fbca04 ;; low) color=0e8a16 ;; esac
+  write "the label risk:$l could not be created" POST "repos/$REPO/labels" -f "name=risk:$l" -f "color=$color" -f "description=The highest risk level that a review or a person gave" \
+    || [ "$l" != "$effective" ] || labeled=0
+done
 case " $have " in *" $effective "*) : ;; *)
-  if ! "$GH" api "repos/$REPO/labels/$label" >/dev/null 2>&1; then
-    case "$effective" in high) color=b60205 ;; normal) color=fbca04 ;; low) color=0e8a16 ;; esac
-    write "the label $label could not be created" POST "repos/$REPO/labels" -f "name=$label" -f "color=$color" -f "description=The highest risk level that a review or a person gave" || labeled=0
-  fi
   [ "$labeled" -eq 0 ] || write "the label $label could not be added to PR #$PR" POST "repos/$REPO/issues/$PR/labels" -f "labels[]=$label" || labeled=0 ;;
 esac
 # only once the higher label is there: a PR never loses its level to a failed write

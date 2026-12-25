@@ -2,7 +2,7 @@
 # post-risk-level-selftest.sh — behavioral selftest for tools/post-risk-level.sh.
 #
 # INVARIANTS GUARDED: the status holds the level that the review judged, on the given sha, in state success; the label
-# holds the higher of that level and the PR's present risk label, so no call lowers one; a missing label is created; a
+# holds the higher of that level and the PR's present risk label, so no call lowers one; each risk label the repo lacks is created; a
 # usage error or an unreadable label list writes nothing; a refused write is exit 3 with gh's error.
 #
 # Operator-safe: a fake gh, no network. Exit code = number of failed checks.
@@ -69,8 +69,13 @@ start r3 Risk:High; run 7 "$SHA" normal x
 start r4 risk:low risk:normal; run 7 "$SHA" high 'it edits a hook'
 [ "$RC" -eq 0 ] && [ "$(labels)" = "risk:high " ] && ok "(r4) a higher level replaces each lower label" || bad "(r4) $(state)"
 
-start r5; : > "$S/repo-labels"; run 7 "$SHA" high x
-[ "$RC" -eq 0 ] && [ "$(cat "$S/repo-labels")" = risk:high ] && [ "$(labels)" = "risk:high " ] && ok "(r5) a label the repo lacks is created, then added" || bad "(r5) $(state)"
+repo_labels() { sort "$S/repo-labels" | tr '\n' ' '; }
+start r5; : > "$S/repo-labels"; run 7 "$SHA" low x
+[ "$RC" -eq 0 ] && [ "$(repo_labels)" = "risk:high risk:low risk:normal " ] && [ "$(labels)" = "risk:low " ] && ok "(r5) a repo with no risk label gets all three, and the PR gets its own" || bad "(r5) $(state)"
+
+start r5b risk:normal; echo risk:normal > "$S/repo-labels"; run 7 "$SHA" normal x
+[ "$RC" -eq 0 ] && [ "$(repo_labels)" = "risk:high risk:low risk:normal " ] && [ "$(labels)" = "risk:normal " ] && [ "$(grep -c '^POST repos/o/r/labels ' "$S/writes")" -eq 2 ] \
+  && ok "(r5b) only the labels the repo lacks are created, also when the PR has its label" || bad "(r5b) $(state)"
 
 start r6; run 7 "$SHA" high "$(printf 'é%.0s' $(seq 200))"
 d="$(status)"; d="${d#*description=}"
@@ -99,6 +104,10 @@ start r9 risk:low; echo 'POST repos/o/r/statuses/' > "$S/refuse"; run 7 "$SHA" h
 start r10 risk:low; echo 'POST repos/o/r/issues/7/labels' > "$S/refuse"; run 7 "$SHA" high x
 [ "$RC" -eq 3 ] && grep -q 'risk:high could not be added .*HTTP 403' "$S/err" && [ "$(labels)" = "risk:low " ] \
   && ok "(r10) a refused label: exit 3 with gh's error, and the lower label is not removed" || bad "(r10) $(state)"
+
+start r11; echo risk:low > "$S/repo-labels"; echo 'POST repos/o/r/labels' > "$S/refuse"; run 7 "$SHA" low x
+[ "$RC" -eq 3 ] && grep -q 'risk:high could not be created .*HTTP 403' "$S/err" && [ "$(labels)" = "risk:low " ] \
+  && ok "(r11) a refused creation of another label: exit 3 with gh's error, and the PR still gets its label" || bad "(r11) $(state)"
 
 echo "post-risk-level-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"

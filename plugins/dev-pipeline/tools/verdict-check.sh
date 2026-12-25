@@ -95,7 +95,7 @@ sec == 4 {
   if (inres && $0 == "</details>") { inres = 0; next }
   if ($0 ~ /^- resolved: /) { nres++; if (!inres) rout++; next }
   if ($0 ~ /^(### )?Knowledge-base contributions/) kb = 1
-  if (kb || $0 ~ /^(<!-- plain-vs-lane: |Joined review: |lane vs blind: |- risk: |- later-round note: |- departed:|- decided: |- dropped: |- held back: )/) next
+  if (kb || $0 ~ /^(<!-- plain-vs-lane: |Joined review: |lane vs blind: |- risk: |- later-round note: |- departed: |- decided: |- dropped: |- held back: )/) next
   nwords += NF; next
 }
 END {
