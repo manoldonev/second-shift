@@ -50,6 +50,25 @@ sb_refused sb2 "develop" "develop"; sb_fixed sb2
 fixture sb3; single_branch main; run_case "$d"; expect env-fetch-refspec "(sb3) only the lane's branch is not covered"
 sb_refused sb3 "second-shift/42" "'second-shift/*'"; sb_fixed sb3
 fixture sb4; git -C "$d/main" remote remove origin; run_case "$d"; expect env-remote-unreadable "(sb4) a repo with no origin keeps its own refusal"
+# followRemoteHEAD=never: git 2.48 and later would create the local origin/HEAD on a fetch, which an older git does not
+default_develop() { # the remote's default becomes develop, one commit ahead of main
+  git -C "$d/main" switch -q -c develop && echo dev > "$d/main/src/dev-only.ts" && git -C "$d/main" add src/dev-only.ts && git -C "$d/main" commit -qm dev \
+    && git -C "$d/main" push -q origin develop 2>/dev/null && git -C "$d/main" switch -q main && git -C "$d/origin.git" symbolic-ref HEAD refs/heads/develop
+}
+fixture sb5; default_develop; single_branch main; git -C "$d/main" config remote.origin.followRemoteHEAD never
+run_case "$d"; expect env-fetch-refspec "(sb5) no baseBranch, and the remote's default is not in the clone"
+sb_refused sb5 "second-shift/42 and develop" "'second-shift/*' develop"; sb_fixed sb5
+git -C "$d/origin.git" merge-base --is-ancestor develop second-shift/42 && grep -q "gh pr create --draft --base develop" "$FAKE_GH/prompt-1.txt" \
+  && ok "(sb5) the run forks from and targets the branch that the message named" || bad "(sb5) PR base: $(grep -o "against [^ ]*" "$FAKE_GH/prompt-1.txt")"
+fixture sb6; single_branch main; git -C "$d/main" remote set-head origin main; git -C "$d/main" remote set-branches --add origin 'second-shift/*'
+git -C "$d/origin.git" branch develop main; git -C "$d/origin.git" symbolic-ref HEAD refs/heads/develop
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(sb6) a local origin/HEAD on a covered branch is the base, and the remote's default is not asked for"
+grep -q "gh pr create --draft --base main" "$FAKE_GH/prompt-1.txt" && ok "(sb6) the PR targets the local origin/HEAD" || bad "(sb6) PR base: $(grep -o "against [^ ]*" "$FAKE_GH/prompt-1.txt")"
+fixture sb7; default_develop; git -C "$d/main" push -q origin main:rel 2>/dev/null; single_branch rel; git -C "$d/main" config remote.origin.followRemoteHEAD never
+git -C "$d/main" remote set-branches --add origin 'second-shift/*' main; git -C "$d/main" fetch -q origin 2>/dev/null
+git -C "$d/main" remote set-branches --add origin develop; git -C "$d/origin.git" branch -q -D rel   # the fetch now fails on the deleted branch
+run_case "$d"; expect env-base-unreadable "(sb7) a default branch that the fetch cannot bring refuses, with origin/main present"
+grep -q "default branch is 'develop'" <<<"$OUT" && grep -qx ready-for-dev "$FAKE_GH/labels" && [ ! -f "$FAKE_GH/calls" ] && ok "(sb7) the message names it, before the claim" || bad "(sb7) $(grep 'terminal: env' <<<"$OUT" | head -n 1)"
 
 # (cs) the bound verdict is posted as the second-shift/review commit status on the sha it names
 fixture cs1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(cs1) an approved run"

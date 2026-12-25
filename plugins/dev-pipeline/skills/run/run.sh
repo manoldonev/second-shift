@@ -2699,19 +2699,28 @@ shared_texts_readable || terminal env-shared-text "$SHARED_MISS"
 DEFAULT_BRANCH="$(git -C "$MAIN_ROOT" ls-remote --symref origin HEAD 2>/dev/null)" && default_why="origin names no default branch" || default_why="origin could not be read"
 DEFAULT_BRANCH="$(awk '$1 == "ref:" && $3 == "HEAD" { sub("^refs/heads/", "", $2); print $2 }' <<<"$DEFAULT_BRANCH")"
 [ -n "$DEFAULT_BRANCH" ] || [ "$TRACKER" != github ] || say "default branch: unknown, $default_why (git ls-remote --symref origin HEAD) — a closing comment on the ticket will not say whether the merge closes it"
+# one name for the base, so the branch that the fetch check covers is the branch the run forks from. A local origin/HEAD wins:
+# an operator can point it at another base
+base_want="$BASE_CFG"
+if [ -z "$base_want" ]; then
+  base_want="$(git -C "$MAIN_ROOT" symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null)"; base_want="${base_want#refs/remotes/origin/}"
+  { [ -n "$base_want" ] && git -C "$MAIN_ROOT" rev-parse -q --verify "refs/remotes/origin/$base_want" >/dev/null 2>&1; } || base_want="$DEFAULT_BRANCH"
+fi
 if git -C "$MAIN_ROOT" remote get-url origin >/dev/null 2>&1; then
   missed=""; missed_args=""; key_lc="$(printf '%s' "$ISSUE" | tr '[:upper:]' '[:lower:]')"
   fetch_covers "$BRANCH" || { missed="$BRANCH"; missed_args=" '${BRANCH%"$key_lc"}*'"; }
-  b="${BASE_CFG:-$DEFAULT_BRANCH}"
-  [ -z "$b" ] || fetch_covers "$b" || { missed="${missed:+$missed and }$b"; missed_args="$missed_args $b"; }
+  [ -z "$base_want" ] || fetch_covers "$base_want" || { missed="${missed:+$missed and }$base_want"; missed_args="$missed_args $base_want"; }
   [ -z "$missed" ] || terminal env-fetch-refspec "this clone fetches only some branches of origin (remote.origin.fetch), and not $missed: the run would read a missing or an old origin/<branch> — run git -C $(printf '%q' "$MAIN_ROOT") remote set-branches --add origin$missed_args, then re-launch"
 fi
-# the base first, because the branch's own record commit is one the base does not have. A configured baseBranch that does not
-# resolve refuses — never a silent fall back to the default
+# the base first, because the branch's own record commit is one the base does not have. A named base that does not
+# resolve refuses — never a silent fall back to another branch
 git -C "$MAIN_ROOT" fetch -q origin 2>/dev/null || true
-if [ -n "$BASE_CFG" ]; then
-  base="origin/$BASE_CFG"
-  git -C "$MAIN_ROOT" rev-parse -q --verify "$base" >/dev/null 2>&1 || terminal env-base-unreadable "baseBranch is '$BASE_CFG' but $base does not resolve — push the branch or fix the key"
+if [ -n "$base_want" ]; then
+  base="origin/$base_want"
+  if ! git -C "$MAIN_ROOT" rev-parse -q --verify "$base" >/dev/null 2>&1; then
+    [ -z "$BASE_CFG" ] || terminal env-base-unreadable "baseBranch is '$BASE_CFG' but $base does not resolve — push the branch or fix the key"
+    terminal env-base-unreadable "no baseBranch is set and the default branch is '$base_want', but $base does not resolve — run git -C $(printf '%q' "$MAIN_ROOT") fetch origin, fix what it reports, then re-launch"
+  fi
 else
   base="$(git -C "$MAIN_ROOT" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"
   for b in "$base" origin/main origin/master; do [ -n "$b" ] && git -C "$MAIN_ROOT" rev-parse -q --verify "$b" >/dev/null 2>&1 && { base="$b"; break; }; done

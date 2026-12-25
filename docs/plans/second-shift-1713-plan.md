@@ -9,8 +9,10 @@
 
 ## 2. The refusal in a clone that fetches only some branches
 
-- [ ] 2.1 A single-branch clone is refused before the claim, also when only the base or only the lane's branch is uncovered, and the command from the message clears it (plugins/dev-pipeline/skills/run/run-verdict-selftest.sh::sb1, plugins/dev-pipeline/skills/run/run-verdict-selftest.sh::sb2, plugins/dev-pipeline/skills/run/run-verdict-selftest.sh::sb3) [AC-2]
+- [ ] 2.1 A single-branch clone is refused before the claim, also when only the base or only the lane's branch is uncovered, and the command from the message clears it (plugins/dev-pipeline/skills/run/run-verdict-selftest.sh::sb1, plugins/dev-pipeline/skills/run/run-verdict-selftest.sh::sb2, plugins/dev-pipeline/skills/run/run-verdict-selftest.sh::sb3, plugins/dev-pipeline/skills/run/run-verdict-selftest.sh::sb5) [AC-2]
 - [ ] 2.2 Add the terminal `env-fetch-refspec` to preflight (plugins/dev-pipeline/skills/run/run.sh)
+- [ ] 2.3 With no `baseBranch`, a local `origin/HEAD` stays the base, and a default branch that the fetch cannot bring refuses before the claim (plugins/dev-pipeline/skills/run/run-verdict-selftest.sh)
+- [ ] 2.4 Resolve the base name once, for the fetch check and for the run (plugins/dev-pipeline/skills/run/run.sh, docs/config-schema.md)
 
 ## 3. Docs
 
