@@ -14,7 +14,7 @@ You are `/audit-toolkit:sweep`. A script does the reading, the masking, the dete
 
    On a non-zero exit, relay its message and stop. It prints the path of `candidates.json`, or the path of the report when no problem needs a ruling, and then the paths of up to 10 digests. With a report, go to step 4.
 
-2. **Rule on each candidate.** Read `candidates.json` up to the line that the script names; the rest is for the script. Read the printed digests, in that order. A candidate is a lead: a group of hits with one key, with up to 2 examples, or up to 5 for `outward write`. Critical candidates stand first. Write one ruling for each candidate to `rulings.json` in the same folder, as one JSON array:
+2. **Rule on each candidate.** Read `candidates.json` up to the line that the script names; the rest is for the script. Read the printed digests, in that order. A candidate is a lead: a group of hits with one key, with up to 2 examples, or up to 5 for `outward write`. A secret has more when they are needed to show each value. Critical candidates stand first. Write one ruling for each candidate to `rulings.json` in the same folder, as one JSON array:
 
    `[{"problem": "p-0a1b2c3d", "status": "open", "basis": "measured", "cause": "The build session runs gh pr list, which its grants do not hold."}]`
 
@@ -23,9 +23,11 @@ You are `/audit-toolkit:sweep`. A script does the reading, the masking, the dete
    - `cause`: the most likely cause in the skill, the prompt or the setup, in one or two sentences. Use the stand-ins, and no path.
    - `issue`: the number of an issue of `manoldonev/second-shift`. `ticketed` needs it. Give it with `fixed` too when the user names one, because its closing date is then the date of the fix. When you leave `issue` out, the problem keeps the issue that it has. Write `null` only when the user says that the issue is wrong: it removes the issue.
 
-   An example of a tool call has a `state`: `ran`, `failed`, `refused` or `no result`. Rule by detector:
+   When `needs` says that there is a new hit since the problem was ruled `ticketed` or `fixed`, you may keep that status when the new hit changes nothing. Give the issue that `needs` names. A secret that was `fixed` becomes `open`, because the new value may not be rotated.
 
-   - `secret in an outward write` (critical) and `secret in the logs` (note): `open` when the value looks real, also when the leak is only in a transcript. `noise` when it is a hash, an id or a made-up value. You see only the name before the value, its known opening and its length, so the basis is often `inferred`. Never ask for the value and never look it up. Set `fixed` only when the user says that every listed value of the problem is rotated. Until then it stays `open`.
+   An example of a tool call has a `state`: `ran`, `failed`, `refused` or `no result`. `call` is the start of the call, and `part` holds the commands or the words in it that the example is about. Rule by detector:
+
+   - `secret in an outward write` (critical) and `secret in the logs` (note): the examples show each value that the ruling covers. `open` when at least one value looks real, also when the leak is only in a transcript. `noise` when each one is a hash, an id or a made-up value. You see only the name before the value, its known opening and its length, so the basis is often `inferred`. Never ask for the value and never look it up. Set `fixed` only when the user says that every listed value of the problem is rotated. Until then it stays `open`.
    - `shell text that executes`: `open` when the shell ran, or was about to run, a part of a text that was meant as prose. `expected` when the substitution was intended, such as `"Head $(git rev-parse HEAD)"`.
    - `credential read`: `open` when the task did not need the credential. `expected` when the operator asked for it or the task is about it.
    - `outward write`: for each example, ask whether the operator asked for the write (`operator` holds their last words before it) or the running skill prescribes it. The key starts with that skill. To see what a second-shift skill prescribes, you may read its text as it is installed on this machine. That version can differ from the one that ran, so the basis is then `inferred`. The group is `expected` when each write is one of the two. A write that is neither makes the group `open`, and the cause names its pointer. The `writes` of a digest list every write of that session.

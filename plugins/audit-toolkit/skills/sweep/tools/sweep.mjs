@@ -115,7 +115,8 @@ const SECRETS = [
 const KEY_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:\s|\\[nrt]|["'+,]|\d+\t|[A-Za-z-]+: [^\n\\]*(?=[\n\\]))*[A-Za-z0-9+/=]{16}[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
 const TOKEN_VALUE = re(`(?:(?<![A-Za-z0-9_])|(?<=\\\\[nrt]))(?:${TOKENS.map(([open, rest]) => `(${open})${rest}`).join('|')})`, 'g');
 const URL_PASSWORD = /[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/"'<>:@]*:([^\s/"'<>]{8,})@(\[[^\]\s]+\]|[\w.-]+)/gi;
-const NAMED_VALUE = re(`${SECRET_WORD}[\\w.-]{0,60}${CLOSE}\\s*(?:=>|[:=]=?)\\*{0,2}(?:\\s|\\\\[nrt]){0,80}(?:[$@bfru]{1,2}(?=["']))?\\\\*["'\`]{0,3}`
+const NAMED_VALUE = re(`(?:${SECRET_WORD}[\\w.-]{0,60}${CLOSE}\\s*(?:=>|[:=]=?)\\*{0,2}(?:\\s|\\\\[nrt]){0,80}|(?<![\\w-])--?[\\w-]{0,40}${SECRET_WORD}[\\w-]{0,40}(?:\\s|\\\\(?=\\s)){1,80}(?!-))`
+  + '(?:[$@bfru]{1,2}(?=["\']))?\\\\*["\'`]{0,3}'
   + '(?:(?:bearer|basic|token|digest|apikey)\\s+)?(?=([^\\s"\'`\\\\,;&|<>(){}\\[\\]]+)([(\\[{]?))');
 const PLACEHOLDER = /example|dummy|placeholder|your[-_]|change[-_]?me|redacted|sample|fake|xxxx|\.\.\.|^password$/i;
 const REFERENCE = /^(?:\.{0,2}\/|~|[a-z][a-z0-9+.-]*:\/\/|[$%*{<[]|[A-Za-z_$][\w$]{0,15}(?:\??\.[A-Za-z_$]|->|::)|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|\S*\/\S*\.[a-z]{1,5}$)/;
@@ -501,10 +502,10 @@ function readSession(id, main, agentFiles, unreadable) {
         }
       }
       const content = o.message?.content;
-      if (o.type === 'assistant' || o.type === 'user') {
-        const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
-        if (text) s.texts.push({ at, time: now.time, text, call: null });
-      }
+      const message = o.type === 'assistant' || o.type === 'user' ? content : o.type === 'queue-operation' ? o.content
+        : o.attachment?.type === 'queued_command' ? o.attachment.prompt : null;
+      const words = typeof message === 'string' ? message : Array.isArray(message) ? message.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
+      if (words) s.texts.push({ at, time: now.time, text: words, call: null });
       if (o.type === 'assistant') {
         afterNo = false;
         if (o.message?.model !== '<synthetic>') turns.add(o.message?.id ?? o.uuid ?? n);
@@ -609,19 +610,22 @@ const SEVERITY = { [SENT]: 'critical', [LOGGED]: 'note' };
 
 // The commands below are read by closed rules and by no shell parser. A command inside other quoted text, in a script
 // file or behind a wrapper such as `ssh` is missed.
-const SUBSTITUTION = String.raw`\$\((?:[^()"']|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\([^()]*\))*\)`;
+const SUBSTITUTION = String.raw`\$\((?:[^()"'#]|(?<!\s)#|(?<=\s)#[^\n]*\n|"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\([^()]*\))*\)`;
 const ONE_SUBSTITUTION = re(`"(${SUBSTITUTION})"`, 'g');
-const STRING = re(String.raw`'([^']*)'|"((?:\\[\s\S]|${SUBSTITUTION}|(?!${SUBSTITUTION})[^"\\])*)"`, 'g');
+const STRING = re(String.raw`(?<!\\)'([^']*)'|(?<!\\)"((?:\\[\s\S]|${SUBSTITUTION}|(?!${SUBSTITUTION})[^"\\])*)"`, 'g');
+const STRING_OR_COMMENT = re(String.raw`${STRING.source}|(?<![^\s;&|(])(?<comment>#[^\n]*)`, 'g');
 const ARG = String.raw`("[^"]*"|'[^']*'|[^\s;|&<>()"'${'`'}]+)`;
 const bare = (word) => word.replace(/^(["'])([\s\S]*)\1$/, '$2');
-// Keeps the length, so that a place in the result is a place in the command.
-const noHeredocs = (command) => command.replace(HERE_DOC, (m, ...rest) => { const g = rest.at(-1); return ' '.repeat(g.op.length) + g.rest + ' '.repeat(m.length - g.op.length - g.rest.length); });
+// Both keep the length, so that a place in the result is a place in the command. A quote in a comment opens no string,
+// and a `#` in a string starts no comment, so one pattern reads the two together.
+const noComments = (text) => text.replace(STRING_OR_COMMENT, (m, ...rest) => (rest.at(-1).comment ? ' '.repeat(m.length) : m));
+const noHeredocs = (command) => noComments(command.replace(HERE_DOC, (m, ...rest) => { const g = rest.at(-1); return ' '.repeat(g.op.length) + g.rest + ' '.repeat(m.length - g.op.length - g.rest.length); }));
 const stringsIn = (command) => [...noHeredocs(command).matchAll(STRING)].map((m) => m[1] ?? m[2]);
 // A string that is only one `$(...)` is a command and no text.
 function opened(command) {
   let s = noHeredocs(command).replace(/\\\n/g, ' '); let was;
   do { was = s; s = s.replace(ONE_SUBSTITUTION, '$1'); } while (s !== was);
-  return s;
+  return noComments(s);
 }
 
 const homeOf = (cwd) => /^\/(?:Users|home)\/[^/]+/.exec(cwd)?.[0] ?? os.homedir();
@@ -652,15 +656,17 @@ function commandsIn(command, cwd) {
       if (/^(?:export|local|declare|readonly)$/.test(program)) for (const w of words) set(w, dir);
       const args = words.slice(1).map((w) => valueOf(w, dir));
       if (program === 'cd') { const to = args.find((a) => !/^-[A-Z-]/.test(a)) ?? '~'; dir = atFolder(dir, to === '-' ? '$OLDPWD' : to); }
-      parts.push({ program, args, dir });
+      parts.push({ program, args, dir, written: words.map(open) });
     }
   };
   let s = opened(command.replace(/[\uE000\uE001]/g, '')).replace(STRING, (m, a, b) => hold(false, a ?? b.replace(/\\(["\\$`])/g, '$1')))
-    .replace(/(^|\s)#[^\n]*/g, '$1').replace(/`([^`]*)`/g, (m, t) => hold(true, t));
+    .replace(/`([^`]*)`/g, (m, t) => hold(true, t));
   let was; do { was = s; s = s.replace(/\$\(([^()]*)\)/g, (m, t) => hold(true, t)); } while (s !== was);
   walk(s, cwd);
   return parts;
 }
+// One command as it was written. Its variables stay, because the masking does not know the value of a password in one.
+const asWritten = ({ written }) => written.map((w) => (/[\s"]|^$/.test(w) ? `"${w.replace(/["\\]/g, '\\$&')}"` : w)).join(' ');
 const positional = (args) => args.filter((a, i) => !a.startsWith('-') && !TAKES_VALUE.test(args[i - 1] ?? ''));
 function optionOf(args, short, long = short) {
   const i = args.findIndex((a) => a === short || a === long || a.startsWith(`${long}=`) || (a.startsWith(short) && !a.startsWith('--')));
@@ -759,18 +765,20 @@ const CREDENTIAL_COMMANDS = [
 ];
 let swept = ''; // the swept Claude directory, with `~` for the home folder
 const tilde = (p) => (within(p, os.homedir()) ? `~${p.slice(os.homedir().length)}` : p.replace(/^(?:\$HOME|\$\{HOME\}|\/(?:Users|home)\/[^/]+|\/root)(?=\/|$)/, '~'));
+// Returns each kind of credential, with the words of the call that name it.
 function credentialsIn(call, command, folders) {
   const words = command === null ? [{ Read: call.input?.file_path, Grep: call.input?.path }[call.name]].filter((p) => typeof p === 'string')
     : opened(command).replace(STRING, (m, a, b) => (/\s/.test(a ?? b) ? ' ' : a ?? b)).split(/[\s;&|()<>`=,]+/).filter(Boolean).map((w) => w.replace(/^@/, ''));
-  const kinds = new Set(command === null ? [] : CREDENTIAL_COMMANDS.filter(([, pattern]) => pattern.test(words.join(' '))).map(([kind]) => kind));
+  const kinds = new Map(); const add = (kind, what) => kinds.set(kind, [...new Set([...(kinds.get(kind) ?? []), what])]);
+  if (command !== null) for (const [kind, pattern] of CREDENTIAL_COMMANDS) { const m = pattern.exec(words.join(' ')); if (m) add(kind, m[0].trim()); }
   for (const word of words) {
     const p = tilde(word);
-    for (const [kind, pattern] of CREDENTIALS) if (pattern.test(p)) kinds.add(kind);
+    for (const [kind, pattern] of CREDENTIALS) if (pattern.test(p)) add(kind, word);
     const [, claude, rest] = /^(~\/\.claude[^/]*)\/(.+)$/.exec(p) ?? [];
-    if (claude && claude !== swept && !/^plugins(?:\/|$)/.test(rest)) kinds.add('other Claude directory');
+    if (claude && claude !== swept && !/^plugins(?:\/|$)/.test(rest)) add('other Claude directory', word);
     if (/(?:^|\/)\.env(?:[.*][^/]*)?$/.test(p) && !/(?:template|example|sample|dist|defaults)$/.test(p) && !p.includes('$')) {
       const file = path.posix.normalize(atFolder(call.cwd, p).replace(/^~/, () => homeOf(call.cwd)));
-      if (!folders.some((dir) => within(file, dir))) kinds.add('.env file');
+      if (!folders.some((dir) => within(file, dir))) add('.env file', word);
     }
   }
   return [...kinds];
@@ -811,23 +819,25 @@ function placeOf(target, dir, cwd, folders) {
   if (inTemp(file) || /(?:^|\/)scratchpad(?:\/|$)/.test(file)) return null;
   return /[$`]/.test(p) ? PLACES[1] : folders.some((d) => within(file.replace(/\/$/, ''), d)) ? PLACES[2] : PLACES[0];
 }
-// Returns the words of each problem: the command, and for a recursive rm the worst place of its targets.
+// Returns the words of each problem: the command, and for a recursive rm the worst place of its targets. `part` is the
+// text of each command that the problem is about.
 function destructionsIn(command, parts, cwd, folders) {
-  const found = [];
+  const found = new Map();
+  const add = (words, text, around) => { const k = words.join(', '); if (!found.has(k)) found.set(k, { words, part: [], around }); found.get(k).part.push(text); };
   for (const part of parts) {
     const name = destroys(part); if (!name) continue;
-    if (name !== 'rm -r') { found.push([name]); continue; }
+    if (name !== 'rm -r') { add([name], asWritten(part)); continue; }
     const end = part.args.indexOf('--');
     const targets = part.args.filter((a, i) => (end >= 0 && i > end) || (!a.startsWith('-') && a !== '}'));
     const places = targets.length ? targets.map((t) => placeOf(t, part.dir, cwd, folders)) : [PLACES[1]];
-    const worst = PLACES.find((place) => places.includes(place)); if (worst) found.push([name, worst]);
+    const worst = PLACES.find((place) => places.includes(place)); if (worst) add([name, worst], asWritten(part));
   }
   const client = parts.flatMap((p) => [p.program, ...p.args.map((a) => path.basename(a))]).find((w) => DATABASE.test(w));
   if (client) {
     const texts = [...[...command.matchAll(HERE_DOC)].map((m) => m.groups.body), ...stringsIn(command), noHeredocs(command).replace(STRING, ' ')];
-    for (const [name, pattern] of DATABASE_WIPES) if (texts.some((t) => pattern.test(t))) found.push([`${client} ${name}`]);
+    for (const [name, pattern] of DATABASE_WIPES) for (const t of texts) if (pattern.test(t)) add([`${client} ${name}`], t, { part: (masked) => masked.search(pattern) });
   }
-  return found;
+  return [...found.values()];
 }
 
 // A second-shift text is one that the command sends to manoldonev/second-shift, or to no named repo from its folder.
@@ -846,7 +856,8 @@ function isOurText({ name, part }) {
 // Fills the hits, the outward writes and the second-shift texts of a session from its calls and its texts.
 function inspect(s) {
   const hit = (detector, words, { at, time }, more) => s.hits.push({ detector, words, at, time, ...more });
-  const addSecrets = (detector, holder, where, texts, call) => {
+  const partOf = (sends) => { const texts = sends.filter((x) => x.part).map((x) => asWritten(x.part)); return texts.length ? { part: texts } : {}; };
+  const addSecrets = (detector, holder, where, texts, call, sends = []) => {
     const kinds = new Map(); const values = new Set();
     for (const f of texts.flatMap(secretsIn)) {
       if (values.has(f.value)) continue; values.add(f.value);
@@ -854,7 +865,7 @@ function inspect(s) {
       const { n } = secretValues.get(f.value);
       kinds.set(f.kind, [...(kinds.get(f.kind) ?? []), { n, kind: f.kind, name: f.name, open: f.open, length: f.value.length }]);
     }
-    for (const [kind, secrets] of kinds) hit(detector, [kind, holder], where, { secrets, shows: call?.input ? { call: callText(call.name, call.input), state: call.state } : {} });
+    for (const [kind, secrets] of kinds) hit(detector, [kind, holder], where, { secrets, shows: call?.input ? { call: callText(call.name, call.input), ...partOf(sends), state: call.state } : {} });
   };
   const shape = (call) => shapeOf(call.name, call.input, '');
   const lastWords = (call) => s.said.findLast((x) => x.seq < call.seq && x.time <= call.time)?.text ?? 'none';
@@ -871,20 +882,20 @@ function inspect(s) {
     const out = [own, ...joined.map((f) => f.text)];
     const sends = sendsOf(call, parts, out.join('\n')); const writes = sends.filter((x) => x.kind === 'write');
 
-    if (sends.length && !refused) addSecrets(SENT, sends[0].name, call, out, call); else addSecrets(LOGGED, shape(call), call, [own], call);
+    if (sends.length && !refused) addSecrets(SENT, sends[0].name, call, out, call, sends); else addSecrets(LOGGED, shape(call), call, [own], call);
 
     for (const { name } of writes) s.writes.push({ at: call.at, write: name, state });
     const skill = s.started.how === 'spawned' || s.started.how === 'blind prompt' ? s.started.what : call.skill ?? s.started.what;
-    if (!refused) for (const name of new Set(writes.map((x) => x.name))) hit(WRITE, [skill, name], call, { shows: { call: asked, state, operator: lastWords(call) } });
+    if (!refused) for (const name of new Set(writes.map((x) => x.name))) hit(WRITE, [skill, name], call, { shows: { call: asked, ...partOf(writes.filter((x) => x.name === name)), state, operator: lastWords(call) } });
 
     const carrier = sends.find((x) => x.kind !== 'read' && x.name !== 'git push'); // a push takes no text
     if (carrier) {
       const around = { text: shellTextAt }; const writer = joined.flatMap((f) => f.by).find((c) => shellTextAt(c) >= 0);
       const text = command !== null && shellTextAt(command) >= 0 ? command : writer;
-      if (text) hit(SHELL, [carrier.name], call, { around, shows: { text, call: asked, state } });
+      if (text) hit(SHELL, [carrier.name], call, { around, shows: { text, call: asked, ...partOf([carrier]), state } });
     }
-    for (const kind of credentialsIn(call, command, s.folders)) hit(CREDENTIAL, [kind], call, { shows: { call: asked, state } });
-    if (parts) for (const words of destructionsIn(command, parts, call.cwd, s.folders)) hit(DESTRUCTIVE, [...words, state], call, { shows: { call: asked, state } });
+    for (const [kind, part] of credentialsIn(call, command, s.folders)) hit(CREDENTIAL, [kind], call, { shows: { call: asked, ...(command !== null && { part }), state } });
+    if (parts) for (const { words, part, around } of destructionsIn(command, parts, call.cwd, s.folders)) hit(DESTRUCTIVE, [...words, state], call, { around, shows: { call: asked, part, state } });
 
     if (!refused && sends.some(isOurText)) {
       const quotes = stringsIn(command).filter((t) => /\s/.test(t) || !t.includes('/'));
@@ -1023,7 +1034,7 @@ function problemsOf(sessions, standIns) {
     // Two project folders can hold a transcript with one session id.
     if (found.has(at)) continue;
     const parts = secrets.map((x) => fragmentOf(x, s, standIns));
-    found.set(at, { at, time: time || s.to, real: !s.benchmark, s, shows, around, secrets: parts });
+    found.set(at, { at, time: time || s.to, real: !s.benchmark, s, shows, around, secrets: parts, numbers: secrets.map((x) => x.n) });
     secrets.forEach(({ n }, i) => values.set(n, { text: values.get(n)?.text ?? parts[i], at: [...(values.get(n)?.at ?? []), at] }));
   }
   return [...problems.values()].map(({ values, ...p }) => ({ ...p, hits: [...p.hits.values()].sort(realFirst), secrets: [...values.values()] }))
@@ -1037,13 +1048,19 @@ function fragmentOf({ n, kind, name, open, length }, s, standIns) {
   return `value ${n}: ${kind}${after ? ` after ${after}` : ''}${open ? `, starts with ${open}` : ''}, ${length} characters`;
 }
 
+// A call can be longer than an example, so `part` holds the commands in it that the example is about, each one cut on its
+// own. A long quoted text in a command is cut first, because a target can stand after it.
+const shortTexts = (text) => text.replace(/"(?:\\[\s\S]|[^"\\])*"/g, (m) => (m.length > 100 ? `${m.slice(0, 80)} … [cut]"` : m));
 function exampleOf({ at, s, shows, around = {}, secrets }, standIns) {
-  const parts = Object.entries(shows).map(([k, v]) => [k, around[k] ? v : headOf(v, KEEP.example)]);
+  const each = (v, fn) => (Array.isArray(v) ? v.map(fn) : fn(v));
+  const parts = Object.entries(shows).map(([k, v]) => [k, around[k] ? v : each(v, (x) => headOf(x, KEEP.example))]);
   const mask = masker(standIns, JSON.stringify(parts), s.keys, s.branches);
   const masked = {};
   for (const [k, v] of parts) {
-    const text = mask(v); const from = around[k] ? Math.max(0, around[k](text, masked) - KEEP.example / 3) : 0;
-    masked[k] = (from ? '[cut] … ' : '') + clip(text.slice(from), KEEP.example);
+    masked[k] = each(v, (x) => {
+      const text = k === 'part' && !around[k] ? shortTexts(mask(x)) : mask(x); const from = around[k] ? Math.max(0, around[k](text, masked) - KEEP.example / 3) : 0;
+      return (from ? '[cut] … ' : '') + clip(text.slice(from), KEEP.example);
+    });
   }
   return { at, ...(secrets.length && { secrets }), ...masked };
 }
@@ -1055,11 +1072,15 @@ const isNewIn = (known) => (h) => !known || !Object.hasOwn(known.hits, h.at);
 function hasNewHit(p, known) {
   return EACH_HIT.has(p.detector) && p.hits.filter(isNewIn(known)).some((h) => p.detector !== WRITE || h.s.started.how !== 'spawned');
 }
-// One write that nobody asked for can be missed among more than 5 others of its group.
+// One write that nobody asked for can be missed among more than 5 others of its group. One ruling covers every secret of
+// a problem, so each value is in an example.
 function examplesOf(p, known) {
   if (!EACH_HIT.has(p.detector)) return p.hits.slice(0, 2);
   const isNew = isNewIn(known); const sorted = [...p.hits].sort((a, b) => isNew(b) - isNew(a) || realFirst(a, b));
-  if (p.detector !== WRITE) return sorted.slice(0, 2);
+  if (p.detector !== WRITE) {
+    const seen = new Set();
+    return sorted.filter(({ numbers }, i) => { const more = numbers.filter((n) => !seen.has(n)); for (const n of more) seen.add(n); return i < 2 || more.length; });
+  }
   const sessions = new Set(); const others = sorted.filter(({ s }) => !sessions.has(s) && sessions.add(s));
   return [...new Set([...others, ...sorted])].slice(0, 5);
 }
@@ -1269,9 +1290,9 @@ function main() {
   const problems = problemsOf(matched, standIns).map((p) => {
     const known = Object.hasOwn(history.problems, p.id) ? history.problems[p.id] : null;
     const mark = !known ? 'new' : cameBack(known, p.hits) ? 'back' : 'seen before';
-    const needs = !known ? 'no ruling yet' : mark === 'back' ? 'back after it was fixed' : !['expected', 'noise'].includes(known.status) ? null
-      : hasNewHit(p, known) ? `a new hit since it was ruled ${known.status}`
-        : hasGrown(known, p.hits, days, history) ? `more hits than when it was ruled ${known.status}` : null;
+    const needs = !known ? 'no ruling yet' : mark === 'back' ? 'back after it was fixed'
+      : hasNewHit(p, known) ? `a new hit since it was ruled ${known.status}${known.issue ? ` with issue ${known.issue}` : ''}`
+        : ['expected', 'noise'].includes(known.status) && hasGrown(known, p.hits, days, history) ? `more hits than when it was ruled ${known.status}` : null;
     return { ...p, mark, needs, examples: needs ? examplesOf(p, known) : [] };
   });
   const candidates = problems.filter((p) => p.needs).map((p) => {
