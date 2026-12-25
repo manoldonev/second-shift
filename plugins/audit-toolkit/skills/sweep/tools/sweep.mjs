@@ -44,25 +44,37 @@ local log logs main mcp mobile model models module modules my-app name next node
 playground plugin plugins private product products project projects prototype public python react release repo repos repository
 review root run sandbox scripts sdk server service services shakedown shared shop site source src staging starter storage store
 sweep swift template templates temp test testing tests tmp tool toolkit tools tree types ui user users utils var vite vue web website
-work worker workspace workspaces your-org your-repo blind blind-out checkout pass1-1 runs tree`.split(/\s+/));
+work worker workspace workspaces your-org your-repo blind blind-out checkout pass1-1 runs tree
+archive blame branches browse commits compare contents discussions edit graphs heads history labels license merge_requests milestone
+milestones network new pipelines projects pull-requests pulls raw readme readme.md refs scm security settings stargazers tags wiki wikis`.split(/\s+/));
+// What this sweep writes for a name. A session that reads an earlier digest holds them.
+const STAND_IN = /^(?:repo|org|ticket)-\d+$/;
 const NOT_KEYS = /^(?:AC|ADR|CVE|ISO|OR|RFC|SHA|UTF)-/;
 // Parts of the names that run.sh gives its sessions and folders, such as second-shift-42 and pass1-1.
 const LANE_PARTS = /^(?:BUILD|REVIEW|PLAIN|PASS1?|SHIFT)-/;
 // Names that say nothing about the consumer.
 const PUBLIC = new Set([...PLUGINS, '.claude', '.github']);
 const HOST_LABEL = /^(?:www|api|raw|gist|codeload|github|gitlab|bitbucket|githubusercontent|io|com|org|net|co)$/i;
-const NOT_OWNERS = /^(?:about|apps|features|login|marketplace|notifications|orgs|search|settings|sponsors|topics|users)$/i;
+const NOT_OWNERS = /^(?:about|features|login|marketplace|notifications|repos|search|settings|sponsors|topics)$/i;
+const GITHUB_PAGES = /^(?:codespaces|collections|contact|copilot|customer-stories|dashboard|enterprise|events|explore|issues|join|logout|new|pricing|pulls|readme|security|signup|stars|team|trending)$/i;
+const NOT_CODE_HOST = /^(?:cli|docs|education|resources|skills|status|support)\.git(?:hub|lab)\.com$/i;
 
 const SECRET_NAME = 'token|passw(?:or)?d|pwd|passphrase|passcode|secret|credential|(?:api|access|private|signing|encryption|client|auth)[_\\s-]?key|authorization|connection[_\\s-]?string';
 const SECRET_WORD = `(?:${SECRET_NAME}|\\bpass\\b|_pass\\b)`;
 // Without the bare word "pass": a question about a review pass is not about a secret.
 const ASKS_SECRET = new RegExp(SECRET_NAME, 'i');
-// A quoted value ends at its own closing quote, so that the next fields of a JSON text stay. Any other value ends with
-// the line: where it ends inside the line is a guess, and a wrong one writes a secret to disk.
-const VALUE = String.raw`(?:"(?:\\.|[^"\\\n])*"(?![\w\\"'])|'(?:\\.|[^'\\\n])*'(?![\w\\"'])|(?<esc>\\+)(?<q>["'])[^\n]*?(?<!\\)\k<esc>\k<q>|[^\n]+)`;
+// A quoted value ends at its own closing quote, on whatever line, so that the next fields of a JSON text stay. With no
+// closing quote it ends with the text. When more text is joined to the quote, or the quote is a code mark, the rest of
+// the line goes too. Any other value ends with the line: where it ends inside the line is a guess, and a wrong one
+// writes a secret to disk.
+const quoted = (q) => String.raw`${q}(?:\\[\s\S]|[^${q}\\])*(?:${q}|\\?$)`;
+const joined = (q) => String.raw`${quoted(q)}(?:(?=[\w\\"'])(?:(?:\\.|\w)*${quoted(q)})*[^\n]*)?`;
+const QUOTED = '(?:\\$|@|[bfru]{1,2})?(?:' + String.raw`(?<triple>"""|'''|${'```'})[\s\S]*?(?:\k<triple>|$)|${joined('"')}|${joined("'")}`
+  + String.raw`|(?<esc>\\+)(?<q>["'${'`'}])[\s\S]*?(?:(?<!\\)\k<esc>\k<q>|$)|${quoted('`')}[^\n]*)`;
+const VALUE = `(?:${QUOTED}|[^\\n]+)`;
 const CLOSE = '\\*{0,2}\\\\*["\'`]?\\*{0,2}';
 const GIVES = `(?:${CLOSE}(?:\\s+is)?\\s*(?:=>|:=|==?|:)\\*{0,2}\\s*|${CLOSE}\\s+is\\s+)`;
-const ARGUMENT = '(?:(?:bearer|basic|token|digest)\\s+)?(?:"(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\'|(?:\\\\+["\'`])[^\\n]*?\\\\+["\'`]|["\'`][^\\n]*|(?:\\\\\\s|\\S)+)';
+const ARGUMENT = `(?:(?:bearer|basic|token|digest)\\s+)?(?:${QUOTED}|(?:\\\\\\s|\\S)+)`;
 const re = (source, flags = 'gi') => new RegExp(source, flags);
 // [what the masked form says, the pattern]. A first group is text that stays.
 const SECRETS = [
@@ -90,27 +102,47 @@ const names = new Map(); // lower-case name -> { name, kind }
 function register(raw, kind) {
   const name = String(raw ?? '').replace(/\.git$/i, '').replace(/[.]+$/, '').replace(/-worktrees$/, '');
   const k = name.toLowerCase();
-  if (!name || PUBLIC.has(k) || (kind === 'org' && /^(?:\.|\d+$)/.test(name))) return null;
+  if (!name || PUBLIC.has(k) || STAND_IN.test(name) || (kind === 'org' && /^(?:\.|\d+$)/.test(name))) return null;
   if (!names.has(k)) names.set(k, { name, kind });
   return name;
 }
 const isCommon = (k) => k.length < 3 || /^\d+$/.test(k) || COMMON.has(k.replace(/^\./, '').replace(/\s+/g, '-'));
+const isOwn = (owner, repo) => /^manoldonev$/i.test(owner) && /^second-shift(?:\.git)?$/i.test(repo);
 function registerPair(owner, repo) {
-  if (/^manoldonev$/i.test(owner) && /^second-shift(?:\.git)?$/i.test(repo)) return;
+  if (isOwn(owner, repo)) return;
   register(owner, 'org'); register(repo, 'repo');
+}
+// In a link, `/-/` or one of these words ends the path of the repo. A repo or an owner can also have such a name.
+const ROUTE = /^(?:pull|issues|tree|blob|commit|actions|releases)$/i;
+function registerLink(host, path) {
+  let parts = path.split('/'); const [first, second] = parts;
+  if (isOwn(first, second)) return;
+  if (/^(?:orgs|apps|users)$/i.test(first)) { register(second, 'org'); return; }
+  if (NOT_OWNERS.test(first) || /^api\.github\.com$/i.test(host) || (first === 'api' && /^(?:v\d+|graphql)$/.test(second ?? ''))) return;
+  if (parts.length === 1 && /^(?:www\.)?github\.com$/i.test(host) && GITHUB_PAGES.test(first)) return;
+  // A Pages site has the repo first, then its own pages.
+  if (/\.git(?:hub|lab)\.io$/i.test(host)) { register(first, 'repo'); return; }
+  const end = parts.findIndex((p, i) => p === '-' || (i > 1 && ROUTE.test(p)));
+  if (end >= 0) parts = parts.slice(0, end);
+  // After the repo, these hosts have a git ref and the path of a file.
+  if (/githubusercontent\.com$|^codeload\./i.test(host)) parts = parts.slice(0, 2);
+  const group = first === 'groups'; if (group) parts.shift();
+  const repo = /github/i.test(host) ? 1 : parts.length - 1;
+  parts.forEach((p, i) => register(p, i === 0 || i < repo || group ? 'org' : 'repo'));
 }
 
 const REPO_HINT = /github|gitlab|bitbucket|git@|atlassian\.net|repos\/|--repo|-R |nameWithOwner|browse\/|issues?\/|selectedIssue|second-shift|-toolkit:|dev-pipeline:/i;
 // Both host patterns find the fixed part first and then look back. One that starts with `[\w-]+` tries a long word again
 // from each of its characters.
-const HOST_RE = /(?:github(?:usercontent)?|gitlab|bitbucket)(?=\.)(?<=((?:[\w-]+\.)*)(?:github(?:usercontent)?|gitlab|bitbucket))(\.[\w.-]+)(?::\d+)?\/([\w.-]+)\/([\w.-]+)/gi;
+const HOST_RE = /(?:github(?:usercontent)?|gitlab|bitbucket)(?=\.)(?<=((?:[\w-]+\.)*)(?:github(?:usercontent)?|gitlab|bitbucket))(\.[\w.-]+)(?::\d+)?\/([\w.-]+(?:\/[\w.-]+)*)/gi;
 const ATLASSIAN_RE = /\.atlassian\.net(?<=([\w-]+)\.atlassian\.net)/gi;
 function collectNames(text, keys) {
   if (!REPO_HINT.test(text)) return;
-  for (const [, left, right, a, b] of text.matchAll(HOST_RE)) {
+  for (const [link, left, right, path] of text.matchAll(HOST_RE)) {
+    const host = left + link.slice(0, link.indexOf(right) + right.length);
+    if (NOT_CODE_HOST.test(host)) continue;
     for (const label of (left + right).split('.')) if (!HOST_LABEL.test(label)) register(label, 'org');
-    if (/^(?:orgs|apps)$/i.test(a)) register(b, 'org');
-    else if (!NOT_OWNERS.test(a) && a !== 'repos') registerPair(a, b);
+    registerLink(host, path);
   }
   for (const [, p] of text.matchAll(/git@[\w.-]+:(?:\d+\/)?([\w.-]+(?:\/[\w.-]+)+)/g)) {
     const parts = p.split('/'); registerPair(parts[0], parts.at(-1));
@@ -118,10 +150,10 @@ function collectNames(text, keys) {
   }
   for (const [, a, b] of text.matchAll(/(?:repos\/|--repo[ =]|\s-R |"nameWithOwner":\s*")([\w.-]+)\/([\w.-]+)/g)) registerPair(a, b);
   for (const [, org] of text.matchAll(ATLASSIAN_RE)) register(org, 'org');
-  for (const [, key] of text.matchAll(re(`(?:/browse/|/issues?/|selectedIssue=)(${ANY_KEY_RE})\\b`, 'g'))) keys.add(key.toUpperCase());
+  for (const [, key] of text.matchAll(re(`(?:/browse/|/issues?/|selectedIssue=)(${ANY_KEY_RE})\\b`, 'g'))) if (!STAND_IN.test(key)) keys.add(key.toUpperCase());
   for (const [, skill, args] of text.matchAll(GIVEN_INLINE)) for (const k of keysGiven(skill, args)) keys.add(k);
 }
-const keysLike = (text, shape) => (String(text).match(new RegExp(`(?<![A-Za-z0-9])${shape}(?![A-Za-z0-9])`, 'g')) ?? []).map((k) => k.toUpperCase()).filter((k) => !NOT_KEYS.test(k));
+const keysLike = (text, shape) => (String(text).match(new RegExp(`(?<![A-Za-z0-9])${shape}(?![A-Za-z0-9])`, 'g')) ?? []).filter((k) => !STAND_IN.test(k)).map((k) => k.toUpperCase()).filter((k) => !NOT_KEYS.test(k));
 const keysIn = (text) => keysLike(text, KEY_RE);
 // For a branch, a folder and a session name, where a key in lower case counts too.
 const keysNamed = (text) => [...keysIn(text), ...keysLike(text, ANY_KEY_RE).filter((k) => !LANE_PARTS.test(k))];

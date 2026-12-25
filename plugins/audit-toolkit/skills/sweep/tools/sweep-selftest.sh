@@ -167,6 +167,32 @@ plant "an XML element" "<dbPassword>" "hunt 3r" "</dbPassword>" "<dbPassword>[ma
 plant "a netrc line" "login jo password " "hunt3r" " next" "login jo password [masked secret] next"
 plant "a curl login" "curl -u " "jo:hunt3r" " next" "curl -u [masked secret] next"
 plant "a cookie" "Cookie: " "sid=hunt3r; b=2" "" "Cookie: [masked cookie]"
+plant "a quoted value over more lines" "SIGNING_KEY=" '"hunt
+q8 3r"' "
+next line" "SIGNING_KEY=[masked secret]
+next line"
+plant "a single-quoted value over more lines" "SIGNING_KEY=\$" "'hunt
+3r'" " next" "SIGNING_KEY=[masked secret] next"
+plant "a JSON field over more lines, in a string" '{\"api_key\": ' '\"hunt
+3r\"' ', \"count\": 2}' '{\"api_key\": [masked secret], \"count\": 2}'
+plant "a value in triple quotes" "password = " '"""hunt "a" b
+3r"""' " next" "password = [masked secret] next"
+plant "joined quoted parts over more lines" "client_secret=" "'hunt'\\''a
+3r'" " next
+next line" "client_secret=[masked secret]
+next line"
+plant "a value in code marks over more lines" "the password is " '`hunt
+3r`' " ok
+next line" "the password is [masked secret]
+next line"
+plant "a flag with a quoted value over more lines" "cli --db-password " '"hunt
+3r"' " next" "cli --db-password [masked secret] next"
+plant "a quoted value with no closing quote" "SIGNING_KEY=" '"hunt
+q8
+
+3r' "" "SIGNING_KEY=[masked secret]"
+plant "a flag with no closing quote" "cli --db-password " "'hunt
+3r" "" "cli --db-password [masked secret]"
 bash_call e1 "x"; result e1 "bad key gh""p_$X" true
 bash_call e2 "x"; result e2 "no: gh""p_$X" true "$HOOK_NO"
 says "The key gh""p_$X is dead."
@@ -339,6 +365,33 @@ typed 'git.zentria-corp.github.test:8443/Acme-Labs/shop-web\ngithub.com/Zentria/
 sweep
 is "a host gives its names, also after an escaped line break" "$(d s-hosts '.said[1].text | sub("^.* shows "; "")')" \
   "$(standin zentria-corp), $(standin Acme-Labs), $(standin shop-web), $(standin Zentria), $(standin widgets-api)"
+
+dir links; sess s-links; slash dev-pipeline:run
+typed "https://gitlab.com/acme-org/plat-form/shop-front/-/merge_requests/$N
+https://gitlab.com/deep-one/deep-two/deep-three/deep-four
+https://gitlab.com/groups/grp-one/grp-two/-/epics/3
+https://github.com/Solo-Org.
+https://github.com/hub-org/hub-repo/tree/feat/some-dir
+https://github.com/wiki-org/wiki-repo/wiki/Launch-Plan
+https://github.com/orgs/orgs-org/projects/1 https://github.com/users/users-org"
+typed "acme-org plat-form shop-front deep-one deep-two deep-three deep-four grp-one grp-two Solo-Org hub-org hub-repo wiki-org wiki-repo Launch-Plan orgs-org users-org"
+typed "https://docs.github.com/en/rest/overview https://api.github.com/graphql https://github.com/pricing https://gitlab.com/api/v4/version
+https://raw.githubusercontent.com/raw-org/raw-repo/main/lib/cart.txt https://pages-org.github.io/pages-repo/guide/intro"
+typed "rest overview graphql pricing version cart.txt guide intro some-dir wiki"
+sweep
+WANT=""; for n in acme-org plat-form shop-front deep-one deep-two deep-three deep-four grp-one grp-two Solo-Org hub-org hub-repo wiki-org wiki-repo Launch-Plan orgs-org users-org; do WANT="$WANT${WANT:+ }$(standin "$n")"; done
+is "each part of a link to a code host is a name, whatever the depth" "$(d s-links '.said[2].text')" "$WANT"
+is "a link with one part names an organization" "$(standin Solo-Org | sed 's/[0-9]*$//')" "org-"
+is "a deep link is masked in place" "$(d s-links '.said[1].text | split("\n")[0]')" "https://gitlab.com/$(standin acme-org)/$(standin plat-form)/$(standin shop-front)/-/merge_requests/$(standin "#$N")"
+is "a page, an API route and a file are no names" "$(d s-links '.said[4].text')" "rest overview graphql pricing version cart.txt guide intro some-dir wiki"
+
+# A session that read an earlier digest holds stand-ins where a name or a key stands.
+dir again; CWD=/Users/dev/code/repo-2; sess s-again; slash dev-pipeline:run ticket-4
+AGAIN="https://github.com/org-3/repo-2/issues/ticket-4, https://org-3.atlassian.net/browse/ticket-4, repo-2 of org-3"
+typed "$AGAIN"; CWD=/Users/dev/code/acme-shop
+sweep; sweep
+is "a stand-in is never masked as a name" "$(d s-again '"\(.repo) / \(.said[0].text) / \(.said[1].text)"')" "repo-2 / /dev-pipeline:run ticket-4 / $AGAIN"
+is "the key file holds no stand-in as a name" "$(jq '[.[] | select(test("^(repo|org|ticket)-[0-9]+$"; "i"))] | length' "$C/second-shift/sweeps/key.json")" 0
 
 # A pattern that tries a long word again from each of its characters needs more than half a minute for this line.
 dir long; sess s-long; slash dev-pipeline:run
