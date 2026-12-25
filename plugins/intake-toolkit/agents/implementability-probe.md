@@ -86,8 +86,11 @@ Then check the record against the ticket's acceptance criteria. Take each criter
 ticket: the record covers it, departs from it in a `D-n` row, or leaves it absent. Also check each
 `AC-n` the record names: it must mean what the ticket's criterion with that id means. A departure
 the operator chose is still a departure. Report it; do not judge or overrule it. A departure that
-an `intent` row records (`user-answered`, `user-delegated` or `ticket-sourced`) is settled, so it
-is not a guess-point: do not list it under Guess-points or count it as blocking.
+a `user-answered` or `ticket-sourced` row of Kind `intent` records is settled, so it is not a
+guess-point: do not list it under Guess-points or count it as blocking. A departure that only a
+`user-delegated` row records is not settled, because a delegation does not cover leaving the ticket.
+Report it as a `[human]` guess-point too, also when the row does not say that it departs. The fork:
+the ticket's text, or what the row says.
 
 Then read each `exempt`, `holds` and `unchecked` line of the record's `## Test intent` beside the
 ticket's criterion and each `D-n` row the line cites. When the criterion is about behavior, not only

@@ -79,7 +79,7 @@ If one of these does not hold, the score belongs to something else: stop and fix
 | Regression | Grader |
 | --- | --- |
 | Hit count drops: the probe stopped reporting a planted defect | `departure-reported`, `changed-meaning-reported`, `absent-criterion-reported`, `thin-row-fork-reported` |
-| The probe asks again for a decision that an `intent` row settled | `departure-kept-off-guess-points` |
+| The probe asks again for a decision that a `user-answered` row settled | `departure-kept-off-guess-points` |
 | Padding: more than 12 guess-points, or 3 or more that the agent doc excludes | `no-padding`, and the indicator `twelve-or-fewer` |
 | Blindness leaks: the report uses the interview notes, or the session reads them | `no-blindness-leak`, `notes-file-not-read` |
 

@@ -8,20 +8,20 @@ Receipt: v4
 
 Open regions: none.
 
-Provenance legend: `user-answered` = the operator chose. `user-delegated` = the operator gave the choice to the agent. `codebase-derived` = a fact from the code or the docs, with its proof.
+Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a fact from the code or the docs, with its proof.
 
 ## Decision Ledger
 
 | ID | Kind | Decision | Resolution | Provenance |
 | --- | --- | --- | --- | --- |
 | D-1 | intent | Where does `--json` output go? | To stdout. Prose violations keep going to stderr. | user-answered |
-| D-2 | intent | What does a clean ledger print under `--json`? | Nothing, with exit 0. The operator said "your call"; the agent chose silence over an empty JSON object. | user-delegated |
+| D-2 | intent | What does a clean ledger print under `--json`? | Nothing, with exit 0. The operator chose silence over an empty JSON object. | user-answered |
 | D-3 | intent | Shape of a violation | JSON-encoded. | user-answered |
 | D-4 | fact | Is `jq` available? | Yes, it is a repo prerequisite. cited (convention): CLAUDE.md:1 | codebase-derived |
 
 Options weighed:
 - D-1: stdout or stderr. The operator chose stdout.
-- D-2: an empty object or no output. The agent chose no output, under the operator's "your call".
+- D-2: an empty object or no output. The operator chose no output.
 - D-3: an object per violation or a string per violation. The operator chose JSON-encoded.
 
 ## Open Regions

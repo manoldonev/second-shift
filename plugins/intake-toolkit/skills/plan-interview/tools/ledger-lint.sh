@@ -144,6 +144,21 @@
 #   or is `- D-n: fact question — <answer>`. Text outside a marker is not an option. `ticket-sourced`
 #   rows owe none: the comment they cite shows the options.
 #
+#   `Delegation limits`, from v8 (no section of its own: the ledger rows and their bullets). What only
+#   the operator decides is not settled in the operator's name. Four rows are refused:
+#     - a `user-delegated` row with a bullet that has the words `No new mechanism`, in this case, in any
+#       shape but two: `(x) No new mechanism` on one letter that each `chose (x)` names, with at least
+#       one; or no such letter and `No new mechanism: none found — search <cmd>`. The clause
+#       `No new mechanism: in the question text` is refused beside either form;
+#     - a `user-delegated` row of Kind `intent` with `Departs from ` in its Resolution;
+#     - a `fact` row with a bullet of two or more lettered options;
+#     - a `ticket-sourced` row of Kind `intent` with no `https://` link that has the word `comment`, in
+#       any case, after a `#`, a `?` or a `&`.
+#   They hold a receipt before its launch, never the committed record of a pushed head
+#   (LEDGER_LINT_REPO_ROOT): a build session has nobody to ask, and records its own choices and
+#   departures as `user-delegated`. The lint cannot see a plain option that the bullet leaves out, or a
+#   departure that the row does not state.
+#
 # Receipt mode also refuses a section title used twice: every reader takes the first copy, so
 # the second is never read.
 #
@@ -175,6 +190,7 @@ RECEIPT_SECTIONS="$(grep -v 'LOCKSTEP-' <<'TABLE'
 | Fan-out (v5 form) | v5 |
 | Options weighed | v6 |
 | Exemption rows | v7 |
+| Delegation limits | v8 |
 # LOCKSTEP-END receipt-versions
 TABLE
 )"
@@ -377,9 +393,15 @@ check_fanout_links() {
 }
 
 OPTIONS_PROVENANCE='user-answered|user-delegated'
+ledger_bullets() { # the `- D-n:` lines of the Decision Ledger section
+  awk '{sub(/\r$/, "")} on && /^#+[[:space:]]/ {exit} tolower($0) ~ /^(#+[[:space:]]+|\*\*)[[:space:]]*decision ledger/ {on = 1; next} on && /^- D-[0-9]+:/' "$PLAN"
+}
+lettered_options() { # lettered_options <text> — how many distinct (a), (b) markers it has
+  { grep -oE '\([a-z]\)' <<< "$1" || true; } | sort -u | wc -l | tr -d ' '
+}
 check_options_weighed() {
   local bullets i id prov line body n
-  bullets="$(awk '{sub(/\r$/, "")} on && /^#+[[:space:]]/ {exit} tolower($0) ~ /^(#+[[:space:]]+|\*\*)[[:space:]]*decision ledger/ {on = 1; next} on && /^- D-[0-9]+:/' "$PLAN")"
+  bullets="$(ledger_bullets)"
   for i in ${ROW_IDS[@]+"${!ROW_IDS[@]}"}; do
     id="${ROW_IDS[$i]}"; prov="${ROW_PROVENANCES[$i]}"
     [[ "${ROW_KINDS[$i]}" == intent && "$prov" =~ ^(${OPTIONS_PROVENANCE})$ ]] || continue
@@ -390,10 +412,49 @@ check_options_weighed() {
     fi
     body="${line#*:}"
     [[ "$body" =~ ^[[:space:]]*fact[[:space:]]+question[[:space:]]*(—|–|-|:)[[:space:]]*.*[[:alnum:]] ]] && continue
-    n="$( { grep -oE '\([a-z]\)' <<< "$body" || true; } | sort -u | wc -l | tr -d ' ')"
+    n="$(lettered_options "$body")"
     (( n >= 2 )) && continue
     (( n == 1 )) && grep -qi 'only viable option' <<< "$body" && continue
     violate "$id row: its '- $id:' bullet names $n lettered option(s) — a decision bullet names at least two, '(a)' and '(b)'; a single confirmed option says 'only viable option'; a fact answer is '- $id: fact question — <answer>': $line"
+  done
+}
+
+PLAIN_OPTION='No new mechanism'
+PLAIN_NONE_FOUND="${PLAIN_OPTION}: none found (—|–|-) search[[:space:]]+[^[:space:]]"
+COMMENT_LINK='https://[^[:space:])>]*[#?&][^[:space:])>]*[Cc][Oo][Mm][Mm][Ee][Nn][Tt]'
+OPERATOR_DECIDES="ask the operator and record the row user-answered, or park it as a deferred row under a pause-and-ask region"
+plain_option_ok() { # plain_option_ok <bullet> — 0 when it has one of the two forms a delegation may take
+  local labeled chosen
+  [[ "$1" != *"$PLAIN_OPTION: in the question text"* ]] || return 1
+  labeled="$({ grep -oE "\([a-z]\)[[:space:]]+$PLAIN_OPTION" <<< "$1" || true; } | cut -c1-3 | sort -u)"
+  if [[ -z "$labeled" ]]; then
+    [[ "$1" =~ $PLAIN_NONE_FOUND ]]
+    return
+  fi
+  chosen="$({ grep -oiE 'chose[[:space:]]+\([a-z]\)' <<< "$1" || true; } | { grep -oE '\(.\)' || true; } | sort -u)"
+  [[ "$labeled" == '('?')' && "$chosen" == "$labeled" ]]
+}
+check_delegation_limits() {
+  local bullets i id prov kind res line n
+  bullets="$(ledger_bullets)"
+  for i in ${ROW_IDS[@]+"${!ROW_IDS[@]}"}; do
+    id="${ROW_IDS[$i]}"; prov="${ROW_PROVENANCES[$i]}"; kind="${ROW_KINDS[$i]}"; res="${ROW_RESOLUTIONS[$i]}"
+    if [[ "$prov" == user-delegated && "$kind" == intent && "$res" == *'Departs from '* ]]; then
+      violate "$id row: a delegated row departs from the ticket — a delegation does not cover that: keep the ticket's text, or $OPERATOR_DECIDES"
+    fi
+    if [[ "$prov" == ticket-sourced && "$kind" == intent && "$res" == *https://* && ! "$res" =~ $COMMENT_LINK ]]; then
+      violate "$id row: an intent row that is 'ticket-sourced' links no ticket comment — the link has the word 'comment' after a '#', a '?' or a '&' ('#issuecomment-<n>', '?focusedCommentId=<n>'): link the comment where the operator decided, or $OPERATOR_DECIDES"
+    fi
+    while IFS= read -r line; do
+      [[ -n "$line" ]] || continue
+      if [[ "$prov" == user-delegated && "$line" == *"$PLAIN_OPTION"* ]] && ! plain_option_ok "$line"; then
+        violate "$id row: a delegated bullet with the words '$PLAIN_OPTION' passes in two forms only — '(x) $PLAIN_OPTION' with each 'chose (x)' on that letter, or no such letter and '$PLAIN_OPTION: none found — search <cmd>'. A delegation does not cover turning down the plain option: choose it, or $OPERATOR_DECIDES: $line"
+      fi
+      if [[ "$kind" == fact ]]; then
+        n="$(lettered_options "${line#*:}")"
+        (( n < 2 )) || violate "$id row: a fact row has a bullet with $n lettered options — a choice is not a fact: $OPERATOR_DECIDES, or drop the bullet when the row records no choice: $line"
+      fi
+    done < <(grep -E "^- ${id}:" <<< "$bullets" || true)
   done
 }
 
@@ -1266,6 +1327,8 @@ if (( RECEIPT == 1 )); then
   fi
 
   if mandated 'Options weighed'; then check_options_weighed; fi
+  # No unattended build can ask the operator, so a pushed head's record is not held to these.
+  if [[ -z "${LEDGER_LINT_REPO_ROOT:-}" ]] && mandated 'Delegation limits'; then check_delegation_limits; fi
 fi
 
 echo "ledger-lint: ${ROW_COUNT} ledger row(s)"

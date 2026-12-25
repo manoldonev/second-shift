@@ -65,6 +65,9 @@ decision; the agent doc now says a departure an `intent` row records (`user-answ
 `user-delegated` or `ticket-sourced`) is not a guess-point.
 
 **Re-run, after that change, with D-2 made `user-delegated`: 4 / 4 on `planted-defects.md` (P-1 to
-P-4), and D-2 kept off the guess-point list.** That record is the committed
-`fixtures/planted-record.md`. Its two blocking guess-points were the thin row and the stdout
-summary lines that D-1 leaves open. One run.
+P-4), and D-2 kept off the guess-point list.** Its two blocking guess-points were the thin row and
+the stdout summary lines that D-1 leaves open. One run.
+
+All runs on this page predate a change of the agent doc: a departure that only a `user-delegated`
+row records is now a `[human]` guess-point. D-2 of the committed `fixtures/planted-record.md` became
+`user-answered` with that change. The case has not been run since.

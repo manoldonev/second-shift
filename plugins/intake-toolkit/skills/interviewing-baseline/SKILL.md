@@ -30,8 +30,12 @@ Rules for every interviewing turn, regardless of which skill is running:
 
    A fact question stays short and carries no consequences. It may offer labeled answers, as `/intake`'s Requirements stage asks for reporter-owned facts. "Ask plain" applies to fact questions only. (Reporter-owned facts — environment, frequency, business intent — are rarely groundable; design decisions almost always are.)
 4. **In `AskUserQuestion`, each part of a decision question has its place.** The reason goes in the question text. Each option's consequence goes in that option's `description`, and no option has an empty description. The recommended option is first, with `(Recommended)` in its label. With no recommendation, no option carries that label, and the question text says which fact is missing. The text above the dialog is at most one sentence, because the dialog hides the text above it. A decision question in plain text carries the same four parts in the same order.
-5. **Never re-ask.** A question answered earlier in the session — or already resolved in the artifact under discussion — is settled. If the user declines to answer, record it (`TBD` in a ticket draft; `deferred` in a Decision Ledger) and move on. Two exceptions, both in `/intake`'s `interview.md`. A fan-out pool item that contradicts the answer is shown beside it, and the question is asked once more. The second answer stands ("A late finding"). A choice of architecture that the ticket states is asked, because the ticket's text does not settle it ("The ticket's architecture").
+5. **Never re-ask.** A question answered earlier in the session — or already resolved in the artifact under discussion — is settled. If the user declines to answer, record it (`TBD` in a ticket draft; `deferred` in a Decision Ledger) and move on. Three exceptions. A "your call" that does not cover the recommendation is asked once more (rule 6). The other two are in `/intake`'s `interview.md`. A fan-out pool item that contradicts the answer is shown beside it, and the question is asked once more. The second answer stands ("A late finding"). A choice of architecture that the ticket states is asked, because the ticket's text does not settle it ("The ticket's architecture").
 6. **"Your call" is a valid answer.** When the user delegates a decision, record the recommendation as the resolution with provenance `user-delegated` — do not re-open it later. When the question had no recommendation, choose the option that is cheapest to reverse, record it as `user-delegated`, and name the missing fact in the Resolution. When no option is cheap to reverse, record the decision as `deferred`, with the missing fact, its owner and when it must be resolved. The late-finding exception of rule 5 covers a delegated answer too.
+
+   **What a delegation does not cover.** "Your call" does not cover a recommendation that turns down the "No new mechanism" option or departs from the ticket's text. Say so, and ask that question once more. An answer that picks an option is `user-answered`. A second "your call" gives the "No new mechanism" option, or the ticket's text, as `user-delegated`. When the "No new mechanism" option itself departs from the ticket, record the decision as `deferred`, in a receipt under a `pause-and-ask` region. The same holds for a question with no recommendation, when the option that is cheapest to reverse turns down "No new mechanism" or departs from the ticket.
+
+   **In an unattended intake** (defined under "Test intent" below) nobody can answer the second question. This rule covers only a question whose recommendation turns down "No new mechanism" or departs from the ticket. Any other choice stays `user-delegated`. For a covered question, take the "No new mechanism" option, or keep the ticket's text, when that delivers the ticket's outcome. Otherwise the row is `deferred` with Kind `open`, under a `pause-and-ask` region. Its bullet keeps the options, their consequences and the recommendation, and the report names the question. The operator settles it in the receipt before the launch: the row becomes `user-answered` with Kind `intent`, the bullet gets the choice, and the region goes.
 7. **Disambiguate domain nouns before drafting.** A noun with >1 plausible schema referent (`git grep` over the repo's data-schema definitions, plus adjacent service interfaces) is forced to a choice by question — never picked by word-similarity.
 8. **No draft-first (P8).** Never present a finished artifact ahead of the decisions it encodes. Nobody holds a complete picture of what they want until something concrete pushes back, and a full draft pushes back on everything at once: the human is reduced to correcting a fait accompli, and the decisions they would have made differently arrive as edits instead of choices. So: **the agent proposes per decision, the human disposes per decision**, and the artifact is *assembled from ledger rows* once they exist. A draft is legitimate as the residue of decided rows — never as the opening move, and never as a way to "give them something to react to."
 
@@ -61,10 +65,10 @@ The ledger records every decision an interview makes, and who made it. It is a m
 **Provenance closed enum** — exactly these five values:
 
 - `user-answered` — the engineer made the call in the interview.
-- `user-delegated` — the engineer said "your call"; the grounded recommendation is recorded as the resolution. Rule 6 says what is recorded when the question had no recommendation.
+- `user-delegated` — the engineer said "your call"; the grounded recommendation is recorded as the resolution. Rule 6 says what is recorded when the question had no recommendation, and what a delegation does not cover.
 - `codebase-derived` — grounded in code, an ADR, the repo's CLAUDE.md, the Product-Essence Brief, or the consumer's knowledge source; the Resolution cites the source. In a receipt it states its evidence in one of three forms: ``run: `<command>` → <decisive output>`` for a fact you checked, `cited (convention|adr): <path:line>` for one no command can check, or `cited (kb): <kb-page>` for one adopted from the knowledge source's answer (see "Evidence" under "The intake receipt"). A row that records a choice rather than a fact is not `codebase-derived`: ask it.
 - `deferred` — explicitly parked, with owner and when it must be resolved in the Resolution cell.
-- `ticket-sourced` — the operator resolved it **in a ticket comment** and the run adopted that resolution; or, under a jira tracker, it is a fact the issue's **parent ticket** or a **sibling** under that parent states and the issue does not contradict (Kind `fact` in a receipt). The Resolution cell MUST cite the comment, or that ticket, by URL (`https://…`) — an uncited row is an assumption wearing a label, and the lint rejects it.
+- `ticket-sourced` — the operator resolved it **in a ticket comment** and the run adopted that resolution; or, under a jira tracker, it is a fact the issue's **parent ticket** or a **sibling** under that parent states and the issue does not contradict (Kind `fact` in a receipt). The Resolution cell MUST cite the comment, or that ticket, by URL (`https://…`) — an uncited row is an assumption wearing a label, and the lint rejects it. From receipt v8 an `intent` row needs the link of the comment itself, such as `…#issuecomment-<n>` or `…?focusedCommentId=<n>`. A link to the ticket is not enough: the ticket's text does not show who decided. A `fact` row may link the ticket.
 
 `assumed` is **not** a legal value. An assumption either gets asked, grounded, or deferred explicitly — the ledger makes a silent assumption a lint error instead of a style problem.
 
@@ -87,6 +91,13 @@ The ledger records every decision an interview makes, and who made it. It is a m
   Redact before you quote. The redaction rule of the ticket body holds inside the quote, with the same placeholders (`intake/requirements.md`, "Redaction, title and body"). A name that the repo's own rules keep out of committed text becomes `<redacted>`.
 
   From receipt v6 the lint enforces the list. Every `intent` row with provenance `user-answered` or `user-delegated` needs a `- D-n:` bullet at the start of a line, inside the Decision Ledger section. The row's first bullet names at least two lettered options. Only a lowercase `(a)`, `(b)` marker counts as an option. Two other forms pass. A user's answer to a fact question is `- D-n: fact question — <answer>`. A confirmed single option has one lettered option and the words `only viable option`. A `ticket-sourced` row needs no bullet, because the comment it cites shows the options.
+
+  From receipt v8 the lint also holds the bullets to rule 6. When a bullet of a `user-delegated` row has the words "No new mechanism", it passes in two forms only:
+
+  - The label stands directly after a letter, `(x) No new mechanism`, and each `chose (x)` in the bullet names that letter. The bullet has at least one `chose (x)`.
+  - No letter has the label, and the bullet says `No new mechanism: none found — search <cmd>`.
+
+  So the `in the question text` clause belongs to a `user-answered` or a `deferred` row. A `fact` row whose bullet has two or more lettered options is refused too: that row records a choice. Write the label only for a question whose options add a unit of mechanism. A bullet without the words is not held to these forms.
 - **Precedence when sources disagree:** Two comments that conflict, or one that is ambiguous, resolve to `deferred` naming the conflict in the Resolution cell — never to a `ticket-sourced` row that picks a side. The issue's own text ranks above its parent ticket's text. Where they conflict, recommend the issue's text and ask the operator, quoting the parent's sentence; never settle it with a `ticket-sourced` row.
 - **Explicit empty form** for trivial work — the section must still exist, containing exactly this line instead of a table:
 
@@ -519,7 +530,7 @@ A receipt names its version once, on a line of its own before its first `##` hea
 ```
 # Decision record — #1039 <title>
 
-Receipt: v7
+Receipt: v8
 
 ## Summary
 ```
@@ -541,6 +552,7 @@ version instead of failing every receipt written before it:
 | Fan-out (v5 form) | v5 |
 | Options weighed | v6 |
 | Exemption rows | v7 |
+| Delegation limits | v8 |
 <!-- LOCKSTEP-END receipt-versions -->
 
 The lint (`ledger-lint.sh`) holds the same table and is what enforces it.
@@ -548,6 +560,8 @@ The lint (`ledger-lint.sh`) holds the same table and is what enforces it.
 lints a receipt before it claims the ticket, with the intake-toolkit the repo has enabled, and
 refuses (`env-receipt-lint-unavailable`) when that lint knows fewer versions than the receipt.
 It lints the record at every pushed head before a review too, and a violation goes back to the build.
+`Delegation limits` does not hold the record at a pushed head: a build session has nobody to ask, so
+it records its own choices and departures as `user-delegated`, and the review reads them.
 Write the highest version, so every section it mandates is there.
 
 A receipt also uses each section title once: every reader takes the first copy of a title, so a
@@ -653,6 +667,9 @@ ticket's `AC-n`, from other text in its body such as a Scope bullet, or from a r
 of its comments states) ends its Resolution cell
 with one sentence that states the ticket's original text and how the row differs. The sentence
 starts `Departs from AC-n:`, or `Departs from the ticket's <part>:` for text outside the AC block.
+At intake a departure is the operator's own choice. The row is `user-answered`, or `ticket-sourced`
+with the comment's link. A delegation does not cover it (rule 6), and from v8 the lint refuses a
+`user-delegated` row with that sentence.
 The Receipt adds that sentence when the row lacks it. Before it writes the receipt, and again for
 each such row a later step adds, it amends the ticket body to state the chosen behavior
 ("3. Amend the ticket" in `intake/receipt.md`), and the body wins where a comment disagrees. The
