@@ -32,3 +32,8 @@
 - [x] 5.2 Cases for a secret beside a write, and in a header, a pipe, a variable and a file of it (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-26]
 - [x] 5.3 A case for a repo with the name of a program (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-31]
 - [x] 5.4 The masking, the severity, the key and the list to rotate (plugins/audit-toolkit/skills/sweep/tools/sweep.mjs)
+
+## 6. A file that an earlier echo or printf wrote
+
+- [x] 6.1 Cases for a secret, shell text and a consumer name in such a file, and for a file that it replaces (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-26] [AC-27] [AC-31]
+- [x] 6.2 The rule for the text of a written file (plugins/audit-toolkit/skills/sweep/tools/sweep.mjs)

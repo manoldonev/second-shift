@@ -688,19 +688,30 @@ function optionOf(args, short, long = short) {
 }
 const has = (args, pattern) => args.some((a) => pattern.test(a));
 
-// The files that this session wrote, by base name. Two files with one base name are mixed up, and a file that a script
-// or a redirect wrote is not known. The heredoc of another program than `cat` and `tee` is not the text of the file.
-const heredocsTo = (command) => [...command.matchAll(HERE_DOC)].flatMap((m) => {
-  const { groups: g, index } = m;
-  const line = `${/[^;&|\n]*$/.exec(command.slice(0, index))[0]} ${g.rest.split(/;|&&|\|\|/)[0]}`;
-  const tee = re(String.raw`\btee\s+(-a\s+)?${ARG}`, '').exec(line); const to = re(String.raw`(?<![\d&>])(>>?)\|?\s*${ARG}`, '').exec(line);
-  if (!tee && !(to && /(?:^|[\s(])cat\b/.test(line))) return [];
-  return [{ file: path.basename(bare((tee ?? to)[2])), adds: tee ? !!tee[1] : to[1] === '>>', text: g.body, runsAt: heredocRunsAt(m) }];
-});
+// The files that a command wrote, in order, by base name: the heredocs of `cat` and `tee` and the words of `echo` and
+// `printf`, in the statement or the `{ }` group that a redirect or `tee` sends to the file. Two files with one base name
+// are mixed up. Misses the output of any other program, a copy of a file, the output of a loop, words that stand after
+// the redirect, and the value of a variable in the text.
+const TO_FILE = /(?<![\d>])(>>?)\|?[ \t]*|(?<![\w./-])tee[ \t]+(-a[ \t]+|--append[ \t]+)?/g;
+const PRINTS = /(?<=(?:^|[;&|({\n!]|\b(?:do|then|else|if|while|until|time)\s)[ \t]*)(?:echo|printf)(?=\s)/g;
+function writtenBy(command) {
+  if (!/>|\btee\b/.test(command)) return [];
+  const { plain, flat, edge, from } = layoutOf(command);
+  const texts = [
+    ...[...flat.matchAll(PRINTS)].map(({ 0: { length }, index }) => { const to = edge(index, 1, /[;&|\n<>]/); return { range: [index + length, to], text: `${plain.slice(index + length, to)}\n` }; }),
+    ...[...command.matchAll(HERE_DOC)].filter(({ groups: g, index }) => /(?:^|[\s(])(?:cat|tee)\b/.test(`${/[^;&|\n]*$/.exec(command.slice(0, index))[0]} ${g.rest.split(/;|&&|\|\|/)[0]}`))
+      .map(({ groups: g, index }) => ({ range: [index, index + 1], text: g.body })),
+  ].sort((a, b) => a.range[0] - b.range[0]);
+  return [...flat.matchAll(TO_FILE)].flatMap((m) => {
+    const file = re(ARG, 'y').exec(plain.slice(m.index + m[0].length))?.[1]; if (!file) return [];
+    const sent = [from(m.index), edge(m.index, 1, LIST)]; const own = texts.filter((t) => isIn([sent])({ index: t.range[0] }));
+    return own.length ? [{ file: path.basename(bare(file)), adds: m[1] ? m[1] === '>>' : !!m[2], text: own.map((t) => t.text).join(''), runsAt: () => shellTextAt(command, own.map((t) => t.range)) }] : [];
+  });
+}
 function keepFiles(files, call, command) {
   const put = (file, text, by) => files.set(path.basename(bare(file)), { text, by });
   if (command !== null) {
-    heredocsTo(command).forEach(({ file, adds, text }, i) => {
+    writtenBy(command).forEach(({ file, adds, text }, i) => {
       const old = adds ? files.get(file) : null;
       put(file, (old?.text ?? '') + text, [...(old?.by ?? []), { command, i }]);
     });
@@ -762,13 +773,11 @@ function levelled(command) {
   do { was = s; s = s.replace(ONE_SUBSTITUTION, '_$1_'); } while (s !== was);
   return noComments(s);
 }
-// The places [from, to] in a command whose text goes out with `part`, one of its commands: the command itself, what is
-// piped into it when it reads its input, and in the same call the values of its variables and the redirects to its files.
-// A variable that is set for one command, as in `A=b gh`, stays on this machine. Misses a variable that `read` or a loop
-// sets, and a text that `xargs` hands over. A command that is not found again gives the whole text.
-const SET_BEFORE = /(?=[A-Za-z_])(?<![\w$-])(?<=(?:^|[;&|({\n!]|\b(?:env|sudo|time|if|elif|while|until|then|do|else)\s)[ \t]*)(?:[A-Za-z_]\w*\+?=[^\s;&|()]*[ \t]+)+(?![\s;&|)}]|$|[A-Za-z_]\w*\+?=)/g;
-function reachOf(command, part) {
-  const plain = noHeredocs(command); const level = levelled(command);
+// The command without its heredocs, the same levelled, and the same with its strings blank, all with the length of the
+// command. `edge` finds the end of a statement or a pipe in one direction, and `from` the start of a statement.
+const LIST = /[;&\n]/;
+function layoutOf(command) {
+  const level = levelled(command);
   const flat = level.replace(STRING, (m) => '_'.repeat(m.length)).replace(/`([^`]*)`/g, '($1)').replace(/[<>]&/g, '>_').replace(/&>/g, '_>')
     .replace(/\|\|/g, ';;').replace(/\|\s*\n/g, (m) => '|'.padEnd(m.length));
   const edge = (at, step, stop) => {
@@ -779,8 +788,15 @@ function reachOf(command, part) {
     }
     return i;
   };
-  const LIST = /[;&\n]/; const from = (at) => edge(at - 1, -1, LIST) + 1;
-  const ranges = [];
+  return { plain: noHeredocs(command), level, flat, edge, from: (at) => edge(at - 1, -1, LIST) + 1 };
+}
+// The places [from, to] in a command whose text goes out with `part`, one of its commands: the command itself, what is
+// piped into it when it reads its input, and in the same call the values of its variables and the redirects to its files.
+// A variable that is set for one command, as in `A=b gh`, stays on this machine. Misses a variable that `read` or a loop
+// sets, and a text that `xargs` hands over. A command that is not found again gives the whole text.
+const SET_BEFORE = /(?=[A-Za-z_])(?<![\w$-])(?<=(?:^|[;&|({\n!]|\b(?:env|sudo|time|if|elif|while|until|then|do|else)\s)[ \t]*)(?:[A-Za-z_]\w*\+?=[^\s;&|()]*[ \t]+)+(?![\s;&|)}]|$|[A-Za-z_]\w*\+?=)/g;
+function reachOf(command, part) {
+  const { plain, level, flat, edge, from } = layoutOf(command); const ranges = [];
   for (const { index } of flat.matchAll(/(?<![\w.$/-])(?:[\w.~-]*\/)*(?:gh|git|curl|wget)(?=\s)/g)) {
     const to = edge(index, 1, /[;&|\n]/); const own = commandsIn(plain.slice(index, to), '/').at(-1);
     if (own && asWritten(own) === asWritten(part)) ranges.push([/[\s=@"']-(?=["'\s]|$)|\/dev\/stdin/.test(level.slice(index, to)) ? from(index) : index, to]);
@@ -942,7 +958,7 @@ function inspect(s) {
     const { state } = call; const refused = state === 'refused';
     const command = call.name === 'Bash' && typeof call.input?.command === 'string' ? call.input.command : null;
     const own = command ?? jsonOf(call.input ?? {}); const asked = callText(call.name, call.input);
-    // The heredocs of a refused command wrote nothing, but its own text names what they would have written.
+    // A refused command wrote nothing, but its own text names what it would have written.
     const known = refused ? new Map(files) : files; keepFiles(known, call, command);
     const parts = command === null ? null : commandsIn(command, call.cwd);
     const joined = [...new Set(filesNamed(call, command))].flatMap((f) => known.get(f) ?? []);
@@ -965,10 +981,10 @@ function inspect(s) {
     const carriers = sends.filter((x) => x.kind !== 'read' && x.name !== 'git push'); // a push takes no text
     for (const name of new Set(carriers.map((x) => x.name))) {
       const own = carriers.filter((x) => x.name === name); const ranges = parts ? own.flatMap((x) => reachOf(command, x.part)) : [];
-      const writer = (parts ? joinedIn(ranges) : joined).flatMap((f) => f.by).find((w) => heredocsTo(w.command)[w.i].runsAt >= 0);
+      const writer = (parts ? joinedIn(ranges) : joined).flatMap((f) => f.by).find((w) => writtenBy(w.command)[w.i].runsAt() >= 0);
       // The place is looked for again in the masked text, which has another length.
       const inCall = (text) => shellTextAt(text, commandsIn(text, call.cwd).filter((p) => sendOf(p, text)?.name === name).flatMap((p) => reachOf(text, p)));
-      const [text, at] = parts && shellTextAt(command, ranges) >= 0 ? [command, inCall] : [writer?.command, (masked) => heredocsTo(masked)[writer.i]?.runsAt ?? -1];
+      const [text, at] = parts && shellTextAt(command, ranges) >= 0 ? [command, inCall] : [writer?.command, (masked) => writtenBy(masked)[writer.i]?.runsAt() ?? -1];
       if (text) hit(SHELL, [name], call, { around: { text: at }, shows: { text, call: asked, ...partOf(own), state } });
     }
     for (const [kind, part] of credentialsIn(call, command, s.folders)) hit(CREDENTIAL, [kind], call, { shows: { call: asked, ...(command !== null && { part }), state } });

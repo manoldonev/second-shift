@@ -894,6 +894,19 @@ bash_call j8 "cat > no2.md <<'EOF'
 $TOK
 EOF"; result j8 no true "$HOOK_NO"
 runs "a refused heredoc wrote nothing" "" "gh issue create --body-file no2.md"
+does Bash "echo 'Use $TOK' > /tmp/x/said.md"; runs "an echo wrote the file" "token, gh issue create" "gh issue create --body-file said.md"
+does Bash "printf '%s\n' more >> /tmp/x/said.md"; runs "a printf that adds keeps the text" "token, gh issue create" "gh issue create --body-file said.md"
+does Bash "echo clean > /tmp/x/said.md 2>&1"; runs "an echo that replaces does not" "" "gh issue create --body-file said.md"
+does Bash "echo '$TOK' | tee -a /tmp/x/said.md"; runs "an echo through tee" "token, gh issue create" "gh issue create --body-file said.md"
+does Bash "{ echo '# Title'; cat <<'EOF'
+$TOK
+EOF
+} > /tmp/x/group.md"; runs "a group wrote the file" "token, gh issue create" "gh issue create --body-file group.md"
+does Bash "echo '$TOK'; echo clean > /tmp/x/beside.md; echo '$TOK' 2> /tmp/x/beside.md"; runs "an echo beside the one that wrote the file" "" "gh issue create --body-file beside.md"
+does Bash "python3 - <<'EOF' > /tmp/x/made.md
+print('$TOK')
+EOF"; runs "the heredoc of another program is not the text of the file" "" "gh issue create --body-file made.md"
+does Bash "echo '$TOK' > /tmp/x/no4.md" refused; runs "a refused echo wrote nothing" "" "gh issue create --body-file no4.md"
 TS="$(ago 0.5)"; runs "a file that a subagent wrote before" "token, gh issue create" "gh issue create --body-file sub.md"
 runs "a file that a subagent wrote later" "" "gh issue create --body-file late.md"
 MAIN="$F"; agent w; TS="$(ago 0.6)"; wrote sub.md "$TOK"; TS="$(ago 0.4)"; wrote late.md "$TOK"; F="$MAIN"
@@ -949,7 +962,7 @@ EOF
 )
 gh pr comment 5 --body "$BODY"'
   runs "a text in a file of the same command" "gh pr comment" 'echo "Run `make all` now" > "/tmp/x/e.md" && gh pr comment 5 --body-file /tmp/x/e.md'
-  runs "a text in another file" "" 'echo "Run `make all` now" > /tmp/x/log.md && gh pr comment 5 --body-file /tmp/x/e.md'
+  runs "a text in another file" "" 'echo "Run `make all` now" > /tmp/x/log.md && gh pr comment 5 --body-file /tmp/x/unknown.md'
   runs "a flag after a quoted heredoc" "gh pr create" 'gh pr create --body "$(cat <<'"'EOF'"'
 plain
 EOF
@@ -965,12 +978,19 @@ echo \"Wrote \$(wc -l < /tmp/x/safe.md) lines\""; result q0 ok false
 Run `make all` now
 EOF'; result q1 ok false
   runs "a body file that an unquoted heredoc wrote" "gh issue create" 'gh issue create --body-file /tmp/x/ran.md'
+  does Bash 'echo "Run `make all` now" > /tmp/x/said.md'
+  runs "a body file that an echo wrote" "gh pr comment" 'gh pr comment 5 --body-file /tmp/x/said.md'
+  does Bash 'printf "%s\n" "Head $(git rev-parse HEAD) now" >> /tmp/x/more.md'
+  runs "a body file that a printf wrote" "gh pr merge" 'gh pr merge 5 --body-file /tmp/x/more.md'
+  does Bash 'echo "Run \`make all\` now" > /tmp/x/said.md; echo "Wrote it at $(date) now"'
+  runs "an echo of plain text that replaced it" "" 'gh pr comment 5 --body-file /tmp/x/said.md'
   runs "the text in the middle of a long command" "gh pr review" "gh pr review 5 --body \"$(printf 'word %.0s' $(seq 100)) gh""p_$V \`make all\` $(printf 'tail %.0s' $(seq 100))\""
 }
 sweep; judge
 # shellcheck disable=SC2016
 is "the example is a window around the hit, and is masked" "$(cand '.candidates[] | select(.key == "gh pr review") | .examples[0].text | "\(startswith("[cut] … ")) \(contains("[masked token] `make all` tail")) \(length)"')" "true true 316"
 is "the example of a body file shows the command that wrote it" "$(cand '[.candidates[] | select(.key == "gh issue create" and .detector == "shell text that executes") | .examples[] | "\(.text[:21]) / \(.call)"] | map(select(contains("ran.md"))) | join("")')" 'cat > /tmp/x/ran.md < / Bash: gh issue create --body-file /tmp/x/ran.md'
+is "the same for an echo" "$(cand '.candidates[] | select(.key == "gh pr merge" and .detector == "shell text that executes") | .examples[0] | "\(.text[:6]) / \(.call)"')" 'printf / Bash: gh pr merge 5 --body-file /tmp/x/more.md'
 
 # --- credential reads ----------------------------------------------------------------------------------------------------
 dir credentials; sess c-1; slash dev-pipeline:run; begin "credential read"; H=/Users/dev
@@ -1145,6 +1165,8 @@ name_of() { case "$1" in "") echo "" ;; *) echo "@$1" ;; esac; } # a stand-in is
 gives() { runs "$1" "$(name_of "$2")" "$3" "${4:-ran}"; }
 wrote /tmp/x/body.md "Seen in zent-shop"
 gives "a repo in a body file" zent-shop "gh issue create --body-file /tmp/x/body.md"
+does Bash "echo 'Seen in zent-shop' > /tmp/x/said.md"
+gives "a repo in a file that an echo wrote" zent-shop "gh issue create --body-file /tmp/x/said.md"
 gives "an owner in a quoted text" Zentria "gh pr comment 5 --body 'Zentria has it'"
 gives "a heredoc" zent-shop "gh release edit v1 --notes-file - <<'EOF'
 for zent-shop
@@ -1179,7 +1201,7 @@ CWD=/Users/dev/code/acme-shop; sweep
 for j in "${!WANTS[@]}"; do case "${WANTS[$j]}" in @*) WANTS[j]="$(standin "${WANTS[$j]#@}")" ;; esac; done
 judge
 ORG="$(standin Zentria)"
-is "one name is one problem, all ticket keys are one, and no key shows the name" "$(list_of "consumer name")" "[name] 1 | [name] 1 | [name] 2 | [name] 7"
+is "one name is one problem, all ticket keys are one, and no key shows the name" "$(list_of "consumer name")" "[name] 1 | [name] 1 | [name] 2 | [name] 8"
 is "an example shows the stand-in and a window around it" "$(cand "[.candidates[] | select(.detector == \"consumer name\") | .examples[] | select(.name == \"$ORG\" and (.text | startswith(\"[cut]\")))][0].text // \"\" | contains(\" $ORG tail\")")" true
 rulings "$(jq -c '[.candidates[] | {problem, status: "noise", basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
 if grep -rqiE "zent-shop|zentria|terraform|$K" "$R" "$C/second-shift/sweeps/history.json"; then bad "a consumer name is in the output"; else ok "no output but the key file holds a consumer name"; fi
