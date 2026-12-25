@@ -372,6 +372,43 @@ expect env-receipt-lint-unavailable "(hl4) a head lint that exits 3"
 [ "$RC" -eq 2 ] && grep -q -- '--receipt exited 3 on the record at [0-9a-f]*, which is no verdict on it: lint crashed' <<<"$OUT" && [ "$(cat "$FAKE_GH/calls")" = 1 ] \
   && ok "(hl4) exits 2 after the build, naming the rc, with no review spawned" || bad "(hl4) rc=$RC calls=$(cat "$FAKE_GH/calls") $(grep 'terminal:' <<<"$OUT")"
 
+# (hl8) a build adds a bulleted row that gives no reason, which the head lint accepts: a record lint red before any check
+# or review, and the next build reads the row's id and adds the reason
+HL_ROW='| D-1 | a | b | user-answered | intent |'
+HL_NEW='| D-2 | c | x | user-delegated | intent |'
+edited_record() { # edited_record <row>...: the receipt with its one row replaced by these, and a bullet for a second row
+  OLD_ROW="$HL_ROW" NEW_ROWS="$(printf '%s\n' "$@")" awk '$0 == ENVIRON["OLD_ROW"] { print ENVIRON["NEW_ROWS"]; next } { print } /^- D-[0-9]+: / { sub(/1/, "2"); print }' \
+    "$d/main/.claude/pipeline-state/42-ledger.md"
+}
+row_id() { cut -d' ' -f2 <<<"$1"; }
+fixture_v6 hl8; mkdir -p "$FAKE_GH/tree-1/docs/plans" "$FAKE_GH/tree-2/docs/plans"
+edited_record "$HL_ROW" "$HL_NEW" > "$FAKE_GH/tree-1/docs/plans/main-42-decisions.md"
+edited_record "$HL_ROW" '| D-2 | c | x. Added in build: no row covered it. | user-delegated | intent |' > "$FAKE_GH/tree-2/docs/plans/main-42-decisions.md"
+printf 'build-pr\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(hl8) a row with no reason, then a build that gives one"
+grep -q 'record lint red — the findings are the log; another BUILD attempt of round 1' <<<"$OUT" && [ "$(cat "$FAKE_GH/calls")" = 3 ] \
+  && ! grep -q '^ok: ' "$(SD)/checks-1.1.log" 2>/dev/null \
+  && grep -q "^record-changes: RED: $(row_id "$HL_NEW") " <<<"$(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt")" \
+  && ok "(hl8) no check or review ran on the red head, and the next build is handed the row" || bad "(hl8) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
+# (hl9) the pushed record credits the operator with a changed row and no pointer: the launch stops before the claim. The
+# same row, relabeled with no reason, is a build's to fix, so that launch goes on
+fixture_v6 hl9; commit_record
+push_record() { # push_record <row>: a commit on the lane branch that edits the record
+  git -C "$d/main" checkout -q -B second-shift/42 origin/second-shift/42
+  edited_record "$1" > "$d/main/docs/plans/main-42-decisions.md"
+  git -C "$d/main" commit -qam "docs: edit the record"; git -C "$d/main" push -q origin second-shift/42 2>/dev/null
+  git -C "$d/main" checkout -q main; git -C "$d/main" branch -q -D second-shift/42
+}
+push_record '| D-1 | a | c | user-answered | intent |'; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; run_case "$d" --resume
+expect env-receipt-invalid "(hl9) a --resume on a changed answer with no pointer"
+[ "$RC" -eq 3 ] && grep -qE "env-receipt-invalid — .*docs/plans/main-42-decisions\.md.* $(row_id "$HL_ROW") " <<<"$OUT" \
+  && [ ! -e "$FAKE_GH/calls" ] && [ ! -e "$FAKE_GH/issue-comments" ] && [ ! -d "$d/wt/42" ] \
+  && ok "(hl9) exits 3 before the claim, naming the row and the record, with no session" || bad "(hl9) rc=$RC calls=$(cat "$FAKE_GH/calls" 2>/dev/null) $(grep -E 'record: |terminal' <<<"$OUT" | tr '\n' '|')"
+push_record '| D-1 | a | c | user-delegated | intent |'; mkdir -p "$FAKE_GH/tree-1/docs/plans"
+edited_record '| D-1 | a | c. Changed in build: b broke. | user-delegated | intent |' > "$FAKE_GH/tree-1/docs/plans/main-42-decisions.md"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --resume
+expect approved "(hl9) a --resume on a changed row that only misses its reason"
+
 # (fw) after the checks and the coverage pass, the scheduler applies the head's tagged test files onto the record
 # commit's tree and runs each through its configured runner — every one must fail there. The record's four forms: AC-1 a
 # behavior (its file is run), AC-2 holds (kept off), AC-3 unchecked (noted, not run), AC-4 exempt. The fixture's worker
@@ -530,7 +567,7 @@ grep -q '^--- a/src/a\.spec\.ts' "$(SD)/plain-diff-1.1.diff" 2>/dev/null \
 # the pushed history shows, and a history whose parents are not local is refused, not read short
 SG_REC=docs/plans/main-42-decisions.md
 SG_ROW='| D-1 | a | b |'
-SG_EDITED='| D-1 | a | edited |'
+SG_EDITED='| D-1 | a | edited. Operator: "edit it" |'
 sg_edit() { # the lane branch gains, after its record commit, a commit that edits a row of the record
   git -C "$d/main" checkout -q -b second-shift/42 origin/second-shift/42
   sed "s/^$SG_ROW/$SG_EDITED/" "$d/main/$SG_REC" > "$d/main/$SG_REC.tmp" && mv "$d/main/$SG_REC.tmp" "$d/main/$SG_REC"

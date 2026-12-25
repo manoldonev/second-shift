@@ -20,6 +20,7 @@ plugins/dev-pipeline/skills/run/run-selftest.sh	3	data	the row id of its fixture
 plugins/dev-pipeline/tools/plan-coverage-selftest.sh	41	data	the ids of its fixture records and plans, and the lines plan-coverage prints for them
 plugins/dev-pipeline/tools/plan-coverage.sh	3	data	the AC syntax the tool documents and prints
 plugins/dev-pipeline/tools/post-review-status-selftest.sh	8	data	the ids of its fixture records and plans, and the plan-coverage line a case asserts
+plugins/dev-pipeline/tools/record-changes-selftest.sh	12	data	the row ids of its fixture records and bullets, and the ids record-changes prints
 plugins/dev-pipeline/tools/verdict-check-selftest.sh	38	data	fixture record rows and the row ids verdict-check prints
 plugins/intake-toolkit/agents/implementability-probe.md	4	data	the AC lines of the output format
 plugins/intake-toolkit/skills/intake/receipt.md	2	data	examples of a row id and of the AC id list

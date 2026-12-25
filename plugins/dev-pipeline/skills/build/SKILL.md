@@ -53,7 +53,11 @@ This path does not do the steps that the scheduler does after its build:
    provenance to `user-delegated` instead; a steer that picks an option stays `user-answered`. The
    prompt's size rule then applies to the row. Under the
    ledger's `Options weighed:` list, write a `- D-n:` bullet naming the options weighed for each
-   row you add, and write or replace the bullet of each row you change. Commit either edit with the code.
+   row you add, and write or replace the bullet of each row you change. End the bullet of a
+   `user-answered` row with the operator's own words, also for a plain pick:
+   `Operator: "<exact words>"`, for example `Operator: "1 yes"`. When the operator answered in a
+   comment, put its `https://` link in the bullet instead. Redact the quote as intake does, and never
+   write words that the operator did not say. Commit either edit with the code.
    Never leave it in chat.
    When such a row departs from the ticket text, put `Departs from AC-n: <original text>.` or
    `Departs from the ticket's <part>: <original text>.` before its closing `Changed in build:` or
@@ -104,8 +108,10 @@ This path does not do the steps that the scheduler does after its build:
   This session keeps its Atlassian write tools, so you must keep the read-only contract yourself.
 - **Do not delete, skip or weaken a test to make a check pass.** If a test is wrong, say so in the PR.
 - **The scheduler checks nothing between the handoff and the PR.** The unattended run runs the
-  checks again from the first commit. Here that is your job, so run all of the checks. When the
-  record has `## Test intent`, also run the plan coverage check:
+  checks again from the first commit. Here that is your job, so run all of the checks. Also run the
+  check of the changed record rows, which must exit 0:
+  `bash <this skill's base directory>/../../tools/record-changes.sh <the record at the baseline commit> <the record at the head>`
+  When the record has `## Test intent`, also run the plan coverage check:
   `bash <this skill's base directory>/../../tools/plan-coverage.sh --head <the record at the head> <the record at the baseline commit> <the plan>`
   It must exit 0, or 3 (not-applicable). An AC added during the build counts only when the record
   at the head also carries the ledger row that decided it, with `user-answered` or
