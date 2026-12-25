@@ -598,6 +598,20 @@ shape "a rm that no deny rule refused" "$HOOK_NO" "jq . && rm x" "jq"
 shape "a command after a comment" "$HOOK_NO" "# it's a note
 make all" "make all"
 shape "a command in a condition" "$HOOK_NO" "if true; then make all; fi" "make all"
+shape "a git push after if" "$RULE_NO" "if git push origin x; then echo ok; fi" "git push"
+shape "a command after elif" "$HOOK_NO" "if true; then true; elif make all; then jq .; fi" "make all"
+shape "a command after until" "$HOOK_NO" "until gh pr checks 42; do sleep 30; done" "gh pr"
+shape "a command after while" "$HOOK_NO" "while ! make all; do sleep 30; done" "make all"
+shape "a command after time" "$HOOK_NO" "cd x && time -p npm test" "npm test"
+shape "a loop that reads lines" "$HOOK_NO" "while read -r f; do jq .; done" "jq"
+for w in "[ -f x ]" "[[ -f x ]]" "test -f x" ":"; do shape "a command after $w" "$HOOK_NO" "$w && node y.js" "node"; done
+# shellcheck disable=SC2016  # the commands of these fixtures hold the `$`
+{
+  shape "a command whose output is kept" "$HOOK_NO" 'OUT="$(gh pr list)"; echo "$OUT"' "gh pr"
+  shape "a command in code marks whose output is kept" "$HOOK_NO" 'OUT=`gh pr list`; echo "$OUT"' "gh pr"
+  shape "a command after one that only gives an argument" "$HOOK_NO" 'cd "$(git rev-parse --show-toplevel)" && npm test' "npm test"
+  shape "a list of words" "$HOOK_NO" 'LIST=(make all); jq . "${LIST[@]}"' "jq"
+}
 shape "a command that only changes the folder" "$HOOK_NO" "cd x" "cd"
 for w in merge reset rebase clean branch stash checkout restore push; do shape "a git $w" "$RULE_NO" "jq . ; git -C /x $w y" "git $w"; done
 for w in cd echo printf export set mkdir true; do shape "a $w first" "$HOOK_NO" "$w a; jq ." "jq"; done
@@ -692,10 +706,34 @@ sweep 14; ID="$(cand '.candidates[0].problem')"; rule_all; sweep
 has "an open problem with no hit is counted" "$R/report.md" "Problems with no hit in this sweep: 1 open, 0 ticketed."
 rulings "[$(ruling "$ID" expected)]"; report
 is "the user can change a problem that has no hit in the sweep" "$(col "$ID" 3) $(col "$ID" 4) $(hist ".problems[\"$ID\"].status")" "seen before expected expected"
+grown() { echo "$(cand '.forReport.problems[0].hits | length') hits, $(cand '.candidates | length') to rule"; }
+sweep 14; is "the old hit is no growth after a ruling in a sweep without it" "$(grown)" "1 hits, 0 to rule"
+sess l-2; slash dev-pipeline:run; denied a1 "git push"
+sweep; is "as many hits as the last sweep that had one is no growth" "$(grown)" "1 hits, 0 to rule"
+sess l-3 9; slash dev-pipeline:run; denied a1 "git push"
+sweep 14; is "more hits than that sweep is growth" "$(grown)" "3 hits, 1 to rule"
+
+dir known; sess k-1; slash dev-pipeline:run; denied a1 "git push"
+for i in 2 3 4; do sess "k-$i" 10; slash dev-pipeline:run; denied a1 "git push"; done
+sweep 14; ID="$(cand '.candidates[0].problem')"; rule_all; sweep; rulings "[$(ruling "$ID" noise)]"; report
+sweep 14; is "hits that the history already holds are no growth" "$(grown)" "4 hits, 0 to rule"
+sess k-5 10; slash dev-pipeline:run; denied a1 "git push"
+sweep 14; is "a new hit on top of them is growth" "$(grown)" "5 hits, 1 to rule"
+
+dir learned; sess n-1; slash dev-pipeline:run; denied a1 "npm test"; denied a2 "pnpm test"; denied a3 "zent-tool x"; denied a4 "zent-lint x"
+sweep; ID="$(id_of 'hook:PermissionRequest, pnpm test')"
+rulings "$(jq -c --arg id "$ID" '[.candidates[] | {problem, status: (if .problem == $id then "fixed" else "noise" end), basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
+sess n-2 -0.01; slash dev-pipeline:run; denied b1 "pnpm test"
+typed "https://github.com/npm/cli https://github.com/pnpm/pnpm https://github.com/zent-tool/zent-lint"
+sweep
+is "a problem stays the same when a later sweep learns a name in its command" "$(cand '[.forReport.problems[] | "\(.key[24:]) \(.mark)"] | sort | join(" | ")') / $(cand '[.candidates[].problem] | join(" ")')" \
+  "[name] seen before | [name] seen before | npm test seen before | pnpm test back / $ID"
+rule_all; hasnt "a name that a later sweep learns leaves the history" "$C/second-shift/sweeps/history.json" "zent-"
 
 # --- what the history may hold -----------------------------------------------------------------------------------------
 dir private; CWD=/Users/dev/code/acme-shop-worktrees/$K; sess h-1; slash dev-pipeline:run "$K"
 denied a1 "gh gh""p_$X"; denied a2 "acme-shop deploy"; denied a3 "npm ./zz-dir/x"; denied a4 "gh /dev-pipeline:run"
+denied a5 "gh gh""p_B$X"; denied a6 "npm ./zz-dir/y" # another secret and another path are no other problem
 sweep
 is "a key holds no secret, no name and no path, and a command stays" "$(cand '[.candidates[].key[24:]] | sort | join(" | ")')" "[name] | gh /dev-pipeline:run | gh [masked token] | npm [path]"
 CAUSE="gh""p_$X of acme-shop and $K in /Users/dev/zz-dir/x.ts, C:\\zz-dir and lib/zz-dir: \`/dev-pipeline:run\` or a/dev-pipeline:run"

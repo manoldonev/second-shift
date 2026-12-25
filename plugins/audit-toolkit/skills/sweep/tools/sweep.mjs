@@ -327,32 +327,36 @@ function commandOf(t) {
 const SUBCOMMANDS = /^(?:aws|brew|bun|cargo|claude|docker|dotnet|gcloud|gh|git|go|gradle|gradlew|helm|kubectl|make|mvn|mvnw|npm|npx|pip3?|pnpm|poetry|systemctl|terraform|uv|yarn)$/;
 const TAKES_VALUE = /^(?:-C|-c|-R|-f|-n|--repo|--cwd|--prefix|--git-dir|--work-tree|--context|--namespace)$/;
 const HERE_DOC = /<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([\w.-]+))/y;
-// The parts of a command, each a list of words, split outside quotes and here-documents. An unquoted `$(` starts a part
-// of its own, and what follows its `)` belongs to the outer part again.
+// The parts of a command, each a list of words, split outside quotes and here-documents. A command substitution starts a
+// part of its own, and what follows it belongs to the outer part again. The parts of a substitution in double quotes
+// come last, because it mostly gives an argument to the command that does the work.
 function partsOf(cmd) {
-  const parts = []; const outer = []; let docs = [];
-  let words; let word = null; let q = ''; let hidden = false;
+  const parts = []; const quotedParts = []; const outer = []; let docs = [];
+  let words; let word = null; let q = ''; let into = parts; let ticked = false;
   const add = (s) => { word = (word ?? '') + s; };
   const push = () => { if (word !== null) words.push(word); word = null; };
-  const begin = () => { words = []; if (!hidden) parts.push(words); };
-  const enter = (hide) => { outer.push([words, word ?? '', q, hidden]); word = null; q = ''; hidden ||= hide; begin(); };
+  const begin = () => { words = []; into?.push(words); };
+  const enter = (list, tick = false) => { outer.push([words, word ?? '', q, into, ticked]); word = null; q = ''; into = list; ticked = tick; begin(); };
+  const leave = () => { push(); [words, word, q, into, ticked] = outer.pop(); };
+  const substitutes = () => (q === '"' && into === parts ? quotedParts : into);
   begin();
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (c === '\\' && q !== "'") { i++; if (cmd[i] !== '\n') add(cmd[i] ?? ''); }
-    else if (q !== "'" && q !== '`' && cmd.startsWith('$((', i)) { const end = cmd.indexOf('))', i); add('$(())'); i = end < 0 ? cmd.length : end + 1; }
-    else if (q !== "'" && q !== '`' && cmd.startsWith('$(', i)) { i++; enter(q === '"'); }
+    else if (q !== "'" && cmd.startsWith('$((', i)) { const end = cmd.indexOf('))', i); add('$(())'); i = end < 0 ? cmd.length : end + 1; }
+    else if (q !== "'" && cmd.startsWith('$(', i)) { i++; enter(substitutes()); }
+    else if (q !== "'" && c === '`') { if (ticked) leave(); else enter(substitutes(), true); }
     else if (q) { if (c === q) q = ''; else add(c); }
-    else if (c === '"' || c === "'" || c === '`') { q = c; add(''); }
+    else if (c === '"' || c === "'") { q = c; add(''); }
     else if (c === '#' && word === null) { while (i + 1 < cmd.length && cmd[i + 1] !== '\n') i++; }
     else if (cmd.startsWith('<<<', i)) { add('<<<'); i += 2; }
     else if (cmd.startsWith('<<', i)) {
       HERE_DOC.lastIndex = i; const doc = HERE_DOC.exec(cmd);
       if (doc) { docs.push([doc[1] ? '\\t*' : '', doc[2] ?? doc[3] ?? doc[4]]); i += doc[0].length - 1; } else add(c);
     }
-    else if (c === '(' && word?.endsWith('=')) enter(true);
+    else if (c === '(' && word?.endsWith('=')) enter(null);
     else if (c === '(' && word === null) begin();
-    else if (c === ')' && outer.length) { push(); [words, word, q, hidden] = outer.pop(); }
+    else if (c === ')' && outer.length) leave();
     else if (c === ')' && word?.includes('(')) add(c);
     else if (c === '&' && (cmd[i - 1] === '>' || cmd[i + 1] === '>')) add(c);
     else if (';|&\n)'.includes(c)) {
@@ -367,17 +371,19 @@ function partsOf(cmd) {
     else if (/\s/.test(c)) push(); else add(c);
   }
   push();
-  return parts.filter((p) => p.length);
+  return [...parts, ...quotedParts].filter((p) => p.length);
 }
 
 // Claude Code does not say which part of a command it refused, so the part is a guess: one that a deny rule often
 // names, else the first one that does work.
 const OFTEN_DENIED = /^(?:rm|git (?:merge|reset|rebase|clean|branch|stash|checkout|restore|push))$/;
-const NO_WORK = /^(?:cd|echo|printf|export|set|mkdir|true|if|elif|fi|for|while|until|case|esac|select|in|done|function|time|coproc|\[\[|\]\]|\{|\})?$/;
+const NO_WORK = /^(?:cd|echo|printf|export|set|mkdir|true|:|test|\[|read|fi|for|case|esac|select|in|done|function|coproc|\[\[|\]\]|\})?$/;
+// What can stand before the command of a part. `-p` is the option of `time`.
+const BEFORE_COMMAND = /^(?:[A-Za-z_]\w*=.*|if|elif|while|until|time|-p|do|then|else|[!{])$/s;
 function shapeOf(tool, input, reason) {
   if (tool !== 'Bash' || typeof input?.command !== 'string') return tool;
   const shapes = partsOf(input.command).map((words) => {
-    while (words.length && /^(?:[A-Za-z_]\w*=.*|do|then|else|[!{])$/s.test(words[0])) words.shift();
+    while (words.length && BEFORE_COMMAND.test(words[0])) words.shift();
     const program = path.basename(words[0] ?? '');
     let sub = '';
     if (SUBCOMMANDS.test(program)) {
@@ -633,11 +639,14 @@ const OUR_COMMAND = re(`(?<![\\w.~/\\\\-])/(?:${PLUGIN_RE}):[\\w-]+`, 'g');
 // The masking for the history: that of a digest, and then each word with a slash, because a path can hold any name.
 function historyMasker(standIns, texts, keys) {
   const mask = masker(standIns, texts.join('\n'), new Set([...keys, ...standIns.ticketKeys]), []);
-  return (text) => mask(text).replace(/\S+/g,(w) => (/[\\/]/.test(w.replace(OUR_COMMAND, '')) ? '[path]' : w));
+  return (text) => hidePaths(mask(text));
 }
+const hidePaths = (text) => text.replace(/\S+/g, (w) => (/[\\/]/.test(w.replace(OUR_COMMAND, '')) ? '[path]' : w));
+const hideSecrets = (text) => SECRETS.reduce((s, [what, pattern]) => s.replace(pattern, (m, keep) => `${keep}[masked ${what}]`), text);
 
 const realFirst = (a, b) => b.real - a.real || (b.time ?? 0) - (a.time ?? 0);
-// Hits with one key are one problem. The key must be the same in each sweep, also after key.json is lost.
+// Hits with one id are one problem. The names that a sweep knows change from sweep to sweep, so the id is made before
+// they are masked. The key is only what a reader sees.
 function problemsOf(sessions, standIns) {
   const raw = sessions.flatMap((s) => [
     ...(s.records.length ? [{ s, detector: BLIND, words: [s.started.what], at: s.first.at, time: s.first.time, shows: { files: s.records.join('\n') } }] : []),
@@ -645,9 +654,13 @@ function problemsOf(sessions, standIns) {
   ]);
   const mask = historyMasker(standIns, raw.flatMap((x) => x.words), new Set(sessions.flatMap((s) => [...s.keys])));
   const problems = new Map();
+  const shown = (w) => {
+    const [first] = w.split(' '); const tool = SUBCOMMANDS.test(first) ? first : '';
+    return tool + mask(w.slice(tool.length)).replace(/\b(?:repo|org|ticket)-\d+\b/g, '[name]');
+  };
   for (const { s, detector, words, at, time, shows } of raw) {
-    const key = words.map((w) => mask(w).replace(/\b(?:repo|org|ticket)-\d+\b/g, '[name]')).join(', ');
-    const id = `p-${createHash('sha256').update(key).digest('hex').slice(0, 8)}`;
+    const key = words.map(shown).join(', ');
+    const id = `p-${createHash('sha256').update(words.map((w) => hidePaths(hideSecrets(w))).join(', ')).digest('hex').slice(0, 8)}`;
     if (!problems.has(id)) problems.set(id, { id, detector, key, hits: new Map() });
     const { hits: found } = problems.get(id);
     // Two project folders can hold a transcript with one session id.
@@ -696,10 +709,13 @@ function cameBack(known, found) {
   }
   return known.status === 'fixed' && found.some((h) => h.time > Date.parse(known.fixedAt));
 }
-// A longer period finds more hits of a steady problem, so the old number is scaled up to it, and never down.
+// A longer period finds more hits of a steady problem, so the old number is scaled up to it, and never down. The user can
+// rule in a sweep that has no hit of the problem, so the old number is that of the last sweep up to the ruling that has
+// one. Hits that the history already holds are no growth, whatever that number is.
 function hasGrown(known, found, days, history) {
-  const before = known.sweeps[known.ruledIn]?.found ?? 0;
-  return found.length > before * Math.max(1, days / history.sweeps[known.ruledIn].days);
+  const last = Object.keys(known.sweeps).filter((s) => s <= known.ruledIn).sort().at(-1);
+  return found.length > known.sweeps[last].found * Math.max(1, days / history.sweeps[last].days)
+    && found.some((h) => !Object.hasOwn(known.hits, h.at));
 }
 
 function rulingsIn(dir, sweep, history) {
@@ -730,7 +746,8 @@ function settle(folder, sweep, rulings, history, standIns) {
   for (const p of sweep.problems) {
     found.set(p.id, p);
     const k = (known[p.id] ??= { detector: p.detector, key: p.key, sweeps: {}, hits: {} });
-    const isNew = (h) => !Object.hasOwn(k.hits, h.at);
+    k.key = p.key; // a name that an earlier sweep did not know is masked from now on
+    const isNew = (h) =>!Object.hasOwn(k.hits, h.at);
     // A second report of this sweep finds its own hits in the history, so its first count of the new ones stays.
     k.sweeps[folder] ??= { found: p.hits.length, new: p.hits.filter(isNew).length };
     for (const h of p.hits.filter(isNew)) k.hits[h.at] = h.time ? new Date(h.time).toISOString() : null;
