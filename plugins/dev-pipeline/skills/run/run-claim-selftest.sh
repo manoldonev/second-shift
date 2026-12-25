@@ -118,8 +118,10 @@ granted() { # granted <command> [<allowlist>, default $bal]: a 'Bash(x)' rule ma
   done; return 1; }
 dis=$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/args-1.txt")
 granted "gh pr comment 12 --body-file f.md" && ok "(v1) the build is granted its reply, gh pr comment --body-file" || bad "(v1) reply not granted: $bal"
-miss=""; for c in "gh api -X DELETE x" "gh pr merge 12" "gh issue edit 3 --add-label x"; do granted "$c" && miss="$miss [$c]"; done
-[ -z "$miss" ] && ok "(v1) the build is granted no gh api, merge or issue edit" || bad "(v1) granted:$miss"
+miss=""; for c in "gh pr list" "gh pr list --head second-shift/42 --state open --json number"; do granted "$c" || miss="$miss [$c]"; done
+[ -z "$miss" ] && ok "(v1) the build is granted gh pr list, alone and with its flags" || bad "(v1) not granted:$miss · $bal"
+miss=""; for c in "gh api -X DELETE x" "gh pr merge 12" "gh pr checks 12" "gh issue edit 3 --add-label x"; do granted "$c" && miss="$miss [$c]"; done
+[ -z "$miss" ] && ok "(v1) the build is granted no gh api, merge, checks or issue edit" || bad "(v1) granted:$miss"
 miss=""; for f in edit-last delete-last; do [[ ",$dis," == *",Bash(gh pr comment *--$f*),"* ]] || miss="$miss [--$f]"; done
 [ -z "$miss" ] && ok "(v1) the build is denied gh pr comment --edit-last and --delete-last" || bad "(v1) deny rules missing:$miss · $dis"
 [ "$(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)" = t ] && ok "(v1) [E3] the record commit carries the operator's git identity" || bad "(v1) [E3] record commit author: $(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)"
