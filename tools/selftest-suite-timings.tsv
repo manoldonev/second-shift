@@ -46,7 +46,7 @@ plugins/dev-pipeline/skills/run/run-second-run-selftest.sh	95	2026-12-24
 plugins/dev-pipeline/skills/run/run-selftest.sh	66	2026-12-24
 plugins/dev-pipeline/skills/run/run-servers-selftest.sh	139	2026-12-24
 plugins/dev-pipeline/skills/run/run-shared-text-selftest.sh	9	2026-12-24
-plugins/dev-pipeline/skills/run/run-stop-selftest.sh	43	2026-12-24
+plugins/dev-pipeline/skills/run/run-stop-selftest.sh	114	2026-12-25
 plugins/dev-pipeline/skills/run/run-storage-state-selftest.sh	23	2026-12-24
 plugins/dev-pipeline/skills/run/run-verdict-selftest.sh	113	2026-12-24
 plugins/dev-pipeline/tools/config-lint-selftest.sh	32	2026-12-24

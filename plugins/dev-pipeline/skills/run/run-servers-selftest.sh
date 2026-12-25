@@ -95,14 +95,19 @@ grep -q "port $p is held by pid $fl, which this run did not start; no other port
 [ ! -f "$FAKE_GH/calls" ] && kill -0 "$fl" 2>/dev/null && up "$p" && ok "(sv5) refused before any build, the listener on the port left running" || bad "(sv5) calls: $(cat "$FAKE_GH/calls" 2>/dev/null)"
 kill "$fl" 2>/dev/null; wait "$fl" 2>/dev/null
 
-# (sv6) a TERM to the run stops the server's group; a listener outside it stays up
+# (sv6) a TERM to the run stops the server's group, also when each group list of ps fails from then on; a listener outside
+#       it stays up
+mkdir -p "$T/failps"
+# shellcheck disable=SC2016  # the stub's own variables expand when it runs, not here
+printf '#!/bin/sh\ncase " $* " in *" -A "*) [ ! -e "$FAKE_GH/ps-fails" ] || exit 1 ;; esac\nexec %s "$@"\n' "$(command -v ps)" > "$T/failps/ps"; chmod +x "$T/failps/ps"
 p="$(base_port)"; listen "$((p + 1))"; fl="$LP"
 FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture sv6 "- true" "$FRAMES"
 printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"
-( cd "$d/main" && exec bash "$RUN" 42 > "$d/sv6.log" 2>&1 ) & rp=$!
+( cd "$d/main" && PATH="$T/failps:$PATH" exec bash "$RUN" 42 > "$d/sv6.log" 2>&1 ) & rp=$!
 if wait_record "$d/sv6.log"; then
-  kill -TERM "$rp"; wait "$rp"; xrc=$?
-  [ "$xrc" -eq 143 ] && wait_gone "$RP" && [ ! -e "$(REC)" ] && ok "(sv6) TERM stops the server's process group and drops the record" || bad "(sv6) rc=$xrc, group $RP $(group_live "$RP" && echo alive)"
+  : > "$FAKE_GH/ps-fails"; kill -TERM "$rp"; wait "$rp"; xrc=$?
+  [ "$xrc" -eq 143 ] && wait_gone "$RP" && [ ! -e "$(REC)" ] && ok "(sv6) TERM stops the server's process group and drops the record" \
+    || { bad "(sv6) rc=$xrc, group $RP $(group_live "$RP" && echo alive)"; [ -z "$RP" ] || kill -KILL -- "-$RP" 2>/dev/null; }
 else bad "(sv6) the run recorded no server group by its first round";kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; fi
 session_sleep_reap
 kill -0 "$fl" 2>/dev/null && up "$((p + 1))" && ok "(sv6) the listener outside the group stays up" || bad "(sv6) the foreign listener on $((p + 1)) is gone"

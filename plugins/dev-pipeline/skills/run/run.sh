@@ -425,7 +425,7 @@ reap() {
   group_stop "$CHILD"; CHILD=""
 }
 # further stop signals are ignored first, and the handler's children inherit that: a second signal to the group would kill the
-# ps of group_alive, and its empty answer reads as a session that is gone, so the KILL would come before the session's own cleanup
+# sleep of a wait that group_stop counts, which shortens the time for the session's own cleanup
 trap 'trap "" HUP INT TERM; reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "hung up; claim left in place"; exit 129' HUP
 trap 'trap "" HUP INT TERM; reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "interrupted; claim left in place"; exit 130' INT
 trap 'trap "" HUP INT TERM; reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "terminated; claim left in place"; exit 143' TERM
@@ -897,14 +897,14 @@ bounded_group() { # bounded_group <secs> <out> <command> [keep] — the command 
   # the bound reaches every descendant: TERM the group, KILL it after FWC_GRACE. What is left
   # of the group after a clean exit is killed too, so nothing it backgrounded writes on the red tree during the restore; `keep`
   # leaves it running, as a lane may start a service a later lane uses.
-  # Deadlines are wall-clock ($SECONDS), not counted polls: on a loaded machine a poll takes longer than its sleep
-  local secs="$1" out="$2" end rc
+  # The time limit is wall-clock ($SECONDS), not counted polls: on a loaded machine a poll takes longer than its sleep
+  local secs="$1" out="$2" end rc t=0
   FWC_TIMED_OUT=0
   ( cd "$WT" && exec env "${SCRUB_ENV[@]}" perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- bash -c "$3" ) > "$out" 2>&1 < /dev/null & CHILD=$!
   end=$((SECONDS + secs)); while kill -0 "$CHILD" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
   if kill -0 "$CHILD" 2>/dev/null; then
     FWC_TIMED_OUT=1; kill -TERM -- "-$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null   # the leader too, as the watch call: a setsid that failed leaves no group
-    end=$((SECONDS + FWC_GRACE)); while { kill -0 -- "-$CHILD" || kill -0 "$CHILD"; } 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
+    while { kill -0 -- "-$CHILD" || kill -0 "$CHILD"; } 2>/dev/null && [ "$t" -lt $((FWC_GRACE * 5)) ]; do sleep 0.2; t=$((t+1)); done
     kill -KILL -- "-$CHILD" 2>/dev/null; kill -KILL "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""; return 1
   fi
   wait "$CHILD"; rc=$?; [ "${4:-}" = keep ] || kill -KILL -- "-$CHILD" 2>/dev/null; CHILD=""; return "$rc"
@@ -1407,7 +1407,11 @@ servers_env_ready() { # before the claim: each envFile exists, copied from its e
   done <<<"$SERVERS"
 }
 port_listeners() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | sort -u; }
-group_alive() { ps -A -o pgid= -o stat= 2>/dev/null | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }'; }   # a zombie leader is no live server
+group_alive() { # group_alive <pgid>: a zombie leader is no live server. A ps or awk that fails, or an empty list, is no answer: kill -0 gives it
+  ps -A -o pgid= -o stat= 2>/dev/null | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit (NR == 0 ? 4 : (f ? 0 : 3)) }' 2>/dev/null
+  case "${PIPESTATUS[*]}" in "0 0") return 0 ;; "0 3") return 1 ;; esac
+  kill -0 -- "-$1" 2>/dev/null
+}
 leader_id() { # leader_id <pgid> -> '<start time>\t<command>' of the group's leader, as ps shows them; 1 when it is gone
   local st; st="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//')"; [ -n "$st" ] || return 1
   printf '%s\t%s' "$st" "$(LC_ALL=C ps -ww -o command= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//')"
@@ -1420,10 +1424,15 @@ server_held() { # server_held <pgid> <port>: 0 when something listens on the por
   [ -z "$foreign" ] || { HELD_WHY="port $2 is held by pid $foreign, outside the process group $1 this run started; that listener is neither reused nor killed"; return 1; }
 }
 group_stop() { # group_stop <pgid>: TERM the group, KILL it after 10 s
-  local end
+  local t=0 t0="$SECONDS"   # t is fifths of a second waited, counted: a clock step must not cut the wait short
   kill -TERM -- "-$1" 2>/dev/null
-  end=$((SECONDS + 10)); while group_alive "$1" && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
-  ! group_alive "$1" || kill -KILL -- "-$1" 2>/dev/null
+  while group_alive "$1"; do
+    if [ "$t" -ge 50 ]; then
+      ! kill -KILL -- "-$1" 2>/dev/null || say "stop: process group $1 got KILL after $((t / 5)) s of counted waits ($((SECONDS - t0)) s by the clock)"
+      break
+    fi
+    sleep 0.2; t=$((t+1))
+  done
   wait "$1" 2>/dev/null   # a leader this run started is its child; a recorded one is not
   return 0
 }
