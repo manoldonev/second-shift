@@ -46,6 +46,8 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-28 | A test for AC-41, the privacy text | None. It is only docs. The review reads the text against what the script does. | user-delegated | intent |
 | D-29 | The layout of the files that only the script reads | Parked under OR-1. Owner: the build. | deferred | open |
 | D-30 | The one interrupt that a sweep seemed to miss | It missed none, so nothing changes in how interrupts are counted. The second hit of the raw count is a line of type `api-request-blob`, a stored copy of a request that repeats the interrupt. run: `node ps.mjs` → that line has the fields `type`, `sessionId`, `hash` and `message`, and no time and no `uuid` | codebase-derived | fact |
+| D-31 | The fix date of a problem that came back and is ruled `fixed` again with no closed issue | The time of the new ruling. A second report of the same sweep does not move it. With an issue that is closed as completed, its closing date stays the fix date, so the problem stays back until the ruling names another issue. Added in build: D-12 gives only the time when the status first became `fixed`, and with that time a second fix has no effect. | user-delegated | intent |
+| D-32 | Whether a command inside `$( )` or `( )` is a part of its own | Yes, outside quotes. Inside double quotes it is not. Added in build: D-24 does not name these forms, and without the rule `X=$(jq .)` gets a word of its argument as its group. | user-delegated | intent |
 
 Options weighed:
 
@@ -72,6 +74,8 @@ Options weighed:
 - D-26: (a) the session rules by itself — a long first list fills its context; (b) one agent for each group — more tokens, and each agent needs the rules. The agent (user-delegated) chose (a) because only the first sweep has a long list.
 - D-27: (a) a table of this sweep's problems, and a count of the quiet ones — the ids of quiet problems are only in the history; (b) one line for each quiet problem — a known noise is then reported each time, against AC-15; (c) every problem of the history — the report and the calls to GitHub grow for ever. The agent (user-delegated) chose (a) because it is what AC-15 says and the count stays visible.
 - D-28: (a) no test — the text can drift from the behavior; (b) a test that reads the text — proves only that the words are there. The agent (user-delegated) chose (a) because the behavior behind the text has its own tests.
+- D-31: (a) the time of the new ruling — a hit between the real fix and the ruling is not shown as back; (b) keep the first time — each later sweep with the old hits asks for the same ruling again. The build (user-delegated) chose (a) because the user's second fix must count.
+- D-32: (a) a part of its own outside quotes — a guess can name the inner command; (b) plain text of the outer command — the group is a stray word such as `.`; (c) also inside double quotes — a commit message that a here-document builds gives false parts. The build (user-delegated) chose (a) because D-24 already leaves quoted text alone.
 
 ## Open Regions
 

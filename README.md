@@ -169,7 +169,7 @@ Any other stop explains itself on the line just above `terminal:`, and a claimed
 | **dev-pipeline** | `/dev-pipeline:run`: a ticket to a reviewed PR. `/dev-pipeline:build` and `/dev-pipeline:review`: the build and the review by hand. Installing it also installs `review-toolkit` and `intake-toolkit`. |
 | **review-toolkit** | The reviewers, and `/review-toolkit:review-lead` to run them on any PR. The lane's review is one session and runs none of them, except a design reviewer on a ticket with design frames. `/review-toolkit:shakedown` does manual QA of a PR against the stack you run. To set it up for a repo, ask `/second-shift:onboard` for `qa-context.md`. |
 | **design-toolkit** | Builds screens faithful to a Claude Design or Figma handoff (Figma needs a Dev or Full seat). Offered when the repo has a UI. `/design-toolkit:frame-compare` compares the frames with the running page, and can [use your own Chrome](docs/live-render.md#your-own-chrome-for-an-interactive-comparison). |
-| **audit-toolkit** | `/audit-toolkit:sweep`: reads your Claude Code session transcripts and reports how second-shift's skills ran on your machine. Optional: `claude plugin install audit-toolkit@second-shift`. [What it reads and writes](docs/privacy.md). |
+| **audit-toolkit** | `/audit-toolkit:sweep`: reads your Claude Code session transcripts, rules on the problems it finds, and reports which are new, seen before, or back after a fix. Optional: `claude plugin install audit-toolkit@second-shift`. [What it reads and writes](docs/privacy.md). |
 | **second-shift** | `/second-shift:onboard` and `/second-shift:doctor`. Installed once per machine. |
 
 ## Design principles

@@ -49,8 +49,8 @@ const COMMON = new Set(`actions admin agent agents android anthropics api apis a
 build cache ci claude claude-code cli client cloud code common config console core dashboard data demo dev dir docs desktop design doctor engine example examples
 extension files folder frontend git github gitlab go home host infra intake internal ios java jest job jobs kit lib libs library
 local log logs main mcp mobile model models module modules my-app name next node onboard org owner packages page pages pipeline platform
-playground plugin plugins private product products project projects prototype public python react release repo repos repository
-review root run sandbox scripts sdk server service services shakedown shared shop site source src staging starter storage store
+playground plugin private product products project projects prototype public python react release repo repos repository
+review root run sandbox scripts sdk server service services shakedown shared shop site source staging starter storage store
 sweep swift template templates temp test testing tests tmp tool toolkit tools tree types ui user users utils var vite vue web website
 work worker workspace workspaces your-org your-repo blind blind-out checkout pass1-1 runs tree
 archive blame branches browse commits compare contents discussions edit graphs heads history labels license merge_requests milestone
@@ -633,7 +633,7 @@ const OUR_COMMAND = re(`(?<![\\w.~/\\\\-])/(?:${PLUGIN_RE}):[\\w-]+`, 'g');
 // The masking for the history: that of a digest, and then each word with a slash, because a path can hold any name.
 function historyMasker(standIns, texts, keys) {
   const mask = masker(standIns, texts.join('\n'), new Set([...keys, ...standIns.ticketKeys]), []);
-  return (text) => mask(text).replace(/\S*[\\/]\S*/g, (w) => (/[\\/]/.test(w.replace(OUR_COMMAND, '')) ? '[path]' : w));
+  return (text) => mask(text).replace(/\S+/g,(w) => (/[\\/]/.test(w.replace(OUR_COMMAND, '')) ? '[path]' : w));
 }
 
 const realFirst = (a, b) => b.real - a.real || (b.time ?? 0) - (a.time ?? 0);

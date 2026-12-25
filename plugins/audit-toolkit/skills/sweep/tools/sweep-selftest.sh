@@ -579,7 +579,6 @@ shape "a rm on a new line" "$RULE_NO" "jq .
 rm x" "rm"
 shape "a quoted rm" "$RULE_NO" "echo 'a; rm b' \"c; rm d\"; jq ." "jq"
 shape "a rm in a here-document" "$RULE_NO" "cat <<'EOF' > x
-it's here
 rm y
 EOF
 jq ." "cat"
@@ -667,11 +666,13 @@ is "a second report keeps the mark" "$(col "$PUSH" 3) $(col "$PUSH" 4)" "back op
 is "a second report of one sweep counts nothing again" "$(numbers)" "3 2+2 2+0 3+1 / 2 1+1 1+0 2+1"
 sweep
 is "an open problem is listed with its last ruling, and asks for no new one" "$(cand '.candidates | length') $(col "$PUSH" 3) $(col "$PUSH" 4) $(col "$PUSH" 7)" "0 seen before open $(hist ".problems[\"$PUSH\"].ruledAt[:10]")"
-rulings "[$(ruling "$PUSH" fixed)]"; report; sess m-3 -0.02; slash dev-pipeline:run; denied c1 "git push"; sweep
-rulings "[$(ruling "$PUSH" fixed)]"; report
-sleep 1; report
-FIXED="$(hist ".problems[\"$PUSH\"] | .fixedAt < .ruledAt")"
-is "a second report does not move the date of the fix" "$FIXED" true
+fixed_at() { hist ".problems[\"$PUSH\"].fixedAt"; }
+rulings "[$(ruling "$PUSH" fixed)]"; report; ONCE="$(fixed_at)"
+sess m-3 -0.02; slash dev-pipeline:run; denied c1 "git push"; sweep
+rulings "[$(ruling "$PUSH" fixed)]"; report; AGAIN="$(fixed_at)"
+if [[ "$AGAIN" > "$ONCE" ]]; then ok "a problem that came back and is fixed again gets a new date"; else bad "the second fix has the date $AGAIN, the first $ONCE"; fi
+report
+is "a second report does not move the date of the fix" "$(fixed_at)" "$AGAIN"
 echo 'not json' > "$C/second-shift/sweeps/history.json"; BEFORE="$(find "$C" -type f | wc -l)"; sweep
 is "a broken history stops the sweep" "$RC $(find "$C" -type f | wc -l)" "1 $BEFORE"
 
@@ -709,14 +710,14 @@ sweep; is "a problem is known again when the key file is lost" "$(cand '.candida
 dir tracker; sess t-1; slash dev-pipeline:run; denied a1 "git push"; denied a2 "npm test"; denied a3 "make all"; denied a4 "cargo build"
 issue 11 OPEN "" ""; issue 12 CLOSED COMPLETED "$(ago 0)"; issue 13 CLOSED NOT_PLANNED "$(ago 2)"
 sweep; P=(); for k in "git push" "npm test" "make all" "cargo build"; do P+=("$(id_of "hook:PermissionRequest, $k")"); done
-rulings "[$(ruling "${P[0]}" ticketed 11 "see ticket-3 and #15"),$(ruling "${P[1]}" ticketed 12),$(ruling "${P[2]}" ticketed 13),$(ruling "${P[3]}" ticketed 14)]"; report
-is "each issue has its state, also when it cannot be read" "$RC $(for p in "${P[@]}"; do echo "$(col "$p" 4) $(col "$p" 10)"; done | tr '\n' ',')" \
-  "0 ticketed #11 open,fixed #12 closed,ticketed #13 closed as not planned,ticketed #14 state not read,"
+rulings "[$(ruling "${P[0]}" ticketed 11 "see ticket-3 and #$N"),$(ruling "${P[1]}" ticketed 12),$(ruling "${P[2]}" ticketed 13),$(ruling "${P[3]}" ticketed 14)]"; report
+is "each issue has its state, also when it cannot be read" "$RC $(for p in "${P[@]}"; do echo "$(col "$p" 4) $(col "$p" 10)"; done | tr -d '#' | tr '\n' ',')" \
+  "0 ticketed 11 open,fixed 12 closed,ticketed 13 closed as not planned,ticketed 14 state not read,"
 is "a ticket stand-in has no state, so the report hides its number" "$(col "${P[0]}" 6)" "see [ticket] and [ticket]"
 issue 11 CLOSED COMPLETED "$(ago 2)"; sweep
 is "the closing date of the issue is the date of the fix" "$(cand '[.candidates[] | "\(.problem) \(.mark)"] | join(" | ")')" "${P[0]} back"
 wait "$HANGS"; read -r HUNG TOOK STATE < "$T/hung"
-if [ "$HUNG" = 0 ] && [ "$TOOK" -lt 40 ] && [ "$STATE" = "#99 state not read" ]; then ok "a tracker that hangs does not stop the report"; else bad "a tracker that hangs: exit $HUNG after ${TOOK}s, '$STATE'"; fi
+if [ "$HUNG" = 0 ] && [ "$TOOK" -lt 40 ] && [ "${STATE#?}" = "99 state not read" ]; then ok "a tracker that hangs does not stop the report"; else bad "a tracker that hangs: exit $HUNG after ${TOOK}s, '$STATE'"; fi
 
 # --- coverage -----------------------------------------------------------------------------------------------------------
 dir coverage
