@@ -1,6 +1,6 @@
 {
   "name": "audit-toolkit",
-  "description": "On-request audit of second-shift's own runs. /audit-toolkit:sweep reads the session transcripts of one Claude directory, writes masked digests and one report on this machine, and explains them. No hooks, no agents.",
+  "description": "On-request audit of second-shift's own runs. /audit-toolkit:sweep reads the session transcripts of one Claude directory, rules on the problems that a script finds, remembers them from one sweep to the next, and writes masked digests and one report on this machine. No hooks, no agents.",
   "version": "8.0.0",
   "author": {
     "name": "Manol Donev"
