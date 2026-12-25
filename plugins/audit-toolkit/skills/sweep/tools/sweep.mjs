@@ -107,11 +107,13 @@ const SECRETS = [
   ['token', re(`()(?:${TOKENS.map(([open, rest]) => `(?:${open})${rest}`).join('|')})`, 'g')],
   ['email', /()(?<![\w.+%-])(?!git@)[\w.+%-]+@(?:[\w-]+\.)+[A-Za-z]{2,}/g],
 ];
+const MASKED = [...new Set(SECRETS.map(([what]) => what))];
+const markOf = (what) => String.fromCharCode(0xE010 + MASKED.indexOf(what));
 
 // ---- the stricter rule that finds a secret -------------------------------------------------------------------
 
-// Misses a value with no known shape and no secret name before it, and a value with only a name that is shorter than 20
-// characters or holds a space.
+// Misses a value with no known shape and no secret name before it, a value with only a name that is shorter than 20
+// characters or holds a space, and a password in a URL to a host name with no dot, such as `db`.
 const KEY_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:\s|\\[nrt]|["'+,]|\d+\t|[A-Za-z-]+: [^\n\\]*(?=[\n\\]))*[A-Za-z0-9+/=]{16}[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)/g;
 const TOKEN_VALUE = re(`(?:(?<![A-Za-z0-9_])|(?<=\\\\[nrt]))(?:${TOKENS.map(([open, rest]) => `(${open})${rest}`).join('|')})`, 'g');
 const URL_PASSWORD = /[a-z][a-z0-9+.-]{0,30}:\/\/[^\s/"'<>:@]*:([^\s/"'<>]{8,})@(\[[^\]\s]+\]|[\w.-]+)/gi;
@@ -127,7 +129,7 @@ function secretsIn(text) {
   for (const [block] of text.matchAll(KEY_BLOCK)) add('private-key', block);
   for (const m of text.matchAll(TOKEN_VALUE)) if (isRandom(m[0])) add('token', m[0], { open: m.slice(1).find(Boolean), from: m.index });
   for (const [, value, host] of text.matchAll(URL_PASSWORD)) {
-    if (!LOCAL_HOST.test(host) && !/^[$%*{[]/.test(value) && !PLACEHOLDER.test(value) && !found.some((f) => value.includes(f.value))) add('url-password', value);
+    if (!LOCAL_HOST.test(host) && !/^[\w-]+$/.test(host) && !/^[$%*{[]/.test(value) && !PLACEHOLDER.test(value) && !found.some((f) => value.includes(f.value))) add('url-password', value);
   }
   for (const m of text.matchAll(NAMED_VALUE)) {
     const value = m[1].replace(/[.:*]+$/, ''); const from = m.index + m[0].length;
@@ -339,11 +341,19 @@ function masker(standIns, hay, known, branches) {
       if (commonRe) s = s.replace(commonRe, (m, a, n, b, c, d) => named(m, a ?? b ?? c ?? d, n));
       return maskKeys(s, dashedKeyRe);
     };
-    let s = text.replace(/[\uE000\uE001]/g, '').replace(/manoldonev\/second-shift(?![\w-])/gi, (m) => hold(m))
+    let s = text.replace(/[\uE000-\uE01F]/g, '').replace(/manoldonev\/second-shift(?![\w-])/gi, (m) => hold(m))
       .replace(/^[ \t]*PASS(?=:)/gm, (m) => hold(m)); // a test result, not a password
-    for (const v of secrets) s = s.replaceAll(v, () => hold(`[masked ${secretValues.get(v).kind}]`));
-    for (const [what, pattern] of SECRETS) s = s.replace(pattern, (m, keep) => keep + hold(`[masked ${what}]`));
-    s = s.replace(TRANSCRIPT_FOLDER, () => hold('[folder]')).replace(/\/(?:Users|home)\/[^/\s"'`:]+/g, '~');
+    // Each masked character becomes one mark, so that a place in `s` stays a place in `before`. A pattern can cover only a
+    // part of a found value, and the marks of the value cover the rest.
+    const before = s;
+    for (const [what, pattern] of SECRETS) s = s.replace(pattern, (m, keep) => keep + markOf(what).repeat(m.length - keep.length));
+    for (const v of secrets) {
+      const mark = markOf(secretValues.get(v).kind);
+      for (let at = before.indexOf(v); at >= 0; at = before.indexOf(v, at + v.length)) {
+        s = s.slice(0, at) + s.slice(at, at + v.length).replace(/[^\uE010-\uE01F]/g, mark) + s.slice(at + v.length);
+      }
+    }
+    s = s.replace(/([\uE010-\uE01F])\1*/g, (m, mark) => hold(`[masked ${MASKED[mark.charCodeAt(0) - 0xE010]}]`)).replace(TRANSCRIPT_FOLDER, () => hold('[folder]')).replace(/\/(?:Users|home)\/[^/\s"'`:]+/g, '~');
     if (branchRe) s = s.replace(branchRe, (b) => maskNames(maskKeys(b)).replace(/(^|[/_-])(\d+)(?=$|[/_-])/g, (m, sep, n) => sep + ticket(n)));
     s = maskKeys(s)
       .replace(GIVEN_INLINE, (m, skill, args) => `/${skill}${args.replace(BARE_NUMBER, ticket)}`)
@@ -754,7 +764,9 @@ function levelled(command) {
 }
 // The places [from, to] in a command whose text goes out with `part`, one of its commands: the command itself, what is
 // piped into it when it reads its input, and in the same call the values of its variables and the redirects to its files.
-// Misses a variable that `read` or a loop sets. A command that is not found again gives the whole text.
+// A variable that is set for one command, as in `A=b gh`, stays on this machine. Misses a variable that `read` or a loop
+// sets, and a text that `xargs` hands over. A command that is not found again gives the whole text.
+const SET_BEFORE = /(?=[A-Za-z_])(?<![\w$-])(?<=(?:^|[;&|({\n!]|\b(?:env|sudo|time|if|elif|while|until|then|do|else)\s)[ \t]*)(?:[A-Za-z_]\w*\+?=[^\s;&|()]*[ \t]+)+(?![\s;&|)}]|$|[A-Za-z_]\w*\+?=)/g;
 function reachOf(command, part) {
   const plain = noHeredocs(command); const level = levelled(command);
   const flat = level.replace(STRING, (m) => '_'.repeat(m.length)).replace(/`([^`]*)`/g, '($1)').replace(/[<>]&/g, '>_').replace(/&>/g, '_>')
@@ -769,7 +781,7 @@ function reachOf(command, part) {
   };
   const LIST = /[;&\n]/; const from = (at) => edge(at - 1, -1, LIST) + 1;
   const ranges = [];
-  for (const { index } of flat.matchAll(/(?<![\w.$/-])(?:[\w.~-]*\/)*(?:gh|git|curl)(?=\s)/g)) {
+  for (const { index } of flat.matchAll(/(?<![\w.$/-])(?:[\w.~-]*\/)*(?:gh|git|curl|wget)(?=\s)/g)) {
     const to = edge(index, 1, /[;&|\n]/); const own = commandsIn(plain.slice(index, to), '/').at(-1);
     if (own && asWritten(own) === asWritten(part)) ranges.push([/[\s=@"']-(?=["'\s]|$)|\/dev\/stdin/.test(level.slice(index, to)) ? from(index) : index, to]);
   }
@@ -785,9 +797,11 @@ function reachOf(command, part) {
       if (file && files.has(path.basename(bare(file))) && isNew(m.index)) ranges.push([from(m.index), edge(m.index, 1, LIST)]);
     }
   }
-  return ranges;
+  return [...flat.matchAll(SET_BEFORE)].reduce((left, { 0: { length }, index }) => left
+    .flatMap(([a, b]) => [[a, Math.min(b, index)], [Math.max(a, index + length), b]]).filter(([a, b]) => a < b), ranges);
 }
 const isIn = (ranges) => ({ index }) => ranges.some(([from, to]) => index >= from && index < to);
+const bodiesIn = (command, ranges) => [...command.matchAll(HERE_DOC)].filter(isIn(ranges)).map((m) => m.groups.body);
 
 const runsIn = (text) => /`|\$\(/.exec(text.replace(/\\[\s\S]/g, '  '))?.index ?? -1;
 const heredocRunsAt = ({ groups: g, index }) => (g.quote || runsIn(g.body) < 0 ? -1 : index + g.op.length + g.rest.length + 1 + runsIn(g.body));
@@ -908,15 +922,17 @@ function isOurText({ name, part }) {
 function inspect(s) {
   const hit = (detector, words, { at, time }, more) => s.hits.push({ detector, words, at, time, ...more });
   const partOf = (sends) => { const texts = sends.filter((x) => x.part).map((x) => asWritten(x.part)); return texts.length ? { part: texts } : {}; };
-  const addSecrets = (detector, holder, where, texts, call, sends = []) => {
+  // Returns the values that it found, without those in `not`.
+  const addSecrets = (detector, holder, where, texts, call, sends = [], not = new Set()) => {
     const kinds = new Map(); const values = new Set();
     for (const f of texts.flatMap(secretsIn)) {
-      if (values.has(f.value)) continue; values.add(f.value);
+      if (values.has(f.value) || not.has(f.value)) continue; values.add(f.value);
       if (!secretValues.has(f.value)) secretValues.set(f.value, { n: secretValues.size + 1, kind: f.kind });
       const { n } = secretValues.get(f.value);
       kinds.set(f.kind, [...(kinds.get(f.kind) ?? []), { n, kind: f.kind, name: f.name, open: f.open, length: f.value.length }]);
     }
     for (const [kind, secrets] of kinds) hit(detector, [kind, holder], where, { secrets, shows: call?.input ? { call: callText(call.name, call.input), ...partOf(sends), state: call.state } : {} });
+    return values;
   };
   const shape = (call) => shapeOf(call.name, call.input, '');
   const lastWords = (call) => s.said.findLast((x) => x.seq < call.seq && x.time <= call.time)?.text ?? 'none';
@@ -934,7 +950,13 @@ function inspect(s) {
     const out = [own, ...joined.map((f) => f.text)];
     const sends = sendsOf(call, parts, out.join('\n')); const writes = sends.filter((x) => x.kind === 'write');
 
-    if (sends.length && !refused) addSecrets(SENT, sends[0].name, call, out, call, sends); else addSecrets(LOGGED, shape(call), call, [own], call);
+    const sent = new Set();
+    if (!refused) for (const name of new Set(sends.map((x) => x.name))) {
+      const same = sends.filter((x) => x.name === name); const ranges = parts ? same.flatMap((x) => reachOf(command, x.part)) : [];
+      const texts = parts ? [...ranges.map(([from, to]) => noHeredocs(command).slice(from, to)), ...bodiesIn(command, ranges), ...joinedIn(ranges).map((f) => f.text)] : out;
+      for (const v of addSecrets(SENT, name, call, texts, call, same)) sent.add(v);
+    }
+    addSecrets(LOGGED, shape(call), call, [own], call, [], sent);
 
     for (const { name } of writes) s.writes.push({ at: call.at, write: name, state });
     const skill = s.started.how === 'spawned' || s.started.how === 'blind prompt' ? s.started.what : call.skill;
@@ -955,8 +977,7 @@ function inspect(s) {
     const ours = refused ? [] : sends.filter(isOurText).flatMap((x) => reachOf(command, x.part));
     if (ours.length) {
       const quotes = [noHeredocs(command), levelled(command)].flatMap((t) => [...t.matchAll(STRING)]).filter(isIn(ours)).map((m) => m[1] ?? m[2]).filter((t) => /\s/.test(t) || !t.includes('/'));
-      const bodies = [...command.matchAll(HERE_DOC)].filter(isIn(ours)).map((m) => m.groups.body);
-      s.ours.push({ at: call.at, time: call.time, call: asked, state, texts: [...quotes, ...bodies, ...joinedIn(ours).map((f) => f.text)] });
+      s.ours.push({ at: call.at, time: call.time, call: asked, state, texts: [...quotes, ...bodiesIn(command, ours), ...joinedIn(ours).map((f) => f.text)] });
     }
   }
   for (const { at, time, text, call } of s.texts) addSecrets(LOGGED, call ? shape(call) : 'message', { at, time }, [text], call);
@@ -1065,8 +1086,8 @@ function historyMasker(standIns, texts, keys) {
   return (text) => hidePaths(mask(text));
 }
 const hidePaths = (text) => text.replace(/\S+/g, (w) => (/[\\/]/.test(w.replace(OUR_COMMAND, '')) ? '[path]' : w));
-const hideSecrets = (text) => SECRETS.reduce((s, [what, pattern]) => s.replace(pattern, (m, keep) => `${keep}[masked ${what}]`),
-  [...secretValues].reduce((s, [v, { kind }]) => s.replaceAll(v, `[masked ${kind}]`), text));
+// Without the values that this sweep found: an id must not depend on what else is in the period.
+const hideSecrets = (text) => SECRETS.reduce((s, [what, pattern]) => s.replace(pattern, (m, keep) => `${keep}[masked ${what}]`), text);
 
 const realFirst = (a, b) => b.real - a.real || (b.time ?? 0) - (a.time ?? 0);
 // Hits with one id are one problem. The names that a sweep knows change from sweep to sweep, so the id is made before
@@ -1084,7 +1105,7 @@ function problemsOf(sessions, standIns) {
     return tool + mask(w.slice(tool.length)).replace(/\b(?:repo|org|ticket)-\d+\b/g, '[name]');
   };
   for (const { s, detector, salt, words, at, time, shows, around, secrets = [] } of raw) {
-    const key = words.map(shown).join(', ');
+    const key = detector === CONSUMER ? '[name]' : words.map(shown).join(', ');
     const id = `p-${createHash('sha256').update([...(salt ? [salt] : []), ...words].map((w) => hidePaths(hideSecrets(w))).join(', ')).digest('hex').slice(0, 8)}`;
     if (!problems.has(id)) problems.set(id, { id, detector, ...(SEVERITY[detector] && { severity: SEVERITY[detector] }), key, hits: new Map(), values: new Map() });
     const { hits: found, values } = problems.get(id);
@@ -1168,9 +1189,9 @@ function issueOf(number) {
 }
 
 // A closed issue sets the date of the fix, but not when the last ruling only kept it: that issue can be the fix that did
-// not hold. Returns whether a hit is later than the fix.
+// not hold. It does not show that a secret is rotated. Returns whether a hit is later than the fix.
 function cameBack(known, found) {
-  if (known.issueNamed && ['ticketed', 'fixed'].includes(known.status)) {
+  if (known.issueNamed && !SEVERITY[known.detector] && ['ticketed', 'fixed'].includes(known.status)) {
     const { doneAt } = issueOf(known.issue);
     if (doneAt) { known.status = 'fixed'; known.fixedAt = doneAt; }
   }

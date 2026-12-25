@@ -691,6 +691,7 @@ begin() { WHAT=(); WANTS=(); AT=(); DETECTOR="$1"; }
 # found_at <detector> <pointer>...: one line for each pointer, with what the digest finds there
 found_at() { local by="$1"; shift; jq -r --arg d "$by" '.findings as $f | $ARGS.positional[] as $a | [$f[] | select(.at == $a and .detector == $d) | .what] | sort | join(" | ")' "$R/digests/$SID.json" --args "$@"; }
 judge() { local j=0 got; found_at "$DETECTOR" "${AT[@]}" > "$T/found"; while IFS= read -r got; do is "${WHAT[$j]}" "$got" "${WANTS[$j]}"; j=$((j+1)); done < "$T/found"; is "each case of $DETECTOR was read" "$j" "${#WHAT[@]}"; }
+at_of() { local j; for j in "${!WHAT[@]}"; do [ "${WHAT[$j]}" = "$1" ] && echo "${AT[$j]}"; done; } # at_of <label>: the pointer of that case
 wrote() { call "w$RANDOM$RANDOM" Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')"; } # wrote <file> <text>
 list_of() { cand "[.candidates[] | select(.detector == \"$1\") | \"\(.key) \(.real)\"] | sort | join(\" | \")"; }
 
@@ -718,6 +719,7 @@ says_it "a token with a placeholder word" "" "gh""p_example$V"
 says_it "a value with a placeholder word" "" "API_KEY=your-$V"
 says_it "a password with a placeholder word" "" "postgres://admin:dummy-$V@db.zentria.test/x"
 says_it "a local database" "" "postgres://admin:pw-$V@localhost:5432/x and redis://a:pw-$V@127.0.0.1/0"
+says_it "a database host with no dot" "" "postgres://admin:pw-$V@db:5432/x"
 says_it "a short password in a URL" "" "postgres://admin:pw-1@db.zentria.test/x"
 says_it "a password in a variable" "" "postgres://admin:\${DB_PASSWORD_1}@db.zentria.test/x"
 says_it "a path" "" "token_file: /var/lib/aB3dEgH7jK9mN1pQ2"
@@ -751,8 +753,9 @@ is "a candidate shows the call and its state, and no text around the value" "$(c
 is "a value that has no name elsewhere is masked there too" "$(d k-1 '"\(.finalText) \(.said[-1].text)"')" "The value [masked secret] was printed. [masked secret]"
 rulings "$(jq -c '[.candidates[] | {problem, status: (if .key == "token, message" then "noise" elif .key == "url-password, message" then "expected" else "open" end), basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
 rotated() { sed -n '/^## Secrets to rotate/,/^## Sessions/p' "$R/report.md" | grep '^| value'; }
+TWO="$(at_of "a value in a command")"
 is "two values at one pointer give two rows" "$(rotated | grep "$(id_of 'token, other')" | cut -d'|' -f2-3,5 | tr '\n' ' ')" \
-  " value 1: token, starts with ghp_, 24 characters | note | ${AT[32]}   value 2: token, starts with ghp_, 25 characters | note | ${AT[32]}  "
+  " value 1: token, starts with ghp_, 24 characters | note | $TWO   value 2: token, starts with ghp_, 25 characters | note | $TWO  "
 is "a value of a noise or an expected problem is not in the list" "$(rotated | grep -c -e "$(id_of 'token, message')" -e "$(id_of 'url-password, message')")" 0
 hasnt "no planted value is in a file of the sweep" "$C/second-shift" "$V"
 if grep -qF "$V" "$T/out" "$T/err"; then bad "a planted value is in the output"; else ok "no planted value is in the output of the command"; fi
@@ -763,6 +766,17 @@ cp "$T/new.json" "$R/candidates.json"
 sess k-2; slash dev-pipeline:run; typed "$OTHER"; sweep
 is "a new hit of a secret that was ruled noise needs a ruling" "$(cand '[.candidates[] | "\(.key), \(.needs), \(.examples[0].at)"] | join(" | ")')" "token, message, a new hit since it was ruled noise, k-2 line 2"
 is "a secret adds nothing to the history but its problem" "$(hist '[.problems[] | keys[]] | unique | join(" ")')" "basis cause detector hits issueNamed key ruledAt ruledIn status sweeps"
+
+# A found value can be a word that a fixed pattern needs, and a fixed pattern can cover only the first part of one.
+dir order; sess w-1; slash dev-pipeline:run
+typed "postgres://postgres:postgres@db.zentria.test/x"; typed "postgres://app:hunt3r@db:5432/x"
+typed "API_KEY=$V!$V"; typed "send Bearer $V!$V now"; call a1 mcp__postgres__query '{}'; result a1 no true "$HOOK_NO"
+sweep
+is "a found value uncovers no password that a pattern masks" "$(d w-1 '.said[2].text')" "[masked url-password]://[masked url-password]@db:5432/x"
+is "a found value is masked whole where a pattern covers a part of it" "$(d w-1 '.said[4].text')" "send Bearer [masked token][masked secret] now"
+hasnt "none of these values is in the output" "$C/second-shift" "$V"
+is "the id of a problem does not depend on the values that the sweep found" "$(cand '.candidates[] | select(.detector == "permission denial") | .problem')" \
+  "p-$(printf 'hook:PermissionRequest, mcp__postgres__query' | node -e 'process.stdout.write(require("crypto").createHash("sha256").update(require("fs").readFileSync(0)).digest("hex").slice(0, 8))')"
 
 dir covers; sess v-1; slash dev-pipeline:run
 for i in "" "" "" a ab abc; do typed "see gh""p_$i$V"; done
@@ -808,6 +822,24 @@ runs "a curl to this machine" "" "curl -d $TOK http://localhost:3000/x"
 runs "a command that sends nothing" "" "echo $TOK"
 runs "a write after a comment with an apostrophe" "token, gh issue comment" "# don't wait
 gh issue comment 5 --body '$TOK'"
+runs "a token that is set for the command of the write" "" "GH_TOKEN=$TOK gh pr comment 5 --body ok"
+runs "a token that is set for a write that reads its input" "" "A=1 GH_TOKEN=$TOK gh pr comment 5 --body-file - <<'EOF'
+ok
+EOF"
+runs "a token that is set for a command of the pipe" "" "GH_TOKEN=$TOK gh pr diff 5 | gh pr comment 5 --body-file -"
+runs "a token beside a push" "" "echo $TOK; git push"
+runs "a token in a local file beside a commit" "" "cat > x.env <<'EOF' && git commit -m 'x'
+$TOK
+EOF"
+runs "a token in the second write of a call" "token, gh pr create" "git commit -m 'x' && gh pr create --body '$TOK'"
+runs "a token in each of two writes" "token, gh pr create | token, git commit" "git commit -m '$TOK' && gh pr create --body '$TOK'"
+runs "a token in a header" "token, curl" "GH_TOKEN=x curl -H 'Authorization: Bearer $TOK' https://api.zentria.test/x"
+runs "a token in the heredoc of the write" "token, gh pr comment" "gh pr comment 5 --body-file - <<'EOF'
+$TOK
+EOF"
+runs "a token in a pipe to the write" "token, gh pr comment" "echo $TOK | gh pr comment 5 --body-file -"
+runs "a token in a variable of the write" "token, gh pr comment" "B=$TOK; gh pr comment 5 --body \"\$B\""
+runs "a token in a file of the same call" "token, gh pr comment" "echo $TOK > b.md && gh pr comment 5 --body-file b.md"
 uses "a web request" "token, WebFetch" WebFetch "{\"url\":\"https://x.test/$TOK\"}"
 uses "an MCP write" "token, mcp__jira__addComment" mcp__jira__addComment "{\"body\":\"$TOK\"}"
 uses "a refused MCP write" "" mcp__jira__addComment "{\"body\":\"$TOK\"}" refused
@@ -815,6 +847,8 @@ uses "an MCP read" "" mcp__jira__getComment "{\"body\":\"$TOK\"}"
 sweep; judge
 is "one key under two detectors is two problems" "$(id_of "token, mcp__jira__addComment" | sort -u | wc -l | tr -d ' ')" 2
 is "the secret of a refused write is in the logs" "$(found_at "secret in the logs" "${AT[0]}")" "token, gh issue"
+is "a secret that only stands beside a write is in the logs" "$(found_at "secret in the logs" "$(at_of "a token that is set for the command of the write")" "$(at_of "a token beside a push")" | tr '\n' ,)" "token, gh pr,token, git push,"
+is "a secret that goes out is not in the logs too" "$(found_at "secret in the logs" "$(at_of "a token in the second write of a call")")" ""
 
 # The file that a write names, in each form, and which text of it counts.
 dir joins; sess e-3; slash dev-pipeline:run; begin "secret in an outward write"
@@ -1105,6 +1139,7 @@ CWD=/Users/dev/code/zent-shop; sess y-0; git_line; typed "https://github.com/Zen
 line "$(jq -n --arg b "feat/$K-cart" '{type: "user", isMeta: true, gitBranch: $b, message: {role: "user", content: "x"}}')"
 CWD=/Users/dev/code/zent-plain; sess y-00; typed "a folder with no branch"
 CWD=/Users/dev/code/app; sess y-000; git_line
+CWD=/Users/dev/code/terraform; sess y-tf; git_line
 CWD=/Users/dev/code/second-shift; sess y-1; git_line; slash dev-pipeline:run; begin "consumer name"
 name_of() { case "$1" in "") echo "" ;; *) echo "@$1" ;; esac; } # a stand-in is known only after the sweep
 gives() { runs "$1" "$(name_of "$2")" "$3" "${4:-ran}"; }
@@ -1114,6 +1149,7 @@ gives "an owner in a quoted text" Zentria "gh pr comment 5 --body 'Zentria has i
 gives "a heredoc" zent-shop "gh release edit v1 --notes-file - <<'EOF'
 for zent-shop
 EOF"
+gives "a repo with the name of a program" terraform "gh issue create --body 'seen in terraform'"
 runs "a ticket key" "ticket keys" "git commit -m 'as in $K'"
 gives "a gh api write" zent-shop "gh api repos/manoldonev/second-shift/issues -f body='zent-shop has it'"
 gives "a small ticket key" "" "git commit -m 'as in shop-""88'"
@@ -1143,10 +1179,10 @@ CWD=/Users/dev/code/acme-shop; sweep
 for j in "${!WANTS[@]}"; do case "${WANTS[$j]}" in @*) WANTS[j]="$(standin "${WANTS[$j]#@}")" ;; esac; done
 judge
 ORG="$(standin Zentria)"
-is "one name is one problem, and all ticket keys are one" "$(list_of "consumer name")" "[name] 2 | [name] 7 | ticket keys 1"
+is "one name is one problem, all ticket keys are one, and no key shows the name" "$(list_of "consumer name")" "[name] 1 | [name] 1 | [name] 2 | [name] 7"
 is "an example shows the stand-in and a window around it" "$(cand "[.candidates[] | select(.detector == \"consumer name\") | .examples[] | select(.name == \"$ORG\" and (.text | startswith(\"[cut]\")))][0].text // \"\" | contains(\" $ORG tail\")")" true
 rulings "$(jq -c '[.candidates[] | {problem, status: "noise", basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
-if grep -rqiE "zent-shop|zentria|$K" "$R" "$C/second-shift/sweeps/history.json"; then bad "a consumer name is in the output"; else ok "no output but the key file holds a consumer name"; fi
+if grep -rqiE "zent-shop|zentria|terraform|$K" "$R" "$C/second-shift/sweeps/history.json"; then bad "a consumer name is in the output"; else ok "no output but the key file holds a consumer name"; fi
 sess y-2 5; slash dev-pipeline:run; bash_call a1 "gh issue create -R manoldonev/second-shift --body 'zent-shop again'"; result a1 ok false; sweep
 is "a new hit of a name that was ruled noise needs a ruling" "$(cand '[.candidates[] | select(.detector == "consumer name") | .needs] | join(" | ")')" "a new hit since it was ruled noise"
 
@@ -1310,6 +1346,13 @@ ONCE="$(hist ".problems[\"${P[3]}\"].fixedAt")"; report
 is "a second report with the same issue does not move the date of the fix" "$(hist ".problems[\"${P[3]}\"].fixedAt")" "$ONCE"
 is "a fixed ruling corrected to a null issue drops the closing date" "$(corrected fixed "$(ruling "${P[3]}" fixed | jq -c '.issue = null')")" "back fixed 15 closed / seen before fixed none"
 sweep; is "the next sweep asks for no ruling after the correction" "$(cand '.candidates | length')" 0
+dir rotate; sess r-1; slash dev-pipeline:run; typed "see $TOK"; issue 21 CLOSED COMPLETED "$(ago 0)"; issue 22 CLOSED COMPLETED "$(ago 2)"; sweep; ID="$(cand '.candidates[0].problem')"
+for i in 21 22; do
+  rulings "[$(ruling "$ID" ticketed "$i")]"; report
+  is "a closed issue ($i) does not take a secret from the list to rotate" "$(linked "$ID") $(rotated | wc -l | tr -d ' ')" "new ticketed $i closed 1"
+done
+sweep; is "nor in the next sweep" "$(cand '.candidates | length') $(linked "$ID") $(rotated | wc -l | tr -d ' ')" "0 seen before ticketed 22 closed 1"
+rulings "[$(ruling "$ID" fixed 22)]"; report; is "a ruling does" "$(linked "$ID") $(rotated | wc -l | tr -d ' ')" "seen before fixed 22 closed 0"
 wait "$HANGS"; read -r HUNG TOOK STATE < "$T/hung"
 if [ "$HUNG" = 0 ] && [ "$TOOK" -lt 40 ] && [ "${STATE#?}" = "99 state not read" ]; then ok "a tracker that hangs does not stop the report"; else bad "a tracker that hangs: exit $HUNG after ${TOOK}s, '$STATE'"; fi
 

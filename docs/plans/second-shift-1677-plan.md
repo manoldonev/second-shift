@@ -25,3 +25,10 @@
 
 - [x] 4.1 The steps for a ruling on each new kind (plugins/audit-toolkit/skills/sweep/SKILL.md)
 - [x] 4.2 The privacy text (docs/privacy.md)
+
+## 5. The rows that changed after three rounds
+
+- [x] 5.1 Cases for the masking order, the id of a problem, a host with no dot and a closed issue (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-25]
+- [x] 5.2 Cases for a secret beside a write, and in a header, a pipe, a variable and a file of it (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-26]
+- [x] 5.3 A case for a repo with the name of a program (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-31]
+- [x] 5.4 The masking, the severity, the key and the list to rotate (plugins/audit-toolkit/skills/sweep/tools/sweep.mjs)
