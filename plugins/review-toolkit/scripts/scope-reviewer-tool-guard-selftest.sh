@@ -19,8 +19,9 @@ wired() { # wired <tool>: each unconditional command registered for it. A matche
     | select(.matcher as $m | if $m | test("^[A-Za-z0-9_|]+$") then $m | split("|") | index($t) != null else $t | test($m) end)
     | .hooks[] | select(has("if") | not) | .command' "$HOOKS"
 }
-input() { # input <tool> <agent, or none>
-  jq -cn --arg t "$1" --arg a "$2" '{session_id:"s",transcript_path:"/x.jsonl",cwd:"/x",permission_mode:"default",hook_event_name:"PreToolUse",tool_name:$t,tool_input:{},tool_use_id:"toolu_1"}
+input() { # input <tool> <agent, or none> [<tool_input-json>]
+  local i="${3:-}"; [ -n "$i" ] || i='{}'
+  jq -cn --arg t "$1" --arg a "$2" --argjson i "$i" '{session_id:"s",transcript_path:"/x.jsonl",cwd:"/x",permission_mode:"default",hook_event_name:"PreToolUse",tool_name:$t,tool_input:$i,tool_use_id:"toolu_1"}
     + (if $a == "none" then {} else {agent_id:"a1",agent_type:$a} end)'
 }
 run() { # run <command> <raw input> [PATH] -> pass, "deny <stderr>" or "error <rc>"
@@ -30,16 +31,16 @@ run() { # run <command> <raw input> [PATH] -> pass, "deny <stderr>" or "error <r
   elif [ "$rc" -eq 2 ]; then echo "deny $(cat "$TMP/err")"
   else echo "error $rc $out $(cat "$TMP/err")"; fi
 }
-call() { # call <tool> <agent>: what the wired hook says, or unwired when none is registered for the tool
+call() { # call <tool> <agent> [<tool_input-json>]: what the wired hook says, or unwired when none is registered for the tool
   local c; c="$(wired "$1")"
-  if [ -z "$c" ]; then echo unwired; else run "$c" "$(input "$1" "$2")"; fi
+  if [ -z "$c" ]; then echo unwired; else run "$c" "$(input "$@")"; fi
 }
 want() { # want <pass|deny|unwired> <label> <result> [text the result must hold]
   if [[ "$3" == "$1"* && "$3" == *"${4:-}"* ]]; then ok "$2"; else bad "$2: want $1 ${4:-}, got: $3"; fi
 }
 
 SERVERS="mcp__acme-tracker_v2__ mcp__plugin_acme_tracker__ mcp__claude_ai_Acme_Tracker__"
-READS="getJiraIssue getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources"
+READS="getJiraIssue getJiraIssueRemoteIssueLinks listJiraIssueRemoteIssueLinks getAccessibleAtlassianResources discover"
 WRITES="addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext"
 GUARD="$(wired CronCreate)"
 
@@ -49,7 +50,12 @@ echo "[scope-reviewer-tool-guard-selftest]"
 for a in scope-completeness-reviewer "$ME"; do
   for s in $SERVERS; do
     for t in $READS; do want pass "$a reads $s$t" "$(call "$s$t" "$a")"; done
-    for t in $WRITES searchJiraIssuesUsingJql notgetJiraIssue; do want deny "$a is denied $s$t" "$(call "$s$t" "$a")" "$s$t"; done
+    for t in $WRITES executeWrite executeDestructive searchJiraIssuesUsingJql notgetJiraIssue; do want deny "$a is denied $s$t" "$(call "$s$t" "$a")" "$s$t"; done
+    want pass "$a reads the remote links through ${s}executeRead" "$(call "${s}executeRead" "$a" '{"name":"listJiraIssueRemoteIssueLinks","cloudId":"c","inputs":{}}')"
+    for i in '{}' '{"name":"listJiraIssueComments"}' '{"name":"editJiraIssue"}' '{"name":["listJiraIssueRemoteIssueLinks"]}' '{"inputs":{"name":"listJiraIssueRemoteIssueLinks"}}' '"listJiraIssueRemoteIssueLinks"'; do
+      want deny "$a is denied ${s}executeRead with $i" "$(call "${s}executeRead" "$a" "$i")" "${s}executeRead"
+    done
+    want deny "$a is denied ${s}executeWrite with a read's name" "$(call "${s}executeWrite" "$a" '{"name":"listJiraIssueRemoteIssueLinks"}')" "${s}executeWrite"
   done
   for t in CronCreate SendMessage Monitor WebSearch RemoteTrigger ReadMcpResourceTool ToolOfALaterRelease getJiraIssue; do
     want deny "$a is denied $t" "$(call "$t" "$a")" "$t"

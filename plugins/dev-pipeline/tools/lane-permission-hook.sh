@@ -8,8 +8,8 @@
 #   (<families> is a comma list of jira and figma; an empty <scratch-dir> means none; each <lane-file> is an absolute
 #   path: run.sh names the record and the plan)
 #
-# --mcp allows a tool on a named family's list whatever its server is called: the hook sees only the tool's name. The
-# review and the record-blind sessions pass no worktree, so nothing below applies to them.
+# --mcp allows a tool on a named family's list whatever its server is called: the hook sees only the tool's name.
+# Atlassian's executeRead runs any read by its name, so it is allowed only when that name is on the jira list. The review and the record-blind sessions pass no worktree, so nothing below applies to them.
 #
 # A PermissionRequest hook fires only on a call the allowlist would deny, so it can never block a granted command; the
 # allowlist stays the only grant. It denies with one reason, the first that applies:
@@ -56,8 +56,13 @@ FAMILIES=""; [ "${1:-}" != --mcp ] || { FAMILIES="${2:-}"; shift; [ $# -eq 0 ] |
 [ -n "$FAMILIES" ] || [ -n "${1:-}" ] || exit 0
 IN="$(cat)"; jq -e 'type == "object"' >/dev/null 2>&1 <<<"$IN" || exit 0
 TOOL="$(jq -r '.tool_name // ""' <<<"$IN")"
-READS=""
-case ",$FAMILIES," in *,jira,*) READS="$READS getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage " ;; esac
+READS=""; JIRA="getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks listJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage getConfluenceContent"
+case ",$FAMILIES," in *,jira,*)
+  READS="$READS $JIRA discover "
+  case "$TOOL" in mcp__*__executeRead)
+    jq -e --arg r "$JIRA" '.tool_input.name as $n | $r | split(" ") | any(. == $n)' >/dev/null 2>&1 <<<"$IN" && decide allow ;;
+  esac ;;
+esac
 case ",$FAMILIES," in *,figma,*) READS="$READS create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami " ;; esac
 case "$TOOL" in mcp__*__*) case "$READS" in *" ${TOOL##*__} "*) decide allow ;; esac ;; esac
 [ -n "${1:-}" ] || exit 0

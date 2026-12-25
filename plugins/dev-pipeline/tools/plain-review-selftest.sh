@@ -60,9 +60,20 @@ ALW="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$T/args")"
   && grep -qx -- '--strict-mcp-config' "$T/args" && grep -qx opus "$T/args" \
   && ok "(p4) Read/Grep/Glob only, no MCP, and reads of the checkout and each --deny-read path denied" || bad "(p4) allow=$ALW deny=$DIS"
 WRITES="addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext"
-undenied=""; for t in $WRITES; do case ",$DIS," in *",mcp__*__$t,"*) ;; *) undenied="$undenied $t" ;; esac; done
-[ -z "$undenied" ] && [ "$(printf '%s' "$DIS" | tr ',' '\n' | grep -c '^mcp__')" -eq 14 ] \
-  && ok "(p18) the 14 Atlassian write tools are denied for any server, under github too" || bad "(p18) not denied:$undenied"
+# the version 2 names are from support.atlassian.com/atlassian-rovo-mcp-server/docs/supported-tools: one write per verb
+WRITES_V2="addOrEditJiraIssueComment approveJsmRequestResolverPlans archiveConfluenceContent completeConfluenceTask convertJiraIssueHierarchy copyConfluenceContent createJiraIssue decideJsmRequestApproval deleteJiraIssue disableConfluencePublicLink editJiraIssue enableConfluencePublicLink manageJiraProjectVersion moveConfluenceContent removeConfluenceReaction reopenConfluenceTask replaceConfluenceContentPermissions restoreConfluenceContentVersion setConfluenceSpaceInstructions starConfluenceContent transitionJiraIssue unarchiveConfluenceContent unstarConfluenceContent unwatchConfluenceContent updateJiraProject uploadAttachmentToJiraIssue watchJiraIssue executeWrite executeDestructive"
+READS="getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage getJiraIssue listJiraIssueComments listJiraIssueRemoteIssueLinks listJiraIssueWorklogs downloadJiraIssueAttachment lookupJiraAccountId searchJiraIssuesUsingJql getJiraWorkflows getConfluenceContent listConfluenceComments diffConfluenceContentVersions exportConfluenceContent resolveConfluenceContentMacros searchConfluence getJsmRequest searchJsmRequests discover executeRead"
+OTHERS="createNote createProject"
+RULES=(); while IFS= read -r l; do RULES+=("$l"); done < <(printf '%s\n' "$DIS" | tr ',' '\n' | grep '^mcp__')
+# shellcheck disable=SC2254  # a rule is matched as the pattern it is
+denied() { local r; for r in ${RULES[@]+"${RULES[@]}"}; do case "$1" in $r) return 0 ;; esac; done; return 1; }
+wrong=""
+for s in mcp__acme-tracker_v2__ mcp__plugin_acme_tracker__ mcp__claude_ai_Acme__Tracker__; do
+  for t in $WRITES $WRITES_V2; do denied "$s$t" || wrong="$wrong passes:$s$t"; done
+  for t in $READS $OTHERS; do ! denied "$s$t" || wrong="$wrong denied:$s$t"; done
+done
+[ -z "$wrong" ] \
+  && ok "(p18) under github too, the Atlassian writes of both versions are denied for any server, and no read and no other server's tool is" || bad "(p18)$wrong"
 case ",$DIS," in *",Read(/$T/home/.claude/projects/**),"*) true ;; *) false ;; esac \
   && case ",$DIS," in *",Read(/$T/home/.claude-work/projects/**),"*) true ;; *) false ;; esac \
   && case ",$DIS," in *",Read(/$T/cfg/projects/**),"*) true ;; *) false ;; esac \

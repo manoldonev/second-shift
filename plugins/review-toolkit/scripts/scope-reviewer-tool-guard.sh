@@ -22,6 +22,9 @@ case "$AGENT" in scope-completeness-reviewer|review-toolkit:scope-completeness-r
 TOOL="$(field tool_name)" || deny "a tool while its guard cannot read the call"
 case "$TOOL" in
   Read|Grep|Glob|Bash|WebFetch|ToolSearch|StructuredOutput) exit 0 ;;
-  mcp__*__getJiraIssue|mcp__*__getJiraIssueRemoteIssueLinks|mcp__*__getAccessibleAtlassianResources) exit 0 ;;
+  mcp__*__getJiraIssue|mcp__*__getJiraIssueRemoteIssueLinks|mcp__*__listJiraIssueRemoteIssueLinks|mcp__*__getAccessibleAtlassianResources|mcp__*__discover) exit 0 ;;
+  mcp__*__executeRead)
+    jq -e '.tool_input.name == "listJiraIssueRemoteIssueLinks"' <<<"$IN" >/dev/null 2>&1 && exit 0
+    deny "$TOOL for any read but listJiraIssueRemoteIssueLinks" ;;
 esac
 deny "${TOOL:-a tool with no name}"

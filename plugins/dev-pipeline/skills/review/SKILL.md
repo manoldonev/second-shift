@@ -44,7 +44,10 @@ review.
    exposes, with the `fields` summary, description and comment, so that it returns the comments too.
    When its answer has no comment field, or does not hold all the comments, call the
    `listJiraIssueComments` tool for the ticket, with the parameters that its own schema asks for, and
-   read every page. When no server offers that tool, or the call fails, review with what you have. When
+   read every page. When no server lists a read such as `listJiraIssueComments` or
+   `listJiraIssueRemoteIssueLinks` by its name, find it with the `discover` tool and run it through the
+   `executeRead` tool, on a server that offers them. When neither way gives the comments, or the call
+   fails, review with what you have. When
    you could not read all the comments of a ticket that you did read, write the line
    `Not read: the ticket's comments (<why>).` in `## Notes`. It is not a finding and does not change
    the verdict. Keep it although it changed no finding. A `ticket-unavailable` note of pass 1 or the
@@ -80,8 +83,10 @@ review.
    pass it as `--ticket <file>`. It holds the title, the body and the comments, less the lane's own
    comments. Under jira, pass `--jira-key <KEY>` instead: each
    session may then read that issue with `getJiraIssue`, its comments with `listJiraIssueComments`, its remote links with
-   `getJiraIssueRemoteIssueLinks` and a linked page with `getConfluencePage`, look up its cloudId with
-   `getAccessibleAtlassianResources`, and call nothing else. Then run each of these two blocks with
+   `getJiraIssueRemoteIssueLinks` and a linked page with `getConfluencePage` (`listJiraIssueRemoteIssueLinks` and
+   `getConfluenceContent` on version 2 of the Atlassian MCP server), and look up its cloudId with
+   `getAccessibleAtlassianResources`. It may find one of these reads with `discover` and run it through
+   `executeRead`. It may call nothing else. Then run each of these two blocks with
    `run_in_background`, never in the foreground. Pass 1:
 
    ```bash

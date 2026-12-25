@@ -271,7 +271,7 @@ const dispatchedConfig = (() => {
   ok('H2b under jira the prompt names a JIRA ticket, not a GitHub issue', p.includes('JIRA ticket PROJ-12') && !/GitHub issue/.test(p), p)
   ok('H2c under jira the fetch goes to the Atlassian MCP, not gh', /Atlassian MCP for key `PROJ-12`/.test(p) && !/gh issue view/.test(p), p)
   const query = (p.match(/ToolSearch with query "([^"]*)"/) || [])[1] ?? ''
-  eq('H2d under jira the ToolSearch query is the three bare tool names', query.split(' ').sort(), ['getAccessibleAtlassianResources', 'getJiraIssue', 'getJiraIssueRemoteIssueLinks'])
+  eq('H2d under jira the ToolSearch query is the bare tool names of both Atlassian MCP versions', query.split(' ').sort(), ['discover', 'executeRead', 'getAccessibleAtlassianResources', 'getJiraIssue', 'getJiraIssueRemoteIssueLinks', 'listJiraIssueRemoteIssueLinks'])
   ok('H2e under jira the prompt names no MCP server', p !== '' && !p.includes('mcp__'), p)
 }
 {

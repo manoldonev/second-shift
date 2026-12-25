@@ -9,10 +9,11 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
 
 echo "[run-mcp-access-selftest] the launch check and each session's MCP access"
 
-JIRA_READS="getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage"
-JIRA_OTHERS="searchJiraIssuesUsingJql editJiraIssue addCommentToJiraIssue createJiraIssue"
+JIRA_READS="getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks listJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage getConfluenceContent discover"
+JIRA_OTHERS="searchJiraIssuesUsingJql editJiraIssue addCommentToJiraIssue createJiraIssue executeRead executeWrite"
 FIGMA_READS="create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami"
 WRITES="addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext"
+WRITES_V2="addOrEditJiraIssueComment deleteJiraIssue createConfluenceContent updateConfluenceContent decideJsmRequestApproval executeWrite executeDestructive"
 ANY="mcp__acme-tracker_v2__"
 FRAMES=$'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 cfg_of() { # cfg_of <tracker> <writes> <design provider or nothing>
@@ -28,6 +29,11 @@ jira_case() { # jira_case <args...>: run_case under the jira key GH-42
 }
 SESSIONS="args-1 args-2 pass1-args-1 plain-args-1"   # the build, the review, the first pass and the plain review
 waits() { flag_of "$FAKE_GH/$1.txt" --settings | jq -e '.env.MCP_CONNECTION_NONBLOCKING == "0" and .env.MCP_CONNECT_TIMEOUT_MS == "30000"' >/dev/null 2>&1; }
+# shellcheck disable=SC2254  # a rule is matched as the pattern it is
+denies() { # denies <session> <tool>: 0 when an MCP rule of the session's --disallowedTools matches it
+  local r rules; IFS=, read -r -a rules <<<"$(flag_of "$FAKE_GH/$1.txt" --disallowedTools)"
+  for r in ${rules[@]+"${rules[@]}"}; do case "$r" in mcp__*) case "$2" in $r) return 0 ;; esac ;; esac; done; return 1
+}
 no_wait() { flag_of "$FAKE_GH/$1.txt" --settings | jq -e '.env | has("MCP_CONNECTION_NONBLOCKING") or has("MCP_CONNECT_TIMEOUT_MS") | not' >/dev/null 2>&1; }
 
 # (ma1) a jira run with frames and tracker writes off; the main checkout has a local-scope server, a .mcp.json and a plugin
@@ -43,7 +49,7 @@ for s in $SESSIONS; do
   f="$FAKE_GH/$s.txt"
   # shellcheck disable=SC2086  # the lists are words
   hook_allows "$f" "$ANY" $JIRA_READS && hook_allows_none "$f" "$ANY" $JIRA_OTHERS \
-    && ok "(ma1) $s: the hook allows the five ticket reads under a new server name and none of that server's other tools" || bad "(ma1) $s: settings $(flag_of "$f" --settings)"
+    && ok "(ma1) $s: the hook allows the ticket reads of both versions under a new server name and none of that server's other tools" || bad "(ma1) $s: settings $(flag_of "$f" --settings)"
   ! grep -qi 'atlassian' <<<"$(flag_of "$f" --allowedTools; flag_of "$f" --disallowedTools)" || bad "(ma1) $s names an Atlassian server"
   waits "$s" && flag_of "$f" --settings | jq -e '.enabledPlugins == {"tracker@acme":true}' >/dev/null || bad "(ma1) $s lacks the wait or the main checkout's plugins"
 done
@@ -55,8 +61,11 @@ hook_allows "$FAKE_GH/args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows
 # shellcheck disable=SC2086
 hook_allows_none "$FAKE_GH/pass1-args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows_none "$FAKE_GH/plain-args-1.txt" mcp__acme_design__ $FIGMA_READS \
   && ok "(ma1) the first pass and the plain review may call none of them" || bad "(ma1) a record-blind session may call a Figma tool"
-undenied=""; for s in $SESSIONS; do dis=",$(flag_of "$FAKE_GH/$s.txt" --disallowedTools),"; for t in $WRITES; do [[ "$dis" == *",mcp__*__$t,"* ]] || undenied="$undenied $s:$t"; done; done
-[ -z "$undenied" ] && ok "(ma1) writes off: every session is denied the 14 write tools of any server" || bad "(ma1) not denied:$undenied"
+wrong=""; for s in $SESSIONS; do
+  for t in $WRITES $WRITES_V2; do denies "$s" "$ANY$t" || wrong="$wrong $s:$t"; done
+  for t in $JIRA_READS executeRead createNote; do ! denies "$s" "$ANY$t" || wrong="$wrong $s:denied:$t"; done
+done
+[ -z "$wrong" ] && ok "(ma1) writes off: every session is denied the write tools of both versions on any server, and no read" || bad "(ma1) deny rules:$wrong"
 same=1; n=0; for f in "$FAKE_GH"/servers-*.1.json; do n=$((n+1)); cmp -s "$f" "$FAKE_GH/servers-check.1.json" || same=0; done
 at="$(head -n 1 "$FAKE_GH/servers-check.1.at" 2>/dev/null)"
 [ "$n" -eq 5 ] && [ "$same" -eq 1 ] && jq -e '(.mcpServers | keys) == ["file-srv","local-srv"]' "$FAKE_GH/servers-check.1.json" >/dev/null 2>&1 \
@@ -73,11 +82,11 @@ echo '{"mcpServers":{"file-srv":{"command":"./srv"}}}' > "$d/main/.mcp.json"
 jq -n --arg m "$(cd "$d/main" && pwd -P)" '{projects:{($m):{mcpServers:{"local-srv":{type:"http",url:"https://local.invalid"}}}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
 jira_case --build-model opus; expect approved "(ma2) a jira run with tracker writes on"
 wrong=""
-for t in $WRITES; do
-  for s in args-1 args-2; do [[ "$(flag_of "$FAKE_GH/$s.txt" --disallowedTools)" != *"$t"* ]] && hook_allows_none "$FAKE_GH/$s.txt" "$ANY" "$t" || wrong="$wrong $s:$t"; done
-  for s in pass1-args-1 plain-args-1; do [[ ",$(flag_of "$FAKE_GH/$s.txt" --disallowedTools)," == *",mcp__*__$t,"* ]] || wrong="$wrong $s:$t"; done
+for t in $WRITES $WRITES_V2; do
+  for s in args-1 args-2; do ! denies "$s" "$ANY$t" && hook_allows_none "$FAKE_GH/$s.txt" "$ANY" "$t" || wrong="$wrong $s:$t"; done
+  for s in pass1-args-1 plain-args-1; do denies "$s" "$ANY$t" || wrong="$wrong $s:$t"; done
 done
-[ -z "$wrong" ] && ok "(ma2) the build and the review are neither denied nor allowed a write; the record-blind sessions are denied all 14" || bad "(ma2) $wrong"
+[ -z "$wrong" ] && ok "(ma2) the build and the review are neither denied nor allowed a write; the record-blind sessions are denied the writes of both versions" || bad "(ma2) $wrong"
 # shellcheck disable=SC2086
 hook_allows_none "$FAKE_GH/args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows_none "$FAKE_GH/args-2.txt" mcp__acme_design__ $FIGMA_READS \
   && ok "(ma2) without frames neither the build nor the review may call a Figma tool" || bad "(ma2) a Figma tool is allowed without frames"

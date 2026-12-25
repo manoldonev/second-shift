@@ -172,6 +172,8 @@ for s in pass1 plain; do
   grep -q '^Pass getJiraIssue the fields summary, description and comment' "$sp" && grep -q 'listJiraIssueComments' "$sp" \
     && grep -qF -- '- [note] N0 ticket-unavailable — could not read the comments of GH-42' "$sp" && grep -q 'read only in part' "$sp" && grep -q 'no comments gets no such note' "$sp" \
     && ok "(j8) the $s prompt names the second way to read the comments, and asks for the note with the key when they were not all read, never for a ticket with none" || bad "(j8) $s prompt: $(sed -n '/<ticket>/,/<\/ticket>/p' "$sp" | tr '\n' '|')"
+  grep -q 'listJiraIssueRemoteIssueLinks.*discover.*executeRead' "$sp" \
+    && ok "(j8) the $s prompt says how to run a read that no server lists by its name" || bad "(j8) $s prompt, unlisted read: $(sed -n '/<ticket>/,/<\/ticket>/p' "$sp" | tr '\n' '|')"
 done
 [ "$(jq length "$FAKE_GH/comments.json")" -eq 1 ] && grep -q 'state=success' "$FAKE_GH/statuses" && join_tail 1 && jq -e '.ctx.ticket_source == "jira" and .vd.blind == "approve"' <<<"$(devjson 1)" >/dev/null \
   && ok "(j8) the scheduler posts and binds the joined verdict; its JSON line names jira as the ticket source" || bad "(j8) comments=$(jq length "$FAKE_GH/comments.json") dev=$(devjson 1)"
