@@ -105,6 +105,12 @@ case "$sub" in
                    [ "$att" != fail ] || { echo '{"message":"Server Error","status":"502"}'; echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
                  fi
                  jq -n --argjson i "$id" --argjson a "$att" --arg s "$st" '{id:$i,run_attempt:$a,status:$s,conclusion:(if $s == "completed" then "failure" else null end)}' ;;
+  # the PR's labels and one label of the repo. $S/pr-labels-fail is the stderr of a refused read; a missing label is the REST
+  # API's 404 ("Get a label", docs.github.com/en/rest/issues/labels)
+  "api repos/"*"/issues/7/labels"*)
+                 [ -f "$S/pr-labels-fail" ] && { cat "$S/pr-labels-fail" >&2; exit 1; }; touch "$S/pr-labels"; jq -Rn '[inputs | {name: .}]' < "$S/pr-labels" ;;
+  "api repos/"*"/labels/"*)
+                 grep -qx "${path##*/}" "$S/repo-labels" 2>/dev/null || { echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
   "pr comment")  echo "$*" >> "$S/cost-comments"  # a --body-file's text goes to pr-comment-bodies, one comment after another
                  prev=""; for a in "$@"; do [ "$prev" = --body-file ] && { cat "$a"; echo '<!-- end of comment -->'; } >> "$S/pr-comment-bodies"; prev="$a"; done
                  # a verdict the scheduler posts lands among the PR's comments, as the operator unless a case names the account
@@ -122,6 +128,10 @@ case "$sub" in
   "api -X")      # PATCH repos/o/r/pulls/7 -F body=@<file> | POST .../labels --input - | DELETE .../labels/<name>
                  verb="$1"; p="$2"
                  case "$verb $p" in
+                   # the PR's own labels, $S/pr-labels, apart from the ticket's: -f name=<label> creates one, -f labels[]=<label> adds it
+                   "POST repos/o/r/labels") echo "${4#name=}" >> "$S/repo-labels" ;;
+                   "POST "*/issues/7/labels) echo "${4#labels\[\]=}" >> "$S/pr-labels" ;;
+                   "DELETE "*/issues/7/labels/*) grep -vx "${p##*/}" "$S/pr-labels" > "$S/l.tmp"; mv "$S/l.tmp" "$S/pr-labels" ;;
                    "POST "*labels*) jq -r '.labels[]' >> "$S/labels"; jq -Rn '[inputs] | map({name: .})' < "$S/labels" ;;
                    "DELETE "*labels/*) grep -vx "${p##*/}" "$S/labels" > "$S/l.tmp"; mv "$S/l.tmp" "$S/labels" ;;
                    # a restart answers 201 with {}, a refused one 403 (docs.github.com/en/rest/actions/workflow-runs, "Re-run failed
@@ -377,6 +387,8 @@ case "$plan" in
     post "$(FINDINGS=$'- [note] N1 src/a.ts:9 — the helper repeats a literal the repo keeps as a unit constant\n  Scenario: a reader changes the constant → this helper keeps the old value\n  Fix: use the constant' vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
   review-approve-kb) # the session's knowledge-base contributions block, last in ## Notes
     post "$(vbody approve "$(git rev-parse "origin/$branch")" $'\n## Notes\n\nKnowledge-base contributions:\n- <kb-page> — the worker retries a 409 forever (lookup gap)\n- <kb-page> — every build round appends to work.txt (change gap)')" ;;
+  review-approve-risk-*|review-needs-work-risk-*) # the risk line in ## Notes, its level the plan's last word
+    v="${plan#review-}"; post "$(vbody "${v%-risk-*}" "$(git rev-parse "origin/$branch")" $'\n## Notes\n\n- risk: '"${plan##*-}"" — the call-$n reason, with \`code\` and a 'quote'")" ;;
   review-needs-work-mixed) # one blocker and one note, in the grammar's finding form
     post "$(FINDINGS=$'- [blocker] B1 src/a.ts:3 — mixed blocker\n  Scenario: a 409 → the worker never exits\n  Fix: stop after three tries\n- [note] N1 src/a.ts:9 — mixed note' vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
   review-needs-work-long) # a two-sentence blocker, then eight notes that run past 600 characters in total

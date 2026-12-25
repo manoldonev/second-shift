@@ -8,7 +8,8 @@ description: The REVIEW half of the pipeline. Review an open pipeline PR from a 
 Input: a PR number. Output: **one PR comment** in the verdict grammar (step 8). The comment has two
 fixed lines, a summary, then the findings. The same verdict goes on the
 `second-shift/review` commit status of the sha that the comment names. The status is posted only
-when the comment supports its own verdict line. Nothing is committed. After that, the operator can
+when the comment supports its own verdict line. The review also gives the PR a risk level, as the
+`second-shift/risk` commit status and a `risk:*` label. Nothing is committed. After that, the operator can
 have the frame findings posted as a pending review under their own login (step 9).
 
 For a verdict that the scheduler checked, with the configured checks run at the head, the operator
@@ -376,6 +377,16 @@ review.
    `verdict: approve` means mergeable as-is: there is no finding and no `reason:` line. `verdict: needs-work` carries at least one finding, `[blocker]` or `[note]`, or a `reason:` line; under that line the findings may be `None.` or the `None open.` line.
    <!-- SHARED-END verdict-grammar -->
 
+   <!-- SHARED-BEGIN review-risk -->
+   Give the PR a risk level. In every review, a later one and a needs-work too, write exactly one line `- risk: <level> — <reason>` in `## Notes`, before every other line there. `<level>` is `high`, `normal` or `low`. `<reason>` is one line that says what decided the level. Only its first 100 characters or so show on the PR's check line, so put the cause first.
+   Judge the whole diff of the PR. Risk is what the change can break and how hard it is to undo, not its size.
+   - `high`: the change touches something that gates, grants or checks: CI, hooks, permissions, or the review's own rules. `high` also covers a contract that other code or consumers read, a release step, and data that is hard to restore. A change that weakens tests is `high`.
+   - `low`: the change cannot change behavior: docs, comments, wording.
+   - `normal`: everything else.
+
+   The level is your own judgment of this head. Do not copy the level of an earlier verdict or of the PR's `risk:*` label. It is not a finding, and it does not change the verdict. The line is a bare line, not a `###` topic. Keep it although it changed no finding. It does not count toward the word limit of `## Notes`.
+   <!-- SHARED-END review-risk -->
+
    <!-- LOCKSTEP-BEGIN kb-contributions -->
    Knowledge-base contributions: when the repo's review-context.md has a `## Knowledge-base contributions` section, write a contributions block last in the verdict's `## Notes`. The candidates are what the record's `## Knowledge source` answer says the knowledge base does not cover (lookup gap), the page a `D-n` row names in `kb-conflict: <kb-page> (kb stale)` or `(kb ahead)`, and what this diff makes true that the knowledge base should state (change gap). Apply the inclusion test that the section declares, as written, to every candidate, and list only the candidates that pass. Write the lead line `Knowledge-base contributions:` with one proposal per line under it, in the format the section declares or as `- <kb-page> — <what to add or correct> (<gap kind>)`. When no candidate passes, write no contributions block. Carry the whole list on every verdict, never only what changed since an earlier one: the earlier verdicts are collapsed once one binds. When review-context.md has no such section, the verdict carries no contributions line. A proposal is a draft the operator files in the knowledge base: never a finding, and it never makes a verdict `needs-work`.
    <!-- LOCKSTEP-END kb-contributions -->
@@ -470,6 +481,16 @@ review.
      posted. Say so in a plain PR comment that names the failed rules or the coverage lines that
      the script printed. Never put a `verdict:` line in that comment.
    - Exit 3: the post failed. Say so in a plain PR comment.
+
+   Then write the risk level, also when no review status was posted, but not when the head moved.
+   Take `<level>` and `<reason>` from the one `- risk:` line of your draft. Put the reason in single
+   quotes, and write each `'` in it as `'\''`: in double quotes, the shell runs text in backticks.
+   `bash <this skill's base directory>/../../tools/post-risk-level.sh <pr> <sha> <level> '<reason>'`
+   ([the script](../../tools/post-risk-level.sh)). It posts the level as the `second-shift/risk`
+   commit status, always `success`, and sets the `risk:*` label. The label keeps the highest level so
+   far. Never lower or remove a `risk:*` label yourself. When the draft has no such line, or more than
+   one, write no level. Then, and when the script exits non-zero, say so in your session output, not
+   in a PR comment, and continue. The verdict and the review status stay as they are.
 
    Leave a draft PR a draft, approve included: the operator marks it ready for review.
 9. **Offer the frame findings as inline comments.** Do this last, after the verdict and its status.

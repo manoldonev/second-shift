@@ -75,7 +75,8 @@
 #                 lane verdict too, where a new markdown finding becomes a note; verdict bound to the
 #                 review window, unedited, naming the current head, its body backing its own
 #                 verdict line (tools/verdict-check.sh); the bound verdict posted as the
-#                 `second-shift/review` commit status on that head). The PR's CI is read before each build, before
+#                 `second-shift/review` commit status on that head, and its risk level as the
+#                 `second-shift/risk` status and a `risk:*` label, tools/post-risk-level.sh). The PR's CI is read before each build, before
 #                 each review session and at an approve: the build gets every failing check with its log, the review
 #                 session their names. Only an approve on a failing check waits: the failed GitHub Actions jobs are
 #                 restarted once per head, under RUN_LANE_TIMEOUT. Green ends the run approved, a second failure
@@ -1632,7 +1633,7 @@ shared_text() { # shared_text <skill file> <name>: the text between the skill's 
 shared_texts_readable() { # every block the two prompts take from a skill; 1 with SHARED_MISS
   local n
   for n in review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach deleted-path-hits \
-           review-later-round verdict-grammar kb-contributions verdict-style; do
+           review-later-round verdict-grammar review-risk kb-contributions verdict-style; do
     shared_text "$SKILL_DIR/../review/SKILL.md" "$n" >/dev/null || return 1
   done
   shared_text "$SKILL_DIR/../build/SKILL.md" build-reply >/dev/null
@@ -1864,6 +1865,7 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   echo
   # tools/verdict-check.sh enforces the grammar
   shared_text "$rules" verdict-grammar
+  echo; shared_text "$rules" review-risk
   echo; shared_text "$rules" kb-contributions
   echo; shared_text "$rules" verdict-style
   if [ -n "${5:-}" ]; then
@@ -2349,7 +2351,7 @@ CI_RED=""; CI_HELD=0; CI_LOG=""; CI_ALL=""; CI_OPEN=""
 ci_read() { # ci_read <pr>: the PR's checks, read once -> CI, one word, CI_RED, and CI_ALL, one 'name<TAB>bucket<TAB>state<TAB>link' line a check; a failed read is logged and is never red
   local out err="$STATE/ci-read.err"; CI=unavailable; CI_RED=""; CI_ALL=""
   if ! out="$("$GH" pr checks "$1" --json name,state,bucket,link 2>"$err")" \
-    || ! out="$(jq -c --arg c "$STATUS_CONTEXT" 'map(select(.name != $c))' <<<"$out" 2>"$err")" || [ -z "$out" ]; then   # our own status is the verdict, not CI
+    || ! out="$(jq -c --arg c "$STATUS_CONTEXT" 'map(select(.name != $c and .name != "second-shift/risk"))' <<<"$out" 2>"$err")" || [ -z "$out" ]; then   # our own statuses are the verdict and its risk level, not CI
     say "ci: could not be read, so it does not count as red: $(first_err_line "$(cat "$err")")"; return 0
   fi
   # gh's fail bucket also holds TIMED_OUT and ACTION_REQUIRED; a cancelled check has its own bucket
@@ -2568,6 +2570,18 @@ review_status() {
     why="$(printf '%s' "$err" | tr '\n' ' ' | cut -c1-200)"
   fi
   STATUS_NOTES="${STATUS_NOTES}status: NOT posted ($STATUS_CONTEXT=$state on $HEAD_SHA) — $why"$'\n'; say "status: NOT posted on $HEAD_SHA — $why"
+}
+# -- the risk level: the one '- risk:' line of the review session's draft, as a commit status on the reviewed sha and a
+# label on the PR. It only informs: a level that is not written is one run-block line, never fatal --
+risk_level() {
+  local line out repo why re='^- risk: (high|normal|low) — (.*[^[:space:]])[[:space:]]*$'
+  line="$(awk '{ sub(/\r$/, "") } /^## / { notes = /^## Notes[ \t]*$/ } notes && /^- risk:/ { n++; l = $0 } END { if (n == 1) print l }' "$LANE_DRAFT" 2>/dev/null)"
+  if ! [[ "$line" =~ $re ]]; then why="the review's draft has no single '- risk: <high|normal|low> — <reason>' line"
+  elif ! repo="$(repo_slug)"; then why="the repo slug could not be read"
+  elif out="$(GH="$GH" bash "$TOOLS/post-risk-level.sh" --repo "$repo" "$PR" "$HEAD_SHA" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" 2>&1)"; then
+    say "risk: ${BASH_REMATCH[1]} on $HEAD_SHA; $out"; return 0
+  else why="$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"; fi
+  STATUS_NOTES="${STATUS_NOTES}risk: NOT written on $HEAD_SHA — $why"$'\n'; say "risk: NOT written on $HEAD_SHA — $why"
 }
 # -- the earlier verdicts: once a verdict binds, every earlier lane verdict and build reply on the PR is minimized
 # as outdated through $GH, so the bound one is the one a human sees expanded. A failure is one run-block line, never fatal --
@@ -3326,6 +3340,7 @@ while :; do
   say "verdict: $VERDICT (reviewed $HEAD_SHA)"
   BOUND_SHA="$HEAD_SHA"; BOUND_VERDICT="$VERDICT"; BOUND_URL="$(cut -f3 "$STATE/verdict.tsv" 2>/dev/null)"
   review_status
+  risk_level
   minimize_earlier_verdicts
   if [ "$VERDICT" = approve ]; then # a CI check that fails again after a restart holds the approve back: it spends a round, and the next build gets the check
     ci_read "$PR"; [ -n "$CI_RED" ] || break

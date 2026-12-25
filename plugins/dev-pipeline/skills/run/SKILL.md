@@ -99,7 +99,7 @@ Watch it as in step 3 and read its terminal as in step 4, with these differences
 - **Never re-label a ticket to get past a reject.** A ticket the lane claimed re-enters on its own
   claim marker; a blocker label is someone's decision, not an obstacle.
 - **You author nothing.** Claim, record commit, cost block, the `second-shift/review` commit
-  status on each bound verdict's head, the restart of an approved head's failed CI jobs, and closing comment are `R`'s writes, as the
+  status on each bound verdict's head, the `second-shift/risk` status and the PR's `risk:*` label, the restart of an approved head's failed CI jobs, and closing comment are `R`'s writes, as the
   operator; code and PR are the build session's; the verdict is the review session's. A write of
   yours would be a third author in that record.
 - **Never interpret a finding.** The terminal is the signal. Reading the verdict to decide what

@@ -2,7 +2,7 @@
 # shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
 # run-ci-selftest.sh — run.sh scenario slice: the PR's CI. The one-word value in the run block, the failing checks the
 # build and the review session get, and what a failing check does to an approve. The run's own second-shift/review
-# status is its verdict, not the repo's CI, so every read leaves it out.
+# and second-shift/risk statuses are its verdict and its risk level, not the repo's CI, so every read leaves them out.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
@@ -28,6 +28,12 @@ fixture ci2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case
 [ "$(checks | jq -c .)" = '[{"name":"second-shift/review","state":"SUCCESS"}]' ] \
   && ok "(ci2) the head's only check is the run's own passing review status" || bad "(ci2) pr checks: $(checks)"
 ci_word ci2 none
+
+# (ci2r) the run's own risk status is no CI check either
+fixture ci2r; printf 'build-pr\nreview-approve-risk-low\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ci2r) an approved run with a risk level"
+[ "$(checks | jq -c 'map(.name) | sort')" = '["second-shift/review","second-shift/risk"]' ] \
+  && ok "(ci2r) the head's only checks are the run's own two statuses" || bad "(ci2r) pr checks: $(checks)"
+ci_word ci2r none
 
 detail() { grep "\[run\] terminal: $1 — " <<<"$OUT"; }
 calls() { cat "$FAKE_GH/calls" 2>/dev/null; }

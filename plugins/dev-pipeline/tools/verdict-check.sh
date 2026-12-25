@@ -11,7 +11,7 @@
 # leaves out the knowledge-base block (from its lead line to the end of the section), the later-round notes
 # (`- later-round note: <file:line> — <defect>`, a new note on code a later review found unchanged), the departure,
 # decided and dropped lines (`- departed: `, `- decided: `, `- dropped: `), frame-compare's held-back lines
-# (`- held back: `), the resolved fold and the lines the join
+# (`- held back: `), the risk line (`- risk: `), the resolved fold and the lines the join
 # writes: `Joined review:`, `lane vs blind:` and the hidden `<!-- plain-vs-lane: … -->` line.
 #
 # A later review lists what it saw resolved in `## Notes`: `<details><summary><n> resolved</summary>`, the
@@ -95,13 +95,13 @@ sec == 4 {
   if (inres && $0 == "</details>") { inres = 0; next }
   if ($0 ~ /^- resolved: /) { nres++; if (!inres) rout++; next }
   if ($0 ~ /^(### )?Knowledge-base contributions/) kb = 1
-  if (kb || $0 ~ /^(<!-- plain-vs-lane: |Joined review: |lane vs blind: |- later-round note: |- departed: |- decided: |- dropped: |- held back: )/) next
+  if (kb || $0 ~ /^(<!-- plain-vs-lane: |Joined review: |lane vs blind: |- risk: |- later-round note: |- departed: |- decided: |- dropped: |- held back: )/) next
   nwords += NF; next
 }
 END {
   endnote()
   if (slines > 8) fail("Summary longer than eight lines", slines " non-blank lines")
-  if (nwords >= 150) fail("Notes of 150 words or more", nwords " words, not counting the knowledge-base block, the later-round notes, the departed, decided, dropped and held-back lines, the resolved fold and the join lines")
+  if (nwords >= 150) fail("Notes of 150 words or more", nwords " words, not counting the knowledge-base block, the risk line, the later-round notes, the departed, decided, dropped and held-back lines, the resolved fold and the join lines")
   if (bare && nres) fail("None. beside resolved lines", "an empty ## Findings holds None open. " nres " resolved, listed in ## Notes.")
   if (hasopen && nopen == 0) fail("None open. line counts no resolved line", "an empty ## Findings with no resolved line holds None.")
   else if (hasopen && nopen != nres) fail("resolved count differs from the resolved lines", "## Findings says " nopen ", ## Notes has " nres)

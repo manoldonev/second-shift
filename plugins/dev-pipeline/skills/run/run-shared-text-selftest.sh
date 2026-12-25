@@ -14,7 +14,7 @@ mkdir -p "$(dirname "$PLUG")" && cp -R "$SCRIPT_DIR/../.." "$PLUG"
 PLUG="$(cd "$PLUG" && pwd)"   # as run.sh spells it: a TMPDIR that ends in a slash puts a double one in $T
 RUN="$PLUG/skills/run/run.sh"
 REVIEW="$PLUG/skills/review/SKILL.md"; BUILD="$PLUG/skills/build/SKILL.md"
-REVIEW_BLOCKS="review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach deleted-path-hits review-later-round verdict-grammar kb-contributions verdict-style"
+REVIEW_BLOCKS="review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach deleted-path-hits review-later-round verdict-grammar review-risk kb-contributions verdict-style"
 skill_of() { if [ "$1" = build-reply ]; then printf '%s' "$BUILD"; else printf '%s' "$REVIEW"; fi; }
 edit() { sed -E "$2" "$1" > "$T/edit.tmp" && cat "$T/edit.tmp" > "$1"; }   # edit <file> <sed script>
 begin_re() { printf '^ *<!-- (SHARED|LOCKSTEP)-BEGIN %s -->$' "$1"; }
@@ -46,15 +46,16 @@ at() {
     print " before the line: ", substr($after[0], 0, 80) if index($after[0], $post) != 0;' "$1" "$T/want" "$3" "$4" 2>&1)"
   [ -z "$why" ] && ok "($2) reaches $(basename "$1") whole, once, at its place, with the added line" || bad "($2) in $(basename "$1"): $why"
 }
-review_blocks_at() { # review_blocks_at <prompt>: the nine blocks of every review
+review_blocks_at() { # review_blocks_at <prompt>: the ten blocks of every review
   at "$1" review-claim-expiry    "Read .claude/second-shift/review-context.md" "Your scratch directory is"
   at "$1" review-record-grounds  "The PR's base branch is" "A diff can rely on a dependency"
   at "$1" review-dependency-read "Added to review-record-grounds." "Read the decision record at"
   at "$1" review-pause-and-ask   "Read the decision record at" 'A `user-answered` or `ticket-sourced` row can say where'
   at "$1" review-row-reach       "Added to review-pause-and-ask." "A row can name a deferred"
   at "$1" deleted-path-hits      "Under 'Deleted or renamed paths" "## The build's account"
-  at "$1" verdict-grammar        'Your `reviewed-by:` line is' "Knowledge-base contributions: when"
-  at "$1" kb-contributions       "Added to verdict-grammar." "Write the verdict for the human"
+  at "$1" verdict-grammar        'Your `reviewed-by:` line is' "Give the PR a risk level."
+  at "$1" review-risk            "Added to verdict-grammar." "Knowledge-base contributions: when"
+  at "$1" kb-contributions       "Added to review-risk." "Write the verdict for the human"
   at "$1" verdict-style          "Added to kb-contributions." "## CI on the PR"
 }
 
