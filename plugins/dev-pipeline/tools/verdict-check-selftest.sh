@@ -168,6 +168,8 @@ check notes-held "$(body approve 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"$HEL
 passes "(l5) a Design frames topic that held-back lines take past 150 words passes: those lines are not counted"
 check notes-held-prose "$(body approve 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"${HELD//- held back: /}"
 fails_with "(l5) the same held-back words as prose are counted" "Notes of 150 words or more"
+check notes-risk "$(body approve 'None.')"$'\n\n## Notes\n\n- risk: high — '"$(words 20)"$'\n\n'"$N149"
+passes "(l6) a risk line that takes the Notes past 150 words passes: it is not counted"
 
 # ---- a later review lists the findings it saw resolved, in a fold in ## Notes ----
 RL1="- resolved: src/a.ts:3 — the retry loops forever — fixed"

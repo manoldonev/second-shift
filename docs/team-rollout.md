@@ -95,7 +95,7 @@ with the downgrade command printed.
 One PR deletes the files onboard wrote (plus the unclaim workflow, if you took it). Then, on each
 machine, `claude plugin uninstall <plugin>@second-shift` per plugin and
 `claude plugin marketplace remove second-shift`. The labels, the PRs and the `second-shift/review`
-statuses stay; drop `second-shift/review` from branch protection if you required it.
+and `second-shift/risk` statuses stay; drop `second-shift/review` from branch protection if you required it.
 
 ## Managed settings
 
@@ -118,3 +118,11 @@ protection or a ruleset); it appears in the picker once a run has posted it. Onb
 protection rules, and `/second-shift:doctor` reports whether the default branch requires it.
 The run posts it with your own `gh` login, and anyone with write access to the repo can post it
 too, so treat it as a signal, not proof.
+
+Each review also gives the PR a risk level, `high`, `normal` or `low`, with a reason. Risk is what
+the change can break and how hard it is to undo, not its size. The level blocks nothing.
+
+- The `second-shift/risk` commit status holds the level and the reason of that review. It is always
+  `success`. A commit pushed after the review has none, so do not require it.
+- The `risk:high`, `risk:normal` or `risk:low` label holds the highest level so far. A later review
+  never lowers it. To mark a PR high yourself, add `risk:high`. The run creates a missing label.

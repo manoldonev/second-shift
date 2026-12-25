@@ -109,6 +109,32 @@ grep -q 'state=success' "$FAKE_GH/statuses" 2>/dev/null && grep -q '^verdict: ap
   && ok "(nr1) the scheduler posts it with its decided line and no rows section, and posts success" \
   || bad "(nr1) statuses=$(tr '\n' '|' < "$FAKE_GH/statuses" 2>/dev/null) posted=$(tr '\n' '|' < "$FAKE_GH/pr-comment-bodies" 2>/dev/null)"
 
+# (rk) the risk line of the review's draft becomes a commit status on the reviewed head and a label on the PR
+risk_posts() { grep 'context=second-shift/risk' "$FAKE_GH/statuses" 2>/dev/null; }
+pr_labels() { sort "$FAKE_GH/pr-labels" 2>/dev/null | tr '\n' ' '; }
+fixture rk1; printf 'build-pr\nreview-approve-risk-normal\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(rk1) an approve with a risk line"
+[ "$(risk_posts)" = "operator $(git -C "$d/origin.git" rev-parse second-shift/42) -f state=success -f context=second-shift/risk -f description=normal — review: the call-2 reason, with \`code\` and a 'quote'" ] \
+  && ok "(rk1) the level, the setter and the reason of the draft are on the reviewed head" || bad "(rk1) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
+[ "$(pr_labels)" = "risk:normal " ] && grep -q '^- risk: normal — the call-2 reason' "$FAKE_GH/pr-comment-bodies" && ! grep -q '^risk: ' "$FAKE_GH/pr-body.md" \
+  && ok "(rk1) the PR carries the label, and the line stays in the posted verdict" || bad "(rk1) labels: $(pr_labels) block: $(grep '^risk: ' "$FAKE_GH/pr-body.md")"
+fixture rk2; printf 'build-pr\nreview-needs-work-risk-high\nbuild-push-only\nreview-approve-risk-low\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(rk2) a needs-work judged high, then an approve judged low"
+rk_l1="$(risk_posts | sed -n 1p)"; rk_l2="$(risk_posts | sed -n 2p)"
+[ "$(risk_posts | grep -c .)" -eq 2 ] && grep -q 'description=high — review: the call-2 ' <<<"$rk_l1" && grep -q 'description=low — review: the call-4 ' <<<"$rk_l2" \
+  && [ "$(cut -d' ' -f2 <<<"$rk_l2")" = "$(git -C "$d/origin.git" rev-parse second-shift/42)" ] && [ "$(cut -d' ' -f2 <<<"$rk_l1")" != "$(cut -d' ' -f2 <<<"$rk_l2")" ] \
+  && ok "(rk2) each reviewed head has the level of its own review" || bad "(rk2) risk statuses: $(risk_posts | tr '\n' '|')"
+[ "$(pr_labels)" = "risk:high " ] && ok "(rk2) the later low review leaves the high label" || bad "(rk2) labels: $(pr_labels)"
+risk_skipped() { # risk_skipped <id> <what the note says>: no level on the PR, one run-block line, and the review status posts as before
+  [ -z "$(risk_posts)" ] && [ -z "$(pr_labels)" ] && grep -q "^risk: NOT written on .*$2" "$FAKE_GH/pr-body.md" && grep -q 'state=success .*context=second-shift/review' "$FAKE_GH/statuses" \
+    && ok "($1) nothing is written, the run block says why, the review status posts" || bad "($1) statuses: $(tr '\n' '|' < "$FAKE_GH/statuses" 2>/dev/null) labels: $(pr_labels) block: $(grep '^risk: ' "$FAKE_GH/pr-body.md")"
+}
+fixture rk3; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(rk3) an approve with no risk line"
+risk_skipped rk3 'no single'
+fixture rk4; printf 'build-pr\nreview-body\n' > "$FAKE_CLAUDE_PLAN"
+FAKE_REVIEW_BODY=$'verdict: approve\nreviewed: HEAD\nreviewed-by: second-shift run\n\n## Summary\n\nMergeable as it is.\nNothing to do.\n\n## Findings\n\nNone.\n\n## Notes\n\n- risk: high — one\n- risk: low — two' run_case "$d"
+expect approved "(rk4) an approve with two risk lines"; risk_skipped rk4 'no single'
+fixture rk5; echo 'gh: Resource not accessible by integration (HTTP 403)' > "$FAKE_GH/pr-labels-fail"; printf 'build-pr\nreview-approve-risk-high\n' > "$FAKE_CLAUDE_PLAN"
+run_case "$d"; expect approved "(rk5) the PR's labels cannot be read"; risk_skipped rk5 'HTTP 403'
+
 # (mv) once a verdict binds, the PR's earlier lane verdicts are minimized as outdated — never a notice, never a stranger's
 mv_seed() { # a stranger's verdict-shaped comment and a lane notice, posted before the run
   jq '. + [{id:1,node_id:"N1",body:"verdict: needs-work\nreviewed: x",user:{login:"stranger",type:"User"},created_at:"2020-01-01T00:00:00Z",updated_at:"2020-01-01T00:00:00Z"},
