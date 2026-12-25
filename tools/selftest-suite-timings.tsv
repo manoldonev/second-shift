@@ -5,7 +5,8 @@
 #
 # The seconds come from the ubuntu shards of one CI run of main, the machine the threshold is counted
 # on. tools/install-topology-selftest.sh is measured on its own, because those shards exclude it. The
-# shards pass --check-timings, which prints the row that a slow suite still needs.
+# shards pass --check-timings, which prints the row that a slow suite still needs. A row can also hold
+# the seconds of the machine that built the change.
 #
 # A row naming no discovered suite is a HARD ERROR (run-selftests.sh's stale-row posture), but not
 # under --full. A suite ABSENT from this file is treated as fast. A row below the threshold defers

@@ -152,6 +152,12 @@ no-mirror-harnesses rules and the mjs-seam grep exception live in the `writing-t
 loads when you touch a test. Full contract, with the runtime shim and the operator-run adversarial
 recipe: [`docs/testing.md`](docs/testing.md).
 
+When you add a `*-selftest.sh` suite, or change one that has no row in
+`tools/selftest-suite-timings.tsv`, time it before you push. Run the whole suite once, with the word
+`time` in front of the command that you use for the file. A run of some cases does not count, and
+a lane build cannot run `/usr/bin/time`. If the seconds, rounded to a whole number, reach the
+table's `# threshold-seconds`, add the row with those seconds and the date of the measurement.
+
 ## Other references
 
 - Release process: [`docs/releasing.md`](docs/releasing.md), the checklist of record.
