@@ -499,14 +499,17 @@ cd_ok "(ll-cd3) claude-design: a saved screen beside a committed frame" config-c
 for hash in "${CD_HASH%?}" "${CD_HASH}a" "${CD_HASH/a/g}" '<64 hex>' ''; do
   cd_bad "(ll-cd4) claude-design: the hash is '$hash'" 'saved-file line is malformed' config-claude-design "$CD_SOURCE" "$CD_ROW" "$CD_SAVED" "- \`project/canvas.json\` sha256 $hash"
 done
-for bullet in "- project/canvas.json sha256 $CD_HASH" "* \`project/canvas.json\` sha256 $CD_HASH" "  $CD_CANVAS" "- sha256 $CD_HASH of project/canvas.json" "-\`project/canvas.json\` sha256 $CD_HASH"; do
+for bullet in "- project/canvas.json sha256 $CD_HASH" "* \`project/canvas.json\` sha256 $CD_HASH" "  $CD_CANVAS" "- sha256 $CD_HASH of project/canvas.json" "-\`project/canvas.json\` sha256 $CD_HASH" \
+  "- \`project/canvas.json\` $CD_HASH" "- \`project/canvas.json\` md5 $CD_HASH" "- \`project/canvas.json\` ${CD_HASH:0:12}" "- \`project/canvas.json\`" "- \`canvas.json\` sha256 ${CD_HASH:0:12}" "- canvas.json $CD_HASH"; do
   cd_bad "(ll-cd4) claude-design: the bullet '${bullet:0:36}'" 'saved-file line is malformed' config-claude-design "$CD_SOURCE" "$CD_ROW" "$CD_SAVED" "$bullet"
 done
-for path in project/../canvas.json ../project/canvas.json /project/canvas.json project/; do
+for path in project/../canvas.json ../project/canvas.json /project/canvas.json ../canvas.json /etc/hosts canvas.json project/ projects/canvas.json _components/Row.dc.html; do
   cd_bad "(ll-cd4) claude-design: the saved path is $path" "leaves 'project/'" config-claude-design "$CD_SOURCE" "$CD_ROW" "$CD_SAVED" "- \`$path\` sha256 $CD_HASH"
 done
 cd_bad "(ll-cd4) claude-design: one file on two lines" "'project/canvas.json' has more than one saved-file line" config-claude-design "$CD_SOURCE" "$CD_ROW" "$CD_SAVED" "$CD_CANVAS" "$CD_CANVAS"
-cd_ok "(ll-cd4) claude-design: a prose bullet" config-claude-design "$CD_ROW" "$CD_SAVED" '- the empty state is the first board'
+for bullet in '- the empty state is the first board' "- \`project/canvas.json\` holds the board order" "- the approved pictures are from commit ${CD_HASH:0:40}" '- the frames are committed, so they have no sha256 line' "- \`docs/design/imports.html\` is the approved screen"; do
+  cd_ok "(ll-cd4) claude-design: the prose bullet '${bullet:0:36}'" config-claude-design "$CD_ROW" "$CD_SAVED" "$bullet"
+done
 
 # (ll-cd5) under figma the build would open such rows with the Figma tools, so the lines are refused, with rows or without
 FIG_ROW='| RS-1 | /imports | empty | 815:2201 | Nothing imported yet |'

@@ -360,7 +360,8 @@ each file. The path of that line starts with `project/` and holds no `..`. The f
 `.claude/pipeline-state/<issue>-design/` of the main checkout, on the machine that ran intake. The
 source line is optional. With it, the manual review can read the saved files on another machine.
 
-From receipt v8 the lint refuses a malformed saved-file line and a second line for one file. Under
+From receipt v8 the lint refuses a malformed saved-file line and a second line for one file. A line
+with a wrong or missing `project/`, `sha256` or hash is malformed too, and a prose bullet passes. Under
 `figma`, it refuses a source line and a saved-file line. It never checks that a frame is there,
 because a frame can arrive with a pull request that merges before the launch. The scheduler checks
 that before it claims the ticket: a cell that is neither a saved-file line's path nor a path
