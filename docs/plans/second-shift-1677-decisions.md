@@ -52,6 +52,8 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-34 | How the fixtures hold secrets | The suite builds each value at run time from parts, as the present cases do. No label, test name or message holds a value. A value of few different characters is a fixture for harmless text. | user-delegated | intent |
 | D-35 | The time of the suite in CI | The suite has a row, and the row must follow the time. The build runs the suite at the base and at the head on one machine, and scales the 20 seconds by that ratio when it grew. run: `git show FETCH_HEAD:tools/selftest-suite-timings.tsv` → `sweep-selftest.sh 20 2026-12-25` | codebase-derived | fact |
 | D-36 | The field names and the wording of the report | Parked under OR-1. Owner: the build. | deferred | open |
+| D-37 | Whether a push alone carries shell text | No. A `git push` is a write of D-5, but it takes no text, so text beside it is no finding of D-14. A commit or another write in the same command still counts. Added in build: `git push; echo "Pushed $(date)"` sends nothing of the string. | user-delegated | intent |
+| D-38 | Which heredocs give the text of a file | Only a heredoc of `cat` or `tee`. Added in build: the heredoc of another program, such as `python3 - <<EOF > x.md`, is its input and not the text of the file. | user-delegated | intent |
 
 Options weighed:
 
@@ -85,6 +87,8 @@ Options weighed:
 - D-32: (a) allow the text of the skills — more to read in a first sweep; (b) No new mechanism: "Read nothing else" at `plugins/audit-toolkit/skills/sweep/SKILL.md:41` — loses the proof that a skill prescribes a write. The agent (user-delegated) chose (a) because the skill text holds no data of a session.
 - D-33: (a) no test — the text can drift from the behavior; (b) a test that reads the text — proves only that the words are there. The agent (user-delegated) chose (a) because the behavior behind it has its own tests.
 - D-34: (a) values built at run time — the cases are harder to read; (b) fixture files — a scanner can accept a value in them. The agent (user-delegated) chose (a) because the present suite does so.
+- D-37: (a) a push alone gives no finding — a push option with text is missed; (b) each string beside a push is a finding — mostly echo lines. The build (user-delegated) chose (a) because D-14 asks that the text goes to the write.
+- D-38: (a) only `cat` and `tee` — another program that copies its input is missed; (b) each heredoc with a redirect — the source of a script reads as the text of a write. The build (user-delegated) chose (a) because D-7 asks for the text of the file.
 
 Volume, counted by the agent on the real sessions of one machine with a rough copy of the rules, in 7 days: 20 and 5 groups of outward writes, and 5 and 1 groups of secrets, for its two Claude directories. In 30 days: 48 and 82, and 11 and 24. So D-21 stays as it is.
 

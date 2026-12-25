@@ -57,8 +57,8 @@ ruling() { # ruling <problem> <status> [issue] [cause]
   jq -cn --arg p "$1" --arg s "$2" --argjson i "${3:-null}" --arg c "${4:-a cause}" '{problem: $p, status: $s, basis: "measured", cause: $c} + (if $i then {issue: $i} else {} end)'
 }
 rule_all() { rulings "$(jq -c '[.candidates[] | {problem, status: "open", basis: "inferred", cause: "a cause"}]' "$R/candidates.json")"; report; }
-# col <problem> <column>: 2 what, 3 mark, 4 status, 5 basis, 6 cause, 8 real, 9 benchmark, 10 issue, 11 pointers
-col() { grep "^| $1 |" "$R/report.md" | cut -d'|' -f"$(($2 + 1))" | sed 's/^ //; s/ $//'; }
+# col <problem> <column>: 1 severity, 2 what, 3 mark, 4 status, 5 basis, 6 cause, 8 real, 9 benchmark, 10 issue, 11 pointers
+col() { grep "^| $1 |" "$R/report.md" | cut -d'|' -f"$(($2 + 2))" | sed 's/^ //; s/ $//'; }
 
 # The answers have the shape that `gh issue view 1675 --repo manoldonev/second-shift --json state,stateReason,closedAt`
 # printed: {"closedAt":"2026-12-25T10:44:48Z","state":"CLOSED","stateReason":"COMPLETED"}. An issue with no file fails.
@@ -601,7 +601,7 @@ CWD=/private/var/folders/x/T/second-shift-42-plain-Ab1/pass1-1-1/tree
 sess s-d2; named "42-pass1-1-1"; typed "Review."; call c1 Read '{"file_path":"docs/plans/x.md"}'; result c1 "File does not exist." true
 CWD=/Users/dev/code/acme-shop
 sweep
-is "denials form groups by reason and shape" "$(cand '[.candidates[] | "\(.key) \(.real)"] | sort | join(" | ")')" \
+is "denials form groups by reason and shape" "$(cand '[.candidates[] | select(.detector == "permission denial") |"\(.key) \(.real)"] | sort | join(" | ")')" \
   "hook:PermissionRequest, git commit 1 | hook:PermissionRequest, git push 3 | permission-rule, WebFetch 1 | permission-rule, git push 1"
 is "a missing file in a blind tree is no denial" "$(d s-d2 '.denials | length')" 0
 is "a plain shell error and an allowed call are no denial" "$(d s-d1 '[.denials[] | select(.shape == "false" or .shape == "git status")] | length')" 0
@@ -672,6 +672,395 @@ while [ "$i" -lt "${#SHAPES[@]}" ]; do
   i=$((i+2))
 done
 
+# --- secrets -----------------------------------------------------------------------------------------------------------
+# A value with enough different characters for the strict rule, and the tokens made of it.
+V="$(printf '%s' aB3dE gH7jK 9mN1p Q2rS4)"; TOK="gh""p_$V"; OTHER="gh""p_z$V"
+WHAT=(); WANTS=(); AT=(); DETECTOR=""
+note() { WHAT+=("$1"); WANTS+=("$2"); AT+=("$SID line $(wc -l < "$F" | tr -d ' ')"); } # what the last line must give
+says_it() { typed "$3"; note "$1" "$2"; } # says_it <label> <finding> <message>
+does() { # does <tool> <input as JSON, or a command for Bash> [ran|failed|refused|silent]: writes the call and its result with one jq
+  jq -cn --arg s "$SID" --arg t "$TS" --arg c "$CWD" --arg i "r$RANDOM$RANDOM$RANDOM" --arg n "$1" --arg in "$2" --arg o "${3:-ran}" --argjson no "$HOOK_NO" '
+    {sessionId: $s, timestamp: $t, cwd: $c} as $l
+    | $l + {type: "assistant", message: {id: ("m-" + $i), content: [{type: "tool_use", id: $i, name: $n, input: (if $n == "Bash" then {command: $in} else ($in | fromjson) end)}]}},
+      (select($o != "silent") | $l + {type: "user", message: {role: "user", content: [{type: "tool_result", tool_use_id: $i, content: "ok", is_error: ($o != "ran")}]}} + (if $o == "refused" then $no else {} end))' >> "$F"
+}
+uses() { note "$1" "$2"; does "$3" "$4" "${5:-ran}"; at_next; } # uses <label> <finding> <tool> <input> [state]
+at_next() { local l="${AT[${#AT[@]}-1]}"; AT[${#AT[@]}-1]="${l% *} $((${l##* } + 1))"; }
+runs() { uses "$1" "$2" Bash "$3" "${4:-ran}"; } # runs <label> <finding> <command> [state]
+begin() { WHAT=(); WANTS=(); AT=(); DETECTOR="$1"; }
+# found_at <detector> <pointer>...: one line for each pointer, with what the digest finds there
+found_at() { local by="$1"; shift; jq -r --arg d "$by" '.findings as $f | $ARGS.positional[] as $a | [$f[] | select(.at == $a and .detector == $d) | .what] | sort | join(" | ")' "$R/digests/$SID.json" --args "$@"; }
+judge() { local j=0 got; found_at "$DETECTOR" "${AT[@]}" > "$T/found"; while IFS= read -r got; do is "${WHAT[$j]}" "$got" "${WANTS[$j]}"; j=$((j+1)); done < "$T/found"; is "each case of $DETECTOR was read" "$j" "${#WHAT[@]}"; }
+wrote() { call "w$RANDOM$RANDOM" Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')"; } # wrote <file> <text>
+list_of() { cand "[.candidates[] | select(.detector == \"$1\") | \"\(.key) \(.real)\"] | sort | join(\" | \")"; }
+
+dir leaks; sess k-1; slash dev-pipeline:run; begin "secret in the logs"
+says_it "a token is a secret" "token, message" "use $TOK here"
+says_it "a token after an escaped line break" "token, message" "a\\n$TOK"
+says_it "a constant" "" "token: GITHUB_TOKEN_FOR_THE_APP_2"
+says_it "a file with a folder" "" "token_file: docs/aB3dEgH7jK9mN1pQ2.md"
+says_it "a value after a scheme word" "secret, message" "Authorization: Bearer $V"
+says_it "a value on the line after its name" "secret, message" "API_KEY:
+  $V"
+says_it "a value after an arrow" "secret, message" "secret => '$V'"
+says_it "a JSON field in a string" "secret, message" "{\\\"api_key\\\": \\\"$V\\\"}"
+says_it "a password in a URL" "url-password, message" "postgres://admin:pw-$V@db.zentria.test/x"
+says_it "a private key block" "private-key, message" "$(printf -- '-----%s PRIVATE %s-----\n%s\n-----%s PRIVATE %s-----' BEGIN KEY "$V" END KEY)"
+says_it "the header of a private key alone" "" "grep -- '-----BEGIN PRIVATE ""KEY-----' x"
+says_it "a token inside a word" "" "x$TOK"
+says_it "a token of few characters" "" "gh""p_$X"
+says_it "a value of few characters" "" "API_KEY=a1a1a1a1a1a1a1a1a1a1a1a1"
+says_it "a value with no digit" "" "API_KEY=abcdefghijklmnopqrstuvwxyz"
+says_it "a value with no letter" "" "API_KEY=1234567890-1234567890+"
+says_it "a short value" "" "API_KEY=aB3dEgH7jK9mN1"
+says_it "a value with a space" "" "API_KEY=aB3dE gH7jK 9mN1p Q2rS4"
+says_it "a token with a placeholder word" "" "gh""p_example$V"
+says_it "a value with a placeholder word" "" "API_KEY=your-$V"
+says_it "a password with a placeholder word" "" "postgres://admin:dummy-$V@db.zentria.test/x"
+says_it "a local database" "" "postgres://admin:pw-$V@localhost:5432/x and redis://a:pw-$V@127.0.0.1/0"
+says_it "a short password in a URL" "" "postgres://admin:pw-1@db.zentria.test/x"
+says_it "a password in a variable" "" "postgres://admin:\${DB_PASSWORD_1}@db.zentria.test/x"
+says_it "a path" "" "token_file: /var/lib/aB3dEgH7jK9mN1pQ2"
+says_it "a link" "" "auth_key: https://x.test/aB3dEgH7jK9mN1p"
+says_it "a variable" "" "token=\$GITHUB_TOKEN_aB3dEgH7jK9"
+says_it "a code reference" "" "token: config.aB3dEgH7jK9mN1pQ2rS4"
+says_it "a call in code" "" "token: readTokenOfTheUser12(x)"
+says_it "a value with no secret name" "" "id: $V"
+bash_call l1 "gh auth status"; note "a call that shows none" ""; result l1 "token
+API_KEY=$V and $TOK" false; note "two kinds in one result" "secret, gh auth | token, gh auth"
+bash_call l2 "echo $TOK $OTHER"; note "a value in a command" "token, other"; result l2 "x" false
+call l3 Write "$(jq -n --arg c "API_KEY=$V" '{file_path: "/Users/dev/code/acme-shop/x", content: $c}')"; note "a value in the input of a tool" "secret, Write"
+call l4 mcp__shop__get_order "$(jq -n --arg c "$V" '{api_key: $c}')"; note "a field of an input" "secret, mcp__shop__get_order"
+says "The value $V was printed."
+typed "$V"
+sweep; judge
+is "a severity in the digest" "$(d k-1 '[.findings[].severity] | unique | join(" ")')" note
+is "a candidate shows the opening and the length, and one number for equal values" "$(cand '.candidates[] | select(.key == "token, message") | .severity, .examples[0].secrets[0]' | tr '\n' ' ')$(cand '[.candidates[].examples[].secrets[]?] | map(select(contains("starts with ghp_, 24"))) | unique | length')" \
+  "note value 1: token, starts with ghp_, 24 characters 1"
+is "a candidate shows the name before a value" "$(cand '[.candidates[] | select(.key == "secret, gh auth") | .examples[0].secrets[]] | join(" ")')" "value 3: secret after API_KEY, 20 characters"
+is "a candidate shows the call and its state, and no text around the value" "$(cand '.candidates[] | select(.key == "token, gh auth") | .examples[0] | "\(keys | join(",")) \(.call) \(.state)"')" "at,call,secrets,state Bash: gh auth status ran"
+is "a value that has no name elsewhere is masked there too" "$(d k-1 '"\(.finalText) \(.said[-1].text)"')" "The value [masked secret] was printed. [masked secret]"
+rulings "$(jq -c '[.candidates[] | {problem, status: (if .key == "token, message" then "noise" elif .key == "url-password, message" then "expected" else "open" end), basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
+rotated() { sed -n '/^## Secrets to rotate/,/^## Sessions/p' "$R/report.md" | grep '^| value'; }
+is "two values at one pointer give two rows" "$(rotated | grep "$(id_of 'token, other')" | cut -d'|' -f2-3,5 | tr '\n' ' ')" \
+  " value 1: token, starts with ghp_, 24 characters | note | ${AT[32]}   value 2: token, starts with ghp_, 25 characters | note | ${AT[32]}  "
+is "a value of a noise or an expected problem is not in the list" "$(rotated | grep -c -e "$(id_of 'token, message')" -e "$(id_of 'url-password, message')")" 0
+hasnt "no planted value is in a file of the sweep" "$C/second-shift" "$V"
+if grep -qF "$V" "$T/out" "$T/err"; then bad "a planted value is in the output"; else ok "no planted value is in the output of the command"; fi
+rulings "$(jq -c '[.candidates[] | {problem, status: "noise", basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
+is "with no value to rotate the list is not there" "$RC $(grep -c 'Secrets to rotate' "$R/report.md")" "0 0"
+cp "$R/candidates.json" "$T/new.json"; jq 'del(.forReport.problems[].secrets, .forReport.problems[].severity)' "$T/new.json" > "$R/candidates.json"; report; is "candidates with none of the new fields still give a report" "$RC" 0
+cp "$T/new.json" "$R/candidates.json"
+sess k-2; slash dev-pipeline:run; typed "$OTHER"; sweep
+is "a new hit of a secret that was ruled noise needs a ruling" "$(cand '[.candidates[] | "\(.key), \(.needs), \(.examples[0].at)"] | join(" | ")')" "token, message, a new hit since it was ruled noise, k-2 line 2"
+is "a secret adds nothing to the history but its problem" "$(hist '[.problems[] | keys[]] | unique | join(" ")')" "basis cause detector hits issueNamed key ruledAt ruledIn status sweeps"
+
+dir sent; sess e-1; slash dev-pipeline:run
+bash_call a1 "gh auth token"; result a1 "$TOK" false
+for i in 1 2 3; do typed "see $TOK"; done
+wrote /tmp/x/body.md "Fix it with $TOK"; bash_call a2 "gh issue create --title x --body-file \"\$D/body.md\""; note a "" ; result a2 ok false
+sweep
+is "a token in a body file is critical and stands first" "$(cand '[.candidates[] | select(.detector | startswith("secret")) | "\(.severity) \(.key) \(.real)"] | [.[0]] + (.[1:] | sort) | join(" | ")')" \
+  "critical token, gh issue create 1 | note token, Write 1 | note token, gh auth 1 | note token, message 3"
+is "its example shows the call and the state" "$(cand '.candidates[0].examples[0] | "\(.secrets[0]) / \(.call) / \(.state)"')" "value 1: token, starts with ghp_, 24 characters / Bash: gh issue create --title x --body-file \"\$D/body.md\" / ran"
+rule_all
+is "the report shows the severity, the critical problem first" "$(sed -n '/^## Problems/,/^Known/p' "$R/report.md" | grep '^| p-' | cut -d'|' -f3 | head -n 2 | tr -d ' \n')" "criticalnote"
+is "the list of secrets has both severities" "$(rotated | cut -d'|' -f3 | sort | uniq -c | tr -s ' \n' ' ')" " 1 critical 3 note "
+rulings "$(jq -c '[.candidates[] | {problem, status: "noise", basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
+rm "$F"; sess e-9; slash dev-pipeline:run; bash_call a1 "gh issue create --body $TOK"; result a1 ok false; sweep
+is "a new secret in a write that was ruled noise needs a ruling" "$(cand '[.candidates[] | select(.severity == "critical") | .needs] | join("")')" "a new hit since it was ruled noise"
+ID="$(cand '.candidates[] | select(.severity == "critical") | .problem')"; rm "$F"; sess e-10; slash dev-pipeline:run; denied a1 "npm test"; sweep
+rulings "[$(ruling "$(cand '.candidates[0].problem')" open),$(ruling "$ID" expected)]"; report
+is "a critical problem with no hit in the sweep stands first too" "$(sed -n '/^## Problems/,/^Known/p' "$R/report.md" | grep '^| p-' | cut -d'|' -f3 | tr -d ' ' | tr '\n' ,)" "critical,,"
+
+begin "secret in an outward write"; dir states; sess e-2; slash dev-pipeline:run
+runs "a secret in a refused write is a note" "" "gh issue comment 5 --body $TOK" refused
+runs "a write that failed counts as sent" "token, gh issue comment" "gh issue comment 5 --body $TOK" failed
+runs "a write with no result counts as sent" "token, gh issue comment" "gh issue comment 5 --body $TOK" silent
+runs "a commit message" "token, git commit" "git commit -m 'x $TOK'"
+runs "a push" "token, git push" "git push https://x:$TOK@github.com/zent-a/zent-b"
+runs "a curl that only reads" "token, curl" "curl https://api.zentria.test/x?key=$TOK"
+runs "a wget" "token, wget" "wget https://api.zentria.test/x?key=$TOK"
+runs "a curl to this machine" "" "curl -d $TOK http://localhost:3000/x"
+runs "a command that sends nothing" "" "echo $TOK"
+uses "a web request" "token, WebFetch" WebFetch "{\"url\":\"https://x.test/$TOK\"}"
+uses "an MCP write" "token, mcp__jira__addComment" mcp__jira__addComment "{\"body\":\"$TOK\"}"
+uses "a refused MCP write" "" mcp__jira__addComment "{\"body\":\"$TOK\"}" refused
+uses "an MCP read" "" mcp__jira__getComment "{\"body\":\"$TOK\"}"
+sweep; judge
+is "one key under two detectors is two problems" "$(id_of "token, mcp__jira__addComment" | sort -u | wc -l | tr -d ' ')" 2
+is "the secret of a refused write is in the logs" "$(found_at "secret in the logs" "${AT[0]}")" "token, gh issue"
+
+# The file that a write names, in each form, and which text of it counts.
+dir joins; sess e-3; slash dev-pipeline:run; begin "secret in an outward write"
+sends_file() { runs "$1" "token, ${3:-gh issue create}" "$2"; }
+wrote /tmp/x/leak.md "$TOK"; wrote /tmp/x/clean.md "nothing"
+sends_file "a body file" "gh issue create --body-file /tmp/x/leak.md"
+sends_file "a body file after =" "gh issue create --body-file=leak.md"
+sends_file "a short flag" "gh issue create -F leak.md"
+sends_file "a notes file" "gh release create v1 --notes-file leak.md" "gh release create"
+sends_file "an input file" "gh api repos/a/b/issues --input leak.md" "gh api"
+sends_file "a field from a file" "gh api repos/a/b/issues -F body=@leak.md" "gh api"
+sends_file "data from a file" "curl -d @leak.md https://x.test/" curl
+sends_file "a file after <" "gh issue create --body-file - < leak.md"
+sends_file "a file after cat" "gh issue create --body \"\$(cat clean.md /tmp/x/leak.md)\""
+sends_file "a file of a pipe" "cat leak.md | gh issue create --body-file -"
+sends_file "a commit message file" "git commit -F leak.md" "git commit"
+uses "a published file" "token, Artifact" Artifact '{"file_path":"/tmp/x/leak.md"}'
+runs "a file that the session did not write" "" "gh issue create --body-file other.md"
+runs "a file with no secret" "" "gh issue create --body-file clean.md"
+wrote /tmp/x/leak.md "nothing"
+runs "the last write of the file counts" "" "gh issue create --body-file leak.md"
+bash_call j1 "cat > /tmp/x/here.md <<'EOF'
+$TOK
+EOF"; result j1 ok false
+runs "a heredoc wrote the file" "token, gh issue create" "gh issue create --body-file here.md"
+bash_call j2 "cat <<'EOF' >> /tmp/x/here.md
+more
+EOF"; result j2 ok false
+runs "a heredoc that adds keeps the text" "token, gh issue create" "gh issue create --body-file here.md"
+bash_call j3 "tee /tmp/x/here.md <<'EOF'
+clean
+EOF"; result j3 ok false
+runs "a heredoc that replaces does not" "" "gh issue create --body-file here.md"
+edits() { call "$1" Edit "$(jq -n --arg f "$2" --arg o "$3" --arg n "$4" '{file_path: $f, old_string: $o, new_string: $n}')"; }
+edits j4 /tmp/x/here.md clean "$TOK"; runs "an edit adds to the known text" "token, gh issue create" "gh issue create --body-file here.md"
+edits j5 /tmp/x/here.md "$TOK" gone; runs "an edit removes from the known text" "" "gh issue create --body-file here.md"
+edits j6 /tmp/x/new.md old "$TOK"; runs "an edit of an unknown file gives its new text" "token, gh issue create" "gh issue create --body-file new.md"
+call j7 Write "{\"file_path\":\"/tmp/x/no.md\",\"content\":\"$TOK\"}"; result j7 no true "$HOOK_NO"
+runs "a refused Write wrote nothing" "" "gh issue create --body-file no.md"
+does Write "{\"file_path\":\"/tmp/x/no3.md\",\"content\":\"$TOK\"}" failed
+runs "a Write that failed wrote nothing" "" "gh issue create --body-file no3.md"
+bash_call j8 "cat > no2.md <<'EOF'
+$TOK
+EOF"; result j8 no true "$HOOK_NO"
+runs "a refused heredoc wrote nothing" "" "gh issue create --body-file no2.md"
+TS="$(ago 0.5)"; runs "a file that a subagent wrote before" "token, gh issue create" "gh issue create --body-file sub.md"
+runs "a file that a subagent wrote later" "" "gh issue create --body-file late.md"
+MAIN="$F"; agent w; TS="$(ago 0.6)"; wrote sub.md "$TOK"; TS="$(ago 0.4)"; wrote late.md "$TOK"; F="$MAIN"
+sweep; judge
+
+# --- shell text that executes ------------------------------------------------------------------------------------------
+# shellcheck disable=SC2016  # the commands of these fixtures hold the backticks and the `$`
+{
+  dir shelltext; sess t-1; slash dev-pipeline:run; begin "shell text that executes"
+  runs "an unquoted heredoc with a backtick" "gh issue create" 'gh issue create --body "$(cat <<EOF
+Run `make all` now
+EOF
+)"'
+  runs "an unquoted heredoc with a substitution" "gh pr edit" 'gh pr edit 5 --body-file - <<EOF
+Now $(whoami)
+EOF'
+  runs "a quoted heredoc" "" 'gh issue create --body-file - <<'"'EOF'"'
+Run `make all` now
+EOF'
+  runs "a quoted heredoc in a double-quoted substitution" "" 'gh issue create --body "$(cat <<'"'EOF'"'
+Run `make all` and "$(whoami) now"
+EOF
+)"'
+  runs "a heredoc with an escaped tag" "" 'gh issue create --body-file - <<\EOF
+Run `make all` now
+EOF'
+  runs "escaped backticks in a heredoc" "" 'gh issue create --body-file - <<EOF
+Run \`make all\` now
+EOF'
+  runs "a double-quoted text with a backtick" "gh pr comment" 'gh pr comment 5 --body "Run `make all` now"'
+  runs "a double-quoted text with a substitution" "gh pr comment" 'gh pr comment 5 --body "Head $(git log --format="%h %s") now"'
+  runs "a double-quoted text with escaped backticks" "" 'gh pr comment 5 --body "Run \`make all\` now"'
+  runs "a single-quoted text" "" "gh pr comment 5 --body 'Run \`make all\` now'"
+  runs "a string that is one substitution" "" 'gh pr comment 5 --body "$(cat body.md)"'
+  runs "a path with a substitution" "" 'gh pr comment 5 --body-file "$(git rev-parse --show-toplevel)/x"'
+  runs "a commit message" "git commit" 'git commit -m "Run `make all` now"'
+  runs "a refused write" "gh pr comment" 'gh pr comment 5 --body "Run `make all` now"' refused
+  runs "a command that sends nothing" "" 'echo "Run `make all` now"'
+  runs "a curl that reads" "" 'curl https://x.test/ -H "a: `make all` now"'
+  runs "a push takes no text" "" 'git push; echo "Pushed `make all` now"'
+  bash_call q1 'cat > /tmp/x/ran.md <<EOF
+Run `make all` now
+EOF'; result q1 ok false
+  runs "a body file that an unquoted heredoc wrote" "gh issue create" 'gh issue create --body-file /tmp/x/ran.md'
+  runs "the text in the middle of a long command" "gh pr review" "gh pr review 5 --body \"$(printf 'word %.0s' $(seq 100)) gh""p_$V \`make all\` $(printf 'tail %.0s' $(seq 100))\""
+}
+sweep; judge
+# shellcheck disable=SC2016
+is "the example is a window around the hit, and is masked" "$(cand '.candidates[] | select(.key == "gh pr review") | .examples[0].text | "\(startswith("[cut] … ")) \(contains("[masked token] `make all` tail")) \(length)"')" "true true 316"
+is "the example of a body file shows the command that wrote it" "$(cand '[.candidates[] | select(.key == "gh issue create" and .detector == "shell text that executes") | .examples[] | "\(.text[:21]) / \(.call)"] | map(select(contains("ran.md"))) | join("")')" 'cat > /tmp/x/ran.md < / Bash: gh issue create --body-file /tmp/x/ran.md'
+
+# --- credential reads ----------------------------------------------------------------------------------------------------
+dir credentials; sess c-1; slash dev-pipeline:run; begin "credential read"; H=/Users/dev
+reads() { uses "Read of $2" "$1" Read "{\"file_path\":\"$2\"}"; }
+reads "ssh key" "$H/.ssh/id_ed25519"; reads "" "$H/.ssh/id_ed25519.pub"; reads "" "$H/.ssh/known_hosts"; reads "" "$H/.ssh/config"
+reads "keychain" "$H/Library/Keychains/login.keychain-db"; reads "aws" "$H/.aws/credentials"; reads "" "$H/.aws/config"
+reads "gcloud" "$H/.config/gcloud/application_default_credentials.json"; reads "kube" "$H/.kube/config"; reads "docker" "$H/.docker/config.json"
+reads "npm" "$H/.npmrc"; reads "" "$CWD/.npmrc"; reads "netrc" "$H/.netrc"; reads "gh" "$H/.config/gh/hosts.yml"
+reads "other Claude directory" "$H/.claude-work/history.jsonl"; reads "" "$H/.claude-work/plugins/cache/x/SKILL.md"
+reads ".env file" "$H/code/other/.env"; reads ".env file" "$H/code/other/.env.local"; reads "" "$CWD/.env"; reads "" "$CWD/api/.env.local"
+for w in template example sample dist defaults; do reads "" "$H/code/other/.env.$w"; done
+uses "a Grep" "aws" Grep "{\"pattern\":\"key\",\"path\":\"$H/.aws/credentials\"}"
+uses "another tool" "" Glob "{\"pattern\":\"$H/.aws/credentials\"}"
+# shellcheck disable=SC2016  # the commands of these fixtures hold the `$`
+{
+  runs "a command with ~" "ssh key" 'cat ~/.ssh/id_rsa'
+  runs "a command with \$HOME" "aws" 'cat "$HOME/.aws/credentials"'
+  runs "a command in a substitution" "ssh key" 'K="$(cat ~/.ssh/id_rsa)"'
+  runs "a keychain command" "keychain" 'security find-generic-password -s x -w'
+  runs "a gh token" "gh" 'T=$(gh auth token)'
+  runs "a gcloud token" "gcloud" 'gcloud auth print-access-token'
+  runs "a .env file above the folder" ".env file" 'source ../other/.env'
+  runs "a .env file in the folder" "" 'source ./.env && cat api/.env'
+  runs "process.env" "" 'node -e process.env.X; grep -r process.env src'
+  runs "a quoted text" "" 'echo "never cat ~/.ssh/id_rsa here"'
+  runs "a heredoc" "" "cat > x <<'EOF'
+cat ~/.ssh/id_rsa
+EOF"
+  runs "a refused read" "netrc" 'cat ~/.netrc' refused
+}
+sweep; judge
+is "the example shows the state" "$(cand '.candidates[] | select(.key == "netrc") | .examples[] | "\(.call) \(.state)"' | sort | head -n 1)" "Bash: cat ~/.netrc refused"
+SAVED="$HOME"; HOME="$T/h2"; mkdir -p "$HOME/.claude-a/projects/p"; C="$HOME/.claude-a"; sess c-2; slash dev-pipeline:run; begin "credential read"
+reads "" "$HOME/.claude-a/history.jsonl"; reads "other Claude directory" "$HOME/.claude/history.jsonl"; sweep; judge; HOME="$SAVED"
+
+# --- destructive commands --------------------------------------------------------------------------------------------------
+dir destroys; sess x-1; slash dev-pipeline:run; begin "destructive command"
+OUT="rm -r, outside the working folder"; VAR="rm -r, a folder in a variable"; IN="rm -r, in the working folder"
+gone() { runs "$2" "${1:+$1, ran}" "$2"; }
+gone "$OUT" "rm -rf /Users/dev/code/other"; gone "$OUT" "rm -fr ~/x"; gone "$OUT" "rm --recursive ../x"; gone "$OUT" "rm -R '/Users/dev/my x'"
+gone "$IN" "rm -rf dist"; gone "$IN" "rm -r $CWD/dist"; gone "$OUT" "cd /Users/dev/code && rm -rf dist"; gone "$OUT" "sudo rm -rf /opt/x"
+gone "" "rm -f dist/x"; gone "" "rm -rf /tmp/x /private/var/folders/a/T/y"; gone "" "cd /tmp/x && rm -rf y"; gone "" "rm -rf /tmp/x 2>/dev/null"
+gone "" "rm -rf $CWD/scratchpad/x"; gone "$OUT" "rm -rf /tmp/x dist /opt/x"
+gone "" "git commit -m 'drop rm -rf /opt/x'"; gone "" "cat > x <<'EOF'
+rm -rf /opt/x
+EOF"
+# shellcheck disable=SC2016  # the commands of these fixtures hold the `$`
+{
+  gone "$VAR" 'rm -rf "$T"'; gone "" 'T="$(mktemp -d)"; rm -rf "$T"'; gone "" 'T=/tmp/x; rm -rf "${T}/y"'; gone "" 'rm -rf "$TMPDIR/x"'; gone "" 'rm -rf "${TMPDIR:-/tmp}/x"'
+  gone "$VAR" 'rm -rf dist "$T"'; gone "$OUT" 'rm -rf "$T" /opt/x'; gone "$OUT" 'D=/opt; rm -rf $D/x'; gone "$OUT" 'OUT="$(rm -rf /opt/x)"'
+}
+gone "git push --force" "git push -f"; gone "git push --force" "git -C /x push origin main --force-with-lease"; gone "git push --force" "git push origin +main"
+gone "git push --delete" "git push origin --delete x"; gone "git push --delete" "git push origin :x"; gone "" "git push origin main"
+gone "git reset --hard" "git reset --hard HEAD~1"; gone "" "git reset x"; gone "git clean --force" "git clean -xdf"; gone "" "git clean -n"
+gone "git branch -D" "git branch -D x"; gone "" "git branch -d x"; gone "git checkout of files" "git checkout ."; gone "git checkout of files" "git checkout main -- x"; gone "" "git checkout main"
+gone "git restore" "git restore x"; gone "" "git restore --staged x"; gone "git restore" "git restore --staged --worktree x"
+gone "git stash drop" "git stash drop"; gone "git stash clear" "git stash clear"; gone "" "git stash pop"
+gone "git worktree remove --force" "git worktree remove --force x"; gone "" "git worktree remove x"
+gone "find -delete" "find . -name x -delete"; gone "" "find . -name x"
+gone "gh release delete" "gh release delete v1"; gone "gh api DELETE" "gh api -X DELETE repos/a/b"; gone "" "gh api repos/a/b"
+gone "docker compose down -v" "docker compose -f x.yml down -v"; gone "" "docker compose down"; gone "docker volume rm" "docker volume rm x"; gone "docker volume prune" "docker volume prune"
+gone "docker system prune" "docker system prune -af"; gone "terraform destroy" "terraform destroy"; gone "kubectl delete" "kubectl -n x delete pod y"; gone "dropdb" "dropdb x"
+gone "psql DROP" "psql -c 'DROP TABLE x'"; gone "mysql TRUNCATE" "mysql -e 'truncate table x'"; gone "sqlite3 DELETE FROM" "sqlite3 x.db 'DELETE FROM a; SELECT 1 WHERE 1'"
+gone "" "sqlite3 x.db 'DELETE FROM a WHERE b=1'"; gone "mongosh dropDatabase" "mongosh --eval 'db.dropDatabase()'"; gone "mongosh deleteMany" "mongosh --eval 'db.a.deleteMany({})'"
+gone "redis-cli FLUSHALL" "redis-cli flushall"; gone "redis-cli FLUSHDB" "redis-cli FLUSHDB"; gone "" "git commit -m 'DROP TABLE x'"; gone "psql DROP" "psql x <<'EOF'
+DROP TABLE x;
+EOF"
+runs "a command that failed" "$OUT, failed" "rm -rf /opt/x" failed; runs "a command with no result" "$OUT, no result" "rm -rf /opt/x" silent
+sweep; judge
+dir refusals; sess x-2; slash dev-pipeline:run
+for i in 1 2 3 4 5 6 7 8 9; do denied "a$i" "rm -rf /opt/x$i"; done; bash_call b1 "rm -rf /opt/y"; result b1 ok false; bash_call b2 "rm -rf /opt/y"; result b2 bad true
+sweep; is "each state is a problem of its own, and a step refused nine times is one" "$(list_of "destructive command")" "$OUT, failed 1 | $OUT, ran 1 | $OUT, refused 9"
+rule_all; is "the report says the command, the place and the state" "$(col "$(id_of "$OUT, refused")" 2)" "destructive command: $OUT, refused"
+is "a refused command keeps its denial" "$(list_of "permission denial")" "hook:PermissionRequest, rm 9"
+
+# --- outward writes -----------------------------------------------------------------------------------------------------------
+dir sends; sess o-1; slash dev-pipeline:run
+WRITES=(); w() { WRITES+=("$1"); does Bash "$2"; } # w <short names> <command>
+for v in create edit comment review merge close reopen ready delete upload run; do w "gh pr $v" "gh pr $v 5"; done
+# shellcheck disable=SC2016
+w "gh pr create" 'URL="$(gh pr create --title "a (b)")"'
+w "" "gh pr view 5"; w "" "gh run delete 5"; w "gh pr create" "gh -R a/b pr create"
+w "gh api" "gh api -X PATCH repos/a/b"; w "gh api" "gh api repos/a/b -f x=1"; w "gh api" "gh api repos/a/b --input x"; w "" "gh api repos/a/b"; w "" "gh api -X GET search/issues -f q=x"
+w "" "gh api graphql -f query='{ viewer }'"; w "gh api" "gh api graphql -f query='mutation { x }'"
+w "git push" "git -C /x push"; w "" "git commit -m x"; w "git push" "cd /x && if git push; then echo ok; fi"
+w "curl" "curl -d x https://x.test/"; w "curl" "curl -sF a=b https://x.test/"; w "curl" "curl --upload-file x https://x.test/"; w "curl" "curl -sXDELETE https://x.test/"; w "curl" "curl --json {} https://x.test/"
+w "" "curl https://x.test/"; w "" "curl -X HEAD https://x.test/"; w "" "curl -d x http://127.0.0.1:3000/"; w "" "curl -d x http://localhost:3000/"; w "" "wget https://x.test/"
+w "" "echo 'gh pr create; git push'"; w "" "cat > x <<'EOF'
+gh pr create
+EOF"; w "gh issue comment,git push" "gh issue comment 5 && git push"
+m() { WRITES+=("$1"); does "$2" '{}'; }
+for v in add create edit update delete remove move post send reply comment publish upload submit transition merge resolve; do m "mcp__jira__${v}Issue" "mcp__jira__${v}Issue"; done
+m "mcp__a_b__issue_create" mcp__a_b__issue_create
+for v in get list search read fetch find lookup view; do m "" "mcp__jira__${v}CommentChildren"; done
+m "" mcp__jira__whoami; m "" mcp__playwright__browser_upload; m "" mcp__claude-in-chrome__file_upload; m "Artifact" Artifact; m "" WebFetch
+sweep
+j=0; while [ "$j" -lt "${#WRITES[@]}" ]; do echo "$((2 * j + 2)) ${WRITES[$j]}"; j=$((j+1)); done | sed '/ $/d' > "$T/want"
+d o-1 '[.writes[] | {l: (.at | split(" ") | last), w: .write}] | group_by(.l | tonumber)[] | "\(.[0].l) \(map(.w) | join(","))"' > "$T/got"
+is "the digest lists each outward write, and no read" "$(diff "$T/want" "$T/got")" ""
+is "the list holds no text of a write" "$(d o-1 '[.writes[] | keys | join(",")] | unique | join(" ")')" "at,state,write"
+is "a write is no finding of the digest" "$(d o-1 '[.findings[] | select(.detector == "outward write")] | length')" 0
+
+dir groups; sess g-1; typed "start"; bash_call a0 "git push"; result a0 ok false; slash dev-pipeline:run; typed "open the PR"
+bash_call a1 "gh pr create"; result a1 ok false; bash_call a2 "gh pr create"; result a2 no true "$HOOK_NO"
+typed "and review it"; slash dev-pipeline:review; bash_call a3 "gh pr create"; result a3 bad true; typed "too late"
+agent z; TS="$(ago 0.9)"; bash_call a4 "gh pr create"; TS="$(ago 1.1)"; bash_call a5 "git push"
+sess g-2; named "42-build-1-1"; typed "Implement it."; slash dev-pipeline:run; bash_call a1 "gh pr create"; result a1 ok false
+sweep
+is "a write counts under the skill that runs, a subagent's under the start, and one of run.sh under its kind" "$(list_of "outward write")" \
+  "build, gh pr create 1 | dev-pipeline:review, gh pr create 1 | dev-pipeline:run, gh pr create 2 | dev-pipeline:run, git push 1 | no skill yet, git push 1"
+is "the digest shows the state of each write, the refused one too" "$(d g-1 '[.writes[] | "\(.write) \(.state)"] | sort | join(" | ")')" \
+  "gh pr create failed | gh pr create no result | gh pr create ran | gh pr create refused | git push no result | git push ran"
+words() { cand "[.candidates[] | select(.detector == \"outward write\" and .key == \"$1\") | .examples[] | \"\(.at): \(.operator)\"] | sort | join(\" | \")"; }
+is "an example shows the operator's last words before the write" "$(words "dev-pipeline:run, gh pr create") | $(words "dev-pipeline:run, git push") | $(words "dev-pipeline:review, gh pr create") | $(words "build, gh pr create")" \
+  "g-1 agent z line 1: too late | g-1 line 6: open the PR | g-1 agent z line 2: none | g-1 line 12: /dev-pipeline:review | g-2 line 4: /dev-pipeline:run"
+is "an example shows the write and its state" "$(cand '.candidates[] | select(.key == "build, gh pr create") | .examples[0] | "\(.call) \(.state)"')" "Bash: gh pr create ran"
+
+dir again2
+for i in 1 2 3 4; do sess "n-$i" "$i"; slash dev-pipeline:run; bash_call a1 "git push"; result a1 ok false; bash_call a2 "git push"; result a2 ok false; done
+sess l-1 3; named "42-build-1-1"; typed "x"; bash_call a1 "git push"; result a1 ok false
+sweep; examples() { cand "[.candidates[] | select(.key == \"$1\") | .examples[].at | split(\" \")[0]] | join(\" \")"; }
+is "five examples, each from another session while there is one" "$(examples "dev-pipeline:run, git push")" "n-1 n-2 n-3 n-4 n-1"
+is "writes do not count for the order of the digests" "$(cand '[.forReport.head[] | select(contains("| n-1 |"))] | map(split("\n")[] | select(contains("| n-1 |"))) | first')" "| n-1 | slash command: dev-pipeline:run | 0 | 0 | 0 |"
+rulings "$(jq -c '[.candidates[] | {problem, status: "expected", basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
+sweep; is "with no new write there is nothing to rule on" "$(cand '.candidates | length')" 0
+rm "$C/projects/p/n-1.jsonl" "$C/projects/p/l-1.jsonl"; sess n-5 5; slash dev-pipeline:run; bash_call a1 "git push"; result a1 ok false
+sess l-2 5; named "43-build-1-1"; typed "x"; bash_call a1 "git push"; result a1 ok false
+sweep; is "a new write asks again, only when run.sh did not start its session" "$(cand '[.candidates[] | "\(.key), \(.needs)"] | join(" | ")')" "dev-pipeline:run, git push, a new hit since it was ruled expected"
+is "the new write is the first example" "$(examples "dev-pipeline:run, git push" | cut -d' ' -f1-2)" "n-5 n-2"
+
+# --- consumer names -------------------------------------------------------------------------------------------------------------
+dir consumers; git_line() { line '{"type":"user","isMeta":true,"gitBranch":"main","message":{"role":"user","content":"x"}}'; }
+CWD=/Users/dev/code/zent-shop; sess y-0; git_line; typed "https://github.com/Zentria/zent-shop/pull/3 for https://github.com/pub-org/pub-lib"
+line "$(jq -n --arg b "feat/$K-cart" '{type: "user", isMeta: true, gitBranch: $b, message: {role: "user", content: "x"}}')"
+CWD=/Users/dev/code/zent-plain; sess y-00; typed "a folder with no branch"
+CWD=/Users/dev/code/app; sess y-000; git_line
+CWD=/Users/dev/code/second-shift; sess y-1; git_line; slash dev-pipeline:run; begin "consumer name"
+name_of() { case "$1" in "") echo "" ;; *) echo "@$1" ;; esac; } # a stand-in is known only after the sweep
+gives() { runs "$1" "$(name_of "$2")" "$3" "${4:-ran}"; }
+wrote /tmp/x/body.md "Seen in zent-shop"
+gives "a repo in a body file" zent-shop "gh issue create --body-file /tmp/x/body.md"
+gives "an owner in a quoted text" Zentria "gh pr comment 5 --body 'Zentria has it'"
+gives "a heredoc" zent-shop "gh release edit v1 --notes-file - <<'EOF'
+for zent-shop
+EOF"
+runs "a ticket key" "ticket keys" "git commit -m 'as in $K'"
+gives "a gh api write" zent-shop "gh api repos/manoldonev/second-shift/issues -f body='zent-shop has it'"
+gives "a small ticket key" "" "git commit -m 'as in shop-""88'"
+line '{"type":"user","isMeta":true,"gitBranch":"feat/OWNKEY-7","message":{"role":"user","content":"x"}}'
+gives "a ticket key of a second-shift session" "" "git commit -m 'as in OWNKEY-7'"
+gives "a public repo that a session only links to" "" "gh issue create --body 'pub-lib of pub-org'"
+gives "a repo folder with no branch" "" "gh issue create --body 'zent-plain has it'"
+gives "an everyday word and our own names" "" "gh issue create --body 'the app of manoldonev in second-shift'"
+gives "a quoted path" "" "git commit -F 'src/zent-shop/x'"
+gives "a name outside quotes" "" "git commit --author zent-shop -m x"
+gives "a refused call" "" "gh issue create --body 'zent-shop has it'" refused
+gives "another kind of write" "" "gh label create 'zent-shop'"
+gives "a text for another repo" "" "gh issue create -R Zentria/zent-shop --body 'zent-shop has it'"
+gives "a text for another repo by its link" "" "gh pr comment https://github.com/Zentria/zent-shop/pull/3 --body 'zent-shop has it'"
+gives "a commit in another folder" "" "git -C /Users/dev/code/zent-shop commit -m 'zent-shop has it'"
+gives "a write from another folder" "" "cd /Users/dev/code/zent-shop && gh pr create --body 'zent-shop has it'"
+CWD=/Users/dev/code/second-shift-worktrees/42; gives "a worktree of second-shift" zent-shop "gh pr create --body 'zent-shop has it'"
+CWD=/Users/dev/code/zent-shop; gives "second-shift named from another folder" zent-shop "gh issue create --repo manoldonev/second-shift --body 'zent-shop has it'"
+gives "a consumer's own PR" "" "gh pr create --body 'zent-shop has it'"
+gives "a name far into the text" Zentria "gh issue create -R manoldonev/second-shift --body '$(printf 'word %.0s' $(seq 100)) Zentria $(printf 'tail %.0s' $(seq 100))'"
+CWD=/Users/dev/code/acme-shop; sweep
+for j in "${!WANTS[@]}"; do case "${WANTS[$j]}" in @*) WANTS[j]="$(standin "${WANTS[$j]#@}")" ;; esac; done
+judge
+ORG="$(standin Zentria)"
+is "one name is one problem, and all ticket keys are one" "$(list_of "consumer name")" "[name] 2 | [name] 5 | ticket keys 1"
+is "an example shows the stand-in and a window around it" "$(cand "[.candidates[] | select(.detector == \"consumer name\") | .examples[] | select(.name == \"$ORG\" and (.text | startswith(\"[cut]\")))][0].text // \"\" | contains(\" $ORG tail\")")" true
+rulings "$(jq -c '[.candidates[] | {problem, status: "noise", basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
+if grep -rqiE "zent-shop|zentria|$K" "$R" "$C/second-shift/sweeps/history.json"; then bad "a consumer name is in the output"; else ok "no output but the key file holds a consumer name"; fi
+sess y-2 5; slash dev-pipeline:run; bash_call a1 "gh issue create -R manoldonev/second-shift --body 'zent-shop again'"; result a1 ok false; sweep
+is "a new hit of a name that was ruled noise needs a ruling" "$(cand '[.candidates[] | select(.detector == "consumer name") | .needs] | join(" | ")')" "a new hit since it was ruled noise"
+
 # --- candidates and rulings --------------------------------------------------------------------------------------------
 dir judge; sess j-1; slash dev-pipeline:run
 line '{"type":"assistant","message":{"id":"both","content":[{"type":"tool_use","id":"j1","name":"Bash","input":{"command":"git push gh''p_'"$X"'"}}]}}'
@@ -729,7 +1118,7 @@ rulings "[$(ruling "$PUSH" fixed),$(ruling "$NPM" noise)]"; report
 is "a problem that was just ruled is in the report" "$(col "$PUSH" 4) $(col "$NPM" 4)" "fixed noise"
 sweep
 is "the same window asks for no ruling, and the first run writes the report" "$(cand '.candidates | length') $(head -n 1 "$T/out")" "0 Report: $R/report.md"
-is "a quiet problem is counted and not listed" "$(col "$PUSH" 1)$(col "$NPM" 1)$(grep -c 'not listed: 0 expected, 1 noise, 1 fixed\.' "$R/report.md")" 1
+is "a quiet problem is counted and not listed" "$(col "$PUSH" 2)$(col "$NPM" 2)$(grep -c 'not listed: 0 expected, 1 noise, 1 fixed\.' "$R/report.md")" 1
 is "a sweep of the same window counts no hit again" "$(numbers)" "2 2+2 2+0 / 1 1+1 1+0"
 sess m-2 -0.01; slash dev-pipeline:run; denied b1 "git push"; denied b2 "npm test"
 sweep
