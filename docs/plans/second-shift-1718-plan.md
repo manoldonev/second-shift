@@ -14,6 +14,8 @@
 - [x] 2.4 The repeat detector (plugins/audit-toolkit/skills/sweep/tools/sweep.mjs)
 - [x] 2.5 Cases for `user-answered` rows with no answer, and for copied, quoted and linked rows (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-21]
 - [x] 2.6 The row detector (plugins/audit-toolkit/skills/sweep/tools/sweep.mjs)
+- [x] 2.7 Cases for requests that differ only in a masked part, and for two requests with one masked text (plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh) [AC-20]
+- [x] 2.8 Compare the typed words before masking, and group the problems by the masked words (plugins/audit-toolkit/skills/sweep/tools/sweep.mjs, plugins/audit-toolkit/skills/sweep/SKILL.md)
 
 ## 3. All four detectors
 

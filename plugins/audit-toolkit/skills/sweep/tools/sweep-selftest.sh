@@ -1389,6 +1389,7 @@ for i in 1 2; do tick; line '{"type":"user","promptSource":"sdk","message":{"rol
 line '{"type":"queue-operation","operation":"enqueue","content":"/dev-pipeline:run violet with many words"}'; tick; line '{"type":"queue-operation","operation":"enqueue","content":"/dev-pipeline:run violet with many words"}'
 asks "violet lines of a resumed session"; COPIED="$TS"
 asks "violet token gh""p_$X is the one"; asks "violet token gh""p_B$X is the one"
+asks "the auth token is not refreshed after violet login"; asks "the auth token is missing from the violet header"
 for i in 1 2; do asks "it's violet not working"; asks "check src/violet/index.ts"; asks "violet words - of four"; done
 sess a-2; TS="$COPIED"; slash dev-pipeline:run "$K"; typed "violet lines of a resumed session"
 tick; says "I read $K."; line '{"type":"queue-operation","operation":"enqueue","content":"quiet  OTTERS, read the plan!"}'
@@ -1396,14 +1397,14 @@ for i in 1 2; do sess "a-lane$i"; tick; named "4$i-build-1-1"; typed "violet pro
 CWD=/tmp/replay/tree; for i in 1 2; do sess "a-bench$i"; slash dev-pipeline:run; asks "violet words of a benchmark"; done; CWD=/Users/dev/code/acme-shop
 sweep
 is "the same words in one session or in two are a candidate, and nothing else is" "$(cand '[.candidates[] | select(.detector == "repeated request") | "\(.key): \(.examples[] | "\(.said), \(.at), \(.again)")"] | sort | join(" | ")')" \
-  "said 2 times in 1 session: violet token [masked token] is the one, a-1 line 25, a-1 line 26 | said 2 times in 1 session: zebra lamps need a second look, a-1 line 2, a-1 line 4 | said 2 times in 2 sessions: Quiet otters: read the plan, a-1 line 5, a-2 line 4"
+  "said 2 times in 1 session: zebra lamps need a second look, a-1 line 2, a-1 line 4 | said 2 times in 2 sessions: Quiet otters: read the plan, a-1 line 5, a-2 line 4"
 before() { cand ".candidates[] | .examples[] | select(.said? // \"\" | startswith(\"$1\")) | .before"; }
 is "the example shows what the session did before the second message, masked with that session's names" "$(before zebra) $(before Quiet)" "I looked once. I read $(standin "$K")."
 is "a digest finding of a repeat holds no word of it" "$(d a-1 '[.findings[].what] | unique | join(" | ")')" "said 2 times in 1 session | said 2 times in 2 sessions"
 repeat() { cand ".forReport.problems[] | select(.detector == \"repeated request\") | $1"; }
 ID="$(cand '.candidates[] | select(.examples[0].said? // "" | startswith("zebra")) | .problem')"
 rulings "$(jq -c --arg id "$ID" '[.candidates[] | {problem, status: (if .problem == $id then "expected" else "open" end), basis: "measured", cause: "a cause"}]' "$R/candidates.json")"; report
-for w in zebra otters violet; do for f in "$R/report.md" "$C/second-shift/sweeps/history.json"; do if grep -qi "$w" "$f"; then bad "'$w' of a request is in ${f##*/}"; else ok "'$w' of a request is not in ${f##*/}"; fi; done; done
+for w in zebra otters; do for f in "$R/report.md" "$C/second-shift/sweeps/history.json"; do if grep -qi "$w" "$f"; then bad "'$w' of a request is in ${f##*/}"; else ok "'$w' of a request is not in ${f##*/}"; fi; done; done
 sweep; QUIET="$(cand '.candidates | length')"
 sess a-3; slash dev-pipeline:run; asks "Zebra lamps need a second look"; asks "Quiet otters read the plan"; sweep
 is "one more time asks again after expected and not after open, and the id stays" "$QUIET $(cand '[.candidates[] | "\(.problem), \(.needs), \(.key), \(.examples | length)"] | join(" | ")')" "0 $ID, more hits than when it was ruled expected, said 3 times in 2 sessions, 1"
@@ -1413,6 +1414,14 @@ dir tails; sess b-1; slash dev-pipeline:run
 for i in 1 2; do for w in "open the door" "close the door"; do asks "the password is hunt3r
 $w"; done; done
 sweep; is "two requests that differ after a masked value are two problems" "$(cand '.candidates | length')" 2
+dir masked; sess m-1; slash dev-pipeline:run
+for i in 1 2; do asks "the auth token is amber today"; done; for i in 1 2 3; do asks "the auth token is cobalt now"; done
+asks "the door token always stays shut"; asks "the door token: always stays shut"; for i in 1 2; do asks "the door token: opens at nine"; done
+sweep
+is "requests with one masked text share a problem, each with its own count, also when one message shows the masked part" \
+  "$(cand '[.candidates[] | "\(.key) = \([.examples[] | "\(.said): \(.count)"] | sort | join(" + "))"] | sort | join(" | ")')" \
+  "said 2 times in 1 session; said 2 times in 1 session = the door token always stays shut: said 2 times in 1 session + the door token: [masked secret]: said 2 times in 1 session | said 2 times in 1 session; said 3 times in 1 session = the auth token is [masked secret]: said 2 times in 1 session + the auth token is [masked secret]: said 3 times in 1 session"
+if grep -rqiE "amber|cobalt" "$C/second-shift/sweeps"; then bad "a masked word of a request is in the output"; else ok "no masked word of a request is in the output"; fi
 
 # --- user-answered rows with no answer ------------------------------------------------------------------------------------------------
 dir answers; CASES=(); N_CASE=0; REC=/x/docs/plans/a-1-decisions.md

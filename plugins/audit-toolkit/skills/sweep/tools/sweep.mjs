@@ -1182,14 +1182,18 @@ function findUnanswered(s, hit) {
 // what Claude Code writes itself when it goes on after a usage limit; an operator who types one of them is missed too.
 const NOT_ASKED = /^\s*(?:<bash-input>|\/[\w:-]+(?:\s|$)|continue from where you left off\b|[^\n]{0,80}\busage limit\b[^\n]{0,40}\breset)/i;
 const isRequest = (x) => ['typed', 'queued'].includes(x.kind) && !NOT_ASKED.test(x.text);
+const wordsOf = (text) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+// The typed words are compared as they are, because masking can hide where two requests differ. Only masked words leave
+// this function. The same words can be masked in one message and not in another, such as with and without a colon after
+// "password", so a masked form goes first.
 function findRepeats(sessions) {
-  const all = new Map();
+  const all = new Map(); const problems = new Map();
   for (const s of sessions) {
     if (s.benchmark) continue;
     for (const x of s.said) {
       // The operator typed "it's" and "src/a.ts" as one word each.
       if (!isRequest(x) || x.text.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 5) continue;
-      const text = hideSecrets(x.text).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+      const text = wordsOf(x.text);
       if (!all.has(text)) all.set(text, new Map());
       const same = all.get(text); const place = x.time || x.at; if (!same.has(place)) same.set(place, { ...x, s });
     }
@@ -1198,8 +1202,16 @@ function findRepeats(sessions) {
     if (same.size < 2) continue;
     const list = [...same.values()].sort((a, b) => a.time - b.time); const [first, second] = list; const n = new Set(list.map((x) => x.s)).size;
     const by = { keys: new Set([...first.s.keys, ...second.s.keys]), branches: [...first.s.branches, ...second.s.branches] };
-    const label = `said ${list.length} times in ${n} session${n === 1 ? '' : 's'}`;
-    for (const { s, at, time } of list) s.hits.push({ detector: REPEAT, words: [text], label, at, time, ...(at === first.at && { by, shows: { said: first.text, before: second.did, again: second.at } }) });
+    const count = `said ${list.length} times in ${n} session${n === 1 ? '' : 's'}`;
+    const masked = list.map((x) => wordsOf(hideSecrets(x.text))).filter((t) => t !== text).sort()[0] ?? text;
+    if (!problems.has(masked)) problems.set(masked, []);
+    problems.get(masked).push({ list, count, by, shows: { said: first.text, count, before: second.did, again: second.at } });
+  }
+  for (const [masked, requests] of problems) {
+    const label = requests.map((r) => r.count).join('; ');
+    for (const { list, by, shows } of requests) {
+      list.forEach(({ s, at, time }, i) => s.hits.push({ detector: REPEAT, words: [masked], label, at, time, ...(i === 0 && { by, shows }) }));
+    }
   }
 }
 
