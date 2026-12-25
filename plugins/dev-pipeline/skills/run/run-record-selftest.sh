@@ -372,8 +372,8 @@ expect env-receipt-lint-unavailable "(hl4) a head lint that exits 3"
 [ "$RC" -eq 2 ] && grep -q -- '--receipt exited 3 on the record at [0-9a-f]*, which is no verdict on it: lint crashed' <<<"$OUT" && [ "$(cat "$FAKE_GH/calls")" = 1 ] \
   && ok "(hl4) exits 2 after the build, naming the rc, with no review spawned" || bad "(hl4) rc=$RC calls=$(cat "$FAKE_GH/calls") $(grep 'terminal:' <<<"$OUT")"
 
-# (hl8) a build adds a bulleted row that gives no reason, which the head lint accepts: a record lint red before any check
-# or review, and the next build reads the row's id and adds the reason
+# (hl8) a build adds a bulleted row that gives no reason and changes an operator's row with no pointer, which the head lint
+# accepts: a record lint red before any check or review. The next build reads each finding whole and repairs both rows
 HL_ROW='| D-1 | a | b | user-answered | intent |'
 HL_NEW='| D-2 | c | x | user-delegated | intent |'
 edited_record() { # edited_record <row>...: the receipt with its one row replaced by these, and a bullet for a second row
@@ -382,14 +382,16 @@ edited_record() { # edited_record <row>...: the receipt with its one row replace
 }
 row_id() { cut -d' ' -f2 <<<"$1"; }
 fixture_v6 hl8; mkdir -p "$FAKE_GH/tree-1/docs/plans" "$FAKE_GH/tree-2/docs/plans"
-edited_record "$HL_ROW" "$HL_NEW" > "$FAKE_GH/tree-1/docs/plans/main-42-decisions.md"
+edited_record '| D-1 | a | c | user-answered | intent |' "$HL_NEW" > "$FAKE_GH/tree-1/docs/plans/main-42-decisions.md"
 edited_record "$HL_ROW" '| D-2 | c | x. Added in build: no row covered it. | user-delegated | intent |' > "$FAKE_GH/tree-2/docs/plans/main-42-decisions.md"
 printf 'build-pr\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect approved "(hl8) a row with no reason, then a build that gives one"
+expect approved "(hl8) a row with no reason and an answer with no pointer, then a build that repairs both"
+hl_reds="$(grep '^record-changes: RED: ' "$(SD)/record-lint-1.1.log" 2>/dev/null)"
 grep -q 'record lint red — the findings are the log; another BUILD attempt of round 1' <<<"$OUT" && [ "$(cat "$FAKE_GH/calls")" = 3 ] \
   && ! grep -q '^ok: ' "$(SD)/checks-1.1.log" 2>/dev/null \
-  && grep -q "^record-changes: RED: $(row_id "$HL_NEW") " <<<"$(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt")" \
-  && ok "(hl8) no check or review ran on the red head, and the next build is handed the row" || bad "(hl8) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
+  && [ "$(cut -d' ' -f3 <<<"$hl_reds" | tr '\n' ' ')" = "$(row_id "$HL_ROW") $(row_id "$HL_NEW") " ] \
+  && [ "$(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt" | grep '^record-changes: RED: ')" = "$hl_reds" ] \
+  && ok "(hl8) no check or review ran on the red head, and the next build is handed each finding uncut" || bad "(hl8) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log") prompt-2: $(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
 # (hl9) the pushed record credits the operator with a changed row and no pointer: the launch stops before the claim. The
 # same row, relabeled with no reason, is a build's to fix, so that launch goes on
 fixture_v6 hl9; commit_record

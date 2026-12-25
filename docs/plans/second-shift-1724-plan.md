@@ -7,7 +7,7 @@
 
 ## 2. The scheduler
 
-- [ ] 2.1 A pushed head whose added row gives no reason is a record lint red, and the next build reads it (plugins/dev-pipeline/skills/run/run-record-selftest.sh::hl8) [AC-1]
+- [ ] 2.1 A pushed head with a row that gives no reason and an answer with no pointer is a record lint red, and the next build reads each finding uncut (plugins/dev-pipeline/skills/run/run-record-selftest.sh::hl8) [AC-1]
 - [ ] 2.2 A launch stops on an operator answer with no pointer, and goes on with only a missing reason (plugins/dev-pipeline/skills/run/run-record-selftest.sh::hl9) [AC-5]
 - [ ] 2.3 Give the present fixtures a reason or a pointer, and move the deleted row of b4 to b7 (plugins/dev-pipeline/skills/run/run-selftest-lib.sh, plugins/dev-pipeline/skills/run/run-record-selftest.sh, plugins/dev-pipeline/skills/run/run-block-selftest.sh)
 - [ ] 2.4 Call the script after the head lint and before the claim (plugins/dev-pipeline/skills/run/run.sh)

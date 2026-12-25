@@ -106,10 +106,11 @@ for my $id (@$head_ids) {
   if ($is->{provenance} eq 'user-answered') {
     next if has_new([pointers($is->{resolution}), pointers($head_bullet->{$id} // '')],
                     [pointers($was ? $was->{line} : ''), pointers($first_bullet->{$id} // '')]);
-    my $undo = $was ? 'put back the row of the first commit' : 'remove the row';
-    push @red, "$id is user-answered and was $done, and neither its Resolution nor its '- $id:' bullet has a new pointer to the operator's words. "
-      . "When the operator said it, add Operator: \"<exact words>\", or the https:// link of the comment that holds the answer. "
-      . "Otherwise set the provenance to user-delegated and end the Resolution with '$verb in build: <reason>', or $undo. "
+    my $undo = $was ? "put back the first commit's row" : 'remove the row';
+    # run.sh hands the next build only the first 400 characters of a line, so this one stays below that
+    push @red, "$id was " . lc($verb) . " and credits the operator with no new pointer. "
+      . "If the operator said it, add Operator: \"<exact words>\" or the comment's https:// link to the Resolution or the '- $id:' bullet. "
+      . "Otherwise set user-delegated and end the Resolution with '$verb in build: <reason>', or $undo. "
       . "Never write words that the operator did not say.";
   } elsif (!$answers_only && $is->{provenance} ne 'ticket-sourced') {
     next if has_new([reasons($is->{resolution})], [reasons($was ? $was->{resolution} : '')]);
