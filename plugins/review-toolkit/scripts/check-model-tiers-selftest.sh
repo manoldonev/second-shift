@@ -375,6 +375,27 @@ mv "$WT/.claude/agents/orders-reviewer.md" "$WT_MAIN/.claude/agents/"
 run_git_hook "$LOCAL_ROW" "$WT"
 hook_denies "worktree: the row's agent file is only in the main checkout" "DANGLING: code-review.mjs declares 'orders-reviewer'"
 
+# --- a config that is not a JSON object ------------------------------------------
+# On the drifted root, so a check that goes on after the config reports a MISMATCH too.
+printf '%s' '{"reviewers":{"modelOverrides":{"security-reviewer":"sonnet"}}' > "$TMP/cut-off.json"
+: > "$TMP/empty.json"
+printf '%s' '[]' > "$TMP/list.json"
+for kind in cut-off empty list; do
+  run_cli "$DRIFT" "$TMP/$kind.json"; rc=$?
+  if [ "$rc" -eq 1 ] && [ "$(grep -c . "$TMP/.stderr")" -eq 1 ] && grep -qF "$TMP/$kind.json" "$TMP/.stderr" && grep -qF check-model-tiers "$TMP/.stderr"; then
+    ok "$kind config, command line -> exit 1, one line that names the file and the check"
+  else
+    fail "$kind config, command line: rc=$rc (stderr: $(cat "$TMP/.stderr"))"
+  fi
+  run_git_hook "$DRIFT" "$WT" "$TMP/$kind.json"; rc=$?
+  if [ "$rc" -eq 0 ] && jq -e --arg f "$TMP/$kind.json" 'keys == ["systemMessage"] and (.systemMessage | contains($f) and contains("check-model-tiers"))' "$TMP/.stdout" >/dev/null 2>&1 \
+    && [ "$(cat "$TMP/.stderr")" = "$(jq -r .systemMessage "$TMP/.stdout")" ]; then
+    ok "$kind config, hook -> commit allowed, the message names the file and the check"
+  else
+    fail "$kind config, hook: rc=$rc (stdout: $(cat "$TMP/.stdout"); stderr: $(cat "$TMP/.stderr"))"
+  fi
+done
+
 # --- the alphabet is PARSED, so it is variable ---------------------------------
 # Every case below would pass vacuously against a guard with a hardcoded
 # opus|sonnet|haiku constant, because that guard never reads the doc at all. Each is

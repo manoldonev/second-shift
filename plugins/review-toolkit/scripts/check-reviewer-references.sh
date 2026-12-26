@@ -63,6 +63,8 @@
 #                    candidate under $SECOND_SHIFT_REPO_ROOT). The checkout's own comes first
 #                    because one commit changes the registry and the agent file together.
 # Missing config = empty deltas (NOT an error). Missing consumer agents dir = fine.
+# A config that is not a JSON object stops the check: exit 1, or in the hook a message to the
+# user and no denial.
 #
 # A linked worktree judged with a config that is not its own: a reviewers.add name with no
 # agent file there is a printed notice, not DANGLING. A gitignored .claude/ is never checked
@@ -189,6 +191,17 @@ if [ "$HOOK_MODE" -eq 1 ] && [ -z "$CONFIG" ]; then
     echo "[check-reviewer-references] no second-shift config — standalone repo, hook allows the commit (checks run only when onboarded)." >&2
     exit 0
 fi
+
+# LOCKSTEP-BEGIN config-not-an-object
+if [ -n "$CONFIG" ] && ! jq -e 'type == "object"' "$CONFIG" >/dev/null 2>&1; then
+    msg="$(basename "$0" .sh) did not run: the config $CONFIG is not a JSON object."
+    [ "$HOOK_MODE" -eq 1 ] || { echo "$msg" >&2; exit 1; }
+    msg="$msg This commit is not checked by it."
+    echo "$msg" >&2
+    jq -n --arg m "$msg" '{systemMessage: $m}'
+    exit 0
+fi
+# LOCKSTEP-END config-not-an-object
 
 # --- Parse the plugin registry from SKILL.md -------------------------------
 # 1. Pre-flight enumeration — names in a single comma-separated parenthetical
