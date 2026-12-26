@@ -47,19 +47,13 @@ echo "config-lint selftest:"
 # is structurally absent and its absence says nothing about drift. Distinguish the two by
 # probing the tree INTRINSICALLY — never by an environment variable a harness could export,
 # which would drain the signal for the consumer who runs this suite straight from their own
-# install, the exact case the skip exists for. The `ROOT=` up-count is this suite's own walk
-# to its artifact; the marker test below is byte-shared with the review-toolkit copy under the
-# `monorepo-probe` LOCKSTEP markers. The differing `ROOT=` assignment sits ABOVE them on purpose,
-# so only the shared test is inside the block — a widened or renamed marker on one side alone is
-# exactly the drift that would let one suite skip where the other still fails.
+# install, the exact case the skip exists for.
 ROOT="$HERE/../../.."
-# LOCKSTEP-BEGIN monorepo-probe
 if [[ -f "$ROOT/.claude-plugin/marketplace.json" && -d "$ROOT/plugins" ]]; then
   IN_MONOREPO=1
 else
   IN_MONOREPO=0
 fi
-# LOCKSTEP-END monorepo-probe
 SCHEMA="$ROOT/schema/second-shift.config.schema.json"
 # The mirror is on tierMap: modelOverrides.additionalProperties carries no enum to mirror,
 # and tierMap VALUES are raw dispatch models — expressible, so the schema

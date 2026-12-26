@@ -19,8 +19,7 @@
 # (ledger-lint-selftest.sh); this file covers the resolution and exit contract
 # around it, which that suite cannot reach.
 #
-# Technique follows tools/pre-commit-typecheck-selftest.sh (fixture-driven, pure
-# local, no network, no Claude CLI). The hook reads stdin unconditionally at its
+# Fixture-driven, pure local, no network, no Claude CLI. The hook reads stdin unconditionally at its
 # top and has no sourcing guard, so it is driven as a subprocess with a fixture
 # payload rather than sourced for a predicate.
 #

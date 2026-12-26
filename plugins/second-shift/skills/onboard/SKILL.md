@@ -38,14 +38,12 @@ settings and the lockfile stay untouched. Never offer this section yourself.
    out a line with no answer: no placeholder and no TODO.
    - When the file exists, add the missing sections, and the missing lines in an existing section.
      Show each addition first. Never change a line that is there.
-   - The one exception is a heading that the lint rejects as unknown. Offer to rename it, and rename
+   - The one exception is a heading that `doctor` warns about in item 6. Offer to rename it, and rename
      it only after a yes.
-6. **Run the lint:** `bash "<installPath>/scripts/check-review-context-sections.sh" --preflight <repo-root>`.
-   Find `<installPath>` with the `claude plugin list` command of Step 5 and
-   `review-toolkit@second-shift`. When review-toolkit is not installed, print its install command and
-   say that the lint did not run. Fix each finding that names `qa-context.md`, within the rules of
-   item 5, and run the lint again. When those rules or the human's answers leave a finding, name it
-   and the edit that clears it. A finding in another file is not yours to fix here: name it.
+6. **Run doctor:** `bash "${CLAUDE_PLUGIN_ROOT}/skills/doctor/tools/doctor.sh"`, from the repo root.
+   Fix each line that names `qa-context.md`, within the rules of item 5, and run it again. When those
+   rules or the human's answers leave such a line, name it and the edit that clears it. Any other
+   WARN or FAIL is not yours to fix here: name it.
 7. **Say what to do with the file.** Commit it, or exclude it from git: shakedown stops on an
    untracked file, and treats an uncommitted edit as a local stub.
 
@@ -276,10 +274,9 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
        frameworks/ORM — so every
        section body is elicited, not auto-filled; a value you can only guess goes in as a
        pointer line, not a fabricated fact.
-     Section names + readers come from the catalog (`docs/extension-points.md` "Authoring the
-     review-context surface"). To write it, pipe confirmed H2 blocks to
-     `bash "<installPath>/skills/onboard/tools/scaffold-review-context.sh" <repo-root> --title "<repo>"`,
-     then run `check-review-context-sections.sh --preflight <repo-root>` to confirm it is clean.
+     Section names + readers come from `docs/extension-points.md` "Authoring the
+     review-context surface". To write it, pipe confirmed H2 blocks to
+     `bash "<installPath>/skills/onboard/tools/scaffold-review-context.sh" <repo-root> --title "<repo>"`.
   7. **The unclaim workflow (github tracker only; ONE offer):** "Emit the consumer-repo unclaim
      workflow — on issue close, release the pipeline's claimed and queue labels, which nothing
      else does?" Recommended: yes for a repo that runs GitHub Actions. **What it buys: a closed

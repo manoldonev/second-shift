@@ -169,8 +169,7 @@ silently pass.
 
 ## Output contract
 
-Commit the change with plain `git commit`, run from inside the repo or worktree. Do not use `git -C`:
-the commit hooks do not match that form, and they judge the checkout of the current directory.
+Commit the change with plain `git commit`, run from inside the repo or worktree.
 
 ```bash
 git commit -m "feat(<fe-scope>): <screen> — faithful implementation of Claude Design handoff"

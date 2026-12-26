@@ -165,7 +165,7 @@ expect review-unbound "[B10] a verdict posted by a stranger's account"
 [ ! -f "$FAKE_GH/prompt-4.txt" ] && ok "[B10] no BUILD spawned on a stranger's verdict" || bad "[B10] a stranger's verdict drove another round"
 
 # C2: an unmigrated v2 config is refused before anything is written, never half-honored (the commands
-# key is then the sole key or the main checkout's name, the rule the pre-commit hook applies)
+# key is then the sole key or the main checkout's name)
 FIXTURE_CONFIG='{"configVersion":2,"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":null,"typecheck":null,"test":"true"}},"topology":{"type":"standalone","repos":{"x":{"path":".","baseBranch":"main"}}},"stageParams":{"formatGlob":"*"},"grillWaivers":{}}' fixture rstale
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-config-stale "[C2] a v2 config"
 [ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && printf '%s\n' "$OUT" | grep -q 'v2-to-v3.md' && ok "[C2] exit 2, nothing written, the migration doc named" || bad "[C2] rc=$RC, calls=$([ -f "$FAKE_GH/calls" ] && echo yes || echo no)"

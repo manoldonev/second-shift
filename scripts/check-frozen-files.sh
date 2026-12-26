@@ -33,7 +33,8 @@ plugin_gone() { # plugin_gone <path under plugins/<name>/> -> 0 if HEAD holds no
   left="$(git ls-tree -r --name-only HEAD -- "plugins/${name%%/*}/")" && [[ -z "$left" ]]
 }
 
-for manifest in $(git diff --name-only "$MERGE_BASE"..HEAD -- 'plugins/*/.claude-plugin/plugin.json' 2>/dev/null); do
+# :(glob) stops the * at a slash, so the manifest or stamp of a nested test fixture is not a plugin's.
+for manifest in $(git diff --name-only "$MERGE_BASE"..HEAD -- ':(glob)plugins/*/.claude-plugin/plugin.json' 2>/dev/null); do
   plugin_gone "$manifest" && continue
   old_ver="$(git show "$MERGE_BASE:$manifest" 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)"
   new_ver="$(git show "HEAD:$manifest" 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)"
@@ -53,7 +54,7 @@ if ! git diff --quiet "$MERGE_BASE"..HEAD -- "$MARKETPLACE" 2>/dev/null; then
   fi
 fi
 
-for stamp in $(git diff --name-only "$MERGE_BASE"..HEAD -- 'plugins/*/.claude-plugin/release' 2>/dev/null); do
+for stamp in $(git diff --name-only "$MERGE_BASE"..HEAD -- ':(glob)plugins/*/.claude-plugin/release' 2>/dev/null); do
   plugin_gone "$stamp" && continue
   echo "[frozen-files] ✗ $stamp is release-owned — scripts/derive-release.sh stamps it on the release PR. Revert the edit." >&2
   fails=$((fails + 1))

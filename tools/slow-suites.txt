@@ -37,9 +37,6 @@ plugins/intake-toolkit/skills/plan-interview/tools/ledger-lint-selftest.sh
 plugins/review-toolkit/evals/review-replay-eval/replay-arms-selftest.sh
 plugins/review-toolkit/evals/review-replay-eval/replay-lead-selftest.sh
 plugins/review-toolkit/evals/review-replay-eval/replay-selftest.sh
-plugins/review-toolkit/scripts/check-model-tiers-selftest.sh
-plugins/review-toolkit/scripts/check-review-context-sections-selftest.sh
-plugins/review-toolkit/scripts/check-reviewer-references-selftest.sh
 plugins/review-toolkit/scripts/post-pending-review-selftest.sh
 plugins/review-toolkit/skills/shakedown/tools/shakedown-guard-selftest.sh
 plugins/second-shift/skills/doctor/tools/doctor-selftest.sh

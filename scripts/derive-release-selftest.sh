@@ -207,7 +207,7 @@ COUNT_FLUX="$(grep -c 'flux' CHANGELOG.md || true)"
 [[ "$COUNT_FLUX" == "1" ]] && ok "covered PR #10 not double-counted" || bad "PR #10 rendered $COUNT_FLUX times"
 assert_contains "PR body: bump table" '| `beta` | 2.0.1 | **3.0.0** | major |' "$PR_BODY"
 assert_contains "PR body: subject-only flag section" 'Subject-only entries' "$PR_BODY"
-assert_contains "PR body: human checklist" 'Section catalog' "$PR_BODY"
+assert_contains "PR body: human checklist" 'Plugin renames' "$PR_BODY"
 
 echo "== apply idempotency =="
 CHG1="$WORK/changelog-run1"
@@ -488,6 +488,18 @@ removal_gate whole-plugin-pr  pass   "frozen-files gate passes the deletion of a
 removal_gate manifest-only-pr refuse "frozen-files gate rejects the deletion of only the manifest" plugins/beta/.claude-plugin/plugin.json
 removal_gate stamp-only-pr    refuse "frozen-files gate rejects the deletion of only the stamp" plugins/beta/.claude-plugin/release
 removal_gate both-files-pr    refuse "frozen-files gate rejects the deletion of both while other files stay" plugins/beta/.claude-plugin
+
+git checkout -q -f v2.0.0
+git checkout -qb nested-manifest-base
+mkdir -p plugins/beta/scripts/fixtures
+cp -R plugins/beta/.claude-plugin plugins/beta/scripts/fixtures/
+git add -A
+git commit -qm "test(beta): a fixture plugin" -m "Changelog: none"
+git checkout -qb nested-manifest-pr
+rm -r plugins/beta/scripts/fixtures
+git add -A
+git commit -qm "test(beta): drop the fixture plugin" -m "Changelog: none"
+if bash "$FROZEN" nested-manifest-base > /dev/null 2>&1; then ok "frozen-files gate passes the deletion of a fixture's manifest and stamp"; else bad "frozen-files gate rejected the deletion of a fixture's manifest and stamp"; fi
 
 git checkout -q v2.0.0
 git checkout -qb marketplace-version-pr

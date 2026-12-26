@@ -58,7 +58,7 @@ plugin; `/dev-pipeline:run` puts it on the PR body's `built-by:` line and the ve
    plugin that was added and removed since the last release counts as no change.
 
 3. **Human judgment lands on the release PR** — see the checklist it renders into its own
-   body (migration prose, section-catalog breaking-class review, plugin renames). **Land
+   body (migration prose, plugin renames). **Land
    those edits late** — after the last feature merge. The `release/next` branch is
    bot-owned: every re-derive regenerates it wholesale and force-pushes. Superseded human
    commits get a loud comment naming the previous head, which stays reachable from the PR
@@ -106,19 +106,12 @@ bash plugins/second-shift/skills/onboard/tools/pin-resolve.sh manoldonev/second-
 
 ## Things the derivation does NOT decide
 
-- **Section-catalog changes are breaking-class.** Adding, renaming, or tombstoning a row in
-  `plugins/review-toolkit/scripts/section-catalog.txt` changes what
-  `check-review-context-sections.sh` accepts. Check the new catalog against known-consumer
-  `review-context.md` headings (propagation is pull-only, so a consumer only sees it on
-  their next bump) and list any heading that would newly flag in the What-breaks body, with
-  the rename command. A rename ships as a `deprecated-alias-of:` row (never a bare
-  deletion) so the linter can print the exact fix instead of a bare failure.
 - **Plugin renames: never silently.** Use the official marketplace.json **`renames` map**
   (supported since Claude Code v2.1.193; append-only — `"old-name": "new-name"`, or `null`
   for a retirement) AND disclose the rename in the Release notes; consumer repos migrate in
   their own PR.
 
-Both are rendered as checklist items in the release PR body; resolve them there before merge.
+It is rendered as a checklist item in the release PR body; resolve it there before merge.
 
 ## Consumers tracking `main`
 

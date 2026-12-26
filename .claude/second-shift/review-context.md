@@ -1,7 +1,7 @@
 # Review context — second-shift
 
-<!-- Section names must match the catalog exactly — see docs/extension-points.md
-     "Authoring the review-context surface". Lint: check-review-context-sections.sh -->
+<!-- Section names must match the template exactly — see docs/extension-points.md
+     "Authoring the review-context surface". -->
 
 ## Stack
 - Shell-first: shipped logic is bash plus a few `.mjs` Workflow scripts driving `jq`, `gh`, `git` and the `claude` CLI; the product surface is Markdown skills and agents with JSON manifests. No package manager, no runtime service.
@@ -32,7 +32,7 @@
 
 ## Intentional complexity
 - Reviewer transport (schema-free explorer, sentinel, in-script parse, the `structured-emitter` fallback, the emit deadline) is kept on measured evidence. Do not re-propose schema-forced single dispatch; remove a mitigation only with an ablation showing it is no longer needed.
-- Reviewer agent files stay even when rarely dispatched: their names are reader keys in `plugins/review-toolkit/scripts/section-catalog.txt`, which consumers' review-context files are written against.
+- Reviewer agent files stay even when rarely dispatched: consumers name their `.claude/second-shift/review-context/<reviewer>.md` files after them.
 - `run.sh`'s slug and exit-code taxonomy and its env seams (`RUN_CLAUDE`, `RUN_GH`, `RUN_WORKTREE_ROOT`) exist for wrapper routing and fake injection in tests.
 - Canary/template file pairs carry LOCKSTEP markers checked by `scripts/check-lockstep-pairs.sh`; the duplication is deliberate.
 - `runtime-shim-lib.mjs` is named off the selftest discovery glob on purpose.

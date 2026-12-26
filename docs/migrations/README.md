@@ -57,6 +57,14 @@ release's `CHANGELOG.md` entry.
     borrowed. `/second-shift:doctor` and `config-lint` do not report a missing key. A
     `.claude/tools/second-shift-doctor.sh` that you copied from an older release still says that the
     prefix is derived from the remote, until you copy it again.
+  - The hooks that ran at a commit. A failing type-check no longer denies a `git commit` in a session:
+    add your own git hook if you want the type-check there. A `reviewers.add` entry without an agent
+    file shows as a FAIL in `/second-shift:doctor`. Nothing reads `.claude/second-shift/.known-sections`
+    any more: you can delete it. The list of hooks in your `.claude/SECOND-SHIFT.md` is out of date
+    until you copy the file again.
+  - The tool limit of `scope-completeness-reviewer`. It reads ticket text, and only your own permissions
+    limit its MCP tools now. When you allow the write tools of a tracker's MCP server, that covers this
+    agent too: deny them in your settings if you do not want that.
   - The saved screens of a Claude Design. Under `design.provider: "claude-design"`, a `frame` cell now
     always names a file committed in the repo. The `Design source:` line and the saved-file lines of an
     older receipt or record are ignored. A cell that names a saved screen stops the run with

@@ -2,7 +2,7 @@
 #
 # All derivation logic lives in scripts/derive-release.sh (selftest-covered, model-free);
 # this workflow is a thin shell: derive -> force-push the bot-owned release/next branch ->
-# open/update the release PR. Human judgment (migration prose, section-catalog check,
+# open/update the release PR. Human judgment (migration prose, plugin
 # renames) lands as commits on that PR — LATE, after the last feature merge, because every
 # re-derive wholesale-regenerates and force-pushes the branch (superseded human commits get
 # a loud PR comment; the old head stays reachable from the PR history).

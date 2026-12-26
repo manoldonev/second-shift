@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# _effective-registry.sh — shared effective-reviewer-registry computation, SOURCED by
-# check-review-context.sh (basename lint) and check-review-context-sections.sh (section
-# lint + coverage). Single source of truth for:
+# _effective-registry.sh — effective-reviewer-registry computation, SOURCED by
+# check-review-context.sh (basename lint). Single source of truth for:
 #
 #   effective = plugin_panel (review-lead SKILL.md) − config reviewers.remove + reviewers.add
 #
 # Not meant to be executed on its own — `source` it, then call compute_effective_registry.
 # Kept a leading-underscore filename so callers can tell it apart from runnable scripts;
-# check-review-context-selftest.sh / check-review-context-sections-selftest.sh both cover it
-# transitively.
+# check-review-context-selftest.sh covers it transitively.
 #
 #   compute_effective_registry <review-lead-SKILL.md-path> <config.json-path>
 #     Echoes the effective reviewer names, one per line, sorted-unique.
@@ -22,7 +20,6 @@ compute_effective_registry() {
 
     [ -f "$skill" ] || { echo "effective-registry: ERROR — review-lead SKILL.md not found at $skill" >&2; return 1; }
 
-    # Plugin panel: the same enumeration check-reviewer-references.sh parses.
     plugin_registry=$(grep -oE 'the plugin-shipped panel \([^)]+\)' "$skill" \
         | grep -oE '[a-z][a-z0-9-]+-reviewer' | sort -u || true)
     [ -n "$plugin_registry" ] || { echo "effective-registry: ERROR — could not parse the plugin panel from $skill" >&2; return 1; }

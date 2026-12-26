@@ -16,7 +16,7 @@ CONFIG="${1:?usage: config-lint.sh <config-file>}"
 jq empty "$CONFIG" 2>/dev/null || { echo "config-lint: not valid JSON: $CONFIG" >&2; exit 1; }
 
 # The shipped tier alphabet. A reviewers.modelOverrides value may name a TIER as well as a raw
-# dispatch model, so this lint needs the same alphabet check-model-tiers.sh parses — from the same
+# dispatch model, so this lint needs the same alphabet scripts/check-model-tiers.sh parses — from the same
 # authority, review-toolkit's model-tiering.md, rather than a second hardcoded copy that would
 # drift from it. The parse block below is pinned to that script's copy by the
 # `tier-alphabet-parse` LOCKSTEP markers, which scripts/check-lockstep-pairs.sh discovers and
@@ -25,7 +25,7 @@ jq empty "$CONFIG" 2>/dev/null || { echo "config-lint: not valid JSON: $CONFIG" 
 # The alphabet lives in ANOTHER plugin. SECOND_SHIFT_TIER_DOC wins (doctor and onboard set it
 # from review-toolkit's enabled installPath); otherwise the sibling resolver below finds it — the
 # repo layout, then the newest cached review-toolkit carrying workflows/. The resolver is a copy
-# of check-model-tiers.sh's, held by the `sibling-plugin-root` LOCKSTEP markers.
+# of the one in review-toolkit's plain-review-tools.sh, held by the `sibling-plugin-root` LOCKSTEP markers.
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # LOCKSTEP-BEGIN sibling-plugin-root
 resolve_sibling_plugin_root() {
