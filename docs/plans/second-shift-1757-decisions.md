@@ -37,6 +37,7 @@ Provenance legend: `user-answered` = the operator chose. `user-delegated` = the 
 | D-21 | The tests of the scheduler | The cases of `run-design-selftest.sh` that only prove the saved copy go. A receipt with leftover lines and a cell with a saved path stops before the claim, and the message names the row and the fix. `ds-handoff` stays, with a committed frame. The cases of the rows and servers suites that use `cd_frames` or `save_screens` get committed frames, and both helpers go. | user-delegated | intent |
 | D-22 | The test of the prompts | Under both providers, the build and the review prompt of a ticket with `RS-n` rows hold the `frame-scope` block. A ticket with no rows does not get it. Extend present cases. | user-delegated | intent |
 | D-23 | The tests of leftover lines | `ledger-lint-selftest.sh`: a v8 receipt with leftover and malformed lines passes under both providers. `ll-cd4` and `ll-cd5` go. `run-record-selftest.sh`: the case for the lint at a pushed head keeps a record with leftover lines and committed frames, and the run goes on. | user-delegated | intent |
+| D-24 | A second export into a folder that holds an earlier version | The whole folder is exported again: each of its screens that the artifact still has counts as picked, and the question about the folder says so. The earlier `<Name>.dc.png` of each picked screen is deleted first, and the report lists deleted files and screens that the artifact no longer has. Added in build: without this rule, a new HTML file can sit beside a picture of the earlier version. | user-delegated | intent |
 
 Options weighed:
 
@@ -61,6 +62,7 @@ Options weighed:
 - D-21: (a) delete the cases with the code they prove — nothing is left to test; (b) turn each one into a check that the saved copy is gone — it guards an absence. The agent (user-delegated) chose (a) because one case for an older receipt shows what a user would meet.
 - D-22: (a) one assertion for each prompt and provider — a prompt that loses the rule fails; (b) no test — the ticket's last criterion has no proof. The agent (user-delegated) chose (a) because `CLAUDE.md` asks for a test when a session is told something new.
 - D-23: (a) leftover lines in one lint case and one run case — both readers are proven; (b) the lint case alone — the lint at a pushed head stays unproven. The agent (user-delegated) chose (a) because both cases exist and only change.
+- D-24: (a) export the whole folder again — each HTML file and picture shows one version; (b) replace only the picked screens and their pictures — a screen that was not picked loads new shared files beside its old picture; (c) refuse a folder that holds an earlier version — the frame paths change with each version. The agent (user-delegated) chose (a) because every picture must show the version that the same export saved, and the operator can still name another folder.
 
 ## Open Regions
 

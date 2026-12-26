@@ -51,7 +51,9 @@ that has the artifact tools. An unattended session has none: it gets `screens`.
    `project/canvas.json` holds the title and the size of each board. Show the operator the boards, and
    recommend those that match the ticket. A `#artboard-<name>` or `#page-<id>` part of the link names
    the board, or the page, to recommend. The operator picks some or takes all. Ask in the same question
-   which folder of the repo gets them.
+   which folder of the repo gets them. A folder that holds an earlier version of this design is exported
+   again as a whole: each of its screens that the artifact still has counts as picked. Say so in the
+   question. Another folder leaves the earlier version as it is.
 3. **Save the files** into that folder with their artifact paths kept:
    - each picked screen;
    - each `project/` file that it loads, also through another loaded file: imported components,
@@ -61,20 +63,23 @@ that has the artifact tools. An unattended session has none: it gets `screens`.
    `read_file` with `paths` writes whole files to disk, at most 32 paths and 4 MiB per call. Copy them
    on disk, and never retype a file's content. Skip a file that the list marks `of_type`, and each
    path that does not start with `project/` or that holds `..`. When the folder has an earlier
-   version of a file, replace it.
-4. **Sort out the screens with `{{ }}`.** Search the HTML of each picked screen for `{{` before you
-   remove a script. Such a screen keeps its text in a script, so its HTML is no frame. Ask the operator
-   for its picture: Claude Design has a download button above each artboard, and Share › Export for all
-   of them. Save the PNG beside where the screen's HTML would be, and delete that HTML. With no
-   picture, the screen is **not exported**.
+   version of a file, replace it. Delete the earlier `<Name>.dc.png` of each picked screen, because it
+   shows the earlier version. Steps 4 and 6 make the new one.
+4. **Sort out the screens with `{{ }}`.** Before you remove a script, search for `{{` in the HTML of
+   each picked screen and of each component that it loads, also through another component. When the
+   screen or one of these components has it, the screen keeps text in a script, so its HTML is no frame.
+   Ask the operator for its picture: Claude Design has a download button above each artboard, and
+   Share › Export for all of them. Save the PNG as `<Name>.dc.png` beside where the screen's HTML would
+   be. Delete the HTML of the screen, and of each component that has `{{`. With no picture, the screen
+   is **not exported**.
 5. **Remove each `<script>` element** from the other saved HTML files, with one command:
 
    ```bash
-   find <folder>/project -name '*.html' -exec perl -0777 -i -pe 's{<script\b[^>]*>.*?</script\s*>}{}gis; s{<script\b[^>]*/?>}{}gis' {} +
+   find <folder>/project -name '*.html' -exec perl -0777 -i -pe 's#<script\b[^>]*>.*?</script\s*>##gis; s#<script\b[^>]*/?>##gis' {} +
    ```
 
-6. **Draw a picture of each screen that has none**, at its board's size. Outside the repo, write one
-   small page for each screen:
+6. **Draw a picture of each picked screen that still has its HTML**, at its board's size. Outside the
+   repo, write one small page for each screen:
 
    ```html
    <!doctype html><body style="margin:0"><iframe sandbox="allow-same-origin" src="file://<absolute path of the screen>" style="border:0;display:block;width:<w>px;height:<h>px"></iframe>
@@ -93,9 +98,9 @@ that has the artifact tools. An unattended session has none: it gets `screens`.
    the `<iframe>` keeps the board's width. Look at each picture with the Read tool. Delete one that
    is blank or broken. A picture is a help and not a condition: without one, the HTML alone is a valid
    frame.
-7. **Report, and commit nothing.** List the files to commit, the screens with no picture, the
-   screens that were not exported, and each image or font that a screen loads and that is not in the
-   folder. Tell the operator that the files must be committed on the base branch before a run starts.
+7. **Report, and commit nothing.** List the files to commit, the deleted ones included, the screens
+   with no picture, the screens that were not exported, the screens in the folder that the artifact no
+   longer has, and each image or font that a screen loads and that is not in the folder. Tell the operator that the files must be committed on the base branch before a run starts.
    The result for the caller is the path of each exported screen: its HTML, or its picture when
    there is no HTML.
 
