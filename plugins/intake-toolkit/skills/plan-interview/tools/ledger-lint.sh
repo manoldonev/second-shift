@@ -750,9 +750,18 @@ if (( RECEIPT == 1 )); then
     else
       # The snapshot is a register too, so a pasted-as-is copy would be read as live ledger,
       # region and surface rows by every table scan above. Indenting it four spaces keeps it
-      # verbatim (markdown renders it as a code block) and out of those scans.
+      # verbatim (markdown renders it as a code block) and out of those scans. Without a heading
+      # titled Snapshot it can sit under any other title or none; with one, other tables are legal.
       if awk 'tolower($0) ~ /^#+[[:space:]]+snapshot[[:space:]]*$/ {on=1; next} on && /^#+[[:space:]]/ {on=0} on && /^\|/ {bad=1} END {exit !bad}' "$PLAN"; then
         violate "Fan-out's Snapshot carries unindented table rows — indent the snapshot four spaces (a code block), or its rows are read as this receipt's own ledger"
+      elif awk '/^#+[[:space:]]/ {match($0, /^#+/)
+                  if (on && RLENGTH <= depth) exit
+                  if (on) {sub_seen = 1; if (tolower($0) ~ /^#+[[:space:]]+snapshot[[:space:]]*$/) titled = 1}
+                  else if (tolower($0) ~ /^#+[[:space:]]+fan-out[[:space:]]*$/) {on = 1; depth = RLENGTH}
+                  next}
+                on && (sub_seen ? /^\|/ : /^\|[[:space:]]*(D|OR|S)-[0-9]+[[:space:]]*\|/) {bad = 1}
+                END {exit !(bad && !titled)}' "$PLAN"; then
+        violate "Fan-out carries unindented table rows outside its evidence table and has no '### Snapshot' heading — indent the snapshot four spaces (a code block) under that heading, or its rows are read as this receipt's own ledger"
       fi
       FANOUT_ROW_COUNT="$(grep -cE '^\|[[:space:]]*F-[0-9]+[[:space:]]*\|' <<< "$FANOUT_SEC" || true)"
       if (( FANOUT_ROW_COUNT == 0 )) && ! grep -qF 'Pool: empty' <<< "$FANOUT_SEC"; then
@@ -772,7 +781,8 @@ if (( RECEIPT == 1 )); then
     STEPS_SEC="$(section_of 'intake steps' "$PLAN")"
     IFS='|' read -r -a keys <<< "$INTAKE_STEP_KEYS"
     for key in "${keys[@]}"; do
-      if grep -qE "^$key:.*[[:alnum:]]" <<< "$STEPS_SEC"; then
+      outcome="$(sed -n "s/^$key:[[:space:]]*//p" <<< "$STEPS_SEC" | grep -vxE '(-|—|–)?[[:space:]]*' || true)"
+      if [[ -n "$outcome" ]]; then
         STEP_COUNT=$((STEP_COUNT + 1))
       else
         violate "Intake steps has no '$key:' line with an outcome — the form is '$key: <what the step did, or why it did not run>', at the start of the line, before any sub-heading"

@@ -47,8 +47,9 @@ release's `CHANGELOG.md` entry.
   invokes review-lead normally instead and lets it dispatch the reviewers.
 - **v21.0.0** — four parts were removed:
   - The model settings for `spec-reviewer` and `codebase-explorer`. `reviewers.modelOverrides` and
-    `reviewers.tierMap` no longer reach these two agents: they run on the model in their agent file.
-    Nothing must be done.
+    `reviewers.tierMap` do not reach the agents that intake starts with `Task`: these two and
+    `implementability-probe` run on the model in their agent file. A repo whose subscription lacks
+    that model cannot retarget them.
   - The `review-toolkit:doc-updater` agent. Nothing replaces it. Only this agent read
     `.claude/second-shift/doc-routing.md`: delete the file or keep it, `/second-shift:doctor` accepts it.
   - The agents `design-toolkit:design-faithful` and `design-toolkit:design-faithful-spec`. Load the

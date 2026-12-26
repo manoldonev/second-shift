@@ -553,6 +553,14 @@ fo_lint "${FO_OK/    | D-1 | Rate limit | 100\/min |/| D-7 | Rate limit | 100\/m
 [[ "$rc" -eq 1 ]] && grep -q "indent the snapshot four spaces" <<< "$err" \
   && pass "(ll-fo9) unindented snapshot rows → 1, named" \
   || fail "(ll-fo9) unindented snapshot — rc=$rc err=$err"
+# A complete ledger row, so that no other check refuses it.
+FO_LOOSE="${FO_OK%%    | D-1*}| D-7 | Rate limit | run: \`grep -c rate src/limit.ts\` → 1 | codebase-derived | fact |"
+for title in '### Pre-pool snapshot' '**Snapshot**'; do
+  fo_lint "${FO_LOOSE/'### Snapshot'/$title}"
+  expect "(ll-fo9) unindented snapshot rows under '$title'" 1 "has no '### Snapshot' heading"
+done
+fo_lint "$FO_OK"$'\n\n### Dropped claims\n\n| Claim | Why |\n| --- | --- |\n| The queue is FIFO | not material |'
+expect "(ll-fo9) another table beside an indented snapshot" 0
 
 echo "[ledger-lint-selftest] receipt mode: codebase-derived evidence"
 
@@ -650,7 +658,9 @@ rv_case "'## Checks' twice, the first empty" "$TMP/rv-dup-checks.md" 1 "section 
 printf '\n### CONTEXT\n\nagain.\n' > "$TMP/rv-ctx.md"; cat "$VCUR" "$TMP/rv-ctx.md" > "$TMP/rv-dup-ctx.md"
 rv_case "'### CONTEXT' after '## Context'" "$TMP/rv-dup-ctx.md" 1 "section title 'CONTEXT' is used twice"
 
-# (ll-rv5) an empty or dash outcome is refused; CRLF line ends tolerated
+# (ll-rv5) an empty or dash outcome is refused, any other one passes; CRLF line ends tolerated
+sed 's/^Explore: .*$/Explore: ✓/' "$VCUR" > "$TMP/rv-mark.md"
+rv_case "a mark as the 'Explore:' outcome" "$TMP/rv-mark.md" 0
 sed 's/^Explore: .*$/Explore:/' "$VCUR" > "$TMP/rv-empty.md"
 rv_case "an empty 'Explore:' outcome" "$TMP/rv-empty.md" 1 "Intake steps has no 'Explore:' line with an outcome"
 sed 's/^Explore: .*$/Explore: —/' "$VCUR" > "$TMP/rv-dash.md"
