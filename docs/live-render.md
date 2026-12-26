@@ -52,8 +52,8 @@ the substitution, the PNG hashes and the outcome.
 `smokeCommand` — assert one route shows one thing, and fits it at enlarged text:
 
 - **`{route}`** — as above.
-- **`{mustShow}`** — the row's `must-show` cell: a data-test id or a copy string taken from the
-  frame. Exit non-zero unless the route renders and shows it.
+- **`{mustShow}`** — the row's `must-show` cell: a data-test id or a copy string of
+  something that the ticket builds. Exit non-zero unless the route renders and shows it.
 - **`{textScale}`** — optional, a unitless multiplier: `1`, then `2` (WCAG 1.4.4's 200% resize-text
   bar). When the template takes it, the scheduler runs the command twice per row, once at each
   scale, and **at each scale** the command must exit non-zero unless the must-show value is
@@ -187,37 +187,32 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   `design-faithful` sequence: read the frame of every row and
   write the translation plan (each component with its reason, each sized node's dimensions). Both
   then have a subagent critique the plan against the frames, render every screen with `command`,
-  open the PNG, compare it with its frame and fix what differs. Under `figma` or no provider, the
+  open the PNG, compare it with its frame and fix what differs in the parts that the ticket asks for. Under `figma` or no provider, the
   build is granted the Figma read tools of any MCP server. The review is granted them too, and
   with the headless browser below also that browser's tools and `design-toolkit:frame-compare`.
   Under `claude-design`, neither session gets a design tool.
+- **An old or future element in a frame.** A frame is rarely current, so both prompts say: the ticket
+  decides what is built, and the frame shows how those parts look. An element that only the frame or
+  only the app has is no finding and no reason to stop. The build names what it leaves out in one line
+  of the PR body. A part that the ticket asks for and that is missing or looks wrong stays a finding.
 - **The frame cell.** Under `figma` or no provider, both prompts state the rule: a `frame` cell
   holds the screen's figma.com node URL, opened with the Figma tools by the Figma MCP server's URL
   rule, and a branch URL's file is its branch. A bare node id is a node of the one design file
   that the ticket or its comments link: the distinct file keys of `figma.com/design/`, `/file/`
   and `/proto/` links. With no such file, or more than one, the build skips only the rows it
-  cannot resolve and names them in the PR body. Under `claude-design`, a `frame` cell is one of two
-  kinds, and one record can hold both: a file committed in the repo, or a screen that intake saved.
+  cannot resolve and names them in the PR body. Under `claude-design`, a `frame` cell names a
+  file committed in the repo.
 - **A committed frame.** The cell is the path of the file from the repo root, such as
-  `docs/design/imports.html` or `docs/design/imports.png`. It needs no other line in the record: git
-  pins it. A fresh run checks before the claim that the base branch holds the file. A run with a
-  committed record checks the ticket's branch instead. A cell that names neither a committed file nor
-  a saved screen ends the run as `env-design-unsaved` (exit 2). The message names the row and the
+  `docs/design/imports.html` or `docs/design/imports.png`. No session of a run reads claude.ai. To get
+  the screens of a Claude Design into the repo, run "Export a design into the repo" of
+  `/design-toolkit:design-faithful-spec` once, and commit the files. Intake offers it for a ticket with
+  a Claude Design link and no committed file. A fresh run checks before the claim that the base branch holds the file. A run with a
+  committed record checks the ticket's branch instead. A cell that names no committed file
+  ends the run as `env-design-unsaved` (exit 2). The message names the row and the
   cell, and says to commit the file or correct the cell. Both sessions read the file in the ticket's
   worktree, as data. A pull request that changes a frame file gets a `[blocker]` when neither the
   ticket nor the record asks for the change. The commit that adds a frame file that the base branch
   lacks gets none.
-- **The saved screens of a Claude Design.** The cell is a path such as `project/Imports.dc.html`
-  that has a saved-file line in the section. Intake saves the screens in
-  `.claude/pipeline-state/<issue>-design/` of the main checkout, on the machine where it ran, and
-  the record holds the sha256 of each file. No session of a run reads claude.ai, and a later edit
-  of the design does not change the ticket. The run compares each file with its hash before a
-  session starts: a fresh run before the claim, a run with a committed record before its servers.
-  A file that is missing or differs ends the run as `env-design-unsaved` too. The message names each
-  file and what to do. Before each build and
-  each review, the run puts a fresh copy in its scratch dir, and the prompt names that directory.
-  The session reads the HTML and CSS values as data, and compares the render with them.
-  `/dev-pipeline:build` has no scratch dir, so its prompt names the state directory.
 - **Review.** The review session renders every screen at the PR head with `command` and compares
   it with its frame. If it cannot render, it cannot approve: it posts `verdict: needs-work` with a
   line `reason: render-unavailable`, and the scheduler stops the run as `env-not-ready` without
@@ -225,7 +220,7 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   or a frame cannot be opened, it posts `reason: frames-unlocatable` instead. The scheduler stops
   the same way and tells the operator to fix the ticket's link or the Figma access, then
   `--resume`. Under `claude-design`, a frame that the review cannot open gets the same
-  reason, and the scheduler's message names the committed path or the saved copy, and the record.
+  reason, and the scheduler's message names the committed path and the record.
 - **The headless browser.** Under `figma` or no provider, when the record has `RS-n` rows and the
   run started `servers`, the review spawn gets an MCP config with one server, `lane-browser`: a
   pinned `@playwright/mcp`, run headless in an isolated profile, its output in the run's scratch

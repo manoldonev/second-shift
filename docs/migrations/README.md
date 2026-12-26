@@ -62,3 +62,14 @@ release's `CHANGELOG.md` entry.
     file shows as a FAIL in `/second-shift:doctor`. Nothing reads `.claude/second-shift/.known-sections`
     any more: you can delete it. The list of hooks in your `.claude/SECOND-SHIFT.md` is out of date
     until you copy the file again.
+  - The tool limit of `scope-completeness-reviewer`. It reads ticket text, and only your own permissions
+    limit its MCP tools now. When you allow the write tools of a tracker's MCP server, that covers this
+    agent too: deny them in your settings if you do not want that.
+  - The saved screens of a Claude Design. Under `design.provider: "claude-design"`, a `frame` cell now
+    always names a file committed in the repo. The `Design source:` line and the saved-file lines of an
+    older receipt or record are ignored. A cell that names a saved screen stops the run with
+    `env-design-unsaved`, unless the repo has a file at that path. When no run has started, commit the
+    files and name them in the cells. When the record is already on the ticket's branch, its cells
+    cannot change: commit each file on that branch at the path that the cell names, then `--resume`, or
+    start over. "Export a design into the repo" of `/design-toolkit:design-faithful-spec` gets the files
+    from the design. You can delete an old `.claude/pipeline-state/<issue>-design/` directory.

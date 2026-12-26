@@ -1,7 +1,6 @@
 # FE Spec: <screen/component names>
 
-> Filled in by the `design-faithful-spec` skill from the frames: files committed in the repo, or the
-> saved screens of a Claude Design artifact.
+> Filled in by the `design-faithful-spec` skill from the frames: files committed in the repo.
 > One spec for all picked screens: section 1 has one inventory for each screen, and section 2 one
 > screen section for each screen.
 > **Faithful = visual/UX fidelity onto the repo's real stack** (per the repo's
@@ -9,7 +8,8 @@
 > design's stack claims.
 >
 > Rules that apply to every section:
-> - **No silent drops.** Every element the design renders gets a row in the inventory.
+> - **The ticket's parts get rows.** Every element of a part that the ticket builds gets a row in the
+>   inventory. All other elements share one line.
 > - **Infer, never invent.** A static design has no interaction edges. Where behavior is
 >   inferred, say so and mark it. Where it is genuinely ambiguous, it goes to **Open
 >   Questions** (and the implementer routes it to the engineer, e.g. via an interview skill
@@ -21,8 +21,7 @@
 
 | Field | Value |
 | --- | --- |
-| Design artifact | `<claude.ai artifact link>` version `<version>`, or "none" when every screen is a committed file |
-| Screens | `<project/<Name>.dc.html or the committed file's path, one per picked screen>` |
+| Screens | `<the committed file's path, one per picked screen>` |
 | Loaded files | `<the components, stylesheets, scripts and images that the screens load>` |
 | Design stack claim | `<what the design declares, e.g. Next15/React19/Convex/Clerk, or "none">` |
 | **Stack-claim mismatch** | `<the delta vs the repo's real stack — flag explicitly, or "none">` |
@@ -30,14 +29,15 @@
 
 ## 1. Completeness inventory
 
-One table for each screen. One row per rendered element — **no silent drops**. `Disposition` is what happens to it in
+One table for each screen. One row per element of a part that the ticket builds. `Disposition` is what happens to it in
 the real implementation: `reuse` (a primitive from the repo's primitives package / existing
-FE-app component), `compose` (built from primitives), `new` (no analog — justify), or `drop`
-(with reason).
+FE-app component), `compose` (built from primitives), or `new` (no analog — justify).
 
 | # | Element | Role / semantics | Source (file:locus) | Disposition | Maps to |
 | - | ------- | ---------------- | ------------------- | ----------- | ------- |
-| 1 | `<e.g. Back button>` | `<button / link / heading / region>` | `<project/<Name>.dc.html>` | `<reuse>` | `<Button from the primitives package>` |
+| 1 | `<e.g. Back button>` | `<button / link / heading / region>` | `<docs/design/orders.html>` | `<reuse>` | `<Button from the primitives package>` |
+
+Left out of the frame: `<all other elements that only the frame or only the app has, in one line, or "none">`
 
 ## 2. Screen spec(s)
 
@@ -85,7 +85,8 @@ design-tokens extension file (or conservative discovery).
 
 ## 5. Copy index
 
-Every literal string the screen renders (so nothing is paraphrased in implementation).
+Every literal string of the inventory's rows (so nothing is paraphrased in implementation). Where the
+ticket gives a text, it is the ticket's.
 
 | Key | Literal text | Notes (casing, dynamic parts) |
 | --- | ------------ | ----------------------------- |

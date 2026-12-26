@@ -5,17 +5,24 @@ description: 'Transcribe an existing Figma design + ticket into a faithful FE sp
 
 You are turning a ticket + an existing Figma design into a structured FE spec — the contract
 that the [`design-toolkit:figma-faithful`](../figma-faithful/SKILL.md) skill then implements
-faithfully. Your job is to **capture what the design says**, verbatim and completely: every
-element, every string, every component, every state, every persisted field. Not to design, not
+faithfully. Your job is to **capture what the design says** about the parts that the ticket builds,
+verbatim and completely: their elements, strings, components, states and persisted fields. Not to design, not
 to explore — the design is already decided in Figma.
 
 **You are the only agent with Figma access.** No reviewer reads the spec before it is
 implemented: your own step-7 self-check is the check. Every downstream reviewer (such as
 [`design-toolkit:figma-faithful-reviewer`](../../agents/figma-faithful-reviewer.md)) is blind to
 the design — it can only check the build against the spec, never against Figma. So **completeness
-here is load-bearing**: anything you omit from the scene is invisible from this point on and
+here is load-bearing**: any part of the ticket that you omit from the scene is invisible from this point on and
 silently never gets built. Be EXTRA careful at step 2b (Describe the Scene) — the failure that
-matters most is not a wrong value, it's a **dropped element**.
+matters most is not a wrong value, it's a **dropped element** of such a part.
+
+**A frame is rarely current.** The ticket says what to build, and the frame says how those parts look.
+When the ticket asks for a whole screen, or there is no ticket, every element of the screen is part of
+it, except one that the app has replaced or that needs data or a feature that the app does not have.
+Elements outside those parts, in the frame or in the app, get no row and no Open Question. Where the
+ticket and the frame disagree about an element, write what the ticket says. Without a word in the
+ticket, today's behavior and content of the app win.
 
 **Load the repo's design-system reference from `.claude/second-shift/design-tokens/*.md`** — its
 **component catalog** (Figma node name → the repo's real component + import) is what step 4
@@ -77,16 +84,16 @@ deeper in instance nodes — drill into those node IDs and pull them individuall
 figma-faithful's step 2 — not restated.) **Never paraphrase or invent copy**: capture it verbatim,
 or mark it `TBD` for the designer. This is the core spec job.
 
-### 2b. Describe the Scene — the exhaustive element inventory (be EXTRA careful here)
+### 2b. Describe the Scene — the element inventory of the ticket's parts (be EXTRA careful here)
 
 This is the completeness step, and you are the only agent who can do it — downstream is blind to
 Figma. Applies to every surface.
 
 For **every** state frame resolved in step 1, walk the **complete** `get_metadata` child tree and
-inventory **every** node — not just the obvious component. Headers, banners, footers, helper
-lines, illustrations, dividers, tags, empty-state chrome: each child node is an element of the
-scene and gets a row. Do not stop at "the primary component"; do not assume a node is decorative
-and skip it.
+inventory every node of a part that the ticket builds — not just the obvious component. Headers,
+banners, footers, helper lines, illustrations, dividers, tags, empty-state chrome: each child node of
+such a part gets a row. Do not stop at "the primary component"; do not assume a node is decorative
+and skip it. All other elements share one line under the table: `Left out of the frame: <elements>`.
 
 Emit a visible **Element Inventory** table — one row per node:
 
@@ -106,8 +113,8 @@ Rules that make it load-bearing:
   state-presence (step 3). A node in the inventory with no downstream coverage is a dropped
   element — the exact failure this step exists to prevent. This table is what
   your step-7 self-check diffs the rest of the spec against.
-- **No silent drops.** If a node genuinely needs no spec coverage (pure visual spacer), say so
-  explicitly in its row — don't omit it.
+- A node of such a part that needs no spec coverage (a pure visual spacer) keeps its row, and the row
+  says so.
 
 ### 2c. Measure the visual contract — size, structure, and component overrides (be EXTRA careful here)
 
@@ -139,8 +146,8 @@ in its **Visual contract** cell:
   default. The implementer must know to override these, not discover them.
 
 If a property can't be measured (an asset whose aspect differs from the frame, a value the dump
-doesn't expose), record it as `TBD — verify before merge`, never a guess. **Rule: if the design
-shows it, the spec measures it.**
+doesn't expose), record it as `TBD — verify before merge`, never a guess. **Rule: if the
+inventory has a row for it, the spec measures it.**
 
 ### 3. Map the state machine (not just a state list)
 
@@ -195,12 +202,12 @@ Emit a checklist alongside the spec:
 - [ ] **every node in the step-2b Element Inventory has downstream coverage** — a Copy Index entry,
   a resolved component, a step-2c visual contract, and a state-presence; no inventory row is left
   dangling (the dropped-element guard),
-- [ ] **every rendered node has a measured visual contract** (step 2c) — dimensions,
+- [ ] **every rendered node of the inventory has a measured visual contract** (step 2c) — dimensions,
   layout/distribution, border-by-state, shadow/flat, padding, inter-block gaps, truncation, default
   state, and named component-default overrides; no measurable property left to the implementer to
   guess (anything unmeasurable is an explicit `TBD — verify before merge`),
-- [ ] every visible-text node has a Copy Index entry (or an explicit TBD),
-- [ ] every Figma component is resolved to an import or flagged as an Open Question,
+- [ ] every visible-text node of the inventory has a Copy Index entry (or an explicit TBD),
+- [ ] every Figma component of the inventory is resolved to an import or flagged as an Open Question,
 - [ ] every screen's states are enumerated,
 - [ ] every state transition has a resolved trigger + target — or was resolved with the user and
   parked in Open Questions, **never assumed**,

@@ -178,7 +178,7 @@
         "provider": {
           "type": "string",
           "enum": ["figma", "claude-design"],
-          "description": "figma → figma-faithful skills + Figma-MCP prerequisite; claude-design → design-faithful skills. Its frames are files committed in the repo (HTML or pictures), or screens that intake saves from a Claude Design. Only the saving needs the claude.ai artifact tools, in the intake session. The build and the review read the files."
+          "description": "figma → figma-faithful skills + Figma-MCP prerequisite; claude-design → design-faithful skills. Its frames are files committed in the repo (HTML or pictures). Only the export of a Claude Design into the repo needs the claude.ai artifact tools, in an interactive session. The build and the review read the files."
         },
         "liveRender": {
           "type": "object",

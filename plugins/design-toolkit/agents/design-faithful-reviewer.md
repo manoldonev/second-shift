@@ -95,7 +95,7 @@ etc. that already exists in the component library.
 
 When the change is accompanied by a design spec that carries a **copy index** (the canonical list of
 UI strings — produced by the design-faithful spec skill), flag user-visible copy that drifts from it
-(wording, casing, punctuation). **If no copy index is in scope, skip this check entirely** — do not
+(wording, casing, punctuation). Text that the ticket gives, or that the app has today, is no drift. **If no copy index is in scope, skip this check entirely** — do not
 invent expected copy. (The copy index artifact is introduced by the design-faithful spec skill; until
 a change ships one, this rule is inert.)
 
