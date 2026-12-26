@@ -203,6 +203,20 @@ def blindness_violations(session_id: str, data_dir: Path, scratch: Path | None =
     return hits
 
 
+def scan_status(session_id: str, viol: list[str], no_output: bool) -> str:
+    if viol:
+        return "voided-blindness"
+    if no_output:
+        return "no-output"
+    return "ok" if f"{session_id}.jsonl" in {t.name for t in find_transcripts(session_id)} else "no-transcript"
+
+
+def proof_is_gone(run: dict) -> bool:
+    """A voided run whose stored hits name a transcript that is not here: a new scan cannot clear it."""
+    named = {v.split(": ", 1)[0] for v in run.get("violations") or []}
+    return run["status"] == "voided-blindness" and not named <= {t.name for t in find_transcripts(run["session"])}
+
+
 async def review_once(cfg, arm, pr, run_no, sem) -> dict:
     async with sem:
         wt = cfg["checkouts"][pr["id"]]
@@ -255,7 +269,7 @@ async def review_once(cfg, arm, pr, run_no, sem) -> dict:
         dirt = "\n".join(l for l in status_lines if l.strip() != "?? .claude/")
         viol = blindness_violations(sid, cfg["data"], scratch)
         cands = parse_findings(out.read_text()) if out.exists() else []
-        status = "modified-checkout" if dirt else "voided-blindness" if viol else "ok" if out.exists() else "no-output"
+        status = "modified-checkout" if dirt else scan_status(sid, viol, not out.exists())
         return {
             "pr": pr["id"], "run": run_no, "session": sid, "scratch": str(scratch), "wall_s": round(wall), "status": status,
             "dirt": dirt.splitlines()[:20], "violations": viol, "candidates": cands,
@@ -423,10 +437,12 @@ async def main_async(args):
             runs = []
             for r in prior_arm["runs"]:
                 r = {k: v for k, v in r.items() if k not in ("judged", "score")}
-                if r.get("session") and r["status"] in ("ok", "voided-blindness"):
-                    viol = blindness_violations(r["session"], cfg["data"], Path(r["scratch"]) if r.get("scratch") else None)
-                    r["violations"] = viol
-                    r["status"] = "voided-blindness" if viol else "ok"
+                if r.get("session") and r["status"] in ("ok", "voided-blindness", "no-transcript") and not proof_is_gone(r):
+                    scratch = Path(r["scratch"]) if r.get("scratch") else None
+                    r["violations"] = blindness_violations(r["session"], cfg["data"], scratch)
+                    # a scratch dir that is gone cannot show that the run wrote nothing
+                    no_output = bool(scratch and scratch.is_dir() and not (scratch / "findings.md").exists())
+                    r["status"] = scan_status(r["session"], r["violations"], no_output)
                 runs.append(r)
             print(f"\n=== arm {arm_name}: rescored from {Path(args.rescore).name} ===", flush=True)
             # the prior run's source is what was measured, whatever the arm file says now

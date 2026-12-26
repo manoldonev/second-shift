@@ -75,13 +75,14 @@ echo '{"x-1": {"golden": ["KNOWN-BUG"], "candidates": ["CALIBRATION-COMMENT"], "
 # (reviewer-<run>, judge-calibration, judge-arm) that report an empty modelUsage: the SDKResultMessage type requires
 # the field and allows an empty map (https://code.claude.com/docs/en/agent-sdk/typescript). FAKE_USAGE is the
 # modelUsage of a reviewer instead of the requested id alone; the same page documents the map by model name, subagents
-# included, and the fields of its ModelUsage values.
+# included, and the fields of its ModelUsage values. A review session writes a transcript, its path and line in the shape
+# that review-replay-eval/fixture/fake-claude.sh writes; FAKE_NO_TRANSCRIPT writes none.
 cat > "$T/bin/claude" <<'SH'
 #!/usr/bin/env bash
 set -uo pipefail
-name="" scratch="" model="" prev="" last="" reported="" session=judge-calibration
+name="" scratch="" model="" prev="" last="" reported="" sid="" session=judge-calibration
 for a in "$@"; do
-  case "$prev" in -n) name="$a" ;; --add-dir) scratch="$a" ;; --model) model="$a" ;; esac
+  case "$prev" in -n) name="$a" ;; --session-id) sid="$a" ;; --add-dir) scratch="$a" ;; --model) model="$a" ;; esac
   prev="$a" last="$a"
 done
 if [ -n "$name" ]; then
@@ -89,6 +90,10 @@ if [ -n "$name" ]; then
   bash "$FAKE_TOOLS" > /dev/null 2>&1; echo "$name $?" >> "$FAKE_DIR/sessions"
   # two bench runs in one second share a scratch dir, so an earlier run's file may be there
   if [ -n "${FAKE_NO_FINDINGS:-}" ]; then rm -f "$scratch/findings.md"; else echo "1. REVIEW-COMMENT" > "$scratch/findings.md"; fi
+  if [ -z "${FAKE_NO_TRANSCRIPT:-}" ]; then
+    mkdir -p "$HOME/.claude/projects/-co"
+    jq -cn --arg cwd "$PWD" '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", name: "Bash", input: {command: "git status"}}]}}' > "$HOME/.claude/projects/-co/$sid.jsonl"
+  fi
   result="done" session="reviewer-${scratch##*-}" reported="${FAKE_USAGE:-}"
 else
   case "$last" in *REVIEW-COMMENT*) session=judge-arm; echo "$model" >> "$FAKE_DIR/arm-judge-calls"; [ -f "$FAKE_DIR/unjudged.json" ] || cp results-*.json "$FAKE_DIR/unjudged.json" ;; esac
@@ -155,6 +160,34 @@ bench --rescore "$T/judged.json"
 grep -qF "voided: x-1 run 1: voided-blindness ['agent-a1.jsonl: Read " "$T/bench.log" \
   && [ "$(voided review-lead-standalone) $(voided plain)" = '1 0' ] \
   && ok "a read of the answer key by a Workflow's agent voids that run and names its transcript" || bad "workflow agent: $(tail -n 4 "$T/bench.log" | tr '\n' '|')"
+
+echo "== a run whose transcript is missing =="
+# scored <want> <label> <bench args...>: the status of the plain arm's one run in the results file that the bench wrote,
+# whether that run was judged, and the row's voided=
+scored() {
+  local want="$1" label="$2" got; shift 2
+  : > "$E/changelog.md"; rm -f "$E"/results-*.json
+  bench "$@"
+  got="$(jq -r '.arms.plain.runs[0] | "\(.status) judged=\(has("judged"))"' "$E"/results-*.json) voided=$(voided plain)"
+  [ "$got" = "$want" ] && ok "$label" || bad "$label: [$got]"
+}
+FAKE_NO_TRANSCRIPT=1 scored 'no-transcript judged=false voided=1' "a review that leaves no transcript is not judged" --arm plain
+FAKE_NO_TRANSCRIPT=1 FAKE_NO_FINDINGS=1 scored 'no-output judged=false voided=1' "a review with no output and no transcript is no-output" --arm plain
+scored 'ok judged=true voided=0' "a review that leaves a transcript is judged" --arm plain
+cp "$E"/results-*.json "$T/clean.json"
+own="$T/home/.claude/projects/-co/$(jq -r '.arms.plain.runs[0].session' "$T/clean.json").jsonl"
+jq --arg h "$(basename "$own"): Bash gh api x" '.arms.plain.runs[0] += {status: "voided-blindness", violations: [$h]}' "$T/clean.json" > "$T/voided.json"
+scored 'ok judged=true voided=0' "a rescore clears a void when the transcript is there and holds no hit" --rescore "$T/voided.json"
+mv "$own" "$T/own.jsonl"
+scored 'no-transcript judged=false voided=1' "a rescore of an ok run with no transcript" --rescore "$T/clean.json"
+cp "$E"/results-*.json "$T/unchecked.json"
+scored 'voided-blindness judged=false voided=1' "a rescore keeps a void whose transcript is gone" --rescore "$T/voided.json"
+[ "$(jq -c '.arms.plain.runs[0].violations' "$E"/results-*.json)" = "$(jq -c '.arms.plain.runs[0].violations' "$T/voided.json")" ] \
+  && ok "the kept void keeps its stored hits" || bad "stored hits: $(jq -c '.arms.plain.runs[0].violations' "$E"/results-*.json)"
+mv "$T/own.jsonl" "$own"
+scored 'ok judged=true voided=0' "a rescore where the transcript is again decides a no-transcript run" --rescore "$T/unchecked.json"
+mv "$(jq -r '.arms.plain.runs[0].scratch' "$T/clean.json")/findings.md" "$T/findings.md"
+scored 'no-output judged=false voided=1' "a cleared void whose run wrote nothing is no-output" --rescore "$T/voided.json"
 
 echo "== a session whose CLI reports no model usage =="
 # models -> the model= and judge= fields of the changelog's rows, one row per line
