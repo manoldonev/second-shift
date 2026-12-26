@@ -178,7 +178,7 @@ printf '%s\n' 'the skill prompt' > "$T/p1.md"; printf '%s\n' 'the plain prompt' 
 WANTH="$(cat "$T/p1.md" "$T/p2.md" | { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi; } | cut -d' ' -f1)"
 # The result of `claude -p --output-format json`: total_cost_usd, num_turns, usage with the four token kinds, and
 # modelUsage keyed by model id with each model's costUSD. Source: the Agent SDK's SDKResultMessage type,
-# https://docs.claude.com/en/docs/agent-sdk/typescript, and evals/code-review-bench-eval/bench.py, which reads modelUsage.
+# https://docs.claude.com/en/docs/agent-sdk/typescript.
 jq -n '{type:"result",subtype:"success",result:"verdict: approve",total_cost_usd:0.42,num_turns:7,
   usage:{input_tokens:10,output_tokens:20,cache_read_input_tokens:30,cache_creation_input_tokens:40},
   modelUsage:{"claude-haiku-5-5":{costUSD:0.01,inputTokens:5},"claude-sonnet-5-5":{costUSD:0.41,inputTokens:9}}}' > "$T/blind.json"

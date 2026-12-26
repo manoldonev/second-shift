@@ -9,16 +9,11 @@ set -uo pipefail
 
 # --- arg parsing ----------------------------------------------------------
 # Default (no args) = the install/config verification below; exit code = FAILs.
-# --report = assemble a paste-ready feedback bundle (see emit_report); exit 0.
-REPORT_MODE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --report) REPORT_MODE=1; shift ;;
     -h|--help)
-      echo "usage: doctor.sh [--report]"
+      echo "usage: doctor.sh"
       echo "  (no args)  verify install/config state against the lockfile; exit code = number of FAILs"
-      echo "  --report   assemble a paste-ready feedback bundle (doctor output + claude plugin list --json"
-      echo "             + redacted config + newest run log excerpt) for a feedback issue; exit 0"
       exit 0 ;;
     *) echo "[doctor] unknown argument: $1 (try --help)" >&2; exit 2 ;;
   esac
@@ -38,134 +33,19 @@ ok()   { echo "[doctor] OK    $1"; }
 warn() { echo "[doctor] WARN  $1"; }
 bad()  { echo "[doctor] FAIL  $1"; FAILS=$((FAILS+1)); }
 
-# --- report mode (--report): assemble a paste-ready feedback bundle -----------
-# For a zero-telemetry project, structured issues ARE the analytics. This mode
-# gathers the evidence the feedback issue forms ask for in one command, so a filer
-# never hand-assembles (and never pastes an UNredacted config). It never gates:
-# it captures the normal check run's output but always exits 0.
-
-# Redact secret-SHAPED keys (best-effort, defensive — the config carries no true
-# secret today). Matches on the KEY name, so non-secret identifiers (clientId,
-# appName, installationId) are preserved while a future token/secret/password is
-# masked. jq `walk` handles nested objects (e.g. tracker.bot.app).
-redact_config() { # $1 = config path
-  jq 'walk(
-        if type == "object" then
-          with_entries(
-            if (.key | ascii_downcase
-                 | test("secret|token|password|passwd|passphrase|privatekey|apikey|accesskey|signingkey|authorization|bearer|pem|credential"))
-            then .value = "***REDACTED***" else . end)
-        else . end)' "$1" 2>/dev/null || echo "(config unreadable or invalid JSON)"
-}
-
-# Newest run → the abort-relevant lines. A detached /dev-pipeline:run writes its whole log to
-# `<pipeline-state>/<issue>-lean-run-<stamp>.log`, whose tail carries the `terminal: <slug>` line
-# and the reason before it, so that tail is what the feedback forms ask for. A run in the
-# foreground leaves only its per-run directory `run-<issue>/<run-id>/` (check, smoke and
-# session files); its listing says which run it was and how far it got. Each glob is guarded
-# against literal-pattern expansion when the dir is empty/absent (a fresh clone has no runs).
-#
-# The tail is deliberately UNREDACTED, unlike the config section beside it in the same
-# paste-ready bundle: the log is the scheduler's own lines plus the check commands' names, and
-# the bundle header tells the reader to review before posting.
-state_excerpt() {
-  local dir="$ROOT/.claude/pipeline-state" newest="" f
-  if [[ -d "$dir" ]]; then
-    for f in "$dir"/*-lean-run-*.log; do
-      [[ -e "$f" ]] || continue                       # no-match glob → skip
-      [[ -z "$newest" || "$f" -nt "$newest" ]] && newest="$f"
-    done
-    if [[ -n "$newest" ]]; then
-      echo "// $(basename "$newest") (tail)"
-      tail -n 40 "$newest"
-      return 0
-    fi
-    for f in "$dir"/run-*/*/; do
-      [[ -d "$f" ]] || continue                       # no-match glob → skip
-      [[ -z "$newest" || "$f" -nt "$newest" ]] && newest="$f"
-    done
-  fi
-  if [[ -n "$newest" ]]; then
-    echo "// ${newest#"$dir"/} (foreground run — no log file; its files:)"
-    ls -1 "$newest"
-  else
-    echo "no pipeline runs recorded (.claude/pipeline-state/ is empty or absent)"
-  fi
-}
-
 # RESOLVE_RECORD — the install record that actually loads for `$id` at `$root`. A PROJECT-scope
 # record here wins when one exists: docs/team-rollout.md gives the project level precedence in
 # this harness, so the verdict then describes what is served. `sort_by(.lastUpdated) | last`
 # alone decided it by which record was touched most recently, which on a machine carrying both
 # is reliably the freshly-minted stale project one — so doctor could FAIL "behind" against a
 # record while grading the wrong artifact. Used for the version verdict AND for every installPath
-# lookup, --report's included, so the shadow scan and config-lint read the same record the
+# lookup, so the shadow scan and config-lint read the same record the
 # verdict describes.
 # shellcheck disable=SC2016 # a jq program — $id/$root are jq's --arg bindings, not shell vars
 RESOLVE_RECORD='[.[] | select(.id==$id and ((.projectPath // "") == $root or .scope=="user" or .scope=="local"))]
   | ((map(select(.scope=="project" and ((.projectPath // "") == $root))) | sort_by(.lastUpdated // "") | last)
      // (sort_by(.lastUpdated // "") | last))
   // empty'
-emit_report() {
-  # Re-entry guard. This function re-invokes THIS script below for its nested check run,
-  # so reaching it from that nested run is not a wrong report — it is unbounded recursion,
-  # forking until the machine dies. Guarded HERE, at the dangerous operation itself,
-  # rather than at the dispatch that calls it: the dispatch is a comparison, and a
-  # comparison is one operator flip away from being satisfied by the nested run, which is
-  # exactly how the nightly mutation sweep took a CI runner down twice. A guard on the
-  # operation holds no matter how control arrived at it.
-  if [[ -n "${DOCTOR_REPORT_NESTED:-}" ]]; then
-    echo "[doctor] refusing a nested report run (re-entry guard)" >&2
-    return 0
-  fi
-  local conf="$ROOT/.claude/second-shift.config.json" pluglist
-  if [[ -n "${DOCTOR_PLUGIN_LIST_FILE:-}" ]]; then pluglist="$(cat "$DOCTOR_PLUGIN_LIST_FILE")"
-  else pluglist="$(claude plugin list --json 2>/dev/null)" || pluglist="[]"; fi
-
-  echo "## second-shift feedback report"
-  echo
-  echo "Paste this whole block into your feedback issue. Sensitive-shaped config values are auto-redacted — review before posting."
-  echo
-  echo "### doctor output"
-  echo '```'
-  # Nested no-arg run: the normal checks (inherits DOCTOR_* injections). The marker is
-  # load-bearing — it is what the re-entry guard at the top of this function reads.
-  DOCTOR_REPORT_NESTED=1 bash "$0" 2>&1 || true
-  echo '```'
-  echo
-  echo "### claude plugin list --json"
-  echo '```json'
-  echo "$pluglist"
-  echo '```'
-  echo
-  echo "### redacted config (.claude/second-shift.config.json)"
-  echo '```json'
-  if [[ -f "$conf" ]]; then redact_config "$conf"; else echo "(no config found at $conf)"; fi
-  echo '```'
-  echo
-  echo "### context coverage (review-context sections)"
-  echo '```'
-  # One informational line from the review-toolkit section lint (which reviewers run
-  # degraded). Resolve review-toolkit cross-plugin: env override -> pluglist installPath.
-  # Never affects doctor's exit code (this is --report mode, which always exits 0).
-  local rt_root="${SECOND_SHIFT_REVIEW_TOOLKIT_ROOT:-}"
-  if [[ -z "$rt_root" ]] && command -v jq >/dev/null 2>&1; then
-    rt_root="$(jq -r --arg id "review-toolkit@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD | .installPath // empty" <<< "$pluglist" 2>/dev/null || true)"
-  fi
-  if [[ -n "$rt_root" && -x "$rt_root/scripts/check-review-context-sections.sh" ]]; then
-    bash "$rt_root/scripts/check-review-context-sections.sh" --report "$ROOT" 2>&1 || true
-  else
-    echo "(review-toolkit not resolved — section coverage unavailable)"
-  fi
-  echo '```'
-  echo
-  echo "### pipeline-state excerpt (newest run)"
-  echo '```'
-  state_excerpt
-  echo '```'
-}
-
-if [[ "$REPORT_MODE" -eq 1 ]]; then emit_report; exit 0; fi
 
 # --- 0. prerequisites -----------------------------------------------------
 for dep in jq git; do

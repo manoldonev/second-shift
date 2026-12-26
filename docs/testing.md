@@ -63,8 +63,7 @@ pyramid, plus one tier that is honest about being outside CI.
 | Integration | `plugins/dev-pipeline/skills/run/run*-selftest.sh` — the scheduler driven end to end against a fake `claude` and a fake `gh`, one case per scheduler behavior | Established |
 | Runtime | `plugins/review-toolkit/workflows/runtime-shim-selftest.mjs` — executes real Workflow `.mjs` bodies with injected fakes | Established |
 | Adversarial | Model-tier audit workflows — **operator-run, never CI** | This document |
-| Benchmark | `plugins/review-toolkit/evals/code-review-bench-eval/` — a reviewer scored on a public PR set with known bugs — **operator-run, never CI** | This document |
-| Replay | `plugins/review-toolkit/evals/review-replay-eval/` — today's lane review and blind arms replayed on past PRs, graded blind against defects found later — **operator-run, never CI**; its harness runs in CI on a synthetic fixture | Its README |
+| Replay | `plugins/review-toolkit/evals/review-replay-eval/` — today's lane review and blind arms replayed on past PRs, graded blind against defects found later — **operator-run, never CI**; the operator starts a replay for a new model or a batch of changes; its harness runs in CI on a synthetic fixture | Its README |
 
 ### The lane's scenario: `run*-selftest.sh`
 
@@ -436,24 +435,3 @@ schedule turns it into noise.
 a periodic audit whose output is *prunes and hand fixes*, executed by the tiers above.
 
 **Cost is real.** The first audit ran ~40 agents over ~2.6M tokens. Budget for it deliberately.
-
-## Benchmark tier (operator-run, never CI)
-
-`plugins/review-toolkit/evals/code-review-bench-eval/` scores a reviewer the way the field is
-scored: a vendored set of 50 public PRs from the Martian Code Review Bench, each with a list of
-known bugs; the reviewer reviews a blind, offline checkout; a judge on the other model family
-matches its comments to the known bugs with the benchmark's own rule; the result is
-precision/recall/F1 per arm, appended to the eval's `changelog.md`.
-
-Two rules make the rows comparable over time. **Two sets:** the 10 `dev` PRs are for tuning and
-for the rows that a model default change needs; the 40 `heldout` PRs are for a claim, and no prompt
-is tuned on them. **A calibration gate:** before any arm is reported, the judge re-scores one
-published tool's comments and must agree with that tool's published verdicts on at least 90% of the
-known bugs, so a judge drift never reads as a reviewer change.
-
-[`releasing.md`](releasing.md#things-the-derivation-does-not-decide) says when a run is needed: before
-the review model default or the tier table moves. A change to review-lead, a reviewer prompt or the
-lead-pass checklist ships as built, without a run. The operator starts a replay
-(`plugins/review-toolkit/evals/review-replay-eval/`) for a new model or a batch of changes.
-`README.md` in the bench directory has the quota arithmetic: a full 10-PR arm is about
-45 session-minutes on the seat the checkouts' remote resolves to.
