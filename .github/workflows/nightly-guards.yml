@@ -1,16 +1,9 @@
 # Nightly standing guards — model-free, like every other lane here.
 #
-#   macos-sweep  the whole selftest sweep under stock bash 3.2. A push to main runs no macOS shard,
-#                so this is main's macOS sweep. It is also the sweep that runs when no push or PR
-#                does, so it catches a red caused by a moved runner image. There is no ubuntu lane:
-#                every push to main runs that sweep in ci.yml.
-#
-# A successful run of this workflow at a commit is also what the release PR needs: the macOS
-# aggregate in ci.yml looks for one at the release base. A job added here therefore blocks a
-# release when it is red.
-#
-# install-topology is not here. It runs in .github/workflows/install-topology.yml on event
-# triggers; see that file for why a clock is the least relevant trigger for it.
+#   macos-sweep  the whole selftest sweep under stock bash 3.2. No push and no PR runs a macOS sweep,
+#                so this is the only one. It also runs when nothing is pushed, so it catches a red
+#                caused by a moved runner image. There is no ubuntu lane: every push to main runs
+#                that sweep in ci.yml.
 name: nightly-guards
 
 on:
@@ -23,9 +16,9 @@ permissions:
   contents: read
 
 jobs:
-  # The shards ask the PR lane's question exactly, so a nightly red means what a PR red means.
   macos-sweep:
     name: nightly selftests (macos, bash 3.2, shard ${{ matrix.shard }}/3)
+    # The Intel pool: macos-latest is arm64, and its jobs are often never acquired by a runner.
     runs-on: macos-15-intel
     strategy:
       fail-fast: false
@@ -34,7 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      # LOCKSTEP-BEGIN macos-sweep-step
+      # GitHub's macOS runners put Homebrew bash 5 first on the PATH.
       - name: run all selftests under stock bash 3.2
         env:
           # Parallel-write stress cases are documented as too flaky for CI.
@@ -45,8 +38,7 @@ jobs:
           ln -sf /bin/bash /tmp/bash32/bash
           export PATH="/tmp/bash32:$PATH"
           bash --version | head -1
-          bash tools/run-selftests.sh --full --exclude tools/install-topology-selftest.sh --shard "$SHARD/3"
-      # LOCKSTEP-END macos-sweep-step
+          bash tools/run-selftests.sh --full --shard "$SHARD/3"
 
   # Each result except `success` is a red. When no runner picks up a shard, GitHub gives the matrix
   # `abandoned`, also when another shard failed, so the text takes each shard's outcome from the jobs
@@ -96,7 +88,7 @@ jobs:
             fi
           } > "$BODY"
 
-          # Dedup by title substring, as in install-topology.yml: a label has to pre-exist.
+          # Dedup by title substring: a label has to pre-exist.
           existing="$(gh issue list --search 'is:open "nightly macOS sweep red" in:title' --json number --jq '.[0].number // empty')"
           if [[ -n "$existing" ]]; then
             gh issue comment "$existing" --body-file "$BODY"

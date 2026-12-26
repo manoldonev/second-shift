@@ -256,8 +256,7 @@ done
 #
 # Both stage a real directory shape and run the REAL script from inside it, so they exercise
 # production resolution rather than a model of it. `.claude-plugin/plugin.json` is what makes a
-# candidate a plugin here — the same marker install-topology-selftest.sh stages from — and is
-# why the unbounded cache-rung walk cannot wander into whatever else shares a parent.
+# candidate a plugin here, and is why the unbounded cache-rung walk cannot wander into whatever else shares a parent.
 
 # B6: no plugin sibling in either topology => rc=1, naming the anchors it tried.
 # Staged under its OWN mktemp root rather than under $TMP: shape 2 globs two levels up, so a
@@ -274,9 +273,8 @@ done
 # plugin fixture to `$TMP/plugin-wrong-prefix`, carrying both `.claude-plugin/plugin.json`
 # and `agents/` — a valid shape-2 candidate sitting exactly there. Its fixture then resolves
 # for THIS case and the premise "nothing resolves" goes false through no fault of the tool.
-# The exposure is therefore a plain `SELFTEST_JOBS=4` sweep, not only install-topology's
-# re-run of every shipped suite. Interposing $B6PARENT means shape 2 globs only that private
-# dir, whose sole child is the staged root — asserted by B6c below, not assumed.
+# The exposure is therefore a plain `SELFTEST_JOBS=4` sweep. Interposing $B6PARENT means shape 2
+# globs only that private dir, whose sole child is the staged root — asserted by B6c below, not assumed.
 B6PARENT="$(mktemp -d)"; B6ROOT="$B6PARENT/iso"; mkdir -p "$B6ROOT"
 B6DECOYP="$(mktemp -d)"; B6DECOY="$B6DECOYP/plugin-decoy"
 trap 'rm -rf "$TMP" "$B6PARENT" "$B6DECOYP"' EXIT
@@ -359,7 +357,7 @@ fi
 # version dirs are shape-1 candidates. Without newest-per-name selection every superseded copy
 # is linted as if current, so agents nobody ships any more red the lint on a correct install —
 # measured at 16 violations across 38 agents against a 12-version cache. B9 cannot see it: it
-# stages one version per plugin, as does install-topology-selftest.sh's staged cache.
+# stages one version per plugin.
 #
 # THE VERSIONS ARE 9.0.0 AND 10.0.0 ON PURPOSE, so this case pins NUMERIC ordering rather than
 # merely "some selection happens". Glob order is lexical and sorts 10.0.0 BEFORE 9.0.0, so a

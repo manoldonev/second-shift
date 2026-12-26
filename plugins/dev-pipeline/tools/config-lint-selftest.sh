@@ -14,8 +14,7 @@ TMPROOT="$(mktemp -d)"
 trap 'rm -rf "$TMPROOT"' EXIT
 
 # Set only when the modelOverrides lockstep cannot run because its repo-only artifact is
-# absent AND this tree is not the monorepo. Consumed at the tail: the suite exits 77 — the
-# named, counted skip tools/install-topology-selftest.sh hoists — and it does so ONLY if no
+# absent AND this tree is not the monorepo. Consumed at the tail: the suite exits 77, ONLY if no
 # other assertion failed. A real failure always outranks a skip.
 SKIP_REASON=""
 
@@ -142,9 +141,7 @@ expect_violation() { # $1 = fixture, $2 = expected substring in error output
 }
 
 expect_no_violation() { # $1 = fixture, $2 = substring that must NOT appear in any VIOLATION line
-  # Violation lines only (`✗ …`): the header line carries the fixture's path, and the install-topology
-  # guard stages suites under a mktemp dir literally named `install-topology.XXXXXX` — a whole-output
-  # grep for 'topology' matched the path and redded the guard on every run.
+  # Violation lines only (`✗ …`): the header line carries the fixture's path.
   local out rc violations
   lint_once "$1"
   violations=$(grep -E '^[[:space:]]*✗' <<< "$out" || true)

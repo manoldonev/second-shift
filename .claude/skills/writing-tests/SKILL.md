@@ -41,7 +41,6 @@ belongs on the shim.
 | two copies of one contract staying identical | a `LOCKSTEP-BEGIN <anchor>` marker on **each** copy — they are discovered and grouped, never registered | the files themselves |
 | a composed run reaching a terminal | a scenario case | the `skills/run/run*-selftest.sh` slice whose cases it sits beside (a new suite there sources `run-selftest-lib.sh`) |
 | a production Workflow `.mjs` dispatch ladder | a shim case | `plugins/review-toolkit/workflows/runtime-shim-selftest.mjs` |
-| whether a shipped suite still passes where it is **installed** | **nothing** — the class guard already runs every shipped suite | `tools/install-topology-selftest.sh` |
 | prose in a markdown file that asserts nothing checkable | **nothing** — see above | — |
 
 Full contract: [`docs/testing.md`](../../../docs/testing.md).
