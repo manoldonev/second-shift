@@ -10,7 +10,7 @@
 
 
 ## Maturity stage
-- Solo maintainer on a public, user-owned repo. What is enforced and what is only visible: `docs/pipeline-manifesto.md` (trust boundary).
+- Solo maintainer on a public, user-owned repo. What is enforced and what is not: `docs/pipeline-manifesto.md` (trust boundary).
 - This repo consumes itself as a smoke test.
 - Harness-internal changes are made by hand, not through the lane: a hand-authored PR with no decision record is normal here.
 - Cost is change tax (how often unrelated PRs are forced to touch a file) and consumer rounds, not line count.
