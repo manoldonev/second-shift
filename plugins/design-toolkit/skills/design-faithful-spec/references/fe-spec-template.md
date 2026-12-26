@@ -1,6 +1,7 @@
 # FE Spec: <screen/component names>
 
-> Filled in by the `design-faithful-spec` skill from the saved screens of a Claude Design artifact.
+> Filled in by the `design-faithful-spec` skill from the frames: files committed in the repo, or the
+> saved screens of a Claude Design artifact.
 > One spec for all picked screens: section 1 has one inventory for each screen, and section 2 one
 > screen section for each screen.
 > **Faithful = visual/UX fidelity onto the repo's real stack** (per the repo's
@@ -20,8 +21,8 @@
 
 | Field | Value |
 | --- | --- |
-| Design artifact | `<claude.ai artifact link>` version `<version>` |
-| Screens | `<project/<Name>.dc.html, one per picked screen>` |
+| Design artifact | `<claude.ai artifact link>` version `<version>`, or "none" when every screen is a committed file |
+| Screens | `<project/<Name>.dc.html or the committed file's path, one per picked screen>` |
 | Loaded files | `<the components, stylesheets, scripts and images that the screens load>` |
 | Design stack claim | `<what the design declares, e.g. Next15/React19/Convex/Clerk, or "none">` |
 | **Stack-claim mismatch** | `<the delta vs the repo's real stack — flag explicitly, or "none">` |

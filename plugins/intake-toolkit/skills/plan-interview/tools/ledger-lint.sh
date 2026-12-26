@@ -86,10 +86,12 @@
 #   `| RS-n | route | state | frame | must-show |` row with every cell filled, or
 #   `Design: none — <reason>`. RS rows are shape-checked whenever present: the route
 #   smoke reads them on any repo. No escaped pipe (`\|`): the scheduler splits on it.
-#   Under `claude-design`, on every receipt version, a section with rows also carries one
-#   `Design source: <claude.ai artifact link> version <version>` line and one
-#   `` - `project/<path>` sha256 <64 hex digits> `` line per saved file. It has no other bullet, and
-#   each frame cell is a listed `project/<Name>.dc.html`. Under `figma` both lines are refused.
+#   `Design section lines`, from v8: under `claude-design` a saved-file line is
+#   `` - `project/<path>` sha256 <64 hex digits> ``, one per file. A bullet is held to that form when it
+#   has both `project/` and `sha256`, a run of more than 40 hex digits, a code span and then `sha256`, or
+#   a `project/` path with at most one word after it. Any other bullet passes as prose, and the shape of
+#   a frame cell is not checked: the scheduler checks at launch that each frame can be opened. Under
+#   `figma` a `Design source:` line and a bullet with `project/` and `sha256` are refused.
 #   With no provider neither rule applies, nor on the committed record of a pushed head, which the
 #   scheduler marks by setting LEDGER_LINT_REPO_ROOT.
 #
@@ -175,7 +177,8 @@ set -euo pipefail
 # The receipt version table: each mandated receipt section and the version it is mandated from
 # (the Decision Ledger is mandated of every plan, receipt or not, and Design frames by the config,
 # so neither is here). interviewing-baseline ("Receipt versions") carries the same table, held
-# equal by check-lockstep-pairs.sh. A new mandated section is a new row at a new version.
+# equal by check-lockstep-pairs.sh. A new mandated section, or a rule that refuses what an earlier
+# lint accepted, is a new row at a version that no release knows yet.
 RECEIPT_SECTIONS="$(grep -v 'LOCKSTEP-' <<'TABLE'
 # LOCKSTEP-BEGIN receipt-versions
 | Section | Mandated from |
@@ -191,6 +194,7 @@ RECEIPT_SECTIONS="$(grep -v 'LOCKSTEP-' <<'TABLE'
 | Options weighed | v6 |
 | Exemption rows | v7 |
 | Delegation limits | v8 |
+| Design section lines | v8 |
 # LOCKSTEP-END receipt-versions
 TABLE
 )"
@@ -514,56 +518,51 @@ check_fanout_tally() { # check_fanout_tally <the Tally: line>
   fi
 }
 
-# The saved screens of a Claude Design artifact, read from DESIGN_SEC and FRAME_CELLS.
+# The saved screens of a Claude Design artifact, read from DESIGN_SEC.
 SOURCE_LINE='^[[:space:]]*([-*+][[:space:]]*)?[Dd]esign [Ss]ource:'
 # shellcheck disable=SC2016  # markdown backticks
 DESIGN_BULLET='^[[:space:]]*[-*+]([[:space:]]|`)'
-ARTIFACT_LINK='https://claude\.ai/(code/)?artifact/[A-Za-z0-9_-]+([?#][^[:space:]]*)?'
+saved_file_bullet() { [[ "$1" =~ $DESIGN_BULLET && "$1" == *project/* && "$1" == *sha256* ]]; }
 # shellcheck disable=SC2016  # markdown backticks
 SAVED_FILE_FORM='- `project/<path>` sha256 <64 hex digits>'
 # shellcheck disable=SC2016  # markdown backticks
 SAVED_FILE='^- `([^`]+)` sha256 ([0-9a-f]+)[[:space:]]*$'
+# A saved-file line with one part wrong or missing, told from prose. 41 digits, because a prose bullet
+# can name a commit id, which has 40.
+HASH_RUN='[0-9A-Fa-f]{41,}'
+# shellcheck disable=SC2016  # markdown backticks
+PATH_THEN_SHA='^[[:space:]]*[-*+][[:space:]]*`[^`]+`[[:space:]]*[Ss][Hh][Aa]-?256'
+# shellcheck disable=SC2016  # markdown backticks
+PROJECT_PATH_ALONE='^[[:space:]]*[-*+][[:space:]]*(`project/[^`]+`|project/[^`[:space:]]+)([[:space:]]+[^[:space:]]+)?[[:space:]]*$'
+meant_as_saved_file() { # meant_as_saved_file <line>
+  saved_file_bullet "$1" && return 0
+  [[ "$1" =~ $DESIGN_BULLET ]] || return 1
+  [[ "$1" =~ $HASH_RUN || "$1" =~ $PATH_THEN_SHA || "$1" =~ $PROJECT_PATH_ALONE ]]
+}
 check_saved_design() {
-  local line path cell id frame n_source=0 saved=$'\n'
+  local line path saved=$'\n'
   while IFS= read -r line; do
     line="${line%$'\r'}"
-    if [[ "$line" =~ $SOURCE_LINE ]]; then
-      n_source=$((n_source + 1))
-      if [[ ! "$line" =~ ^Design\ source:[[:space:]]+${ARTIFACT_LINK}([[:space:]]|$) ]]; then
-        violate "the design source names no claude.ai artifact link — the form is 'Design source: https://claude.ai/artifact/<id> version <version>': $line"
-      elif [[ ! "$line" =~ [[:space:]]version[[:space:]]+[A-Za-z0-9][^[:space:]]*[[:space:]]*$ ]]; then
-        violate "the design source names no version — the form is 'Design source: https://claude.ai/artifact/<id> version <version>': $line"
-      fi
-    elif [[ "$line" =~ $DESIGN_BULLET ]]; then
-      if [[ ! "$line" =~ $SAVED_FILE ]] || (( ${#BASH_REMATCH[2]} != 64 )); then
-        violate "saved-file line is malformed — under design.provider 'claude-design' each bullet of the design section is '$SAVED_FILE_FORM': $line"
-        continue
-      fi
-      path="${BASH_REMATCH[1]}"
-      if [[ "$path" != project/?* || "$path" == *..* ]]; then
-        violate "saved-file path '$path' leaves 'project/' — it starts with 'project/' and holds no '..': $line"
-      elif [[ "$saved" == *$'\n'"$path"$'\n'* ]]; then
-        violate "'$path' has more than one saved-file line — one line per saved file"
-      else
-        saved="$saved$path"$'\n'
-      fi
+    meant_as_saved_file "$line" || continue
+    if [[ ! "$line" =~ $SAVED_FILE ]] || (( ${#BASH_REMATCH[2]} != 64 )); then
+      violate "saved-file line is malformed — under design.provider 'claude-design' the line of a saved file is '$SAVED_FILE_FORM': $line"
+      continue
+    fi
+    path="${BASH_REMATCH[1]}"
+    if [[ "$path" != project/?* || "$path" == *..* ]]; then
+      violate "saved-file path '$path' leaves 'project/' — it starts with 'project/' and holds no '..'; a committed file needs no such line: $line"
+    elif [[ "$saved" == *$'\n'"$path"$'\n'* ]]; then
+      violate "'$path' has more than one saved-file line — one line per saved file"
+    else
+      saved="$saved$path"$'\n'
     fi
   done <<< "$DESIGN_SEC"
-  (( n_source == 1 )) || violate "the design section has $n_source 'Design source:' lines — with frames rows under design.provider 'claude-design' it has exactly one, 'Design source: https://claude.ai/artifact/<id> version <version>'"
-  for cell in ${FRAME_CELLS[@]+"${FRAME_CELLS[@]}"}; do
-    id="${cell%%|*}"; frame="${cell#*|}"
-    if [[ "$frame" != project/?*.dc.html ]]; then
-      violate "$id row: frame '$frame' is not a 'project/<Name>.dc.html' path — under design.provider 'claude-design' the frame cell names the saved screen; run intake again to save the screens"
-    elif [[ "$saved" != *$'\n'"$frame"$'\n'* ]]; then
-      violate "$id row: frame '$frame' has no saved-file line — list it as '$SAVED_FILE_FORM'"
-    fi
-  done
 }
 check_no_saved_design() {
   local line
   while IFS= read -r line; do
     line="${line%$'\r'}"
-    if [[ "$line" =~ $SOURCE_LINE ]] || [[ "$line" =~ $DESIGN_BULLET && "$line" == *project/*sha256* ]]; then
+    if [[ "$line" =~ $SOURCE_LINE ]] || saved_file_bullet "$line"; then
       violate "design section line is for design.provider 'claude-design': $line — this repo's provider is 'figma', so a Claude Design link gives no frames rows and no saved files"
     fi
   done <<< "$DESIGN_SEC"
@@ -1002,7 +1001,6 @@ if (( RECEIPT == 1 )); then
   PROVIDER="$(design_provider "$PLAN")" || exit 2
   DESIGN_SEC="$(section_of 'design( frames)?' "$PLAN")"
   DISARMED=0
-  declare -a FRAME_CELLS=()   # one "RS-n|frame cell" per row with a frame
   if grep -qiE '^[[:space:]]*Design:[[:space:]]*none([[:space:]]|$)' <<< "$DESIGN_SEC"; then
     # Stricter than the scheduler, which takes any non-space after 'none' (so a bare dash):
     # the reason must carry a word. A receipt that passes here still passes there.
@@ -1030,12 +1028,11 @@ if (( RECEIPT == 1 )); then
     FRAME_ROW_COUNT=$((FRAME_ROW_COUNT + 1))
     [[ -n "$(trim "${cells[2]}")" ]] || violate "$rs_id row has an empty route cell"
     [[ -n "$(trim "${cells[3]}")" ]] || violate "$rs_id row has an empty state cell"
-    rs_frame="$(trim "${cells[4]}")"
-    if [[ -n "$rs_frame" ]]; then FRAME_CELLS+=("$rs_id|$rs_frame"); else violate "$rs_id row has an empty frame cell"; fi
+    [[ -n "$(trim "${cells[4]}")" ]] || violate "$rs_id row has an empty frame cell"
     [[ -n "$(trim "${cells[5]}")" ]] || violate "$rs_id row has an empty must-show cell — the record's only per-row assertion; name a data-test id or a copy string taken from the frame"
   done < <(grep -E '^\|[[:space:]]*RS-[0-9]+[[:space:]]*\|' <<< "$DESIGN_SEC" || true)
-  # A committed record can predate these lines, and no unattended build can save a screen to add them.
-  if [[ -z "${LEDGER_LINT_REPO_ROOT:-}" ]]; then
+  # Not on a committed record: no unattended build can save a screen again to repair a line.
+  if [[ -z "${LEDGER_LINT_REPO_ROOT:-}" ]] && mandated 'Design section lines'; then
     case "$PROVIDER" in
       claude-design) (( FRAME_ROW_COUNT == 0 )) || check_saved_design ;;
       figma) check_no_saved_design ;;

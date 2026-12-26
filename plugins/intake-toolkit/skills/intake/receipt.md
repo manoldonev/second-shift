@@ -187,12 +187,16 @@ The interview resolved 2 gaps."
   element that proves the right state rendered — the empty-state copy on an empty row, not the page
   title every state shares). Under `figma` or no provider, write each row's `frame` cell as that
   screen's own figma.com node URL ("Copy link to selection"), never a section link. A ticket that
-  renders nothing disarms with `Design: none — <reason>`. Under `claude-design`, write each `frame`
-  cell as the saved screen's path, `project/<Name>.dc.html`. Above the rows, write the source line
-  once. Under the rows, write one line for each saved file and no other bullet
-  (`interviewing-baseline`, "Design frames"). A design that could not be read, when the operator
+  renders nothing disarms with `Design: none — <reason>`. Under `claude-design`, a `frame`
+  cell is one of two kinds (`interviewing-baseline`, "Design frames"). For a file committed in the
+  repo, write its path from the repo root, with no backticks and no other line. When the file is not
+  on the base branch yet, tell the operator that it must be there before the launch. For a screen that
+  intake saved, write its path, `project/<Name>.dc.html`. Under the rows, write one line for each
+  saved file. Above the rows, write the source line once: it lets the manual review read the design on
+  another machine. A design that could not be read, when the operator
   chose to continue without it, is `Design: none — the design could not be read: <reason>`. Never
-  write a row for a screen that was not saved. When this session saved no screens yet, as on a
+  write a row for a screen of the design that was not saved. When this session saved no screens yet and
+  no committed file is named as a frame, as on a
   restart over existing slices, run `requirements.md`, "The screens of a Claude Design beside a
   ticket", first. Under `figma`, or with no provider, write no source
   line and no saved-file line, and no row for a Claude Design screen.
@@ -271,7 +275,7 @@ screens"). They go to `.claude/pipeline-state/<issue>-design/` of the main check
 that the artifact uses. The directory is never committed.
 
 1. Delete that directory when it exists. An earlier intake of this ticket wrote it, and this one
-   replaces it whole. A record with no frames rows stops here.
+   replaces it whole. A record with no saved-file lines stops here.
 2. Copy each file that the record lists, and only those. **On a slice:** the record lists the slice's
    own screens, each file that they load, `project/canvas.json`, and the `tokens.json` and CSS files
    of each `project/ds/<name>/`. Two slices that share a file each get a copy.
