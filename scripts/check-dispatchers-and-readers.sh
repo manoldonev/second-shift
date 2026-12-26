@@ -15,8 +15,8 @@
 #            its nearest named ancestor. Object keys with their own properties are covered by those.
 #   STALE    an exception whose agent or key is gone, or that now has a dispatcher or reader.
 #
-# Not readers or dispatchers: tests, fixtures, evals, examples, READMEs, docs/, the schema, and the
-# config lint (config-lint.sh), which names keys to check them.
+# Not readers or dispatchers: tests, fixtures, evals, examples, READMEs, docs/, the schema and its copy
+# under plugins/, and the config lint (config-lint.sh), which names keys to check them.
 #
 # Ceiling: this is a grep. A name in a prose aside counts as a dispatch, and a generic item key
 # (`name`, `when`) is satisfied by any read of that word in a file that names its ancestor.
@@ -34,7 +34,7 @@ AGENT_EXCEPTIONS="${CHECK_AGENT_EXCEPTIONS-}"
 
 KEY_EXCEPTIONS="${CHECK_KEY_EXCEPTIONS-}"
 [ -n "${CHECK_KEY_EXCEPTIONS+set}" ] || KEY_EXCEPTIONS="\$schema|JSON Schema metadata for editors and validators, never read by plugin code
-commands.*.extraLanes[].failureClass|found by this check, undecided: required by the schema, which says it no longer changes behavior
+commands.*.extraLanes[].failureClass|optional and read by nothing: it stays accepted because present configs carry it
 reviewers.add[].dimensions|found by this check, undecided: described as a routing hint for review-lead, which does not read it"
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -53,7 +53,7 @@ list_plugin_files() {
 list_plugin_files > "$TMP/files"
 
 grep -E '^plugins/[^/]+/(skills|workflows|hooks)/' "$TMP/files" > "$TMP/dispatchers"
-grep -vE '^plugins/[^/]+/(agents|\.claude-plugin)/|^plugins/dev-pipeline/tools/config-lint\.sh$' \
+grep -vE '^plugins/[^/]+/(agents|\.claude-plugin)/|^plugins/dev-pipeline/tools/(config-lint\.sh|second-shift\.config\.schema\.json)$' \
   "$TMP/files" > "$TMP/readers"
 mkdir -p "$TMP/r"
 while IFS= read -r rel; do

@@ -1,489 +1,232 @@
 #!/usr/bin/env bash
-# config-lint-selftest.sh — fixture-driven selftest for config-lint.sh
-# Valid fixtures must pass; invalid fixtures must fail AND mention the expected violation.
-set -euo pipefail
+# config-lint-selftest.sh — a table for config-lint.sh. Each row is a jq edit of a small valid config,
+# and either a pass or the exact violation lines, in order.
+set -uo pipefail
+unset SECOND_SHIFT_TIER_DOC
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LINT="$HERE/config-lint.sh"
-FIX="$HERE/config-lint-fixtures"
+SCHEMA="$HERE/second-shift.config.schema.json"
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 FAILS=0
+ok()  { echo "  ✓ $1"; }
+bad() { echo "  ✗ $1"; FAILS=$((FAILS + 1)); }
 
-# One mktemp root for the whole suite. Two cases below need scratch space, and a second
-# per-case `trap ... EXIT` would silently REPLACE the first — leaving the earlier dir behind.
-TMPROOT="$(mktemp -d)"
-trap 'rm -rf "$TMPROOT"' EXIT
+BASE='{"configVersion": 3, "tracker": {"type": "github"}, "commands": {"app": {"test": "yarn test"}}}'
+UNKNOWN="unknown key (docs/config-schema.md lists the keys, docs/migrations/v2-to-v3.md the removed ones)"
 
-# Set only when the modelOverrides lockstep cannot run because its repo-only artifact is
-# absent AND this tree is not the monorepo. Consumed at the tail: the suite exits 77, ONLY if no
-# other assertion failed. A real failure always outranks a skip.
-SKIP_REASON=""
-
-check() { # $1 = label, $2 = expectation result (0 ok / 1 fail)
-  if [[ "$2" -eq 0 ]]; then echo "  ✓ $1"; else echo "  ✗ $1"; FAILS=$((FAILS + 1)); fi
+lint() { rc=0; out=$(bash "$LINT" "$1" 2>&1) || rc=$?; } # sets out and rc
+edit() { jq "$1" <<< "$BASE" > "$TMP/config.json" || bad "the edit is not valid jq: $1"; lint "$TMP/config.json"; }
+passes() { # <edit>
+  edit "$1"
+  if [[ "$rc" -eq 0 ]]; then ok "passes: $1"; else bad "passes: $1 (rc=$rc: $out)"; fi
 }
-
-finish() {
-  if [[ "$FAILS" -gt 0 ]]; then echo "config-lint selftest: $FAILS FAILURE(S)"; exit 1; fi
-  if [[ -n "$SKIP_REASON" ]]; then
-    echo "$SKIP_REASON"
-    echo "config-lint selftest: all green apart from the skipped lockstep"
-    exit 77
-  fi
-  echo "config-lint selftest: all green"
-  exit 0
+refuses() { # <edit> <violation>...
+  local e="$1" got; shift
+  edit "$e"; got=$(grep '✗' <<< "$out")
+  if [[ "$rc" -eq 1 && "$got" == "$(printf '  ✗ %s\n' "$@")" ]]; then ok "refuses: $e"
+  else bad "refuses: $e (rc=$rc)"; printf 'expected:\n%s\ngot:\n%s\n' "$(printf '  ✗ %s\n' "$@")" "$out"; fi
 }
 
 echo "config-lint selftest:"
 
-# --- the modelOverrides tier enum is mirrored in schema/second-shift.config.schema.json
-# (config-lint.sh's header declares the two must stay in lockstep). Nothing enforced that
-# mirror mechanically, so a one-sided edit was silent — and the enum is exactly the kind of
-# thing that gets widened on one side only. Drive BOTH artifacts instead of grepping either:
-#   forward  — every tier the SCHEMA declares must be ACCEPTED by config-lint;
-#   backward — config-lint's rejection message must name exactly the schema's enum, in order.
-# A tier added to config-lint alone fails backward; one added to the schema alone fails forward.
-#
-# The schema is a REPO artifact and ships inside no plugin, so from a marketplace install it
-# is structurally absent and its absence says nothing about drift. Distinguish the two by
-# probing the tree INTRINSICALLY — never by an environment variable a harness could export,
-# which would drain the signal for the consumer who runs this suite straight from their own
-# install, the exact case the skip exists for.
-ROOT="$HERE/../../.."
-if [[ -f "$ROOT/.claude-plugin/marketplace.json" && -d "$ROOT/plugins" ]]; then
-  IN_MONOREPO=1
-else
-  IN_MONOREPO=0
-fi
-SCHEMA="$ROOT/schema/second-shift.config.schema.json"
-# The mirror is on tierMap: modelOverrides.additionalProperties carries no enum to mirror,
-# and tierMap VALUES are raw dispatch models — expressible, so the schema
-# still declares them and this drives both sides of that copy.
-SCHEMA_Q='.properties.reviewers.properties.tierMap.additionalProperties.enum'
-if [[ ! -f "$SCHEMA" ]]; then
-  if [[ "$IN_MONOREPO" -eq 1 ]]; then
-    check "tierMap enum mirror: schema readable at $SCHEMA" 1
-  else
-    SKIP_REASON="SKIP: schema/second-shift.config.schema.json is a repo-only artifact, unreachable from an install — the tierMap enum lockstep did not run"
-  fi
-else
-  TIER_TMP="$TMPROOT/tier"
-  mkdir -p "$TIER_TMP"
-  while IFS= read -r tier; do
-    [[ -n "$tier" ]] || continue
-    jq -n --arg t "$tier" '{
-      configVersion: 3,
-      tracker: { type: "github" },
-      commands: { app: {} },
-      reviewers: { tierMap: { code: $t } }
-    }' > "$TIER_TMP/tier.json"
-    if "$LINT" "$TIER_TMP/tier.json" > /dev/null 2>&1; then
-      check "schema dispatch model '$tier' accepted as a tierMap value" 0
-    else
-      check "schema dispatch model '$tier' accepted as a tierMap value" 1
-    fi
-  done < <(jq -r "${SCHEMA_Q}[]" "$SCHEMA")
+# --- the generic checker, one row or more for each keyword
+unhandled=$(jq -c 'def nodes: ., (.properties // {} | .[] | nodes), (.additionalProperties, .items | objects | nodes);
+  [nodes | keys[]] | unique - ["type","required","enum","const","pattern","minLength","minItems","minProperties","minimum",
+    "maximum","properties","additionalProperties","items", "$schema","$id","title","description","default","format"]' "$SCHEMA")
+if [[ "$unhandled" == "[]" ]]; then ok "the checker handles each keyword of the schema"; else bad "schema keywords that the checker does not handle: $unhandled"; fi
 
-  # Backward: config-lint's rejection message must enumerate the schema's enum EXACTLY.
-  # Compared with `=`, not a grep — the substring form is the same false-green this repo
-  # already hit once (the assertion above used to pin a strict PREFIX of the real message,
-  # and so pinned nothing). A prefix match here is worse than useless: dropping a tier from the
-  # schema alone leaves the schema's shorter list a substring of config-lint's longer one,
-  # and the whole mirror check goes silently green in the exact direction it exists to catch.
-  EXPECTED_ENUM="$(jq -r "$SCHEMA_Q | join(\"|\")" "$SCHEMA")"
-  # `|| true`: the fixture is INVALID by construction, so $LINT exits 1 — and under the
-  # file's `set -e` a failing command substitution aborts the whole suite silently (it did,
-  # swallowing this check and every line after it until the demo exposed it).
-  ACTUAL_ENUM="$(
-    { "$LINT" "$FIX/invalid-bad-tiermap-value.json" 2>&1 || true; } \
-      | sed -n 's/.*reviewers\.tierMap\.code: must be //p' \
-      | head -1 | tr -d '[:space:]'
-  )"
-  if [[ -n "$ACTUAL_ENUM" && "$ACTUAL_ENUM" == "$EXPECTED_ENUM" ]]; then
-    check "tierMap enum mirror: config-lint reports exactly the schema's '$EXPECTED_ENUM'" 0
-  else
-    check "tierMap enum mirror: schema says '$EXPECTED_ENUM' but config-lint reports '$ACTUAL_ENUM'" 1
-  fi
-fi
-
-# The fabricated tree below runs this suite again, for the block above only.
-[[ -z "${SECOND_SHIFT_SELFTEST_FABRICATED_TREE:-}" ]] || finish
-
-for f in "$FIX"/valid-*.json; do
-  if "$LINT" "$f" > /dev/null 2>&1; then check "$(basename "$f") passes" 0; else check "$(basename "$f") passes" 1; fi
+passes  '.'
+refuses '[]' "the config: must be object"
+refuses '{}' "configVersion: required" "tracker: required" "commands: required"
+refuses '.commands = {}' "commands: needs at least 1 key(s)"
+refuses '.commands.app = "yarn test" | .tracker = 1' "tracker: must be object" "commands.app: must be object"
+refuses '.commands.app = {lint: 1, allowUnverified: "yes"}' \
+  "commands.app.lint: must be string or null" "commands.app.allowUnverified: must be boolean"
+refuses '.tracker = {}' "tracker.type: required"
+refuses '.tracker.type = "gitlab"' "tracker.type: must be one of github, jira"
+refuses '.commands.app.lanes = [{name: "", cwd: 1, commands: []}, {commands: ["a", 2]}, "npm ci"]' \
+  "commands.app.lanes[0].name: needs at least 1 character(s)" "commands.app.lanes[0].cwd: must be string" \
+  "commands.app.lanes[0].commands: needs at least 1 item(s)" "commands.app.lanes[1].name: required" \
+  "commands.app.lanes[1].commands[1]: must be string" "commands.app.lanes[2]: must be object"
+refuses '.commands.app.extraLanes = [{name: "x", when: "*", commands: ["a"], failureClass: "QUALITY"}, {name: "", commands: ["a"]}]' \
+  "commands.app.extraLanes[0].when: must be array" \
+  "commands.app.extraLanes[0].failureClass: must be one of FORMAT, LINT_AUTOFIX, TYPE_ERROR, TEST_FAILURE, PLAN_CMD_FAILURE, INFRA" \
+  "commands.app.extraLanes[1].name: needs at least 1 character(s)"
+passes  '.commands.app.extraLanes = [{name: "x", commands: ["a"]}]'
+refuses '.commands.app.testRunners = [{when: [], command: "t {file}", timeoutSeconds: 0},
+    {glob: ["*"], command: "t {file}", format: "tap", timeoutSeconds: 1.5}, {when: ["*"], command: 1, timeoutSeconds: "60"}]' \
+  "commands.app.testRunners[0].when: needs at least 1 item(s)" "commands.app.testRunners[0].timeoutSeconds: must be 1 or more" \
+  "commands.app.testRunners[1].when: required" "commands.app.testRunners[1].glob: $UNKNOWN" \
+  "commands.app.testRunners[1].format: must be one of exit, cases, vitest-json, jest-json, junit-xml" \
+  "commands.app.testRunners[1].timeoutSeconds: must be integer" "commands.app.testRunners[2].command: must be string" \
+  "commands.app.testRunners[2].timeoutSeconds: must be integer"
+refuses '.commands = {app: {testSupport: ["x", ""]}, api: {testSupport: []}}' \
+  "commands.app.testSupport[1]: needs at least 1 character(s)" "commands.api.testSupport: needs at least 1 item(s)"
+passes  '.baseBranch = "release/1.x" | .commands.app.testSupport = ["test/helpers/*.ts"]'
+for b in origin/main refs/heads/main 'a b\ndevelop' 'develop\n' ''; do
+  refuses ".baseBranch = \"$b\"" "baseBranch: must match $(jq -r .properties.baseBranch.pattern "$SCHEMA")"
 done
+refuses '.reviewers = {add: [{name: ""}, "x"], remove: "db-reviewer", tierMap: {code: "gpt"}, webComponentGlobs: ["a", 1]}' \
+  "reviewers.add[0].name: needs at least 1 character(s)" "reviewers.add[1]: must be object" "reviewers.remove: must be array" \
+  "reviewers.tierMap.code: must be one of haiku, sonnet, opus, fable" "reviewers.webComponentGlobs[1]: must be string"
+refuses '.design = {}' "design.provider: required"
+refuses '.design = {provider: "figma", liveRender: {command: "", storageState: 1, servers: [
+    {name: "", start: "", port: 0, readyUrl: ""}, {name: "b", start: "s {port}", port: 65536, readyUrl: "u {port}"}]}}' \
+  "design.liveRender.command: needs at least 1 character(s)" "design.liveRender.storageState: must be string" \
+  "design.liveRender.servers[0].name: needs at least 1 character(s)" "design.liveRender.servers[0].start: needs at least 1 character(s)" \
+  "design.liveRender.servers[0].port: must be 1 or more" "design.liveRender.servers[0].readyUrl: needs at least 1 character(s)" \
+  "design.liveRender.servers[1].port: must be 65535 or less"
 
-lint_once() { # $1 = fixture; sets out and rc from its one launch of the lint
-  local seen="$TMPROOT/seen.$1"
-  if [[ ! -f "$seen.rc" ]]; then
-    rc=0
-    "$LINT" "$FIX/$1" > "$seen" 2>&1 || rc=$?
-    echo "$rc" > "$seen.rc"
-  fi
-  out=$(cat "$seen"); rc=$(cat "$seen.rc")
+# --- a null: absent on an optional key, refused everywhere else
+passes  '. += {"$schema": null, baseBranch: null, reviewers: null, paths: {plansDir: null}, design: null} | .tracker.labels = null
+  | .commands.app += {lint: null, lanes: null, testSupport: null, extraLanes: [{name: "x", when: null, commands: ["a"], failureClass: null}],
+      testRunners: [{when: ["*"], format: null, command: "t {file}", timeoutSeconds: null}]}'
+refuses '.tracker.type = null | .bogus = null | .commands.app.lanes = [{name: "x", commands: [null]}] | .commands.web = null' \
+  "tracker.type: required" "commands.app.lanes[0].commands[0]: must be string" "commands.web: must be object" "bogus: $UNKNOWN"
+
+refuses '.commands.app += {lanes: false, extraLanes: false, testRunners: false}
+  | .design = {provider: "figma", liveRender: {command: "r {out}", servers: false}}' \
+  "commands.app.lanes: must be array" "commands.app.extraLanes: must be array" "commands.app.testRunners: must be array" \
+  "design.liveRender.servers: must be array"
+
+# --- removed keys, whatever their value: one line for each, and none for a key below a removed block
+refuses '. += {topology: {type: "standalone"}, gates: {mutation: true}, stageParams: {formatGlob: "*"}, grillWaivers: {}, run: null}
+  | .tracker.bot = null | .commands.app.lintAutofixes = false | .reviewers.default = []
+  | .paths = {pipelineStateDir: "x", runtimeData: null}
+  | .design = {provider: "figma", liveRender: {command: "r {out}", tolerancePx: 0, cwd: "app"}}' \
+  "tracker.bot: $UNKNOWN" "commands.app.lintAutofixes: $UNKNOWN" "topology: $UNKNOWN" "gates: $UNKNOWN" "stageParams: $UNKNOWN" \
+  "grillWaivers: $UNKNOWN" "run: $UNKNOWN" "reviewers.default: $UNKNOWN" "paths.pipelineStateDir: $UNKNOWN" "paths.runtimeData: $UNKNOWN" \
+  "design.liveRender.tolerancePx: $UNKNOWN" "design.liveRender.cwd: $UNKNOWN"
+
+# --- configVersion: its own line, first, and the rest of the config is still checked
+refuses '{topology: {}} + . | .configVersion = 2' \
+  "configVersion: 2 predates this plugin (current: 3) — see docs/migrations/v2-to-v3.md for the upgrade path" "topology: $UNKNOWN"
+refuses '.configVersion = 4' \
+  "configVersion: 4 is newer than this plugin understands (current: 3) — upgrade the marketplace pin (docs/releasing.md)"
+refuses '.configVersion = "3"' "configVersion: must be 3"
+
+# --- the rules that a schema cannot state; they wait until the config has the right shape
+refuses '.tracker = {type: "jira", labels: {queue: "ready"}}' "tracker.labels: github only (a JIRA repo has no queue/claim/label vocabulary)"
+refuses '.tracker = {type: "jira", labels: {queue: "ready"}, bogus: 1}' "tracker.bogus: $UNKNOWN"
+passes  '.reviewers = {tierMap: {mine: "haiku"}, modelOverrides: {a: "fable", b: "code", c: "mine"}}'
+refuses '.reviewers.modelOverrides = {"security-reviewer": "opuss"}' \
+  "reviewers.modelOverrides.security-reviewer: must name a dispatch model (haiku, sonnet, opus, fable) or a tier in the effective tierMap"
+refuses '.design = {provider: "figma", liveRender: {command: "r {route}", smokeCommand: "s"}}' \
+  "design.liveRender.command: must take the screenshot path as {out}" "design.liveRender.smokeCommand: must take {route}" \
+  "design.liveRender.smokeCommand: must take {mustShow}"
+refuses '.design = {provider: "figma", liveRender: {command: "r {out}", servers: [
+    {name: "api", start: "s", port: 3000, readyUrl: "u", envTemplate: "e"},
+    {name: "api", start: "s {port} {envFile}", port: 3001, readyUrl: "u {port}"}]}}' \
+  "design.liveRender.servers: duplicate name api" "design.liveRender.servers[0].start: must take {port}" \
+  "design.liveRender.servers[0].readyUrl: must take {port}" "design.liveRender.servers[0].envTemplate: needs envFile" \
+  "design.liveRender.servers[1].start: takes {envFile}, which needs envFile"
+passes  '.design = {provider: "claude-design", liveRender: {command: "r {out}", smokeCommand: "s {route} {mustShow}", storageState: "x", servers: [
+    {name: "api", start: "s {port} {envFile}", port: 3000.0, readyUrl: "u {port}", envFile: "a", envTemplate: "b"},
+    {name: "web", start: "s {port}", port: 5173, readyUrl: "u {port}"}]}}'
+
+runner() { # <format> <command> [<violation of the command>...]; with none, the runner passes
+  local e; e=".commands.app.testRunners = [{when: [\"*\"], format: \"$1\", command: $(jq -n --arg c "$2" '$c')}]"; shift 2
+  if [[ $# -eq 0 ]]; then passes "$e"; else refuses "$e" "${@/#/commands.app.testRunners[0].command: }"; fi
 }
+JSON_ONLY="belongs to the vitest-json and jest-json formats; format"
+CLASSES="{classes} belongs to the junit-xml format"
+runner exit  'bash {file}'
+runner exit  'CASES={cases} bash {files} > {report} {classes}' "$CLASSES" "required, a string that takes the test file as {file}" \
+  "{files} $JSON_ONLY exit runs one file, as {file}" "{report} $JSON_ONLY exit reads the exit code" \
+  "{cases} belongs to the cases format; format exit runs the whole file"
+runner cases 'CASES={cases} bash {file}'
+runner cases 'bash {files} {report} {classes}' "$CLASSES" "required, a string that takes the test file as {file}" \
+  "{files} $JSON_ONLY cases runs one file, as {file}" "{report} $JSON_ONLY cases reads its case lines"
+runner vitest-json 'vitest run --reporter=json --outputFile={report} --bail=0 {files}'
+runner vitest-json 'vitest run {file} {cases}' "format vitest-json requires {files} and {report}" \
+  "format vitest-json runs every file in one call, as {files}; {file} is refused" "{cases} belongs to the cases format" \
+  "format vitest-json requires --reporter=json" "format vitest-json requires --outputFile={report}" "format vitest-json requires --bail=0"
+runner vitest-json 'vitest run --reporter json --outputFile={report} --bail=0 {files}' "format vitest-json requires --reporter=json" \
+  "write --reporter, --outputFile and --bail as --flag=value; a space form is refused"
+runner vitest-json 'vitest run --reporter=json --reporter=default --outputFile={report} --outputFile.json=x --bail=0 {files} {classes}' \
+  "$CLASSES" "a second --reporter is refused — the JSON report must be the only one" \
+  "--outputFile.<x> is refused — a config outputFile would move the report"
+runner jest-json 'jest --json --outputFile={report} --runTestsByPath --bail=0 {files}'
+runner jest-json 'jest --outputFile {report} --bail 0 {files} {classes}' "$CLASSES" "format jest-json requires --json" \
+  "format jest-json requires --outputFile={report}" "format jest-json requires --runTestsByPath" "format jest-json requires --bail=0" \
+  "write --outputFile and --bail as --flag=value; a space form is refused"
 
-expect_violation() { # $1 = fixture, $2 = expected substring in error output
-  local out rc
-  lint_once "$1"
-  if [[ "$rc" -eq 0 ]]; then
-    check "$1 fails" 1
-  elif grep -qF "$2" <<< "$out"; then
-    check "$1 fails mentioning '$2'" 0
-  else
-    check "$1 fails mentioning '$2' (got: $(head -3 <<< "$out" | tr '\n' ' '))" 1
-  fi
-}
-
-expect_no_violation() { # $1 = fixture, $2 = substring that must NOT appear in any VIOLATION line
-  # Violation lines only (`✗ …`): the header line carries the fixture's path.
-  local out rc violations
-  lint_once "$1"
-  violations=$(grep -E '^[[:space:]]*✗' <<< "$out" || true)
-  if grep -qF "$2" <<< "$violations"; then
-    check "$1 does NOT also say '$2' (got: $(head -3 <<< "$out" | tr '\n' ' '))" 1
-  else
-    check "$1 does NOT also say '$2'" 0
-  fi
-}
-
-expect_violation invalid-bad-smokecommand.json      "design.liveRender.smokeCommand: must be string"
-expect_violation invalid-bad-tracker.json           "tracker.type must be github|jira"
-expect_violation invalid-bad-basebranch.json        "baseBranch: must be a bare branch name on origin"
-# commands is keyed by an id the scheduler resolves (the sole key, else this checkout's directory
-# name) and is no longer cross-checked against anything: a second key is legal. The fixture still
-# fails, on its modelOverrides typo, so the no-violation assertion reads a real failing run.
-expect_no_violation invalid-unknown-repo-and-tier.json "commands keyed by unknown repo ids"
-expect_violation invalid-unknown-repo-and-tier.json "reviewers.modelOverrides.security-reviewer: must name a dispatch model (haiku, sonnet, opus, fable) or a tier in the effective tierMap"
-# The schema half of modelOverrides is a bare string (the legal set is a cross-field union it
-# cannot express), so config-lint is the ONLY thing rejecting a mistyped override: a tier-shaped
-# typo must still fail, and tierMap values keep the real closed enum.
-expect_violation invalid-override-unknown-tier.json  "reviewers.modelOverrides.security-reviewer: must name a dispatch model"
-expect_violation invalid-bad-tiermap-value.json      "reviewers.tierMap.code: must be haiku|sonnet|opus|fable"
-expect_violation invalid-tracker-unknown-key.json   "tracker: unknown keys"
-expect_violation invalid-bad-design-provider.json   "design.provider must be figma|claude-design"
-expect_violation invalid-bad-liverender.json        "design.liveRender: unknown keys"
-expect_violation invalid-bad-liverender.json        "design.liveRender.command: required"
-expect_violation invalid-bad-extralane.json         "extraLanes[0].failureClass: must be a closed failure-taxonomy value"
-# testRunners: the file-to-runner map of the fails-without-the-change leg. valid-test-runners.json (in the
-# valid-*.json loop) fails when the key is missing from the commands allowlist; each malformed entry is named on its own
-expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[0].command: required, a string that takes the test file as {file}"
-expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[1].when: required, a non-empty array of file globs"
-expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[2]: unknown keys"
-expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[2].when: required"
-expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[3]: must be an object {when[], command, format?, timeoutSeconds?}"
-expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[4].timeoutSeconds: must be a whole number of seconds, 1 or more"
-expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[5].timeoutSeconds: must be a whole number of seconds, 1 or more"
-expect_violation invalid-bad-test-runners.json      "commands.app.testRunners[6].timeoutSeconds: must be a whole number of seconds, 1 or more"
-expect_violation invalid-bad-test-runners.json      "commands.web.testRunners: must be array"
-expect_no_violation invalid-bad-test-runners.json   "commands.app: unknown keys"
-# a runner's format decides its placeholders and, for a reporting format, the flags that keep the report
-# whole. valid-reporting-runners.json (in the valid-*.json loop) carries each format's accepted form and testSupport; each
-# entry of the invalid fixture is refused for its own reason
-R=invalid-bad-reporting-runners.json
-expect_violation "$R" 'commands.app.testRunners[0].format: unknown format "tap" — one of exit, cases, vitest-json, jest-json'
-expect_violation "$R" "commands.app.testRunners[1].command: format vitest-json requires {files} and {report}"
-expect_violation "$R" "commands.app.testRunners[1].command: format vitest-json runs every file in one call, as {files}; {file} is refused"
-expect_violation "$R" "commands.app.testRunners[1].command: format vitest-json requires --outputFile={report}"
-expect_violation "$R" "commands.app.testRunners[2].command: format vitest-json requires --reporter=json"
-expect_violation "$R" "commands.app.testRunners[2].command: write --reporter, --outputFile and --bail as --flag=value; a space form is refused"
-expect_violation "$R" "commands.app.testRunners[3].command: a second --reporter is refused"
-expect_violation "$R" "commands.app.testRunners[3].command: --outputFile.<x> is refused"
-expect_violation "$R" "commands.app.testRunners[4].command: format jest-json requires --runTestsByPath"
-expect_violation "$R" "commands.app.testRunners[4].command: format jest-json requires --outputFile={report}"
-expect_violation "$R" "commands.app.testRunners[4].command: write --outputFile and --bail as --flag=value; a space form is refused"
-expect_violation "$R" "commands.app.testRunners[5].command: {cases} belongs to the cases format; format exit runs the whole file"
-expect_violation "$R" "commands.app.testRunners[5].command: {report} belongs to the vitest-json and jest-json formats; format exit reads the exit code"
-expect_violation "$R" "commands.app.testRunners[6].command: required, a string that takes the test file as {file}"
-expect_violation "$R" "commands.app.testRunners[6].command: {files} belongs to the vitest-json and jest-json formats; format cases runs one file, as {file}"
-expect_violation "$R" "commands.web.testSupport: a non-empty array of file globs"
-expect_violation "$R" "commands.api.testSupport: a non-empty array of file globs"
-expect_no_violation "$R" "commands.app.testRunners[3].command: format vitest-json requires"
-expect_violation "$R" "one of exit, cases, vitest-json, jest-json, junit-xml"
-for w in "-Dtest={classes}" "-Dmaven.test.failure.ignore=true" "-DfailIfNoTests=false" "-Dsurefire.failIfNoSpecifiedTests=false"; do
-  expect_violation "$R" "commands.app.testRunners[7].command: format junit-xml requires $w as its own unquoted word"
-  expect_no_violation "$R" "commands.app.testRunners[9].command: format junit-xml requires $w"
-done
+WORD="as its own unquoted word"
+MVN_FLAGS="-Dmaven.test.failure.ignore=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false"
+BY_CLASS="format junit-xml selects tests by class, as {classes};"
+REFUSED=("$BY_CLASS {file} is refused" "$BY_CLASS {files} is refused" "$BY_CLASS {cases} is refused")
+GRADLE_RERUN="format junit-xml with Gradle requires --rerun (Gradle 7.6 or later) or cleanTest $WORD — an up-to-date test task writes no report"
+runner junit-xml "mvn test -Dtest={classes} $MVN_FLAGS"
 # a quoted word and a flag with another value do not count
-expect_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -Dtest={classes}"
-expect_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -Dmaven.test.failure.ignore=true"
-expect_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -DfailIfNoTests=false"
-expect_no_violation "$R" "commands.app.testRunners[8].command: format junit-xml requires -Dsurefire.failIfNoSpecifiedTests=false"
-expect_violation "$R" "commands.app.testRunners[9].command: -Dsurefire.skipAfterFailureCount is refused"
-for w in "{file}" "{files}" "{cases}"; do
-  expect_violation "$R" "commands.app.testRunners[9].command: format junit-xml selects tests by class, as {classes}; $w is refused"
-done
-expect_violation "$R" "commands.app.testRunners[9].command: {report} is refused under format junit-xml"
-for i in 10 11 12 13; do
-  expect_violation "$R" "commands.app.testRunners[$i].command: {classes} belongs to the junit-xml format"
-done
-expect_violation "$R" "commands.app.testRunners[14].command: required, a string"
-# Gradle: [15] and [16] name the tool and no selector, [17] is whole but carries each refused word, [18] is a wrapper script
-for i in 15 16; do
-  for w in "{classes} as its own" "--continue as its own" "--rerun (Gradle 7.6 or later) or cleanTest"; do
-    expect_violation "$R" "commands.app.testRunners[$i].command: format junit-xml with Gradle requires $w"
-  done
-done
-for i in 15 16 17 18; do
-  expect_no_violation "$R" "commands.app.testRunners[$i].command: format junit-xml requires -D"
-done
-expect_no_violation "$R" "commands.app.testRunners[17].command: format junit-xml with Gradle requires"
-expect_violation "$R" "commands.app.testRunners[17].command: --tests is refused"
-expect_violation "$R" "commands.app.testRunners[17].command: --fail-fast is refused"
-for w in "{file}" "{files}" "{cases}"; do
-  expect_violation "$R" "commands.app.testRunners[17].command: format junit-xml selects tests by class, as {classes}; $w is refused"
-done
-expect_violation "$R" "commands.app.testRunners[17].command: {report} is refused under format junit-xml — no Gradle flag moves the JUnit XML, so it is read from build/test-results/test"
-expect_violation "$R" "commands.app.testRunners[18].command: --tests is refused"
-expect_violation "$R" "commands.app.testRunners[18].command: format junit-xml with Gradle requires --continue"
-expect_no_violation "$R" "commands.app.testRunners[18].command: format junit-xml with Gradle requires --rerun"
-for i in 7 8 9; do
-  expect_no_violation "$R" "commands.app.testRunners[$i].command: format junit-xml with Gradle"
-done
-expect_no_violation "$R" "commands.app: unknown keys"
+runner junit-xml "mvn test '-Dtest={classes}' \"-Dmaven.test.failure.ignore=true\" -DfailIfNoTests=true" \
+  "format junit-xml requires -Dtest={classes} $WORD" "format junit-xml requires -Dmaven.test.failure.ignore=true $WORD" \
+  "format junit-xml requires -DfailIfNoTests=false $WORD" "format junit-xml requires -Dsurefire.failIfNoSpecifiedTests=false $WORD"
+runner junit-xml "mvn test -Dtest={classes} $MVN_FLAGS -Dsurefire.skipAfterFailureCount=0 {file} {files} {cases} {report}" "${REFUSED[@]}" \
+  "-Dsurefire.skipAfterFailureCount is refused, with any value — it cuts the report" \
+  "{report} is refused under format junit-xml — no Maven flag moves the Surefire reports, so they are read from target/surefire-reports of each module"
+runner junit-xml './gradlew test --rerun {classes} --continue'
+runner junit-xml 'backend/gradlew -p backend cleanTest test {classes} --continue'
+runner junit-xml "backend/gradlew test '{classes}' \"--continue\" --rerun-tasks" "format junit-xml with Gradle requires {classes} $WORD" \
+  "format junit-xml with Gradle requires --continue $WORD" "$GRADLE_RERUN"
+runner junit-xml './gradlew test --rerun {classes} --continue --tests x --fail-fast {file} {files} {cases} {report}' "${REFUSED[@]}" \
+  "--tests is refused — {classes} already writes it, once per class" "--fail-fast is refused — it cuts the report" \
+  "{report} is refused under format junit-xml — no Gradle flag moves the JUnit XML, so it is read from build/test-results/test of each module"
+# a wrapper script with {classes} as its own word is Gradle
+runner junit-xml 'bash ci/test.sh :api:cleanTest :api:test {classes} --tests=x' "format junit-xml with Gradle requires --continue $WORD" \
+  "--tests is refused — {classes} already writes it, once per class"
 
-# --- configVersion. The PRIOR version is the case a real consumer hits at the bump; it must be
-# rejected WITH the migration-doc pointer, never a bare "invalid".
-expect_violation invalid-configversion-2.json       "configVersion 2 predates this plugin (current: 3) — see docs/migrations/v2-to-v3.md for the upgrade path"
-expect_violation invalid-configversion-1.json       "configVersion 1 predates this plugin (current: 3) — see docs/migrations/v2-to-v3.md"
-expect_violation invalid-configversion-0.json       "configVersion 0 predates this plugin (current: 3)"
-expect_violation invalid-configversion-4.json       "configVersion 4 is newer than this plugin understands — upgrade the marketplace pin (docs/releasing.md)"
-# The v3 shape needs no topology: a v2 config that only bumped the number must not be told
-# topology is REQUIRED — it is told the block is gone.
-expect_no_violation valid-standalone-minimal.json   "topology"
-
-# --- Retired keys, all in one fixture. Each is rejected by NAME with the migration pointer, whatever
-# its value (run, tracker.bot and paths.runtimeData are null there). As many violations as rows means
-# that no key also gets the generic "unknown keys", which would not say what to write instead.
-R=invalid-removed-keys.json
-REMOVED=0
-while IFS= read -r row; do
-  REMOVED=$((REMOVED + 1))
-  expect_violation "$R" "✗ $row"
-done <<'EOF'
-topology was removed in configVersion 3
-topology.type was removed in configVersion 3
-topology.repos.be.path was removed in configVersion 3
-topology.repos.be.baseBranch was removed in configVersion 3
-topology.repos.be.worktreesDir was removed in configVersion 3
-topology.repos.be.ticketTag was removed in configVersion 3
-topology.repos.fe.path was removed in configVersion 3
-topology.repos.fe.baseBranch was removed in configVersion 3
-gates was removed in configVersion 3
-gates.mutation was removed in configVersion 3
-grillWaivers was removed in configVersion 3
-stageParams was removed in configVersion 3
-stageParams.planFilePattern was removed in configVersion 3
-stageParams.requiredLabels was removed in configVersion 3 — the label vocabulary is tracker.labels (queue, claimed, and tracker.labels.blockers
-stageParams.webComponentGlobs moved to reviewers.webComponentGlobs in configVersion 3
-stageParams.formatGlob was removed in configVersion 3
-stageParams.inertPattern was removed in configVersion 3
-stageParams.visualCapture was removed —
-design.liveRender.tolerancePx was removed in configVersion 3
-design.liveRender.cwd was removed in configVersion 3
-commands.app.lintAutofixes was removed in configVersion 3
-reviewers.default was removed
-paths.pipelineStateDir was removed
-paths.runtimeData was removed — close-out no longer keeps a worktree for ignored data
-run was removed — each limit keeps its default, and you change one at launch with RUN_BUILD_TIMEOUT, RUN_REVIEW_TIMEOUT, RUN_LANE_TIMEOUT, RUN_CHECKS_RED_MAX, RUN_COST_CEILING or --max-rounds
-tracker.bot was removed — second-shift writes as your own gh and git login
-EOF
-lint_once "$R"
-VIOLATIONS=$(grep -c '✗' <<< "$out" || true)
-POINTERS=$(grep '✗' <<< "$out" | grep -c '(docs/migrations/v2-to-v3\.md' || true)
-check "$R: $REMOVED retired keys, $VIOLATIONS violations" "$([[ "$VIOLATIONS" -eq "$REMOVED" ]] && echo 0 || echo 1)"
-check "$R: $POINTERS of $VIOLATIONS violations name the migration doc" "$([[ "$POINTERS" -eq "$VIOLATIONS" ]] && echo 0 || echo 1)"
-while read -r doc key; do
-  line=$(grep -F "✗ $key was removed" <<< "$out" || true)
-  check "$R: $key points at $doc.md" "$([[ "$line" == *"(docs/migrations/$doc.md)"* ]] && echo 0 || echo 1)"
-done <<'EOF'
-v2-to-v3 design.liveRender.cwd
-v2-to-v3 commands.app.lintAutofixes
-v2-to-v3 reviewers.default
-v2-to-v3 paths.pipelineStateDir
-v2-to-v3 paths.runtimeData
-v2-to-v3 run
-v2-to-v3 tracker.bot
-EOF
-
-# --- Keys with no message of their own. One key per config: the commands message does not name the key,
-# so in a shared config one refused key would hide another that passes.
-SCHEMA_DOC="(docs/config-schema.md lists the keys)"
-for path in stageWorkflows implementDelegates planGates commands.app.unitTestScope commands.app.testFile \
-    commands.app.integrationTest commands.app.apiTest commands.app.build gates.figma gates.apiTests gates.costTracking; do
-  jq --arg p "$path" 'setpath($p | split("."); true)' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/unknown-key.json"
-  case "$path" in
-    commands.*) want="commands.app: unknown keys $SCHEMA_DOC" ;;
-    gates.*)    want="gates was removed in configVersion 3 — delete the block (docs/migrations/v2-to-v3.md)" ;;
-    *)          want="unknown top-level keys: $path $SCHEMA_DOC" ;;
-  esac
-  rc=0; out=$("$LINT" "$TMPROOT/unknown-key.json" 2>&1) || rc=$?
-  check "$path is refused with '$want'" \
-    "$([[ "$rc" -eq 1 && "$(grep '✗' <<< "$out" || true)" == "  ✗ $want" ]] && echo 0 || echo 1)"
+for f in "$HERE"/config-lint-fixtures/valid-*.json; do
+  lint "$f"; if [[ "$rc" -eq 0 ]]; then ok "passes: $(basename "$f")"; else bad "passes: $(basename "$f") ($out)"; fi
 done
 
-# --- reviewers.webComponentGlobs: the new home of the web-component surface. The valid fixture
-# (valid-schema-key-standalone.json, in the valid-*.json loop) fails when the key is missing from
-# the reviewers allowlist; these pin the type checks it carried under stageParams.
-expect_no_violation valid-schema-key-standalone.json "reviewers: unknown keys"
-expect_violation invalid-webcomponentglobs-entry.json "reviewers.webComponentGlobs: every entry must be a string"
-
-# --- the config-lint type-check gaps. One packed fixture, one assertion per mutant class it
-# must KILL.
-expect_violation invalid-type-gaps.json             "reviewers.remove: must be array"
-expect_violation invalid-type-gaps.json             "commands.host.extraLanes[0].when: must be array"
-expect_violation invalid-type-gaps.json             "paths.plansDir: must be string"
-expect_violation invalid-type-gaps.json             "commands.host.lanes[0].cwd: must be string"
-expect_violation invalid-type-gaps.json             "commands.host.lanes[0].commands: must be array"
-expect_violation invalid-type-gaps.json             "commands.host.lanes[1].commands: at least one required"
-expect_violation invalid-type-gaps.json             "reviewers.webComponentGlobs: must be array"
-
-# --- a non-object lanes[]/extraLanes[] entry must be a CLEAN violation. Without the entry-shape
-# guard a string/number/array lane lint-clean-passed (jq's right-to-left `+` and `.name?`-on-a-
-# string yielding `empty` collapsed the whole chain), and the scheduler would then skip it — a
-# false green. The trailing well-formed lane proves the guard is per-entry.
-expect_violation invalid-bad-lane-shape.json        "commands.host.lanes[0]: must be an object"
-expect_violation invalid-bad-lane-shape.json        "commands.host.lanes[1]: must be an object"
-expect_violation invalid-bad-lane-shape.json        "commands.host.lanes[2]: must be an object"
-expect_violation invalid-bad-lane-shape.json        "commands.host.lanes[3]: must be an object"
-expect_violation invalid-bad-lane-shape.json        "commands.host.extraLanes[0]: must be an object"
-
-# --- a non-object group is a named violation, and the rest of the config is still linted: each fixture
-# also carries an unknown top-level key that must still be reported.
-for g in tracker:tracker commands:commands commands-entry:commands.web tracker-labels:tracker.labels \
-    reviewers:reviewers \
-    reviewers-add-entry:'reviewers.add[0]' reviewers-modeloverrides:reviewers.modelOverrides \
-    reviewers-tiermap:reviewers.tierMap paths:paths design:design design-liverender:design.liveRender; do
-  f="invalid-non-object-${g%%:*}.json"
-  case "${g#*:}" in tracker|commands) msg="${g#*:}: required object" ;; *) msg="${g#*:}: must be object" ;; esac
-  expect_violation "$f" "$msg"
-  expect_violation "$f" "unknown top-level keys: bogus"
-done
-
-# --- the route smoke substitutes its placeholders blindly, so a template without them greens every row.
-expect_violation invalid-liverender-placeholders.json "design.liveRender.command: must take the screenshot path as {out}"
-expect_violation invalid-liverender-placeholders.json "design.liveRender.smokeCommand: must take {route}"
-expect_violation invalid-liverender-placeholders.json "design.liveRender.smokeCommand: must take {mustShow}"
-expect_violation invalid-liverender-servers.json "design.liveRender.servers[0].start: must take {port}"
-expect_violation invalid-liverender-servers.json "design.liveRender.servers[0].readyUrl: must take {port}"
-expect_violation invalid-liverender-servers.json "design.liveRender.servers[0].port: required, one port, an integer from 1 to 65535"
-expect_violation invalid-liverender-servers.json "design.liveRender.servers[0].envTemplate: needs envFile"
-expect_violation invalid-liverender-servers.json "design.liveRender.servers: duplicate name api"
-expect_violation invalid-liverender-servers.json "design.liveRender.servers[1].port: required, one port, an integer from 1 to 65535"
-expect_violation invalid-liverender-servers.json "design.liveRender.servers[1]: unknown keys"
-expect_no_violation invalid-liverender-servers.json "design.liveRender.servers[2].port"
-expect_violation invalid-liverender-servers.json "design.liveRender.servers[1].start: takes {envFile}, which needs envFile"
-expect_violation invalid-liverender-servers.json "design.liveRender.servers[2].name: required, a non-empty string"
-expect_no_violation invalid-liverender-servers.json "design.liveRender: unknown keys"
-expect_violation invalid-liverender-storage-state.json "design.liveRender.storageState: must be string"
-expect_no_violation invalid-liverender-storage-state.json "design.liveRender: unknown keys"
-
-# --- a setup lane with no command is refused by the scheduler's preflight; lint must refuse it too.
-expect_violation invalid-lane-no-commands.json      "commands.host.lanes[0].commands: required"
-expect_violation invalid-lane-no-commands.json      "commands.host.lanes[1].commands: at least one required"
-
-# --- where the tier alphabet comes from. It ships in review-toolkit, another plugin, so each
-# resolution route gets a fixture tier only THAT route's doc declares: a pass proves the route was
-# read, not that some other copy happened to carry the same name.
-tier_doc() { # $1 = path, $2 = the one tier it declares
-  mkdir -p "$(dirname "$1")"
-  printf '## Tier alphabet\n\n| Tier | Token |\n| --- | --- |\n| %s | sonnet |\n' "$2" > "$1"
+# --- the files the lint needs
+expect() { # <label> <rc> <text in the output>
+  if [[ "$rc" -eq "$2" && "$out" == *"$3"* ]]; then ok "$1"; else bad "$1 (rc=$rc: $out)"; fi
 }
-tier_cfg() { # $1 = path, $2 = the override value
-  jq -n --arg t "$2" '{configVersion: 3, tracker: {type: "github"}, commands: {app: {}},
-    reviewers: {modelOverrides: {"security-reviewer": $t}}}' > "$1"
-}
-expect_tier() { # $1 = label, $2 = lint path, $3 = config, $4 = expected substring or "" for a pass
-  local out rc=0
-  out=$(env -u SECOND_SHIFT_TIER_DOC "${@:5}" bash "$2" "$3" 2>&1) || rc=$?
-  if [[ -z "$4" ]]; then
-    if [[ "$rc" -eq 0 ]]; then check "$1" 0; else check "$1 (rc=$rc: $(tail -1 <<< "$out"))" 1; fi
-  elif [[ "$rc" -eq 1 ]] && grep -qF "$4" <<< "$out"; then
-    check "$1" 0
-  else
-    check "$1 (rc=$rc: $(tail -1 <<< "$out"))" 1
-  fi
-}
-TA="$TMPROOT/tier-alphabet"
-tier_doc "$TA/env/model-tiering.md" envtier
-tier_cfg "$TA/env.json" envtier
-expect_tier "SECOND_SHIFT_TIER_DOC supplies the alphabet" "$LINT" "$TA/env.json" "" \
-  SECOND_SHIFT_TIER_DOC="$TA/env/model-tiering.md"
-# Cache layout: 0.0.10 is the newer dir but carries no workflows/ (the resolver's marker), so
-# 0.0.9 must win — which proves the marker check, not just version order.
-CACHE="$TA/cache/mkt"
-mkdir -p "$CACHE/dev-pipeline/1.0.0/tools" "$CACHE/review-toolkit/0.0.9/workflows"
-cp "$LINT" "$CACHE/dev-pipeline/1.0.0/tools/config-lint.sh"
-tier_doc "$CACHE/review-toolkit/0.0.9/model-tiering.md" cachetier
-tier_doc "$CACHE/review-toolkit/0.0.10/model-tiering.md" decoytier
-tier_cfg "$TA/cache.json" cachetier
-expect_tier "cache: the newest review-toolkit carrying workflows/ supplies the alphabet" \
-  "$CACHE/dev-pipeline/1.0.0/tools/config-lint.sh" "$TA/cache.json" ""
-tier_cfg "$TA/decoy.json" decoytier
-expect_tier "cache: a review-toolkit without workflows/ is not read" \
-  "$CACHE/dev-pipeline/1.0.0/tools/config-lint.sh" "$TA/decoy.json" "must name a dispatch model"
-# No alphabet anywhere: still rejected, and the message names the missing alphabet rather than
-# calling the tier unknown.
-mkdir -p "$TA/bare/dev-pipeline/1.0.0/tools"
-cp "$LINT" "$TA/bare/dev-pipeline/1.0.0/tools/config-lint.sh"
-expect_tier "no alphabet anywhere: a tier-named override names the missing alphabet" \
-  "$TA/bare/dev-pipeline/1.0.0/tools/config-lint.sh" "$FIX/valid-tier-named-override.json" \
-  "reviewers.modelOverrides.security-reviewer: cannot read the tier alphabet (review-toolkit's model-tiering.md not found)"
-expect_tier "no alphabet anywhere: a raw dispatch model still passes" \
-  "$TA/bare/dev-pipeline/1.0.0/tools/config-lint.sh" "$FIX/valid-fable-override.json" ""
+lint "$TMP/none.json"; expect "a missing config exits 3" 3 "no such file: $TMP/none.json"
+printf 'x: 1\n' > "$TMP/text.json"; lint "$TMP/text.json"; expect "a config that is not JSON exits 1" 1 "not valid JSON"
+: > "$TMP/empty.json"; lint "$TMP/empty.json"; expect "an empty config exits 1" 1 "not valid JSON"
 
-# missing file → usage error (3), not a lint failure
-if "$LINT" "$FIX/does-not-exist.json" > /dev/null 2>&1; then rc=0; else rc=$?; fi
-check "missing file exits 3" "$([[ "$rc" -eq 3 ]] && echo 0 || echo 1)"
+# Where the tier alphabet comes from: each doc below declares a tier that no other doc has. In the cache,
+# 0.0.10 is newer and has no workflows/, so 0.0.9 wins.
+tier_doc() { mkdir -p "$1"; printf '## Tier alphabet\n\n| Tier | Token |\n| --- | --- |\n| %s | sonnet |\n' "$2" > "$1/model-tiering.md"; }
+override() { jq --arg t "$1" '.reviewers.modelOverrides.a = $t' <<< "$BASE" > "$TMP/config.json"; }
+INSTALLED="$TMP/cache/mkt/dev-pipeline/1.0.0/tools"; mkdir -p "$INSTALLED"
+cp "$LINT" "$INSTALLED/config-lint.sh"; LINT="$INSTALLED/config-lint.sh"
+override opus; lint "$TMP/config.json"; expect "no schema beside the lint exits 3" 3 "cannot read the config schema: $INSTALLED/second-shift.config.schema.json"
+cp "$SCHEMA" "$INSTALLED/"
+lint "$TMP/config.json"; expect "no alphabet: a dispatch model passes" 0 OK
+override code; lint "$TMP/config.json"
+expect "no alphabet: the message says so" 1 "reviewers.modelOverrides.a: cannot read the tier alphabet (review-toolkit's model-tiering.md not found)"
+tier_doc "$TMP/env" envtier; override envtier
+export SECOND_SHIFT_TIER_DOC="$TMP/env/model-tiering.md"; lint "$TMP/config.json"; unset SECOND_SHIFT_TIER_DOC
+expect "SECOND_SHIFT_TIER_DOC supplies the alphabet" 0 OK
+tier_doc "$TMP/cache/mkt/review-toolkit/0.0.9" cachetier; mkdir "$TMP/cache/mkt/review-toolkit/0.0.9/workflows"
+tier_doc "$TMP/cache/mkt/review-toolkit/0.0.10" decoytier
+override cachetier; lint "$TMP/config.json"; expect "cache: the newest review-toolkit with workflows/ supplies the alphabet" 0 OK
+override decoytier; lint "$TMP/config.json"; expect "cache: a review-toolkit without workflows/ is not read" 1 "must name a dispatch model"
 
-# --- the skip path must be UNREACHABLE in the monorepo ------------------------------------
-# Deleting the schema from the working tree cannot prove that: the deletion would also have to
-# survive into whatever tree the probe reads. So FABRICATE one — a root carrying the monorepo
-# markers and NOT the artifact, with a copy of this directory at exactly the depth the probe
-# walks. The copy must hard-FAIL: an rc that is neither 0 nor 77, and no SKIP line at all.
-# The variable ends the inner run after the schema block. It gates a FIXTURE, never the skip
-# discriminator, which stays intrinsic.
-FAB="$TMPROOT/fab"
-mkdir -p "$FAB/.claude-plugin" "$FAB/plugins/dev-pipeline"
-printf '{}\n' > "$FAB/.claude-plugin/marketplace.json"
-cp -R "$HERE" "$FAB/plugins/dev-pipeline/tools"
-fab_rc=0
-fab_out="$(SECOND_SHIFT_SELFTEST_FABRICATED_TREE=1 \
-  bash "$FAB/plugins/dev-pipeline/tools/$(basename "${BASH_SOURCE[0]}")" 2>&1)" || fab_rc=$?
-if [[ "$fab_rc" -ne 0 && "$fab_rc" -ne 77 ]] && ! grep -q '^SKIP: ' <<< "$fab_out"; then
-  check "monorepo markers + absent schema still hard-FAILs, never skips (rc=$fab_rc)" 0
-else
-  check "monorepo markers + absent schema must hard-FAIL, not skip (rc=$fab_rc, skip line: $(grep -c '^SKIP: ' <<< "$fab_out"))" 1
-fi
-
-# The per-engineer <config>.local.json beside a valid config (run.sh C6a). Built in scratch space, not
-# under config-lint-fixtures/: the valid-*.json glob above would lint a *.local.json as a main config.
-LC="$TMPROOT/local"
-mkdir -p "$LC"
-cp "$FIX/valid-standalone-minimal.json" "$LC/second-shift.config.json"
-lint_local() { # $1 = label, $2 = local file content, $3 = expected substring ("" = must pass); sets out
-  local rc=0
-  printf '%s\n' "$2" > "$LC/second-shift.config.local.json"
-  out=$("$LINT" "$LC/second-shift.config.json" 2>&1) || rc=$?
-  if [[ -z "$3" ]]; then
-    [[ "$rc" -eq 0 ]] && check "$1 passes" 0 || check "$1 passes (got: $(head -3 <<< "$out" | tr '\n' ' '))" 1
-  elif [[ "$rc" -ne 0 ]] && grep -qF "$3" <<< "$out"; then
-    check "$1 fails mentioning '$3'" 0
-  else
-    check "$1 fails mentioning '$3' (rc=$rc, got: $(head -3 <<< "$out" | tr '\n' ' '))" 1
-  fi
+# --- the per-engineer <config>.local.json (run.sh C6a)
+mkdir "$TMP/local"; jq . <<< "$BASE" > "$TMP/local/c.json"
+local_file() { # <content> <rc> <text in the output>
+  printf '%s\n' "$1" > "$TMP/local/c.local.json"; lint "$TMP/local/c.json"; expect "local file: $1" "$2" "$3"
 }
-lint_local "local branchPrefix override" '{"tracker":{"branchPrefix":"jdoe/"}}' ""
-lint_local "local file setting a team key" '{"tracker":{"branchPrefix":"jdoe/"},"run":{"maxRounds":9}}' "run.maxRounds: the per-engineer file may set tracker.branchPrefix only"
-lint_local "local file setting another tracker key" '{"tracker":{"type":"jira"}}' "tracker.type: the per-engineer file may set tracker.branchPrefix only"
-lint_local "local empty branchPrefix" '{"tracker":{"branchPrefix":""}}' "tracker.branchPrefix: must be a non-empty string"
-lint_local "local non-JSON file" 'jdoe/' "not valid JSON"
-# null is itself a leaf of the file, and the block holds leaves below it: neither may add a second violation.
-for v in null '{"app":{"clientId":"Iv1-test","appName":"acme-bot","privateKeyFilename":"acme-bot.pem","installationId":7}}'; do
-  lint_local "local tracker.bot = $v" "{\"tracker\":{\"branchPrefix\":\"jdoe/\",\"bot\":$v}}" \
-    "tracker.bot was removed — second-shift writes as your own gh and git login. Delete the block (docs/migrations/v2-to-v3.md)"
-  check "local tracker.bot = $v is one violation" "$([[ "$(grep -c '✗' <<< "$out")" -eq 1 ]] && echo 0 || echo 1)"
+ONLY="the per-engineer file may set tracker.branchPrefix only"
+local_file '{"tracker":{"branchPrefix":"jdoe/"}}' 0 "c.local.json"
+local_file '{"tracker":{"branchPrefix":"jdoe/"},"run":{"maxRounds":9}}' 1 "run.maxRounds: $ONLY"
+local_file '{"tracker":{"type":"jira"}}' 1 "tracker.type: $ONLY"
+local_file '{"tracker":{"branchPrefix":""}}' 1 "tracker.branchPrefix: must be a non-empty string"
+local_file 'jdoe/' 1 "not valid JSON"
+# null is itself a leaf of the file, and the block holds leaves below it: neither may add a second violation
+for v in null '{"app":{"clientId":"x","installationId":7}}'; do
+  local_file "{\"tracker\":{\"branchPrefix\":\"jdoe/\",\"bot\":$v}}" 1 "tracker.bot was removed"
+  if [[ "$(grep -c '✗' <<< "$out")" -eq 1 ]]; then ok "tracker.bot = $v is one violation"; else bad "tracker.bot = $v: $out"; fi
 done
-git -C "$LC" init -q && git -C "$LC" add second-shift.config.local.json
-lint_local "committed local file" '{"tracker":{"branchPrefix":"jdoe/"}}' "committed to git"
+jq '.bogus = 1' <<< "$BASE" > "$TMP/local/c.json"
+local_file '{"run":1}' 1 "run: $ONLY"; expect "a wrong config does not hide the local file" 1 "bogus: $UNKNOWN"
+git -C "$TMP/local" init -q && git -C "$TMP/local" add c.local.json
+local_file '{"tracker":{"branchPrefix":"jdoe/"}}' 1 "committed to git"
 
-finish
+if [[ "$FAILS" -gt 0 ]]; then echo "config-lint selftest: $FAILS FAILURE(S)"; exit 1; fi
+echo "config-lint selftest: all green"

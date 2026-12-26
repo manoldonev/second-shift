@@ -89,8 +89,8 @@ harness lives in a subdirectory of this repo, put the `cd` into the command itse
 Nothing to change in the config, but know it: every configured check blocks. `lanes[]` setup
 steps run first, then `lint`, `typecheck`, `test`, `format`, then every `extraLanes` entry whose
 `when` globs match a changed file (or that has none), plus the ticket record's `## Checks`. The
-old advisory status of `lint` and `test` is gone. `extraLanes[].failureClass` is still required
-but no longer changes behavior. A setup lane's `cwd` is a path under the worktree.
+old advisory status of `lint` and `test` is gone. `extraLanes[].failureClass` is optional,
+and nothing reads it. A setup lane's `cwd` is a path under the worktree.
 
 ### Before / after
 
