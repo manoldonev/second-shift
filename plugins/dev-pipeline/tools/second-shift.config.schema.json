@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/manoldonev/second-shift/schema/second-shift.config.schema.json",
+  "title": "second-shift consumer-repo configuration (static context)",
+  "description": "The single per-repo onboarding file (.claude/second-shift.config.json). Everything repo-specific that the generic plugins need: tracker, the command truth table, reviewer registry deltas, paths and the design axis. Domain knowledge does NOT belong here — it lives in repo-local skills and extension files (see docs/extension-points.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["configVersion", "tracker", "commands"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional editor-validation pointer; onboard writes the schema URL at the pinned marketplace ref."
+    },
+    "configVersion": {
+      "const": 3,
+      "description": "Schema version of this config file; bumped only on breaking schema changes. The upgrade from 2 is docs/migrations/v2-to-v3.md."
+    },
+    "baseBranch": {
+      "type": "string",
+      "pattern": "^(?!origin/|refs/)[^\\s~^:?*\\[\\\\]+$",
+      "description": "The branch the lane forks from, opens its PR against and reviews against — a bare name on origin (e.g. \"develop\"), never origin/ or refs/. Omit it to use the remote default branch (origin/HEAD, falling back to origin/main, then origin/master). A configured branch that does not resolve on origin refuses the run (env-base-unreadable). With a branch other than the remote default, a merge does not close the GitHub ticket: someone closes it by hand. The run-state labels go at the close only when the unclaim workflow is on the default branch; else remove them by hand."
+    },
+    "tracker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["github", "jira"] },
+        "writes": {
+          "type": "boolean",
+          "default": true,
+          "description": "Whether the build and review sessions may write to the tracker. The annotated default is github's; the runtime default is false for any other tracker. A false value starts /dev-pipeline:run's sessions without Atlassian write tools. A true value under jira does not deny those tools and does not allow them: only an allow rule for mcp__<server>__<tool> in the operator's Claude Code settings does. Under github the scheduler still swaps the claim labels, posts the claim marker and posts the closing comment. The ticket read stays active regardless."
+        },
+        "branchPrefix": {
+          "type": "string",
+          "description": "Branch-name namespace prepended to the ticket key: the work branch is \"<branchPrefix><ticketKey>\" (a jira key lowercased). Read by /dev-pipeline:run, which stops with env-branch-prefix when neither this file nor the per-engineer file sets it. github example: \"claude/acme-\" (→ claude/acme-42). JIRA example: an identifier plus a slash, e.g. \"jdoe/\" (→ jdoe/gh-540). The committed value is the team's; an engineer overrides it for their own runs in a gitignored .claude/second-shift.config.local.json, which may set tracker.branchPrefix and nothing else."
+        },
+        "keyPattern": {
+          "type": "string",
+          "description": "Regex for ticket keys as used in branch names and record filenames (e.g. \"[A-Z]+-[0-9]+\" for JIRA, \"[0-9]+\" for GitHub issue numbers). /dev-pipeline:run refuses a key that does not match. Absent = accept any non-empty key."
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "github only: the queue/claim/blocker label vocabulary by ROLE. Read by /dev-pipeline:run (the queue check, the blocker skip and the claim swap). Absent → the shipped defaults.",
+          "properties": {
+            "queue": { "type": "string", "description": "The label the pipeline picks work from and drops at claim. A crashed claim swap can leave it behind, so the unclaim workflow /second-shift:onboard emits also releases it when the item CLOSES. Default \"ready-for-dev\"." },
+            "claimed": { "type": "string", "description": "The label added atomically at claim. It stays on while the work is in flight, including through review, and is released when the tracker item CLOSES, by the unclaim workflow /second-shift:onboard emits. Default \"in-progress\"." },
+            "blockers": { "type": "array", "items": { "type": "string" }, "description": "Labels that block auto-pickup (an issue carrying any is skipped). Default [\"epic\",\"needs-intake-review\",\"needs-spec-work\",\"needs-plan-review\"]." }
+          }
+        }
+      }
+    },
+    "commands": {
+      "type": "object",
+      "description": "Command truth table keyed by an id. /dev-pipeline:run uses the sole key, else the key equal to the main checkout's directory name (a linked worktree resolves to its main checkout); nothing cross-checks the ids. null = check not available in this repo.",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "lint": { "type": ["string", "null"] },
+          "typecheck": { "type": ["string", "null"] },
+          "test": { "type": ["string", "null"] },
+          "format": { "type": ["string", "null"] },
+          "allowUnverified": { "type": "boolean", "description": "Zero-check safety valve. When no check is configured (lint/typecheck/test/format all null, no extraLanes) and the ticket record declares no ## Checks, /dev-pipeline:run treats the round as red — unless this is true, which declares the opt-out deliberate. Inert when any check is configured." },
+          "lanes": {
+            "type": "array",
+            "description": "SETUP-only steps (e.g. dependency install, workspace-package builds) run by /dev-pipeline:run in order, fail-fast, BEFORE the checks, after every build. Each entry's cwd is a path under the ticket worktree. Do not put a check here; additive checks are extraLanes.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "commands"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "cwd": { "type": "string" },
+                "commands": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+              }
+            }
+          },
+          "extraLanes": {
+            "type": "array",
+            "description": "Additive checks, run by /dev-pipeline:run after lint/typecheck/test/format on every build. Every one blocks: a red one spends one attempt on the checks-red counter (RUN_CHECKS_RED_MAX, default 3), and its log goes to the next build session.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "commands"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1, "description": "kebab-case, unique; names the lane in the check log." },
+                "when": { "type": "array", "items": { "type": "string" }, "description": "Changed-file globs: the lane runs when any file changed on the branch matches one. Empty/absent = always run." },
+                "commands": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                "failureClass": {
+                  "type": "string",
+                  "enum": ["FORMAT", "LINT_AUTOFIX", "TYPE_ERROR", "TEST_FAILURE", "PLAN_CMD_FAILURE", "INFRA"],
+                  "description": "Optional. Nothing reads it: every configured lane blocks. The key stays accepted because present configs carry it."
+                }
+              }
+            }
+          },
+          "testRunners": {
+            "type": "array",
+            "description": "Optional. How /dev-pipeline:run runs the tagged tests on its fails-without-the-change check: after the checks and the plan coverage pass, it applies the head's tagged test files onto the record commit's tree and runs them through the first entry whose `when` glob matches each file; every named test must fail there. A tagged file no entry matches is red unless the record marks its AC `unchecked`. Absent = the check is not-applicable, noted in the run block. Read once at launch: a build cannot change it mid-run. config-lint checks each format's placeholders and flags.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["when", "command"],
+              "properties": {
+                "when": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1, "description": "File globs, matched against the repo-relative path as extraLanes' `when` is (`*` crosses `/`)." },
+                "format": { "type": "string", "enum": ["exit", "cases", "vitest-json", "jest-json", "junit-xml"], "description": "Optional, default exit. exit: one call per file, {file}, any non-zero exit counts as failing, the file is the unit. cases: one call per file, {file} and optional {cases}; the test prints `case<TAB><passed|failed><TAB><id>` per case at exit, and each named file::case is judged by its line. vitest-json / jest-json: one call over every tagged file of the runner, {files} and {report}; each named file::case is judged by its row in the JSON report. vitest-json requires --reporter=json, --outputFile={report} and --bail=0; jest-json --json, --outputFile={report}, --runTestsByPath and --bail=0. junit-xml: one Maven or Gradle call over every tagged class of the runner, {classes}. With Gradle ({classes} is its own word), each named file::test is judged by its rows, which carry display names, in build/test-results/test/TEST-*.xml of the file's module; it requires --continue and one of --rerun, cleanTest or a task path that ends in :cleanTest, each as its own unquoted word, and refuses --tests and --fail-fast. With Maven (-Dtest={classes}), each named file::method is judged by its rows in target/surefire-reports/TEST-*.xml of the file's module; it requires -Dtest={classes}, -Dmaven.test.failure.ignore=true, -DfailIfNoTests=false and -Dsurefire.failIfNoSpecifiedTests=false, each as its own unquoted word, and refuses -Dsurefire.skipAfterFailureCount." },
+                "command": { "type": "string", "description": "The command, run from the worktree root with CI=1 (start it with `env -u CI` to remove that, or with `CI=false` to replace it). {file}: the file's repo-relative path, shell-quoted (exit, cases). {cases}: the selected case ids as one shell-quoted, space-separated word (cases). {files}: every tagged file's realpath, each shell-quoted (vitest-json, jest-json). {report}: a scheduler-owned report path, deleted before the call (vitest-json, jest-json). {classes}: the fully qualified class names of the tagged files under src/test/java, as one shell-quoted, comma-joined word after -Dtest= (junit-xml with Maven), or as --tests <class> once per class, each name shell-quoted (junit-xml with Gradle)." },
+                "timeoutSeconds": { "type": "integer", "minimum": 1, "description": "Optional, default 600. The bound on one call: one file for exit and cases, the batch for a json format or junit-xml. Past it the call's whole process group is killed (TERM, then KILL 10s later) and every test in it is red, never counted as failing: a runner that hangs on every tree would otherwise pass every proof." }
+              }
+            }
+          },
+          "testSupport": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "description": "Optional. Globs of helper files, matched as `when` is. On the fails-without-the-change check, a file changed since the record commit that matches one and exists at the head goes onto the record commit's tree from the head, beside the tagged files; it is never run. A matching file the head deleted is left as the record commit has it. A repo with snapshots lists its .snap files here."
+          }
+        }
+      }
+    },
+    "reviewers": {
+      "type": "object",
+      "description": "Deltas against the plugin-shipped review-lead registry.",
+      "additionalProperties": false,
+      "properties": {
+        "add": {
+          "type": "array",
+          "description": "Repo-local reviewer agents (in this repo's .claude/agents/) to register with review-lead.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "dimensions": { "type": "array", "items": { "type": "string" }, "description": "Review dimensions this agent covers (dedup/routing hint for review-lead)." }
+            }
+          }
+        },
+        "remove": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Plugin-shipped reviewers to disable in this repo (e.g. db-reviewer in an FE repo)."
+        },
+        "modelOverrides": {
+          "type": "object",
+          "description": "Per-agent model-tier override, keyed by any agent the .mjs dispatch tables model — the review-lead panel reviewers, the intake fan-out agents, and the structured-emitter transcription sink. Values must be tiers this consumer's subscription can actually dispatch — an inaccessible tier surfaces as a dead reviewer. Fable is a shipped default: shipped dispatch tables name it as the `cross` tier, which resolves to `fable` unless reviewers.tierMap.cross retargets it (`\"cross\": \"opus\"` turns Fable off).",
+          "additionalProperties": { "type": "string", "description": "A dispatch model (haiku, sonnet, opus, fable) OR a tier name from the effective reviewers.tierMap. That union is a cross-field constraint JSON Schema cannot express — it depends on a sibling property — so this half asserts only \"string\" and config-lint.sh carries the real check, including typo detection. Do not re-add an enum here: it would reject every legal tier name." }
+        },
+        "tierMap": {
+          "type": "object",
+          "description": "Retarget an abstract tier to a different dispatch model. MERGES per tier over the plugin-shipped alphabet in review-toolkit's model-tiering.md, so a config naming one tier leaves the rest at their defaults. Shipped dispatch tables name tiers rather than vendor tokens, so a consumer whose subscription lacks a model class retargets it here instead of forking the plugin.",
+          "additionalProperties": { "enum": ["haiku", "sonnet", "opus", "fable"] }
+        },
+        "webComponentGlobs": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["**/*.{tsx,jsx,vue,svelte,css,scss,less}"],
+          "description": "The web-component surface: the globs whose presence in the diff route the a11y reviewer and the design-fidelity reviewer (read by review-lead when it selects the panel). The default is repo-wide. Set this when the components use another extension or the surface should be narrower — e.g. [\"src/app/**/*.{html,ts}\"] (Angular), [\"src/**/*.vue\"] (Vue), [\"app/**/*.tsx\"] (React Router v7). An explicit empty array declares that the repo has no web-component surface; on an unarmed diff neither reviewer is routed."
+        }
+      }
+    },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plansDir": { "type": "string", "default": "docs/plans", "description": "Directory (worktree-relative) holding the committed intake record, <plansDir>/<repo>-<key>-decisions.md, which /dev-pipeline:run commits as the branch's first commit. It is not the plan-mode plans directory: that is Claude Code's own plansDirectory setting." }
+      }
+    },
+    "design": {
+      "type": "object",
+      "description": "Optional design-fidelity axis. Selects the design-toolkit adapter family. The provider picks the design-fidelity reviewer, in /dev-pipeline:run's review and in the ad hoc /review-toolkit:review-lead alike: claude-design picks design-faithful-reviewer, and figma or no provider picks figma-faithful-reviewer; a handoff URL in the record does not change the pick. Key absent = no provider declared, not design fidelity off: /dev-pipeline:run requires no design section in the record, and review-lead still routes figma-faithful-reviewer on a diff that matches reviewers.webComponentGlobs. To turn the fidelity reviewer off, set reviewers.webComponentGlobs to [] or remove the reviewer with reviewers.remove.",
+      "additionalProperties": false,
+      "required": ["provider"],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": ["figma", "claude-design"],
+          "description": "figma → figma-faithful skills + Figma-MCP prerequisite; claude-design → design-faithful skills. Its frames are files committed in the repo (HTML or pictures). Only the export of a Claude Design into the repo needs the claude.ai artifact tools, in an interactive session. The build and the review read the files."
+        },
+        "liveRender": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["command"],
+          "description": "The repo's render and smoke commands. After every build, /dev-pipeline:run runs the route smoke for each `## Design frames` row of the ticket record: command renders the row (a missing image, or two states rendering identically, is red), then smokeCommand checks the row's must-show value, and, when it takes {textScale}, that no text overflows or is clipped at text scale 1 and 2. A red smoke spends one attempt on the checks-red counter (RUN_CHECKS_RED_MAX, default 3), and its log goes to the next build session. The build and review sessions may run command too. See docs/live-render.md.",
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Repo-owned render script with {route} and {out} placeholders, plus an optional {state}, e.g. \"yarn render:verify --route {route} --state {state} --out {out}\". The harness owns boot/auth/screenshot and must emit a PNG at {out}, exiting nonzero with a clear message on failure. Placeholders must appear UNQUOTED — each substituted value is shell-quoted. See docs/live-render.md."
+            },
+            "smokeCommand": {
+              "type": "string",
+              "description": "Repo-owned smoke command with {route} and {mustShow} placeholders, plus an optional {textScale}, run by /dev-pipeline:run after every build for each `## Design frames` row, after command renders it: it must exit non-zero unless the route renders and shows that row's must-show value (a data-test id or a copy string). With {textScale} (a unitless multiplier) it runs at 1 and at 2 per row, scales the text only (not page zoom), and must also exit non-zero when any text overflows or is clipped; without it the smoke runs once and the run notes `scaled smoke: not configured`. Placeholders must appear UNQUOTED. A record that declares design frames while this or command is absent stops the run as env-smoke-unconfigured."
+            },
+            "readyProbe": {
+              "type": "string",
+              "format": "uri",
+              "description": "Optional URL curl-checked (three tries) before the route smoke renders (e.g. a sibling BE health endpoint). Not ready stops the run as env-not-ready instead of reporting a failed render."
+            },
+            "servers": {
+              "type": "array",
+              "description": "Servers /dev-pipeline:run starts for a ticket whose record has design frames: once per run, before the first build, each in the ticket worktree as the leader of its own process group, and stopped at every exit of the run. Before the smoke and before each review, each server's port must be held by the group the run started; a foreign listener is never reused or killed. A start command that exits early, a readyUrl not ready within RUN_LANE_TIMEOUT (default 1800 s), or a foreign listener on the port ends the run as env-not-ready. The build and review prompts name each server's base URL and readyUrl. A --handoff run and the interactive skills start nothing. See docs/live-render.md.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "start", "port", "readyUrl"],
+                "properties": {
+                  "name": { "type": "string", "minLength": 1, "description": "Unique among the servers. Names the server's log, <state>/server-<name>.log." },
+                  "start": { "type": "string", "minLength": 1, "description": "Start command, run in the ticket worktree, so its relative paths resolve against the worktree, not the main checkout; reach a sibling checkout through $(git rev-parse --path-format=absolute --git-common-dir)/../../<sibling>. Takes {port}, and {envFile} when envFile is set. The run shell-quotes the {envFile} path itself, so write {envFile} bare, never inside quotes. It prepares any sibling checkout itself; what it leaves on disk is the consumer's to clean up." },
+                  "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "One fixed port, substituted for {port}. A port another process holds ends the run as env-not-ready before the server starts; no other port is tried." },
+                  "readyUrl": { "type": "string", "minLength": 1, "description": "URL with {port}, curl-polled until it answers 2xx or 3xx." },
+                  "envFile": { "type": "string", "description": "Optional env file, relative to the main checkout, substituted for {envFile}. Missing before the claim: copied from envTemplate, else the run ends env-not-ready. An existing file is never overwritten." },
+                  "envTemplate": { "type": "string", "description": "Optional template for envFile, relative to the main checkout. Needs envFile." }
+                }
+              }
+            },
+            "storageState": {
+              "type": "string",
+              "description": "Optional path of the Playwright storage-state file the render harness keeps: a stored login, its cookies and its local storage per origin, port included. An absolute path is used as is; any other path resolves against the main checkout, as envFile does; a ~ is not expanded. When the review's headless browser is armed and the file exists, /dev-pipeline:run passes it to the browser server with --storage-state at each review spawn; when it is missing, the run logs one line and goes on without it. The run never puts the path or the file in a prompt. An empty string means unset. See docs/live-render.md."
+            }
+          }
+        }
+      }
+    }
+  }
+}

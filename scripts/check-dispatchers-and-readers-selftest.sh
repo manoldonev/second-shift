@@ -58,7 +58,8 @@ expect 1 "a key nothing reads reds" "$r" "KEY run.maxRounds"
 
 r="$(tree lintonly)"; rm "$r/plugins/p/workflows/w.mjs"
 mkdir -p "$r/plugins/dev-pipeline/tools"; printf 'jq .run.maxRounds\n' > "$r/plugins/dev-pipeline/tools/config-lint.sh"
-expect 1 "config-lint naming a key is not a reader" "$r" "KEY run.maxRounds"
+printf '{"description": "run.maxRounds bounds the rounds"}\n' > "$r/plugins/dev-pipeline/tools/second-shift.config.schema.json"
+expect 1 "config-lint or its schema copy naming a key is not a reader" "$r" "KEY run.maxRounds"
 
 r="$(tree noancestor)"; printf 'jq ".commands.app.lanes"\n' > "$r/plugins/p/tools/lanes.sh"
 printf 'x=.cwd\n' > "$r/plugins/p/tools/other.sh"

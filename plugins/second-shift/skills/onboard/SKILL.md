@@ -149,7 +149,7 @@ Build the draft config from detection — the configVersion 3 shape, and only th
   instead (below), where the human can supply it.
 - **Build tier → drafted `extraLanes` entry, not a `commands.<key>.build` key.**
   When detection's `commands.build.value` is non-null, draft one `extraLanes` entry —
-  `{"name": "build", "commands": [<detected build command>], "failureClass": "TYPE_ERROR"}`
+  `{"name": "build", "commands": [<detected build command>]}`
   — on the review screen with the same provenance comment style as every other drafted
   field, appended to (or starting) `commands.<key>.extraLanes`. This is a DRAFT like
   lint/test/format: the human can remove it on the accept-or-edit screen. `commands.build.value`
@@ -391,7 +391,9 @@ with `dev-pipeline@second-shift`, then `review-toolkit@second-shift`.
 - Found → `SECOND_SHIFT_TIER_DOC="<review-toolkit installPath>/model-tiering.md" bash "<dev-pipeline installPath>/tools/config-lint.sh" .claude/second-shift.config.json`
   (review-toolkit not installed → fetch its `model-tiering.md` as below and point the variable at it.)
 - Not installed yet (normal on first onboard) → fetch the SAME files at `<ref>`:
-  `gh api "repos/manoldonev/second-shift/contents/plugins/dev-pipeline/tools/config-lint.sh?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/config-lint.sh"`
+  `gh api "repos/manoldonev/second-shift/contents/plugins/dev-pipeline/tools/config-lint.sh?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/config-lint.sh"`,
+  `gh api "repos/manoldonev/second-shift/contents/schema/second-shift.config.schema.json?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/second-shift.config.schema.json"`
+  (the lint reads the schema from its own folder)
   and `gh api "repos/manoldonev/second-shift/contents/plugins/review-toolkit/model-tiering.md?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/model-tiering.md"`,
   then run `SECOND_SHIFT_TIER_DOC="$TMPDIR/model-tiering.md" bash "$TMPDIR/config-lint.sh" .claude/second-shift.config.json`.
   Without the alphabet a tier-named `reviewers.modelOverrides` value is rejected ("cannot read

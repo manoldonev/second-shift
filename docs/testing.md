@@ -59,7 +59,7 @@ pyramid, plus one tier that is honest about being outside CI.
 | Classic tier | Here | Status |
 | --- | --- | --- |
 | Unit | Per-tool behavioral selftests — execute one script against tempdir fixtures, assert exit code / output / state | Established |
-| Contract | `check-lockstep-pairs.sh` — `LOCKSTEP` marker groups discovered from the tree and compared; + registry and schema lints (config-lint ↔ schema, model tiers, text-contract carriers) | Established |
+| Contract | `check-lockstep-pairs.sh` — `LOCKSTEP` marker groups discovered from the tree and compared; + registry and schema lints (the two config schema files, model tiers, text-contract carriers) | Established |
 | Integration | `plugins/dev-pipeline/skills/run/run*-selftest.sh` — the scheduler driven end to end against a fake `claude` and a fake `gh`, one case per scheduler behavior | Established |
 | Runtime | `plugins/review-toolkit/workflows/runtime-shim-selftest.mjs` — executes real Workflow `.mjs` bodies with injected fakes | Established |
 | Adversarial | Model-tier audit workflows — **operator-run, never CI** | This document |
@@ -337,9 +337,8 @@ does not owe this list a new entry.
 
 **What does NOT belong in a lockstep group**: a pair already mechanically enforced elsewhere —
 model tiers (`check-model-tiers.sh`), the text-contract
-carriers, config-lint ↔ schema (the `modelOverrides` tier enum is driven from both sides in
-`config-lint-selftest.sh`: every schema-declared tier must be accepted, and config-lint's rejection
-message must name exactly the schema's enum). Duplicate machinery is worse than none.
+carriers, the public config schema and the copy that config-lint reads (`committed-config-selftest.sh`
+compares the two files byte for byte). Duplicate machinery is worse than none.
 
 ## The runtime shim
 
