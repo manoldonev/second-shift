@@ -58,9 +58,16 @@ If `.claude/second-shift.config.json` already exists: this is a RE-onboard. Edit
 5. Run the grill again on the edited file, then Step 5.
 6. Show the diff of the copy and the file.
 
-An older `configVersion` goes the same way. List each key that `docs/migrations/v2-to-v3.md` removes,
-and ask for one yes that covers them all. The value of `stageParams.webComponentGlobs` moves to
-`reviewers.webComponentGlobs`.
+An older `configVersion`, or a key that the lint no longer knows, goes the same way. Read the migration
+page before you list a removal, and remove no key when you cannot read it:
+`gh api "repos/manoldonev/second-shift/contents/docs/migrations/v2-to-v3.md?ref=stable" --jq .content | base64 --decode`.
+List each key that the page removes, and ask for one yes that covers them all. No value may get lost:
+- When the page gives a value a new place in this config, list the old key, the new key and the value,
+  and write the new key in the same edit. Examples are this repo's `topology.repos.<id>.baseBranch`
+  (to `baseBranch`, also when it equals the remote default), `stageParams.webComponentGlobs` and, on
+  GitHub, `stageParams.requiredLabels`. Ask when the page leaves open which value goes to which key.
+- When the new place is outside this config (a variable, a flag, another repo's config), show the value
+  and that place on the screen and again in the final message. The human moves it.
 
 ## Step 1 — Detect (provenance-first)
 Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the JSON.
@@ -332,6 +339,8 @@ On a RE-onboard, edit only the accepted keys (Step 0). Without a config, write t
 PURE JSON (comments stripped) with a `$schema` first key:
     "$schema": "https://raw.githubusercontent.com/manoldonev/second-shift/<ref>/schema/second-shift.config.schema.json"
 (<ref> = the ref from Step 2, `main` when a following entry has none — live editor validation forever, at the right version.)
+On a RE-onboard, the screen proposes this value when `$schema` is missing or names another ref. When the
+human still has to choose the ref, `$schema` follows that answer.
 
 Then `.gitignore` and the per-engineer file, from Step 3 item 2(b):
 1. Add each of these two lines to `.gitignore` when `git check-ignore` says that its path is not
@@ -342,7 +351,8 @@ Then `.gitignore` and the per-engineer file, from Step 3 item 2(b):
      slash: `git check-ignore -q .claude/pipeline-state/`.
 2. When the operator chose their own prefix, write `.claude/second-shift.config.local.json` as
    `{ "tracker": { "branchPrefix": "<their prefix>" } }`. When they kept the team's,
-   write no file. The file may hold nothing but the
+   write no file, and delete a present one that sets a prefix: it overrides the team's. Name the prefix
+   that you delete. The file may hold nothing but the
    prefix: run.sh refuses any other key (`env-config-local`).
 
 ## Step 5 — Validate in a loop

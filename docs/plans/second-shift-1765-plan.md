@@ -20,6 +20,7 @@
 
 - [x] 4.1 Delete the config diff guard and its suite (plugins/second-shift/skills/onboard/tools)
 - [x] 4.2 Run each drafted check once, edit a present config key by key, and drop the pin question (plugins/second-shift/skills/onboard/SKILL.md)
+- [x] 4.3 Carry each moved value over in a migration, update the schema address with the ref, and drop an earlier personal prefix (plugins/second-shift/skills/onboard/SKILL.md)
 
 ## 5. Doctor
 
