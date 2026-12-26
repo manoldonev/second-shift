@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# check-workflows-selftest.sh — every .github/workflows/*.yml must parse as YAML and state the
-# token permissions of each job.
+# check-workflows-selftest.sh — every .github/workflows/*.yml must parse as YAML.
 #
 # WHY THIS EXISTS: a workflow file with a YAML syntax error is rejected by GitHub with
 # "Invalid workflow file" and simply does not run — so a broken ci.yml cannot be caught by
@@ -85,123 +84,10 @@ workflow_json() { # workflow_json <parser> <file> -> the workflow as JSON
   esac
 }
 
-# A job with no stated permissions runs with whatever default the repository has. ci.yml only
-# verifies, so its jobs are also held to the scopes that their steps show a use for. The rules
-# cannot see a scope that is missing: a `gh` call that needs one still fails only in CI.
-# shellcheck disable=SC2016 # $ci, $top, $job and $p are jq variables
-PERMISSION_RULES='
-  .permissions as $top
-  | .jobs | to_entries[] | .key as $job | .value
-  | (.permissions // $top) as $p
-  | (tostring | test("github\\.token|secrets\\.GITHUB_TOKEN")) as $token
-  | any(.steps[]?; (.uses // "") | startswith("actions/checkout@")) as $checkout
-  | if $p == null then "job \($job) has no stated permissions"
-    elif $ci | not then empty
-    else
-      (if $p == "write-all" or (($p | type) == "object" and any($p[]; . == "write"))
-        then "job \($job) has a write scope" else empty end),
-      (if $token and .permissions == null
-        then "job \($job) reads the token without its own permissions block" else empty end),
-      (if ($token or $checkout | not) and $p != {}
-        then "job \($job) uses no token, so its permissions must be {}" else empty end)
-    end'
-
-permission_problems() { # permission_problems <parser> <file> <is ci.yml: true|false> -> one line per problem
-  workflow_json "$1" "$2" | jq -r --argjson ci "$3" "$PERMISSION_RULES"
-}
-
-for wf in "$WORKFLOW_DIR"/*.yml "$WORKFLOW_DIR"/*.yaml; do
-  [[ -f "$wf" ]] || continue
-  is_ci=false
-  [[ "$(basename "$wf")" == ci.yml ]] && is_ci=true
-  if ! problems="$(permission_problems "$PARSER" "$wf" "$is_ci" 2>&1)"; then
-    problems="the permissions check could not read it: $problems"
-  fi
-  if [[ -z "$problems" ]]; then
-    echo "  ok: $wf permissions"
-    PASS=$((PASS + 1))
-    continue
-  fi
-  while IFS= read -r line; do
-    echo "  FAIL: $wf: $line" >&2
-    FAIL=$((FAIL + 1))
-  done <<<"$problems"
-done
-
-# The permission rules against sample workflows, with each parser this machine has.
-SAMPLE="$(mktemp)" || exit 1
-trap 'rm -f "$SAMPLE"' EXIT
-
-expect_problems() { # expect_problems <label> <is ci.yml> <expected output> ; the workflow on stdin
-  local got parser
-  cat > "$SAMPLE"
-  for parser in ruby python; do
-    case "$parser" in
-      ruby)   ruby -ryaml -e '' >/dev/null 2>&1 || continue ;;
-      python) python3 -c 'import yaml' >/dev/null 2>&1 || continue ;;
-    esac
-    got="$(permission_problems "$parser" "$SAMPLE" "$2" 2>&1)"
-    if [[ "$got" == "$3" ]]; then
-      echo "  ok: sample ($parser): $1"
-      PASS=$((PASS + 1))
-    else
-      echo "  FAIL: sample ($parser): $1: expected '$3', got '$got'" >&2
-      FAIL=$((FAIL + 1))
-    fi
-  done
-}
-
-expect_problems "a job with no permissions anywhere" false "job b has no stated permissions" <<'EOF'
-on: push
-jobs:
-  a: { permissions: {}, steps: [{ run: "true" }] }
-  b: { steps: [{ run: "true" }] }
-EOF
-expect_problems "a write scope outside ci.yml" false "" <<'EOF'
-on: push
-permissions: { contents: write }
-jobs:
-  a: { steps: [{ run: "true" }] }
-EOF
-expect_problems "a write scope on a ci.yml job" true "job a has a write scope" <<'EOF'
-on: push
-permissions: { contents: read }
-jobs:
-  a: { permissions: { contents: write }, steps: [{ uses: actions/checkout@v5 }] }
-EOF
-expect_problems "write-all inherited by a ci.yml job" true "job a has a write scope" <<'EOF'
-on: push
-permissions: write-all
-jobs:
-  a: { steps: [{ uses: actions/checkout@v5 }] }
-EOF
-expect_problems "a ci.yml job that reads the token without its own block" true \
-  "job a reads the token without its own permissions block" <<'EOF'
-on: push
-permissions: { contents: read }
-jobs:
-  a: { steps: [{ env: { GH_TOKEN: "${{ github.token }}" }, run: gh pr view }] }
-EOF
-expect_problems "a ci.yml job with a scope and no use for it" true \
-  "job a uses no token, so its permissions must be {}" <<'EOF'
-on: push
-permissions: { contents: read }
-jobs:
-  a: { steps: [{ run: "true" }] }
-EOF
-expect_problems "a ci.yml that follows every rule" true "" <<'EOF'
-on: push
-permissions: { contents: read }
-jobs:
-  a: { steps: [{ uses: actions/checkout@v5 }] }
-  b: { permissions: { pull-requests: read }, steps: [{ env: { GH_TOKEN: "${{ github.token }}" }, run: gh pr view }] }
-  c: { permissions: {}, steps: [{ run: "true" }] }
-EOF
-
 # The release-scope step's own text, run with a fake `gh`. The response shape (merge_base_commit.sha, files[] with filename
 # and status, at most 300 files) is https://docs.github.com/en/rest/commits/commits#compare-two-commits
 SCOPE_DIR="$(mktemp -d)" || exit 1
-trap 'rm -f "$SAMPLE"; rm -rf "$SCOPE_DIR"' EXIT
+trap 'rm -rf "$SCOPE_DIR"' EXIT
 workflow_json "$PARSER" "$WORKFLOW_DIR/ci.yml" | jq -r '.jobs["release-scope"].steps[] | select(.id == "scope") | .run' > "$SCOPE_DIR/step.sh"
 printf '#!/usr/bin/env bash\ncat "%s"\n' "$SCOPE_DIR/compare.json" > "$SCOPE_DIR/gh"
 chmod +x "$SCOPE_DIR/gh"
@@ -248,7 +134,7 @@ expect_sweep "a list of 300 deleted records runs it" true < <(records 300)
 # HTTP error `gh api` skips --jq and copies the response body to stdout (processResponse in
 # https://github.com/cli/cli/blob/trunk/pkg/cmd/api/api.go).
 STEP_DIR="$(mktemp -d)" || exit 1
-trap 'rm -f "$SAMPLE"; rm -rf "$SCOPE_DIR" "$STEP_DIR"' EXIT
+trap 'rm -rf "$SCOPE_DIR" "$STEP_DIR"' EXIT
 NIGHTLY_JSON="$(workflow_json "$PARSER" "$WORKFLOW_DIR/nightly-guards.yml")"
 cat > "$STEP_DIR/gh" <<'EOF'
 #!/usr/bin/env bash

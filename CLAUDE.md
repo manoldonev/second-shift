@@ -103,9 +103,10 @@ record-row citations stay. Anywhere else, the exception is a reference the reade
 without, and it is rare.
 
 A suite's own case labels (`[F7]`, `(ll-q)`) are not ticket ids: they name a case that lives in
-the tree, so a reader can follow them. `scripts/check-no-archeology.sh` enforces the rule on scripts, workflow files,
-top-level docs, plugin markdown, the config schema and workflow templates;
-`scripts/no-archeology-baseline.tsv` holds what is still to sweep.
+the tree, so a reader can follow them. `scripts/check-no-archeology.sh` enforces the rule on the lines
+that a branch adds to scripts, workflow files, top-level docs, plugin markdown, the config schema and
+workflow templates. It does not read tests, evals, examples or fixtures. An example id is red too, so
+write a placeholder such as `AC-n`.
 
 ## Surgical changes
 

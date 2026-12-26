@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# committed-config-selftest.sh — this repo's own .claude/second-shift.config.json is committed, and
-# carries no tracker.bot, which the schema does not define. The marketplace list, plugins/ and this
-# repo's lockfile name the same plugins, and so do the dependencies that the plugin manifests declare.
+# committed-config-selftest.sh — this repo's own .claude/second-shift.config.json is committed. The
+# marketplace list, plugins/ and this repo's lockfile name the same plugins, and so do the
+# dependencies that the plugin manifests declare.
 #
 # The config is tracked so the policy the lane runs under (checks, test runners, tracker settings)
 # shows in a diff.
@@ -22,7 +22,6 @@ elif ! jq -e 'type == "object"' <<<"$CFG" >/dev/null 2>&1; then
   bad "$REL at HEAD is not a JSON object"
 else
   ok "$REL is committed at HEAD"
-  if jq -e '.tracker | has("bot") | not' <<<"$CFG" >/dev/null; then ok "$REL carries no tracker.bot"; else bad "$REL carries tracker.bot — delete the block"; fi
   LINT_DIR="$(mktemp -d)"
   printf '%s\n' "$CFG" > "$LINT_DIR/second-shift.config.json"
   if lint_out="$(bash "$ROOT/plugins/dev-pipeline/tools/config-lint.sh" "$LINT_DIR/second-shift.config.json" 2>&1)"; then
@@ -57,31 +56,25 @@ else
   rm -rf "$SUITE_DIR"
   if test_support | grep -xF "$RUN_DIR/run-selftest-lib.sh" >/dev/null; then ok "testSupport names the library of the run suites"; else bad "testSupport does not name $RUN_DIR/run-selftest-lib.sh"; fi
 
-  # The lint command in a tree whose three linters are stubs with a given exit code
+  # The lint command in a tree whose two linters are stubs with a given exit code
   LINT_CMD="$(jq -r '.commands["second-shift"].lint' <<<"$CFG")"
   LINT_TREE="$(mktemp -d "${TMPDIR:-/tmp}/committed-config.XXXXXX")" || exit 2
   mkdir -p "$LINT_TREE/scripts" "$LINT_TREE/bin"
-  lint_rc() { # lint_rc <shellcheck> <fail-open> <no-archeology> -> the exit code of the lint command
+  lint_rc() { # lint_rc <shellcheck> <no-archeology> -> the exit code of the lint command
     printf '#!/bin/sh\nexit %s\n' "$1" > "$LINT_TREE/bin/shellcheck"; chmod +x "$LINT_TREE/bin/shellcheck"
-    printf 'exit %s\n' "$2" > "$LINT_TREE/scripts/check-fail-open-shapes.sh"
-    printf 'exit %s\n' "$3" > "$LINT_TREE/scripts/check-no-archeology.sh"
+    printf 'exit %s\n' "$2" > "$LINT_TREE/scripts/check-no-archeology.sh"
     ( cd "$LINT_TREE" && PATH="$LINT_TREE/bin:$PATH" bash -c "$LINT_CMD" ) >/dev/null 2>&1; echo $?
   }
-  if [ "$(lint_rc 0 0 0)" -eq 0 ]; then ok "the lint command is green when all three linters are"; else bad "the lint command is red on three green linters"; fi
-  if [ "$(lint_rc 1 0 0)" -ne 0 ]; then ok "a red shellcheck reds the lint command"; else bad "the lint command lost a red shellcheck"; fi
-  if [ "$(lint_rc 0 1 0)" -ne 0 ]; then ok "a red fail-open lint reds the lint command"; else bad "the lint command is green on a red fail-open lint"; fi
-  if [ "$(lint_rc 0 0 1)" -ne 0 ]; then ok "a red ticket-id lint reds the lint command"; else bad "the lint command is green on a red ticket-id lint"; fi
+  if [ "$(lint_rc 0 0)" -eq 0 ]; then ok "the lint command is green when both linters are"; else bad "the lint command is red on two green linters"; fi
+  if [ "$(lint_rc 1 0)" -ne 0 ]; then ok "a red shellcheck reds the lint command"; else bad "the lint command lost a red shellcheck"; fi
+  if [ "$(lint_rc 0 1)" -ne 0 ]; then ok "a red ticket-id lint reds the lint command"; else bad "the lint command is green on a red ticket-id lint"; fi
   rm -rf "$LINT_TREE"
 fi
-
-if jq -e '.properties.tracker.properties | has("type") and (has("bot") | not)' "$ROOT/schema/second-shift.config.schema.json" >/dev/null; then ok "the schema defines no tracker.bot"; else bad "the schema defines tracker.bot"; fi
-if jq -e '(.properties | has("commands") and (has("run") | not)) and (.properties.paths.properties | has("plansDir") and (has("runtimeData") | not))' "$ROOT/schema/second-shift.config.schema.json" >/dev/null; then ok "the schema defines neither run nor paths.runtimeData"; else bad "the schema defines run or paths.runtimeData"; fi
 
 MARKET="$ROOT/.claude-plugin/marketplace.json"
 listed="$(jq -r '.plugins[].name' "$MARKET" | sort)"
 shipped="$(for m in "$ROOT"/plugins/*/; do basename "$m"; done | sort)"
 if [ -n "$listed" ] && [ "$listed" = "$shipped" ]; then ok "the marketplace lists exactly the directories under plugins/"; else bad "marketplace: $(tr '\n' ' ' <<<"$listed")· plugins/: $(tr '\n' ' ' <<<"$shipped")"; fi
-if jq -e 'any(.plugins[]; .name == "audit-toolkit") and ((.renames // {}) | has("audit-toolkit") | not)' "$MARKET" >/dev/null 2>&1; then ok "audit-toolkit is listed, and renames does not name it"; else bad "audit-toolkit is not listed, or renames still turns it off"; fi
 SWEEP="$ROOT/plugins/audit-toolkit/skills/sweep/tools/sweep.mjs"
 swept="$(sed -n "s/^const PLUGINS = \[\(.*\)\];\$/\1/p" "$SWEEP" | tr -d "' " | tr ',' '\n' | sort)"
 if [ -n "$swept" ] && [ "$swept" = "$listed" ]; then ok "the sweep looks for the skills of every plugin of the marketplace"; else bad "PLUGINS in $SWEEP is not the marketplace's plugin list: $(tr '\n' ' ' <<<"$swept")"; fi

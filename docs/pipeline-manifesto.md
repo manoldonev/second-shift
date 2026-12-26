@@ -67,8 +67,7 @@ A register's rows must be judgments, not measurements. A row recording something
 compute — a file's size, a suite's runtime, a count — is a cache of the repo against itself, and
 nothing re-measures it, so it drifts silently while reading as authority. Measurements are taken at
 the moment they are used, and what gets committed is the judgment they are checked against. A
-register earns its file only when a human decided something a command cannot. (The corpus this
-replaced: [`docs/testing.md`](testing.md) names which registers survive it and why.)
+register earns its file only when a human decided something a command cannot.
 
 ## The three velocity principles
 
