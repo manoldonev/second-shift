@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # doctor.sh — /second-shift:doctor: verify this repo's second-shift INSTALL/CONFIG state
-# against the committed lockfile — "is the toolkit actually here, at the pinned versions,
-# unshadowed, with a config the installed lane accepts?".
+# against the committed lockfile — "is the toolkit actually here, unshadowed, with a config the
+# installed lane accepts?".
 # Exit code = number of FAILs; WARNs are informational. Every FAIL prints its remediation.
 # Env injection (selftest): DOCTOR_REPO_ROOT, DOCTOR_PLUGIN_LIST_FILE,
-# DOCTOR_MARKETPLACE_LIST_FILE, DOCTOR_USER_SETTINGS, DOCTOR_KNOWN_MARKETPLACES, DOCTOR_GH.
+# DOCTOR_MARKETPLACE_LIST_FILE, DOCTOR_USER_SETTINGS, DOCTOR_GH.
 set -uo pipefail
 
 # --- arg parsing ----------------------------------------------------------
@@ -25,8 +25,6 @@ SETTINGS="$ROOT/.claude/settings.json"
 LOCAL_SETTINGS="$ROOT/.claude/settings.local.json"
 CLAUDE_HOME="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 USER_SETTINGS="${DOCTOR_USER_SETTINGS:-$CLAUDE_HOME/settings.json}"
-# Despite its name, CLAUDE_CODE_PLUGIN_CACHE_DIR is the plugins root, not the cache/ under it.
-KNOWN_MARKETPLACES="${DOCTOR_KNOWN_MARKETPLACES:-${CLAUDE_CODE_PLUGIN_CACHE_DIR:-$CLAUDE_HOME/plugins}/known_marketplaces.json}"
 MKT="second-shift"
 FAILS=0
 ok()   { echo "[doctor] OK    $1"; }
@@ -37,10 +35,9 @@ bad()  { echo "[doctor] FAIL  $1"; FAILS=$((FAILS+1)); }
 # record here wins when one exists: docs/team-rollout.md gives the project level precedence in
 # this harness, so the verdict then describes what is served. `sort_by(.lastUpdated) | last`
 # alone decided it by which record was touched most recently, which on a machine carrying both
-# is reliably the freshly-minted stale project one — so doctor could FAIL "behind" against a
-# record while grading the wrong artifact. Used for the version verdict AND for every installPath
-# lookup, so the shadow scan and config-lint read the same record the
-# verdict describes.
+# is reliably the freshly-minted stale project one — so doctor could grade the wrong artifact.
+# Used for the version verdict AND for every installPath lookup, so the shadow scan and
+# config-lint read the same record the verdict describes.
 # shellcheck disable=SC2016 # a jq program — $id/$root are jq's --arg bindings, not shell vars
 RESOLVE_RECORD='[.[] | select(.id==$id and ((.projectPath // "") == $root or .scope=="user" or .scope=="local"))]
   | ((map(select(.scope=="project" and ((.projectPath // "") == $root))) | sort_by(.lastUpdated // "") | last)
@@ -67,15 +64,6 @@ else PLUGLIST="$(claude plugin list --json 2>/dev/null)" || PLUGLIST="[]"; fi
 if [[ -n "${DOCTOR_MARKETPLACE_LIST_FILE:-}" ]]; then MKTLIST="$(cat "$DOCTOR_MARKETPLACE_LIST_FILE")"
 else MKTLIST="$(claude plugin marketplace list --json 2>/dev/null)" \
   || MKTLIST="$(claude plugin marketplace list 2>/dev/null)" || MKTLIST=""; fi
-# One snapshot, shared with scope-shadows.sh below: doctor has already asked for the plugin list,
-# and the helper reads the same DOCTOR_PLUGIN_LIST_FILE override the selftest injects — so handing
-# it this run's bytes costs one temp file and removes both a second `claude` call and any chance
-# the two grade different snapshots.
-if [[ -z "${DOCTOR_PLUGIN_LIST_FILE:-}" ]] && PLUGLIST_FILE="$(mktemp 2>/dev/null)"; then
-  trap 'rm -f "$PLUGLIST_FILE"' EXIT
-  printf '%s\n' "$PLUGLIST" > "$PLUGLIST_FILE"
-  export DOCTOR_PLUGIN_LIST_FILE="$PLUGLIST_FILE"
-fi
 
 # --- 0.5 headings of qa-context.md (informational, never a FAIL) ---------------------------
 # Shakedown ignores what stands under a heading it does not know. This runs before the lockfile
@@ -99,8 +87,6 @@ if [[ -f "$SETTINGS" ]]; then SETTINGS_OK=1; ok "project settings present"
 else bad "no $SETTINGS — run /second-shift:onboard"; fi
 
 LOCK_REF="$(jq -r '.marketplace.ref // ""' "$LOCK")"
-# Read here rather than at §4's first use: §3's user-scope rollback remediation names the
-# marketplace registration as its lever, and that string needs the repo.
 LOCK_REPO="$(jq -r '.marketplace.repo' "$LOCK")"
 SET_REF=""
 SET_AUTO="false"
@@ -142,25 +128,7 @@ semver_lt() { # $1 < $2 ?
   local first; first="$(printf '%s\n%s\n' "${1#v}" "${2#v}" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)"
   [[ "$first" == "${1#v}" ]]
 }
-# Redundant-record classification, computed once for every plugin (the helper groups by id
-# itself). Its rows drive the WARNs after this loop; its scope answer is what makes the two
-# drift remediations below adaptive.
 DOCTOR_TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SCOPE_SHADOWS="${SECOND_SHIFT_SCOPE_SHADOWS:-$DOCTOR_TOOLS/scope-shadows.sh}"
-SHADOW_ROWS=""
-[[ -f "$SCOPE_SHADOWS" ]] && SHADOW_ROWS="$(bash "$SCOPE_SHADOWS" --root "$ROOT" --marketplace "$MKT" 2>/dev/null)"
-other_mkt_uninstall() { # $1 marketplace, $2 scope
-  local line="claude plugin uninstall second-shift@$1 --scope $2"
-  if [[ "$2" == "project" ]]; then
-    line+=" — CAUTION: that also edits the committed .claude/settings.json; review it with git diff -- .claude/settings.json before you commit"
-  fi
-  printf '%s' "$line"
-}
-OTHER_MKT_UNINSTALLS=""
-while IFS=$'\t' read -r kind _ om os; do
-  [[ "$kind" == "other-marketplace" ]] || continue
-  OTHER_MKT_UNINSTALLS="${OTHER_MKT_UNINSTALLS:+$OTHER_MKT_UNINSTALLS, then }$(other_mkt_uninstall "$om" "$os")"
-done <<< "$SHADOW_ROWS"
 # second-shift installs at user scope only, so every remedy installs there; a local record stays
 # local. `install` no-ops on an installed plugin, so a non-user record is moved by uninstall then
 # install.
@@ -185,11 +153,6 @@ for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
     done
     if [[ "$opted_out" -eq 1 ]]; then ok "$p: not installed, and turned off for this repo (the opt-out below)"; continue; fi
     fix="claude plugin install $p@$MKT --scope user"
-    # A copy from another marketplace cannot serve the pin. User scope matches the README's hand
-    # setup, so the marketplace copy serves every repo the other copy served before its uninstall.
-    if [[ "$p" == "second-shift" && -n "$OTHER_MKT_UNINSTALLS" ]]; then
-      fix="$MKT_ADD && claude plugin install $p@$MKT, at user scope, then $OTHER_MKT_UNINSTALLS (a copy from another marketplace is unpinned, so it cannot serve the lockfile entry)"
-    fi
     if [[ "$enabled_in_settings" == "true" ]]; then
       bad "$p: enabled in project settings but NOT installed (fresh clone / skipped trust prompt — the most common state). Fix: $fix"
     else
@@ -199,76 +162,11 @@ for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
   fi
   have="$(jq -r '.version' <<< "$entry")"
   scope="$(jq -r '.scope // ""' <<< "$entry")"
-  # "latest" is presence-only, except in a repo that follows a moving ref: §4.2 grades those
-  # installs, because the fix depends on the registration §4 reads.
-  if [[ "$want" == "latest" ]]; then
-    if [[ "$MOVING_REPO" -eq 1 ]]; then LATEST_ROWS+="$p"$'\t'"$have"$'\t'"$scope"$'\n'
-    else ok "$p @ $have installed (lockfile tracks latest)"; fi
-    continue
-  fi
-  # Both drift branches name the scope of the record they just graded. On a USER-scope record the
-  # ahead branch has no project pin behind it for a reinstall to resolve against, so a reinstall
-  # re-serves the same newer version — a no-op that reads as a fix.
-  if [[ "$have" == "$want" ]]; then ok "$p @ $want installed"
-  elif semver_lt "$have" "$want"; then
-    if [[ "$scope" == "user" ]]; then
-      bad "$p: installed $have, lockfile wants $want. Fix: claude plugin marketplace update $MKT && claude plugin update $p@$MKT (the record is USER-scope; 'update' is the upgrade verb, 'install' would no-op)"
-    else
-      bad "$p: installed $have, lockfile wants $want. Fix: claude plugin marketplace update $MKT && $(reinstall_fix "$p" "$scope")"
-    fi
-    NEED_RESTART=1
-  else
-    if [[ "$scope" == "user" ]]; then
-      bad "$p: installed $have is ahead of the lockfile ($want) — rollback case, and the record is USER-scope, so what it serves is decided by the marketplace registration ref, not by this repo's pin. Fix: re-point the registration (claude plugin marketplace add $LOCK_REPO@${LOCK_REF:-<ref>} — in-place replace, no uninstalls), then claude plugin update $p@$MKT. Do not reinstall: with no project pin behind the record it re-serves the same version. The registration line below reports the same lever."
-    else
-      bad "$p: installed $have is ahead of the lockfile ($want) — rollback case. Fix: claude plugin marketplace update $MKT (settings pin ${SET_REF:-$LOCK_REF} resolves the older catalog) && $(reinstall_fix "$p" "$scope")"
-    fi
-    NEED_RESTART=1
-  fi
+  # In a repo that follows a moving ref, §4.2 grades the installs, because the fix depends on the
+  # registration §4 reads. Everywhere else an install is only looked for.
+  if [[ "$want" == "latest" && "$MOVING_REPO" -eq 1 ]]; then LATEST_ROWS+="$p"$'\t'"$have"$'\t'"$scope"$'\n'
+  else ok "$p @ $have installed"; fi
 done
-
-# Redundant project-scope records (WARN, never FAIL). Reported ALONGSIDE the version verdict
-# above and never folded into it: that verdict grades the record that loads, this one grades
-# whether the record should exist at all. The severity matches §4's ref-less-registration shadow,
-# the directly analogous "this machine shadows the pin" condition — doctor's exit code is a count
-# of FAILs, and a FAIL here would take every repo on a user-scope machine non-zero for a
-# condition whose own remediation edits a committed file.
-while IFS=$'\t' read -r kind sp spv suv; do
-  [[ "$kind" == "shadowed" ]] || continue
-  warn "$sp: the project-scope record ($spv) is redundant — a user-scope record ($suv) already serves this plugin, and only the CURRENT repo is ever realigned, so the project one rots behind it. Fix: claude plugin uninstall $sp@$MKT --scope project — that also deletes \"$sp@$MKT\" from the committed .claude/settings.json enabledPlugins; commit that deletion, since second-shift installs at user scope"
-done <<< "$SHADOW_ROWS"
-# While second-shift@second-shift is not served, the not-installed FAIL above carries this uninstall.
-if [[ -n "$(jq -c --arg id "second-shift@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD" <<< "$PLUGLIST")" ]]; then
-  while IFS=$'\t' read -r kind _ om os; do
-    [[ "$kind" == "other-marketplace" ]] || continue
-    warn "second-shift: a copy from the $om marketplace is installed at $os scope beside second-shift@$MKT — the lockfile pins the $MKT marketplace copy, and the other copy updates outside that pin. Fix: $(other_mkt_uninstall "$om" "$os")"
-  done <<< "$SHADOW_ROWS"
-fi
-
-# --- 3.5 upgrade skew: a review-toolkit older than the plugins that read it ----------------
-# review-toolkit ships the intake Workflow scripts intake-toolkit copies and the tier alphabet
-# dev-pipeline's config-lint reads. Plugins update one at a time: updating one does not update the
-# plugins it declares, so a machine mid-upgrade can serve a new reader beside a review-toolkit that
-# lacks them. There is no fallback search: the fix is to update the set together.
-rt_rec="$(jq -c --arg id "review-toolkit@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD" <<< "$PLUGLIST")"
-rt_path="$(jq -r '.installPath // empty' <<< "${rt_rec:-null}")"
-if [[ -n "$rt_path" && -d "$rt_path" && "$(jq -r '.enabled != false' <<< "$rt_rec")" == "true" ]]; then
-  lacks=""
-  for p in dev-pipeline intake-toolkit; do
-    [[ "$(jq -r --arg id "$p@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD | .enabled != false" <<< "$PLUGLIST")" == "true" ]] || continue
-    case "$p" in
-      dev-pipeline)   needs="model-tiering.md" ;;
-      intake-toolkit) needs="workflows/intake-fanout.mjs workflows/intake-review.mjs" ;;
-    esac
-    for f in $needs; do
-      [[ -f "$rt_path/$f" ]] || lacks="${lacks:+$lacks, }$p reads $f"
-    done
-  done
-  if [[ -n "$lacks" ]]; then
-    bad "review-toolkit $(jq -r '.version' <<< "$rt_rec") predates the fan-out move — update all second-shift plugins together (/second-shift:local-dev-refresh). This install lacks what they read: $lacks ($rt_path)"
-    NEED_RESTART=1
-  fi
-fi
 
 # --- 4. this machine's marketplace registration ----------------------------
 # A following repo needs the registration on its own ref: one frozen on a release tag never
@@ -300,56 +198,6 @@ fi
 REG_MOVES=0
 [[ "$mkt_found" -eq 1 && ! "$mkt_ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+ && ! "$mkt_ref" =~ ^[0-9a-f]{40}$ ]] && REG_MOVES=1
 
-# --- 4.1 is auto-update on for this marketplace on this machine? ---------------
-# Claude Code's order: the highest-precedence settings file with an entry decides whole, so its
-# missing autoUpdate hides a lower file's; only then known_marketplaces.json; then off. The user
-# settings come after the project ones, and a MOVING_REPO always has a project entry, so the user
-# file can never decide here and is not read.
-if [[ "$MOVING_REPO" -eq 1 && "$REG_MOVES" -eq 1 ]]; then
-  auto_env=""
-  if [[ "${FORCE_AUTOUPDATE_PLUGINS:-}" != "1" ]]; then
-    [[ "${DISABLE_UPDATES:-}" == "1" ]] && auto_env="DISABLE_UPDATES"
-    [[ "${DISABLE_AUTOUPDATER:-}" == "1" ]] && auto_env="${auto_env:+$auto_env, }DISABLE_AUTOUPDATER"
-    # Any non-empty value counts for this one, 0 and false included.
-    [[ -n "${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-}" ]] && auto_env="${auto_env:+$auto_env, }CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
-  fi
-  auto=""; auto_from=""; auto_hidden=""; auto_why=""
-  for f in "$LOCAL_SETTINGS" "$SETTINGS"; do
-    [[ -f "$f" ]] || continue
-    auto_entry="$(jq -c --arg m "$MKT" '.extraKnownMarketplaces[$m] | objects' "$f" 2>/dev/null)"
-    [[ -n "$auto_entry" ]] || continue
-    auto_from="the project settings (.claude/settings.json)"
-    [[ "$f" == "$LOCAL_SETTINGS" ]] && auto_from="the local settings (.claude/settings.local.json)"
-    auto="$(jq -r '.autoUpdate | booleans' <<< "$auto_entry")"
-    break
-  done
-  if [[ -z "$auto" ]]; then
-    auto_hidden="; the entry in $auto_from does not set it"
-    auto_from="$KNOWN_MARKETPLACES"
-    if [[ ! -f "$KNOWN_MARKETPLACES" ]]; then auto_why="$KNOWN_MARKETPLACES does not exist"
-    else
-      auto="$(jq -r --arg m "$MKT" '(objects | .[$m] | objects) // null
-        | if . == null then "no-entry" elif has("autoUpdate") | not then "false"
-          elif (.autoUpdate | type) == "boolean" then .autoUpdate else "not-boolean" end' "$KNOWN_MARKETPLACES" 2>/dev/null)" || auto=""
-      case "$auto" in
-        true|false)  : ;;
-        no-entry)    auto_why="$KNOWN_MARKETPLACES has no $MKT entry" ;;
-        not-boolean) auto_why="autoUpdate of $MKT in $KNOWN_MARKETPLACES is not true or false" ;;
-        *)           auto_why="$KNOWN_MARKETPLACES is not valid JSON" ;;
-      esac
-    fi
-  fi
-  if [[ -n "$auto_env" ]]; then
-    warn "auto-update is off for every marketplace on this machine: $auto_env is set in the environment. Fix: unset it, or set FORCE_AUTOUPDATE_PLUGINS=1"
-  elif [[ -n "$auto_why" ]]; then
-    echo "[doctor] note  whether auto-update is on for the $MKT marketplace is unknown: $auto_why$auto_hidden"
-  elif [[ "$auto" == "true" ]]; then
-    ok "auto-update is on for the $MKT marketplace: $auto_from decides"
-  else
-    warn "auto-update is off for the $MKT marketplace on this machine: $auto_from decides$auto_hidden. Fix: /plugin → Marketplaces → $MKT → Enable auto-update; when that changes .claude/settings.json, commit it"
-  fi
-fi
-
 # --- 4.2 installed plugins against the newest release --------------------------
 if [[ -n "$LATEST_ROWS" ]]; then
   newest=""
@@ -367,7 +215,7 @@ if [[ -n "$LATEST_ROWS" ]]; then
       if [[ "$scope" == "user" ]]; then fix="claude plugin update $p@$MKT"
       else fix="$(reinstall_fix "$p" "$scope")"; fi
       warn "$p: installed $have is older than $want, its version at the newest release ($(jq -r '.ref' <<< "$newest")). Fix: ${repoint}claude plugin marketplace update $MKT && $fix, then /reload-plugins. If this WARN comes back, auto-update does not reach this machine"
-    else ok "$p @ $have installed (lockfile tracks latest)"; fi
+    else ok "$p @ $have installed"; fi
   done <<< "$LATEST_ROWS"
 fi
 
@@ -414,75 +262,6 @@ for f in "$SETTINGS" "$LOCAL_SETTINGS" "$USER_SETTINGS"; do
   done
 done
 
-# --- 6.5 stale consumer CI from the retired verdict-record lane -------------------
-# The merge-boundary evidence check and the delta guard read a committed verdict record the lane
-# no longer writes, so an installed copy reds (or silently skips) every pipeline PR. Onboard no
-# longer emits them; a consumer that accepted them earlier removes them by hand. One FAIL for
-# the set: it is one removal PR.
-stale_ci=()
-for f in .github/workflows/second-shift-ci.yml .claude/tools/second-shift-ci-check.sh \
-         .github/workflows/second-shift-delta-guard.yml .claude/tools/second-shift-delta-guard.sh; do
-  [[ -e "$ROOT/$f" ]] && stale_ci+=("$f")
-done
-while IFS= read -r f; do
-  [[ -n "$f" ]] || continue
-  f="${f#"$ROOT"/}"
-  case " ${stale_ci[*]-} " in *" $f "*) continue ;; esac
-  stale_ci+=("$f")
-done < <(for d in .github .claude; do   # .claude/worktrees: other branches' checkouts, not this one
-           # find prunes, grep only reads files: grep's own -r/--exclude-dir differ across BSD releases
-           [[ -d "$ROOT/$d" ]] && find "$ROOT/$d" -type d \( -name pipeline-state -o -name audit -o -name worktrees \) -prune \
-             -o -type f -exec grep -lF LANE_VERDICT_SUFFIX {} + 2>/dev/null
-         done)
-if [[ "${#stale_ci[@]}" -gt 0 ]]; then
-  bad "stale second-shift CI from the retired verdict-record lane: ${stale_ci[*]} — these read a committed verdict record /dev-pipeline:run no longer writes. Fix: delete them (and any needs:/if: lines wiring second-shift-delta-guard into your own workflows, and the \"second-shift evidence\" required status check in branch protection). Keep second-shift-unclaim.* — it is current (docs/migrations/v2-to-v3.md)"
-fi
-
-# --- 6.6 extension file names ------------------------------------------------------------
-# Every file under .claude/second-shift/ must match a name the installed plugins read, or the
-# consumer's .known-extensions allowlist: a typo'd name is otherwise silently never consulted.
-# One FAIL per unknown file; a missing manifest is a broken install, never a clean pass. Silent
-# when the check is clean, including when .claude/second-shift/ does not exist.
-ext_rc=0
-ext_err="$(bash "$DOCTOR_TOOLS/check-extensions.sh" "$ROOT" 2>&1 >/dev/null)" || ext_rc=$?
-case "$ext_rc" in
-  0) : ;;
-  1) ext_unknown=0
-     while IFS= read -r line; do
-       [[ "$line" == UNKNOWN-EXTENSION:* ]] || continue
-       ext_unknown=$((ext_unknown + 1))
-       bad "${line#UNKNOWN-EXTENSION: }. Fix: rename it to a known name (see the manifest beside doctor), or list it in .claude/second-shift/.known-extensions"
-     done <<< "$ext_err"
-     # set -e in the check also exits 1: no file named means it died, not that it passed
-     [[ "$ext_unknown" -gt 0 ]] || bad "extension check could not run (rc=1): $(tail -1 <<< "$ext_err")" ;;
-  2) bad "extension lint cannot run: $(sed -n 's/^check-extensions: //p' <<< "$ext_err" | head -n 1) — reinstall second-shift (claude plugin update second-shift@$MKT)" ;;
-  *) bad "extension check could not run (rc=$ext_rc): $(tail -1 <<< "$ext_err")" ;;
-esac
-
-# --- 6.7 is the review status required? (informational, never a FAIL) ----------------------
-# /dev-pipeline:run posts its bound verdict as the `second-shift/review` commit status. Requiring
-# it is the consumer's branch-protection choice (onboard writes no protection), so doctor only
-# says which it is. Classic protection and rulesets are both read, with plain read access; any
-# read that fails (no gh, no auth, offline, no GitHub remote) is "unknown", never a finding.
-REVIEW_STATUS="second-shift/review"
-DGH="${DOCTOR_GH:-gh}"
-rs_why=""
-if ! command -v "$DGH" >/dev/null 2>&1; then rs_why="gh is not installed"
-elif ! rs_repo="$(cd "$ROOT" && "$DGH" repo view --json nameWithOwner,defaultBranchRef --jq '.nameWithOwner + " " + .defaultBranchRef.name' 2>/dev/null)" \
-     || [[ "$rs_repo" != */*" "?* ]]; then rs_why="the GitHub repo could not be read (gh not authenticated, offline, or no GitHub remote)"
-else
-  rs_slug="${rs_repo% *}"; rs_branch="${rs_repo#* }"
-  if ! rs_classic="$("$DGH" api "repos/$rs_slug/branches/$rs_branch" --jq '[.protection.required_status_checks.contexts[]?, .protection.required_status_checks.checks[]?.context] | .[]' 2>/dev/null)" \
-     || ! rs_rules="$("$DGH" api "repos/$rs_slug/rules/branches/$rs_branch" --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[]?.context' 2>/dev/null)"; then
-    rs_why="the protection of $rs_branch could not be read"
-  elif grep -qxF "$REVIEW_STATUS" <<< "$rs_classic"$'\n'"$rs_rules"; then
-    ok "default branch $rs_branch requires the $REVIEW_STATUS status — a head pushed after its review cannot merge without a new one"
-  else
-    echo "[doctor] note  default branch $rs_branch does not require the $REVIEW_STATUS status — /dev-pipeline:run posts it on every reviewed head; requiring it is your branch-protection choice (docs/team-rollout.md, \"What is a gate here\")"
-  fi
-fi
-[[ -z "$rs_why" ]] || echo "[doctor] note  whether the default branch requires the $REVIEW_STATUS status is unknown: $rs_why"
-
 # --- 7. config-lint -------------------------------------------------------------
 CONF="$ROOT/.claude/second-shift.config.json"
 if [[ ! -f "$CONF" ]]; then
@@ -490,33 +269,6 @@ if [[ ! -f "$CONF" ]]; then
 elif ! jq empty "$CONF" 2>/dev/null; then
   bad "$CONF is not valid JSON — fix it, then re-run doctor"
 else
-  # --- 7.1 removed keys --------------------------------------------------------------
-  # Named here, independently of config-lint below, so a repo whose dev-pipeline is not installed
-  # yet still learns what to delete. One FAIL per key: each is its own edit.
-  cv="$(jq -r '.configVersion // empty' "$CONF")"
-  case "$cv" in
-    ''|*[!0-9]*) : ;;   # config-lint names a missing or non-numeric version
-    *) [[ "$cv" -lt 3 ]] && bad "config: configVersion is $cv — this toolkit reads configVersion 3. Fix: set \"configVersion\": 3 and apply docs/migrations/v2-to-v3.md" ;;
-  esac
-  while IFS=$'\t' read -r key hint; do
-    [[ -n "$key" ]] && bad "config: $key was removed in configVersion 3 — $hint Fix: delete it (docs/migrations/v2-to-v3.md)"
-  done < <(jq -r '
-    def lr: if (.design | type) == "object" and (.design.liveRender | type) == "object" then .design.liveRender else {} end;
-    [ (if has("topology") then ["topology", "nothing reads it: the base branch is the top-level baseBranch (unset: the remote default branch), and commands is keyed by this checkout\u0027s directory name (or a sole key)."] else empty end),
-      (if has("gates") then ["gates", "nothing reads it."] else empty end),
-      (if has("stageParams") then ["stageParams", (if (.stageParams | type) == "object" and (.stageParams | has("webComponentGlobs")) then "move webComponentGlobs to reviewers.webComponentGlobs first; nothing reads the rest." else "nothing reads it." end)] else empty end),
-      (if has("grillWaivers") then ["grillWaivers", "config grill findings are advisory warnings now, so there is nothing to waive."] else empty end),
-      ((.commands // {}) | if type == "object" then (to_entries[] | select((.value | type) == "object" and (.value | has("lintAutofixes")))
-        | ["commands.\(.key).lintAutofixes", "the scheduler runs lint as a blocking check in the worktree; give lint its non-mutating command."]) else empty end),
-      (if lr | has("tolerancePx") then ["design.liveRender.tolerancePx", "the pixel compare is replaced by the route smoke; set design.liveRender.smokeCommand."] else empty end),
-      (if lr | has("cwd") then ["design.liveRender.cwd", "the render command runs in the ticket worktree; put any cd into the command itself. If it named another repo, that repo owns design: move the whole design block into its own config."] else empty end)
-    ] | .[] | @tsv' "$CONF" 2>/dev/null)
-  if jq -e '(.reviewers | type) == "object" and (.reviewers | has("default"))' "$CONF" >/dev/null 2>&1; then
-    bad "config: reviewers.default was removed — nothing read it. Fix: delete it (docs/migrations/v2-to-v3.md)"
-  fi
-  if jq -e '(.paths | type) == "object" and (.paths | has("pipelineStateDir"))' "$CONF" >/dev/null 2>&1; then
-    bad "config: paths.pipelineStateDir was removed — the intake receipt and the run logs always live in .claude/pipeline-state. Fix: delete it (docs/migrations/v2-to-v3.md)"
-  fi
   # --- 7.15 an agent file for each added reviewer ------------------------------------
   while IFS= read -r reviewer; do
     [[ -n "$reviewer" && ! -f "$ROOT/.claude/agents/$reviewer.md" ]] || continue

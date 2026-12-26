@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# config-grill-jvm-selftest.sh — config-grill.sh on Maven and Gradle builds and on install steps.
+# config-grill-jvm-selftest.sh — config-grill.sh on Maven and Gradle builds.
 # Hermetic: each case runs the real grill and the real detect.sh on a throwaway git work tree.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -167,61 +167,6 @@ false~  // exclude '**/*IT.class'
 false~ * exclude '**/*IT.class'
 false~test { useJUnitPlatform { excludeTags 'IT' } }
 false~test { exclude itPattern }
-EOF
-
-# --- an install step ------------------------------------------------------------------------
-T5='[.findings, .notEvaluated | .[] | .id | select(startswith("T5."))] | join(" ")'
-repo install; mkdir "$R/web"
-printf '{"scripts": {"lint": "eslint ."}}\n' > "$R/package.json"; cp "$R/package.json" "$R/web/package.json"
-step() { # $1 command, $2 (optional) the cwd of its lane
-  grill "$(jq -n --arg c "$1" --arg d "${2:-.}" '{lanes: [{name: "setup", cwd: $d, commands: [$c]}]}')"
-}
-while IFS= read -r c; do
-  step "$c"; is "t5: \`$c\` gets no line" "$T5" ""
-done <<'EOF'
-npm ci
-npm install --no-audit --no-fund
-npm i
-npm --prefix web ci
-npm ci --prefix web
-npm clean-install
-yarn
-yarn --frozen-lockfile
-yarn --immutable
-yarn --cwd web --frozen-lockfile
-corepack yarn@4.10.3
-yarn && npm run lint
-bun i
-yarn install --immutable
-yarn install --cwd web
-corepack yarn@4.10.3 --cwd web install
-pnpm install --frozen-lockfile
-pnpm -C web i
-bun install
-npm ci && npm --prefix web ci && npm run lint
-EOF
-step "npm ci" web
-is "t5: \`npm ci\` in a lane with a cwd gets no line" "$T5" ""
-step "npm ci && npm run lint" web
-is "t5: a joined command in a lane with a cwd keeps its note" "$T5" "T5.app.lanes.0.0"
-step "npm ci && make gen"
-has "t5: only the other part of a joined command is noted" '.notEvaluated[] | select(.id == "T5.app.lanes.0.0") | .reason' 'was not checked: "make gen" —'
-step "npm ci && npm run gone"
-is "t5: a missing script beside an install is found" "$T5" "T5.missing-script.app.lanes.0.0.gone"
-while IFS= read -r c; do
-  step "$c"; is "t5: \`$c\` keeps its note" "$T5" "T5.app.lanes.0.0"
-done <<'EOF'
-npm install left-pad
-npm install -D left-pad
-npm install --workspace web
-yarn install --network-timeout 100000
-cd web && npm ci
-npm ci --prefix
-npm audit
-npm
-yarn --version
-yarn --silent audit
-yarn add left-pad
 EOF
 
 if [[ "$FAILS" -gt 0 ]]; then echo "config-grill jvm selftest: $FAILS FAILURE(S)"; exit 1; fi

@@ -7,30 +7,31 @@ finish, and the manual path at the end.
 ## What onboard writes
 
 `/second-shift:onboard` detects what git, `gh` and your package files can prove, asks the rest in
-one batch, shows one accept-or-edit screen, and validates the config before anything lands. It
-writes:
+one batch, runs each drafted check once, shows one accept-or-edit screen, and validates the config
+before it hands off. A check that fails or takes longer than five minutes is shown on that screen with
+the end of its output. It does not block. It writes:
 
 - `.claude/second-shift.config.json`: tracker and commands. Its first key, `$schema`, points
-  at the pinned release, so editors validate it as you type.
-- `.claude/settings.json`: the marketplace, following the `stable` tag with auto-update by default
-  or pinned to a release tag (merged into your existing settings). It lists no plugins: each
-  engineer installs them at user scope. Following `stable`, every teammate gets each release within
-  minutes.
-- `.claude/second-shift.lock.json`: the plugin versions `/second-shift:doctor` checks against.
-- `.claude/tools/second-shift-doctor.sh`, wired as a SessionStart hook: on each session start it
-  prints a "you're missing your accelerators" line and the install command if a pinned plugin is
-  not installed. It never blocks.
+  at the ref the repo follows, so editors validate it as you type.
+- `.claude/settings.json`: the marketplace, following the `stable` tag with auto-update (merged into
+  your existing settings). It lists no plugins: each engineer installs them at user scope. Every
+  teammate gets each release within minutes. It also gets a SessionStart command that prints one line
+  when no second-shift plugin is installed on the machine. It never blocks.
+- `.claude/second-shift.lock.json`: the plugins that `/second-shift:doctor` looks for.
 - `.claude/SECOND-SHIFT.md`: what installs and which hooks run, so a teammate reads it before the
   trust prompt.
-- On request (GitHub tracker): `.github/workflows/second-shift-unclaim.yml` and
-  `.claude/tools/second-shift-unclaim.sh`, which remove the run-state labels when an issue closes
+- On request (GitHub tracker): `.github/workflows/second-shift-unclaim.yml`, which removes the
+  run-state labels when an issue closes
   ([team-rollout.md](team-rollout.md) has the permission it needs).
 
-Commit those five files, plus the two unclaim files if you took them, in one PR, and merge it
+Commit those four files, plus the unclaim workflow if you took it, in one PR, and merge it
 before the first run: a run's sessions read the plugin settings from the base branch (`baseBranch` when set, else
-the default branch). The two unclaim files must also be on the default branch, because GitHub runs
+the default branch). The unclaim workflow must also be on the default branch, because GitHub runs
 an `issues` workflow only from there. Onboard also
 prints a CONTRIBUTING snippet to paste; it does not write it.
+
+In a repo that has a config already, onboard edits it key by key. It lists each key that it wants to
+add, change or remove, edits the ones you accept, and shows the difference at the end.
 
 If the settings write is blocked, the merged document goes to
 `.claude/settings.json.second-shift-proposed` with instructions to apply it.
@@ -106,7 +107,7 @@ when a yarn or pnpm directory pins an exact version in `packageManager`, and Cor
 the command names the pin: `corepack yarn@4.10.3 --cwd web test`, `corepack pnpm@9.12.3 -C ui test`.
 Each machine that runs such a command needs Corepack; without it the check fails with "command not
 found". The command holds a copy of the pin, so change it when the pin changes: until then the old
-version runs, and the grill warns about it in onboard and in doctor. A pin that is no exact version
+version runs. A pin that is no exact version
 or that names another manager than the lockfile, and a machine without Corepack, keep the plain
 command, and the provenance says why the pin is not used.
 
@@ -234,9 +235,9 @@ back as policy. Onboard offers to scaffold this file from your answers.
 
 ## Verify
 
-`/second-shift:doctor` checks the installed plugins against the lockfile, the settings pin, the
-config, the agent file of each added reviewer, and extension file names under `.claude/second-shift/`.
-It warns about headings in `qa-context.md` that shakedown does not read. Every FAIL prints its fix, and the exit code is the FAIL count. Run it after cloning, after upgrades, and whenever the toolkit seems
+`/second-shift:doctor` checks that the lockfile's plugins are installed, the marketplace ref, the
+config, and the agent file of each added reviewer. In a repo that follows a moving ref, it warns about a
+plugin that is older than the newest release. It warns about headings in `qa-context.md` that shakedown does not read. Every FAIL prints its fix, and the exit code is the FAIL count. Run it after cloning, after upgrades, and whenever the toolkit seems
 missing.
 
 Rolling out to the rest of the team, upgrades and rollback: [`team-rollout.md`](team-rollout.md).
@@ -263,7 +264,7 @@ the frontend's UI files. The lane's review does not read the key: there the desi
 record with design frames. Set the key when your components use another extension (for example
 `["src/app/**/*.{html,ts}"]` for Angular) or when you want a narrower surface. A configured key
 always wins. Set it to `[]` when the repo has no UI surface at all; then on an unarmed diff the ad
-hoc review routes neither review, and config-grill reports the key as declared.
+hoc review routes neither review.
 
 ### Manual install
 
@@ -342,8 +343,9 @@ marketplace does not count: the installed review-toolkit does not search it.
 
 ### Pinning a release
 
-The opt-out from following `stable`: doctor warns on a pin, because teammates stay on that release
-until someone opens an upgrade PR. Plugins install at user scope, so a pin holds per machine, not per repo: one machine has one copy of each plugin, and two repos pinned to different releases cannot both match it. Point the marketplace at a release tag so the
+The opt-out from following `stable`. Onboard does not offer it: set a pin by hand. Doctor only warns
+on a pin, because teammates stay on that release
+until someone opens an upgrade PR. It does not compare the installed versions with the pin. Plugins install at user scope, so a pin holds per machine, not per repo: one machine has one copy of each plugin, and two repos pinned to different releases cannot both match it. Point the marketplace at a release tag so the
 catalog cannot drift:
 
 ```json

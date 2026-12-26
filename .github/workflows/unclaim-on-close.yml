@@ -5,12 +5,10 @@
 # has no session at all. Binding the release to the close event is deterministic and needs no
 # live session.
 #
-# This repo is the canary, so the job runs the SHIPPED template script in place rather
-# than a committed copy under .claude/tools/ — one script, and what runs here is exactly
-# what a consumer receives. The two workflow FILES are still a copy pair, so the three
-# blocks they must not drift on carry LOCKSTEP markers, which scripts/check-lockstep-pairs.sh
-# discovers and compares — there is no register to also list them in. Everything outside them
-# (name, checkout pin, script path) is free to differ.
+# This repo is the canary: the step here is the one that a consumer receives. The two
+# workflow FILES are a copy pair, so the three blocks they must not drift on carry LOCKSTEP
+# markers, which scripts/check-lockstep-pairs.sh discovers and compares — there is no register
+# to also list them in. Everything outside them (name, checkout pin) is free to differ.
 #
 # Model-free: no API-billed model calls, just jq + gh (both preinstalled on
 # ubuntu-latest; gh authenticates via the job token).
@@ -32,12 +30,12 @@ on:
 
 # issues:write is the whole point of this workflow and its entire blast radius: the job
 # removes the two run-state labels from one issue. contents:read is for the checkout that
-# supplies the script. Never widen either. A `permissions:` block gives the
+# supplies the config. Never widen either. A `permissions:` block gives the
 # token exactly the access that it names, also when the repo's default is read-only.
 #
 # LOCKSTEP with the shipped template — the entire blast radius. A widening on one side that the
 # other does not carry is the drift with real consequences here; nothing else in these two files
-# has any. The pair is allowed to differ in `name:`, the checkout pin and the script path.
+# has any. The pair is allowed to differ in `name:` and the checkout pin.
 # LOCKSTEP-BEGIN unclaim-workflow-permissions
 permissions:
   contents: read
@@ -54,7 +52,7 @@ jobs:
       # The issue number rides in the environment, never spliced into the run body — the
       # same injection discipline ci.yml applies to BASE_REF and the PR_* set.
       #
-      # LOCKSTEP with the shipped template: the token source and the injection discipline.
+      # LOCKSTEP with the shipped template: the token source, the injection discipline and the step.
       # `${{ }}` reaching a `run:` body on one side only is exactly the divergence a reader
       # would not see. `verbatim` collapses whitespace, so this block's deeper indentation
       # against its two top-level siblings is not part of the contract; the tokens are.
@@ -64,5 +62,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          config=.claude/second-shift.config.json
+          claimed="$(jq -r '.tracker.labels.claimed // "in-progress"' "$config" || echo in-progress)"
+          queue="$(jq -r '.tracker.labels.queue // "ready-for-dev"' "$config" || echo ready-for-dev)"
+          failed=0
+          gh issue edit "$ISSUE_NUMBER" --remove-label "$claimed" || failed=1
+          gh issue edit "$ISSUE_NUMBER" --remove-label "$queue" || failed=1
+          exit "$failed"
         # LOCKSTEP-END unclaim-workflow-env
-        run: bash plugins/second-shift/templates/consumer/second-shift-unclaim.sh "$ISSUE_NUMBER"

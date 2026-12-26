@@ -63,25 +63,15 @@ For every `@second-shift` plugin id in the before-snapshot:
 ## Step 4 — Project-scope stragglers (current repo only)
 
 second-shift installs at user scope only. For each `@second-shift` before-snapshot entry with
-`scope == "project"` and `projectPath == <current repo root>`, whatever its version, check
-whether a user-scope record already serves it:
-
-`bash "<this skill's base dir>/../doctor/tools/scope-shadows.sh" <plugin>` — exit **0** means
-a user-scope record already serves that plugin and the project record is redundant. Report it
-and move on —
-
-> `<id>`: redundant — user scope already serves `<user-version>`. Remove it with
-> `claude plugin uninstall <id> --scope project`; that also deletes `<id>` from the committed
-> `.claude/settings.json`: commit that deletion, since second-shift installs at user scope.
-
-Only when the helper exits non-zero (no user-scope record yet), move it to user scope from the
-repo root: `claude plugin uninstall <id> --scope project && claude plugin install <id> --scope user`.
+`scope == "project"` and `projectPath == <current repo root>`, whatever its version, move it to
+user scope from the repo root:
+`claude plugin uninstall <id> --scope project && claude plugin install <id> --scope user`.
+The install does nothing when a user-scope record is there already.
 The uninstall deletes `<id>` from the committed `.claude/settings.json`; commit that deletion.
 
 Other repos with `@second-shift` project-scope entries (`projectPath` elsewhere): DO NOT
 touch — list them and say "run `/second-shift:local-dev-refresh` from that repo to move them
-to user scope" (a second-shift consumer's own SessionStart nudge / doctor will also
-flag drift).
+to user scope".
 
 ## Step 5 — Report + hand off
 
@@ -90,6 +80,5 @@ flag drift).
 - State the restart verdict plainly: "Restart the session to apply — component
   registration happens at session start."
 - second-shift consumers: suggest `/second-shift:doctor` after restart for the full
-  install-state verdict (in a canary repo — lockfile versions `"latest"` — doctor is green
-  the moment cache presence is right; in a pinned repo it confirms versions landed on the
-  lockfile).
+  install-state verdict. It compares versions only in a repo that follows a moving ref with
+  auto-update, and there with the newest release.

@@ -83,7 +83,7 @@ Both:
 set, the scheduler curls it (up to three tries) before rendering; a 2xx or 3xx is ready. Not ready
 ends the run as `env-not-ready` — start the service and re-launch with `--resume` — instead of
 spending a red attempt on an environment the branch cannot fix. With `readyProbe` and no `servers`,
-the operator starts that service; the onboard grill notes it.
+the operator starts that service.
 
 ## Servers the run starts
 

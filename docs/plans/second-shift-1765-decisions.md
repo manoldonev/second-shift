@@ -53,6 +53,7 @@ Provenance legend: `user-answered` = the operator chose. `user-delegated` = the 
 | D-37 | PR title and trailer | `feat(second-shift): onboarding runs each drafted check once, and onboarding and doctor get much smaller`. Not breaking: no repo has to change anything. The `Changelog:` entry lists what `doctor` no longer reports. | user-delegated | intent |
 | D-38 | Migration note | One bullet in the v21.0.0 entry of `docs/migrations/README.md`: nothing to do. After a re-onboard, `.claude/tools/second-shift-doctor.sh`, `.claude/tools/second-shift-unclaim.sh` and `.known-extensions` can be deleted. The step in `v2-to-v3.md` that copies the session-start script from the plugin becomes a re-onboard. | user-delegated | intent |
 | D-39 | A limit on what comes | Outside tests and docs, at most 60 new lines. When it needs more, the build stops and says so in the PR body. | user-delegated | intent |
+| D-40 | Which checks run on a re-onboard | Only the commands that the review screen proposes to add or change. A command that stays as it is does not run. Added in build: D-5 speaks of drafted checks, and a re-onboard drafts only its changes. | user-delegated | intent |
 
 Options weighed:
 
@@ -91,6 +92,7 @@ Options weighed:
 - D-37: (a) `feat` — onboard does something new; (b) `refactor` — a patch for a visible change; (c) a breaking title — no consumer has to act. The agent (user-delegated) chose (a) because CLAUDE.md asks for the honest verb.
 - D-38: (a) one bullet — leftovers can be deleted with a clear mind; (b) none — the old step in `v2-to-v3.md` names a file that is gone. The agent (user-delegated) chose (a) because that step would fail.
 - D-39: (a) a limit — a growing replacement shows early; (b) none — a parser can grow back. The agent (user-delegated) chose (a) because the ticket is about less code.
+- D-40: (a) only the proposed commands — a re-onboard for one key is quick, and a kept command that is red stays unseen; (b) every command in the config — a red one shows, and each re-onboard can take 25 minutes; the build chose (a) because the lane runs the kept commands in every round already.
 
 ## Open Regions
 

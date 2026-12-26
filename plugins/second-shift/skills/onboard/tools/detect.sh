@@ -388,9 +388,7 @@ ROOT_PM="$PM"; ROOT_PM_SRC="$PM_SRC"; FIRST_PM=""; FIRST_PM_SRC=""
 JS_READ=0; TEST_PARTS=0; BUILD_PARTS=0; BUILD_DIR=.; UNREAD=""; TEST_ONLY=""
 COREPACK=0
 [[ -z "${DETECT_SKIP_COREPACK:-}" ]] && command -v corepack >/dev/null 2>&1 && COREPACK=1
-# LOCKSTEP-BEGIN exact-package-manager-pin
 EXACT_PIN='^[a-z]+@(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
-# LOCKSTEP-END exact-package-manager-pin
 for d in */; do
   d="${d%/}"; pj="$d/package.json"
   [[ -f "$pj" ]] || continue
@@ -414,7 +412,7 @@ for d in */; do
       note="$note, which is not used: Corepack is not installed here)"
     else
       call="corepack $pin"
-      note="$note: each machine that runs this command needs Corepack, and the command must change when the pin changes, which /second-shift:doctor reports)"
+      note="$note: each machine that runs this command needs Corepack, and the command must change when the pin changes)"
     fi
   fi
   q="$(shell_path "$d")"

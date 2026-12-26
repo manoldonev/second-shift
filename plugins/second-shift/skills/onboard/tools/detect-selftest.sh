@@ -451,7 +451,7 @@ COREPACK_STUB="$TMP/corepack-stub"; mkdir -p "$COREPACK_STUB"; cp "$STUBS/npm" "
 corepack_detect() { PATH="$COREPACK_STUB:$PATH" DETECT_SKIP_COREPACK='' "$DETECT" "$R"; }
 ALL_SCRIPTS='{"lint":"eslint .","typecheck":"tsc","test":"vitest run","build":"vite build","format":"prettier --check ."}'
 COMMANDS='.commands | [.lint, .typecheck, .test, .build, .format] | map(.value) | join("|")'
-NOTE_NEW=': each machine that runs this command needs Corepack, and the command must change when the pin changes, which /second-shift:doctor reports)'
+NOTE_NEW=': each machine that runs this command needs Corepack, and the command must change when the pin changes)'
 
 subrepo pinned; scripts ui "$ALL_SCRIPTS" '{"packageManager":"pnpm@9.12.3+sha512.abc123"}'; touch "$R/ui/pnpm-lock.yaml"
 PNPM_UI="corepack pnpm@9.12.3+sha512.abc123 -C ui"
@@ -616,6 +616,21 @@ expect "an empty package.json: the build is still found" "$("$DETECT" "$R")" "$S
 
 # A JS-only repo carries no stacks entry
 expect "JS-only repo: no stacks" "$OUT2" '.stacks | length' 0
+
+# The session-start command, read out of the skill that writes it into a repo.
+HOOK="$(awk '/^```json$/ { inside = 1; next } /^```$/ { inside = 0 } inside' "$HERE/../SKILL.md" \
+  | jq -r '.hooks.SessionStart[0].hooks[0].command // empty')" || HOOK=""
+mkdir -p "$TMP/hook/none/plugins/cache/other" "$TMP/hook/some/plugins/cache/second-shift"
+hook_says() { # hook_says <label> <lines printed> <env assignment>...
+  local label="$1" lines="$2" out rc=0; shift 2
+  out="$(env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_PLUGIN_CACHE_DIR "$@" bash -c "$HOOK" 2>&1)" || rc=$?
+  expect "session start, $label" "$(jq -Rsc --argjson rc "$rc" '{rc: $rc, lines: (split("\n") | map(select(. != "")) | length)}' <<< "$out")" \
+    '"\(.rc) \(.lines)"' "0 $lines"
+}
+check "session start: the skill holds the command" "$([[ -n "$HOOK" ]] && echo 0 || echo 1)"
+hook_says "no plugin in CLAUDE_CONFIG_DIR: one line" 1 CLAUDE_CONFIG_DIR="$TMP/hook/none"
+hook_says "a plugin in CLAUDE_CONFIG_DIR: silent" 0 CLAUDE_CONFIG_DIR="$TMP/hook/some"
+hook_says "CLAUDE_CODE_PLUGIN_CACHE_DIR wins" 0 CLAUDE_CONFIG_DIR="$TMP/hook/none" CLAUDE_CODE_PLUGIN_CACHE_DIR="$TMP/hook/some/plugins"
 
 if [[ "$FAILS" -gt 0 ]]; then echo "detect selftest: $FAILS FAILURE(S)"; exit 1; fi
 echo "detect selftest: all green"

@@ -1,6 +1,6 @@
 ---
 name: onboard
-description: Onboard the current repo onto the second-shift marketplace - detects tracker/commands with provenance, drafts the configVersion 3 config for one accept-or-edit review, writes settings (following stable with auto-update, or a release pin) + config + lockfile + the consent doc (and, on request, the unclaim workflow), validates with config-lint. When asked for qa-context.md, builds or completes only that file. Run from the target consumer repo. Requires jq, gh (authenticated), git, claude.
+description: Onboard the current repo onto the second-shift marketplace - detects tracker/commands with provenance, drafts the configVersion 3 config for one accept-or-edit review, runs each drafted check once, writes settings (following stable with auto-update) + config + lockfile + the consent doc (and, on request, the unclaim workflow), validates with config-lint. When asked for qa-context.md, builds or completes only that file. Run from the target consumer repo. Requires jq, gh (authenticated), git, claude.
 ---
 
 You are `/second-shift:onboard`. You write the consumer repo's second-shift configuration
@@ -10,8 +10,7 @@ batch; anything unprovable and required is a written abort.
 
 Hard rules:
 - Never copy plugin content (skills/agents/hooks) into the consumer repo. You emit config,
-  a settings block, a lockfile, and the thin presence-check + its SessionStart hook (the
-  sanctioned no-vendoring exception: it verifies plugin presence, it is not plugin content).
+  a settings block with one inline SessionStart command, and a lockfile.
 - Never ask the human to type or open a plugin-cache path.
 - Never weaken a failing config-lint: fix the config until the lint is green.
 - All example values you print must be the repo's real detected values; placeholders only
@@ -50,12 +49,18 @@ settings and the lockfile stay untouched. Never offer this section yourself.
 ## Step 0 — Preconditions
 Run: `command -v jq gh git`; `gh auth status`; `git rev-parse --show-toplevel`.
 Missing prerequisite → stop, print the install/login command, done.
-If `.claude/second-shift.config.json` already exists: this is a RE-onboard — diff mode.
-Load the existing file, run detection anyway, and present changes against the existing
-values in the review screen instead of a fresh draft.
-An existing `configVersion` 2 config is migrated by the same pass: the draft is the v3 shape
-(Step 3), the diff guard lists the removed keys as `retired[]`, and the review screen points at
-`docs/migrations/v2-to-v3.md`.
+If `.claude/second-shift.config.json` already exists: this is a RE-onboard. Edit that file key by key and never write the whole file:
+1. Copy it to a path outside the repo.
+2. Run detection, and run the grill (Step 3) on the present file.
+3. The review screen lists each key that you want to add, change or remove, with the old value, the
+   new value and the provenance. A key that you do not list stays as it is.
+4. Edit only the keys that the human accepts, with the file-editing tool.
+5. Run the grill again on the edited file, then Step 5.
+6. Show the diff of the copy and the file.
+
+An older `configVersion` goes the same way. List each key that `docs/migrations/v2-to-v3.md` removes,
+and ask for one yes that covers them all. The value of `stageParams.webComponentGlobs` moves to
+`reviewers.webComponentGlobs`.
 
 ## Step 1 — Detect (provenance-first)
 Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the JSON.
@@ -90,35 +95,34 @@ Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the
   draft the top-level `"baseBranch": "<name>"` (provenance: that doc line or the answer). An
   existing `baseBranch` is kept, like every other existing value.
 
-## Step 2 — Resolve the pin
-Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/pin-resolve.sh" manoldonev/second-shift dev-pipeline review-toolkit intake-toolkit second-shift` — add `design-toolkit` if (and only if) the design question below is answered yes.
-`refSource == "tag-fallback"` → include one line in the review screen: "(pinned to tag
-<ref>; this marketplace has not cut a GitHub Release yet)". Resolution failure → ABORT
-with the stderr reason (likely offline or gh unauthenticated).
+## Step 2 — Which ref the repo follows
+Ask nothing here. The lockfile lists `dev-pipeline`, `review-toolkit`, `intake-toolkit` and
+`second-shift`, and `design-toolkit` if (and only if) the design question below is answered yes. Each
+`plugins` value is the literal `"latest"`: any installed version is correct, so no PR ever has to
+touch the lockfile.
 
 **Canary mode (self-consumption):** if detection's `git.originUrl` points at the
-marketplace repo itself (`manoldonev/second-shift`), do NOT pin the release: use
-`ref: "main"` in the settings block and the lockfile, and set every lockfile `plugins`
-value to the literal `"latest"` (doctor and the thin check treat `"latest"` as
-presence-only — any installed version is correct by definition, so no PR ever has to
-touch the lockfile). This repo is the canary — it dogfoods every change; consumers
+marketplace repo itself (`manoldonev/second-shift`), use `ref: "main"` in the settings block and the
+lockfile. This repo is the canary — it dogfoods every change; consumers
 follow `stable` (below), never `main`. Say so on the review screen; the consent doc states the
 canary exception with the Step 7 sentence.
 
-**Updates: following is the default, a pin is the opt-out.** Outside canary mode the
-recommended setup follows the `stable` tag, which every release moves to its own commit, with
-`"autoUpdate": true`: each teammate's plugins update within minutes of a release, and no upgrade
-PR is needed. The alternative pins the release pin-resolve found, and upgrades arrive only through
-a PR that bumps it. The operator chooses in the Step 3 batch. In following mode `<ref>` is
-`stable` everywhere below, and every lockfile `plugins` value is `"latest"`, as in canary mode.
+**Following mode, everywhere else:** `<ref>` is `stable`, the tag that every release moves to its own
+commit, with `"autoUpdate": true`. Each teammate's plugins update within minutes of a release, and no
+upgrade PR is needed.
 When `.claude/settings.json` already holds a `second-shift` entry with `"autoUpdate": true` and a
 ref that moves (`stable`, a branch, or none), keep that entry's `ref` as it stands (none: fetch at
-`main` and write the lockfile without a `ref` key), do not ask, and say so on the review screen.
-A release tag (`v<x.y.z>`) or a commit sha never moves, so auto-update does nothing on it: that
-entry is a pin, and item 0 is asked as on any pinned repo.
+`main` and write the lockfile without a `ref` key), and say so on the review screen.
+
+**A RE-onboard of a pinned repo:** a release tag (`v<x.y.z>`) or a commit sha never moves, so
+auto-update does nothing on it. The review screen proposes `stable` with auto-update as one more
+change. It names the present pin and says that teammates stay on that release until someone changes it
+by hand. On a no, `<ref>` is the present pin, and the settings entry, the lockfile and its versions
+stay as they are.
 
 ## Step 3 — Draft + one-batch elicitation
-Build the draft config from detection — the configVersion 3 shape, and only that:
+Without a config, build the draft from detection — the configVersion 3 shape, and only that. On a
+RE-onboard the same rules give the changes that the screen proposes (Step 0):
 - `configVersion: 3`
 - `tracker.type` from detection (or the elicited answer). JIRA → also set
   `"writes": false` in the draft (the documented JIRA default) — reviewable on the screen.
@@ -155,14 +159,6 @@ Build the draft config from detection — the configVersion 3 shape, and only th
   lint/test/format: the human can remove it on the accept-or-edit screen. `commands.build.value`
   being null (undetected) means no `extraLanes` entry is drafted — never fabricate a build
   command.
-- **`reviewers.webComponentGlobs` when detected.** The grill below measures the repo's rendering
-  surface: when its `T2.webComponentGlobs` finding names a candidate glob that matches tracked
-  files, draft that glob into `reviewers.webComponentGlobs` (provenance: the grill's count) and
-  re-run the grill. It is the trigger the ad hoc `/review-toolkit:review-lead` routes a11y-reviewer
-  and the design-fidelity dimension on; the lane's review does not read it, and there the design
-  reviewer runs on a record with design frames. The shipped default (`**/*.{tsx,jsx,vue,svelte,css,scss,less}`) is repo-wide, so
-  the finding fires only on a surface it does not list, such as an Angular `.html` + `.ts` tree.
-  A repo with no rendering surface gets no key.
 - **`commands.<key>.testRunners` when detected.** The grill gives one finding for each runner it can
   propose: `T6.testRunners.<key>` for the root `package.json`, `T6.testRunners.<key>.jvm[.<dir>]` for
   a Maven or Gradle build, `T6.testRunners.<key>.js.<dir>` for a subdirectory frontend. Draft the
@@ -182,14 +178,6 @@ Build the draft config from detection — the configVersion 3 shape, and only th
 - **Say on the review screen that the lane writes as the operator:** its claim, commits, comments
   and PR go through the operator's own `gh` and git login.
 Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection settled):
-  0. updates (skip when an existing entry already follows with auto-update, Step 2): **follow
-     `stable` with auto-update** (recommended: releases arrive on their own, nobody runs behind)
-     or **pin `<the resolved release>`** (nothing changes until a PR bumps the pin; installs are
-     user scope, so the pin holds per machine, and another repo pinned to a different release
-     on the same machine conflicts with it)
-     On a RE-onboard of a pinned repo, ask it too and recommend the switch strongly: the question
-     text names the current pin, says its teammates stay on that release until someone opens an
-     upgrade PR, and keeping the pin is the second option, never the default.
   1. tracker (only if ambiguous — show evidence per option)
   2. branch prefix, two-part. **(a)** the team's `tracker.branchPrefix`, committed (recommended:
      `claude/<repo>-` for github, with the repo name of `commands.<key>` above; a team prefix for
@@ -248,8 +236,7 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      Say on the screen that the lane's review is one session: it reviews the diff itself, reads
      `review-context.md` (question 6), and dispatches no reviewer except a design-fidelity
      reviewer on a record with design frames. These deltas shape only the ad hoc review.
-     Recommended default: none. Emit the reviewer deltas ONLY when the answer is non-empty
-     (`reviewers.webComponentGlobs`, drafted above, is independent of this answer).
+     Recommended default: none. Emit the reviewer deltas ONLY when the answer is non-empty.
   5. **github tracker only — the first-run wall, absorbed here:**
      "Create the lane's eight labels now?" On yes, print AND run:
      `gh label create ready-for-dev`, `in-progress`, `epic`, `needs-spec-work`,
@@ -285,8 +272,8 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      `permissions:` block grants that, so no repo setting has to change. On no / a non-Actions repo /
      a non-github tracker, emit nothing (absent = off). There is no other consumer CI workflow
      to offer: the lane's verdict is a PR comment, not a committed record a CI job could check.
-Then present the **complete draft as one accept-or-edit screen**: a JSONC block where every
-line carries a provenance comment, e.g.
+Then present the **complete draft as one accept-or-edit screen** (on a RE-onboard, the list of
+changes from Step 0): a JSONC block where every line carries a provenance comment, e.g.
     "lint": "yarn lint",          // from package.json scripts.lint
     "test": null,                 // no scripts.test in package.json — pipeline will skip this lane
     // "lanes": [{"name": "install", "commands": ["npm ci"]}],
@@ -326,49 +313,25 @@ still reports green.
 - Every entry in `notEvaluated[]` renders as an informational line. It has no proposal.
 - The checker **re-runs on each loop iteration**, so an adopted proposal visibly clears.
 
-**On a RE-onboard, also DIFF the draft against the existing config.** Same temp file, one more
-call:
-`bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/config-diff-guard.sh" .claude/second-shift.config.json "$TMPDIR/second-shift-draft.json"`
-— and parse its JSON. On a FRESH onboard there is nothing to diff; skip it. The guard protects
-every existing non-null value, because there is no discriminator for "human-authored": detection
-emits nothing at all for the keys the audited regression destroyed, and for keys it does produce,
-an existing value is indistinguishable from a prior run's detected one.
-
-- Every entry in `deltas[]` renders as a **blocking line** alongside the grill's findings, with
-  the entry's `evidence` then its `proposal` verbatim.
-- Every entry in `unmatchedAcks[]` renders informationally and never blocks — it means an
-  acknowledgment named a path no delta carries, so nothing was dispositioned.
-- Every entry in `retired[]` renders informationally and never blocks: a leaf under a key
-  configVersion 3 removed, which the draft cannot carry (`docs/migrations/v2-to-v3.md`). The
-  one key that MOVED, `stageParams.webComponentGlobs`, is compared at
-  `reviewers.webComponentGlobs` instead, so dropping its value is still a delta.
-- The guard **re-runs on each loop iteration**, and "no unacknowledged deltas" is the accept
-  predicate.
-- A delta is cleared by fixing the draft, or — when the human confirms the removal or a genuine
-  re-detection — by re-running with `--ack <path>` for that one path. Acks are exact, per-run, and
-  write nothing. **Never `--ack` a path the human has not confirmed**: the flag is typed by you,
-  and it is the only thing standing between a silent destruction and a seen one.
-- **Exit 3 stops the onboard; it is never a skip.** Proceeding would write a draft over a config
-  nothing compared it against. Exit 3 covers every usage and IO error, so read the **message** and
-  never key the remedy off the code alone: only `not a single JSON object` names the config itself
-  — most often one damaged into two documents by a doubled write or a botched conflict resolution
-  — and only that one is the human's to repair. Every other shape (a missing file, a malformed
-  invocation, a `--ack` with no value, a comparison that could not run) is this call being wrong,
-  and is yours to fix and re-run. **Never propose replacing a config on an exit 3 whose message
-  did not name it**: that would be this guard causing the destruction it exists to prevent.
-
-This adds **no question batch and no new surface**. Disposition is captured by the human
-editing the screen they are already editing — fixing the key, adopting a proposal, or
-confirming the removal — so the "at most one AskUserQuestion batch" rule above and the "not a
-wizard" framing below both stand unamended.
+**Also run each drafted check once before you render the screen:** `lint`, `typecheck`, `test`,
+`format` and the drafted `build` command, one at a time, from the repo root. On a RE-onboard, run only
+the commands that the screen proposes to add or change.
+- Give each command five minutes, and stop it when it passes that limit.
+- Do not run a script that detection marks with `--fix` or `--write`: it changes files. Run the command
+  that the human gives in its place.
+- Show each command that failed or was stopped on the screen, with the end of its output. Say that a
+  missing install or a service that is not running can be the cause. The result never blocks: the
+  human decides whether the command stays.
+- When the human changes a command, run that command again, and no other.
 
 The human accepts or edits values; loop the screen until accepted. This is a diff review
 of a 90%-correct document, not a wizard.
 
 ## Step 4 — Emit `.claude/second-shift.config.json`
-Write the accepted config as PURE JSON (comments stripped) with a `$schema` first key:
+On a RE-onboard, edit only the accepted keys (Step 0). Without a config, write the accepted draft as
+PURE JSON (comments stripped) with a `$schema` first key:
     "$schema": "https://raw.githubusercontent.com/manoldonev/second-shift/<ref>/schema/second-shift.config.schema.json"
-(<ref> = the pinned ref from Step 2, or the followed ref in following mode, `main` when that entry has none — live editor validation forever, at the right version.)
+(<ref> = the ref from Step 2, `main` when a following entry has none — live editor validation forever, at the right version.)
 
 Then `.gitignore` and the per-engineer file, from Step 3 item 2(b):
 1. Add each of these two lines to `.gitignore` when `git check-ignore` says that its path is not
@@ -379,7 +342,7 @@ Then `.gitignore` and the per-engineer file, from Step 3 item 2(b):
      slash: `git check-ignore -q .claude/pipeline-state/`.
 2. When the operator chose their own prefix, write `.claude/second-shift.config.local.json` as
    `{ "tracker": { "branchPrefix": "<their prefix>" } }`. When they kept the team's,
-   write `{}`, which silences the session-start reminder. The file may hold nothing but the
+   write no file. The file may hold nothing but the
    prefix: run.sh refuses any other key (`env-config-local`).
 
 ## Step 5 — Validate in a loop
@@ -420,26 +383,28 @@ write the full merged document to `.claude/settings.json.second-shift-proposed` 
 print: "Live settings write was blocked. Review and apply:
 `mv .claude/settings.json.second-shift-proposed .claude/settings.json` (or merge by hand if
 you had local content), then restart the session."
-(Installing a plugin via the CLI never writes the marketplace pin, so this settings block is
+(Installing a plugin via the CLI never writes the marketplace ref, so this settings block is
 what puts teammates on `<ref>`; it is load-bearing, not convenience.)
 
 ## Step 7 — Emit `.claude/second-shift.lock.json`
-Exactly this shape (the contract /second-shift:doctor and the SessionStart presence check read):
+Exactly this shape (the contract /second-shift:doctor reads):
     { "marketplace": { "name": "second-shift", "repo": "manoldonev/second-shift", "ref": "<ref>" },
-      "plugins": { "<name>": "<version>", ... },
+      "plugins": { "<name>": "latest", ... },
       "generatedBy": "second-shift:onboard@<this plugin's version>" }
-In following mode every `plugins` value is `"latest"`. Pinned: `plugins` = the pin-resolve `plugins` map verbatim — exact plugin.json versions AT the
-pinned ref, never local cache values. `design-toolkit` appears only when accepted.
+`design-toolkit` appears only when accepted. When the human kept a pin in Step 2, leave the present
+lockfile as it is.
 
-Also emit the thin check (presence-verification, the sanctioned no-vendoring exception):
-1. Copy `${CLAUDE_PLUGIN_ROOT}/templates/consumer/second-shift-doctor.sh` to
-   `.claude/tools/second-shift-doctor.sh` (create the dir; keep the executable bit).
-2. Merge into `.claude/settings.json` (same merge mechanics + .proposed fallback as Step 6):
-       "hooks": { "SessionStart": [ { "hooks": [ { "type": "command",
-         "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/tools/second-shift-doctor.sh\"",
-         "timeout": 10 } ] } ] }
-   MERGE rule: if a SessionStart array already exists, APPEND the entry — never replace.
-3. Tell the human these two files get committed with the config + lockfile.
+Also merge the session-start line into `.claude/settings.json` (same merge mechanics + .proposed
+fallback as Step 6). It prints one line on a machine that has no second-shift plugin:
+
+```json
+{ "hooks": { "SessionStart": [ { "hooks": [ { "type": "command",
+  "command": "[ -d \"${CLAUDE_CODE_PLUGIN_CACHE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins}/cache/second-shift\" ] || echo 'second-shift: no second-shift plugin is installed here, see .claude/SECOND-SHIFT.md'",
+  "timeout": 10 } ] } ] } }
+```
+
+MERGE rule: keep every other SessionStart entry. When an entry already runs this command, add nothing.
+When an entry calls `.claude/tools/second-shift-doctor.sh`, replace that entry, and never add a second.
 
 Also emit the consent doc:
 1. Copy `${CLAUDE_PLUGIN_ROOT}/templates/consumer/SECOND-SHIFT.md` to `.claude/SECOND-SHIFT.md`,
@@ -458,10 +423,8 @@ Also emit the consent doc:
 
 Also emit the unclaim workflow — **only when accepted in Step 3 item 7** (skip this block
 otherwise; it is opt-in, not part of the default emitted set): copy
-`${CLAUDE_PLUGIN_ROOT}/templates/consumer/second-shift-unclaim.sh` to
-`.claude/tools/second-shift-unclaim.sh` (keep the executable bit) and
 `${CLAUDE_PLUGIN_ROOT}/templates/consumer/second-shift-unclaim.yml` to
-`.github/workflows/second-shift-unclaim.yml`. **Verbatim**: the script resolves
+`.github/workflows/second-shift-unclaim.yml`, over an older copy too. **Verbatim**: its step reads
 `.tracker.labels.claimed` and `.tracker.labels.queue` from the committed config at run time, so
 a name substituted at install would only be a rendered copy that drifts. Tell the human it holds
 `issues: write` and removes those two run-state labels from one closing issue (never `blockers`,
@@ -470,6 +433,10 @@ labels go stale when the item CLOSES, and no lane session is guaranteed to be ru
 moment — a hand-closed item never had one. Also say that the workflow's `permissions:` block gives
 its token exactly the access that it names, also when the repo's default workflow permission is
 read-only, so no repo setting has to change.
+
+On a RE-onboard, then name the old scripts that nothing calls any more, for the human to delete:
+`.claude/tools/second-shift-doctor.sh` when you replaced its hook entry, and
+`.claude/tools/second-shift-unclaim.sh` when you replaced the unclaim workflow.
 
 Then check the format of what this run wrote. A repo whose CI runs a format check fails the
 onboarding PR on files onboard wrote unformatted.
@@ -491,8 +458,7 @@ final message which files to format before committing.
 
 A RE-onboard whose repo still carries `.github/workflows/second-shift-ci.yml`,
 `.claude/tools/second-shift-ci-check.sh` or `second-shift-delta-guard.*` flags them on the
-review screen for deletion: they read a verdict record the lane no longer writes
-(`/second-shift:doctor` FAILs on them too).
+review screen for deletion: they read a verdict record the lane no longer writes.
 
 ## Step 8 — Verify and hand off
 1. Run `claude plugin list` and `claude plugin marketplace list --json`, and check the
@@ -518,21 +484,9 @@ review screen for deletion: they read a verdict record the lane no longer writes
    `intake-toolkit` install line brings in `review-toolkit`. For each missing plugin that you leave
    out for this reason, print `<p>: installed with <the plugin that brings it in>`. When
    `dev-pipeline` is already installed and a toolkit is missing, that toolkit keeps its own line.
-   First run `bash "${CLAUDE_PLUGIN_ROOT}/skills/doctor/tools/scope-shadows.sh"` — for any
-   plugin it reports `user-served` or `shadowed`, print
-   `<p>: served at user scope (<version>) — already installed` **instead of** that
-   plugin's install line. Say it rather than skipping
-   silently: a silent skip is indistinguishable from "nothing was missing".
-
-   The same run reports `other-marketplace<TAB>second-shift<TAB><marketplace><TAB><scope>` for
-   each `second-shift` record installed from another marketplace, such as the plugin directory's
-   `second-shift@claude-plugins-official`. When it reports one:
-   - If `second-shift@second-shift` is missing, its user-scope install line comes first.
-   - After the `second-shift` line (its install, or its "served at user scope" line), print one
-     `claude plugin uninstall second-shift@<marketplace> --scope <scope>` per row, saying why:
-     the marketplace copy is the one the lockfile pins, and the other copy updates outside that
-     pin. On a `project`-scope row, add that the uninstall also edits the committed
-     `.claude/settings.json`, so review `git diff -- .claude/settings.json` before committing.
+   For each plugin that the same list shows at `user` scope, print
+   `<p>: installed at user scope already (<version>)` **instead of** an install line. Say it rather
+   than skipping silently: a silent skip is indistinguishable from "nothing was missing".
 3. Print the paste-ready CONTRIBUTING snippet below, word for word: it is the same text in every
    repo, so fill in nothing. `<repo>`, `<ref>` and `<plugin>` stay as they are, because the
    teammate's session reads them from the lockfile. Print it inside a fence of five backticks, as
@@ -584,13 +538,11 @@ review screen for deletion: they read a verdict record the lane no longer writes
    `tracker.branchPrefix` is already set, and the labels were handled in Step 3 for the
    github tracker.
 6. Remind: commit `.claude/settings.json`, `.claude/second-shift.config.json`,
-   `.claude/second-shift.lock.json`, `.claude/tools/second-shift-doctor.sh`, and
-   `.claude/SECOND-SHIFT.md` in one PR — **plus**, when the unclaim workflow was accepted at
-   Step 3 item 7, `.github/workflows/second-shift-unclaim.yml` +
-   `.claude/tools/second-shift-unclaim.sh` in the same PR, and the `.gitignore` lines Step 4
+   `.claude/second-shift.lock.json` and `.claude/SECOND-SHIFT.md` in one PR — **plus**, when the
+   unclaim workflow was accepted at Step 3 item 7, `.github/workflows/second-shift-unclaim.yml` in
+   the same PR, and the `.gitignore` lines Step 4
    added (`.claude/second-shift.config.local.json` and `.claude/pipeline-state/`).
-   Never commit `.claude/second-shift.config.local.json` itself: it is the operator's own. Tell
-   them teammates get a session-start reminder to create theirs.
+   Never commit `.claude/second-shift.config.local.json` itself: it is the operator's own.
 7. **Sibling candidates → offer the sibling's own onboard.** When detection reported
    `topology.siblingCandidates`, print: "The sibling repo needs its own onboard for
    `/dev-pipeline:run`: `cd <sibling path>`, then run `/second-shift:onboard` there. Each checkout
