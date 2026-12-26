@@ -8,6 +8,15 @@ implementation **measured, not improvised** — every spacing/color/type value t
 token, every component to the repo's catalog, and copy is pulled verbatim from Figma rather
 than invented.
 
+**A frame is rarely current.** The ticket says what to build, and the frame says how those parts look.
+Do not build an element that only the frame has, and keep an element that only the app has. When the
+ticket asks for a whole screen, or the design is the only input, the elements of the frame are asked for
+too. Then leave out only an element that the app has replaced, or that needs data or a feature that the
+app does not have, and never one that the ticket's text or a `must-show` value names. Name all left-out
+elements in one line in total. Where the ticket and the frame disagree about an element, the ticket
+wins. Without a word in the ticket, today's behavior and content of the app win. "The parts that the
+ticket builds" below means the parts that this rule selects.
+
 The defect class it closes is **reading the node in isolation and never its parent context**:
 inter-block gaps left to the surrounding code, a component nested inside a neighbour instead of
 mounted as the sibling the frame tree shows, a shared component swapped for a raw element to dodge
@@ -91,9 +100,10 @@ child's `y`/`height`) and the parent's `itemSpacing`.
 ### 2. Handle sparse dumps
 
 If the dump shows `{Label}` / `"Text"` / "Option 1" placeholders, the real copy lives one
-level deeper in instance nodes. Drill into the instance node IDs and pull them individually
-**before** drafting. Block implementation until verbatim copy is in hand or a string is
-explicitly flagged TBD for the designer. Never paraphrase or invent copy.
+level deeper in instance nodes. For the parts that the ticket builds, drill into the instance node
+IDs and pull them individually **before** drafting. Block implementation until the verbatim copy of
+those parts is in hand, from the ticket, the app or the frame, or a string is explicitly flagged TBD
+for the designer. Never paraphrase or invent copy.
 
 ### 3. Extract tokens
 
@@ -173,9 +183,9 @@ drop the override instead. A comment does not make a library-redundant value acc
 
 ### 5. Resolve components
 
-For each Figma component name, look up the real component in the repo's component catalog (the
-design-tokens extension file; try the Figma-alias table first, then the leaf name). If nothing
-resolves, mark it an **Open Question** and surface it — never guess an import or rebuild a
+For each Figma component name in the parts that the ticket builds, look up the real component in the
+repo's component catalog (the design-tokens extension file; try the Figma-alias table first, then the
+leaf name). If nothing resolves, mark it an **Open Question** and surface it — never guess an import or rebuild a
 primitive that already exists. If the primitives package has no matching component, prefer
 composing from existing ones; a genuinely local wrapper (checked for under the app's own
 components dir) may exist — reuse it before reaching for a raw primitive.
@@ -289,7 +299,8 @@ misses — verify them against the parent, not against the file you started from
 **Live-render verify — mandatory.** The token table and a Figma-blind code reviewer cannot see
 layout _behavior_, _placement_, or _default state_ in the running app. Render every screen state
 you built, open the image, and compare it against the cached Figma frame — up to three rounds per
-screen: render, open the image, compare with the frame, fix what differs. When the consumer
+screen: render, open the image, compare with the frame, fix what differs in the parts that the ticket
+builds. An element that only the frame or only the app has is no difference to fix. When the consumer
 config defines `design.liveRender`, its command is the canonical render mechanism (the
 scheduler's route smoke and the REVIEW session run it — marketplace `docs/live-render.md`); otherwise, when a dev
 server is up, render the implemented screen (e.g. with a headless Playwright script at the feature
@@ -359,7 +370,8 @@ output contract as an explicit gap (item 5 below).
   the file for how it's already tamed and copy that (`Grep` where the harness exposes it, otherwise
   batched Bash `grep`) — emitting a raw `<img>`/`<div>`/`<button>` to
   sidestep the quirk is a regression, not a fix.
-- **A sparse Figma dump blocks implementation** until the instance nodes are pulled.
+- **A sparse Figma dump blocks implementation** until the instance nodes of the parts that the ticket
+  builds are pulled.
 - **Follow the repo's coding conventions.** Match the repo's established conventions (export style,
   function style, import style, formatting) — these are not fidelity rules, but violating them
   draws review nits that derail a faithful PR. Read a neighbouring file and mirror it; run the

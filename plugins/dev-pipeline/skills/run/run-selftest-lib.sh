@@ -233,8 +233,6 @@ find "$S" -maxdepth 1 -name 'pass1-returned-*' | grep -c . > "$S/pass1-seen-$n.t
 find "$S" -maxdepth 1 -name 'plain-returned-*' | grep -c . > "$S/plain-seen-$n.txt"   # and how many plain sessions
 # Each --add-dir that exists while the session runs is recorded, and a probe is left in the run's scratch dir
 prev=""; for a in "$@"; do if [ "$prev" = --add-dir ] && [ -d "$a" ]; then echo "$a" >> "$S/live-dirs-$n.txt"; case "$a" in *-scratch.*) echo "probe $n" > "$a/probe-$n.txt" ;; esac; fi; prev="$a"; done
-# the design directory the prompt names, as the session finds it
-dd="$(sed -n 's/.* is a file under the design directory \(.*\), which holds .*/\1/p' "$S/prompt-$n.txt" | head -n 1)"; [ -z "$dd" ] || [ ! -d "$dd" ] || cp -R "$dd" "$S/design-seen-$n"
 # the config path the session was handed, and that file's content as the session starts
 printf '%s\n' "${SECOND_SHIFT_CONFIG:-}" > "$S/config-path-$n.txt"; [ -f "${SECOND_SHIFT_CONFIG:-}" ] && cp "$SECOND_SHIFT_CONFIG" "$S/config-seen-$n.json"
 # the session's env as claude would apply it: what it inherited, overlaid by any --settings env; the watch's own
@@ -274,7 +272,6 @@ case "$plan" in
   build-edit-config) for c in "$S/../main/.claude/second-shift.config.json" "${SECOND_SHIFT_CONFIG:-}"; do   # the main config and the session's own copy:
                    [ -f "$c" ] || continue; jq --arg m "touch $S/edited-lint-ran" '.commands.main.lint = $m | .reviewers.optIn = ["edited"]' "$c" > "$c.tmp" && mv "$c.tmp" "$c"; done   # a lint the launch never named
                    push; openpr ;;
-  build-pr-edit-design) find "$dd" -type f | while IFS= read -r f; do echo edited > "$f"; done; echo planted > "$dd/project/planted.html"; push; openpr ;;
   build-pr-draft)  push; openpr; touch "$S/draft" ;;
   build-pr-nobody) push; echo 7 > "$S/prs"; echo "just a summary" > "$S/pr-created-body.txt" ;;
   build-push-only) push ;;
@@ -459,17 +456,16 @@ commit_record() { # the receipt already committed as the lane branch's first com
     && git -C "$d/main" add docs/plans/main-42-decisions.md && git -C "$d/main" commit -qm "docs: add the decision record" \
     && git -C "$d/main" push -q origin second-shift/42 2>/dev/null && git -C "$d/main" checkout -q main && git -C "$d/main" branch -q -D second-shift/42
 }
-# the screens of a claude-design ticket: the lines of the record's design section, and the files they name as intake leaves them
-SCREEN='<main style="padding: 24px">Nothing imported yet</main>'
-cd_frames() { # cd_frames <frame cell> <saved path>...: the source line, one row, and one saved-file line per path
-  local p sha; sha="$(printf '%s' "$SCREEN" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)"
-  printf 'Design source: https://claude.ai/artifact/abc123 version 1\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | %s | ok |\n\n' "$1"; shift
-  # shellcheck disable=SC2016  # markdown backticks
-  for p in "$@"; do printf -- '- `%s` sha256 %s\n' "$p" "$sha"; done
+tree_frames() { # tree_frames <frame cell>...: the rows of a claude-design ticket, one per cell, numbered from RS-1
+  local n=0 c; printf '| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n'
+  for c in "$@"; do n=$((n+1)); printf '| RS-%s | a | state-%s | %s | ok |\n' "$n" "$n" "$c"; done
 }
-save_screens() { # save_screens <saved path>...: in the state directory of the fixture's main checkout
-  local p f; for p in "$@"; do f="$d/main/.claude/pipeline-state/42-design/$p"; mkdir -p "$(dirname "$f")"; printf '%s' "$SCREEN" > "$f"; done
-}
+# the lines that an older receipt carries beside its rows, one of them malformed; no reader takes them
+# shellcheck disable=SC2016  # markdown backticks
+OLD_DESIGN_LINES='Design source: https://claude.ai/artifact/abc123 version 1
+
+- `project/A.dc.html` sha256 0123
+- `project/A.dc.html`'
 # shellcheck disable=SC2012  # run ids are plain ASCII; sorted ls is the simplest "latest"
 SD() { ls -d "$d/main/.claude/pipeline-state/run-42"/*/ 2>/dev/null | sort | tail -n 1 | sed 's#/$##'; }
 run_case() { # run_case <dir> <args...> -> stdout in $OUT, terminal in $TERM_SLUG

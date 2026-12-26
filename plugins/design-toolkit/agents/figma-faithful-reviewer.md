@@ -88,7 +88,7 @@ Flag a raw `<img>` rendering a static asset **only when the same file already im
 
 ### Copy drift vs the Copy Index — conditional (Warning)
 
-**Only when a Copy Index is discoverable** (Process step 3). For each user-facing string literal the diff adds in markup (headings, labels, button text, helper/validation/empty-state copy), check it appears **verbatim** in the Copy Index. Flag a literal that is absent or differs (paraphrase, reworded label, British↔US drift). This catches copy invented or mutated during coding — the thing the spec captured verbatim and the implementer then changed. Do **not** flag i18n keys (`t('…')`), `data-test` values, aria strings, or non-user-facing constants. With no Copy Index, this rule is inert — say so.
+**Only when a Copy Index is discoverable** (Process step 3). For each user-facing string literal the diff adds in markup (headings, labels, button text, helper/validation/empty-state copy), check it appears **verbatim** in the Copy Index. Flag a literal that is absent or differs (paraphrase, reworded label, British↔US drift). This catches copy invented or mutated during coding — the thing the spec captured verbatim and the implementer then changed. Text that the ticket gives, or that the app has today, is no drift. Do **not** flag i18n keys (`t('…')`), `data-test` values, aria strings, or non-user-facing constants. With no Copy Index, this rule is inert — say so.
 
 ## Library conformance — all surfaces
 

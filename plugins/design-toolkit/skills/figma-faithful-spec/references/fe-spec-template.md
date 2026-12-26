@@ -24,10 +24,12 @@ Every route this work adds or touches, with the path and the screen it renders.
 
 ## Element Inventory _(mandated)_
 
-The completeness backbone (skill step 2b). For **every** state frame, a full `get_metadata` walk of the frame tree — **one row per node**, not just the primary component. Every later section (Screens, Components, Copy Index) reconciles against this table; a row with no downstream coverage is a dropped element.
+The completeness backbone (skill step 2b). For **every** state frame, a full `get_metadata` walk of the frame tree — **one row per node of a part that the ticket builds**, not just the primary component. Every later section (Screens, Components, Copy Index) reconciles against this table; a row with no downstream coverage is a dropped element.
 
 | Node (name + id) | Copy (verbatim / TBD) | Component | Appears in states |
 | ---------------- | --------------------- | --------- | ----------------- |
+
+Left out of the frame: `<all other elements that only the frame or only the app has, in one line, or "none">`
 
 Capture persistent elements (banners, footers, helper lines, chrome) **once**, with their full state-presence — a node that shows in a populated state must not be omitted because only the empty-state frame was inventoried.
 
@@ -57,7 +59,7 @@ Resolved via the repo's component catalog (from `.claude/second-shift/design-tok
 
 ## Copy Index _(mandated)_
 
-Every user-facing string, **verbatim** from the Figma instance nodes. Headings, labels, helper text, button text, captions, snackbars, validation messages, empty-state copy. Mark anything not yet in Figma as `TBD — <what's missing>`.
+Every user-facing string of the inventory's rows, **verbatim** from the Figma instance nodes, or from the ticket where the ticket gives the text. Headings, labels, helper text, button text, captions, snackbars, validation messages, empty-state copy. Mark anything not yet in Figma as `TBD — <what's missing>`.
 
 ## Locked formatting / number rules _(mandated)_
 

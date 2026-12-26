@@ -449,14 +449,9 @@ printf '{not json\n' > "$TMP/config-broken.json"
 SECOND_SHIFT_CONFIG="$TMP/config-broken.json" ck_lint "$TMP/df-none.md"
 expect "(ll-df10) unparseable config" 2
 
-echo "[ledger-lint-selftest] receipt mode: ## Design frames, the saved screens of a Claude Design artifact"
+echo "[ledger-lint-selftest] receipt mode: ## Design frames under design.provider claude-design"
 
 printf '{"design":{"provider":"claude-design"}}\n' > "$TMP/config-claude-design.json"
-CD_HASH="$(printf 'ab%.0s' {1..32})"
-CD_SOURCE='Design source: https://claude.ai/artifact/a1B2-c3 version 7'
-CD_ROW='| RS-1 | /imports | empty | project/ImportsEmpty.dc.html | Nothing imported yet |'
-CD_SAVED="- \`project/ImportsEmpty.dc.html\` sha256 $CD_HASH"
-CD_CANVAS="- \`project/canvas.json\` sha256 $CD_HASH"
 CD_COMMITTED=('| RS-1 | /imports | empty | docs/design/imports.html | Nothing imported yet |' '| RS-2 | /imports | loaded | docs/design/Imports loaded.png | data-test=import-row |')
 CD_V=8
 cd_lint() { # cd_lint <config name> <section line>... — lints a v$CD_V receipt with those lines as its design section
@@ -476,62 +471,25 @@ cd_bad() { # cd_bad <label> <expected violation> <config name> <section line>...
     && pass "$label → 1, named" || fail "$label — rc=$rc err=$err"
 }
 
-# (ll-cd1) a complete section, and the forms it may take
-cd_ok "(ll-cd1) claude-design: source, row and saved files" config-claude-design "$CD_SOURCE" '' "$CD_ROW" '' "$CD_SAVED" "$CD_CANVAS"
-grep -q '1 design frame(s)' <<< "$out" || fail "(ll-cd1) the frame count is missing — out=$out"
-cd_ok "(ll-cd1) claude-design: a claude.ai/code/artifact link" config-claude-design "${CD_SOURCE/claude.ai\/artifact/claude.ai/code/artifact}" "$CD_ROW" "$CD_SAVED"
-cd_ok "(ll-cd1) claude-design: a file name with a space" config-claude-design "$CD_SOURCE" "${CD_ROW/ImportsEmpty/Imports Empty}" "${CD_SAVED/ImportsEmpty/Imports Empty}"
-cd_ok "(ll-cd1) claude-design: a disarm needs no source and no files" config-claude-design 'Design: none — the design could not be read: the artifact tools do not serve it to this account'
-cd_ok "(ll-cd1) claude-design: CRLF line ends" config-claude-design "$CD_SOURCE"$'\r' "$CD_ROW"$'\r' "$CD_SAVED"$'\r'
+# (ll-cd1) CRLF line ends, and a disarm
+cd_ok "(ll-cd1) claude-design: CRLF line ends" config-claude-design "${CD_COMMITTED[0]}"$'\r'
+cd_ok "(ll-cd1) claude-design: a disarm" config-claude-design 'Design: none — the linked design is of another screen'
 
-# (ll-cd2) the source line is optional, and it is not checked
-cd_ok "(ll-cd2) claude-design: no source line beside a saved file" config-claude-design "$CD_ROW" "$CD_SAVED"
-cd_ok "(ll-cd2) claude-design: a source line with no version" config-claude-design "${CD_SOURCE% version 7}" "$CD_ROW" "$CD_SAVED"
-
-# (ll-cd3) the frame cell can name a committed file, in a receipt of before the saved screens and in the newest
+# (ll-cd3) the frame cell names a committed file
 for CD_V in 7 8; do
-  cd_ok "(ll-cd3) claude-design, v$CD_V: an HTML and a PNG frame, with no source line and no saved-file line" config-claude-design "${CD_COMMITTED[@]}"
+  cd_ok "(ll-cd3) claude-design, v$CD_V: an HTML and a PNG frame" config-claude-design "${CD_COMMITTED[@]}"
   grep -q '2 design frame(s)' <<< "$out" || fail "(ll-cd3) v$CD_V: the frame count is missing — out=$out"
 done
-cd_ok "(ll-cd3) claude-design: a saved screen beside a committed frame" config-claude-design "$CD_SOURCE" "$CD_ROW" "${CD_COMMITTED[1]}" "$CD_SAVED"
 
-# (ll-cd4) the saved-file lines
-for hash in "${CD_HASH%?}" "${CD_HASH}a" "${CD_HASH/a/g}" '<64 hex>' ''; do
-  cd_bad "(ll-cd4) claude-design: the hash is '$hash'" 'saved-file line is malformed' config-claude-design "$CD_SOURCE" "$CD_ROW" "$CD_SAVED" "- \`project/canvas.json\` sha256 $hash"
-done
-for bullet in "- project/canvas.json sha256 $CD_HASH" "* \`project/canvas.json\` sha256 $CD_HASH" "  $CD_CANVAS" "- sha256 $CD_HASH of project/canvas.json" "-\`project/canvas.json\` sha256 $CD_HASH" \
-  "- \`project/canvas.json\` $CD_HASH" "- \`project/canvas.json\` md5 $CD_HASH" "- \`project/canvas.json\` ${CD_HASH:0:12}" "- \`project/canvas.json\`" "- \`canvas.json\` sha256 ${CD_HASH:0:12}" "- canvas.json $CD_HASH"; do
-  cd_bad "(ll-cd4) claude-design: the bullet '${bullet:0:36}'" 'saved-file line is malformed' config-claude-design "$CD_SOURCE" "$CD_ROW" "$CD_SAVED" "$bullet"
-done
-for path in project/../canvas.json ../project/canvas.json /project/canvas.json ../canvas.json /etc/hosts canvas.json project/ projects/canvas.json _components/Row.dc.html; do
-  cd_bad "(ll-cd4) claude-design: the saved path is $path" "leaves 'project/'" config-claude-design "$CD_SOURCE" "$CD_ROW" "$CD_SAVED" "- \`$path\` sha256 $CD_HASH"
-done
-cd_bad "(ll-cd4) claude-design: one file on two lines" "'project/canvas.json' has more than one saved-file line" config-claude-design "$CD_SOURCE" "$CD_ROW" "$CD_SAVED" "$CD_CANVAS" "$CD_CANVAS"
-for bullet in '- the empty state is the first board' "- \`project/canvas.json\` holds the board order" "- the approved pictures are from commit ${CD_HASH:0:40}" '- the frames are committed, so they have no sha256 line' "- \`docs/design/imports.html\` is the approved screen"; do
-  cd_ok "(ll-cd4) claude-design: the prose bullet '${bullet:0:36}'" config-claude-design "$CD_ROW" "$CD_SAVED" "$bullet"
-done
+# (ll-cd6) the source and file lines of an older receipt are read by nothing, well formed or not
+CD_LEFTOVER=('Design source: https://claude.ai/artifact/a1B2-c3 version 7' "- \`project/canvas.json\` sha256 $(printf 'ab%.0s' {1..32})" "- \`project/canvas.json\` sha256 none" '- project/canvas.json')
+cd_ok "(ll-cd6) claude-design: leftover design lines" config-claude-design "${CD_COMMITTED[0]}" "${CD_LEFTOVER[@]}"
+cd_ok "(ll-cd6) figma: leftover design lines" config-design '| RS-1 | /imports | empty | 815:2201 | Nothing imported yet |' "${CD_LEFTOVER[@]}"
 
-# (ll-cd5) under figma the build would open such rows with the Figma tools, so the lines are refused, with rows or without
-FIG_ROW='| RS-1 | /imports | empty | 815:2201 | Nothing imported yet |'
-cd_bad "(ll-cd5) figma: a source line" "is for design.provider 'claude-design': $CD_SOURCE" config-design "$CD_SOURCE" "$FIG_ROW"
-cd_bad "(ll-cd5) figma: a saved-file line" "is for design.provider 'claude-design': $CD_CANVAS" config-design "$FIG_ROW" "$CD_CANVAS"
-cd_bad "(ll-cd5) figma: a source line beside a disarm" "is for design.provider 'claude-design': $CD_SOURCE" config-design 'Design: none — a wording change' "$CD_SOURCE"
-cd_ok "(ll-cd5) figma: another bullet" config-design "$FIG_ROW" '- the project/ board holds the empty state'
-
-# (ll-cd6) with no provider neither rule applies
-cd_ok "(ll-cd6) no provider: a source line and a malformed bullet" config-no-design "$CD_SOURCE" "$FIG_ROW" "- \`project/canvas.json\` sha256 none"
-
-# (ll-cd7) LEDGER_LINT_REPO_ROOT marks the committed record of a pushed head, whose build cannot save a screen again
-CD_BAD_LINE="- \`project/canvas.json\` sha256 none"
-LEDGER_LINT_REPO_ROOT="$TMP" cd_ok "(ll-cd7) claude-design: a committed record with a malformed saved-file line" config-claude-design "$CD_ROW" "$CD_BAD_LINE"
-LEDGER_LINT_REPO_ROOT="$TMP" cd_ok "(ll-cd7) figma: a committed record with a source line" config-design 'Design source: https://www.figma.com/design/AbC123/Imports' "$FIG_ROW"
-LEDGER_LINT_REPO_ROOT="$TMP" cd_bad "(ll-cd7) claude-design: a committed record still owes its frame cell" 'RS-1 row has an empty frame cell' config-claude-design "${CD_ROW/project\/ImportsEmpty.dc.html/}"
-
-# (ll-cd8) below v8 a line that an earlier lint accepted is not refused; the rows are checked as before
-CD_V=7
-cd_ok "(ll-cd8) claude-design, v7: a bare frame name, a prose bullet and a malformed saved-file line" config-claude-design "${CD_ROW/project\/ImportsEmpty.dc.html/detail}" '- the empty state is the first board' "$CD_BAD_LINE"
-cd_ok "(ll-cd8) figma, v7: a source line and a saved-file line" config-design 'Design source: https://www.figma.com/design/AbC123/Imports' "$FIG_ROW" "$CD_CANVAS"
-cd_bad "(ll-cd8) claude-design, v7: an empty frame cell" 'RS-1 row has an empty frame cell' config-claude-design "${CD_ROW/project\/ImportsEmpty.dc.html/}"
+# (ll-cd7) a row owes its frame cell, in a receipt and in the committed record of a pushed head
+CD_EMPTY_CELL="${CD_COMMITTED[0]/docs\/design\/imports.html/}"
+cd_bad "(ll-cd7) claude-design: an empty frame cell" 'RS-1 row has an empty frame cell' config-claude-design "$CD_EMPTY_CELL"
+LEDGER_LINT_REPO_ROOT="$TMP" cd_bad "(ll-cd7) claude-design: a committed record with an empty frame cell" 'RS-1 row has an empty frame cell' config-claude-design "$CD_EMPTY_CELL"
 
 echo "[ledger-lint-selftest] receipt mode: ## Fan-out"
 

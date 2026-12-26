@@ -323,7 +323,7 @@ you may not read the PR body and the PR's comments yet
 The reason render-unavailable is only for the render command. A frame finding is a [blocker].
 Keep the '### Design frames' topic of '## Notes' although it changed no finding. Write it compactly
 EOF
-[ -n "$head_sha" ] && [ -z "$miss" ] && ! grep -qF 'Compare each screen with its frame.' "$FAKE_GH/prompt-2.txt" \
+[ -n "$head_sha" ] && [ -z "$miss" ] && ! grep -qF 'Compare each screen with its frame' "$FAKE_GH/prompt-2.txt" \
   && ok "(sv20) the review prompt loads frame-compare with its facts in place of the old sentence; the render-unavailable and frames-unlocatable sentences stay" \
   || bad "(sv20) review prompt lacks:$miss"
 ! grep -qF 'frame-compare' "$FAKE_GH/prompt-1.txt" && ok "(sv20) the build prompt names no frame-compare" || bad "(sv20) the build prompt names frame-compare"
@@ -335,14 +335,14 @@ cd_cfg="$(srv_config "$(srv web "$STUB" "$p")" | jq -c '.design.provider = "clau
 ns_cfg="$(srv_config "$(srv web "$STUB" "$p")" | jq -c 'del(.design.liveRender.servers)')"
 for c in sv21 sv22 sv23; do
   case "$c" in
-    sv21) FIXTURE_CONFIG="$cd_cfg" fixture "$c" "- true" $'\n## Design frames\n\n'"$(cd_frames project/A.dc.html project/A.dc.html)"$'\n'; save_screens project/A.dc.html; what="claude-design" ;;
+    sv21) FIXTURE_FILES=design/a.html FIXTURE_CONFIG="$cd_cfg" fixture "$c" "- true" $'\n## Design frames\n\n'"$(tree_frames design/a.html)"$'\n'; what="claude-design" ;;
     sv22) FIXTURE_CONFIG="$(srv_config "$(srv web "$STUB" "$p")")" fixture "$c" "- true" $'\n## Design\n\nDesign: none — a wording change, nothing renders\n'; what="no frames" ;;
     sv23) FIXTURE_CONFIG="$ns_cfg" fixture "$c" "- true" "$FRAMES"; what="no servers" ;;
   esac
   printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "($c) $what runs to its approve"
   ral=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-2.txt" | tail -n 1)
   ! grep -qx -- '--mcp-config' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" && ! grep -qF 'lane-browser' <<<"$ral" && ! grep -qF 'Skill(' <<<"$ral" \
-    && grep -qF "render command. Compare each screen with its frame. If you cannot render" "$FAKE_GH/prompt-2.txt" && ! grep -qF 'frame-compare' "$FAKE_GH/prompt-2.txt" \
+    && grep -qF "render command. Compare each screen with its frame, for the parts that the ticket asks for. If you cannot render" "$FAKE_GH/prompt-2.txt" && ! grep -qF 'frame-compare' "$FAKE_GH/prompt-2.txt" \
     && ok "($c) $what: no --mcp-config, no browser or skill grant, and the old sentence" || bad "($c) $what armed the browser: $ral"
 done
 

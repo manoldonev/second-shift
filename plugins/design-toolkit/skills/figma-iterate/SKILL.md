@@ -100,7 +100,10 @@ sources conflict:
 2. **Figma beats current code for structure** — hierarchy, component identity, layout, placement.
    A structural mismatch against the existing file is a finding to fix, not a precedent to match
    (figma-faithful's existing stance).
-3. **Code reality beats Figma only for mechanical mapping** — a token/variant/component that does
+3. **Current code beats Figma for behavior and content** — copy included, when no note says otherwise
+   (figma-faithful's rule on a frame that is rarely current). Each such difference is a row of the
+   checkpoint, with "keep the code" recommended.
+4. **Code reality beats Figma for mechanical mapping** — a token/variant/component that does
    not exist in the repo. This is figma-faithful's normal mapped-and-noted behavior: map to the
    nearest real token/component, **note it in the token table**, no confirmation needed. Mapped is
    never silent; it is written down.
@@ -116,13 +119,16 @@ the sequence:
 | Source A | Source B | What differs | Recommendation |
 | --- | --- | --- | --- |
 | Figma `gap 24px` | Your note "tighten to 16" | block gap | follow your note |
-| Figma label "Submit" | Code renders "Save" | button copy | follow Figma |
+| Figma label "Submit" | Code renders "Save" | button copy | keep the code |
 | Figma `#3b82f6` | No palette token | off-scale color | map to `primary.500` (nearest) |
+| Figma: promo banner | Code: export button | elements that only one side has | leave the banner out, keep the button |
+
+A frame is rarely current, so all elements that only one side has share **one** row, never a row each.
 
 Everything figma-faithful would surface as an **Open Question** (unresolved component, TBD copy,
 off-scale value that became a named constant, stale-looking Figma vs code) lands here as a row —
 **nothing is deferred past this checkpoint**. Resolve each row per-item — *follow Figma / follow
-my note / skip this element* — via `AskUserQuestion`. The plan carries no `## Decision Ledger`: no
+my note / keep the code / skip this element* — via `AskUserQuestion`. The plan carries no `## Decision Ledger`: no
 plan reviewer reads this plan, and the discrepancy table holds the choices.
 
 Batching mechanics: per-item discrepancy confirmations are lightweight picks, **not** material
