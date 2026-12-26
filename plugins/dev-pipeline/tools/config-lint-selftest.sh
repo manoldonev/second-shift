@@ -254,7 +254,6 @@ expect_no_violation "$R" "commands.app: unknown keys"
 # rejected WITH the migration-doc pointer, never a bare "invalid".
 expect_violation invalid-configversion-2.json       "configVersion 2 predates this plugin (current: 3) — see docs/migrations/v2-to-v3.md for the upgrade path"
 expect_violation invalid-configversion-1.json       "configVersion 1 predates this plugin (current: 3) — see docs/migrations/v2-to-v3.md"
-expect_violation invalid-configversion-1.json       "apply docs/migrations/v1-to-v2.md first"
 expect_violation invalid-configversion-0.json       "configVersion 0 predates this plugin (current: 3)"
 expect_violation invalid-configversion-4.json       "configVersion 4 is newer than this plugin understands — upgrade the marketplace pin (docs/releasing.md)"
 # The v3 shape needs no topology: a v2 config that only bumped the number must not be told
@@ -270,8 +269,6 @@ while IFS= read -r row; do
   REMOVED=$((REMOVED + 1))
   expect_violation "$R" "✗ $row"
 done <<'EOF'
-stageWorkflows was removed —
-planGates was removed —
 topology was removed in configVersion 3
 topology.type was removed in configVersion 3
 topology.repos.be.path was removed in configVersion 3
@@ -282,8 +279,6 @@ topology.repos.fe.path was removed in configVersion 3
 topology.repos.fe.baseBranch was removed in configVersion 3
 gates was removed in configVersion 3
 gates.mutation was removed in configVersion 3
-gates.costTracking was removed in v2.1.6
-gates.figma was removed in v2 — use design: {"provider": ...}
 grillWaivers was removed in configVersion 3
 stageParams was removed in configVersion 3
 stageParams.planFilePattern was removed in configVersion 3
@@ -294,8 +289,6 @@ stageParams.inertPattern was removed in configVersion 3
 stageParams.visualCapture was removed —
 design.liveRender.tolerancePx was removed in configVersion 3
 design.liveRender.cwd was removed in configVersion 3
-commands.app.unitTestScope was removed —
-commands.app.testFile was removed —
 commands.app.lintAutofixes was removed in configVersion 3
 reviewers.default was removed
 paths.pipelineStateDir was removed
@@ -305,14 +298,13 @@ tracker.bot was removed — second-shift writes as your own gh and git login
 EOF
 lint_once "$R"
 VIOLATIONS=$(grep -c '✗' <<< "$out" || true)
-POINTERS=$(grep '✗' <<< "$out" | grep -c '(docs/migrations/v[12]-to-v[23]\.md' || true)
+POINTERS=$(grep '✗' <<< "$out" | grep -c '(docs/migrations/v2-to-v3\.md' || true)
 check "$R: $REMOVED retired keys, $VIOLATIONS violations" "$([[ "$VIOLATIONS" -eq "$REMOVED" ]] && echo 0 || echo 1)"
 check "$R: $POINTERS of $VIOLATIONS violations name the migration doc" "$([[ "$POINTERS" -eq "$VIOLATIONS" ]] && echo 0 || echo 1)"
 while read -r doc key; do
   line=$(grep -F "✗ $key was removed" <<< "$out" || true)
   check "$R: $key points at $doc.md" "$([[ "$line" == *"(docs/migrations/$doc.md)"* ]] && echo 0 || echo 1)"
 done <<'EOF'
-v1-to-v2 gates.figma
 v2-to-v3 design.liveRender.cwd
 v2-to-v3 commands.app.lintAutofixes
 v2-to-v3 reviewers.default
@@ -321,6 +313,22 @@ v2-to-v3 paths.runtimeData
 v2-to-v3 run
 v2-to-v3 tracker.bot
 EOF
+
+# --- Keys with no message of their own. One key per config: the commands message does not name the key,
+# so in a shared config one refused key would hide another that passes.
+SCHEMA_DOC="(docs/config-schema.md lists the keys)"
+for path in stageWorkflows implementDelegates planGates commands.app.unitTestScope commands.app.testFile \
+    commands.app.integrationTest commands.app.apiTest commands.app.build gates.figma gates.apiTests gates.costTracking; do
+  jq --arg p "$path" 'setpath($p | split("."); true)' "$FIX/valid-standalone-minimal.json" > "$TMPROOT/unknown-key.json"
+  case "$path" in
+    commands.*) want="commands.app: unknown keys $SCHEMA_DOC" ;;
+    gates.*)    want="gates was removed in configVersion 3 — delete the block (docs/migrations/v2-to-v3.md)" ;;
+    *)          want="unknown top-level keys: $path $SCHEMA_DOC" ;;
+  esac
+  rc=0; out=$("$LINT" "$TMPROOT/unknown-key.json" 2>&1) || rc=$?
+  check "$path is refused with '$want'" \
+    "$([[ "$rc" -eq 1 && "$(grep '✗' <<< "$out" || true)" == "  ✗ $want" ]] && echo 0 || echo 1)"
+done
 
 # --- reviewers.webComponentGlobs: the new home of the web-component surface. The valid fixture
 # (valid-schema-key-standalone.json, in the valid-*.json loop) fails when the key is missing from
@@ -333,7 +341,6 @@ expect_violation invalid-webcomponentglobs-entry.json "reviewers.webComponentGlo
 expect_violation invalid-type-gaps.json             "reviewers.remove: must be array"
 expect_violation invalid-type-gaps.json             "commands.host.extraLanes[0].when: must be array"
 expect_violation invalid-type-gaps.json             "paths.plansDir: must be string"
-expect_violation invalid-type-gaps.json             "implementDelegates was removed —"
 expect_violation invalid-type-gaps.json             "commands.host.lanes[0].cwd: must be string"
 expect_violation invalid-type-gaps.json             "commands.host.lanes[0].commands: must be array"
 expect_violation invalid-type-gaps.json             "commands.host.lanes[1].commands: at least one required"
@@ -382,10 +389,6 @@ expect_no_violation invalid-liverender-storage-state.json "design.liveRender: un
 # --- a setup lane with no command is refused by the scheduler's preflight; lint must refuse it too.
 expect_violation invalid-lane-no-commands.json      "commands.host.lanes[0].commands: required"
 expect_violation invalid-lane-no-commands.json      "commands.host.lanes[1].commands: at least one required"
-
-# --- dead command keys removed earlier keep their migration note.
-expect_violation invalid-removed-commands-tiers.json "integrationTest/apiTest were removed in v2.1.6"
-expect_violation invalid-removed-commands-build.json "commands.<repo>.build was removed"
 
 # --- where the tier alphabet comes from. It ships in review-toolkit, another plugin, so each
 # resolution route gets a fixture tier only THAT route's doc declares: a pass proves the route was

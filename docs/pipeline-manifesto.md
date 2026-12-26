@@ -104,7 +104,9 @@ correctness regression enters through a velocity door.
 Nothing inside the session is proof. The agent executes with file access, so local artifacts — state
 files, receipts — are at best tamper-*evident*. The
 tamper-*proof* line is the merge: the consumer's own required CI checks, branch protection, and a
-human who merges — the lane never merges its own work.
+human who merges — the lane never merges its own work. In this repo an edit of
+`.github/workflows/**` is not enforced, because CI runs from the file that the PR changes. The
+operator's read of the diff is the only control.
 
 P3 is satisfied by **two-record reconciliation**: (a) the scheduler's run records — the intake
 record at the branch's first commit, each session's result and log, and the run block it writes on
@@ -122,75 +124,3 @@ leave a record: the queue label, `--resume` on a claim, a flag that departs from
 why (`--review-model-basis`), or an edit to the intake record before its first commit. Once the
 branch carries the record, the scheduler reads it from that first commit: a later change needs a
 new branch, or a departure row the build writes and the review scores.
-
-## T0 note — trust-boundary preconditions
-
-The merge boundary has two halves: a protection ruleset on the default branch (landed earlier), and a
-**server-side freeze** of `.github/workflows/**`. The freeze matters because `pr-gates` runs as a
-step inside the very workflow it would police — for a same-repo PR an agent could neuter the step
-while keeping the required check green. A CI row cannot be the enforcer of its own file.
-
-### Mechanism: a push ruleset
-
-The freeze is a **push**-target ruleset with a `file_path_restriction` on `.github/workflows/**` and
-**no bypass actors**.
-
-CODEOWNERS was considered and rejected: it enforces via a required approving review, which a
-solo-maintainer repo cannot self-provide.
-
-### Probe result: rejected — no server-side freeze exists on this repo
-
-Per the probe-first discipline the ruleset was created at `enforcement: disabled` first, so an
-unsupported owner type would surface as an API rejection rather than a half-applied freeze. It did.
-`POST /repos/manoldonev/second-shift/rulesets` returned **HTTP 422**, verbatim:
-
-```json
-{
-  "message": "Validation Failed",
-  "errors": [
-    "Source public repos cannot have push rules",
-    "Source only org-owned repos can have push rules"
-  ],
-  "status": "422"
-}
-```
-
-Push rulesets are unavailable for a **public, user-owned** repository. Nothing was created; the two
-active rulesets remain branch-target only (`default`, `main-protection`). No fake freeze was
-substituted, and no toggle procedure is documented for a control that does not exist — if push
-rulesets later become available here, the mechanism above is what to create, and the sanctioned-change
-procedure would be an operator toggle to `disabled` and back around each workflow edit.
-
-**The gap stays open**, including its consequence for rung 1 below. Retiring the gap means one of: transferring the repo to an organization, or finding a
-server-side control that binds a user-owned public repo.
-
-Two partial controls remain, and neither is a substitute:
-
-- the **required-check ruleset** on the default branch, which stops a merge whose checks are red but
-  cannot stop the checks themselves from being edited;
-- **admin-token discipline** — the freeze is procedural rather than enforced, so a workflow edit is
-  only as controlled as the operator's own review of the diff.
-
-The `check-frozen-files.sh` advisory row exists for exactly this state: it makes a workflow edit
-*visible* in the PR log without failing the run. It is fast feedback, never enforcement.
-
-### Rung-1 limitation, kept after the rung was removed
-
-Rung 1 was the chain-reconciliation check (`scripts/check-pipeline-chain.sh`). It read its
-`branchPrefix` and plan-path constants from `env:` entries on the `pr-gates` job, because the
-runtime config is gitignored and absent in CI, and nothing reconciled those constants against the
-real config — a stale `PIPELINE_BRANCH_PREFIX` matched zero branches and the check degraded to a
-silent no-op on every PR.
-
-With the freeze unavailable that made **rung 1 self-neutralizable**: those constants lived in
-`.github/workflows/ci.yml`, the same agent-editable file the gate ran from, and no server-side
-control prevents a run from editing it. The one bound that held was visibility — the check echoed
-the resolved prefix on every not-applicable verdict.
-
-The check was deleted: nothing had emitted the stage-marker trail it demanded since the staged lane went, so it
-was unsatisfiable while still live. The limitation stays recorded because the shape recurs — every
-record such a gate reads is agent-written, and so is its own configuration. Rung 1 was
-**tamper-evidence, not proof**.
-
-The generalizable rule: a CI constant is self-neutralizable when it is the **sole** applicability
-input. Replace it with an artifact-derived trigger and there is no kill switch left to reach.

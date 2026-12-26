@@ -13,7 +13,7 @@ IT=plugins/intake-toolkit
 for f in README.md .claude/settings.json docs/plans/old-decisions.md docs/guide/keep.md \
   $IT/skills/SKILL.md $IT/skills/intake/receipt.md $IT/skills/plan-interview/tools/ledger-lint.sh \
   $IT/agents/implementability-probe.md $IT/agents/other.md \
-  $IT/evals/some-eval/fixtures/planted-defects.md $IT/evals/discovery-recall-eval/case.yaml \
+  $IT/evals/some-eval/fixtures/planted-defects.md \
   plugins/dev-pipeline/skills/run/run.sh plugins/dev-pipeline/.claude/keep.md plugins/other/evals/keep.md; do
   mkdir -p "$REPO/$(dirname "$f")"
   echo "$f" > "$REPO/$f"
@@ -46,7 +46,7 @@ check() { # check <eval> <kind> <workspace path> [fixture or count]
   if [ "$good" -eq 1 ]; then ok "$label"; else bad "$label"; fi
 }
 
-for eval in decision-questions-eval discovery-recall-eval implementability-probe-eval receipt-provenance-eval; do
+for eval in decision-questions-eval implementability-probe-eval receipt-provenance-eval; do
   RC=0; scaffold "$eval" "$TMP/$eval" "$REPO" "$REF" || RC=$?
   if [ "$RC" -eq 0 ]; then ok "$eval: exits 0 on a repo that holds the commit"
   else bad "$eval: exit $RC on a repo that holds the commit: $(cat "$TMP/err")"; fi
@@ -76,10 +76,6 @@ decision-questions-eval same TICKET.md fixture/TICKET.md
 decision-questions-eval has plugins/dev-pipeline/skills/run/run.sh
 decision-questions-eval has plugins/dev-pipeline/.claude/keep.md
 decision-questions-eval lacks plugins/intake-toolkit
-discovery-recall-eval same TICKET.md fixture/TICKET.md
-discovery-recall-eval has plugins/dev-pipeline/skills/run/run.sh
-discovery-recall-eval has plugins/dev-pipeline/.claude/keep.md
-discovery-recall-eval lacks plugins/intake-toolkit
 receipt-provenance-eval same INTERVIEW.md fixture/INTERVIEW.md
 receipt-provenance-eval same TICKET.md ../decision-questions-eval/fixture/TICKET.md
 receipt-provenance-eval has plugins/dev-pipeline/skills/run/run.sh

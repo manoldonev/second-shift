@@ -397,7 +397,3 @@ consumer whose subscription lacks a model class uses instead of forking the plug
 The second-shift plugin ships a versioned **manifest** of known extension-file names/globs ([`extension-manifest.txt`](../plugins/second-shift/skills/doctor/tools/extension-manifest.txt)); `check-extensions.sh` **fails closed** on any file under a consumer's `.claude/second-shift/` that matches no manifest entry. `/second-shift:doctor` runs it: one FAIL per unknown file (a typo'd `blocker-mutants.md.md` is named), a missing manifest is its own FAIL, and a repo with no `.claude/second-shift/` gets no line. A new well-known file in a future plugin version is discoverable via a manifest entry.
 
 **Companion-pack / repo-local extensions** the stock manifest doesn't ship (e.g. an org QA pack's `api-testing/*.md`) are declared, additive-only and auditable, in a consumer-maintained `.claude/second-shift/.known-extensions` file (one glob per line) that `check-extensions.sh` unions onto the shipped manifest.
-
-### `check-config-shadowing.sh` (EP-1 companion)
-
-Fails closed if any key the schema publishes is not actually read by its owning tool/skill file — the report's first-defect guard against "a published key the plugin ignores" (surface rot). Fixture-covered by its selftest.

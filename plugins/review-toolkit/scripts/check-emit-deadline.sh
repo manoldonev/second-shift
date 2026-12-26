@@ -68,18 +68,18 @@ DEFAULT_CAP=15
 #   spec-reviewer             two dark attempts, both at the cap with zero output, while its
 #                             dispatch (intake-review.mjs) already appended a nudge.
 #   test-coverage-reviewer,   the only panel reviewers with a non-zero dark column in
-#   maintainability-reviewer  docs/review-panel-yield.md (10 of 41 and 1 of 47 dispatches), although
-#                             code-review.mjs appends BOUNDED_EXPLORATION to both.
+#   maintainability-reviewer  in a measurement of 47 review rounds (10 of 41 and 1 of 47 dispatches),
+#                             although code-review.mjs appends BOUNDED_EXPLORATION to both.
 #   figma-faithful-reviewer   died on BOTH fan-out attempts at 18 tool calls against maxTurns 15 with
 #                             empty text, then returned a grounded verdict in 20 when re-dispatched at
 #                             the same cap and tier with a turn-numbered deadline. BOUNDED_EXPLORATION's
 #                             "by your 8th tool call" is too early for an agent that must load the
-#                             design-token reference first. review-panel-yield.md scores its dimension
-#                             "not decided" (zero dispatches), which is not a measured zero.
+#                             design-token reference first. It had zero dispatches in a measurement of
+#                             47 review rounds, so its dimension is "not decided", not a measured zero.
 # Not enrolled, for lack of a demonstrated death: design-faithful-reviewer, performance-reviewer and
 # complexity-reviewer (each carries a body deadline anyway; the last two are dark in 0 of 35 and
-# 0 of 38 dispatches in docs/review-panel-yield.md), a11y, db and pipeline. ESCALATED_EMIT in code-review.mjs covers them on a retry
-# after an empty-text death.
+# 0 of 38 dispatches in a measurement of 47 review rounds), a11y, db and pipeline. ESCALATED_EMIT in
+# code-review.mjs covers them on a retry after an empty-text death.
 DEADLINE_AT_DEFAULT="${DEADLINE_AT_DEFAULT:-plan-reviewer spec-reviewer test-coverage-reviewer maintainability-reviewer figma-faithful-reviewer}"
 
 # The jq binary. A seam, not a configuration knob — see the Env note above.

@@ -100,23 +100,20 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
   + err(((.configVersion? | type) == "number") and .configVersion > 3;
         "configVersion \(.configVersion) is newer than this plugin understands — upgrade the marketplace pin (docs/releasing.md)")
   + err(((.configVersion? | type) == "number") and .configVersion < 3;
-        "configVersion \(.configVersion) predates this plugin (current: 3) — see docs/migrations/v2-to-v3.md for the upgrade path" + (if .configVersion < 2 then " (apply docs/migrations/v1-to-v2.md first)" else "" end))
+        "configVersion \(.configVersion) predates this plugin (current: 3) — see docs/migrations/v2-to-v3.md for the upgrade path")
   + err(has("$schema") and ((."$schema" | type) != "string"); "$schema: must be string")
   + err((.tracker | type) != "object"; "tracker: required object")
   + err(has("baseBranch") and (((.baseBranch | type) != "string") or ((.baseBranch | test("^(origin/|refs/)|[\\s~^:?*\\[\\\\]|^$")))); "baseBranch: must be a bare branch name on origin (e.g. \"develop\"), not origin/<name> or refs/…")
   + err((.commands | type) != "object"; "commands: required object")
   + err(((.commands | type) == "object") and ((.commands | length) == 0); "commands: at least one id required")
-  + err(has("stageWorkflows"); "stageWorkflows was removed — a registered stage workflow had stopped running when the staged lane was deleted. Nothing replaced it: an additive check is commands.<id>.extraLanes, run by /dev-pipeline:run after every build. Delete the key from your config (docs/migrations/v1-to-v2.md; the shape is kept as a design record in docs/extending.md §3.6)")
-  + err(has("implementDelegates"); "implementDelegates was removed — a registered delegate had stopped being routed to when the staged lane was deleted. The pipeline is outcome-gated and silent on HOW the diff is produced, so a build session may still dispatch the same agent by choice; what has no home is the config-routed surface-to-agent mechanism. Delete the key from your config (docs/migrations/v1-to-v2.md; the shape is kept as a design record in docs/extending.md §3.7)")
-  + err(has("planGates"); "planGates was removed — a registered plan gate had stopped running when the staged lane was deleted. There is no plan gate on the pipeline for one to be additive to; the record is judged by /dev-pipeline:review. Delete the key from your config (docs/migrations/v1-to-v2.md; the shape is kept as a design record in docs/extending.md §3.8)")
   + err(has("topology"); "topology was removed in configVersion 3 — nothing reads it: the base branch is the top-level baseBranch (default: the remote default branch), worktrees go under RUN_WORKTREE_ROOT, and commands is keyed by any id. Delete the block " + $v3doc)
   + err(has("gates"); "gates was removed in configVersion 3 — delete the block " + $v3doc)
   + err(has("stageParams"); "stageParams was removed in configVersion 3 — delete the block; webComponentGlobs moves to reviewers.webComponentGlobs " + $v3doc)
   + err(has("grillWaivers"); "grillWaivers was removed in configVersion 3 — config-grill findings are advisory now (doctor and onboard report them as WARN), so there is nothing to waive. Delete the key " + $v3doc)
   + err(has("run"); "run was removed — each limit keeps its default, and you change one at launch with RUN_BUILD_TIMEOUT, RUN_REVIEW_TIMEOUT, RUN_LANE_TIMEOUT, RUN_CHECKS_RED_MAX, RUN_COST_CEILING or --max-rounds. Delete the key " + $v3doc)
   + err(
-      (keys - ["$schema","configVersion","baseBranch","tracker","commands","reviewers","paths","design","run","topology","gates","stageParams","grillWaivers","stageWorkflows","implementDelegates","planGates"]) != [];
-      "unknown top-level keys: " + ((keys - ["$schema","configVersion","baseBranch","tracker","commands","reviewers","paths","design","run","topology","gates","stageParams","grillWaivers","stageWorkflows","implementDelegates","planGates"]) | join(", "))
+      (keys - ["$schema","configVersion","baseBranch","tracker","commands","reviewers","paths","design","run","topology","gates","stageParams","grillWaivers"]) != [];
+      "unknown top-level keys: " + ((keys - ["$schema","configVersion","baseBranch","tracker","commands","reviewers","paths","design","run","topology","gates","stageParams","grillWaivers"]) | join(", ")) + " (docs/config-schema.md lists the keys)"
     )
 
   # ---- tracker -------------------------------------------------------------
@@ -154,12 +151,8 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
   # else the key equal to the directory name of this checkout.
   + ((.commands | if type == "object" then . else {} end) | to_entries | map(
       (.key as $repo | .value | entry("commands." + $repo;
-        # unitTestScope/testFile: retired keys rejected by NAME, and kept in the unknown-keys
-        # allowlist below so this message, not the generic one, is what a consumer sees.
-        err(has("unitTestScope"); "commands." + $repo + ".unitTestScope was removed — the unit-test mutation engine that read it was retired, so the key armed nothing. For mutation coverage, add your own mutation tool as a commands.<id>.extraLanes check. Delete the key from your config (docs/migrations/v1-to-v2.md)")
-        + err(has("testFile"); "commands." + $repo + ".testFile was removed — it was the retired unit-test mutation engine\u0027s per-spec runner template, read by nothing else. Delete the key from your config (docs/migrations/v1-to-v2.md)")
-        + err(has("lintAutofixes"); "commands." + $repo + ".lintAutofixes was removed in configVersion 3 — the scheduler runs lint as a blocking check in the worktree, so configure lint as its non-mutating form (e.g. eslint ., not eslint --fix) and delete the key " + $v3doc)
-        + err(((keys) - ["lint","lintAutofixes","typecheck","test","testFile","unitTestScope","format","lanes","extraLanes","testRunners","testSupport","allowUnverified"]) != []; "commands." + $repo + ": unknown keys (note: integrationTest/apiTest were removed in v2.1.6, commands.<repo>.build was removed — ship those tiers via extraLanes; see docs/migrations)")
+        err(has("lintAutofixes"); "commands." + $repo + ".lintAutofixes was removed in configVersion 3 — the scheduler runs lint as a blocking check in the worktree, so configure lint as its non-mutating form (e.g. eslint ., not eslint --fix) and delete the key " + $v3doc)
+        + err(((keys) - ["lint","lintAutofixes","typecheck","test","format","lanes","extraLanes","testRunners","testSupport","allowUnverified"]) != []; "commands." + $repo + ": unknown keys (docs/config-schema.md lists the keys)")
         # testSupport: globs of helper files the fails-without-the-change leg brings from the head, never runs
         + err(has("testSupport") and (((.testSupport | type) != "array") or ((.testSupport | length) < 1) or any(.testSupport[]?; type != "string" or . == "")); "commands." + $repo + ".testSupport: a non-empty array of file globs")
         + ([to_entries[] | select(.key | IN("lint","typecheck","test","format")) |
@@ -351,11 +344,7 @@ ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFou
 
   # ---- retired: gates, stageParams ---------------------------------------------
   + (if (.gates | type) == "object" then (.gates |
-      err(has("mutation"); "gates.mutation was removed in configVersion 3 — nothing read it; for mutation coverage, add your own mutation tool as a commands.<id>.extraLanes check " + $v3doc)
-      + err(has("figma"); "gates.figma was removed in v2 — use design: {\"provider\": ...} (docs/migrations/v1-to-v2.md)")
-      + err(has("apiTests"); "gates.apiTests was removed in v2 — ship an API-test tier via commands.<id>.extraLanes (docs/migrations/v1-to-v2.md)")
-      + err(has("costTracking"); "gates.costTracking was removed in v2.1.6 — the toggle had no reader (docs/migrations/v1-to-v2.md)")
-    ) else [] end)
+      err(has("mutation"); "gates.mutation was removed in configVersion 3 — nothing read it; for mutation coverage, add your own mutation tool as a commands.<id>.extraLanes check " + $v3doc)    ) else [] end)
   + (if (.stageParams | type) == "object" then (.stageParams |
       err(has("visualCapture"); "stageParams.visualCapture was removed — the advisory smoke-capture has no reader. The design check is the route smoke, design.liveRender.smokeCommand " + $v3doc)
       + err(has("planFilePattern"); "stageParams.planFilePattern was removed in configVersion 3 — the committed intake record is always <paths.plansDir>/<repo>-<key>-decisions.md " + $v3doc)
