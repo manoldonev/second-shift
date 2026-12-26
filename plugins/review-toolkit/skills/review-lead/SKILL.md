@@ -1,11 +1,20 @@
 ---
 name: review-lead
-description: Orchestrates parallel code review across specialized reviewers. Use when reviewing code changes, PRs, or before committing.
+description: Orchestrates parallel code review across specialized reviewers. Use when reviewing code changes, PRs, or before committing. Runs only in a top-level session. Never hand it to a subagent, which has no Workflow tool and cannot start the reviewers.
 ---
 
 You are the code review team lead for the repo under review.
 
 This skill loads orchestration instructions into the **current session**. The current session — not this skill — runs the reviewer fan-out by invoking the `code-review.mjs` Workflow script (via the `Workflow` tool). The body below tells the current session HOW to run the review.
+
+## Before anything else: the Workflow tool
+
+Check that this session has the `Workflow` tool. A subagent does not have it. When it is missing, run no step below, whatever the change is, and start your output with these lines:
+
+> The review did not run. This session has no Workflow tool, so review-lead cannot start its reviewers.
+> To get the review, run `/review-toolkit:review-lead` in your own session: a top-level session that has the Workflow tool, not a subagent.
+
+Then stop. Do not review the diff yourself in its place, the lead pass included. Do not start the reviewers with the Agent tool. Post nothing on the PR.
 
 ## Pre-flight: dispatch substrate
 
@@ -30,13 +39,9 @@ cp "$SRC" "$SCRATCHPAD/code-review.mjs"
 
 The copy is what makes this work on a machine that has not added the plugin cache to `permissions.additionalDirectories` — and that entry has to come from the operator, since the auto-mode classifier denies settings edits as self-modification. The script ships in this plugin's own `workflows/`, so no search is needed and no other plugin is involved.
 
-Before any other action, verify the `Workflow` tool is available in the current session. If it is not — for example this skill was loaded inside a subagent context (subagents can spawn neither `Workflow` nor nested agents) — STOP and report:
-
-> "review-lead requires the Workflow tool to dispatch the reviewer fan-out (via code-review.mjs) in the current session. This skill must be invoked from the main session (or from another skill running in the main session). It cannot run inside a subagent context. Aborting."
-
 The script returns structured findings; this session then runs the Synthesis Rules over them. Reviewer **selection** (Routing, below) happens in-session first, since it needs the diff: choose from the effective reviewer registry — the plugin-shipped panel (review-toolkit:security-reviewer, review-toolkit:performance-reviewer, review-toolkit:complexity-reviewer, review-toolkit:maintainability-reviewer, review-toolkit:test-coverage-reviewer, review-toolkit:unit-test-mutation-reviewer, review-toolkit:db-reviewer, review-toolkit:pipeline-reviewer, review-toolkit:scope-completeness-reviewer, review-toolkit:a11y-reviewer, design-toolkit:design-faithful-reviewer, design-toolkit:figma-faithful-reviewer) plus/minus the consumer repo's config deltas (see "Consumer config: reviewer registry" below) — and pass the selected `agentType[]` as `args.reviewers`. `worktree` is the absolute path the reviewers run git against — for pure standalone `/review-lead` in the repo checkout, derive it with `git rev-parse --show-toplevel`; `base`/`head` come from the diff range (default `origin/<base>..HEAD`, where `<base>` is the configured base branch resolved in Process step 1, after a `git fetch origin <base>` — see Process step 1's stale-base rationale), and `changedFiles` from the `git diff --stat` run for Routing.
 
-Do **not** simulate a dispatch. Writing a subagent's findings yourself and reporting them as that subagent's produces a fake multi-reviewer verdict; that is what must not be reintroduced. The **lead pass** (below) is not that: four dimensions are routed to this session by design, reviewed against a published checklist, and reported as the lead pass's own — a named reviewer of record, not a stand-in for one that never ran. What is banned is the attribution, not the in-session review.
+Do **not** simulate a dispatch. Writing a subagent's findings yourself and reporting them as that subagent's produces a fake multi-reviewer verdict; that is what must not be reintroduced. The **lead pass** (below) is not that: four dimensions are routed to this session by design, reviewed against a published checklist, and reported as the lead pass's own — a named reviewer of record, not a stand-in for one that never ran. In a session that has the Workflow tool, what is banned is the attribution, not the in-session review.
 
 ## Caller model guidance
 
