@@ -132,13 +132,15 @@ the review never read claude.ai, so ask the operator one question with three ans
   says `Design: none — <reason>`.
 
 When the export yields no frame for a screen, or design-toolkit is not installed, say so and ask the
-question again with the other two answers. On any other repo the link is context: ask nothing.
+question again with the other two answers. On any other repo a link beside a ticket is context: ask
+nothing.
 
 What a handoff does:
 
 - **The handoff is the input** → Requirements runs design-toolkit's spec skill for it
   (`requirements.md`): `design-faithful-spec` on the named frames of a `claude-design` repo,
-  `figma-faithful-spec` on a `figma.com` link when the config's `design.provider` is `figma`.
+  or on a Claude Design link when the config has no `design.provider`, and `figma-faithful-spec` on a
+  `figma.com` link when the config's `design.provider` is `figma`.
 - **A handoff exists for a surface the input touches** → it travels with the input through every
   stage. Facts read from it enter the ledger as `codebase-derived` rows whose evidence is
   ``run: `<command>` → <output>``, the command being the read of the handoff. A question the board

@@ -91,16 +91,19 @@ that has the artifact tools. An unattended session has none: it gets `screens`.
    ```bash
    <chrome> --headless --user-data-dir=<new directory outside the repo> --hide-scrollbars --window-size=<w>,<h> \
      --host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE fonts.googleapis.com, EXCLUDE fonts.gstatic.com" \
-     --screenshot=<path of the screen, with .png for .dc.html> file://<absolute path of the page>
+     --screenshot=<folder>/project/<Name>.dc.png file://<absolute path of the page>
    ```
 
-   The page is needed for a narrow board too: headless Chrome lays a page out at 500 px or wider, and
+   Keep that file name: it is the one that step 3 deletes on a later export. The page is needed for a
+   narrow board too: headless Chrome lays a page out at 500 px or wider, and
    the `<iframe>` keeps the board's width. Look at each picture with the Read tool. Delete one that
    is blank or broken. A picture is a help and not a condition: without one, the HTML alone is a valid
    frame.
 7. **Report, and commit nothing.** List the files to commit, the deleted ones included, the screens
    with no picture, the screens that were not exported, the screens in the folder that the artifact no
-   longer has, and each image or font that a screen loads and that is not in the folder. Tell the operator that the files must be committed on the base branch before a run starts.
+   longer has, and each image or font that a screen loads and that is not in the folder. When the
+   config's `design.provider` is `claude-design`, tell the operator that the files must be committed on
+   the base branch before a run starts.
    The result for the caller is the path of each exported screen: its HTML, or its picture when
    there is no HTML.
 

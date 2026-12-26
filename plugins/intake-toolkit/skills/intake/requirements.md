@@ -169,10 +169,18 @@ design-toolkit spec skill to run on it (Skill tool):
 | Handoff | Spec skill | The requirements |
 | --- | --- | --- |
 | Named frames, with `design.provider: "claude-design"` | `design-faithful-spec` | its completeness inventory and state contract |
+| A Claude Design link, with no `design.provider` | `design-faithful-spec`, with the link as `artifact` | its completeness inventory and state contract |
 | A `figma.com` link, with `design.provider: "figma"` | `figma-faithful-spec` | its Element Inventory, Copy Index and state coverage |
 
 A Claude Design link on a `claude-design` repo gives the named frames through the one question of
-`SKILL.md`, "Design handoffs". In every other case no spec skill runs, and the link gives no
+`SKILL.md`, "Design handoffs".
+
+With no `design.provider`, `design-faithful-spec` first exports the design into the repo, then writes
+the spec from the files. Keep only the spec: write no `## Design frames` row. Tell the operator that the
+run does not read the exported files, and that `design.provider: "claude-design"` makes them the frames
+of the build and the review.
+
+In every other case, and when the export gives no screen, no spec skill runs and the link gives no
 `## Design frames` row. Say so, and take the rough-input route with the link beside the input. Do the
 same when design-toolkit is not installed: the Skill tool finds no such skill.
 
