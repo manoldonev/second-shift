@@ -51,11 +51,14 @@ Run: `command -v jq gh git`; `gh auth status`; `git rev-parse --show-toplevel`.
 Missing prerequisite → stop, print the install/login command, done.
 If `.claude/second-shift.config.json` already exists: this is a RE-onboard. Edit that file key by key and never write the whole file:
 1. Copy it to a path outside the repo.
-2. Run detection, and run the grill (Step 3) on the present file.
+2. Run detection, and run the grill (Step 3) and config-lint (Step 5) on the present file. Change
+   nothing yet. When the lint is not installed, fetch it at the ref that the screen will propose (Step 2).
 3. The review screen lists each key that you want to add, change or remove, with the old value, the
-   new value and the provenance. A key that you do not list stays as it is.
+   new value and the provenance. It also lists each key that the lint rejects, with its value and the
+   fix that you propose. A key that you do not list stays as it is.
 4. Edit only the keys that the human accepts, with the file-editing tool.
-5. Run the grill again on the edited file, then Step 5.
+5. Run the grill again on the edited file, then Step 5. When the lint still rejects a key, ask before
+   you change or remove it.
 6. Show the diff of the copy and the file.
 
 An older `configVersion`, or a key that the lint no longer knows, goes the same way. Read the migration
@@ -117,9 +120,14 @@ canary exception with the Step 7 sentence.
 **Following mode, everywhere else:** `<ref>` is `stable`, the tag that every release moves to its own
 commit, with `"autoUpdate": true`. Each teammate's plugins update within minutes of a release, and no
 upgrade PR is needed.
-When `.claude/settings.json` already holds a `second-shift` entry with `"autoUpdate": true` and a
-ref that moves (`stable`, a branch, or none), keep that entry's `ref` as it stands (none: fetch at
-`main` and write the lockfile without a `ref` key), and say so on the review screen.
+When `.claude/settings.json` already holds a `second-shift` entry with a ref that moves (`stable`, a
+branch, or none), keep that entry's `ref` and its `autoUpdate` as they stand (no ref: fetch at `main`
+and write the lockfile without a `ref` key), and say so on the review screen. An entry kept without
+`"autoUpdate": true` is not in following mode: skip what the later steps say or print for that mode.
+There are two exceptions, and for each the screen proposes `stable` with auto-update as one more
+change: an entry with neither a ref nor `"autoUpdate": true`, and an entry without
+`"autoUpdate": true` whose lockfile holds exact versions. On a no, the entry and the lockfile stay as
+they are.
 
 **A RE-onboard of a pinned repo:** a release tag (`v<x.y.z>`) or a commit sha never moves, so
 auto-update does nothing on it. The review screen proposes `stable` with auto-update as one more
@@ -373,7 +381,8 @@ with `dev-pipeline@second-shift`, then `review-toolkit@second-shift`.
   the tier alphabet").
   (Any ref onboard can resolve is ≥ v2.1.0 — the first release that ships onboard also ships
   the `$schema`-aware config-lint, so the fetched lint always accepts the emitted config.)
-Non-zero → fix the config (asking the human only if the fix needs a decision), re-run.
+Non-zero → fix the config (asking the human only if the fix needs a decision; on a RE-onboard, every
+change of a present value needs a yes), re-run.
 Loop until `config-lint: OK`.
 
 ## Step 6 — Settings: the marketplace entry, no plugin list
@@ -384,8 +393,8 @@ ends in `@second-shift` steers each collaborator to a project-scope install, and
 installs at user scope instead (Step 8). On a RE-onboard, remove those `true`
 entries and say so on the review screen; keep a `false` entry, which is the repo's opt-out.
 The lockfile, not the settings, names the plugins each machine installs.
-In following mode the entry carries `"autoUpdate": true` beside `"source"`, and an existing
-following entry is kept unchanged.
+In following mode the entry carries `"autoUpdate": true` beside `"source"`. An entry that Step 2 keeps
+stays unchanged.
 Mechanics: read the existing file (or start from `{}`), apply
     jq --arg ref "<ref>" '.extraKnownMarketplaces = ((.extraKnownMarketplaces // {}) + {...}) | if .enabledPlugins then .enabledPlugins |= with_entries(select(((.key | endswith("@second-shift")) and .value == true) | not)) | (if .enabledPlugins == {} then del(.enabledPlugins) else . end) else . end'
 and WRITE the result back with the file-editing tool. If the write is blocked or denied:
@@ -401,8 +410,8 @@ Exactly this shape (the contract /second-shift:doctor reads):
     { "marketplace": { "name": "second-shift", "repo": "manoldonev/second-shift", "ref": "<ref>" },
       "plugins": { "<name>": "latest", ... },
       "generatedBy": "second-shift:onboard@<this plugin's version>" }
-`design-toolkit` appears only when accepted. When the human kept a pin in Step 2, leave the present
-lockfile as it is.
+`design-toolkit` appears only when accepted. When the human said no to the change of the ref in
+Step 2, leave the present lockfile as it is.
 
 Also merge the session-start line into `.claude/settings.json` (same merge mechanics + .proposed
 fallback as Step 6). It prints one line on a machine that has no second-shift plugin:

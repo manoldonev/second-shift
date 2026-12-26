@@ -142,7 +142,6 @@ reinstall_fix() { # $1 plugin, $2 record scope
 }
 LATEST_ROWS=""
 for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
-  want="$(jq -r --arg p "$p" '.plugins[$p]' "$LOCK")"
   entry="$(jq -c --arg id "$p@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD" <<< "$PLUGLIST")"
   enabled_in_settings=false
   [[ "$SETTINGS_OK" -eq 1 ]] && enabled_in_settings="$(jq -r --arg k "$p@$MKT" '.enabledPlugins[$k] // false' "$SETTINGS" 2>/dev/null)"
@@ -164,7 +163,7 @@ for p in $(jq -r '.plugins | keys[]' "$LOCK"); do
   scope="$(jq -r '.scope // ""' <<< "$entry")"
   # In a repo that follows a moving ref, §4.2 grades the installs, because the fix depends on the
   # registration §4 reads. Everywhere else an install is only looked for.
-  if [[ "$want" == "latest" && "$MOVING_REPO" -eq 1 ]]; then LATEST_ROWS+="$p"$'\t'"$have"$'\t'"$scope"$'\n'
+  if [[ "$MOVING_REPO" -eq 1 ]]; then LATEST_ROWS+="$p"$'\t'"$have"$'\t'"$scope"$'\n'
   else ok "$p @ $have installed"; fi
 done
 

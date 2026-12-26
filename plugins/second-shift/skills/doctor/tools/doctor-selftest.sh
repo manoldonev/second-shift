@@ -309,6 +309,9 @@ quiet "the older-install WARN sets no restart note" "RESTART the session"
 # is current; the project record is the one that loads, so it is the one that is judged.
 DOCTOR_GH="$TMP/gh-newer" scenario shadowed-verdict plugin-list-shadowed.json settings-follow-stable.json marketplace-list-stable.json 0 \
   "WARN  dev-pipeline: installed 2.0.1 is older than 2.1.0, its version at the newest release (v9.10.0). Fix: claude plugin marketplace update second-shift && claude plugin uninstall dev-pipeline@second-shift --scope project && claude plugin install dev-pipeline@second-shift --scope user" lock-follow-stable.json
+# A repo moved to stable by hand can keep exact versions in its lockfile. The ref decides, not they.
+DOCTOR_GH="$TMP/gh-newer" scenario newest-exact-lock plugin-list-behind.json settings-follow-stable.json marketplace-list-stable.json 0 \
+  "WARN  dev-pipeline: installed 2.0.1 is older than 2.1.0" lock-stable-exact.json
 DOCTOR_GH="$TMP/gh-newer" scenario newest-reg-tag plugin-list-behind.json settings-stable-no-auto.json marketplace-list-pinned.json 0 \
   "Fix: claude plugin marketplace add manoldonev/second-shift@stable && claude plugin marketplace update second-shift && claude plugin update second-shift@second-shift" lock-follow-stable.json
 DOCTOR_GH="$TMP/gh-newer" scenario newest-reg-none plugin-list-behind.json settings-follow-stable.json marketplace-list-empty.json 0 \

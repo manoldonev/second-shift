@@ -21,6 +21,7 @@
 - [x] 4.1 Delete the config diff guard and its suite (plugins/second-shift/skills/onboard/tools)
 - [x] 4.2 Run each drafted check once, edit a present config key by key, and drop the pin question (plugins/second-shift/skills/onboard/SKILL.md)
 - [x] 4.3 Carry each moved value over in a migration, update the schema address with the ref, and drop an earlier personal prefix (plugins/second-shift/skills/onboard/SKILL.md)
+- [x] 4.4 Lint the present config before the review screen, and keep the ref and the auto-update value of a repo that moves (plugins/second-shift/skills/onboard/SKILL.md)
 
 ## 5. Doctor
 
@@ -28,6 +29,8 @@
 - [x] 5.2 Cut the removed checks (plugins/second-shift/skills/doctor/tools/doctor.sh)
 - [x] 5.3 Delete check-extensions, scope-shadows, the manifest and the unread fixtures (plugins/second-shift/skills/doctor/tools)
 - [x] 5.4 Move the project records with one command (plugins/second-shift/skills/local-dev-refresh/SKILL.md)
+- [x] 5.5 Show an older install in a repo on stable whose lockfile holds exact versions (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
+- [x] 5.6 Grade each install in a repo that follows a moving ref (plugins/second-shift/skills/doctor/tools/doctor.sh)
 
 ## 6. Docs
 
