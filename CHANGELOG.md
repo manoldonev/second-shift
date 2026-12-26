@@ -4,6 +4,204 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v21.0.0
+
+### `design-toolkit` 9.8.1 → 10.0.0
+
+- **feat(review-toolkit,design-toolkit,dev-pipeline)!: the doc-updater agent, two design wrapper agents and the guessed branch prefix are gone** (#1758)
+  the doc-updater agent, the design-faithful and design-faithful-spec
+  agents and the guessed branch prefix are removed.
+  Migration: doc-updater has no replacement; delete .claude/second-shift/doc-routing.md or keep it.
+  Migration: load the design-faithful or design-faithful-spec skill instead of the agent of the same name.
+  Migration: set tracker.branchPrefix; to keep the branch names, use the prefix that the runs borrowed.
+- **feat(dev-pipeline,intake-toolkit,design-toolkit)!: a design frame is always a file in the repo, and a stale frame is no fault** (#1777)
+  under `design.provider: "claude-design"`, a `frame` cell always
+  names a file committed in the repo. Intake no longer saves the screens of a
+  Claude Design. `design-faithful-spec` has a procedure that exports a design
+  into the repo, and intake offers it when a ticket has a design link and no
+  committed file. An element that only the frame or only the app has is no
+  finding, no question and no reason to stop, under both design providers.
+  Migration: the `Design source:` line and the saved-file lines of an older
+  receipt or record are ignored. A cell that names a saved screen stops the
+  run with `env-design-unsaved`, unless the repo has a file at that path. When
+  no run has started, commit the files and name them in the cells. When the
+  record is already on the ticket's branch, commit each file on that branch at
+  the path that the cell names, then `--resume`, or start over. An old
+  `.claude/pipeline-state/<issue>-design/` directory can be deleted.
+  **BREAKING:** a frame cell that names a saved screen of a Claude Design stops the run.
+- **feat(dev-pipeline,review-toolkit)!: second-shift runs no hook on ordinary commands** (#1780)
+  second-shift no longer runs a hook when you commit or call a tool in
+  an ordinary session. The type-check and the two reviewer checks at a commit
+  are gone. The check on plan-mode exits stays, and so do shakedown's own hooks
+  while it runs. The Jira tools of the scope-completeness reviewer are now
+  limited only by your own permissions. /second-shift:doctor fails on a
+  reviewers.add entry without an agent file, and warns about a qa-context.md
+  heading that shakedown does not read.
+  Migration: add your own git hook if you want the type-check at a commit. You
+  can delete .claude/second-shift/.known-sections. The list of hooks in your
+  .claude/SECOND-SHIFT.md is out of date until you copy the file again.
+  doctor warns about a wrong heading in qa-context.md also in a
+  repo without a valid lockfile.
+  Migration: none.
+
+### `dev-pipeline` 20.2.1 → 21.0.0
+
+- **feat(review-toolkit,design-toolkit,dev-pipeline)!: the doc-updater agent, two design wrapper agents and the guessed branch prefix are gone** (#1758)
+  the doc-updater agent, the design-faithful and design-faithful-spec
+  agents and the guessed branch prefix are removed.
+  Migration: doc-updater has no replacement; delete .claude/second-shift/doc-routing.md or keep it.
+  Migration: load the design-faithful or design-faithful-spec skill instead of the agent of the same name.
+  Migration: set tracker.branchPrefix; to keep the branch names, use the prefix that the runs borrowed.
+- **chore(dev-pipeline,intake-toolkit,review-toolkit): remove docs, checks and an eval that no longer have a subject** (#1773)
+  config-lint refuses the keys of a version 1 config with its general
+  "unknown keys" message, which names docs/config-schema.md, and
+  check-config-shadowing.sh is gone.
+  Migration: none.
+- **refactor: a small selftest runner, macOS tests at night only, and no install-topology check** (#1774)
+- **chore(dev-pipeline,intake-toolkit,review-toolkit,second-shift): remove the review benchmark, two intake evals and the issue forms** (#1779)
+  `doctor --report` is gone, and a bug report is now a blank issue.
+  Migration: none.
+- **feat(dev-pipeline,intake-toolkit,design-toolkit)!: a design frame is always a file in the repo, and a stale frame is no fault** (#1777)
+  under `design.provider: "claude-design"`, a `frame` cell always
+  names a file committed in the repo. Intake no longer saves the screens of a
+  Claude Design. `design-faithful-spec` has a procedure that exports a design
+  into the repo, and intake offers it when a ticket has a design link and no
+  committed file. An element that only the frame or only the app has is no
+  finding, no question and no reason to stop, under both design providers.
+  Migration: the `Design source:` line and the saved-file lines of an older
+  receipt or record are ignored. A cell that names a saved screen stops the
+  run with `env-design-unsaved`, unless the repo has a file at that path. When
+  no run has started, commit the files and name them in the cells. When the
+  record is already on the ticket's branch, commit each file on that branch at
+  the path that the cell names, then `--resume`, or start over. An old
+  `.claude/pipeline-state/<issue>-design/` directory can be deleted.
+  **BREAKING:** a frame cell that names a saved screen of a Claude Design stops the run.
+- **feat(dev-pipeline,review-toolkit)!: second-shift runs no hook on ordinary commands** (#1780)
+  second-shift no longer runs a hook when you commit or call a tool in
+  an ordinary session. The type-check and the two reviewer checks at a commit
+  are gone. The check on plan-mode exits stays, and so do shakedown's own hooks
+  while it runs. The Jira tools of the scope-completeness reviewer are now
+  limited only by your own permissions. /second-shift:doctor fails on a
+  reviewers.add entry without an agent file, and warns about a qa-context.md
+  heading that shakedown does not read.
+  Migration: add your own git hook if you want the type-check at a commit. You
+  can delete .claude/second-shift/.known-sections. The list of hooks in your
+  .claude/SECOND-SHIFT.md is out of date until you copy the file again.
+  doctor warns about a wrong heading in qa-context.md also in a
+  repo without a valid lockfile.
+  Migration: none.
+
+### `intake-toolkit` 8.18.0 → 9.0.0
+
+- **chore(dev-pipeline,intake-toolkit,review-toolkit): remove docs, checks and an eval that no longer have a subject** (#1773)
+  config-lint refuses the keys of a version 1 config with its general
+  "unknown keys" message, which names docs/config-schema.md, and
+  check-config-shadowing.sh is gone.
+  Migration: none.
+- **feat(intake-toolkit,review-toolkit): intake and plan review name a standard practice that is absent** (#1778)
+  intake and the plan interview check for a standard practice that is
+  absent and for configuration by hand that no file records, so an intake can
+  ask one more question. "Not now" is always an option. plan-reviewer reports
+  the same gap as a Warning when neither the plan nor the repo holds a decision.
+  Migration: none.
+- **chore(dev-pipeline,intake-toolkit,review-toolkit,second-shift): remove the review benchmark, two intake evals and the issue forms** (#1779)
+  `doctor --report` is gone, and a bug report is now a blank issue.
+  Migration: none.
+- **feat(dev-pipeline,intake-toolkit,design-toolkit)!: a design frame is always a file in the repo, and a stale frame is no fault** (#1777)
+  under `design.provider: "claude-design"`, a `frame` cell always
+  names a file committed in the repo. Intake no longer saves the screens of a
+  Claude Design. `design-faithful-spec` has a procedure that exports a design
+  into the repo, and intake offers it when a ticket has a design link and no
+  committed file. An element that only the frame or only the app has is no
+  finding, no question and no reason to stop, under both design providers.
+  Migration: the `Design source:` line and the saved-file lines of an older
+  receipt or record are ignored. A cell that names a saved screen stops the
+  run with `env-design-unsaved`, unless the repo has a file at that path. When
+  no run has started, commit the files and name them in the cells. When the
+  record is already on the ticket's branch, commit each file on that branch at
+  the path that the cell names, then `--resume`, or start over. An old
+  `.claude/pipeline-state/<issue>-design/` directory can be deleted.
+  **BREAKING:** a frame cell that names a saved screen of a Claude Design stops the run.
+- **feat(dev-pipeline,review-toolkit)!: second-shift runs no hook on ordinary commands** (#1780)
+  second-shift no longer runs a hook when you commit or call a tool in
+  an ordinary session. The type-check and the two reviewer checks at a commit
+  are gone. The check on plan-mode exits stays, and so do shakedown's own hooks
+  while it runs. The Jira tools of the scope-completeness reviewer are now
+  limited only by your own permissions. /second-shift:doctor fails on a
+  reviewers.add entry without an agent file, and warns about a qa-context.md
+  heading that shakedown does not read.
+  Migration: add your own git hook if you want the type-check at a commit. You
+  can delete .claude/second-shift/.known-sections. The list of hooks in your
+  .claude/SECOND-SHIFT.md is out of date until you copy the file again.
+  doctor warns about a wrong heading in qa-context.md also in a
+  repo without a valid lockfile.
+  Migration: none.
+
+### `review-toolkit` 12.19.2 → 13.0.0
+
+- **feat(review-toolkit,design-toolkit,dev-pipeline)!: the doc-updater agent, two design wrapper agents and the guessed branch prefix are gone** (#1758)
+  the doc-updater agent, the design-faithful and design-faithful-spec
+  agents and the guessed branch prefix are removed.
+  Migration: doc-updater has no replacement; delete .claude/second-shift/doc-routing.md or keep it.
+  Migration: load the design-faithful or design-faithful-spec skill instead of the agent of the same name.
+  Migration: set tracker.branchPrefix; to keep the branch names, use the prefix that the runs borrowed.
+- **chore(dev-pipeline,intake-toolkit,review-toolkit): remove docs, checks and an eval that no longer have a subject** (#1773)
+  config-lint refuses the keys of a version 1 config with its general
+  "unknown keys" message, which names docs/config-schema.md, and
+  check-config-shadowing.sh is gone.
+  Migration: none.
+- **refactor: a small selftest runner, macOS tests at night only, and no install-topology check** (#1774)
+- **chore: drop the checks on our own bash and prose that only caught test code** (#1775)
+- **feat(intake-toolkit,review-toolkit): intake and plan review name a standard practice that is absent** (#1778)
+  intake and the plan interview check for a standard practice that is
+  absent and for configuration by hand that no file records, so an intake can
+  ask one more question. "Not now" is always an option. plan-reviewer reports
+  the same gap as a Warning when neither the plan nor the repo holds a decision.
+  Migration: none.
+- **chore(dev-pipeline,intake-toolkit,review-toolkit,second-shift): remove the review benchmark, two intake evals and the issue forms** (#1779)
+  `doctor --report` is gone, and a bug report is now a blank issue.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit)!: second-shift runs no hook on ordinary commands** (#1780)
+  second-shift no longer runs a hook when you commit or call a tool in
+  an ordinary session. The type-check and the two reviewer checks at a commit
+  are gone. The check on plan-mode exits stays, and so do shakedown's own hooks
+  while it runs. The Jira tools of the scope-completeness reviewer are now
+  limited only by your own permissions. /second-shift:doctor fails on a
+  reviewers.add entry without an agent file, and warns about a qa-context.md
+  heading that shakedown does not read.
+  Migration: add your own git hook if you want the type-check at a commit. You
+  can delete .claude/second-shift/.known-sections. The list of hooks in your
+  .claude/SECOND-SHIFT.md is out of date until you copy the file again.
+  doctor warns about a wrong heading in qa-context.md also in a
+  repo without a valid lockfile.
+  Migration: none.
+
+### `second-shift` 14.14.0 → 14.15.0
+
+- **feat(review-toolkit,design-toolkit,dev-pipeline)!: the doc-updater agent, two design wrapper agents and the guessed branch prefix are gone** (#1758)
+  the doc-updater agent, the design-faithful and design-faithful-spec
+  agents and the guessed branch prefix are removed.
+  Migration: doc-updater has no replacement; delete .claude/second-shift/doc-routing.md or keep it.
+  Migration: load the design-faithful or design-faithful-spec skill instead of the agent of the same name.
+  Migration: set tracker.branchPrefix; to keep the branch names, use the prefix that the runs borrowed.
+- **chore(dev-pipeline,intake-toolkit,review-toolkit,second-shift): remove the review benchmark, two intake evals and the issue forms** (#1779)
+  `doctor --report` is gone, and a bug report is now a blank issue.
+  Migration: none.
+- **feat(dev-pipeline,review-toolkit)!: second-shift runs no hook on ordinary commands** (#1780)
+  second-shift no longer runs a hook when you commit or call a tool in
+  an ordinary session. The type-check and the two reviewer checks at a commit
+  are gone. The check on plan-mode exits stays, and so do shakedown's own hooks
+  while it runs. The Jira tools of the scope-completeness reviewer are now
+  limited only by your own permissions. /second-shift:doctor fails on a
+  reviewers.add entry without an agent file, and warns about a qa-context.md
+  heading that shakedown does not read.
+  Migration: add your own git hook if you want the type-check at a commit. You
+  can delete .claude/second-shift/.known-sections. The list of hooks in your
+  .claude/SECOND-SHIFT.md is out of date until you copy the file again.
+  doctor warns about a wrong heading in qa-context.md also in a
+  repo without a valid lockfile.
+  Migration: none.
+
 ## v20.2.1
 
 ### `audit-toolkit` 8.1.0 → 8.1.1
