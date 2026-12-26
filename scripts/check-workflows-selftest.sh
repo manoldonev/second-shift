@@ -446,6 +446,25 @@ topology_report cancelled success && in_body "No job failed" && in_body '`cancel
   && ! in_body "got no machine" && ! in_body "bash32"
 check "install-topology report: a job with another result is named with it" "$?" "$(cat "$STEP_DIR/body")"
 
+GUARD_TREE="$STEP_DIR/guard-tree"
+mkdir -p "$GUARD_TREE/tools" "$GUARD_TREE/plugins/small/.claude-plugin"
+cp tools/install-topology-selftest.sh "$GUARD_TREE/tools/"
+echo '{"name": "small", "version": "1.0.0"}' > "$GUARD_TREE/plugins/small/.claude-plugin/plugin.json"
+cat > "$GUARD_TREE/plugins/small/small-selftest.sh" <<'EOF'
+echo "  ✓ tool errors are counted"
+echo "  ✗ the first failing case"
+echo "  ✗ the second failing case"
+for i in $(seq 25); do echo "  ✓ passing case $i"; done
+exit 1
+EOF
+bash "$GUARD_TREE/tools/install-topology-selftest.sh" > "$STEP_DIR/guard.log" 2>&1
+GUARD_RC=$?
+bash "$GUARD_TREE/plugins/small/small-selftest.sh" | sed 's/^/log: /' > "$STEP_DIR/suite.log"
+[[ "$GUARD_RC" -eq 1 ]] && grep '^log: ' "$STEP_DIR/guard.log" | cmp -s - "$STEP_DIR/suite.log"
+check "install-topology guard: the whole output of a red suite is in its log" "$?" "exit $GUARD_RC: $(cat "$STEP_DIR/guard.log")"
+grep -qxF "  RED:   plugins/small/small-selftest.sh — rc=1 — ✗ the first failing case" "$STEP_DIR/guard.log"
+check "install-topology guard: the RED line quotes the first ✗ line, not a passing line with the word error" "$?" "$(cat "$STEP_DIR/guard.log")"
+
 if [[ "$PASS" -eq 0 && "$FAIL" -eq 0 ]]; then
   echo "check-workflows-selftest: no workflow files found. PASS."
   exit 0

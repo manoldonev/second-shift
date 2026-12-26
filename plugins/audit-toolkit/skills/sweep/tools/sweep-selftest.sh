@@ -1736,7 +1736,7 @@ has "the command says how many of each kind are read" "$T/out" "45 of 70 builds,
 # --- patterns: what the agents write ---------------------------------------------------------------------------------------
 jq -n --arg b "$(printf 'x%.0s' $(seq 497))ENDmore" '[{number: 31, state: "OPEN", title: "The cart", body: "a\nb"}, {number: 32, state: "CLOSED", title: "Long", body: $b}]' > "$T/gh/list"
 issue 31 OPEN "" ""; issue 33 OPEN "" ""
-dir p-flow; for i in 1 2 3 4; do talk "f-$i"; done; sess f-1; denied a1 "git push"
+dir p-flow; for i in 1 2 3 4; do talk "f-$i" "1.$i"; done; sess f-1; denied a1 "git push"
 sweep; PUSH="$(id_of 'hook:PermissionRequest, git push')"; patterns
 outputs() { local f; for f in patterns/notes.json patterns/to-check.json patterns/settled.json patterns.md ../history.json; do [ -e "$R/$f" ] && printf '%s ' "$f"; done; }
 stops() { is "exit 4 for $1" "$RC $(grep -cE -- "$2" "$T/err") $(outputs)" "4 1 ${3:-}"; } # stops <label> <what the message names> [files that stay]

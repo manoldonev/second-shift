@@ -99,12 +99,15 @@ const canvas = () => {
 
 const makeWindow = (width, build) => {
   let now = 0;
+  let open = 0;
+  const later = f => { open++; setImmediate(() => { open--; f(); }); };
   const listeners = {};
   const win = {
     pointer: null, innerHeight: 800, innerWidth: width, scrollX: 0, scrollY: 0,
     performance: { now: () => now },
-    setTimeout: (f, ms) => setImmediate(() => { now += ms; f(); }),
-    requestAnimationFrame: f => setImmediate(f),
+    setTimeout: (f, ms) => later(() => { now += ms; f(); }),
+    requestAnimationFrame: later,
+    idle: async () => { while (open) await new Promise(done => setImmediate(done)); },
     getComputedStyle: (el, pseudo) => {
       const s = pseudo ? {} : { ...BASE, ...el.css, ...(el.matches(':hover') ? el.hoverCss : {}), ...(win.document.activeElement === el ? el.focusCss : {}), ...(el.lateOn ? el.lateFocus : {}) };
       const out = Object.keys(s);
@@ -186,7 +189,7 @@ const has = (name, text, start, rest) => check(name, line(text, start) === start
     && line(out, '#2 1:1 button "Skip" "#skip" focus: ').endsWith('accessibility: nothing changes at :focus-visible'), out);
 
   win.point(win.document.querySelectorAll('#save')[0]);
-  await new Promise(done => setTimeout(done, 20));
+  await win.idle();
   win.point(win.document.querySelectorAll('#skip')[0]);
   out = await win.__frameCompare.hovered();
   check('one hovered call gives the values of every control that the pointer entered',
