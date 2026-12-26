@@ -290,7 +290,9 @@ review.
      cell that has a saved-file line in the section, in the record at `FIRST`, is a screen that intake
      saved. Any other cell is the path, from the repo root, of a file committed in the repo: read that
      file at the head. When the PR changes a file that a `frame` cell names, and neither the ticket nor
-     a row of the record asks for that change, the change is a `[blocker]`.
+     a row of the record asks for that change, the change is a `[blocker]`. When the diff shows the file
+     as added, the commit that adds it is not a `[blocker]`: the scheduler asks the operator to commit
+     a missing frame on the branch. A later commit that edits or deletes it falls under the rule.
 
      The saved-file lines give the sha256 of each saved file. Get the saved files in this order:
      1. The directory `.claude/pipeline-state/<issue>-design/` of the main checkout, when each

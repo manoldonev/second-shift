@@ -205,7 +205,8 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
   a saved screen ends the run as `env-design-unsaved` (exit 2). The message names the row and the
   cell, and says to commit the file or correct the cell. Both sessions read the file in the ticket's
   worktree, as data. A pull request that changes a frame file gets a `[blocker]` when neither the
-  ticket nor the record asks for the change.
+  ticket nor the record asks for the change. The commit that adds a frame file that the base branch
+  lacks gets none.
 - **The saved screens of a Claude Design.** The cell is a path such as `project/Imports.dc.html`
   that has a saved-file line in the section. Intake saves the screens in
   `.claude/pipeline-state/<issue>-design/` of the main checkout, on the machine where it ran, and

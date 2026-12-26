@@ -60,6 +60,8 @@ for n in 1 2; do
     && ok "(ds-tree) prompt $n names the ticket worktree for both rows, and no design directory" || bad "(ds-tree) prompt $n: $(grep 'frame cell' "$FAKE_GH/prompt-$n.txt")"
 done
 grep -qE 'changes a file that a frame cell names.*\[blocker\]' "$FAKE_GH/prompt-2.txt" && ok "(ds-tree) the review prompt carries the rule on a changed frame file" || bad "(ds-tree) the review prompt has no rule on a changed frame file"
+BASE_LACKS="The base of the diff does not hold"
+! grep -qF "$BASE_LACKS" "$FAKE_GH/prompt-2.txt" && ok "(ds-tree) the rule has no exception for frames that the base holds" || bad "(ds-tree) the review prompt excepts a frame that the base holds"
 
 # (ds-uncommitted) a cell that is neither a saved file nor a path on the base stops before the claim, with no new intake
 FIXTURE_FILES="$HTML" design_fixture ds-uncommitted "$(tree_frames "$HTML" "$PNG")"; run_case "$d"; expect env-design-unsaved "(ds-uncommitted) a frame that the base does not hold"
@@ -76,6 +78,7 @@ if [ -d "$d/wt/42" ]; then
   git -C "$d/wt/42" add "$HTML"; git -C "$d/wt/42" commit -qm "add the frame"; git -C "$d/wt/42" push -q origin second-shift/42 2>/dev/null
 fi
 run_case "$d" --resume; expect approved "(ds-unlisted) the frame committed on the branch alone, then --resume"
+grep -qF "$BASE_LACKS '$HTML' of row RS-1." "$FAKE_GH/prompt-2.txt" && ok "(ds-unlisted) the review prompt lets the pull request add that frame" || bad "(ds-unlisted) the review prompt: $(grep 'a frame cell names' "$FAKE_GH/prompt-2.txt")"
 
 # (ds-dir) a directory is no frame file
 FIXTURE_FILES="$HTML" design_fixture ds-dir "$(tree_frames "$HTML" design)"; run_case "$d"; expect env-design-unsaved "(ds-dir) a cell that names a committed directory"

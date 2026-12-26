@@ -1818,7 +1818,8 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
     echo "$FRAMES_CELL_RULE With no such file, or more than one, or a frame you cannot open (no access, a deleted node, or no Figma server), you cannot approve: post 'verdict: needs-work' with line 3 'reason: frames-unlocatable'."
   elif design_armed; then
     echo "$(design_frame_rule) If you cannot open the frame of a row, you cannot approve: post 'verdict: needs-work' with line 3 'reason: frames-unlocatable'."
-    [ -z "$(design_cells committed)" ] || echo "When the pull request changes a file that a frame cell names, and neither the ticket nor a row of the record asks for that change, the change is a [blocker]."
+    local added; added="$(design_uncommitted "$WT" "$(git -C "$WT" merge-base "origin/$BASE_NAME" HEAD 2>/dev/null)" | paste -sd ',' - | sed "s/,'/, '/g")"
+    [ -z "$(design_cells committed)" ] || echo "When the pull request changes a file that a frame cell names, and neither the ticket nor a row of the record asks for that change, the change is a [blocker].${added:+ The base of the diff does not hold $added. The scheduler asks the operator to commit such a file on the branch, so the commit that adds it is not a [blocker]. A later commit that edits or deletes it falls under the rule.}"
   fi
   [ -z "$SERVER_LINES" ] || { echo "The scheduler started these servers for the render. They run until the run ends:"; printf '%s' "$SERVER_LINES"; }
   if browser_armed; then
