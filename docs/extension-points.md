@@ -342,3 +342,6 @@ useful (see [`model-tiering.md`](../plugins/review-toolkit/model-tiering.md), "F
 [`model-tiering.md`](../plugins/review-toolkit/model-tiering.md), so unnamed tiers keep their
 defaults and a config that sets none dispatches exactly as before. This is the seam a
 consumer whose subscription lacks a model class uses instead of forking the plugin.
+
+Neither key reaches an agent that a session starts with `Task`. At intake these are `spec-reviewer`,
+`codebase-explorer` and `implementability-probe`: they run on the model in their agent file.

@@ -411,7 +411,9 @@ Exactly this shape (the contract /second-shift:doctor reads):
       "plugins": { "<name>": "latest", ... },
       "generatedBy": "second-shift:onboard@<this plugin's version>" }
 `design-toolkit` appears only when accepted. When the human said no to the change of the ref in
-Step 2, leave the present lockfile as it is.
+Step 2, leave the present lockfile as it is, with one exception: add an accepted `design-toolkit`
+that it lacks, at the version that `plugins/design-toolkit/.claude-plugin/plugin.json` has at the
+pinned ref.
 
 Also merge the session-start line into `.claude/settings.json` (same merge mechanics + .proposed
 fallback as Step 6). It prints one line on a machine that has no second-shift plugin:

@@ -17,15 +17,13 @@ This skill defines the shared review protocol that ALL code reviewer agents foll
 
 Read this first — it governs HOW you record everything below.
 
-You run without a schema. You are almost always dispatched through a **Workflow fan-out** (`code-review.mjs` for review-lead; `intake-review.mjs` for intake), and its dispatch prompt names the wire format: write your review, then end with the `REVIEW_RESULT` sentinel line and one fenced JSON block, with nothing after it. The orchestrator parses only the last such block.
+You run without a schema. You are almost always dispatched through a **Workflow fan-out** (`code-review.mjs`), and its dispatch prompt names the wire format: write your review, then end with the `REVIEW_RESULT` sentinel line and one fenced JSON block, with nothing after it. The orchestrator parses only the last such block.
 
 For a `code-review.mjs` dispatch, map your review into the block:
 
 - Each finding → one `findings[]` entry: `severity` (via the mapping under "Severity Levels"), the `Issue` / `Evidence` / `Recommendation` content folded into `description`, and `file` / `line` populated.
 - Sub-threshold findings → the block's top-level `suppressed[]` array (one string each).
 - Grounding citations → the finding's `file` / `line` + `description` (see "Grounding Verdicts" below).
-
-For an `intake-review.mjs` dispatch, fill the fields that its dispatch prompt names instead, and leave out findings below the confidence threshold.
 
 When the dispatch prompt names no `REVIEW_RESULT` block (a direct, human-readable review), the prose **"Standard Output Format"** further down is your whole output.
 
@@ -45,7 +43,7 @@ For the failure classes observed in past reviews:
 
 **Proportionate grounding (triage first).** Skim the diff before you start opening files. If it is docs/config/reformatting — or otherwise has nothing in your domain — that judgment is itself sufficient grounding for a clean verdict: emit your verdict immediately, without opening every file. Open artifacts to ground the findings you actually raise and the parts of a diff that genuinely touch your domain — **not** to prove a negative across an entire large low-signal diff. Exhaustively opening every file to assert the absence of findings is what exhausts your turn budget before you emit, and **a reviewer that never emits a verdict is worse than a fast, honest "nothing here in my domain"** — the former surfaces downstream as a missing review, the latter is a complete one.
 
-**Recording the grounding.** In the `REVIEW_RESULT` block (your normal mode — see "Output Mode") you **record** the grounding in each finding: the `file` / `line` of the artifact you cited and the reasoning woven into the finding's `description` (the intake shapes have a dedicated `rationale` / `evidence` field for exactly this).
+**Recording the grounding.** In the `REVIEW_RESULT` block (your normal mode — see "Output Mode") you **record** the grounding in each finding: the `file` / `line` of the artifact you cited and the reasoning woven into the finding's `description`.
 
 **If the canonical artifact cannot be opened** (file doesn't exist, content ambiguous, fixture missing), the output is a **question**, not a verdict. Downgrade from PASS/FAIL to an explicit `"unable to verify — pointer needed: ..."` line. Optimistic defaults are how false-positive PASS verdicts ship.
 
@@ -94,8 +92,7 @@ Append a `## Suppressed` section at the end of your output with a one-line bulle
 - file:line — Confidence: N — brief description
 ```
 
-This gives the review-lead visibility into what was filtered without cluttering main findings. In a `code-review.mjs` dispatch, also put these in the `REVIEW_RESULT` block's `suppressed[]` array (one string each — see "Output Mode"). An `intake-review.mjs` dispatch writes no `## Suppressed` section.
-
+This gives the review-lead visibility into what was filtered without cluttering main findings. In a `code-review.mjs` dispatch, also put these in the `REVIEW_RESULT` block's `suppressed[]` array (one string each — see "Output Mode").
 ## Standard Output Format
 
 Every finding MUST use this structure:
@@ -121,7 +118,7 @@ The repo's own review rules are its `.claude/second-shift/` review files and an 
 
 ### Severity vocabulary mapping (`REVIEW_RESULT` block)
 
-This mapping is for a `code-review.mjs` dispatch, whose `REVIEW_RESULT` block's `severity` takes `blocker`, `major`, `minor` or `nit` — not the prose vocabulary above. An `intake-review.mjs` dispatch uses the severity values its dispatch prompt names instead. Map a `code-review.mjs` finding to the block as:
+This mapping is for a `code-review.mjs` dispatch, whose `REVIEW_RESULT` block's `severity` takes `blocker`, `major`, `minor` or `nit` — not the prose vocabulary above. Map a finding to the block as:
 
 | Prose severity | Block `severity`                              |
 | -------------- | --------------------------------------------- |

@@ -80,8 +80,9 @@ answers", "Lint it") runs this gate again over that row, and then lints again.
 
 ## Write the receipt
 
-The shape and every empty form are `interviewing-baseline`'s ("The intake receipt"); write the
-highest version the lint knows (`ledger-lint.sh --receipt-version`).
+The shape, the grammar of each section and every empty form are `interviewing-baseline`'s ("The
+Decision Ledger" and "The intake receipt"), and the notes under the template hold only what it does
+not say; write the highest version the lint knows (`ledger-lint.sh --receipt-version`).
 
 ```
 # Decision record — #<issue> <title>
@@ -145,90 +146,32 @@ Write the whole record in plain technical English:
 - Use articles (a, the). Do not use noun clusters longer than three words.
 - Technical names stay as they are: paths, flags, commands, and ids such as D-3 and OR-1.
 
-Write each `Intake steps` key once, in the order above, at the start of its line. Write what the
-step did, or why it did not run. Never write an empty outcome
-or a bare dash. Example: "Requirements: the ticket body as written. spec-reviewer: implementable.
-The interview resolved 2 gaps."
-
-- **Decision Ledger** — five columns (`Kind` included). Write the Decision cell as a short
-  question or noun phrase. Write the Resolution cell as the answer. Put the chosen value first and the
-  reason after it. Write one decision per row. Never split one
-  decision into several rows to make the cells shorter. Each extra row is one more row for the
-  review to score. Keep a cell to 40 words when no condition is lost. A cell can be longer only to
-  keep a condition, because only the rows bind the build. Put each condition in its own sentence.
-  End every `codebase-derived` cell with its evidence. Use one of three forms:
-  ``run: `<command>` → <decisive output>``, `cited (convention|adr): <path:line>` or
-  `cited (kb): <kb-page>`. Run a command when one can be run. Use `cited (kb)` for a fact from the
-  answer of the knowledge source. Escape a `|` in the evidence as `\|`. The evidence does not
-  count toward the 40 words, and neither do the `Inputs:`, `Outputs:` and `Errors:` sentences of a
-  contract row. A row that records your own choice is not `codebase-derived`. Ask
-  the operator.
-  Under the table, write the `Options weighed:` list in the form `interviewing-baseline` gives
-  ("The Decision Ledger", "Options weighed"). This list does not bind the build.
-- **Open Regions** — every `open` row cites a declared `OR-n` with its disposition token. Under the
-  table, write one short block per `reversible-default-and-flag` region: `OR-n default:` then the
-  default, who chose it, and what reversing it costs. Use a list when there is more than one
-  default.
-- **Surface Inventory** — every surface `decided (D-n)`, `contract (D-n)` or
-  `out-of-scope — <reason>`. Mark `contract` on each interface that code outside the change calls
-  or parses: an HTTP endpoint, an SDK or library method, an event or message, a CLI or script
-  interface, or output a machine reads. Its cited row states `Inputs:` (each input, required or
-  optional), `Outputs:` and `Errors:` (each status, error or exit code)
-  (`interviewing-baseline`, "The Surface Inventory"). A route that calls an external system or takes
-  a claim or lease is a `contract` too, and its `Errors:` states the retry answers
-  (`interviewing-baseline`, "Retry answers"). Write the Surface cell in at most 10 words.
-  Write an `out-of-scope` reason in one sentence.
+- **Decision Ledger** — write the Decision cell as a short question or noun phrase. Write one
+  decision per row: each extra row is one more row for the review to score. End every
+  `codebase-derived` cell with its evidence.
+- **Open Regions** — write the `OR-n default:` blocks as a list when there is more than one default.
+- **Surface Inventory** — write the Surface cell in at most 10 words. Write an `out-of-scope` reason
+  in one sentence.
 - **Checks** — start from the repo's verification recipe (its CLAUDE.md, the config's `commands.*`)
   and list only what the configured lanes would miss — the selftest the ticket touches, a script its
   ACs name — one command per line; or the empty form.
 - **Design frames** — on a `design.provider` repo, walk the handoff with the operator: one row per
   screen and state the ticket renders, with the frame, and agree each row's `must-show` now (the
   element that proves the right state rendered — the empty-state copy on an empty row, not the page
-  title every state shares). That element is something the ticket builds, never one that only the
-  frame has. Under `figma` or no provider, write each row's `frame` cell as that
-  screen's own figma.com node URL ("Copy link to selection"), never a section link. A ticket that
-  renders nothing disarms with `Design: none — <reason>`. Under `claude-design`, write a
-  `frame` cell as the path of a file in the repo, from the repo root, with no backticks. When the file
-  is not on the base branch yet, tell the operator that it must be there before the launch. When the
+  title every state shares). Under `claude-design`, when a frame's file is not on the base branch
+  yet, tell the operator that it must be there before the launch. When the
   ticket carries a Claude Design link and no file is named as a frame yet, as on a restart over
   existing slices, ask the question of `SKILL.md`, "Design handoffs", first. Under `figma`, or with no
   provider, write no row for a Claude Design screen.
-- **Fan-out** — the `Lenses:` line, the tally, the tagged pool and the snapshot indented four
-  spaces (`interviewing-baseline`, "Fan-out"), or exactly one skipped or failed line. The skip form
-  is the operator's: `Fan-out: skipped — by the operator, during the run: <reason>`. Each row that
-  came from a finding carries `From: F-n`, and the tally counts what the rows show: the lint checks
-  both. **On a slice:** list only the items
+- **Fan-out** — write each claim cell in one sentence, with its pointer. Write each disposition cell
+  in max 15 words. **On a slice:** list only the items
   Explore sorted to this slice, add a `Run:` line naming the shared run
   (`Run: shared with the #<parent> split — slices #a, #b, #c`), and embed the shared snapshot. When
   the ticket came back to Split from the Interview, the `Run:` line also names the pre-split run
-  this one superseded (`; supersedes the pre-split run on #<parent>`). Write each claim cell in one
-  sentence, with its pointer. Write each disposition cell in max 15 words.
-- **Knowledge source** — Requirements' outcome (`requirements.md`, "The knowledge source"), in
-  exactly one form: `Provider: <plugin>:<agent>` and under it the provider's whole answer, verbatim,
-  every line indented four spaces; `Knowledge source: none declared`; or `Knowledge source: failed
-  — <the first line of the error, or what is malformed>`. **On a slice:** the whole answer the
-  parent's dispatch got, the same in every slice receipt.
-- **Test intent** — transcribe the ticket's AC ids onto one `ACs: AC-1 AC-2 …` line, exactly as
-  labeled (holes stay holes; a `PM-n` item is never one), or `ACs: none — <reason>` when the ticket
-  has no AC block. Under it, one line per id: draft `AC-n: <the observable behavior its test must
-  prove>` from the AC's own text. Each `AC-n` line keeps the meaning of the ticket's criterion with
-  that id, unless the operator chose a departure that a `D-n` row records. The line states a
-  behavior and does not ask for a new test: the build may extend a present test, and one test can
-  prove several criteria. That a message appears, when it appears and the value in it are behavior.
-  The rest of its text is wording. An AC no test can prove (docs, config), or one that is only the
-  wording of a message, is an exemption, and **every exemption is the operator's**: put it to them as a
-  question, record the answer as an `intent` row, and only then write
-  `AC-n: exempt — <reason> (D-n)`, citing that row. The row is `user-answered`, or `user-delegated`
-  when the operator says "your call". An answer in a ticket comment is `ticket-sourced`. Never
-  exempt one silently. Two more forms are the operator's the same way, each asked, recorded and
-  cited as its own `intent` row:
-  `AC-n: holds — <the existing behavior its test keeps> (D-n)` for an AC about behavior that already
-  exists ("X still works": its test passes without the change, so the scheduler keeps it off the
-  fails-without-the-change check), and `AC-n: unchecked — <tier and
-  reason> (D-n)` for one whose test sits on a tier the scheduler cannot run (a black-box API suite
-  that needs the running app). Both must still be tagged on a test task. The lint refuses a line in
-  one of these three forms that cites no declared `intent` row, or that gives only the citation.
-  The build's test-first plan is held to these ids (`interviewing-baseline`, "Test intent").
+  this one superseded (`; supersedes the pre-split run on #<parent>`).
+- **Test intent** — draft each `AC-n` line from the AC's own text. **Every `exempt`, `holds` and
+  `unchecked` line is the operator's**: put it to them as a question, record the answer as its own
+  `intent` row, and only then write the line, citing that row. Never write one silently.
   **A Java criterion.** Do this only when a runner of the config has the format `junit-xml`. Java
   test code compiles as one unit. A test that names a class that does not exist yet stops the whole
   test compile. Every tagged Java test of that runner then gets a verdict for its file and not for
@@ -248,17 +191,8 @@ The interview resolved 2 gaps."
   `unchecked` line; a test in a place that a runner matches; a new runner that the operator adds to
   the config before the launch. Record the answer as an `intent` row. For the second option, the row
   names the path. Under the second and the third option, the `AC-n` line keeps stating the behavior.
-  An unattended intake leaves this question under a `pause-and-ask` region, as below.
-  **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
-  operator to answer. The operator has delegated one exemption to it: a criterion that is only docs,
-  instruction text or the wording of a message. Record a `user-delegated` row, cite it on the
-  `exempt` line, and list the exemption in the report. For any other criterion write no
-  `exempt`, `holds` or `unchecked` line. When one would need such a line, write the behavior on its
-  `AC-n` line, add a `deferred` row under a `pause-and-ask` region that holds the question, and name the question in the report. **The
-  operator must settle that question in this receipt before the launch.** The scheduler reads the
-  form of each line from the record's first commit, so an answer written on the branch later cannot
-  make the line `exempt`, `holds` or `unchecked`. To settle it, make the row `user-answered` with
-  Kind `intent`, remove the region, write the `AC-n` line that the answer gives, and lint again.
+  **An unattended intake** follows `interviewing-baseline`, "Test intent", and leaves this question
+  too under a `pause-and-ask` region.
 
 ## Probe the record
 
@@ -393,5 +327,5 @@ Then hand off: name the receipt's path, its lint result, each ticket text you am
 criterion with an `exempt`, `holds` or `unchecked` line and the row it cites, each question an
 unattended intake left under a `pause-and-ask` region, and the command that launches the run. When
 such a question is about an `exempt`, `holds` or `unchecked` line, or is one that a delegation does
-not cover, say that the operator must settle it in the receipt before they launch, and how ("Test
-intent" and "A receipt that waits for an answer" above).
+not cover, say that the operator must settle it in the receipt before they launch, and how ("A
+receipt that waits for an answer" above, and `interviewing-baseline`, "Test intent").
