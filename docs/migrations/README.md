@@ -45,7 +45,7 @@ release's `CHANGELOG.md` entry.
 - **v18.0.0** — review-toolkit no longer ships the `review-lead-synth` agent, and review-lead
   no longer has synthesis-only mode. A caller that handed review-lead pre-dispatched findings
   invokes review-lead normally instead and lets it dispatch the reviewers.
-- **v21.0.0** — three parts were removed:
+- **v21.0.0** — four parts were removed:
   - The `review-toolkit:doc-updater` agent. Nothing replaces it. Only this agent read
     `.claude/second-shift/doc-routing.md`: delete the file or keep it, `/second-shift:doctor` accepts it.
   - The agents `design-toolkit:design-faithful` and `design-toolkit:design-faithful-spec`. Load the
@@ -57,3 +57,11 @@ release's `CHANGELOG.md` entry.
     borrowed. `/second-shift:doctor` and `config-lint` do not report a missing key. A
     `.claude/tools/second-shift-doctor.sh` that you copied from an older release still says that the
     prefix is derived from the remote, until you copy it again.
+  - The saved screens of a Claude Design. Under `design.provider: "claude-design"`, a `frame` cell now
+    always names a file committed in the repo. The `Design source:` line and the saved-file lines of an
+    older receipt or record are ignored. A cell that names a saved screen stops the run with
+    `env-design-unsaved`, unless the repo has a file at that path. When no run has started, commit the
+    files and name them in the cells. When the record is already on the ticket's branch, its cells
+    cannot change: commit each file on that branch at the path that the cell names, then `--resume`, or
+    start over. "Export a design into the repo" of `/design-toolkit:design-faithful-spec` gets the files
+    from the design. You can delete an old `.claude/pipeline-state/<issue>-design/` directory.

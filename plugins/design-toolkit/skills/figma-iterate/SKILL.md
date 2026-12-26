@@ -118,6 +118,9 @@ the sequence:
 | Figma `gap 24px` | Your note "tighten to 16" | block gap | follow your note |
 | Figma label "Submit" | Code renders "Save" | button copy | follow Figma |
 | Figma `#3b82f6` | No palette token | off-scale color | map to `primary.500` (nearest) |
+| Figma: promo banner | Code: export button | elements that only one side has | leave the banner out, keep the button |
+
+A frame is rarely current, so all elements that only one side has share **one** row, never a row each.
 
 Everything figma-faithful would surface as an **Open Question** (unresolved component, TBD copy,
 off-scale value that became a named constant, stale-looking Figma vs code) lands here as a row —

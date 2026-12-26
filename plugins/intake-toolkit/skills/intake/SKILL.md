@@ -90,7 +90,7 @@ The parent gets no receipt: it becomes the epic its slices point at.
 ## Stops and restarts
 
 - **A stop before the receipt writes no receipt and no seed file.** No `*-ledger.md`, no draft
-  ledger, no saved body, no `{issue}-design/` directory. The only file a stopped session may leave is the internal
+  ledger, no saved body. The only file a stopped session may leave is the internal
   `.claude/pipeline-state/{issue}-snapshot.md` (Explore) and the Product-Essence Brief
   (`{issue}-brief.md`, Split); the scheduler reads neither.
 - **The next session restarts from the ticket**, with `/intake-toolkit:intake <issue>`. The
@@ -117,31 +117,30 @@ what you found, including "none": an unstated absence reads like an unchecked on
 
 **Named frames, on a `claude-design` repo.** When the ticket or the operator names files committed in
 the repo as the frames (HTML screens or pictures), those files are the design. Ask no question about
-which design or which screens are meant, also when a Claude Design link is present. Check no link and
-save no screen. The Receipt writes one row per named frame (`receipt.md`, "Design frames") and still
-agrees each row's `must-show`. The files travel with the input through every stage, as any handoff
-does. The link checks below are for a ticket that names no such file.
+which design or which screens are meant, also when a Claude Design link is present. The Receipt
+writes one row per named frame (`receipt.md`, "Design frames") and still agrees each row's
+`must-show`. The files travel with the input through every stage, as any handoff does.
 
-**A Claude Design link** is a `claude.ai/artifact/<id>` or `claude.ai/code/artifact/<id>` link whose
-artifact is a design. Check each such link: `list_files` of the claude.ai artifact tools, found by
-that name whatever its prefix, shows `project/canvas.json`, and that file has a `boards` map.
+**A Claude Design link with no named frames, on a `claude-design` repo.** A Claude Design link is a
+`claude.ai/artifact/<id>`, `claude.ai/code/artifact/<id>` or `claude.ai/design/...` link. The build and
+the review never read claude.ai, so ask the operator one question with three answers:
 
-- No canvas in the list → an ordinary link. Ask nothing about it.
-- The link cannot be checked (no artifact tools, or they do not serve the artifact) → on a repo whose
-  `design.provider` is `claude-design`, ask the operator whether it is the ticket's design. On any
-  other repo it is an ordinary link; say that you could not check it.
-- The operator names a link as the design, and it cannot be read or has no canvas → `requirements.md`,
-  "A Claude Design that cannot be read".
-- An old `claude.ai/design/...` link cannot be read. Say so, and ask for the design's artifact link.
+- **Export the design into the repo now** → load `design-faithful-spec` (Skill tool) and follow only
+  its "Export a design into the repo". The files that it lists are the named frames.
+- **Name files in the repo** → those files are the named frames.
+- **Not the design of this ticket** → an ordinary link. When the ticket then has no frame, the record
+  says `Design: none — <reason>`.
+
+When the export yields no frame for a screen, or design-toolkit is not installed, say so and ask the
+question again with the other two answers. On any other repo the link is context: ask nothing.
 
 What a handoff does:
 
-- **The handoff is the input** → Requirements runs design-toolkit's spec skill for the link
-  (`requirements.md`): `design-faithful-spec` on a Claude Design link unless the config's
-  `design.provider` is `figma`, `figma-faithful-spec` on a `figma.com` link when it is `figma`.
+- **The handoff is the input** → Requirements runs design-toolkit's spec skill for it
+  (`requirements.md`): `design-faithful-spec` on the named frames of a `claude-design` repo,
+  `figma-faithful-spec` on a `figma.com` link when the config's `design.provider` is `figma`.
 - **A handoff exists for a surface the input touches** → it travels with the input through every
-  stage. On a `claude-design` repo with no named frames, Requirements also saves the screens of a
-  Claude Design link (`requirements.md`, "The screens of a Claude Design beside a ticket"). Facts read from it enter the ledger as `codebase-derived` rows whose evidence is
+  stage. Facts read from it enter the ledger as `codebase-derived` rows whose evidence is
   ``run: `<command>` → <output>``, the command being the read of the handoff. A question the board
   already answers is a protocol violation (`interviewing-baseline` rule 1).
 

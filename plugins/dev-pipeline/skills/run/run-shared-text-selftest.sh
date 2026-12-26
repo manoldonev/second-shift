@@ -14,7 +14,7 @@ mkdir -p "$(dirname "$PLUG")" && cp -R "$SCRIPT_DIR/../.." "$PLUG"
 PLUG="$(cd "$PLUG" && pwd)"   # as run.sh spells it: a TMPDIR that ends in a slash puts a double one in $T
 RUN="$PLUG/skills/run/run.sh"
 REVIEW="$PLUG/skills/review/SKILL.md"; BUILD="$PLUG/skills/build/SKILL.md"
-REVIEW_BLOCKS="review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach deleted-path-hits review-later-round verdict-grammar review-risk kb-contributions verdict-style"
+REVIEW_BLOCKS="review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach deleted-path-hits frame-scope review-later-round verdict-grammar review-risk kb-contributions verdict-style"
 skill_of() { if [ "$1" = build-reply ]; then printf '%s' "$BUILD"; else printf '%s' "$REVIEW"; fi; }
 edit() { sed -E "$2" "$1" > "$T/edit.tmp" && cat "$T/edit.tmp" > "$1"; }   # edit <file> <sed script>
 begin_re() { printf '^ *<!-- (SHARED|LOCKSTEP)-BEGIN %s -->$' "$1"; }

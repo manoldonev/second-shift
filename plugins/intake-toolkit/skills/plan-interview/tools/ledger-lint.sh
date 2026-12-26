@@ -86,14 +86,8 @@
 #   `| RS-n | route | state | frame | must-show |` row with every cell filled, or
 #   `Design: none — <reason>`. RS rows are shape-checked whenever present: the route
 #   smoke reads them on any repo. No escaped pipe (`\|`): the scheduler splits on it.
-#   `Design section lines`, from v8: under `claude-design` a saved-file line is
-#   `` - `project/<path>` sha256 <64 hex digits> ``, one per file. A bullet is held to that form when it
-#   has both `project/` and `sha256`, a run of more than 40 hex digits, a code span and then `sha256`, or
-#   a `project/` path with at most one word after it. Any other bullet passes as prose, and the shape of
-#   a frame cell is not checked: the scheduler checks at launch that each frame can be opened. Under
-#   `figma` a `Design source:` line and a bullet with `project/` and `sha256` are refused.
-#   With no provider neither rule applies, nor on the committed record of a pushed head, which the
-#   scheduler marks by setting LEDGER_LINT_REPO_ROOT.
+#   Any other line of the section passes as prose, and the shape of a frame cell is not checked: the
+#   scheduler checks at launch that each frame can be opened.
 #
 # RECEIPT VERSIONS. A receipt names its version once, on a `Receipt: v<N>` line before
 # its first `##` heading; a receipt with no such line is v1. A section is mandated only on a
@@ -194,7 +188,6 @@ RECEIPT_SECTIONS="$(grep -v 'LOCKSTEP-' <<'TABLE'
 | Options weighed | v6 |
 | Exemption rows | v7 |
 | Delegation limits | v8 |
-| Design section lines | v8 |
 # LOCKSTEP-END receipt-versions
 TABLE
 )"
@@ -516,56 +509,6 @@ check_fanout_tally() { # check_fanout_tally <the Tally: line>
   else
     violate "Fan-out Tally has no 'questions added <n>': $tally"
   fi
-}
-
-# The saved screens of a Claude Design artifact, read from DESIGN_SEC.
-SOURCE_LINE='^[[:space:]]*([-*+][[:space:]]*)?[Dd]esign [Ss]ource:'
-# shellcheck disable=SC2016  # markdown backticks
-DESIGN_BULLET='^[[:space:]]*[-*+]([[:space:]]|`)'
-saved_file_bullet() { [[ "$1" =~ $DESIGN_BULLET && "$1" == *project/* && "$1" == *sha256* ]]; }
-# shellcheck disable=SC2016  # markdown backticks
-SAVED_FILE_FORM='- `project/<path>` sha256 <64 hex digits>'
-# shellcheck disable=SC2016  # markdown backticks
-SAVED_FILE='^- `([^`]+)` sha256 ([0-9a-f]+)[[:space:]]*$'
-# A saved-file line with one part wrong or missing, told from prose. 41 digits, because a prose bullet
-# can name a commit id, which has 40.
-HASH_RUN='[0-9A-Fa-f]{41,}'
-# shellcheck disable=SC2016  # markdown backticks
-PATH_THEN_SHA='^[[:space:]]*[-*+][[:space:]]*`[^`]+`[[:space:]]*[Ss][Hh][Aa]-?256'
-# shellcheck disable=SC2016  # markdown backticks
-PROJECT_PATH_ALONE='^[[:space:]]*[-*+][[:space:]]*(`project/[^`]+`|project/[^`[:space:]]+)([[:space:]]+[^[:space:]]+)?[[:space:]]*$'
-meant_as_saved_file() { # meant_as_saved_file <line>
-  saved_file_bullet "$1" && return 0
-  [[ "$1" =~ $DESIGN_BULLET ]] || return 1
-  [[ "$1" =~ $HASH_RUN || "$1" =~ $PATH_THEN_SHA || "$1" =~ $PROJECT_PATH_ALONE ]]
-}
-check_saved_design() {
-  local line path saved=$'\n'
-  while IFS= read -r line; do
-    line="${line%$'\r'}"
-    meant_as_saved_file "$line" || continue
-    if [[ ! "$line" =~ $SAVED_FILE ]] || (( ${#BASH_REMATCH[2]} != 64 )); then
-      violate "saved-file line is malformed — under design.provider 'claude-design' the line of a saved file is '$SAVED_FILE_FORM': $line"
-      continue
-    fi
-    path="${BASH_REMATCH[1]}"
-    if [[ "$path" != project/?* || "$path" == *..* ]]; then
-      violate "saved-file path '$path' leaves 'project/' — it starts with 'project/' and holds no '..'; a committed file needs no such line: $line"
-    elif [[ "$saved" == *$'\n'"$path"$'\n'* ]]; then
-      violate "'$path' has more than one saved-file line — one line per saved file"
-    else
-      saved="$saved$path"$'\n'
-    fi
-  done <<< "$DESIGN_SEC"
-}
-check_no_saved_design() {
-  local line
-  while IFS= read -r line; do
-    line="${line%$'\r'}"
-    if [[ "$line" =~ $SOURCE_LINE ]] || saved_file_bullet "$line"; then
-      violate "design section line is for design.provider 'claude-design': $line — this repo's provider is 'figma', so a Claude Design link gives no frames rows and no saved files"
-    fi
-  done <<< "$DESIGN_SEC"
 }
 
 # ---- Check 1: section header -------------------------------------------------
@@ -1031,13 +974,6 @@ if (( RECEIPT == 1 )); then
     [[ -n "$(trim "${cells[4]}")" ]] || violate "$rs_id row has an empty frame cell"
     [[ -n "$(trim "${cells[5]}")" ]] || violate "$rs_id row has an empty must-show cell — the record's only per-row assertion; name a data-test id or a copy string taken from the frame"
   done < <(grep -E '^\|[[:space:]]*RS-[0-9]+[[:space:]]*\|' <<< "$DESIGN_SEC" || true)
-  # Not on a committed record: no unattended build can save a screen again to repair a line.
-  if [[ -z "${LEDGER_LINT_REPO_ROOT:-}" ]] && mandated 'Design section lines'; then
-    case "$PROVIDER" in
-      claude-design) (( FRAME_ROW_COUNT == 0 )) || check_saved_design ;;
-      figma) check_no_saved_design ;;
-    esac
-  fi
   if [[ -n "$PROVIDER" ]] && (( FRAME_ROW_COUNT == 0 && DISARMED == 0 )); then
     violate "config sets design.provider '$PROVIDER', so the receipt needs a Design frames section carrying at least one '| RS-n | route | state | frame | must-show |' row, or the disarm 'Design: none — <reason>'"
   fi

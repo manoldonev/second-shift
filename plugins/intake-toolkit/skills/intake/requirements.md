@@ -163,60 +163,28 @@ a silence is not a yes.
 
 ## A design handoff
 
-The handoff is the input. Its link picks the design-toolkit spec skill to run on it (Skill tool):
+The handoff is the input. The config's `design.provider` (`.claude/second-shift.config.json`) picks the
+design-toolkit spec skill to run on it (Skill tool):
 
-| Link | Spec skill | The requirements |
+| Handoff | Spec skill | The requirements |
 | --- | --- | --- |
-| Claude Design, unless `design.provider` is `"figma"` in `.claude/second-shift.config.json` | `design-faithful-spec` | its completeness inventory and state contract |
-| `figma.com`, with `design.provider: "figma"` in `.claude/second-shift.config.json` | `figma-faithful-spec` | its Element Inventory, Copy Index and state coverage |
+| Named frames, with `design.provider: "claude-design"` | `design-faithful-spec` | its completeness inventory and state contract |
+| A `figma.com` link, with `design.provider: "figma"` | `figma-faithful-spec` | its Element Inventory, Copy Index and state coverage |
 
-A `figma.com` link on a repo whose `design.provider` is not `figma` runs no spec skill:
-`figma-faithful-spec` needs that provider. A Claude Design link on a repo whose `design.provider` is
-`figma` runs none either, and it produces no `## Design frames` row: the build would open the row
-with the Figma tools. Say so, and take the rough-input route with the link
-beside the input. Do the same for either link when design-toolkit is not installed: the Skill tool
-finds no such skill.
+A Claude Design link on a `claude-design` repo gives the named frames through the one question of
+`SKILL.md`, "Design handoffs". In every other case no spec skill runs, and the link gives no
+`## Design frames` row. Say so, and take the rough-input route with the link beside the input. Do the
+same when design-toolkit is not installed: the Skill tool finds no such skill.
 
-`design-faithful-spec` first saves the picked screens into the session scratchpad, then writes one
-spec for all of them. Keep its result in memory for the Receipt: the link, the version, the picked
-screens, and each saved path with its sha256. On a repo with no `design.provider`, keep only the
-spec. Write no frames row, no source line and no saved copy, and tell the operator that
-`design.provider: "claude-design"` turns the saved copy on.
+The screens that the operator picks are the request, so every element of them is asked for. Ask no
+question about an element that looks old or belongs to later work. When you show the ticket text,
+tell the operator to strike what is old before they approve it.
 
 Either skill's Open Questions become `deferred` rows (each mapped to an `OR-n` at the Receipt), and
 the facts it reads off the handoff enter as `codebase-derived` rows whose evidence is the read of
 the handoff. An ambiguity `figma-faithful-spec` resolves with the operator is a `user-answered`
 row. The spec's body then goes through **Filing** above when no ticket exists yet, and the sequence
 continues to Split — the handoff does not leave the sequence.
-
-### The screens of a Claude Design beside a ticket
-
-Skip this section when the ticket or the operator names committed files as the frames (`SKILL.md`,
-"Design handoffs", "Named frames").
-
-On a repo whose `design.provider` is `claude-design`, a ticket can carry a Claude Design link and not
-be the handoff itself. Once the ticket body exists, and before the knowledge source, load
-`design-faithful-spec` (Skill tool) and follow only its "Read and save the screens". Write no FE
-spec: the ticket already states the requirements. Its question about the screens also takes files
-committed in the repo as the answer. Then save no screen for them, and keep their paths for the
-Receipt. Keep the result in memory for the Receipt, as
-above. For each upload that it names as not saved, record a `deferred` row with the upload's place
-on the screen, under a `reversible-default-and-flag` region.
-
-On any other repo, do not run this procedure: the link only travels beside the input.
-
-### A Claude Design that cannot be read
-
-`design-faithful-spec`, "When the design cannot be read", lists the reasons. Name the reason, and ask
-the operator for a design that this session can read. For a colleague's design, the operator makes a
-copy that they own. A missing design-toolkit on a `claude-design` repo is a reason too: nothing can
-save the screens. On a `claude-design` repo, the operator can also name files committed in the repo as
-the frames.
-
-When the operator chooses to continue without the design, a `claude-design` repo's record says
-`Design: none — the design could not be read: <reason>`, and the choice is a `user-answered` row. A
-handoff that was the input then takes the rough-input route. Never write a frames row for a screen
-of the design that was not saved.
 
 ## The parent ticket, under jira
 
@@ -311,7 +279,7 @@ The receipt's `Requirements:` line names the route and what it did, in short sen
 `the ticket body as written. spec-reviewer: implementable. The interview resolved 2 gaps.`,
 `interviewed (feature). Filed as #N on the operator's yes. spec-reviewer: clean.`,
 `design-faithful-spec on <handoff>.`, `figma-faithful-spec on <handoff>.`,
-`the ticket body as written. Saved 2 screens of <Claude Design link>.`
+`the ticket body as written. Exported 2 screens of <Claude Design link> to docs/design.`
 
 Under jira, add one sentence on the parent: `Read the parent <KEY> and its 3 other children.`, or
 `The issue has no parent.`, or `The parent read failed: <first line of the error>.`

@@ -316,7 +316,9 @@ On a repo whose config sets `design.provider`, the receipt carries a `## Design 
 (`## Design` is read the same way): one row per screen and state the ticket renders, taken from
 the design handoff. The scheduler's route smoke renders each row's route in its state and
 asserts the `must-show` value is on the screen — it is the record's **only** per-row assertion, so
-it is chosen here, at intake: a data-test id or a copy string taken from the frame.
+it is chosen here, at intake: a data-test id or a copy string of something that the ticket builds. A
+frame is rarely current. An element that only the frame has gets no question, no row and no Open
+Question, and it is never a `must-show` value.
 
 ```
 | RS | route | state | frame | must-show |
@@ -335,38 +337,21 @@ reason — a disarm is a decision, and an undocumented one is indistinguishable 
 Design: none — <reason>
 ```
 
-Under `claude-design`, the build and the review read files, never claude.ai. A `frame` cell is one of
-two kinds, and one record can hold both:
-
-- **A committed file**: its path from the repo root, with no backticks. It can be an HTML screen, a
-  picture or another file. git pins it, so it needs no other line.
-- **A saved screen**: a screen of a Claude Design that intake saved. Its cell is the path of a
-  saved-file line in the same section. This kind is an option, never a requirement.
+Under `claude-design`, the build and the review read files, never claude.ai. A `frame` cell is the path
+of a file committed in the repo, from the repo root, with no backticks. It can be an HTML screen, a
+picture or another file:
 
 ```
-Design source: https://claude.ai/artifact/<id> version <version>
-
 | RS | route | state | frame | must-show |
 | --- | --- | --- | --- | --- |
-| RS-1 | /imports | empty | project/ImportsEmpty.dc.html | Nothing imported yet |
+| RS-1 | /imports | empty | docs/design/imports-empty.html | Nothing imported yet |
 | RS-2 | /imports | loaded | docs/design/imports-loaded.png | data-test=import-row |
-
-- `project/ImportsEmpty.dc.html` sha256 <64 hex digits>
-- `project/canvas.json` sha256 <64 hex digits>
 ```
 
-A section with only committed files has the rows alone. A saved screen adds one saved-file line for
-each file. The path of that line starts with `project/` and holds no `..`. The files are in
-`.claude/pipeline-state/<issue>-design/` of the main checkout, on the machine that ran intake. The
-source line is optional. With it, the manual review can read the saved files on another machine.
-
-From receipt v8 the lint refuses a malformed saved-file line and a second line for one file. A line
-with a wrong or missing `project/`, `sha256` or hash is malformed too, and a prose bullet passes. Under
-`figma`, it refuses a source line and a saved-file line. It never checks that a frame is there,
-because a frame can arrive with a pull request that merges before the launch. The scheduler checks
-that before it claims the ticket: a cell that is neither a saved-file line's path nor a file
-committed on the base branch ends the run (`env-design-unsaved`). A run whose branch already carries
-the record looks in that branch instead.
+The lint never checks that a frame is there, because a frame can arrive with a pull request that
+merges before the launch. The scheduler checks that before it claims the ticket: a cell that names no
+file committed on the base branch ends the run (`env-design-unsaved`). A run whose branch already
+carries the record looks in that branch instead.
 
 With neither rows nor a disarm on a provider repo, the scheduler refuses the run (`env-design-undeclared`). The
 lint reads the same config the scheduler does (`SECOND_SHIFT_CONFIG`, else
@@ -564,7 +549,6 @@ version instead of failing every receipt written before it:
 | Options weighed | v6 |
 | Exemption rows | v7 |
 | Delegation limits | v8 |
-| Design section lines | v8 |
 <!-- LOCKSTEP-END receipt-versions -->
 
 A lint rule that refuses what an earlier lint accepted takes a new receipt version too, as a row of
@@ -579,7 +563,6 @@ refuses (`env-receipt-lint-unavailable`) when that lint knows fewer versions tha
 It lints the record at every pushed head before a review too, and a violation goes back to the build.
 `Delegation limits` does not hold the record at a pushed head: a build session has nobody to ask, so
 it records its own choices and departures as `user-delegated`, and the review reads them.
-`Design section lines` does not hold it there either: a build cannot save a screen again.
 Write the highest version, so every section it mandates is there.
 
 A receipt also uses each section title once: every reader takes the first copy of a title, so a
