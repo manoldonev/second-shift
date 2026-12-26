@@ -10,7 +10,9 @@ that actually is, so you can decide BEFORE the prompt. Installing `dev-pipeline`
 This repo is the second-shift marketplace itself: it takes every plugin from `main` to try each change before it is released, while other repos follow `stable` or pin a release.
 
 The exact plugin→version set is owned by `.claude/second-shift.lock.json` (single source; this
-repo enables `dev-pipeline`, `review-toolkit`, `intake-toolkit`, `second-shift`) — `/second-shift:doctor` verifies the install against it.
+repo enables `dev-pipeline`, `review-toolkit`, `intake-toolkit`, `second-shift`) — `/second-shift:doctor` checks that each one is installed.
+
+Install each plugin that you miss with `claude plugin install <plugin>@second-shift`, then restart Claude Code.
 
 ## What each plugin installs and when its code runs
 
@@ -32,9 +34,8 @@ repo enables `dev-pipeline`, `review-toolkit`, `intake-toolkit`, `second-shift`)
 
 ### second-shift
 - Skills: `onboard`, `doctor`, `local-dev-refresh`. Zero session hooks, zero agents — near-zero session cost.
-- Optional committed CI workflow: a workflow under `.github/workflows/` that runs
-  `second-shift-unclaim.sh` (onboard emits `second-shift-unclaim.yml` with its script under
-  `.claude/tools/` only when you accept it). It runs in **GitHub Actions, not in a Claude
+- Optional committed CI workflow: `.github/workflows/second-shift-unclaim.yml` (onboard emits it
+  only when you accept it). It runs in **GitHub Actions, not in a Claude
   session** (no session cost), and it **writes**: when
   an issue closes, the workflow removes the pipeline's two run-state labels (`tracker.labels.claimed` and
   `tracker.labels.queue`, resolved from your committed config) from that one issue. Never

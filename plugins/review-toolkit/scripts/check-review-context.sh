@@ -9,9 +9,6 @@
 #                        − config reviewers.remove
 #                        + config reviewers.add
 #
-# check-extensions.sh (second-shift doctor) owns the shallower existence contract
-# (the review-context/*.md manifest glob); this script owns basename↔registry.
-#
 # Failure classes (distinct message, non-zero exit):
 #   UNKNOWN-REVIEWER-FILE — basename matches no effective-registry reviewer
 #   NOT-MARKDOWN          — a non-.md file under review-context/

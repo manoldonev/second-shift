@@ -1,0 +1,11 @@
+{
+  "lockfileVersion": 1,
+  "marketplace": { "name": "second-shift", "repo": "manoldonev/second-shift", "ref": "stable" },
+  "plugins": {
+    "dev-pipeline": "2.0.1",
+    "review-toolkit": "2.0.2",
+    "intake-toolkit": "2.0.0",
+    "second-shift": "1.0.0"
+  },
+  "generatedBy": "second-shift:onboard@1.0.0"
+}

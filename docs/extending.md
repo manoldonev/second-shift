@@ -58,7 +58,7 @@ A value the plugin would otherwise hardcode lives in config, and every such key 
 
 Pure parameterization — no ordering, no logic. A published key that nothing actually reads is caught by `scripts/check-dispatchers-and-readers.sh` (surface rot is a lint failure, not a silent no-op).
 
-The mirror-image rot — a key nothing *sets*, so the shipped default silently matches nothing in your repo — is reported by [`config-grill.sh`](../plugins/second-shift/skills/onboard/tools/config-grill.sh), which `/second-shift:onboard` runs on its draft before the accept-or-edit screen and `/second-shift:doctor` runs on the committed config. `config-lint` cannot see any of it: absence is legal for every optional key, so a structural validator never looks at the tree. The grill does look and names what you get for setting the key; its findings are advisory. Field reference: [`config-schema.md`](config-schema.md).
+[`config-grill.sh`](../plugins/second-shift/skills/onboard/tools/config-grill.sh) looks at the tree for two gaps that `config-lint` cannot see, because absence is legal for every optional key: tests with no `testRunners` entry, and a Maven or Gradle build that no check runs. `/second-shift:onboard` runs it on its draft before the accept-or-edit screen, and `/second-shift:doctor` runs it on the committed config. Its findings are advisory. Field reference: [`config-schema.md`](config-schema.md).
 
 ### 3.2 `extraLanes` — add a verify command
 
@@ -123,7 +123,7 @@ The shipped agents are domain-blind by design; you feed them domain knowledge th
 .claude/second-shift/qa-context.md           # targets, channels and test data for /review-toolkit:shakedown
 ```
 
-The lane's review session reads `review-context.md` itself. It dispatches no reviewer agent except a design-fidelity reviewer on a record with design frames, so a file a reviewer agent loads, such as `review-context/<r>.md` or `security-rules.md`, is read when the ad hoc `/review-toolkit:review-lead` or another caller dispatches that agent. Each consuming agent's prompt names its own file and loads it *if present*, treating the contents as additive — they can tighten review, never weaken the generic protocol. What files exist and who reads them is the table in [`extension-points.md`](extension-points.md); this is the "add evidence" half of the axiom in its purest form. Every file you drop here must match the shipped **extension manifest** or your own `.known-extensions` allowlist (§4.3), or `check-extensions.sh` fails closed on it. Doctor runs that lint on every run, so a typo'd `security-rules.md.md` fails `/second-shift:doctor`; the script lives in the second-shift plugin's `skills/doctor/tools/`. A reader looks for the exact *section names inside* `review-context.md`, `review-context/<r>.md`, `intake-context.md` and `qa-context.md`. Doctor warns about an unknown heading in `qa-context.md` only — see [extension-points.md → Authoring the review-context surface](extension-points.md#authoring-the-review-context-surface).
+The lane's review session reads `review-context.md` itself. It dispatches no reviewer agent except a design-fidelity reviewer on a record with design frames, so a file a reviewer agent loads, such as `review-context/<r>.md` or `security-rules.md`, is read when the ad hoc `/review-toolkit:review-lead` or another caller dispatches that agent. Each consuming agent's prompt names its own file and loads it *if present*, treating the contents as additive — they can tighten review, never weaken the generic protocol. What files exist and who reads them is the table in [`extension-points.md`](extension-points.md); this is the "add evidence" half of the axiom in its purest form. Nothing checks the file names, so a typo'd `security-rules.md.md` is never read. A reader looks for the exact *section names inside* `review-context.md`, `review-context/<r>.md`, `intake-context.md` and `qa-context.md`. Doctor warns about an unknown heading in `qa-context.md` only — see [extension-points.md → Authoring the review-context surface](extension-points.md#authoring-the-review-context-surface).
 
 One class of extension prose is subtractive **in effect** despite the additive surface: maturity-calibration claims ("no auth system exists yet") that reviewers honor as severity downgrades. A stale claim is a standing waiver no diff ever re-reviews — the pocket test failing with nobody having changed anything. Those claims must be declared as **verified calibration claims** (the fenced `second-shift-claims` block — grammar in [`extension-points.md`](extension-points.md)): a mandatory `reverify-by` expiry past which reviewers treat the claim as absent. The mechanism itself honors the axiom — an expired claim stops waiving anything; nothing makes a claim grant more.
 
@@ -145,7 +145,7 @@ When the extension files or reviewers above would be copied across many of your 
 
 A **companion pack** is your own private plugin — same distribution mechanics as second-shift, different visibility — that carries the org-wide half of your extension surface: shared domain reviewers and shared knowledge files. It's the concrete form of the "org/platform overlay" (layer 2) named in [`context-model.md`](context-model.md): author org knowledge once, version it, pin it, instead of vendoring it into every repo.
 
-A consumer repo enables the companion pack alongside second-shift, copies the pack's reviewers into `.claude/agents/` and registers them **bare** in `reviewers.add` (§4.2), and declares its knowledge files in `.known-extensions` (§4.3). The pack itself never edits a consumer's config; wiring is always the consumer's auditable choice.
+A consumer repo enables the companion pack alongside second-shift, copies the pack's reviewers into `.claude/agents/`, and registers them **bare** in `reviewers.add` (§4.2). The pack itself never edits a consumer's config; wiring is always the consumer's auditable choice.
 
 ### 4.1 The two-pin model
 
@@ -164,18 +164,6 @@ Inside the plugin system, everything a companion pack exposes is addressed `<pac
 - **Workflows** a pack ships use the same `"<pack>:<relpath>"` form in references. The Workflow tool resolves neither a bare filename nor a plugin-cache path, so a caller resolves the pack's install path and stages the script into its session scratchpad before dispatching it (as `review-lead`'s pre-flight does); never hard-code a filesystem path into another plugin. No *config* key points at one.
 
 Bare against qualified is what tells a repo-local reviewer from a plugin-shipped one ([`namespaces.md`](namespaces.md) rule 2). Doctor warns about a copied file whose name equals a shipped agent's name, so give pack reviewers names the shipped plugins do not use.
-
-### 4.3 Vendoring the pack's knowledge files: `.known-extensions`
-
-Extension *files* a companion pack expects under `.claude/second-shift/` (say an `api-testing/*.md` set the pack's reviewers read) won't match the plugin-shipped extension manifest, so `check-extensions.sh` would fail closed on them. The consumer declares them, additive-only and auditable, in a repo-maintained allowlist:
-
-```
-# .claude/second-shift/.known-extensions   (one glob per line)
-api-testing/*.md
-platform/*.md
-```
-
-`check-extensions.sh` (run by `/second-shift:doctor`) unions these globs onto the shipped manifest. A stray or typo'd file still fails that lint, while letting your org's companion/repo-local files live legitimately alongside the shipped set. The allowlist widens what's *recognized*; it never widens what any file is *allowed to do* — extension files remain additive-only no matter where they came from.
 
 ---
 
@@ -219,13 +207,6 @@ entries and merge in the `extraLanes` entry and the `reviewers` block.
 - **Review the tests** (`reviewers.add`) — live in the ad hoc review-lead, which reads it when it
   selects the panel. The written tests get a domain code review there; the lane's one-session
   review does not dispatch it. The name is bare: the reviewer is the copy in `.claude/agents/`.
-
-Plus the pack's harness reference, declared so the manifest lint recognizes it (§4.3):
-
-```
-# .claude/second-shift/.known-extensions
-api-testing/*.md
-```
 
 **How it maps — one seam per gating stage:**
 

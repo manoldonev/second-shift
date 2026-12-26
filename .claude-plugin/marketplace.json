@@ -37,7 +37,7 @@
     {
       "name": "second-shift",
       "source": "./plugins/second-shift",
-      "description": "Onboarding + health for this marketplace: provenance-first /second-shift:onboard (writes consumer config, settings pin, lockfile), /second-shift:doctor (install-state verification), /second-shift:local-dev-refresh (machine-level plugin refresh). Install at user scope; it bootstraps everything else."
+      "description": "Onboarding + health for this marketplace: provenance-first /second-shift:onboard (writes consumer config, marketplace settings, lockfile), /second-shift:doctor (install-state verification), /second-shift:local-dev-refresh (machine-level plugin refresh). Install at user scope; it bootstraps everything else."
     }
   ]
 }

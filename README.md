@@ -24,7 +24,7 @@ A teammate already did steps 2 and 3. If the repo's CONTRIBUTING file has a "sec
 - Read `.claude/SECOND-SHIFT.md` before you trust the folder. It says what installs and which hooks run, at the ref the repo follows.
 - Run `claude` there and trust the folder: the repo's settings register the marketplace. Then install the plugins in `.claude/second-shift.lock.json` at user scope: `claude plugin install <plugin>@second-shift`. Never `--scope project`, which writes into the shared settings. Installing `dev-pipeline` also installs `review-toolkit` and `intake-toolkit`, so those two need no command of their own.
 - Run `claude plugin list` once more. A plugin in the lockfile can still be missing, for example when the repo is pinned to an older release. Install it with its own command, unless a settings file turns it off.
-- Restart Claude Code, run `/second-shift:doctor` until it shows no FAIL, and pick up at [step 5](#5-pick-a-first-ticket). The tracker, commands and branch prefix come from the repo; `gh`, the tracker connection and Figma (step 1) are yours to set up. To branch under your own prefix instead of the team's, put `{ "tracker": { "branchPrefix": "you/" } }` in `.claude/second-shift.config.local.json`, which stays out of git; the session-start check reminds you until the file exists.
+- Restart Claude Code, run `/second-shift:doctor` until it shows no FAIL, and pick up at [step 5](#5-pick-a-first-ticket). The tracker, commands and branch prefix come from the repo; `gh`, the tracker connection and Figma (step 1) are yours to set up. To branch under your own prefix instead of the team's, put `{ "tracker": { "branchPrefix": "you/" } }` in `.claude/second-shift.config.local.json`, which stays out of git.
 
 To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignores it), never the shared settings. Keep `review-toolkit` and `intake-toolkit` on wherever `dev-pipeline` is on, because it needs both. This README follows the newest release; the [CHANGELOG](CHANGELOG.md) lists what changed since your repo's `ref`.
 
@@ -56,11 +56,10 @@ In Claude Code, turn on auto-update for it: `/plugin` → Marketplaces → secon
 /second-shift:onboard
 ```
 
-It detects your tracker and commands, asks its questions in one batch (the team's branch prefix and your own, creating the GitHub labels, design support if the repo has a UI, and a few optional extras), and shows you the whole config on one screen to accept or edit. Say yes to the labels, say yes to design support only if this repo renders a UI, and take the default on everything else. Then it writes:
+It detects your tracker and commands, asks its questions in one batch (the team's branch prefix and your own, creating the GitHub labels, design support if the repo has a UI, and a few optional extras), runs each check it drafted once, and shows you the whole config on one screen to accept or edit. Say yes to the labels, say yes to design support only if this repo renders a UI, and take the default on everything else. Then it writes:
 
 - `.claude/second-shift.config.json`: your tracker and commands
-- `.claude/settings.json` and `.claude/second-shift.lock.json`: the marketplace, following `stable` with auto-update, and the plugin list
-- `.claude/tools/second-shift-doctor.sh`: a session-start check that tells teammates when a plugin is missing
+- `.claude/settings.json` and `.claude/second-shift.lock.json`: the marketplace, following `stable` with auto-update, the plugin list, and a session-start line for teammates who have no second-shift plugin yet
 - `.claude/SECOND-SHIFT.md`: a plain note on what gets installed, for whoever clones the repo next
 
 It ends by printing one `claude plugin install <plugin>@second-shift` line (user scope) per plugin you still need, except for a plugin that another line brings in: `dev-pipeline` also installs `review-toolkit` and `intake-toolkit`. Run them in your shell (or prefix each with `!` at the Claude prompt), then **restart Claude Code**: plugins load at session start.
@@ -144,7 +143,7 @@ An approve leaves the PR a draft; you mark it ready for review. What you give up
 | You see | What it means | Fix |
 | --- | --- | --- |
 | `Unknown skill` | Plugins were installed mid-session | Restart Claude Code |
-| `you're missing your accelerators` at session start | A pinned plugin is not installed | Install each plugin it names at user scope (`claude plugin install <plugin>@second-shift`), or `/second-shift:doctor`. When it names `dev-pipeline`, install that first: it also installs `review-toolkit` and `intake-toolkit` |
+| `no second-shift plugin is installed here` at session start | This machine has none of the repo's plugins | Install the plugins in `.claude/second-shift.lock.json` at user scope (`claude plugin install <plugin>@second-shift`). Start with `dev-pipeline`: it also installs `review-toolkit` and `intake-toolkit` |
 | `terminal: env-no-record` | No intake record for the ticket | `/intake-toolkit:intake 42` |
 | `terminal: not-queued` | No `ready-for-dev` label (GitHub) | `gh issue edit 42 --add-label ready-for-dev` |
 | `terminal: not-queued`, naming a blocker label such as `epic` | Someone marked the ticket not ready | Ask whoever added the label; don't just remove it |

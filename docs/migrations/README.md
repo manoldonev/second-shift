@@ -45,13 +45,13 @@ release's `CHANGELOG.md` entry.
 - **v18.0.0** — review-toolkit no longer ships the `review-lead-synth` agent, and review-lead
   no longer has synthesis-only mode. A caller that handed review-lead pre-dispatched findings
   invokes review-lead normally instead and lets it dispatch the reviewers.
-- **v21.0.0** — four parts were removed:
+- **v21.0.0** — these parts were removed:
   - The model settings for `spec-reviewer` and `codebase-explorer`. `reviewers.modelOverrides` and
     `reviewers.tierMap` do not reach the agents that intake starts with `Task`: these two and
     `implementability-probe` run on the model in their agent file. A repo whose subscription lacks
     that model cannot retarget them.
   - The `review-toolkit:doc-updater` agent. Nothing replaces it. Only this agent read
-    `.claude/second-shift/doc-routing.md`: delete the file or keep it, `/second-shift:doctor` accepts it.
+    `.claude/second-shift/doc-routing.md`: delete the file or keep it.
   - The agents `design-toolkit:design-faithful` and `design-toolkit:design-faithful-spec`. Load the
     skill of the same name instead. It runs on the model and effort of the session that loads it.
   - The guessed branch prefix. A run used to borrow the prefix of most remote branches when no
@@ -60,7 +60,7 @@ release's `CHANGELOG.md` entry.
     `.claude/second-shift.config.local.json`. To keep your branch names, use the prefix that the runs
     borrowed. `/second-shift:doctor` and `config-lint` do not report a missing key. A
     `.claude/tools/second-shift-doctor.sh` that you copied from an older release still says that the
-    prefix is derived from the remote, until you copy it again.
+    prefix is derived from the remote, until a new `/second-shift:onboard` replaces its hook.
   - The hooks that ran at a commit. A failing type-check no longer denies a `git commit` in a session:
     add your own git hook if you want the type-check there. A `reviewers.add` entry without an agent
     file shows as a FAIL in `/second-shift:doctor`. Nothing reads `.claude/second-shift/.known-sections`
@@ -77,3 +77,7 @@ release's `CHANGELOG.md` entry.
     cannot change: commit each file on that branch at the path that the cell names, then `--resume`, or
     start over. "Export a design into the repo" of `/design-toolkit:design-faithful-spec` gets the files
     from the design. You can delete an old `.claude/pipeline-state/<issue>-design/` directory.
+  - The two scripts that onboarding copied into a repo, and the check of extension file names. There is
+    nothing to do: the copies keep working. After you run `/second-shift:onboard` again, you can delete
+    `.claude/tools/second-shift-doctor.sh`, `.claude/tools/second-shift-unclaim.sh` (when you took the
+    new unclaim workflow) and `.claude/second-shift/.known-extensions`.

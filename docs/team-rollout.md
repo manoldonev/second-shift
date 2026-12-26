@@ -25,8 +25,8 @@ marketplace. The settings list no plugins, so there are no install prompts. Two 
   never `--scope project`, which writes into the shared settings. Installing `dev-pipeline` also
   installs `review-toolkit` and `intake-toolkit`. Then run `claude plugin list` once more: a plugin
   that is still missing, for example from an older release, gets its own install command, unless a
-  settings file turns it off. The session-start check prints the command for anything missing;
-  `/second-shift:doctor` prints the full diagnosis. Restart the session after installing.
+  settings file turns it off. With no second-shift plugin installed, each session start prints a line
+  that says so; `/second-shift:doctor` prints the full diagnosis. Restart the session after installing.
 
 When the repo's CONTRIBUTING file has a "second-shift toolkit" section with a message to paste, paste
 it into Claude Code instead of installing by hand: the session shows the install commands and runs
@@ -50,10 +50,9 @@ same way. To turn `review-toolkit` off, turn the other two off as well.
 
 A repo that follows `stable` with auto-update, the onboard default, needs no upgrade PR: each
 engineer's plugins update in the background within minutes of a release, and `/reload-plugins`
-applies them to a running session. In such a repo `/second-shift:doctor` says whether auto-update is
-on for second-shift on this machine and which file or environment variable decides it, and warns
+applies them to a running session. In such a repo `/second-shift:doctor` warns
 about each installed plugin that is older than the newest release, with the commands that update it.
-Neither changes its exit code.
+That does not change its exit code.
 
 The rest of this section is for a pinned repo. Plugins install at user scope, so a pin holds per machine, not per repo: one machine has one copy of each plugin, and two repos pinned to different releases cannot both match it.
 
@@ -71,8 +70,6 @@ before merging: a breaking change can need a repo-side step no tool does for you
 A repo whose lockfile tracks `main` (plugin versions `latest`) gets no upgrade PR: each engineer
 runs `/second-shift:local-dev-refresh` when they want the current tip.
 
-- **Laggards:** `/second-shift:doctor` prints the exact commands for anyone behind the pin. The
-  team is done when doctor is clean for everyone.
 - **Pinned repos:** auto-update does nothing on a release tag, which never moves. To take
   releases without upgrade PRs, switch the repo to `"ref": "stable"` with `"autoUpdate": true`
   (re-run `/second-shift:onboard`).
@@ -87,8 +84,9 @@ runs `/second-shift:local-dev-refresh` when they want the current tip.
 
 ## Rollback
 
-Revert the upgrade PR. Engineers who already upgraded show as ahead of the lockfile in doctor,
-with the downgrade command printed.
+Revert the upgrade PR. Then each engineer who already upgraded points this machine's registration at the
+old release with `claude plugin marketplace add manoldonev/second-shift@<old ref>`, and runs
+`claude plugin update <plugin>@second-shift` per plugin. Doctor does not compare installs with a pin.
 
 ## Removing it
 
@@ -115,7 +113,7 @@ It adds one server-side signal you can require: every verdict is posted as the
 for needs-work, linking the verdict comment. A commit pushed after the review has no status. To
 require it, add `second-shift/review` to the default branch's required status checks (branch
 protection or a ruleset); it appears in the picker once a run has posted it. Onboard never writes
-protection rules, and `/second-shift:doctor` reports whether the default branch requires it.
+protection rules.
 The run posts it with your own `gh` login, and anyone with write access to the repo can post it
 too, so treat it as a signal, not proof.
 

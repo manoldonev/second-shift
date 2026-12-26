@@ -283,8 +283,6 @@ in the run's state directory first.
   a different name from `second-shift evidence` on purpose, so a stale requirement is never
   quietly satisfied: to require the review at merge, add `second-shift/review` to the required
   checks (see [`team-rollout.md`](../team-rollout.md#what-is-a-gate-here)).
-  `/second-shift:doctor` flags any of these that are still installed, and any `LANE_VERDICT_SUFFIX`
-  reference under `.github/` or `.claude/`.
 - **`/dev-pipeline:build` no longer drives the milestone gates.** `/dev-pipeline:run <ticket>`
   spawns the build sessions itself. `/dev-pipeline:build <ticket>` builds in your own session: it
   claims, cuts the worktree, commits the record and hands you the build prompt
@@ -323,9 +321,8 @@ in the run's state directory first.
   2. Leave `audit-toolkit` out of `.claude/second-shift.lock.json`. A line there asks every teammate
      to install it.
   3. When your repo took its session-start check, `.claude/tools/second-shift-doctor.sh`, from
-     v20.0.0, copy it again: that copy calls the plugin retired. Run `/second-shift:onboard`, or copy
-     `templates/consumer/second-shift-doctor.sh` from the installed `second-shift` plugin over it, and
-     commit the file.
+     v20.0.0, replace it: that copy calls the plugin retired. Run `/second-shift:onboard` again, which
+     writes one inline command in its place. Then delete the script and commit both changes.
   4. Delete the logs of the old hook: `rm -r .claude/audit`.
 - **Committed records from earlier runs stay.** Verdict records, render receipts and progress
   files under `docs/plans/` are history; nothing reads or rewrites them.

@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/tools/second-shift-doctor.sh\"",
+            "command": "[ -d \"${CLAUDE_CODE_PLUGIN_CACHE_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins}/cache/second-shift\" ] || echo 'second-shift: no second-shift plugin is installed here, see .claude/SECOND-SHIFT.md'",
             "timeout": 10
           }
         ]

@@ -120,8 +120,7 @@ mid-cycle**: between releases, main's content moves but `plugin.json` versions d
 `claude plugin update` is keyed on the version string, so it reports "already at the latest
 version". The staleness window is however long the release PR stays open. The escape is
 uninstall + reinstall (which re-reads content, not the version key) — see
-`/second-shift:local-dev-refresh`. Tag-pinned consumers (the lockfile + `/second-shift:doctor`
-path) are unaffected: they read the same version fields, just written at a different time.
+`/second-shift:local-dev-refresh`. Tag-pinned consumers are unaffected: they read the same version fields, just written at a different time.
 
 ## One-time setup
 
@@ -138,6 +137,6 @@ repo secrets for an App with `contents: write` + `pull_requests: write`:
 ## Rollback
 
 Consumers revert their upgrade PR. This works because catalog entries at the reverted tag
-still resolve and the install cache is keyed by version string; doctor flags version-AHEAD
-engineers symmetrically and prints the downgrade reinstall. An in-flight release PR can
+still resolve and the install cache is keyed by version string. The commands for a machine that already
+upgraded are in [team-rollout.md → Rollback](team-rollout.md#rollback). An in-flight release PR can
 simply be closed — it holds no state outside git.

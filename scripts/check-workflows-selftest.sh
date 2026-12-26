@@ -236,6 +236,37 @@ report '[]' abandoned "$(nightly_jobs)" && grep -q '^issue create' "$STEP_DIR/ca
   && ! in_body "No shard failed"
 check "nightly report: an answer without a shard reads as shards that could not be read" "$?" "$(cat "$STEP_DIR/body")"
 
+# The template's unclaim step, run as GitHub runs it: `bash -e`, from the checkout. gh exits 1 when a command
+# fails: https://cli.github.com/manual/gh_help_exit-codes
+UNCLAIM_DIR="$(mktemp -d)" || exit 1
+trap 'rm -rf "$SCOPE_DIR" "$STEP_DIR" "$UNCLAIM_DIR"' EXIT
+mkdir -p "$UNCLAIM_DIR/repo/.claude"
+workflow_json "$PARSER" "$TEMPLATE_DIR/second-shift-unclaim.yml" | jq -r '.jobs.unclaim.steps[] | select(has("run")) | .run' > "$UNCLAIM_DIR/step.sh"
+cat > "$UNCLAIM_DIR/gh" <<'EOF'
+#!/usr/bin/env bash
+printf '%s|' "$@" >> "$UNCLAIM_CALLS"
+echo >> "$UNCLAIM_CALLS"
+[[ "$5" != "$UNCLAIM_FAILS" ]]
+EOF
+chmod +x "$UNCLAIM_DIR/gh"
+expect_unclaim() { # expect_unclaim <label> <label whose removal fails> <exit code> <claimed name> <queue name>
+  local rc want held=1
+  : > "$UNCLAIM_DIR/calls"
+  (cd "$UNCLAIM_DIR/repo" && PATH="$UNCLAIM_DIR:$PATH" UNCLAIM_CALLS="$UNCLAIM_DIR/calls" UNCLAIM_FAILS="$2" ISSUE_NUMBER=7 \
+    bash -e "$UNCLAIM_DIR/step.sh") > "$UNCLAIM_DIR/log" 2>&1
+  rc=$?
+  want="$(printf 'issue|edit|7|--remove-label|%s|\n' "$4" "$5")"
+  [[ "$rc" -eq "$3" && "$(cat "$UNCLAIM_DIR/calls")" == "$want" ]] && held=0
+  check "unclaim: $1" "$held" "rc=$rc, calls: $(tr '\n' ' ' < "$UNCLAIM_DIR/calls")"
+}
+expect_unclaim "the default names with no config" "" 0 in-progress ready-for-dev
+echo '{"tracker":{"type":"github"}}' > "$UNCLAIM_DIR/repo/.claude/second-shift.config.json"
+expect_unclaim "the default names with a config that sets none" "" 0 in-progress ready-for-dev
+echo '{"tracker":{"labels":{"claimed":"being built","queue":"queued"}}}' > "$UNCLAIM_DIR/repo/.claude/second-shift.config.json"
+expect_unclaim "the names from the config" "" 0 "being built" queued
+expect_unclaim "a failed first removal still runs the second, and the step is red" "being built" 1 "being built" queued
+expect_unclaim "a failed second removal makes the step red" queued 1 "being built" queued
+
 if [[ "$PASS" -eq 0 && "$FAIL" -eq 0 ]]; then
   echo "check-workflows-selftest: no workflow files found. PASS."
   exit 0

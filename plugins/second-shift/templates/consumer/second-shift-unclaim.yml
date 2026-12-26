@@ -6,11 +6,9 @@
 #
 # This workflow WRITES: it removes the two run-state labels from one issue. That is the entire scope of the issues:write grant below.
 #
-# The committed check script resolves the label names from this repo's committed
-# .claude/second-shift.config.json at run time, so nothing here is substituted at install
-# and there is no rendered copy to drift. A tracker that is not github makes the script a
-# stated no-op; tracker.writes does not, since the scheduler swaps the claim labels on github
-# whatever it says.
+# The step reads the label names from this repo's committed .claude/second-shift.config.json
+# at run time, so nothing here is substituted at install and there is no rendered copy to
+# drift. A label that the repo does not have makes the step red.
 #
 # This file and the marketplace repo's own .github/workflows/unclaim-on-close.yml are a
 # copy pair. The three blocks below that must not drift apart carry LOCKSTEP markers, which
@@ -49,5 +47,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          config=.claude/second-shift.config.json
+          claimed="$(jq -r '.tracker.labels.claimed // "in-progress"' "$config" || echo in-progress)"
+          queue="$(jq -r '.tracker.labels.queue // "ready-for-dev"' "$config" || echo ready-for-dev)"
+          failed=0
+          gh issue edit "$ISSUE_NUMBER" --remove-label "$claimed" || failed=1
+          gh issue edit "$ISSUE_NUMBER" --remove-label "$queue" || failed=1
+          exit "$failed"
         # LOCKSTEP-END unclaim-workflow-env
-        run: bash .claude/tools/second-shift-unclaim.sh "$ISSUE_NUMBER"

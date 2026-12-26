@@ -27,7 +27,7 @@
 - Anyone can comment on a public issue, so a claim marker is trusted only from the account the scheduler writes with, which is the operator's.
 - The lane never releases the claimed label; the unclaim workflow does, on close.
 - Release artifacts are derived at release time, every `plugins/**` change carries a `Changelog:` trailer, and a change that a user or a run would notice lands with a test (for `run.sh`, a `run*-selftest.sh` case that fails without it): `CLAUDE.md`. Wording and small helper changes need no test; do not ask for one.
-- Plugin content is never vendored into consumer repos; the presence check is the only exception.
+- Plugin content is never vendored into consumer repos.
 
 
 ## Intentional complexity

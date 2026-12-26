@@ -221,8 +221,6 @@ These groups have both copies inside one plugin and stay copies:
 - `receipt-versions`, between `interviewing-baseline` and `ledger-lint.sh`. Code that reads the
   table out of the skill is about as long as the table, and the lint that runs before each claim
   would depend on the layout of a document.
-- `exact-package-manager-pin`, between `detect.sh` and `config-grill.sh`. It is one line of shell. A
-  shared file adds more lines than it saves, and a new way to fail.
 
 ### Two things to know before you edit
 
@@ -297,23 +295,15 @@ does not owe this list a new entry.
   serving neither reader. Reviewer-guarded: both are short, and a new tier lands with its own
   suite in the same PR.
 - **The claimed label's release rationale** — why the label is released by a workflow on close
-  rather than by a session — stated in `.github/workflows/unclaim-on-close.yml`, both shipped
-  `templates/consumer/second-shift-unclaim.{sh,yml}` headers, `onboard/SKILL.md`,
+  rather than by a session — stated in `.github/workflows/unclaim-on-close.yml`, the shipped
+  `templates/consumer/second-shift-unclaim.yml` header, `onboard/SKILL.md`,
   `schema/second-shift.config.schema.json`'s `claimed` description and `docs/onboarding.md`.
   These are arguments addressed to different readers — a maintainer's workflow rationale,
-  consumer-shipped script headers, a line spoken during onboarding, a schema description surfacing
+  a consumer-shipped workflow header, a line spoken during onboarding, a schema description surfacing
   in editor tooling — and one shared sentence would flatten prose that is deliberately distinct.
   Nor is it the derive-it shape: what the sites state is a design rationale, not a set the code
   enumerates. The workflow blocks that must not drift between host and template ARE locksteped
   (`unclaim-workflow-*`); the prose is reviewer-guarded.
-- **`config-grill.sh`'s restated RUNTIME-resolved defaults** ↔ the readers that resolve them.
-  Quoting the SCHEMA default would be a lie the consumer cannot act on: nothing injects schema
-  defaults into a config, so the value in force is the reader's fallback. A literal restated at
-  several scattered sites cannot be expressed as one canonical against the rest, and they sit
-  inside prose sentences and a jq expression where no marker block fits. Guarded by
-  `config-grill-selftest.sh`, which asserts each default fires a zero-match finding on a fixture
-  tree containing no matching path, so the literal is exercised rather than merely present.
-  Revisit if the fallbacks are hoisted into one shared resolver.
 - **intake-receipt vocabulary** (Kind enum, open-region and surface disposition enums, the explicit
   empty forms, and a `codebase-derived` row's two evidence forms — ``run: `<command>` → <output>``
   and `cited (<reason>): <path:line>` — with the closed `cited` reason enum `convention | adr`). `interviewing-baseline/SKILL.md` states it in prose and tables; `ledger-lint.sh`
