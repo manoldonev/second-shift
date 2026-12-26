@@ -165,6 +165,10 @@ Check if the plan accounts for ripple effects:
 
 If the plan changes system behavior (new processing pipeline, changed algorithm, new service boundary), check the repo's decisions directory (wherever its `CLAUDE.md` declares) for existing ADRs. Flag if one should be created.
 
+### Absent Practice (all types)
+
+Check two things about the area that the plan touches. Which standard practice of the area is absent here? What does the plan configure by hand that no file records? Report each answer as one **Warning**, never a Blocker, when it would change this plan and neither the plan nor the repo holds a decision on it. Name the practice and what its absence costs, and leave the choice to the human. A recorded "not now" is a decision. One secret, flag, access grant or sign-off gives no finding.
+
 ### Step Ordering Risks (all types)
 
 Flag if the plan's steps could create broken intermediate states:
