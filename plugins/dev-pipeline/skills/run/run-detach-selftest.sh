@@ -71,13 +71,16 @@ leak="$(grep -hE '^(HERDR_|RUN_)' "$FAKE_GH"/env-*.txt)"
 [ "$(cat "$FAKE_GH/calls")" = 5 ] && [ -z "$leak" ] && ok "(wa1) no session got a HERDR_*, RUN_WATCH* or RUN_DETACHED_LOG variable or a limit of the run, an unnamed HERDR_ZZ_UNNAMED included" || bad "(wa1) leaked: $(tr '\n' ' ' <<<"$leak")"
 names="$(for n in 1 2 3 4 5; do arg_after "$FAKE_GH/args-$n.txt" -n; done | tr '\n' ' ')"
 [ "$names" = "42-build-1-1 42-review-1-1 42-build-2-2 42-review-2-2 42-review-2-2-retry1 " ] && ok "(wa1) each session is named <issue>-<role>-<attempt id>, the id sanitized" || bad "(wa1) names: $names"
-sids="$(for n in 1 2 3 4 5; do arg_after "$FAKE_GH/args-$n.txt" --session-id; done)"; asid="$(arg_after "$T/rc2/gh/args-1.txt" --session-id)"
-[ "$(grep -cxE "$UUID_RE" <<<"$sids")" -eq 5 ] && [ "$(sort -u <<<"$sids" | grep -c .)" -eq 5 ] && grep -qxE "$UUID_RE" <<<"$asid" && ! grep -qxF "$asid" <<<"$sids" \
-  && ok "(wa1) each session gets a fresh lowercase v4 --session-id, never reused within or across launches" || bad "(wa1) session ids: $(tr '\n' ' ' <<<"$sids") / (rc2): $asid"
+sids="$(for n in 1 2 3 4 5; do arg_after "$FAKE_GH/args-$n.txt" --session-id; done)"
+[ "$(grep -cxE "$UUID_RE" <<<"$sids")" -eq 5 ] && [ "$(sort -u <<<"$sids" | grep -c .)" -eq 5 ] \
+  && ok "(wa1) each session gets a fresh lowercase v4 --session-id, never reused within a launch" || bad "(wa1) session ids: $(tr '\n' ' ' <<<"$sids")"
 s1="$(sed -n 1p <<<"$sids")"; s5="$(sed -n 5p <<<"$sids")"
 grep -qF " [run] session: build 1.1 $s1 ~/.claude*/projects/*/$s1.jsonl" <<<"$OUT" && grep -qF " [run] session: review 2.2-retry1 $s5 ~/.claude*/projects/*/$s5.jsonl" <<<"$OUT" \
   && [ "$(grep -c ' \[run\] session: \(build\|review\) ' <<<"$OUT")" -eq 5 ] && [ "$(grep -c ' \[run\] session: pass1 ' <<<"$OUT")" -eq 3 ] && [ "$(grep -c ' \[run\] session: plain ' <<<"$OUT")" -eq 3 ] \
   && [ "$(grep -c ' \[run\] session: ' <<<"$OUT")" -eq 11 ] && ok "(wa1) one session line per spawn, the blind sessions of each review attempt included: role, attempt id, uuid, transcript glob" || bad "(wa1) $(grep 'session:' <<<"$OUT" | tr '\n' '|')"
+# a second launch of its own, so that the case also runs when it is the only one selected
+fixture wa1-next; case_begin wa1; printf 'build-nothing\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; asid="$(arg_after "$FAKE_GH/args-1.txt" --session-id 2>/dev/null)"
+grep -qxE "$UUID_RE" <<<"$asid" && ! grep -qxF "$asid" <<<"$sids" && ok "(wa1) the next launch reuses no session id" || bad "(wa1) next launch: $asid, before: $(tr '\n' ' ' <<<"$sids")"
 # (wa2, wa4) a foreground run is never watched; a run that ends before its worktree is ready calls nothing
 fixture wa2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_WATCH_CMD="$T/bin/watch-fake" run_case "$d"; expect approved "(wa2) a foreground run with RUN_WATCH_CMD set"
 [ ! -f "$FAKE_GH/watch-calls" ] && [ "$(watch_lines)" -eq 1 ] && grep -q ' \[run\] watch: skipped for a foreground run' <<<"$OUT" && ok "(wa2) nothing invoked; the log says the watch was skipped" || bad "(wa2) calls: $(cat "$FAKE_GH/watch-calls" 2>/dev/null) lines: $(grep 'watch:' <<<"$OUT")"
