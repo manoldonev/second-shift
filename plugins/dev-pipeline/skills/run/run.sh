@@ -43,7 +43,8 @@
 #                             <worktree>`. Its output goes to <state>/watch.out; whatever it does is one `watch:` log line
 #                             and changes nothing else. herdr-adapter.sh beside this file is the bundled one (a herdr
 #                             workspace per ticket); RUN_WATCH_EDITOR=code|cursor makes it open the worktree too.
-#                             Every session and lane check runs with HERDR_*, RUN_WATCH* and RUN_DETACHED_LOG unset.
+#                             Every session and lane check runs with HERDR_*, RUN_WATCH*, RUN_DETACHED_LOG and the
+#                             limits above unset.
 #
 # What it does, in order (each phase's invariant in parentheses):
 #   0 parse      (reads argv only; a usage error exits 2 with nothing written)
@@ -442,9 +443,10 @@ bounded() { # bounded <secs> <logfile> <cmd...> — a bash watchdog (macOS ships
 # -- lane commands: what must not reach a lane child --
 SEAM_SCRUB='SECOND_SHIFT_CONFIG|SECOND_SHIFT_REPO_ROOT|SECOND_SHIFT_EXTENSION_MANIFEST|SECOND_SHIFT_PLUGIN_ROOT|SECOND_SHIFT_REVIEW_TOOLKIT_ROOT|SECOND_SHIFT_DEV_PIPELINE_ROOT|SECOND_SHIFT_DESIGN_TOOLKIT_ROOT|SECOND_SHIFT_SECTION_CATALOG|STATECTL_STATE_DIR|STATECTL_WRITER|DEV_PIPELINE_MODE|BRANCH_PREFIX|KEY_PATTERN|LANE_ATTEND_MODE|MUTATION_SWEEP_NO_DEFER'
 SCRUB_ENV=(); IFS='|' read -r -a _toks <<< "$SEAM_SCRUB"; for _t in "${_toks[@]}"; do SCRUB_ENV+=(-u "$_t"); done; unset _toks _t
-# the watch's own variables reach no session and no lane check. Listed from this run's environment rather
-# than hard-coded, so a herdr variable nobody named here is unset too; the detach re-exec above is not scrubbed
-WATCH_UNSET=()
+# the watch's own variables and this run's limits reach no session and no lane check: a repo's own checks can run this
+# scheduler. The watch's are listed from this run's environment rather than hard-coded, so a herdr variable nobody named
+# here is unset too; the detach re-exec above is not scrubbed
+WATCH_UNSET=(-u RUN_BUILD_TIMEOUT -u RUN_REVIEW_TIMEOUT -u RUN_LANE_TIMEOUT -u RUN_COST_CEILING -u RUN_CHECKS_RED_MAX)
 for _t in $(compgen -e HERDR_) $(compgen -e RUN_WATCH) $(compgen -e RUN_DETACHED_LOG); do
   case "$_t" in HERDR_*|RUN_WATCH*|RUN_DETACHED_LOG) WATCH_UNSET+=(-u "$_t") ;; esac
 done; unset _t

@@ -35,11 +35,12 @@ fixture rc1; OUT="$( cd "$d/main" && PATH="$T/noperl:$T/bin" bash "$RUN" 42 --de
 if PATH="$T/noperl:$T/bin" command -v perl >/dev/null 2>&1; then ok "[A17] (skipped: perl still resolvable on the stripped PATH)"; else expect env-detach-perl "[A17] --detach without perl is refused"; fi
 
 # A16: --detach runs to its terminal under setsid; the log's last line carries the exit code
-fixture rc2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --detach
+fixture rc2; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_BUILD_TIMEOUT=5000 run_case "$d" --detach
 [ "$RC" -eq 0 ] && grep -q 'detached: pid ' <<<"$OUT" && ok "[A16] --detach prints pid and log, exits 0" || bad "[A16] detach rc=$RC: $(tail -n 2 <<<"$OUT" | tr '\n' '|')"
 dlog="$(sed -n 's/.*detached: pid [0-9]* · log \([^ ]*\) .*/\1/p' <<<"$OUT")"
 for _ in $(seq 1 120); do grep -q 'detached run exited rc=' "$dlog" 2>/dev/null && break; sleep 0.5; done
 grep -q 'detached run exited rc=0$' "$dlog" 2>/dev/null && grep -q '^terminal: approved$' "$dlog" && ok "[A16] the detached run reached approved and the log's last line carries rc=0" || bad "[A16] detached log: $(tail -n 3 "$dlog" 2>/dev/null | tr '\n' '|')"
+grep -qx 'BASH_MAX_TIMEOUT_MS=4700000' "$FAKE_GH/env-1.txt" && ok "(rc2) the limit set at the launch still bounds the detached run's build" || bad "(rc2) BUILD spawn env: $(tr '\n' ' ' < "$FAKE_GH/env-1.txt")"
 [ "$(grep -c 'watch:' "$dlog" 2>/dev/null)" -eq 1 ] && grep -q ' \[run\] watch: off (RUN_WATCH_CMD is unset)$' "$dlog" && ok "(rc2) an unwatched detached run says 'watch: off', once" || bad "(rc2) watch lines: $(grep 'watch:' "$dlog" | tr '\n' '|')"
 
 # ---- every session is named and findable; one bounded watch call per detached launch; the scrub; a detached run's signals ----
@@ -47,12 +48,13 @@ UUID_RE='[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
 arg_after() { awk -v f="$2" 'p == f { print; exit } { p = $0 }' "$1"; }   # arg_after <args file> <flag>
 watch_lines() { grep -c ' \[run\] watch: ' <<<"$OUT"; }
 # (wa1) a run that looks detached (RUN_DETACHED_LOG is how the detach parent says so) and is watched, launched from a herdr
-# pane: two rounds and a review re-spawn make the worktree ready again, and every variable the watch reads is set — the
-# lane check below goes red if one of them reaches it
+# pane: two rounds and a review re-spawn make the worktree ready again, and every variable the watch reads is set, and each
+# limit of a run — the lane check below goes red if one of them reaches it
 # shellcheck disable=SC2016  # the check line expands in the lane, not here
-fixture wa1 '- test -z "${HERDR_PANE_ID:-}${HERDR_SOCKET_PATH:-}${HERDR_ZZ_UNNAMED:-}${RUN_WATCH_CMD:-}${RUN_WATCH_EDITOR:-}${RUN_DETACHED_LOG:-}"'
+fixture wa1 '- test -z "${HERDR_PANE_ID:-}${HERDR_SOCKET_PATH:-}${HERDR_ZZ_UNNAMED:-}${RUN_WATCH_CMD:-}${RUN_WATCH_EDITOR:-}${RUN_DETACHED_LOG:-}${RUN_BUILD_TIMEOUT:-}${RUN_REVIEW_TIMEOUT:-}${RUN_LANE_TIMEOUT:-}${RUN_COST_CEILING:-}${RUN_CHECKS_RED_MAX:-}"'
 printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-wrong-sha\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; echo started > "$d/detached.log"
 HERDR_PANE_ID=op-pane HERDR_TAB_ID=op-tab HERDR_WORKSPACE_ID=op-ws HERDR_SOCKET_PATH="$d/herdr.sock" HERDR_ZZ_UNNAMED=leak RUN_WATCH_EDITOR=code \
+  RUN_BUILD_TIMEOUT=5000 RUN_REVIEW_TIMEOUT=3000 RUN_LANE_TIMEOUT=1200 RUN_COST_CEILING=60 RUN_CHECKS_RED_MAX=2 \
   RUN_WATCH_CMD="$T/bin/watch-fake" RUN_DETACHED_LOG="$d/detached.log" run_case "$d"
 expect approved "(wa1) a watched run: needs-work, a review re-spawn, then approve"
 [ "$(grep -c . "$FAKE_GH/watch-calls" 2>/dev/null)" = 1 ] && ok "(wa1) the watch command is called once per launch, though the worktree was made ready twice" || bad "(wa1) watch calls: $(grep -c . "$FAKE_GH/watch-calls" 2>/dev/null)"
@@ -65,8 +67,8 @@ read -r wpid wpgid < "$FAKE_GH/watch-pgid" 2>/dev/null
 grep -qx WATCH-STDOUT "$(SD)/watch.out" && grep -qx WATCH-STDERR "$(SD)/watch.out" && ! grep -q 'WATCH-STD' <<<"$OUT" \
   && ok "(wa1) the call's stdout and stderr go to its file in the state dir, never the run's log" || bad "(wa1) watch.out: $(tr '\n' '|' < "$(SD)/watch.out" 2>/dev/null)"
 [ "$(watch_lines)" -eq 1 ] && grep -q " \[run\] watch: $T/bin/watch-fake started the watch (output: " <<<"$OUT" && ok "(wa1) one 'watch:' line" || bad "(wa1) watch lines: $(grep 'watch:' <<<"$OUT" | tr '\n' '|')"
-leak="$(grep -hE '^(HERDR_|RUN_WATCH|RUN_DETACHED_LOG)' "$FAKE_GH"/env-*.txt)"
-[ "$(cat "$FAKE_GH/calls")" = 5 ] && [ -z "$leak" ] && ok "(wa1) no session got a HERDR_*, RUN_WATCH* or RUN_DETACHED_LOG variable, an unnamed HERDR_ZZ_UNNAMED included" || bad "(wa1) leaked: $(tr '\n' ' ' <<<"$leak")"
+leak="$(grep -hE '^(HERDR_|RUN_)' "$FAKE_GH"/env-*.txt)"
+[ "$(cat "$FAKE_GH/calls")" = 5 ] && [ -z "$leak" ] && ok "(wa1) no session got a HERDR_*, RUN_WATCH* or RUN_DETACHED_LOG variable or a limit of the run, an unnamed HERDR_ZZ_UNNAMED included" || bad "(wa1) leaked: $(tr '\n' ' ' <<<"$leak")"
 names="$(for n in 1 2 3 4 5; do arg_after "$FAKE_GH/args-$n.txt" -n; done | tr '\n' ' ')"
 [ "$names" = "42-build-1-1 42-review-1-1 42-build-2-2 42-review-2-2 42-review-2-2-retry1 " ] && ok "(wa1) each session is named <issue>-<role>-<attempt id>, the id sanitized" || bad "(wa1) names: $names"
 sids="$(for n in 1 2 3 4 5; do arg_after "$FAKE_GH/args-$n.txt" --session-id; done)"; asid="$(arg_after "$T/rc2/gh/args-1.txt" --session-id)"
