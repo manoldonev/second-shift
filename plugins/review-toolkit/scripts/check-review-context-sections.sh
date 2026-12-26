@@ -33,7 +33,7 @@
 #                       Also prints the one-line coverage summary (exit-neutral).
 #   --report            informational: prints ONLY the one-line coverage summary. Exit 0
 #                       ALWAYS (coverage can never contribute to the exit code — asserted by
-#                       the selftest). Feeds the doctor --report bundle.
+#                       the selftest).
 #   --verbose           modifier (any mode): also surface INFO (novel + missing sections).
 #
 # ESCAPE HATCH (mirrors EP-3 .known-extensions): a heading listed in

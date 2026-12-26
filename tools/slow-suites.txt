@@ -34,7 +34,6 @@ plugins/dev-pipeline/tools/plain-review-selftest.sh
 plugins/dev-pipeline/tools/verdict-join-selftest.sh
 plugins/intake-toolkit/skills/plan-interview/tools/dup-scan-selftest.sh
 plugins/intake-toolkit/skills/plan-interview/tools/ledger-lint-selftest.sh
-plugins/review-toolkit/evals/code-review-bench-eval/bench-arms-selftest.sh
 plugins/review-toolkit/evals/review-replay-eval/replay-arms-selftest.sh
 plugins/review-toolkit/evals/review-replay-eval/replay-lead-selftest.sh
 plugins/review-toolkit/evals/review-replay-eval/replay-selftest.sh

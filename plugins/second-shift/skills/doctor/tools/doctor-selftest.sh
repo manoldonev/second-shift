@@ -12,7 +12,7 @@ DOCTOR="$HERE/doctor.sh"; FIX="$HERE/doctor-fixtures"; FAILS=0
 check() { if [[ "$2" -eq 0 ]]; then echo "  ✓ $1"; else echo "  ✗ $1"; FAILS=$((FAILS+1)); fi; }
 
 # --- cross-plugin sibling resolution -------------------------------------------------------
-# The --report context-coverage scenario reaches review-toolkit, another plugin, as a root. A fixed
+# The ctx-sections scenario reaches review-toolkit, another plugin, as a root. A fixed
 # `$HERE/../../../../review-toolkit` hop holds only in the monorepo: installed, this file lives at
 # <cache>/<marketplace>/second-shift/<version>/skills/doctor/tools, so the resolution runs two
 # rungs — monorepo path, then the HIGHEST cache version carrying the marker (plugins are versioned
@@ -56,26 +56,6 @@ scenario() { # $1 label, $2 plugin-list fixture, $3 settings fixture, $4 marketp
 # Further checks on the output of the last scenario: $1 label, $2 substring.
 says()  { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1" 0; else check "$1 (no '$2')" 1; awk '{print "      " $0}' <<< "$LAST_OUT"; fi; }
 quiet() { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1 (found '$2')" 1; else check "$1" 0; fi; }
-report() { # $1 label, $2 config fixture, $3 extra-present (optional), $4 extra-present2 (optional), $5 must-be-absent (optional)
-  local root="$TMP/$1"; mkdir -p "$root/.claude"
-  cp "$FIX/lock-v1.json" "$root/.claude/second-shift.lock.json"
-  cp "$FIX/$2" "$root/.claude/second-shift.config.json"
-  sed -e "s#__ROOT__#$root#g" -e "s#__INSTALL__#$INSTALL#g" "$FIX/settings-green.json" > "$root/.claude/settings.json"
-  sed -e "s#__ROOT__#$root#g" -e "s#__INSTALL__#$INSTALL#g" "$FIX/plugin-list-green.json" > "$TMP/$1-pluglist.json"
-  local out rc=0 ok=1 want
-  out="$(DOCTOR_REPO_ROOT="$root" DOCTOR_PLUGIN_LIST_FILE="$TMP/$1-pluglist.json" \
-         DOCTOR_MARKETPLACE_LIST_FILE="$FIX/marketplace-list-pinned.json" DOCTOR_USER_SETTINGS="$TMP/empty-user-settings.json" \
-         bash "$DOCTOR" --report 2>&1)" || rc=$?
-  [[ "$rc" -eq 0 ]] || ok=0                              # report mode always exits 0
-  # Every bundle carries the five sections + the nested check run's summary line.
-  for want in "### doctor output" "### claude plugin list --json" "### redacted config" "### context coverage (review-context sections)" "### pipeline-state excerpt" "[doctor] summary:"; do
-    grep -qF "$want" <<< "$out" || ok=0
-  done
-  [[ -z "${3:-}" ]] || grep -qF "$3" <<< "$out" || ok=0
-  [[ -z "${4:-}" ]] || grep -qF "$4" <<< "$out" || ok=0
-  if [[ -n "${5:-}" ]] && grep -qF "$5" <<< "$out"; then ok=0; fi
-  if [[ "$ok" -eq 1 ]]; then check "$1" 0; else check "$1 (rc=$rc)" 1; echo "$out" | sed 's/^/      /' | head -20; fi
-}
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 echo '{}' > "$TMP/empty-user-settings.json"
@@ -413,75 +393,11 @@ scenario unclaim-kept     plugin-list-green.json   settings-green.json     marke
 # A config that is not JSON is named as such, not left to degrade into silent 7.x reads.
 scenario config-malformed plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  1 "is not valid JSON" lock-v1.json config-malformed.txt
 
-# --report bundle: sections present (incl. the nested check run's summary) + exit 0.
-report report-sections    config-valid.json
-# --report redaction: secret-shaped keys masked, non-secret identifier preserved.
-report report-redaction   config-with-secret.json  "***REDACTED***" "119943793" "SUPER_SECRET_VALUE"
-# --report state excerpt. A detached run's log is preferred over a foreground run's directory —
-# keyed on the CLASS, not on mtime: the log here is deliberately the OLDER entry, so selecting by
-# mtime alone lists the directory and reds this case. The tail carries the terminal slug.
-lroot="$TMP/report-run"; mkdir -p "$lroot/.claude/pipeline-state/run-77/20260101T000000Z-1"
-cp "$FIX/lock-v1.json" "$lroot/.claude/second-shift.lock.json"
-cp "$FIX/config-valid.json" "$lroot/.claude/second-shift.config.json"
-sed -e "s#__ROOT__#$lroot#g" -e "s#__INSTALL__#$INSTALL#g" "$FIX/settings-green.json" > "$lroot/.claude/settings.json"
-sed -e "s#__ROOT__#$lroot#g" -e "s#__INSTALL__#$INSTALL#g" "$FIX/plugin-list-green.json" > "$TMP/report-run-pluglist.json"
-: > "$lroot/.claude/pipeline-state/run-77/20260101T000000Z-1/checks-1.1.log"
-{ printf '2026-01-02T03:04:05Z [run] terminal: checks-red-spent — run-era-abort-reason
-'
-  printf 'terminal: checks-red-spent
-'; } > "$lroot/.claude/pipeline-state/88-lean-run-20260102T030405Z-1.log"
-touch -t 202001010000 "$lroot/.claude/pipeline-state/88-lean-run-20260102T030405Z-1.log"  # OLDER than the run dir
-run_report() { DOCTOR_REPO_ROOT="$lroot" DOCTOR_PLUGIN_LIST_FILE="$TMP/report-run-pluglist.json" \
-  DOCTOR_MARKETPLACE_LIST_FILE="$FIX/marketplace-list-pinned.json" DOCTOR_USER_SETTINGS="$TMP/empty-user-settings.json" \
-  bash "$DOCTOR" --report 2>&1; }
-lout="$(run_report)"
-if grep -qF "run-era-abort-reason" <<< "$lout" \
-   && grep -qF "88-lean-run-20260102T030405Z-1.log" <<< "$lout" \
-   && ! grep -qF "checks-1.1.log" <<< "$lout" \
-   && ! grep -qF "no pipeline runs recorded" <<< "$lout"; then check "report-state-excerpt-log-preferred" 0
-else check "report-state-excerpt-log-preferred" 1; echo "$lout" | sed 's/^/      /' | head -20; fi
-
-# ...and WITHIN the log class, newest wins. THE NEWER FILE MUST SORT BEFORE THE OLDER ONE: a
-# flipped emptiness test in the -nt accumulator degenerates it into "take the LAST entry in glob
-# order", which a newer file sorting last would satisfy by coincidence.
-printf 'newer-run-marker
-' > "$lroot/.claude/pipeline-state/11-lean-run-20260202T030405Z-1.log"
-lout2="$(run_report)"
-if grep -qF "newer-run-marker" <<< "$lout2" \
-   && ! grep -qF "run-era-abort-reason" <<< "$lout2"; then check "report-state-excerpt-log-newest" 0
-else check "report-state-excerpt-log-newest" 1; echo "$lout2" | sed 's/^/      /' | head -20; fi
-
-# A foreground run leaves no log — only its run directory, whose listing is the excerpt.
-rm -f "$lroot"/.claude/pipeline-state/*-lean-run-*.log
-lout3="$(run_report)"
-if grep -qF "run-77/20260101T000000Z-1" <<< "$lout3" \
-   && grep -qF "checks-1.1.log" <<< "$lout3"; then check "report-state-excerpt-run-dir" 0
-else check "report-state-excerpt-run-dir" 1; echo "$lout3" | sed 's/^/      /' | head -20; fi
-
-# --report context-coverage section: resolved (real review-toolkit) emits a coverage line;
-# unresolved (env empty + fake-cache pluglist install path has no script) emits the fallback.
+# --- sections inside the context files -------------------------------------------------------
 RT_REAL="$(resolve_sibling_plugin_root "$HERE/../../.." review-toolkit scripts || true)"
-# A miss here used to be invisible: the "resolved" scenario below simply degraded into the
-# unresolved one and failed with a message about the fallback line, naming the symptom rather
-# than the cause. Assert the resolution itself so the failure says what actually broke.
+# Asserted on its own, so a miss names its cause and not the symptom in the scenario below.
 [[ -n "$RT_REAL" ]] && check "review-toolkit sibling root resolved" 0 \
   || check "review-toolkit sibling root resolved (looked under $HERE/../../../../ and ../../../../../<ver>/)" 1
-ccroot="$TMP/cc"; mkdir -p "$ccroot/.claude/second-shift"
-cp "$FIX/lock-v1.json" "$ccroot/.claude/second-shift.lock.json"
-cp "$FIX/config-valid.json" "$ccroot/.claude/second-shift.config.json"
-sed -e "s#__ROOT__#$ccroot#g" -e "s#__INSTALL__#$INSTALL#g" "$FIX/settings-green.json" > "$ccroot/.claude/settings.json"
-sed -e "s#__ROOT__#$ccroot#g" -e "s#__INSTALL__#$INSTALL#g" "$FIX/plugin-list-green.json" > "$TMP/cc-pluglist.json"
-printf '# Review context — cc\n\n## Stack\nNext.js + Postgres.\n' > "$ccroot/.claude/second-shift/review-context.md"
-ccenv=(DOCTOR_REPO_ROOT="$ccroot" DOCTOR_PLUGIN_LIST_FILE="$TMP/cc-pluglist.json"
-       DOCTOR_MARKETPLACE_LIST_FILE="$FIX/marketplace-list-pinned.json" DOCTOR_USER_SETTINGS="$TMP/empty-user-settings.json")
-ccout="$(env "${ccenv[@]}" SECOND_SHIFT_REVIEW_TOOLKIT_ROOT="$RT_REAL" bash "$DOCTOR" --report 2>&1)" || true
-grep -q "context-coverage:" <<< "$ccout" && check "context-coverage resolved -> coverage line" 0 \
-  || { check "context-coverage resolved -> coverage line" 1; echo "$ccout" | grep -A2 'context coverage' | sed 's/^/      /'; }
-ccout2="$(env "${ccenv[@]}" SECOND_SHIFT_REVIEW_TOOLKIT_ROOT="" bash "$DOCTOR" --report 2>&1)" || true
-grep -q "review-toolkit not resolved" <<< "$ccout2" && check "context-coverage unresolved -> fallback line" 0 \
-  || { check "context-coverage unresolved -> fallback line" 1; echo "$ccout2" | grep -A2 'context coverage' | sed 's/^/      /'; }
-
-# --- sections inside the context files -------------------------------------------------------
 # Warnings in a normal run, and exit 0. An extra heading is allowed in review-context.md and
 # intake-context.md, so it stays silent there.
 mkdir -p "$TMP/ctx-sections/.claude/second-shift"

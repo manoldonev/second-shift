@@ -36,7 +36,7 @@ main_p="$(cd "$d/main" && pwd -P)"; wt_p="$(cd "$d" && pwd -P)/wt/42"; cfg_p="$(
 pp="$FAKE_GH/pass1-prompt-1.txt"
 grep -q '^Review the diff for completeness\.' "$pp" && grep -q '^Review the diff for correctness\.' "$pp" && grep -q '^End with the notes pass\.' "$pp" \
   && grep -q '^# a change$' "$pp" && grep -q 'Do the thing in src/a.ts' "$pp" && grep -q '^+1$' "$pp" \
-  && ! grep -q 'docs/plans\|decisions\.md\|plan\.md\|PR description\|LOCKSTEP-\|{diff}\|{ticket}\|^---$' "$pp" \
+  && ! grep -q 'docs/plans\|decisions\.md\|plan\.md\|PR description\|{diff}\|{ticket}\|^---$' "$pp" \
   && ! grep -q '^diff --git a/\(\.claude/\|\.mcp\.json\)' "$pp" \
   && ok "(p1) the pass-1 prompt carries its rules, the stripped ticket and the diff without the paths the copy leaves out, and names no record path and no PR description" \
   || bad "(p1) pass-1 prompt: $(head -c 600 "$pp" | tr '\n' '|')"

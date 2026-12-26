@@ -19,7 +19,6 @@ import concurrent.futures
 import datetime as dt
 import glob
 import hashlib
-import importlib.util
 import json
 import os
 import random
@@ -46,7 +45,6 @@ BUILT_IN = ("lane", LEAD, *ARM_PROMPTS)
 SEES_RECORD = ("lane", LEAD)
 SERVED = ("lane", "header")
 LANE_REVIEW = HERE.relative_to(REPO) / "lane-review.sh"
-KIT = HERE.parent / "agent-eval-kit" / "run-eval.py"
 SHIM = HERE / "claude-shim.sh"
 HEADER_ALLOW = "Read,Grep,Glob,Write,Skill,Bash(git *)"
 STUB_RECORD = "# Decision record\n\nThis PR has no committed decision record. There are no D-n rows to score.\n"
@@ -1439,9 +1437,6 @@ def source_lines(old: dict, new: dict) -> list[str]:
 
 def result_row(res: dict, old_arm: str, new_arm: str, old: dict, new: dict) -> str:
     """The changelog row. It is committed to a public repo, so it names no case and no path."""
-    spec = importlib.util.spec_from_file_location("agent_eval_kit", KIT)
-    kit = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(kit)
     pair = lambda key: "/".join("+".join(s[key]) or "unrecorded" for s in (old, new))
     e = res["tests"][0]
     segments = [f"arms={old_arm}/{new_arm}", f"run_sh={pair('run_sh')}", f"set={res['tag'] or 'all'}",
@@ -1455,7 +1450,7 @@ def result_row(res: dict, old_arm: str, new_arm: str, old: dict, new: dict) -> s
         segments += ["gain=untested", "seat=untested"]
     segments += [f"{r['key']}={r['old']:.2f}/{r['new']:.2f}" for r in res["removals"]]
     segments += [f"cost=${old['cost_usd'] + new['cost_usd']:.2f}", f"cli={pair('cli')}", f"effort={old['effort'][0]}", f"models={pair('models')}"]
-    return kit.changelog_row(dt.datetime.now(dt.timezone.utc), segments)
+    return " | ".join([dt.datetime.now(dt.timezone.utc).isoformat(), *segments]) + "\n"
 
 
 def cmd_compare(a) -> int:

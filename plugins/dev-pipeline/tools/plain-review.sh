@@ -149,13 +149,12 @@ ticket_text() {
   esac
 }
 
-# With no ticket, each body line a header `ticket-only: <prefix>` names is dropped, with the blank line after it. A
-# lockstep marker line is the repo's, never the session's. index(), never a regex, so no text in a value is read as a pattern
+# With no ticket, each body line a header `ticket-only: <prefix>` names is dropped, with the blank line after it.
+# index(), never a regex, so no text in a value is read as a pattern
 prompt() {
   awk -v out="$1" -v tf="$2" -v df="$3" -v ticket="$4" '
     function fill(s, k, v,   i, o) { o = ""; while ((i = index(s, k)) > 0) { o = o substr(s, 1, i - 1) v; s = substr(s, i + length(k)) } return o s }
     !body { if ($0 == "---") body = 1; else if (index($0, "ticket-only: ") == 1) only[++no] = substr($0, 14); next }
-    /^<!-- LOCKSTEP-(BEGIN|END) [A-Za-z0-9_-]+ -->$/ { next }
     skip && $0 == "" { skip = 0; next }
     { skip = 0 }
     ticket != "true" { for (k = 1; k <= no; k++) if (index($0, only[k]) == 1) { skip = 1; next } }

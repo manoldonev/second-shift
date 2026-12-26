@@ -241,7 +241,7 @@ where it contradicts the code, the operator is asked. The receipt contract:
 column `intake-context.md` and the reader token `intake` (a `reader:` line declares it, since the
 /intake session is not a reviewer). `check-review-context-sections.sh` lints this file's H2
 headings against that row as it lints `review-context.md`: a misspelled heading is reported
-off-catalog, an empty section fails `--preflight`, and `--report` (which doctor's report runs)
+off-catalog, an empty section fails `--preflight`, and `--report`
 names `intake` among the degraded readers when the file is there without the section. A release
 selftest fails if this template and the catalog drift apart. Onboarding writes no scaffold for
 this file: copy the template above.

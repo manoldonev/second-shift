@@ -16,7 +16,7 @@ The setup and health plugin for the second-shift toolkit. Install it once per ma
 
 It runs `git`, `jq`, `gh` and the `claude plugin` commands on your machine. `gh` reads the second-shift releases on GitHub to pick a pin and, if you say yes, creates the tracker labels in your repo. Nothing is sent anywhere else. It has no hooks and no agents.
 
-It reads no credentials. `gh` uses its own login, and onboard only checks whether `gh auth status` succeeds. When doctor prints the repo config for a bug report, it masks the value of every key named like a secret (token, password, API key and similar).
+It reads no credentials. `gh` uses its own login, and onboard only checks whether `gh auth status` succeeds.
 
 ## More
 
