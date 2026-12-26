@@ -28,7 +28,7 @@ You have a repo-, org-, or domain-specific need. Walk it down this list; the fir
 | --- | --- | --- | --- |
 | Change a **value** the plugin hardcodes (a path, a command, a label set, the web-component globs) | `commands` / `paths` / `tracker.labels` / `reviewers.webComponentGlobs` config | config | n/a |
 | Add a **check of your own** to every run (a linter, a contract check, a custom test suite, a schema-diff gate, a license scan, a codegen-drift check) | `commands.<repo>.extraLanes` (EP-2) | config | yes — the scheduler runs it after every build |
-| Add **domain knowledge** a shipped agent should read (blocker mutants, security rules, review context, design tokens, doc routing) | an **extension file** under `.claude/second-shift/` | knowledge | additive to that agent |
+| Add **domain knowledge** a shipped agent should read (blocker mutants, security rules, review context, design tokens) | an **extension file** under `.claude/second-shift/` | knowledge | additive to that agent |
 | Add a **whole new reviewer** dimension to the ad hoc `/review-toolkit:review-lead` for this repo | a repo-local agent in `.claude/agents/` + `reviewers.add` | config + agent | it's a reviewer; the lane's review does not dispatch it (§3.3) |
 | Turn on **design-fidelity** review against Figma or Claude-Design | `design.provider` config | config | yes — per-ticket frames, route smoke, review render |
 | Ship any of the above **across many repos in your org**, versioned and pinned | a **companion pack** plugin (EP-5) that the config points at | its own plugin | per the mechanism it uses |
@@ -129,7 +129,6 @@ The shipped agents are domain-blind by design; you feed them domain knowledge th
 .claude/second-shift/review-context.md       # repo-wide calibration core + ownership pointers
 .claude/second-shift/review-context/<r>.md   # per-reviewer rules (basename = registry reviewer name)
 .claude/second-shift/intake-context.md       # the knowledge-source provider intake asks
-.claude/second-shift/doc-routing.md          # change-category → doc-path map for doc updates
 .claude/second-shift/design-tokens/*.md      # design-system reference for the design-toolkit
 .claude/second-shift/qa-context.md           # targets, channels and test data for /review-toolkit:shakedown
 ```

@@ -41,7 +41,7 @@ sleep 1; session_sleep_reap
 
 # C13: the docs/plans default is where the record lands when no config says otherwise
 fixture au6; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; rm "$d/main/.claude/second-shift.config.json"
-( cd "$d/main" && git push -q origin main:second-shift/41 ) 2>/dev/null
+echo '{"tracker":{"branchPrefix":"second-shift/"}}' > "$d/main/.claude/second-shift.config.local.json"
 OUT="$( cd "$d/main" && env -u SECOND_SHIFT_CONFIG bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 git -C "$d/origin.git" cat-file -e second-shift/42:docs/plans/main-42-decisions.md 2>/dev/null && ok "[C13] the record is committed under docs/plans by default" || bad "[C13] record not at docs/plans ($TERM_SLUG)"
 

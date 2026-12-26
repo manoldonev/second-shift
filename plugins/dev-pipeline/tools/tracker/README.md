@@ -65,8 +65,7 @@ The **draft-PR** hold is adapter-independent: on either adapter only the operato
   no write either: only an allow rule in the operator's Claude Code settings does. On github it
   still swaps the claim labels and posts the claim marker and the closing comment.
 - `tracker.keyPattern` — anchored regex the ticket key must match (`[0-9]+` github,
-  `[A-Z]+-[0-9]+` jira). The scheduler refuses a key that does not match it, and the branch
-  derivation reads it.
+  `[A-Z]+-[0-9]+` jira). The scheduler refuses a key that does not match it.
 - `tracker.branchPrefix` — the branch namespace prepended to the key (`claude/acme-`
-  github, a per-user `jdoe/` jira). Consumed by the scheduler's branch derivation
-  ([`../branch-prefix.sh`](../branch-prefix.sh)).
+  github, a per-user `jdoe/` jira). A run without it stops with
+  `env-branch-prefix`.

@@ -152,7 +152,7 @@ Render the screen via the FE app's dev server and compare it with its frame: the
 of an HTML screen, or the picture. A saved copy holds no picture of the design. There is **no pixel-diff tool in-repo — do not invent
 one**; the pass bar is **structured agent visual judgment** against an explicit checklist.
 Record the checklist outcome in the commit body and the PR (a free-form "looks right" is not
-acceptable — this is a sonnet-tier self-judgment and must be auditable):
+acceptable — this is a self-judgment and must be auditable):
 
 - [ ] **Inventory** — every completeness-inventory row is present in the rendered screen (no silent drops).
 - [ ] **Tokens** — colors/typography resolve to the repo's tokens (no stray handoff hex/oklch literals).
@@ -175,19 +175,12 @@ git commit -m "feat(<fe-scope>): <screen> — faithful implementation of Claude 
 ```
 
 When a hook denies the commit (a red type-check, for example), fix what it names in your own change
-and commit again. When the fault is not in your change, leave the change uncommitted and return
-`"committed": false` with the reason in `summary`.
+and commit again. When the fault is not in your change, leave the change uncommitted.
 
-Then return:
+Then report the screen, the analog you mirrored, the self-verify result and the changed files, and say
+whether you committed. When you did not commit, give the reason.
 
-```
-{ "summary": "<one-line: screen, analog mirrored, self-verify result; the reason when not committed>",
-  "committed": <true | false>,
-  "changedFiles": ["<fe-app>/src/..."] }
-```
-
-If the saved copy or a named frame file is absent, do **not** guess — return
-`{ "summary": "<why>", "failClosed": { "reason": "design-source-unreachable" } }`.
+If the saved copy or a named frame file is absent, do **not** guess: stop, and say which file is absent.
 
 ## Push the repo's design system
 

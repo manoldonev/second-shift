@@ -122,16 +122,8 @@ and layout, and mark each size that you read off it `inferred`. Honor every temp
 
 ## Output contract
 
-Write the spec to `specPath`, then return:
-
-```
-{ "summary": "<one-line: which screens, confidence, # Open Questions>",
-  "artifactPath": "<specPath>" }
-```
+Write the spec to `specPath`, then report the screens, your confidence, the number of Open Questions
+and the path of the spec.
 
 **Do NOT commit** — the caller owns the artifact. If the saved copy or a named screen is absent, do
-**not** guess — return:
-
-```
-{ "summary": "<why>", "failClosed": { "reason": "design-source-unreachable" } }
-```
+**not** guess: stop, and say which file is absent.

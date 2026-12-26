@@ -47,8 +47,13 @@ grep -qx in-progress "$FAKE_GH/labels" && grep -q 'stage: lean-claimed' "$FAKE_G
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"false","typecheck":null,"test":"true"}}}' fixture p3 ""
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(p3) configured commands.* run as checks even with no '## Checks'"
 grep -q 'RED: false' "$(SD)/checks-1.1.log" && grep -q 'ok: true' "$(SD)/checks-1.1.log" && ok "(p3) lint red, test green, typecheck null skipped" || bad "(p3) check log wrong"
-FIXTURE_CONFIG='{"tracker":{"type":"github"},"paths":{"plansDir":"docs/plans"}}' fixture p4; run_case "$d"; expect env-branch-prefix "(p4) no prefix configured and no dominant remote prefix: refuse, never guess"
+FIXTURE_CONFIG='{"tracker":{"type":"github"},"paths":{"plansDir":"docs/plans"}}' fixture p4
+git -C "$d/main" push -q origin main:second-shift/40 main:second-shift/41 2>/dev/null; git -C "$d/main" fetch -q origin
+run_case "$d"; expect env-branch-prefix "(p4) no prefix configured, two remote branches under one prefix: refuse, never guess"
 [ "$RC" -eq 2 ] && ok "(p4) exit 2" || bad "(p4) exit $RC"
+p4_line="$(grep -F 'tracker.branchPrefix' <<<"$OUT")"
+[[ "$p4_line" == *'.claude/second-shift.config.json'* && "$p4_line" == *'.claude/second-shift.config.local.json'* ]] && grep -qx ready-for-dev "$FAKE_GH/labels" && [ ! -s "$FAKE_GH/issue-comments" ] \
+  && ok "(p4) refused before the claim, naming the key and both files" || bad "(p4) $(tail -n 3 <<<"$OUT" | tr '\n' '|')"
 fixture p8; printf 'build-pr-close\nreview-needs-work\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect ticket-closed "(p8) a ticket closed MID-RUN expires the premise"
 [ "$RC" -eq 7 ] && ok "(p8) mid-run closed exits 7" || bad "(p8) exit $RC"
 fixture p9; run_case "$d" --review-model claude-sonnet-5; [ "$RC" -eq 2 ] && [ "$TERM_SLUG" = usage-review-model-basis ] && ok "(p9) --review-model without --review-model-basis is refused" || bad "(p9) exit $RC ($TERM_SLUG)"

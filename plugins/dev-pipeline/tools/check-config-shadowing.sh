@@ -30,7 +30,7 @@ CHECKS=(
   "skills/run/run.sh|design.liveRender.smokeCommand|route smoke"
   "skills/run/run.sh|design.liveRender.servers|the servers a render needs"
   "skills/run/run.sh|design.liveRender.storageState|the review browser's stored login"
-  "tools/branch-prefix.sh|tracker.branchPrefix|work-branch namespace"
+  "skills/run/run.sh|tracker.branchPrefix|work-branch namespace"
   "skills/run/run.sh|.local.json|per-engineer override: tracker.branchPrefix"
 )
 

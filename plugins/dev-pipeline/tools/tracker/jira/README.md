@@ -68,15 +68,14 @@ that is still connecting does not stop the run.
 | **branch name** | `<branchPrefix><key-lowercased>`; `branchPrefix` is a per-user identifier + `/` (e.g. `jdoe/` → `jdoe/proj-540`). |
 | **PR ticket reference** | The line `Closes [<KEY>](<browse URL>)` where the repo’s `pull_request_template.md` asks for the ticket, under any heading or none. The site in the URL comes from what the session’s Jira tools returned or from a link to the ticket in its text. With no site address, the line is `Closes [<KEY>]` as inline code. When the template does not ask, or there is none, the line goes under a `### Jira Items` heading. The branch/PR are still on GitHub (`gh pr create --draft` — see **A draft until the operator says otherwise** above). |
 
-## Deriving `branchPrefix` (the user identifier)
+## Setting `branchPrefix` (the user identifier)
 
 With JIRA the branch prefix is typically a per-user short name, not the git username.
 The committed config is shared, so commit a team prefix there and let each engineer put their
 own in a gitignored `.claude/second-shift.config.local.json` (`{"tracker":{"branchPrefix":"jdoe/"}}`),
-which wins over the committed value for that engineer's runs and may set nothing else. When it is unset, the scheduler
-derives it from the dominant prefix among existing remote branches for your key pattern, and
-refuses (exit 2) when there is nothing to derive from — it never prompts, because spawned lane
-sessions cannot ask. Config is the durable home; derivation is the fallback.
+which wins over the committed value for that engineer's runs and may set nothing else. When neither
+file sets it, the scheduler stops with `env-branch-prefix` (exit 2). It never prompts, because spawned lane
+sessions cannot ask.
 
 ## One repo per run
 

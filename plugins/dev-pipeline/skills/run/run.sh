@@ -341,21 +341,15 @@ fi
 # tracker.keyPattern, plus the github key shape: a zero-padded or non-numeric key would derive a lane nobody can reconstruct
 if [ -n "$KEY_PATTERN" ] && ! printf '%s' "$ISSUE" | grep -qiE "^($KEY_PATTERN)$"; then terminal usage-key "'$ISSUE' does not match tracker.keyPattern '$KEY_PATTERN'"; fi
 if [ "$TRACKER" = github ] && ! printf '%s' "$ISSUE" | grep -qE '^[1-9][0-9]*$'; then terminal usage-key "'$ISSUE' is not a github issue number"; fi
-# the branch namespace — the engineer's local override, else configured, else the dominant
-# prefix among remote branches, else REFUSE
-BP_RESOLVER="$TOOLS/branch-prefix.sh"
+# the branch namespace — the engineer's local override, else configured, else REFUSE: a guessed one puts the work on a wrong branch
 PREFIX="$(cfg .tracker.branchPrefix)"
 if [ -n "$LOCAL_PREFIX" ] && [ "$REVIEW_ONLY" -eq 0 ]; then
   overrides=""; [ -z "$PREFIX" ] || overrides=" (overrides the committed '$PREFIX')"
   say "branch prefix '$LOCAL_PREFIX' from $(basename "$CONFIG_LOCAL")$overrides"
   PREFIX="$LOCAL_PREFIX"
 fi
-if [ -z "$PREFIX" ] && [ "$REVIEW_ONLY" -eq 0 ]; then
-  bp_err="$(mktemp "${TMPDIR:-/tmp}/run-bp.XXXXXX")"
-  PREFIX="$(bash "$BP_RESOLVER" --configured "" --tracker "$TRACKER" ${KEY_PATTERN:+--key-pattern "$KEY_PATTERN"} --repo "$MAIN_ROOT" 2>"$bp_err")" \
-    || { msg="$(tr '\n' ' ' < "$bp_err" | cut -c1-300)"; rm -f "$bp_err"; terminal env-branch-prefix "tracker.branchPrefix is unset and no dominant prefix exists among remote branches: $msg"; }
-  rm -f "$bp_err"
-fi
+[ -n "$PREFIX" ] || [ "$REVIEW_ONLY" -eq 1 ] \
+  || terminal env-branch-prefix "tracker.branchPrefix is not set — set the team's prefix in ${CONFIG:-${CONFIG_LOCAL%.local.json}.json}, or your own in $CONFIG_LOCAL"
 BRANCH="${PREFIX}$(printf '%s' "$ISSUE" | tr '[:upper:]' '[:lower:]')"
 [ "$REVIEW_ONLY" -eq 0 ] || BRANCH="$(jq -r .headRefName <<<"$PR_INFO")"
 WT_ROOT="${RUN_WORKTREE_ROOT:-$(dirname "$MAIN_ROOT")/${REPO_SLUG}-worktrees}"; WT="$WT_ROOT/$ISSUE"
