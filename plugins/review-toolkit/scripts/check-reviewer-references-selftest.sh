@@ -389,6 +389,28 @@ hook_denies "main checkout: registered name with no agent file" "DANGLING:.*foo-
 run_git_hook "$WT"
 hook_allows "worktree, no config in either checkout"
 
+# --- a config that is not a JSON object ----------------------------------------
+# foo-reviewer's agent file exists, so a check that goes on after the config calls it an ORPHAN.
+printf '%s' '{"reviewers":{"add":[{"name":"foo-reviewer"}]}' > "$TMP/cut-off.json"
+: > "$TMP/empty.json"
+printf '%s' '[]' > "$TMP/list.json"
+for kind in cut-off empty list; do
+  stage_worktree "" "" "$WT_MAIN"
+  run_cli "$PLUGIN" "$WT_MAIN" "$TMP/$kind.json"; rc=$?
+  if [ "$rc" -eq 1 ] && [ "$(grep -c . "$TMP/.stderr")" -eq 1 ] && grep -qF "$TMP/$kind.json" "$TMP/.stderr" && grep -qF check-reviewer-references "$TMP/.stderr"; then
+    ok "$kind config, command line -> exit 1, one line that names the file and the check"
+  else
+    fail "$kind config, command line: rc=$rc (stderr: $(cat "$TMP/.stderr"))"
+  fi
+  run_git_hook "$WT_MAIN" "$TMP/$kind.json"; rc=$?
+  if [ "$rc" -eq 0 ] && jq -e --arg f "$TMP/$kind.json" 'keys == ["systemMessage"] and (.systemMessage | contains($f) and contains("check-reviewer-references"))' "$TMP/.stdout" >/dev/null 2>&1 \
+    && [ "$(cat "$TMP/.stderr")" = "$(jq -r .systemMessage "$TMP/.stdout")" ]; then
+    ok "$kind config, hook -> commit allowed, the message names the file and the check"
+  else
+    fail "$kind config, hook: rc=$rc (stdout: $(cat "$TMP/.stdout"); stderr: $(cat "$TMP/.stderr"))"
+  fi
+done
+
 echo
 echo "[check-reviewer-references-selftest] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

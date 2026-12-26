@@ -54,6 +54,10 @@ After the run the harness scans the session transcript and its subagents' at eve
 agents included, for `gh`, `git fetch`, `git pull`, `curl`, `wget`, web tools and this eval's data
 directory; one hit voids that run, which the row counts under `voided=`. A run that modifies the checkout is voided and the checkout reset.
 
+A run whose own transcript is not on this machine gets the status `no-transcript`: nobody checked it, so it
+is not judged and also counts under `voided=`. A `--rescore` where the transcript is decides again. A
+`--rescore` keeps a run `voided-blindness` while a transcript that its stored hits name is missing.
+
 ## Arms
 
 One file per arm under `arms/`: a short header, `---`, then the prompt. Header keys: `spawn`

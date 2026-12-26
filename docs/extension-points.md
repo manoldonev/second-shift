@@ -361,6 +361,8 @@ Failures: registry entry with no agent file (either root); consumer agent file r
 
 **Which checkout it judges.** The one that holds the hook's `cwd`, a linked worktree included. Agent files come from that checkout, never from the main checkout. The config is the first file that exists of the checkout's own config, `SECOND_SHIFT_CONFIG` and the main checkout's config. The checkout's own comes first because one commit changes the registry and the agent file together. In a linked worktree judged with a config that is not its own, a `reviewers.add` name with no agent file there is a notice on stderr, not a denial; with the worktree's own config it denies. `SECOND_SHIFT_REPO_ROOT` replaces the checkout, and there is then no main-checkout config. A commit into another directory than `cwd` is not judged there: for `cd <dir> && git commit` the gate judges the directory where the session was, and for `git -C <dir> commit` the hook does not run.
 
+**A config that it cannot read.** When the config file is not a JSON object, this check and `check-model-tiers.sh` do not run. The command line names the file and exits 1. The hook lets the commit through and shows a message that names the file and the check.
+
 ### `check-model-tiers.sh` (config-aware)
 
 Asserts the `.mjs` workflow model tables ↔ agent frontmatter agreement, now with a third input: config `reviewers.modelOverrides`. Precedence: `modelOverrides` > agent frontmatter default. The observed need: security-reviewer runs `opus` in one repo and `sonnet` in another from the same plugin-shipped agent file.

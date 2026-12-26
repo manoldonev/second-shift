@@ -38,7 +38,9 @@
 #   config           the first that exists of $SECOND_SHIFT_CONFIG,
 #                    <consumer>/.claude/second-shift.config.json and the main checkout's
 #                    config (no main-checkout candidate under $SECOND_SHIFT_REPO_ROOT).
-#                    Supplies reviewers.modelOverrides. None = no overrides.
+#                    Supplies reviewers.modelOverrides. None = no overrides. One that is not a
+#                    JSON object stops the check: exit 1, or in the hook a message to the user
+#                    and no denial.
 #
 # A commit into another directory than the hook's cwd (`cd <dir> && git commit`) is not
 # judged there: the command text is not parsed for one.
@@ -178,6 +180,17 @@ for cand in "${SECOND_SHIFT_CONFIG:-}" "${REPO_ROOT:+$REPO_ROOT/.claude/second-s
     "${MAIN_ROOT:+$MAIN_ROOT/.claude/second-shift.config.json}"; do
     if [ -n "$cand" ] && [ -f "$cand" ]; then CONFIG="$cand"; break; fi
 done
+
+# LOCKSTEP-BEGIN config-not-an-object
+if [ -n "$CONFIG" ] && ! jq -e 'type == "object"' "$CONFIG" >/dev/null 2>&1; then
+    msg="$(basename "$0" .sh) did not run: the config $CONFIG is not a JSON object."
+    [ "$HOOK_MODE" -eq 1 ] || { echo "$msg" >&2; exit 1; }
+    msg="$msg This commit is not checked by it."
+    echo "$msg" >&2
+    jq -n --arg m "$msg" '{systemMessage: $m}'
+    exit 0
+fi
+# LOCKSTEP-END config-not-an-object
 
 errors=()
 

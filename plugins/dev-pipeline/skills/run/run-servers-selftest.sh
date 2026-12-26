@@ -7,6 +7,25 @@ set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
 
+# The next launch of a case stops the server that a killed run left; a suite that ends before it leaves that server up.
+# lsof prints the resolved path of a working directory
+TP="$(cd "$T" && pwd -P)"
+# shellcheck disable=SC2329  # invoked from the trap
+left_pids() { # the user's processes that work in this suite's temporary directory
+  lsof -nP -w -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null \
+    | awk -v t="$TP" -v me="$$" '/^p/ { p = substr($0, 2) } /^n/ { n = substr($0, 2); if (p != me && (n == t || index(n, t "/") == 1)) print p }'
+}
+# shellcheck disable=SC2329  # invoked from the trap
+stop_left() { # a killed process can have started another one after the listing, so it lists again
+  local _ pids
+  for _ in 1 2 3 4 5; do
+    pids="$(left_pids)"; [ -n "$pids" ] || return 0
+    # shellcheck disable=SC2086  # one word per pid
+    kill -KILL $pids 2>/dev/null; sleep 0.2
+  done
+}
+trap 'case_lines; stop_left; rm -rf "$T"' EXIT
+
 echo "[run-servers-selftest] the servers a render needs: start, ownership, stop"
 
 FRAMES=$'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
@@ -21,7 +40,10 @@ srv_config() { # srv_config <one servers entry> [<smokeCommand>] -> a config who
 }
 up() { curl -s -o /dev/null "http://127.0.0.1:$1/" 2>/dev/null; }
 wait_up() { local i; for i in $(seq 1 50); do up "$1" && return 0; sleep 0.2; done; return 1; }
-listen() { ( cd "$T" && exec python3 -m http.server "$1" --bind 127.0.0.1 >/dev/null 2>&1 ) & LP=$!; wait_up "$1"; }   # a listener of this suite's own, pid in $LP
+listen() { # a listener of this suite's own, pid in $LP; after its case's fixture, which decides if the case is selected
+  LP=""; [ "$CASE_ON" -eq 1 ] || return 0
+  ( cd "$T" && exec python3 -m http.server "$1" --bind 127.0.0.1 >/dev/null 2>&1 ) & LP=$!; wait_up "$1"
+}
 group_live() { ps -A -o pgid= -o stat= 2>/dev/null | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit !f }'; }
 wait_gone() { local i; for i in $(seq 1 75); do group_live "$1" || return 0; sleep 0.2; done; return 1; }
 REC() { printf '%s' "$d/main/.claude/pipeline-state/run-42/servers"; }
@@ -42,9 +64,10 @@ wait_record() { # wait_record <log>: the pgid run.sh recorded for its server by 
 
 # (sv1) the server starts with {port} and {envFile} substituted, on its fixed port; the missing envFile is copied from its
 #       envTemplate before the claim; both prompts name its URLs; the exit stops its group alone
-p="$(base_port)"; listen "$((p + 1))"; fl="$LP"
+p="$(base_port)"
 ent="$(srv api "cat {envFile} > $T/sv1/env-seen; $STUB" "$p" "../env dir/.env" "../env dir/.env.example")"
 FIXTURE_CONFIG="$(srv_config "$ent")" fixture sv1 "- true" "$FRAMES"
+listen "$((p + 1))"; fl="$LP"
 mkdir -p "$d/env dir"; echo "API_KEY=from-the-template" > "$d/env dir/.env.example"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(sv1) a run whose record has frames starts its server and approves"
 [ "$(cat "$d/env dir/.env" 2>/dev/null)" = "API_KEY=from-the-template" ] && grep -q "copied its envTemplate" <<<"$OUT" \
@@ -75,7 +98,7 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect
 #       smoke, and that listener is left running
 p="$(base_port)"
 # shellcheck disable=SC2016  # the wrapper's own variables expand when it runs, not here
-printf '#!/usr/bin/env bash\ncase "$*" in *-pass1-*|*-plain-*) exec %q "$@" ;; esac\nif [ ! -f "$FAKE_GH/swapped" ]; then\n  touch "$FAKE_GH/swapped"\n  for x in $(lsof -nP -iTCP:%s -sTCP:LISTEN -t 2>/dev/null); do kill "$x"; done\n  for i in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:%s/ || break; sleep 0.2; done\n  ( cd / && exec python3 -m http.server %s --bind 127.0.0.1 >/dev/null 2>&1 ) & echo $! > "$FAKE_GH/foreign.pid"\n  for i in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:%s/ && break; sleep 0.2; done\nfi\nexec %q "$@"\n' \
+printf '#!/usr/bin/env bash\ncase "$*" in *-pass1-*|*-plain-*) exec %q "$@" ;; esac\nif [ ! -f "$FAKE_GH/swapped" ]; then\n  touch "$FAKE_GH/swapped"\n  for x in $(lsof -nP -iTCP:%s -sTCP:LISTEN -t 2>/dev/null); do kill "$x"; done\n  for i in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:%s/ || break; sleep 0.2; done\n  ( cd "$FAKE_GH" && exec python3 -m http.server %s --bind 127.0.0.1 >/dev/null 2>&1 ) & echo $! > "$FAKE_GH/foreign.pid"\n  for i in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:%s/ && break; sleep 0.2; done\nfi\nexec %q "$@"\n' \
   "$T/bin/claude" "$p" "$p" "$p" "$p" "$T/bin/claude" > "$T/bin/claude-swap"; chmod +x "$T/bin/claude-swap"
 FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture sv4 "- true" "$FRAMES"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; RUN_CLAUDE="$T/bin/claude-swap" run_case "$d"
@@ -87,8 +110,9 @@ grep -q 'outside the process group' <<<"$OUT" && [ ! -e "$(SD)/smoke-1.1.log" ] 
 
 # (sv5) a listener already on the server's port: the run refuses before it starts the server, tries no other port, and
 #       leaves the listener running
-p="$(base_port)"; listen "$p"; fl="$LP"
+p="$(base_port)"
 FIXTURE_CONFIG="$(srv_config "$(srv api "touch $T/sv5/started; $STUB" "$p")")" fixture sv5 "- true" "$FRAMES"
+listen "$p"; fl="$LP"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect env-not-ready "(sv5) a port another process holds"
 grep -q "port $p is held by pid $fl, which this run did not start; no other port is tried" <<<"$OUT" && [ ! -e "$T/sv5/started" ] && ! grep -q 'server api: starting' <<<"$OUT" \
   && ok "(sv5) the refusal names the holder, and the start command never runs" || bad "(sv5) $(grep 'terminal:\|server api' <<<"$OUT" | tail -n 2 | tr '\n' '|')"
@@ -100,16 +124,19 @@ kill "$fl" 2>/dev/null; wait "$fl" 2>/dev/null
 mkdir -p "$T/failps"
 # shellcheck disable=SC2016  # the stub's own variables expand when it runs, not here
 printf '#!/bin/sh\ncase " $* " in *" -A "*) [ ! -e "$FAKE_GH/ps-fails" ] || exit 1 ;; esac\nexec %s "$@"\n' "$(command -v ps)" > "$T/failps/ps"; chmod +x "$T/failps/ps"
-p="$(base_port)"; listen "$((p + 1))"; fl="$LP"
+p="$(base_port)"
 FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture sv6 "- true" "$FRAMES"
+listen "$((p + 1))"; fl="$LP"
 printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"
-( cd "$d/main" && PATH="$T/failps:$PATH" exec bash "$RUN" 42 > "$d/sv6.log" 2>&1 ) & rp=$!
-if wait_record "$d/sv6.log"; then
-  : > "$FAKE_GH/ps-fails"; kill -TERM "$rp"; wait "$rp"; xrc=$?
-  [ "$xrc" -eq 143 ] && wait_gone "$RP" && [ ! -e "$(REC)" ] && ok "(sv6) TERM stops the server's process group and drops the record" \
-    || { bad "(sv6) rc=$xrc, group $RP $(group_live "$RP" && echo alive)"; [ -z "$RP" ] || kill -KILL -- "-$RP" 2>/dev/null; }
-else bad "(sv6) the run recorded no server group by its first round";kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; fi
-session_sleep_reap
+if [ "$CASE_ON" -eq 1 ]; then
+  ( cd "$d/main" && PATH="$T/failps:$PATH" exec bash "$RUN" 42 > "$d/sv6.log" 2>&1 ) & rp=$!
+  if wait_record "$d/sv6.log"; then
+    : > "$FAKE_GH/ps-fails"; kill -TERM "$rp"; wait "$rp"; xrc=$?
+    [ "$xrc" -eq 143 ] && wait_gone "$RP" && [ ! -e "$(REC)" ] && ok "(sv6) TERM stops the server's process group and drops the record" \
+      || { bad "(sv6) rc=$xrc, group $RP $(group_live "$RP" && echo alive)"; [ -z "$RP" ] || kill -KILL -- "-$RP" 2>/dev/null; }
+  else bad "(sv6) the run recorded no server group by its first round";kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; fi
+  session_sleep_reap
+fi
 kill -0 "$fl" 2>/dev/null && up "$((p + 1))" && ok "(sv6) the listener outside the group stays up" || bad "(sv6) the foreign listener on $((p + 1)) is gone"
 kill "$fl" 2>/dev/null; wait "$fl" 2>/dev/null
 
@@ -118,6 +145,7 @@ kill "$fl" 2>/dev/null; wait "$fl" 2>/dev/null
 for c in sv7 sv8; do
   p="$(base_port)"
   FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture "$c" "- true" "$FRAMES"
+  [ "$CASE_ON" -eq 1 ] || continue
   printf 'build-sleep\nbuild-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$d/tmp"
   ( cd "$d/main" && TMPDIR="$d/tmp" exec bash "$RUN" 42 > "$d/$c-1.log" 2>&1 ) & rp=$!
   if ! wait_record "$d/$c-1.log"; then bad "($c) the first launch recorded no server group by its first round"; kill -TERM "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; session_sleep_reap; continue; fi
@@ -149,17 +177,19 @@ printf '#!/bin/sh\ncase " $* " in *" command= "*) [ ! -e %s/hold ] || { touch %s
   "$T/holdps" "$T/holdps" "$T/holdps" "$(command -v ps)" > "$T/holdps/ps"; chmod +x "$T/holdps/ps"
 FIXTURE_CONFIG="$(srv_config "$(srv api "[ -e $T/sv10/fast ] || { touch $T/sv10/fast; exec sleep 300; }; $STUB" "$p")")" fixture sv10 "- true" "$FRAMES"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$d/tmp"
-( cd "$d/main" && export PATH="$T/holdps:$PATH" TMPDIR="$d/tmp" && exec bash "$RUN" 42 > "$d/sv10-1.log" 2>&1 ) & rp=$!
-RP=""; for i in $(seq 1 60); do awk -F'\t' '$3 == "sleep 300" { f = 1 } END { exit !f }' "$(REC)" 2>/dev/null && { RP="$(cut -f1 "$(REC)" | head -n 1)"; break; }; sleep 0.5; done
-touch "$T/holdps/hold"; for i in $(seq 1 150); do [ -e "$T/holdps/held" ] && break; sleep 0.2; done
-kill -KILL "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; rm -f "$T/holdps/hold"
-[ -e "$T/holdps/held" ] && [ -n "$RP" ] && [ "$(cut -f1 "$(REC)" 2>/dev/null | head -n 1)" = "$RP" ] \
-  && ok "(sv10) a kill while the leader is being read leaves the record whole" || bad "(sv10) held: $([ -e "$T/holdps/held" ] && echo yes || echo no), record after the kill: '$(cat "$(REC)" 2>/dev/null)'"
-if [ -n "$RP" ] && group_live "$RP"; then
-  ok "(sv10) a server still coming up is recorded, and a killed run leaves its group running"
-  run_case "$d" --resume; expect approved "(sv10) the next launch runs to its approve"
-  ! group_live "$RP" && grep -q "stopped process group $RP, which an earlier launch" <<<"$OUT" && ok "(sv10) the group recorded during its ready poll is stopped after the claim" || bad "(sv10) the group $RP $(group_live "$RP" && echo is still alive)"
-else bad "(sv10) no live group recorded during the ready poll within 30 s (record: $(cat "$(REC)" 2>/dev/null))"; [ -z "$RP" ] || kill -TERM -- "-$RP" 2>/dev/null; fi
+if [ "$CASE_ON" -eq 1 ]; then
+  ( cd "$d/main" && export PATH="$T/holdps:$PATH" TMPDIR="$d/tmp" && exec bash "$RUN" 42 > "$d/sv10-1.log" 2>&1 ) & rp=$!
+  RP=""; for i in $(seq 1 60); do awk -F'\t' '$3 == "sleep 300" { f = 1 } END { exit !f }' "$(REC)" 2>/dev/null && { RP="$(cut -f1 "$(REC)" | head -n 1)"; break; }; sleep 0.5; done
+  touch "$T/holdps/hold"; for i in $(seq 1 150); do [ -e "$T/holdps/held" ] && break; sleep 0.2; done
+  kill -KILL "$rp" 2>/dev/null; wait "$rp" 2>/dev/null; rm -f "$T/holdps/hold"
+  [ -e "$T/holdps/held" ] && [ -n "$RP" ] && [ "$(cut -f1 "$(REC)" 2>/dev/null | head -n 1)" = "$RP" ] \
+    && ok "(sv10) a kill while the leader is being read leaves the record whole" || bad "(sv10) held: $([ -e "$T/holdps/held" ] && echo yes || echo no), record after the kill: '$(cat "$(REC)" 2>/dev/null)'"
+  if [ -n "$RP" ] && group_live "$RP"; then
+    ok "(sv10) a server still coming up is recorded, and a killed run leaves its group running"
+    run_case "$d" --resume; expect approved "(sv10) the next launch runs to its approve"
+    ! group_live "$RP" && grep -q "stopped process group $RP, which an earlier launch" <<<"$OUT" && ok "(sv10) the group recorded during its ready poll is stopped after the claim" || bad "(sv10) the group $RP $(group_live "$RP" && echo is still alive)"
+  else bad "(sv10) no live group recorded during the ready poll within 30 s (record: $(cat "$(REC)" 2>/dev/null))"; [ -z "$RP" ] || kill -TERM -- "-$RP" 2>/dev/null; fi
+fi
 
 # (sv11) the started server loses its port after a green smoke: the run ends env-not-ready before any review session
 p="$(base_port)"
@@ -212,11 +242,13 @@ for tool in git jq curl python3 perl; do tp="$(command -v "$tool")"; [ -n "$tp" 
 ln -sf "$BASH" "$T/nolsof/bash"
 p="$(base_port)"
 FIXTURE_CONFIG="$(srv_config "$(srv api "$STUB" "$p")")" fixture sv14 "- true" "$FRAMES"
-OUT="$( cd "$d/main" && PATH="$T/nolsof:$T/bin" "$BASH" "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
-if PATH="$T/nolsof:$T/bin" command -v lsof >/dev/null 2>&1; then ok "(sv14) (skipped: lsof still resolvable on the stripped PATH)"
-else
-  expect env-lsof "(sv14) servers with no lsof"
-  grep -qx ready-for-dev "$FAKE_GH/labels" && ! grep -qx in-progress "$FAKE_GH/labels" && ok "(sv14) refused before the claim" || bad "(sv14) labels: $(tr '\n' ' ' < "$FAKE_GH/labels")"
+if [ "$CASE_ON" -eq 1 ]; then
+  OUT="$( cd "$d/main" && PATH="$T/nolsof:$T/bin" "$BASH" "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
+  if PATH="$T/nolsof:$T/bin" command -v lsof >/dev/null 2>&1; then ok "(sv14) (skipped: lsof still resolvable on the stripped PATH)"
+  else
+    expect env-lsof "(sv14) servers with no lsof"
+    grep -qx ready-for-dev "$FAKE_GH/labels" && ! grep -qx in-progress "$FAKE_GH/labels" && ok "(sv14) refused before the claim" || bad "(sv14) labels: $(tr '\n' ' ' < "$FAKE_GH/labels")"
+  fi
 fi
 
 # (sv15) a check moves the worktree off the head: the run ends env-worktree-diverged before the smoke uses the server
