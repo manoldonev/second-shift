@@ -9,7 +9,7 @@ Each LLM dispatch site names an abstract **tier**; this table is the authority t
 into a concrete dispatch token. The tier each agent actually runs at lives in two places that must
 stay in lockstep: each agent's `model:` frontmatter (the `agents/<name>.md` in whichever plugin
 ships that agent) and the two `.mjs` dispatch tables that re-state it (`REVIEWER_MODEL` in
-`workflows/code-review.mjs`, `INTAKE_MODEL` in `workflows/intake-review.mjs`, `FANOUT_MODEL` in `workflows/intake-fanout.mjs`). `check-model-tiers.sh`
+`workflows/code-review.mjs`, `FANOUT_MODEL` in `workflows/intake-fanout.mjs`). `check-model-tiers.sh`
 (in the marketplace repo's `scripts/`) enforces that lockstep in CI.
 
 **This table is PARSED, not just read.** `check-model-tiers.sh` reads the `Tier` and
@@ -43,8 +43,7 @@ There is no rule that shipped defaults stay `opus`. Two conditions travel with e
 
 - **The dispatcher degrades.** A consumer without Fable access must lose a call, never an agent:
   an engine that dispatches at `cross` falls back to `reasoning` when the dispatch fails, and the
-  record says so. `code-review.mjs` and `intake-review.mjs` do not degrade, which is why their
-  agents stay off `cross`.
+  record says so. `code-review.mjs` does not degrade, which is why its agents stay off `cross`.
 - **The record says what was measured.** Fable as a second family is read against the published
   finding that two families from one provider still share many errors; a default that cites the
   other family as independent must have measured it.
@@ -53,7 +52,8 @@ The intake fan-out runs its lens writer and every lens at `reasoning`. A failed 
 once, on the token `reasoning` resolves to, so an override that names an unreachable model still
 gets one attempt on a model the account has.
 
-A repo still retargets per agent through `reviewers.modelOverrides` (e.g. `"spec-reviewer": "fable"`)
-or per tier through `reviewers.tierMap` (`"cross": "opus"` turns Fable off). A tier the
+A repo still retargets per agent through `reviewers.modelOverrides` (e.g. `"security-reviewer": "fable"`)
+or per tier through `reviewers.tierMap` (`"cross": "opus"` turns Fable off). Both reach only the
+agents that a dispatch table names; any other agent runs on the `model:` of its file. A tier the
 subscription cannot dispatch, set by override on an engine that does not degrade, produces a dead
 reviewer, reported as dead rather than quietly skipped.

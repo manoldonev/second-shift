@@ -16,8 +16,7 @@
 # Direction: table -> frontmatter. An agent that no table names is not checked.
 #
 # Tables validated, all under review-toolkit/workflows/:
-#   REVIEWER_MODEL in code-review.mjs, INTAKE_MODEL in intake-review.mjs, FANOUT_MODEL in
-#   intake-fanout.mjs. They declare an abstract TIER, resolved through the alphabet parsed from
+#   REVIEWER_MODEL in code-review.mjs, FANOUT_MODEL in intake-fanout.mjs. They declare an abstract TIER, resolved through the alphabet parsed from
 #   review-toolkit/model-tiering.md. Each file also inlines a DEFAULT_TIER_MAP copy (the sandbox
 #   forbids imports), which is held against that same authority. An inline `model: '<tier>'`
 #   literal on a dispatch line is a declaration of its own and is checked too.
@@ -197,7 +196,7 @@ scan_unknown_inline_literals() {
 }
 
 # --- Map tables: 'agent': 'model' entries (agent may be plugin:-qualified). ---
-for tbl in code-review.mjs intake-review.mjs intake-fanout.mjs; do
+for tbl in code-review.mjs intake-fanout.mjs; do
     file="$WF/$tbl"
     [ -f "$file" ] || { errors+=("MISSING-TABLE: $file not found"); continue; }
     check_inline_default_map "$file" "$tbl"

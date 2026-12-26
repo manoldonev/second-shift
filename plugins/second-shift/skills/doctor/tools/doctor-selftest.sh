@@ -66,7 +66,6 @@ mkdir -p "$INSTALL/dev-pipeline/2.1.0/skills/run" "$INSTALL/dev-pipeline/2.1.0/t
 # would FAIL the upgrade-skew check. No other plugin reads workflows/code-review.mjs, so the
 # green install leaves it out. The skew scenarios point at their own install dir.
 : > "$INSTALL/review-toolkit/2.0.2/workflows/intake-fanout.mjs"
-: > "$INSTALL/review-toolkit/2.0.2/workflows/intake-review.mjs"
 : > "$INSTALL/review-toolkit/2.0.2/model-tiering.md"
 # The stub echoes the tier doc it was handed, so a scenario can see what doctor passed.
 # shellcheck disable=SC2016 # emitting a literal stub script — $1 must not expand here
@@ -124,11 +123,10 @@ mkdir -p "$INSTALL/predates/review-toolkit/2.0.2"
 scenario rt-predates      plugin-list-rt-predates.json settings-green.json marketplace-list-pinned.json 1 "review-toolkit 2.0.2 predates the fan-out move — update all second-shift plugins together (/second-shift:local-dev-refresh)"
 # ...and nothing reads that fan-out when dev-pipeline and intake-toolkit are both disabled.
 scenario rt-predates-unused plugin-list-rt-predates-unused.json settings-green.json marketplace-list-pinned.json 0 "summary: 0 failed"
-# The same install dir, now carrying code-review.mjs, the tier alphabet and intake-review.mjs but
-# not intake-fanout.mjs, which intake's Explore stage copies.
+# The same install dir, now carrying code-review.mjs and the tier alphabet but not
+# intake-fanout.mjs, which intake's Explore stage copies.
 mkdir -p "$INSTALL/predates/review-toolkit/2.0.2/workflows"
 : > "$INSTALL/predates/review-toolkit/2.0.2/workflows/code-review.mjs"
-: > "$INSTALL/predates/review-toolkit/2.0.2/workflows/intake-review.mjs"
 : > "$INSTALL/predates/review-toolkit/2.0.2/model-tiering.md"
 scenario rt-no-fanout     plugin-list-rt-predates.json settings-green.json marketplace-list-pinned.json 1 "intake-toolkit reads workflows/intake-fanout.mjs"
 if grep -qF "dev-pipeline reads" <<< "$LAST_OUT"; then check "rt-no-fanout blames only the reader whose file is missing" 1

@@ -61,8 +61,8 @@ DEFAULT_CAP=15
 # A dispatch-time nudge and an agent-doc deadline are independent mitigations, and a
 # demonstrated death earns both. Why each name is enrolled:
 #   plan-reviewer             died at the cap without emitting; no dispatch-time nudge reaches it.
-#   spec-reviewer             two dark attempts, both at the cap with zero output, while its
-#                             dispatch (intake-review.mjs) already appended a nudge.
+#   spec-reviewer             two dark attempts, both at the cap with zero output, although the
+#                             dispatch prompt carried a nudge.
 #   test-coverage-reviewer,   the only panel reviewers with a non-zero dark column in
 #   maintainability-reviewer  in a measurement of 47 review rounds (10 of 41 and 1 of 47 dispatches),
 #                             although code-review.mjs appends BOUNDED_EXPLORATION to both.

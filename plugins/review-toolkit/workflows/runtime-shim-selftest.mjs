@@ -27,7 +27,6 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CODE_REVIEW_MJS = join(HERE, 'code-review.mjs')
-const INTAKE_REVIEW_MJS = join(HERE, 'intake-review.mjs')
 
 let PASS = 0
 let FAIL = 0
@@ -47,8 +46,8 @@ const eq = (m, actual, expected) => {
 const ok = (m, cond, detail) => (cond ? pass(m) : fail(detail === undefined || detail === '' ? m : `${m}\n         ${detail}`))
 
 // A well-formed REVIEW_RESULT block for code-review's FINDINGS_SCHEMA. The field names
-// and the verdict enum are NOT interchangeable with the intake/gate schemas — production's
-// validateShape rejects a near-miss, which is the point.
+// and the verdict enum are exact — production's validateShape rejects a near-miss, which is
+// the point.
 const findingsBlock = (verdict = 'approve') =>
   reviewBlock({
     verdict,
@@ -83,7 +82,6 @@ console.log('[runtime-shim-selftest]')
 console.log('── Case A: meta-strip + wrap executes production bodies')
 for (const [name, path] of [
   ['code-review.mjs', CODE_REVIEW_MJS],
-  ['intake-review.mjs', INTAKE_REVIEW_MJS],
   ['intake-fanout.mjs', join(HERE, 'intake-fanout.mjs')],
 ]) {
   try {
@@ -397,166 +395,6 @@ console.log('── Case T: tier resolution through reviewers.tierMap')
     config: { reviewers: { tierMap: { emit: 'sonnet' } } },
   })
   eq('T8 the emit leg follows a retargeted emit tier', calls[2]?.opts?.model, 'sonnet')
-}
-
-// ---------------------------------------------------------------------------
-// Case M — intake-review.mjs's per-agent wall-clock ceiling. The hung leg's promise never
-// resolves, so only the ceiling's setTimeout ends the test. It is patched to fire on the next
-// tick, not after 15 minutes: `new Function` bodies resolve globals at CALL time, and
-// clearTimeout still works on the real timer id the patch returns.
-// ---------------------------------------------------------------------------
-console.log('── Case M: intake-review.mjs per-agent wall-clock ceiling')
-
-const specBlock = (verdict = 'implementable') => reviewBlock({ verdict, findings: [] })
-const explorerBlock = () =>
-  reviewBlock({
-    modulesAffected: [{ module: 'm' }],
-    estimatedScope: { filesToCreate: 1, filesToModify: 2, modulesTouched: 1 },
-  })
-
-const runIntake = (behaviors, argsOverride = {}) => {
-  const f = makeFakeAgent(behaviors)
-  const args = {
-    issue: '283',
-    issueBody: 'Issue body text.',
-    config: { reviewers: {} },
-    ...argsOverride,
-  }
-  return makeRunner(INTAKE_REVIEW_MJS)(f.agent, parallel, pipeline, args, noop, noop, undefined).then((r) => ({
-    result: r,
-    calls: f.calls,
-  }))
-}
-
-{
-  const origSetTimeout = globalThis.setTimeout
-  globalThis.setTimeout = (fn, _ms, ...rest) => origSetTimeout(fn, 0, ...rest)
-  try {
-    // spec-reviewer's dispatch hangs forever; codebase-explorer resolves normally in the
-    // same fan-out. "Per-agent" means the hang must not block the other leg.
-    const { result, calls } = await runIntake([() => new Promise(() => {}), explorerBlock()])
-    const spec = result.specReview
-    const explorer = result.codebaseExplorer
-    ok('M1 the hung leg is declared dark via the ceiling, not a parsed result', spec.result === null)
-    ok('M2 the hung leg carries the ceiling dark-marker shape', spec.retried === true && spec.failed === true && spec.ceiling === true)
-    ok('M3 the ceiling error names the wall-clock ceiling, not the turn cap', /wall-clock ceiling/.test(String(spec.error)))
-    ok(
-      'M4 the OTHER leg is unaffected by its sibling hanging (per-agent, not fan-out-wide)',
-      !!explorer.result && explorer.result.modulesAffected.length === 1,
-    )
-    ok(
-      'M5 only one dispatch was ever attempted for the hung leg (proves darkness came from the timer, not a turn-cap retry loop)',
-      calls.filter((c) => c.opts.agentType === 'review-toolkit:spec-reviewer').length === 1,
-    )
-  } finally {
-    globalThis.setTimeout = origSetTimeout
-  }
-}
-{
-  // Runs under the REAL (unpatched) 15-minute ceiling; a normal resolution always wins that race.
-  const { result } = await runIntake([specBlock('implementable'), explorerBlock()])
-  ok(
-    'M6 a normal fan-out completes via the real dispatch, unaffected by the ceiling',
-    result.specReview.result.verdict === 'implementable' && !result.specReview.ceiling,
-  )
-}
-
-// ---------------------------------------------------------------------------
-// Case N — intake-review.mjs's referencedDocs content injection. The prompt tells the agents
-// not to re-fetch these docs, so the content must ride in BOTH prompts.
-// ---------------------------------------------------------------------------
-console.log('── Case N: intake-review.mjs referencedDocs content injection')
-
-{
-  const referencedDocs = [{ path: 'docs/adr/foo.md', content: 'ADR CONTENT XYZ 306' }]
-  const { calls } = await runIntake([specBlock('implementable'), explorerBlock()], { referencedDocs })
-  const specPrompt = calls.find((c) => c.opts.agentType === 'review-toolkit:spec-reviewer').prompt
-  const explorerPrompt = calls.find((c) => c.opts.agentType === 'review-toolkit:codebase-explorer').prompt
-  ok('N1 spec-reviewer prompt carries the referenced doc path', specPrompt.includes('docs/adr/foo.md'))
-  ok('N2 spec-reviewer prompt carries the referenced doc CONTENT, not just the path', specPrompt.includes('ADR CONTENT XYZ 306'))
-  ok('N3 codebase-explorer prompt also carries the referenced doc content', explorerPrompt.includes('ADR CONTENT XYZ 306'))
-}
-
-{
-  const { calls } = await runIntake([specBlock('implementable'), explorerBlock()])
-  const noNote = calls.every((c) => !/Referenced docs|REFERENCED DOC/.test(c.prompt))
-  ok('N4 an empty referencedDocs emits no docs note or block on either prompt', noNote)
-}
-
-// ---------------------------------------------------------------------------
-// Case TI — the tier seam on the OTHER ladder. intake-review.mjs carries its own copy of the
-// `tierMap` merge and `modelFor`, which Case T does not execute.
-//
-// `args.agents` selects a single descriptor, which is what makes `calls[i]` positional here
-// the way `args.reviewers` does in Case T.
-// ---------------------------------------------------------------------------
-console.log('── Case TI: tier resolution on the intake ladder')
-{
-  const { calls } = await runIntake([specBlock()], {
-    agents: ['review-toolkit:spec-reviewer'],
-    config: { reviewers: {} },
-  })
-  eq('TI1 default tierMap resolves reasoning -> opus (unchanged for existing consumers)', calls[0]?.opts?.model, 'opus')
-}
-{
-  const { calls } = await runIntake([specBlock()], {
-    agents: ['review-toolkit:spec-reviewer'],
-    config: { reviewers: { tierMap: { reasoning: 'haiku' } } },
-  })
-  eq('TI2 a custom tierMap value reaches the intake dispatch', calls[0]?.opts?.model, 'haiku')
-}
-{
-  const { calls } = await runIntake([specBlock()], {
-    agents: ['review-toolkit:spec-reviewer'],
-    config: { reviewers: { tierMap: { reasoning: 'haiku' }, modelOverrides: { 'spec-reviewer': 'sonnet' } } },
-  })
-  eq('TI3 modelOverrides beats the tierMap on the intake ladder', calls[0]?.opts?.model, 'sonnet')
-}
-{
-  // TI4 — MERGE, not replace: retargeting `reasoning` leaves `code` at its shipped default.
-  // A replace-semantics implementation resolves the explorer to undefined or to the fallback.
-  const { calls } = await runIntake([explorerBlock()], {
-    agents: ['review-toolkit:codebase-explorer'],
-    config: { reviewers: { tierMap: { reasoning: 'haiku' } } },
-  })
-  eq('TI4 a partial tierMap leaves the intake explorer at the shipped default', calls[0]?.opts?.model, 'sonnet')
-}
-{
-  // TI5 — an override may itself NAME a tier, and resolves through the effective map rather
-  // than reaching dispatch raw as the literal string 'emit'.
-  const { calls } = await runIntake([explorerBlock()], {
-    agents: ['review-toolkit:codebase-explorer'],
-    config: { reviewers: { modelOverrides: { 'codebase-explorer': 'emit' } } },
-  })
-  eq('TI5 an intake override naming a tier resolves through the map', calls[0]?.opts?.model, 'haiku')
-}
-{
-  // Two sentinel-bearing but unparseable attempts drive the ladder into emitStructured.
-  const bad = 'REVIEW_RESULT\n```json\n{not valid json,,,}\n```'
-  const emitted = { verdict: 'implementable', findings: [] }
-  const { calls } = await runIntake([bad, bad, emitted], {
-    agents: ['review-toolkit:spec-reviewer'],
-    config: { reviewers: {} },
-  })
-  eq('TI6 the intake emit leg still defaults to haiku', calls[2]?.opts?.model, 'haiku')
-}
-{
-  const bad = 'REVIEW_RESULT\n```json\n{not valid json,,,}\n```'
-  const emitted = { verdict: 'implementable', findings: [] }
-  const { calls } = await runIntake([bad, bad, emitted], {
-    agents: ['review-toolkit:spec-reviewer'],
-    config: { reviewers: { modelOverrides: { 'structured-emitter': 'opus' } } },
-  })
-  eq('TI7 the intake emit leg honors a modelOverrides entry', calls[2]?.opts?.model, 'opus')
-}
-{
-  const bad = 'REVIEW_RESULT\n```json\n{not valid json,,,}\n```'
-  const emitted = { verdict: 'implementable', findings: [] }
-  const { calls } = await runIntake([bad, bad, emitted], {
-    agents: ['review-toolkit:spec-reviewer'],
-    config: { reviewers: { tierMap: { emit: 'sonnet' } } },
-  })
-  eq('TI8 the intake emit leg follows a retargeted emit tier', calls[2]?.opts?.model, 'sonnet')
 }
 
 // ---------------------------------------------------------------------------

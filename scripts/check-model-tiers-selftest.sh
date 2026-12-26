@@ -98,14 +98,12 @@ CUSTOM_MAP="  deep: 'opus',
   fast: 'sonnet',
   sink: 'haiku',"
 custom() { # custom <name> <tier of security-reviewer>
-  local dst tbl
+  local dst
   dst=$(variant "$1" "  'security-reviewer': '$2'," "$CUSTOM_MAP")
   printf '## Tier alphabet\n\n| Tier | Dispatch token |\n| --- | --- |\n| deep | opus |\n| fast | sonnet |\n| sink | haiku |\n' \
     > "$dst/review-toolkit/model-tiering.md"
-  for tbl in intake-review intake-fanout; do
-    printf "const DEFAULT_TIER_MAP = {\n%s\n}\n\nconst T = {\n  'spec-reviewer': 'deep',\n}\n" "$CUSTOM_MAP" \
-      > "$dst/review-toolkit/workflows/$tbl.mjs"
-  done
+  printf "const DEFAULT_TIER_MAP = {\n%s\n}\n\nconst T = {\n  'spec-reviewer': 'deep',\n}\n" "$CUSTOM_MAP" \
+    > "$dst/review-toolkit/workflows/intake-fanout.mjs"
   printf '%s' "$dst"
 }
 passes "a custom alphabet" "$(custom custom deep)"

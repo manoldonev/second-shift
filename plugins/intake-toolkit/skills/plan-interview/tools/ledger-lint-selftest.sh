@@ -493,25 +493,22 @@ LEDGER_LINT_REPO_ROOT="$TMP" cd_bad "(ll-cd7) claude-design: a committed record 
 
 echo "[ledger-lint-selftest] receipt mode: ## Fan-out"
 
-# What the intake fan-out achieved over plain intake, per ticket. Each case breaks one rule
-# of the section and leaves the rest of the receipt legal, so its failure names one cause.
-FO_OK=$'Refuter: cross (opus/fable alternating)\nLenses: retry-semantics opus 1/3 · premortem fable 0/2\nTally: rows added 1 · snapshot claims overturned 0 · questions added 0\n\n| ID | Angle | Claim | Tag | Disposition |\n| --- | --- | --- | --- | --- |\n| F-1 | retry-semantics | The worker retries a 409 forever | new | became D-1 |\n\n### Snapshot\n\n    | D-1 | Rate limit | 100/min |'
+# Each case breaks one rule of the section and leaves the rest of the receipt legal, so its
+# failure names one cause.
+FO_OK=$'Lenses: retry-semantics opus 3 · premortem opus 2\nTally: rows added 1 · snapshot claims overturned 0 · questions added 0\n\n| ID | Angle | Claim | Tag | Disposition |\n| --- | --- | --- | --- | --- |\n| F-1 | retry-semantics | The worker retries a 409 forever | new | became D-1 |\n\n### Snapshot\n\n    | D-1 | Rate limit | 100/min |'
 fo_lint() { # fo_lint <fanout-block> — sets rc, out, err
   receipt_with "$TMP/settled.md" "$OPEN_EMPTY" "$SURFACE_EMPTY" "$CHECKS_EMPTY" "$1" > "$TMP/fo.md"
   ck_lint "$TMP/fo.md"
 }
 
-# (ll-fo3) a reasoned skip or failure is the whole section → 0; a bare one → 1
+# (ll-fo3) a reasoned failure is the whole section → 0; a bare one → 1
 fo_lint 'Fan-out: failed — exceeded 30 min'
-rc_ok=$rc
-fo_lint 'Fan-out: skipped'
-[[ "$rc_ok" -eq 0 && "$rc" -eq 1 ]] && grep -q "without saying who or what" <<< "$err" \
-  && pass "(ll-fo3) 'failed — <what>' → 0; a bare 'skipped' → 1, named" \
-  || fail "(ll-fo3) explicit forms — reasoned rc=$rc_ok bare rc=$rc err=$err"
+expect "(ll-fo3) 'failed — <what>'" 0
+fo_lint 'Fan-out: failed'
+expect "(ll-fo3) a bare 'failed'" 1 "Fan-out has no 'F-n' row"
 
 # (ll-fo3b) only the operator skips the fan-out. The operator's form, in any case and
-# at a word end, → 0; the skip lines stages and fixtures used to write → 1, under their own
-# violation, never the bare-skip one.
+# at a word end, → 0; a skip that names nobody or anybody else → 1.
 for ok_line in \
   'Fan-out: skipped — by the operator at the intake notice: no reason given' \
   'Fan-out: skipped — by the operator; a design-only ticket' \
@@ -523,157 +520,39 @@ for ok_line in \
     || fail "(ll-fo3b) operator skip — rc=$rc err=$err line=$ok_line"
 done
 for bad_line in \
+  'Fan-out: skipped' \
   'Fan-out: skipped — by intake-orchestrator; the fan-out runs only in /plan-interview pre-flight' \
   'Fan-out: skipped — by intake-interviewer; the fan-out runs only in /plan-interview pre-flight' \
   'Fan-out: skipped — by the selftest fixture, which runs no intake' \
   'Fan-out: skipped — by the operations team' \
   'Fan-out: skipped — budget, not by the operator'; do
   fo_lint "$bad_line"
-  [[ "$rc" -eq 1 ]] && grep -q "Fan-out skip does not name the operator" <<< "$err" && ! grep -q "without saying who or what" <<< "$err" \
-    && pass "(ll-fo3b) non-operator skip → 1, under its own violation: $bad_line" \
-    || fail "(ll-fo3b) non-operator skip — rc=$rc err=$err line=$bad_line"
+  expect "(ll-fo3b) non-operator skip: $bad_line" 1 "Fan-out skip does not name the operator"
 done
 
-# (ll-fo4) the disposed form with every part → 0 (the discriminator for fo5–fo9)
-fo_lint "$FO_OK"
-[[ "$rc" -eq 0 ]] && grep -q "1 fan-out item(s)" <<< "$out" \
-  && pass "(ll-fo4) minimal disposed form → 0" \
-  || fail "(ll-fo4) minimal disposed form — rc=$rc err=$err"
-
-# (ll-fo5) each mandated part removed in turn → 1, naming that part
-for part in 'Tally:' 'Refuter:' 'Lenses:' '### Snapshot'; do
-  fo_lint "$(grep -vF "$part" <<< "$FO_OK" | grep -v '^    ')"
-  [[ "$rc" -eq 1 ]] && grep -qF "${part#\#\#\# }" <<< "$err" \
-    && pass "(ll-fo5) disposed form without '$part' → 1, named" \
-    || fail "(ll-fo5) without '$part' — rc=$rc err=$err"
+# (ll-fo4) one row is enough: a tag, a citation or a missing tally that no script reads → 0
+for form in "$FO_OK" '| F-1 | retry-semantics | The worker retries a 409 forever | novel | became D-9 |'; do
+  fo_lint "$form"
+  [[ "$rc" -eq 0 ]] && grep -q "1 fan-out item(s)" <<< "$out" \
+    && pass "(ll-fo4) a section with one row → 0: ${form%%$'\n'*}" \
+    || fail "(ll-fo4) a section with one row — rc=$rc err=$err"
 done
 
-# (ll-fo6) a tag outside the enum, and an 'overturned' that names no claim → 1 each
-fo_lint "${FO_OK/| new |/| novel |}"
-rc_enum=$rc; err_enum=$err
-fo_lint "${FO_OK/| new |/| overturned |}"
-[[ "$rc_enum" -eq 1 && "$rc" -eq 1 ]] && grep -q "not in {new" <<< "$err_enum" && grep -q "must name the snapshot claim" <<< "$err" \
-  && pass "(ll-fo6) unknown tag → 1; bare 'overturned' → 1, both named" \
-  || fail "(ll-fo6) tags — enum rc=$rc_enum overturned rc=$rc err=$err_enum / $err"
-
-# (ll-fo7) a disposition citing a D-n the ledger never declares → 1
-fo_lint "${FO_OK/became D-1/became D-9}"
-[[ "$rc" -eq 1 ]] && grep -q "cites decision 'D-9'" <<< "$err" \
-  && pass "(ll-fo7) disposition cites an undeclared D-9 → 1" \
-  || fail "(ll-fo7) dangling disposition — rc=$rc err=$err"
-
-# (ll-fo8) no F rows: 1 without the empty-pool line, 0 with it
+# (ll-fo8) no F rows: 1 without the empty-pool line, 0 with it, in the wording of each version
 FO_EMPTY=$(grep -v -e '^| F-1' -e '^| ID' -e '^| ---' <<< "$FO_OK")
 fo_lint "$FO_EMPTY"
-rc_no=$rc
-# The empty-pool line belongs in the section body, above '### Snapshot' (which closes it).
-fo_lint "${FO_EMPTY/Tally:/Pool: empty — no claim survived refutation.$'\n'Tally:}"
-[[ "$rc_no" -eq 1 && "$rc" -eq 0 ]] \
-  && pass "(ll-fo8) no rows → 1; with the empty-pool line → 0" \
-  || fail "(ll-fo8) empty pool — without rc=$rc_no with rc=$rc"
+expect "(ll-fo8) no rows" 1 "Fan-out has no 'F-n' row"
+for pool in 'no claim survived refutation.' 'no lens made a claim.'; do
+  # The empty-pool line belongs in the section body, above '### Snapshot' (which closes it).
+  fo_lint "${FO_EMPTY/Tally:/Pool: empty — $pool$'\n'Tally:}"
+  expect "(ll-fo8) no rows, 'Pool: empty — $pool'" 0
+done
 
 # (ll-fo9) a snapshot pasted unindented → 1, naming the indentation rule
 fo_lint "${FO_OK/    | D-1 | Rate limit | 100\/min |/| D-7 | Rate limit | 100\/min | user-answered | intent |}"
 [[ "$rc" -eq 1 ]] && grep -q "indent the snapshot four spaces" <<< "$err" \
   && pass "(ll-fo9) unindented snapshot rows → 1, named" \
   || fail "(ll-fo9) unindented snapshot — rc=$rc err=$err"
-
-# (ll-fo10) each row-level rule broken in turn → 1, naming it: a blank Claim, a blank
-# Disposition, a 3-column row, and a tag that only starts with an enum word
-fo_row_case() { # fo_row_case <label> <replacement F-1 row> <expected stderr fragment>
-  fo_lint "${FO_OK/| F-1 | retry-semantics | The worker retries a 409 forever | new | became D-1 |/$2}"
-  [[ "$rc" -eq 1 ]] && grep -qF "$3" <<< "$err" \
-    && pass "(ll-fo10) $1 → 1, named" \
-    || fail "(ll-fo10) $1 — rc=$rc err=$err"
-}
-fo_row_case 'blank Angle' '| F-1 |  | The worker retries a 409 forever | new | became D-1 |' 'empty Angle cell'
-fo_row_case 'blank Claim' '| F-1 | retry-semantics |  | new | became D-1 |' 'empty Claim cell'
-fo_row_case 'blank Disposition' '| F-1 | retry-semantics | The worker retries a 409 forever | new |  |' 'empty Disposition cell'
-fo_row_case '4-column row (no Angle)' '| F-1 | The worker retries a 409 forever | new | became D-1 |' 'malformed fan-out row'
-fo_row_case "tag 'newer'" '| F-1 | retry-semantics | The worker retries a 409 forever | newer | became D-1 |' "tag 'newer' not in"
-
-# (ll-fo11) a '### Snapshot' that sits under another section does not count → 1
-fo_lint "$(grep -vF '### Snapshot' <<< "$FO_OK" | grep -v '^    ')"
-printf '\n## Notes\n\n### Snapshot\n\n    | D-1 | Rate limit | 100/min |\n' >> "$TMP/fo.md"
-ck_lint "$TMP/fo.md"
-[[ "$rc" -eq 1 ]] && grep -qF "no '### Snapshot' subsection" <<< "$err" \
-  && pass "(ll-fo11) a Snapshot outside the Fan-out section → 1, named" \
-  || fail "(ll-fo11) misplaced snapshot — rc=$rc err=$err"
-
-echo "[ledger-lint-selftest] receipt mode: ## Fan-out, the v5 form"
-
-# Each case is the v5 fixture with one thing changed, so its failure names one cause. The fixture's
-# rows: the retry row and the 409 row both came from F-1, the validation row from F-3, the upload-size
-# row is what F-2 already had. The mutations reach the rows by their text, and an expected violation
-# is an extended regex.
-V5="$FIX/valid-receipt-v5.md"
-VCUR_V4="$FIX/valid-receipt.md"
-f5_case() { # f5_case <label> <receipt> <expected rc> [expected stderr regex]
-  ck_lint "$2"
-  [[ "$rc" -eq "$3" ]] && { [[ -z "${4:-}" ]] || grep -qE -- "$4" <<< "$err"; } \
-    && pass "(ll-f5) $1 → $3${4:+, named}" \
-    || fail "(ll-f5) $1 — rc=$rc err=$err"
-}
-f5_sed() { # f5_sed <label> <sed expression> <expected rc> [expected stderr regex]
-  sed "$2" "$V5" > "$TMP/f5.md"
-  f5_case "$1" "$TMP/f5.md" "$3" "${4:-}"
-}
-
-# (ll-f5a) the fixture: no Refuter line, one finding that became two rows, linked rows, a tally that
-# agrees, two questions listed → 0, read as v5
-ck_lint "$V5"
-[[ "$rc" -eq 0 ]] && grep -q "receipt v5" <<< "$out" && grep -q "4 fan-out item(s)" <<< "$out" && ! grep -q '^Refuter:' "$V5" \
-  && pass "(ll-f5a) v5 receipt with no 'Refuter:' line, linked rows and an agreeing tally → 0" \
-  || fail "(ll-f5a) v5 fixture — rc=$rc out=$out err=$err"
-
-# (ll-f5b) a 'became' row with no From: naming the finding → 1
-f5_sed "the rows F-1 became carry no From:" 's/ From: F-1 |/ |/' 1 "disposition 'became D-[0-9]+', but the Resolution of D-[0-9]+ has no 'From: F-1'"
-f5_sed "the rows F-1 became name F-3 instead" 's/ From: F-1 |/ From: F-3 |/' 1 "disposition 'became D-[0-9]+', but the Resolution of D-[0-9]+ has no 'From: F-1'"
-
-# (ll-f5c) a From: that names a finding the table does not declare → 1
-f5_sed "the 409 row also names F-9" 's/409\. From: F-1 |/409. From: F-1, F-9 |/' 1 "row: 'From: F-9' names a finding the Fan-out table does not declare"
-
-# (ll-f5d) a From: on a row the finding's disposition does not name → 1
-f5_sed "the 409 row also names F-2, an already-had finding" 's/409\. From: F-1 |/409. From: F-1, F-2 |/' 1 "row: 'From: F-2', but finding F-2's disposition does not say 'became D-[0-9]+'"
-f5_sed "the retry row also names F-3" 's/status\. From: F-1 |/status. From: F-1, F-3 |/' 1 "row: 'From: F-3', but finding F-3's disposition does not say 'became D-[0-9]+'"
-
-# (ll-f5e) the From: may sit anywhere in the cell, a departure sentence after it → 0
-f5_sed "a From: before a departure sentence" 's/ From: F-1 |/ From: F-1. Changed in build: the retry stays off. |/' 0
-
-# (ll-f5f) each tally count that disagrees with the rows → 1, named
-f5_sed "'rows added' one over the rows" 's/rows added 3/rows added 4/' 1 "Tally says 'rows added 4', but 3 distinct D-n follow 'became'"
-f5_sed "an already-had finding that became its row, counted as added" \
-  's/rows added 3/rows added 4/; s/| already had — \(.*\) |$/| became \1 |/; s/the operator.s comment https/the comment From: F-2 https/' \
-  1 "Tally says 'rows added 4', but 3 distinct D-n follow 'became'"
-f5_sed "'snapshot claims overturned' under the overturned rows" 's/snapshot claims overturned 1/snapshot claims overturned 0/' 1 "Tally says 'snapshot claims overturned 0', but 1 row\(s\) are tagged 'overturned'"
-f5_sed "'questions added' over the ids it lists" 's/questions added 2 (/questions added 3 (/' 1 "Tally says 'questions added 3' but lists 2 id\(s\)"
-f5_sed "'questions added' with no id list" 's/questions added 2 ([^)]*)/questions added 2/' 1 "Tally says 'questions added 2' but lists 0 id\(s\)"
-f5_sed "the zero form 'questions added 0'" 's/questions added 2 ([^)]*)/questions added 0/' 0
-f5_sed "a tally with no 'rows added'" 's/rows added 3 · //' 1 "Tally has no 'rows added <n>'"
-grep -vF '409. From: F-1' "$V5" > "$TMP/f5-undeclared.md"
-f5_case "'questions added' lists a row the ledger does not declare" "$TMP/f5-undeclared.md" 1 "Tally 'questions added' lists D-[0-9]+, which the Decision Ledger does not declare"
-f5_sed "'questions added' lists a row no 'became' names" 's/became \(D-[0-9]*\), D-[0-9]* |/became \1 |/' 1 "Tally 'questions added' lists D-[0-9]+, which no Fan-out disposition names after 'became'"
-
-# (ll-f5g) the v5 empty pool: the new line → 0; the line below v5 → 1, naming the v5 line
-awk '/^\| F-[0-9]|^\| ID \| Angle|^\| --- \| --- \| --- \| --- \| --- \|$/ {next}
-  /^Tally:/ {print "Pool: empty — no lens made a claim."; print "Tally: rows added 0 · snapshot claims overturned 0 · questions added 0"; next}
-  {sub(/ From: F-[0-9]+ \|/, " |"); print}' "$V5" > "$TMP/f5-empty.md"
-f5_case "no F rows and 'Pool: empty — no lens made a claim.'" "$TMP/f5-empty.md" 0
-sed 's/^Pool: empty — no lens made a claim\.$/Pool: empty — no claim survived refutation./' "$TMP/f5-empty.md" > "$TMP/f5-empty-old.md"
-f5_case "no F rows and the empty-pool line below v5" "$TMP/f5-empty-old.md" 1 "no empty-pool line \('Pool: empty — no lens made a claim\.'\)"
-
-# (ll-f5h) a skipped fan-out declares no finding, so a From: on a v5 row names an undeclared one
-awk '/^## Fan-out/ {print; print ""; print "Fan-out: skipped — by the operator, during the run: no reason given"; skip = 1; next} skip && /^## / {skip = 0} !skip' "$V5" > "$TMP/f5-skipped.md"
-f5_case "a skipped fan-out and a row with 'From: F-1'" "$TMP/f5-skipped.md" 1 "row: 'From: F-1' names a finding the Fan-out table does not declare"
-sed 's/ From: F-[0-9]* |/ |/' "$TMP/f5-skipped.md" > "$TMP/f5-skipped-clean.md"
-f5_case "a skipped fan-out during the run, no From:" "$TMP/f5-skipped-clean.md" 0
-
-# (ll-f5i) below v5 nothing changes: the v4 fixture still needs its Refuter line and keeps the old
-# empty-pool line; its unlinked 'became' rows and its unlisted tally lint clean in (ll-o)
-grep -v '^Refuter:' "$VCUR_V4" > "$TMP/f5-v4-norefuter.md"
-f5_case "the v4 fixture without its 'Refuter:' line" "$TMP/f5-v4-norefuter.md" 1 "Fan-out has no 'Refuter:' line"
-awk '/^\| F-[0-9]|^\| ID \| Angle|^\| --- \| --- \| --- \| --- \| --- \|$/ {next} {print} /^Tally:/ {print "Pool: empty — no claim survived refutation."}' "$VCUR_V4" > "$TMP/f5-v4-empty.md"
-f5_case "the v4 fixture with no F rows and the old empty-pool line" "$TMP/f5-v4-empty.md" 0
 
 echo "[ledger-lint-selftest] receipt mode: codebase-derived evidence"
 
@@ -758,13 +637,11 @@ rv_case 'the same receipt with no Receipt line (v1)' "$TMP/rv-v1-bare.md" 0
 sed 's/^Receipt: v4$/Receipt: v1/' "$TMP/rv-nosteps.md" > "$TMP/rv-v1.md"
 rv_case "the same receipt as 'Receipt: v1'" "$TMP/rv-v1.md" 0
 
-# (ll-rv3) a missing key, keys out of order, a key twice — each its own violation
+# (ll-rv3) a missing key is refused; the order of the keys is not read
 grep -v '^Split:' "$VCUR" > "$TMP/rv-nosplit.md"
 rv_case "no 'Split:' line" "$TMP/rv-nosplit.md" 1 "Intake steps has no 'Split:' line"
 awk '/^Split:/ {held = $0; next} {print} /^Explore:/ {print held}' "$VCUR" > "$TMP/rv-order.md"
-rv_case 'Split after Explore' "$TMP/rv-order.md" 1 "Intake steps 'Split:' comes after 'Explore:'"
-awk '{print} /^Sizing:/ {print "Sizing: sonnet"}' "$VCUR" > "$TMP/rv-twice.md"
-rv_case "two 'Sizing:' lines" "$TMP/rv-twice.md" 1 "more than one 'Sizing:' line"
+rv_case 'Split after Explore' "$TMP/rv-order.md" 0
 
 # (ll-rv4) a section title used twice is named, at any depth and case — the record's
 # own evidence form, '## Checks' twice with the first empty, reported only "Checks has no command"
@@ -773,18 +650,11 @@ rv_case "'## Checks' twice, the first empty" "$TMP/rv-dup-checks.md" 1 "section 
 printf '\n### CONTEXT\n\nagain.\n' > "$TMP/rv-ctx.md"; cat "$VCUR" "$TMP/rv-ctx.md" > "$TMP/rv-dup-ctx.md"
 rv_case "'### CONTEXT' after '## Context'" "$TMP/rv-dup-ctx.md" 1 "section title 'CONTEXT' is used twice"
 
-# (ll-rv5) the step line's grammar: an empty or dash outcome, a bulleted or indented key, a sub-heading —
-# each refused; CRLF line ends tolerated
+# (ll-rv5) an empty or dash outcome is refused; CRLF line ends tolerated
 sed 's/^Explore: .*$/Explore:/' "$VCUR" > "$TMP/rv-empty.md"
-rv_case "an empty 'Explore:' outcome" "$TMP/rv-empty.md" 1 "Intake steps 'Explore:' records no outcome"
+rv_case "an empty 'Explore:' outcome" "$TMP/rv-empty.md" 1 "Intake steps has no 'Explore:' line with an outcome"
 sed 's/^Explore: .*$/Explore: —/' "$VCUR" > "$TMP/rv-dash.md"
-rv_case "a dash 'Explore:' outcome" "$TMP/rv-dash.md" 1 "Intake steps 'Explore:' records no outcome"
-for form in '- Split: not split' '  Split: not split'; do
-  sed "s/^Split: .*\$/$form/" "$VCUR" > "$TMP/rv-bullet.md"
-  rv_case "the step line '$form'" "$TMP/rv-bullet.md" 1 'Intake steps line is not read as a step'
-done
-awk '/^Fan-out: ran/ {print "### Later steps"; print ""} {print}' "$VCUR" > "$TMP/rv-sub.md"
-rv_case 'a sub-heading inside Intake steps' "$TMP/rv-sub.md" 1 'Intake steps carries a sub-heading'
+rv_case "a dash 'Explore:' outcome" "$TMP/rv-dash.md" 1 "Intake steps has no 'Explore:' line with an outcome"
 awk '/^## / {on = /^## Intake steps/} {printf (on ? "%s\r\n" : "%s\n"), $0}' "$VCUR" > "$TMP/rv-crlf.md"
 rv_case 'Intake steps with CRLF line ends, heading included' "$TMP/rv-crlf.md" 0
 

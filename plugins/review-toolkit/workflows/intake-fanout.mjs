@@ -10,7 +10,8 @@ export const meta = {
 
 // Tier -> dispatch token. INLINED because the Workflow sandbox forbids imports; the authority
 // is the `## Tier alphabet` table in ../model-tiering.md, held against this copy by
-// check-model-tiers.sh (TIER-MAP-DRIFT). Keys stay unquoted for the reason intake-review.mjs gives.
+// check-model-tiers.sh (TIER-MAP-DRIFT). Keys stay unquoted because that check reads each entry
+// with a quoted key as a dispatch-table row.
 const DEFAULT_TIER_MAP = {
   reasoning: 'opus',
   code: 'sonnet',
@@ -188,7 +189,7 @@ const run = async () => {
   }
 }
 
-// Whole-run wall-clock ceiling, the same race intake-review.mjs uses per agent. agent()
+// Whole-run wall-clock ceiling. agent()
 // has no abort, so agents past the ceiling keep running in the background; the caller simply
 // stops waiting and proceeds without the pool.
 let timer

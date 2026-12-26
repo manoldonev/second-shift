@@ -281,9 +281,6 @@ const BOUNDED_EXPLORATION =
 //   - unit-test-mutation-reviewer's unreached mutants are simply absent, and an absent mutant
 //     never blocks (the reviewer is advisory only; nothing verifies a mutant by execution).
 // The dark path is unchanged: nothing transcribes partial text, and a missing sentinel is still dark.
-// LOCKSTEP, canonical side: intake-review.mjs declares its own copy for its exhaustive reviewer,
-// because the Workflow runtime gives it no `import`.
-// LOCKSTEP-BEGIN progressive-emit
 const PROGRESSIVE_EMIT =
   ' EMIT AS YOU GO — do NOT save your result for the end. As soon as you have enumerated your' +
   ' items (before classifying them), write a COMPLETE REVIEW_RESULT block reflecting what you' +
@@ -294,7 +291,6 @@ const PROGRESSIVE_EMIT =
   ' you cover. Budget your turns so the final block is written well before your limit: a review' +
   ' you never emit is scored exactly like a review that never ran, and your entire domain is' +
   ' then recorded as unverified.'
-// LOCKSTEP-END progressive-emit
 
 // The RETRY nudge, appended only when attempt 0 came back with EMPTY text. A verbatim retry is
 // worthless against a deterministic turn-cap death. The session's re-dispatch (review-lead
@@ -338,7 +334,7 @@ if (typeof budget !== 'undefined' && budget && budget.total) {
     log('budget exhausted — skipping reviewer fan-out (synthesis sees zero reviewers)')
     // budgetExhausted marks this all-or-nothing skip: `reviewers` is empty by construction
     // (NOT a partial subset) and EVERY selected reviewer is dark, unlike a reviewer that died
-    // after retry (PRESENT in `reviewers` as a failed:true entry). Mirrors intake-review.mjs.
+    // after retry (PRESENT in `reviewers` as a failed:true entry).
     return { range, worktree, reviewers: [], budgetExhausted: true }
   }
 }
