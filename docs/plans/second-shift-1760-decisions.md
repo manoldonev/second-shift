@@ -36,6 +36,8 @@ Provenance legend: `user-answered` = the operator chose. `user-delegated` = the 
 | D-20 | Migration notes | In the v21.0.0 entry of `docs/migrations/README.md`: no hook runs at a commit any more, so add your own git hook if you want the type-check there. A missing agent file of an added reviewer shows in `doctor`. `.known-sections` can be deleted. The inventory in `.claude/SECOND-SHIFT.md` is out of date until it is copied again. In `v2-to-v3.md` the two bullets about commit hooks go. | user-delegated | intent |
 | D-21 | PR title and trailer | `feat(dev-pipeline,review-toolkit)!: second-shift runs no hook on ordinary commands`. Breaking, because a repo that relied on a commit gate must add its own. The other touched plugins do not break, so the scope leaves them out. The `Changelog:` trailer also says that the scope reviewer's Jira tools are limited only by the user's own permissions. | user-delegated | intent |
 | D-22 | `.claude/second-shift/review-context.md` of this repo | The build does not edit it, because a lane build cannot change a file in a subfolder of `.claude/`. The calling session commits the edit by hand on the branch after the build's first push. It takes the two mentions of the deleted linter and catalog out of lines 4 and 36. Until then the file is no finding. No other file in such a folder needs a change. | user-delegated | intent |
+| D-23 | The frozen files guard and fixture manifests | `scripts/check-frozen-files.sh` reads the manifest and the stamp of `plugins/<name>/` only. A `plugin.json` or `release` file deeper in a plugin, such as a test fixture, is not release-owned. A real plugin's version and stamp stay frozen. Added in build: the guard rejected this PR, because it took four deleted fixture manifests for plugin manifests. | user-delegated | intent |
+| D-24 | Where the check of D-4 stands in `doctor` | Before the lockfile check, which ends `doctor` when no valid lockfile exists. So onboard hears of a wrong heading in a repo without a lockfile too. Added in build: the place after the lockfile check gave no result there. | user-delegated | intent |
 
 Options weighed:
 
@@ -56,6 +58,8 @@ Options weighed:
 - D-20: (a) one line for each effect — a consumer sees what ended; (b) only the title — the end of a commit gate goes unseen. The agent (user-delegated) chose (a) because a silent end of a gate is the one real loss.
 - D-21: (a) `feat` with `!` for the two plugins — majors that #1755 already brings to this release; (b) `refactor` without `!` — a patch that ends a gate. The agent (user-delegated) chose (a) because CLAUDE.md asks for the honest verb.
 - D-22: (a) the calling session commits it — the file is right before the merge; (b) leave it as it is — it names two files that are gone. The agent (user-delegated) chose (a) because the build cannot write there.
+- D-23: (a) match one folder level in the guard — any change to a nested fixture passes, and real plugins stay frozen; (b) let only a deleted nested manifest pass — an edit of a fixture's version still fails, although no release writes it. The agent (user-delegated) chose (a) because the release script writes no nested file.
+- D-24: (a) move the check above the lockfile exit — the same code in another place; (b) a separate script that onboard calls — a second entry point for one check. The agent (user-delegated) chose (a) because it adds no code.
 
 ## Open Regions
 

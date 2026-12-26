@@ -489,6 +489,18 @@ removal_gate manifest-only-pr refuse "frozen-files gate rejects the deletion of 
 removal_gate stamp-only-pr    refuse "frozen-files gate rejects the deletion of only the stamp" plugins/beta/.claude-plugin/release
 removal_gate both-files-pr    refuse "frozen-files gate rejects the deletion of both while other files stay" plugins/beta/.claude-plugin
 
+git checkout -q -f v2.0.0
+git checkout -qb nested-manifest-base
+mkdir -p plugins/beta/scripts/fixtures
+cp -R plugins/beta/.claude-plugin plugins/beta/scripts/fixtures/
+git add -A
+git commit -qm "test(beta): a fixture plugin" -m "Changelog: none"
+git checkout -qb nested-manifest-pr
+rm -r plugins/beta/scripts/fixtures
+git add -A
+git commit -qm "test(beta): drop the fixture plugin" -m "Changelog: none"
+if bash "$FROZEN" nested-manifest-base > /dev/null 2>&1; then ok "frozen-files gate passes the deletion of a fixture's manifest and stamp"; else bad "frozen-files gate rejected the deletion of a fixture's manifest and stamp"; fi
+
 git checkout -q v2.0.0
 git checkout -qb marketplace-version-pr
 jq '.metadata.version = "9.0.0"' .claude-plugin/marketplace.json > "$WORK/marketplace.json"

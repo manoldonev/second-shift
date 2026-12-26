@@ -77,6 +77,19 @@ if [[ -z "${DOCTOR_PLUGIN_LIST_FILE:-}" ]] && PLUGLIST_FILE="$(mktemp 2>/dev/nul
   export DOCTOR_PLUGIN_LIST_FILE="$PLUGLIST_FILE"
 fi
 
+# --- 0.5 headings of qa-context.md (informational, never a FAIL) ---------------------------
+# Shakedown ignores what stands under a heading it does not know. This runs before the lockfile
+# check exits, because onboard writes this file in a repo without a lockfile too.
+QA_CTX="$ROOT/.claude/second-shift/qa-context.md"
+if [[ -f "$QA_CTX" ]]; then
+  while IFS= read -r heading; do
+    case "$heading" in ""|Sources|Targets|"Domain coverage"|"Run channels"|Read-back|"Test data") continue ;; esac
+    warn "\"## $heading\" in .claude/second-shift/qa-context.md is not a section that /review-toolkit:shakedown reads, so it ignores the content. Fix: rename the heading to one of: Sources, Targets, Domain coverage, Run channels, Read-back, Test data"
+  done < <(awk '
+    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+    !fence && /^##[[:space:]]/ { sub(/^##[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print }' "$QA_CTX")
+fi
+
 # --- 1. lockfile + settings presence ---------------------------------------
 [[ -f "$LOCK" ]] && jq empty "$LOCK" 2>/dev/null \
   && ok "lockfile present + parses" \
@@ -445,18 +458,6 @@ case "$ext_rc" in
   2) bad "extension lint cannot run: $(sed -n 's/^check-extensions: //p' <<< "$ext_err" | head -n 1) — reinstall second-shift (claude plugin update second-shift@$MKT)" ;;
   *) bad "extension check could not run (rc=$ext_rc): $(tail -1 <<< "$ext_err")" ;;
 esac
-
-# --- 6.65 headings of qa-context.md (informational, never a FAIL) --------------------------
-# Shakedown ignores what stands under a heading it does not know.
-QA_CTX="$ROOT/.claude/second-shift/qa-context.md"
-if [[ -f "$QA_CTX" ]]; then
-  while IFS= read -r heading; do
-    case "$heading" in ""|Sources|Targets|"Domain coverage"|"Run channels"|Read-back|"Test data") continue ;; esac
-    warn "\"## $heading\" in .claude/second-shift/qa-context.md is not a section that /review-toolkit:shakedown reads, so it ignores the content. Fix: rename the heading to one of: Sources, Targets, Domain coverage, Run channels, Read-back, Test data"
-  done < <(awk '
-    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
-    !fence && /^##[[:space:]]/ { sub(/^##[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print }' "$QA_CTX")
-fi
 
 # --- 6.7 is the review status required? (informational, never a FAIL) ----------------------
 # /dev-pipeline:run posts its bound verdict as the `second-shift/review` commit status. Requiring

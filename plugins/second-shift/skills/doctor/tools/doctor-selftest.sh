@@ -392,6 +392,11 @@ cat > "$TMP/qa-headings/.claude/second-shift/qa-context.md" <<'EOF'
 EOF
 scenario qa-headings      plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 'WARN  "## Test Data" in .claude/second-shift/qa-context.md'
 check "one wrong heading gives one warning" "$(grep -qx 1 <<< "$(grep -cF 'qa-context.md' <<< "$LAST_OUT")"; echo $?)"
+# Onboard runs doctor on qa-context.md in a repo that has no lockfile yet.
+mkdir -p "$TMP/qa-no-lock/.claude/second-shift"
+cp "$TMP/qa-headings/.claude/second-shift/qa-context.md" "$TMP/qa-no-lock/.claude/second-shift/"
+scenario qa-no-lock       plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  1 'WARN  "## Test Data" in .claude/second-shift/qa-context.md' config-malformed.txt
+says qa-no-lock-fail "FAIL  no valid $TMP/qa-no-lock/.claude/second-shift.lock.json"
 
 # --- an agent file for each added reviewer ---------------------------------------------------
 mkdir -p "$TMP/added-reviewers/.claude/agents"
