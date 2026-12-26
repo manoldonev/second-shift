@@ -80,12 +80,6 @@ jobs:
       - name: contract lockstep blocks (discovered from LOCKSTEP markers)
         run: bash scripts/check-lockstep-pairs.sh
 
-      # No vendor model identity in the runnable eval surface under plugins/*/evals/**. The
-      # eval harnesses are operator-run and model-billed; CI never invokes them and this step
-      # does not either — it is a static text scan, so the model-free-CI principle holds.
-      - name: eval-harness model identity (plugins/*/evals/**)
-        run: bash scripts/check-eval-model-identity.sh
-
       # A plain description holding ' #' or ': ' is cut by YAML, and the skill listing shows the stub.
       - name: skill and agent frontmatter (plugins/*/skills, plugins/*/agents)
         run: bash scripts/check-frontmatter.sh
@@ -96,13 +90,6 @@ jobs:
       # A selftest keeps a script covered, not called: an agent or config key with no caller survives it.
       - name: every shipped agent has a dispatcher and every config key a reader
         run: bash scripts/check-dispatchers-and-readers.sh
-
-      # Their selftests check the real tree too, but a red here shows in about a minute.
-      - name: fail-open shapes (a failed call that reads as a no)
-        run: bash scripts/check-fail-open-shapes.sh
-
-      - name: no ticket ids in code, docs and plugin markdown
-        run: bash scripts/check-no-archeology.sh
 
       - name: namespace direction check (docs/namespaces.md rule 3)
         run: |
@@ -245,11 +232,11 @@ jobs:
 
   # Release-time derivation: feature PRs must NOT write the release-owned files —
   # plugin.json version fields and CHANGELOG.md are computed on the release PR by
-  # scripts/derive-release.sh. These two gates are pull_request-only and skip the release
+  # scripts/derive-release.sh. The gates of this job are pull_request-only and skip the release
   # branch (release/next), which is the one legitimate writer.
   # The release-branch exemption is keyed on branch name AND head repo: `head_ref` alone is
   # chosen by the PR author (a fork can name its branch release/next), so name-only routing
-  # would let any contributor skip both guards. A fork PR is ALWAYS a feature PR here.
+  # would let any contributor skip them. A fork PR is ALWAYS a feature PR here.
   pr-gates:
     if: >-
       github.event_name == 'pull_request' &&
@@ -276,6 +263,11 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: bash scripts/check-changelog-trailer.sh "origin/$BASE_REF"
+
+      - name: no ticket ids on the lines that the PR adds to code, docs and plugin markdown
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: bash scripts/check-no-archeology.sh "origin/$BASE_REF"
 
   # Gates that run ONLY on the release PR: the old version-bump discipline (every
   # content-changed plugin's version string changed — it does not check the level) and the

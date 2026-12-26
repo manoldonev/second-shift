@@ -116,8 +116,8 @@ question nobody pays for. Use an Opus reviewer with a Sonnet or Fable judge for 
 - `results-<timestamp>.json` (gitignored): every run's candidates, judge decisions, blindness
   scan, resolved models, cost.
 - `${XDG_CACHE_HOME:-~/.cache}/second-shift/code-review-bench/`: clones, worktrees, the judge
-  cache and the per-run scratch dirs. Outside the repo on purpose: anything under `evals/` is
-  scanned by `scripts/check-eval-model-identity.sh`, and any `*-selftest.sh` under it runs in CI.
+  cache and the per-run scratch dirs. Outside the repo on purpose: any `*-selftest.sh` under
+  `evals/` runs in CI.
 
 ## Refreshing the data
 

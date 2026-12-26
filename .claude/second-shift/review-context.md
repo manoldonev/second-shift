@@ -22,7 +22,6 @@
 - Evidence ladder, strongest first: re-execution > reconciliation > committed record > tracker record > local record > prose claim. A local record is tamper-evident at best.
 - A new mechanism (script, contract, transport, supervision layer) earns its place only by deleting a bigger one; wiring an existing tested mechanism into a new call site is fine. A new committed artifact replaces a prose claim or a weaker record, never sits beside it.
 - Deliberately absent: the milestone gate and stage choreography, the mutation sweep and its registers, the committed verdict-record lane, and the config keys configVersion 3 removed (`gates`, `stageParams`, `grillWaivers`, `topology`).
-- `scripts/check-fail-open-shapes.sh` is the remaining cover for fail-open and comparison lines; a new fail-open shape is a real finding.
 - `run.sh`: the header's "Rules every line below keeps" bind every change. Every exit prints `terminal: <slug>` and wrappers route on it, so renaming a slug or moving it to another exit code is a consumer-visible break, not a refactor.
 - Config reads fail closed: a present but unparseable config refuses (`env-config-unparseable`), never falls back to defaults. Zero configured checks is red unless `commands.<key>.allowUnverified` declares it.
 - Anyone can comment on a public issue, so a claim marker is trusted only from the account the scheduler writes with, which is the operator's.

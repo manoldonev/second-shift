@@ -33,6 +33,9 @@ does not show (review-toolkit's `null-reviewer-selftest.mjs` counts how many pro
 emit nudge is appended to, which guards a constant's *wiring* rather than its behavior). Behavior
 belongs on the shim.
 
+**Capture before `grep -q`.** Put a command's output in a variable first, then search it. In `cmd | grep -q x`, a
+dead `cmd` reads as "no match".
+
 **Where a new test goes** (the tier map — full version in [`docs/testing.md`](../../../docs/testing.md)):
 
 | If you are guarding… | Write it as | Lives in |

@@ -6,22 +6,6 @@ deliberately does not run in CI.
 The short version lives in [`CLAUDE.md`](../CLAUDE.md) under **Verification**; this file
 carries the reasoning and the operator-run adversarial recipe.
 
-## What survives as a register
-
-[`docs/pipeline-manifesto.md`](pipeline-manifesto.md) names the register rule;
-this section is its consequence, not a second copy of it. A number a command could produce in one
-call is not committed as a table — it is re-derived when it is needed.
-
-What is committed is what a human, not a command, decided:
-`scripts/fail-open-sites.tsv` — each row states something no `find`/`wc`/`git ls-tree` could
-re-derive: an adjudicated disposition.
-
-`scripts/fail-open-sites.tsv` is the disposition of every site the `pipeline` leg of
-`scripts/check-fail-open-shapes.sh` enumerates (a `| grep -q` whose producer can die and read as
-"no match"). The guard's `--list` output is the denominator and the table must cover it exactly:
-an unclassified site reds, and so does a row whose anchor no longer resolves or no longer covers a
-live site.
-
 ## How the sweep runs
 
 One script owns it, locally and in CI:
@@ -200,22 +184,18 @@ copy and is not.
 
 ### Writing a marker
 
-    <indent> [# | // | <!--] LOCKSTEP-BEGIN <anchor> [<relation>] [-->]
-    <indent> [# | // | <!--] LOCKSTEP-END   <anchor>              [-->]
+    <indent> [# | // | <!--] LOCKSTEP-BEGIN <anchor> [-->]
+    <indent> [# | // | <!--] LOCKSTEP-END   <anchor> [-->]
 
 The marker must occupy its whole line. That rule is load-bearing, not tidiness: a marker NAME
 appears in ordinary prose and ordinary code — a doc sentence citing an anchor, a selftest passing
 the token to `sed` — and a substring search would enrol those as sites, adding phantom members that
-red a correct tree. A line that begins with the token but does not satisfy the grammar fails as
-MALFORMED rather than being skipped, because the alternative is a site that silently vanishes.
+red a correct tree. Everything after the token is the anchor, so stray text on a marker line makes a
+different anchor, which fails as a group of one. A BEGIN or an END without its partner fails too.
 
-The optional third token on a BEGIN states the relation, at the site, where the person editing the
-block reads it. Omitted means `verbatim` — every member equal after collapsing whitespace runs.
-`superset` and `subset` spell the narrowing relation and its direction: the subset's first
-single-quoted `'...|...'` literal must be a subset of the superset's. A group whose members
-disagree fails; so does an unrecognized token, rather than degrading to the default.
+The members of a group must be equal once each run of whitespace is one space.
 
-Rationale for a coupling lives at its anchor site. Because `verbatim` compares the whole block,
+Rationale for a coupling lives at its anchor site. Because the whole block is compared,
 that prose goes immediately ABOVE the BEGIN marker, never between the markers.
 
 ### Inside one plugin: share the text, do not copy it

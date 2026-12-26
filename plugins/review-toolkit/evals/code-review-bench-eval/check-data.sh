@@ -32,7 +32,7 @@ while IFS=$'\t' read -r id _ url _; do
   jq -e --arg k "$id" 'has($k)' "$D/calibration/"*.json >/dev/null 2>&1 || fail "$id: no calibration entry"
 done < <(tail -n +2 "$D/prs.tsv")
 
-if grep -rEl 'claude-[a-z]+-[0-9]' "$D" >/dev/null 2>&1; then fail "a model id pin is in data/ (check-eval-model-identity.sh scans it)"; fi
+if grep -rEl 'claude-[a-z]+-[0-9]' "$D" >/dev/null 2>&1; then fail "a model id pin is in data/"; fi
 
 [ "$rc" -eq 0 ] && echo "check-data: ok ($n PRs, $ndev dev)"
 exit "$rc"
