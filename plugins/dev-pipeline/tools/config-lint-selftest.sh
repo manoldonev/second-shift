@@ -79,6 +79,7 @@ refuses '.design = {provider: "figma", liveRender: {command: "", storageState: 1
   "design.liveRender.servers[1].port: must be 65535 or less"
 
 # --- a null: absent on an optional key, refused everywhere else
+# shellcheck disable=SC2016  # a key of the config
 passes  '. += {"$schema": null, baseBranch: null, reviewers: null, paths: {plansDir: null}, design: null} | .tracker.labels = null
   | .commands.app += {lint: null, lanes: null, testSupport: null, extraLanes: [{name: "x", when: null, commands: ["a"], failureClass: null}],
       testRunners: [{when: ["*"], format: null, command: "t {file}", timeoutSeconds: null}]}'
