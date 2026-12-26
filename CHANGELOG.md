@@ -4,6 +4,56 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v20.2.1
+
+### `audit-toolkit` 8.1.0 → 8.1.1
+
+- **test(audit-toolkit,design-toolkit): two suites no longer fail by chance, and a red suite in the install-topology check shows its whole log** (#1750)
+
+### `design-toolkit` 9.8.0 → 9.8.1
+
+- **test(audit-toolkit,design-toolkit): two suites no longer fail by chance, and a red suite in the install-topology check shows its whole log** (#1750)
+
+### `dev-pipeline` 20.2.0 → 20.2.1
+
+- **fix(dev-pipeline,review-toolkit): checks no longer pass or fail for the wrong reason, and the server suite stops its servers** (#1752)
+  check-model-tiers.sh and check-reviewer-references.sh stop at a config
+  file that is not a JSON object. The command line names the file and exits 1. The
+  commit hook lets the commit through and shows a message, instead of silence or a
+  false ORPHAN denial.
+  Migration: none.
+  the code-review bench gives a run whose transcript is missing the status
+  no-transcript and does not judge it. A rescore keeps a voided run voided while the
+  transcript that proves it is missing.
+  Migration: none.
+  run.sh removes RUN_BUILD_TIMEOUT, RUN_REVIEW_TIMEOUT, RUN_LANE_TIMEOUT,
+  RUN_COST_CEILING and RUN_CHECKS_RED_MAX from the environment of each check, server
+  and session that it starts. The limits still bound the run itself.
+  Migration: none.
+
+### `review-toolkit` 12.19.1 → 12.19.2
+
+- **fix(dev-pipeline,review-toolkit): checks no longer pass or fail for the wrong reason, and the server suite stops its servers** (#1752)
+  check-model-tiers.sh and check-reviewer-references.sh stop at a config
+  file that is not a JSON object. The command line names the file and exits 1. The
+  commit hook lets the commit through and shows a message, instead of silence or a
+  false ORPHAN denial.
+  Migration: none.
+  the code-review bench gives a run whose transcript is missing the status
+  no-transcript and does not judge it. A rescore keeps a voided run voided while the
+  transcript that proves it is missing.
+  Migration: none.
+  run.sh removes RUN_BUILD_TIMEOUT, RUN_REVIEW_TIMEOUT, RUN_LANE_TIMEOUT,
+  RUN_COST_CEILING and RUN_CHECKS_RED_MAX from the environment of each check, server
+  and session that it starts. The limits still bound the run itself.
+  Migration: none.
+- **fix(review-toolkit): review-lead stops in a session without the Workflow tool and no longer reviews alone there** (#1754)
+  review-lead checks for the Workflow tool before any other step. Without
+  the tool, for example in a subagent, it says that the review did not run and what
+  the caller does instead. It does not review the diff alone, and it posts nothing
+  on the PR. Its description says that it runs only in a top-level session.
+  Migration: none.
+
 ## v20.2.0
 
 ### `audit-toolkit` 8.0.0 → 8.1.0
