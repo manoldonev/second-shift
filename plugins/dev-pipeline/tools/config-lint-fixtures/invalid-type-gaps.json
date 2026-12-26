@@ -34,11 +34,5 @@
   },
   "paths": {
     "plansDir": 5
-  },
-  "implementDelegates": [
-    {
-      "surface": "unit",
-      "agent": "acme-unit-author"
-    }
-  ]
+  }
 }

@@ -25,7 +25,6 @@
 # --- converted: now three-outcome via checked_match --------------------------------------
 plugins/second-shift/skills/onboard/tools/detect.sh	converted	checked_match -iE -e 'atlassian|jira' -- claude mcp list	A failed `claude mcp list` used to read as "no Atlassian MCP", which elects `github` and MISDETECTS the consumer's tracker during onboarding. Now rc 2 leaves the tracker ambiguous with the exit status in its provenance.
 # --- safe: the construct stands, because a dead producer cannot buy a false green ---------
-.github/workflows/ci.yml	safe	check-jsonschema --help | grep -q	Fails CLOSED. The site is the condition of an `if !` whose body prints ::error:: and exits 1, so a dead probe stops the job rather than passing it.
 plugins/second-shift/skills/doctor/tools/scope-shadows.sh	safe	cut -f1 <<< "$rows" | grep -qx shadowed	`cut` over a herestring has no failure mode short of OOM, and `$rows` was already proven readable by the `|| exit 2` on its own assignment.
 # --- not-a-site: the recipe's own textual false positives, recorded not filtered -----------
 # Recorded rather than pruned by a cleverer regex: a filter that dropped prose would also drop

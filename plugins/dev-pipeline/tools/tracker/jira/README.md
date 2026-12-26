@@ -21,8 +21,7 @@ posts on it and the review's verdict comment.
 > operator-attended and keeps whatever tools that session has; the build skill tells the session
 > to make no Jira write.
 
-The table below is this adapter's operation contract. The scheduler's tracker-sensitive
-operations are tabulated in [`../README.md`](../README.md#the-pipeline-dev-pipelinerun).
+The table below is this adapter's operation contract.
 
 > **A draft until the operator says otherwise.** Under both trackers the build opens a draft PR and
 > the scheduler keeps it one — turning a ready PR back into a draft — for the whole run, approve
@@ -61,9 +60,7 @@ that is still connecting does not stop the run.
 | **pickup** | Operator supplies the JIRA key on invocation (`/dev-pipeline:run PROJ-540 --build-model sonnet` — there is no sizing label to read). No queue, no claim, no label mutation. |
 | **fetch-ticket** | `getJiraIssue` for the body and the comments; `listJiraIssueComments` when its answer does not hold all the comments; `getJiraIssueRemoteIssueLinks` → `getConfluencePage` for linked design/spec pages, or their version 2 names — on whichever server offers them (see **Prerequisite**). |
 | **sequential ordering** (`sub-issues-sequential`) | **Operator-enforced:** the ordered sub-ticket specs presented at decomposition carry the `Predecessor:` / `Successor:` trailers and the "start this only once `<predecessor>` is done" note, and the operator honors that sequence when supplying the next key. |
-| **post-status-comment** | *no-op.* Progress is on the PR only. |
-| **set-status** | *no-op.* The ticket stays in its current JIRA status for the whole run. |
-| **create-sub-tickets** (`sub-issues` verdict) | Present ≤5 recommended sub-ticket specs to the operator; make **no** JIRA writes. The operator creates and re-queues them. |
+| **create-sub-tickets** (`sub-issues` verdict) | Present the recommended sub-ticket specs to the operator; make **no** JIRA writes. The operator creates and re-queues them. |
 | **close-out** | *no-op.* |
 | **branch name** | `<branchPrefix><key-lowercased>`; `branchPrefix` is a per-user identifier + `/` (e.g. `jdoe/` → `jdoe/proj-540`). |
 | **PR ticket reference** | The line `Closes [<KEY>](<browse URL>)` where the repo’s `pull_request_template.md` asks for the ticket, under any heading or none. The site in the URL comes from what the session’s Jira tools returned or from a link to the ticket in its text. With no site address, the line is `Closes [<KEY>]` as inline code. When the template does not ask, or there is none, the line goes under a `### Jira Items` heading. The branch/PR are still on GitHub (`gh pr create --draft` — see **A draft until the operator says otherwise** above). |

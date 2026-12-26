@@ -23,15 +23,11 @@
     "app": {
       "lint": "yarn lint",
       "lintAutofixes": false,
-      "test": "yarn test",
-      "unitTestScope": "src/**",
-      "testFile": "yarn test {file}"
+      "test": "yarn test"
     }
   },
   "gates": {
-    "mutation": true,
-    "costTracking": true,
-    "figma": true
+    "mutation": true
   },
   "grillWaivers": {
     "T2.webComponentGlobs": "shell-and-Markdown repo"
@@ -46,20 +42,6 @@
       "viewports": ["mobile", "desktop"]
     }
   },
-  "stageWorkflows": [
-    {
-      "stage": 6,
-      "name": "api-verify",
-      "workflow": "acme-qa-pack:workflows/x.mjs"
-    }
-  ],
-  "planGates": [
-    {
-      "name": "api-plan",
-      "surface": "tests/api/**",
-      "agent": "acme-qa-pack:api-test-plan-reviewer"
-    }
-  ],
   "reviewers": {
     "default": []
   },

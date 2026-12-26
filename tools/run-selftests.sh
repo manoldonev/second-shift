@@ -338,8 +338,7 @@ awk -F'\t' -v OFS='\t' -v i="$SHARD_I" '$1 == i { print $2, $3 }' "$BASE/deal" |
 
 # Rejection-assertion seam. Drops the last worklist entry AFTER the counts are taken, so
 # run-selftests-selftest.sh can prove the reconciliation below actually reds rather than
-# asserting it in prose. Same posture as ci.yml's issue-forms step, which fails if the
-# validator ACCEPTS a checked-in bad fixture. Never set in CI or by an operator.
+# asserting it in prose. Never set in CI or by an operator.
 if [[ "${RUN_SELFTESTS_DROP_LAST:-}" == "1" ]]; then
   sed '$d' "$BASE/worklist" > "$BASE/worklist.dropped" && mv "$BASE/worklist.dropped" "$BASE/worklist"
 fi

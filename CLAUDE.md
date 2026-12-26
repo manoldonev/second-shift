@@ -164,5 +164,5 @@ table's `# threshold-seconds`, add the row with those seconds and the date of th
 - Consumer evaluation: [`docs/consumer-eval.md`](docs/consumer-eval.md). Releases record no
   replay; evaluation is the operator's read of consumer runs' records and verdicts, plus the
   pinned-base recipe a one-off replay uses.
-- Enforcement principles: [`docs/pipeline-manifesto.md`](docs/pipeline-manifesto.md), P1–P10, the
-  trust boundary and the T0 note. A judgment aid, not a gate.
+- Enforcement principles: [`docs/pipeline-manifesto.md`](docs/pipeline-manifesto.md), P1–P10 and
+  the trust boundary. A judgment aid, not a gate.

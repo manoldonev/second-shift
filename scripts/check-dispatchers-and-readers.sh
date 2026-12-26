@@ -16,7 +16,7 @@
 #   STALE    an exception whose agent or key is gone, or that now has a dispatcher or reader.
 #
 # Not readers or dispatchers: tests, fixtures, evals, examples, READMEs, docs/, the schema, and the
-# two config lints (config-lint.sh, check-config-shadowing.sh), which name keys to check them.
+# config lint (config-lint.sh), which names keys to check them.
 #
 # Ceiling: this is a grep. A name in a prose aside counts as a dispatch, and a generic item key
 # (`name`, `when`) is satisfied by any read of that word in a file that names its ancestor.
@@ -53,7 +53,7 @@ list_plugin_files() {
 list_plugin_files > "$TMP/files"
 
 grep -E '^plugins/[^/]+/(skills|workflows|hooks)/' "$TMP/files" > "$TMP/dispatchers"
-grep -vE '^plugins/[^/]+/(agents|\.claude-plugin)/|^plugins/dev-pipeline/tools/(config-lint|check-config-shadowing)\.sh$' \
+grep -vE '^plugins/[^/]+/(agents|\.claude-plugin)/|^plugins/dev-pipeline/tools/config-lint\.sh$' \
   "$TMP/files" > "$TMP/readers"
 mkdir -p "$TMP/r"
 while IFS= read -r rel; do

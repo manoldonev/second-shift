@@ -629,20 +629,6 @@ does not owe this list a new entry.
   clause is a summary IN a sentence, the authority a multi-paragraph worked example. What holds it
   instead: the clause is a POINTER plus one sentence, deliberately short enough that the
   authoritative text stays in exactly one place.
-- **The dup-scan exit taxonomy.** `dup-scan.sh`'s 0 / 10 / 2 contract is stated once, in the
-  Receipt stage of `/intake` (`intake/receipt.md`) — the only intake exit, so the
-  `dup-scan-rc2` group that held the three exits' copies of the rc-2 arm together was removed.
-  `dup-scan-selftest.sh` pins each arm's rc AND the message it names, so a taxonomy change reds
-  there before the prose can be silently wrong.
-- **The run-cost bias of a split.** Stated once, in the Split stage of `/intake`
-  (`intake/split.md`, Step 5) — the decomposition and the review of the slices as a set
-  share that one file, so the `decomposition-economy` group that held `intake-orchestrator`'s and
-  `decomposition-reviewer`'s copies together was removed with them.
-- **figma node-resolution discipline** (`figma-faithful/SKILL.md` ↔ `figma-faithful-spec/SKILL.md`).
-  Removed rather than guarded: figma-faithful is the canonical home and the spec skill carries the
-  operative one-liner plus a by-name pointer, so there is no second copy to anchor. The deltas
-  that remain are genuine divergences, and a `verbatim` relation would fail on the first
-  legitimate edit to either side.
 - **Cross-plugin sibling resolution.** `resolve_sibling_plugin_root` is implemented per caller,
   because the hop constants ARE the contract and legitimately differ with each caller's depth under
   its plugin root. `check-emit-deadline.sh` shares a directory with `check-model-tiers.sh` but walks

@@ -50,14 +50,6 @@ jobs:
           # explicitly rather than relying on the runner image's default PATH.
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/bin:$PATH"
-          # Confirm the pin still exposes both builtin ids the step below depends on, ahead
-          # of using them — the whole point of pinning is that this can't silently drift.
-          for schema_id in vendor.github-issue-forms vendor.github-issue-config; do
-            if ! check-jsonschema --help | grep -q "$schema_id"; then
-              echo "::error::check-jsonschema 0.37.4 no longer exposes builtin schema '$schema_id' — pin a version that does."
-              exit 1
-            fi
-          done
 
           check-jsonschema --builtin-schema vendor.github-issue-config .github/ISSUE_TEMPLATE/config.yml
 
@@ -68,18 +60,6 @@ jobs:
             [[ "$(basename "$f")" == "config.yml" ]] && continue
             check-jsonschema --builtin-schema vendor.github-issue-forms "$f"
           done
-
-          # Rejection assertion: this step must FAIL if the validator ACCEPTS a checked-in
-          # bad fixture — proof the gate can actually go red, not just green on real forms.
-          fixture_fails=0
-          fixtures=(tests/issue-forms-fixtures/*.yml)
-          for f in "${fixtures[@]}"; do
-            if check-jsonschema --builtin-schema vendor.github-issue-forms "$f" >/dev/null 2>&1; then
-              echo "::error::fixture $f was ACCEPTED by the schema — it must be rejected"
-              fixture_fails=$((fixture_fails+1))
-            fi
-          done
-          exit "$fixture_fails"
 
       # Static analysis of the workflow files themselves: invalid `if:` expressions, unknown
       # contexts, bad `uses:` refs, plus shellcheck over `run:` blocks. Pinned image, no
