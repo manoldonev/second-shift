@@ -39,7 +39,7 @@ To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignore
 
 ### 2. Install
 
-What this adds to your sessions: checks that run before `git commit` (your typecheck among them), and a check on plan-mode exits. The full list is in the note onboard writes, `.claude/SECOND-SHIFT.md`.
+What this adds to your sessions: a check on plan-mode exits, and, only while `/review-toolkit:shakedown` runs, its checks on tool calls. The full list is in the note onboard writes, `.claude/SECOND-SHIFT.md`.
 
 ```bash
 claude plugin marketplace add manoldonev/second-shift@stable

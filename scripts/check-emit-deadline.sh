@@ -41,10 +41,6 @@
 # Env:   DEADLINE_AT_DEFAULT   space-separated agent names (basename, no .md) to lint even
 #                              at the default cap. Overridable so fixtures can exercise the
 #                              mechanism without depending on who is really enrolled.
-#        EMIT_DEADLINE_JQ      the jq binary used to read a plugin's declared name. Same reason
-#                              as above: pointed at a name that does not resolve, it forces the
-#                              jq-less fallback, which is otherwise dead code on any machine
-#                              that has jq — and dead code a mutant can edit freely.
 # Exit 0 = clean, 1 = violations.
 
 set -uo pipefail
@@ -82,9 +78,6 @@ DEFAULT_CAP=15
 # code-review.mjs covers them on a retry after an empty-text death.
 DEADLINE_AT_DEFAULT="${DEADLINE_AT_DEFAULT:-plan-reviewer spec-reviewer test-coverage-reviewer maintainability-reviewer figma-faithful-reviewer}"
 
-# The jq binary. A seam, not a configuration knob — see the Env note above.
-JQ="${EMIT_DEADLINE_JQ:-jq}"
-
 FAIL=0
 CHECKED=0
 # Names from DEADLINE_AT_DEFAULT actually matched by a scanned file, so an enrollment that
@@ -92,106 +85,13 @@ CHECKED=0
 ENROLLED_SEEN=""
 FILES_SEEN=0
 
-# Resolve the roots to scan. Explicit args win; otherwise ENUMERATE every sibling plugin's
-# agents dir, in whichever topology this script is running from. A hop count to the repo root
-# holds only in the monorepo: installed, this script lives at
-# <cache>/<marketplace>/review-toolkit/<version>/scripts.
-#
-# The anchors are the hop constants of `resolve_sibling_plugin_root()` in check-model-tiers.sh:
-#   $HERE/../..      shape 1: the monorepo `plugins/` dir, or (installed) my own version dirs
-#   $HERE/../../..   shape 2: the install marketplace root, already scoped to this marketplace
-#
-# Every candidate must carry `.claude-plugin/plugin.json`. An unbounded walk has no NAME to
-# bound it, and without the marker it enumerates whatever else lives beside the install: a probe
-# from a lone copy under $TMPDIR resolved an unrelated vendor's `agents` dir.
-#
-# Only the newest version of each plugin is linted, and newest means HIGHEST (version_key below),
-# never lexically last. Superseded copies are noise: measured against a 12-version cache, all 16
-# violations came from versions that predate their own enrollment. Shape 1 keys this on the
-# declared name, because monorepo siblings have distinct names and a cache's version dirs share one.
-#
-# The two shapes are UNIONED, not tried in order. One level up the layouts are ambiguous, and a
-# first-hit ladder stops at shape 1 from an install, which scans review-toolkit alone. For a lint,
-# more agents scanned is the safe direction. Duplicates are dropped by path.
-#
-# No skip rung and no empty pass: no agents dir, or roots with no agent file, fails loudly.
 LIVE_SCAN=0
-if [ "$#" -gt 0 ]; then
-  ROOTS="$*"
-else
+if [ "$#" -eq 0 ]; then
   LIVE_SCAN=1
-  HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  ROOTS=""
-  add_root() { # dedup by resolved path — the two shapes overlap on my own plugin
-    local r
-    r="$(cd "$1" 2>/dev/null && pwd)" || return 0
-    case " $ROOTS " in *" $r "*) return 0 ;; esac
-    ROOTS="$ROOTS $r"
-  }
-  plugin_name() { # declared name of the plugin rooted at $1, empty if it cannot be read
-    local j="$1/.claude-plugin/plugin.json"
-    if command -v "$JQ" >/dev/null 2>&1; then
-      "$JQ" -r '.name // empty' "$j" 2>/dev/null
-      return 0
-    fi
-    # jq-less consumer: a TOP-LEVEL `name` is anchored to the start of its line (the manifests
-    # here indent by two), so a nested `author.name` at a deeper indent cannot be mistaken for it.
-    sed -n 's/^[[:space:]]\{0,2\}"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$j" 2>/dev/null | head -1
-  }
-  # A zero-padded, order-preserving key for a version dir name, so "newest" means HIGHEST
-  # version rather than lexically-last. `9.0.0` -> 000090000000000 and `10.0.0` ->
-  # 000100000000000, so the ordinary comparison that used to rank 9.0.0 first now ranks it
-  # last. A name that is not a dotted number — the monorepo's plugin dirs — keys as itself,
-  # where ordering cannot matter because each such name appears exactly once.
-  version_key() {
-    case "$1" in
-      ""|*[!0-9.]*) printf '%s' "$1" ;;
-      *) printf '%s' "$1" | awk -F. '{ printf "%05d%05d%05d", $1, $2, $3 }' ;;
-    esac
-  }
-  # Shape 1 — siblings one level up: the monorepo `plugins/<plugin>/agents`, or, from an
-  # install, `<plugin>/<version>/agents` — MY OWN version dirs. Keyed on the declared name so
-  # only the highest-versioned candidate per plugin survives; see the note above for why that
-  # is the one place this enumeration is allowed to narrow. A candidate whose name will not
-  # resolve keys on its own path, which is the wider (pre-selection) answer rather than a
-  # dropped root.
-  s1=""
-  for d in "$HERE"/../../*/; do
-    [ -f "$d/.claude-plugin/plugin.json" ] || continue
-    [ -d "$d/agents" ] || continue
-    n="$(plugin_name "$d")"
-    [ -n "$n" ] || n="$d"
-    s1="$s1$n	$(version_key "$(basename "$d")")	$d
-"
-  done
-  # HIGHEST version wins per name, emitted in first-appearance order. Tab-separated because a
-  # path may hold anything else; awk because bash 3.2 has no associative arrays.
-  while IFS= read -r d; do
-    [ -n "$d" ] && add_root "$d/agents"
-  done <<<"$(printf '%s' "$s1" | awk -F'\t' 'NF { if (!($1 in seen)) { seen[$1] = 1; order[++n] = $1 } if (!($1 in best) || $2 >= best[$1]) { best[$1] = $2; last[$1] = $3 } } END { for (i = 1; i <= n; i++) print last[order[i]] }')"
-  # Shape 2 — sibling plugins two levels up, each version-keyed: the install cache's
-  # `<marketplace>/<plugin>/<version>/agents`.
-  for p in "$HERE"/../../../*/; do
-    # Highest version, not the lexically-last one — see version_key above.
-    newest="$(for v in "$p"*/; do
-      [ -f "$v/.claude-plugin/plugin.json" ] || continue
-      [ -d "$v/agents" ] || continue
-      printf '%s\t%s\n' "$(version_key "$(basename "$v")")" "$v"
-    done | sort | tail -1 | cut -f2-)"
-    [ -n "$newest" ] && add_root "$newest/agents"
-  done
-  if [ -z "$ROOTS" ]; then
-    echo "[emit-deadline] FAIL: no sibling plugin agents dir found from $HERE — looked for" >&2
-    echo "        \$HERE/../../*/agents (monorepo) and \$HERE/../../../*/*/agents (install cache)," >&2
-    echo "        each under a dir carrying .claude-plugin/plugin.json." >&2
-    echo "        Pass the agents dirs explicitly if you meant to scope the scan." >&2
-    exit 1
-  fi
-  # The resolved roots are reported on STDERR, so stdout carries only the lint result.
-  echo "[emit-deadline] scanning roots:$ROOTS" >&2
+  set -- "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"/plugins/*/agents
 fi
 
-for dir in $ROOTS; do
+for dir in "$@"; do
   [ -d "$dir" ] || continue
   for f in "$dir"/*.md; do
     [ -f "$f" ] || continue
@@ -292,7 +192,7 @@ done
 # A live scan that read no agent file at all is a vacuous green. Fail before the enrollment
 # check below, which is gated on FILES_SEEN and would stay silent on exactly this run.
 if [ "$LIVE_SCAN" -eq 1 ] && [ "$FILES_SEEN" -eq 0 ]; then
-  echo "[emit-deadline] FAIL: resolved agent roots but read no agent file from them:$ROOTS" >&2
+  echo "[emit-deadline] FAIL: resolved agent roots but read no agent file from them: $*" >&2
   echo "        A clean verdict over zero agents is not a clean verdict." >&2
   exit 1
 fi

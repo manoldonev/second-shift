@@ -45,7 +45,7 @@ release's `CHANGELOG.md` entry.
 - **v18.0.0** — review-toolkit no longer ships the `review-lead-synth` agent, and review-lead
   no longer has synthesis-only mode. A caller that handed review-lead pre-dispatched findings
   invokes review-lead normally instead and lets it dispatch the reviewers.
-- **v21.0.0** — three parts were removed:
+- **v21.0.0** — four parts were removed:
   - The `review-toolkit:doc-updater` agent. Nothing replaces it. Only this agent read
     `.claude/second-shift/doc-routing.md`: delete the file or keep it, `/second-shift:doctor` accepts it.
   - The agents `design-toolkit:design-faithful` and `design-toolkit:design-faithful-spec`. Load the
@@ -57,3 +57,8 @@ release's `CHANGELOG.md` entry.
     borrowed. `/second-shift:doctor` and `config-lint` do not report a missing key. A
     `.claude/tools/second-shift-doctor.sh` that you copied from an older release still says that the
     prefix is derived from the remote, until you copy it again.
+  - The hooks that ran at a commit. A failing type-check no longer denies a `git commit` in a session:
+    add your own git hook if you want the type-check there. A `reviewers.add` entry without an agent
+    file shows as a FAIL in `/second-shift:doctor`. Nothing reads `.claude/second-shift/.known-sections`
+    any more: you can delete it. The list of hooks in your `.claude/SECOND-SHIFT.md` is out of date
+    until you copy the file again.

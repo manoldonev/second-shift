@@ -9,8 +9,6 @@
 #                        − config reviewers.remove
 #                        + config reviewers.add
 #
-# Registry extraction mirrors check-reviewer-references.sh (the plugin-shipped
-# panel enumeration in review-lead SKILL.md) — keep the two in lockstep.
 # check-extensions.sh (second-shift doctor) owns the shallower existence contract
 # (the review-context/*.md manifest glob); this script owns basename↔registry.
 #
@@ -52,8 +50,7 @@ if [ -f "$CONFIG" ] && ! command -v jq >/dev/null 2>&1; then
     echo "check-review-context: WARN — jq unavailable; config reviewer deltas not applied" >&2
 fi
 
-# Effective registry (plugin panel ± config deltas) — the single source of truth shared
-# with check-review-context-sections.sh (avoids a divergent second copy of the extraction).
+# Effective registry (plugin panel ± config deltas).
 # shellcheck source=_effective-registry.sh
 . "$SCRIPT_DIR/_effective-registry.sh"
 effective="$(compute_effective_registry "$SKILL" "$CONFIG")" \

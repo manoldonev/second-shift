@@ -446,18 +446,16 @@ case "$ext_rc" in
   *) bad "extension check could not run (rc=$ext_rc): $(tail -1 <<< "$ext_err")" ;;
 esac
 
-# --- 6.65 sections inside the context files (informational, never a FAIL) ------------------
-ctx_lint="${SECOND_SHIFT_REVIEW_TOOLKIT_ROOT:-$rt_path}/scripts/check-review-context-sections.sh"
-if [[ -f "$ctx_lint" ]]; then
-  ctx_rc=0
-  ctx_err="$(bash "$ctx_lint" "$ROOT" 2>&1 >/dev/null)" || ctx_rc=$?
-  if [[ "$ctx_rc" -ne 0 ]]; then
-    warn "the section check of the context files could not run (rc=$ctx_rc): $(tail -1 <<< "$ctx_err")"
-  else
-    while IFS= read -r line; do
-      [[ -n "$line" ]] && warn "${line#check-review-context-sections: WARN — }"
-    done <<< "$ctx_err"
-  fi
+# --- 6.65 headings of qa-context.md (informational, never a FAIL) --------------------------
+# Shakedown ignores what stands under a heading it does not know.
+QA_CTX="$ROOT/.claude/second-shift/qa-context.md"
+if [[ -f "$QA_CTX" ]]; then
+  while IFS= read -r heading; do
+    case "$heading" in ""|Sources|Targets|"Domain coverage"|"Run channels"|Read-back|"Test data") continue ;; esac
+    warn "\"## $heading\" in .claude/second-shift/qa-context.md is not a section that /review-toolkit:shakedown reads, so it ignores the content. Fix: rename the heading to one of: Sources, Targets, Domain coverage, Run channels, Read-back, Test data"
+  done < <(awk '
+    /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
+    !fence && /^##[[:space:]]/ { sub(/^##[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); print }' "$QA_CTX")
 fi
 
 # --- 6.7 is the review status required? (informational, never a FAIL) ----------------------
@@ -518,6 +516,11 @@ else
   if jq -e '(.paths | type) == "object" and (.paths | has("pipelineStateDir"))' "$CONF" >/dev/null 2>&1; then
     bad "config: paths.pipelineStateDir was removed — the intake receipt and the run logs always live in .claude/pipeline-state. Fix: delete it (docs/migrations/v2-to-v3.md)"
   fi
+  # --- 7.15 an agent file for each added reviewer ------------------------------------
+  while IFS= read -r reviewer; do
+    [[ -n "$reviewer" && ! -f "$ROOT/.claude/agents/$reviewer.md" ]] || continue
+    bad "config: reviewers.add names \"$reviewer\", and .claude/agents/$reviewer.md does not exist — this reviewer can never start. Fix: add that file, or delete the entry (a reviewer is a file of this repo, named without a plugin prefix)"
+  done < <(jq -r '.reviewers.add[]?.name? // empty' "$CONF" 2>/dev/null)
   # --- 7.2 the servers' env files on this machine ------------------------------------
   # A WARN: only a ticket with design frames starts the servers, and the run copies a missing envFile from its envTemplate.
   # Both paths resolve against the main checkout, as run.sh resolves them, also when doctor runs in a linked worktree
@@ -538,9 +541,7 @@ else
   fi
 
   # --- 7.3 Java for the commands that call Maven or Gradle ---------------------------
-  # LOCKSTEP-BEGIN jvm-call-pattern
   JVM_CALL_RE="(^|[[:space:]/\"'\`(;&|])(mvnw?|gradlew?)([[:space:]\"'\`);&|]|\$)"
-  # LOCKSTEP-END jvm-call-pattern
   # The wrappers look for Java in the same two places. A `java` that is only present proves
   # nothing: macOS ships one that prints an error.
   java_runs() {

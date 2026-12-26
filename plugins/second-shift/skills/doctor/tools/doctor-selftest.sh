@@ -11,26 +11,6 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOCTOR="$HERE/doctor.sh"; FIX="$HERE/doctor-fixtures"; FAILS=0
 check() { if [[ "$2" -eq 0 ]]; then echo "  ✓ $1"; else echo "  ✗ $1"; FAILS=$((FAILS+1)); fi; }
 
-# --- cross-plugin sibling resolution -------------------------------------------------------
-# The ctx-sections scenario reaches review-toolkit, another plugin, as a root. A fixed
-# `$HERE/../../../../review-toolkit` hop holds only in the monorepo: installed, this file lives at
-# <cache>/<marketplace>/second-shift/<version>/skills/doctor/tools, so the resolution runs two
-# rungs — monorepo path, then the HIGHEST cache version carrying the marker (plugins are versioned
-# independently, so the sibling is rarely at this plugin's version). There is no skip rung: a
-# miss is a counted failure below.
-#
-# resolve_sibling_plugin_root <this-plugin-root> <name> <marker-subpath> — echoes the sibling root.
-resolve_sibling_plugin_root() {
-  local anchor="$1" name="$2" marker="$3" cand
-  cand="$(cd "$anchor/../$name" 2>/dev/null && pwd)" || cand=""
-  if [[ -n "$cand" && -d "$cand/$marker" ]]; then printf '%s\n' "$cand"; return 0; fi
-  # Per-field numeric sort, ASCENDING + `tail -1`: glob order is lexical (9.0.0 above 10.0.0), and
-  # BSD sort ignores a global `-r` once per-key modifiers are present.
-  for cand in "$anchor"/../../"$name"/*/; do
-    [[ -d "$cand/$marker" ]] || continue
-    printf '%s\t%s\n' "$(basename "$cand")" "$(cd "$cand" && pwd)"
-  done | sort -t. -k1,1n -k2,2n -k3,3n | tail -1 | cut -f2-
-}
 scenario() { # $1 label, $2 plugin-list fixture, $3 settings fixture, $4 marketplace fixture,
              # $5 expected exit code, $6 expected substring in output,
              # $7 (optional) lock fixture — default lock-v1.json
@@ -393,28 +373,32 @@ scenario unclaim-kept     plugin-list-green.json   settings-green.json     marke
 # A config that is not JSON is named as such, not left to degrade into silent 7.x reads.
 scenario config-malformed plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  1 "is not valid JSON" lock-v1.json config-malformed.txt
 
-# --- sections inside the context files -------------------------------------------------------
-RT_REAL="$(resolve_sibling_plugin_root "$HERE/../../.." review-toolkit scripts || true)"
-# Asserted on its own, so a miss names its cause and not the symptom in the scenario below.
-[[ -n "$RT_REAL" ]] && check "review-toolkit sibling root resolved" 0 \
-  || check "review-toolkit sibling root resolved (looked under $HERE/../../../../ and ../../../../../<ver>/)" 1
-# Warnings in a normal run, and exit 0. An extra heading is allowed in review-context.md and
-# intake-context.md, so it stays silent there.
-mkdir -p "$TMP/ctx-sections/.claude/second-shift"
-printf '# Review context\n\n## Maturity calibration (MVP stage)\nPre-auth MVP.\n\n## House rules\nOurs.\n' > "$TMP/ctx-sections/.claude/second-shift/review-context.md"
-printf '# Intake context\n\n## Knowledge source\n\n## Contacts\nOurs.\n' > "$TMP/ctx-sections/.claude/second-shift/intake-context.md"
-printf '# QA context\n\n## Test Data\nOrganization: northwind-test\n' > "$TMP/ctx-sections/.claude/second-shift/qa-context.md"
-SECOND_SHIFT_REVIEW_TOOLKIT_ROOT="$RT_REAL" \
-scenario ctx-sections     plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 'WARN  ALIAS: "## Maturity calibration (MVP stage)" in .claude/second-shift/review-context.md'
-says "ctx-sections: an empty section" 'WARN  EMPTY-SECTION: "## Knowledge source" in .claude/second-shift/intake-context.md'
-says "ctx-sections: an unknown section" 'WARN  UNKNOWN-SECTION: "## Test Data" in .claude/second-shift/qa-context.md'
-if grep -qE 'House rules|Contacts' <<< "$LAST_OUT"; then check "an extra heading in the other two files stays silent" 1
-else check "an extra heading in the other two files stays silent" 0; fi
-# A lint that dies is named, and still does not fail doctor.
-mkdir -p "$TMP/rt-broken/scripts"
-printf '#!/usr/bin/env bash\necho "catalog not found" >&2; exit 2\n' > "$TMP/rt-broken/scripts/check-review-context-sections.sh"
-SECOND_SHIFT_REVIEW_TOOLKIT_ROOT="$TMP/rt-broken" \
-scenario ctx-lint-broken  plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 "WARN  the section check of the context files could not run (rc=2): catalog not found"
+# --- the headings of qa-context.md -----------------------------------------------------------
+mkdir -p "$TMP/qa-headings/.claude/second-shift"
+cat > "$TMP/qa-headings/.claude/second-shift/qa-context.md" <<'EOF'
+# QA context — app
+
+## Sources
+## Targets
+### Local
+## Domain coverage
+## Run channels
+## Read-back
+```markdown
+## Quoted
+```
+## Test data
+## Test Data
+EOF
+scenario qa-headings      plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  0 'WARN  "## Test Data" in .claude/second-shift/qa-context.md'
+check "one wrong heading gives one warning" "$(grep -qx 1 <<< "$(grep -cF 'qa-context.md' <<< "$LAST_OUT")"; echo $?)"
+
+# --- an agent file for each added reviewer ---------------------------------------------------
+mkdir -p "$TMP/added-reviewers/.claude/agents"
+: > "$TMP/added-reviewers/.claude/agents/orders-reviewer.md"
+scenario added-reviewers  plugin-list-green.json   settings-green.json     marketplace-list-pinned.json  1 \
+  'FAIL  config: reviewers.add names "billing-reviewer", and .claude/agents/billing-reviewer.md does not exist' lock-v1.json config-reviewers-add.json
+quiet "an added reviewer with a file gives no line" "orders-reviewer"
 
 # --- is the second-shift/review status required? — informational in every arm ---------
 # The fake answers `repo view`, then the classic branch read and the rulesets read with whatever

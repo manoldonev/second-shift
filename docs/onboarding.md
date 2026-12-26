@@ -228,17 +228,15 @@ Web framework + rendering model, job/queue system, data store(s), service langua
 E.g. "pre-auth MVP: no ownership parameter or tenant guards exist yet."
 ```
 
-Two rules keep it honest: use the catalog's heading names exactly (a near-miss is flagged with
-the rename), and never leave a heading with an empty or TODO body, since reviewers would quote it
+Two rules keep it honest: use the heading names exactly, since a reader looks for no other
+spelling, and never leave a heading with an empty or TODO body, since reviewers would quote it
 back as policy. Onboard offers to scaffold this file from your answers.
-`check-review-context-sections.sh --report` (review-toolkit `scripts/`) prints which reviewers are
-running without context.
 
 ## Verify
 
 `/second-shift:doctor` checks the installed plugins against the lockfile, the settings pin, the
-config, and extension file names under `.claude/second-shift/`. It warns about headings in the context
-files there that their readers miss. Every FAIL prints its fix, and the exit code is the FAIL count. Run it after cloning, after upgrades, and whenever the toolkit seems
+config, the agent file of each added reviewer, and extension file names under `.claude/second-shift/`.
+It warns about headings in `qa-context.md` that shakedown does not read. Every FAIL prints its fix, and the exit code is the FAIL count. Run it after cloning, after upgrades, and whenever the toolkit seems
 missing.
 
 Rolling out to the rest of the team, upgrades and rollback: [`team-rollout.md`](team-rollout.md).

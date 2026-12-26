@@ -14,7 +14,7 @@ All extension files sit under the consumer repo's `.claude/second-shift/` direct
 | --- | --- | --- |
 | `.claude/second-shift/blocker-mutants.md` | unit-test-mutation-reviewer, the `mutation-review` skill | Domain-specific blocker-class mutants (e.g. "account-scope filter removed", "financial rounding guard flipped") appended to the generic blocker list |
 | `.claude/second-shift/security-rules.md` | security-reviewer, db-reviewer, plan-reviewer, review-lead's lead pass (when it owns the security dimension) | Domain security review rules (tenancy invariants, credential-handling rules, permission-set ↔ OAuth-scope mapping requirements) |
-| `.claude/second-shift/review-context.md` | the lane's review session (it reads it at the head); every panel reviewer + the ad hoc review-lead (each self-loads it) | Repo-wide review context: stack orientation, maturity/severity calibration, architectural invariants, known-accepted patterns, and an ownership table pointing at the docs that own enumerable values (the named-section catalog reviewers key on: "Authoring the review-context surface" below). **Database stack** (engine, ORM/ODM/driver, schema/model + data-access globs, migration tooling, special capabilities like vector search) — db-reviewer applies its checks in the terms this section (or `review-context/db-reviewer.md`) declares; absent = db-reviewer infers the stack and lowers confidence. plan-reviewer applies this section's round-trip traps at plan time only when they are in this shared file — it does not load `review-context/db-reviewer.md`, so traps declared only there are applied at review time |
+| `.claude/second-shift/review-context.md` | the lane's review session (it reads it at the head); every panel reviewer + the ad hoc review-lead (each self-loads it) | Repo-wide review context: stack orientation, maturity/severity calibration, architectural invariants, known-accepted patterns, and an ownership table pointing at the docs that own enumerable values (the section names reviewers key on: "Authoring the review-context surface" below). **Database stack** (engine, ORM/ODM/driver, schema/model + data-access globs, migration tooling, special capabilities like vector search) — db-reviewer applies its checks in the terms this section (or `review-context/db-reviewer.md`) declares; absent = db-reviewer infers the stack and lowers confidence. plan-reviewer applies this section's round-trip traps at plan time only when they are in this shared file — it does not load `review-context/db-reviewer.md`, so traps declared only there are applied at review time |
 | `.claude/second-shift/review-context/<reviewer-name>.md` | exactly that reviewer (self-loaded after the shared file) when the ad hoc review-lead dispatches it; the lane's review does not read it | Per-reviewer repo rules: severity examples, what-not-to-flag lists, stack resolutions only that reviewer consumes. Basename must be a reviewer in the effective registry — linted fail-closed by `review-toolkit/scripts/check-review-context.sh` (review-lead pre-flight) on top of the manifest glob |
 | `.claude/second-shift/intake-context.md` | `/intake-toolkit:intake` (its Requirements stage) | Intake context. `## Knowledge source` names a provider agent of the repo's own — one that answers from the repo's knowledge base — and the question to ask it; intake dispatches it once per intake, before the first question to the engineer, and the receipt's `## Knowledge source` carries the whole answer. Absent = `Knowledge source: none declared`. Authoring: "Authoring the intake-context surface" below |
 | `.claude/second-shift/qa-context.md` | review-toolkit `/review-toolkit:shakedown` (one file per exercised checkout), through the `pr-preflight` skill it shares with frame-compare; design-toolkit `/design-toolkit:frame-compare` (its Sources, Targets, Run channels and Test data) | Manual-QA context: sibling repos, targets and their URLs, domain coverage rows, run channels, the read-back helper's `Command:` line, and test-data rules. Names `.env` variables, never holds values. Absent = the run takes what it needs from the prompt and the repo, and names what was not declared. Authoring: "Authoring the qa-context surface" below |
@@ -50,8 +50,7 @@ dimensions in-session — its lead pass — rather than spawning a subagent for 
 pass loads the shared file plus each of those reviewers' `review-context/<reviewer-name>.md`
 exactly as the subagent would have. So a `review-context/performance-reviewer.md` is read whether
 or not `performance-reviewer` is dispatched this round. The names are kept as the reader tokens
-because they remain effective-registry members and are what the machine-readable catalog's format
-accepts; the semantic is "this section calibrates that dimension, applied by whoever reviews it".
+because they remain effective-registry members; the semantic is "this section calibrates that dimension, applied by whoever reviews it".
 On the lane, that is the review session: it reads the shared file at the head and reviews every
 dimension itself, and it does not read the per-reviewer files.
 
@@ -150,28 +149,8 @@ gaps only. A proposal is never a finding and never makes a verdict `needs-work`.
 TODO-bodied, there is no contributions line at all. The contract: `/dev-pipeline:review` step 8
 for the lane, and `review-lead`, "Knowledge-base contributions", for the ad hoc review.
 
-**This section is machine-mirrored.** The section names above are not just prose — they are
-the exact keys reviewers match on, shipped as a machine-readable catalog at
-[`plugins/review-toolkit/scripts/section-catalog.txt`](../plugins/review-toolkit/scripts/section-catalog.txt)
-(`section-name | readers | status`). `check-review-context-sections.sh` lints a consumer's
-`review-context.md` (and `review-context/<reviewer>.md`) H2 headings against it (H3+ subsection headings are section content, and fenced code lines are never headings) — **exact
-match, no fuzzy heuristics** — and a release selftest fails if this template and the catalog
-drift apart. Two authoring consequences:
-
-- **A renamed/drifted heading is caught, not silently ignored.** The catalog carries a
-  **deprecated-alias-of** tombstone table for known drifted spellings (e.g.
-  `## Maturity calibration (MVP stage)` → `## Maturity stage`); an alias hit fails
-  `check-review-context-sections.sh --preflight` and prints the exact rename command. An
-  **empty/TODO-bodied** catalog section is likewise treated as absent (reviewers infer
-  conservatively and say so) and fails `--preflight`. A section that is simply missing is
-  fine — that stays "generic behavior."
-- **Off-catalog headings are your prerogative.** A heading the catalog doesn't know is not an
-  error; mark it recognized-and-intentional in `.claude/second-shift/.known-sections` (one
-  per line) or a `section:<name>` line in `.known-extensions` (mirrors the EP-3 escape hatch)
-  to silence it in `--verbose`/`--preflight` (coverage counts only catalog sections — a known
-  off-catalog heading is recognized, not covered). `--report` prints a
-  one-line context-coverage summary (which reviewers are running degraded) and never affects
-  the exit code.
+A reader looks for exactly the section names above. A section with an empty or TODO body counts as
+absent: reviewers infer conservatively and say so.
 
 ### Verified calibration claims (`second-shift-claims`)
 
@@ -236,15 +215,8 @@ reads the knowledge base's files itself. The answer is context for the interview
 where it contradicts the code, the operator is asked. The receipt contract:
 `interviewing-baseline`, "Knowledge source".
 
-**Machine-mirrored, like the review-context catalog.** The section above is a row of
-[`section-catalog.txt`](../plugins/review-toolkit/scripts/section-catalog.txt) with the file
-column `intake-context.md` and the reader token `intake` (a `reader:` line declares it, since the
-/intake session is not a reviewer). `check-review-context-sections.sh` lints this file's H2
-headings against that row as it lints `review-context.md`: a misspelled heading is reported
-off-catalog, an empty section fails `--preflight`, and `--report`
-names `intake` among the degraded readers when the file is there without the section. A release
-selftest fails if this template and the catalog drift apart. Onboarding writes no scaffold for
-this file: copy the template above.
+Intake looks for exactly this section name. Onboarding writes no scaffold for this file: copy the
+template above.
 
 ## Authoring the qa-context surface
 
@@ -339,40 +311,21 @@ To build or complete this file, ask `/second-shift:onboard` for `qa-context.md`,
 above. Onboarding never offers it by itself. At the end of a run, shakedown prints additions for you to
 paste, and writes nothing.
 
-`check-review-context-sections.sh` checks the H2 headings of this file, not the lines under them. An
-unknown heading and an empty section each fail `--preflight`, and `/second-shift:doctor` shows them as
-warnings. A heading listed in `.known-sections` is accepted, but shakedown still ignores its content.
+`/second-shift:doctor` warns about each H2 heading of this file that is not one of the six above. It does
+not check the lines under a heading.
 
 ## Cross-cutting tool contracts
 
-### `check-reviewer-references.sh` (two-root union)
+### `reviewers.modelOverrides` and `reviewers.tierMap`
 
-Pre-pluginization the script asserted review-lead's registry ↔ `.claude/agents/` lockstep within one repo. Post-pluginization it must union **two roots**:
-
-```
-effective_registry = plugin_registry (review-lead SKILL.md, plugin root)
-                   − config reviewers.remove
-                   + config reviewers.add (must resolve to consumer .claude/agents/*.md)
-```
-
-Failures: registry entry with no agent file (either root); consumer agent file registered nowhere; `reviewers.remove` naming a nonexistent plugin reviewer; a consumer repo file **shadowing** a plugin-shipped agent name (the drift tripwire). Fixtures cover all four.
-
-**Which checkout it judges.** The one that holds the hook's `cwd`, a linked worktree included. Agent files come from that checkout, never from the main checkout. The config is the first file that exists of the checkout's own config, `SECOND_SHIFT_CONFIG` and the main checkout's config. The checkout's own comes first because one commit changes the registry and the agent file together. In a linked worktree judged with a config that is not its own, a `reviewers.add` name with no agent file there is a notice on stderr, not a denial; with the worktree's own config it denies. `SECOND_SHIFT_REPO_ROOT` replaces the checkout, and there is then no main-checkout config. A commit into another directory than `cwd` is not judged there: for `cd <dir> && git commit` the gate judges the directory where the session was, and for `git -C <dir> commit` the hook does not run.
-
-**A config that it cannot read.** When the config file is not a JSON object, this check and `check-model-tiers.sh` do not run. The command line names the file and exits 1. The hook lets the commit through and shows a message that names the file and the check.
-
-### `check-model-tiers.sh` (config-aware)
-
-Asserts the `.mjs` workflow model tables ↔ agent frontmatter agreement, now with a third input: config `reviewers.modelOverrides`. Precedence: `modelOverrides` > agent frontmatter default. The observed need: security-reviewer runs `opus` in one repo and `sonnet` in another from the same plugin-shipped agent file.
-
-**Which checkout it judges.** The one that holds the hook's `cwd`, with the same limit for a commit into another directory as `check-reviewer-references.sh`. Repo-local agent files come from that checkout only. The config is the first file that exists of `SECOND_SHIFT_CONFIG`, the checkout's own config and the main checkout's config; with none, there are no overrides. `SECOND_SHIFT_REPO_ROOT` works as above.
+Precedence: `modelOverrides` > agent frontmatter default. The observed need: security-reviewer runs `opus` in one repo and `sonnet` in another from the same plugin-shipped agent file.
 
 **EP-4 covers named workflow agents too, not just panel reviewers.** `modelOverrides` keys
 accept any agent the `.mjs` dispatch tables model — including the `structured-emitter`
 transcription sink, not only `<name>-reviewer` entries. (The
 `mutation-executor` key this section used to name left with its engine.) The schema
-description says "per-reviewer" as the common case, not as a constraint;
-`check-model-tiers.sh` checks the overrides of agents the tables model; it does not flag an override key that names no table agent, so a misspelled key is ignored without a word.
+description says "per-reviewer" as the common case, not as a constraint.
+Nothing flags an override key that names no table agent, so a misspelled key is ignored without a word.
 
 **An override value may name a dispatch model (`haiku`, `sonnet`, `opus`, `fable`) or a
 TIER** (`reasoning`, `code`, `emit`, `cross` as shipped). Those two sets are the closed union
@@ -381,9 +334,7 @@ now that the schema half asserts only "string" (the union is a cross-field const
 Schema cannot express). A tier your subscription cannot dispatch surfaces as a dead reviewer
 in the review round.
 
-**Shipped code names tiers, never vendor tokens.** `check-model-tiers.sh` raises
-`UNKNOWN-MODEL` on any token outside the parsed tier alphabet in a shipped MAP entry or inline
-`model:` literal. Fable ships as the `cross` tier, and a shipped default uses it where it is
+**Shipped code names tiers, never vendor tokens.** Fable ships as the `cross` tier, and a shipped default uses it where it is
 useful (see [`model-tiering.md`](../plugins/review-toolkit/model-tiering.md), "Fable").
 
 **To retarget a whole tier rather than one agent, set `reviewers.tierMap`** — e.g.

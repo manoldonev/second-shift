@@ -1,9 +1,0 @@
-{
-  "configVersion": 3,
-  "tracker": { "type": "github" },
-  "commands": { "app": {} },
-  "reviewers": {
-    "add": [{ "name": "orders-reviewer", "dimensions": ["domain-orders"] }],
-    "modelOverrides": { "orders-reviewer": "opus" }
-  }
-}

@@ -207,7 +207,7 @@ COUNT_FLUX="$(grep -c 'flux' CHANGELOG.md || true)"
 [[ "$COUNT_FLUX" == "1" ]] && ok "covered PR #10 not double-counted" || bad "PR #10 rendered $COUNT_FLUX times"
 assert_contains "PR body: bump table" '| `beta` | 2.0.1 | **3.0.0** | major |' "$PR_BODY"
 assert_contains "PR body: subject-only flag section" 'Subject-only entries' "$PR_BODY"
-assert_contains "PR body: human checklist" 'Section catalog' "$PR_BODY"
+assert_contains "PR body: human checklist" 'Plugin renames' "$PR_BODY"
 
 echo "== apply idempotency =="
 CHG1="$WORK/changelog-run1"

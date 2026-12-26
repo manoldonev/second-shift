@@ -10,8 +10,7 @@ into a concrete dispatch token. The tier each agent actually runs at lives in tw
 stay in lockstep: each agent's `model:` frontmatter (the `agents/<name>.md` in whichever plugin
 ships that agent) and the two `.mjs` dispatch tables that re-state it (`REVIEWER_MODEL` in
 `workflows/code-review.mjs`, `INTAKE_MODEL` in `workflows/intake-review.mjs`, `FANOUT_MODEL` in `workflows/intake-fanout.mjs`). `check-model-tiers.sh`
-(this plugin's `scripts/check-model-tiers.sh`) enforces that lockstep at commit
-time.
+(in the marketplace repo's `scripts/`) enforces that lockstep in CI.
 
 **This table is PARSED, not just read.** `check-model-tiers.sh` reads the `Tier` and
 `Dispatch token` columns as the shipped default map, and asserts that the `DEFAULT_TIER_MAP`
@@ -34,8 +33,8 @@ shipped tables name tiers, never vendor tokens, so a consumer whose subscription
 model-class retargets it in one line instead of forking the plugin.
 
 A consumer `tierMap` is never a lockstep failure. `check-model-tiers.sh` compares the tables
-against the **shipped default** map, exactly as it already treats `modelOverrides` — a consumer
-resolving a tier differently is the feature, not drift.
+against the **shipped default** map and reads no consumer config — a consumer resolving a tier
+differently is the feature, not drift.
 
 **Fable (`cross`).** Fable is the `cross` tier. The tier stays in the alphabet and in every
 `DEFAULT_TIER_MAP` copy, but no shipped default dispatches at `cross` today. A shipped default may

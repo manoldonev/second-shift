@@ -727,7 +727,7 @@ format_record() { # a consumer's format gate covers the record commit's own file
 }
 
 # -- configured checks --
-commands_key() { # the sole key, else the main checkout's directory name (the pre-commit hook's rule)
+commands_key() { # the sole key, else the main checkout's directory name
   [ -n "$CONFIG" ] || return 0
   jq -r --arg s "$REPO_SLUG" '
     (.commands // {} | keys) as $k

@@ -6,13 +6,11 @@
 #   1. NEVER regenerate. If review-context.md already exists, refuse — the file is the
 #      consumer's, not ours to overwrite.
 #   2. NEVER emit a TODO-bodied / empty heading. A present-but-hollow section reads as a
-#      policy declaration reviewers quote back (worse than an honest absence), and the
-#      section lint would fail it at preflight. Every block must carry real content.
+#      policy declaration reviewers quote back (worse than an honest absence). Every block
+#      must carry real content.
 #
 # It does NOT invent section bodies (detect.sh detects tracker/topology/pkg-manager/lanes and
-# JVM build tools — not frameworks/ORM), and it deliberately does NOT validate heading names against the catalog:
-# that is check-review-context-sections.sh's job (run it after), keeping section names in
-# exactly one place. In particular it never fabricates a `## Maturity stage` body — a
+# JVM build tools — not frameworks/ORM), and it does NOT check heading names. In particular it never fabricates a `## Maturity stage` body — a
 # maturity declaration is a severity waiver and must be the repo's real posture, supplied by
 # the human, or omitted.
 #
@@ -79,9 +77,6 @@ while IFS= read -r line || [ -n "$line" ]; do
                 block_body="${block_body:+$block_body
 }$line"
                 # real content = a non-blank line that is not a whole-line/prefix placeholder.
-                # ERE mirrors check-review-context-sections.sh emit_headings() VERBATIM
-                # (case-insensitive here = at least as strict) — change them together, so the
-                # scaffold can never write a body the section lint then REDs as empty.
                 if grep -qE '[^[:space:]]' <<<"$line" \
                    && ! grep -qiE '^[[:space:]]*((TODO|TBD|FIXME)([[:space:]:.-].*)?|_+TBD_+|<[^>]*>|\((TODO|fill)[^)]*\)|…|\.\.\.)[[:space:]]*$' <<<"$line"; then
                     body_has_content=1
@@ -101,8 +96,8 @@ fi
 mkdir -p "$DEST_DIR"
 {
     printf '# Review context — %s\n\n' "$TITLE"
-    printf '<!-- Section names must match the catalog exactly — see docs/extension-points.md\n'
-    printf '     "Authoring the review-context surface". Lint: check-review-context-sections.sh -->\n\n'
+    printf '<!-- A reader looks for exactly these section names — see docs/extension-points.md\n'
+    printf '     "Authoring the review-context surface". -->\n\n'
     cat "$BUF"
 } > "$DEST"
 # Trim the trailing blank line the per-block spacing leaves.

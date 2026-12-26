@@ -6,11 +6,7 @@
 # lint: plan-interview/tools/ledger-lint.sh).
 #
 # Blocking idiom: this hook blocks via `exit 2` (stderr shown to the model) —
-# the plan-mode hook contract. This differs from the Bash-matcher hooks
-# (check-model-tiers.sh, check-reviewer-references.sh), which emit
-# `permissionDecision:"deny"` JSON. Both are honored by Claude Code; the
-# divergence is intentional (this hook matches `ExitPlanMode`, not `Bash`, so
-# it never over-matches and needs no self-gate on the command string).
+# the plan-mode hook contract.
 #
 # Plan-content resolution order:
 #   1. tool_input.plan in the hook payload (Claude Code injects the plan

@@ -133,7 +133,7 @@ borrowed the repo's git toplevel for its fixtures, so from an install its assert
 wholesale, and another walked a fixed `../../../../<plugin>` path. So: **a fixture owns its own
 repo** (`git init` inside a `mktemp -d`), and **a cross-plugin path goes through a resolution
 ladder**, never a fixed hop count — `resolve_sibling_plugin_root()` in
-`plugins/review-toolkit/scripts/check-model-tiers.sh` is the reference. Put a case for such a path in
+`plugins/review-toolkit/scripts/plain-review-tools.sh` is the reference. Put a case for such a path in
 the suite that owns the code. Stage the sibling at a version that is **not** the caller's, so the
 same-version rung misses and the cache-walk rung, the one an install uses, has to decide.
 
@@ -224,11 +224,6 @@ These groups have both copies inside one plugin and stay copies:
   would depend on the layout of a document.
 - `exact-package-manager-pin`, between `detect.sh` and `config-grill.sh`. It is one line of shell. A
   shared file adds more lines than it saves, and a new way to fail.
-
-`jvm-call-pattern` has its copies in two plugins: `doctor.sh` in second-shift and
-`pre-commit-typecheck.sh` in dev-pipeline. Two plugins cannot load each other's files safely, because
-each one is installed and updated on its own. `config-grill.sh` keeps its own `jq` form of the
-Maven and Gradle pattern, outside the pair.
 
 ### Two things to know before you edit
 
@@ -339,15 +334,9 @@ does not owe this list a new entry.
   clause is a summary IN a sentence, the authority a multi-paragraph worked example. What holds it
   instead: the clause is a POINTER plus one sentence, deliberately short enough that the
   authoritative text stays in exactly one place.
-- **Cross-plugin sibling resolution.** `resolve_sibling_plugin_root` is implemented per caller,
-  because the hop constants ARE the contract and legitimately differ with each caller's depth under
-  its plugin root. `check-emit-deadline.sh` shares a directory with `check-model-tiers.sh` but walks
-  an unbounded set of plugin names and unions both layout shapes rather than taking the first that
-  hits — pinning it would mean carrying a dead copy purely to be compared.
-  `check-emit-deadline-selftest.sh` drives the real script from staged monorepo and cache shapes.
 
 **What does NOT belong in a lockstep group**: a pair already mechanically enforced elsewhere —
-model tiers (`check-model-tiers.sh`), the reviewer registry, the section catalog, the text-contract
+model tiers (`check-model-tiers.sh`), the text-contract
 carriers, config-lint ↔ schema (the `modelOverrides` tier enum is driven from both sides in
 `config-lint-selftest.sh`: every schema-declared tier must be accepted, and config-lint's rejection
 message must name exactly the schema's enum). Duplicate machinery is worse than none.
