@@ -41,9 +41,10 @@ CONFIG=".claude/second-shift.config.json"; LOCAL=".claude/second-shift.config.lo
 if [ -f "$CONFIG" ] && jq -e '.plugins | has("dev-pipeline")' "$LOCK" >/dev/null 2>&1; then
   if [ ! -f "$LOCAL" ]; then
     team="$(jq -r '.tracker.branchPrefix // empty' "$CONFIG" 2>/dev/null)"
-    echo "second-shift: your runs branch as '${team:-<derived from the remote>}<ticket>' — the team's prefix. For your own:"
+    if [ -n "$team" ]; then echo "second-shift: your runs branch as '$team<ticket>' — the team's prefix. For your own:"
+    else echo "second-shift: no branch prefix is set, so a run stops with env-branch-prefix. Set the team's tracker.branchPrefix in $CONFIG, or your own:"; fi
     echo "second-shift:   echo '{ \"tracker\": { \"branchPrefix\": \"<you>/\" } }' > $LOCAL   (and gitignore it)"
-    echo "second-shift:   to keep the team's and silence this note, put {} in that file instead"
+    [ -z "$team" ] || echo "second-shift:   to keep the team's and silence this note, put {} in that file instead"
   elif command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git check-ignore -q "$LOCAL"; then
     echo "second-shift: $LOCAL is not gitignored — add it to .gitignore (or .git/info/exclude) so it is never committed"
   fi

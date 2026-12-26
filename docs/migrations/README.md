@@ -71,3 +71,15 @@ check script or the delta guard.
 - **v18.0.0** — review-toolkit no longer ships the `review-lead-synth` agent, and review-lead
   no longer has synthesis-only mode. A caller that handed review-lead pre-dispatched findings
   invokes review-lead normally instead and lets it dispatch the reviewers.
+- **v21.0.0** — three parts were removed:
+  - The `review-toolkit:doc-updater` agent. Nothing replaces it. Only this agent read
+    `.claude/second-shift/doc-routing.md`: delete the file or keep it, `/second-shift:doctor` accepts it.
+  - The agents `design-toolkit:design-faithful` and `design-toolkit:design-faithful-spec`. Load the
+    skill of the same name instead. It runs on the model and effort of the session that loads it.
+  - The guessed branch prefix. A run used to borrow the prefix of most remote branches when no
+    `tracker.branchPrefix` was set. It now stops with `env-branch-prefix`, also in a repo with no config
+    file. Set `tracker.branchPrefix` in `.claude/second-shift.config.json`, or your own in
+    `.claude/second-shift.config.local.json`. To keep your branch names, use the prefix that the runs
+    borrowed. `/second-shift:doctor` and `config-lint` do not report a missing key. A
+    `.claude/tools/second-shift-doctor.sh` that you copied from an older release still says that the
+    prefix is derived from the remote, until you copy it again.

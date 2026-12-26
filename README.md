@@ -148,7 +148,7 @@ An approve leaves the PR a draft; you mark it ready for review. What you give up
 | `terminal: env-no-record` | No intake record for the ticket | `/intake-toolkit:intake 42` |
 | `terminal: not-queued` | No `ready-for-dev` label (GitHub) | `gh issue edit 42 --add-label ready-for-dev` |
 | `terminal: not-queued`, naming a blocker label such as `epic` | Someone marked the ticket not ready | Ask whoever added the label; don't just remove it |
-| `terminal: env-branch-prefix` | No branch prefix configured, and none to derive from the remote | Set `tracker.branchPrefix` in the config (onboard normally does) |
+| `terminal: env-branch-prefix` | No branch prefix is set, neither in the config nor in your own file | Set `tracker.branchPrefix` in `.claude/second-shift.config.json` (onboard normally does), or your own in `.claude/second-shift.config.local.json` |
 | `terminal: env-fetch-refspec` | Your clone fetches only some branches, for example after `git clone --single-branch`, and not the ticket's branch or the base branch | Run the `git remote set-branches --add` command that the line above it gives, then re-launch |
 | `terminal: env-config-local` | Your `.claude/second-shift.config.local.json` sets a key other than `tracker.branchPrefix`, is not valid JSON, or is committed | Keep only `tracker.branchPrefix` in it, and keep it gitignored |
 | `terminal: env-design-undeclared` | Design support is on and the record lists no screens | Run intake again so the record says `Design: none — <reason>`, or drop `design.provider` from a repo without a UI |

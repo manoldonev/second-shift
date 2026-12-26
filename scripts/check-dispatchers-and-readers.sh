@@ -22,7 +22,7 @@
 # (`name`, `when`) is satisfied by any read of that word in a file that names its ancestor.
 #
 # Exceptions are `<name>|<reason>` lines; CHECK_AGENT_EXCEPTIONS and CHECK_KEY_EXCEPTIONS replace the
-# lists below for a fixture tree.
+# lists below for a fixture tree. No agent has an exception.
 #
 # Usage: check-dispatchers-and-readers.sh [root]   exit 1 on any finding, 2 when nothing was scanned
 set -uo pipefail
@@ -31,9 +31,6 @@ ROOT="${1:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 SCHEMA="$ROOT/schema/second-shift.config.schema.json"
 
 AGENT_EXCEPTIONS="${CHECK_AGENT_EXCEPTIONS-}"
-[ -n "${CHECK_AGENT_EXCEPTIONS+set}" ] || AGENT_EXCEPTIONS='doc-updater|human-invoked after a change; its plugin manifest describes it so and nothing in the repo dispatches it
-design-faithful|shares its name with the skill it wraps; whether anything dispatches the agent is undecided
-design-faithful-spec|shares its name with the skill it wraps; whether anything dispatches the agent is undecided'
 
 KEY_EXCEPTIONS="${CHECK_KEY_EXCEPTIONS-}"
 [ -n "${CHECK_KEY_EXCEPTIONS+set}" ] || KEY_EXCEPTIONS="\$schema|JSON Schema metadata for editors and validators, never read by plugin code

@@ -27,18 +27,18 @@ strip_case() {
   fi
 }
 
-# (2) the scheduler's plans-dir read, and (3) the branch-prefix resolver's namespace read
+# (2) the scheduler's plans-dir read, and (3) its branch-namespace read
 strip_case plans skills/run/run.sh paths.plansDir
-strip_case prefix tools/branch-prefix.sh tracker.branchPrefix
+strip_case prefix skills/run/run.sh tracker.branchPrefix
 
 # (4) a MISSING anchor file is a distinct failure class from a present-but-silent one: a row
 # re-pointed at a path that does not exist would otherwise read as "reader absent" forever.
 D="$TMPROOT/missing"; mkdir -p "$D"; cp -R "$DP/." "$D/"
-rm -f "$D/tools/branch-prefix.sh"
+rm -f "$D/skills/run/run.sh"
 if bash "$CHECK" "$D" > "$D/shadow.out" 2>&1; then
   bad "missing anchor file should FAIL but passed"
 else
-  grep -q "SHADOW-CHECK: missing file tools/branch-prefix.sh" "$D/shadow.out" \
+  grep -q "SHADOW-CHECK: missing file skills/run/run.sh" "$D/shadow.out" \
     && ok "missing anchor file -> distinct SHADOW-CHECK message" \
     || bad "missing anchor file failed but without the expected SHADOW-CHECK message"
 fi

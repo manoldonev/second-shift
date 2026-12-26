@@ -26,11 +26,11 @@ EOF
 chmod +x "$T/bin/gh-two-prs"; RUN_GH="$T/bin/gh-two-prs" run_case "$d"; expect pr-ambiguous "[B16] more than one open PR on the head"; [ "$RC" -eq 1 ] && ok "[B16] exit 1" || bad "[B16] exit $RC"
 grep -qF 'ci: not read before the build — 2 open PRs on second-shift/42' <<<"$OUT" && ok "[B16] CI is not read before the build, and the log says why" || bad "[B16] log: $(grep 'ci:' <<<"$OUT" | tr '\n' '|')"
 
-# C1 C2: an absent config means every default; a present-but-unparseable one is a refusal
+# C1 C2: an absent config means every default but the branch prefix; a present-but-unparseable one is a refusal
 fixture rf; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; rm "$d/main/.claude/second-shift.config.json"
-( cd "$d/main" && git push -q origin main:second-shift/41 ) 2>/dev/null   # C7's plurality scan needs one candidate: <prefix><numeric key>
+echo '{"tracker":{"branchPrefix":"second-shift/"}}' > "$d/main/.claude/second-shift.config.local.json"   # the prefix has no default
 OUT="$( cd "$d/main" && env -u SECOND_SHIFT_CONFIG bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
-expect approved "[C1] no config file: github, ready-for-dev, docs/plans, the scanned prefix"
+expect approved "[C1] no config file: github, ready-for-dev, docs/plans, with the prefix from the per-engineer file"
 fixture rg; echo '{not json' > "$d/main/.claude/second-shift.config.json"; run_case "$d"; expect env-config-unparseable "[C2] an unparseable config never falls back to defaults"; [ "$RC" -eq 2 ] && ok "[C2] exit 2" || bad "[C2] exit $RC"
 
 # D3: a failed label swap leaves the queue label and stops

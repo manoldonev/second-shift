@@ -10,7 +10,7 @@
 ## 2. The session-start check
 
 - [ ] 2.1 Check the text for a config that sets no prefix (plugins/second-shift/templates/consumer/second-shift-doctor-selftest.sh) [AC-2]
-- [ ] 2.2 Change the text in the template and in this repo's copy (plugins/second-shift/templates/consumer/second-shift-doctor.sh, .claude/tools/second-shift-doctor.sh)
+- [ ] 2.2 Change the text in the template (plugins/second-shift/templates/consumer/second-shift-doctor.sh)
 
 ## 3. The three agents
 
