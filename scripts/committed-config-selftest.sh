@@ -100,6 +100,9 @@ audit-toolkit|
 EOF
 if unlocked="$(jq -r --argjson d "$DECLARED" '(.plugins | keys) as $l | [$l[] | $d[.][]] | if . == [] then "(nothing is declared)" else . - $l | join(" ") end' "$ROOT/.claude/second-shift.lock.json")" && [ -z "$unlocked" ]; then ok "the lockfile lists every plugin that one of its plugins declares"; else bad "declared by a plugin of the lockfile, missing from it: $unlocked"; fi
 
+SCHEMA_REL="schema/second-shift.config.schema.json"; COPY_REL="plugins/dev-pipeline/tools/second-shift.config.schema.json"
+if cmp -s "$ROOT/$SCHEMA_REL" "$ROOT/$COPY_REL"; then ok "the public schema and the copy that config-lint reads are the same"; else bad "$COPY_REL differs from $SCHEMA_REL — copy the public one over it"; fi
+
 # The config is not ignored (so an edit to it shows in git status); the per-engineer file still is.
 if git -C "$ROOT" check-ignore -q --no-index "$REL"; then bad ".gitignore still ignores $REL"; else ok "$REL is not ignored"; fi
 if git -C "$ROOT" check-ignore -q --no-index "$LOCAL_REL"; then ok "$LOCAL_REL stays ignored"; else bad ".gitignore no longer ignores $LOCAL_REL"; fi

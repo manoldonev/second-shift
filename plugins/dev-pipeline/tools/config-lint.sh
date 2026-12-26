@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # config-lint.sh — validate a consumer repo's .claude/second-shift.config.json
 #
-# Structural validator in bash+jq (no node/ajv dependency, same toolchain as the
-# pipeline's shell tools). Mirrors schema/second-shift.config.schema.json; the
-# schema file is the documentation contract, this script is the enforcement the
-# plugins actually run. Keep the two in lockstep.
+# In bash+jq (no node/ajv dependency, same toolchain as the pipeline's shell tools). The contract is
+# second-shift.config.schema.json beside this script, a copy of the public schema/ file. The jq
+# program reads it, and adds only the rules that a schema cannot state.
 #
 # Usage: config-lint.sh <config-file>
 # Exit:  0 valid · 1 violations (listed on stderr) · 3 usage/IO error
@@ -12,8 +11,12 @@ set -euo pipefail
 
 CONFIG="${1:?usage: config-lint.sh <config-file>}"
 [[ -f "$CONFIG" ]] || { echo "config-lint: no such file: $CONFIG" >&2; exit 3; }
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SCHEMA="$SCRIPT_DIR/second-shift.config.schema.json"
+jq -e 'type == "object"' "$SCHEMA" >/dev/null 2>&1 || { echo "config-lint: cannot read the config schema: $SCHEMA" >&2; exit 3; }
 
-jq empty "$CONFIG" 2>/dev/null || { echo "config-lint: not valid JSON: $CONFIG" >&2; exit 1; }
+# -s: `jq empty` alone accepts an empty file
+jq -es 'length == 1' "$CONFIG" >/dev/null 2>&1 || { echo "config-lint: not valid JSON: $CONFIG" >&2; exit 1; }
 
 # The shipped tier alphabet. A reviewers.modelOverrides value may name a TIER as well as a raw
 # dispatch model, so this lint needs the same alphabet scripts/check-model-tiers.sh parses — from the same
@@ -26,7 +29,6 @@ jq empty "$CONFIG" 2>/dev/null || { echo "config-lint: not valid JSON: $CONFIG" 
 # from review-toolkit's enabled installPath); otherwise the sibling resolver below finds it — the
 # repo layout, then the newest cached review-toolkit carrying workflows/. The resolver is a copy
 # of the one in review-toolkit's plain-review-tools.sh, held by the `sibling-plugin-root` LOCKSTEP markers.
-SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # LOCKSTEP-BEGIN sibling-plugin-root
 resolve_sibling_plugin_root() {
     local name="$1" marker="$2" override="${3:-}"
@@ -79,283 +81,114 @@ parse_tier_alphabet() { # parse_tier_alphabet <doc-path>
 SHIPPED_TIERS_JSON=$(parse_tier_alphabet "$TIER_DOC" | cut -f1 | jq -R . | jq -s .)
 
 BOT_REMOVED="tracker.bot was removed — second-shift writes as your own gh and git login. Delete the block (docs/migrations/v2-to-v3.md)"
-ERRORS=$(jq -r --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFound "$TIER_DOC_FOUND" --arg botRemoved "$BOT_REMOVED" \
+ERRORS=$(jq -r --slurpfile schema "$SCHEMA" --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFound "$TIER_DOC_FOUND" \
   --arg noAlphabet "cannot read the tier alphabet (review-toolkit's model-tiering.md not found)" '
-  def err(cond; msg): if cond then [msg] else [] end;
-  # A `+` operand that yields `empty` collapses every violation in the chain, and `.field?` on a
-  # scalar yields `empty`: descend into a group only once it is known to be an object.
-  def entry(p; f): if type == "object" then f else [p + ": must be object"] end;
-  def group(p; f): if . == null then [] else entry(p; f) end;
-  def strings(p): if type == "array" and any(.[]; type != "string") then [p + ": every entry must be a string"] else [] end;
+  def err(cond; msg): if cond then msg else empty end;
+  def is($t): if $t == "integer" then type == "number" and . == floor else type == $t end;
+  def at($p; $k): if ($k | type) == "number" then "\($p)[\($k)]" elif $p == "" then $k else "\($p).\($k)" end;
 
-  if type != "object" then ["the config must be a JSON object"] else
+  # The selftest fails on a schema keyword that this function does not handle.
+  def check($s; $p):
+    . as $v | (if $p == "" then "the config" else $p end) as $name
+    | ([$s.type // empty] | flatten) as $types
+    | if $types != [] and (any($types[]; . as $t | $v | is($t)) | not) then "\($name): must be \($types | join(" or "))"
+      elif ($s | has("const")) and $v != $s.const then "\($name): must be \($s.const | tojson)"
+      elif ($s | has("enum")) and (any($s.enum[]; . == $v) | not) then "\($name): must be one of \($s.enum | join(", "))"
+      elif type == "string" then
+        err(length < ($s.minLength // 0); "\($name): needs at least \($s.minLength) character(s)"),
+        # in jq ^ and $ also match at a newline, in a JSON schema only at the two ends of the text
+        err(($s | has("pattern")) and (test($s.pattern | sub("^\\^"; "\\A") | sub("\\$$"; "\\z")) | not);"\($name): must match \($s.pattern)")
+      elif type == "number" then
+        err(. < ($s.minimum // $v); "\($name): must be \($s.minimum) or more"),
+        err(. > ($s.maximum // $v); "\($name): must be \($s.maximum) or less")
+      elif type == "array" then
+        err(length < ($s.minItems // 0); "\($name): needs at least \($s.minItems) item(s)"),
+        (if $s | has("items") then to_entries[] | .key as $k | .value | check($s.items; at($p; $k)) else empty end)
+      elif type == "object" then
+        err(length < ($s.minProperties // 0); "\($name): needs at least \($s.minProperties) key(s)"),
+        (($s.required // [])[] | err($v[.] == null; "\(at($p; .)): required")),
+        (to_entries[] | .key as $k | .value
+          | if ($s.properties // {}) | has($k) then
+              # an explicit null on a named key reads as the key being absent
+              if . == null then empty else check($s.properties[$k]; at($p; $k)) end
+            elif $s.additionalProperties == false then
+              "\(at($p; $k)): unknown key (docs/config-schema.md lists the keys, docs/migrations/v2-to-v3.md the removed ones)"
+            elif ($s.additionalProperties | type) == "object" then check($s.additionalProperties; at($p; $k))
+            else empty end)
+      else empty end;
 
-  # ---- top level ----------------------------------------------------------
-  # A retired key is rejected by NAME, with what to write instead and the migration pointer, and
-  # stays in the allowlist beneath so that message fires INSTEAD of a bare "unknown top-level
-  # keys", which would name the key without saying what happened to it. The allowlist entry is
-  # message routing: the schema no longer publishes these keys.
-  ("(docs/migrations/v2-to-v3.md)") as $v3doc
-  | err((.configVersion? | type) != "number"; "configVersion: required number (current: 3)")
-  + err(((.configVersion? | type) == "number") and .configVersion > 3;
-        "configVersion \(.configVersion) is newer than this plugin understands — upgrade the marketplace pin (docs/releasing.md)")
-  + err(((.configVersion? | type) == "number") and .configVersion < 3;
-        "configVersion \(.configVersion) predates this plugin (current: 3) — see docs/migrations/v2-to-v3.md for the upgrade path")
-  + err(has("$schema") and ((."$schema" | type) != "string"); "$schema: must be string")
-  + err((.tracker | type) != "object"; "tracker: required object")
-  + err(has("baseBranch") and (((.baseBranch | type) != "string") or ((.baseBranch | test("^(origin/|refs/)|[\\s~^:?*\\[\\\\]|^$")))); "baseBranch: must be a bare branch name on origin (e.g. \"develop\"), not origin/<name> or refs/…")
-  + err((.commands | type) != "object"; "commands: required object")
-  + err(((.commands | type) == "object") and ((.commands | length) == 0); "commands: at least one id required")
-  + err(has("topology"); "topology was removed in configVersion 3 — nothing reads it: the base branch is the top-level baseBranch (default: the remote default branch), worktrees go under RUN_WORKTREE_ROOT, and commands is keyed by any id. Delete the block " + $v3doc)
-  + err(has("gates"); "gates was removed in configVersion 3 — delete the block " + $v3doc)
-  + err(has("stageParams"); "stageParams was removed in configVersion 3 — delete the block; webComponentGlobs moves to reviewers.webComponentGlobs " + $v3doc)
-  + err(has("grillWaivers"); "grillWaivers was removed in configVersion 3 — config-grill findings are advisory now (doctor and onboard report them as WARN), so there is nothing to waive. Delete the key " + $v3doc)
-  + err(has("run"); "run was removed — each limit keeps its default, and you change one at launch with RUN_BUILD_TIMEOUT, RUN_REVIEW_TIMEOUT, RUN_LANE_TIMEOUT, RUN_CHECKS_RED_MAX, RUN_COST_CEILING or --max-rounds. Delete the key " + $v3doc)
-  + err(
-      (keys - ["$schema","configVersion","baseBranch","tracker","commands","reviewers","paths","design","run","topology","gates","stageParams","grillWaivers"]) != [];
-      "unknown top-level keys: " + ((keys - ["$schema","configVersion","baseBranch","tracker","commands","reviewers","paths","design","run","topology","gates","stageParams","grillWaivers"]) | join(", ")) + " (docs/config-schema.md lists the keys)"
-    )
+  def cross_key_rules:
+    err(.tracker.type == "jira" and .tracker.labels != null; "tracker.labels: github only (a JIRA repo has no queue/claim/label vocabulary)"),
 
-  # ---- tracker -------------------------------------------------------------
-  + err((.tracker | if type == "object" then .type else null end) | IN("github","jira") | not; "tracker.type must be github|jira")
-  + (if (.tracker | type) == "object" then (.tracker |
-      err(((keys) - ["type","writes","bot","keyPattern","branchPrefix","labels"]) != []; "tracker: unknown keys")
-      + err((.writes != null) and ((.writes | type) != "boolean"); "tracker.writes: must be boolean")
-      + err((.branchPrefix != null) and ((.branchPrefix | type) != "string"); "tracker.branchPrefix: must be string")
-      + err((.keyPattern != null) and ((.keyPattern | type) != "string"); "tracker.keyPattern: must be string")
-      + err(has("bot"); $botRemoved)
-      + err((.labels != null) and (.type == "jira"); "tracker.labels is github-only (a JIRA repo has no queue/claim/label vocabulary)")
-      + (.labels | group("tracker.labels";
-          err(((keys) - ["queue","claimed","blockers"]) != []; "tracker.labels: unknown keys")
-          + err((.queue != null) and ((.queue | type) != "string"); "tracker.labels.queue: must be string")
-          + err((.claimed != null) and ((.claimed | type) != "string"); "tracker.labels.claimed: must be string")
-          + err((.blockers != null) and ((.blockers | type) != "array"); "tracker.labels.blockers: must be array")
-          + (.blockers | strings("tracker.labels.blockers"))
-        ))
-    ) else [] end)
+    # testRunners[].command: each placeholder belongs to its formats only, and a reporting command must
+    # carry the flags that keep the report whole, each in --flag=value form: a space form, a second
+    # --reporter or an --outputFile.<x> lets the own config of the runner move or cut the report
+    (.commands | to_entries[] | .key as $id | .value.testRunners // [] | to_entries[]
+      | "commands.\($id).testRunners[\(.key)].command" as $p
+      | .value | (.format // "exit") as $f | .command as $c
+      | ($c | [splits("[[:space:]]+")] | map(select(. != ""))) as $tok
+      | err($f != "junit-xml" and ($c | contains("{classes}")); $p + ": {classes} belongs to the junit-xml format"),
+        if ($f | IN("exit","cases")) then
+          err($c | contains("{file}") | not; $p + ": required, a string that takes the test file as {file}"),
+          err($c | contains("{files}"); $p + ": {files} belongs to the vitest-json and jest-json formats; format " + $f + " runs one file, as {file}"),
+          err($c | contains("{report}"); $p + ": {report} belongs to the vitest-json and jest-json formats; format " + $f + " reads " + (if $f == "cases" then "its case lines" else "the exit code" end)),
+          err($f == "exit" and ($c | contains("{cases}")); $p + ": {cases} belongs to the cases format; format exit runs the whole file")
+        elif ($f | IN("vitest-json","jest-json")) then
+          err($c | (contains("{files}") and contains("{report}")) | not; $p + ": format " + $f + " requires {files} and {report}"),
+          err($c | contains("{file}"); $p + ": format " + $f + " runs every file in one call, as {files}; {file} is refused"),
+          err($c | contains("{cases}"); $p + ": {cases} belongs to the cases format"),
+          if $f == "vitest-json" then
+            (("--reporter=json","--outputFile={report}","--bail=0") as $r | err($tok | index([$r]) | not; $p + ": format vitest-json requires " + $r)),
+            err(any($tok[]; IN("--reporter","--outputFile","--bail")); $p + ": write --reporter, --outputFile and --bail as --flag=value; a space form is refused"),
+            err(([$tok[] | select(startswith("--reporter"))] | length) > 1; $p + ": a second --reporter is refused — the JSON report must be the only one"),
+            err(any($tok[]; startswith("--outputFile.")); $p + ": --outputFile.<x> is refused — a config outputFile would move the report")
+          else
+            (("--json","--outputFile={report}","--runTestsByPath","--bail=0") as $r | err($tok | index([$r]) | not; $p + ": format jest-json requires " + $r)),
+            err(any($tok[]; IN("--outputFile","--bail")); $p + ": write --outputFile and --bail as --flag=value; a space form is refused")
+          end
+        else
+          # {classes} arrives shell-quoted, so a word inside the quotes of the command does not count
+          ($c | gsub("\u0027[^\u0027]*\u0027|\"[^\"]*\""; "_") | [splits("[[:space:]]+")]) as $words
+          | (("{file}","{files}","{cases}") as $r | err($c | contains($r); $p + ": format junit-xml selects tests by class, as {classes}; " + $r + " is refused")),
+            # the selector says which tool runs; a command with no selector is Gradle only when it calls gradle by name
+            if ($words | index(["-Dtest={classes}"]) | not) and any($words[]; . == "{classes}" or test("(^|/)gradlew?$")) then
+              (("{classes}","--continue") as $r | err($words | index([$r]) | not; $p + ": format junit-xml with Gradle requires " + $r + " as its own unquoted word")),
+              err(any($words[]; . == "--rerun" or . == "cleanTest" or endswith(":cleanTest")) | not; $p + ": format junit-xml with Gradle requires --rerun (Gradle 7.6 or later) or cleanTest as its own unquoted word — an up-to-date test task writes no report"),
+              err(any($words[]; . == "--tests" or startswith("--tests=")); $p + ": --tests is refused — {classes} already writes it, once per class"),
+              err($words | index(["--fail-fast"]); $p + ": --fail-fast is refused — it cuts the report"),
+              err($c | contains("{report}"); $p + ": {report} is refused under format junit-xml — no Gradle flag moves the JUnit XML, so it is read from build/test-results/test of each module")
+            else
+              (("-Dtest={classes}","-Dmaven.test.failure.ignore=true","-DfailIfNoTests=false","-Dsurefire.failIfNoSpecifiedTests=false") as $r | err($words | index([$r]) | not; $p + ": format junit-xml requires " + $r + " as its own unquoted word")),
+              err($c | contains("surefire.skipAfterFailureCount"); $p + ": -Dsurefire.skipAfterFailureCount is refused, with any value — it cuts the report"),
+              err($c | contains("{report}"); $p + ": {report} is refused under format junit-xml — no Maven flag moves the Surefire reports, so they are read from target/surefire-reports of each module")
+            end
+        end),
 
-  # ---- retired: topology -----------------------------------------------------
-  + (if (.topology | type) == "object" then (.topology |
-      err(has("type"); "topology.type was removed in configVersion 3 — there is no topology to declare: each repo is onboarded on its own " + $v3doc)
-      + (if (.repos | type) == "object" then (.repos | to_entries | map(
-          .key as $id | (.value | if type == "object" then . else {} end) |
-            err(has("path"); "topology.repos." + $id + ".path was removed in configVersion 3 — commands and liveRender run in the ticket worktree of the repo the config lives in " + $v3doc)
-          + err(has("baseBranch"); "topology.repos." + $id + ".baseBranch was removed in configVersion 3 — move its value to the top-level baseBranch (unset: the remote default branch, origin/HEAD) " + $v3doc)
-          + err(has("worktreesDir"); "topology.repos." + $id + ".worktreesDir was removed in configVersion 3 — export RUN_WORKTREE_ROOT instead (default: <parent>/<repo>-worktrees) " + $v3doc)
-          + err(has("ticketTag"); "topology.repos." + $id + ".ticketTag was removed in configVersion 3 — nothing routes on it; say the repo in the ticket title or body " + $v3doc)
-        ) | add // []) else [] end)
-    ) else [] end)
+    # A modelOverrides value is a dispatch model or a tier: the shipped ones and those that tierMap declares
+    ($schema[0].properties.reviewers.properties.tierMap.additionalProperties.enum as $models
+      | ($models + $shippedTiers + (.reviewers.tierMap // {} | keys)) as $known
+      | .reviewers.modelOverrides // {} | to_entries[]
+      | err(.value | IN($known[]) | not; "reviewers.modelOverrides.\(.key): " + (if $tierDocFound
+          then "must name a dispatch model (\($models | join(", "))) or a tier in the effective tierMap" else $noAlphabet end))),
 
-  # ---- commands ------------------------------------------------------------
-  # Keyed by an id, and not cross-checked against anything: /dev-pipeline:run uses the sole key,
-  # else the key equal to the directory name of this checkout.
-  + ((.commands | if type == "object" then . else {} end) | to_entries | map(
-      (.key as $repo | .value | entry("commands." + $repo;
-        err(has("lintAutofixes"); "commands." + $repo + ".lintAutofixes was removed in configVersion 3 — the scheduler runs lint as a blocking check in the worktree, so configure lint as its non-mutating form (e.g. eslint ., not eslint --fix) and delete the key " + $v3doc)
-        + err(((keys) - ["lint","lintAutofixes","typecheck","test","format","lanes","extraLanes","testRunners","testSupport","allowUnverified"]) != []; "commands." + $repo + ": unknown keys (docs/config-schema.md lists the keys)")
-        # testSupport: globs of helper files the fails-without-the-change leg brings from the head, never runs
-        + err(has("testSupport") and (((.testSupport | type) != "array") or ((.testSupport | length) < 1) or any(.testSupport[]?; type != "string" or . == "")); "commands." + $repo + ".testSupport: a non-empty array of file globs")
-        + ([to_entries[] | select(.key | IN("lint","typecheck","test","format")) |
-            err((.value | type) | IN("string","null") | not; "commands." + $repo + "." + .key + ": must be string or null")
-          ] | add // [])
-        + err((.allowUnverified? != null) and ((.allowUnverified | type) != "boolean"); "commands." + $repo + ".allowUnverified: must be boolean")
-        + ((.lanes // []) | if type != "array" then ["commands." + $repo + ".lanes: must be array"] else (to_entries | map(
-            (.key as $li | .value |
-              # Entry-shape guard FIRST. Without it a non-object entry is
-              # silently accepted: jq evaluates `+` operands right-to-left, and
-              # `.name?` on a string/number/array yields `empty`, which collapses
-              # the whole chain before `keys` below is ever reached — so the lane
-              # lints clean and the verify runner then skips it, reaching a false green.
-              # An `and` guard on `keys` alone is NOT sufficient (the sibling
-              # field accesses still collapse); the branch must precede them all.
-              if (type != "object") then
-                ["commands." + $repo + ".lanes[" + ($li|tostring) + "]: must be an object {name, cwd?, commands[]}"]
-              else
-              err(((keys) - ["name","cwd","commands"]) != []; "commands." + $repo + ".lanes[" + ($li|tostring) + "]: unknown keys")
-              + err((.name // "") == ""; "commands." + $repo + ".lanes[" + ($li|tostring) + "].name: required")
-              + err((.name != null) and ((.name | type) != "string"); "commands." + $repo + ".lanes[" + ($li|tostring) + "].name: must be string")
-              + err((.cwd != null) and ((.cwd | type) != "string"); "commands." + $repo + ".lanes[" + ($li|tostring) + "].cwd: must be string")
-              + err((.commands == null); "commands." + $repo + ".lanes[" + ($li|tostring) + "].commands: required")
-              + err((.commands != null) and ((.commands | type) != "array"); "commands." + $repo + ".lanes[" + ($li|tostring) + "].commands: must be array")
-              + err(((.commands | type) == "array") and ((.commands | length) < 1); "commands." + $repo + ".lanes[" + ($li|tostring) + "].commands: at least one required")
-              + (.commands | strings("commands." + $repo + ".lanes[" + ($li|tostring) + "].commands"))
-              end
-            )
-          ) | add // []) end)
-        + ((.extraLanes // []) | if type != "array" then ["commands." + $repo + ".extraLanes: must be array"] else (to_entries | map(
-            (.key as $i | .value |
-              # Same entry-shape guard as lanes[] above. extraLanes was not
-              # silent — a non-object entry crashed jq with rc=5 via `.commands`
-              # below — but a raw crash is not a lint violation; make it clean.
-              if (type != "object") then
-                ["commands." + $repo + ".extraLanes[" + ($i|tostring) + "]: must be an object {name, when?, commands[], failureClass?}"]
-              else
-              err(((keys) - ["name","when","commands","failureClass"]) != []; "commands." + $repo + ".extraLanes[" + ($i|tostring) + "]: unknown keys")
-              + err((.name // "") == ""; "commands." + $repo + ".extraLanes[" + ($i|tostring) + "].name: required")
-              + err((.name != null) and ((.name | type) != "string"); "commands." + $repo + ".extraLanes[" + ($i|tostring) + "].name: must be string")
-              + err((.when != null) and ((.when | type) != "array"); "commands." + $repo + ".extraLanes[" + ($i|tostring) + "].when: must be array")
-              + (.when | strings("commands." + $repo + ".extraLanes[" + ($i|tostring) + "].when"))
-              + err((.commands != null) and ((.commands | type) != "array"); "commands." + $repo + ".extraLanes[" + ($i|tostring) + "].commands: must be array")
-              + err((.commands | if type == "array" then length else 0 end) < 1; "commands." + $repo + ".extraLanes[" + ($i|tostring) + "].commands: at least one required")
-              + (.commands | strings("commands." + $repo + ".extraLanes[" + ($i|tostring) + "].commands"))
-              + err((.failureClass // "") | IN("FORMAT","LINT_AUTOFIX","TYPE_ERROR","TEST_FAILURE","PLAN_CMD_FAILURE","INFRA") | not; "commands." + $repo + ".extraLanes[" + ($i|tostring) + "].failureClass: must be a closed failure-taxonomy value (FORMAT|LINT_AUTOFIX|TYPE_ERROR|TEST_FAILURE|PLAN_CMD_FAILURE|INFRA)")
-              end
-            )
-          ) | add // []) end)
-        # testRunners: which command runs the tagged tests on the fails-without-the-change leg —
-        # the first entry whose `when` glob matches the file. `format` says what the leg reads: exit (the default; one file,
-        # its exit code), cases (one file, its `case<TAB><passed|failed><TAB><id>` lines; {cases} optional), vitest-json and
-        # jest-json (one call over all the files of the runner, its JSON report), junit-xml (one Maven or Gradle call over all the
-        # classes of the runner, the XML reports of that tool). Each placeholder belongs to its formats only,
-        # and a reporting command must carry the flags that keep the report whole, each in --flag=value form: a space form, a
-        # second --reporter or an --outputFile.<x> lets the own config of the runner move or cut the report
-        + ((.testRunners // []) | if type != "array" then ["commands." + $repo + ".testRunners: must be array"] else (to_entries | map(
-            (.key as $i | .value |
-              ("commands." + $repo + ".testRunners[" + ($i|tostring) + "]") as $p |
-              if (type != "object") then
-                [$p + ": must be an object {when[], command, format?, timeoutSeconds?}"]
-              else
-              (.format // "exit") as $f | (if (.command | type) == "string" then .command else "" end) as $c
-              | ($c | [splits("[[:space:]]+")] | map(select(. != ""))) as $tok
-              | err(((keys) - ["when","command","format","timeoutSeconds"]) != []; $p + ": unknown keys")
-              + err(has("timeoutSeconds") and (((.timeoutSeconds | type) != "number") or (.timeoutSeconds < 1) or (.timeoutSeconds != (.timeoutSeconds | floor))); $p + ".timeoutSeconds: must be a whole number of seconds, 1 or more")
-              + err(((.when | type) != "array") or ((.when | length) < 1) or any(.when[]?; type != "string" or . == ""); $p + ".when: required, a non-empty array of file globs")
-              + err(($f | IN("exit","cases","vitest-json","jest-json","junit-xml")) | not; $p + ".format: unknown format " + ($f | tojson) + " — one of exit, cases, vitest-json, jest-json, junit-xml")
-              + err(($f != "junit-xml") and ($c | contains("{classes}")); $p + ".command: {classes} belongs to the junit-xml format")
-              + if ($f | IN("exit","cases")) then
-                  err(((.command | type) != "string") or ($c | contains("{file}") | not); $p + ".command: required, a string that takes the test file as {file}")
-                  + err($c | contains("{files}"); $p + ".command: {files} belongs to the vitest-json and jest-json formats; format " + $f + " runs one file, as {file}")
-                  + err($c | contains("{report}"); $p + ".command: {report} belongs to the vitest-json and jest-json formats; format " + $f + " reads " + (if $f == "cases" then "its case lines" else "the exit code" end))
-                  + err(($f == "exit") and ($c | contains("{cases}")); $p + ".command: {cases} belongs to the cases format; format exit runs the whole file")
-                elif ($f | IN("vitest-json","jest-json")) then
-                  err(((.command | type) != "string") or ($c | contains("{files}") | not) or ($c | contains("{report}") | not); $p + ".command: format " + $f + " requires {files} and {report}")
-                  + err($c | contains("{file}"); $p + ".command: format " + $f + " runs every file in one call, as {files}; {file} is refused")
-                  + err($c | contains("{cases}"); $p + ".command: {cases} belongs to the cases format")
-                  + (if $f == "vitest-json" then
-                      [("--reporter=json","--outputFile={report}","--bail=0") as $r | select($tok | index([$r]) | not) | $p + ".command: format vitest-json requires " + $r]
-                      + err(any($tok[]; IN("--reporter","--outputFile","--bail")); $p + ".command: write --reporter, --outputFile and --bail as --flag=value; a space form is refused")
-                      + err(([$tok[] | select(startswith("--reporter"))] | length) > 1; $p + ".command: a second --reporter is refused — the JSON report must be the only one")
-                      + err(any($tok[]; startswith("--outputFile.")); $p + ".command: --outputFile.<x> is refused — a config outputFile would move the report")
-                    else
-                      [("--json","--outputFile={report}","--runTestsByPath","--bail=0") as $r | select($tok | index([$r]) | not) | $p + ".command: format jest-json requires " + $r]
-                      + err(any($tok[]; IN("--outputFile","--bail")); $p + ".command: write --outputFile and --bail as --flag=value; a space form is refused")
-                    end)
-                elif $f == "junit-xml" then
-                  # {classes} arrives shell-quoted, so a word inside the quotes of the command does not count
-                  ($c | gsub("\u0027[^\u0027]*\u0027|\"[^\"]*\""; "_") | [splits("[[:space:]]+")]) as $words
-                  # the selector says which tool runs; a command with no selector is Gradle only when it calls gradle by name
-                  | (($words | index(["-Dtest={classes}"]) | not) and any($words[]; . == "{classes}" or test("(^|/)gradlew?$"))) as $gradle
-                  | err((.command | type) != "string"; $p + ".command: required, a string")
-                  + [("{file}","{files}","{cases}") as $r | select($c | contains($r)) | $p + ".command: format junit-xml selects tests by class, as {classes}; " + $r + " is refused"]
-                  + (if $gradle then
-                      [("{classes}","--continue") as $r | select($words | index([$r]) | not) | $p + ".command: format junit-xml with Gradle requires " + $r + " as its own unquoted word"]
-                      + err(any($words[]; . == "--rerun" or . == "cleanTest" or endswith(":cleanTest")) | not; $p + ".command: format junit-xml with Gradle requires --rerun (Gradle 7.6 or later) or cleanTest as its own unquoted word — an up-to-date test task writes no report")
-                      + err(any($words[]; . == "--tests" or startswith("--tests=")); $p + ".command: --tests is refused — {classes} already writes it, once per class")
-                      + err($words | index(["--fail-fast"]); $p + ".command: --fail-fast is refused — it cuts the report")
-                      + err($c | contains("{report}"); $p + ".command: {report} is refused under format junit-xml — no Gradle flag moves the JUnit XML, so it is read from build/test-results/test of each module")
-                    else
-                      [("-Dtest={classes}","-Dmaven.test.failure.ignore=true","-DfailIfNoTests=false","-Dsurefire.failIfNoSpecifiedTests=false") as $r | select($words | index([$r]) | not) | $p + ".command: format junit-xml requires " + $r + " as its own unquoted word"]
-                      + err($c | contains("surefire.skipAfterFailureCount"); $p + ".command: -Dsurefire.skipAfterFailureCount is refused, with any value — it cuts the report")
-                      + err($c | contains("{report}"); $p + ".command: {report} is refused under format junit-xml — no Maven flag moves the Surefire reports, so they are read from target/surefire-reports of each module")
-                    end)
-                else [] end
-              end
-            )
-          ) | add // []) end)
-      ))
-    ) | add // [])
+    (.design.liveRender // empty
+      | err(.command | contains("{out}") | not; "design.liveRender.command: must take the screenshot path as {out}"),
+        (("{route}","{mustShow}") as $ph | err(.smokeCommand != null and (.smokeCommand | contains($ph) | not); "design.liveRender.smokeCommand: must take " + $ph)),
+        (.servers // []
+          | (group_by(.name) | map(select(length > 1) | .[0].name)) as $dups
+          | err($dups != []; "design.liveRender.servers: duplicate name " + ($dups | join(", "))),
+            (to_entries[] | "design.liveRender.servers[\(.key)]" as $p | .value
+              | (("start","readyUrl") as $k | err(.[$k] | contains("{port}") | not; "\($p).\($k): must take {port}")),
+                err(.envTemplate != null and .envFile == null; $p + ".envTemplate: needs envFile"),
+                err((.start | contains("{envFile}")) and .envFile == null; $p + ".start: takes {envFile}, which needs envFile"))));
 
-  # ---- reviewers -----------------------------------------------------------
-  + (.reviewers | group("reviewers";
-      (["haiku","sonnet","opus","fable"]) as $models
-      | ($shippedTiers + ((.tierMap // {}) | if type == "object" then keys else [] end)) as $tiers
-      | err(((keys) - ["add","remove","default","modelOverrides","tierMap","webComponentGlobs"]) != []; "reviewers: unknown keys")
-      + err((.webComponentGlobs? != null) and ((.webComponentGlobs | type) != "array"); "reviewers.webComponentGlobs: must be array")
-      + ((.webComponentGlobs // []) | if type == "array" then (map(select((type) != "string")) | if length > 0 then ["reviewers.webComponentGlobs: every entry must be a string"] else [] end) else [] end)
-      + err((.add? != null) and ((.add | type) != "array"); "reviewers.add: must be array")
-      + err((.remove? != null) and ((.remove | type) != "array"); "reviewers.remove: must be array")
-      + ((.remove // []) | if type == "array" then (map(select((type) != "string")) | if length > 0 then ["reviewers.remove: every entry must be a string"] else [] end) else [] end)
-      + err(has("default"); "reviewers.default was removed — nothing read it: the review of the lane dispatches no reviewer panel, and review-lead ignored it. Delete the key " + $v3doc)
-      + ((.add | if type == "array" then . else [] end) | to_entries | map(
-          ("reviewers.add[" + (.key|tostring) + "]") as $p | .value | entry($p;
-            err(((keys) - ["name","dimensions"]) != []; $p + ": unknown keys")
-            + err((.name // "") == ""; $p + ".name: required")
-            + err((.name != null) and ((.name | type) != "string"); $p + ".name: must be string")
-            + err((.dimensions != null) and ((.dimensions | type) != "array"); $p + ".dimensions: must be array")
-            + (.dimensions | strings($p + ".dimensions"))
-          )
-        ) | add // [])
-      # tierMap VALUES are raw dispatch models — that closed enum is the real one, and the
-      # schema still declares it. Validated before modelOverrides because the effective
-      # alphabet below is built from its keys.
-      + err((.tierMap? != null) and ((.tierMap | type) != "object"); "reviewers.tierMap: must be object")
-      + ((.tierMap // {}) | if type == "object" then (to_entries | map(
-          err((.value | type) != "string" or (.value | IN("haiku","sonnet","opus","fable") | not); "reviewers.tierMap." + .key + ": must be haiku|sonnet|opus|fable")
-        ) | add // []) else [] end)
-      # A modelOverrides value is the closed UNION of the dispatch models and the EFFECTIVE
-      # tier alphabet — the shipped tiers merged with any this config declares. This is the
-      # cross-field constraint JSON Schema cannot express, which is why the schema half
-      # degrades to a bare string and the real check lives here.
-      + (.modelOverrides | group("reviewers.modelOverrides"; to_entries | map(
-          err((.value | IN(($models + $tiers)[])) | not;
-              "reviewers.modelOverrides." + .key + ": " + (if $tierDocFound
-                then "must name a dispatch model (haiku, sonnet, opus, fable) or a tier in the effective tierMap"
-                else $noAlphabet end))
-        ) | add // []))
-    ))
-
-  # ---- paths / design ------------------------------------------------------
-  + (.paths | group("paths";
-      err(has("pipelineStateDir"); "paths.pipelineStateDir was removed — the intake receipt and the run logs always live in .claude/pipeline-state. Delete the key " + $v3doc)
-      + err(has("runtimeData"); "paths.runtimeData was removed — close-out no longer keeps a worktree for ignored data: it removes the worktree with its ignored files. Delete the key " + $v3doc)
-      + err(((keys) - ["plansDir","pipelineStateDir","runtimeData"]) != []; "paths: unknown keys")
-      + err((.plansDir != null) and ((.plansDir | type) != "string"); "paths.plansDir: must be string")
-    ))
-  + (.design | group("design";
-      err(((keys) - ["provider","liveRender"]) != []; "design: unknown keys")
-      + err((.provider // "") | IN("figma","claude-design") | not; "design.provider must be figma|claude-design")
-      + (.liveRender | group("design.liveRender";
-          err(has("tolerancePx"); "design.liveRender.tolerancePx was removed in configVersion 3 — the pixel-tolerance compare is replaced by the route smoke /dev-pipeline:run runs after every build; set design.liveRender.smokeCommand " + $v3doc)
-          + err(has("cwd"); "design.liveRender.cwd was removed in configVersion 3 — the render command runs in the ticket worktree; put any cd into the command itself; if it named another repo, move design into that repo config " + $v3doc)
-          + err(((keys) - ["command","readyProbe","smokeCommand","servers","storageState","tolerancePx","cwd"]) != []; "design.liveRender: unknown keys")
-          + err((.command // "") == ""; "design.liveRender.command: required")
-          + err((.command != null) and ((.command | type) != "string"); "design.liveRender.command: must be string")
-          + err(((.command | type) == "string") and (.command != "") and (.command | contains("{out}") | not); "design.liveRender.command: must take the screenshot path as {out}")
-          + err((.smokeCommand != null) and ((.smokeCommand | type) != "string"); "design.liveRender.smokeCommand: must be string")
-          + ([("{route}","{mustShow}") as $ph | select((.smokeCommand | type) == "string" and (.smokeCommand | contains($ph) | not)) | "design.liveRender.smokeCommand: must take " + $ph])
-          + err((.readyProbe != null) and ((.readyProbe | type) != "string"); "design.liveRender.readyProbe: must be string")
-          + err((.storageState != null) and ((.storageState | type) != "string"); "design.liveRender.storageState: must be string")
-          + ((.servers // []) | if type != "array" then ["design.liveRender.servers: must be array"] else
-              ([.[] | objects | .name | strings] | group_by(.) | map(select(length > 1) | .[0])) as $dups
-              | err($dups != []; "design.liveRender.servers: duplicate name " + ($dups | join(", ")))
-              + (to_entries | map(.key as $i | .value | ("design.liveRender.servers[" + ($i|tostring) + "]") as $p |
-                  if type != "object" then [$p + ": must be an object {name, start, port, readyUrl, envFile?, envTemplate?}"] else
-                  err(((keys) - ["name","start","port","readyUrl","envFile","envTemplate"]) != []; $p + ": unknown keys")
-                  + ([("name","start","readyUrl") as $k | select((.[$k] | type) != "string" or .[$k] == "") | $p + "." + $k + ": required, a non-empty string"])
-                  + ([("envFile","envTemplate") as $k | select(has($k) and .[$k] != null and (.[$k] | type) != "string") | $p + "." + $k + ": must be string"])
-                  + err(((.port | type) != "number") or (.port != (.port | floor)) or (.port < 1) or (.port > 65535); $p + ".port: required, one port, an integer from 1 to 65535")
-                  + ([("start","readyUrl") as $k | select((.[$k] | type) == "string" and .[$k] != "" and (.[$k] | contains("{port}") | not)) | $p + "." + $k + ": must take {port}"])
-                  + err((.envTemplate != null) and (.envFile == null); $p + ".envTemplate: needs envFile")
-                  + err(((.start | type) == "string") and (.start | contains("{envFile}")) and (.envFile == null); $p + ".start: takes {envFile}, which needs envFile")
-                  end) | add // [])
-            end)
-        ))
-    ))
-
-  # ---- retired: gates, stageParams ---------------------------------------------
-  + (if (.gates | type) == "object" then (.gates |
-      err(has("mutation"); "gates.mutation was removed in configVersion 3 — nothing read it; for mutation coverage, add your own mutation tool as a commands.<id>.extraLanes check " + $v3doc)    ) else [] end)
-  + (if (.stageParams | type) == "object" then (.stageParams |
-      err(has("visualCapture"); "stageParams.visualCapture was removed — the advisory smoke-capture has no reader. The design check is the route smoke, design.liveRender.smokeCommand " + $v3doc)
-      + err(has("planFilePattern"); "stageParams.planFilePattern was removed in configVersion 3 — the committed intake record is always <paths.plansDir>/<repo>-<key>-decisions.md " + $v3doc)
-      + err(has("requiredLabels"); "stageParams.requiredLabels was removed in configVersion 3 — the label vocabulary is tracker.labels (queue, claimed, and tracker.labels.blockers for the do-not-pick-up set; github only — under jira delete the key, nothing replaces it) " + $v3doc)
-      + err(has("webComponentGlobs"); "stageParams.webComponentGlobs moved to reviewers.webComponentGlobs in configVersion 3 — same value, new key " + $v3doc)
-      + err(has("formatGlob"); "stageParams.formatGlob was removed in configVersion 3 — nothing read it; the format check is commands.<id>.format " + $v3doc)
-      + err(has("inertPattern"); "stageParams.inertPattern was removed in configVersion 3 — every configured check runs on every build, so there is no inert-diff classifier to override " + $v3doc)
-    ) else [] end)
-
-  end
-  | .[]
+  $schema[0].properties.configVersion.const as $current
+  | (if type == "object" and (.configVersion | type) == "number" then .configVersion else $current end) as $found
+  | [ err($found < $current; "configVersion: \($found) predates this plugin (current: \($current)) — see docs/migrations/v2-to-v3.md for the upgrade path"),
+      err($found > $current; "configVersion: \($found) is newer than this plugin understands (current: \($current)) — upgrade the marketplace pin (docs/releasing.md)"),
+      (if $found != $current then .configVersion = $current else . end | check($schema[0]; "")) ] as $shape
+  # The rules read the config with no type guard, so they need a config of the right shape.
+  | if $shape != [] then $shape[] else cross_key_rules end
 ' "$CONFIG")
 
 # The per-engineer override beside the config (run.sh C6a): it may set tracker.branchPrefix and nothing

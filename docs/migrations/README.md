@@ -7,8 +7,8 @@ version. The contract:
   here named `vN-to-vN+1.md` (exact field-by-field: what moved, what to write instead, a
   before/after example).
 - A key with no reader leaves the schema at a major release with **no** `configVersion` bump.
-  config-lint rejects it by name, and a `Dead-key removal` section in the current version's
-  migration doc tells the consumer to delete it.
+  config-lint rejects it as an unknown key, with its path and a pointer to the migration doc, where a
+  `Dead-key removal` section tells the consumer to delete it.
 - `config-lint` fails older configs WITH the pointer to that doc (never a bare "invalid") —
   a consumer's upgrade PR reviews itself. Newer-than-understood configs point at
   `docs/releasing.md` (upgrade the marketplace pin).

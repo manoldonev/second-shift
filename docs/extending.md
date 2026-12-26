@@ -73,8 +73,7 @@ You have a check the built-in lanes don't cover (a custom lint, a contract test,
         {
           "name": "openapi-drift",
           "when": ["src/api/**", "openapi.yaml"],   // changed-file globs; absent = always run
-          "commands": ["pnpm openapi:check"],
-          "failureClass": "TEST_FAILURE"             // MUST be an existing taxonomy value
+          "commands": ["pnpm openapi:check"]
         }
       ]
     }
@@ -82,11 +81,11 @@ You have a check the built-in lanes don't cover (a custom lint, a contract test,
 }
 ```
 
-`/dev-pipeline:run` runs extra lanes itself after every build, **sequentially after** the built-in `lint` / `typecheck` / `test` / `format`, never interleaving or replacing them. A lane with `when` globs runs only when the branch changes a matching file (counted from the intake record's commit); one without runs always. Every lane **blocks**: a red one sends its log to the next build session and spends one attempt on the checks-red counter (`RUN_CHECKS_RED_MAX`, default 3), never a build round. The build session is told to run the same commands before it pushes, so a red is usually caught before the scheduler sees it. `failureClass` must be one of the closed taxonomy values (`FORMAT`, `LINT_AUTOFIX`, `TYPE_ERROR`, `TEST_FAILURE`, `PLAN_CMD_FAILURE`, `INFRA`) — extensions borrow the taxonomy, they never extend it; the scheduler treats every red the same way.
+`/dev-pipeline:run` runs extra lanes itself after every build, **sequentially after** the built-in `lint` / `typecheck` / `test` / `format`, never interleaving or replacing them. A lane with `when` globs runs only when the branch changes a matching file (counted from the intake record's commit); one without runs always. Every lane **blocks**: a red one sends its log to the next build session and spends one attempt on the checks-red counter (`RUN_CHECKS_RED_MAX`, default 3), never a build round. The build session is told to run the same commands before it pushes, so a red is usually caught before the scheduler sees it. An older config may carry `failureClass`: it is optional, nothing reads it, and a value must be one of `FORMAT`, `LINT_AUTOFIX`, `TYPE_ERROR`, `TEST_FAILURE`, `PLAN_CMD_FAILURE`, `INFRA`. The scheduler treats every red the same way.
 
 A ticket can add checks of its own too: its intake record's `## Checks` section lists commands the scheduler runs beside the configured ones, for that ticket only.
 
-A build/compile step (`ng build`, `tsc --noEmit --project ...`) is a common `extraLanes` use: it runs after the built-in lanes, and — unlike a lint or unit-test lane — catches breaks a spec doesn't happen to exercise (e.g. an Angular AOT template referencing a nonexistent property, invisible to `typecheck`/`test` unless some spec transitively imports the broken component). `failureClass: "TYPE_ERROR"` fits: the class already covers compile-time breaks the type-check lane didn't catch. `/second-shift:onboard` drafts this automatically when it detects a build command.
+A build/compile step (`ng build`, `tsc --noEmit --project ...`) is a common `extraLanes` use: it runs after the built-in lanes, and — unlike a lint or unit-test lane — catches breaks a spec doesn't happen to exercise (e.g. an Angular AOT template referencing a nonexistent property, invisible to `typecheck`/`test` unless some spec transitively imports the broken component). `/second-shift:onboard` drafts this automatically when it detects a build command.
 
 ### 3.3 `reviewers.add` — a repo-local reviewer
 
@@ -205,7 +204,7 @@ entries and merge in the `extraLanes` entry and the `reviewers` block.
     "app": {
       "extraLanes": [
         { "name": "api-tests", "when": ["src/**", "tests/api/**"],
-          "commands": ["yarn test:api"], "failureClass": "TEST_FAILURE" }
+          "commands": ["yarn test:api"] }
       ]
     }
   },
