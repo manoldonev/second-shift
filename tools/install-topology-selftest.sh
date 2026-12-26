@@ -258,18 +258,18 @@ while IFS= read -r line; do
     # for pipeline-doctor-selftest.sh is a PASSING line — `ok: (d3) completed + failed at
     # 24h` — 37 lines above the real `FAIL:` one. Seven nightly reds named a green case,
     # and every reader who trusted the summary went to the wrong assertion. A marker at
-    # the START of the line is the suites' own convention (`FAIL:`, `FATAL:`, `RED:`), so
+    # the START of the line is the suites' own convention (`FAIL:`, `FATAL:`, `RED:`, `✗`), so
     # it cannot collide with case prose the way a bare substring does. The loose sweep is
     # kept as the fallback: a suite that dies on `No such file` prints no marker at all,
     # and a red with a vague detail still beats a red with none.
-    detail="$(grep -m1 -E '^[[:space:]]*(FAIL|FATAL|RED|ERROR)[:[:space:]]' "$RESULTS/$idx.log" 2>/dev/null | sed 's/^[[:space:]]*//')"
+    detail="$(grep -m1 -E '^[[:space:]]*(FAIL|FATAL|RED|ERROR|✗)[:[:space:]]' "$RESULTS/$idx.log" 2>/dev/null | sed 's/^[[:space:]]*//')"
     [[ -n "$detail" ]] || detail="$(grep -m1 -iE 'FAIL|error|No such|not found' "$RESULTS/$idx.log" 2>/dev/null | sed 's/^[[:space:]]*//')"
     detail="rc=$rc — $detail"
   fi
 
   red "$repo_rel — $detail"
   # The log is deleted with $BASE on exit, and $detail can name the wrong line.
-  tail -n 20 "$RESULTS/$idx.log" 2>/dev/null | sed 's/^/log: /'
+  sed 's/^/log: /' "$RESULTS/$idx.log" 2>/dev/null
 done < "$BASE/worklist"
 
 echo "[install-topology] summary: $RAN ran, $PASSED passed, $SKIPPED skipped, $RED red"

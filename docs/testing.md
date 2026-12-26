@@ -360,8 +360,8 @@ bound. It reds on any staged suite that fails, full stop; there is no allowlist.
   misses and the cache-walk rung is what has to decide; same-version staging passes with that rung
   dead, and it is the rung an install uses.
 - *A red must name what failed.* The captured log is deleted with `$BASE` on exit, so a `RED:`
-  line is followed by the last 20 lines of it, each one prefixed `log: `. The `detail` string on
-  the `RED:` line prefers a line whose *start* is a marker (`FAIL:`/`FATAL:`/`RED:`/`ERROR:`) and
+  line is followed by the whole log, each line prefixed `log: `. The `detail` string on
+  the `RED:` line prefers a line whose *start* is a marker (`FAIL:`/`FATAL:`/`RED:`/`ERROR:`/`✗`) and
   falls back to a loose `FAIL|error` sweep only when a suite died before printing one, because
   the loose sweep matches passing lines such as `ok: … failed at 24h`.
 
