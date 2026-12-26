@@ -4,6 +4,214 @@ All notable changes to the second-shift marketplace. Versions are per-plugin (`p
 this file tracks the marketplace release. `configVersion` stays `const 1` — v2 is fully backward-compatible for a
 consumer with an empty config; the migration notes below are only for consumers using the changed features.
 
+## v20.2.0
+
+### `audit-toolkit` 8.0.0 → 8.1.0
+
+- **feat(audit-toolkit): the session sweep judges its leads and remembers known problems** (#1722)
+  /audit-toolkit:sweep now rules on each problem it finds, and its
+  report says which problems are new, seen before, or back after a fix. A local
+  history in second-shift/sweeps/history.json keeps the rulings, and the sweep
+  reads the state of linked second-shift issues through gh.
+  Migration: none.
+- **feat(audit-toolkit): the session sweep reports leaked secrets, unasked writes and destructive commands** (#1739)
+  `/audit-toolkit:sweep` now also reports secrets that a session printed
+  or sent, text that the shell ran by accident, credential reads, writes that
+  leave the machine, destructive commands, and consumer names in a second-shift
+  text. The report shows a severity and lists the secrets to rotate. The value of
+  a secret is never written.
+  Migration: none. The first sweep after the update asks for more rulings.
+- **feat(audit-toolkit): the session sweep reports stuck reviews, unbacked claims, repeated requests and unasked answers** (#1742)
+  /audit-toolkit:sweep reports four more kinds of problem: reviews
+  that do not converge, claims with no call behind them, repeated requests,
+  and user-answered rows with no answer. For the first kind it also reads the
+  run logs of the run.sh launches that the sessions of the period name.
+  Migration: none.
+  the new claim and repeat detectors of the session sweep no longer
+  report the noun "pass", a created file, a ticket edited through a tool, or a
+  request of fewer than 5 words.
+  Migration: none.
+- **feat(audit-toolkit): /audit-toolkit:patterns finds problems in a sweep that no detector names** (#1743)
+  new command /audit-toolkit:patterns [sessions]. It looks for kinds
+  of problems that no detector of the sweep names, asks before it spends
+  tokens, and files nothing. The sweep now also leaves out sessions that ran
+  only this command, and its report counts patterns apart.
+  Migration: none.
+
+### `design-toolkit` 9.7.0 → 9.8.0
+
+- **feat(intake-toolkit,dev-pipeline,design-toolkit): a design frame can be any file committed in the repo** (#1748)
+  under `design.provider: "claude-design"`, a `frame` cell can name any
+  file committed in the repo, such as an HTML screen or a picture. Saved screens
+  of a Claude Design and the `Design source:` line are optional. The line rules
+  of the design section no longer refuse receipts below v8. A run whose frame is
+  neither a saved screen nor committed on the base branch stops before the claim
+  with `env-design-unsaved`, and the message names the row and the fix.
+  Migration: none.
+  from receipt v8 the intake lint refuses a saved-file line of the design
+  section with a wrong or missing `project/`, `sha256` or hash part. Prose bullets pass.
+  Migration: none.
+  a resumed run finds a design frame that was pushed to the ticket's
+  branch from another clone, and a frame cell that names a directory stops the
+  run with env-design-unsaved.
+  Migration: none.
+  the review no longer reports a blocker for the commit that adds a
+  missing design frame to the ticket's branch. A later edit or deletion of that
+  frame still gets one.
+  Migration: none.
+
+### `dev-pipeline` 20.1.0 → 20.2.0
+
+- **fix(dev-pipeline): a build session may run gh pr list** (#1720)
+  a build session of /dev-pipeline:run may run gh pr list, so its
+  lookup of the branch's open PR is no longer refused.
+  Migration: none.
+- **feat(dev-pipeline): a run says when the merge leaves its ticket open, and stops early in a single-branch clone** (#1731)
+  with a baseBranch other than the default branch, the closing comment
+  on the GitHub ticket says that the merge does not close the ticket and that
+  someone must close it by hand. A run in a clone that fetches only some
+  branches, such as a single-branch clone, stops before the claim with the new
+  slug env-fetch-refspec (exit 2) and gives the git command that fixes the clone.
+  Migration: none.
+  with no `baseBranch`, a clone that has no local `origin/HEAD` now
+  uses the default branch that the remote names, not `origin/main`. When that
+  branch cannot be fetched, the run ends `env-base-unreadable` before the claim.
+  Migration: none.
+- **fix(dev-pipeline,review-toolkit): the sessions of a Jira run can read the ticket's comments, and say when they could not** (#1721)
+  under a Jira tracker, the build and review sessions may call
+  listJiraIssueComments when getJiraIssue does not return all the comments.
+  A review that could not read them says so with a `Not read:` line in the
+  verdict's Notes.
+  Migration: none.
+- **fix(dev-pipeline,review-toolkit): the lane blocks the write tools of Atlassian MCP version 2 and can use its reads** (#1737)
+  the lane denies the Jira, Confluence and Jira Service Management
+  write tools of Atlassian MCP version 2, also when the operator's settings
+  allow the whole server. executeWrite and executeDestructive are denied on
+  any server. The sessions of a Jira run and the scope reviewer can use the
+  version 2 reads, directly or through executeRead.
+  Migration: none.
+- **feat(dev-pipeline,intake-toolkit): a changed decision row names its reason or the operator's words** (#1733)
+  a run sends a decision row that a build changed, added or deleted
+  without a reason back to the build, before the review. A launch stops with
+  env-receipt-invalid when a changed user-answered row on the branch has no
+  quote and no link.
+  Migration: on that stop, add Operator: "<exact words>", or the https:// link
+  of the comment that holds the answer, to the row's Resolution or its
+  "- D-n:" bullet. Then push the branch and launch again.
+- **fix(dev-pipeline): a lane session may run what its prompt tells it to run, and a relaunched build gets the last review** (#1741)
+  a lane build may run a bash script in its scratch directory, and its
+  prompt says to run a configured check that holds cd, && or a pipe as written.
+  The first build after a relaunch gets the findings of the last review and the
+  CI checks that were red before a rebase. Each build prompt shows what changed
+  in the decision record since its first commit. The review prompt names the
+  search tools, and the refusal for a session's own saved output names the Grep
+  and Read tools.
+  Migration: none.
+- **feat(dev-pipeline): each review gives its pull request a risk level** (#1740)
+  each lane review and `/dev-pipeline:review` now gives the pull
+  request a risk level, `high`, `normal` or `low`, with a reason. It shows as
+  the `second-shift/risk` commit status, always `success`, and as a `risk:*`
+  label, which is created when the repo lacks it. A later review never lowers
+  the label. Nothing is blocked.
+  Migration: none.
+  a review creates each of the `risk:high`, `risk:normal` and
+  `risk:low` labels that the repo lacks, so a person can always add
+  `risk:high`.
+  Migration: none.
+- **fix(dev-pipeline): a clock step or a failed ps no longer cuts a stop short** (#1745)
+  a run that stops a session, a server or a check past its limit gives
+  it at least 10 seconds before KILL, also when the clock steps forward or ps
+  fails. A stop now also ends when ps never works. When a session or a server
+  gets KILL, the run's log says so in one line.
+  Migration: none.
+- **feat(intake-toolkit,dev-pipeline,design-toolkit): a design frame can be any file committed in the repo** (#1748)
+  under `design.provider: "claude-design"`, a `frame` cell can name any
+  file committed in the repo, such as an HTML screen or a picture. Saved screens
+  of a Claude Design and the `Design source:` line are optional. The line rules
+  of the design section no longer refuse receipts below v8. A run whose frame is
+  neither a saved screen nor committed on the base branch stops before the claim
+  with `env-design-unsaved`, and the message names the row and the fix.
+  Migration: none.
+  from receipt v8 the intake lint refuses a saved-file line of the design
+  section with a wrong or missing `project/`, `sha256` or hash part. Prose bullets pass.
+  Migration: none.
+  a resumed run finds a design frame that was pushed to the ticket's
+  branch from another clone, and a frame cell that names a directory stops the
+  run with env-design-unsaved.
+  Migration: none.
+  the review no longer reports a blocker for the commit that adds a
+  missing design frame to the ticket's branch. A later edit or deletion of that
+  frame still gets one.
+  Migration: none.
+
+### `intake-toolkit` 8.17.0 → 8.18.0
+
+- **feat(intake-toolkit): the ledger lint refuses a delegated row that turns down the plain option** (#1730)
+  intake writes receipts at v8. The receipt lint refuses a
+  `user-delegated` row that turns down the "No new mechanism" option or
+  departs from the ticket, a `fact` row with lettered options, and a
+  `ticket-sourced` choice with no link to a comment. When the operator says
+  "your call" on such a question, intake asks it once more. An unattended
+  intake takes the plain option or leaves the question open for the operator.
+  Migration: none. Receipts up to v7 lint as before.
+- **feat(dev-pipeline,intake-toolkit): a changed decision row names its reason or the operator's words** (#1733)
+  a run sends a decision row that a build changed, added or deleted
+  without a reason back to the build, before the review. A launch stops with
+  env-receipt-invalid when a changed user-answered row on the branch has no
+  quote and no link.
+  Migration: on that stop, add Operator: "<exact words>", or the https:// link
+  of the comment that holds the answer, to the row's Resolution or its
+  "- D-n:" bullet. Then push the branch and launch again.
+- **feat(intake-toolkit,dev-pipeline,design-toolkit): a design frame can be any file committed in the repo** (#1748)
+  under `design.provider: "claude-design"`, a `frame` cell can name any
+  file committed in the repo, such as an HTML screen or a picture. Saved screens
+  of a Claude Design and the `Design source:` line are optional. The line rules
+  of the design section no longer refuse receipts below v8. A run whose frame is
+  neither a saved screen nor committed on the base branch stops before the claim
+  with `env-design-unsaved`, and the message names the row and the fix.
+  Migration: none.
+  from receipt v8 the intake lint refuses a saved-file line of the design
+  section with a wrong or missing `project/`, `sha256` or hash part. Prose bullets pass.
+  Migration: none.
+  a resumed run finds a design frame that was pushed to the ticket's
+  branch from another clone, and a frame cell that names a directory stops the
+  run with env-design-unsaved.
+  Migration: none.
+  the review no longer reports a blocker for the commit that adds a
+  missing design frame to the ticket's branch. A later edit or deletion of that
+  frame still gets one.
+  Migration: none.
+
+### `review-toolkit` 12.19.0 → 12.19.1
+
+- **fix(dev-pipeline,review-toolkit): the sessions of a Jira run can read the ticket's comments, and say when they could not** (#1721)
+  under a Jira tracker, the build and review sessions may call
+  listJiraIssueComments when getJiraIssue does not return all the comments.
+  A review that could not read them says so with a `Not read:` line in the
+  verdict's Notes.
+  Migration: none.
+- **fix(dev-pipeline,review-toolkit): the lane blocks the write tools of Atlassian MCP version 2 and can use its reads** (#1737)
+  the lane denies the Jira, Confluence and Jira Service Management
+  write tools of Atlassian MCP version 2, also when the operator's settings
+  allow the whole server. executeWrite and executeDestructive are denied on
+  any server. The sessions of a Jira run and the scope reviewer can use the
+  version 2 reads, directly or through executeRead.
+  Migration: none.
+
+### `second-shift` 14.13.0 → 14.14.0
+
+- **feat(dev-pipeline): each review gives its pull request a risk level** (#1740)
+  each lane review and `/dev-pipeline:review` now gives the pull
+  request a risk level, `high`, `normal` or `low`, with a reason. It shows as
+  the `second-shift/risk` commit status, always `success`, and as a `risk:*`
+  label, which is created when the repo lacks it. A later review never lowers
+  the label. Nothing is blocked.
+  Migration: none.
+  a review creates each of the `risk:high`, `risk:normal` and
+  `risk:low` labels that the repo lacks, so a person can always add
+  `risk:high`.
+  Migration: none.
+
 ## v20.1.0
 
 ### `audit-toolkit` (new) → 8.0.0
