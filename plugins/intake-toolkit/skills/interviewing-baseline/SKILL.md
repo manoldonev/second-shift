@@ -66,15 +66,16 @@ The ledger records every decision an interview makes, and who made it. It is a m
 
 - `user-answered` — the engineer made the call in the interview.
 - `user-delegated` — the engineer said "your call"; the grounded recommendation is recorded as the resolution. Rule 6 says what is recorded when the question had no recommendation, and what a delegation does not cover.
-- `codebase-derived` — grounded in code, an ADR, the repo's CLAUDE.md, the Product-Essence Brief, or the consumer's knowledge source; the Resolution cites the source. In a receipt it states its evidence in one of three forms: ``run: `<command>` → <decisive output>`` for a fact you checked, `cited (convention|adr): <path:line>` for one no command can check, or `cited (kb): <kb-page>` for one adopted from the knowledge source's answer (see "Evidence" under "The intake receipt"). A row that records a choice rather than a fact is not `codebase-derived`: ask it.
+- `codebase-derived` — grounded in code, an ADR, the repo's CLAUDE.md, or the consumer's knowledge source; the Resolution cites the source. In a receipt it states its evidence in one of three forms: ``run: `<command>` → <decisive output>`` for a fact you checked, `cited (convention|adr): <path:line>` for one no command can check, or `cited (kb): <kb-page>` for one adopted from the knowledge source's answer (see "Evidence" under "The intake receipt"). A row that records a choice rather than a fact is not `codebase-derived`: ask it.
 - `deferred` — explicitly parked, with owner and when it must be resolved in the Resolution cell.
-- `ticket-sourced` — the operator resolved it **in a ticket comment** and the run adopted that resolution; or, under a jira tracker, it is a fact the issue's **parent ticket** or a **sibling** under that parent states and the issue does not contradict (Kind `fact` in a receipt). The Resolution cell MUST cite the comment, or that ticket, by URL (`https://…`) — an uncited row is an assumption wearing a label, and the lint rejects it. From receipt v8 an `intent` row needs the link of the comment itself, such as `…#issuecomment-<n>` or `…?focusedCommentId=<n>`. A link to the ticket is not enough: the ticket's text does not show who decided. A `fact` row may link the ticket.
+- `ticket-sourced` — the operator resolved it **in a ticket comment** and the run adopted that resolution; or, under a jira tracker, it is a fact the issue's **parent ticket** or a **sibling** under that parent states and the issue does not contradict (Kind `fact` in a receipt). The Resolution cell MUST cite the comment, or that ticket, by URL (`https://…`) — an uncited row is an assumption wearing a label, and the lint rejects it. From receipt v8 an `intent` row needs the link of the comment itself, such as `…#issuecomment-<n>` or `…?focusedCommentId=<n>`: the lint looks for the word `comment` after a `#`, `?` or `&`. A link to the ticket is not enough: the ticket's text does not show who decided. A `fact` row may link the ticket.
 
 `assumed` is **not** a legal value. An assumption either gets asked, grounded, or deferred explicitly — the ledger makes a silent assumption a lint error instead of a style problem.
 
 **Rules:**
 
 - IDs are stable `D-1..n` and never reused after retirement (same discipline as `AC-n` IDs).
+- A row has four cells, five in a receipt, and none is empty. Write a `|` inside a cell as `\|`.
 - Resolution is never empty. Write it as the answer: the chosen value first, then the reason. Use sentences of max 25 words. Never split one decision into several rows to make the cells shorter. Keep a cell to 40 words when no condition is lost. A cell can be longer only to keep a condition. Put each condition in its own sentence. Evidence, and the `Inputs:`, `Outputs:` and `Errors:` sentences of a contract row, do not count toward the 40 words. Options go in the `Options weighed:` list below, not in the cell.
 - **Options weighed.** Under the table, write an `Options weighed:` list with one bullet per row that was put to the user as a decision question (rule 3), in this literal form:
 
@@ -97,7 +98,7 @@ The ledger records every decision an interview makes, and who made it. It is a m
   - The label stands directly after a letter, `(x) No new mechanism`, and each `chose (x)` in the bullet names that letter. The bullet has at least one `chose (x)`.
   - No letter has the label, and the bullet says `No new mechanism: none found — search <cmd>`.
 
-  So the `in the question text` clause belongs to a `user-answered` or a `deferred` row. A `fact` row whose bullet has two or more lettered options is refused too: that row records a choice. Write the label only for a question whose options add a unit of mechanism. A bullet without the words is not held to these forms.
+  So the `in the question text` clause belongs to a `user-answered` or a `deferred` row. A `fact` row whose bullet has two or more lettered options is refused too: that row records a choice. Write the label only for a question whose options add a unit of mechanism. A bullet without the words is not held to these forms. The lint cannot see a "No new mechanism" option that a bullet leaves out, or a departure that its row does not state.
 - **Precedence when sources disagree:** Two comments that conflict, or one that is ambiguous, resolve to `deferred` naming the conflict in the Resolution cell — never to a `ticket-sourced` row that picks a side. The issue's own text ranks above its parent ticket's text. Where they conflict, recommend the issue's text and ask the operator, quoting the parent's sentence; never settle it with a `ticket-sourced` row.
 - **Explicit empty form** for trivial work — the section must still exist, containing exactly this line instead of a table:
 
@@ -151,7 +152,7 @@ not running it. Write one of three forms in the Resolution cell, after the decid
 - `cited (convention|adr): <path:line>` — the fact cannot be executed: a convention the repo
   states, or a recorded architecture decision.
 - `cited (kb): <kb-page>` — a fact adopted from the knowledge source's answer (the receipt's
-  `## Knowledge source`), with the same standing as the Product-Essence Brief: a curated document.
+  `## Knowledge source`), which is a curated document.
   `<kb-page>` is copied from the `Sources:` list in that answer. Only a fact the code does not
   contradict is adopted this way (see "Knowledge source" below).
 
@@ -356,7 +357,8 @@ carries the record looks in that branch instead.
 With neither rows nor a disarm on a provider repo, the scheduler refuses the run (`env-design-undeclared`). The
 lint reads the same config the scheduler does (`SECOND_SHIFT_CONFIG`, else
 `<repo>/.claude/second-shift.config.json`). Without `design.provider` the section is optional, but
-any `RS-n` row that is there is still checked: the smoke reads rows wherever they are.
+any `RS-n` row that is there is still checked: the smoke reads rows wherever they are. The lint reads
+every other line of the section as prose.
 
 **Headings, both sections:** the scheduler's rule — the exact title at any depth, any case; any
 heading closes the section; the first such section decides. `## Checks to add later` is not the
@@ -368,7 +370,7 @@ The intake fan-out (`review-toolkit/workflows/intake-fanout.mjs`, run by `/intak
 stage) hands the interviewer a pool of evidence items: every claim each lens made, each one
 `unverified`. The interviewer checks an item from its pointer before it uses it. The receipt's
 mandated `## Fan-out` section shows what that pool achieved **over plain intake**, ticket by
-ticket, and which lens produced it. This is the v5 form:
+ticket, and which lens produced it:
 
 - **Tag every item against the snapshot.** Before reading the pool, the interviewer writes down
   its decision register and the facts it holds from the ticket body, the code and the
@@ -435,11 +437,6 @@ rows; the tally, lenses line and snapshot stay. On a split the fan-out runs once
 its slices: each slice's receipt lists only the items that touch it, names the shared run on a
 `Run:` line, and embeds the shared snapshot.
 
-**Receipts below v5** keep the form they were written in: a `Refuter:` line naming the model family
-that checked the claims, `claims kept/claims made` on the `Lenses:` line, and `Pool: empty — no
-claim survived refutation.` for an empty pool. The lint holds them to that form, and checks no
-`From:` link and no tally count on them.
-
 A receipt that ran no fan-out carries exactly one line instead of the section's parts:
 
 ```
@@ -450,17 +447,13 @@ Fan-out: failed — <what failed>
 Only the operator skips the fan-out: the skip names them, `by the operator` (any case, followed by
 anything that is not a letter or digit — `by the operator;` and `by the operator's` both read so).
 A skip in any other name is a stage or a session deciding on its own that the evidence was not
-worth gathering, and the lint refuses it under its own violation.
+worth gathering.
 
 An absent section reads exactly like a fan-out nobody ran and nobody recorded, so the lint
-(`ledger-lint.sh --receipt`) refuses it, along with a skip or failure that names no reason, a skip
-that does not name the operator, a missing `Lenses:` line, a row with no angle, a tag outside the four, an `overturned` that names no
-claim, a disposition citing an undeclared `D-n`, and unindented snapshot rows. On a v5 receipt it
-also refuses a `became D-n` whose row has no `From:` naming the finding, a `From: F-n` naming an
-undeclared finding or one whose disposition does not say `became` that row, a tally count that
-differs from the rows, and a `questions added` id that is undeclared or named after no `became`.
-The section's
-reader is the operator's consumer read: a later reversal of a decision the fan-out flagged, or of
+(`ledger-lint.sh --receipt`) refuses it. It also refuses a section with no `F-n` row, no
+`Pool: empty` line, no skip and no `failed` line with a reason, a skip that does not name the
+operator, and unindented snapshot rows. It does not check the `Lenses:` line, the tally, the tags,
+the cells or the `From:` links. The section's reader is the operator's consumer read: a later reversal of a decision the fan-out flagged, or of
 one it never raised, is how its value is judged, and the angle and lens counts are how a lens that
 never contributes is found.
 
@@ -531,7 +524,8 @@ Receipt: v8
 ## Summary
 ```
 
-A receipt with no such line is v1. Each mandated section starts at a version, and the lint
+A receipt with no such line is v1. The lint refuses a malformed, second or misplaced version line, and
+a version above the highest it knows. Each mandated section starts at a version, and the lint
 mandates it only on a receipt at or above that version, so a section added later bumps the
 version instead of failing every receipt written before it:
 
@@ -545,7 +539,6 @@ version instead of failing every receipt written before it:
 | Intake steps | v2 |
 | Knowledge source | v3 |
 | Test intent | v4 |
-| Fan-out (v5 form) | v5 |
 | Options weighed | v6 |
 | Exemption rows | v7 |
 | Delegation limits | v8 |
@@ -594,7 +587,8 @@ Each key appears exactly once, spelled as above (`Dup-scan`, not "Duplicate scan
 of its line: no bullet, no indent. Its outcome is what the step did, or why it did not run, never
 empty and never a bare dash. No sub-heading inside the section: any heading ends it for every
 reader. `Sizing:` records the weight intake decided; applying the label is a tracker write made
-after the receipt lints clean, not a step of its own.
+after the receipt lints clean, not a step of its own. The lint checks only that each key has a line
+with an outcome, and that a skip on the `Fan-out:` line names the operator.
 
 ### Test intent
 
@@ -626,7 +620,7 @@ AC-8: run.sh's checks phase runs the coverage check (a run-selftest case)
   the checks at the head prove it); or
   `unchecked — <tier and reason>` (its test sits on a tier the scheduler cannot run, such as a
   black-box API suite that needs the running app: its files are noted, not run). A
-  holds or unchecked AC must still be tagged on a test task.
+  holds or unchecked AC must still be tagged on a test task. The section holds no other line.
 - **A line states a behavior and does not ask for a new test.** The build may extend a present test,
   and one test can prove several criteria. That a message appears, when it appears and the value in
   it are behavior. The rest of its text is wording.

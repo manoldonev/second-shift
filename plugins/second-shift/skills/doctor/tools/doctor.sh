@@ -246,7 +246,7 @@ if [[ -n "$(jq -c --arg id "second-shift@$MKT" --arg root "$ROOT" "$RESOLVE_RECO
 fi
 
 # --- 3.5 upgrade skew: a review-toolkit older than the plugins that read it ----------------
-# review-toolkit ships the intake Workflow scripts intake-toolkit copies and the tier alphabet
+# review-toolkit ships the fan-out Workflow script intake-toolkit copies and the tier alphabet
 # dev-pipeline's config-lint reads. Plugins update one at a time: updating one does not update the
 # plugins it declares, so a machine mid-upgrade can serve a new reader beside a review-toolkit that
 # lacks them. There is no fallback search: the fix is to update the set together.
@@ -258,7 +258,7 @@ if [[ -n "$rt_path" && -d "$rt_path" && "$(jq -r '.enabled != false' <<< "$rt_re
     [[ "$(jq -r --arg id "$p@$MKT" --arg root "$ROOT" "$RESOLVE_RECORD | .enabled != false" <<< "$PLUGLIST")" == "true" ]] || continue
     case "$p" in
       dev-pipeline)   needs="model-tiering.md" ;;
-      intake-toolkit) needs="workflows/intake-fanout.mjs workflows/intake-review.mjs" ;;
+      intake-toolkit) needs="workflows/intake-fanout.mjs" ;;
     esac
     for f in $needs; do
       [[ -f "$rt_path/$f" ]] || lacks="${lacks:+$lacks, }$p reads $f"

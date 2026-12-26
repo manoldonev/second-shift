@@ -9,7 +9,7 @@
 # validator silently produces null (a dark reviewer) or accepts a malformed object — the
 # exact failure class the stall fix exists to eliminate. This selftest closes that gap with the
 # null-reviewer-selftest technique, strengthened:
-#   (A) LOCKSTEP — extract the two function bodies from EVERY carrier file and assert all
+#   (A) LOCKSTEP — extract parseReviewResult from EVERY carrier file and assert all
 #       copies are byte-identical. One drifted copy = one dispatcher parsing differently
 #       from the rest, invisibly.
 #   (B) BEHAVIOR — run the extracted (production, not reference) source through node with
@@ -41,12 +41,8 @@ command -v node >/dev/null 2>&1 || {
 TMP="$(mktemp -d -t text-contract-selftest.XXXXXX)"
 trap 'rm -rf "$TMP"' EXIT
 
-# The plan dispatcher left both lists (deleted with the staged lane);
-# design-sync.mjs, figma.mjs and unit-tests.mjs left (retired with the
-# engine set). Each carried its own copy because the Workflow runtime gives these
-# scripts no import.
-PARSE_CARRIERS="code-review.mjs intake-review.mjs intake-fanout.mjs"
-VALIDATE_CARRIERS="code-review.mjs intake-review.mjs"
+# Each carries its own copy because the Workflow runtime gives these scripts no import.
+PARSE_CARRIERS="code-review.mjs intake-fanout.mjs"
 
 extract() { # extract <file> <fn-header> -> prints the function body to stdout
   sed -n "/^const $2 = ($3) => {\$/,/^}\$/p" "$WORKFLOWS/$1"
@@ -71,18 +67,6 @@ done
 
 ref_validate="$(extract code-review.mjs validateShape 'obj, schema')"
 [ -n "$ref_validate" ] || bad "A0 could not extract validateShape from code-review.mjs"
-drift=0
-for f in $VALIDATE_CARRIERS; do
-  cur="$(extract "$f" validateShape 'obj, schema')"
-  if [ -z "$cur" ]; then
-    bad "A2 $f carries no extractable validateShape"
-    drift=$((drift + 1))
-  elif [ "$cur" != "$ref_validate" ]; then
-    bad "A2 $f validateShape drifted from the canonical copy"
-    drift=$((drift + 1))
-  fi
-done
-[ "$drift" -eq 0 ] && ok "A2 validateShape byte-identical across every carrier ($VALIDATE_CARRIERS)"
 
 # ---------- (B) behavior — the PRODUCTION source, extracted, not a reference copy ----------
 

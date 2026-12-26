@@ -31,7 +31,7 @@ specific to an intake ticket.
 - **The parent ticket's body and the siblings' keys and summaries**, under jira, when the issue has
   a parent ("The parent ticket" below).
 - **Split's outcome** — on a split, the slice's own scope, the decisions the parent already took for
-  every slice (the brief's guardrails and quarantine tags), and the seam items the pool raised for
+  every slice, and the seam items the pool raised for
   this slice.
 
 ## The ticket's architecture
@@ -49,7 +49,7 @@ Ask each one as a decision question. At least one option is a shape that the tic
 even a weak one. So the form that confirms a single viable option does not apply here.
 
 Nothing written skips the question: not the ticket's own "decided by", an ADR, an existing pattern
-in the repo, the parent ticket's text, the knowledge source or a `confirmed` quarantine tag. The
+in the repo, the parent ticket's text or the knowledge source. The
 question text names each of these that exists, and it can ground your recommendation. The answer is
 an `intent` row. A stated choice of these kinds is never a `fact` row and never only a sentence of
 the Summary.

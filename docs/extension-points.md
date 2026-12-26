@@ -343,6 +343,9 @@ useful (see [`model-tiering.md`](../plugins/review-toolkit/model-tiering.md), "F
 defaults and a config that sets none dispatches exactly as before. This is the seam a
 consumer whose subscription lacks a model class uses instead of forking the plugin.
 
+Neither key reaches an agent that a session starts with `Task`. At intake these are `spec-reviewer`,
+`codebase-explorer` and `implementability-probe`: they run on the model in their agent file.
+
 ### `check-extensions.sh` (manifest lint — EP-3)
 
 The second-shift plugin ships a versioned **manifest** of known extension-file names/globs ([`extension-manifest.txt`](../plugins/second-shift/skills/doctor/tools/extension-manifest.txt)); `check-extensions.sh` **fails closed** on any file under a consumer's `.claude/second-shift/` that matches no manifest entry. `/second-shift:doctor` runs it: one FAIL per unknown file (a typo'd `blocker-mutants.md.md` is named), a missing manifest is its own FAIL, and a repo with no `.claude/second-shift/` gets no line. A new well-known file in a future plugin version is discoverable via a manifest entry.

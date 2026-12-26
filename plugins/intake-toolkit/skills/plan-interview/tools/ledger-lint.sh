@@ -1,169 +1,14 @@
 #!/usr/bin/env bash
-# ledger-lint.sh — deterministic structural lint for the Decision Ledger
-# section of an implementation plan (contract: interviewing-baseline skill).
+# ledger-lint.sh — structural lint for the Decision Ledger of a plan and, with --receipt, for an
+# intake receipt. The contract is the interviewing-baseline skill. Read-only, no network.
 #
 # Usage: ledger-lint.sh [--receipt] <plan-path>
 #        ledger-lint.sh --receipt-version     prints the highest receipt version this lint knows
 #
-# Checks (read-only, pure bash — no network, no writes):
-#   1. A `## Decision Ledger` section header is present (any heading level,
-#      or a bold-line header), case-insensitive.
-#   2. The section carries EITHER the explicit empty form
-#      `No decisions to record. The code settles every choice.` (or the older `No material decisions — all choices codebase-derived.`)
-#      OR at least one `| D-n |` table row.
-#   3. Every `| D-n |` row has 4 columns, a non-empty Decision cell, a
-#      non-empty Resolution cell, and a Provenance cell from the closed enum
-#      `user-answered | user-delegated | codebase-derived | deferred |
-#      ticket-sourced`. (`assumed` is deliberately NOT legal — ask, ground,
-#      or defer.)
-#   4. A `ticket-sourced` row cites its source comment: the Resolution cell
-#      must contain an `https://` URL. Tracker-neutral by design — the repo
-#      models `tracker.type` as github|jira, so this is deliberately NOT a
-#      github.com-shaped pattern.
-#   5. No duplicate D-n ids.
-#
-# RECEIPT MODE (`--receipt`) adds the provenance bar. An INTAKE receipt is a
-# stronger artifact than an in-plan ledger: it is what a build run is handed as
-# the definition of settled intent, so it has to distinguish a decision the
-# human made from a fact somebody derived. Provenance alone cannot express that
-# — the failure mode is a row that resolves intent while wearing a
-# `codebase-derived` label, so any rule keyed on provenance is circular. Receipt
-# rows therefore carry a fifth `Kind` cell over a closed three-value enum:
-#
-#   intent  the human resolved it        provenance: user-answered, user-delegated,
-#                                        ticket-sourced
-#   fact    derived from code or ticket  provenance: codebase-derived, ticket-sourced
-#   open    parked                       provenance: deferred, and the Resolution
-#                                        must cite an OR-n declared in the receipt's
-#                                        `## Open Regions` section
-#
-# The provenance enum below is UNTOUCHED by this mode: receipt mode extends
-# behavior, it does not fork the vocabulary the lockstep manifest pins.
-#
-# The Kind cell is receipt-mode ONLY. Without `--receipt` this script still
-# requires exactly four columns, so exitplan-ledger-gate.sh and
-# every in-plan Decision Ledger see no schema change at all.
-#
-# Receipt mode also requires a `## Surface Inventory` section, the structural
-# sibling of `## Open Regions`. The register a ledger records is whatever the
-# interview chose to admit, so "the register is empty" is an exit criterion the
-# interview grades itself against. The inventory is the other side: an
-# enumeration of the surfaces and states the work implies, each one `decided`
-# (citing the D-n that decides it), `contract` (the same citation, for an interface
-# that code outside the change calls or parses) or `out-of-scope` (with a reason).
-# A contract's cited row must not be `open`, must carry an `Inputs:`, an `Outputs:` and
-# an `Errors:` sentence, and each `cited (convention|adr)` path in it must exist in the
-# repo the receipt sits in (its main checkout, found through the git common dir).
-# It cannot tell you the enumeration was complete — but it turns a surface
-# nobody thought about into a surface nobody LISTED, which is a thing a reader
-# and a script can both see.
-#
-#   | ID  | Surface                          | Disposition                     |
-#   | --- | -------------------------------- | ------------------------------- |
-#   | S-1 | Empty state when no rows load    | decided (D-3)                   |
-#   | S-2 | Print stylesheet                 | out-of-scope — no print in this |
-#
-# Receipt mode also asks a `codebase-derived` row for its evidence, anywhere in the
-# Resolution cell: run: `<command>` → <decisive output> (arrow `→` or `->`) for a
-# fact checked at intake, or cited (convention|adr): <path:line> for one that cannot
-# be run, or cited (kb): <kb-page> for one adopted from the knowledge source's answer.
-# A bare `file:line` is a pointer, not a check.
-#
-# Receipt mode also reads the two sections the scheduler (`run.sh`) takes from the
-# record's first commit, with the scheduler's heading rule:
-# exact title at any depth, case-insensitive, ANY heading closes it, the FIRST one
-# decides.
-#
-#   `## Checks` — mandatory. One command per line, `- cmd` or `` - `cmd` ``: the
-#   ticket-specific commands run against the pushed head beside `commands.*`. A
-#   bullet the scheduler's parse would not read as one command is refused, since the
-#   scheduler would drop it silently — and so is a line it WOULD run that is not that
-#   form (`---`, `-cmd`). Empty form: CHECKS_EMPTY_FORM below.
-#
-#   `## Design frames` (or `## Design`) — mandatory only when the repo's config sets
-#   `design.provider` (SECOND_SHIFT_CONFIG, else <repo>/.claude/second-shift.config.json,
-#   <repo> being the main checkout the receipt sits in). At least one
-#   `| RS-n | route | state | frame | must-show |` row with every cell filled, or
-#   `Design: none — <reason>`. RS rows are shape-checked whenever present: the route
-#   smoke reads them on any repo. No escaped pipe (`\|`): the scheduler splits on it.
-#   Any other line of the section passes as prose, and the shape of a frame cell is not checked: the
-#   scheduler checks at launch that each frame can be opened.
-#
-# RECEIPT VERSIONS. A receipt names its version once, on a `Receipt: v<N>` line before
-# its first `##` heading; a receipt with no such line is v1. A section is mandated only on a
-# receipt at or above the version that introduced it (RECEIPT_SECTIONS below), so a section added
-# later bumps the version instead of failing every receipt written before it. Two `Receipt:`
-# lines, one inside a section, one not of that form, and a version above the highest this lint
-# knows are each a violation. `--receipt-version` prints that highest version: the scheduler
-# (run.sh) refuses to trust a lint that knows fewer versions than the receipt it would check.
-#
-#   `## Intake steps` — mandatory from v2. One `Key: outcome` line per intake step, each key
-#   once, in this order: Requirements, Split, Explore, Fan-out, Dup-scan, Post-merge scan,
-#   Sizing. The line starts at the start of the line (no bullet, no indent), and its outcome is
-#   neither empty nor a bare dash. Read with section_of, so a sub-heading inside it would cut it
-#   short, and is refused.
-#
-#   `## Knowledge source` — mandated from v3. Exactly one of: a `Provider: <plugin>:<agent>` line
-#   followed by the provider's whole answer indented four spaces (a code block, so its headings,
-#   rows and `Receipt:` lines are read by no column-0 scan); `Knowledge source: none declared`;
-#   `Knowledge source: failed — <text>`. An empty section, any other line that is not indented
-#   four spaces, and a `Knowledge source:` line outside those two forms are each refused.
-#
-#   `## Test intent` — mandated from v4. One `ACs: AC-1 AC-2 …` line, the ticket's AC ids
-#   as labeled (or `ACs: none — <reason>` when the ticket has no AC block), then one line per id:
-#   `AC-n: <the observable behavior its test must prove>` or `AC-n: exempt — <reason>`, or
-#   `AC-n: holds — <the existing behavior its test keeps>` or `AC-n: unchecked — <tier and reason>`.
-#   An id in `ACs:` with no line, a line whose id is not in `ACs:`, a second line for one id, a
-#   token in `ACs:` that is not `AC-<n>`, an empty behavior, an exempt, holds or unchecked line with
-#   no reason, and any other line are each refused, naming it. dev-pipeline's plan-coverage.sh
-#   reads the same section from the committed record and holds the build's plan to its ids; the
-#   scheduler keeps holds files off its fails-without-the-change leg and notes unchecked ones unrun.
-#
-#   `Exemption rows`, from v7 (no section of its own: the exempt, holds and unchecked lines of
-#   `## Test intent`). Each such line names at least one `D-n`, anywhere on it, that the ledger
-#   declares with Kind `intent`. The ids are no reason: a line with only ids after its dash is
-#   refused as one with no reason. Whether the line covers wording or behavior is a judgment this lint
-#   does not make: the intake session and the implementability probe do.
-#
-#   `## Fan-out`, v5 form (the `Fan-out (v5 form)` row). The section carries no `Refuter:` line, and
-#   its empty pool reads FANOUT_EMPTY_POOL_V5. The tally and the row links are checked: a `became D-n`
-#   disposition needs `From: F-n` on row D-n, a `From: F-n` names a declared finding whose
-#   disposition says `became` that row, `rows added` counts the distinct D-n after `became` on rows
-#   tagged `new` or `overturned`, `snapshot claims overturned` counts the `overturned` rows, and
-#   `questions added <n> (D-a, D-b)` lists n ids, each declared and named after a `became`. Only the
-#   comma list directly after `became` or `From:` counts. Below v5 the section lints as before.
-#
-#   `Options weighed`, from v6 (no section of its own: the list under the ledger table). Every `intent`
-#   row with provenance `user-answered` or `user-delegated` owes a `- D-n:` line at the start of a line
-#   between the Decision Ledger heading and the next heading. The row's first such line is judged: it
-#   names at least two distinct lowercase `(a)`, `(b)` markers, or one marker and `only viable option`,
-#   or is `- D-n: fact question — <answer>`. Text outside a marker is not an option. `ticket-sourced`
-#   rows owe none: the comment they cite shows the options.
-#
-#   `Delegation limits`, from v8 (no section of its own: the ledger rows and their bullets). What only
-#   the operator decides is not settled in the operator's name. Four rows are refused:
-#     - a `user-delegated` row with a bullet that has the words `No new mechanism`, in this case, in any
-#       shape but two: `(x) No new mechanism` on one letter that each `chose (x)` names, with at least
-#       one; or no such letter and `No new mechanism: none found — search <cmd>`. The clause
-#       `No new mechanism: in the question text` is refused beside either form;
-#     - a `user-delegated` row of Kind `intent` with `Departs from ` in its Resolution;
-#     - a `fact` row with a bullet of two or more lettered options;
-#     - a `ticket-sourced` row of Kind `intent` with no `https://` link that has the word `comment`, in
-#       any case, after a `#`, a `?` or a `&`.
-#   They hold a receipt before its launch, never the committed record of a pushed head
-#   (LEDGER_LINT_REPO_ROOT): a build session has nobody to ask, and records its own choices and
-#   departures as `user-delegated`. The lint cannot see a plain option that the bullet leaves out, or a
-#   departure that the row does not state.
-#
-# Receipt mode also refuses a section title used twice: every reader takes the first copy, so
-# the second is never read.
-#
-# Scope honesty: this lint buys structural presence + on-page disclosure,
-# NOT decision quality — a load-bearing decision missing from the ledger
-# entirely is the plan-reviewer's judgment call, not this script's. Receipt mode
-# does not raise that ceiling: it makes an UNDISCLOSED parked decision a lint
-# error, and an unlisted surface a visible omission; it cannot make an unasked
-# question findable.
+# SECOND_SHIFT_CONFIG     the config that is read for design.provider (default: the
+#                         .claude/second-shift.config.json of the receipt's main checkout)
+# LEDGER_LINT_REPO_ROOT   set when the receipt is the committed record of a pushed head: the tree its
+#                         cited paths resolve against. The `Delegation limits` rules are then off.
 #
 # Exit: 0 clean, 1 violations (each named on stderr), 2 usage/IO error.
 set -euo pipefail
@@ -184,7 +29,6 @@ RECEIPT_SECTIONS="$(grep -v 'LOCKSTEP-' <<'TABLE'
 | Intake steps | v2 |
 | Knowledge source | v3 |
 | Test intent | v4 |
-| Fan-out (v5 form) | v5 |
 | Options weighed | v6 |
 | Exemption rows | v7 |
 | Delegation limits | v8 |
@@ -234,10 +78,7 @@ CONTRACT_LABELS='Inputs Outputs Errors'
 SURFACE_EMPTY_FORM='No user-visible surface — this change renders nothing a user reads.'
 CHECKS_EMPTY_FORM='No ticket-specific checks. The configured checks cover this change.'
 CHECKS_EMPTY_FORM_OLD='No ticket-specific checks — the configured lanes cover this change.'   # older records carry it; still accepted
-FANOUT_TAG_ENUM='new|already-had|overturned|not material'
-FANOUT_EMPTY_POOL='Pool: empty — no claim survived refutation.'   # below v5
-FANOUT_EMPTY_POOL_V5='Pool: empty — no lens made a claim.'
-FANOUT_SKIP_BY='by the operator'   # the one name a fan-out skip may carry, read case-insensitively at a word end
+FANOUT_OPERATOR_SKIP='^[[:space:]]*Fan-out:[[:space:]]*skipped[[:space:]]*(—|–|-|:)?[[:space:]]*by the operator([^[:alnum:]_]|$)'
 INTAKE_STEP_KEYS='Requirements|Split|Explore|Fan-out|Dup-scan|Post-merge scan|Sizing'
 KS_NONE='Knowledge source: none declared'
 KS_PROVIDER_NAME='[^[:space:]:]+:[^[:space:]:]+'   # the namespaced agent type, <plugin>:<agent>
@@ -342,51 +183,12 @@ check_evidence() { # check_evidence <row-id> <resolution-cell, pipes masked>
   fi
 }
 
-# The v5 Fan-out links, read from FANOUT_LINKS ("F-n|tag|D ids after 'became'"), ROW_IDS and
-# ROW_RESOLUTIONS. Only the comma list directly after `From:` counts, as after `became`.
-FROM_LIST='(^|[^[:alnum:]_])From:[[:space:]]*F-[0-9]+([[:space:]]*,[[:space:]]*F-[0-9]+)*'
-BECAME_LIST='(^|[^[:alnum:]_])became[[:space:]]+(D-[0-9]+([[:space:]]*,[[:space:]]*D-[0-9]+)*)'
-TALLY_QUESTIONS='questions[[:space:]]+added[[:space:]]+([0-9]+)([[:space:]]*\(([^)]*)\))?'
-from_ids() { # from_ids <resolution-cell> — the F ids its From: lists name
-  { grep -oE "$FROM_LIST" <<< "$1" || true; } | { grep -oE 'F-[0-9]+' || true; } | tr '\n' ' '
-}
-link_of() { # link_of <F-id> — prints that finding's link, or returns 1 when no row declares it
-  local link
-  for link in ${FANOUT_LINKS[@]+"${FANOUT_LINKS[@]}"}; do
-    [[ "${link%%|*}" == "$1" ]] && { printf '%s' "$link"; return 0; }
-  done
-  return 1
-}
 row_index() { # row_index <D-id> — prints its index in ROW_IDS, or returns 1
   local i
   for i in ${ROW_IDS[@]+"${!ROW_IDS[@]}"}; do
     [[ "${ROW_IDS[$i]}" == "$1" ]] && { printf '%s' "$i"; return 0; }
   done
   return 1
-}
-
-check_fanout_links() {
-  local i d_id f link became d idx
-  for i in ${ROW_IDS[@]+"${!ROW_IDS[@]}"}; do
-    d_id="${ROW_IDS[$i]}"
-    for f in $(from_ids "${ROW_RESOLUTIONS[$i]}"); do
-      if ! link="$(link_of "$f")"; then
-        violate "$d_id row: 'From: $f' names a finding the Fan-out table does not declare"
-      else
-        became="${link##*|}"
-        [[ " $became " == *" $d_id "* ]] || \
-          violate "$d_id row: 'From: $f', but finding $f's disposition does not say 'became $d_id' — link the row to the finding it came from"
-      fi
-    done
-  done
-  for link in ${FANOUT_LINKS[@]+"${FANOUT_LINKS[@]}"}; do
-    f="${link%%|*}"
-    for d in ${link##*|}; do
-      idx="$(row_index "$d")" || continue
-      [[ " $(from_ids "${ROW_RESOLUTIONS[$idx]}") " == *" $f "* ]] || \
-        violate "$f row: disposition 'became $d', but the Resolution of $d has no 'From: $f' — end the row's evidence with 'From: $f'"
-    done
-  done
 }
 
 OPTIONS_PROVENANCE='user-answered|user-delegated'
@@ -463,52 +265,6 @@ check_exemption_row() { # check_exemption_row <AC id> <exempt|holds|unchecked> <
     [[ "${ROW_KINDS[$idx]}" == intent ]] && return 0
   done
   violate "Test intent marks $1 $2, but the line cites ${cited:+only ${cited% }, which is }no declared row of Kind 'intent' — name the row that records the operator's decision, '$1: $2 — <reason> (D-n)'; with no such decision, ask the operator and record the answer, or state the behavior the test must prove"
-}
-
-check_fanout_tally() { # check_fanout_tally <the Tally: line>
-  local tally="$1" link tag d added=" " n_added n_over=0 want body tok listed=" " n_listed=0 named=" "
-  for link in ${FANOUT_LINKS[@]+"${FANOUT_LINKS[@]}"}; do
-    tag="${link#*|}"; tag="${tag%%|*}"
-    [[ "$tag" == overturned ]] && n_over=$((n_over + 1))
-    for d in ${link##*|}; do
-      [[ "$named" == *" $d "* ]] || named="$named$d "
-      if [[ "$tag" == new || "$tag" == overturned ]] && [[ "$added" != *" $d "* ]]; then added="$added$d "; fi
-    done
-  done
-  n_added="$(wc -w <<< "$added" | tr -d ' ')"
-  if [[ "$tally" =~ rows[[:space:]]+added[[:space:]]+([0-9]+) ]]; then
-    want=$(( 10#${BASH_REMATCH[1]} ))
-    (( want == n_added )) || \
-      violate "Fan-out Tally says 'rows added $want', but $n_added distinct D-n follow 'became' on rows tagged 'new' or 'overturned'"
-  else
-    violate "Fan-out Tally has no 'rows added <n>': $tally"
-  fi
-  if [[ "$tally" =~ snapshot[[:space:]]+claims[[:space:]]+overturned[[:space:]]+([0-9]+) ]]; then
-    want=$(( 10#${BASH_REMATCH[1]} ))
-    (( want == n_over )) || \
-      violate "Fan-out Tally says 'snapshot claims overturned $want', but $n_over row(s) are tagged 'overturned'"
-  else
-    violate "Fan-out Tally has no 'snapshot claims overturned <n>': $tally"
-  fi
-  if [[ "$tally" =~ $TALLY_QUESTIONS ]]; then
-    want=$(( 10#${BASH_REMATCH[1]} ))
-    body="${BASH_REMATCH[3]:-}"
-    for tok in ${body//,/ }; do
-      if [[ ! "$tok" =~ ^D-[0-9]+$ ]]; then
-        violate "Fan-out Tally 'questions added' lists '$tok', which is not a D-n id"
-        continue
-      fi
-      n_listed=$((n_listed + 1))
-      [[ "$listed" == *" $tok "* ]] && violate "Fan-out Tally 'questions added' lists $tok twice"
-      listed="$listed$tok "
-      row_index "$tok" >/dev/null || violate "Fan-out Tally 'questions added' lists $tok, which the Decision Ledger does not declare"
-      [[ "$named" == *" $tok "* ]] || violate "Fan-out Tally 'questions added' lists $tok, which no Fan-out disposition names after 'became'"
-    done
-    (( want == n_listed )) || \
-      violate "Fan-out Tally says 'questions added $want' but lists $n_listed id(s) — the form is 'questions added <n> (D-a, D-b)', or 'questions added 0'"
-  else
-    violate "Fan-out Tally has no 'questions added <n>': $tally"
-  fi
 }
 
 # ---- Check 1: section header -------------------------------------------------
@@ -979,140 +735,61 @@ if (( RECEIPT == 1 )); then
   fi
 
   # ---- Receipt check G: the fan-out section ------------------------------------
-  # What the intake fan-out achieved over plain intake, per ticket: each surviving evidence
-  # item tagged against the interviewer's pre-pool snapshot, a tally, and the snapshot itself
-  # so the tags stay auditable from the committed record. A receipt that ran no fan-out says
-  # so — skipped (by the operator) or failed (what) — because an absent section reads exactly like
-  # a fan-out nobody ran and nobody recorded. Only the operator skips it: a skip in any
-  # other name is a stage deciding on its own that the evidence was not worth gathering.
-  FO_V5=0
-  mandated 'Fan-out (v5 form)' && FO_V5=1
-  declare -a FANOUT_LINKS=()   # one "F-n|tag token|D ids after 'became'" per Fan-out row
+  # A receipt that ran no fan-out says so, because an absent section reads exactly like a fan-out
+  # nobody ran and nobody recorded. Only the operator skips it: a skip in any other name is a
+  # stage deciding on its own that the evidence was not worth gathering.
   if ! has_section 'fan-out' "$PLAN"; then
-    mandated 'Fan-out' && violate "missing mandated receipt section: Fan-out (the tagged evidence pool with its Tally, Lenses line and Snapshot, or one explicit form: 'Fan-out: skipped — by the operator <where / why>' or 'Fan-out: failed — <what>')"
+    mandated 'Fan-out' && violate "missing mandated receipt section: Fan-out (the tagged evidence pool, or one explicit form: 'Fan-out: skipped — by the operator <where / why>' or 'Fan-out: failed — <what>')"
   else
     FANOUT_SEC="$(section_of 'fan-out' "$PLAN")"
-    if grep -qiE "^[[:space:]]*Fan-out:[[:space:]]*skipped[[:space:]]*(—|–|-|:)?[[:space:]]*${FANOUT_SKIP_BY}([^[:alnum:]_]|\$)" <<< "$FANOUT_SEC" \
+    if grep -qiE "$FANOUT_OPERATOR_SKIP" <<< "$FANOUT_SEC" \
       || grep -qiE '^[[:space:]]*Fan-out:[[:space:]]*failed[[:space:]]+.*[[:alnum:]]' <<< "$FANOUT_SEC"; then
       : # the operator's skip, or a reasoned failure, is the whole section
-    elif grep -qiE '^[[:space:]]*Fan-out:[[:space:]]*skipped[[:space:]]+.*[[:alnum:]]' <<< "$FANOUT_SEC"; then
+    elif grep -qiE '^[[:space:]]*Fan-out:[[:space:]]*skipped' <<< "$FANOUT_SEC"; then
       violate "Fan-out skip does not name the operator — only the operator skips the fan-out; the form is 'Fan-out: skipped — by the operator <where / why>': $(grep -iE '^[[:space:]]*Fan-out:[[:space:]]*skipped' <<< "$FANOUT_SEC" | head -n 1)"
-    elif grep -qiE '^[[:space:]]*Fan-out:[[:space:]]*(skipped|failed)' <<< "$FANOUT_SEC"; then
-      violate "Fan-out states a skip or failure without saying who or what — the forms are 'Fan-out: skipped — by the operator <where / why>' and 'Fan-out: failed — <what>'"
     else
-      grep -qiE '^[[:space:]]*Tally:[[:space:]]*.*[[:alnum:]]' <<< "$FANOUT_SEC" || \
-        violate "Fan-out has no 'Tally:' line (rows added · snapshot claims overturned · questions added) — the tally is what the section exists to show"
-      if (( FO_V5 == 0 )); then
-        grep -qiE '^[[:space:]]*Refuter:[[:space:]]*.*[[:alnum:]]' <<< "$FANOUT_SEC" || \
-          violate "Fan-out has no 'Refuter:' line — say which model family checked the claims (e.g. 'cross (opus/fable alternating)' or 'same-family (fable unavailable)')"
-        grep -qiE '^[[:space:]]*Lenses:[[:space:]]*.*[[:alnum:]]' <<< "$FANOUT_SEC" || \
-          violate "Fan-out has no 'Lenses:' line — name every lens the run dispatched, the model it ran on and claims kept of claims made, so a lens that never contributes shows in the record"
-      else
-        grep -qiE '^[[:space:]]*Lenses:[[:space:]]*.*[[:alnum:]]' <<< "$FANOUT_SEC" || \
-          violate "Fan-out has no 'Lenses:' line — name every lens the run dispatched, the model it ran on and the claims it made ('<key> <model> <claims made>' or '<key> failed'), so a lens that never contributes shows in the record"
-      fi
-      # section_of stops at the '### Snapshot' heading, so look for it between '## Fan-out' and
-      # the next '## ' heading rather than anywhere in the receipt.
-      awk 'tolower($0) ~ /^##[[:space:]]+fan-out/ {on=1; next} on && /^##[[:space:]]/ {on=0} on && tolower($0) ~ /^###+[[:space:]]+snapshot[[:space:]]*$/ {f=1} END {exit !f}' "$PLAN" || \
-        violate "Fan-out has no '### Snapshot' subsection — the interviewer's pre-pool register, verbatim, is what makes the tags auditable"
       # The snapshot is a register too, so a pasted-as-is copy would be read as live ledger,
       # region and surface rows by every table scan above. Indenting it four spaces keeps it
-      # verbatim (markdown renders it as a code block) and out of those scans.
+      # verbatim (markdown renders it as a code block) and out of those scans. Without a heading
+      # titled Snapshot it can sit under any other title or none; with one, other tables are legal.
       if awk 'tolower($0) ~ /^#+[[:space:]]+snapshot[[:space:]]*$/ {on=1; next} on && /^#+[[:space:]]/ {on=0} on && /^\|/ {bad=1} END {exit !bad}' "$PLAN"; then
         violate "Fan-out's Snapshot carries unindented table rows — indent the snapshot four spaces (a code block), or its rows are read as this receipt's own ledger"
+      elif awk '/^#+[[:space:]]/ {match($0, /^#+/)
+                  if (on && RLENGTH <= depth) exit
+                  if (on) {sub_seen = 1; if (tolower($0) ~ /^#+[[:space:]]+snapshot[[:space:]]*$/) titled = 1}
+                  else if (tolower($0) ~ /^#+[[:space:]]+fan-out[[:space:]]*$/) {on = 1; depth = RLENGTH}
+                  next}
+                on && (sub_seen ? /^\|/ : /^\|[[:space:]]*(D|OR|S)-[0-9]+[[:space:]]*\|/) {bad = 1}
+                END {exit !(bad && !titled)}' "$PLAN"; then
+        violate "Fan-out carries unindented table rows outside its evidence table and has no '### Snapshot' heading — indent the snapshot four spaces (a code block) under that heading, or its rows are read as this receipt's own ledger"
       fi
-      while IFS= read -r line; do
-        masked="${line//\\|/__LEDGER_LINT_PIPE__}"
-        IFS='|' read -r -a cells <<< "$masked"
-        ncells="$(normalize_arity "${#cells[@]}" "${cells[$(( ${#cells[@]} - 1 ))]}" 6)"
-        if (( ncells != 6 )); then
-          violate "malformed fan-out row (expected 5 columns: ID | Angle | Claim | Tag | Disposition): $line"
-          continue
-        fi
-        f_id="$(trim "${cells[1]}")"
-        f_tag="$(trim "${cells[4]}")"
-        f_disp="$(trim "${cells[5]}")"
-        FANOUT_ROW_COUNT=$((FANOUT_ROW_COUNT + 1))
-        [[ -n "$(trim "${cells[2]}")" ]] || violate "$f_id row has an empty Angle cell — name the lens that produced the item"
-        [[ -n "$(trim "${cells[3]}")" ]] || violate "$f_id row has an empty Claim cell"
-        f_token=""
-        if [[ "$f_tag" =~ ^(${FANOUT_TAG_ENUM})([^A-Za-z0-9-]|$) ]]; then
-          f_token="${BASH_REMATCH[1]}"
-        fi
-        case "$f_token" in
-          overturned)
-            [[ "${f_tag#overturned}" =~ [A-Za-z0-9] ]] || \
-              violate "$f_id row: tag 'overturned' must name the snapshot claim it overturned"
-            ;;
-          new|already-had|'not material') ;;
-          *) violate "$f_id row: tag '$f_tag' not in {${FANOUT_TAG_ENUM//|/ | }}" ;;
-        esac
-        if [[ -z "$f_disp" ]]; then
-          violate "$f_id row has an empty Disposition cell — say what became of the item (the D-n it became, or why it did not)"
-        fi
-        for d_ref in $(printf '%s' "$f_disp" | grep -oE 'D-[0-9]+' || true); do
-          found=0
-          for d_id in "${ROW_IDS[@]}"; do [[ "$d_id" == "$d_ref" ]] && { found=1; break; }; done
-          (( found == 1 )) || violate "$f_id row cites decision '$d_ref', which the Decision Ledger does not declare"
-        done
-        became=""
-        if [[ "$f_disp" =~ $BECAME_LIST ]]; then
-          became="$(grep -oE 'D-[0-9]+' <<< "${BASH_REMATCH[2]}" | tr '\n' ' ')"
-        fi
-        FANOUT_LINKS+=("$f_id|$f_token|$became")
-      done < <(grep -E '^\|[[:space:]]*F-[0-9]+[[:space:]]*\|' <<< "$FANOUT_SEC" || true)
-      empty_pool="$FANOUT_EMPTY_POOL"
-      (( FO_V5 == 0 )) || empty_pool="$FANOUT_EMPTY_POOL_V5"
-      if (( FANOUT_ROW_COUNT == 0 )) && ! grep -qF "$empty_pool" <<< "$FANOUT_SEC"; then
-        violate "Fan-out has no 'F-n' rows and no empty-pool line ('$empty_pool')"
+      FANOUT_ROW_COUNT="$(grep -cE '^\|[[:space:]]*F-[0-9]+[[:space:]]*\|' <<< "$FANOUT_SEC" || true)"
+      if (( FANOUT_ROW_COUNT == 0 )) && ! grep -qF 'Pool: empty' <<< "$FANOUT_SEC"; then
+        violate "Fan-out has no 'F-n' row and no line that says why — 'Pool: empty — no lens made a claim.', 'Fan-out: skipped — by the operator <where / why>' or 'Fan-out: failed — <what>'"
       fi
-      (( FO_V5 == 0 )) || check_fanout_tally "$(grep -iE '^[[:space:]]*Tally:' <<< "$FANOUT_SEC" | head -n 1 || true)"
     fi
   fi
-  (( FO_V5 == 0 )) || check_fanout_links
 
   # ---- Receipt check H: the intake steps -----------------------------------------
-  # What each intake step did, in a fixed order, so a reader of the record never has to guess
-  # which parts of intake ran. Shape-checked wherever present; mandated from v2.
-  STEP_ORDER="${INTAKE_STEP_KEYS//|/, }"
+  # What each intake step did, so a reader of the record never has to guess which parts of intake
+  # ran. Checked wherever the section is present; mandated from v2.
   if ! has_section 'intake steps' "$PLAN"; then
     if mandated 'Intake steps'; then
-      violate "missing mandated receipt section: Intake steps (a v$RECEIPT_V receipt records each intake step's outcome, one 'Key: outcome' line per step, in this order: $STEP_ORDER)"
+      violate "missing mandated receipt section: Intake steps (a v$RECEIPT_V receipt records each intake step's outcome, one 'Key: outcome' line per step: ${INTAKE_STEP_KEYS//|/, })"
     fi
   else
-    # section_of closes at ANY heading, so a sub-heading inside the section would cut the steps
-    # after it out of what every reader sees.
-    sub="$(awk '!on && tolower($0) ~ /^#+[[:space:]]+intake steps[[:space:]]*$/ {match($0, /^#+/); d = RLENGTH; on = 1; next} on && /^#+[[:space:]]/ {match($0, /^#+/); if (RLENGTH > d) print; exit}' "$PLAN")"
-    [[ -z "$sub" ]] || violate "Intake steps carries a sub-heading, which ends the section for every reader — drop it, keep the steps in one block: $sub"
-    STEPS_SEEN="|"; last_idx=-1; last_key=""
-    while IFS= read -r line; do
-      line="${line%$'\r'}"
-      if [[ "$line" =~ ^(${INTAKE_STEP_KEYS}):(.*)$ ]]; then
-        key="${BASH_REMATCH[1]}"; outcome="$(trim "${BASH_REMATCH[2]}")"
-        if [[ "$STEPS_SEEN" == *"|$key|"* ]]; then
-          violate "Intake steps has more than one '$key:' line — one line per step"
-          continue
-        fi
-        STEPS_SEEN="$STEPS_SEEN$key|"; STEP_COUNT=$((STEP_COUNT + 1))
-        [[ -n "$outcome" && ! "$outcome" =~ ^(-|—|–)$ ]] || \
-          violate "Intake steps '$key:' records no outcome — say what the step did, or why it did not run"
-        # The step line says skipped too, so it names the same skipper the section must.
-        if [[ "$key" == 'Fan-out' ]] && grep -qiE '^skipped([^[:alnum:]_]|$)' <<< "$outcome" \
-          && ! grep -qiE "^skipped[[:space:]]*(—|–|-|:)?[[:space:]]*${FANOUT_SKIP_BY}([^[:alnum:]_]|\$)" <<< "$outcome"; then
-          violate "Fan-out skip does not name the operator — only the operator skips the fan-out; the Intake steps form is 'Fan-out: skipped — by the operator <where / why>': Fan-out: $outcome"
-        fi
-        idx=0; IFS='|' read -r -a keys <<< "$INTAKE_STEP_KEYS"
-        while [[ "${keys[$idx]}" != "$key" ]]; do idx=$((idx + 1)); done
-        (( idx > last_idx )) || violate "Intake steps '$key:' comes after '$last_key:' — the order is $STEP_ORDER"
-        last_idx=$idx; last_key="$key"
-      elif [[ "$line" =~ ^[[:space:]]*([-*+][[:space:]]+)?(${INTAKE_STEP_KEYS}): ]]; then
-        violate "Intake steps line is not read as a step — the form is 'Key: outcome' at the start of the line, with no bullet or indent: $line"
-      fi
-    done <<< "$(section_of 'intake steps' "$PLAN")"
+    STEPS_SEC="$(section_of 'intake steps' "$PLAN")"
     IFS='|' read -r -a keys <<< "$INTAKE_STEP_KEYS"
     for key in "${keys[@]}"; do
-      [[ "$STEPS_SEEN" == *"|$key|"* ]] || violate "Intake steps has no '$key:' line (the keys, spelled so, in order: $STEP_ORDER)"
+      outcome="$(sed -n "s/^$key:[[:space:]]*//p" <<< "$STEPS_SEC" | grep -vxE '(-|—|–)?[[:space:]]*' || true)"
+      if [[ -n "$outcome" ]]; then
+        STEP_COUNT=$((STEP_COUNT + 1))
+      else
+        violate "Intake steps has no '$key:' line with an outcome — the form is '$key: <what the step did, or why it did not run>', at the start of the line, before any sub-heading"
+      fi
     done
+    step_skip="$(grep -iE '^Fan-out:[[:space:]]*skipped([^[:alnum:]_]|$)' <<< "$STEPS_SEC" | grep -viE "$FANOUT_OPERATOR_SKIP" || true)"
+    [[ -z "$step_skip" ]] || violate "Fan-out skip does not name the operator — only the operator skips the fan-out; the Intake steps form is 'Fan-out: skipped — by the operator <where / why>': $step_skip"
   fi
 
   # ---- Receipt check I: the knowledge source --------------------------------------

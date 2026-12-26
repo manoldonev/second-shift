@@ -18,7 +18,7 @@ You elicit **design decisions from the engineer** for a plan. You do NOT:
 
 ## Protocol
 
-1. **Explore first.** Read the issue/spec, the affected code, the repo's ADRs/decision docs (wherever CLAUDE.md routes), and the Product-Essence Brief if one exists (`.claude/pipeline-state/{issue}-brief.md`). Every codebase-answerable question is answered here and recorded as `codebase-derived` — never asked. Answer it by running something where something can be run — a grep count, `ls`, `git cat-file`, a tool's `--help` — and keep the command and its decisive output: a `file:line` you read is a pointer, not verification.
+1. **Explore first.** Read the issue/spec, the affected code, and the repo's ADRs/decision docs (wherever CLAUDE.md routes). Every codebase-answerable question is answered here and recorded as `codebase-derived` — never asked. Answer it by running something where something can be run — a grep count, `ls`, `git cat-file`, a tool's `--help` — and keep the command and its decisive output: a `file:line` you read is a pointer, not verification.
 
 2. **Build the decision register.** Admission = **materiality**. A decision enters the register only if it changes:
 

@@ -49,39 +49,10 @@ A prior escalation (`needs-intake-review`) on the ticket: read the escalation co
 answer to it, record the answer `ticket-sourced` with the comment's URL, and do not re-escalate on
 the same uncertainty.
 
-## Step 1 — Distill product essence; quarantine PM-technical content
+## Step 1 — Read the ticket's claims
 
-For an `epic`, or a ticket a non-engineer wrote, do this before anything else. Skip it for an
-engineer-authored ticket and for a body Requirements assembled from an interview; most intakes skip
-it and write no brief.
-
-An epic's value is domain knowledge and product intent. Its *technical* content is a hypothesis to
-verify, never a constraint. **Bias toward quarantine**: fluent, codebase-shaped prose is not
-grounding.
-
-**KEEP — product essence (binding):** the problem and who has it; user goals; user-facing behavior,
-flows and copy; business rules in domain terms; acceptance criteria as observable outcomes, `AC-n`
-IDs **verbatim** (if the source has none, assign IDs by the positional fallback in
-review-toolkit's `scope-completeness-reviewer` and mark each `derived`); a `## Post-merge checks`
-section **verbatim**, `PM-n` intact, apart from the ACs; the in-scope and out-of-scope lists;
-product-level non-functional constraints.
-
-**QUARANTINE — PM-technical (advisory, never binding):** suggested sub-issue lists, endpoints,
-routes, schema and field names, dependency graphs, stack and library choices, estimates — any "how".
-The quarantine decides only whether the ticket author may dictate a shape: a caller-facing
-interface still gets a `contract` row, and the Interview decides its shape.
-
-Write the **Product-Essence Brief** (the KEEP bucket restated) and the quarantine list as
-"PM-technical claims (advisory — verify against codebase)". After Step 3, tag each claim
-**confirmed** (adopt), **conflicts** (the code wins; surface the conflict, never silently follow
-the guess) or **unverifiable** (deferred to build). The author-posture knob changes only
-presentation: a technical author's claims read as credible hypotheses ("author proposed X —
-confirmed"), and are verified all the same. **The operator's stated guardrails outrank both
-buckets.**
-
-Write the brief to `.claude/pipeline-state/<issue>-brief.md` (gitignored, pre-worktree, so it
-survives worktree cleanup) before leaving this stage: the slices' interviews read it, and a restart
-reads it. The scheduler never does.
+Each technical claim in an epic is a hypothesis to check against the code. Carry the `AC-n` ids and
+the `## Post-merge checks` section over word for word.
 
 ## Step 2 — Classify the type
 
@@ -102,30 +73,14 @@ say so.
 the dependency analysis, the decomposition decision and the set review in Step 6; the Explore stage
 reads it too and does not dispatch it again.
 
-Run review-toolkit's intake Workflow with `agents: ['codebase-explorer']` — **not** `spec-reviewer`,
-which already ran at Requirements. The script ships in review-toolkit; the `Workflow` tool resolves
-neither a bare filename nor the plugin cache's own path (`docs/namespaces.md` rule 3), so stage a
-copy into the session scratchpad and dispatch that:
-
-```bash
-SRC=$(find "$SKILL_DIR/../../../.." -path '*/review-toolkit/*' -path '*/workflows/intake-review.mjs' -not -path '*/fixtures/*' 2>/dev/null | sort -V | tail -1)
-cp "$SRC" "$SCRATCHPAD/intake-review.mjs"
-```
-
-`Workflow({ scriptPath: <the staged copy>, args: { issue, issueBody, referencedDocs, agents:
-['codebase-explorer'], config: { reviewers: CONFIG.reviewers } } })` — `issueBody` is the
-brief when Step 1 wrote one, else the body; `config` carries **only** `reviewers` (the parsed
-`second-shift.config.json`'s), never the whole config (its `commands.*` strings kill the dispatch)
-and never `{ reviewers: {} }` (it silently disables every model override). The agents read the
-session's current checkout, with its branch and its uncommitted changes. The workflow returns
-`{ codebaseExplorer }` with `modulesAffected`, `crossModuleDependencies`, `estimatedScope` and
-`findings[]`. A session with no `Workflow` tool dispatches the agent with `Task` instead.
+Dispatch it with `Task` on the ticket body and the referenced docs — **not** `spec-reviewer`, which
+already ran at Requirements. It reads the session's current checkout, with its branch and its
+uncommitted changes.
 
 A failed explorer → fall back to your own Grep/Glob/Read and say so in the outcome; do not dispatch
-it a second time. `budgetExhausted: true` → stop and say so; it is not a failure.
+it a second time.
 
-Verify the map: does its module list match what the spec touches? Then reconcile the quarantined
-claims from Step 1.
+Verify the map: does its module list match what the spec touches?
 
 ## Step 4 — Dependency analysis (in session)
 
@@ -180,9 +135,8 @@ endpoints on the same table through different services — is not a shared abstr
 dependency; none is mergeable into its neighbor without losing coherence; for a sequential split,
 every slice after the first genuinely depends on its predecessor (a chain of independent links is
 a parallel split serialized for nothing). **Coverage:** reconcile the union of the slices against
-every deliverable **and** every out-of-scope bullet of the brief (or of the body, with no brief),
-keyed by `AC-n`; each `PM-n` and each deliverable maps to exactly one slice, or carries an explicit
-"deferred — owning follow-up" note. A deliverable with neither → escalate.
+every deliverable **and** every out-of-scope bullet of the body, keyed by `AC-n`; each `PM-n` and
+each deliverable maps to exactly one slice, or carries an explicit "deferred — owning follow-up" note. A deliverable with neither → escalate.
 
 ## Step 6 — Review the split as a set
 
@@ -194,7 +148,7 @@ Read every slice once, then look for:
 - **Consistency** — dependency coherence (missing, wrong, circular); the same concept named the
   same way across slices; "slice B handles X" true of slice B.
 - **Convention adherence** — proposed endpoints, modules, validation, schemas and job patterns
-  against what the map's `existingPatterns` and the repo's own conventions say. Read a PoC diff
+  against what the map's "Existing Patterns" and the repo's own conventions say. Read a PoC diff
   before calling an API's existence into doubt.
 - **Operational gaps** — backfill for a changed schema, preserved downstream contracts, ordering for
   cross-package work, dependent consumers updated.
@@ -219,7 +173,7 @@ Every slice body is a focused, self-contained spec, not a copy of the parent, an
 - its acceptance criteria **verbatim**, `AC-n` IDs intact — the tracker body is the lane review's
   only channel;
 - its `PM-n` items verbatim under `## Post-merge checks`, never among the ACs;
-- with a brief: the reconciled quarantine table (all three tags) and the operator's guardrails;
+- the guardrails that the operator stated;
 - **sequential only:** `Predecessor: <key>` on every slice after the first and `Successor: <key>`
   on every predecessor, one per line as the body's last lines (render keys per
   `tracker.keyPattern`), and on a blocked slice the plain line **"queue when `<predecessor>` is

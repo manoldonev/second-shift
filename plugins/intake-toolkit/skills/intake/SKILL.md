@@ -91,8 +91,7 @@ The parent gets no receipt: it becomes the epic its slices point at.
 
 - **A stop before the receipt writes no receipt and no seed file.** No `*-ledger.md`, no draft
   ledger, no saved body. The only file a stopped session may leave is the internal
-  `.claude/pipeline-state/{issue}-snapshot.md` (Explore) and the Product-Essence Brief
-  (`{issue}-brief.md`, Split); the scheduler reads neither.
+  `.claude/pipeline-state/{issue}-snapshot.md` (Explore); the scheduler never reads it.
 - **The next session restarts from the ticket**, with `/intake-toolkit:intake <issue>`. The
   ticket, its comments and its sub-issues are the state; nothing local is. No file carries the
   knowledge source's answer across a stop, so a restart dispatches the provider again.

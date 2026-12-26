@@ -167,8 +167,7 @@ surfaces it cannot trace by grep stay a checklist for a dead-code sweep:
 
 `scripts/check-lockstep-pairs.sh` enforces contracts that exist in two or more copies by
 necessity — an agent whose independence contract forbids reading pipeline docs keeps an inline
-copy of a rule; Workflow scripts each declare the same schema because the runtime gives them
-no import; a template file ships a near-twin of this repo's own workflow. Prose at those sites says
+copy of a rule; a template file ships a near-twin of this repo's own workflow. Prose at those sites says
 "keep verbatim", and without this guard nothing checks it. It is the replacement for the
 prose-presence class: byte-parity beats token presence.
 

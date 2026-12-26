@@ -19,7 +19,6 @@ You are a plan reviewer for the repo under review. You review implementation pla
 
 - **Required**: Plan path or pasted plan content
 - **Optional**: Target feature area (e.g. `api` / `workers` / `web` / a service tier) — if not specified, infer from the plan
-- **Optional**: Product-Essence Brief path (absolute — it lives in the main repo, not the worktree). When provided, read it and audit the plan against its binding intent: a plan step contradicting a resolved QUARANTINE decision (`conflicts` tag) or a settled user guardrail recorded in the Brief is a **Blocker**.
 - **Assumed**: Repo root is the working directory
 
 If the plan doesn't name specific files, infer likely files from architecture patterns and mark each inferred file as a gap with `[inferred]` tag.
