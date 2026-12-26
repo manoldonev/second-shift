@@ -158,12 +158,8 @@ Write the whole record in plain technical English:
 - **Design frames** — on a `design.provider` repo, walk the handoff with the operator: one row per
   screen and state the ticket renders, with the frame, and agree each row's `must-show` now (the
   element that proves the right state rendered — the empty-state copy on an empty row, not the page
-  title every state shares). That element is something the ticket builds, never one that only the
-  frame has. Under `figma` or no provider, write each row's `frame` cell as that
-  screen's own figma.com node URL ("Copy link to selection"), never a section link. A ticket that
-  renders nothing disarms with `Design: none — <reason>`. Under `claude-design`, write a
-  `frame` cell as the path of a file in the repo, from the repo root, with no backticks. When the file
-  is not on the base branch yet, tell the operator that it must be there before the launch. When the
+  title every state shares). Under `claude-design`, when a frame's file is not on the base branch
+  yet, tell the operator that it must be there before the launch. When the
   ticket carries a Claude Design link and no file is named as a frame yet, as on a restart over
   existing slices, ask the question of `SKILL.md`, "Design handoffs", first. Under `figma`, or with no
   provider, write no row for a Claude Design screen.
