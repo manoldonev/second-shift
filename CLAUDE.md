@@ -121,7 +121,7 @@ it differently.
 ```bash
 find . -name '*.sh' -type f -print0 | xargs -0 shellcheck -e SC1091,SC2015,SC2181
 find . -name '*.json' -type f -print0 | xargs -0 -n1 jq empty
-SKIP_STRESS=1 bash tools/run-selftests.sh --full --exclude tools/install-topology-selftest.sh
+SKIP_STRESS=1 bash tools/run-selftests.sh --full
 ```
 
 The third line takes minutes. A lane build (`run.sh`) runs the test files that it changed, and the
@@ -133,10 +133,8 @@ In an interactive session the sweep gates nothing. CI runs it on every PR, so co
 the PR and report without waiting for it; a sweep still running is a line in the report, with its
 log path. Never poll for it: a backgrounded command re-invokes the session when it exits.
 
-The recipe excludes `tools/install-topology-selftest.sh` (run it directly when your
-change is about how plugins are installed), and a killed sweep leaves `mktemp` litter that can red
-the next run. The runner, the exclusion, concurrency and the scrub recipe:
-[`docs/testing.md`](docs/testing.md#how-the-sweep-runs).
+A killed sweep leaves `mktemp` litter that can red the next run. The runner, concurrency and the
+scrub recipe: [`docs/testing.md`](docs/testing.md#how-the-sweep-runs).
 
 CI discovers suites by glob, so a new selftest needs no registration. CI is model-free by design
 (no API-billed calls).
@@ -152,11 +150,7 @@ no-mirror-harnesses rules and the mjs-seam grep exception live in the `writing-t
 loads when you touch a test. Full contract, with the runtime shim and the operator-run adversarial
 recipe: [`docs/testing.md`](docs/testing.md).
 
-When you add a `*-selftest.sh` suite, or change one that has no row in
-`tools/selftest-suite-timings.tsv`, time it before you push. Run the whole suite once, with the word
-`time` in front of the command that you use for the file. A run of some cases does not count, and
-a lane build cannot run `/usr/bin/time`. If the seconds, rounded to a whole number, reach the
-table's `# threshold-seconds`, add the row with those seconds and the date of the measurement.
+A `*-selftest.sh` suite that takes about ten seconds or more goes on the list in `tools/slow-suites.txt`.
 
 ## Other references
 

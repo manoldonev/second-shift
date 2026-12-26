@@ -35,8 +35,7 @@ fi
 # LOCKSTEP-END monorepo-probe
 DOCS="$ROOT/docs/extension-points.md"
 # Set only when the lockstep case below cannot run because its repo-only artifact is absent
-# AND this tree is not the monorepo. Consumed at the tail: the suite exits 77 — the named,
-# counted skip tools/install-topology-selftest.sh hoists — and it does so ONLY if no other
+# AND this tree is not the monorepo. Consumed at the tail: the suite exits 77, ONLY if no other
 # assertion failed. A real failure always outranks a skip.
 SKIP_REASON=""
 FAILS=0

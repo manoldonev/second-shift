@@ -14,9 +14,7 @@ call is not committed as a table — it is re-derived when it is needed.
 
 What is committed is what a human, not a command, decided:
 `scripts/fail-open-sites.tsv` — each row states something no `find`/`wc`/`git ls-tree` could
-re-derive: an adjudicated disposition. The one cost record,
-[`tools/selftest-suite-timings.tsv`](#the-slow-suite-table), is committed because the runner
-reads it.
+re-derive: an adjudicated disposition.
 
 `scripts/fail-open-sites.tsv` is the disposition of every site the `pipeline` leg of
 `scripts/check-fail-open-shapes.sh` enumerates (a `| grep -q` whose producer can die and read as
@@ -32,230 +30,40 @@ One script owns it, locally and in CI:
 SKIP_STRESS=1 bash tools/run-selftests.sh --full
 ```
 
-**`--full` is what makes that a full sweep.** The bare invocation is the *bounded quick check*: it
-applies `tools/selftest-suite-timings.tsv` as exclusions by default. Every caller that wants the
-whole set — both CI selftest jobs, the nightly macOS lane, and the local recipe in
-[`CLAUDE.md`](../CLAUDE.md) — passes `--full`. See [the slow-suite table](#the-slow-suite-table)
-below.
+It runs every `*-selftest.sh` of the repo, `SELFTEST_JOBS` (default 4) at a time, and prints each
+suite's log as one block, in path order. A suite that fails, or that gives no verdict because its
+worker died, makes the sweep red and is named at the end. The header of the script has the flags, the
+variables and the exit codes. The `*-selftest.mjs` files run through
+`plugins/review-toolkit/workflows/workflows-mjs-selftest.sh`.
 
-`tools/run-selftests.sh --full` discovers every `*-selftest.sh` under the repo, runs `SELFTEST_JOBS`
-(default 4) at a time, and replays each suite's captured output inside `::group::`/`::endgroup::`
-framing, in alphabetical order. Ordering by name rather than by completion is what makes the log
-identical at `SELFTEST_JOBS=1` and `SELFTEST_JOBS=4` — a diff of the two runs' group headers is a
-real assertion, and `tools/run-selftests-selftest.sh` makes it.
+**Without `--full`** the suites in `tools/slow-suites.txt` are left to CI, and each one is named. A suite
+that takes about ten seconds or more goes on that list. The lane runs this form, through this repo's
+`commands.test`. `SELFTEST_CHANGED_FROM=origin/main` brings back each slow suite that the branch changed.
+`SELFTEST_BASH=/bin/bash` runs the suites under bash 3.2 on a Mac. A slow suite that the branch did not
+change stays with CI, also when the script that it tests changed.
 
-**The longest suites start first.** The job slots get the suites by the seconds in
-[the slow-suite table](#the-slow-suite-table), longest first, so no long suite starts last and runs
-alone. A suite with no row counts as 1 second.
-
-**`--shard <i>/<n>` is how CI spreads one sweep over runners.** Each suite of the post-exclusion list,
-longest first, goes to the shard with the fewest seconds so far, so the `n` shards of a lane are
-exactly the unsharded sweep. Every shard computes the whole deal and checks that it holds each suite
-once. All lanes use the same seconds, most of them from ubuntu, so the macOS shards are less even.
-Each CI lane is a matrix of shards (`selftests-ubuntu`, `selftests-bash32-shard`). An aggregate job carries the
-check name the `main` ruleset requires (`lint-and-selftests`, `selftests (macos, bash 3.2)`), so
-renaming a lane's jobs means editing the ruleset too. The shards skip on the release PR when its diff is
-`derive-release.sh` output only; the aggregates then pass only once `release-base-swept` has seen
-main's push run green at the commit `release/next` was cut from.
-
-**When the full macOS sweep runs.** On a pull request, each night, and once before a release. A push to
-`main` runs no macOS shard, so a break that only macOS shows can be found up to a day later. The nightly
-run (`macos-sweep` in `nightly-guards.yml`) uses the same three shards. A run with
-any result except `success`, `abandoned` included, comments on the open "nightly macOS sweep red" issue,
-or files one. The text names the outcome of each shard, and says so when no shard failed and one got no
-machine. On a release PR whose shards were
-skipped for its derived diff, the macOS aggregate also needs a green nightly run at that same commit;
-[`releasing.md`](releasing.md#the-macos-sweep-before-a-release) has the steps.
-
-**When no macOS runner picks up a shard.** GitHub then gives the combined result of the shards as
-`abandoned`, and the macOS aggregate goes red. `abandoned` does not say whether another shard failed. To
-pass the aggregate, add the `ci:skip-macos` label to the PR and re-run only the aggregate job
-(`gh run rerun --job <its job id>`). The aggregate reads the label at run time, and then the outcome of
-each shard from the jobs API. It passes when no shard failed; a shard that failed a test stays red, and
-so does a run whose shards cannot be read. From the next push on, the
-label also keeps the shards from queuing at all: they skip, and the aggregate passes them. The label
-does not pass the aggregate on the release PR.
-
-**One result line per suite.** After all replayed output the runner prints
-`file<TAB><passed|failed><TAB><path from the repo root>` for each suite that ran. A deferred or
-excluded suite gets no line, and neither does a suite whose worker died. `run.sh` reads the lines and
-does not run such a suite again from the record's `## Checks`;
+**One result line per suite.** After all logs the runner prints
+`file<TAB><passed|failed><TAB><path from the repo root>` for each suite with a verdict. `run.sh` reads the
+lines and does not run such a suite again from the record's `## Checks`;
 [`config-schema.md`](config-schema.md#result-lines-of-a-test-command) has the rule.
 
-**Why a script and not a `-P` flag.** Bolting `-P 4` onto a `find … | xargs` loop fixes the clock
-and destroys the log: at four concurrent suites the raw streams braid, and a FAIL line no longer
-belongs to any identifiable suite. Per-suite capture and ordered replay is the whole reason this is
-a file. Its selftest is where the guarantees below are asserted rather than merely described.
+**In CI** each pull request and each push to `main` runs the full sweep on ubuntu, in two shards. The job
+`lint-and-selftests` carries the check name that the `main` ruleset requires. The shards skip on the
+release PR when its diff is `derive-release.sh` output only; `release-base-swept` must then have seen
+main's push run green at the commit `release/next` was cut from. The full macOS sweep runs only at night,
+in `nightly-guards.yml`, and by hand with `gh workflow run nightly-guards.yml`. So a break that only macOS
+shows can be in `main` for a day. A red night comments on the open "nightly macOS sweep red" issue, or
+files one. The macOS sweep sets `SKIP_STRESS`, and the ubuntu one does not.
 
-**What it refuses to call green.** Each is a rejection the runner makes, not a convention it
-follows:
-
-| Condition | Verdict |
-| --- | --- |
-| any suite exits non-zero | exit 1, every failing suite named with its code |
-| a worker dies without writing a verdict | that suite scores `rc=125`, named as infra — never as a pass |
-| **every** failing suite is that infra class | exit **3**, the reserved code — the workers died, so the sweep learned nothing about the tree. Mixed infra-and-real stays exit 1, because a red branch is still a red branch |
-| discovered-minus-excluded ≠ suites actually run | exit 2, `silent truncation` — a faster sweep that ran fewer suites is the failure mode this design is most exposed to |
-| `--exclude` matches no discovered suite | exit 2, `stale exclusion` — the same stale-row posture the slow-suite table applies to its own rows |
-| no suites discovered, or every suite excluded | exit 2 — a sweep that runs nothing is never green |
-| the shard deal does not hold each suite exactly once | exit 2, before any suite runs |
-| under `--check-timings`, a suite with no table row took at least twice the limit | exit 1, with the row to add |
-
-`--exclude` has three in-repo callers, all passing `--full` and `--exclude
-tools/install-topology-selftest.sh`: both CI selftest lanes (`selftests-ubuntu`,
-`selftests-bash32-shard` in `ci.yml`) and the nightly macOS lane (`macos-sweep` in
-`nightly-guards.yml`). Inside the sweep the install-topology guard would contend with the very
-suites it re-runs from the install cache, which is what the install-topology section below
-measures. `install-topology-selftest.sh` itself runs in its own event-triggered jobs
-(`install-topology`, `install-topology-bash32` in `install-topology.yml`), never alongside a sweep.
-The suite stays *discovered*: the exclusion names a path that must keep existing, so renaming the
-suite reds CI instead of silently double-running it.
-
-### When a run is killed mid-sweep
-
-A sweep that dies part-way — a foreground agent call hitting the harness's 2-minute cap, a
-Ctrl-C, a `timeout` — skips every suite's `trap … EXIT`, and whatever that suite had under
-`mktemp` stays on disk with nothing to remove it.
-
-Some shell files use the explicit-template form, `mktemp -d "${TMPDIR:-/tmp}/<name>.XXXXXX"` — the
-shell expands the path before `mktemp` ever runs, so it is honored unconditionally, unlike
-`mktemp -d -t <name>` (which on macOS resolves against `_CS_DARWIN_USER_TEMP_DIR` and ignores
-`TMPDIR` outright) or a bare `mktemp -d` (which *is* `-t tmp` — same resolution, no third form to
-fall back on). The sweep runner's own state dir — its worklist plus each
-suite's captured `log`/`rc`/`secs` — is one of them, and so is `run-selftest-lib.sh`, the scenario
-slices' shared harness:
-
-```sh
-BASE="$(mktemp -d "${TMPDIR:-/tmp}/run-selftests.XXXXXX")" || die "mktemp failed"
-trap 'rm -rf "$BASE"' EXIT
-```
-
-Exporting a private `TMPDIR` before a run isolates *these* from every other worktree and
-concurrent lane on the machine. **It does not isolate the rest of the tree.** Count the call sites
-rather than the mentions, excluding comment lines — a naive `grep -l` catches both:
-
-```sh
-git grep -nE 'mktemp[[:space:]]+(-d[[:space:]]+)?-t' -- '*.sh' \
-  | grep -vE ':[0-9]+:[[:space:]]*#' | cut -d: -f1 | sort -u      # mktemp -d -t / mktemp -t
-git grep -nE 'mktemp[[:space:]]+-d' -- '*.sh' \
-  | grep -vE ':[0-9]+:[[:space:]]*#' \
-  | grep -vE 'mktemp[[:space:]]+-d[[:space:]]+("|-t)' \
-  | cut -d: -f1 | sort -u                                          # bare mktemp -d
-```
-
-Those two lists are the shell files a private `TMPDIR` does not isolate, including the largest
-scratch tree in the repo, `tools/install-topology-selftest.sh` (`install-topology.XXXXXX`,
-`mktemp -d -t`). Re-run them rather than trust a count written down anywhere — they move every
-time a suite's scratch allocation changes. [`CLAUDE.md`](../CLAUDE.md)'s verification recipe is the
-caller most exposed to this, which is why it routes here.
-
-**Nothing reaps a killed run's leftovers for you.** Scrub by hand:
+**A killed sweep** leaves the `mktemp` directories of its suites on the disk, and they can turn a later run
+red in a suite that your change cannot reach. This finds those of the runner and of the scheduler's
+suites; the other suites use other names:
 
 ```sh
 find "${TMPDIR:-/tmp}" -maxdepth 1 -name 'run-selftest*' -mmin +60 -print
 ```
 
-That names the runner's and the scheduler suite's families, not every scratch dir under the
-default `TMPDIR` — the `mktemp -d -t` / `mktemp -t` callers above (`install-topology.*` and the
-rest of that set) accumulate there too and are outside this glob. The bare-`mktemp -d` callers are
-a second, disjoint gap: they land under the same `_CS_DARWIN_USER_TEMP_DIR` root but named
-`tmp.XXXXXXXX` — no name-based glob can reach them. Widen the glob for the first group; for the
-second, either re-run the bare-form command above and scrub each named directory, or scrub the
-whole `_CS_DARWIN_USER_TEMP_DIR` root when nothing else is running there.
-
-`-mmin +60` is a floor, not a proof — a directory that old is unlikely to belong to a run still in
-flight, but it is not a live-pid check. Before removing anything a listed path names, `stat` its
-mtime against your own kill and confirm no other worktree on the machine has a run in flight: a
-blind `rm -rf` over that glob can delete another run's live state.
-
-What residue still costs is diagnosis time. **The tell is a red in a suite the diff cannot
-reach.** Re-run that suite alone in an untouched checkout first: red there too means it is
-environmental, and the enumeration is read-only:
-
-```sh
-ls -d "$(env -u TMPDIR mktemp -u -d | xargs dirname)"/*/*/agents
-```
-
-A match with a `.claude-plugin/plugin.json` beside it is a plugin-shaped leftover; one without is
-some vendor's directory and is none of your business. On a `/var/folders/…` path the removal can
-be permission-denied outright, in which case hand the operator one exact command rather than
-routing around it.
-
-### The slow-suite table
-
-`tools/selftest-suite-timings.tsv` is a committed cost record — `suite<TAB>seconds<TAB>measured_at`
-— and `run-selftests.sh` applies rows at or above its own `# threshold-seconds` directive as
-exclusions **by default**. It exists so a caller that must finish inside a bounded call — a
-session's foreground `Bash` call, or a lane `test` command configured without `--full` — can run
-the fast set and stay inside the bound.
-
-**One table, one consumer.** `run-selftests.sh` is the only reader, and the threshold is a
-`# threshold-seconds` comment directive in the same file; a row below it defers nothing.
-Without `--full`, a row naming no discovered suite is a hard error. A suite absent from the file is
-treated as fast.
-
-**A slow suite with no row is named by CI.** The ubuntu shards pass `--check-timings`. After the sweep
-it prints the row to add for each suite that took the limit or more and has none. From twice the limit
-the shard is red; below that the line is only a notice, so timing noise reds nothing. The flag needs
-`--full`, and a table with a limit. Copy the printed row into the table. A row can also hold the
-seconds of the machine that built the change, because the session that adds or changes a suite times
-it there and adds the row itself.
-
-| Caller | Passes | Runs |
-| --- | --- | --- |
-| a bare invocation | nothing | the table is applied — the bounded quick check |
-| both CI selftest jobs | `--full` | everything |
-| the nightly macOS lane | `--full` | everything |
-| CLAUDE.md's contributor recipe | `--full` | everything |
-| the lane, through this repo's `commands.test` | `SELFTEST_BASH=/bin/bash SELFTEST_CHANGED_FROM=origin/main`, no `--full` | the fast set, and each slow suite that the branch changed, under `/bin/bash` |
-
-**Two environment variables serve the lane.** `SELFTEST_BASH` is the absolute path of the `bash`
-that runs every suite, and every `bash` that a suite calls by name. On a Mac `/bin/bash` is 3.2, so
-a lane run there covers bash 3.2 also when the PR carries `ci:skip-macos`. Where `/bin/bash` is
-newer, the suites run under that one. `SELFTEST_CHANGED_FROM` is a git ref: a slow suite that
-differs between the merge base with it and the working tree runs in the sweep. `--exclude` wins
-over it, and `--full` leaves it nothing to do. A `SELFTEST_BASH` that is no bash, or a ref that git
-cannot compare with, is exit 2. No suite inherits either variable. They are variables and not
-flags because an older branch's runner ignores a variable and rejects a flag.
-
-The limit: a slow suite that the branch did not change stays with CI, also when the script that it
-tests changed.
-
-**Default-on, with an explicit opt-out, and the direction is load-bearing.** Every sweep of record
-carries `--full` in a **committed** file, where a missing opt-out shows up in the diff. A bounded
-caller whose command lives in a consumer's *gitignored* config needs no flag an untracked file
-would have to carry.
-
-**A row costs signal latency, never soundness.** Everything deferred still runs in CI, and the
-merge boundary still blocks on CI, so the worst case for a deferred suite is that its regression is
-caught at PR time instead of before the push. It is not a license to defer a suite because it is
-inconvenient.
-
-**Same stale-row posture as `--exclude`.** A row naming no discovered suite is a hard error, so a
-renamed suite cannot silently start running twice. The message names the table rather than
-`--exclude`, because the two have different remedies. Rows and explicit `--exclude` flags are
-**deduped**: `EXCLUDED` feeds `EXPECTED = DISCOVERED - EXCLUDED`, so double-counting one suite
-would under-state `EXPECTED` and red an honest sweep — and it is the normal case for a bare
-invocation that also passes `--exclude tools/install-topology-selftest.sh`, since the table lists
-that suite too.
-
-`--full` reads only the seconds, for the start order and the shard deal. A stale, malformed or missing
-table changes that order and never the exit code, so it cannot red the sweep of record. The one
-exception is `--check-timings`, above. Cases: `run-selftests-selftest.sh`'s `slow-table:`, `order:`,
-`deal:` and `--check-timings:` blocks.
-
-`SKIP_STRESS` is never set by the runner. The ubuntu lane omits it and the macos lanes set it.
-
-Discovery is `*-selftest.sh` only. The `*-selftest.mjs` files are executed by
-`plugins/review-toolkit/workflows/workflows-mjs-selftest.sh`, which is itself in the glob; widening discovery would run them twice.
-
-**Worker mode is keyed on an argv sentinel (`--run-one`), never on an environment variable**, and
-that is a correctness property rather than a style choice. An env flag is inherited by everything
-the dispatch spawns, *including the suites* — so a suite that itself invokes the runner takes the
-worker branch and collapses. `run-selftests-selftest.sh` nests a runner inside a suite; an env-keyed
-worker passed it standalone and failed the instant the repo sweep ran it, which is exactly how a
-leak of this shape reads if you only ever run one suite at a time. The same reasoning is why the
-parent's truncation seam is stripped before a suite is executed.
+Before you remove one, make sure that no other worktree on the machine has a run in flight.
 
 ## Why a tier map at all
 
@@ -270,7 +78,6 @@ pyramid, plus one tier that is honest about being outside CI.
 | Contract | `check-lockstep-pairs.sh` — `LOCKSTEP` marker groups discovered from the tree and compared; + registry and schema lints (config-lint ↔ schema, model tiers, text-contract carriers) | Established |
 | Integration | `plugins/dev-pipeline/skills/run/run*-selftest.sh` — the scheduler driven end to end against a fake `claude` and a fake `gh`, one case per scheduler behavior | Established |
 | Runtime | `plugins/review-toolkit/workflows/runtime-shim-selftest.mjs` — executes real Workflow `.mjs` bodies with injected fakes | Established |
-| Install topology | `tools/install-topology-selftest.sh` — every shipped suite re-run from a version-keyed install cache | Established |
 | Adversarial | Model-tier audit workflows — **operator-run, never CI** | This document |
 | Benchmark | `plugins/review-toolkit/evals/code-review-bench-eval/` — a reviewer scored on a public PR set with known bugs — **operator-run, never CI** | This document |
 | Replay | `plugins/review-toolkit/evals/review-replay-eval/` — today's lane review and blind arms replayed on past PRs, graded blind against defects found later — **operator-run, never CI**; its harness runs in CI on a synthetic fixture | Its README |
@@ -343,85 +150,9 @@ borrowed the repo's git toplevel for its fixtures, so from an install its assert
 wholesale, and another walked a fixed `../../../../<plugin>` path. So: **a fixture owns its own
 repo** (`git init` inside a `mktemp -d`), and **a cross-plugin path goes through a resolution
 ladder**, never a fixed hop count — `resolve_sibling_plugin_root()` in
-`plugins/review-toolkit/scripts/check-model-tiers.sh` is the reference.
-
-`tools/install-topology-selftest.sh` is the class guard, and it is the reason no new instance of
-this needs its own test: it stages `plugins/` at version-keyed paths outside any git repo and
-re-runs **every** shipped suite from a `git init`'d consumer cwd, under a per-suite wall-clock
-bound. It reds on any staged suite that fails, full stop; there is no allowlist.
-
-**Two limits on how far that goes.**
-
-- *It does not run on the PR lane.* So "no new instance needs its own test" holds for
-  **detecting** the class, and stops holding when you want the defect to red on the branch that
-  causes it. Where a cross-plugin resolution is cheap to fabricate — a few `mkdir -p` under a
-  `mktemp -d`, no plugins staged, no suites re-run — put a case in the suite that owns the code
-  too. Stage the sibling at a version that is **not** the caller's, so the same-version rung
-  misses and the cache-walk rung is what has to decide; same-version staging passes with that rung
-  dead, and it is the rung an install uses.
-- *A red must name what failed.* The captured log is deleted with `$BASE` on exit, so a `RED:`
-  line is followed by the whole log, each line prefixed `log: `. The `detail` string on
-  the `RED:` line prefers a line whose *start* is a marker (`FAIL:`/`FATAL:`/`RED:`/`ERROR:`/`✗`) and
-  falls back to a loose `FAIL|error` sweep only when a suite died before printing one, because
-  the loose sweep matches passing lines such as `ok: … failed at 24h`.
-
-The general form: **a guard whose red cannot say what it caught is not yet a working guard**,
-and a guard excluded from the PR lane is a detection tier, not a PR gate.
-
-**A guard that reports on the environment cannot be seeded from one environment.** Its first run
-scored differently on the authoring machine than in CI on the same commit, because two suites
-failed for reasons the authoring machine's environment hid (one needs the `claude` CLI to be
-*absent*, one needs bash older than 5.3). Read every "measured here" claim about it as "measured on
-one machine" until a different one agrees.
-
-**You can be the second environment without waiting for CI, and you should.** The gap is a small
-number of ambient dependencies, and removing them is a better experiment than re-running, which
-proves nothing about an environment-dependent red. Rebuild `PATH` symlink-for-symlink with the
-leaking entries left out, then run the guard under it:
-
-```bash
-# `bash` resolves to 3.2 (what the macOS lane runs), `claude` absent (what CI has)
-ln -sf /bin/bash "$SHADOW/bash"        # …after linking everything else on PATH except these two
-PATH="$SHADOW" bash tools/install-topology-selftest.sh
-```
-
-That reproduces CI's verdict exactly on a machine whose own PATH hides both. Read a red here the
-same way: reproduce the gap first, and fix it for real — there is no exception to reach for.
-
-Re-running the whole shipped set is the price of the class being visible at all, and it is not
-small. Suites run concurrently (`INSTALL_TOPOLOGY_JOBS`, default 4 — each suite is a separate
-`--run-one` invocation, which is also what gives every concurrent watchdog its own job-control
-shell). **Do not plan around a single number for its wall time.** Three runs of one tree, same
-command, uncontended, measured **319s, 438s and 584s** — a 1.8x spread with no code change between
-them. Budget ~7 minutes and expect either end; a run at the top of that range is not a regression.
-
-**Where it runs.** `.github/workflows/install-topology.yml`, on three triggers: a push to `main`
-that touches a plugin manifest (`plugins/*/.claude-plugin/plugin.json`, whose `version` is the key
-the guard stages under) or the guard script itself; the release PR (head `release/next`, from this
-repo); and `workflow_dispatch`. The workflow file states why each path is in scope and why
-`.claude-plugin/marketplace.json` and a shipped suite's own content are not. A red run files a
-deduplicated GitHub issue (`file-issue-on-red`), so the failure has somewhere to be read. On a
-push or a manual run, a job that got no machine (`abandoned`) is reported there too, and the text says
-that no test ran; on the release PR only a `failure` is. Both CI
-selftest jobs exclude it by path, the documented local recipe excludes it too, and it carries a
-`tools/selftest-suite-timings.tsv` row, so a bare sweep defers it without the flag.
-
-**The trade, stated plainly.** Its cost is the shipped suite set run a second time, while the class
-it guards moves only when suites change or packaging changes. A manifest-version bump or a change
-to the guard script is caught at the next push to `main`. A change to a *shipped suite's own
-content* is not: the push filter is deliberately narrow so it does not fire once per merge, and
-that class of regression is caught at the next release PR — every plugin ships at its manifest
-version there, whatever paths the release PR's own commits touch — or by `workflow_dispatch`. If
-your change touches a shipped suite and you want the answer before the release PR, run
-`bash tools/install-topology-selftest.sh` directly, or dispatch the workflow against your branch.
-Both lanes (ubuntu and macos bash 3.2) are retained, because the environment-dependent suites above
-carry signal the bash-3.2 lane has and ubuntu does not.
-
-`INSTALL_TOPOLOGY_TIMEOUT` (default 1200s, 2400s in the slower macOS job) is the per-suite bound. Its job is to turn a hang into
-one named timeout line instead of a CI job that dies at its own timeout with no attributable
-cause. It is sized at ≈2x the worst contended run observed: **a bound that ambient machine load
-can cross intermittently is not a hang detector, it is a flaky test** — every crossing has to be
-re-litigated by hand, which is the cost the named-timeout line exists to remove.
+`plugins/review-toolkit/scripts/check-model-tiers.sh` is the reference. Put a case for such a path in
+the suite that owns the code. Stage the sibling at a version that is **not** the caller's, so the
+same-version rung misses and the cache-walk rung, the one an install uses, has to decide.
 
 **A consumer's configured check runs in a scrubbed child env.** `run.sh` runs every configured
 check (`lanes`, `lint`, `typecheck`, `test`, `format`, `extraLanes`, and the record's `## Checks`)
@@ -633,9 +364,8 @@ does not owe this list a new entry.
   because the hop constants ARE the contract and legitimately differ with each caller's depth under
   its plugin root. `check-emit-deadline.sh` shares a directory with `check-model-tiers.sh` but walks
   an unbounded set of plugin names and unions both layout shapes rather than taking the first that
-  hits — pinning it would mean carrying a dead copy purely to be compared. All of them run under
-  `tools/install-topology-selftest.sh` from a staged cache, and `check-emit-deadline-selftest.sh`
-  drives the real script from staged monorepo and cache shapes.
+  hits — pinning it would mean carrying a dead copy purely to be compared.
+  `check-emit-deadline-selftest.sh` drives the real script from staged monorepo and cache shapes.
 
 **What does NOT belong in a lockstep group**: a pair already mechanically enforced elsewhere —
 model tiers (`check-model-tiers.sh`), the reviewer registry, the section catalog, the text-contract

@@ -100,7 +100,6 @@ FILES_SEEN=0
 # The anchors are the hop constants of `resolve_sibling_plugin_root()` in check-model-tiers.sh:
 #   $HERE/../..      shape 1: the monorepo `plugins/` dir, or (installed) my own version dirs
 #   $HERE/../../..   shape 2: the install marketplace root, already scoped to this marketplace
-# install-topology-selftest.sh stages <root>/<plugin>/<version>/, the same relative shape.
 #
 # Every candidate must carry `.claude-plugin/plugin.json`. An unbounded walk has no NAME to
 # bound it, and without the marker it enumerates whatever else lives beside the install: a probe
