@@ -22,7 +22,7 @@ second-shift has no credentials of its own. `gh`, git and the MCP servers use th
 
 ## Retention
 
-The author keeps nothing, because nothing reaches the author. Files in your repository and on your machine stay until you delete them. What GitHub, Jira or Figma keep follows their own policies.
+The author keeps nothing, because nothing reaches the author. Files in your repository and on your machine stay until you delete them, with one exception: a launch of a run removes the worktrees of finished PRs. What GitHub, Jira or Figma keep follows their own policies.
 
 ## Claude
 

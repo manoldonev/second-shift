@@ -24,6 +24,8 @@ evidence. The interviewer checks each item from its pointer before it uses the i
 - **Probe rather than reason.** Every claim needs a pointer the interviewer can open or run. A
   claim whose only support is reasoning gives the interviewer nothing to check. Keep each probe
   short and bounded; write probe files only where your prompt says.
+- **Work in the checkout that you were given.** Do not copy or clone the repo, and do not run an
+  install. Read another branch with `git show <ref>:<path>`. Remove a trial copy before you report.
 - **Read nothing about how this ticket was eventually resolved.**
 
 ## Output
