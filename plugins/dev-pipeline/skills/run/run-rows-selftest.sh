@@ -123,7 +123,7 @@ stays 59 "Z-$$" "a run that is alive"; stays 66 "Z-$$" "a run that starts while 
 stays 62 detached "a detached HEAD"; stays 65 'locked' "a removal that git refuses"; stays 69 'status could not be read' "a status that cannot be read"; stays 72 'HEAD could not be read' "a HEAD that cannot be read"
 [ -d "$d/wt/63" ] && [ -d "$d/wt/64" ] && ! swept | grep -qE '/wt/6[34] ' && ok "[SW] a worktree with no state folder, or on another branch, is a person's: not touched and not named" || bad "[SW] $(swept | grep -E '/wt/6[34] ')"
 ! grep -qxE '5[34]' "$FAKE_GH/branch-reads" 2>/dev/null && ok "[SW] unsaved work costs no PR read" || bad "[SW] reads: $(tr '\n' ' ' < "$FAKE_GH/branch-reads")"
-[ "$(left_count)" = 13 ] && ok "[SW] the log counts the 13pipeline worktrees that are left" || bad "[SW] count: $(swept | tail -n 1)"
+[ "$(left_count)" = 13 ] && ok "[SW] the log counts the 13 pipeline worktrees that are left" || bad "[SW] count: $(swept | tail -n 1)"
 # the second launch starts inside one finished worktree with the script of another, and the ticket's own worktree exists by now
 if [ "$CASE_ON" -eq 1 ]; then
   sibling 70 MERGED; sibling 71 MERGED; mkdir "$d/wt/71/.claude"; cp -R "$SCRIPT_DIR/../.." "$d/wt/71/.claude/dev-pipeline"
