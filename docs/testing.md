@@ -33,8 +33,7 @@ change stays with CI, also when the script that it tests changed.
 
 **In CI** each pull request and each push to `main` runs the full sweep on ubuntu, in two shards. The job
 `lint-and-selftests` carries the check name that the `main` ruleset requires. The shards skip on the
-release PR when its diff is `derive-release.sh` output only; `release-base-swept` must then have seen
-main's push run green at the commit `release/next` was cut from. The full macOS sweep runs only at night,
+release PR; `release-base-swept` must then have seen main's push run green at the commit `release/next` was cut from. The full macOS sweep runs only at night,
 in `nightly-guards.yml`, and by hand with `gh workflow run nightly-guards.yml`. So a break that only macOS
 shows can be in `main` for a day. A red night comments on the open "nightly macOS sweep red" issue, or
 files one. The macOS sweep sets `SKIP_STRESS`, and the ubuntu one does not.

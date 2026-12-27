@@ -2,10 +2,8 @@
 # check-frozen-files.sh — the PR-time inverse of the old version-bump discipline.
 #
 # Under release-time derivation, feature PRs must NOT write the release-owned files:
-# CHANGELOG.md, any plugins/*/.claude-plugin/plugin.json `version` field, the
-# plugins/*/.claude-plugin/release stamps and .claude-plugin/marketplace.json
-# `metadata.version` are computed
-# by scripts/derive-release.sh on the release PR (branch release/next). A feature PR that
+# any plugins/*/.claude-plugin/plugin.json `version` field and .claude-plugin/marketplace.json
+# `metadata.version` are computed by scripts/derive-release.sh on the release PR (branch release/next). A feature PR that
 # touches them re-creates the every-PR-conflicts-with-every-PR problem this repo removed.
 #
 # ci.yml runs this on pull_request only, and skips it on the release branch
@@ -23,17 +21,12 @@ MERGE_BASE="$(git merge-base "$BASE" HEAD 2>/dev/null)" || { echo "[frozen-files
 
 fails=0
 
-if ! git diff --quiet "$MERGE_BASE"..HEAD -- CHANGELOG.md 2>/dev/null; then
-  echo "[frozen-files] ✗ CHANGELOG.md is release-owned — it is generated on the release PR by scripts/derive-release.sh. Put migration prose in a 'Changelog:' commit trailer instead (docs/releasing.md)." >&2
-  fails=$((fails + 1))
-fi
-
 plugin_gone() { # plugin_gone <path under plugins/<name>/> -> 0 if HEAD holds no file of that plugin
   local name="${1#plugins/}" left
   left="$(git ls-tree -r --name-only HEAD -- "plugins/${name%%/*}/")" && [[ -z "$left" ]]
 }
 
-# :(glob) stops the * at a slash, so the manifest or stamp of a nested test fixture is not a plugin's.
+# :(glob) stops the * at a slash, so the manifest of a nested test fixture is not a plugin's.
 for manifest in $(git diff --name-only "$MERGE_BASE"..HEAD -- ':(glob)plugins/*/.claude-plugin/plugin.json' 2>/dev/null); do
   plugin_gone "$manifest" && continue
   old_ver="$(git show "$MERGE_BASE:$manifest" 2>/dev/null | jq -r '.version // empty' 2>/dev/null || true)"
@@ -53,12 +46,6 @@ if ! git diff --quiet "$MERGE_BASE"..HEAD -- "$MARKETPLACE" 2>/dev/null; then
     fails=$((fails + 1))
   fi
 fi
-
-for stamp in $(git diff --name-only "$MERGE_BASE"..HEAD -- ':(glob)plugins/*/.claude-plugin/release' 2>/dev/null); do
-  plugin_gone "$stamp" && continue
-  echo "[frozen-files] ✗ $stamp is release-owned — scripts/derive-release.sh stamps it on the release PR. Revert the edit." >&2
-  fails=$((fails + 1))
-done
 
 if [[ "$fails" -gt 0 ]]; then
   echo "[frozen-files] $fails frozen-file modification(s). See docs/releasing.md." >&2

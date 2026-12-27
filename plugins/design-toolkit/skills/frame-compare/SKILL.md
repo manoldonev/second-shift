@@ -439,7 +439,7 @@ bash "<the script>" --crops "<the scratchpad>" [--skip <ids>] --repo <owner>/<re
 
 Never run it again after a failure, and never submit or delete a review: only the operator does that, in the GitHub UI. Give everything the script printed, as it printed it. A picture that could not be uploaded leaves its reason in the comment, and the post goes on. Then give the chat list. Add to it each finding that the script printed as not added, and after a non-zero exit every finding of the report. The counts and the Differences table stay in the chat.
 
-**The comment.** This is the PR comment, after that choice. Line 1 is exactly `compared-by: second-shift frame-compare (v<release>)`. `<release>` is the content of `<this skill's base directory>/../../.claude-plugin/release`. When that file is absent, the line is `compared-by: second-shift frame-compare`.
+**The comment.** This is the PR comment, after that choice. Line 1 is exactly `compared-by: second-shift frame-compare (v<release>)`. `<release>` is `version` in `<this skill's base directory>/../../.claude-plugin/plugin.json`.
 
 ```markdown
 compared-by: second-shift frame-compare (v<release>)

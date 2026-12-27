@@ -575,7 +575,7 @@ if grep -q '^usage().*--telemetry' "$PT/verdict-join.sh"; then
   jq -n --arg head <head sha> --arg base "$(git rev-parse "origin/<base>")" --arg wt "$(git rev-parse --show-toplevel)" \
     --arg t0 "$(cat "<scratch dir>/t0" 2>/dev/null)" --arg tr "$(cat "<scratch dir>/tr" 2>/dev/null)" --arg mode <mode> \
     --arg model "<model>" --arg ts <source> --argjson record <record> --arg be "$O/result.json" --arg bs "$(cat "$O/status" 2>/dev/null)" \
-    --arg rel "$(cat "<skill dir>/../../.claude-plugin/release" 2>/dev/null)" --args \
+    --arg rel "$(jq -r .version "<skill dir>/../../.claude-plugin/plugin.json" 2>/dev/null)" --args \
     '{head: $head, base: $base, worktree: $wt, t0: (($t0 | tonumber?) // null), tr: (($tr | tonumber?) // null), mode: $mode,
       lead_model: $model, ticket_source: $ts, record: $record, blind_envelope: $be, lead_envelope: null, rel_review_toolkit: $rel,
       prompts: $ARGS.positional, blind_status: $bs, self: ["lead_model", "ticket_source", "record", "mode"]}' \
@@ -940,9 +940,8 @@ The report has these parts, in this order and nothing else:
   sha the plain review uses as `<head sha>`, what `git rev-parse HEAD` printed for the head you review. An optional
   line 3 is exactly `reason: seat-unavailable` (a gate reviewer still dark, Step 4b) or `reason: ticket-unreadable`
   (the scope reviewer could not read the ticket, Step 4). The next line is
-  `reviewed-by: second-shift review-lead (v<release>)`. `<release>` is the content of
-  `<skill dir>/../../.claude-plugin/release`; when that file is absent, the line is
-  `reviewed-by: second-shift review-lead`. Write these as plain lines: the join passes every line above the first
+  `reviewed-by: second-shift review-lead (v<release>)`. `<release>` is `version` in
+  `<skill dir>/../../.claude-plugin/plugin.json`. Write these as plain lines: the join passes every line above the first
   `## ` through unchanged.
 - `## Summary`. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a
   needs-work. Then, when the gate ran in partial mode, the one `Not delivered by this PR (linked as <verb>): <items>`

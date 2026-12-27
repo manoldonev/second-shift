@@ -139,7 +139,7 @@ for p in ${prompts[@]+"${prompts[@]}"}; do [ -f "$p" ] && [ -r "$p" ] || all=0; 
 [[ "$H" =~ ^[0-9a-f]{64}$ ]] || H=""
 J=()
 while IFS= read -r p; do J+=("$p"); done < <(jq -rcn --argjson t "$TEL" --argjson ctx "${CTX:-$NOCTX}" --argjson be "$(envelope "$be")" --argjson le "$(envelope "$le")" \
-  --arg rd "$(sed -n '1{s/\r$//;p;}' "$HERE/../.claude-plugin/release" 2>/dev/null)" --arg h "$H" --argjson tj "$(date +%s)" \
+  --arg rd "$(jq -r .version "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)" --arg h "$H" --argjson tj "$(date +%s)" \
   --argjson lc "$(num "$lc")" --argjson pc "$(num "$pc")" --argjson lw "$(num "$lw")" --argjson pw "$(num "$pw")" \
   --argjson ln "$([ -f "$le" ] && echo true || echo false)" --argjson bn "$([ -f "$be" ] && echo true || echo false)" '
   def sha: if type == "string" and test("^[0-9a-f]{7,40}$") then . else null end;

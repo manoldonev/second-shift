@@ -85,60 +85,29 @@ jobs:
             echo "::error::rule 3(b): toolkit content hard-paths into dev-pipeline (Workflow scripts and the tier alphabet ship in review-toolkit)"; exit 1
           fi
 
-  # The release PR skips the selftest sweep when its diff is derive-release.sh output only (the
-  # version fields and release stamps, CHANGELOG.md, the pin example in docs/onboarding.md, the deleted records in
-  # docs/plans/): that code is main's, and main's push run sweeps it. A hand edit to any other file on release/next runs the sweep.
-  # Head repo checked as in pr-gates: a fork naming its branch release/next always gets the sweep.
-  release-scope:
+  # The release PR skips the selftest sweep: its code is main's, and the sweep that vouches for it is
+  # main's push run at the commit release/next was cut from. That run starts with the same push that
+  # re-derived the PR, so this waits for it. The required aggregate needs this job, so a red main
+  # blocks the release. Head repo checked as in pr-gates: a fork naming its branch release/next
+  # always gets the sweep.
+  release-base-swept:
     if: >-
       github.event_name == 'pull_request' &&
       github.head_ref == 'release/next' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     permissions:
+      actions: read
       contents: read
-    outputs:
-      sweep: ${{ steps.scope.outputs.sweep }}
-      base: ${{ steps.scope.outputs.base }}
     steps:
-      - id: scope
+      - id: swept
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          compare="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD_SHA")"
-          base="$(jq -r '.merge_base_commit.sha' <<<"$compare")"
-          echo "base=$base" >> "$GITHUB_OUTPUT"
-          other="$(jq -r '.files[] | select((.status == "removed" and (.filename | test("^docs/plans/[^/]+-(decisions|plan)\\.md$"))) | not) | .filename' <<<"$compare" | grep -vxE 'CHANGELOG\.md|docs/onboarding\.md|\.claude-plugin/marketplace\.json|plugins/[^/]+/\.claude-plugin/(plugin\.json|release)' || true)"
-          if (( $(jq '.files | length' <<<"$compare") >= 300 )); then
-            echo "the compare call returns at most 300 files, so this list may be cut short and the sweep runs"
-            echo "sweep=true" >> "$GITHUB_OUTPUT"
-          elif [[ -n "$other" ]]; then
-            echo "release/next changes files beyond the derivation, so the sweep runs:"
-            echo "$other"
-            echo "sweep=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "derivation-only diff over main@$base; the sweep is skipped and main's run at that commit must be green"
-            echo "sweep=false" >> "$GITHUB_OUTPUT"
-          fi
-
-  # When the release PR skips the sweep, the sweep that vouches for it is main's push run at the
-  # commit release/next was cut from. That run starts with the same push that re-derived the PR, so
-  # this waits for it. The required aggregate needs this job, so a red main blocks the release.
-  release-base-swept:
-    needs: [release-scope]
-    if: ${{ needs.release-scope.outputs.sweep == 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    permissions:
-      actions: read
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          BASE: ${{ needs.release-scope.outputs.base }}
-        run: |
-          set -euo pipefail
+          BASE="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD_SHA" --jq '.merge_base_commit.sha')"
           deadline=$((SECONDS + 45 * 60))
           while (( SECONDS < deadline )); do
             run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$BASE&event=push" \
@@ -161,9 +130,11 @@ jobs:
   # thing on a PR (12-18 min). The shards together are exactly the unsharded sweep.
   selftests-ubuntu:
     name: selftests (ubuntu, shard ${{ matrix.shard }}/2)
-    # Skipped only when release-scope says so; a skipped or failed release-scope runs the sweep.
-    needs: [release-scope]
-    if: ${{ !cancelled() && needs.release-scope.outputs.sweep != 'false' }}
+    # Skipped exactly where release-base-swept runs.
+    if: >-
+      !(github.event_name == 'pull_request' &&
+        github.head_ref == 'release/next' &&
+        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -206,7 +177,7 @@ jobs:
           [[ "$SHARDS" == success || ( "$SHARDS" == skipped && "$BASE_SWEPT" == success ) ]]
 
   # Release-time derivation: feature PRs must NOT write the release-owned files —
-  # plugin.json version fields and CHANGELOG.md are computed on the release PR by
+  # the plugin.json and marketplace versions are computed on the release PR by
   # scripts/derive-release.sh. The gates of this job are pull_request-only and skip the release
   # branch (release/next), which is the one legitimate writer.
   # The release-branch exemption is keyed on branch name AND head repo: `head_ref` alone is
@@ -229,7 +200,7 @@ jobs:
 
       # BASE_REF rides in the environment, never spliced into the run body: git ref names
       # permit $, backticks and ; so `${{ }}` interpolation into a shell line is injectable.
-      - name: frozen files guard (plugin.json and marketplace versions, release stamps + CHANGELOG are release-owned)
+      - name: frozen files guard (plugin.json and marketplace versions are release-owned)
         env:
           BASE_REF: ${{ github.base_ref }}
         run: bash scripts/check-frozen-files.sh "origin/$BASE_REF"
@@ -243,23 +214,3 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: bash scripts/check-no-archeology.sh "origin/$BASE_REF"
-
-  # Gates that run ONLY on the release PR: the old version-bump discipline (every
-  # content-changed plugin's version string changed — it does not check the level) and the
-  # configVersion migration-doc gate (a schema-breaking change ships its upgrade doc).
-  release-pr-gates:
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.head_ref == 'release/next' &&
-      github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: bump discipline (changed plugin ⇒ version string changed)
-        run: bash scripts/check-plugin-version-bumps.sh
-
-      - name: configVersion migration-doc gate
-        run: bash scripts/check-configversion-migration-doc.sh

@@ -26,7 +26,7 @@ A teammate already did steps 2 and 3. If the repo's CONTRIBUTING file has a "sec
 - Run `claude plugin list` once more. A plugin in the lockfile can still be missing, for example when the repo is pinned to an older release. Install it with its own command, unless a settings file turns it off.
 - Restart Claude Code, run `/second-shift:doctor` until it shows no FAIL, and pick up at [step 5](#5-pick-a-first-ticket). The tracker, commands and branch prefix come from the repo; `gh`, the tracker connection and Figma (step 1) are yours to set up. To branch under your own prefix instead of the team's, put `{ "tracker": { "branchPrefix": "you/" } }` in `.claude/second-shift.config.local.json`, which stays out of git.
 
-To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignores it), never the shared settings. Keep `review-toolkit` and `intake-toolkit` on wherever `dev-pipeline` is on, because it needs both. This README follows the newest release; the [CHANGELOG](CHANGELOG.md) lists what changed since your repo's `ref`.
+To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignores it), never the shared settings. Keep `review-toolkit` and `intake-toolkit` on wherever `dev-pipeline` is on, because it needs both. This README follows the newest release; the [GitHub releases](https://github.com/manoldonev/second-shift/releases) list what changed since your repo's `ref`.
 
 ### 1. Check the prerequisites
 
@@ -179,7 +179,7 @@ Any other stop explains itself on the line just above `terminal:`, and a claimed
 
 ## Docs
 
-[`onboarding.md`](docs/onboarding.md) · [`team-rollout.md`](docs/team-rollout.md) · [`config-schema.md`](docs/config-schema.md) · [`extension-points.md`](docs/extension-points.md) · [`migrations/`](docs/migrations/README.md) · [`CHANGELOG.md`](CHANGELOG.md)
+[`onboarding.md`](docs/onboarding.md) · [`team-rollout.md`](docs/team-rollout.md) · [`config-schema.md`](docs/config-schema.md) · [`extension-points.md`](docs/extension-points.md) · [`migrations/`](docs/migrations/README.md) · [releases](https://github.com/manoldonev/second-shift/releases)
 
 ## License
 

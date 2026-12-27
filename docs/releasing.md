@@ -4,23 +4,22 @@ A consumer that follows `stable` with auto-update, the onboard default, takes ev
 within minutes; a pinned consumer upgrades by a deliberate PR. So every release must be safe to
 take unattended, and make that PR easy to open and easy to trust.
 
-**Versions and the CHANGELOG are derived at release time, not written in feature PRs.**
-A feature PR never touches `plugins/*/.claude-plugin/plugin.json` `version`,
-`plugins/*/.claude-plugin/release`, `.claude-plugin/marketplace.json` `metadata.version` or
-`CHANGELOG.md` — CI rejects it (`scripts/check-frozen-files.sh`). All are computed by
-[`scripts/derive-release.sh`](../scripts/derive-release.sh) from conventional commit types
-and changed paths, and land on an accumulating **release PR**. `release` holds the release version that last bumped its
-plugin; `/dev-pipeline:run` puts it on the PR body's `built-by:` line and the verdict's `reviewed-by:` line, `/dev-pipeline:review` on its verdict's `reviewed-by:` line, a standalone review-lead on its report's `reviewed-by:` line, shakedown on its PR comment's `verified-by:` line, and frame-compare on the `compared-by:` line of the crop comment it posts after the operator's yes.
+**The version and the release notes are derived at release time, not written in feature PRs.**
+A feature PR never touches `plugins/*/.claude-plugin/plugin.json` `version` or
+`.claude-plugin/marketplace.json` `metadata.version` — CI rejects it (`scripts/check-frozen-files.sh`). Both hold the
+one version of the release, computed by [`scripts/derive-release.sh`](../scripts/derive-release.sh) from conventional
+commit types and changed paths, and land on an accumulating **release PR**.
+`/dev-pipeline:run` puts it on the PR body's `built-by:` line and the verdict's `reviewed-by:` line, `/dev-pipeline:review` on its verdict's `reviewed-by:` line, a standalone review-lead on its report's `reviewed-by:` line, shakedown on its PR comment's `verified-by:` line, and frame-compare on the `compared-by:` line of the crop comment it posts after the operator's yes.
 
 ## The flow
 
 1. **Feature PRs merge to `main` as squashes**, each carrying a `Changelog:` trailer in a
    commit body (or the explicit `Changelog: none` opt-out). CI enforces the trailer on any
    PR touching `plugins/**` (`scripts/check-changelog-trailer.sh`). The trailer is where
-   migration prose lives — it becomes the CHANGELOG bullet body, and a block with a real
+   migration prose lives — it becomes the body of the commit's entry in the GitHub release, and a block with a real
    `Migration:` becomes the Release "What breaks" entry. `Migration: none` (the text from the
    label to the end of its block is `none`, any case, one trailing period allowed) is a no-op:
-   the bullet keeps it, What breaks drops it. `none` followed by more prose is a real migration:
+   the entry keeps it, What breaks drops it. `none` followed by more prose is a real migration:
 
    ```
    fix(dev-pipeline): a mis-shaped setup lane must be loud, not a false green
@@ -30,35 +29,27 @@ plugin; `/dev-pipeline:run` puts it on the PR body's `built-by:` line and the ve
      config-lint. Rewrite ["npm ci"] as [{"name":"install","commands":["npm ci"]}].
    ```
 
-   A `BREAKING CHANGE:` footer doubles as the major-bump signal and the migration prose. A
-   breaking PR title scopes every plugin it breaks (`feat(dev-pipeline,review-toolkit)!:`):
-   the major goes to the touched plugins the scope names.
+   A `BREAKING CHANGE:` footer doubles as the major-bump signal and the migration prose.
    Trailers are extracted **grep-anywhere**, not via `git interpret-trailers`: this repo's
    squash prefill is `COMMIT_MESSAGES` (bodies are concatenated), and git only recognizes
    trailers in the final paragraph — so a mid-body trailer must still count.
 
 2. **Every push to `main` re-derives the release PR** (`.github/workflows/release-pr.yml`).
    It computes which plugins changed (from paths under `plugins/<name>/`, never the commit
-   scope), each plugin's bump level (max across that plugin's commits), the marketplace version (max level across all
-   changed plugins applied to the previous release version), the CHANGELOG section, and the
-   pinned-ref doc example. The release PR also deletes the finished decision records and plans in
+   scope), the version (the highest level of the commits that touch a plugin, applied to the
+   previous release version), and the pinned-ref doc example. Every plugin takes the version, also one
+   that did not change. The release PR also deletes the finished decision records and plans in
    `docs/plans/`; [`docs/plans/README.md`](plans/README.md) says how to find one again.
-   `release:` commits are excluded from the derivation. A commit's level for a plugin it touches:
-
-   - `feat` → minor, else patch.
-   - A breaking commit (`BREAKING CHANGE:` footer or `type!:`) → major for each touched plugin
-     its subject scope names. The scope is comma-split, and each name must equal a `plugins/`
-     directory, so `intake` names nothing. Its `**BREAKING:**` line renders only under those
-     plugins; the other touched plugins take the type's level.
-   - A breaking commit whose scope names no touched plugin (no scope, a verbless footer-only
-     title, a scope like `ci`) → major for every plugin it touches.
+   `release:` commits are excluded from the derivation. A commit's level: a
+   breaking commit (`BREAKING CHANGE:` footer or `type!:`) → major, `feat` → minor, else patch.
 
    A plugin of the last release that has no manifest now is removed. Its commits count for the
-   marketplace version and render under a "`<name>` removed" heading, and it gets no version. A
-   plugin that was added and removed since the last release counts as no change.
+   version and render under a "`<name>` removed" heading. A plugin that was added and removed
+   since the last release counts as no change.
 
 3. **Human judgment lands on the release PR** — see the checklist it renders into its own
-   body (migration prose, plugin renames). **Land
+   body. Wrong migration prose is corrected in the GitHub release after publishing, because the notes
+   come from the commits. Edits to files, such as a plugin rename, go on the branch. **Land
    those edits late** — after the last feature merge. The `release/next` branch is
    bot-owned: every re-derive regenerates it wholesale and force-pushes. Superseded human
    commits get a loud comment naming the previous head, which stays reachable from the PR
@@ -67,7 +58,9 @@ plugin; `/dev-pipeline:run` puts it on the PR body's `built-by:` line and the ve
 4. **Merging the release PR tags and publishes** (`.github/workflows/release-publish.yml`):
    it creates `vX.Y.Z` on the merge commit and the GitHub Release together, with the body
    assembled from `BREAKING CHANGE:`/`Changelog:` trailers ("Nothing breaks." rendered
-   explicitly when there are none) plus the consumer upgrade recipe.
+   explicitly when there are none), the consumer upgrade recipe, and one entry for each commit under
+   each plugin that it touched. To print it before the merge, run
+   `bash scripts/derive-release.sh release-notes` on `main`.
    `/second-shift:onboard` resolves `releases/latest` — cutting the Release IS the publish
    step. The same job then force-moves the `stable` tag to the release commit: repos
    that follow `stable` pick up releases and never unreleased `main`.
@@ -86,23 +79,22 @@ gh workflow run release-pr.yml          # only if none is open, or to re-derive 
 # 2. Resolve the checklist in the PR body, merge it (merging tags + publishes), then verify:
 bash plugins/second-shift/skills/onboard/tools/pin-resolve.sh manoldonev/second-shift \
   dev-pipeline review-toolkit intake-toolkit design-toolkit audit-toolkit second-shift
-# expect: refSource "release", ref = the new tag, per-plugin versions matching the tag
+# expect: refSource "release", ref = the new tag, every plugin at the version of the tag
 
 # 3. Refresh this machine's plugin state:
 #    /second-shift:local-dev-refresh
 ```
 
-**Never hand-edit versions (plugin or marketplace) or `CHANGELOG.md`.** On a feature branch CI rejects it
+**Never hand-edit versions (plugin or marketplace).** On a feature branch CI rejects it
 (`check-frozen-files.sh`); on the release branch the next re-derive erases it.
 
 ## Gates
 
 | Gate | Where | What it enforces |
 | --- | --- | --- |
-| `check-frozen-files.sh` | every PR except `release/next` | no `plugin.json` version, `release` stamp, marketplace `metadata.version` or `CHANGELOG.md` edits; the deletion of a whole plugin passes |
+| `check-frozen-files.sh` | every PR except `release/next` | no `plugin.json` version or marketplace `metadata.version` edits; the deletion of a whole plugin passes |
 | `check-changelog-trailer.sh` | every PR except `release/next` | a `plugins/**` PR carries `Changelog:` or `Changelog: none` |
-| `check-plugin-version-bumps.sh` | the release PR only | every content-changed plugin's version string changed since the last tag (the version string is the update **cache key** — an unbumped plugin updates NOBODY); it does not check the bump level |
-| configVersion migration-doc gate | the release PR only | a `configVersion` change ships `docs/migrations/vN-to-vN+1.md` (the contract in [`migrations/README.md`](migrations/README.md)) |
+| `release-base-swept` | the release PR only | main's push run is green at the commit the branch was cut from; the release PR runs no selftest sweep of its own |
 
 ## Things the derivation does NOT decide
 
@@ -126,7 +118,7 @@ uninstall + reinstall (which re-reads content, not the version key) — see
 
 The release workflows author the release PR with a **GitHub App token**, not the default
 `GITHUB_TOKEN` — events caused by `GITHUB_TOKEN` do not trigger workflows, so a
-default-token PR would get no CI and the release-PR gates would never run. Configure two
+default-token PR would get no CI and the required check would never report. Configure two
 repo secrets for an App with `contents: write` + `pull_requests: write`:
 
 - `RELEASE_APP_ID`

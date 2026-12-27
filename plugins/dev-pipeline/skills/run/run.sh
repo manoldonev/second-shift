@@ -169,9 +169,8 @@ MAIN_ROOT="$(cd "$_common/.." 2>/dev/null && pwd)" || terminal env-main-root "ca
 REPO_SLUG="$(basename "$MAIN_ROOT")"
 SKILL_DIR="$(cd "$(dirname "$0")" && pwd)"
 TOOLS="$(cd "$SKILL_DIR/../../tools" && pwd)"
-# derive-release.sh stamps the release into each plugin it bumps; a plugin installed before the first stamped release has none
-RELEASE="$(grep -xE 'v?[0-9]+\.[0-9]+\.[0-9]+' "${RUN_RELEASE_FILE:-$SKILL_DIR/../../.claude-plugin/release}" 2>/dev/null | head -n 1)"
-RUN_NAME="second-shift run $RUN_ID${RELEASE:+ (v${RELEASE#v})}"
+RELEASE="$(jq -r '.version // empty' "$SKILL_DIR/../../.claude-plugin/plugin.json" 2>/dev/null)"
+RUN_NAME="second-shift run $RUN_ID${RELEASE:+ (v$RELEASE)}"
 BUILT_BY="built-by: $RUN_NAME"
 REVIEWED_BY="reviewed-by: $RUN_NAME"
 
