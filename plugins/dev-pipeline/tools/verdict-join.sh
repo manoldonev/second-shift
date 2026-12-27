@@ -67,7 +67,7 @@
 # record, blind_envelope and lead_envelope (the paths of the `claude -p` JSON results), rel_review_toolkit, prompts
 # (the caller's prompt files), blind_status and self (the keys the session reports itself). A key it lacks is null.
 # The line holds no text: a value that is not the enum, number, sha or release its key takes is null. Its keys:
-#   v 6 · tool (--format) · rel (this plugin's release file, and rel_review_toolkit) · h (sha256 over the prompt files)
+#   v 6 · tool (--format) · rel (this plugin's plugin.json version, and rel_review_toolkit) · h (sha256 over the prompt files)
 #   · head, base, t0, tr · tj (the join's epoch) · mode · ctx (ticket_source, record, and files, added, deleted from
 #   `git diff --numstat base...head` in the worktree) · m (the lead and blind model ids) · vd (both sessions' own
 #   verdicts, before the join adds anything) · lead and blind usage: usd, in, out, cr, cw and turns from the envelope, or usd from --*-cost when no
