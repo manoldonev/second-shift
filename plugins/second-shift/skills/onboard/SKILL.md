@@ -242,10 +242,10 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      reviewer on a record with design frames. These deltas shape only the ad hoc review.
      Recommended default: none. Emit the reviewer deltas ONLY when the answer is non-empty.
   5. **github tracker only — the first-run wall, absorbed here:**
-     "Create the lane's eight labels now?" On yes, print AND run:
+     "Create the lane's seven labels now?" On yes, print AND run:
      `gh label create ready-for-dev`, `in-progress`, `epic`, `needs-spec-work`,
-     `needs-plan-review`, `needs-intake-review`, `opus`, `sonnet` (skip ones that already
-     exist). The first six are the defaults of `tracker.labels.queue`,
+     `needs-intake-review`, `opus`, `sonnet` (skip ones that already
+     exist). The first five are the defaults of `tracker.labels.queue`,
      `tracker.labels.claimed` and `tracker.labels.blockers`; a repo that sets those keys
      creates its own names instead. `opus` and `sonnet` are the sizing labels intake applies
      and the scheduler reads for the build model: launched with neither and no

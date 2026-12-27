@@ -314,7 +314,7 @@ cmd_review() {
     tickets="$(jq -r '.body // ""' <<<"$out" 2>/dev/null | tr -d '\r' | awk '
       $0 == "<!-- pipeline-cost-block -->" { off = 1 }
       !off { print }
-      $0 == "<!-- /pipeline-cost-block -->" || /^Cache-hit rate: / { off = 0 }' | grep -oiE '(^|[^a-z])closes[[:space:]]+\[[a-z][a-z0-9_]*-[0-9]+\]' | sed 's/.*\[//; s/\]$//' | sort -u)"
+      $0 == "<!-- /pipeline-cost-block -->" { off = 0 }' | grep -oiE '(^|[^a-z])closes[[:space:]]+\[[a-z][a-z0-9_]*-[0-9]+\]' | sed 's/.*\[//; s/\]$//' | sort -u)"
   fi
   n="$(grep -c . <<<"$tickets")"
   [ "$n" -gt 0 ] || die "PR #$pr closes no ticket ($([ "$TRACKER" = github ] && echo 'closingIssuesReferences is empty' || echo 'no Closes [<KEY>] in its body')); nothing opened"

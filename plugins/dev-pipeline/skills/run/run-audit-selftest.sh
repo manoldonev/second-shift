@@ -214,34 +214,22 @@ EOF
 chmod +x "$T/bin/gh-noterm"; RUN_GH="$T/bin/gh-noterm" run_case "$d"; expect approved "[E15] run against a block with no terminator"
 grep -q 'had no terminator; text below it was not preserved' "$FAKE_GH/pr-body.md" && ! grep -q 'old block line' "$FAKE_GH/pr-body.md" && ok "[E15] the body says what was not preserved" || bad "[E15] body: $(tr '\n' '|' < "$FAKE_GH/pr-body.md" | cut -c1-200)"
 
-# a test file runs once per round: the configured test command prints the result lines, as tools/run-selftests.sh does, and a
-# record check of a file that has one is not repeated. Each suite of the fixture logs its run and its setting
+# the configured test command prints a result line per test file, as tools/run-selftests.sh does. Each suite of the fixture
+# logs its run and its setting
 SO_FILES="t/a-selftest.sh t/c-selftest.sh"
 # shellcheck disable=SC2016
 SO_BODY='echo "$0 strict=${STRICT:-none}" >> "$FAKE_GH/ran"'
 so_config() { # so_config <test command, JSON-escaped>
   printf '{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"test":"%s"}}}' "$1"
 }
-so_log() { cat "$(SD)/checks-1.1.log" 2>/dev/null; }
 
-# (cs6) the last line for a counts; c has none, and a's second check has its own setting
+# (cs6) a result line decides no other check: every check of the record runs, and its own exit code counts
 FIXTURE_FILES="$SO_FILES" FIXTURE_BODY="$SO_BODY" \
-  FIXTURE_CONFIG="$(so_config "printf 'file\\\\tfailed\\\\tt/a-selftest.sh\\\\nfile\\\\tpassed\\\\tt/a-selftest.sh\\\\n'")" \
+  FIXTURE_CONFIG="$(so_config "printf 'file\\\\tpassed\\\\tt/a-selftest.sh\\\\nfile\\\\tfailed\\\\tt/c-selftest.sh\\\\n'")" \
   fixture cs6 $'- bash t/a-selftest.sh\n- env STRICT=1 bash t/a-selftest.sh\n- bash t/c-selftest.sh'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-[ "$RC" -eq 0 ] && [ "$(cat "$FAKE_GH/ran" 2>/dev/null)" = $'t/a-selftest.sh strict=1\nt/c-selftest.sh strict=none' ] \
-  && ok "(cs6) a check of a file with a result line does not run; one with its own setting or no line runs" || bad "(cs6) rc=$RC ran: $(tr '\n' '|' < "$FAKE_GH/ran") $(tail -n 3 <<<"$OUT")"
-grep -qx 'not repeated: a configured check already ran t/a-selftest.sh in this round, and it passed' <<<"$(so_log)" \
-  && grep -qx 'ok: bash t/a-selftest.sh' <<<"$(so_log)" \
-  && ok "(cs6) the check log gives the copied result and says why" || bad "(cs6) log: $(so_log | tr '\n' '|')"
-
-# (cs7) a failed line reds the check although the test command exits 0 and the suite would pass now
-FIXTURE_FILES="$SO_FILES" FIXTURE_BODY="$SO_BODY" \
-  FIXTURE_CONFIG="$(so_config "printf 'file\\\\tfailed\\\\tt/a-selftest.sh\\\\n'")" fixture cs7 '- bash t/a-selftest.sh'
-printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
-expect checks-red-spent "(cs7) a failed line of a check that is not repeated"
-[ ! -f "$FAKE_GH/ran" ] && grep -qx 'RED: bash t/a-selftest.sh' <<<"$(so_log)" \
-  && ok "(cs7) the failed result is copied and the suite does not run again" || bad "(cs7) log: $(so_log | tr '\n' '|')"
+[ "$RC" -eq 0 ] && [ "$(cat "$FAKE_GH/ran" 2>/dev/null)" = $'t/a-selftest.sh strict=none\nt/a-selftest.sh strict=1\nt/c-selftest.sh strict=none' ] \
+  && ok "(cs6) each check of the record runs, whatever result line its file has" || bad "(cs6) rc=$RC ran: $(tr '\n' '|' < "$FAKE_GH/ran") $(tail -n 3 <<<"$OUT")"
 
 # (cs8) what an unattended build is told about one test file. The test command is red, so a second build starts
 FIXTURE_CONFIG="$(so_config "printf 'file\\\\tpassed\\\\tt/a-selftest.sh\\\\nfile\\\\tfailed\\\\tt/b-selftest.sh\\\\n'; false")" fixture cs8

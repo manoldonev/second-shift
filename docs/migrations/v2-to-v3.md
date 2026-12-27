@@ -266,8 +266,8 @@ and `/second-shift:doctor` reports it as a FAIL. Delete the key:
 
 **Before you update,** point the app at a directory outside the worktree for any data that must
 survive a run. `/dev-pipeline:run` ignores an old key and says nothing about it, so the folders it
-names are deleted with the worktree. Untracked files that git does not ignore are still archived
-in the run's state directory first.
+names are deleted with the worktree. Untracked files that git does not ignore are not deleted: they
+stop the run as unsaved work, and the worktree stays.
 
 ## Part 2 — outside the config
 

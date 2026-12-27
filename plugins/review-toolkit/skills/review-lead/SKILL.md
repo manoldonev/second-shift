@@ -768,17 +768,7 @@ deletes it, in the GitHub UI.
 
 ### Cross-agent severity vocabulary
 
-Two severity vocabularies coexist across the review/planning agents. When a finding originates from (or is compared against) a planning agent, normalize to the baseline vocabulary before triage:
-
-| Planning agents (`plan-reviewer`, `spec-reviewer`) | Baseline reviewers (this synthesis) | Schema transport  |
-| -------------------------------------------------- | ----------------------------------- | ----------------- |
-| Blocker                                            | Critical                            | `blocker`         |
-| Warning                                            | Warning                             | `major` / `minor` |
-| Note                                               | Pre-existing (informational)        | `nit`             |
-
-The right-hand columns are the existing `reviewer-baseline` prose → `REVIEW_RESULT` block mapping (see [`reviewer-baseline`](../reviewer-baseline/SKILL.md), "Severity vocabulary mapping"); this table only adds the planning-agent column so the three are reconciled, not a third vocabulary. (`db-reviewer`'s own "Suggestion" tier is informational — treat as Note/Pre-existing.)
-
-These are the reviewers' input severities, not the report's. The report has two tags, set by the lane's tag rule:
+The severities in the reviewers' results are input severities, not the report's. The report has two tags, set by the lane's tag rule:
 a completeness or correctness problem is a `[blocker]`; a maintainability, test-coverage, over-engineering or
 repo-convention problem is a `[note]`. A finding is listed only when it is relevant: a distinguished engineer who
 knew of it would definitely address it before merge. Every listed finding makes the verdict `needs-work`, a

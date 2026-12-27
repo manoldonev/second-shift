@@ -443,8 +443,8 @@ const dispatchReviewer = async (requested) => {
   // The two causes get DIFFERENT error strings because they point triage at different layers: a
   // turn-cap death reported as a parse miss sends the investigation to the parser, when the agent
   // wrote nothing and the fix is an emit deadline in its doc.
-  // The returned SHAPE is identical in both cases: review-lead synthesis and 8-code-review.md
-  // detect darkness via { result: null } + { retried: true, failed: true }, never via this string.
+  // The returned SHAPE is identical in both cases: review-lead synthesis
+  // detects darkness via { result: null } + { retried: true, failed: true }, never via this string.
   const producedNothing = !String(lastText ?? '').trim()
   return {
     agentType: requested,

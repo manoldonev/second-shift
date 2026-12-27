@@ -204,7 +204,7 @@ fake_prettier() { # fake_prettier <body>: the local install, whose body edits "$
   chmod +x "$d/main/node_modules/.bin/prettier"
 }
 committed_record() { git -C "$d/origin.git" show second-shift/42:docs/plans/main-42-decisions.md 2>/dev/null; }
-committed_is_receipt() { cmp -s <(committed_record) "$d/main/.claude/pipeline-state/42-ledger.md"; }
+committed_is_receipt() { cmp -s <(committed_record) "$(SD)/receipt.md"; }
 fixture fr1
 # shellcheck disable=SC2016  # the fake's own script, expanded when it runs
 fake_prettier 'sed -i.bak -E "s/^\| (D-1|ID) \|/| \1       |/; s/^\| --- \|/| --------- |/" "$2"; rm -f "$2.bak"'
@@ -213,7 +213,8 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect
 grep -qF '| D-1       | a | b |' <<<"$(committed_record)" && grep -qF '| ID       | Decision |' <<<"$(committed_record)" && ok "(fr1) the first commit carries the formatted table" || bad "(fr1) committed: $(committed_record | grep -m 1 'D-1')"
 [ "$(tr '\n' ' ' < "$d/fmt-args" 2>/dev/null)" = '--write docs/plans/main-42-decisions.md ' ] && [[ "$(cat "$d/fmt-cwd" 2>/dev/null)" == */fr1/wt/42 ]] \
   && ok "(fr1) prettier writes the record from the worktree, where the consumer's config and ignore file resolve" || bad "(fr1) args: $(cat "$d/fmt-args" 2>/dev/null) cwd: $(cat "$d/fmt-cwd" 2>/dev/null)"
-[ "$(cksum < "$d/main/.claude/pipeline-state/42-ledger.md")" = "$receipt_sum" ] && ok "(fr1) the receipt on disk is not touched" || bad "(fr1) the receipt changed"
+[ ! -e "$d/main/.claude/pipeline-state/42-ledger.md" ] && [ "$(cksum < "$(SD)/receipt.md")" = "$receipt_sum" ] && [ "$(grep -c "record: the receipt moved from .*/42-ledger\.md to .*/run-42/.*/receipt\.md" <<<"$OUT")" = 1 ] \
+  && ok "(fr1) the receipt moves to the run folder unformatted, and one log line names both places" || bad "(fr1) $(grep 'record:' <<<"$OUT" | tr '\n' '|')"
 fr_restored() { # fr_restored <case> <prettier body> <the log line's reason> <what it proves>
   fixture "$1"; fake_prettier "$2"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "($1) $4: the run goes on"
   committed_is_receipt && grep -qF "record: $3" <<<"$OUT" && ok "($1) $4: the first commit is the receipt's bytes and the log says why" || bad "($1) $(grep 'record:' <<<"$OUT" | tr '\n' '|') committed: $(committed_record | head -n 5 | tr '\n' '|')"
@@ -226,6 +227,31 @@ fr_restored() { # fr_restored <case> <prettier body> <the log line's reason> <wh
 }
 fixture fr7; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(fr7) no local prettier"
 committed_is_receipt && ! grep -q 'record: .*prettier\|record: formatted' <<<"$OUT" && ok "(fr7) no prettier resolves: the receipt's bytes, and nothing said" || bad "(fr7) $(grep 'record:' <<<"$OUT" | tr '\n' '|')"
+
+# (mv) the receipt moves only after the record commit is on origin, and a move that fails does not stop the run
+receipt_kept() { [ -f "$d/main/.claude/pipeline-state/42-ledger.md" ] && [ ! -e "$(SD)/receipt.md" ] && ! grep -q 'the receipt moved' <<<"$OUT"; }
+fixture mv-push; printf '#!/bin/sh\nexit 1\n' > "$d/origin.git/hooks/pre-receive"; chmod +x "$d/origin.git/hooks/pre-receive"
+run_case "$d"; expect env-push "(mv-push) origin refuses the record commit"
+receipt_kept && ok "(mv-push) the receipt stays at its place" || bad "(mv-push) $(grep 'record:' <<<"$OUT" | tr '\n' '|')"
+fixture mv-fail; mkdir -p "$T/mvdead"; printf '#!/usr/bin/env bash\ncase "$*" in *receipt.md) echo "mv: Permission denied" >&2; exit 1 ;; esac; exec %s "$@"\n' "$(command -v mv)" > "$T/mvdead/mv"; chmod +x "$T/mvdead/mv"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; PATH="$T/mvdead:$PATH" run_case "$d"; expect approved "(mv-fail) a receipt that cannot be moved"
+receipt_kept && grep -q 'record: the receipt could not be moved from .*/42-ledger\.md .*(mv: Permission denied); the run goes on' <<<"$OUT" \
+  && ok "(mv-fail) the log gives the reason" || bad "(mv-fail) $(grep 'record:' <<<"$OUT" | tr '\n' '|')"
+fixture mv-committed; commit_record; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(mv-committed) a branch that already has its record"
+receipt_kept && ok "(mv-committed) the receipt is neither read nor moved" || bad "(mv-committed) $(grep 'record:' <<<"$OUT" | tr '\n' '|')"
+
+# (sr-kept) an earlier run's record and plan are on the base: the new receipt replaces the record, and the old plan goes
+fixture sr-kept; mkdir -p "$d/main/docs/plans"; SR_REC=docs/plans/main-42-decisions.md; SR_PLAN=docs/plans/main-42-plan.md
+sed 's/^| D-1 | a | b |/| D-1 | a | from the earlier run |/' "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/main/$SR_REC"
+printf -- '# Plan\n\n- [x] 1.1 the earlier work (src/a.spec.ts) [AC-1]\n' > "$d/main/$SR_PLAN"
+git -C "$d/main" add docs/plans; git -C "$d/main" commit -qm "feat: the earlier run"; git -C "$d/main" push -q origin main 2>/dev/null
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(sr-kept) an earlier record is on the base"
+sr_first="$(git -C "$d/origin.git" log --format=%H --reverse main..second-shift/42 | head -n 1)"
+sr_files="$(git -C "$d/origin.git" show --no-renames --format= --name-status "$sr_first" | tr '\t\n' ' |')"
+grep -q "record baseline: $sr_first" <<<"$OUT" && [ "$sr_files" = "M $SR_REC|D $SR_PLAN|" ] \
+  && ok "(sr-kept) the record commit rewrites the record, removes the earlier plan and is the baseline" || bad "(sr-kept) $sr_files $(grep 'record baseline' <<<"$OUT")"
+grep -qF '| D-1 | a | b |' "$FAKE_GH/prompt-1.txt" && ! grep -qF 'from the earlier run' "$FAKE_GH/prompt-1.txt" \
+  && ok "(sr-kept) the build gets the new receipt" || bad "(sr-kept) the build's row: $(grep -F '| D-1 |' "$FAKE_GH/prompt-1.txt" | tr '\n' '|')"
 
 # (ig) a config that still sets the ignored test keys: one log line, no runner call, and a build with no task plan and no
 # test for its criterion reaches a review that is asked for the test
@@ -274,7 +300,7 @@ grep -q 'record lint red — the findings are the log; another BUILD attempt of 
   && grep -q 'record lint: the record at [0-9a-f]* lints clean' <<<"$OUT" \
   && ok "(hl2) the next build is handed the lint's violation, and its head lints clean" || bad "(hl2) $(grep -E 'record lint' <<<"$OUT" | tr '\n' '|') prompt-2: $(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt" | tr '\n' '|' | cut -c1-400)"
 SINCE='## Changes to the record since its first commit'; P="$(cat "$FAKE_GH/prompt-2.txt" 2>/dev/null)"; S="$(sed -n "/^$SINCE\$/,\$p" <<<"$P")"
-ROW="$(grep '^| D-' "$d/main/.claude/pipeline-state/42-ledger.md")"; NEW='| c. Operator: "make it c" |'; NEW="${ROW/| b |/$NEW}"
+ROW="$(grep '^| D-' "$(SD)/receipt.md")"; NEW='| c. Operator: "make it c" |'; NEW="${ROW/| b |/$NEW}"
 [ "$ROW" != "$NEW" ] && grep -qxF -- "$ROW" <<<"${P%%"$SINCE"*}" && grep -qxF -- "-$ROW" <<<"$S" && grep -qxF -- "+$NEW" <<<"$S" \
   && [ -s "$FAKE_GH/prompt-1.txt" ] && ! grep -qxF "$SINCE" "$FAKE_GH/prompt-1.txt" \
   && ok "(hl2) the next build gets the first commit's record, then the old and the new text of the changed row; the first build has no such section" || bad "(hl2) record changes: $(head -n 12 <<<"$S" | tr '\n' '|' | cut -c1-600)"

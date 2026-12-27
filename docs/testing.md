@@ -27,8 +27,8 @@ that takes about ten seconds or more goes on that list. The lane runs this form,
 change stays with CI, also when the script that it tests changed.
 
 **One result line per suite.** After all logs the runner prints
-`file<TAB><passed|failed><TAB><path from the repo root>` for each suite with a verdict. `run.sh` reads the
-lines and does not run such a suite again from the record's `## Checks`;
+`file<TAB><passed|failed><TAB><path from the repo root>` for each suite with a verdict. `run.sh` leaves the
+`passed` lines out of the excerpt of a red check;
 [`config-schema.md`](config-schema.md#result-lines-of-a-test-command) has the rule.
 
 **In CI** each pull request and each push to `main` runs the full sweep on ubuntu, in two shards. The job

@@ -39,7 +39,8 @@ and regardless of labels** (`gh issue list --state all --search '"Part of #<issu
 label-filtered search misses exactly the blocked successors that prove the ticket was split.
 
 When there are any, the split is already decided: do not re-decompose, and create nothing. A slice
-**has a receipt** when `.claude/pipeline-state/<slice>-ledger.md` exists, or the slice is closed,
+**has a receipt** when `.claude/pipeline-state/<slice>-ledger.md` exists, or
+`.claude/pipeline-state/run-<slice>/` does (a run moves the receipt there), or the slice is closed,
 or it carries the queue or claimed label (a slice is queued only after its receipt lints clean).
 Run Explore, Interview and Receipt for each slice **without** one, as the "On a split" fork in
 `SKILL.md` describes, and **leave every slice that has one alone** — no re-interview, no
