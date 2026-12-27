@@ -17,6 +17,8 @@ wait_for() { local n; for ((n = 0; n < 150; n++)); do if "$@"; then return 0; fi
 for v in $(compgen -e GIT_) $(compgen -e CLAUDE_) $(compgen -e SCRATCH_CLEANUP_); do unset "$v"; done
 ROOT="$(mktemp -d)" && ROOT="$(cd -P "$ROOT" && pwd -P)" || exit 1
 trap 'chmod -R u+w "$ROOT" 2>/dev/null; rm -rf "$ROOT"' EXIT
+# shellcheck source=selftest-guard.sh
+source "$HERE/selftest-guard.sh"; guard_install "$ROOT"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 
 # Each part of the suite gets a root of its own, because the parts run at the same time.

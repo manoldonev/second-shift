@@ -35,6 +35,8 @@ says()  { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1" 0; else check "$1
 quiet() { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1 (found '$2')" 1; else check "$1" 0; fi; }
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+# shellcheck source=../../../hooks/selftest-guard.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../hooks" && pwd)/selftest-guard.sh"; guard_install "$TMP"
 echo '{}' > "$TMP/empty-user-settings.json"
 # Hermetic: doctor's gh read (what is the newest release?) goes to a fake. The default fake is
 # offline; the scenarios that need an answer swap in one that has it.
