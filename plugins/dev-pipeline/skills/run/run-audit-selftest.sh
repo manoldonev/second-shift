@@ -233,13 +233,15 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
 [ "$RC" -eq 0 ] && [ "$(cat "$FAKE_GH/ran" 2>/dev/null)" = $'t/a-selftest.sh strict=none\nt/a-selftest.sh strict=1\nt/c-selftest.sh strict=none' ] \
   && ok "(cs6) each check of the record runs, whatever result line its file has" || bad "(cs6) rc=$RC ran: $(tr '\n' '|' < "$FAKE_GH/ran") $(tail -n 3 <<<"$OUT")"
 
-# (cs8) what an unattended build is told about one test file. The test command is red, so a second build starts
+# (cs8) what an unattended build is told about a command of the repo and about one test file. The test command is red, so a second build starts
 FIXTURE_CONFIG="$(so_config "printf 'file\\\\tpassed\\\\tt/a-selftest.sh\\\\nfile\\\\tfailed\\\\tt/b-selftest.sh\\\\n'; false")" fixture cs8
 printf 'build-pr\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"
 P="$FAKE_GH/prompt-1.txt"
-grep -q '^A denied command is not a reason .*one exception is a run of a single test file.*script in the scratch directory' "$P" \
+grep '^When your work needs a command of the repo' "$P" | grep -qF "cd '$d/wt/42' || exit 1" \
+  && ok "(cs8) the build is told to run a command of the repo from a script that enters the worktree" || bad "(cs8) prompt: $(grep -E 'command of the repo' "$P" | tr '\n' '|')"
+grep -q '^A denied command is not a reason .*needs a command of the repo.*script in the scratch directory.*single test file' "$P" \
   && grep -q '^Run each test file that you changed.*When such a call is refused, write it to a script in the scratch directory' "$P" \
-  && ok "(cs8) both rules on a refused command send a refused test run to a scratch script" || bad "(cs8) prompt: $(grep -E '^(A denied command|Run each test file)' "$P" | tr '\n' '|')"
+  && ok "(cs8) both rules on a refused command send a needed command and a refused test run to a scratch script" || bad "(cs8) prompt: $(grep -E '^(A denied command|Run each test file)' "$P" | tr '\n' '|')"
 grep -qF 'Do not run the configured test command (commands.main.test,' "$P" \
   && ok "(cs8) the configured test command is left to the scheduler" || bad "(cs8) the prompt does not leave commands.main.test to the scheduler"
 grep -q '^A red check cannot be rebutted.*Reproduce a red test file on its own.*with its script, bash /.*/check-<n>\.sh' "$FAKE_GH/prompt-2.txt" \
@@ -251,8 +253,8 @@ FIXTURE_CONFIG="$(so_config true)" fixture cs9
 run_case "$d" --handoff; expect build-handoff "(cs9) a handoff with a configured test command"
 P="$(find "$(SD)" -name 'build-*.prompt' | head -n 1)"
 grep -q '^A denied command is not a reason ' "$P" && grep -q '^Run each test file that you changed' "$P" \
-  && ! grep -qE 'scratch directory|one exception is a run|Do not run the configured test command' "$P" \
-  && ok "(cs9) a handoff prompt names no scratch directory and keeps the configured test command" || bad "(cs9) prompt $P: $(grep -E 'scratch directory|one exception|configured test command' "$P" | tr '\n' '|')"
+  && ! grep -qE 'scratch directory|needs a command of the repo|Do not run the configured test command' "$P" \
+  && ok "(cs9) a handoff prompt names no scratch directory and keeps the configured test command" || bad "(cs9) prompt $P: $(grep -E 'scratch directory|needs a command of the repo|configured test command' "$P" | tr '\n' '|')"
 
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

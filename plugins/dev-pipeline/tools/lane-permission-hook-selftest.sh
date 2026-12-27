@@ -82,7 +82,17 @@ echo "== (h4) anything else is not granted =="
 expect_deny "(h4a) an ungranted command" "$NOTGRANTED" Bash "$(bash_in 'claude plugin list --json')" 'claude plugin list --json'
 expect_deny "(h4b) an ungranted tool" "$NOTGRANTED" WebFetch '{"url":"https://example.com","prompt":"p"}' WebFetch
 expect_deny "(h4c) an edit in the worktree outside .claude/ is never allowed" "$NOTGRANTED" Edit "$(file_in "$WT/.git/config")"
-expect_deny "(h4d) with a scratch dir, a refused command is told where a run of one test file goes" "$NOTGRANTED" Bash "$(bash_in 'pytest tests/test_a.py')" "bash $SCR/<name>.sh"
+expect_deny "(h4d) with a scratch dir, a refused command of the repo is told which script to run" "$NOTGRANTED" Bash "$(bash_in 'yarn install')" "bash $SCR/<name>.sh"
+expect_deny "(h4d) it is skipped only when the work does not need it" "$NOTGRANTED" Bash "$(bash_in 'yarn install')" "only when the work does not need it"
+ghm="$(hook Bash "$(bash_in 'gh pr merge 7')" | jq -r '.hookSpecificOutput.decision.message // ""')"
+[[ "$ghm" == *"$NOTGRANTED: skip it"* && "$ghm" != *'<name>.sh'* ]] && ok "(h4f) a refused gh command is told only to skip" || bad "(h4f) got: $ghm"
+for c in 'cp notes.md .claude/agents/x.md' 'cp x.md .claude/agents/' "cp x.md $WT/.claude/agents/x.md" 'chmod 755 .claude/agents/x.sh' 'cp x.md sub/agents-link/x.md' 'rm -r .claude' \
+  "python3 -c \"open('.claude/settings.json','w')\"" 'cp x.json .CLAUDE/Settings.local.json' 'yarn gen --out=.claude/skills/a/SKILL.md'; do
+  msg="$(hook Bash "$(bash_in "$c")" | jq -r '.hookSpecificOutput.decision.message // ""')"
+  [[ "$msg" == *"$NOTGRANTED"*'skip it and name it'* && "$msg" != *'<name>.sh'* ]] && ok "(h4g) a write to a .claude/ file that sessions load is told to skip: $c" || bad "(h4g) $c got: $msg"
+done
+expect_deny "(h4h) a .claude/ file that sessions do not load gets the script form" "$NOTGRANTED" Bash "$(bash_in 'yarn prettier --write .claude/SECOND-SHIFT.md')" "bash $SCR/<name>.sh"
+expect_deny "(h4i) a shell edit of a source file is sent to the file tools" "$NOTGRANTED" Bash "$(bash_in "python3 -c \"open('sub/a.py','w')\"")" "use the Edit or Write tool"
 noscr="$(jq -cn --arg cwd "$WT" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:"pytest tests/test_a.py"}}' | bash "$HOOK" "$WT" | jq -r '.hookSpecificOutput.decision.message // ""')"
 [[ "$noscr" == *"$NOTGRANTED"* && "$noscr" != *'<name>.sh'* ]] && ok "(h4e) with no scratch dir it is told only to skip" || bad "(h4e) got: $noscr"
 
@@ -111,7 +121,8 @@ hook_lane() { # hook_lane <tool> <tool_input-json>: the decision behavior, the h
 [ "$(hook_lane Write "$(file_in "$WT/sub/../.claude/plans/wt-42-plan.md")")" = 'allow ' ] && ok "(h7c) a \`..\` that resolves to the named plan" || bad "(h7c) dotted plan path not allowed"
 [[ "$(hook_lane Write "$(file_in "$WT/.claude/plans/other.md")")" == 'deny '*'sessions load'* ]] && ok "(h7d) another file in .claude/plans/ is still denied" || bad "(h7d) an unnamed plans file was not denied"
 [[ "$(hook_lane NotebookEdit '{"file_path":"'"$LANE_PLAN"'"}')" == 'deny '* ]] && ok "(h7e) a tool other than Edit and Write on a lane file is still denied" || bad "(h7e) NotebookEdit on the plan was not denied"
-expect_deny "(h7f) without the lane files named, the plan in .claude/plans/ is denied as before" "sessions load" Write "$(file_in "$LANE_PLAN")" ".claude/plans/"
+[[ "$(hook_lane Bash "$(bash_in "yarn prettier --write .claude/plans/wt-42-plan.md")")" == 'deny '*"bash $SCR/<name>.sh"* ]] && ok "(h7h) a command on the named plan gets the script form" || bad "(h7h) got: $(hook_lane Bash "$(bash_in "yarn prettier --write .claude/plans/wt-42-plan.md")")"
+expect_deny "(h7f)without the lane files named, the plan in .claude/plans/ is denied as before" "sessions load" Write "$(file_in "$LANE_PLAN")" ".claude/plans/"
 [ "$(jq -cn --arg cwd "$WT" --arg p "$LANE_PLAN" '{cwd:$cwd,tool_name:"Write",tool_input:{file_path:$p}}' | bash "$HOOK" "$WT" "" "$LANE_PLAN" | jq -r '.hookSpecificOutput.decision.behavior')" = allow ] \
   && ok "(h7g) an empty scratch dir argument still reads the lane files after it" || bad "(h7g) empty scratch arg broke the lane files"
 
