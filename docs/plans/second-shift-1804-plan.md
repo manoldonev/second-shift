@@ -12,5 +12,5 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Run the shared-text and record suites at the head, and the static checks
-- [ ] 3.2 Give the proof that the new cases fail without the change as a reading, in the PR body
+- [x] 3.1 Run the shared-text and record suites at the head, and the static checks
+- [x] 3.2 Give the proof that the new cases fail without the change as a reading, in the PR body
