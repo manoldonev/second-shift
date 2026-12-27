@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/scratch-cleanup.sh\" --hook", "timeout": 10 }
+        ]
+      }
+    ]
+  }
+}

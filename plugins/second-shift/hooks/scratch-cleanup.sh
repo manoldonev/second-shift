@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+# scratch-cleanup.sh — finds and deletes stale folders in the scratchpads of Claude Code sessions.
+#
+# USAGE
+#   scratch-cleanup.sh [--dry-run] [--days <n>]
+#   scratch-cleanup.sh --hook       for the plugin's SessionStart hook only
+#
+#   --dry-run   print the list and delete nothing.
+#   --days      the window in days, a whole number of 1 or more; the default is 7.
+#
+# Without --dry-run it prints the same list, asks, and deletes only after `y` or `yes`.
+# A folder is stale when, inside the window, no file in it was modified and no folder in it changed.
+# EXIT: 0 done, 1 a folder could not be deleted, 2 a usage error, or git or the scratch area cannot be used.
+#
+# doctor.sh sources this file for its functions, so nothing may run at the top level but the last line.
+set -uo pipefail
+
+DEFAULT_DAYS=7
+
+state_dir() { printf '%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/second-shift"; }
+
+physical() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
+
+# The real path of this user's scratch area. Fails when there is none that can be used.
+scratch_area() {
+  local base area
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) return 1 ;;
+    Darwin) base="${CLAUDE_CODE_TMPDIR:-/private/tmp}" ;;
+    *) base="${CLAUDE_CODE_TMPDIR:-${TMPDIR:-/tmp}}" ;;
+  esac
+  area="${base%/}/claude-$(id -u)"
+  [[ "$area" == /* && -d "$area" && ! -L "$area" && -O "$area" ]] || return 1
+  physical "$area"
+}
+
+# Every folder directly inside a session's scratchpad, each ended by a NUL.
+scratch_folders() { # $1 the area
+  (cd -- "$1" 2>/dev/null && find "$PWD" -mindepth 4 -maxdepth 4 -type d -print0) \
+    | while IFS= read -r -d '' folder; do
+        if [[ "${folder%/*}" == */scratchpad ]]; then printf '%s\0' "$folder"; fi
+      done
+}
+
+# fsmonitor would start a process of the repo, and a hidden untracked file must still count as work.
+quiet_git() { git -c core.fsmonitor=false -c status.showUntrackedFiles=normal "$@"; }
+
+# The paths of the linked worktrees of the repo at $1. The first entry of git's list is never a linked one.
+linked_worktrees() {
+  local list
+  list="$(quiet_git --git-dir="$1" worktree list --porcelain 2>/dev/null)" || return 1
+  sed -n 's/^worktree //p' <<<"$list" | tail -n +2
+}
+
+# Sets WHY when the registered worktree at $1, with its git folder $2, must stay.
+check_worktree() {
+  local status links
+  if [[ -e "$2/locked" ]]; then WHY="the git worktree $1 is locked"; return; fi
+  if ! status="$(quiet_git -C "$1" status --porcelain --ignore-submodules=none 2>/dev/null)" \
+    || ! links="$(quiet_git -C "$1" ls-files --stage 2>/dev/null)"; then
+    WHY="git cannot read the status of the git worktree $1"
+  elif [[ -n "$status" ]]; then WHY="the git worktree $1 has uncommitted changes"
+  # git refuses to remove such a worktree, also when it is clean.
+  elif [[ -d "$2/modules" ]] || grep -q '^160000 ' <<<"$links"; then WHY="the git worktree $1 has submodules"
+  fi
+}
+
+# Reads the git checkouts in folder $1. Sets HAS_REPO, WORKTREES (the registered ones) and WHY (the reason
+# to keep the folder).
+inspect_repos() {
+  local folder="$1" entry dir gitdir common paths path real
+  HAS_REPO=0; WORKTREES=(); WHY=""
+  while IFS= read -r -d '' entry; do
+    dir="${entry%/*}"
+    [[ ! -L "$entry" ]] || continue
+    if [[ "$entry" == */.git && -f "$entry" ]]; then
+      gitdir="$(sed -n '1s/^gitdir: //p' "$entry")"
+      [[ -n "$gitdir" ]] || continue
+      [[ "$gitdir" == /* ]] || gitdir="$dir/$gitdir"
+      gitdir="$(physical "$gitdir")" || continue
+      HAS_REPO=1
+      [[ -f "$gitdir/commondir" ]] || continue
+      if [[ "$dir" == *$'\n'* ]]; then WHY="the path of a git worktree in it has a line break"; return; fi
+      common="$(<"$gitdir/commondir")"
+      [[ "$common" == /* ]] || common="$gitdir/$common"
+      # Asked at the main repo, never at the checkout: a plain copy of a worktree has the same .git file.
+      if ! common="$(physical "$common")" || ! paths="$(linked_worktrees "$common")"; then
+        WHY="git cannot read the repo of $dir"; return
+      fi
+      while IFS= read -r path; do
+        [[ -n "$path" && "$(physical "$path")" == "$dir" ]] || continue
+        check_worktree "$dir" "$gitdir"
+        [[ -z "$WHY" ]] || return
+        WORKTREES+=("$dir"$'\n'"$common")
+      done <<<"$paths"
+    else
+      # A bare repo has no .git, so a HEAD beside objects/ and refs/ is read as a repo too.
+      gitdir="$dir"
+      if [[ "$entry" == */.git ]]; then gitdir="$entry"; fi
+      [[ -f "$gitdir/HEAD" && -d "$gitdir/objects" && -d "$gitdir/refs" ]] || continue
+      HAS_REPO=1
+      [[ -n "$(ls -A "$gitdir/worktrees" 2>/dev/null)" ]] || continue
+      if ! paths="$(linked_worktrees "$gitdir")"; then WHY="git cannot read the worktrees of $gitdir"; return; fi
+      while IFS= read -r path; do
+        real="$(physical "$path")" || continue
+        [[ -n "$path" && "$real/" != "$folder/"* ]] || continue
+        WHY="its repo has a git worktree in another place: $real"; return
+      done <<<"$paths"
+    fi
+  done < <(find "$folder" -mindepth 1 \( -name node_modules -prune \) -o \( -name .git -print0 -prune \) -o \( -name HEAD -type f -print0 \) 2>/dev/null)
+}
+
+# Sets VERDICT for folder $1: gone, used, stays (with WHY) or stale (with HAS_REPO and WORKTREES).
+judge() {
+  local recent rc
+  VERDICT=stays; WHY=""; HAS_REPO=0; WORKTREES=()
+  # A link that took the folder's place is not the folder.
+  if [[ ! -d "$1" || -L "$1" ]]; then VERDICT=gone; return; fi
+  # A copy can carry an old modification time, but not an old change time of its folders. The change time of a
+  # file is not read, because a hard link made elsewhere moves it.
+  recent="$(find "$1" \( \( ! -type d -newer "$CUTOFF" \) -o \( -type d -cnewer "$CUTOFF" \) \) -print -quit 2>/dev/null)"; rc=$?
+  if [[ -n "$recent" ]]; then VERDICT=used; return; fi
+  if [[ ! -d "$1" ]]; then VERDICT=gone; return; fi
+  if [[ "$rc" -ne 0 ]]; then WHY="a part of it cannot be read"; return; fi
+  if [[ -e "$1/.keep" || -L "$1/.keep" ]]; then WHY="it has a .keep"; return; fi
+  # The folder is then a part of a checkout that can be a registered worktree or still in use.
+  if [[ -e "${1%/*}/.git" ]]; then WHY="its scratchpad is itself a git checkout"; return; fi
+  inspect_repos "$1"
+  [[ -n "$WHY" ]] || VERDICT=stale
+}
+
+# Prepares a selection over the last $1 days. Sets AREA and CUTOFF, a file whose date is the cutoff.
+prepare() {
+  local name at stamp
+  git --version >/dev/null 2>&1 || { echo "[scratch-cleanup] git does not run, so nothing is checked" >&2; return 2; }
+  AREA="$(scratch_area)" || { echo "[scratch-cleanup] no scratch folder of Claude Code that can be used was found" >&2; return 2; }
+  for name in $(git rev-parse --local-env-vars 2>/dev/null); do unset "$name"; done
+  export GIT_OPTIONAL_LOCKS=0
+  # Test-only: no test can set the change time of a folder, so it moves the present time instead.
+  at=$((${SCRATCH_CLEANUP_TEST_NOW:-$(date +%s)} - 10#$1 * 86400))
+  if [[ "$at" -lt 0 ]]; then at=0; fi
+  CUTOFF="$(mktemp "${TMPDIR:-/tmp}/scratch-cleanup.XXXXXX")" || return 2
+  trap 'rm -f "$CUTOFF"' EXIT
+  stamp="$(TZ=UTC date -r "$at" +%Y%m%d%H%M.%S 2>/dev/null || TZ=UTC date -d "@$at" +%Y%m%d%H%M.%S)" \
+    && TZ=UTC touch -t "$stamp" "$CUTOFF" \
+    || { echo "[scratch-cleanup] the start of the window cannot be computed" >&2; return 2; }
+}
+
+# One line for a path, whatever its name holds.
+shown() { printf '%s' "${1//[[:cntrl:]]/?}"; }
+
+# Prints the list for $1 days. Sets STALE, and KEPT and KEPT_WHY.
+select_folders() {
+  local folder i
+  STALE=(); KEPT=(); KEPT_WHY=()
+  while IFS= read -r -d '' folder; do
+    judge "$folder"
+    case "$VERDICT" in
+      stale)
+        STALE+=("$folder")
+        if [[ "$HAS_REPO" -eq 1 ]]; then echo "would delete  $(shown "$folder")  (holds a git repo)"
+        else echo "would delete  $(shown "$folder")"; fi ;;
+      stays) KEPT+=("$folder"); KEPT_WHY+=("$WHY") ;;
+    esac
+  done < <(scratch_folders "$AREA")
+  for ((i = 0; i < ${#KEPT[@]}; i++)); do echo "stays         $(shown "${KEPT[i]}"): $(shown "${KEPT_WHY[i]}")"; done
+  echo "${#STALE[@]} scratch folder(s) without a change for $1 days would go, ${#KEPT[@]} stay"
+}
+
+log_line() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" >> "$LOG"; }
+
+# Logs why folder $1 stays, unless its last line in the log says the same.
+log_kept() {
+  local path line last
+  path="$(shown "$1")"; line="kept $path: $(shown "$2")"
+  last="$(GONE="removed $path" KEPT_AS="kept $path: " awk '
+    { sub(/^[^ ]* /, "") }
+    $0 == ENVIRON["GONE"] || index($0, ENVIRON["KEPT_AS"]) == 1 { last = $0 }
+    END { print last }' "$LOG")"
+  [[ "$last" == "$line" ]] || log_line "$line"
+}
+
+# Checks folder $1 again and deletes it. Returns 1 when it could not be deleted.
+delete_folder() {
+  local pair out
+  judge "$1"
+  case "$VERDICT" in
+    gone | used) return 0 ;;
+    stays) log_kept "$1" "$WHY"; return 0 ;;
+  esac
+  # The longest path first: a worktree inside another one goes before the outer one would take it along.
+  while [[ ${#WORKTREES[@]} -gt 0 ]]; do
+    local i at=0 rest=()
+    for ((i = 1; i < ${#WORKTREES[@]}; i++)); do
+      pair="${WORKTREES[i]%%$'\n'*}"; out="${WORKTREES[at]%%$'\n'*}"
+      if [[ ${#pair} -gt ${#out} ]]; then at=$i; fi
+    done
+    pair="${WORKTREES[at]}"
+    if ! out="$(quiet_git --git-dir="${pair#*$'\n'}" worktree remove -- "${pair%%$'\n'*}" 2>&1)"; then
+      [[ -d "$1" ]] || return 0
+      log_kept "$1" "git did not remove the worktree ${pair%%$'\n'*}: ${out%%$'\n'*}"; return 1
+    fi
+    for ((i = 0; i < ${#WORKTREES[@]}; i++)); do
+      if [[ $i -ne $at ]]; then rest+=("${WORKTREES[i]}"); fi
+    done
+    WORKTREES=(${rest[@]+"${rest[@]}"})
+  done
+  out="$(rm -rf -- "$1" 2>&1)"
+  if [[ -e "$1" ]]; then log_kept "$1" "it could not be deleted: ${out%%$'\n'*}"; return 1; fi
+  log_line "removed $(shown "$1")"
+}
+
+# Deletes the selected folders and logs those that stay. Returns 1 when one could not be deleted.
+delete_selected() {
+  local folder i rc=0
+  LOG="$(state_dir)/scratch-cleanup.log"
+  { mkdir -p "${LOG%/*}" && : >> "$LOG"; } 2>/dev/null \
+    || { echo "[scratch-cleanup] $LOG cannot be written, so nothing is deleted" >&2; return 1; }
+  for ((i = 0; i < ${#KEPT[@]}; i++)); do log_kept "${KEPT[i]}" "${KEPT_WHY[i]}"; done
+  for folder in ${STALE[@]+"${STALE[@]}"}; do
+    delete_folder "$folder" || { rc=1; echo "could not delete $(shown "$folder"), see $LOG" >&2; }
+  done
+  return "$rc"
+}
+
+json_text() { local text="${1//\\/\\\\}"; printf '%s' "${text//\"/\\\"}"; }
+
+run_hook() {
+  local days="${CLAUDE_PLUGIN_OPTION_SCRATCH_CLEANUP_DAYS:-$DEFAULT_DAYS}" preview self found="" window="" day="" command
+  [[ "$days" =~ ^[0-9]{1,9}$ && $((10#$days)) -gt 0 ]] || return 0
+  days=$((10#$days))
+  if [[ "${CLAUDE_PLUGIN_OPTION_SCRATCH_CLEANUP_AUTO:-false}" == true ]]; then
+    (trap '' HUP; prepare "$days" && select_folders "$days" && delete_selected) </dev/null >/dev/null 2>&1 &
+    return 0
+  fi
+  [[ "${CLAUDE_CODE_SESSION_ATTENDED:-}" != 0 ]] || return 0
+  preview="$(state_dir)/scratch-cleanup.preview"
+  [[ -z "$(find "$preview" -mmin -1440 2>/dev/null)" ]] || return 0
+  if [[ -f "$preview" ]]; then read -r found window day < "$preview"; fi
+  # Emptied before the scan: the new date keeps a second session silent, and a scan that dies leaves no old count.
+  { mkdir -p "${preview%/*}" && : > "$preview"; } 2>/dev/null || return 0
+  (
+    trap '' HUP
+    prepare "$days" && select_folders "$days" \
+      && echo "${#STALE[@]} $days $(date +%Y-%m-%d)" > "$preview.$$" && mv -f "$preview.$$" "$preview"
+  ) </dev/null >/dev/null 2>&1 &
+  [[ "$found" =~ ^[1-9][0-9]*$ && "$window" == "$days" ]] || return 0
+  self="$(physical "$(dirname "${BASH_SOURCE[0]}")")/scratch-cleanup.sh"
+  command="bash $(printf '%q' "$self") --days $days"
+  printf '{"systemMessage":"%s"}\n' "$(json_text "second-shift: $found scratch folder(s) of Claude Code sessions had no change for $days days (counted on $day). The options scratch_cleanup_auto and scratch_cleanup_days in /config delete them automatically or turn this message off. To see the list and then choose, run in a terminal: $command")"
+}
+
+run_by_hand() { # $1 days, $2 1 for a dry run
+  local answer="" rc=0
+  prepare "$1" || return 2
+  select_folders "$1"
+  if [[ "$2" -eq 1 || ${#STALE[@]} -eq 0 ]]; then return 0; fi
+  if [[ ! -t 0 ]]; then echo "Nothing was deleted. To delete these folders, run this command in a terminal."; return 0; fi
+  echo "A git clone goes with its uncommitted work. To keep a folder, put a file named .keep in it."
+  printf 'Delete the listed folders? [y/N] '
+  read -r answer || true
+  if [[ "$answer" != y && "$answer" != yes ]]; then echo "Nothing was deleted."; return 0; fi
+  delete_selected || rc=1
+  rm -f "$(state_dir)/scratch-cleanup.preview"
+  if [[ "$rc" -eq 0 ]]; then echo "Done. The log is $LOG"; fi
+  return "$rc"
+}
+
+main() {
+  local days="$DEFAULT_DAYS" dry=0
+  if [[ "${1:-}" == --hook ]]; then run_hook; exit 0; fi
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --dry-run) dry=1; shift ;;
+      --days)
+        [[ "${2:-}" =~ ^[0-9]{1,9}$ && $((10#$2)) -gt 0 ]] || { echo "[scratch-cleanup] --days needs a whole number of 1 or more" >&2; exit 2; }
+        days=$((10#$2)); shift 2 ;;
+      -h | --help) echo "usage: scratch-cleanup.sh [--dry-run] [--days <n>]"; exit 0 ;;
+      *) echo "[scratch-cleanup] unknown argument: $1 (try --help)" >&2; exit 2 ;;
+    esac
+  done
+  run_by_hand "$days" "$dry"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

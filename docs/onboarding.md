@@ -30,6 +30,16 @@ the default branch). The unclaim workflow must also be on the default branch, be
 an `issues` workflow only from there. Onboard also
 prints a CONTRIBUTING snippet to paste; it does not write it.
 
+When the repo has a `CLAUDE.md`, onboard offers two lines for it: a link to `.claude/SECOND-SHIFT.md`,
+and a rule that keeps agents from filling the disk with repo copies. In a repo that is onboarded
+already, add the rule by hand:
+
+<!-- LOCKSTEP-BEGIN agent-copy-rule -->
+```markdown
+- Agents work in the checkout that they were given. They do not copy or clone the repo, and they do not run an install in a copy. They read another branch with `git show`, and they remove a trial copy before they report.
+```
+<!-- LOCKSTEP-END agent-copy-rule -->
+
 In a repo that has a config already, onboard edits it key by key. It lists each key that it wants to
 add, change or remove, edits the ones you accept, and shows the difference at the end.
 
@@ -230,7 +240,7 @@ back as policy. Onboard offers to scaffold this file from your answers.
 
 `/second-shift:doctor` checks that the lockfile's plugins are installed, the marketplace ref, the
 config, and the agent file of each added reviewer. In a repo that follows a moving ref, it warns about a
-plugin that is older than the newest release. It warns about headings in `qa-context.md` that shakedown does not read. Every FAIL prints its fix, and the exit code is the FAIL count. Run it after cloning, after upgrades, and whenever the toolkit seems
+plugin that is older than the newest release. It warns about headings in `qa-context.md` that shakedown does not read. Every FAIL prints its fix, and the exit code is the FAIL count. Its last part reports disk: scratch folders of sessions, the old cache, pipeline worktrees and nameless Docker volumes. It can take minutes, and it never changes the exit code. Run it after cloning, after upgrades, and whenever the toolkit seems
 missing.
 
 Rolling out to the rest of the team, upgrades and rollback: [`team-rollout.md`](team-rollout.md).

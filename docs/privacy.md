@@ -22,7 +22,7 @@ second-shift has no credentials of its own. `gh`, git and the MCP servers use th
 
 ## Retention
 
-The author keeps nothing, because nothing reaches the author. Files in your repository and on your machine stay until you delete them. What GitHub, Jira or Figma keep follows their own policies.
+The author keeps nothing, because nothing reaches the author. Files in your repository and on your machine stay until you delete them, with two exceptions. A launch of a run removes the worktrees of finished PRs. When you turn on `scratch_cleanup_auto`, each session start deletes the folders in Claude Code's scratchpads that had no change for 7 days, or for the days that you set ([what stays](inventory.md#the-hooks)). What GitHub, Jira or Figma keep follows their own policies.
 
 ## Claude
 

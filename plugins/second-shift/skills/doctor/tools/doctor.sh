@@ -30,6 +30,100 @@ FAILS=0
 ok()   { echo "[doctor] OK    $1"; }
 warn() { echo "[doctor] WARN  $1"; }
 bad()  { echo "[doctor] FAIL  $1"; FAILS=$((FAILS+1)); }
+note() { echo "[doctor] note  $1"; }
+
+# --- disk: read only, never a FAIL, and the last part of the report because du can take minutes ------
+DISK_WARN_KB=$((10 * 1024 * 1024))
+VOLUMES_WARN=100
+size_of() { awk -v kb="$1" 'BEGIN { if (kb < 1048576) printf "%d MB", kb / 1024; else printf "%.1f GB", kb / 1048576 }'; }
+# Reads `<kb>TAB<path>` lines of du on stdin and prints the three largest.
+largest() { sort -rn | head -n 3; }
+
+report_scratch() {
+  local days auto out rc script tmp_area total rows kb path run
+  script="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../hooks" && pwd)/scratch-cleanup.sh"
+  # shellcheck source=/dev/null
+  source "$script"
+  days="$(jq -r '.pluginConfigs["second-shift@second-shift"].options.scratch_cleanup_days | if . == null then "" else tostring end' "$USER_SETTINGS" 2>/dev/null)"
+  auto="$(jq -r '.pluginConfigs["second-shift@second-shift"].options.scratch_cleanup_auto == true' "$USER_SETTINGS" 2>/dev/null)"
+  days="${days:-$DEFAULT_DAYS}"
+  if [[ ! "$days" =~ ^[0-9]{1,9}$ ]]; then
+    note "scratch folders: the option scratch_cleanup_days is no whole number, so the hook does nothing. This list uses $DEFAULT_DAYS days"
+    days="$DEFAULT_DAYS"
+  elif [[ $((10#$days)) -eq 0 ]]; then
+    note "scratch folders: the hook is off (scratch_cleanup_days is 0). This list uses $DEFAULT_DAYS days"
+    days="$DEFAULT_DAYS"
+  elif [[ "$auto" == true ]]; then note "scratch folders: automatic deletion is on, after $days days without a change"
+  else note "scratch folders: automatic deletion is off. The hook only reports, after $days days without a change"; fi
+  run="bash $(printf '%q' "$script") --days $((10#$days))"
+  out="$(bash "$script" --dry-run --days "$days" 2>&1)"; rc=$?
+  if [[ "$rc" -ne 0 ]]; then note "scratch folders: ${out#\[scratch-cleanup\] }"; return; fi
+  sed '$d' <<<"$out" | head -n 20 | awk '{ print "[doctor]        " $0 }'
+  [[ "$(wc -l <<<"$out")" -le 21 ]] || echo "[doctor]        ... the whole list: $run --dry-run"
+  note "$(tail -n 1 <<<"$out")"
+
+  tmp_area="$(scratch_area)" || return
+  # GNU xargs runs its command also for an empty list, and du would then read the present folder.
+  # shellcheck disable=SC2016 # expanded by the sh that xargs starts
+  rows="$(scratch_folders "$tmp_area" | xargs -0 sh -c '[ "$#" -eq 0 ] || du -sk -- "$@"' sh 2>/dev/null | grep -E '^[0-9]+[[:space:]]')"
+  total="$(awk '{ kb += $1 } END { printf "%d", kb }' <<<"$rows")"
+  if [[ "$total" -gt "$DISK_WARN_KB" ]]; then
+    warn "scratch folders: $(size_of "$total"). Fix: $run (it shows the list and asks). A folder with a newer change is not in that list: delete it by hand when no session needs it"
+  else ok "scratch folders: $(size_of "$total")"; fi
+  while IFS=$'\t' read -r kb path; do
+    [[ -z "$path" ]] || echo "[doctor]        $(size_of "$kb")  $path"
+  done < <(largest <<<"$rows")
+}
+
+report_cache() {
+  local cache="$HOME/.cache/second-shift" kb
+  if [[ ! -d "$cache" ]]; then ok "old cache ~/.cache/second-shift: absent"; return; fi
+  kb="$(du -sk "$cache/" 2>/dev/null | awk '{ print $1 }')"
+  if [[ "${kb:-0}" -gt "$DISK_WARN_KB" ]]; then
+    warn "old cache ~/.cache/second-shift: $(size_of "$kb"), and nothing uses it now. Move out first any result file that has no other copy. Fix: rm -rf ~/.cache/second-shift"
+  else ok "old cache ~/.cache/second-shift: $(size_of "${kb:-0}"), and nothing uses it now"; fi
+}
+
+report_worktrees() {
+  local main wt_root rows kb path
+  main="$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  if [[ -z "$main" && -z "${RUN_WORKTREE_ROOT:-}" ]]; then note "pipeline worktrees: this is no git repo"; return; fi
+  wt_root="${RUN_WORKTREE_ROOT:-$(dirname "$main")/$(basename "$main")-worktrees}"
+  if ! wt_root="$(cd -P "$wt_root" 2>/dev/null && pwd -P)"; then ok "pipeline worktrees: none"; return; fi
+  rows="$(du -k -d 1 "$wt_root" 2>/dev/null)"
+  kb="$(tail -n 1 <<<"$rows" | awk '{ print $1 }')"
+  rows="$(sed '$d' <<<"$rows" | largest)"
+  if [[ "${kb:-0}" -gt "$DISK_WARN_KB" ]]; then
+    warn "pipeline worktrees in $wt_root: $(size_of "$kb"). The next /dev-pipeline:run removes those of finished PRs. Fix for one that you do not need, the largest first:"
+    while IFS=$'\t' read -r kb path; do
+      [[ -z "$path" ]] || echo "[doctor]        $(size_of "$kb")  git worktree remove $(printf '%q' "$path")"
+    done <<<"$rows"
+  else
+    ok "pipeline worktrees in $wt_root: $(size_of "${kb:-0}")"
+    while IFS=$'\t' read -r kb path; do
+      [[ -z "$path" ]] || echo "[doctor]        $(size_of "$kb")  $path"
+    done <<<"$rows"
+  fi
+}
+
+report_volumes() {
+  local names count
+  if ! names="$(docker volume ls -qf dangling=true 2>/dev/null)"; then
+    note "docker volumes: docker is not installed or not running, so they are not counted"; return
+  fi
+  count="$(grep -cE '^[0-9a-f]{64}$' <<<"$names")"
+  if [[ "$count" -gt "$VOLUMES_WARN" ]]; then
+    # Never `docker volume prune`: old versions of docker remove named volumes with it.
+    warn "docker volumes: $count nameless volumes that no container uses. Fix: docker volume ls -qf dangling=true | grep -E '^[0-9a-f]{64}\$' | xargs docker volume rm"
+  else ok "docker volumes: $count nameless volumes that no container uses"; fi
+}
+
+finish() {
+  echo "[doctor] summary: $FAILS failed check(s)"
+  note "disk: the next reads can take minutes"
+  report_scratch; report_cache; report_worktrees; report_volumes
+  exit "$FAILS"
+}
 
 # RESOLVE_RECORD — the install record that actually loads for `$id` at `$root`. A PROJECT-scope
 # record here wins when one exists: docs/team-rollout.md gives the project level precedence in
@@ -81,7 +175,7 @@ fi
 # --- 1. lockfile + settings presence ---------------------------------------
 [[ -f "$LOCK" ]] && jq empty "$LOCK" 2>/dev/null \
   && ok "lockfile present + parses" \
-  || { bad "no valid $LOCK — run /second-shift:onboard (it writes the lockfile)"; echo "[doctor] summary: $FAILS failed check(s)"; exit "$FAILS"; }
+  || { bad "no valid $LOCK — run /second-shift:onboard (it writes the lockfile)"; finish; }
 SETTINGS_OK=0
 if [[ -f "$SETTINGS" ]]; then SETTINGS_OK=1; ok "project settings present"
 else bad "no $SETTINGS — run /second-shift:onboard"; fi
@@ -349,5 +443,4 @@ fi
 
 # --- 8. verdict ------------------------------------------------------------------
 [[ "$NEED_RESTART" -eq 1 ]] && echo "[doctor] note  after installing/updating plugins, RESTART the session — component registration happens at session start"
-echo "[doctor] summary: $FAILS failed check(s)"
-exit "$FAILS"
+finish

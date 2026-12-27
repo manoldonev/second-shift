@@ -2,29 +2,29 @@
 
 ## 1. The script by hand
 
-- [ ] 1.1 Fixture: an area with both layouts, stale and fresh folders, and a run in a terminal (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
-- [ ] 1.2 Test AC-1: the dry run prints the folders that the deletion then removes and deletes nothing. A yes deletes, a no and a missing terminal do not. A `.keep`, a file changed inside the window and a fresh copy with old file dates each keep a folder (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
-- [ ] 1.3 Test AC-2: a registered worktree with changes keeps its folder at any depth, and the dry run and the log give the reason. A clean one goes, also from `git worktree list` (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
-- [ ] 1.4 Test AC-4: loose files, links, link targets, other paths and a clone with a linked worktree outside stay (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
-- [ ] 1.5 Write the selection, the dry run, the question, the deletion and the log (plugins/second-shift/hooks/scratch-cleanup.sh)
+- [x] 1.1 Fixture: an area with both layouts, stale and fresh folders, and a run in a terminal (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 1.2 Test AC-1: the dry run prints the folders that the deletion then removes and deletes nothing. A yes deletes, a no and a missing terminal do not. A `.keep`, a file changed inside the window and a fresh copy with old file dates each keep a folder (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 1.3 Test AC-2: a registered worktree with changes keeps its folder at any depth, and the dry run and the log give the reason. A clean one goes, also from `git worktree list` (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 1.4 Test AC-4: loose files, links, link targets, other paths and a clone with a linked worktree outside stay (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 1.5 Write the selection, the dry run, the question, the deletion and the log (plugins/second-shift/hooks/scratch-cleanup.sh)
 
 ## 2. The hook
 
-- [ ] 2.1 Test AC-1: the default reports once a day and deletes nothing, automatic deletion deletes and logs, an unwatched session is silent, and the hook returns first (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
-- [ ] 2.2 Test AC-4: the window at 0 turns the hook off, and another window changes the list (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
-- [ ] 2.3 Add the hook mode, its registration and the two options (plugins/second-shift/hooks/scratch-cleanup.sh, plugins/second-shift/hooks/hooks.json, plugins/second-shift/.claude-plugin/plugin.json)
+- [x] 2.1 Test AC-1: the default reports once a day and deletes nothing, automatic deletion deletes and logs, an unwatched session is silent, and the hook returns first (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 2.2 Test AC-4: the window at 0 turns the hook off, and another window changes the list (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 2.3 Add the hook mode, its registration and the two options (plugins/second-shift/hooks/scratch-cleanup.sh, plugins/second-shift/hooks/hooks.json, plugins/second-shift/.claude-plugin/plugin.json)
 
 ## 3. The doctor
 
-- [ ] 3.1 Test AC-3: the count, the three sizes and the volume count, the WARN above and not below each threshold, and the order of the report (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
-- [ ] 3.2 Test AC-5: only nameless volumes count, and no volume is removed (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
-- [ ] 3.3 Add the disk part (plugins/second-shift/skills/doctor/tools/doctor.sh, plugins/second-shift/skills/doctor/SKILL.md)
+- [x] 3.1 Test AC-3: the count, the three sizes and the volume count, the WARN above and not below each threshold, and the order of the report (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
+- [x] 3.2 Test AC-5: only nameless volumes count, and no volume is removed (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
+- [x] 3.3 Add the disk part (plugins/second-shift/skills/doctor/tools/doctor.sh, plugins/second-shift/skills/doctor/SKILL.md)
 
 ## 4. The rule for agents
 
-- [ ] 4.1 Add the rule to the three briefs (plugins/review-toolkit/skills/reviewer-baseline/SKILL.md, plugins/review-toolkit/agents/intake-lens.md, plugins/review-toolkit/skills/shakedown/SKILL.md)
-- [ ] 4.2 Onboard offers the `CLAUDE.md` line, and the docs give its text (plugins/second-shift/skills/onboard/SKILL.md, docs/onboarding.md)
+- [x] 4.1 Add the rule to the three briefs (plugins/review-toolkit/skills/reviewer-baseline/SKILL.md, plugins/review-toolkit/agents/intake-lens.md, plugins/review-toolkit/skills/shakedown/SKILL.md)
+- [x] 4.2 Onboard offers the `CLAUDE.md` line, and the docs give its text (plugins/second-shift/skills/onboard/SKILL.md, docs/onboarding.md)
 
 ## 5. Docs
 
-- [ ] 5.1 Say what the hook does and how to set it (docs/inventory.md, docs/privacy.md, plugins/second-shift/README.md)
+- [x] 5.1 Say what the hook does and how to set it (docs/inventory.md, docs/privacy.md, plugins/second-shift/README.md)

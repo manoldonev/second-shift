@@ -6,8 +6,11 @@ description: Verify this repo's second-shift install and config state against th
 You are `/second-shift:doctor`.
 
 1. Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/doctor/tools/doctor.sh"` from the repo root.
+   The disk part after the summary can take minutes on a machine with many files. Run the command
+   in the background when the tool has a short time limit.
 2. Relay the output faithfully: FAILs first with their remediation commands verbatim, then
-   WARNs, then the summary. Do not soften failures and do not re-diagnose what the tool
+   WARNs, then the summary, then the disk part. Run none of its cleanup commands without the
+   user's yes. Do not soften failures and do not re-diagnose what the tool
    already diagnosed.
 3. If the exit code is 0 and there are no WARNs: say the toolkit is healthy, one line.
 4. Tone contract: missing plugins are "missing accelerators", not violations — this is fast

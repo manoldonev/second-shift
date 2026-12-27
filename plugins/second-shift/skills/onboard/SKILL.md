@@ -432,6 +432,12 @@ Also emit the consent doc:
    other repos follow `stable` or pin a release."
 2. If the repo has a `CLAUDE.md`, offer (in the SAME final message — never a new interview,
    never silently): append `- second-shift, what it is and what it installs: .claude/SECOND-SHIFT.md and the page it links to` to it.
+   Offer this line in the same message too. Leave each of the two out when the file already has it.
+   <!-- LOCKSTEP-BEGIN agent-copy-rule -->
+   ```markdown
+   - Agents work in the checkout that they were given. They do not copy or clone the repo, and they do not run an install in a copy. They read another branch with `git show`, and they remove a trial copy before they report.
+   ```
+   <!-- LOCKSTEP-END agent-copy-rule -->
 
 Also emit the unclaim workflow — **only when accepted in Step 3 item 7** (skip this block
 otherwise; it is opt-in, not part of the default emitted set): copy
