@@ -31,7 +31,6 @@ plugins/review-toolkit/evals/review-replay-eval/replay-lead-selftest.sh
 plugins/review-toolkit/evals/review-replay-eval/replay-selftest.sh
 plugins/review-toolkit/scripts/post-pending-review-selftest.sh
 plugins/review-toolkit/skills/shakedown/tools/shakedown-guard-selftest.sh
-plugins/second-shift/hooks/scratch-cleanup-selftest.sh
 plugins/second-shift/skills/doctor/tools/doctor-selftest.sh
 plugins/second-shift/skills/onboard/tools/config-grill-jvm-selftest.sh
 plugins/second-shift/skills/onboard/tools/config-grill-selftest.sh
