@@ -27,7 +27,7 @@ The hooks guard against mistakes. They are no security boundary.
 `/dev-pipeline:run <ticket>` starts only when you launch it. It writes as you, through your own `gh` and git login.
 
 - **On the ticket (GitHub):** the claimed label in place of the queue label, a claim comment and a closing comment. Under Jira, nothing.
-- **In git:** a worktree at `../<repo>-worktrees/<ticket>`, and a branch that it pushes. The first commit is the intake record. When the base branch moved, the run can rebase its own branch and force-push it.
+- **In git:** a worktree at `../<repo>-worktrees/<ticket>`, and a branch that it pushes. The first commit is the intake record. When the base branch moved, the run can rebase its own branch and force-push it. An approved run removes its worktree. Each launch also removes the worktrees of earlier runs whose PR is merged or closed, with the files in them that git ignores. It keeps one that holds unsaved work, and it never deletes a branch.
 - **On the PR:** a draft PR, one verdict comment for each review, and a block in the PR body with the outcome, the cost and the decisions made for you. The build can answer a review in comments. After each new verdict, the run hides its earlier verdicts and those answers as outdated. It also writes two commit statuses: `second-shift/review` (success or failure) and `second-shift/risk` (always success).
 - **Risk labels:** the PR gets one of `risk:high`, `risk:normal` and `risk:low`. The run creates each of the three that the repo does not have. It can raise the PR's label, and never lowers it.
 - **On disk:** its logs, in `.claude/pipeline-state/`.

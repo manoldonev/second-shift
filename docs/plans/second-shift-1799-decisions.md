@@ -26,6 +26,7 @@ Provenance legend: `user-answered` = the operator chose. `user-delegated` = the 
 | D-10 | How long a launch waits | About 15 seconds for each removed worktree with 1 GB of packages, and once only for each. One `gh` call of about 1 second for each clean leftover. `du` took 11 seconds for five worktrees of 1.1 to 1.5 GB. run: `time git worktree remove ../w` → 15.299 total, for 73132 files; run: `du -sk <five worktrees>` → total 11s | codebase-derived | fact |
 | D-11 | Approved ending when the removal fails | The line keeps "left in place" and "remove it by hand", and gives git's first error line in place of the guess about a lock. The ending and its exit code stay as they are. | user-delegated | intent |
 | D-12 | Docs and tests | `run/SKILL.md` says who cleans up after an ending that is not approved: the next launch in the repo. It says what keeps a worktree, that ignored files go, and that `git worktree lock` keeps one on purpose. To free the disk at the merge, run `git worktree remove <path>`. `docs/inventory.md` says that a run removes such worktrees. The tests are cases in the present `run*-selftest.sh` suites, with a sibling worktree in the fixture. They cover each keep reason of D-2, D-3, D-5 and D-6 and both removals. | user-delegated | intent |
+| D-13 | A launch that runs the script of a leftover worktree | A worktree that holds the directory of the running `run.sh` stays too, with the same reason in the log as sign (3) of D-3. This happens in a repo that carries the plugin itself. Later rounds read the tools and the prompts beside the script. Added in build: D-3 covers the directory of the launch only, and the removal of the script's directory would break the run. | user-delegated | intent |
 
 Options weighed:
 
@@ -40,6 +41,7 @@ Options weighed:
 - D-9: (a) No new mechanism: one plain `du` — always a figure, but a cold disk can hold the launch for a minute or more; (b) a `du` with a time limit — a fixed cost, but the figure that the ticket asks for is sometimes missing; (c) no figure — free, but the ticket asks for one. The agent (user-delegated) chose (a) because only it meets the criterion, and a run takes far longer.
 - D-11: (a) git's first error line — it names the cause; (b) the whole error — more lines in the log for the same cause. The agent (user-delegated) chose (a) because the script already prints other errors this way.
 - D-12: (a) extend the present suites — they drive the real `run.sh`; (b) a new suite — a second set of the same fixtures. The agent (user-delegated) chose (a) because the repo's rule is to extend a present case.
+- D-13: (a) keep the worktree that holds the running script — it goes at a later launch from another place; (b) check the directory of the launch only — one check less, but such a run loses its own tools. The agent (user-delegated) chose (a) because the run must be able to finish.
 
 ## Open Regions
 

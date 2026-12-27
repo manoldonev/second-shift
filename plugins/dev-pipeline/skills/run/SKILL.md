@@ -93,6 +93,22 @@ Watch it as in step 3 and read its terminal as in step 4, with these differences
   line names the reason.
 - `build-inflight` means that the lane worktree holds unsaved work, and nothing was reviewed.
 
+## Who removes a worktree
+
+An `approved` ending removes its own worktree. After any other ending the worktree stays, and the next
+launch of `R` in the repo, for any ticket, removes it once its PR is merged or closed. The `sweep:` lines
+of the log name each pipeline worktree with what happened to it, then the number that is left and their
+disk.
+
+- A worktree stays when its PR is open or could not be read, when it holds an uncommitted edit, an
+  untracked file or a commit that the PR does not have, when its HEAD is detached, or when a run or a
+  handed-over build uses it. The log gives the reason. To keep one on purpose, run
+  `git worktree lock <path>`.
+- Files that git ignores, such as installs, local env files and uploads, go with the worktree. Nothing
+  can recover them.
+- The branch always stays.
+- To free the disk at the merge, run `git worktree remove <path>` as a step of the merge.
+
 ## What each exit slug means
 
 The detail line above the slug names the file, the row or the command to fix.

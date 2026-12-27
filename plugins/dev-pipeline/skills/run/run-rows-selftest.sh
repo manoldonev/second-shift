@@ -69,6 +69,104 @@ kept_dirty "[E20-rd]"
 fixture rt3; printf 'build-pr\nreview-approve-runtime\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] no paths.runtimeData declared"
 [ ! -d "$d/wt/42" ] && ok "[E20-rd] key absent: close-out removes as before" || bad "[E20-rd] key absent but the worktree was kept"
 
+# SW: a launch removes the worktrees that finished PRs of other tickets left, and says why each other one stays
+sibling() { # sibling <folder> [<PR state>]: the worktree an ended run of that ticket left, two commits on its branch; the PR's head is the second
+  local key; key="$(tr '[:upper:]' '[:lower:]' <<<"$1")"; mkdir -p "$d/wt" "$d/main/.claude/pipeline-state/run-$1/20260101T000000Z-99999999"
+  git -C "$d/main" worktree add -q -b "second-shift/$key" "$d/wt/$1" origin/main
+  git -C "$d/wt/$1" commit -q --allow-empty -m one; git -C "$d/wt/$1" commit -q --allow-empty -m two
+  [ -z "${2:-}" ] || jq -n "[$(pr_json "$1" "$2" "9${1##*-}")]" > "$FAKE_GH/branch-prs-$key.json"
+}
+pr_json() { # pr_json <folder> <state> <number> [<fork>]
+  printf '{"number":%s,"state":"%s","isCrossRepository":%s,"headRefOid":"%s","commits":[{"oid":"%s"},{"oid":"%s"}]}' "$3" "$2" "${4:-false}" \
+    "$(git -C "$d/wt/$1" rev-parse HEAD)" "$(git -C "$d/wt/$1" rev-parse HEAD~1)" "$(git -C "$d/wt/$1" rev-parse HEAD)"
+}
+run_dir() { printf '%s' "$d/main/.claude/pipeline-state/run-$1/$2"; }
+swept() { grep -E '\[run\] sweep: ' <<<"$OUT"; }
+gone() { # gone <folder> <PR state> <label>
+  [ ! -d "$d/wt/$1" ] && git -C "$d/main" rev-parse -q --verify "refs/heads/second-shift/$1" >/dev/null && swept | grep "/wt/$1 " | grep "#9$1 " | grep -q "$2" \
+    && ok "[SW] $3: removed, the branch stays, and the log gives the path and the PR" || bad "[SW] $3: $(swept | grep "/wt/$1 ")"
+}
+stays() { # stays <folder> <reason> <label>
+  [ -d "$d/wt/$1" ] && swept | grep "/wt/$1 stays" | grep -qE "$2" && ok "[SW] $3: it stays, and the log says why" || bad "[SW] $3: $(swept | grep "/wt/$1 ")"
+}
+left_count() { swept | sed -nE 's/.*sweep: ([0-9]+) pipeline worktree.*/\1/p'; }
+fixture sw1
+if [ "$CASE_ON" -eq 1 ]; then
+  sibling 51 MERGED; mkdir -p "$d/wt/51/.claude"; echo cache > "$d/wt/51/.claude/ignored"
+  sibling 52 CLOSED; git -C "$d/wt/52" reset -q --hard HEAD~1   # a person pushed the second commit from another place
+  sibling 53 MERGED; echo edit >> "$d/wt/53/src/a.ts"
+  sibling 54 MERGED; echo new > "$d/wt/54/new.txt"; git -C "$d/wt/54" config status.showUntrackedFiles no
+  sibling 55 MERGED; git -C "$d/wt/55" commit -q --allow-empty -m local
+  sibling 56
+  sibling 57; jq -n "[$(pr_json 57 OPEN 97),$(pr_json 57 MERGED 98)]" > "$FAKE_GH/branch-prs-57.json"
+  sibling 58; jq -n "[$(pr_json 58 MERGED 98 true)]" > "$FAKE_GH/branch-prs-58.json"
+  sibling 59 MERGED; mkdir "$(run_dir 59 "20250101T000000Z-$$")"
+  sibling 60 CLOSED; touch "$(run_dir 60 20260101T000000Z-99999999)/build-1.1.prompt"
+  sibling 61 MERGED; touch "$(run_dir 61 20260101T000000Z-99999999)/build-1.1.prompt"
+  sibling 62 MERGED; git -C "$d/wt/62" checkout -q --detach
+  sibling 63 MERGED; rm -r "$d/main/.claude/pipeline-state/run-63"
+  sibling 64 MERGED; git -C "$d/wt/64" checkout -q -b by-hand
+  sibling 65 MERGED; git -C "$d/main" worktree lock "$d/wt/65"
+  sibling 66 MERGED; echo "mkdir '$(run_dir 66 "20260102T000000Z-$$")'" > "$FAKE_GH/on-read-66"
+  sibling GH-67 MERGED
+  sibling 68 CLOSED; touch "$(run_dir 68 20260101T000000Z-99999999)"/build-1.1.{prompt,json}
+  sibling 69 MERGED; rm "$(git -C "$d/wt/69" rev-parse --absolute-git-dir)/index"; mkdir "$(git -C "$d/wt/69" rev-parse --absolute-git-dir)/index"
+  sibling 72 MERGED; git -C "$d/wt/72" rm -rq .; git -C "$d/wt/72" update-ref -d refs/heads/second-shift/72   # a clean status with no commit
+fi
+echo build-nothing > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-no-pr "[SW] a launch beside the worktrees of other tickets goes on to its build"
+gone 51 merged "a merged PR, with a file that git ignores"; gone 52 closed "a closed PR that holds one more commit"; gone 61 merged "a hand-off whose PR is merged"
+gone 68 closed "a closed PR whose newest run built it"
+[ ! -d "$d/wt/GH-67" ] && ok "[SW] a folder in uppercase with its branch in lowercase: removed" || bad "[SW] GH-67: $(swept | grep GH-67)"
+stays 53 'src/a\.ts' "an uncommitted edit"; stays 54 'new\.txt' "an untracked file that the git config hides"; stays 55 'merged or closed PR' "a commit that the PR lacks"
+stays 56 'no PR' "no PR"; stays 57 '#97 is open' "an open PR beside a merged one"; stays 58 'no PR' "a merged PR of a fork alone"
+stays 59 "Z-$$" "a run that is alive"; stays 66 "Z-$$" "a run that starts while the PR is read"; stays 60 'handed' "a hand-off whose PR is closed"
+stays 62 detached "a detached HEAD"; stays 65 'locked' "a removal that git refuses"; stays 69 'status could not be read' "a status that cannot be read"; stays 72 'HEAD could not be read' "a HEAD that cannot be read"
+[ -d "$d/wt/63" ] && [ -d "$d/wt/64" ] && ! swept | grep -qE '/wt/6[34] ' && ok "[SW] a worktree with no state folder, or on another branch, is a person's: not touched and not named" || bad "[SW] $(swept | grep -E '/wt/6[34] ')"
+! grep -qxE '5[34]' "$FAKE_GH/branch-reads" 2>/dev/null && ok "[SW] unsaved work costs no PR read" || bad "[SW] reads: $(tr '\n' ' ' < "$FAKE_GH/branch-reads")"
+[ "$(left_count)" = 13 ] && ok "[SW] the log counts the 13pipeline worktrees that are left" || bad "[SW] count: $(swept | tail -n 1)"
+# the second launch starts inside one finished worktree with the script of another, and the ticket's own worktree exists by now
+if [ "$CASE_ON" -eq 1 ]; then
+  sibling 70 MERGED; sibling 71 MERGED; mkdir "$d/wt/71/.claude"; cp -R "$SCRIPT_DIR/../.." "$d/wt/71/.claude/dev-pipeline"
+  OUT="$( cd "$d/wt/70/src" && bash "$d/wt/71/.claude/dev-pipeline/skills/run/run.sh" 42 --resume 2>&1 )"
+fi
+stays 70 'this launch' "the directory of the launch"; stays 71 'this launch' "the script of the launch"
+[ "$(left_count)" = 16 ] && ! swept | grep -q '/wt/42 ' && ok "[SW] the ticket's own worktree is counted and not swept" || bad "[SW] own: $(swept | grep -E '/wt/42 |pipeline worktree')"
+
+# a failed read: nothing more is removed or read, the sweep makes no other network call, and the run goes on
+mkdir -p "$T/netlog"
+cat > "$T/netlog/git" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" fetch "*|*" ls-remote "*|*" push "*|*" pull "*) echo "git \$*" >> "\$FAKE_GH/net" ;; esac; exec "$(command -v git)" "\$@"
+EOF
+cat > "$T/netlog/gh" <<EOF
+#!/usr/bin/env bash
+echo "gh \$*" >> "\$FAKE_GH/net"; exec "$T/bin/gh" "\$@"
+EOF
+chmod +x "$T/netlog/git" "$T/netlog/gh"
+net_run() { echo build-nothing > "$FAKE_CLAUDE_PLAN"; PATH="$T/netlog:$PATH" RUN_GH="$T/netlog/gh" run_case "$d"; }
+fixture sw2
+if [ "$CASE_ON" -eq 1 ]; then
+  net_run; bare_net="$(grep -c . "$FAKE_GH/net")"
+  fixture sw2-fail; case_begin sw2
+  sibling 51 MERGED; sibling 52 CLOSED; sibling 53 MERGED; echo edit >> "$d/wt/53/src/a.ts"
+  mkdir -p "$d/wt/51/.claude"; dd if=/dev/urandom of="$d/wt/51/.claude/big" bs=1024 count=3072 2>/dev/null
+  echo 'HTTP 502: Bad Gateway (https://api.github.com/graphql)' > "$FAKE_GH/branch-prs-fail"; net_run
+fi
+expect build-no-pr "[SW] a failed PR read does not stop the run"
+stays 51 'HTTP 502' "the PR read that failed"; stays 52 'not read' "a PR that was not read after the failure"; stays 53 'src/a\.ts' "unsaved work after the failure"
+[ "$(cat "$FAKE_GH/branch-reads" 2>/dev/null)" = 51 ] && [ "$(grep -c . "$FAKE_GH/net")" -eq $((${bare_net:-0} + 1)) ] \
+  && ok "[SW] one PR read, and no other network call on top of a launch with no leftover" || bad "[SW] bare: ${bare_net:-} net: $(cat "$FAKE_GH/net" 2>/dev/null)"
+mb="$(swept | sed -nE 's/.*sweep: 3 pipeline worktrees.* ([0-9]+) MB.*/\1/p')"
+[ -n "$mb" ] && [ "$mb" -ge 3 ] && [ "$mb" -le 20 ] && ok "[SW] the log gives the disk that the 3 worktrees hold, a file of 3 MB included" || bad "[SW] disk: $(swept | tail -n 1)"
+
+# the approved ending removes its own worktree, and gives git's error when that fails
+fixture sw3; [ "$CASE_ON" -eq 0 ] || sibling 51 MERGED; echo build-nothing > "$FAKE_CLAUDE_PLAN"; run_case "$d"; gone 51 merged "the only leftover"
+swept | grep -q 'no pipeline worktree is left' && [ -z "$(left_count)" ] && ok "[SW] the log says that none is left" || bad "[SW] none left: $(swept | tail -n 1)"
+[ "$CASE_ON" -eq 0 ] || { git -C "$d/main" worktree lock "$d/wt/42"; sibling 52 MERGED; : > "$FAKE_GH/branch-prs-52.json"; }
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; rm -f "$FAKE_GH/calls"; run_case "$d" --resume; expect approved "[SW] an approved ending on a locked worktree"
+stays 52 'could not be read' "a PR read that gives no list"
+[ "$RC" -eq 0 ] && [ -d "$d/wt/42" ] && grep 'left in place' <<<"$OUT" | grep -q 'cannot remove a locked working tree' && ok "[SW] exit 0, the worktree stays, and the log gives git's error" || bad "[SW] rc=$RC $(grep 'worktree ' <<<"$OUT" | tail -n 1)"
+
 figma_read() { hook_allows "$FAKE_GH/args-$1.txt" mcp__acme_design__ get_design_context get_screenshot; }   # figma_read <session>: its hook allows the Figma reads
 no_figma() { ! grep -qi 'mcp__[a-z_]*figma' "$FAKE_GH/args-$1.txt" && hook_allows_none "$FAKE_GH/args-$1.txt" mcp__acme_design__ get_design_context get_screenshot; }
 # F7 F18 H13: the Figma reads, the figma-faithful sequence and the render-unavailable rule appear only on a frames ticket
