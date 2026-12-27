@@ -32,8 +32,8 @@ echo "config-lint selftest:"
 
 # --- the generic checker, one row or more for each keyword
 unhandled=$(jq -c 'def nodes: ., (.properties // {} | .[] | nodes), (.additionalProperties, .items | objects | nodes);
-  [nodes | keys[]] | unique - ["type","required","enum","const","pattern","minLength","minItems","minProperties","minimum",
-    "maximum","properties","additionalProperties","items", "$schema","$id","title","description","default","format"]' "$SCHEMA")
+  [nodes | keys[]] | unique - ["type","required","enum","const","pattern","minLength","minItems","minProperties",
+    "properties","additionalProperties","items", "$schema","$id","title","description","default","format"]' "$SCHEMA")
 if [[ "$unhandled" == "[]" ]]; then ok "the checker handles each keyword of the schema"; else bad "schema keywords that the checker does not handle: $unhandled"; fi
 
 passes  '.'
