@@ -1167,7 +1167,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "The rule against cd, chains and pipes does not cover a check of the list below. When it holds cd, && or a pipe, run it as written, in one call. After a check that holds cd, run 'cd $WT' alone, because the directory stays changed for your next call. $refused, also when the refusal asks for one command at a time. Skip it, name it in the PR body and leave it to the scheduler."
   fi
   echo "Read an issue or PR comment with gh issue view or gh pr view --json comments, never gh api."
-  echo "A denied command is not a reason to end your turn: skip a command outside the allowlist and name it in the PR body as skipped. Pushing $BRANCH and opening the draft PR are never skipped."
+  echo "A denied command is not a reason to end your turn: skip a command outside the allowlist and name it in the PR body as skipped.$([ -z "$SCRATCH" ] || echo " The one exception is a run of a single test file that is not a check of the list below: run it from a script in the scratch directory, as said below.") Pushing $BRANCH and opening the draft PR are never skipped."
   echo "Edit files only with the Edit and Write tools, never through a shell. Do not edit a file with python, sed -i, a heredoc or a > redirect."
   echo "Pass every PR or comment body with --body-file <a file you wrote with Write>. Never pass a body inline with --body."
   echo "A stored field the change newly reads, or a field it sends across a service boundary, gets a test that moves it through the real schema or model. Do not use a hand-built fixture for this test. A fixture that already holds the value does not prove that the store keeps the value."

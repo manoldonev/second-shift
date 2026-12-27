@@ -48,7 +48,7 @@ if [ -n "$rec" ] && [ -s "$W/sv7.starts" ]; then
 else bad "sv7 recorded no server: $(tail -n 5 "$W/sv7.log" | tr '\n' '|')"; fi
 
 wait "$c3"; rc=$?; l="$(left "$W/sv3")"
-[ "$rc" -eq 0 ] && grep -qx "$(printf 'case\tpassed\tsv3')" "$W/sv3.log" && ok "the server suite passes with only sv3 selected" || bad "sv3: rc=$rc $(tail -n 5 "$W/sv3.log" | tr '\n' '|')"
+[ "$rc" -eq 0 ] && grep -q '^  ok   (sv3) ' "$W/sv3.log" && ok "the server suite passes with only sv3 selected" || bad "sv3: rc=$rc $(tail -n 5 "$W/sv3.log" | tr '\n' '|')"
 [ ! -s "$W/sv3.starts" ] && ok "with only sv3 selected it starts no server" || bad "with only sv3 selected it started: $(tr '\n' '|' < "$W/sv3.starts")"
 [ -z "$l" ] && ok "with only sv3 selected it leaves no process" || bad "with only sv3 selected it left: [$(tr '\n' '|' <<<"$l")]"
 

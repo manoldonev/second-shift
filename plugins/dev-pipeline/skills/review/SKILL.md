@@ -213,7 +213,7 @@ review.
    <!-- SHARED-END deleted-path-hits -->
 
    <!-- SHARED-BEGIN review-criterion-tests -->
-   For each criterion of the ticket, name in `## Notes` the test that proves it, and say whether that test would fail without the change. Where your session may run tests, run that test on the base commit with the head's test file, in a scratch worktree, and give the result. Otherwise read the test, and say that you did not run it. A criterion about new behavior that no test proves is a completeness finding. Docs, instruction text and wording need no test. A test of behavior that existed before may pass without the change. Write one line for each criterion. Keep these lines although they changed no finding. They do not count toward the word limit of `## Notes`.
+   For each criterion of the ticket, name in `## Notes` the test that proves it, and say whether that test would fail without the change. A criterion about new behavior that no test proves is a completeness finding. Docs, instruction text and wording need no test. A test of behavior that existed before may pass without the change. Write one line for each criterion, in the form `- criterion: <the criterion> — <the test> — <whether it would fail without the change>`. Keep these lines although they changed no finding. They do not count toward the word limit of `## Notes`.
    <!-- SHARED-END review-criterion-tests -->
 6. **Check the rows that turn into findings.** No row gets a score. These rules read the record
    after the code review.

@@ -82,6 +82,9 @@ echo "== (h4) anything else is not granted =="
 expect_deny "(h4a) an ungranted command" "$NOTGRANTED" Bash "$(bash_in 'claude plugin list --json')" 'claude plugin list --json'
 expect_deny "(h4b) an ungranted tool" "$NOTGRANTED" WebFetch '{"url":"https://example.com","prompt":"p"}' WebFetch
 expect_deny "(h4c) an edit in the worktree outside .claude/ is never allowed" "$NOTGRANTED" Edit "$(file_in "$WT/.git/config")"
+expect_deny "(h4d) with a scratch dir, a refused command is told where a run of one test file goes" "$NOTGRANTED" Bash "$(bash_in 'pytest tests/test_a.py')" "bash $SCR/<name>.sh"
+noscr="$(jq -cn --arg cwd "$WT" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:"pytest tests/test_a.py"}}' | bash "$HOOK" "$WT" | jq -r '.hookSpecificOutput.decision.message // ""')"
+[[ "$noscr" == *"$NOTGRANTED"* && "$noscr" != *'<name>.sh'* ]] && ok "(h4e) with no scratch dir it is told only to skip" || bad "(h4e) got: $noscr"
 
 echo "== (h5) a file directly in <wt>/.claude/ =="
 expect_allow "(h5a) Edit <wt>/.claude/SECOND-SHIFT.md" Edit "$(file_in "$WT/.claude/SECOND-SHIFT.md")"

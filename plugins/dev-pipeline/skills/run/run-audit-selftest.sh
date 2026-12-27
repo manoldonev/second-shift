@@ -39,6 +39,21 @@ grep -qxF '| review-1.1 | ? | unpriced (no total_cost_usd) | ? |' "$FAKE_GH/pr-b
   && ok "[K12] the killed review's denials are unread (?), not 0" || bad "[K12] denials cells: $(grep -E '^[|] review' "$FAKE_GH/pr-body.md" | tr '\n' '|')"
 sleep 1; session_sleep_reap
 
+# (poll-bound) a `sleep` first on the path logs each wait of the scheduler, and whether the build session's child was alive
+fixture poll-bound; mkdir -p "$d/bin"
+cat > "$d/bin/sleep" <<EOF
+#!/usr/bin/env bash
+s=gone; ! pgrep -f "sleep 60 -- \$FAKE_GH\\$" >/dev/null 2>&1 || s=alive
+echo "\$1 \$s" >> '$d/waits'; exec /bin/sleep "\$@"
+EOF
+chmod +x "$d/bin/sleep"; : > "$d/waits"
+# 25 waits of 0.2 s and two of 1 s make the bound of 7 s; a wait of 1 s after the child died is the grace period's
+printf 'build-sleep\n' > "$FAKE_CLAUDE_PLAN"; PATH="$d/bin:$PATH" RUN_BUILD_TIMEOUT=7 run_case "$d"
+expect build-blocked "(poll-bound) a session past its bound"
+[ "$(head -n 25 "$d/waits" | cut -d' ' -f1 | sort -u)" = 0.2 ] && [ "$(sed -n '26,27p' "$d/waits" | tr '\n' '|')" = '1 alive|1 alive|' ] && [ "$(grep -c ' alive$' <<<"$(sed '1,27d' "$d/waits")")" = 0 ] \
+  && ok "(poll-bound) the session is alive through 7 s of waits, and stopped then" || bad "(poll-bound) waits: $(uniq -c "$d/waits" | tr '\n' '|')"
+session_sleep_reap
+
 # C13: the docs/plans default is where the record lands when no config says otherwise
 fixture au6; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; rm "$d/main/.claude/second-shift.config.json"
 echo '{"tracker":{"branchPrefix":"second-shift/"}}' > "$d/main/.claude/second-shift.config.local.json"
