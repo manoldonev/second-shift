@@ -43,6 +43,8 @@ settings and the lockfile stay untouched. Never offer this section yourself.
    - The one exception is a heading that `doctor` warns about in item 6. Offer to rename it, and rename
      it only after a yes.
 6. **Run doctor:** `bash "${CLAUDE_PLUGIN_ROOT}/skills/doctor/tools/doctor.sh"`, from the repo root.
+   The disk part after the summary can take minutes on a machine with many files. Run the command
+   in the background when the tool has a short time limit. You need only the lines before that part.
    Fix each line that names `qa-context.md`, within the rules of item 5, and run it again. When those
    rules or the human's answers leave such a line, name it and the edit that clears it. Any other
    WARN or FAIL is not yours to fix here: name it.

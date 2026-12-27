@@ -16,6 +16,8 @@ The setup and health plugin for the second-shift toolkit. Install it once per ma
 
 It runs `git`, `jq`, `gh` and the `claude plugin` commands on your machine, and onboard runs your repo's own check commands once. `gh` reads the second-shift releases on GitHub to compare your installed versions with the newest and, if you say yes, creates the tracker labels in your repo. Nothing is sent anywhere else. It has one hook and no agents.
 
+It reads no credentials. `gh` uses its own login, and onboard only checks whether `gh auth status` succeeds.
+
 ## Old scratch folders
 
 Sessions leave repo copies and installs in Claude Code's scratch folders. The hook runs at each session start, in every project of this machine. It looks only at the folders directly inside a session's scratchpad.
@@ -26,8 +28,6 @@ Sessions leave repo copies and installs in Claude Code's scratch folders. The ho
 - **What goes:** the whole folder. A git clone goes with its uncommitted work and with commits that exist nowhere else.
 - **What stays:** a folder with a file named `.keep` directly inside it, a registered git worktree with uncommitted work, a clone whose linked worktree is in another place, and every folder of a scratchpad that is itself a git checkout.
 - **The log** names each deleted folder, and each old folder that stayed with the reason: `~/.claude/second-shift/scratch-cleanup.log`, or the same path in `CLAUDE_CONFIG_DIR`.
-
-It reads no credentials. `gh` uses its own login, and onboard only checks whether `gh auth status` succeeds.
 
 ## More
 
