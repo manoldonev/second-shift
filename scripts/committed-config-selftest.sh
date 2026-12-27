@@ -38,6 +38,7 @@ else
   lint_rc() { # lint_rc <shellcheck> <no-archeology> <changelog-trailer> -> the exit code of the lint command
     printf '#!/bin/sh\nexit %s\n' "$1" > "$LINT_TREE/bin/shellcheck"; chmod +x "$LINT_TREE/bin/shellcheck"
     printf 'exit %s\n' "$2" > "$LINT_TREE/scripts/check-no-archeology.sh"
+    # shellcheck disable=SC2016  # the stub expands it
     printf '[ "$1" = origin/main ] || exit 2\nexit %s\n' "$3" > "$LINT_TREE/scripts/check-changelog-trailer.sh"
     ( cd "$LINT_TREE" && PATH="$LINT_TREE/bin:$PATH" bash -c "$LINT_CMD" ) >/dev/null 2>&1; echo $?
   }

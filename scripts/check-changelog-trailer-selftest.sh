@@ -112,6 +112,7 @@ form "7 a wrapped row, a capital If and a second row pass" 0 '' 'Changelog: x.
   Migration: if you follow -> reload.'
 form "8 none passes, also in the middle of a line and after a real entry" 0 '' 'Changelog: x. Migration: None.' 'Changelog: y.
   Migration: none'
+# shellcheck disable=SC2016  # literal backticks
 form "9 a Migration: after a backtick is prose" 0 '' 'Changelog: the check reads `Migration: text` now.'
 form "10 another form is refused, and the output shows it" 1 'Migration: rerun setup.' 'Changelog: x.
   Migration: rerun setup.'
