@@ -15,22 +15,27 @@ commit types and changed paths, and land on an accumulating **release PR**.
 
 1. **Feature PRs merge to `main` as squashes**, each carrying a `Changelog:` trailer in a
    commit body (or the explicit `Changelog: none` opt-out). CI enforces the trailer on any
-   PR touching `plugins/**` (`scripts/check-changelog-trailer.sh`). The trailer is where
-   migration prose lives — it becomes the body of the commit's entry in the GitHub release, and a block with a real
-   `Migration:` becomes the Release "What breaks" entry. `Migration: none` (the text from the
-   label to the end of its block is `none`, any case, one trailing period allowed) is a no-op:
-   the entry keeps it, What breaks drops it. `none` followed by more prose is a real migration:
+   PR touching `plugins/**` (`scripts/check-changelog-trailer.sh`). The first sentence of the
+   trailer is the change's point under What is new. Each `Migration:` is one row of the What to do table,
+   in the form `if you <case> -> <action>`, with at most 200 characters:
 
    ```
    fix(dev-pipeline): a mis-shaped setup lane must be loud, not a false green
 
    Changelog: config-lint now rejects a non-object lanes[]/extraLanes[] entry.
-     Migration: a config using the undocumented string shorthand now fails
-     config-lint. Rewrite ["npm ci"] as [{"name":"install","commands":["npm ci"]}].
+     Migration: if you have a string such as `"npm ci"` in lanes[] -> write
+     `{"name":"install","commands":["npm ci"]}`.
+     Migration: if you generate the config -> update the generator too.
    ```
 
-   A `BREAKING CHANGE:` footer doubles as the major-bump signal and the migration prose.
-   Trailers are extracted **grep-anywhere**, not via `git interpret-trailers`: this repo's
+   Write one `Migration:` for each case. A wrapped line is fine, as long as it is indented and no
+   blank line comes before it. `Migration: none` (any case, one trailing period allowed) means that
+   nobody has to act. CI refuses every other text, in every commit of the PR, because the squash
+   keeps every message. To repair one, run `git commit --amend`, or reword the older commit.
+
+   A `BREAKING CHANGE:` footer is the major-bump signal. The page shows its text only when the
+   commit has no migration. A migration in another form that is already on `main` stands as a note
+   under the table. Trailers are extracted **grep-anywhere**, not via `git interpret-trailers`: this repo's
    squash prefill is `COMMIT_MESSAGES` (bodies are concatenated), and git only recognizes
    trailers in the final paragraph — so a mid-body trailer must still count.
 
@@ -44,8 +49,8 @@ commit types and changed paths, and land on an accumulating **release PR**.
    breaking commit (`BREAKING CHANGE:` footer or `type!:`) → major, `feat` → minor, else patch.
 
    A plugin of the last release that has no manifest now is removed. Its commits count for the
-   version and render under a "`<name>` removed" heading. A plugin that was added and removed
-   since the last release counts as no change.
+   version and stand on the page. A plugin that was added and removed since the last release
+   counts as no change.
 
 3. **Human judgment lands on the release PR** — see the checklist it renders into its own
    body. Wrong migration prose is corrected in the GitHub release after publishing, because the notes
@@ -57,9 +62,9 @@ commit types and changed paths, and land on an accumulating **release PR**.
 
 4. **Merging the release PR tags and publishes** (`.github/workflows/release-publish.yml`):
    it creates `vX.Y.Z` on the merge commit and the GitHub Release together, with the body
-   assembled from `BREAKING CHANGE:`/`Changelog:` trailers ("Nothing breaks." rendered
-   explicitly when there are none), the consumer upgrade recipe, and one entry for each commit under
-   each plugin that it touched. To print it before the merge, run
+   in four parts: What to do ("Nothing to do." when no commit asks for anything), Upgrade, What is
+   new, and All changes, a folded list with one line for each commit that touched a plugin. The
+   release PR body shows the same What to do part. To print the page before the merge, run
    `bash scripts/derive-release.sh release-notes` on `main`.
    `/second-shift:onboard` resolves `releases/latest` — cutting the Release IS the publish
    step. The same job then force-moves the `stable` tag to the release commit: repos
@@ -93,7 +98,7 @@ bash plugins/second-shift/skills/onboard/tools/pin-resolve.sh manoldonev/second-
 | Gate | Where | What it enforces |
 | --- | --- | --- |
 | `check-frozen-files.sh` | every PR except `release/next` | no `plugin.json` version or marketplace `metadata.version` edits; the deletion of a whole plugin passes |
-| `check-changelog-trailer.sh` | every PR except `release/next` | a `plugins/**` PR carries `Changelog:` or `Changelog: none` |
+| `check-changelog-trailer.sh` | every PR except `release/next` | a `plugins/**` PR carries `Changelog:` or `Changelog: none`, and each `Migration:` is `none` or `if you <case> -> <action>` with at most 200 characters |
 | `release-base-swept` | the release PR only | main's push run is green at the commit the branch was cut from; the release PR runs no selftest sweep of its own |
 
 ## Things the derivation does NOT decide

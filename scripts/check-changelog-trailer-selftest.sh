@@ -87,6 +87,55 @@ git -C "$R" add . && git -C "$R" -c user.name=t -c user.email=t@t commit -qm "ch
 rc=$?
 [ "$rc" -eq 0 ] && ok "4 explicit opt-out passes" || bad "4 expected rc=0, got $rc"
 
+# ---- The form of a migration. Each case is one branch; the first message is the older commit.
+R="$TMP/r6"; mkdir -p "$R"; mkrepo "$R"
+form() { # form <label> <want rc> <value the output must hold, or ''> <commit body>...
+  local label="$1" want="$2" value="$3" out rc body
+  shift 3
+  git -C "$R" checkout -q -B case main
+  for body in "$@"; do
+    echo z >> "$R/plugins/p/f.txt"
+    git -C "$R" -c user.name=t -c user.email=t@t commit -qam "fix: a change" -m "$body"
+  done
+  out="$( cd "$R" && bash "$GATE" main 2>&1 )"; rc=$?
+  if [ "$rc" -eq "$want" ] && grep -qF -- "$value" <<<"$out"; then ok "$label"; else bad "$label: rc=$rc, wanted $want and '$value' in: $out"; fi
+}
+chars() { printf "%${1}s" '' | tr ' ' x; }
+row_of() { printf 'if you x -> é%s' "$(chars $(($1 - 13)))"; }
+
+form "6 a row passes" 0 '' 'Changelog: x.
+  Migration: if you pin -> bump the ref.'
+form "7 a wrapped row, a capital If and a second row pass" 0 '' 'Changelog: x.
+  Migration: If you
+  pin -> bump
+  the ref.
+  Migration: if you follow -> reload.'
+form "8 none passes, also in the middle of a line and after a real entry" 0 '' 'Changelog: x. Migration: None.' 'Changelog: y.
+  Migration: none'
+# shellcheck disable=SC2016  # literal backticks
+form "9 a Migration: after a backtick is prose" 0 '' 'Changelog: the check reads `Migration: text` now.'
+form "10 another form is refused, and the output shows it" 1 'Migration: rerun setup.' 'Changelog: x.
+  Migration: rerun setup.'
+form "11 a case without an action is refused" 1 'Migration: if you pin ->' 'Changelog: x.
+  Migration: if you pin ->'
+form "12 an action without a case is refused" 1 'Migration: if you -> bump' 'Changelog: x.
+  Migration: if you -> bump'
+form "13 an empty migration is refused" 1 'no text' 'Changelog: x.
+  Migration:'
+form "14 200 characters pass, not bytes" 0 '' "Changelog: x.
+  Migration: $(row_of 200)"
+form "15 201 characters are refused, with the count" 1 '201 characters' "Changelog: x.
+  Migration: $(row_of 201)"
+form "16 a line outside a block is refused, also in the correct form" 1 'Migration: if you pin -> bump.' 'Changelog: x.
+Migration: if you pin -> bump.'
+form "17 an indented line after a blank line is outside too" 1 'Migration: if you pin -> bump.' 'Changelog: x.
+
+  Migration: if you pin -> bump.'
+form "18 none outside a block passes" 0 '' 'Changelog: x.
+Migration: none.'
+form "19 a bad older commit is refused behind a good newer one" 1 'Migration: old text' 'Changelog: x.
+  Migration: old text' 'Changelog: none'
+
 # ---- Drift guard: the gate must not regress to grep -q on the log pipeline.
 if grep -qE 'git log .*--format=%B \| grep -qE' "$GATE"; then
   bad "5 gate uses grep -q on the git log pipeline again — the SIGPIPE false-negative returns"
