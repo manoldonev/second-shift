@@ -728,7 +728,7 @@ route_smoke() { # route_smoke <attempt> -> 0 ok, 1 red (log at $STATE/smoke-<att
     [ -n "$must" ] || { smoke_red "$rs declares no must-show value — the record must name one per screen"; continue; }
     if [ "$scales" = 1 ]; then
       c="$(subst "$SMOKE_CMD" '{route}' "$(shquote "$route")")"; c="$(subst "$c" '{mustShow}' "$(shquote "$must")")"
-      if lane "$c" >> "$log" 2>&1 </dev/null; then echo "ok: $rs shows '$must'" >> "$log"; say "smoke: $rs rendered to $png and shows '$must'"; else smoke_red "$rs must-show '$must' not satisfied"; fi
+      if lane "$c" >> "$log" 2>&1 </dev/null; then echo "ok: $rs shows '$must'" >> "$log"; say "smoke: $rs rendered to $png and shows '$must'"; else smoke_red "$rs must-show '$must' not satisfied: $c"; fi
       continue
     fi
     for s in $scales; do # both scales run even after a red, so the findings carry both
@@ -963,10 +963,10 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "Run each shell command in the worktree: start each Bash call with 'cd $WT && ', then the command. The working directory resets between calls, and a call without the cd runs in the main checkout. Use no other chain, no shell variables and no \$( ) substitution. Run each check below exactly as written, after that cd."
     echo "The rule against another chain does not cover a check of the list below. When it holds cd, && or a pipe, run it as written after that cd, in one call. When such a check is still refused, do not rewrite or split it. Skip it, name it in the PR body and leave it to the scheduler."
   else
-    echo "Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables. Do not chain commands with ; or &&. Do not use \$( ) substitution. Run each check below exactly as written."
+    echo "Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables. Do not chain commands with ; or &&. Do not use \$( ) substitution. Run each check below by its script."
   fi
   echo "Read an issue or PR comment with gh issue view or gh pr view --json comments, never gh api."
-  echo "A denied command is not a reason to end your turn: skip a command outside the allowlist and name it in the PR body as skipped.$([ -z "$SCRATCH" ] || echo " The one exception is a run of a single test file that is not a check of the list below: run it from a script in the scratch directory, as said below.") Pushing $BRANCH and opening the draft PR are never skipped."
+  echo "A denied command is not a reason to end your turn: skip a command outside the allowlist and name it in the PR body as skipped.$([ -z "$SCRATCH" ] || echo " The one exception is a run of a single test file, or a red command that you must reproduce, that is not a check of the list below: run it from a script in the scratch directory, as said below.") Pushing $BRANCH and opening the draft PR are never skipped."
   echo "Edit files only with the Edit and Write tools, never through a shell. Do not edit a file with python, sed -i, a heredoc or a > redirect."
   echo "Pass every PR or comment body with --body-file <a file you wrote with Write>. Never pass a body inline with --body."
   echo "A stored field the change newly reads, or a field it sends across a service boundary, gets a test that moves it through the real schema or model. Do not use a hand-built fixture for this test. A fixture that already holds the value does not prove that the store keeps the value."
@@ -1063,7 +1063,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     fi
     cat "$2"
   fi
-  [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. Reproduce a red test file on its own, and every other red check with its own command. Then fix the cause. If the check itself is wrong, say so in the PR."; cat "$3"; }
+  [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. Reproduce a red test file on its own. Reproduce every other red check of the list above with its script, bash $SCRATCH/check-<n>.sh. When a red line names a command that is not in that list, such as a setup lane, a render or a smoke command, write the command to a script of your own in the scratch directory and run that script. Then fix the cause. If the check itself is wrong, say so in the PR."; cat "$3"; }
   if [ -n "$CI_RED" ]; then
     echo; echo "## Failing CI checks"
     echo "These checks fail in CI on the PR's head, although the same command can pass on this machine. Find the cause of each one and fix it:"; ci_red_list
@@ -1941,7 +1941,7 @@ committed_record_exists() { # the branch on origin already committed its own rec
 }
 if committed_record_exists; then RECORD_SOURCE=committed; say "record: already committed on $BRANCH — the receipt on disk is not consulted"
 elif [ "$REVIEW_ONLY" -eq 1 ]; then not_reviewable "its branch $BRANCH carries no decision record of its own at $RECORD_REL"
-else RECORD_SOURCE=receipt; [ -f "$RECORD" ] || terminal env-no-record "no intake record at $RECORD — run /intake-toolkit:intake $ISSUE first. A run moves the receipt into its run folder: a new run from the start needs it copied back from $LOG_DIR/run-$ISSUE/<run>/receipt.md"; fi
+else RECORD_SOURCE=receipt; [ -f "$RECORD" ] || terminal env-no-record "no intake record at $RECORD — run /intake-toolkit:intake $ISSUE first. When a pull request of this ticket is merged, only a new intake starts it again: never copy its old receipt back. When none is merged, a run may have moved the receipt into its run folder: a new run from the start needs it copied back from $LOG_DIR/run-$ISSUE/<run>/receipt.md"; fi
 if [ "$REVIEW_ONLY" -eq 1 ]; then
   pushed_first="$(record_first_commit "$MAIN_ROOT" "$PUSHED_TIP")"; first_rc=$?
   [ "$first_rc" -ne 2 ] || terminal env-shallow-history "$(shallow_history)"

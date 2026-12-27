@@ -144,4 +144,4 @@ case "$first" in grep|find|ls|wc|head|cat|tail)
 esac
 # 4.
 [ -n "$SCR" ] || not_granted "Bash: $CMD"
-decide deny "Bash: $CMD is not on this session's allowlist: skip it and name it in the PR body as skipped. The one exception is a run of a single test file that is not a check of your prompt's list: write it to a script in the scratch dir and run it as bash $2/<name>.sh."
+decide deny "Bash: $CMD is not on this session's allowlist: skip it and name it in the PR body as skipped. The one exception is a run of a single test file, or a red command that you must reproduce, that is not a check of your prompt's list: write it to a script in the scratch dir and run it as bash $2/<name>.sh."
