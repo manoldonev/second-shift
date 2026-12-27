@@ -3,7 +3,7 @@
 The setup and health plugin for the second-shift toolkit. Install it once per machine, then run it in each repo you want to use the toolkit in.
 
 - `/second-shift:onboard` detects the repo's tracker (GitHub Issues or JIRA) and its install, lint, typecheck and test commands, runs each command once, shows you the whole config on one screen to accept or edit, and writes `.claude/second-shift.config.json`, the marketplace entry in `.claude/settings.json`, `.claude/second-shift.lock.json` and a consent note, `.claude/SECOND-SHIFT.md`.
-- `/second-shift:doctor` checks what is installed against the committed lockfile and prints the exact command for each problem it finds. Then it reports the disk that session scratch folders, pipeline worktrees and an old cache hold, and counts nameless Docker volumes. It deletes nothing.
+- `/second-shift:doctor` checks what is installed against the committed lockfile and prints the exact command for each problem it finds. Then it reports the disk that the temp area of Claude Code with its scratch folders, pipeline worktrees, the repo's other linked worktrees and an old cache hold, and counts nameless Docker volumes. It deletes nothing.
 - `/second-shift:local-dev-refresh` updates this machine's second-shift plugins.
 
 ## Examples

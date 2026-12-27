@@ -144,7 +144,9 @@ Every reviewer follows this general flow:
 
 How you reach for tools when gathering evidence. It sets the standard your review is held to.
 
-**Work in the checkout that you were given.** Do not copy or clone the repo, and do not run an install. Read another branch with `git show <ref>:<path>`. Remove a trial copy before you report.
+<!-- LOCKSTEP-BEGIN leaf-agent-tree-rule -->
+**Work in the checkout that you were given, a git worktree included.** Make no second tree: no copy or clone of the repo and no worktree. Do not run an install. Read another branch with `git show <ref>:<path>`. When a claim needs a run of another branch, do not run it, and say so in your report.
+<!-- LOCKSTEP-END leaf-agent-tree-rule -->
 
 **Prefer the structured tools where the harness provides them.** When `Grep`, `Glob`, and `Read` are available to you, use them to locate and read code — they are statically analyzable and produce no permission friction. Where the harness does **not** expose them (a condition observed on at least one harness: with `Bash` present, `Grep`/`Glob` are not offered to reviewer agents, and the harness's own error redirects you to Bash `grep`/`find`), **batched Bash search is sanctioned** — a compound `grep`/`find` (or a small `;`/newline/pipe batch) is the rational, turn-budget-respecting way to search, and is explicitly **NOT** to be broken into one analyzable command per call. There is no one-command-per-call rule; batching is expected.
 

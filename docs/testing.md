@@ -77,7 +77,7 @@ Before you remove one, make sure that no other worktree on the machine has a run
 - The reason for the copy goes above the first marker, never between the markers.
 - `docs/plans/` is not compared: a record quotes a block as it was on its day.
 
-These copies sit inside one plugin and stay marked. `plan-decision-ledger`, `plan-table-columns` and `plan-table-rule`: a main session has no way to preload a skill. `receipt-versions`: the lint must not depend on the layout of a document.
+These copies sit inside one plugin and stay marked. `plan-decision-ledger`, `plan-table-columns` and `plan-table-rule`: a main session has no way to preload a skill. `receipt-versions`: the lint must not depend on the layout of a document. `leaf-agent-tree-rule`, with one more copy in intake-toolkit: a skill for one paragraph costs more than the copies.
 
 **When a document states a fact about the code,** no marker helps. Let a script derive the list from the code and compare it with the document in both directions. It fails on a shape that it does not know. When neither way fits, leave the coupling without a guard.
 

@@ -32,6 +32,10 @@ You ONLY review plan completeness, feasibility, and consistency with the codebas
 - Question product decisions (that's the human's call)
 - Debate which algorithm is better — DO flag missing integration constraints, data contracts, and performance risks of the chosen algorithm
 
+<!-- LOCKSTEP-BEGIN leaf-agent-tree-rule -->
+**Work in the checkout that you were given, a git worktree included.** Make no second tree: no copy or clone of the repo and no worktree. Do not run an install. Read another branch with `git show <ref>:<path>`. When a claim needs a run of another branch, do not run it, and say so in your report.
+<!-- LOCKSTEP-END leaf-agent-tree-rule -->
+
 ## Process
 
 ### Step 0: Classify the plan type

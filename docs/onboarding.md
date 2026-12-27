@@ -36,7 +36,7 @@ already, add the rule by hand:
 
 <!-- LOCKSTEP-BEGIN agent-copy-rule -->
 ```markdown
-- Agents work in the checkout that they were given. They do not copy or clone the repo, and they do not run an install in a copy. They read another branch with `git show`, and they remove a trial copy before they report.
+- Agents work in the checkout or git worktree that they were given, and they can install dependencies there. They read another branch with `git show <ref>:<path>`. When they need a second tree, for example to run another branch, they make a git worktree outside the temp and scratch folders, never a copy or clone of the repo. Before they report, they remove each worktree that they made, or report its path when it holds work to keep. Copies that a shipped script or test makes are not covered.
 ```
 <!-- LOCKSTEP-END agent-copy-rule -->
 
@@ -240,7 +240,7 @@ back as policy. Onboard offers to scaffold this file from your answers.
 
 `/second-shift:doctor` checks that the lockfile's plugins are installed, the marketplace ref, the
 config, and the agent file of each added reviewer. In a repo that follows a moving ref, it warns about a
-plugin that is older than the newest release. It warns about headings in `qa-context.md` that shakedown does not read. Every FAIL prints its fix, and the exit code is the FAIL count. Its last part reports disk: scratch folders of sessions, the old cache, pipeline worktrees and nameless Docker volumes. It can take minutes, and it never changes the exit code. Run it after cloning, after upgrades, and whenever the toolkit seems
+plugin that is older than the newest release. It warns about headings in `qa-context.md` that shakedown does not read. Every FAIL prints its fix, and the exit code is the FAIL count. Its last part reports disk: the whole temp area of Claude Code with the largest scratch folders in it, the old cache, pipeline worktrees, the repo's other linked worktrees and nameless Docker volumes. It can take minutes, and it never changes the exit code. Run it after cloning, after upgrades, and whenever the toolkit seems
 missing.
 
 Rolling out to the rest of the team, upgrades and rollback: [`team-rollout.md`](team-rollout.md).
