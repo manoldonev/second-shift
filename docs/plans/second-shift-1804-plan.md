@@ -10,6 +10,8 @@
 
 - [x] 2.1 Limit the "See each new guard fail once" rule, and add the rule for suites of deleting scripts (`docs/testing.md`)
 
+- [x] 2.2 Narrow the rule to code that deletes, moves or sends, in the two shared blocks and in the testing document, and name no guard file (`plugins/dev-pipeline/skills/review/SKILL.md`, `docs/testing.md`)
+
 ## 3. Verification
 
 - [x] 3.1 Run the shared-text and record suites at the head, and the static checks

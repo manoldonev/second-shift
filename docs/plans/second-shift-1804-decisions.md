@@ -4,7 +4,7 @@ Receipt: v8
 
 ## Summary
 
-The build and the review sessions get one rule about a proof that a test fails without the change. The proof is a reading, or a run that something outside the code under test holds inside the test's own temp folder. The review accepts a reading for code that deletes, moves, overwrites or sends. `docs/testing.md` names the same rule for suites of deleting scripts.
+The build and the review sessions get one rule about a proof that a test fails without the change. The proof is a reading, or a run that something outside the code under test holds inside the test's own temp folder. The review accepts a reading for code that deletes or moves files, or that sends something out. `docs/testing.md` names the same rule for suites of deleting scripts.
 
 Open regions: none.
 
@@ -28,7 +28,7 @@ Provenance legend: `user-delegated` = the operator gave the choice to the agent.
 
 Options weighed:
 
-- D-1: (a) keep the general first statement, and ban unheld runs of all code that deletes, moves, overwrites or sends — more red-first runs become readings, but tests of code with no write, deletion or send still run; (b) the same, with the ban only for deletions and moves outside the working tree and for sends — more red-first runs stay, but broken code can still overwrite a real file; (c) one rule for dangerous code only — shorter, and it drops the ticket's first point for all other code. The build (user-delegated) chose (a) because it is the scope that the ticket states.
+- D-1: (a) narrow: code that deletes or moves files, or sends something out, judged by what it can reach when it is broken — ordinary red-first runs stay, but a broken script can still overwrite a real file; (b) wide: any code that writes a file, and the first red run of every new test — it also protects real files from an overwrite, but most red-first runs become readings. The operator (user-answered) chose (a). Operator: "Narrow (Recommended)"
 - D-2: (a) one `SHARED` block that both prompts read — one text, and one more name in the list of blocks and in its suite; (b) a line in `run.sh` for the build and a sentence in the review skill — fewer edits, but two texts of one rule that can drift. The agent (user-delegated) chose (a) because the ticket wants one rule in both texts and `docs/testing.md` says to share text inside one plugin.
 - D-3: (a) every build prompt — a fix round gets the rule too, and each prompt is some lines longer; (b) the first round only — a later round, where a review can ask for the proof, has no rule. The agent (user-delegated) chose (a) because each round is a new session.
 - D-4: (a) one sentence in the present block — the lane and the manual review both get it; (b) a new form of the criterion line — the verdict grammar and its readers change too. The agent (user-delegated) chose (a) because the third field of the line already takes free text.
