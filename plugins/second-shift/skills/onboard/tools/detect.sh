@@ -309,8 +309,8 @@ shell_path() { # $1 dir, $2 (optional) the rest of the path → one shell word
   esac
 }
 STACKS="[]"
-add_stack() { # $1 kind, $2 dir, $3 build tool, $4 the start of each command that reaches it from the repo root, shell-quoted
-  STACKS="$(jq -c --arg k "$1" --arg d "$2" --arg t "$3" --arg r "$4" '. + [{kind:$k, dir:$d, buildTool:$t, run:$r}]' <<< "$STACKS")"
+add_stack() { # $1 kind, $2 dir, $3 build tool
+  STACKS="$(jq -c --arg k "$1" --arg d "$2" --arg t "$3" '. + [{kind:$k, dir:$d, buildTool:$t}]' <<< "$STACKS")"
 }
 J_LINT=""; J_LINT_SRC=""; J_TC=""; J_TC_SRC=""; J_TEST=""; J_TEST_SRC=""
 J_BUILD=""; J_BUILD_SRC=""; J_FMT=""; J_FMT_SRC=""; J_IT=""; NPM_IN_JVM_TEST=""; POM_NPM_BUILDS=""; READ_FILES=""
@@ -362,7 +362,7 @@ for d in ${JVM_DIRS[@]+"${JVM_DIRS[@]}"}; do
       [[ -n "$t" ]] && NPM_IN_JVM_TEST="$bf hooks the node-gradle task $t to the test task"
     fi
   fi
-  add_stack jvm "$d" "$tool" "$inv"
+  add_stack jvm "$d" "$tool"
   READ_FILES="${READ_FILES:+$READ_FILES + }$bf"
 done
 # The system tool may not fit a build this deep (a sample project, say), so a human decides about it.
@@ -421,7 +421,7 @@ for d in */; do
     pnpm) run="$call -C $q " ;;
     *)    run="npm --prefix $q run " ;;
   esac
-  add_stack js "$d" "$PM" "${run% }"
+  add_stack js "$d" "$PM"
   before="$TEST"; build_before="$BUILD"
   add_scripts "$pj" "$run" "$note"
   [[ "$TEST" != "$before" ]] && TEST_PARTS=$((TEST_PARTS + 1))

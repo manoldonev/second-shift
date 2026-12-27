@@ -125,6 +125,9 @@ find . -name '*.json' -type f -print0 | xargs -0 -n1 jq empty
 SKIP_STRESS=1 bash tools/run-selftests.sh --full
 ```
 
+Run one suite with `env -u CLAUDE_CODE_SESSION_ID SKIP_STRESS=1 bash <suite>`, and single cases of a
+`run*-selftest.sh` suite with `SELFTEST_CASES="<case> <case>"` before `bash`.
+
 The third line takes minutes. A lane build (`run.sh`) runs the test files that it changed, and the
 scheduler runs the sweep in every round. In an interactive session a
 foreground `Bash` call is reaped at 2 minutes whatever its `timeout`, so run it as

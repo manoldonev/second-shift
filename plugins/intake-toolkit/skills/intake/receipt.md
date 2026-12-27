@@ -169,30 +169,10 @@ Write the whole record in plain technical English:
   (`Run: shared with the #<parent> split — slices #a, #b, #c`), and embed the shared snapshot. When
   the ticket came back to Split from the Interview, the `Run:` line also names the pre-split run
   this one superseded (`; supersedes the pre-split run on #<parent>`).
-- **Test intent** — draft each `AC-n` line from the AC's own text. **Every `exempt`, `holds` and
-  `unchecked` line is the operator's**: put it to them as a question, record the answer as its own
-  `intent` row, and only then write the line, citing that row. Never write one silently.
-  **A Java criterion.** Do this only when a runner of the config has the format `junit-xml`. Java
-  test code compiles as one unit. A test that names a class that does not exist yet stops the whole
-  test compile. Every tagged Java test of that runner then gets a verdict for its file and not for
-  its case. So word the `AC-n` line as behavior that a test sees through code that exists already,
-  such as a request to an endpoint, when there is such a way. When the only proof is a unit test of
-  a new class, keep that criterion and accept the file-level verdicts.
-  **A test that no runner takes.** Do this only when the config entry that the lane reads has
-  `testRunners`: under `commands`, the sole id, else the id equal to the main checkout's directory
-  name. For each line that states a behavior, find where a sibling test of such behavior lives. With
-  no sibling, take the place where the repo keeps tests of that kind. Match the path of a test there
-  against each runner's `when` globs as the scheduler does: a shell `case` pattern on the path from
-  the repo root, so `*` also crosses `/`. For a Java integration test a match is not enough. When
-  the build excludes the class from the `test` task, or the test needs a service that the run does
-  not have (a database in Docker, say), that place does not match: the runner would report the test
-  red or not run it. When one fitting place matches, ask nothing and write
-  nothing extra. When no fitting place matches, ask the operator now, with three options: the
-  `unchecked` line; a test in a place that a runner matches; a new runner that the operator adds to
-  the config before the launch. Record the answer as an `intent` row. For the second option, the row
-  names the path. Under the second and the third option, the `AC-n` line keeps stating the behavior.
-  **An unattended intake** follows `interviewing-baseline`, "Test intent", and leaves this question
-  too under a `pause-and-ask` region.
+- **Test intent** — draft each `AC-n` line from the AC's own text. **Every `exempt` line is the
+  operator's**: put it to them as a question, record the answer as its own `intent` row, and only
+  then write the line, citing that row. Never write one silently. **An unattended intake** follows
+  `interviewing-baseline`, "Test intent".
 
 ## Probe the record
 
@@ -219,7 +199,7 @@ and asks the operator at once.
 Record a partial round only on the operator's word, on the `Requirements:` step line. Each item
 still `unverified` in a report the operator accepts becomes its own `OR-n` with disposition
 `pause-and-ask`. A ticket AC that the accepted report does not list counts as `unverified`. Never
-guess the status of an unchecked AC line or guess-point.
+guess the status of an unverified AC line or guess-point.
 
 ### Act on the report
 
@@ -291,8 +271,8 @@ cannot check:
   section. It is wrong when the change adds an interface that other code calls or parses: that is a
   `contract` row. The lint checks a contract only where you marked one.
 - **Test intent** — re-read the ticket's AC block: the lint cannot see an id you left off the
-  `ACs:` line. It also cannot tell wording from behavior, so judge each `exempt`, `holds` and
-  `unchecked` line against the row it cites. The row must record the decision on that very line, not
+  `ACs:` line. It also cannot tell wording from behavior, so judge each `exempt` line
+  against the row it cites. The row must record the decision on that very line, not
   another subject. A `user-delegated` row covers a line about behavior only when the operator gave
   that very choice to you.
 
@@ -324,8 +304,8 @@ sizes and queues):
   never queued by intake: queueing it is the operator's.
 
 Then hand off: name the receipt's path, its lint result, each ticket text you amended, each
-criterion with an `exempt`, `holds` or `unchecked` line and the row it cites, each question an
+criterion with an `exempt` line and the row it cites, each question an
 unattended intake left under a `pause-and-ask` region, and the command that launches the run. When
-such a question is about an `exempt`, `holds` or `unchecked` line, or is one that a delegation does
+such a question is about an `exempt` line, or is one that a delegation does
 not cover, say that the operator must settle it in the receipt before they launch, and how ("A
 receipt that waits for an answer" above, and `interviewing-baseline`, "Test intent").

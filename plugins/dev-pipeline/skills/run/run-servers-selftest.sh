@@ -24,7 +24,7 @@ stop_left() { # a killed process can have started another one after the listing,
     kill -KILL $pids 2>/dev/null; sleep 0.2
   done
 }
-trap 'case_lines; stop_left; rm -rf "$T"' EXIT
+trap 'stop_left; rm -rf "$T"' EXIT
 
 echo "[run-servers-selftest] the servers a render needs: start, ownership, stop"
 

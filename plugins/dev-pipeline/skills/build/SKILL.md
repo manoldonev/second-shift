@@ -13,11 +13,6 @@ that an unattended run would spawn, so both paths build against the same record.
 This path does not do the steps that the scheduler does after its build:
 
 - It does not run the checks again from the first commit.
-- It does not check that each tagged test fails on the tree of the record commit
-  (`commands.<id>.testRunners`). Under a runner with format `cases`, `vitest-json`,
-  `jest-json` or `junit-xml`, the unit is the named test, `file::case`, not the file. It does not run
-  the head leg either, where a test whose file does not load or compile on that tree must pass. The review notes that
-  this check did not run on this path.
 - It does not run the route smoke, the PR-convention check or the in-flight check.
 - It does not apply the round and cost caps.
 - It does not write the run block on the PR, so the PR has no `## Decisions made for you` table.
@@ -111,9 +106,3 @@ This path does not do the steps that the scheduler does after its build:
   checks again from the first commit. Here that is your job, so run all of the checks. Also run the
   check of the changed record rows, which must exit 0:
   `bash <this skill's base directory>/../../tools/record-changes.sh <the record at the baseline commit> <the record at the head>`
-  When the record has `## Test intent`, also run the plan coverage check:
-  `bash <this skill's base directory>/../../tools/plan-coverage.sh --head <the record at the head> <the record at the baseline commit> <the plan>`
-  It must exit 0, or 3 (not-applicable). An AC added during the build counts only when the record
-  at the head also carries the ledger row that decided it, with `user-answered` or
-  `user-delegated` provenance; the baseline still governs every AC it defines. The fresh review runs this check again before it decides.
-  While the check is red, `post-review-status.sh` posts no approving `second-shift/review` status.

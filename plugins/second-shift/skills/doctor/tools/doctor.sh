@@ -302,8 +302,7 @@ else
   jvm_cmd="$(java_runs || jq -r --arg re "$JVM_CALL_RE" 'first(
     ((.commands | objects | to_entries[]) as {$key, $value} | ($value | objects)
       | (("lint", "typecheck", "test", "format") as $k | [$k, .[$k]]),
-        (("lanes", "extraLanes") as $k | .[$k] | arrays | .[] | objects | .commands | arrays | .[] | [$k, .]),
-        (.testRunners | arrays | .[] | objects | ["testRunners", .command])
+        (("lanes", "extraLanes") as $k | .[$k] | arrays | .[] | objects | .commands | arrays | .[] | [$k, .])
       | .[0] |= "commands.\($key).\(.)"),
     (.design | objects | .liveRender | objects
       | (("command", "smokeCommand") as $k | [$k, .[$k]]),

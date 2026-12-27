@@ -212,36 +212,9 @@ review.
    - Open each hit of a path that the PR deletes or renames. A reference that still expects the old path is a `[blocker]` at that file:line. A hit that is history or prose is not a finding. A reference to the path in another repo, such as a consumer's file or a URL, is not a finding. The deleted path is in the diff, so this rule permits the read of the hit's file and a finding at a line that the diff does not touch.
    <!-- SHARED-END deleted-path-hits -->
 
-   Then run the AC coverage check of the plan, as the scheduler does after its checks. Write the
-   record at `FIRST` to a file (`git --no-replace-objects show $FIRST:<record> > <file>`). Then run
-   `bash <this skill's base directory>/../../tools/plan-coverage.sh --head <record at the head> <record at FIRST> <plan at the head>`.
-   The plan is `<plansDir>/<repo>-<key>-plan.md`, beside the record
-   ([the script](../../tools/plan-coverage.sh)). The record at the head is read for one thing: an
-   AC added after the baseline counts when a `D-n` row added or edited since the baseline carries
-   `user-answered` or `user-delegated` provenance. The check names the row and its provenance, not
-   who wrote it: the build records its own changes as `user-delegated`. That row still gets its
-   departed line in step 4. Every baseline AC is still read from the baseline.
-   - Exit 1 is a `[blocker]` that names what the check printed. The causes are an AC with no test
-     task, a tag neither record defines, a tag only the head defines with no `user-answered` or
-     `user-delegated` ledger change, an unparseable task line, or no plan.
-   - Exit 3 is not-applicable: the record has no `## Test intent`, or the ticket has no AC block.
-     It is never a blocker.
-   - Exit 2 means that the check could not read the AC set of the record. Say so in `## Notes`.
-
-   `post-review-status.sh` runs the same check and posts no `success` while the check is red.
-   The next check proves that each tagged test fails on the tree of the record commit: the file
-   under a runner of format `exit`, each named `file::case` under a reporting runner. Only
-   the scheduler makes it. A lane run makes it before its review and reports it in the run block
-   of the PR body. Do not run it: a session that runs tests in a worktree it controls does not
-   give that proof. Test whether the body has the run block. The filter prints only `true` or
-   `false`:
-   `gh pr view <pr> --json body --jq '.body | test("(^|\n)## second-shift run\\b")'`.
-   On `false`, no result of the check exists. A PR built through `/dev-pipeline:build` has no run
-   block until a `run.sh --review-only` run reviews it, under every tracker, and a lane run that was
-   killed before its end leaves none either.
-   Write in `## Notes`:
-   `fails without the change: no result — the PR body has no run block, as on the handoff path`.
-   It is a line in `## Notes`, never a finding.
+   <!-- SHARED-BEGIN review-criterion-tests -->
+   For each criterion of the ticket, name in `## Notes` the test that proves it, and say whether that test would fail without the change. A criterion about new behavior that no test proves is a completeness finding. Docs, instruction text and wording need no test. A test of behavior that existed before may pass without the change. Write one line for each criterion, in the form `- criterion: <the criterion> — <the test> — <whether it would fail without the change>`. Keep these lines although they changed no finding. They do not count toward the word limit of `## Notes`.
+   <!-- SHARED-END review-criterion-tests -->
 6. **Check the rows that turn into findings.** No row gets a score. These rules read the record
    after the code review.
 
@@ -468,7 +441,7 @@ review.
    The format matches the lane's own verdicts, but no scheduler reads this comment. A finished run
    has exited, and a re-launch of the ticket builds before it reviews. The comment is for the human
    who decides the merge. Never edit it.
-   Whoever edits a posted verdict in place later re-checks it with `bash <this skill's base directory>/../../tools/post-review-status.sh --recheck <comment id> <pr> <sha> <record at the head> <record at FIRST> <the comment's URL>`, which posts the status the edited comment implies, or `error` when it breaks a rule. `<record at the head>` is the record file in the checkout, not a copy: the script reads the plan beside that file.
+   Whoever edits a posted verdict in place later re-checks it with `bash <this skill's base directory>/../../tools/post-review-status.sh --recheck <comment id> <pr> <sha> <the comment's URL>`, which posts the status the edited comment implies, or `error` when it breaks a rule.
 
    Then collapse the earlier verdicts and build replies of the PR as outdated:
    `bash <this skill's base directory>/../../tools/minimize-verdicts.sh <pr> <comment id>`
@@ -481,14 +454,13 @@ review.
    Then check `headRefOid` again. If it is no longer the sha on your `reviewed:` line, the head
    moved during your review. Post no status, and say so in a plain PR comment. Otherwise, post the
    same verdict as a commit status on that sha. Never use a raw `gh api` call:
-   `bash <this skill's base directory>/../../tools/post-review-status.sh <pr> <sha> <body file> <record at the head> <record at FIRST> <your comment's URL>`
-   ([the script](../../tools/post-review-status.sh)). `<record at the head>` is the record file in
-   the checkout, not a copy: the script reads the plan beside that file. The script runs the checker again on the
+   `bash <this skill's base directory>/../../tools/post-review-status.sh <pr> <sha> <body file> <your comment's URL>`
+   ([the script](../../tools/post-review-status.sh)). The script runs the checker again on the
    body you posted. Under `second-shift/review` it posts `success` for approve and `failure` for
-   needs-work. An approve with red plan coverage posts nothing. A consumer that requires
+   needs-work. A consumer that requires
    `second-shift/review` in branch protection cannot merge a PR without this status.
-   - Exit 1: the body breaks a rule, or the plan coverage of the approve is red. No status was
-     posted. Say so in a plain PR comment that names the failed rules or the coverage lines that
+   - Exit 1: the body breaks a rule. No status was
+     posted. Say so in a plain PR comment that names the failed rules that
      the script printed. Never put a `verdict:` line in that comment.
    - Exit 3: the post failed. Say so in a plain PR comment.
 

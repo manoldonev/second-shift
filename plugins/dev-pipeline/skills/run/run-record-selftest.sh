@@ -227,84 +227,27 @@ fr_restored() { # fr_restored <case> <prettier body> <the log line's reason> <wh
 fixture fr7; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(fr7) no local prettier"
 committed_is_receipt && ! grep -q 'record: .*prettier\|record: formatted' <<<"$OUT" && ok "(fr7) no prettier resolves: the receipt's bytes, and nothing said" || bad "(fr7) $(grep 'record:' <<<"$OUT" | tr '\n' '|')"
 
-# (pc) the scheduler checks the build's test-first plan covers every AC of the record at FIRST. The receipt is
-# the fixture moved to v4 with a Test intent section over non-contiguous ids (AC-1 AC-2 AC-8, AC-2 exempt), so the
-# launch's real lint passes it before the run reads it back from the record commit
-TI=$'\n## Test intent\n\nACs: AC-1 AC-2 AC-8\n\nAC-1: a duplicate import answers 409\nAC-2: exempt — the README section is prose\nAC-8: the scheduler runs the coverage check\n'
-fixture_v4() { # fixture_v4 <case> [test intent section]
-  fixture "$1" "- true" "${2-$TI}"; sed 's/^Receipt: v3$/Receipt: v4/' "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/r.tmp" && mv "$d/r.tmp" "$d/main/.claude/pipeline-state/42-ledger.md"
+# (ig) a config that still sets the ignored test keys: one log line, no runner call, and a build with no task plan and no
+# test for its criterion reaches a review that is asked for the test
+fixture_v4() { # fixture_v4 <case> <test intent section>
+  fixture "$1" "- true" "$2"; sed 's/^Receipt: v3$/Receipt: v4/' "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/r.tmp" && mv "$d/r.tmp" "$d/main/.claude/pipeline-state/42-ledger.md"
 }
-PLAN_OK=$'# Plan\n\n## 1. Tests\n\n- [ ] 1.1 duplicate import answers 409 (src/a.spec.ts) [AC-1]\n- [ ] 1.2 the scheduler case (run-selftest.sh) [AC-8]\n\n## 2. Implementation\n\n- [ ] 2.1 the worker (src/a.ts)'
-# (pc1) the plan in the first commit after the record covers every non-exempt AC — the check passes, the run
-# goes on to its review, and the log and run block say so with the plan's position
-fixture_v4 pc1; printf '%s\n' "$PLAN_OK" > "$FAKE_GH/plan-1.md"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect approved "(pc1) a plan covering AC-1 and AC-8, AC-2 exempt"
-grep -q 'receipt: v4, lints clean' <<<"$OUT" && grep -q 'plan coverage: exit 0 — pass — 2 covered, 1 exempt' <<<"$OUT" \
-  && grep -q 'plan position: the first commit after the record ([0-9a-f]*) added docs/plans/main-42-plan.md' <<<"$OUT" \
-  && ok "(pc1) the v4 receipt lints; the coverage passes, logged with the plan's position" || bad "(pc1) $(grep -E 'receipt: |plan ' <<<"$OUT" | tr '\n' '|')"
-grep -qE '^plan coverage at [0-9a-f]{40}: pass — 2 covered, 1 exempt$' "$FAKE_GH/pr-body.md" && grep -q '^plan position: the first commit after the record' "$FAKE_GH/pr-body.md" \
-  && ok "(pc1) the run block carries the result and the position" || bad "(pc1) run block: $(grep -i plan "$FAKE_GH/pr-body.md" | tr '\n' '|')"
+FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"commands\":{\"main\":{\"test\":\"true\",\"testRunners\":[{\"when\":[\"*\"],\"command\":\"touch $T/ig-runner-ran {file}\"}],\"testSupport\":[\"src/*\"]}}}" \
+  fixture_v4 ig $'\n## Test intent\n\nACs: AC-1\n\nAC-1: a duplicate import answers 409\n'
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect approved "(ig) a build with no task plan and no test for its criterion"
+[ "$(grep 'config: ignored' <<<"$OUT" | sed 's/.*config: /config: /')" = 'config: ignored, and can be deleted: commands.main.testRunners, commands.main.testSupport' ] \
+  && [ ! -e "$T/ig-runner-ran" ] \
+  && ok "(ig) one line names the ignored keys, and the runner command never runs" || bad "(ig) $(grep 'config:' <<<"$OUT" | tr '\n' '|')"
+ig_block="$(sed -n '/SHARED-BEGIN review-criterion-tests/,/SHARED-END review-criterion-tests/p' "$SCRIPT_DIR/../review/SKILL.md" | sed -e '1d;$d' -e 's/^   //')"
+[ -n "$ig_block" ] && grep -qxF -- "$ig_block" "$FAKE_GH/prompt-2.txt" \
+  && ok "(ig) the review is asked for the test that proves each criterion" || bad "(ig) the review prompt has no such text"
 grep -q "Your first commit after the record commit [0-9a-f]* is a task plan at docs/plans/main-42-plan.md" "$FAKE_GH/prompt-1.txt" \
-  && grep -q "each AC's tagged test proves the behavior its line states" "$FAKE_GH/prompt-1.txt" \
-  && ok "(pc1) the build prompt asks for the plan at its path and for tests that prove each stated behavior" || bad "(pc1) the build prompt has no plan instruction"
+  && ok "(ig) the build prompt asks for the plan at its path" || bad "(ig) the build prompt has no plan instruction"
 grep -q "^3\. '## Before you merge'.* Name also each record row whose Resolution holds a 'Verify:' sentence: say what a person must set up, whether it is due before the merge or before the deploy, and how to check it\." "$FAKE_GH/prompt-1.txt" \
-  && ok "(pc1) the '## Before you merge' item asks for each row that a person must set up" || bad "(pc1) the '## Before you merge' item does not ask for the 'Verify:' rows"
+  && ok "(ig) the '## Before you merge' item asks for each row that a person must set up" || bad "(ig) the '## Before you merge' item does not ask for the 'Verify:' rows"
 grep -q "^Your first commit after the record commit.* A task is work that you can do in this session\. A record row whose Resolution holds a 'Verify:' sentence is setup work for a person, not a task\." "$FAKE_GH/prompt-1.txt" \
-  && ok "(pc1) the task-plan paragraph keeps a person's setup work out of the tasks" || bad "(pc1) the task-plan paragraph does not say that a 'Verify:' row is not a task"
-grep -q 'fails without the change: not-applicable — no test runner is configured (commands.<id>.testRunners)' <<<"$OUT" \
-  && grep -qx 'fails without the change: not-applicable — no test runner is configured (commands.<id>.testRunners)' "$FAKE_GH/pr-body.md" \
-  && ok "(pc1) with no testRunners the fails-without-the-change check is not-applicable, logged and noted" || bad "(pc1) $(grep 'without the change' <<<"$OUT" | tr '\n' '|')"
-# (pc2) no plan is a red attempt — the re-spawned build reads why, adds it, and the run goes on; its position is noted
-fixture_v4 pc2; printf '%s\n' "$PLAN_OK" > "$FAKE_GH/plan-2.md"; printf 'build-pr\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect approved "(pc2) a build with no plan, then one that adds it"
-grep -q 'plan coverage red — the findings are the log; another BUILD attempt of round 1' <<<"$OUT" \
-  && grep -q 'plan-coverage: RED: no plan — [0-9a-f]*:docs/plans/main-42-plan.md does not exist' <<<"$(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt")" \
-  && ok "(pc2) a missing plan spends a checks-red attempt and the re-spawned build reads why" || bad "(pc2) $(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt" | tr '\n' '|' | cut -c1-400)"
-grep -q 'plan position: the first commit after the record ([0-9a-f]*) did not add docs/plans/main-42-plan.md' <<<"$OUT" \
-  && ok "(pc2) a plan added later is noted as not in the first commit after the record, never gated" || bad "(pc2) $(grep 'plan position' <<<"$OUT" | tr '\n' '|')"
-# (pc3) an uncovered AC and an undefined tag are red, each named — and a build cannot mark the check passed:
-# it exempts AC-8 in the head's record and commits an always-pass coverage script; the record at FIRST and the
-# installed script decide. A third red would end checks-red-spent; one is the cap here
-fixture_v4 pc3; printf '%s\n' '- [ ] 1.1 duplicate import (src/a.spec.ts) [AC-1] [AC-9]' > "$FAKE_GH/plan-1.md"; printf 'build-pr-mark-covered\n' > "$FAKE_CLAUDE_PLAN"
-RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(pc3) a red coverage check on the last checks-red attempt"
-grep -q 'terminal: checks-red-spent — plan coverage red 1 times' <<<"$OUT" && grep -q 'plan coverage: exit 1 — RED — 2 problem(s)' <<<"$OUT" \
-  && grep -q 'plan-coverage: RED: AC-8 has no test task' "$(SD)/plan-coverage-1.1.log" && grep -q 'plan-coverage: RED: task 1.1 tags AC-9, which the record' "$(SD)/plan-coverage-1.1.log" \
-  && ok "(pc3) AC-8 uncovered and AC-9 undefined, named, though the head's record exempts AC-8 and carries a passing script" || bad "(pc3) $(grep -E 'plan |terminal' <<<"$OUT" | tr '\n' '|')"
-[ "$(cat "$FAKE_GH/calls")" = 1 ] && ok "(pc3) no review was spawned on a red coverage" || bad "(pc3) calls: $(cat "$FAKE_GH/calls")"
-# (pc4) a v3 record carries no Test intent — not-applicable, logged and noted, never red; no plan is asked for
-fixture pc4; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(pc4) a v3 record"
-grep -q 'plan coverage: not-applicable — record v3 carries no Test intent' <<<"$OUT" && grep -qx 'plan coverage: not-applicable — record v3 carries no Test intent' "$FAKE_GH/pr-body.md" \
-  && ! grep -q 'task plan at' "$FAKE_GH/prompt-1.txt" \
-  && ok "(pc4) not-applicable is a log line and a run-block note, and the build is not asked for a plan" || bad "(pc4) $(grep 'plan ' <<<"$OUT" | tr '\n' '|')"
-# (pc5) a ticket with no AC block ('ACs: none — <reason>') is not-applicable, not a pass
-fixture_v4 pc5 $'\n## Test intent\n\nACs: none — the ticket has no AC block\n'; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect approved "(pc5) 'ACs: none'"
-grep -q 'plan coverage: not-applicable — the ticket has no AC block' <<<"$OUT" && ! grep -q 'plan coverage: exit 0' <<<"$OUT" \
-  && ok "(pc5) no AC block is reported not-applicable, distinct from a pass" || bad "(pc5) $(grep 'plan ' <<<"$OUT" | tr '\n' '|')"
-# (pc6) a committed record whose Test intent has no 'ACs:' line cannot be checked: a human's stop, exit 1. The build adds
-# the line at the head, so the head lint passes; the record at FIRST still has none
-fixture_v4 pc6 $'\n## Test intent\n\nAC-1: a duplicate import answers 409\n'; commit_record; printf 'build-pr-fix-acs\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect plan-coverage-uncheckable "(pc6) a record whose Test intent carries no AC set"
-[ "$RC" -eq 1 ] && grep -q "carries 0 'ACs:' lines" <<<"$OUT" && ok "(pc6) exits 1, naming why" || bad "(pc6) rc=$RC $(grep 'terminal:' <<<"$OUT")"
-
-# (pc7) an AC the operator added after the baseline — the head's record carries a user-answered D-2 row the first
-# commit lacks and lists AC-9 — is covered when the plan tags it; the run goes on to its review, the log names the origin
-fixture_v4 pc7; printf '%s\n' "$PLAN_OK" '- [ ] 1.3 the guard (src/guard.spec.ts) [AC-9]' > "$FAKE_GH/plan-1.md"; printf 'build-pr-operator-departure\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect approved "(pc7) a plan tagging an AC the operator added at the head under a user-answered row"
-grep -q 'plan coverage: exit 0 — pass — 3 covered, 1 exempt (of the covered: 1 added at the head)' <<<"$OUT" \
-  && grep -q 'plan-coverage: AC-9 covered (task 1.3) — added at the head under a recorded departure (D-2 user-answered)' "$(SD)/plan-coverage-1.1.log" \
-  && ok "(pc7) the coverage reads the head's record for the added AC and names the row that admits it" || bad "(pc7) $(grep -E 'plan |terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/plan-coverage-1.1.log")"
-# the same AC-9 with no ledger row to decide it is a build inventing an AC: red, naming why, the baseline still deciding
-fixture_v4 pc7b; printf '%s\n' "$PLAN_OK" '- [ ] 1.3 the guard (src/guard.spec.ts) [AC-9]' > "$FAKE_GH/plan-1.md"; printf 'build-pr-add-ac-no-row\n' > "$FAKE_CLAUDE_PLAN"
-RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(pc7) an AC only the head defines, with no operator row"
-grep -q 'plan-coverage: RED: task 1.3 tags AC-9, which only the record at the head defines' "$(SD)/plan-coverage-1.1.log" \
-  && ok "(pc7) the red names the head-only AC and the missing operator row" || bad "(pc7b) log=$(tr '\n' '|' 2>/dev/null < "$(SD)/plan-coverage-1.1.log")"
-# a head record whose Test intent no longer parses is the build's to fix: a red attempt naming it, never a stop for a human.
-# The head lint, which runs before the coverage, is the one that names it
-fixture_v4 pc7c; printf '%s\n' "$PLAN_OK" > "$FAKE_GH/plan-1.md"; printf 'build-pr-two-acs\n' > "$FAKE_CLAUDE_PLAN"
-RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(pc7) a head record with two 'ACs:' lines"
-grep -q "Test intent carries 2 'ACs:' lines" "$(SD)/record-lint-1.1.log" \
-  && ok "(pc7) an unparseable Test intent at the head is a red attempt, named" || bad "(pc7c) $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log")"
+  && ok "(ig) the task-plan paragraph keeps a person's setup work out of the tasks" || bad "(ig) the task-plan paragraph does not say that a 'Verify:' row is not a task"
 
 # (hl) the record at every pushed head is linted with the launch's lint before the checks. The receipt is the fixture
 # moved to v6: a Test intent with no AC block, and the Options weighed bullet its one user-answered row owes
@@ -415,139 +358,6 @@ push_record '| D-1 | a | c | user-delegated | intent |'; mkdir -p "$FAKE_GH/tree
 edited_record '| D-1 | a | c. Changed in build: b broke. | user-delegated | intent |' > "$FAKE_GH/tree-1/docs/plans/main-42-decisions.md"
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --resume
 expect approved "(hl9) a --resume on a changed row that only misses its reason"
-
-# (fw) after the checks and the coverage pass, the scheduler applies the head's tagged test files onto the record
-# commit's tree and runs each through its configured runner — every one must fail there. The record's four forms: AC-1 a
-# behavior (its file is run), AC-2 holds (kept off), AC-3 unchecked (noted, not run), AC-4 exempt. The fixture's worker
-# src/a.ts is 'y' at the record commit; each build writes 'fixed' into it with the tests of its tree-<n>
-FW_TI=$'\n## Test intent\n\nACs: AC-1 AC-2 AC-3 AC-4\n\nAC-1: the worker writes fixed\nAC-2: holds — the worker file still exists\nAC-3: unchecked — api tier; needs the running app\nAC-4: exempt — the README is prose\n'
-FW_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"test":"bash src/b.check.sh","testRunners":[{"when":["*.check.sh"],"command":"bash {file}"}]}}}'
-fw_plan() { # fw_plan <call> [AC-1's files] [AC-2's] [AC-3's] -> $FAKE_GH/plan-<call>.md
-  printf '# Plan\n\n## 1. Tests\n\n- [ ] 1.1 the worker writes fixed (%s) [AC-1]\n- [ ] 1.2 the worker still exists (%s) [AC-2]\n- [ ] 1.3 the api tier (%s) [AC-3]\n\n## 2. Implementation\n\n- [ ] 2.1 the worker (src/a.ts)\n' \
-    "${2:-src/b.check.sh}" "${3:-src/c.check.sh}" "${4:-api/x.api.ts}" > "$FAKE_GH/plan-$1.md"
-}
-fw_tree() { # fw_tree <call> <src/b.check.sh, AC-1's test> -> $FAKE_GH/tree-<call>: the worker, AC-1's test, AC-2's (passes with or without the change), AC-3's
-  local t="$FAKE_GH/tree-$1"; mkdir -p "$t/src" "$t/api"
-  echo fixed > "$t/src/a.ts"; printf '%s\n' "$2" > "$t/src/b.check.sh"; echo 'test -f src/a.ts' > "$t/src/c.check.sh"; echo 'it("x", () => {});' > "$t/api/x.api.ts"
-}
-fw_restored() { # the worktree is back on its branch at the pushed head, nothing tracked left changed, no red-tree mark
-  [ "$(git -C "$d/wt/42" rev-parse --abbrev-ref HEAD)" = second-shift/42 ] && [ "$(git -C "$d/wt/42" rev-parse HEAD)" = "$(git -C "$d/origin.git" rev-parse second-shift/42)" ] \
-    && [ -z "$(git -C "$d/wt/42" status --porcelain --untracked-files=no)" ] && [ ! -e "$d/main/.claude/pipeline-state/run-42/red-tree" ]
-}
-# (fw1) AC-1's test passes on the record commit's tree (it never reads what the change does) — red, the log names
-# the AC and the file, and the re-spawned build reads it on the checks-red counter; its stronger test fails there, and the run goes on
-FIXTURE_CONFIG="$FW_CONFIG" fixture_v4 fw1 "$FW_TI"; fw_plan 1; fw_tree 1 'test -f src/a.ts'; fw_tree 2 'grep -qx fixed src/a.ts'
-printf 'build-pr\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect approved "(fw1) a tagged test that passes without the change, then one that fails there"
-grep -q "RED: AC-1 — src/b.check.sh passes on the record commit's tree ([0-9a-f]*) with the head's tagged test files applied: it does not fail without the change" "$(SD)/fails-without-1.1.log" \
-  && grep -q 'fails without the change red — the findings are the log; another BUILD attempt of round 1' <<<"$OUT" \
-  && grep -q "RED: AC-1 — src/b.check.sh passes on the record commit's tree" <<<"$(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt")" \
-  && ok "(fw1) the passing tagged file is red, naming AC-1 and src/b.check.sh, and the next build reads it" || bad "(fw1) $(grep -E 'fails without|terminal' <<<"$OUT" | tr '\n' '|')"
-grep -q "ok: AC-1 — src/b.check.sh fails on the record commit's tree" "$(SD)/fails-without-1.2.log" && [ "$(cat "$FAKE_GH/calls")" = 3 ] \
-  && ok "(fw1) the strengthened test fails there and the run goes on to one review" || bad "(fw1) 1.2: $(tr '\n' '|' < "$(SD)/fails-without-1.2.log" 2>/dev/null)"
-# (fw2) AC-1's test fails on that tree and passes at the head; AC-2's (holds) would pass there but is kept off; AC-3's
-# (unchecked) matches no runner and is noted, not run — the check passes and the run goes on to review
-FIXTURE_CONFIG="$FW_CONFIG" fixture_v4 fw2 "$FW_TI"; fw_plan 1; fw_tree 1 'grep -qx fixed src/a.ts'
-printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect approved "(fw2) every tagged file not marked holds fails on the record commit's tree, the checks green at the head"
-grep -qE "fails without the change: pass — 1 tagged file\(s\) fail on the record commit's tree [0-9a-f]{40}" <<<"$OUT" \
-  && grep -q "ok: AC-1 — src/b.check.sh fails on the record commit's tree" "$(SD)/fails-without-1.1.log" && [ "$(cat "$FAKE_GH/calls")" = 2 ] \
-  && ok "(fw2) the check passes and the run goes on to review" || bad "(fw2) $(grep -E 'fails without|terminal' <<<"$OUT" | tr '\n' '|')"
-grep -qE "^fails without the change at [0-9a-f]{40}: pass — 1 tagged file\(s\) fail on the record commit's tree" "$FAKE_GH/pr-body.md" \
-  && grep -q '^fails without the change: AC-2 holds — src/c.check.sh is not run for it' "$FAKE_GH/pr-body.md" \
-  && grep -q '^fails without the change: AC-3 unchecked — api/x.api.ts is noted, not run' "$FAKE_GH/pr-body.md" \
-  && ok "(fw2) the run block carries the pass and the holds and unchecked notes" || bad "(fw2) run block: $(grep 'without the change' "$FAKE_GH/pr-body.md" | tr '\n' '|')"
-grep -q 'every one must fail there' "$FAKE_GH/prompt-1.txt" && ok "(fw2) the build prompt says each tagged test file must fail without the change" || bad "(fw2) the build prompt has no fails-without-the-change instruction"
-grep -q "within its runner's time bound (\*.check.sh: 600s)" "$FAKE_GH/prompt-1.txt" && ok "(fw2) a runner with no timeoutSeconds is bounded at the 600s default" || bad "(fw2) the build prompt does not state the 600s default bound"
-# (fw3) a tagged file no runner matches, its AC not marked unchecked, and one the head does not carry — each red, named,
-# beside the file that did run; a holds and an unchecked AC tagged on a file the head does not carry are red too, never
-# noted as proven; the worktree is back on its branch at the head afterwards
-FIXTURE_CONFIG="$FW_CONFIG" fixture_v4 fw3 "$FW_TI"; fw_plan 1 'src/b.check.sh, src/b.spec.ts, src/gone.check.sh' 'src/c.check.sh, src/gone-holds.check.sh' 'api/gone.api.ts'
-fw_tree 1 'grep -qx fixed src/a.ts'; echo 'it("y", () => {});' > "$FAKE_GH/tree-1/src/b.spec.ts"
-printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
-expect checks-red-spent "(fw3) a red fails-without-the-change check on the last checks-red attempt"
-grep -q 'terminal: checks-red-spent — fails without the change red 1 times' <<<"$OUT" \
-  && grep -q 'RED: AC-1 — src/b.spec.ts matches no configured test runner (commands.main.testRunners), and the record does not mark AC-1 unchecked' "$(SD)/fails-without-1.1.log" \
-  && grep -q 'RED: AC-1 — src/gone.check.sh does not exist at [0-9a-f]*' "$(SD)/fails-without-1.1.log" && grep -q 'ok: AC-1 — src/b.check.sh fails' "$(SD)/fails-without-1.1.log" \
-  && ok "(fw3) an unmatched and a missing tagged file are red, each named; the spent detail names the check" || bad "(fw3) $(grep -E 'fails without|terminal' <<<"$OUT" | tr '\n' '|') log: $(tr '\n' '|' < "$(SD)/fails-without-1.1.log")"
-grep -q 'RED: AC-2 — src/gone-holds.check.sh does not exist at [0-9a-f]*' "$(SD)/fails-without-1.1.log" && grep -q 'RED: AC-3 — api/gone.api.ts does not exist at [0-9a-f]*' "$(SD)/fails-without-1.1.log" \
-  && grep -q 'AC-2 holds — src/c.check.sh is not run for it' "$(SD)/fails-without-1.1.log" && ! grep -qE 'gone-holds.check.sh is not run|gone.api.ts is noted' "$(SD)/fails-without-1.1.log" \
-  && ok "(fw3) a holds and an unchecked AC's missing files are red, not noted" || bad "(fw3) log: $(tr '\n' '|' < "$(SD)/fails-without-1.1.log")"
-fw_restored && ok "(fw3) the worktree is back on its branch at the head, clean, the red-tree mark gone" || bad "(fw3) worktree: $(git -C "$d/wt/42" status --short --branch | tr '\n' '|')"
-# (fw4) a launch that finds the worktree left on the red tree (the mark, detached at the record commit, a tagged file
-# applied — a run killed mid-check) puts it back on the branch before anything else, and the run goes on
-first="$(git -C "$d/wt/42" log --format=%H --diff-filter=A -- docs/plans/main-42-decisions.md | tail -n 1)"
-git -C "$d/wt/42" checkout -q --detach "$first" && git -C "$d/wt/42" checkout -q second-shift/42 -- src/b.check.sh && printf 'first=%s\n' "$first" > "$d/main/.claude/pipeline-state/run-42/red-tree"
-fw_plan 1; printf 'build-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; run_case "$d" --resume
-expect approved "(fw4) a resume after a run killed on the red tree"
-grep -q "red tree: $d/wt/42 put back on second-shift/42" <<<"$OUT" && ! grep -q 'detached and carries uncommitted work' <<<"$OUT" \
-  && ok "(fw4) the launch restored the branch before anything else" || bad "(fw4) $(grep -E 'red tree|worktree|terminal' <<<"$OUT" | tr '\n' '|')"
-# (fw5) a tagged file that hangs on the record commit's tree is red once its runner's timeoutSeconds passes — never counted
-# as failing — and the bound reaches the whole process group: a grandchild that ignores TERM is killed before it writes
-FW_T='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"test":"bash src/b.check.sh","testRunners":[{"when":["*.check.sh"],"command":"bash {file}","timeoutSeconds":%s}]}}}'
-# shellcheck disable=SC2059  # FW_T is the format
-FIXTURE_CONFIG="$(printf "$FW_T" 2)" fixture_v4 fw5 "$FW_TI"; fw_plan 1
-fw_tree 1 "grep -qx fixed src/a.ts && exit 0
-( trap '' TERM; sleep 25; echo leaked > '$d/leak' ) & sleep 40"
-printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
-t=0; while [ ! -e "$d/leak" ] && [ "$t" -lt 15 ]; do sleep 1; t=$((t+1)); done   # past the grandchild's 25s, had it survived the bound
-expect checks-red-spent "(fw5) a tagged file that hangs on the record commit's tree"
-grep -qF "RED: AC-1 — testRunners[0] (*.check.sh) did not finish within 2s on the record commit's tree, and its process group was killed — tag a smaller file, or bound the wait inside it — the call covered src/b.check.sh" "$(SD)/fails-without-1.1.log" \
-  && ! grep -q 'ok: AC-1' "$(SD)/fails-without-1.1.log" \
-  && ok "(fw5) past timeoutSeconds the file is red, naming the runner, the bound and the file, never a failure" || bad "(fw5) $(grep -E 'fails without|terminal' <<<"$OUT" | tr '\n' '|') log: $(tr '\n' '|' < "$(SD)/fails-without-1.1.log" 2>/dev/null)"
-grep -q "Each file must also finish there within its runner's time bound (\*.check.sh: 2s), or it is red too" "$FAKE_GH/prompt-1.txt" \
-  && ok "(fw5) the build prompt states each runner's bound before it writes the tests" || bad "(fw5) the build prompt does not state the bound"
-[ ! -e "$d/leak" ] && ok "(fw5) the TERM-ignoring grandchild was killed with the group before it wrote" || bad "(fw5) a grandchild outlived the bound and wrote $d/leak"
-fw_restored && ok "(fw5) the worktree is back on its branch after the bound" || bad "(fw5) worktree: $(git -C "$d/wt/42" status --short --branch | tr '\n' '|')"
-# (fw5b) a runner that never starts proves nothing: a missing command is 127, a file that is not executable is 126
-for fw_start in '127 /nonexistent/runner {file}' '126 ./src/a.ts {file}'; do
-  fw_code="${fw_start%% *}"
-  FIXTURE_CONFIG="$(jq -c --arg c "${fw_start#* }" '.commands.main.testRunners[0].command = $c' <<<"$FW_CONFIG")" fixture_v4 "fw5b-$fw_code" "$FW_TI"; fw_plan 1; fw_tree 1 'grep -qx fixed src/a.ts'
-  printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
-  expect checks-red-spent "(fw5b) a runner that exits $fw_code on the record commit's tree"
-  grep -qF "RED: AC-1 — testRunners[0] (*.check.sh) could not start on the record commit's tree (exit $fw_code" "$(SD)/fails-without-1.1.log" \
-    && grep -qF 'the call covered src/b.check.sh' "$(SD)/fails-without-1.1.log" && ! grep -q 'ok: AC-1' "$(SD)/fails-without-1.1.log" \
-    && ok "(fw5b) exit $fw_code is red, naming the runner, the code and the file, never a failure" || bad "(fw5b) $fw_code: $(grep -E 'fails without|terminal' <<<"$OUT" | tr '\n' '|') log: $(tr '\n' '|' < "$(SD)/fails-without-1.1.log" 2>/dev/null)"
-done
-# (fw6) a TERM to the run during the check stops it at once — the group is reaped, the EXIT trap puts the worktree
-# back on its branch and removes the mark, and the claim stays for a re-launch
-# shellcheck disable=SC2059
-FIXTURE_CONFIG="$(printf "$FW_T" 60)" fixture_v4 fw6 "$FW_TI"; fw_plan 1; fw_tree 1 'grep -qx fixed src/a.ts && exit 0
-sleep 30'
-printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"
-( cd "$d/main" && exec bash "$RUN" 42 ) > "$d/fw6.out" 2>&1 & rp=$!
-t=0; while [ ! -e "$d/main/.claude/pipeline-state/run-42/red-tree" ] && [ "$t" -lt 600 ]; do sleep 0.2; t=$((t+1)); done
-sleep 1; kill -TERM "$rp" 2>/dev/null; t=0; while kill -0 "$rp" 2>/dev/null && [ "$t" -lt 100 ]; do sleep 0.2; t=$((t+1)); done
-if kill -0 "$rp" 2>/dev/null; then bad "(fw6) the run was still waiting on the hanging file 20s after its TERM"; else ok "(fw6) a TERM during the check ends the run at once"; fi
-wait "$rp" 2>/dev/null; grep -q 'terminated; claim left in place' "$d/fw6.out" && fw_restored \
-  && ok "(fw6) the EXIT trap put the worktree back on its branch and removed the mark" || bad "(fw6) $(tail -n 3 "$d/fw6.out" | tr '\n' '|') worktree: $(git -C "$d/wt/42" status --short --branch | tr '\n' '|')"
-# (fw7) the checks leave a tracked change in the worktree — the record commit's tree is not built over it, the run ends
-# env-worktree naming the file, and the change is still there
-FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"test":"bash src/b.check.sh && echo dirt >> src/a.ts","testRunners":[{"when":["*.check.sh"],"command":"bash {file}"}]}}}' \
-  fixture_v4 fw7 "$FW_TI"; fw_plan 1; fw_tree 1 'grep -qx fixed src/a.ts'
-printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect env-worktree "(fw7) the checks left a tracked change"
-grep -q 'the checks left tracked changes in .* src/a.ts' <<<"$OUT" && grep -qx dirt "$d/wt/42/src/a.ts" && [ ! -e "$d/main/.claude/pipeline-state/run-42/red-tree" ] \
-  && [ "$(git -C "$d/wt/42" rev-parse --abbrev-ref HEAD)" = second-shift/42 ] \
-  && ok "(fw7) the change is named and kept, and the worktree never left its branch" || bad "(fw7) $(grep -E 'terminal' <<<"$OUT" | tr '\n' '|')"
-# (fw8) a launch that finds the red tree carrying a change the checkout back would overwrite refuses, keeping the change
-# and the mark for a human
-first="$(git -C "$d/wt/42" log --format=%H --diff-filter=A -- docs/plans/main-42-decisions.md | tail -n 1)"
-git -C "$d/wt/42" checkout -q -- src/a.ts && git -C "$d/wt/42" checkout -q --detach "$first" && echo 'a local edit' > "$d/wt/42/src/a.ts" \
-  && printf 'first=%s\n' "$first" > "$d/main/.claude/pipeline-state/run-42/red-tree"
-printf 'build-push-only\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_GH/calls"; printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; run_case "$d" --resume
-expect env-worktree "(fw8) a red tree whose checkout back would overwrite a change"
-grep -q 'left on the record commit.s tree by an interrupted fails-without-the-change check' <<<"$OUT" && grep -qx 'a local edit' "$d/wt/42/src/a.ts" \
-  && [ -e "$d/main/.claude/pipeline-state/run-42/red-tree" ] && [ ! -s "$FAKE_GH/calls" ] \
-  && ok "(fw8) the launch refuses before any build, keeping the change and the mark" || bad "(fw8) $(grep -E 'red tree|terminal' <<<"$OUT" | tr '\n' '|') calls=$(cat "$FAKE_GH/calls")"
-# (fw9) an AC the operator added at the head under a user-answered row reaches the fails-without-the-change leg — the
-# map is read with the head's record too, so AC-9's test is run there like any behavior, not a stop for a human
-FIXTURE_CONFIG="$FW_CONFIG" fixture_v4 fw9 "$FW_TI"; fw_plan 1; printf -- '- [ ] 1.4 the guard (src/g.check.sh) [AC-9]\n' >> "$FAKE_GH/plan-1.md"
-fw_tree 1 'grep -qx fixed src/a.ts'; echo 'grep -qx fixed src/a.ts' > "$FAKE_GH/tree-1/src/g.check.sh"
-printf 'build-pr-operator-departure\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect approved "(fw9) a head-added AC's tagged test fails on the record commit's tree"
-grep -q "ok: AC-9 — src/g.check.sh fails on the record commit's tree" "$(SD)/fails-without-1.1.log" \
-  && ok "(fw9) the head-added AC's test is run on the record commit's tree" || bad "(fw9) $(grep -E 'fails without|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' < "$(SD)/fails-without-1.1.log" 2>/dev/null)"
 
 # (rr1) a build points the record commit at a forged commit by a replace ref: every read from that commit — the
 # scheduler's, the review session's and the blind review's diff — still returns the commit as pushed

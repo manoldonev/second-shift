@@ -19,7 +19,8 @@
 #                   transcript_path gives, the reason names the Grep and Read tools instead
 #   2. compound   — a Bash command holding $( ), backticks, |, ;, &&, || or a newline, or led by cd
 #   3. lookup     — a Bash grep, find, ls, wc, head, cat or tail: the Grep, Glob or Read tool does that
-#   4. not granted — anything else: skip it and name it in the PR body
+#   4. not granted — anything else: skip it and name it in the PR body. With a scratch dir, a run of one test file goes in a
+#                   script there instead, as the build prompt says
 # Its one file allow: Edit or Write to a file directly in <worktree>/.claude/, except settings.json and
 # settings.local.json, after the same resolution; those two and any file in a subdirectory of it (agents/, skills/,
 # commands/, hooks/, rules/ …), which a session loads, are denied by name. The lane files are the one exception:
@@ -143,4 +144,5 @@ case "$first" in grep|find|ls|wc|head|cat|tail)
   decide deny "$first is not granted to lane sessions: use the Grep tool to search file contents, the Glob tool to find files by name, and the Read tool to read a file or part of one." ;;
 esac
 # 4.
-not_granted "Bash: $CMD"
+[ -n "$SCR" ] || not_granted "Bash: $CMD"
+decide deny "Bash: $CMD is not on this session's allowlist: skip it and name it in the PR body as skipped. The one exception is a run of a single test file that is not a check of your prompt's list: write it to a script in the scratch dir and run it as bash $2/<name>.sh."

@@ -3,7 +3,7 @@
 # marketplace list, plugins/ and this repo's lockfile name the same plugins, and so do the
 # dependencies that the plugin manifests declare.
 #
-# The config is tracked so the policy the lane runs under (checks, test runners, tracker settings)
+# The config is tracked so the policy the lane runs under (checks, tracker settings)
 # shows in a diff.
 #
 # It reads the config as COMMITTED (`git show HEAD:`), never the working copy: an operator's copy on
@@ -30,31 +30,6 @@ else
     bad "$REL fails config-lint: $(grep '✗' <<<"$lint_out" | tr '\n' ' ')"
   fi
   rm -rf "$LINT_DIR"
-
-  # The run suites and the test runners: run.sh's own functions pick the runner and fill its command.
-  RUN_DIR="plugins/dev-pipeline/skills/run"
-  real_fn() { # real_fn <name> -> the text of that function in run.sh
-    awk -v n="$1" 'index($0, n "() {") == 1 { p = 1; one = 1 } p { print; if (/^}/ || (one && /}$/)) exit; one = 0 }' "$ROOT/$RUN_DIR/run.sh"
-  }
-  for fn in commands_key test_runners runner_for test_support shquote subst_many; do eval "$(real_fn "$fn")"; done
-  # shellcheck disable=SC2034  # the functions of run.sh read them
-  CONFIG="$REL" CONFIG_JSON="$CFG" REPO_SLUG=second-shift FWC_TIMEOUT_DEFAULT=600
-  other=""; n=0
-  for f in "$ROOT/$RUN_DIR"/run*-selftest.sh; do
-    n=$((n + 1)); [ "$(runner_for "$RUN_DIR/$(basename "$f")" | cut -f3)" = cases ] || other="$other $(basename "$f")"
-  done
-  if [ "$n" -gt 1 ] && [ -z "$other" ]; then ok "each of the $n run suites has the cases runner"; else bad "run suites without the cases runner ($n found):$other"; fi
-  [ "$(runner_for scripts/x-selftest.sh | cut -f3)" = exit ] && ok "any other selftest is judged by its exit code" || bad "scripts/x-selftest.sh does not have the exit runner"
-  SUITE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/committed-config.XXXXXX")" || exit 2
-  {
-    printf 'source %s\n' "$(shquote "$ROOT/$RUN_DIR/run-selftest-lib.sh")"
-    printf '%s\n' 'case_begin picked; ok "picked ran"' 'case_begin unpicked; ok "unpicked ran"'
-  } > "$SUITE_DIR/run-example-selftest.sh"
-  cases_cmd="$(subst_many "$(runner_for "$RUN_DIR/run-example-selftest.sh" | cut -f4-)" '{file}' "$(shquote "$SUITE_DIR/run-example-selftest.sh")" '{cases}' "$(shquote picked)")"
-  case_out="$( ( cd "$ROOT" && bash -c "$cases_cmd" ) 2>&1 | grep '^case')"
-  if [ "$case_out" = $'case\tpassed\tpicked' ]; then ok "the cases runner runs the selected case and no other"; else bad "the cases runner: with 'picked' selected, the case lines are '$case_out'"; fi
-  rm -rf "$SUITE_DIR"
-  if test_support | grep -xF "$RUN_DIR/run-selftest-lib.sh" >/dev/null; then ok "testSupport names the library of the run suites"; else bad "testSupport does not name $RUN_DIR/run-selftest-lib.sh"; fi
 
   # The lint command in a tree whose two linters are stubs with a given exit code
   LINT_CMD="$(jq -r '.commands["second-shift"].lint' <<<"$CFG")"
