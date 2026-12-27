@@ -82,7 +82,10 @@ echo "== (h4) anything else is not granted =="
 expect_deny "(h4a) an ungranted command" "$NOTGRANTED" Bash "$(bash_in 'claude plugin list --json')" 'claude plugin list --json'
 expect_deny "(h4b) an ungranted tool" "$NOTGRANTED" WebFetch '{"url":"https://example.com","prompt":"p"}' WebFetch
 expect_deny "(h4c) an edit in the worktree outside .claude/ is never allowed" "$NOTGRANTED" Edit "$(file_in "$WT/.git/config")"
-expect_deny "(h4d) with a scratch dir, a refused command is told where a run of one test file goes" "$NOTGRANTED" Bash "$(bash_in 'pytest tests/test_a.py')" "bash $SCR/<name>.sh"
+expect_deny "(h4d) with a scratch dir, a refused command of the repo is told which script to run" "$NOTGRANTED" Bash "$(bash_in 'yarn install')" "bash $SCR/<name>.sh"
+expect_deny "(h4d) it is skipped only when the work does not need it" "$NOTGRANTED" Bash "$(bash_in 'yarn install')" "only when the work does not need it"
+ghm="$(hook Bash "$(bash_in 'gh pr merge 7')" | jq -r '.hookSpecificOutput.decision.message // ""')"
+[[ "$ghm" == *"$NOTGRANTED: skip it"* && "$ghm" != *'<name>.sh'* ]] && ok "(h4f) a refused gh command is told only to skip" || bad "(h4f) got: $ghm"
 noscr="$(jq -cn --arg cwd "$WT" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:"pytest tests/test_a.py"}}' | bash "$HOOK" "$WT" | jq -r '.hookSpecificOutput.decision.message // ""')"
 [[ "$noscr" == *"$NOTGRANTED"* && "$noscr" != *'<name>.sh'* ]] && ok "(h4e) with no scratch dir it is told only to skip" || bad "(h4e) got: $noscr"
 
