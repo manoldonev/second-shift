@@ -21,3 +21,8 @@
 ## 4. Docs
 
 - [x] 4.1 Say who cleans up, what keeps a worktree and what goes with it (plugins/dev-pipeline/skills/run/SKILL.md, docs/inventory.md)
+
+## 5. A hand-off with a later review
+
+- [x] 5.1 Test AC-2: a review-only run after a hand-off keeps the worktree of a closed PR, and a later build ends the hand-off (plugins/dev-pipeline/skills/run/run-rows-selftest.sh)
+- [x] 5.2 Read the last build prompt of all the ticket's runs (plugins/dev-pipeline/skills/run/run.sh)

@@ -1333,11 +1333,10 @@ live_run() { # live_run <ticket>: 0 with the id of a run of it whose process is 
   done
   return 1
 }
-handed_off() { # handed_off <ticket>: its newest run wrote a build prompt and started no build session with it
-  local r last="" p
-  for r in "$LOG_DIR/run-$1"/*/; do last="$r"; done
-  for p in "$last"build-*.prompt; do [ ! -e "$p" ] || [ -e "${p%.prompt}.json" ] || return 0; done
-  return 1
+handed_off() { # handed_off <ticket>: the last build prompt that a run of it wrote started no build session. A review-only run writes none, and ends no hand-off
+  local p last=""
+  for p in "$LOG_DIR/run-$1"/*/build-*.prompt; do [ ! -e "$p" ] || last="$p"; done
+  [ -n "$last" ] && [ ! -e "${last%.prompt}.json" ]
 }
 SWEEP_BLIND=0   # 1 once a PR read of the sweep failed
 sweep_one() { # sweep_one <worktree> <its branch, or ''>: 0 when it was removed; else 1, and the log says why it stays

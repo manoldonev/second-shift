@@ -112,25 +112,30 @@ if [ "$CASE_ON" -eq 1 ]; then
   sibling 68 CLOSED; touch "$(run_dir 68 20260101T000000Z-99999999)"/build-1.1.{prompt,json}
   sibling 69 MERGED; rm "$(git -C "$d/wt/69" rev-parse --absolute-git-dir)/index"; mkdir "$(git -C "$d/wt/69" rev-parse --absolute-git-dir)/index"
   sibling 72 MERGED; git -C "$d/wt/72" rm -rq .; git -C "$d/wt/72" update-ref -d refs/heads/second-shift/72   # a clean status with no commit
+  sibling 73 CLOSED; touch "$(run_dir 73 20260101T000000Z-99999999)/build-1.1.prompt"
+  mkdir "$(run_dir 73 20260102T000000Z-99999999)"; touch "$(run_dir 73 20260102T000000Z-99999999)"/review-1.1.{prompt,json}
+  sibling 74 CLOSED; touch "$(run_dir 74 20260101T000000Z-99999999)/build-1.1.prompt"
+  mkdir "$(run_dir 74 20260102T000000Z-99999999)"; touch "$(run_dir 74 20260102T000000Z-99999999)"/build-1.1.{prompt,json}
 fi
 echo build-nothing > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-no-pr "[SW] a launch beside the worktrees of other tickets goes on to its build"
 gone 51 merged "a merged PR, with a file that git ignores"; gone 52 closed "a closed PR that holds one more commit"; gone 61 merged "a hand-off whose PR is merged"
-gone 68 closed "a closed PR whose newest run built it"
+gone 68 closed "a closed PR whose newest run built it"; gone 74 closed "a hand-off that a later run took back and built"
 [ ! -d "$d/wt/GH-67" ] && ok "[SW] a folder in uppercase with its branch in lowercase: removed" || bad "[SW] GH-67: $(swept | grep GH-67)"
 stays 53 'src/a\.ts' "an uncommitted edit"; stays 54 'new\.txt' "an untracked file that the git config hides"; stays 55 'merged or closed PR' "a commit that the PR lacks"
 stays 56 'no PR' "no PR"; stays 57 '#97 is open' "an open PR beside a merged one"; stays 58 'no PR' "a merged PR of a fork alone"
 stays 59 "Z-$$" "a run that is alive"; stays 66 "Z-$$" "a run that starts while the PR is read"; stays 60 'handed' "a hand-off whose PR is closed"
+stays 73 'handed' "a hand-off with a later review-only run, whose PR is closed"
 stays 62 detached "a detached HEAD"; stays 65 'locked' "a removal that git refuses"; stays 69 'status could not be read' "a status that cannot be read"; stays 72 'HEAD could not be read' "a HEAD that cannot be read"
 [ -d "$d/wt/63" ] && [ -d "$d/wt/64" ] && ! swept | grep -qE '/wt/6[34] ' && ok "[SW] a worktree with no state folder, or on another branch, is a person's: not touched and not named" || bad "[SW] $(swept | grep -E '/wt/6[34] ')"
 ! grep -qxE '5[34]' "$FAKE_GH/branch-reads" 2>/dev/null && ok "[SW] unsaved work costs no PR read" || bad "[SW] reads: $(tr '\n' ' ' < "$FAKE_GH/branch-reads")"
-[ "$(left_count)" = 13 ] && ok "[SW] the log counts the 13 pipeline worktrees that are left" || bad "[SW] count: $(swept | tail -n 1)"
+[ "$(left_count)" = 14 ] && ok "[SW] the log counts the 14 pipeline worktrees that are left" || bad "[SW] count: $(swept | tail -n 1)"
 # the second launch starts inside one finished worktree with the script of another, and the ticket's own worktree exists by now
 if [ "$CASE_ON" -eq 1 ]; then
   sibling 70 MERGED; sibling 71 MERGED; mkdir "$d/wt/71/.claude"; cp -R "$SCRIPT_DIR/../.." "$d/wt/71/.claude/dev-pipeline"
   OUT="$( cd "$d/wt/70/src" && bash "$d/wt/71/.claude/dev-pipeline/skills/run/run.sh" 42 --resume 2>&1 )"
 fi
 stays 70 'this launch' "the directory of the launch"; stays 71 'this launch' "the script of the launch"
-[ "$(left_count)" = 16 ] && ! swept | grep -q '/wt/42 ' && ok "[SW] the ticket's own worktree is counted and not swept" || bad "[SW] own: $(swept | grep -E '/wt/42 |pipeline worktree')"
+[ "$(left_count)" = 17 ] && ! swept | grep -q '/wt/42 ' && ok "[SW] the ticket's own worktree is counted and not swept" || bad "[SW] own: $(swept | grep -E '/wt/42 |pipeline worktree')"
 
 # a failed read: nothing more is removed or read, the sweep makes no other network call, and the run goes on
 mkdir -p "$T/netlog"
