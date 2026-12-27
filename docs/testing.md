@@ -13,7 +13,7 @@ It runs every `*-selftest.sh`, several at a time. The header of the script has i
 - **Without `--full`** the suites in `tools/slow-suites.txt` are left to CI. A suite that takes about ten seconds or more goes on that list.
 - **`SELFTEST_CHANGED_FROM=origin/main`** also runs each slow suite that the branch changed. A slow suite that the branch did not change stays with CI, also when the script that it tests changed.
 - **`SELFTEST_BASH=/bin/bash`** runs the suites under bash 3.2 on a Mac.
-- **In CI** every pull request and every push to `main` runs the full sweep on ubuntu. The required check is `lint-and-selftests`.
+- **In CI** every pull request except the release PR, and every push to `main`, runs the full sweep on ubuntu. The release PR waits for a green sweep of the `main` commit that it was cut from. The required check is `lint-and-selftests`.
 - **On macOS** the full sweep runs only at night, in `nightly-guards.yml`, or by hand with `gh workflow run nightly-guards.yml`. So a break that only macOS shows can be in `main` for a day.
 
 **A killed sweep** leaves `mktemp` directories behind, and they can turn a later run red in a suite that your change cannot reach. This finds those of the runner and of the scheduler's suites:

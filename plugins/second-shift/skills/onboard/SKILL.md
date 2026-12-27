@@ -408,6 +408,11 @@ When an entry calls `.claude/tools/second-shift-doctor.sh`, replace that entry, 
 Also emit the consent doc:
 1. Copy `${CLAUDE_PLUGIN_ROOT}/templates/consumer/SECOND-SHIFT.md` to `.claude/SECOND-SHIFT.md`,
    substituting each `{{REF}}` with `<ref>` (`main` when a following entry has none).
+   Then check that the page it links to exists at that ref:
+   `gh api --silent "repos/manoldonev/second-shift/contents/docs/inventory.md?ref=<ref>"`. An older
+   release has no such page and answers 404. Its own list is in the template of that release, so in
+   the link replace `docs/inventory.md` with `plugins/second-shift/templates/consumer/SECOND-SHIFT.md`.
+   On any other error, name the link in the final message as not checked.
    In following mode, add this sentence after the first paragraph: "Plugins update on their
    own: this repo follows `<ref>` with auto-update, so each release reaches you within minutes,
    and `/reload-plugins` applies it to a running session."
