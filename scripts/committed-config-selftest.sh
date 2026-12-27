@@ -31,18 +31,20 @@ else
   fi
   rm -rf "$LINT_DIR"
 
-  # The lint command in a tree whose two linters are stubs with a given exit code
+  # The lint command in a tree whose three linters are stubs with a given exit code
   LINT_CMD="$(jq -r '.commands["second-shift"].lint' <<<"$CFG")"
   LINT_TREE="$(mktemp -d "${TMPDIR:-/tmp}/committed-config.XXXXXX")" || exit 2
   mkdir -p "$LINT_TREE/scripts" "$LINT_TREE/bin"
-  lint_rc() { # lint_rc <shellcheck> <no-archeology> -> the exit code of the lint command
+  lint_rc() { # lint_rc <shellcheck> <no-archeology> <changelog-trailer> -> the exit code of the lint command
     printf '#!/bin/sh\nexit %s\n' "$1" > "$LINT_TREE/bin/shellcheck"; chmod +x "$LINT_TREE/bin/shellcheck"
     printf 'exit %s\n' "$2" > "$LINT_TREE/scripts/check-no-archeology.sh"
+    printf '[ "$1" = origin/main ] || exit 2\nexit %s\n' "$3" > "$LINT_TREE/scripts/check-changelog-trailer.sh"
     ( cd "$LINT_TREE" && PATH="$LINT_TREE/bin:$PATH" bash -c "$LINT_CMD" ) >/dev/null 2>&1; echo $?
   }
-  if [ "$(lint_rc 0 0)" -eq 0 ]; then ok "the lint command is green when both linters are"; else bad "the lint command is red on two green linters"; fi
-  if [ "$(lint_rc 1 0)" -ne 0 ]; then ok "a red shellcheck reds the lint command"; else bad "the lint command lost a red shellcheck"; fi
-  if [ "$(lint_rc 0 1)" -ne 0 ]; then ok "a red ticket-id lint reds the lint command"; else bad "the lint command is green on a red ticket-id lint"; fi
+  if [ "$(lint_rc 0 0 0)" -eq 0 ]; then ok "the lint command is green when the three linters are"; else bad "the lint command is red on three green linters"; fi
+  if [ "$(lint_rc 1 0 0)" -ne 0 ]; then ok "a red shellcheck reds the lint command"; else bad "the lint command lost a red shellcheck"; fi
+  if [ "$(lint_rc 0 1 0)" -ne 0 ]; then ok "a red ticket-id lint reds the lint command"; else bad "the lint command is green on a red ticket-id lint"; fi
+  if [ "$(lint_rc 0 0 1)" -ne 0 ]; then ok "a red changelog check reds the lint command"; else bad "the lint command is green on a red changelog check"; fi
   rm -rf "$LINT_TREE"
 fi
 

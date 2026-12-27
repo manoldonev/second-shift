@@ -31,10 +31,13 @@ feat(dev-pipeline): the quality pass now reverts on red
 
 Changelog: the advisory quality pass resets the worktree when its safety-net
   re-verify fails, instead of leaving a half-applied refactor.
-  Migration: none.
+  Migration: if you reset the worktree by hand after a red pass -> stop doing it.
 ```
 
-Use `Changelog: none` when nothing is consumer-visible.
+Write one `Migration: if you <case> -> <action>` for each case, at most 200 characters, or
+`Migration: none` when nobody has to act. Each one is a row of the What to do table on the release
+page. Use `Changelog: none` when nothing is consumer-visible. After the commit and before the push,
+run `bash scripts/check-changelog-trailer.sh origin/main`: it refuses another form.
 
 ## Commit verbs decide the version bump
 

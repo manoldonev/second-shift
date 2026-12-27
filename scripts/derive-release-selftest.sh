@@ -3,9 +3,9 @@
 #
 # Builds a throwaway git repo fixture (three plugins, a v1.0.0 tag, a curated commit series)
 # and asserts: changed-plugin derivation from paths, the release level from conventional
-# commit types incl. BREAKING, one version for every plugin, the entries in the release notes,
+# commit types incl. BREAKING, one version for every plugin, the four parts of the release page,
 # grep-anywhere trailer extraction incl. mid-body blocks and 'Changelog: none', release-commit
-# exclusion, apply-mode idempotency, the What-breaks assembly incl. "Nothing breaks.", and
+# exclusion, apply-mode idempotency, the same What to do part in the release PR body, and
 # both PR gates in pass and fail directions.
 # bash-3.2-safe; runs in CI via the '*-selftest.sh' discovery loop.
 #
@@ -46,11 +46,13 @@ versions() { # versions -> each plugin's version, then the marketplace's
   printf '%s ' "$(jq -r .version plugins/*/.claude-plugin/plugin.json | tr '\n' ' ')$(jq -r .metadata.version .claude-plugin/marketplace.json)"
 }
 NOTES="$WORK/notes.md"
-what_breaks() { # what_breaks <out> -> the part of the notes above the upgrade recipe
-  awk '/^## Upgrade recipe/ { exit } { print }' "$NOTES" > "$1"
+part() { # part <heading> <file> -> the text under that '## ' heading, without empty lines
+  awk -v h="## $1" '$0 == h { on = 1; next } /^## / { on = 0 } on && NF { print }' "$2"
 }
-plugin_section() { # plugin_section <plugin> <out> -> that plugin's heading and entries in the notes
-  awk -v h="### \`$1\`" '/^## Changes$/ { c = 1; next } c && index($0, h) == 1 { on = 1; print; next } on && /^##/ { exit } on { print }' "$NOTES" > "$2"
+assert_part() { # assert_part <label> <heading> <file> <expected text, without empty lines>
+  local got
+  got="$(part "$2" "$3")"
+  if [[ "$got" == "$4" ]]; then ok "$1"; else bad "$1 — $(diff <(printf '%s\n' "$4") <(printf '%s\n' "$got"))"; fi
 }
 
 # --- baseline at v1.0.0: the plugins have different versions, none above the marketplace ---
@@ -95,8 +97,7 @@ echo d >> "plugins/alpha/i.txt"
 git add -A
 git commit -qm "chore(alpha): tidy internals (#13)"
 
-# C4b: the PUNCTUATED no-op form, the one contributors actually type. A fixture with only the bare
-# "none" would pass an exact comparison that renders literal "  none." bullets.
+# C4b: the PUNCTUATED no-op form, the one contributors actually type.
 echo d2 >> "plugins/alpha/i2.txt"
 git add -A
 git commit -qm "chore(alpha): punctuated no-op trailer (#14)" -m "Changelog: none."
@@ -130,7 +131,7 @@ check_jq '.plugins == ["alpha","beta"]' "changed plugins from paths"
 check_jq '[.prs[] | select(.prNumber == 12) | .level] == ["major"]' "BREAKING CHANGE body -> major"
 check_jq '.releaseVersion == "2.0.0"' "release version = previous + max level (major)"
 check_jq '[.prs[].subject] | any(startswith("release:")) | not' "release: commits excluded"
-check_jq '[.prs[] | select(.prNumber == 10) | .changelog[0]] | .[0] | startswith("flux capacitor")' "mid-body trailer extracted grep-anywhere"
+check_jq '[.prs[] | select(.prNumber == 10) | .changelog] == [["flux capacitor no longer explodes."]]' "mid-body trailer extracted grep-anywhere, without its migration"
 check_jq '[.prs[] | select(.prNumber == 13) | .noTrailer] | .[0] == true' "no-trailer commit flagged"
 check_jq '[.prs[] | select(.prNumber == 11) | .noTrailer] | .[0] == false' "Changelog: none counts as trailer-present"
 
@@ -141,7 +142,6 @@ bash "$DERIVE" apply > "$PR_BODY" || bad "apply mode exited nonzero"
 [[ "$(versions)" == "2.0.0 2.0.0 2.0.0 2.0.0 " ]] && ok "every plugin gets the release version, also one that did not change" || bad "versions: $(versions)"
 assert_contains "pinned-ref example updated" '"ref": "v2.0.0"' docs/onboarding.md
 assert_contains "PR body: from, to and level" '1.0.0 → **2.0.0** (major)' "$PR_BODY"
-assert_contains "PR body: the What-breaks preview" 'lanes[] entries must be objects' "$PR_BODY"
 assert_contains "PR body: subject-only flag section" 'Subject-only entries' "$PR_BODY"
 assert_contains "PR body: human checklist" 'Plugin renames' "$PR_BODY"
 assert_not_contains "PR body: no entries" 'none of the exported helpers changed shape' "$PR_BODY"
@@ -154,33 +154,25 @@ git diff > "$WORK/apply-2"
 
 echo "== release-notes mode =="
 bash "$DERIVE" release-notes > "$NOTES" || bad "release-notes exited nonzero"
-what_breaks "$WORK/breaks"
-assert_contains "What-breaks carries BREAKING prose" 'lanes[] entries must be objects' "$WORK/breaks"
-assert_contains "What-breaks carries Migration trailer prose" 'Migration: rewrite' "$WORK/breaks"
-assert_contains "upgrade recipe present" 'claude plugin marketplace update second-shift' "$NOTES"
-assert_contains "a repo that follows stable needs no upgrade PR" '**A repo that follows `stable` with auto-update** needs no upgrade PR.' "$NOTES"
-assert_contains "the ref and lockfile bump is for a pinned repo" '**A repo pinned to a release** takes one PR: bump the settings `ref` AND `.claude/second-shift.lock.json` together to `v2.0.0`' "$NOTES"
-[[ "$(grep '^## ' "$NOTES" | tr '\n' '|')" == '## What breaks / what to do|## Upgrade recipe|## Changes|' ]] && ok "the entries come after what breaks and the recipe" || bad "order: $(grep '^## ' "$NOTES" | tr '\n' '|')"
-[[ "$(grep '^### ' "$NOTES" | tr '\n' '|')" == '### `alpha`|### `beta`|' ]] && ok "one heading for each changed plugin, without a version" || bad "headings: $(grep '^### ' "$NOTES" | tr '\n' '|')"
-plugin_section alpha "$WORK/sec-alpha"
-plugin_section beta "$WORK/sec-beta"
-[[ "$(grep -oE '^- .*\(#[0-9]+\)$' "$WORK/sec-alpha" | grep -oE '#[0-9]+' | tr '\n' ' ')" == "#10 #11 #13 #14 " ]] && ok "alpha has one entry for each commit that touched it" || bad "alpha entries: $(grep '^- ' "$WORK/sec-alpha")"
-[[ "$(grep -oE '^- .*\(#[0-9]+\)$' "$WORK/sec-beta" | grep -oE '#[0-9]+' | tr '\n' ' ')" == "#11 #12 #19 " ]] && ok "beta has one entry for each commit that touched it" || bad "beta entries: $(grep '^- ' "$WORK/sec-beta")"
-assert_contains "an entry carries its trailer prose" '  flux capacitor no longer explodes.' "$WORK/sec-alpha"
-assert_contains "an entry carries its migration note" 'Migration: rewrite ["npm ci"]' "$WORK/sec-beta"
-assert_contains "no-op lookalike still renders in full" 'none of the exported helpers changed shape' "$WORK/sec-beta"
-assert_not_contains "a commit that touches no plugin gives no entry, also with a trailer" 'root page moved' "$NOTES"
-# Exact-line, not substring: the lookalike bullet above legitimately BEGINS with "  none",
-# so a grep -F "  none" would false-fail on it. Only a line that is nothing but the no-op
-# word is the defect.
-if grep -qxE '[[:space:]]*[Nn]one\.?[[:space:]]*' "$NOTES"; then
-  bad "no-op trailer rendered as a literal bullet line ($(grep -nxE '[[:space:]]*[Nn]one\.?[[:space:]]*' "$NOTES" | head -1))"
-else
-  ok "no-op trailers ('none' and 'none.') render no literal bullet line"
-fi
+[[ "$(grep '^## ' "$NOTES" | tr '\n' '|')" == '## What to do|## Upgrade|## What is new|## All changes|' ]] && ok "the page has its four parts in order" || bad "order: $(grep '^## ' "$NOTES" | tr '\n' '|')"
+assert_part "old-form migrations are bullets, and a footer beside one is left out" 'What to do' "$NOTES" 'Read these notes too:
+- Rerun setup once. (#10)
+- Rewrite ["npm ci"] as [{"name":"install","commands":["npm ci"]}]. (#12)'
+[[ "$(part Upgrade "$NOTES" | grep -c '^- ')" == 2 && "$(part Upgrade "$NOTES" | grep -cF '`v2.0.0`')" == 1 ]] && ok "the upgrade part has two bullets, and the one for a pinned repo names the release" || bad "upgrade: $(part Upgrade "$NOTES")"
+assert_part "What is new has one point for each real entry, and none for 'none', 'none.', no trailer and no plugin" 'What is new' "$NOTES" '- Flux capacitor no longer explodes. (#10)
+- lanes[] string shorthand removed. (#12)
+- None of the exported helpers changed shape. (#19)'
+assert_part "All changes has each change once, also one that touches two plugins" 'All changes' "$NOTES" '<details>
+<summary>6 changes</summary>
+- Guard the flux capacitor (#10)
+- Shared surface across alpha and beta (#11)
+- Rework config lanes **(breaking)** (#12)
+- Tidy internals (#13)
+- Punctuated no-op trailer (#14)
+- Narrow no-op lookalike (#19)
+</details>'
 
-echo "== release-notes: Nothing breaks. =="
-# A tag right here makes the remaining range empty -> the explicit no-breaks line.
+echo "== release-notes: nothing to do, nothing new =="
 git add -A >/dev/null 2>&1 || true
 git commit -qam "release: v2.0.0" >/dev/null 2>&1 || true
 git tag v2.0.0
@@ -188,7 +180,8 @@ echo x >> "plugins/alpha/k.txt"
 git add -A
 git commit -qm "fix(alpha): quiet fix (#16)" -m "Changelog: none"
 bash "$DERIVE" release-notes > "$NOTES" || bad "release-notes (clean range) exited nonzero"
-assert_contains "explicit Nothing breaks." 'Nothing breaks.' "$NOTES"
+assert_part "without a row and a bullet, nothing is to do" 'What to do' "$NOTES" 'Nothing to do.'
+assert_part "without a point, nothing is new" 'What is new' "$NOTES" 'Nothing that a user notices.'
 
 touch_plugins() { for p in "$@"; do echo "$RANDOM" >> "plugins/$p/touch.txt"; done; git add -A; }
 
@@ -206,16 +199,20 @@ level_case "a fix gives a patch, also beside a breaking commit that touches no p
 level_case "a feat gives a minor" 2.1.0 "feat(alpha): a feature (#31)"
 level_case "a ! gives a major" 3.0.0 "fix(alpha)!: rename the entry point (#32)"
 level_case "a verbless commit with a footer and no PR number gives a major" 3.0.0 "Rework the shared surface" "Changelog: the shared surface moved.
-  Migration: rename shared.x to shared.y.
+  Migration: none
 
-BREAKING CHANGE: shared.x is gone."
+BREAKING CHANGE: shared.x is gone,
+config-lint: refuses it.
+Co-Authored-By: Someone <someone@example.invalid>"
 bash "$DERIVE" release-notes > "$NOTES" || bad "release-notes (footer) exited nonzero"
-plugin_section alpha "$WORK/sec-alpha"
-plugin_section beta "$WORK/sec-beta"
-assert_contains "the BREAKING line renders under alpha" '**BREAKING:** shared.x is gone.' "$WORK/sec-alpha"
-assert_contains "the BREAKING line renders under beta" '**BREAKING:** shared.x is gone.' "$WORK/sec-beta"
+assert_part "a footer without a migration is one bullet that ends at the next trailer" 'What to do' "$NOTES" 'Read these notes too:
+- shared.x is gone, config-lint: refuses it.'
+assert_part "a subject without a verb and a PR number stands as it is" 'All changes' "$NOTES" '<details>
+<summary>1 change</summary>
+- Rework the shared surface **(breaking)**
+</details>'
 
-echo "== Migration: none is a no-op under What breaks =="
+echo "== migrations =="
 git checkout -q -f v2.0.0
 git checkout -qb migrations
 touch_plugins alpha
@@ -249,29 +246,45 @@ Changelog: moved the beta entry point.
 touch_plugins alpha
 git commit -qm "fix(alpha): bare subject (#47)"
 bash "$DERIVE" release-notes > "$NOTES" || bad "release-notes (migrations) exited nonzero"
-BREAKS="$WORK/breaks"
-what_breaks "$BREAKS"
-assert_not_contains "a bare 'Migration: none' gives no What-breaks entry" 'bare none' "$BREAKS"
-assert_not_contains "a punctuated 'Migration: None.' gives no What-breaks entry" 'punctuated none' "$BREAKS"
-assert_not_contains "a mid-line 'Migration: none.' gives no What-breaks entry" 'mid-line none' "$BREAKS"
-assert_not_contains "two no-op blocks give no What-breaks entry" 'two none blocks' "$BREAKS"
-assert_contains "'none' followed by prose is a real migration" '- **fix(alpha): none with prose** (#44):' "$BREAKS"
-assert_contains "the real migration's block renders whole" 'renamed a knob.' "$BREAKS"
-assert_contains "the real migration's prose renders" 'rename KNOB_A to KNOB_B' "$BREAKS"
-assert_contains "a commit with one real migration keeps its entry" 'mixed blocks' "$BREAKS"
-assert_contains "its real block renders" 'Migration: rerun setup.' "$BREAKS"
-assert_not_contains "its no-op block does not render" 'the first mixed change' "$BREAKS"
-assert_contains "a breaking commit keeps its entry and BREAKING prose" '- **fix(beta)!: move the beta api** (#46) — the beta api moved.' "$BREAKS"
-assert_not_contains "a breaking commit renders no no-op block" 'moved the beta entry point' "$BREAKS"
+assert_part "each form of 'none' gives nothing to do; 'none' with prose, one real block of two and a footer do" 'What to do' "$NOTES" 'Read these notes too:
+- None of the defaults moved, but rename KNOB_A to KNOB_B. (#44)
+- Rerun setup. (#45)
+- The beta api moved. (#46)'
+[[ "$(part 'What is new' "$NOTES" | grep -F '(#45)')" == '- The first mixed change. (#45)' ]] && ok "the second block of a commit gives no point" || bad "mixed blocks: $(part 'What is new' "$NOTES")"
+
+touch_plugins alpha beta
+git commit -qm "feat(alpha)!: rows (#48)" -m "BREAKING CHANGE: a footer beside a row.
+
+Changelog: the parser reads v2.0 files. A second sentence.
+  Migration: if you set \`a|b\` in <file> or x|y
+  -> write \`<b>\` in place of <a>.
+  Migration: If you pin a release -> config-lint runs first.
+
+Changelog: none
+  Migration: if you call \`run\` -> add -> once."
+touch_plugins alpha
+git commit -qm "fix: an equal row for <tag> (#49)" -m "Changelog: config-lint is faster
+  Migration: if you pin a release -> config-lint runs first.
+  Migration: if you wait -> $(printf '%200s' '' | tr ' ' x)"
+bash "$DERIVE" release-notes > "$NOTES" || bad "release-notes (rows) exited nonzero"
+part 'What to do' "$NOTES" > "$WORK/todo"
+[[ "$(sed '/^Read these/,$d' "$WORK/todo")" == '| If you… | Do this |
+| --- | --- |
+| set `a\|b` in &lt;file> or x\|y | Write `<b>` in place of &lt;a>. |
+| pin a release | config-lint runs first. |
+| call `run` | Add -> once. |' ]] && ok "rows: a wrapped one, two in a block, a second block, equal ones once, a pipe and a tag" || bad "rows: $(cat "$WORK/todo")"
+[[ "$(grep -c '^- If you wait -> x*  *(#49)$' "$WORK/todo")" == 1 ]] && ok "a row that is too long is a bullet under the table" || bad "long row: $(cat "$WORK/todo")"
+assert_not_contains "a footer beside a row is left out" 'a footer beside a row' "$WORK/todo"
+[[ "$(part 'What is new' "$NOTES" | tail -2)" == '- The parser reads v2.0 files. (#48)
+- config-lint is faster (#49)' ]] && ok "a point is the first sentence, and a tool name keeps its small letter" || bad "points: $(part 'What is new' "$NOTES")"
+assert_contains "a tag in a title is printed" '- An equal row for &lt;tag> (#49)' "$NOTES"
 
 echo "== one PR number per generated line =="
 PR_BODY="$WORK/pr-body-migrations.md"
 bash "$DERIVE" apply > "$PR_BODY" || bad "apply (migrations) exited nonzero"
-if grep -qxF -- '- **fix(alpha): none with prose** (#44)' "$NOTES"; then ok "an entry of the notes carries its PR number once"
-else bad "an entry of the notes carries its PR number once — $(grep -F 'none with prose' "$NOTES")"; fi
 if grep -qxF -- '- fix(alpha): bare subject (#47)' "$PR_BODY"; then ok "the subject-only line carries its PR number once"
 else bad "the subject-only line carries its PR number once — $(grep -F 'bare subject' "$PR_BODY")"; fi
-assert_contains "the What-breaks preview carries its PR number once" '- **fix(alpha): none with prose** (#44):' "$PR_BODY"
+assert_part "the release PR body has the same What to do part as the page" 'What to do (preview)' "$PR_BODY" "$(cat "$WORK/todo")"
 for f in "$PR_BODY" "$NOTES"; do
   if grep -nE '\(#([0-9]+)\)\*{0,2} \(#\1\)' "$f" > "$WORK/doubled.txt"; then
     bad "$(basename "$f") repeats a PR number: $(head -1 "$WORK/doubled.txt")"
@@ -339,12 +352,12 @@ check_jq '.releaseVersion == "3.0.0"' "the commits of the removal count for the 
 derive apply "$WORK/pr-body-removed.md" "plugin removed"
 [[ ! -e plugins/gamma ]] && ok "apply writes no file for the removed plugin" || bad "apply wrote $(find plugins/gamma -type f | tr '\n' ' ')"
 derive release-notes "$NOTES" "plugin removed"
-plugin_section gamma "$WORK/sec-gamma"
-[[ "$(head -1 "$WORK/sec-gamma")" == '### `gamma` removed' ]] && ok "the notes head the section with the removal" || bad "gamma heading: $(head -1 "$WORK/sec-gamma")"
-assert_contains "the section keeps the plugin's last fix" 'the last gamma fix' "$WORK/sec-gamma"
-assert_contains "the section carries the removal commit" 'Migration: uninstall gamma.' "$WORK/sec-gamma"
-what_breaks "$BREAKS"
-assert_contains "What-breaks names the removal" 'the gamma plugin is removed.' "$BREAKS"
+assert_part "the page keeps the last fix of the plugin and its removal" 'All changes' "$NOTES" '<details>
+<summary>2 changes</summary>
+- The last gamma fix (#60)
+- Gamma is gone **(breaking)** (#61)
+</details>'
+assert_contains "What to do names the removal" '- Uninstall gamma. (#61)' "$NOTES"
 
 git checkout -q -f v2.0.0
 git checkout -qb only-removal
@@ -354,7 +367,7 @@ pr=62; git commit -qm "chore(gamma): remove the plugin (#$pr)" -m "Changelog: no
 derive apply "$WORK/pr-body-removed.md" "only a removal"
 [[ "$(versions)" == "2.0.1 2.0.1 2.0.1 " ]] && ok "a removal alone is a release, and the plugins left get its version" || bad "versions: $(versions)"
 derive release-notes "$NOTES" "only a removal"
-assert_contains "a removal alone gets its section in the notes" '### `gamma` removed' "$NOTES"
+assert_contains "a removal alone is on the page" '- Remove the plugin (#62)' "$NOTES"
 
 git checkout -q -f v2.0.0
 git checkout -qb added-and-removed

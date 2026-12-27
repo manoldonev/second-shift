@@ -16,8 +16,8 @@
 #                                     PR body (markdown) to stdout.
 #                                     Prints "NOTHING_TO_RELEASE" and exits 0 when no plugin
 #                                     changed since the last tag.
-#   derive-release.sh release-notes   the GitHub Release body (What-breaks + upgrade recipe +
-#                                     the entries of each changed plugin)
+#   derive-release.sh release-notes   the GitHub Release body (What to do, Upgrade, What is new,
+#                                     All changes)
 #
 # Derivation rules:
 #   - Commit list: <last-tag>..HEAD, excluding subjects matching '^release: ' (the release
@@ -27,24 +27,19 @@
 #   - Level: a breaking commit ('!' type suffix or a 'BREAKING CHANGE:' body line) -> major,
 #     feat -> minor, else patch. Release level = max across the commits, applied to the previous
 #     marketplace version. Every plugin takes that version, changed or not.
-#   - A plugin released at the tag with no manifest now is removed: its commits count, and render
-#     under a '`<name>` removed' heading. A plugin added and removed since the tag counts as no
-#     change.
-#   - What breaks: a commit's BREAKING CHANGE prose, plus each Changelog block whose
-#     'Migration:' is real. A migration whose text to the end of its block is 'none'
-#     (case-insensitive, one trailing period allowed) is a no-op and never renders there.
-#   - Changelog: trailers are extracted GREP-ANYWHERE, never via git interpret-trailers: the
-#     squash body is a COMMIT_MESSAGES concatenation, and git recognizes trailers only in the
-#     final paragraph, so a mid-body 'Changelog:' line must still count. Every '^Changelog:'
-#     line opens a block; indented lines continue it; blocks are collected in order.
-#     'Changelog: none' counts as trailer-present but renders nothing. The no-op match is
-#     normalized (case-insensitive, trailing period and whitespace stripped), because the
-#     form people actually type is 'Changelog: none.'.
-#     Only a block that is ENTIRELY the no-op word is dropped: 'none of the exported
-#     helpers changed' is a real entry and still renders.
+#   - A plugin released at the tag with no manifest now is removed: its commits count. A plugin added
+#     and removed since the tag counts as no change.
+#   - scripts/changelog-lib.sh reads the 'Changelog:', 'Migration:' and 'BREAKING CHANGE:' text.
+#   - What to do: a table row for each migration in the 'if you <case> -> <action>' form. A migration
+#     in another form, and the footer of a commit without a migration, are bullets under the table.
+#   - What is new: the first sentence of the first entry of a commit that is not 'none' as a whole,
+#     so 'none of the exported helpers changed' still counts.
 #
-# shellcheck disable=SC2016  # single-quoted printf formats carry literal markdown backticks
+# shellcheck disable=SC2016  # jq programs and markdown backticks in single quotes
 set -uo pipefail
+
+# shellcheck source=scripts/changelog-lib.sh
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/changelog-lib.sh" || exit 2
 
 cd "$(git rev-parse --show-toplevel)" || { echo "not in a git repo" >&2; exit 2; }
 
@@ -92,26 +87,6 @@ EOF
 level_name() { case "$1" in 3) echo major ;; 2) echo minor ;; *) echo patch ;; esac; }
 
 # ---------- commit scan ----------
-# Records: $SCRATCH/commits.tsv  sha<TAB>level<TAB>plugins(space-sep)<TAB>subject<TAB>pr
-# pr is last because it can be empty, and read folds an empty field between two tabs.
-# Trailer blocks (blank-line separated): $SCRATCH/trailer-<sha>
-# Breaking prose: $SCRATCH/breaking-<sha>
-
-extract_trailers() { # stdin: full body -> stdout: blocks separated by blank lines
-  awk '
-    /^Changelog:/ { if (inblk) print ""; inblk = 1; sub(/^Changelog:[ \t]*/, ""); if ($0 != "") print; next }
-    inblk && /^[ \t]+[^ \t]/ { sub(/^[ \t]+/, ""); print; next }
-    inblk { inblk = 0; print "" }
-  '
-}
-
-extract_breaking() { # stdin: full body -> stdout: BREAKING CHANGE prose (to blank line)
-  awk '
-    /^BREAKING CHANGE:/ { inblk = 1; sub(/^BREAKING CHANGE:[ \t]*/, ""); if ($0 != "") print; next }
-    inblk && /^[ \t]*$/ { inblk = 0; next }
-    inblk { sub(/^[ \t]+/, ""); print }
-  '
-}
 
 plugin_known() { # plugin_known <name> -> 0 if it has a manifest now or had one at the tag
   local m="plugins/$1/.claude-plugin/plugin.json"
@@ -119,7 +94,8 @@ plugin_known() { # plugin_known <name> -> 0 if it has a manifest now or had one 
 }
 
 RELEASE_LEVEL=1
-: > "$SCRATCH/commits.tsv"
+COMMITS="$SCRATCH/commits.jsonl"
+: > "$COMMITS"
 for sha in $(git log --reverse --format=%H "$LAST_TAG..HEAD"); do
   subject="$(git log -1 --format=%s "$sha")"
   case "$subject" in "release: "*) continue ;; esac
@@ -138,14 +114,15 @@ for sha in $(git log --reverse --format=%H "$LAST_TAG..HEAD"); do
 
   pr="$(printf '%s' "$subject" | grep -oE '\(#[0-9]+\)[[:space:]]*$' | grep -oE '[0-9]+' || true)"
 
-  printf '%s\t%s\t%s\t%s\t%s\n' "$sha" "$level" "$plugins" "$subject" "$pr" >> "$SCRATCH/commits.tsv"
-  printf '%s\n' "$body" | extract_trailers > "$SCRATCH/trailer-$sha"
-  printf '%s\n' "$body" | extract_breaking > "$SCRATCH/breaking-$sha"
+  printf '%s\n' "$body" | read_changelog \
+    | jq -c --arg sha "$sha" --arg subj "$subject" --arg pr "$pr" --arg plugs "$plugins" --arg lvl "$(level_name "$level")" \
+      '{sha: $sha, subject: $subj, prNumber: (if $pr == "" then null else ($pr | tonumber) end),
+        plugins: ($plugs | split(" ")), level: $lvl, changelog: .entries, migrations,
+        breaking: (if .footer == "" then null else .footer end), noTrailer: (.trailer | not)}' >> "$COMMITS" \
+    || { echo "derive-release: cannot read the message of $sha" >&2; exit 1; }
 done
 
-CHANGED_PLUGINS="$(cut -f3 "$SCRATCH/commits.tsv" | tr ' ' '\n' | sort -u | grep -v '^$' || true)"
-
-if [[ -z "$CHANGED_PLUGINS" ]]; then
+if [[ ! -s "$COMMITS" ]]; then
   if [[ "$MODE" == "apply" ]]; then echo "NOTHING_TO_RELEASE"; exit 0; fi
   if [[ "$MODE" == "manifest" ]]; then
     jq -n --arg tag "$LAST_TAG" --arg prev "$PREV_VERSION" \
@@ -159,113 +136,67 @@ RELEASE_VERSION="$(bump_ver "$PREV_VERSION" "$RELEASE_LEVEL")"
 # ---------- manifest mode ----------
 
 if [[ "$MODE" == "manifest" ]]; then
-  PRS_JSON="[]"
-  while IFS=$'\t' read -r sha lvl plugs subj pr; do
-    tr_json="$(jq -R -s 'split("\n\n") | map(select(. != "" and . != "\n")) | map(rtrimstr("\n"))' < "$SCRATCH/trailer-$sha")"
-    br="$(cat "$SCRATCH/breaking-$sha")"
-    no_trailer=true
-    [[ -s "$SCRATCH/trailer-$sha" ]] && no_trailer=false
-    PRS_JSON="$(jq -n --argjson acc "$PRS_JSON" --arg sha "$sha" --arg subj "$subj" --arg pr "$pr" \
-      --arg plugs "$plugs" --arg lvl "$(level_name "$lvl")" --argjson tr "$tr_json" --arg br "$br" --argjson nt "$no_trailer" \
-      '$acc + [{sha: $sha, subject: $subj, prNumber: (if $pr == "" then null else ($pr | tonumber) end),
-                plugins: ($plugs | split(" ")), level: $lvl, changelog: $tr,
-                breaking: (if $br == "" then null else $br end), noTrailer: $nt}]')"
-  done < "$SCRATCH/commits.tsv"
-
-  jq -n --arg tag "$LAST_TAG" --arg prev "$PREV_VERSION" --arg rel "$RELEASE_VERSION" \
-    --arg plugins "$CHANGED_PLUGINS" --argjson prs "$PRS_JSON" \
-    '{previousTag: $tag, previousVersion: $prev, releaseVersion: $rel, plugins: ($plugins | split("\n")), prs: $prs}'
-  exit 0
+  jq -s --arg tag "$LAST_TAG" --arg prev "$PREV_VERSION" --arg rel "$RELEASE_VERSION" \
+    '{previousTag: $tag, previousVersion: $prev, releaseVersion: $rel,
+      plugins: ([.[].plugins[]] | unique), prs: map(del(.migrations))}' "$COMMITS"
+  exit
 fi
 
-# ---------- shared rendering helpers (apply + release-notes) ----------
+# ---------- shared rendering (apply + release-notes) ----------
 
-bare_subject() { # bare_subject <subject> <pr> -> the subject without its trailing (#pr)
-  if [[ -n "$2" ]]; then
-    sed -E "s/[[:space:]]*\(#$2\)[[:space:]]*\$//" <<<"$1"
-  else
-    printf '%s\n' "$1"
-  fi
+# GitHub drops an unknown tag such as <issue> outside a code span. In a table a pipe ends the cell,
+# also inside a code span.
+RENDER_JQ='
+def text: gsub("(?<code>(?<ticks>`+)(?!`).*?(?<!`)\\k<ticks>(?!`))|<"; .code // "&lt;");
+def cell: text | gsub("\\\\?\\|"; "\\|");
+def capital: if test("^[a-z]+[,.;:!?]?( |$)") then (.[:1] | ascii_upcase) + .[1:] else . end;
+def ref: if .prNumber then " (#\(.prNumber))" else "" end;
+def acts: .migrations | map(select(.kind != "none" and .text != ""));
+
+def what_to_do:
+  (reduce (.[] | acts[] | select(.kind == "row") | "| \(.case | cell) | \(.action | capital | cell) |") as $row
+    ([]; if any(.[]; . == $row) then . else . + [$row] end)) as $rows
+  | [.[] | ref as $ref
+      | (if acts == [] then .breaking // empty else acts[] | select(.kind == "other") | .text end)
+      | "- \(capital | text)\($ref)"] as $notes
+  | (if $rows == [] then empty else "| If you… | Do this |", "| --- | --- |", $rows[] end),
+    (if $rows != [] and $notes != [] then "" else empty end),
+    (if $notes == [] then empty else "Read these notes too:", "", $notes[] end),
+    (if $rows == [] and $notes == [] then "Nothing to do." else empty end);
+
+def what_is_new:
+  [.[] | ref as $ref | first(.changelog[] | select(is_none | not))
+    | (capture("^(?<sentence>.*?[.!?]) ").sentence // .) | "- \(capital | text)\($ref)"]
+  | if . == [] then "Nothing that a user notices." else .[] end;
+
+def all_changes:
+  "<details>", "<summary>\(length) change\(if length == 1 then "" else "s" end)</summary>", "",
+  (.[] | "- " + (.subject | sub("\\s*\\(#[0-9]+\\)\\s*$"; "") | sub("^[a-z]+(\\([^)]*\\))?!?:\\s*"; "") | capital | text)
+    + (if .level == "major" then " **(breaking)**" else "" end) + ref),
+  "", "</details>";
+'
+render() { # render <part>
+  jq -rs "$CHANGELOG_JQ $RENDER_JQ $1" "$COMMITS" || { echo "derive-release: cannot render $1" >&2; exit 1; }
 }
-
-pr_suffix() { [[ -n "$1" ]] && printf ' (#%s)' "$1"; }
-
-render_bullet() { # render_bullet <sha> <subject> <pr> -> markdown bullet with trailer prose
-  local sha="$1" subj="$2" pr="$3"
-  printf -- '- **%s**%s\n' "$(bare_subject "$subj" "$pr")" "$(pr_suffix "$pr")"
-  if [[ -s "$SCRATCH/trailer-$sha" ]]; then
-    # Render every non-"none" block as indented bullet body. The no-op test normalizes
-    # case, trailing whitespace and a trailing period first: contributors write
-    # "Changelog: none." far more often than the bare "none", and an exact comparison
-    # silently rendered those as literal "  none." bullets in the release notes.
-    # Whole-block only — "none of the public helpers changed" is a real entry.
-    awk 'BEGIN { RS = "" }
-      { t = $0; sub(/[[:space:]]+$/, "", t); sub(/\.$/, "", t); sub(/[[:space:]]+$/, "", t) }
-      tolower(t) != "none" { n = split($0, lines, "\n"); for (i = 1; i <= n; i++) print "  " lines[i] }' \
-      "$SCRATCH/trailer-$sha"
-  fi
-  if [[ -s "$SCRATCH/breaking-$sha" ]]; then
-    printf '  **BREAKING:** %s\n' "$(tr '\n' ' ' < "$SCRATCH/breaking-$sha" | sed 's/ $//')"
-  fi
-}
-
-# ---------- What-breaks assembly (release notes + PR body preview) ----------
-
-WHAT_BREAKS="$SCRATCH/what-breaks.md"
-{
-  found=0
-  while IFS=$'\t' read -r sha _lvl _plugs subj pr; do
-    ref="$(pr_suffix "$pr")"
-    shown="$(bare_subject "$subj" "$pr")"
-    migrations="$SCRATCH/migrations-$sha"
-    awk 'BEGIN { RS = "" }
-      {
-        i = index($0, "Migration:"); if (i == 0) next
-        t = tolower(substr($0, i + 10)); gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); sub(/\.$/, "", t)
-        if (t == "none") next
-        n = split($0, lines, "\n"); for (j = 1; j <= n; j++) print "  " lines[j]
-      }' "$SCRATCH/trailer-$sha" > "$migrations"
-    if [[ -s "$SCRATCH/breaking-$sha" ]]; then
-      printf -- '- **%s**%s — %s\n' "$shown" "$ref" "$(tr '\n' ' ' < "$SCRATCH/breaking-$sha" | sed 's/ $//')"
-      found=1
-    elif [[ -s "$migrations" ]]; then
-      printf -- '- **%s**%s:\n' "$shown" "$ref"
-      found=1
-    fi
-    cat "$migrations"
-  done < "$SCRATCH/commits.tsv"
-  [[ "$found" -eq 0 ]] && echo "Nothing breaks."
-} > "$WHAT_BREAKS"
 
 # ---------- release-notes mode ----------
 
 if [[ "$MODE" == "release-notes" ]]; then
-  printf '## What breaks / what to do\n\n'
-  cat "$WHAT_BREAKS"
-  printf '\n'
+  printf '## What to do\n\n'
+  render what_to_do
   cat <<EOF
-## Upgrade recipe
 
-**A repo that follows \`stable\` with auto-update** needs no upgrade PR. The plugins update in the background, and \`/reload-plugins\` applies them to a running session.
+## Upgrade
 
-**A repo pinned to a release** takes one PR: bump the settings \`ref\` AND \`.claude/second-shift.lock.json\` together to \`v$RELEASE_VERSION\`, then:
+- **Your repo follows \`stable\`:** nothing to do. The plugins update in the background. In an open session, run \`/reload-plugins\`.
+- **Your repo pins a release:** in one PR, set the \`ref\` in \`.claude/settings.json\` and \`.claude/second-shift.lock.json\` to \`v$RELEASE_VERSION\`. Then run \`claude plugin marketplace update second-shift\` and reinstall the plugins that your repo uses.
 
-\`\`\`bash
-claude plugin marketplace update second-shift
-# reinstall the plugins your repo uses, then re-run your validation gates
-\`\`\`
+## What is new
 
-\`/second-shift:onboard\` resolves \`releases/latest\` — this Release is the publish step.
 EOF
-  printf '\n## Changes\n'
-  for name in $CHANGED_PLUGINS; do
-    removed=""
-    [[ -f "plugins/$name/.claude-plugin/plugin.json" ]] || removed=" removed"
-    printf '\n### `%s`%s\n\n' "$name" "$removed"
-    while IFS=$'\t' read -r sha _lvl plugs subj pr; do
-      case " $plugs " in *" $name "*) render_bullet "$sha" "$subj" "$pr" ;; esac
-    done < "$SCRATCH/commits.tsv"
-  done
+  render what_is_new
+  printf '\n## All changes\n\n'
+  render all_changes
   exit 0
 fi
 
@@ -301,15 +232,10 @@ done < "$SCRATCH/records"
 printf '# release: v%s\n\n' "$RELEASE_VERSION"
 printf 'Derived from `%s..HEAD` by `scripts/derive-release.sh` (re-derived on every push to main; this branch is bot-owned and force-pushed — land human edits after the last feature merge).\n\n' "$LAST_TAG"
 printf 'Every plugin and the marketplace: %s → **%s** (%s).\n' "$PREV_VERSION" "$RELEASE_VERSION" "$(level_name "$RELEASE_LEVEL")"
-printf '\n## What breaks / what to do (preview)\n\n'
-cat "$WHAT_BREAKS"
+printf '\n## What to do (preview)\n\n'
+render what_to_do
 NO_TRAILER_LINES="$SCRATCH/no-trailer.md"
-: > "$NO_TRAILER_LINES"
-while IFS=$'\t' read -r sha _lvl _plugs subj pr; do
-  if [[ ! -s "$SCRATCH/trailer-$sha" && ! -s "$SCRATCH/breaking-$sha" ]]; then
-    printf -- '- %s%s\n' "$(bare_subject "$subj" "$pr")" "$(pr_suffix "$pr")" >> "$NO_TRAILER_LINES"
-  fi
-done < "$SCRATCH/commits.tsv"
+render '.[] | select(.noTrailer and .breaking == null) | "- \(.subject)"' > "$NO_TRAILER_LINES"
 if [[ -s "$NO_TRAILER_LINES" ]]; then
   printf '\n## Subject-only entries (no `Changelog:` trailer)\n\nThese merged without a trailer. If one needs migration prose, add it to the GitHub release after publishing:\n\n'
   cat "$NO_TRAILER_LINES"
@@ -318,7 +244,7 @@ cat <<'EOF'
 
 ## Human checklist (resolve before merge)
 
-- [ ] What-breaks preview read. Wrong text is corrected in the GitHub release after publishing. To print the full notes, with the entries of each plugin, run `bash scripts/derive-release.sh release-notes` on `main`.
+- [ ] What to do preview read. Wrong text is corrected in the GitHub release after publishing. To print the full page, with What is new and All changes, run `bash scripts/derive-release.sh release-notes` on `main`.
 - [ ] Plugin renames: if any, recorded in the marketplace.json `renames` map and disclosed in the Release notes.
 - [ ] Major bump with a schema change: `docs/migrations/vN-to-vN+1.md` exists.
 EOF
