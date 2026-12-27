@@ -28,8 +28,7 @@
 # so a plansDir under .claude/ (say .claude/plans) can take the plan the scheduler requires and the record's row edits.
 # Its one Bash allow, once the withheld and compound checks pass: exactly `chmod +x <operand>...`, every operand a plain
 # word that resolves, against the input's cwd, inside the worktree and outside its .claude/ subdirectories. The bit
-# then sits on disk, so `git add` commits 100755 and the tree stays clean; after `git update-index --chmod=+x` the
-# scheduler sets the committed bit on disk itself. Any other chmod is denied as above.
+# then sits on disk, so `git add` commits 100755 and the tree stays clean. Any other chmod is denied as above.
 #
 # Output: one hookSpecificOutput JSON object on stdout, exit 0. With no worktree argument or unreadable input it prints
 # nothing and the permission flow proceeds as it would without the hook (a denial, under --permission-prompts none).
@@ -145,4 +144,4 @@ case "$first" in grep|find|ls|wc|head|cat|tail)
 esac
 # 4.
 [ -n "$SCR" ] || not_granted "Bash: $CMD"
-decide deny "Bash: $CMD is not on this session's allowlist: skip it and name it in the PR body as skipped. The one exception is a run of a single test file that is not a check of your prompt's list: write it to a script in the scratch dir and run it as bash $2/<name>.sh."
+decide deny "Bash: $CMD is not on this session's allowlist: skip it and name it in the PR body as skipped. The one exception is a run of a single test file, or a red command that you must reproduce, that is not a check of your prompt's list: write it to a script in the scratch dir and run it as bash $2/<name>.sh."

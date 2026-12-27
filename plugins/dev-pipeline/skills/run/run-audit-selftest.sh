@@ -91,6 +91,8 @@ grep -qx "RED: RS-1 at text scale 2: smoke failed: test 2 = 1" "$(SD)/smoke-1.1.
 FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"printf %s {state} > {out}\",\"smokeCommand\":\"echo {route} >> $T/h14c.calls && { test -f $T/h14c.green || { touch $T/h14c.green; false; }; }\"}}}" fixture h14c "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n| RS-2 | b | empty | 1:3 | ok |\n'
 printf 'build-pr\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[H14] no {textScale}: a red-then-green attempt over two rows"
 [ "$(tr '\n' '|' < "$T/h14c.calls" 2>/dev/null)" = "a|b|a|b|" ] && ok "[H14] without {textScale} each row is smoked once per attempt" || bad "[H14] calls: $(tr '\n' '|' < "$T/h14c.calls" 2>/dev/null)"
+grep -qF "RED: RS-1 must-show 'ok' not satisfied: echo 'a' >> $T/h14c.calls" "$FAKE_GH/prompt-2.txt" && grep -q '^A red check cannot be rebutted.*a smoke command, write the command to a script' "$FAKE_GH/prompt-2.txt" \
+  && ok "[H14] the next build gets the red smoke command and is sent to a scratch script for it" || bad "[H14] second prompt: $(grep -E 'RED: RS-1|cannot be rebutted' "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
 [ "$(grep -c 'scaled smoke: not configured (smokeCommand takes no {textScale})' <<<"$OUT")" -eq 1 ] && ok "[H14] the not-configured note is printed exactly once per run" || bad "[H14] note printed $(grep -c 'scaled smoke: not configured' <<<"$OUT") times"
 [ "$(grep -c '^scaled smoke: not configured (smokeCommand takes no {textScale})$' "$FAKE_GH/pr-body.md" 2>/dev/null)" -eq 1 ] && ok "[H14] the run block carries the note once" || bad "[H14] run block: $(grep -c 'scaled smoke' "$FAKE_GH/pr-body.md" 2>/dev/null)"
 ! grep -q 'scaled smoke' "$(SD)"/smoke-*.log 2>/dev/null && ok "[H14] the note never enters a smoke log (the build's findings)" || bad "[H14] the note is in a smoke log"
@@ -214,34 +216,22 @@ EOF
 chmod +x "$T/bin/gh-noterm"; RUN_GH="$T/bin/gh-noterm" run_case "$d"; expect approved "[E15] run against a block with no terminator"
 grep -q 'had no terminator; text below it was not preserved' "$FAKE_GH/pr-body.md" && ! grep -q 'old block line' "$FAKE_GH/pr-body.md" && ok "[E15] the body says what was not preserved" || bad "[E15] body: $(tr '\n' '|' < "$FAKE_GH/pr-body.md" | cut -c1-200)"
 
-# a test file runs once per round: the configured test command prints the result lines, as tools/run-selftests.sh does, and a
-# record check of a file that has one is not repeated. Each suite of the fixture logs its run and its setting
+# the configured test command prints a result line per test file, as tools/run-selftests.sh does. Each suite of the fixture
+# logs its run and its setting
 SO_FILES="t/a-selftest.sh t/c-selftest.sh"
 # shellcheck disable=SC2016
 SO_BODY='echo "$0 strict=${STRICT:-none}" >> "$FAKE_GH/ran"'
 so_config() { # so_config <test command, JSON-escaped>
   printf '{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"test":"%s"}}}' "$1"
 }
-so_log() { cat "$(SD)/checks-1.1.log" 2>/dev/null; }
 
-# (cs6) the last line for a counts; c has none, and a's second check has its own setting
+# (cs6) a result line decides no other check: every check of the record runs, and its own exit code counts
 FIXTURE_FILES="$SO_FILES" FIXTURE_BODY="$SO_BODY" \
-  FIXTURE_CONFIG="$(so_config "printf 'file\\\\tfailed\\\\tt/a-selftest.sh\\\\nfile\\\\tpassed\\\\tt/a-selftest.sh\\\\n'")" \
+  FIXTURE_CONFIG="$(so_config "printf 'file\\\\tpassed\\\\tt/a-selftest.sh\\\\nfile\\\\tfailed\\\\tt/c-selftest.sh\\\\n'")" \
   fixture cs6 $'- bash t/a-selftest.sh\n- env STRICT=1 bash t/a-selftest.sh\n- bash t/c-selftest.sh'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-[ "$RC" -eq 0 ] && [ "$(cat "$FAKE_GH/ran" 2>/dev/null)" = $'t/a-selftest.sh strict=1\nt/c-selftest.sh strict=none' ] \
-  && ok "(cs6) a check of a file with a result line does not run; one with its own setting or no line runs" || bad "(cs6) rc=$RC ran: $(tr '\n' '|' < "$FAKE_GH/ran") $(tail -n 3 <<<"$OUT")"
-grep -qx 'not repeated: a configured check already ran t/a-selftest.sh in this round, and it passed' <<<"$(so_log)" \
-  && grep -qx 'ok: bash t/a-selftest.sh' <<<"$(so_log)" \
-  && ok "(cs6) the check log gives the copied result and says why" || bad "(cs6) log: $(so_log | tr '\n' '|')"
-
-# (cs7) a failed line reds the check although the test command exits 0 and the suite would pass now
-FIXTURE_FILES="$SO_FILES" FIXTURE_BODY="$SO_BODY" \
-  FIXTURE_CONFIG="$(so_config "printf 'file\\\\tfailed\\\\tt/a-selftest.sh\\\\n'")" fixture cs7 '- bash t/a-selftest.sh'
-printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
-expect checks-red-spent "(cs7) a failed line of a check that is not repeated"
-[ ! -f "$FAKE_GH/ran" ] && grep -qx 'RED: bash t/a-selftest.sh' <<<"$(so_log)" \
-  && ok "(cs7) the failed result is copied and the suite does not run again" || bad "(cs7) log: $(so_log | tr '\n' '|')"
+[ "$RC" -eq 0 ] && [ "$(cat "$FAKE_GH/ran" 2>/dev/null)" = $'t/a-selftest.sh strict=none\nt/a-selftest.sh strict=1\nt/c-selftest.sh strict=none' ] \
+  && ok "(cs6) each check of the record runs, whatever result line its file has" || bad "(cs6) rc=$RC ran: $(tr '\n' '|' < "$FAKE_GH/ran") $(tail -n 3 <<<"$OUT")"
 
 # (cs8) what an unattended build is told about one test file. The test command is red, so a second build starts
 FIXTURE_CONFIG="$(so_config "printf 'file\\\\tpassed\\\\tt/a-selftest.sh\\\\nfile\\\\tfailed\\\\tt/b-selftest.sh\\\\n'; false")" fixture cs8
@@ -252,9 +242,9 @@ grep -q '^A denied command is not a reason .*one exception is a run of a single 
   && ok "(cs8) both rules on a refused command send a refused test run to a scratch script" || bad "(cs8) prompt: $(grep -E '^(A denied command|Run each test file)' "$P" | tr '\n' '|')"
 grep -qF 'Do not run the configured test command (commands.main.test,' "$P" \
   && ok "(cs8) the configured test command is left to the scheduler" || bad "(cs8) the prompt does not leave commands.main.test to the scheduler"
-grep -qF 'Reproduce a red test file on its own' "$FAKE_GH/prompt-2.txt" \
+grep -q '^A red check cannot be rebutted.*Reproduce a red test file on its own.*with its script, bash /.*/check-<n>\.sh' "$FAKE_GH/prompt-2.txt" \
   && grep -qx $'file\tfailed\tt/b-selftest.sh' "$FAKE_GH/prompt-2.txt" && ! grep -q $'^file\tpassed' "$FAKE_GH/prompt-2.txt" \
-  && ok "(cs8) after a red the build reproduces the one file, and its findings leave out the passed lines" || bad "(cs8) second prompt: $(grep -E 'cannot be rebutted|^file' "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
+  && ok "(cs8) after a red the build reproduces the one file, or runs the check's script, and its findings leave out the passed lines" || bad "(cs8) second prompt: $(grep -E 'cannot be rebutted|^file' "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
 
 # (cs9) a handoff has no scratch directory, and no scheduler check runs between it and the PR
 FIXTURE_CONFIG="$(so_config true)" fixture cs9

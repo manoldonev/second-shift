@@ -51,19 +51,21 @@ if [ "\$1 \$2" = "pr view" ] && [[ "\$*" == *body* ]]; then exit 1; fi; exec "$T
 EOF
 chmod +x "$T/bin/gh-prview-dies"; RUN_GH="$T/bin/gh-prview-dies" run_case "$d"; expect env-tracker-unreadable "[E12] unreadable PR body"; [ "$RC" -eq 2 ] && ok "[E12] exit 2" || bad "[E12] exit $RC"
 
-# E20: an untracked file the review left at close-out is archived, and the approved worktree is removed
-fixture rj; printf 'build-pr\nreview-approve-dirty\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20] the review left an untracked file behind"
-toc="$(tar -tf "$(SD)/quarantine-closeout.tar" 2>&1)"
-[ "$RC" -eq 0 ] && [ ! -d "$d/wt/42" ] && grep -qx review-scratch.txt <<<"$toc" && ok "[E20] exit 0, the file is in quarantine-closeout.tar and the worktree is removed" || bad "[E20] rc=$RC, worktree $([ -d "$d/wt/42" ] && echo kept || echo gone), archive: $(tr '\n' ' ' <<<"$toc")"
+# E20: an untracked file the review left at close-out is unsaved work: the worktree and the file stay
+kept_dirty() { # kept_dirty <label>
+  [ "$RC" -eq 1 ] && [ -f "$d/wt/42/review-scratch.txt" ] && grep -q 'terminal: closeout-inflight — .*review-scratch\.txt' <<<"$OUT" \
+    && ok "$1 exit 1, the detail names the file, and the worktree keeps it" || bad "$1 rc=$RC, worktree $([ -d "$d/wt/42" ] && echo kept || echo gone): $(grep 'terminal: closeout' <<<"$OUT")"
+}
+fixture rj; printf 'build-pr\nreview-approve-dirty\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect closeout-inflight "[E20] the review left an untracked file behind"
+kept_dirty "[E20]"
 
 # E20-rd: an old config that still names paths.runtimeData changes nothing at close-out: ignored files go with the worktree,
-# and an untracked file under a named path is archived like any other
+# and an untracked file under a named path keeps it like any other
 OLD_RT='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans","runtimeData":[".claude/storage","review-scratch.txt"]}}'
 FIXTURE_CONFIG="$OLD_RT" fixture rt1; printf 'build-pr\nreview-approve-runtime\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] ignored data under a path the old config names"
 [ "$RC" -eq 0 ] && [ ! -d "$d/wt/42" ] && ! grep -qE 'runtimeData|runtime data|left in place' <<<"$OUT" && ok "[E20-rd] exit 0, the worktree is removed and the run says nothing about the key" || bad "[E20-rd] rc=$RC, worktree $([ -d "$d/wt/42" ] && echo kept || echo gone): $(grep 'worktree ' <<<"$OUT" | tail -n 1)"
-FIXTURE_CONFIG="$OLD_RT" fixture rt4; printf 'build-pr\nreview-approve-dirty\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] an untracked file under a path the old config names"
-toc="$(tar -tf "$(SD)/quarantine-closeout.tar" 2>&1)"
-[ ! -d "$d/wt/42" ] && grep -qx review-scratch.txt <<<"$toc" && ok "[E20-rd] the file is archived and the worktree is removed" || bad "[E20-rd] worktree $([ -d "$d/wt/42" ] && echo kept || echo gone), archive: $(tr '\n' ' ' <<<"$toc")"
+FIXTURE_CONFIG="$OLD_RT" fixture rt4; printf 'build-pr\nreview-approve-dirty\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect closeout-inflight "[E20-rd] an untracked file under a path the old config names"
+kept_dirty "[E20-rd]"
 fixture rt3; printf 'build-pr\nreview-approve-runtime\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[E20-rd] no paths.runtimeData declared"
 [ ! -d "$d/wt/42" ] && ok "[E20-rd] key absent: close-out removes as before" || bad "[E20-rd] key absent but the worktree was kept"
 
@@ -233,7 +235,8 @@ rsec() { awk -v h="### $1" 'index($0, h) == 1 {on=1; next} /^###/{on=0} on && NF
 [ "$(rsec 'Deleted or renamed test files')" = "(none)" ] && [ "$(rsec 'Configured lanes not run')" = "(none)" ] && ok "[I10] the deleted-tests and skipped-lanes sections say (none) when empty" || bad "[I10] deleted=[$(rsec 'Deleted or renamed test files')] lanes=[$(rsec 'Configured lanes not run')]"
 [ "$(rsec 'Existing test or snapshot expectations changed')" = "(none)" ] && ok "[I10] lines only added to an existing spec change no expectation: (none)" || bad "[I10] additive section: [$(rsec 'Existing test or snapshot expectations changed')]"
 [ "$(rsec 'Review policy edited')" = "(none)" ] && ok "[I10] a diff that edits no review policy says (none)" || bad "[I10] policy section: [$(rsec 'Review policy edited')]"
-[ "$(rsec 'Deleted or renamed paths still named at the head')" = "(none)" ] && ok "[I10] a diff that deletes nothing says (none) for the deleted paths" || bad "[I10] deleted paths: [$(rsec 'Deleted or renamed paths still named at the head')]"
+[ -s "$FAKE_GH/pass1-prompt-1.txt" ] && [ -s "$FAKE_GH/plain-prompt-1.txt" ] && ! grep -q 'Scheduler input' "$FAKE_GH/pass1-prompt-1.txt" "$FAKE_GH/plain-prompt-1.txt" \
+  && ok "[I10] pass 1 and the plain review get no scheduler input" || bad "[I10] a blind prompt carries scheduler input, or none was written"
 
 # I10: head-side edits to the review policy reach the review input: both sides of a rename out of the policy dir,
 # the config and context files, and the agent files the review session loads from its working tree
@@ -278,7 +281,6 @@ want="$(printf '%s\n' $jvm | LC_ALL=C sort)"
 [ "$(grep -vxE 'pyproject\.toml|eslint\.config\.mjs' <<<"$s" | LC_ALL=C sort)" = "$want" ] && [ "$(git -C "$d/origin.git" ls-tree -r --name-only second-shift/42 | grep -cx 'pom.xml.bak')" -eq 1 ] \
   && ok "[I10] each JVM build file is listed at the root and in a module; a name that only contains one is not" || bad "[I10] JVM files: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Configured lanes not run')"; [ "$s" = "docs-lint" ] && grep -q 'ok: true' "$(SD)/checks-1.1.log" && ok "[I10] the when-skipped lane is named while the matched one ran" || bad "[I10] lanes section: $(tr '\n' '|' <<<"$s")"
-s="$(rsec 'Deleted or renamed paths still named at the head')"; [ "$s" = "(none)" ] && ok "[I10] deleted paths that no file names say (none)" || bad "[I10] deleted paths: $(tr '\n' '|' <<<"$s")"
 
 # I10: a non-ASCII path, a path with a space and this repo's own *-selftest.* reach every section and the when-glob.
 # Names are NFC bytes (macOS git recomposes to NFC, Linux does not); quotePath=true is pinned through GIT_CONFIG_*, so a
@@ -286,59 +288,13 @@ s="$(rsec 'Deleted or renamed paths still named at the head')"; [ "$s" = "(none)
 cafe=$'caf\303\251'
 FIXTURE_FILES="src/$cafe.spec.ts scripts/x-selftest.sh" FIXTURE_BODY=$'expect(a).toBe(1)\nexpect(b).toBe(2)' \
   FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"extraLanes":[{"name":"cafe","when":["src/'"$cafe"'.spec.ts"],"commands":["true cafe"]}]}}}' fixture rp4 ""
-mkdir -p "$d/main/src/old dir" "$d/main/lib"; echo x > "$d/main/src/old dir/y.spec.ts"; echo x > "$d/main/lib/$cafe.sh"; echo x > "$d/main/lib/say\"hi\".sh"
-printf '%s\n' "run: lib/$cafe.sh" 'see src/old dir/y.spec.ts' 'run: lib/say"hi".sh' > "$d/main/paths.txt"; git -C "$d/main" add -A; git -C "$d/main" commit -qm "spaced spec"; git -C "$d/main" push -q origin main 2>/dev/null
+mkdir -p "$d/main/src/old dir"; echo x > "$d/main/src/old dir/y.spec.ts"; git -C "$d/main" add -A; git -C "$d/main" commit -qm "spaced spec"; git -C "$d/main" push -q origin main 2>/dev/null
 printf 'build-path-names\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.quotePath GIT_CONFIG_VALUE_0=true run_case "$d"; expect approved "[I10] run"
 want="$(printf 'scripts/x-selftest.sh\n  -expect(a).toBe(1)\nsrc/%s.spec.ts\n  -expect(a).toBe(1)' "$cafe")"
 s="$(rsec 'Existing test or snapshot expectations changed')"; [ "$s" = "$want" ] && ok "[I10] a non-ASCII spec and a *-selftest.sh are named with their removed expectations" || bad "[I10] expectations section: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Deleted or renamed test files')"; [ "$s" = $'D\tsrc/old dir/y.spec.ts' ] && ok "[I10] a deleted spec whose path holds a space is listed whole" || bad "[I10] deleted section: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'CI or check configuration edited')"; [ "$s" = ".github/workflows/$cafe.yml" ] && ok "[I10] a non-ASCII CI config is listed unquoted" || bad "[I10] config section: $(tr '\n' '|' <<<"$s")"
 s="$(rsec 'Configured lanes not run')"; [ "$s" = "(none)" ] && grep -qx 'ok: true cafe' "$(SD)/checks-1.1.log" && ok "[I10] a when-glob naming the non-ASCII path runs its lane" || bad "[I10] lanes section: $(tr '\n' '|' <<<"$s"); log: $(tr '\n' '|' < "$(SD)/checks-1.1.log")"
-want="$(printf 'lib/%s.sh\n  paths.txt:1:run: lib/%s.sh\nlib/say"hi".sh\n  paths.txt:3:run: lib/say"hi".sh\nsrc/old dir/y.spec.ts\n  paths.txt:2:see src/old dir/y.spec.ts' "$cafe" "$cafe")"
-s="$(rsec 'Deleted or renamed paths still named at the head')"; [ "$s" = "$want" ] && ok "[I10] a deleted path that is non-ASCII, holds a quote or holds a space is grepped and listed as written" || bad "[I10] deleted paths: $(tr '\n' '|' <<<"$s")"
-
-# I10: each path the PR deletes or renames away is grepped at the head in full, with a path boundary on both sides,
-# outside the plans dir; only pass 2 is given the hits
-psec() { awk -v h="### Deleted or renamed paths still named at the head" 'index($0, h) == 1 {on=1; next} /^###/{on=0} on && NF' "$(SD)/review-input-$1.md" 2>/dev/null; }
-fixture dp1; mkdir -p "$d/main/lib" "$d/main/old" "$d/main/docs/plans"
-for f in lib/a.sh lib/unnamed.sh old/name.sh src/foo.ts src/many.ts; do echo x > "$d/main/$f"; done
-printf '%s\n' 'source lib/a.sh' 'see plugins/x/lib/a.sh' 'import src/foo.tsx' 'just a.sh here' 'run: ./src/foo.ts' 'see src/foo.ts.' 'see src/foo.ts. Then' 'cd ../lib/a.sh' 'bin=old/name.sh' 'x src/foo.ts.bak' > "$d/main/refs.txt"
-echo 'lib/a.sh was removed' > "$d/main/docs/plans/notes.md"
-for i in $(seq 1 22); do echo "use src/many.ts $i"; done > "$d/main/many.txt"
-git -C "$d/main" add -A && git -C "$d/main" commit -qm "named paths" && git -C "$d/main" push -q origin main 2>/dev/null
-printf 'build-delete-paths\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_DELETE="lib/a.sh lib/unnamed.sh src/foo.ts src/many.ts" FAKE_RENAME="old/name.sh new/name.sh" run_case "$d"; expect approved "[I10] deleted paths run"
-want="$(printf '%s\n' lib/a.sh '  refs.txt:1:source lib/a.sh' old/name.sh '  refs.txt:9:bin=old/name.sh' src/foo.ts '  refs.txt:5:run: ./src/foo.ts' '  refs.txt:6:see src/foo.ts.' '  refs.txt:7:see src/foo.ts. Then' src/many.ts
-  for i in $(seq 1 20); do echo "  many.txt:$i:use src/many.ts $i"; done; echo '  (… 2 more)')"
-s="$(psec 1.1)"; [ "$s" = "$want" ] \
-  && ok "[I10] a deletion and a rename's old path list each bounded full-path hit, ./ and a sentence-end . included; a basename, a longer path, ../ and the plans dir are not; one path stops at 20" \
-  || bad "[I10] deleted paths: $(tr '\n' '|' <<<"$s")"
-grep -qx '  refs.txt:1:source lib/a.sh' "$(SD)/review-1.1.prompt" && ok "[I10] the hits reach the pass-2 prompt" || bad "[I10] the hits are not in the pass-2 prompt"
-[ -s "$FAKE_GH/pass1-prompt-1.txt" ] && [ -s "$FAKE_GH/plain-prompt-1.txt" ] \
-  && ! grep -qE 'Scheduler input|Deleted or renamed paths still named|refs\.txt:1:' "$FAKE_GH/pass1-prompt-1.txt" "$FAKE_GH/plain-prompt-1.txt" \
-  && ok "[I10] pass 1 and the plain review get no scheduler input" || bad "[I10] a blind prompt carries scheduler input, or none was written"
-
-# I10: more than 200 hit lines stop at 200 with one line for the rest, and a hit line's text is cut at 200 characters
-fixture dp2; mkdir -p "$d/main/lib"; del=""
-for i in 01 02 03 04 05 06 07 08 09 10 11; do echo x > "$d/main/lib/d$i.sh"; del="$del lib/d$i.sh"; for j in $(seq 1 21); do echo "use lib/d$i.sh $j"; done; done > "$d/main/big.txt"
-echo "use lib/d01.sh $(printf 'y%.0s' $(seq 1 250))" > "$d/main/a-long.txt"
-git -C "$d/main" add -A && git -C "$d/main" commit -qm "named paths" && git -C "$d/main" push -q origin main 2>/dev/null
-printf 'build-delete-paths\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_DELETE="$del" run_case "$d"; expect approved "[I10] many hits run"
-s="$(psec 1.1)"; l="$(grep '^  a-long\.txt:1:' <<<"$s")"; t="${l#  a-long.txt:1:}"
-[ "$(grep -cE '^  (a-long|big)\.txt:' <<<"$s")" -eq 200 ] && [ "$(tail -n 1 <<<"$s")" = "(… 32 more hits in 11 paths)" ] && ! grep -qx 'lib/d11.sh' <<<"$s" \
-  && [ "$(grep -cxE '  \(… [12] more\)' <<<"$s")" -eq 10 ] \
-  && ok "[I10] 200 hit lines, then the rest counted across 11 paths; the path the total cap cuts gets no line" || bad "[I10] capped section: $(grep -vE '^  (a-long|big)\.txt:' <<<"$s" | tr '\n' '|') hits=$(grep -cE '^  (a-long|big)\.txt:' <<<"$s")"
-[ "${#t}" -eq 200 ] && [ "${t:0:15}" = "use lib/d01.sh " ] && ok "[I10] a long hit line's text is cut at 200 characters" || bad "[I10] long hit text is ${#t} characters"
-
-# I10: a grep that fails is an environment stop, never an empty section. git's die() exits 128 (git usage.c);
-# git grep exits 1 only on no match (git-grep(1), EXIT STATUS)
-fixture dp3; printf 'build-delete-test\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$T/gitgrepdead"
-cat > "$T/gitgrepdead/git" <<EOF
-#!/usr/bin/env bash
-case " \$* " in *" grep "*) echo "fatal: unable to read tree" >&2; exit 128 ;; esac; exec "$(command -v git)" "\$@"
-EOF
-chmod +x "$T/gitgrepdead/git"; PATH="$T/gitgrepdead:$PATH" run_case "$d"; expect env-worktree "[I10] a git grep that fails"
-[ "$RC" -eq 2 ] && printf '%s\n' "$OUT" | grep -q 'git grep for the deleted paths at HEAD failed' && [ "$(cat "$FAKE_GH/calls")" = 1 ] && [ ! -f "$FAKE_GH/pass1-calls" ] && [ ! -f "$FAKE_GH/plain-calls" ] \
-  && ok "[I10] exit 2, the grep named, and no review session spawned" || bad "[I10] rc=$RC calls=$(cat "$FAKE_GH/calls") pass1=$(cat "$FAKE_GH/pass1-calls" 2>/dev/null) plain=$(cat "$FAKE_GH/plain-calls" 2>/dev/null)"
 
 # I10: a fetch of the base that fails before the review input stops the run; the fetch before the build still passes
 fixture dp4; printf 'build-delete-test\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$T/gitbasefetchdead"
@@ -350,7 +306,7 @@ chmod +x "$T/gitbasefetchdead/git"; PATH="$T/gitbasefetchdead:$PATH" run_case "$
 [ "$RC" -eq 2 ] && [ "$(cat "$FAKE_GH/calls")" = 1 ] && [ ! -f "$FAKE_GH/pass1-calls" ] && [ ! -f "$FAKE_GH/plain-calls" ] \
   && ok "[I10] exit 2, and no review session spawned" || bad "[I10] rc=$RC calls=$(cat "$FAKE_GH/calls") pass1=$(cat "$FAKE_GH/pass1-calls" 2>/dev/null) plain=$(cat "$FAKE_GH/plain-calls" 2>/dev/null)"
 
-# I10: a file that a merge from the base deleted is not the PR's deletion, after the head moved during the checks
+# I10: a merge from the base that lands during the checks moves the head: the checks run again and the review binds
 cat > "$T/bin/merge-base-deletion-once" <<'EOF'
 #!/usr/bin/env bash
 [ -f "$1" ] && exit 0; touch "$1"
@@ -363,7 +319,7 @@ fixture dp5 "- bash $T/bin/merge-base-deletion-once $T/dp5-merged"; mkdir -p "$d
 git -C "$d/main" add -A && git -C "$d/main" commit -qm "a named path" && git -C "$d/main" push -q origin main 2>/dev/null
 printf 'build-pr\nreview-approve-fetched\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] a merge from the base during the checks"
 git -C "$d/origin.git" cat-file -e second-shift/42:ci.txt 2>/dev/null && ! git -C "$d/origin.git" cat-file -e second-shift/42:lib/old.sh 2>/dev/null && [ -f "$(SD)/checks-1.1-retry1.log" ] \
-  && [ "$(psec 1.1-retry1)" = "(none)" ] && ok "[I10] the base's own deletion, still named at the head, is not listed" || bad "[I10] after the merge: $(psec 1.1-retry1 | tr '\n' '|')"
+  && ok "[I10] the merged head is the one checked and reviewed" || bad "[I10] after the merge: $(cd "$(SD)" && echo checks-*)"
 
 # J7: origin/<base> that no longer resolves mid-run is staleness-unreadable, never 'nothing moved'
 fixture rq; printf 'build-pr\nreview-needs-work-drop-base\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect staleness-unreadable "[J7] the base ref vanished before round 2"; [ "$RC" -eq 1 ] && ok "[J7] exit 1" || bad "[J7] exit $RC"

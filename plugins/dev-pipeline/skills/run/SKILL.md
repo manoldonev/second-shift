@@ -21,8 +21,7 @@ does not gate either when it cites or names a line changed since the PR's first 
 oldest one that any launch on this machine saved. The verdict lists the finding as a later-round note with its tag, the fix
 line and the round. A finding that the latest verdict listed as fixed gates when it comes back.
 A blocker that only the plain review raises on an unchanged line does not gate.
-`bash R -h` prints the header: usage,
-env, phases and the exit table. It is the truth; this file only says what is yours to do.
+`bash R -h` prints the flags, the limits and the exit codes. This file is the manual.
 
 ## Checklist
 
@@ -68,14 +67,14 @@ env, phases and the exit table. It is the truth; this file only says what is you
 
    | rc | slugs | what you do |
    | --- | --- | --- |
-   | `0` | `approved` | Report the PR. Merging is a human's act. When the detail line names a red CI check, report the check and its reason too: `R` restarts the failed GitHub Actions jobs of an approved head once, and ends the run `approved` when it cannot restart them or they do not finish in time. The restart needs `Actions: write` on the token `gh` uses, or the `repo` scope on a classic token. (`build-handoff` is `/dev-pipeline:build`'s stop, never a run's.) |
+   | `0` | `approved` | Report the PR. Merging is a human's act. (`build-handoff` is `/dev-pipeline:build`'s stop, never a run's.) |
    | `1` | `build-no-pr`, `build-blocked`, `build-paused`, `no-progress`, `build-inflight(-unreadable)`, `pr-ambiguous`, `closeout-inflight(-unreadable)`, `staleness-unreadable`, `verdict-uncheckable`, `baseline-unwritten` | Stop and report the slug and its detail line; a human decides. Worktree and claim are left in place. On `build-paused` the detail line names the `pause-and-ask` region the build stopped on and its question: the requester answers it, never you. On `no-progress` a later round's build left the head at the sha the last verdict reviewed; the detail line names that verdict's open findings, the failing CI checks and the recovery. |
    | `2` | `usage-*`, `env-*` (among them `env-receipt-lint-unavailable`: no intake-toolkit lint this run can trust for the record; and, under jira, `env-jira-access`: no connected MCP server offers `getJiraIssue`, so the operator signs in with `/mcp` first), `claimed-elsewhere` | Fix what the detail line names and re-launch the same command. On `claimed-elsewhere`, stop: `--resume` takes over someone else's claim (or a `/dev-pipeline:build` handoff's), and that is the operator's call. |
-   | `3` | `not-queued`, `env-no-record`, `env-receipt-invalid` | Resumable. Pay off intake (`/intake-toolkit:intake <issue>`, which writes the record — or rewrites one that fails `ledger-lint.sh --receipt` or belongs to an earlier run whose record is already merged) and re-launch the same command. When the `env-receipt-invalid` detail names rows of the record on the branch, intake is not the remedy: those rows credit the operator with no pointer to their words. Ask the operator for the words. Add `Operator: "<exact words>"`, or the `https://` link of the comment that holds the answer, to each row's Resolution or its `- D-n:` bullet, push the branch and re-launch. Never write words that the operator did not say. |
-   | `4` | `rounds-spent`, `checks-red-spent`, `cost-spent` | Stop. A spent budget is a human's read, never an automatic re-launch. An approve on a head whose CI check fails again after a restart does not end the run `approved`: in the last round it ends `rounds-spent`, and the detail line names the check. |
+   | `3` | `not-queued`, `env-no-record`, `env-receipt-invalid` | Resumable. Pay off intake (`/intake-toolkit:intake <issue>`, which writes the record — or rewrites one that fails `ledger-lint.sh --receipt`) and re-launch the same command. A run moves the receipt to `.claude/pipeline-state/run-<issue>/<run>/receipt.md` once its record is pushed. When a pull request of the ticket is merged, run a new intake, and never copy the old receipt back: it holds the decisions of the finished run. When none is merged, copy it back to the path that `env-no-record` names to start the ticket again from nothing. When the `env-receipt-invalid` detail names rows of the record on the branch, intake is not the remedy: those rows credit the operator with no pointer to their words. Ask the operator for the words. Add `Operator: "<exact words>"`, or the `https://` link of the comment that holds the answer, to each row's Resolution or its `- D-n:` bullet, push the branch and re-launch. Never write words that the operator did not say. |
+   | `4` | `rounds-spent`, `checks-red-spent`, `cost-spent` | Stop. A spent budget is a human's read, never an automatic re-launch. An approve on a head with a failing CI check does not end the run `approved`: the next build gets the check and its log. In the last round the run ends `rounds-spent`, and the detail line names the check. |
    | `5` | `review-unbound` | Report it: a rebuild fixes nothing. The operator launches `bash R --review-only <pr>` (below), or runs `/dev-pipeline:review <pr>` by hand in a fresh session. |
    | `6` | `review-needs-work` | Only a `--review-only` run ends here. Report the verdict that the detail line names. No build was started. |
-   | `7` | `ticket-closed`, `staleness-expired` | Closed: stop. Stale: the base moved into this branch's files and `R` could not rebase onto it (a conflict, or uncommitted work in the worktree) — rebase the branch, then re-launch; the claim marker lets it re-enter. A clean rebase is `R`'s own: it pushes it and moves the PR body's `Record baseline:` line, and the run goes on. When the base already has this branch's record, `R` merges the base instead. If the terminal says to merge by hand or to delete the branch, do that. |
+   | `7` | `ticket-closed`, `staleness-expired` | Closed: stop. Stale: the base moved into this branch's files and `R` could not rebase onto it (a conflict, or uncommitted work in the worktree) — rebase the branch, then re-launch; the claim marker lets it re-enter. A clean rebase is `R`'s own: it pushes it and moves the PR body's `Record baseline:` line, and the run goes on. |
    | `129` / `130` / `143` | interrupted | The claim is left in place; re-launch to re-enter. |
 
 ## Review an open lane PR without a build
@@ -88,18 +87,93 @@ Watch it as in step 3 and read its terminal as in step 4, with these differences
 
 - Launch it only when no run or build of the ticket is active. `R` does not detect one, and both
   would use the same worktree.
-- The first red check ends it `checks-red-spent`. So does an approve on a head whose CI check fails
-  again after a restart.
+- The first red check ends it `checks-red-spent`. So does an approve on a head with a failing
+  CI check.
 - `env-pr-not-reviewable` (rc 2) means that the PR is not an open lane PR of this repo. The detail
   line names the reason.
 - `build-inflight` means that the lane worktree holds unsaved work, and nothing was reviewed.
+
+## What each exit slug means
+
+The detail line above the slug names the file, the row or the command to fix.
+
+**rc 0 and 1**
+
+- `approved`: a review approved the current head, and no CI check on it was failing.
+- `build-handoff`: `--handoff` stopped before the build, and the calling session builds.
+- `build-no-pr`: the build session ended with no open PR on the branch.
+- `build-blocked`: the build session ran past its time limit or ended with an error.
+- `build-paused`: the build reached a `pause-and-ask` region of the record.
+- `no-progress`: a later round's build pushed nothing.
+- `build-inflight`, `closeout-inflight`: the worktree holds work that nothing else has: an uncommitted
+  edit, a file that git does not track, or an unpushed commit. The first comes before a review, the
+  second after an approve. `--resume` hands the work to the next build. With `-unreadable`, that state
+  could not be read.
+- `pr-ambiguous`: more than one open PR on the branch.
+- `staleness-unreadable`: the ticket or the base could not be read before a round.
+- `verdict-uncheckable`: the verdict check itself could not run.
+- `baseline-unwritten`: a clean rebase was pushed, but the PR body's `Record baseline:` line was not
+  updated. Set it to the commit that the detail line names.
+
+**rc 2.** Most come before anything is spawned. A few, such as `env-not-ready`, `env-worktree*`,
+`env-remote-unreadable` and `env-tracker-unreadable`, can also follow a paid session.
+
+- `usage-*`: the arguments. `usage-key` is a ticket key of the wrong form, and `usage-model` is a ticket
+  with no size label and no `--build-model`.
+- `claimed-elsewhere`: another run or a `/dev-pipeline:build` session holds the ticket.
+- `env-no-git-repo`, `env-git-common-dir`, `env-main-root`: the launch directory is not in a usable checkout.
+- `env-config-*`, `env-tracker-type`, `env-branch-prefix`: a value in the config, in the per-engineer
+  file or, for `env-config-run`, in a `RUN_*` limit.
+- `env-tracker-unreadable`, `env-jira-access`, `env-claim-failed`: the tracker could not be read, or the
+  claim could not be written.
+- `env-ticket-closed`: the ticket is not open.
+- `env-pr-not-reviewable`: the PR of `--review-only` is not an open lane PR.
+- `env-fetch-refspec`, `env-base-unreadable`, `env-remote-unreadable`, `env-shallow-history`, `env-push`:
+  a branch or its history could not be fetched, read or pushed.
+- `env-branch-unpushed`: the lane branch is only on this machine.
+- `env-worktree`, `env-worktree-mismatch`, `env-worktree-diverged`: the ticket's worktree is unreadable,
+  on another branch or not at the pushed head.
+- `env-record-commit`, `env-no-first-commit`: the record could not be committed, or has no commit of its
+  own on the branch.
+- `env-receipt-lint-unavailable`: no trusted lint for the record. `env-shared-text`: a text that the
+  prompts take from a skill is missing. Update or reinstall the plugin.
+- `env-no-checks`: `--handoff` found no configured check.
+- `env-design-undeclared`, `env-design-unsaved`, `env-smoke-unconfigured`: the design section of the
+  record, a frame file or the render commands are missing.
+- `env-not-ready`: a server, an env file, the render, the ticket or the design reviewer was not
+  available. `env-lsof`, `env-perl`, `env-detach-perl`, `env-hash-tool`: a program is not installed.
+- `env-state-dir`, `env-detach-log-dir`, `env-scratch-dir`, `env-session-settings`,
+  `env-session-flags`, `env-session-id`: a file that the run needs could not be written or read.
+
+**rc 3 to 7**
+
+- `not-queued`: no queue label, or a blocker label. `env-no-record`: no receipt.
+  `env-receipt-invalid`: the receipt fails its lint, or a row lacks the operator's words.
+- `rounds-spent`, `checks-red-spent`, `cost-spent`: `--max-rounds`, `RUN_CHECKS_RED_MAX` or
+  `RUN_COST_CEILING` is reached.
+- `review-unbound`: two review attempts left no usable verdict on the current head.
+- `review-needs-work`: a `--review-only` run posted a needs-work verdict.
+- `ticket-closed`: the ticket closed during the run. `staleness-expired`: the base moved into this
+  branch's files, and the rebase failed.
+
+## The watch command and the handoff file
+
+- **`RUN_WATCH_CMD`** is off when it is not set. A `--detach` run calls it once, when its worktree is first
+  ready, from the main checkout, in its own process group and for at most 10 seconds:
+  `<cmd> <issue> <repo> <detach-log> <worktree>`. Its output goes to `watch.out` in the run's folder, and
+  it changes nothing else in the run. `RUN_WATCH_EDITOR=code|cursor` makes `herdr-adapter.sh` open the
+  worktree in that editor too.
+- **The handoff file.** On GitHub, the closing comment of a `/dev-pipeline:build` handoff holds the ticket.
+  Under any other tracker, the file `.claude/pipeline-state/run-<issue>/handoff` in the main checkout
+  does. While it exists, a run ends `claimed-elsewhere`. Only `--resume` without `--handoff` removes it. It
+  holds this checkout only: a run in another clone or on another machine does not see it.
 
 ## Rules that are not negotiable
 
 - **Never re-label a ticket to get past a reject.** A ticket the lane claimed re-enters on its own
   claim marker; a blocker label is someone's decision, not an obstacle.
 - **You author nothing.** Claim, record commit, cost block, the `second-shift/review` commit
-  status on each bound verdict's head, the `second-shift/risk` status and the PR's `risk:*` label, the restart of an approved head's failed CI jobs, and closing comment are `R`'s writes, as the
+  status on each bound verdict's head, the `second-shift/risk` status and the PR's `risk:*` label, and closing comment are `R`'s writes, as the
   operator; code and PR are the build session's; the verdict is the review session's. A write of
   yours would be a third author in that record.
 - **Never interpret a finding.** The terminal is the signal. Reading the verdict to decide what

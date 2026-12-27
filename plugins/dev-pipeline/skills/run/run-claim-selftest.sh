@@ -125,24 +125,53 @@ miss=""; for c in "gh api -X DELETE x" "gh pr merge 12" "gh pr checks 12" "gh is
 miss=""; for f in edit-last delete-last; do [[ ",$dis," == *",Bash(gh pr comment *--$f*),"* ]] || miss="$miss [--$f]"; done
 [ -z "$miss" ] && ok "(v1) the build is denied gh pr comment --edit-last and --delete-last" || bad "(v1) deny rules missing:$miss · $dis"
 [ "$(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)" = t ] && ok "(v1) [E3] the record commit carries the operator's git identity" || bad "(v1) [E3] record commit author: $(git -C "$d/origin.git" log --format=%an --reverse main..second-shift/42 | head -n 1)"
-# every command of a piped or chained check is granted (each is checked on its own), a later one by its own text only,
-# never one led by rm; the build may run its worktree's scripts, the review jq but not shasum
-fixture vg $'- printf x | xargs -0 echo -e a,b\n- true && cat /dev/null\n- true && rm -rf a,b'; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(vg) piped and chained checks"
-bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); ral=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-2.txt" | tail -n 1); wt=$(grep -A1 -x -- '--add-dir' "$FAKE_GH/args-1.txt" | sed -n 2p)
-miss=""; for c in 'printf x' 'xargs -0 echo -e a,b' 'true' 'cat /dev/null' "bash $wt/t.sh"; do granted "$c" || miss="$miss [$c]"; done
+# a lane session that first runs $FAKE_GH/probe with its scratch dir; what the probe prints goes to probe-<session name>.txt
+cat > "$T/bin/claude-probe" <<EOF
+#!/usr/bin/env bash
+prev=""; for a in "\$@"; do case "\$prev" in -n) name="\$a" ;; --add-dir) case "\$a" in *-scratch.*) scr="\$a" ;; esac ;; esac; prev="\$a"; done
+case "\$name" in *-build-*|*-review-*) bash "\$FAKE_GH/probe" "\$scr" > "\$FAKE_GH/probe-\$name.txt" < /dev/null ;; esac
+exec "$T/bin/claude" "\$@"
+EOF
+chmod +x "$T/bin/claude-probe"
+scratch_of() { awk 'p { print; p = 0 } $0 == "--add-dir" { p = 1 }' "$1" | sed -n 2p; }
+# (vg) each check is a script in the build's scratch dir, whatever the check's text: one grant covers them all, each runs in the
+# worktree from any directory, and a build's edit of one does not reach the next build
+# shellcheck disable=SC2016  # the check lines expand in the script, not here
+FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"cd src && ls a.ts | tr a b"}}}' fixture vg '- X="a b" && printf "%s\n" "$X" "${PWD##*/}"'
+printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+cat > "$FAKE_GH/probe" <<'EOF'
+cd / || exit 1; [ -e "$1/check-1.sh" ] || exit 0
+for n in 1 2 3; do bash "$1/check-$n.sh" 2>/dev/null; echo "rc=$?"; done; echo 'exit 9' > "$1/check-1.sh"
+EOF
+RUN_CLAUDE="$T/bin/claude-probe" run_case "$d"; expect approved "(vg) piped, chained and NAME=value-led checks"
+bal="$(flag_of "$FAKE_GH/args-1.txt" --allowedTools)"; ral="$(flag_of "$FAKE_GH/args-2.txt" --allowedTools)"; wt="$(flag_of "$FAKE_GH/args-1.txt" --add-dir)"; scr="$(scratch_of "$FAKE_GH/args-1.txt")"; miss=""
+for f in "$FAKE_GH"/probe-42-build-*.txt; do [ "$(tr '\n' '|' < "$f")" = 'b.ts|rc=0|a b|42|rc=0|rc=127|' ] || miss="$miss [${f##*/}: $(tr '\n' '|' < "$f")]"; done
+[ "$(find "$FAKE_GH" -name 'probe-42-build-*.txt' | grep -c .)" = 2 ] && [ -z "$miss" ] && ok "(vg) both builds run each check by its script, and the second one's scripts are written again" || bad "(vg) scripts:$miss"
+grep -qxF -- "- bash $scr/check-1.sh — cd src && ls a.ts | tr a b" "$FAKE_GH/prompt-1.txt" && grep -qF -- "- bash $scr/check-2.sh — X=" "$FAKE_GH/prompt-1.txt" && ! grep -q '/check-1\.sh' "$FAKE_GH/prompt-2.txt" \
+  && ok "(vg) the build prompt names each script with its command, the review prompt names none" || bad "(vg) list: $(grep -- '^- bash ' "$FAKE_GH/prompt-1.txt" | tr '\n' '|')"
+miss=""; for c in "bash $scr/check-1.sh" "bash $wt/t.sh"; do granted "$c" || miss="$miss [$c]"; done
+for c in 'cd src' 'ls a.ts' 'tr a b' 'X="a b"'; do granted "$c" && miss="$miss [granted: $c]"; done
 granted 'jq -n 1' "$ral" || miss="$miss [review: jq -n 1]"
-granted 'shasum x' "$ral" && miss="$miss [review granted: shasum x]"
-for c in 'xargs rm x' 'cat /etc/passwd' 'cat /dev/null /etc/passwd' 'rm -rf x'; do granted "$c" && miss="$miss [granted: $c]"; done
-[ -n "$wt" ] && [ -z "$miss" ] && ok "(vg) each command of a piped or chained check is granted by its own text, rm never; worktree scripts and the review's jq are, its shasum is not" || bad "(vg) allowlist wrong:$miss"
-# a check led by NAME=value words is granted as the session sees it typed, and to the build alone; other values and names stay denied
-FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"design":{"provider":"figma","liveRender":{"command":"RENDER_ENV=1 cp a b","smokeCommand":"true"}}}' fixture ve $'- SKIP_STRESS=1 bash -c true --jobs 10\n- ONE=1 TWO=2 true --all\n- LIST=a,b true --any' $'\n## Design\n\nDesign: none — a wording change, nothing renders\n'
-printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(ve) checks led by NAME=value words"
-bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); ral=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-2.txt" | tail -n 1); miss=""
-for c in 'SKIP_STRESS=1 bash -c true --jobs 10' 'ONE=1 TWO=2 true --all' 'RENDER_ENV=1 cp a b' 'bash -c true --jobs 10'; do granted "$c" || miss="$miss [$c]"; done
-for c in 'SKIP_STRESS=2 bash -c true' 'OTHER=1 bash -c true' 'ONE=1 cat x' 'TWO=2 true --all'; do granted "$c" && miss="$miss [granted: $c]"; done
-granted 'RENDER_ENV=1 cp a b' "$ral" && miss="$miss [review granted: RENDER_ENV=1 cp a b]"
-[[ "$bal" == *LIST=* ]] && miss="$miss [a rule holds LIST=a,b]"
-[ -z "$miss" ] && ok "(ve) the build is granted a NAME=value-led check as typed, the review is not, and no other value or name is" || bad "(ve) allowlist wrong:$miss"
+for c in 'shasum x' "bash $scr/check-1.sh" "bash $scr/render.sh a b c"; do granted "$c" "$ral" && miss="$miss [review granted: $c]"; done
+[ -n "$wt" ] && [ -n "$scr" ] && [ -z "$miss" ] && ok "(vg) the build is granted the scripts and no command of a check; the review gets its jq, no shasum, no check script and no render script" || bad "(vg) allowlist wrong:$miss"
+# (ve) the render command is one script for both sessions: three values in a fixed order, each reaching the command as one argument
+# shellcheck disable=SC2016  # the render command expands in the script, not here
+FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"design":{"provider":"figma","liveRender":{"command":"printf \"<%s>\" {route} {state} > {out}; echo \"${PWD##*/}\"; exit 5","smokeCommand":"true"}}}' fixture ve "- true" $'\n## Design\n\nDesign: none — a wording change, nothing renders\n'
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+cat > "$FAKE_GH/probe" <<'EOF'
+wt="$PWD"; cd / || exit 1
+bash "$1/render.sh" 'a b&c' "it's {route}" "$1/shot.png"; echo "rc=$?"; cat "$1/shot.png"; echo
+bash "$1/render.sh" a b 2>&1; echo "rc=$?"
+mv "$wt" "$wt.away"; bash "$1/render.sh" a b "$1/shot.png" 2>/dev/null; echo "rc=$?"; mv "$wt.away" "$wt"
+EOF
+RUN_CLAUDE="$T/bin/claude-probe" run_case "$d"; expect approved "(ve) a configured render command"
+ral="$(flag_of "$FAKE_GH/args-2.txt" --allowedTools)"; scr="$(scratch_of "$FAKE_GH/args-2.txt")"; miss=""
+for s in build review; do f="$FAKE_GH/probe-42-$s-1-1.txt"
+  [ "$(tr '\n' '|' < "$f")" = "42|rc=5|<a b&c><it's {route}>|usage: bash render.sh <route> <state> <out>|rc=2|rc=1|" ] || miss="$miss [$s: $(tr '\n' '|' < "$f")]"; done
+[ -z "$miss" ] && ok "(ve) render.sh passes each value whole, gives the command's own exit code, 2 on a missing value and 1 without a worktree" || bad "(ve) render.sh:$miss"
+[ -n "$scr" ] && granted "bash $scr/render.sh 'a' 'b' '$scr/x.png'" "$ral" && ! granted "bash $scr/p.sh" "$ral" && ! granted 'printf x' "$ral" \
+  && grep -qF "bash $scr/render.sh <route> <state> <out>" "$FAKE_GH/prompt-2.txt" \
+  && ok "(ve) the review is granted render.sh alone of the scratch dir, and its prompt gives the form" || bad "(ve) review allowlist: $ral"
 FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/","keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture v2
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
 OUT="$( cd "$d/main" && bash "$RUN" GH-42 --build-model opus 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
@@ -171,69 +200,9 @@ grep -q 'receipt: ledger-lint: VIOLATION: malformed design frames row' <<<"$OUT"
 commit_record; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(v6) a frames row with no must-show value is red, never silently green"
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"true","extraLanes":[{"name":"e2e","when":["src/**"],"commands":["e2e-runner --all"]}]}}}' fixture v7 ""
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-grep -q 'e2e-runner --all' "$FAKE_GH/prompt-1.txt" && grep -q 'Bash(e2e-runner\*)' "$FAKE_GH/args-1.txt" && ok "(v7) a when-globbed lane is named in the round-1 prompt and allowlist before any diff exists" || bad "(v7) lane missing from the prompt or allowlist"
-# JVM checks run through the build's own wrapper, at the root or in a subdirectory, composed with a frontend script
-FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"./mvnw -B -ntp checkstyle:check","test":"backend/gradlew -p backend test && npm run test"}}}' fixture v8 ""
-printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); miss=""
-for c in './mvnw -B -ntp test' 'backend/gradlew -p backend compileJava' 'npm run test'; do granted "$c" || miss="$miss [$c]"; done
-granted 'npm run lint' && miss="$miss [granted: npm run lint]"
-[ -z "$miss" ] && ok "(v8) the build is granted ./mvnw and backend/gradlew by their first word, and the composed npm script by its text" || bad "(v8) allowlist wrong:$miss · $bal"
-# a space inside quotes or after a backslash stays in the word, and the rule holds the word as typed
-FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"\"my api/gradlew\" -p \"my api\" test","typecheck":"A=\"x y\" ./gradlew test"}}}' fixture v9 ""
-printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
-bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); miss=""
-granted '"my api/gradlew" -p "my api" build' || miss="$miss [\"my api/gradlew\" build]"
-granted '"my other/tool" x' && miss="$miss [granted: \"my other/tool\" x]"
-[[ "$bal" == *'Bash(y"'* ]] && miss="$miss [a rule starts with y\"]"
-want=',Bash("my api/gradlew"*),Bash(./gradlew*),Bash(A="x y" ./gradlew*)'
-[ -z "$miss" ] && [[ "$bal" == *"$want" ]] && ok "(v9) a quoted path is granted whole, and a quoted NAME=value word is skipped whole" || bad "(v9) allowlist wrong:$miss · $bal"
-# <check> => <the rules it adds>
-word_rules() { # word_rules <label> <text>, the table on stdin: every rule of the table's checks, in order and as exact text
-  local c r chk="" want="" bal
-  while IFS= read -r c; do r="${c##* => }"; chk="$chk${chk:+$'\n'}- ${c% => *}"; want="$want,$r"; done
-  fixture "$1" "$chk"; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
-  bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1)
-  [ -n "$want" ] && [[ "$bal" == *"$want" ]] && ok "($1) $2" || bad "($1) want the end: $want · got: $bal"
-}
-word_rules v10 "each quoted or escaped form of the program is one word" <<'RULES'
-CI=1 "my api/gradlew" test => Bash("my api/gradlew"*),Bash(CI=1 "my api/gradlew"*)
-my\ api/gradlew -p my\ api test => Bash(my\ api/gradlew*)
-'my api/chk' x => Bash('my api/chk'*)
-./"my api"/chk x => Bash(./"my api"/chk*)
-"a=b c/chk" x => Bash("a=b c/chk"*)
-CI=1 "a=b c/chk" x => Bash("a=b c/chk"*),Bash(CI=1 "a=b c/chk"*)
-a=1 B='x y' C=x\ y true z => Bash(true*),Bash(a=1 B='x y' C=x\ y true*)
-A="x, y" true z => Bash(true*)
-"say \"hi\" now" x => Bash("say \"hi\" now"*)
-"my api/chk x => Bash("my*)
-RULES
-word_rules v11 "a check with no quoted or escaped space in its leading words keeps its rules" <<'RULES'
-./mvnw -B -ntp test => Bash(./mvnw*)
-SKIP_STRESS=1 bash -c true => Bash(bash*),Bash(SKIP_STRESS=1 bash*)
-bash -c "a b" => Bash(bash*)
-A=1 B=2 true "a b" => Bash(true*),Bash(A=1 B=2 true*)
-A="x" true z => Bash(true*),Bash(A="x" true*)
-"true" z => Bash("true"*)
-LIST=a,b true z => Bash(true*)
-A=1 => Bash(A=1*)
-true "it => Bash(true*)
-RULES
+grep -qE '^- bash .*/check-2\.sh — e2e-runner --all$' "$FAKE_GH/prompt-1.txt" && ok "(v7) a when-globbed lane is named in the round-1 prompt, with its script, before any diff exists" || bad "(v7) lane missing from the prompt"
 
 # (z) what a build session reaches for is granted, steered or answered with a reason
-# (zg) an xargs segment of a check also grants the command it runs on its own, by the same cut prefix — the
-#      value -n takes skipped, never a bare word, never one run by rm, a shell, env, eval, exec, sudo, nohup, cd or python3.
-#      xargs -r and empty input keep every check from running anything
-chk=$'- find . -name \'no-such-*.sh\' -type f -print0 | xargs -0 -r shellcheck -e SC1091,SC2015,SC2181\n- printf \'\' | xargs -0 -r -n 1 jq empty\n- printf \'\' | xargs -0 -r sudo ls\n- printf \'\' | xargs -0 -r date'
-for x in rm sh bash zsh env eval exec sudo nohup cd python3; do chk="$chk"$'\n'"- printf '' | xargs -0 -r -n 1 $x -c a,b"; done
-fixture zg "$chk"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(zg) checks whose xargs segments run a tool"
-bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); miss=""
-for c in 'shellcheck -e SC1091 plugins/x.sh' 'jq empty a.json'; do granted "$c" || miss="$miss [$c]"; done
-for c in 'shellcheck plugins/x.sh' 'sudo ls x' 'date'; do granted "$c" && miss="$miss [granted: $c]"; done
-for x in rm sh bash zsh env eval exec sudo nohup cd python3; do
-  granted "$x -c a" && miss="$miss [granted: $x -c a]"; granted "xargs -0 -r -n 1 $x -c a" && miss="$miss [granted: xargs -0 -r -n 1 $x -c a]"
-done
-[ -z "$miss" ] && ok "(zg) shellcheck -e and jq empty are granted on their own; a bare word, sudo, rm, a shell, env, eval, exec, nohup, cd and python3 are not, through xargs or alone" || bad "(zg) allowlist wrong:$miss"
 # (zh) the grants, the prompt and the hook of a plain github run
 fixture zh; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(zh) a plain github run"
 bal=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-1.txt" | tail -n 1); wt=$(grep -A1 -x -- '--add-dir' "$FAKE_GH/args-1.txt" | sed -n 2p); scr=$(awk 'p { print; p = 0 } $0 == "--add-dir" { p = 1 }' "$FAKE_GH/args-1.txt" | sed -n 2p)
@@ -267,14 +236,14 @@ hook_says() { # hook_says <tool> <file_path-or-command>: what the build's hook c
   || bad "(zh) build hook on chmod +x: $(hook_says Bash "chmod +x $wt/scripts/new-selftest.sh")"
 
 # (zj) a build that makes a new script executable on disk commits 100755 and reaches the review with a clean tree;
-#      the same bit set only in the index is set on disk by the scheduler, so the run goes on to the review
+#      the same bit set only in the index leaves the tree dirty, which stops the run
 fixture zj; printf 'build-pr-chmod\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(zj) chmod +x on disk, then git add and commit"
 [ "$(git -C "$d/origin.git" ls-tree second-shift/42 -- new-selftest.sh | cut -d' ' -f1)" = 100755 ] && [ -z "$(git -C "$d/wt/42" status --porcelain 2>/dev/null)" ] \
   && ok "(zj) the branch carries new-selftest.sh as 100755 and the worktree is clean" \
   || bad "(zj) branch entry: $(git -C "$d/origin.git" ls-tree second-shift/42 -- new-selftest.sh) · status: $(git -C "$d/wt/42" status --porcelain 2>&1 | tr '\n' '|')"
-fixture zk; printf 'build-pr-update-index\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(zk) git update-index --chmod=+x alone: the scheduler sets the committed bit on disk"
-grep -qF 'build: new-selftest.sh is 100755 in its commit but not executable on disk; set the bit, content unchanged' <<<"$OUT" \
-  && ok "(zk) the log names the file whose exec bit the scheduler set" || bad "(zk) no exec-bit line in the log"
+fixture zk; printf 'build-pr-update-index\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-inflight "(zk) git update-index --chmod=+x alone is unsaved work"
+[ "$RC" -eq 1 ] && grep -qF 'its tree is not clean: new-selftest.sh;' <<<"$OUT" \
+  && ok "(zk) exit 1, and the detail names the file" || bad "(zk) rc=$RC $(grep 'terminal: build-inflight' <<<"$OUT")"
 
 # (zi) a plansDir under .claude/ — the build's hook is given the record and the plan, so the build can write the plan
 #      and edit the record's rows there; any other file in that dir is still denied

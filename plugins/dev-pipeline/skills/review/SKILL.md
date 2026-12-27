@@ -147,11 +147,7 @@ review.
 
    The first commit is the oldest commit of the branch that adds or edits the record and that the
    base does not have: `FIRST=$(git --no-replace-objects log --format=%H --diff-filter=AM origin/<base>..HEAD -- <record> | tail -n 1)`.
-   An earlier run of the ticket can have merged a record at the same path, and that one is not this PR's.
-   A branch can also go on after its own earlier PR was merged. Then the range holds no commit with the subject
-   `docs: add the decision record`, and the first commit is the one that
-   `git --no-replace-objects log -1 --first-parent --no-merges --format=%H --diff-filter=AM --grep='^docs: add the decision record$' HEAD -- <record>`
-   prints. When it prints nothing, keep the commit from the range. Read
+   An earlier run of the ticket can have merged a record at the same path, and that one is not this PR's. Read
    `git --no-replace-objects show $FIRST:<record>`. It shows what was decided before the build started. Then read the
    file at the head. Write `git --no-replace-objects` in every command that reads `FIRST`, as
    the commands below do. A replace ref in the checkout changes what a commit's sha returns, and
@@ -197,20 +193,8 @@ review.
      You load these files from the head, so the PR is reviewed against the policy it edits.
      Trace each one to an acceptance criterion or a record row. An untraced one is a `[blocker]`
      that requires the citation. The edit itself is never the blocker.
-   - Every path that the PR's own diff deletes or renames away, still named at the head. This
-     item leaves out the plans directory. Run `git fetch origin <base>`, then list the
-     paths with `git --no-replace-objects -c core.quotePath=false diff --no-renames --diff-filter=D --name-only origin/<base>...HEAD -- . ':(exclude)<plansDir>'`.
-     A rename's old path is listed as a deletion. For each path, run
-     `git -c core.quotePath=false grep -n -I -F -e <path> HEAD -- . ':(exclude)<plansDir>'`.
-     A hit needs a path boundary on both sides. Path characters are `[A-Za-z0-9._/-]`. A `./`
-     right before the path is also a boundary when the `./` starts the line or follows a
-     non-path character. A `.` right after the path is also a boundary when the line ends or
-     whitespace follows. So `src/foo.tsx`, `plugins/x/lib/a.sh` and `../lib/a.sh` are not hits
-     for a deleted `src/foo.ts` or `lib/a.sh`, and `run: ./src/foo.ts` and `see src/foo.ts.`
-     are. Do not match the basename alone, and do not grep a removed directory as a directory.
-   <!-- SHARED-BEGIN deleted-path-hits -->
-   - Open each hit of a path that the PR deletes or renames. A reference that still expects the old path is a `[blocker]` at that file:line. A hit that is history or prose is not a finding. A reference to the path in another repo, such as a consumer's file or a URL, is not a finding. The deleted path is in the diff, so this rule permits the read of the hit's file and a finding at a line that the diff does not touch.
-   <!-- SHARED-END deleted-path-hits -->
+   - Search the head for each path that the diff deletes or renames: a reference that still
+     expects the old path is a finding at that file:line.
 
    <!-- SHARED-BEGIN review-criterion-tests -->
    For each criterion of the ticket, name in `## Notes` the test that proves it, and say whether that test would fail without the change. A criterion about new behavior that no test proves is a completeness finding. Docs, instruction text and wording need no test. A test of behavior that existed before may pass without the change. Write one line for each criterion, in the form `- criterion: <the criterion> — <the test> — <whether it would fail without the change>`. Keep these lines although they changed no finding. They do not count toward the word limit of `## Notes`.

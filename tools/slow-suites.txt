@@ -18,7 +18,6 @@ plugins/dev-pipeline/skills/run/run-queue-selftest.sh
 plugins/dev-pipeline/skills/run/run-record-selftest.sh
 plugins/dev-pipeline/skills/run/run-review-only-selftest.sh
 plugins/dev-pipeline/skills/run/run-rows-selftest.sh
-plugins/dev-pipeline/skills/run/run-second-run-selftest.sh
 plugins/dev-pipeline/skills/run/run-selftest.sh
 plugins/dev-pipeline/skills/run/run-servers-selftest.sh
 plugins/dev-pipeline/skills/run/run-shared-text-selftest.sh

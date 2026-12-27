@@ -171,7 +171,7 @@ or Gradle beside a `cd`, a variable or a parenthesis, the grill reports those bu
 Onboard offers to create the labels. If you skipped that, create them now:
 
 ```bash
-for l in ready-for-dev in-progress opus sonnet needs-spec-work needs-plan-review needs-intake-review epic; do
+for l in ready-for-dev in-progress opus sonnet needs-spec-work needs-intake-review epic; do
   gh label create "$l" || true
 done
 ```
@@ -182,7 +182,7 @@ done
 - `opus` or `sonnet` picks the build model. Add it with the queue label; without one,
   `/dev-pipeline:run` sizes the ticket itself and records that the choice was its own. Only
   tickets that intake splits out of an epic get both labels automatically.
-- `epic`, `needs-spec-work`, `needs-plan-review` and `needs-intake-review` block a run.
+- `epic`, `needs-spec-work` and `needs-intake-review` block a run.
 
 The queue, claimed and blocker labels can be renamed under `tracker.labels`; `opus` and `sonnet`
 are fixed names.

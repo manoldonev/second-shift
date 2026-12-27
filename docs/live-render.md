@@ -181,6 +181,10 @@ refuses before it claims (`env-design-undeclared`). The full row schema is in th
 
 ## What the sessions do with it
 
+A run gives both sessions `command` as a script, `render.sh <route> <state> <out>`, in the run's scratch
+directory. The script enters the ticket's worktree, runs `command` with the three values quoted, and
+returns its exit code. A `--handoff` build gets the plain command.
+
 - **Build.** On a ticket with frames, the build prompt names the sequence of the configured
   provider. Under `figma` (and with no provider set) it is the `figma-faithful` sequence: read
   every frame id first and write the token and component plan. Under `claude-design` it is the

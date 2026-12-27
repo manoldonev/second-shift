@@ -308,7 +308,7 @@ head_sha=$(sed -n 's/.* is already checked out at the head \([0-9a-f]*\), the co
 wt=$(sed -n 's/.*The worktree \(.*\) is already checked out at the head.*/\1/p' "$FAKE_GH/prompt-2.txt" | head -n 1)
 miss=""
 while IFS= read -r s; do grep -qF -- "$s" "$FAKE_GH/prompt-2.txt" || miss="$miss | $s"; done <<EOF
-render every screen at the head with the repo's render command. Then load design-toolkit:frame-compare with the Skill tool, and follow its sections "Facts a caller gives" and "When a review loads this skill" to compare each screen with its frame. If you cannot render, you cannot approve: post 'verdict: needs-work' with line 3 'reason: render-unavailable'.
+render every screen at the head with the repo's render command. Run it as 'bash $sdir/render.sh <route> <state> <out>', with each value in single quotes. <out> is the absolute path of the PNG that it writes, in your scratch directory. Then load design-toolkit:frame-compare with the Skill tool, and follow its sections "Facts a caller gives" and "When a review loads this skill" to compare each screen with its frame. If you cannot render, you cannot approve: post 'verdict: needs-work' with line 3 'reason: render-unavailable'.
 you cannot approve: post 'verdict: needs-work' with line 3 'reason: frames-unlocatable'.
 The browser server's name is lane-browser.
 The PR head SHA is $head_sha.
@@ -342,7 +342,7 @@ for c in sv21 sv22 sv23; do
   printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "($c) $what runs to its approve"
   ral=$(grep -A1 -x -- '--allowedTools' "$FAKE_GH/args-2.txt" | tail -n 1)
   ! grep -qx -- '--mcp-config' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt" && ! grep -qF 'lane-browser' <<<"$ral" && ! grep -qF 'Skill(' <<<"$ral" \
-    && grep -qF "render command. Compare each screen with its frame, for the parts that the ticket asks for. If you cannot render" "$FAKE_GH/prompt-2.txt" && ! grep -qF 'frame-compare' "$FAKE_GH/prompt-2.txt" \
+    && grep -qF "in your scratch directory. Compare each screen with its frame, for the parts that the ticket asks for. If you cannot render" "$FAKE_GH/prompt-2.txt" && ! grep -qF 'frame-compare' "$FAKE_GH/prompt-2.txt" \
     && ok "($c) $what: no --mcp-config, no browser or skill grant, and the old sentence" || bad "($c) $what armed the browser: $ral"
 done
 

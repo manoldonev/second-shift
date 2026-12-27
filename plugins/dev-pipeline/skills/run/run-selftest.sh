@@ -56,7 +56,7 @@ lo=$(lnum '^Outcome: approved after 1 round[(]s[)][.] Verdict: approve[.]'); ls_
   && [ "$(grep -c '^<details>' "$FAKE_GH/pr-body.md")" = 1 ] \
   && ok "(a) a body with no fold: the run block folds itself under the outcome summary, the outcome line, the status note and the tables inside one fold" || bad "(a) run block order: begin=$lb details=$ld outcome=$lo status=$ls_ table=$lt /details=$le end=$lm"
 grep -q 'ls /' "$(SD)/review-1.1.prompt" && ok "(a) build denials reach the review input" || bad "(a) denials missing from review input"
-grep -qx -- '- true' "$FAKE_GH/prompt-1.txt" && ok "(a) the build prompt lists the scheduler's checks" || bad "(a) the build prompt lost the list of checks"
+grep -qE -- '^- bash /.*-scratch\.[^/]+/check-1\.sh — true$' "$FAKE_GH/prompt-1.txt" && ok "(a) the build prompt lists the scheduler's checks" || bad "(a) the build prompt lost the list of checks"
 
 # (ho) --handoff (/dev-pipeline:build): claim, worktree, record, prompt — then stop; the calling session builds
 fixture ho; printf 'ready-for-dev\n' > "$FAKE_GH/labels"; run_case "$d" --handoff
@@ -185,7 +185,7 @@ fixture c; printf 'build-push-only\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expe
 # (d) E21: a build that left uncommitted work stops the run and nothing discards that work
 fixture d; printf 'build-pr-dirty\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-inflight "(d) [E21] a build that left uncommitted work in the worktree is in flight"
 [ -n "$(git -C "$d/wt/42" status --porcelain 2>/dev/null)" ] && ok "(d) [E21] the uncommitted work is still there, never reset away" || bad "(d) [E21] the worktree was cleaned — the build's work was discarded"
-grep -qE '\[run\] terminal: build-inflight — .*its tree is not clean; it was denied 1 command\(s\), listed in .*/denials-1\.1\.txt\) ' <<<"$OUT" \
+grep -qE '\[run\] terminal: build-inflight — .*its tree is not clean: work\.txt; it was denied 1 command\(s\), listed in .*/denials-1\.1\.txt\) ' <<<"$OUT" \
   && ok "(d) the build-inflight detail cites the denials file" || bad "(d) detail: $(grep 'terminal: build-inflight' <<<"$OUT")"
 # (dn) a session whose result JSON carried no permission_denials is unread, never "none", and the detail says so
 cat > "$T/bin/claude-nodenials" <<EOF
@@ -194,23 +194,22 @@ cat > "$T/bin/claude-nodenials" <<EOF
 EOF
 chmod +x "$T/bin/claude-nodenials"
 fixture dn; printf 'build-pr-dirty\n' > "$FAKE_CLAUDE_PLAN"; RUN_CLAUDE="$T/bin/claude-nodenials" run_case "$d"; expect build-inflight "(dn) a dirty tree with unread denials is still in flight"
-grep -qE '\[run\] terminal: build-inflight — .*its tree is not clean; its permission denials are unread ' <<<"$OUT" \
+grep -qE '\[run\] terminal: build-inflight — .*its tree is not clean: work\.txt; its permission denials are unread ' <<<"$OUT" \
   && ok "(dn) the detail says the denials are unread" || bad "(dn) detail: $(grep 'terminal: build-inflight' <<<"$OUT")"
 
-# (dq) untracked files alone, on a tree at the pushed head, are archived and the run goes on. The check fails if the
-# probe is still in the tree, so it also proves the archive happens before the checks run
-fixture dq "- test ! -e src/zz-probe.spec.ts"; printf 'build-pr-untracked\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
-expect approved "(dq) a build that left only untracked probes behind is not in flight"
-toc="$(tar -tf "$(SD)/quarantine-1.1.tar" 2>/dev/null)"
-grep -qx 'src/zz-probe.spec.ts' <<<"$toc" && grep -qx 'src/probe dir/notes.txt' <<<"$toc" && ok "(dq) both files, one entry each, are in quarantine-1.1.tar" || bad "(dq) archive holds: $(tr '\n' ' ' <<<"$toc")"
-grep -qE 'archived 2 untracked file\(s\) left in .* to .*/quarantine-1\.1\.tar ' <<<"$OUT" && ok "(dq) the log names the count and the archive" || bad "(dq) no archive line in the log"
-sec="$(awk '/^### Untracked files archived/{on=1; next} /^###/{on=0} on' "$(SD)/review-input-1.1.md" 2>/dev/null)"
-grep -qx 'src/zz-probe.spec.ts' <<<"$sec" && ok "(dq) the review input lists the archived path" || bad "(dq) review input lacks the archived path"
+# (dq) untracked files alone are unsaved work too: the run stops, names them and keeps them, and a --resume gives the
+# tree to the next build
+fixture dq; printf 'build-pr-untracked\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"
+expect build-inflight "(dq) a build that left only untracked files behind"
+[ "$RC" -eq 1 ] && [ "$(cat "$FAKE_GH/calls")" = 1 ] && grep -qF 'its tree is not clean: "src/probe dir/notes.txt", src/zz-probe.spec.ts;' <<<"$OUT" \
+  && [ -f "$d/wt/42/src/zz-probe.spec.ts" ] && [ -f "$d/wt/42/src/probe dir/notes.txt" ] \
+  && ok "(dq) exit 1 with no review, the detail names both files, and both are still there" || bad "(dq) rc=$RC $(grep 'terminal: build-inflight' <<<"$OUT")"
 grep -q 'Put scratch files there; the scheduler removes it' "$FAKE_GH/prompt-1.txt" && ! grep -q 'Delete every probe' "$FAKE_GH/prompt-1.txt" && ok "(dq) the build prompt puts probes in the scratch dir instead of asking the build to delete them" || bad "(dq) scratch sentence missing from prompt-1, or the delete sentence kept"
 grep -q 'A stored field the change newly reads, or a field it sends across a service boundary, gets a test that moves it through the real schema or model' "$FAKE_GH/prompt-1.txt" && ok "(dq) the build prompt obliges a round-trip test for a newly read stored field" || bad "(dq) round-trip sentence missing from prompt-1"
 grep -q 'A test double of a dependency this repo does not own that returns an error or an empty result cites where that shape comes from' "$FAKE_GH/prompt-1.txt" && ok "(dq) the build prompt asks an unowned dependency's error/empty double to cite its source" || bad "(dq) unowned-double sentence missing from prompt-1"
 grep -q 'Before you write a comment that claims a UI library does or does not do something, open the installed source of that library and check the claim' "$FAKE_GH/prompt-1.txt" && ok "(dq) a ticket with no design frames still gets the UI-library authoring sentence" || bad "(dq) UI-library authoring sentence missing from prompt-1"
-[ ! -d "$d/wt/42" ] && ok "(dq) the worktree is removed at close-out" || bad "(dq) worktree left in place"
+run_case "$d" --resume; expect approved "(dq) a --resume over the untracked files"
+git -C "$d/origin.git" cat-file -e second-shift/42:src/zz-probe.spec.ts 2>/dev/null && [ ! -d "$d/wt/42" ] && ok "(dq) the next build found the files and pushed them" || bad "(dq) the files did not reach the next build"
 
 # (sc) one scratch dir per run, outside .claude/, live during both spawns, named in both prompts;
 # archived into $STATE and removed at exit. Neither session is handed $STATE
@@ -231,10 +230,6 @@ ads="$(grep -h -A1 -x -- '--add-dir' "$FAKE_GH/args-1.txt" "$FAKE_GH/args-2.txt"
 # the prompt lines, one case each
 grep -q 'Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables' "$FAKE_GH/prompt-1.txt" && grep -q 'Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables' "$FAKE_GH/prompt-2.txt" \
   && ok "(sc) both prompts ask for one command per call, absolute paths, no cd or variables" || bad "(sc) one-command line missing"
-scw="$(flag_of "$FAKE_GH/args-1.txt" --add-dir)"
-[ -n "$scw" ] && grep -qF 'run it as written, in one call' "$FAKE_GH/prompt-1.txt" && grep -qF "'cd $scw' alone" "$FAKE_GH/prompt-1.txt" \
-  && grep -qF 'do not rewrite or split it, also when the refusal asks for one command at a time. Skip it, name it in the PR body and leave it to the scheduler' "$FAKE_GH/prompt-1.txt" \
-  && ok "(sc) the build runs a listed check as written, returns to its worktree after a cd, and leaves a refused check to the scheduler" || bad "(sc) check line for '$scw': $(grep -i 'as written' "$FAKE_GH/prompt-1.txt" | cut -c1-600)"
 grep -qF 'with the Grep, Glob and Read tools, not with a Bash command' "$FAKE_GH/prompt-2.txt" && grep -qF "in single quotes, for example ':(exclude)docs/plans'" "$FAKE_GH/prompt-2.txt" \
   && ok "(sc) the review searches with the Grep, Glob and Read tools and quotes a git pathspec" || bad "(sc) the review prompt names no search tools or no quotes"
 grep -q 'Edit files only with the Edit and Write tools, never through a shell' "$FAKE_GH/prompt-1.txt" && grep -q 'Write files only with the Write tool, never through a shell' "$FAKE_GH/prompt-2.txt" \
@@ -312,10 +307,14 @@ fixture l3e; printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; FAKE_
 grep -q '[$]100[.]01 exceeds the [$]100 ceiling' <<<"$OUT" && ok "(l3e) a cost-spent figure is rounded up, never to the ceiling itself" || bad "(l3e) $(grep 'exceeds' <<<"$OUT" | tail -n 1)"
 fixture l4; rm "$d/main/.claude/pipeline-state/42-ledger.md"; run_case "$d"; expect env-no-record "(l4) no intake record"; [ "$RC" -eq 3 ] && ok "(l4) [B6 K8] env-no-record exits 3 (resumable)" || bad "(l4) exit $RC"
 # /intake is the only way in, so the refusal names it, not a retired stage skill
-grep -q 'run /intake-toolkit:intake 42 first' <<<"$OUT" && ! grep -q 'intake-toolkit:plan-interview' <<<"$OUT" \
-  && ok "(l4) the refusal names '/intake-toolkit:intake 42'" || bad "(l4) $(grep 'terminal: env-no-record' <<<"$OUT")"
-fixture l5; run_case "$d" --dry-run; expect usage-dry-run "(l5) the removed --dry-run is refused by name"; [ "$RC" -eq 2 ] && ok "(l5) usage-dry-run exits 2" || bad "(l5) exit $RC"
-[ ! -f "$FAKE_GH/calls" ] && ok "(l5) nothing spawned on --dry-run" || bad "(l5) claude called on --dry-run"
+grep -q 'run /intake-toolkit:intake 42 first' <<<"$OUT" && ! grep -q 'intake-toolkit:plan-interview' <<<"$OUT" && grep -q 'copied back from .*/run-42/<run>/receipt\.md' <<<"$OUT" \
+  && ok "(l4) the refusal names '/intake-toolkit:intake 42' and the place of a moved receipt" || bad "(l4) $(grep 'terminal: env-no-record' <<<"$OUT")"
+fixture l5
+for f in --dry-run '--max-continuations 3' '--model opus'; do
+  # shellcheck disable=SC2086  # each entry is an argument list
+  run_case "$d" $f; expect usage-unknown-option "(l5) $f"
+  [ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && ok "(l5) $f exits 2 and nothing is spawned" || bad "(l5) $f: exit $RC"
+done
 
 fixture rel; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf '17.12.2\n' > "$T/release-rel"
 RUN_RELEASE_FILE="$T/release-rel" run_case "$d"; expect approved "(rel) a stamped plugin builds to approved"

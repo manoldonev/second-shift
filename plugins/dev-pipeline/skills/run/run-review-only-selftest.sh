@@ -56,7 +56,7 @@ pr_untouched() { [ ! -e "$FAKE_GH/pr-body.md" ] && [ ! -e "$FAKE_GH/cost-comment
 
 # (usage) a flag that only a build or a claim reads, a ticket argument, and a value that is no PR number
 fixture usage
-for a in '7 42' '7 --resume' '7 --handoff' '7 --max-rounds 2' '7 --build-model opus' '7 --model opus' '7 --model-basis why' '' 'abc' '#7' '0' '--detach'; do
+for a in '7 42' '7 --resume' '7 --handoff' '7 --max-rounds 2' '7 --build-model opus' '7 --model-basis why' '' 'abc' '#7' '0' '--detach'; do
   # shellcheck disable=SC2086  # each entry is an argument list
   review_only $a; expect usage-review-only "(usage) --review-only $a"; [ "$RC" -eq 2 ] || bad "(usage) --review-only $a: exit $RC"
 done
@@ -73,21 +73,19 @@ review_only 7; expect approved "(unbound) the review-only launch"
 grep -qF 'review only: this run only reviews the PR, and it started no build.' "$FAKE_GH/pr-body.md" && [ ! -d "$d/wt/42" ] \
   && ok "(unbound) the run block says that nothing was built, and the worktree is removed" || bad "(unbound) block: $(grep -i 'review only' "$FAKE_GH/pr-body.md")"
 
-# (needs-work) a PR handed over from a hand build, with a probe left in the worktree, a short baseline, and a run block that
-# quotes another ticket's Closes
+# (needs-work) a PR handed over from a hand build, with a short baseline and a run block that quotes another ticket's Closes
 fixture needs-work; lane_pr; pr_body "${BASELINE:0:9}"
 printf '<!-- pipeline-cost-block -->\n| D-1 | the body says Closes #43 | x |\n<!-- /pipeline-cost-block -->\n' >> "$FAKE_GH/pr-created-body.txt"
 jq -n '[{id:1,node_id:"N1",body:"second-shift run r0: build-handoff — x",user:{login:"tester",type:"User"},created_at:"2026-01-01T00:00:00Z",updated_at:"2026-01-01T00:00:00Z"}]' > "$FAKE_GH/comments.json"
-lane_worktree; echo probe > "$d/wt/42/zz-probe.txt"
-echo review-needs-work > "$FAKE_CLAUDE_PLAN"; before="$(outside)"; review_only 7; expect review-needs-work "(needs-work) a needs-work"
+lane_worktree; echo review-needs-work > "$FAKE_CLAUDE_PLAN"; before="$(outside)"; review_only 7; expect review-needs-work "(needs-work) a needs-work"
 [ "$RC" -eq 6 ] && [ "$(calls)" = 1 ] && [ "$(builds)" -eq 0 ] && ok "(needs-work) exit 6 after one review session and no build" || bad "(needs-work) rc=$RC calls=$(calls) builds=$(builds)"
 [ "$(verdicts)" -eq 1 ] && grep -q "^operator $PR_HEAD .*state=failure" "$FAKE_GH/statuses" && says 'https://x/pr/7#verdict' \
   && ok "(needs-work) the verdict comment, a failure status, and a detail that names the verdict" || bad "(needs-work) verdicts=$(verdicts) statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null) $(detail)"
 [ "$(outside)" = "$before" ] && [ -d "$d/wt/42" ] && [ ! -e "$FAKE_GH/ready-calls" ] \
   && ok "(needs-work) the ticket and origin are as they were, the worktree stays and the ready PR stays ready" || bad "(needs-work) before: $before after: $(outside)"
 P="$(cat "$FAKE_GH/prompt-1.txt" 2>/dev/null)"
-[ "$(grep -A1 '^### Build session permission denials' <<<"$P" | tail -n 1)" = '(no build in this run)' ] && grep -qx zz-probe.txt <<<"$(grep -A1 '^### Untracked files archived' <<<"$P")" \
-  && grep -q zz-probe.txt <<<"$(tar -tf "$(SD)/quarantine-1.1.tar")" && ok "(needs-work) the review is told that nothing was built, and which files were archived" || bad "(needs-work) $(grep -A2 -e '^### Build session' -e '^### Untracked' <<<"$P")"
+[ "$(grep -A1 '^### Build session permission denials' <<<"$P" | tail -n 1)" = '(no build in this run)' ] \
+  && ok "(needs-work) the review is told that nothing was built" || bad "(needs-work) $(grep -A2 '^### Build session' <<<"$P")"
 
 # (refused-*) a PR that this launch cannot review: the reason in the detail, and nothing started or written
 refused() { # refused <reason>
@@ -137,12 +135,14 @@ review_only 7; expect checks-red-spent "(red) a red check"
 [ "$RC" -eq 4 ] && no_session && says '/checks-1.1.log' && ! grep -qi 'build attempt' <<<"$OUT" && ok "(red) exit 4 at the first red, the log named, no session" || bad "(red) rc=$RC $(detail)"
 [ "$(cat "$FAKE_GH/statuses")" = "$before" ] && grep -q '^Outcome: checks-red-spent ' "$FAKE_GH/pr-body.md" && ok "(red) no status is posted, and the run block shows the red" || bad "(red) statuses: $(cat "$FAKE_GH/statuses")"
 
-# (ci) an approve on a head whose CI check fails again after its restart
-fixture ci; lane_pr; touch "$FAKE_GH/ci-red"; echo review-approve > "$FAKE_CLAUDE_PLAN"; review_only 7; expect checks-red-spent "(ci) a CI check that fails again"
-[ "$RC" -eq 4 ] && [ "$(calls)" = 1 ] && [ "$(cat "$FAKE_GH/reruns" 2>/dev/null)" = 1 ] && says 'its CI is red again after a restart: ci ' && [ "$(verdicts)" -eq 1 ] \
-  && ok "(ci) exit 4 after one restart, the check named, the verdict kept and no build" || bad "(ci) rc=$RC calls=$(calls) $(detail)"
+# (ci) an approve on a head with a failing CI check
+fixture ci; lane_pr; touch "$FAKE_GH/ci-red"; echo review-approve > "$FAKE_CLAUDE_PLAN"; review_only 7; expect checks-red-spent "(ci) a failing CI check"
+[ "$RC" -eq 4 ] && [ "$(calls)" = 1 ] && says 'is approved, but its CI is red: ci ' && [ "$(verdicts)" -eq 1 ] \
+  && ok "(ci) exit 4, the check named, the verdict kept and no build" || bad "(ci) rc=$RC calls=$(calls) $(detail)"
 
-# (dirty, unpushed, unpushed-detached) unsaved work in the lane worktree stops the run and stays
+# (dirty, untracked, unpushed, unpushed-detached) unsaved work in the lane worktree stops the run and stays
+fixture untracked; lane_pr; lane_worktree; echo probe > "$d/wt/42/zz-probe.txt"; review_only 7; expect build-inflight "(untracked) an untracked file"
+[ "$RC" -eq 1 ] && no_session && pr_untouched && says zz-probe.txt && [ -f "$d/wt/42/zz-probe.txt" ] && ok "(untracked) exit 1, no session, and the named file is still there" || bad "(untracked) rc=$RC $(detail)"
 fixture dirty; lane_pr; lane_worktree; echo unsaved >> "$d/wt/42/work.txt"; review_only 7; expect build-inflight "(dirty) an uncommitted tracked change"
 [ "$RC" -eq 1 ] && no_session && pr_untouched && says 'Nothing was reviewed' && grep -qx unsaved "$d/wt/42/work.txt" && ok "(dirty) exit 1, no session, and the change is still there" || bad "(dirty) rc=$RC $(detail)"
 for c in unpushed unpushed-detached; do
@@ -158,8 +158,7 @@ fixture not-ready; lane_pr; echo review-frames-unlocatable > "$FAKE_CLAUDE_PLAN"
 [ "$RC" -eq 2 ] && says 'then launch the same command again' && ! says --resume && ok "(not-ready) the detail says to launch the same command again" || bad "(not-ready) rc=$RC $(detail)"
 
 # (closeout) work that appears in the worktree after the approve: the ticket was never claimed
-fixture closeout; lane_pr; touch "$FAKE_GH/ci-red"; echo "rm -f '$FAKE_GH/ci-red'; echo late >> '$d/wt/42/work.txt'" > "$FAKE_GH/on-rerun"
-echo review-approve > "$FAKE_CLAUDE_PLAN"; review_only 7; expect closeout-inflight "(closeout) a change in the worktree at the close-out"
+fixture closeout; lane_pr; echo review-approve-dirty > "$FAKE_CLAUDE_PLAN"; review_only 7; expect closeout-inflight "(closeout) a change in the worktree at the close-out"
 says 'PR #7 is still open' && ! says claimed && ok "(closeout) the detail speaks of no claim" || bad "(closeout) $(detail)"
 
 # (detach) a detached launch with no worktree, on another prefix, after the base moved into the branch's file: watched once,
