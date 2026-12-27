@@ -243,6 +243,27 @@ expect checks-red-spent "(cs7) a failed line of a check that is not repeated"
 [ ! -f "$FAKE_GH/ran" ] && grep -qx 'RED: bash t/a-selftest.sh' <<<"$(so_log)" \
   && ok "(cs7) the failed result is copied and the suite does not run again" || bad "(cs7) log: $(so_log | tr '\n' '|')"
 
+# (cs8) what an unattended build is told about one test file. The test command is red, so a second build starts
+FIXTURE_CONFIG="$(so_config "printf 'file\\\\tpassed\\\\tt/a-selftest.sh\\\\nfile\\\\tfailed\\\\tt/b-selftest.sh\\\\n'; false")" fixture cs8
+printf 'build-pr\nbuild-push-only\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=2 run_case "$d"
+P="$FAKE_GH/prompt-1.txt"
+grep -q '^A denied command is not a reason .*one exception is a run of a single test file.*script in the scratch directory' "$P" \
+  && grep -q '^Run each test file that you changed.*When such a call is refused, write it to a script in the scratch directory' "$P" \
+  && ok "(cs8) both rules on a refused command send a refused test run to a scratch script" || bad "(cs8) prompt: $(grep -E '^(A denied command|Run each test file)' "$P" | tr '\n' '|')"
+grep -qF 'Do not run the configured test command (commands.main.test,' "$P" \
+  && ok "(cs8) the configured test command is left to the scheduler" || bad "(cs8) the prompt does not leave commands.main.test to the scheduler"
+grep -qF 'Reproduce a red test file on its own' "$FAKE_GH/prompt-2.txt" \
+  && grep -qx $'file\tfailed\tt/b-selftest.sh' "$FAKE_GH/prompt-2.txt" && ! grep -q $'^file\tpassed' "$FAKE_GH/prompt-2.txt" \
+  && ok "(cs8) after a red the build reproduces the one file, and its findings leave out the passed lines" || bad "(cs8) second prompt: $(grep -E 'cannot be rebutted|^file' "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
+
+# (cs9) a handoff has no scratch directory, and no scheduler check runs between it and the PR
+FIXTURE_CONFIG="$(so_config true)" fixture cs9
+run_case "$d" --handoff; expect build-handoff "(cs9) a handoff with a configured test command"
+P="$(find "$(SD)" -name 'build-*.prompt' | head -n 1)"
+grep -q '^A denied command is not a reason ' "$P" && grep -q '^Run each test file that you changed' "$P" \
+  && ! grep -qE 'scratch directory|one exception is a run|Do not run the configured test command' "$P" \
+  && ok "(cs9) a handoff prompt names no scratch directory and keeps the configured test command" || bad "(cs9) prompt $P: $(grep -E 'scratch directory|one exception|configured test command' "$P" | tr '\n' '|')"
+
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
 exit $?
