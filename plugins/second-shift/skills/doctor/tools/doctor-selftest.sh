@@ -353,7 +353,7 @@ VOLUMES="$TMP/volumes-100" disk disk-low "OK    scratch folders: 10.0 GB"
 says "the cache at its limit" "OK    old cache ~/.cache/second-shift: 10.0 GB"
 says "the worktrees at their limit" "OK    pipeline worktrees in $(cd -P "$TMP" && pwd -P)/disk-low-worktrees: 10.0 GB"
 says "a named volume is not counted" "OK    docker volumes: 100 nameless volumes"
-says "automatic deletion is off by default" "automatic deletion is off"
+says "the default window is named" "listed after 7 days"
 says "the count of the dry run" "0 scratch folder(s) without a change for 7 days would go"
 SUMMARY_AT="$(grep -n 'summary: ' <<<"$LAST_OUT" | cut -d: -f1)"; DISK_AT="$(grep -n 'note  disk: ' <<<"$LAST_OUT" | cut -d: -f1)"
 check "the disk part comes right after the summary" "$((DISK_AT - SUMMARY_AT - 1))"
@@ -362,7 +362,7 @@ check "the volumes are the last line" "$(tail -n 1 <<<"$LAST_OUT" | grep -q 'doc
 for i in $(seq 1 20); do sized "$PAD/n$i" 1; done
 sized "$HOME/.cache/second-shift" $((10 * GB + 1))
 sized "$TMP/wts/7" $((10 * GB)); sized "$TMP/wts/8" 1
-echo '{"pluginConfigs":{"second-shift@second-shift":{"options":{"scratch_cleanup_days":5,"scratch_cleanup_auto":true}}}}' > "$TMP/options.json"
+echo '{"pluginConfigs":{"second-shift@second-shift":{"options":{"scratch_cleanup_days":5}}}}' > "$TMP/options.json"
 TREE="$(find "$TMP/scratch" "$HOME/.cache" "$TMP/wts" | sort)"
 NOW="$(($(date +%s) + 6 * 86400))"
 : > "$DOCKER_LOG"
@@ -373,7 +373,8 @@ SCRATCH_FIX="$(sed -n 's/.*WARN  scratch folders: .* Fix: \(.*\) (it shows the l
 PLAIN_OUT="$(env -i HOME="$HOME" PATH="$PATH" SCRATCH_CLEANUP_TEST_NOW="$NOW" bash -c "$SCRATCH_FIX --dry-run" 2>&1)"
 check "the command finds the same folders in a terminal without the session's variables" \
   "$(grep -qF '22 scratch folder(s) without a change for 5 days would go' <<<"$PLAIN_OUT"; echo $?)"
-says "the options are read" "automatic deletion is on, after 5 days"
+says "the option is read" "listed after 5 days"
+quiet "the flag of a delegated deletion is not named" "--approved"
 says "the count of the dry run with stale folders" "22 scratch folder(s) without a change for 5 days would go"
 check "the list stops at 20 lines" "$(($(grep -c 'would delete  ' <<<"$LAST_OUT") - 20))"
 says "the largest scratch folder is named" "6.0 GB  $(cd -P "$PAD" && pwd -P)/b"

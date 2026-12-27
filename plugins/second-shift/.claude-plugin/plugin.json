@@ -26,15 +26,9 @@
     "scratch_cleanup_days": {
       "type": "number",
       "title": "Scratch cleanup: days without a change",
-      "description": "A folder in a session's scratchpad counts as old when nothing in it changed for this many days. 0 turns the message and the cleanup off.",
+      "description": "A folder in a session's scratchpad counts as old when nothing in it changed for this many days. A message once a day gives their number and the command that lists them and deletes them after a yes. 0 turns the message off.",
       "default": 7,
       "min": 0
-    },
-    "scratch_cleanup_auto": {
-      "type": "boolean",
-      "title": "Scratch cleanup: delete automatically",
-      "description": "Delete old scratch folders at each session start, without a question. A git clone goes with its uncommitted work. When off, a message once a day gives the command that deletes them.",
-      "default": false
     }
   }
 }

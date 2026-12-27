@@ -32,7 +32,7 @@ use_root() {
   printf '#!/bin/sh\nwhile [ ! -e "%s" ]; do sleep 0.1; done\nexec "%s" "$@"\n' "$T/open" "$(command -v git)" > "$T/slow-git/git"
   chmod +x "$T/slow-git/git"
   GOES="$(printf '%s\n' "$TWO/clone" "$ONE/clean-wt" "$ONE/deep-keep" "$ONE/notes dir" "$ONE/outer-wt" "$ONE/wt-copy" | LC_ALL=C sort)"
-  STAYS="$(printf '%s\n' "$TWO/bare" "$TWO/used-clone" "$ONE/dirty" "$ONE/kept" "$ONE/locked-wt" | LC_ALL=C sort)"
+  STAYS="$(printf '%s\n' "$TWO/bare" "$TWO/far-clone" "$TWO/used-clone" "$ONE/dirty" "$ONE/kept" "$ONE/locked-wt" "$ONE/lost-wt" | LC_ALL=C sort)"
 }
 
 # The end of the stale time. Every folder made before it is stale 7 days later, which is the script's "now".
@@ -51,6 +51,8 @@ build_area() {
 
   git clone -q "$T/main" "$TWO/clone"; echo edit > "$TWO/clone/.gitignore"
   git -C "$TWO/clone" commit -q --allow-empty -m own
+  git -C "$TWO/clone" worktree add -q "$TWO/clone/inner"; rm -rf "$TWO/clone/inner"
+  git clone -q "$T/main" "$TWO/far-clone"; git -C "$TWO/far-clone" worktree add -q "$T/far"; mv "$T/far" "$T/far-moved"
   git clone -q "$T/main" "$TWO/used-clone"; git -C "$TWO/used-clone" worktree add -q "$T/outside"
   git clone -q --bare "$T/main" "$TWO/bare"; git -C "$TWO/bare" worktree add -q -b out "$T/bare-outside"
 
@@ -59,6 +61,8 @@ build_area() {
   git -C "$T/main" worktree add -q "$ONE/locked-wt"; git -C "$T/main" worktree lock "$ONE/locked-wt"
   git -C "$T/main" worktree add -q "$ONE/dirty/a/b/wt"; echo work > "$ONE/dirty/a/b/wt/new"
   cp -R "$ONE/dirty/a/b/wt" "$ONE/wt-copy"
+  git clone -q "$T/main" "$T/repo"; git -C "$T/repo" worktree add -q "$ONE/lost-wt"; echo work > "$ONE/lost-wt/new"
+  mv "$T/repo" "$T/repo-moved"
   mkdir "$T/old"; echo x > "$T/old/f"; touch -t 202001010000 "$T/old/f"
   stale_until_here
   echo y > "$ONE/busy/file"
@@ -92,7 +96,6 @@ in_terminal() {
 HOOK_CMD="$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$HERE/hooks.json")"
 hook() { CLAUDE_PLUGIN_ROOT="$HERE/.." bash -c "$HOOK_CMD" <<<'{"hook_event_name":"SessionStart","source":"startup"}'; RC=$?; }
 scanned() { [[ -s "$PREVIEW" ]]; }
-all_removed() { [[ "$(grep -c ' removed ' "$LOG" 2>/dev/null)" -eq 6 ]]; }
 use_late() { echo y > "$ONE/late/f"; }
 age_preview() { touch -t 202001010000 "$PREVIEW"; }
 
@@ -105,17 +108,19 @@ DRY="$(bash "$SCRIPT" --dry-run)"; RC=$?
 is "the dry run lists each stale folder of both layouts" "$GOES" "$(listed "$DRY")"
 is "the dry run lists each stale folder that stays" "$STAYS" "$(kept "$DRY")"
 is "the dry run exits 0" 0 "$RC"
-has "the count is the last line" "6 scratch folder(s) without a change for 7 days would go, 5 stay" "$(tail -n 1 <<<"$DRY")"
+has "the count is the last line" "6 scratch folder(s) without a change for 7 days would go, 7 stay" "$(tail -n 1 <<<"$DRY")"
 has "a clone is marked" "$TWO/clone  (holds a git repo)" "$DRY"
 hasnt "a plain folder is not marked" "$ONE/notes dir  (" "$DRY"
 has "a worktree with work gives its reason" "$ONE/dirty: the git worktree $ONE/dirty/a/b/wt has uncommitted changes" "$DRY"
 has "a clone with a worktree outside gives its reason" "$TWO/used-clone: its repo has a git worktree in another place: $T/outside" "$DRY"
+has "a worktree whose main repo was moved gives its reason" "$ONE/lost-wt: the git folder of $ONE/lost-wt cannot be reached: $T/repo/.git/worktrees/lost-wt" "$DRY"
+has "a clone whose worktree outside cannot be reached gives its reason" "$TWO/far-clone: its repo has a git worktree that cannot be reached: $T/far" "$DRY"
 is "GIT_DIR of the caller changes nothing" "$DRY" "$(GIT_DIR="$T/main/.git" bash "$SCRIPT" --dry-run)"
 has "another window gives another list" "0 scratch folder(s) without a change for 9 days" "$(bash "$SCRIPT" --dry-run --days 9)"
 is "the dry run deletes nothing and writes no log" "$BEFORE no-log" "$(snapshot) $(test -e "$LOG" || echo no-log)"
 
 # --- refusals ---------------------------------------------------------------------------------
-for args in "--days 0" "--days x" "--days" "--nope"; do
+for args in "--days 0" "--days x" "--days" "--nope" "--approved" "--approved 0" "--approved x" "--approved 6 --dry-run"; do
   # shellcheck disable=SC2086  # each word is an argument
   bash "$SCRIPT" $args >/dev/null 2>&1; is "'$args' exits 2" 2 "$?"
 done
@@ -124,7 +129,7 @@ PATH="$T/no-git:$PATH" bash "$SCRIPT" --dry-run >/dev/null 2>&1; is "a git that 
 mkdir "$T/linked"; ln -s "$AREA" "$T/linked/${AREA##*/}"
 CLAUDE_CODE_TMPDIR="$T/linked" bash "$SCRIPT" --dry-run >/dev/null 2>&1; is "an area that is a link exits 2" 2 "$?"
 
-# --- the hook, by default ----------------------------------------------------------------------
+# --- the hook ----------------------------------------------------------------------
 OUT="$(PATH="$T/slow-git:$PATH" hook)"
 is "the first session says nothing" "" "$OUT"
 if [[ -e "$PREVIEW" && ! -s "$PREVIEW" ]]; then ok "the hook returns before the scan ends"; else bad "the hook returns before the scan ends"; fi
@@ -140,6 +145,7 @@ is "these three start no scan" "$PREVIEW" "$(find "$PREVIEW" -mmin +1440)"
 
 MSG="$(hook | jq -r .systemMessage)"; wait_for scanned
 has "a day later the message gives the count" "6 scratch folder(s)" "$MSG"
+hasnt "the message does not name the flag of a delegated deletion" --approved "$MSG"
 COMMAND="${MSG##*terminal: }"
 # A terminal does not have the variables that Claude Code's settings give to a session.
 PLAIN=(env -i PATH="$PATH" HOME="$HOME" SCRATCH_CLEANUP_TEST_NOW="$SCRATCH_CLEANUP_TEST_NOW" bash -c)
@@ -152,11 +158,12 @@ wait_for scanned; is "the option changes the window of the scan" "0 9" "$(cut -d
 age_preview
 is "with no stale folder there is no message" "" "$(CLAUDE_PLUGIN_OPTION_SCRATCH_CLEANUP_DAYS=9 hook)"
 wait_for scanned
-is "the hook deletes nothing by default" "$BEFORE" "$(snapshot)"
+is "the hook deletes nothing and writes no log" "$BEFORE no-log" "$(snapshot) $(test -e "$LOG" || echo no-log)"
 
 # --- the deletion by hand ------------------------------------------------------------------------
 OUT="$(bash "$SCRIPT" </dev/null)"; RC=$?
 is "with no terminal it exits 0 and deletes nothing" "0 $BEFORE" "$RC $(snapshot)"
+hasnt "nor does it name the flag of a delegated deletion" --approved "$OUT"
 in_terminal n
 is "a no exits 0, deletes nothing and writes no log" "0 $BEFORE no-log" "$RC $(snapshot) $(test -e "$LOG" || echo no-log)"
 
@@ -166,6 +173,7 @@ is "a yes exits 0" 0 "$RC"
 is "a yes removes the listed folders and nothing else" "$EXPECT" "$(snapshot | grep -v "^$T/main/.git")"
 is "the log names each removed folder" "$GOES" "$(sed -n 's/^[^ ]* removed //p' "$LOG" | LC_ALL=C sort)"
 has "the log gives the reason of a folder that stays" "kept $ONE/dirty: the git worktree $ONE/dirty/a/b/wt has uncommitted changes" "$(cat "$LOG")"
+has "also of a worktree whose main repo was moved" "kept $ONE/lost-wt: the git folder of $ONE/lost-wt cannot be reached" "$(cat "$LOG")"
 WTS="$(git -C "$T/main" worktree list)"
 hasnt "a removed worktree is not registered any more" "$ONE/clean-wt" "$WTS"
 hasnt "nor is one inside another one" "$ONE/outer-wt" "$WTS"
@@ -174,17 +182,16 @@ has "its branch stays" clean-wt "$(git -C "$T/main" branch)"
 is "the deletion removes the stored count" gone "$(test -e "$PREVIEW" || echo gone)"
 }
 
-# --- automatic deletion ----------------------------------------------------------------------------
-part_automatic() {
-use_root automatic; build_area; BEFORE="$(snapshot)"
-export CLAUDE_PLUGIN_OPTION_SCRATCH_CLEANUP_AUTO=true
-CLAUDE_PLUGIN_OPTION_SCRATCH_CLEANUP_DAYS=0 hook; sleep 1
-is "the window at 0 also stops automatic deletion" "$BEFORE" "$(snapshot)"
-OUT="$(PATH="$T/slow-git:$PATH" CLAUDE_CODE_SESSION_ATTENDED=0 hook)"
-is "the hook returns before the deletion, with no message" "$BEFORE" "$(snapshot)$OUT"
-: > "$T/open"
-wait_for all_removed
-is "automatic deletion removes and logs the same folders" "$GOES" "$(sed -n 's/^[^ ]* removed //p' "$LOG" | LC_ALL=C sort)"
+# --- a deletion that the operator delegates, with no terminal -----------------------------------------
+part_delegated() {
+use_root delegated; build_area; BEFORE="$(snapshot)"
+bash "$SCRIPT" --approved 5 </dev/null >/dev/null 2>&1; RC=$?
+is "another number exits 2, deletes nothing and writes no log" "2 $BEFORE no-log" "$RC $(snapshot) $(test -e "$LOG" || echo no-log)"
+bash "$SCRIPT" --days 9 --approved 1 </dev/null >/dev/null 2>&1; is "an empty list exits 2" 2 "$?"
+OUT="$(bash "$SCRIPT" --approved 6 </dev/null)"; RC=$?
+is "the number of the list exits 0" 0 "$RC"
+is "it prints the list" "$GOES" "$(listed "$OUT")"
+is "it logs each removed folder" "$GOES" "$(sed -n 's/^[^ ]* removed //p' "$LOG" | LC_ALL=C sort)"
 is "each of them is gone" "" "$(while IFS= read -r p; do if [[ -e "$p" ]]; then echo "$p"; fi; done <<<"$GOES")"
 while IFS= read -r p; do there "stays: ${p#"$AREA"/}" "$p"; done <<<"$STAYS"
 for p in "$ONE/busy/file" "$ONE/fresh-copy/f" "$ONE/loose.txt" "$ONE/link" "$T/target/file" "$AREA/s/one/other/folder" "$T/outside/.git"; do
@@ -213,11 +220,11 @@ is "with a log that cannot be written nothing is deleted" "1 x" "$RC $(cat "$ONE
 }
 
 echo "scratch-cleanup selftest:"
-for part in by_hand automatic edges; do
+for part in by_hand delegated edges; do
   (trap - EXIT; "part_$part"; echo "$FAILS" > "$ROOT/$part.fails") > "$ROOT/$part.log" 2>&1 &
 done
 wait
-for part in by_hand automatic edges; do
+for part in by_hand delegated edges; do
   echo " $part"; cat "$ROOT/$part.log"
   FAILS=$((FAILS + $(cat "$ROOT/$part.fails" 2>/dev/null || echo 1)))
 done

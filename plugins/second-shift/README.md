@@ -22,11 +22,11 @@ It reads no credentials. `gh` uses its own login, and onboard only checks whethe
 
 Sessions leave repo copies and installs in Claude Code's scratch folders. The hook runs at each session start, in every project of this machine. It looks only at the folders directly inside a session's scratchpad.
 
-- **By default it deletes nothing.** At most once a day it says how many of these folders had no change for 7 days, and gives the command that shows the list. That command deletes only after your yes. With `--dry-run` it only prints the list.
-- **Automatic deletion** is off. Turn it on for this machine with the option `scratch_cleanup_auto` in `/config`. Then each session start deletes the old folders without a question.
-- **The window** is the option `scratch_cleanup_days`. `0` turns the hook off.
+- **The hook never deletes.** At most once a day it says how many of these folders had no change for 7 days, and gives the command that shows the list. That command deletes only after your yes. With `--dry-run` it only prints the list.
+- **To let a session delete them,** have it show you the list first, then tell it to delete those folders. It then runs the command with `--approved <n>`, where `n` is the number of folders in the list that you saw. When the number no longer fits, nothing is deleted. A session must not pass this flag without your word.
+- **The window** is the option `scratch_cleanup_days` in `/config`. `0` turns the message off.
 - **What goes:** the whole folder. A git clone goes with its uncommitted work and with commits that exist nowhere else.
-- **What stays:** a folder with a file named `.keep` directly inside it, a registered git worktree with uncommitted work, a clone whose linked worktree is in another place, and every folder of a scratchpad that is itself a git checkout.
+- **What stays:** a folder with a file named `.keep` directly inside it, a registered git worktree with uncommitted work, a clone whose linked worktree is in another place, a folder whose checkout points to a git folder that cannot be reached, and every folder of a scratchpad that is itself a git checkout.
 - **The log** names each deleted folder, and each old folder that stayed with the reason: `~/.claude/second-shift/scratch-cleanup.log`, or the same path in `CLAUDE_CONFIG_DIR`.
 
 ## More

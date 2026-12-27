@@ -2,15 +2,12 @@
 # scratch-cleanup.sh — finds and deletes stale folders in the scratchpads of Claude Code sessions.
 #
 # USAGE
-#   scratch-cleanup.sh [--dry-run] [--days <n>]
-#   scratch-cleanup.sh --hook       for the plugin's SessionStart hook only
+#   scratch-cleanup.sh --help       the options for a person
+#   scratch-cleanup.sh --hook       for the plugin's SessionStart hook only; it reports and never deletes
 #
-#   --dry-run   print the list and delete nothing.
-#   --days      the window in days, a whole number of 1 or more; the default is 7.
-#
-# Without --dry-run it prints the same list, asks, and deletes only after `y` or `yes`.
 # A folder is stale when, inside the window, no file in it was modified and no folder in it changed.
-# EXIT: 0 done, 1 a folder could not be deleted, 2 a usage error, or git or the scratch area cannot be used.
+# EXIT: 0 done, 1 a folder could not be deleted, 2 a usage error, a list that is not the approved one, or
+# git or the scratch area cannot be used.
 #
 # doctor.sh sources this file for its functions, so nothing may run at the top level but the last line.
 set -uo pipefail
@@ -80,7 +77,7 @@ check_worktree() {
 # Reads the git checkouts in folder $1. Sets HAS_REPO, WORKTREES (the registered ones) and WHY (the reason
 # to keep the folder).
 inspect_repos() {
-  local folder="$1" entry dir gitdir common paths path real
+  local folder="$1" entry dir gitdir common paths path real target
   HAS_REPO=0; WORKTREES=(); WHY=""
   while IFS= read -r -d '' entry; do
     dir="${entry%/*}"
@@ -89,7 +86,9 @@ inspect_repos() {
       gitdir="$(sed -n '1s/^gitdir: //p' "$entry")"
       [[ -n "$gitdir" ]] || continue
       [[ "$gitdir" == /* ]] || gitdir="$dir/$gitdir"
-      gitdir="$(physical "$gitdir")" || continue
+      target="$gitdir"
+      # Its repo can be moved or on a volume that is not mounted, so nobody can tell whether it holds work.
+      if ! gitdir="$(physical "$target")"; then WHY="the git folder of $dir cannot be reached: $target"; return; fi
       HAS_REPO=1
       [[ -f "$gitdir/commondir" ]] || continue
       if [[ "$dir" == *$'\n'* ]]; then WHY="the path of a git worktree in it has a line break"; return; fi
@@ -114,8 +113,9 @@ inspect_repos() {
       [[ -n "$(ls -A "$gitdir/worktrees" 2>/dev/null)" ]] || continue
       if ! paths="$(linked_worktrees "$gitdir")"; then WHY="git cannot read the worktrees of $gitdir"; return; fi
       while IFS= read -r path; do
-        real="$(physical "$path")" || continue
-        [[ -n "$path" && "$real/" != "$folder/"* ]] || continue
+        [[ -n "$path" && "$path/" != "$folder/"* ]] || continue
+        if ! real="$(physical "$path")"; then WHY="its repo has a git worktree that cannot be reached: $path"; return; fi
+        [[ "$real/" != "$folder/"* ]] || continue
         WHY="its repo has a git worktree in another place: $real"; return
       done <<<"$paths"
     fi
@@ -241,10 +241,6 @@ run_hook() {
   local days="${CLAUDE_PLUGIN_OPTION_SCRATCH_CLEANUP_DAYS:-$DEFAULT_DAYS}" preview found="" window="" day="" command
   [[ "$days" =~ ^[0-9]{1,9}$ && $((10#$days)) -gt 0 ]] || return 0
   days=$((10#$days))
-  if [[ "${CLAUDE_PLUGIN_OPTION_SCRATCH_CLEANUP_AUTO:-false}" == true ]]; then
-    (trap '' HUP; prepare "$days" && select_folders "$days" && delete_selected) </dev/null >/dev/null 2>&1 &
-    return 0
-  fi
   [[ "${CLAUDE_CODE_SESSION_ATTENDED:-}" != 0 ]] || return 0
   preview="$(state_dir)/scratch-cleanup.preview"
   [[ -z "$(find "$preview" -mmin -1440 2>/dev/null)" ]] || return 0
@@ -258,27 +254,46 @@ run_hook() {
   ) </dev/null >/dev/null 2>&1 &
   [[ "$found" =~ ^[1-9][0-9]*$ && "$window" == "$days" ]] || return 0
   command="$(terminal_command "$days")"
-  printf '{"systemMessage":"%s"}\n' "$(json_text "second-shift: $found scratch folder(s) of Claude Code sessions had no change for $days days (counted on $day). The options scratch_cleanup_auto and scratch_cleanup_days in /config delete them automatically or turn this message off. To see the list and then choose, run in a terminal: $command")"
+  printf '{"systemMessage":"%s"}\n' "$(json_text "second-shift: $found scratch folder(s) of Claude Code sessions had no change for $days days (counted on $day). The option scratch_cleanup_days in /config sets the days, and 0 turns this message off. To see the list and then choose, run in a terminal: $command")"
 }
 
-run_by_hand() { # $1 days, $2 1 for a dry run
+run_by_hand() { # $1 days, $2 1 for a dry run, $3 the approved number of folders, 0 for none
   local answer="" rc=0
   prepare "$1" || return 2
   select_folders "$1"
-  if [[ "$2" -eq 1 || ${#STALE[@]} -eq 0 ]]; then return 0; fi
-  if [[ ! -t 0 ]]; then echo "Nothing was deleted. To delete these folders, run this command in a terminal."; return 0; fi
-  echo "A git clone goes with its uncommitted work. To keep a folder, put a file named .keep in it."
-  printf 'Delete the listed folders? [y/N] '
-  read -r answer || true
-  if [[ "$answer" != y && "$answer" != yes ]]; then echo "Nothing was deleted."; return 0; fi
+  if [[ "$3" -gt 0 ]]; then
+    if [[ ${#STALE[@]} -ne "$3" ]]; then
+      echo "[scratch-cleanup] this list is not the approved one: $3 folder(s) were approved, ${#STALE[@]} would go. Nothing was deleted." >&2
+      return 2
+    fi
+  else
+    if [[ "$2" -eq 1 || ${#STALE[@]} -eq 0 ]]; then return 0; fi
+    if [[ ! -t 0 ]]; then echo "Nothing was deleted. To delete these folders, run this command in a terminal."; return 0; fi
+    echo "A git clone goes with its uncommitted work. To keep a folder, put a file named .keep in it."
+    printf 'Delete the listed folders? [y/N] '
+    read -r answer || true
+    if [[ "$answer" != y && "$answer" != yes ]]; then echo "Nothing was deleted."; return 0; fi
+  fi
   delete_selected || rc=1
   rm -f "$(state_dir)/scratch-cleanup.preview"
   if [[ "$rc" -eq 0 ]]; then echo "Done. The log is $LOG"; fi
   return "$rc"
 }
 
+usage() {
+  cat <<'EOF'
+usage: scratch-cleanup.sh [--dry-run] [--days <n>] [--approved <n>]
+Lists the folders in Claude Code's session scratchpads that had no change, asks, and deletes them after y or yes.
+  --dry-run       print the list and delete nothing
+  --days <n>      the days without a change, a whole number of 1 or more; the default is 7
+  --approved <n>  for a session: delete without the question, only when exactly n folders would go.
+                  Show the operator the list first. Pass this only when the operator then says to delete
+                  those folders, with n the number of folders in the list that they saw.
+EOF
+}
+
 main() {
-  local days="$DEFAULT_DAYS" dry=0
+  local days="$DEFAULT_DAYS" dry=0 approved=0
   if [[ "${1:-}" == --hook ]]; then run_hook; exit 0; fi
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -286,11 +301,15 @@ main() {
       --days)
         [[ "${2:-}" =~ ^[0-9]{1,9}$ && $((10#$2)) -gt 0 ]] || { echo "[scratch-cleanup] --days needs a whole number of 1 or more" >&2; exit 2; }
         days=$((10#$2)); shift 2 ;;
-      -h | --help) echo "usage: scratch-cleanup.sh [--dry-run] [--days <n>]"; exit 0 ;;
+      --approved)
+        [[ "${2:-}" =~ ^[0-9]{1,9}$ && $((10#$2)) -gt 0 ]] || { echo "[scratch-cleanup] the approved number must be a whole number of 1 or more" >&2; exit 2; }
+        approved=$((10#$2)); shift 2 ;;
+      -h | --help) usage; exit 0 ;;
       *) echo "[scratch-cleanup] unknown argument: $1 (try --help)" >&2; exit 2 ;;
     esac
   done
-  run_by_hand "$days" "$dry"
+  if [[ "$dry" -eq 1 && "$approved" -gt 0 ]]; then echo "[scratch-cleanup] a dry run takes no approved number" >&2; exit 2; fi
+  run_by_hand "$days" "$dry" "$approved"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then main "$@"; fi

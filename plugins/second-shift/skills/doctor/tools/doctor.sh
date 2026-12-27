@@ -40,12 +40,11 @@ size_of() { awk -v kb="$1" 'BEGIN { if (kb < 1048576) printf "%d MB", kb / 1024;
 largest() { sort -rn | head -n 3; }
 
 report_scratch() {
-  local days auto out rc script tmp_area total rows kb path run
+  local days out rc script tmp_area total rows kb path run
   script="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../hooks" && pwd)/scratch-cleanup.sh"
   # shellcheck source=/dev/null
   source "$script"
   days="$(jq -r '.pluginConfigs["second-shift@second-shift"].options.scratch_cleanup_days | if . == null then "" else tostring end' "$USER_SETTINGS" 2>/dev/null)"
-  auto="$(jq -r '.pluginConfigs["second-shift@second-shift"].options.scratch_cleanup_auto == true' "$USER_SETTINGS" 2>/dev/null)"
   days="${days:-$DEFAULT_DAYS}"
   if [[ ! "$days" =~ ^[0-9]{1,9}$ ]]; then
     note "scratch folders: the option scratch_cleanup_days is no whole number, so the hook does nothing. This list uses $DEFAULT_DAYS days"
@@ -53,8 +52,7 @@ report_scratch() {
   elif [[ $((10#$days)) -eq 0 ]]; then
     note "scratch folders: the hook is off (scratch_cleanup_days is 0). This list uses $DEFAULT_DAYS days"
     days="$DEFAULT_DAYS"
-  elif [[ "$auto" == true ]]; then note "scratch folders: automatic deletion is on, after $days days without a change"
-  else note "scratch folders: automatic deletion is off. The hook only reports, after $days days without a change"; fi
+  else note "scratch folders: a folder is listed after $days days without a change"; fi
   run="$(terminal_command "$((10#$days))")"
   out="$(bash "$script" --dry-run --days "$days" 2>&1)"; rc=$?
   if [[ "$rc" -ne 0 ]]; then note "scratch folders: ${out#\[scratch-cleanup\] }"; return; fi

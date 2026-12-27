@@ -12,6 +12,11 @@ You are `/second-shift:doctor`.
    WARNs, then the summary, then the disk part. Run none of its cleanup commands without the
    user's yes. Do not soften failures and do not re-diagnose what the tool
    already diagnosed.
+   The user can also tell you to delete the old scratch folders. First show the user the whole list of
+   `bash "${CLAUDE_PLUGIN_ROOT}/hooks/scratch-cleanup.sh" --dry-run --days <n>`, with the days that the
+   doctor named. Only when the user then says to delete those folders, run it with `--approved <count>`
+   in place of `--dry-run`. The count is the number of folders in the list that the user saw. When it
+   exits 2, the list changed: show the new one and ask again.
 3. If the exit code is 0 and there are no WARNs: say the toolkit is healthy, one line.
 4. Tone contract: missing plugins are "missing accelerators", not violations — this is fast
    local feedback. Config grill findings are WARNs by design: each proposes a value and says

@@ -31,3 +31,13 @@
 ## 5. Docs
 
 - [x] 5.1 Say what the hook does and how to set it (docs/inventory.md, docs/privacy.md, plugins/second-shift/README.md)
+
+## 6. No automatic deletion, and git folders that cannot be reached
+
+- [x] 6.1 Test AC-2: a worktree whose main repo was moved, and a clone whose linked worktree outside cannot be reached, stay, with the reason in the dry run and the log. A clone whose worktree inside the folder is gone still goes (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 6.2 Keep such a folder (plugins/second-shift/hooks/scratch-cleanup.sh)
+- [x] 6.3 Test AC-1 and AC-4: a deletion with the approved number and no terminal, a wrong number, wrong flags, and what stays. Replace the part for automatic deletion (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 6.4 Add `--approved`, and remove the automatic deletion and its option (plugins/second-shift/hooks/scratch-cleanup.sh, plugins/second-shift/.claude-plugin/plugin.json)
+- [x] 6.5 Test AC-3: the doctor names the window and not the flag (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
+- [x] 6.6 Remove the option from the doctor, and say in its skill how a deletion is delegated (plugins/second-shift/skills/doctor/tools/doctor.sh, plugins/second-shift/skills/doctor/SKILL.md)
+- [x] 6.7 The docs follow (docs/inventory.md, docs/privacy.md, plugins/second-shift/README.md)
