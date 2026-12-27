@@ -125,7 +125,7 @@ else check "opt-out of review-toolkit is not called sanctioned" 0; fi
 scenario opt-out-committed plugin-list-green.json  settings-optout-committed.json marketplace-list-pinned.json 0 "intake-toolkit disabled in settings.json — you're opting out"
 # An opted-out plugin need not be installed: the review-only downgrade installs one plugin.
 scenario opt-out-missing  plugin-list-missing.json settings-optout-dev.json marketplace-list-pinned.json 0 "dev-pipeline: not installed, and turned off for this repo"
-if grep -qF "dev-pipeline disabled in settings.json — you're opting out of its capabilities (see .claude/SECOND-SHIFT.md inventory). That's sanctioned" <<< "$LAST_OUT"; then check "opt-out of a plugin that no other one needs stays sanctioned" 0
+if grep -qF "dev-pipeline disabled in settings.json — you're opting out of its capabilities (see .claude/SECOND-SHIFT.md). That's sanctioned" <<< "$LAST_OUT"; then check "opt-out of a plugin that no other one needs stays sanctioned" 0
 else check "opt-out of a plugin that no other one needs stays sanctioned" 1; fi
 # --- config grill ---------------------------------------------------------------------------
 # A grill finding is ADVISORY: it prints as a WARN with its proposal and must NOT move the exit

@@ -21,7 +21,7 @@ Setup takes about 10 minutes on a JS repo, where your commands are detected, and
 
 A teammate already did steps 2 and 3. If the repo's CONTRIBUTING file has a "second-shift toolkit" section with a message to paste, follow that section: Claude Code shows you the install commands and runs them after your yes. The restart and the rest of the last step below are still yours. Without that message, do these steps by hand in each repo you work in:
 
-- Read `.claude/SECOND-SHIFT.md` before you trust the folder. It says what installs and which hooks run, at the ref the repo follows.
+- Read `.claude/SECOND-SHIFT.md` and the page it links to before you trust the folder. They say what installs and which hooks run, at the ref the repo follows.
 - Run `claude` there and trust the folder: the repo's settings register the marketplace. Then install the plugins in `.claude/second-shift.lock.json` at user scope: `claude plugin install <plugin>@second-shift`. Never `--scope project`, which writes into the shared settings. Installing `dev-pipeline` also installs `review-toolkit` and `intake-toolkit`, so those two need no command of their own.
 - Run `claude plugin list` once more. A plugin in the lockfile can still be missing, for example when the repo is pinned to an older release. Install it with its own command, unless a settings file turns it off.
 - Restart Claude Code, run `/second-shift:doctor` until it shows no FAIL, and pick up at [step 5](#5-pick-a-first-ticket). The tracker, commands and branch prefix come from the repo; `gh`, the tracker connection and Figma (step 1) are yours to set up. To branch under your own prefix instead of the team's, put `{ "tracker": { "branchPrefix": "you/" } }` in `.claude/second-shift.config.local.json`, which stays out of git.
@@ -39,7 +39,7 @@ To turn a plugin off for yourself, use `.claude/settings.local.json` (git ignore
 
 ### 2. Install
 
-What this adds to your sessions: a check on plan-mode exits, and, only while `/review-toolkit:shakedown` runs, its checks on tool calls. The full list is in the note onboard writes, `.claude/SECOND-SHIFT.md`.
+What this adds to your sessions: a check on plan-mode exits, and, only while `/review-toolkit:shakedown` runs, its checks on tool calls. The full list: [`inventory.md`](docs/inventory.md).
 
 ```bash
 claude plugin marketplace add manoldonev/second-shift@stable
@@ -60,7 +60,7 @@ It detects your tracker and commands, asks its questions in one batch (the team'
 
 - `.claude/second-shift.config.json`: your tracker and commands
 - `.claude/settings.json` and `.claude/second-shift.lock.json`: the marketplace, following `stable` with auto-update, the plugin list, and a session-start line for teammates who have no second-shift plugin yet
-- `.claude/SECOND-SHIFT.md`: a plain note on what gets installed, for whoever clones the repo next
+- `.claude/SECOND-SHIFT.md`: a short note for whoever clones the repo next, with a link to what gets installed
 
 It ends by printing one `claude plugin install <plugin>@second-shift` line (user scope) per plugin you still need, except for a plugin that another line brings in: `dev-pipeline` also installs `review-toolkit` and `intake-toolkit`. Run them in your shell (or prefix each with `!` at the Claude prompt), then **restart Claude Code**: plugins load at session start.
 
@@ -179,7 +179,7 @@ Any other stop explains itself on the line just above `terminal:`, and a claimed
 
 ## Docs
 
-[`onboarding.md`](docs/onboarding.md) · [`team-rollout.md`](docs/team-rollout.md) · [`config-schema.md`](docs/config-schema.md) · [`extension-points.md`](docs/extension-points.md) · [`migrations/`](docs/migrations/README.md) · [releases](https://github.com/manoldonev/second-shift/releases)
+[`onboarding.md`](docs/onboarding.md) · [`inventory.md`](docs/inventory.md) · [`team-rollout.md`](docs/team-rollout.md) · [`config-schema.md`](docs/config-schema.md) · [`extension-points.md`](docs/extension-points.md) · [`migrations/`](docs/migrations/README.md) · [releases](https://github.com/manoldonev/second-shift/releases)
 
 ## License
 
