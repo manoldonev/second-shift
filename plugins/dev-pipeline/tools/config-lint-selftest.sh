@@ -61,6 +61,8 @@ ignores() { # <edit> <the end of the OK line>
 }
 ignores '.commands = {app: {testRunners: false, testSupport: null}, api: {testRunners: [{glob: 1}], testSupport: "x"}}' \
   "; ignored, and can be deleted: commands.app.testRunners, commands.api.testRunners, commands.api.testSupport"
+ignores '.design = {provider: "figma", liveRender: {command: "r {out}", servers: 1, storageState: null}}' "; ignored, and can be deleted: design.liveRender.servers"
+ignores '.design = {provider: "figma", liveRender: {command: "r {out}", servers: null, storageState: [false]}}' "; ignored, and can be deleted: design.liveRender.storageState"
 ignores '.' ""
 passes  '.baseBranch = "release/1.x"'
 for b in origin/main refs/heads/main 'a b\ndevelop' 'develop\n' ''; do
@@ -70,12 +72,7 @@ refuses '.reviewers = {add: [{name: ""}, "x"], remove: "db-reviewer", tierMap: {
   "reviewers.add[0].name: needs at least 1 character(s)" "reviewers.add[1]: must be object" "reviewers.remove: must be array" \
   "reviewers.tierMap.code: must be one of haiku, sonnet, opus, fable" "reviewers.webComponentGlobs[1]: must be string"
 refuses '.design = {}' "design.provider: required"
-refuses '.design = {provider: "figma", liveRender: {command: "", storageState: 1, servers: [
-    {name: "", start: "", port: 0, readyUrl: ""}, {name: "b", start: "s {port}", port: 65536, readyUrl: "u {port}"}]}}' \
-  "design.liveRender.command: needs at least 1 character(s)" "design.liveRender.storageState: must be string" \
-  "design.liveRender.servers[0].name: needs at least 1 character(s)" "design.liveRender.servers[0].start: needs at least 1 character(s)" \
-  "design.liveRender.servers[0].port: must be 1 or more" "design.liveRender.servers[0].readyUrl: needs at least 1 character(s)" \
-  "design.liveRender.servers[1].port: must be 65535 or less"
+refuses '.design = {provider: "figma", liveRender: {command: ""}}' "design.liveRender.command: needs at least 1 character(s)"
 
 # --- a null: absent on an optional key, refused everywhere else
 # shellcheck disable=SC2016  # a key of the config
@@ -84,10 +81,8 @@ passes  '. += {"$schema": null, baseBranch: null, reviewers: null, paths: {plans
 refuses '.tracker.type = null | .bogus = null | .commands.app.lanes = [{name: "x", commands: [null]}] | .commands.web = null' \
   "tracker.type: required" "commands.app.lanes[0].commands[0]: must be string" "commands.web: must be object" "bogus: $UNKNOWN"
 
-refuses '.commands.app += {lanes: false, extraLanes: false}
-  | .design = {provider: "figma", liveRender: {command: "r {out}", servers: false}}' \
-  "commands.app.lanes: must be array" "commands.app.extraLanes: must be array" \
-  "design.liveRender.servers: must be array"
+refuses '.commands.app += {lanes: false, extraLanes: false}' \
+  "commands.app.lanes: must be array" "commands.app.extraLanes: must be array"
 
 # --- removed keys, whatever their value: one line for each, and none for a key below a removed block
 refuses '. += {topology: {type: "standalone"}, gates: {mutation: true}, stageParams: {formatGlob: "*"}, grillWaivers: {}, run: null}
@@ -114,15 +109,7 @@ refuses '.reviewers.modelOverrides = {"security-reviewer": "opuss"}' \
 refuses '.design = {provider: "figma", liveRender: {command: "r {route}", smokeCommand: "s"}}' \
   "design.liveRender.command: must take the screenshot path as {out}" "design.liveRender.smokeCommand: must take {route}" \
   "design.liveRender.smokeCommand: must take {mustShow}"
-refuses '.design = {provider: "figma", liveRender: {command: "r {out}", servers: [
-    {name: "api", start: "s", port: 3000, readyUrl: "u", envTemplate: "e"},
-    {name: "api", start: "s {port} {envFile}", port: 3001, readyUrl: "u {port}"}]}}' \
-  "design.liveRender.servers: duplicate name api" "design.liveRender.servers[0].start: must take {port}" \
-  "design.liveRender.servers[0].readyUrl: must take {port}" "design.liveRender.servers[0].envTemplate: needs envFile" \
-  "design.liveRender.servers[1].start: takes {envFile}, which needs envFile"
-passes  '.design = {provider: "claude-design", liveRender: {command: "r {out}", smokeCommand: "s {route} {mustShow}", storageState: "x", servers: [
-    {name: "api", start: "s {port} {envFile}", port: 3000.0, readyUrl: "u {port}", envFile: "a", envTemplate: "b"},
-    {name: "web", start: "s {port}", port: 5173, readyUrl: "u {port}"}]}}'
+passes  '.design = {provider: "claude-design", liveRender: {command: "r {out}", smokeCommand: "s {route} {mustShow}"}}'
 
 for f in "$HERE"/config-lint-fixtures/valid-*.json; do
   lint "$f"; if [[ "$rc" -eq 0 ]]; then ok "passes: $(basename "$f")"; else bad "passes: $(basename "$f") ($out)"; fi

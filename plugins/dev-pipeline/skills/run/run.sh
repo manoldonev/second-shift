@@ -114,8 +114,6 @@ export GIT_NO_REPLACE_OBJECTS=1
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 COST=0; UNPRICED=""; ROUND=0; ATTEMPT=0; CHECKS_RED=0; CLAIMED=0; PR=""; PR_URL=""; PR_DRAFT=""; HEAD_SHA=""; VERDICT=""; CI=""; FIRST=""; CHILD=""; TRACKER=""
 PRIOR_SHA=""; CHANGED_SET=""; CHANGED_SEEN=""; FIX_SEEN=""
-SERVER_PGIDS=""   # the process group of each server this run started, stopped at every exit
-SERVER_STARTS=""  # one '<pgid>\t<leader start time>' line per started group, read when its leader was spawned
 BOUND_SHA=""; BOUND_URL=""; BOUND_VERDICT=""   # the latest verdict this launch bound; empty through its first round
 # A tracker comment is public: no local path leaves this machine through one. The worktree becomes
 # <worktree>, a path in the checkout becomes repo-relative, the home directory becomes ~, and any
@@ -128,7 +126,6 @@ public_text() { # public_text <text>
   printf '%s' "$t" | sed -E 's#/(Users|home)/[^/[:space:]]+#~#g'
 }
 terminal() { # terminal <slug> <detail> — the run block on the PR whenever one exists, one closing comment when the run claimed
-  [ -z "$SERVER_PGIDS" ] || servers_stop
   [ "$REVIEW_ONLY" -eq 0 ] || set -- "$1" "${2//--resume/launch the same command again}"   # --resume starts a build
   say "terminal: $1 — $2"; echo "terminal: $1"
   if [ -n "$PR" ] && [ "${BLOCK_DONE:-0}" -eq 0 ]; then BLOCK_DONE=1; write_run_block "$1"; fi
@@ -226,9 +223,6 @@ STATE_DIR=".claude/pipeline-state"
 BASE_CFG="$(cfg .baseBranch)"   # the branch the lane forks from and targets; unset = the remote default (resolved in preflight)
 RENDER_CMD="$(cfg .design.liveRender.command)"; SMOKE_CMD="$(cfg .design.liveRender.smokeCommand)"
 READY_URL="$(cfg .design.liveRender.readyProbe)"; DESIGN_PROVIDER="$(cfg .design.provider)"
-SERVERS="$([ -n "$CONFIG" ] && jq -c '.design.liveRender.servers[]? | objects' <<<"$CONFIG_JSON" 2>/dev/null)"   # one entry a line
-STORAGE_STATE="$(cfg .design.liveRender.storageState)"
-case "$STORAGE_STATE" in ""|/*) : ;; *) STORAGE_STATE="$MAIN_ROOT/$STORAGE_STATE" ;; esac
 L_QUEUE="$(cfg .tracker.labels.queue)"; L_QUEUE="${L_QUEUE:-ready-for-dev}"
 L_CLAIMED="$(cfg .tracker.labels.claimed)"; L_CLAIMED="${L_CLAIMED:-in-progress}"
 if [ -n "$CONFIG" ] && [ "$(jq -r '.tracker.labels.blockers | type' <<<"$CONFIG_JSON" 2>/dev/null)" = array ]; then L_BLOCKERS="$(jq -r '.tracker.labels.blockers | join("\n")' <<<"$CONFIG_JSON")"   # [] means none
@@ -344,9 +338,27 @@ reap() {
 }
 # further stop signals are ignored first, and the handler's children inherit that: a second signal to the group would kill the
 # sleep of a wait that group_stop counts, which shortens the time for the session's own cleanup
-trap 'trap "" HUP INT TERM; reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "hung up; claim left in place"; exit 129' HUP
-trap 'trap "" HUP INT TERM; reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "interrupted; claim left in place"; exit 130' INT
-trap 'trap "" HUP INT TERM; reap; [ -z "$SERVER_PGIDS" ] || servers_stop; scratch_close; say "terminated; claim left in place"; exit 143' TERM
+trap 'trap "" HUP INT TERM; reap; scratch_close; say "hung up; claim left in place"; exit 129' HUP
+trap 'trap "" HUP INT TERM; reap; scratch_close; say "interrupted; claim left in place"; exit 130' INT
+trap 'trap "" HUP INT TERM; reap; scratch_close; say "terminated; claim left in place"; exit 143' TERM
+group_alive() { # group_alive <pgid>: a zombie leader is no live group. A ps or awk that fails, or an empty list, is no answer: kill -0 gives it
+  ps -A -o pgid= -o stat= 2>/dev/null | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit (NR == 0 ? 4 : (f ? 0 : 3)) }' 2>/dev/null
+  case "${PIPESTATUS[*]}" in "0 0") return 0 ;; "0 3") return 1 ;; esac
+  kill -0 -- "-$1" 2>/dev/null
+}
+group_stop() { # group_stop <pgid>: TERM the group, KILL it after 10 s
+  local t=0 t0="$SECONDS"   # t is fifths of a second waited, counted: a clock step must not cut the wait short
+  kill -TERM -- "-$1" 2>/dev/null
+  while group_alive "$1"; do
+    if [ "$t" -ge 50 ]; then
+      ! kill -KILL -- "-$1" 2>/dev/null || say "stop: process group $1 got KILL after $((t / 5)) s of counted waits ($((SECONDS - t0)) s by the clock)"
+      break
+    fi
+    sleep 0.2; t=$((t+1))
+  done
+  wait "$1" 2>/dev/null
+  return 0
+}
 bounded() { # bounded <secs> <logfile> <cmd...> — a bash watchdog (macOS ships no `timeout`) over a command that leads its own process group; TERM, then KILL after 10s: the cap is a bound
   local secs="$1" log="$2"; shift 2
   ( cd "${BOUNDED_CWD:-$WT}" && exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- "$@" ) > "$log" 2>"$log.err" < "${BOUNDED_STDIN:-/dev/null}" & CHILD=$!
@@ -743,136 +755,6 @@ EOF
 }
 smoke_red() { echo "RED: $*" >> "$SMOKE_LOG"; say "smoke: $*"; SMOKE_RC=1; }
 
-# -- the servers a render needs (design.liveRender.servers): started once per run, each the leader of its own process
-# group, and stopped at every exit. $STATE is per launch, so the groups are recorded per ticket, where the next launch
-# finds what a killed one left running --
-SERVERS_MARK="$LOG_DIR/run-$ISSUE/servers"   # one '<pgid>\t<leader start time>\t<leader command>' line per running server
-SERVER_LINES=""; SERVER_PORTS=""; SERVER_WHY=""; HELD_WHY=""
-servers_wanted() { [ -n "$SERVERS" ] && [ "$HANDOFF" -eq 0 ] && [ -n "$(frames_rows)" ]; }
-server_field() { jq -r "$2"' // "" | tostring' <<<"$1"; }   # server_field <entry> <.key>
-servers_env_ready() { # before the claim: each envFile exists, copied from its envTemplate when it does not; 1 with SERVER_WHY
-  local s n ef et
-  while IFS= read -r s; do
-    [ -n "$s" ] || continue
-    n="$(server_field "$s" .name)"; ef="$(server_field "$s" .envFile)"; et="$(server_field "$s" .envTemplate)"
-    [ -n "$ef" ] && [ ! -f "$MAIN_ROOT/$ef" ] || continue
-    if [ -z "$et" ] || [ ! -f "$MAIN_ROOT/$et" ]; then SERVER_WHY="server $n: its envFile $MAIN_ROOT/$ef is missing, and there is no envTemplate${et:+ at $MAIN_ROOT/$et} to copy"; return 1; fi
-    cp "$MAIN_ROOT/$et" "$MAIN_ROOT/$ef" || { SERVER_WHY="server $n: its envTemplate $MAIN_ROOT/$et could not be copied to $MAIN_ROOT/$ef"; return 1; }
-    say "server $n: copied its envTemplate $MAIN_ROOT/$et to the missing envFile $MAIN_ROOT/$ef"
-  done <<<"$SERVERS"
-}
-port_listeners() { lsof -nP -iTCP:"$1" -sTCP:LISTEN -t 2>/dev/null | sort -u; }
-group_alive() { # group_alive <pgid>: a zombie leader is no live server. A ps or awk that fails, or an empty list, is no answer: kill -0 gives it
-  ps -A -o pgid= -o stat= 2>/dev/null | awk -v g="$1" '$1 == g && $2 !~ /^Z/ { f = 1 } END { exit (NR == 0 ? 4 : (f ? 0 : 3)) }' 2>/dev/null
-  case "${PIPESTATUS[*]}" in "0 0") return 0 ;; "0 3") return 1 ;; esac
-  kill -0 -- "-$1" 2>/dev/null
-}
-leader_id() { # leader_id <pgid> -> '<start time>\t<command>' of the group's leader, as ps shows them; 1 when it is gone
-  local st; st="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//')"; [ -n "$st" ] || return 1
-  printf '%s\t%s' "$st" "$(LC_ALL=C ps -ww -o command= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//')"
-}
-server_held() { # server_held <pgid> <port>: 0 when something listens on the port and every listener is in the group; 1 with HELD_WHY
-  local pids p foreign=""
-  pids="$(port_listeners "$2")"
-  [ -n "$pids" ] || { HELD_WHY="nothing listens on port $2"; return 1; }
-  for p in $pids; do [ "$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' ')" = "$1" ] || foreign="$foreign${foreign:+ }$p"; done
-  [ -z "$foreign" ] || { HELD_WHY="port $2 is held by pid $foreign, outside the process group $1 this run started; that listener is neither reused nor killed"; return 1; }
-}
-group_stop() { # group_stop <pgid>: TERM the group, KILL it after 10 s
-  local t=0 t0="$SECONDS"   # t is fifths of a second waited, counted: a clock step must not cut the wait short
-  kill -TERM -- "-$1" 2>/dev/null
-  while group_alive "$1"; do
-    if [ "$t" -ge 50 ]; then
-      ! kill -KILL -- "-$1" 2>/dev/null || say "stop: process group $1 got KILL after $((t / 5)) s of counted waits ($((SECONDS - t0)) s by the clock)"
-      break
-    fi
-    sleep 0.2; t=$((t+1))
-  done
-  wait "$1" 2>/dev/null   # a leader this run started is its child; a recorded one is not
-  return 0
-}
-started_group_ours() { # started_group_ours <pgid>: the group this run started, not one that took its id after it was gone
-  # the OS reuses no pid while a group by that id lives, so a live group with its leader gone is the started one; a
-  # leader present must carry the start time read when it was spawned, which an exec keeps
-  local st want
-  group_alive "$1" || return 1
-  st="$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//')"
-  [ -n "$st" ] || return 0
-  want="$(awk -F'\t' -v g="$1" '$1 == g { print $2; exit }' <<<"$SERVER_STARTS")"
-  [ -n "$want" ] && [ "$st" = "$want" ]
-}
-servers_stop() {
-  local g
-  for g in $SERVER_PGIDS; do
-    if started_group_ours "$g"; then group_stop "$g"; say "server: stopped process group $g"
-    else say "server: process group $g is gone or no longer the one this run started — nothing signalled"; fi
-  done
-  SERVER_PGIDS=""; SERVER_STARTS=""; rm -f "$SERVERS_MARK"
-}
-servers_stale_stop() { # after the claim: a group an earlier launch recorded is signalled only when its leader is the one recorded
-  local g st cmd now
-  [ -f "$SERVERS_MARK" ] || return 0
-  while IFS=$'\t' read -r g st cmd; do
-    case "$g" in ''|*[!0-9]*) continue ;; esac
-    [ "$g" -gt 1 ] || continue
-    if ! group_alive "$g"; then say "server: the recorded process group $g is gone"; continue; fi
-    now="$(leader_id "$g")"
-    if [ "$now" = "$st"$'\t'"$cmd" ]; then group_stop "$g"; say "server: stopped process group $g, which an earlier launch for $ISSUE started"
-    else say "server: the recorded process group $g has another leader now ('${now:-none}', recorded '$st' '$cmd') — record dropped, nothing signalled"; fi
-  done < "$SERVERS_MARK"
-  rm -f "$SERVERS_MARK"
-}
-servers_record() { # servers_record <pgid>: the ready servers' lines, then the starting one's as its leader reads now
-  # rewritten on every poll: a start command that execs changes its leader's command, and a run killed mid-poll must
-  # leave the line the next launch matches, so the record is replaced whole, never truncated while ps runs
-  { printf '%s' "$SERVER_RECS"; printf '%s\t%s\n' "$1" "$(leader_id "$1")"; } > "$SERVERS_MARK.tmp" && mv -f "$SERVERS_MARK.tmp" "$SERVERS_MARK" \
-    || terminal env-state-dir "cannot write $SERVERS_MARK"
-}
-servers_start() { # each server on its one fixed port, ready within RUN_LANE_TIMEOUT and holding that port;
-  # any failure ends the run env-not-ready, and terminal stops what started
-  local s n start port ready ef log held pid end code crc reading stat
-  SERVER_RECS=""
-  while IFS= read -r s; do
-    [ -n "$s" ] || continue
-    n="$(server_field "$s" .name)"; start="$(server_field "$s" .start)"; port="$(server_field "$s" .port)"; ready="$(server_field "$s" .readyUrl)"; ef="$(server_field "$s" .envFile)"
-    log="$STATE/server-$(printf '%s' "$n" | tr -c 'A-Za-z0-9._-' '-').log"
-    [[ "$port" =~ ^([0-9]+)\.0*$ ]] && port="${BASH_REMATCH[1]}"   # jq -r prints a config 3000.0 as written; config-lint accepts it
-    [[ "$port" =~ ^[0-9]+$ ]] || terminal env-not-ready "server $n: its port '$port' is not one port number"
-    held="$(port_listeners "$port" | tr '\n' ' ')"
-    [ -z "$held" ] || terminal env-not-ready "server $n: port $port is held by pid ${held% }, which this run did not start; no other port is tried, and that listener is neither reused nor killed"
-    start="$(subst "$start" '{port}' "$port")"; [ -z "$ef" ] || start="$(subst "$start" '{envFile}' "$(shquote "$MAIN_ROOT/$ef")")"
-    ready="$(subst "$ready" '{port}' "$port")"
-    say "server $n: starting on port $port (log: $log)"
-    ( cd "$WT" && exec env "${SCRUB_ENV[@]}" perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- bash -c "$start" ) > "$log" 2>&1 < /dev/null & pid=$!
-    SERVER_PGIDS="$SERVER_PGIDS${SERVER_PGIDS:+ }$pid"
-    SERVER_STARTS="$SERVER_STARTS$pid"$'\t'"$(LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null | sed 's/^ *//; s/ *$//')"$'\n'
-    end=$((SECONDS + LANE_TO)); reading="no reading yet"
-    while :; do
-      stat="$(ps -o stat= -p "$pid" 2>/dev/null)"; stat="${stat// /}"
-      case "$stat" in ''|Z*) terminal env-not-ready "server $n: its start command exited before $ready was ready — its log is $log" ;; esac
-      servers_record "$pid"
-      code="$(curl -sS -m 5 -o /dev/null -w '%{http_code}' "$ready" 2>/dev/null)"; crc=$?
-      case "$crc:$code" in 0:2??|0:3??) break ;; 0:*) reading="HTTP $code" ;; *) reading="curl exit $crc" ;; esac
-      [ "$SECONDS" -lt "$end" ] || terminal env-not-ready "server $n: $ready was not ready within ${LANE_TO}s (RUN_LANE_TIMEOUT; last reading: $reading) — its log is $log"
-      sleep 0.5
-    done
-    server_held "$pid" "$port" || terminal env-not-ready "server $n: $HELD_WHY — its log is $log"
-    servers_record "$pid"; SERVER_RECS="$(cat "$SERVERS_MARK")"$'\n'
-    SERVER_LINES="$SERVER_LINES- $n: base URL http://localhost:$port; ready URL $ready"$'\n'
-    SERVER_PORTS="$SERVER_PORTS$pid"$'\t'"$port"$'\t'"$n"$'\t'"$log"$'\n'
-    say "server $n: ready on port $port, process group $pid"
-  done <<<"$SERVERS"
-}
-servers_check() { # before the smoke and each review: the worktree is at the head, and each started server's port is still held by its group
-  local g port n log
-  [ -n "$SERVER_PORTS" ] || return 0
-  [ "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" = "$HEAD_SHA" ] || terminal env-worktree-diverged "$WT is not at the head $HEAD_SHA, which the started servers must render"
-  while IFS=$'\t' read -r g port n log; do
-    [ -n "$g" ] || continue
-    server_held "$g" "$port" || terminal env-not-ready "server $n: $HELD_WHY — its log is $log"
-  done <<<"$SERVER_PORTS"
-}
-
 # -- the review input --
 TEST_PATH_ERE='(\.spec\.|\.test\.|_test\.|_spec\.|(^|/)(tests?|__tests__)/|(^|/)test_[^/]*\.py$|(^|/)conftest\.py$|-selftest\.)'   # a test path, on any stack; -selftest. is this repo's own
 # every name-list read takes core.quotePath=false: a default-quoted "caf\303\251.spec.ts" matches no pattern, glob or pathspec
@@ -1040,7 +922,6 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "4. Render every screen with the repo's render command.$RENDER_HOW Open the PNG and compare it with its frame. Fix each difference in a part that the ticket asks for. Do up to three rounds per screen."
     echo "A screen that shows an error page, a login page or a spinner is not done."
     shared_text "$SKILL_DIR/../review/SKILL.md" frame-scope
-    [ -z "$SERVER_LINES" ] || { echo "The scheduler started these servers for the render. They run until the run ends:"; printf '%s' "$SERVER_LINES"; }
   fi
   # the scheduler's pass at the pushed head is the authority: the build runs what covers its change, not the whole list again
   echo; echo "While iterating, rerun only the test file or suite your change touches."
@@ -1091,9 +972,7 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   echo "Do not run the repo's test suites or checks: the scheduler ran them at this head before spawning you, and CI runs them on the PR. Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables, no ; or && chains, no | pipes, no \$( ) substitution, no nohup or trailing &. Write files only with the Write tool, never through a shell (no python, heredoc or > redirect)."
   echo "Search and read files with the Grep, Glob and Read tools, not with a Bash command such as grep. git grep is allowed. Put a git pathspec or format that holds (, ) or | in single quotes, for example ':(exclude)docs/plans'."
   echo "Read an issue or PR comment with gh issue view or gh pr view --json comments, never gh api."
-  local compare="Compare each screen with its frame, for the parts that the ticket asks for."
-  browser_armed && compare="Then load design-toolkit:frame-compare with the Skill tool, and follow its sections \"Facts a caller gives\" and \"When a review loads this skill\" to compare each screen with its frame."
-  echo "If the ticket has design frames, render every screen at the head with the repo's render command.$RENDER_HOW $compare If you cannot render, you cannot approve: post 'verdict: needs-work' with line 3 'reason: render-unavailable'."
+  echo "If the ticket has design frames, render every screen at the head with the repo's render command.$RENDER_HOW Compare each screen with its frame, for the parts that the ticket asks for. If you cannot render, you cannot approve: post 'verdict: needs-work' with line 3 'reason: render-unavailable'."
   if [ -n "$(frames_rows)" ] && [ "$(design_family)" = figma ]; then
     echo "$FRAMES_CELL_RULE With no such file, or more than one, or a frame you cannot open (no access, a deleted node, or no Figma server), you cannot approve: post 'verdict: needs-work' with line 3 'reason: frames-unlocatable'."
   elif design_armed; then
@@ -1102,13 +981,6 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
     echo "When the pull request changes a file that a frame cell names, and neither the ticket nor a row of the record asks for that change, the change is a [blocker].${added:+ The base of the diff does not hold $added. The scheduler asks the operator to commit such a file on the branch, so the commit that adds it is not a [blocker]. A later commit that edits or deletes it falls under the rule.}"
   fi
   [ -z "$(frames_rows)" ] || shared_text "$rules" frame-scope
-  [ -z "$SERVER_LINES" ] || { echo "The scheduler started these servers for the render. They run until the run ends:"; printf '%s' "$SERVER_LINES"; }
-  if browser_armed; then
-    echo "Give frame-compare these facts. The browser server's name is $LANE_BROWSER. The PR head SHA is $HEAD_SHA. The base branch is $BASE_NAME. The worktree path is $WT. The decision record's path is $WT/$RECORD_REL. The ticket text that you already read is ticket $ISSUE. The base URL of each server that the scheduler started is in the list above. The scratch dir is $SCRATCH."
-    echo "Tell frame-compare that you may not read the PR body and the PR's comments yet: you read them last, as '## The build's account' below says."
-    echo "A comparison that could not run is a line 'not reviewed: design fidelity — <reason>' in the '### Design frames' topic of '## Notes'. By itself it does not block an approve. The reason render-unavailable is only for the render command. A frame finding is a [blocker]."
-    echo "Keep the '### Design frames' topic of '## Notes' although it changed no finding. Write it compactly: counts, without prose, because it counts toward the word limit of '## Notes'."
-  fi
   echo; echo "## Pass 1 findings"
   echo "Pass 1 ran in a copy of the head with no .git and no plans directory. It read the ticket, the diff and the code alone. After you write your verdict, the scheduler adds back each pass-1 finding that it does not account for. Its output, as it returned it:"
   echo "<pass-1>"; cat "$3"; echo "</pass-1>"
@@ -1211,9 +1083,6 @@ mcp_families() { # the families whose listed reads the build's and the review's 
   printf '%s' "$f"
 }
 design_reviewer() { [ "$(design_family)" = claude-design ] && printf design-faithful-reviewer || printf figma-faithful-reviewer; }
-# the review's headless browser: a new version lands with its own unattended probe run, never by a config key
-LANE_BROWSER="lane-browser"; LANE_BROWSER_PKG="@playwright/mcp@0.0.87"
-browser_armed() { servers_wanted && [ "$(design_family)" = figma ]; }
 FRAMES_CELL_RULE="A row's frame cell holds the screen's figma.com node URL, or a bare node id. Open a URL with the Figma tools, by the Figma MCP server's URL rule. A branch URL's file is its branch. A bare id is a node of the one design file that the ticket or its comments link. The design files are the distinct file keys of figma.com/design/, /file/ and /proto/ links: node ids do not count, /board/, /make/ and /slides/ links are ignored, and a branch link is its own file."
 build_allowlist() {
   # bash $WT/*: a build runs the scripts it writes in its worktree, which the checks already execute.
@@ -1227,7 +1096,6 @@ review_allowlist() { # Agent is for the design-fidelity reviewer alone
   # no gh pr comment: the scheduler posts the verdict
   local allow="Read,Grep,Glob,Agent,Bash(jq *),Bash(bash *verdict-check.sh*),Bash(git *),Bash(gh pr view*),Bash(gh pr diff*),Bash(gh issue view*)"
   [ -z "$RENDER_CMD" ] || [ -z "$SCRATCH" ] || allow="$allow,Bash(bash $SCRATCH/render.sh *)"
-  browser_armed && allow="$allow,mcp__${LANE_BROWSER}__*,Skill(design-toolkit:frame-compare),Skill(design-toolkit:frame-compare *)"
   printf '%s' "$allow"
 }
 # -- the blind sessions of a review round: pass 1 (pass-1-review.md beside this file), whose findings the review session
@@ -1948,7 +1816,9 @@ if [ "$REVIEW_ONLY" -eq 1 ]; then
   [[ "$pushed_first" == "$PR_BASELINE"* ]] || not_reviewable "its 'Record baseline:' line names $PR_BASELINE, but the first commit of the record on $BRANCH is ${pushed_first:-none}"
 fi
 bad_lane="$(lanes_malformed)"; [ -z "$bad_lane" ] || terminal env-config-lanes "commands.$(commands_key): $bad_lane"
-ignored="$(jq -r --arg k "$(commands_key)" '.commands[$k] // {} | [(select(.testRunners != null) | "commands.\($k).testRunners"), (select(.testSupport != null) | "commands.\($k).testSupport")] | join(", ")' <<<"$CONFIG_JSON" 2>/dev/null)"
+ignored="$(jq -r --arg k "$(commands_key)" '[(.commands[$k] // {} | (select(.testRunners != null) | "commands.\($k).testRunners"), (select(.testSupport != null) | "commands.\($k).testSupport")),
+  (.design.liveRender? | objects | (select(.servers != null) | "design.liveRender.servers"), (select(.storageState != null) | "design.liveRender.storageState"))] | join(", ")' <<<"$CONFIG_JSON" 2>/dev/null)"
+case "$ignored" in *design.liveRender.*) ignored="$ignored. A run starts no service: start each one that the render needs yourself, and name it in design.liveRender.readyProbe" ;; esac
 [ -z "$ignored" ] || say "config: ignored, and can be deleted: $ignored"
 # on the receipt, so a fresh run refuses before it claims; the committed record is re-checked in phase 5 and is what counts
 if [ "$RECORD_SOURCE" = receipt ] && ! design_declared; then
@@ -2012,10 +1882,6 @@ say "models: build ${BUILD_MODEL:-$no_build} ($bb), review $REVIEW_MODEL (${REVI
 # a handoff build is checked by nobody but the calling session: with no check to hand it, refuse before the claim, as a run would refuse its first round
 if [ "$HANDOFF" -eq 1 ] && [ -z "$(checks_list all)" ] && ! allow_unverified; then
   terminal env-no-checks "no check is configured under commands.* and none under '## Checks' — a run would refuse this as not green, so a handoff will not hand it over (declare allowUnverified to accept it)"
-fi
-if servers_wanted; then
-  command -v lsof >/dev/null 2>&1 || terminal env-lsof "design.liveRender.servers needs lsof to read which process holds each server's port; install it, then re-launch"
-  servers_env_ready || terminal env-not-ready "$SERVER_WHY — create it, or configure an envTemplate, then re-launch"
 fi
 
 JIRA_CHECK_TO=45   # seconds: with the reads between the waits and group_stop's 10, the whole check stays inside a minute
@@ -2107,7 +1973,7 @@ else
     git -C "$MAIN_ROOT" worktree add -q -b "$BRANCH" "$WT" "$base" || terminal env-worktree "could not create $WT from $base"
   fi
 fi
-[ "$REVIEW_ONLY" -eq 0 ] || { A="1.1"; review_worktree; }   # before the servers, which must serve the pushed head
+[ "$REVIEW_ONLY" -eq 0 ] || { A="1.1"; review_worktree; }
 # the staleness anchor is the branch point (merge-base), re-derived on re-entry so a move between runs is still seen
 BASE_START="$(git -C "$WT" merge-base "origin/$BASE_NAME" HEAD 2>/dev/null)" || BASE_START=""
 [ -n "$BASE_START" ] || terminal env-base-unreadable "cannot resolve the merge-base of origin/$BASE_NAME and $BRANCH"
@@ -2140,7 +2006,6 @@ if [ -n "$SMOKE_CMD" ] && [ -n "$(frames_rows)" ]; then
     *) RUN_NOTES="${RUN_NOTES}scaled smoke: not configured (smokeCommand takes no {textScale})"$'\n'; say "scaled smoke: not configured (smokeCommand takes no {textScale})" ;;
   esac
 fi
-if servers_wanted; then servers_stale_stop; servers_start; fi
 
 # ============================ 6. rounds ============================
 red_attempt() { # a red check, smoke or convention spends the checks-red counter, never a round; its log goes to the next build beside the review's findings
@@ -2253,15 +2118,6 @@ spawn() { # spawn <role> <model> <id> <allowlist> <max-turns> <prompt-file> -> r
   # afresh too: an edit by a build must not last
   [ -z "$SCRATCH" ] || { { [ "$1" != build ] || check_scripts; } && { [ -z "$RENDER_CMD" ] || render_script; }; } \
     || terminal env-scratch-dir "cannot write the session's scripts into $SCRATCH"
-  # no --strict-mcp-config: the Figma servers the review loads from its other scopes still load
-  if [ "$1" = review ] && [ -n "$SCRATCH" ] && browser_armed; then
-    local ss="$STORAGE_STATE"
-    if [ -n "$ss" ] && [ ! -f "$ss" ]; then say "design.liveRender.storageState: $ss is missing — the review's browser starts without a stored login"; ss=""; fi
-    jq -n --arg n "$LANE_BROWSER" --arg p "$LANE_BROWSER_PKG" --arg o "$SCRATCH" --arg ss "$ss" \
-      '{mcpServers: {($n): {command: "npx", args: (["-y", $p, "--headless", "--isolated", "--output-dir", $o] + (if $ss == "" then [] else ["--storage-state", $ss] end))}}}' > "$SCRATCH/$LANE_BROWSER.mcp.json" \
-      || terminal env-scratch-dir "cannot write the review's browser MCP config into $SCRATCH"
-    extra+=(--mcp-config "$SCRATCH/$LANE_BROWSER.mcp.json")
-  fi
   # every session is named and findable while it runs (`claude agents`), and its transcript is on disk under its id
   local sid name; sid="$(new_uuid)" || terminal env-session-id "cannot read /dev/urandom for a session id"
   name="$ISSUE-$1-$(printf '%s' "$3" | tr -c 'A-Za-z0-9-' '-')"
@@ -2359,7 +2215,6 @@ while :; do
       head_record_lint "$RA" || { red_attempt "record lint" "$STATE/record-lint-$RA.log"; continue; }
       own="$(own_from)" && CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$own" HEAD 2>/dev/null)" || terminal env-worktree "cannot diff this branch's own changes in $WT — a diff that cannot be read must not skip every when-scoped lane"
       run_checks "$RA" || { red_attempt checks "$STATE/checks-$RA.log"; continue; }
-      servers_check
       route_smoke "$RA"; src=$?
       [ "$src" -ne 2 ] || terminal env-smoke-unconfigured "the record declares design frames but design.liveRender.command/smokeCommand is not configured"
       [ "$src" -ne 3 ] || terminal env-not-ready "readyProbe $READY_URL is not ready after 3 tries (last reading: $READY_READING) — start the service and --resume"
@@ -2391,7 +2246,6 @@ while :; do
         PLAIN_PID=""
       fi
       if [ -z "$miss" ]; then
-        servers_check   # here, after pass 1, because the review session is what renders against the servers
         ci_read "$PR"
         review_prompt "$PR" "$INPUT" "$STATE/pass1-verdict-$RA.md" "$blind" "$REJECTED" > "$STATE/review-$RA.prompt"
         [ -z "$SHARED_MISS" ] || terminal env-shared-text "$SHARED_MISS"
@@ -2467,7 +2321,6 @@ while :; do
 done
 
 # ============================ 7. close-out ============================
-[ -z "$SERVER_PGIDS" ] || servers_stop   # before the worktree they run in is removed
 worktree_inflight; ifrc=$?
 case "$ifrc" in
   0) git -C "$MAIN_ROOT" worktree remove "$WT" >/dev/null 2>&1 && say "worktree $WT removed; the branch and PR #$PR stay" || say "worktree $WT left in place (a lock, or a removal that failed); remove it by hand" ;;

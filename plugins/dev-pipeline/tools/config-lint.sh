@@ -129,14 +129,7 @@ ERRORS=$(jq -r --slurpfile schema "$SCHEMA" --argjson shippedTiers "$SHIPPED_TIE
 
     (.design.liveRender // empty
       | err(.command | contains("{out}") | not; "design.liveRender.command: must take the screenshot path as {out}"),
-        (("{route}","{mustShow}") as $ph | err(.smokeCommand != null and (.smokeCommand | contains($ph) | not); "design.liveRender.smokeCommand: must take " + $ph)),
-        (.servers // []
-          | (group_by(.name) | map(select(length > 1) | .[0].name)) as $dups
-          | err($dups != []; "design.liveRender.servers: duplicate name " + ($dups | join(", "))),
-            (to_entries[] | "design.liveRender.servers[\(.key)]" as $p | .value
-              | (("start","readyUrl") as $k | err(.[$k] | contains("{port}") | not; "\($p).\($k): must take {port}")),
-                err(.envTemplate != null and .envFile == null; $p + ".envTemplate: needs envFile"),
-                err((.start | contains("{envFile}")) and .envFile == null; $p + ".start: takes {envFile}, which needs envFile"))));
+        (("{route}","{mustShow}") as $ph | err(.smokeCommand != null and (.smokeCommand | contains($ph) | not); "design.liveRender.smokeCommand: must take " + $ph)));
 
   $schema[0].properties.configVersion.const as $current
   | (if type == "object" and (.configVersion | type) == "number" then .configVersion else $current end) as $found
@@ -180,7 +173,8 @@ if [[ -n "$LOCAL_ERRORS" ]]; then
 fi
 [[ -z "$ERRORS" && -z "$LOCAL_ERRORS" ]] || exit 1
 
-IGNORED=$(jq -r '[.commands | to_entries[] | .key as $id | .value | to_entries[]
-  | select(.key == ("testRunners", "testSupport") and .value != null) | "commands.\($id).\(.key)"] | join(", ")' "$CONFIG")
+IGNORED=$(jq -r '[(.commands | to_entries[] | .key as $id | .value | to_entries[]
+  | select(.key == ("testRunners", "testSupport") and .value != null) | "commands.\($id).\(.key)"),
+  (.design.liveRender // {} | to_entries[] | select(.key == ("servers", "storageState") and .value != null) | "design.liveRender.\(.key)")] | join(", ")' "$CONFIG")
 [[ -f "$LOCAL" ]] && CONFIG="$CONFIG + $(basename "$LOCAL")"
 echo "config-lint: OK ($CONFIG)${IGNORED:+; ignored, and can be deleted: $IGNORED}"

@@ -85,3 +85,9 @@ release's `CHANGELOG.md` entry.
     The review now names the test of each criterion. Delete `testRunners` and `testSupport` from your
     config when you like: v21 ignores them, and v22.0.0 refuses them. The slug
     `plan-coverage-uncheckable` no longer occurs.
+  - The servers that a run started, and the headless browser of its review with the saved login. v21
+    ignores `design.liveRender.servers` and `design.liveRender.storageState`, and v22.0.0 refuses them:
+    delete them. Start the services that the render needs yourself before a run, and set
+    `design.liveRender.readyProbe`. The review compares each render with its frame by eye. For exact
+    values, a person runs `/design-toolkit:frame-compare`. Update all second-shift plugins together. The
+    slug `env-lsof` no longer occurs.
