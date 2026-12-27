@@ -205,7 +205,7 @@ level_case() { # level_case <label> <version> <subject> [body] ; the commit touc
 level_case "a fix gives a patch, also beside a breaking commit that touches no plugin" 2.0.1 "fix(alpha): a fix (#30)"
 level_case "a feat gives a minor" 2.1.0 "feat(alpha): a feature (#31)"
 level_case "a ! gives a major" 3.0.0 "fix(alpha)!: rename the entry point (#32)"
-level_case "a verbless commit with a footer gives a major" 3.0.0 "Rework the shared surface (#33)" "Changelog: the shared surface moved.
+level_case "a verbless commit with a footer and no PR number gives a major" 3.0.0 "Rework the shared surface" "Changelog: the shared surface moved.
   Migration: rename shared.x to shared.y.
 
 BREAKING CHANGE: shared.x is gone."

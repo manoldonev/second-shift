@@ -92,7 +92,8 @@ EOF
 level_name() { case "$1" in 3) echo major ;; 2) echo minor ;; *) echo patch ;; esac; }
 
 # ---------- commit scan ----------
-# Records: $SCRATCH/commits.tsv  sha<TAB>level<TAB>pr<TAB>plugins(space-sep)<TAB>subject
+# Records: $SCRATCH/commits.tsv  sha<TAB>level<TAB>plugins(space-sep)<TAB>subject<TAB>pr
+# pr is last because it can be empty, and read folds an empty field between two tabs.
 # Trailer blocks (blank-line separated): $SCRATCH/trailer-<sha>
 # Breaking prose: $SCRATCH/breaking-<sha>
 
@@ -137,12 +138,12 @@ for sha in $(git log --reverse --format=%H "$LAST_TAG..HEAD"); do
 
   pr="$(printf '%s' "$subject" | grep -oE '\(#[0-9]+\)[[:space:]]*$' | grep -oE '[0-9]+' || true)"
 
-  printf '%s\t%s\t%s\t%s\t%s\n' "$sha" "$level" "$pr" "$plugins" "$subject" >> "$SCRATCH/commits.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$sha" "$level" "$plugins" "$subject" "$pr" >> "$SCRATCH/commits.tsv"
   printf '%s\n' "$body" | extract_trailers > "$SCRATCH/trailer-$sha"
   printf '%s\n' "$body" | extract_breaking > "$SCRATCH/breaking-$sha"
 done
 
-CHANGED_PLUGINS="$(cut -f4 "$SCRATCH/commits.tsv" | tr ' ' '\n' | sort -u | grep -v '^$' || true)"
+CHANGED_PLUGINS="$(cut -f3 "$SCRATCH/commits.tsv" | tr ' ' '\n' | sort -u | grep -v '^$' || true)"
 
 if [[ -z "$CHANGED_PLUGINS" ]]; then
   if [[ "$MODE" == "apply" ]]; then echo "NOTHING_TO_RELEASE"; exit 0; fi
@@ -159,7 +160,7 @@ RELEASE_VERSION="$(bump_ver "$PREV_VERSION" "$RELEASE_LEVEL")"
 
 if [[ "$MODE" == "manifest" ]]; then
   PRS_JSON="[]"
-  while IFS=$'\t' read -r sha lvl pr plugs subj; do
+  while IFS=$'\t' read -r sha lvl plugs subj pr; do
     tr_json="$(jq -R -s 'split("\n\n") | map(select(. != "" and . != "\n")) | map(rtrimstr("\n"))' < "$SCRATCH/trailer-$sha")"
     br="$(cat "$SCRATCH/breaking-$sha")"
     no_trailer=true
@@ -213,7 +214,7 @@ render_bullet() { # render_bullet <sha> <subject> <pr> -> markdown bullet with t
 WHAT_BREAKS="$SCRATCH/what-breaks.md"
 {
   found=0
-  while IFS=$'\t' read -r sha _lvl pr _plugs subj; do
+  while IFS=$'\t' read -r sha _lvl _plugs subj pr; do
     ref="$(pr_suffix "$pr")"
     shown="$(bare_subject "$subj" "$pr")"
     migrations="$SCRATCH/migrations-$sha"
@@ -261,7 +262,7 @@ EOF
     removed=""
     [[ -f "plugins/$name/.claude-plugin/plugin.json" ]] || removed=" removed"
     printf '\n### `%s`%s\n\n' "$name" "$removed"
-    while IFS=$'\t' read -r sha _lvl pr plugs subj; do
+    while IFS=$'\t' read -r sha _lvl plugs subj pr; do
       case " $plugs " in *" $name "*) render_bullet "$sha" "$subj" "$pr" ;; esac
     done < "$SCRATCH/commits.tsv"
   done
@@ -304,7 +305,7 @@ printf '\n## What breaks / what to do (preview)\n\n'
 cat "$WHAT_BREAKS"
 NO_TRAILER_LINES="$SCRATCH/no-trailer.md"
 : > "$NO_TRAILER_LINES"
-while IFS=$'\t' read -r sha _lvl pr _plugs subj; do
+while IFS=$'\t' read -r sha _lvl _plugs subj pr; do
   if [[ ! -s "$SCRATCH/trailer-$sha" && ! -s "$SCRATCH/breaking-$sha" ]]; then
     printf -- '- %s%s\n' "$(bare_subject "$subj" "$pr")" "$(pr_suffix "$pr")" >> "$NO_TRAILER_LINES"
   fi
