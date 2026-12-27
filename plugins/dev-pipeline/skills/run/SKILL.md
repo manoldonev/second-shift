@@ -140,8 +140,8 @@ The detail line above the slug names the file, the row or the command to fix.
 - `env-no-checks`: `--handoff` found no configured check.
 - `env-design-undeclared`, `env-design-unsaved`, `env-smoke-unconfigured`: the design section of the
   record, a frame file or the render commands are missing.
-- `env-not-ready`: a server, an env file, the render, the ticket or the design reviewer was not
-  available. `env-lsof`, `env-perl`, `env-detach-perl`, `env-hash-tool`: a program is not installed.
+- `env-not-ready`: the `readyProbe` service, the render, the ticket or the design reviewer was not
+  available. `env-perl`, `env-detach-perl`, `env-hash-tool`: a program is not installed.
 - `env-state-dir`, `env-detach-log-dir`, `env-scratch-dir`, `env-session-settings`,
   `env-session-flags`, `env-session-id`: a file that the run needs could not be written or read.
 

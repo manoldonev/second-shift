@@ -273,25 +273,6 @@ else
     [[ -n "$reviewer" && ! -f "$ROOT/.claude/agents/$reviewer.md" ]] || continue
     bad "config: reviewers.add names \"$reviewer\", and .claude/agents/$reviewer.md does not exist — this reviewer can never start. Fix: add that file, or delete the entry (a reviewer is a file of this repo, named without a plugin prefix)"
   done < <(jq -r '.reviewers.add[]?.name? // empty' "$CONF" 2>/dev/null)
-  # --- 7.2 the servers' env files on this machine ------------------------------------
-  # A WARN: only a ticket with design frames starts the servers, and the run copies a missing envFile from its envTemplate.
-  # Both paths resolve against the main checkout, as run.sh resolves them, also when doctor runs in a linked worktree
-  MAIN_ROOT="$ROOT"
-  if common="$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null)"; then
-    case "$common" in /*) : ;; *) common="$ROOT/$common" ;; esac
-    MAIN_ROOT="$(cd "$common/.." 2>/dev/null && pwd)" || MAIN_ROOT="$ROOT"
-  fi
-  while IFS=$'\t' read -r sname ef et; do
-    [[ -n "$ef" && ! -f "$MAIN_ROOT/$ef" ]] || continue
-    [[ -n "$et" && -f "$MAIN_ROOT/$et" ]] && continue
-    warn "config: design.liveRender.servers \"$sname\": its envFile $ef is missing on this machine, and there is no envTemplate${et:+ at $et} to copy — /dev-pipeline:run refuses a ticket with design frames as env-not-ready until it exists. Fix: create $MAIN_ROOT/$ef"
-  done < <(jq -r '.design.liveRender.servers[]? | objects | [(.name // "" | tostring), (.envFile // "" | tostring), (.envTemplate // "" | tostring)] | @tsv' "$CONF" 2>/dev/null)
-  ss="$(jq -r '.design.liveRender.storageState? // "" | strings' "$CONF" 2>/dev/null)"
-  case "$ss" in ""|/*) ss_path="$ss" ;; *) ss_path="$MAIN_ROOT/$ss" ;; esac
-  if [[ -n "$ss" && ! -f "$ss_path" ]]; then
-    warn "config: design.liveRender.storageState: the file $ss_path is missing on this machine — the review's headless browser runs without a stored login until it exists. Fix: let the render harness write its storage-state file there"
-  fi
-
   # --- 7.3 Java for the commands that call Maven or Gradle ---------------------------
   JVM_CALL_RE="(^|[[:space:]/\"'\`(;&|])(mvnw?|gradlew?)([[:space:]\"'\`);&|]|\$)"
   # The wrappers look for Java in the same two places. A `java` that is only present proves
@@ -305,8 +286,7 @@ else
         (("lanes", "extraLanes") as $k | .[$k] | arrays | .[] | objects | .commands | arrays | .[] | [$k, .])
       | .[0] |= "commands.\($key).\(.)"),
     (.design | objects | .liveRender | objects
-      | (("command", "smokeCommand") as $k | [$k, .[$k]]),
-        (.servers | arrays | .[] | objects | ["servers \"\(.name // "")\" start", .start])
+      | (("command", "smokeCommand") as $k | [$k, .[$k]])
       | .[0] |= "design.liveRender.\(.)")
     | select(.[1] | strings | test($re)))
     | "\(.[0]) (\"\(.[1] | gsub("\n"; "\\n"))\")"' "$CONF" 2>/dev/null)"

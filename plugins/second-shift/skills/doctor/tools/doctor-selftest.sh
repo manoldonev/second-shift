@@ -145,36 +145,6 @@ scenario grill-degraded-rc      plugin-list-green.json settings-green.json marke
 scenario grill-degraded-missing plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 \
   "config-grill.sh not found next to doctor" lock-v1.json config-valid.json "$TMP/no-such-grill.sh"
 
-# --- a server's env file ---------------------------------------------------------------------
-# A missing envFile with no envTemplate on disk is a WARN that keeps the exit code; with the template present, the run
-# copies it, so doctor says nothing.
-scenario servers-env-missing plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 \
-  "WARN  config: design.liveRender.servers \"api\": its envFile api/.env is missing on this machine, and there is no envTemplate at api/.env.example to copy" lock-v1.json config-servers-env.json
-mkdir -p "$TMP/servers-env-template/api"; echo "PORT=3000" > "$TMP/servers-env-template/api/.env.example"
-scenario servers-env-template plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "summary:" lock-v1.json config-servers-env.json
-if grep -qF 'design.liveRender.servers' <<< "$LAST_OUT"; then check "an envTemplate on disk adds no env-file WARN" 1
-else check "an envTemplate on disk adds no env-file WARN" 0; fi
-# Run from a linked worktree, doctor reads the envFile in the main checkout, where run.sh reads it.
-git init -q "$TMP/servers-env-main"
-git -C "$TMP/servers-env-main" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
-git -C "$TMP/servers-env-main" worktree add -q "$TMP/servers-env-linked" 2>/dev/null
-mkdir -p "$TMP/servers-env-main/api"; echo "PORT=3000" > "$TMP/servers-env-main/api/.env"
-scenario servers-env-linked plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "summary:" lock-v1.json config-servers-env.json
-if grep -qF 'design.liveRender.servers' <<< "$LAST_OUT"; then check "from a linked worktree, the main checkout's envFile adds no env-file WARN" 1
-else check "from a linked worktree, the main checkout's envFile adds no env-file WARN" 0; fi
-
-# --- the review browser's storage-state file -------------------------------------------------
-# A set key whose file is missing is a WARN that keeps the exit code: a relative path resolves against the main checkout,
-# an absolute one is used as is; the file on disk silences it.
-scenario storage-state-missing plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 \
-  "WARN  config: design.liveRender.storageState: the file $TMP/storage-state-missing/e2e/.auth/admin.json is missing on this machine" lock-v1.json config-storage-state.json
-scenario storage-state-absolute plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 \
-  "WARN  config: design.liveRender.storageState: the file /nonexistent-second-shift-doctor/e2e/.auth/admin.json is missing on this machine" lock-v1.json config-storage-state-absolute.json
-mkdir -p "$TMP/storage-state-present/e2e/.auth"; echo '{"cookies":[],"origins":[]}' > "$TMP/storage-state-present/e2e/.auth/admin.json"
-scenario storage-state-present plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "summary:" lock-v1.json config-storage-state.json
-if grep -qF 'design.liveRender.storageState' <<< "$LAST_OUT"; then check "a storage-state file on disk adds no WARN" 1
-else check "a storage-state file on disk adds no WARN" 0; fi
-
 # --- Java for a configured Maven or Gradle call ----------------------------------------------
 # java-none has the output and exit code of macOS's /usr/bin/java on a machine with no JDK.
 mkdir -p "$TMP/java-none" "$TMP/jdk/bin" "$TMP/fix-java"
@@ -219,8 +189,6 @@ render_scenario() {
   JAVA_HOME="" PATH="$TMP/java-none:$PATH" FIX="$TMP/fix-java" \
     scenario "$1" plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "$3" lock-v1.json "$1.json"
 }
-render_scenario java-server '{"command":"npm run render","servers":[{"name":"web","start":"npm start"},{"name":"api","start":"cd ../backend && ./gradlew bootRun"}]}' \
-  'WARN  config: design.liveRender.servers "api" start ("cd ../backend && ./gradlew bootRun") calls Maven or Gradle'
 render_scenario java-render '{"command":"npm run render","smokeCommand":"./mvnw verify"}' 'design.liveRender.smokeCommand ("./mvnw verify")'
 
 # A config that is not JSON is named as such, not left to degrade into silent 7.x reads.

@@ -18,17 +18,7 @@ renders (or that it renders none) — see [Arming](#arming-per-ticket) below.
   "liveRender": {
     "command": "yarn render:verify --route {route} --state {state} --out {out}",  // required
     "smokeCommand": "yarn render:smoke --route {route} --must-show {mustShow} --text-scale {textScale}",   // required once a record declares frames; {textScale} optional
-    "readyProbe": "http://localhost:3000/system/status",                           // optional pre-check URL
-    "servers": [                                                                   // optional: servers the run starts
-      {
-        "name": "api",
-        "start": "cd \"$(git rev-parse --path-format=absolute --git-common-dir)/../../api\" && ./start.sh --port {port} --env-file {envFile}",  // runs in the ticket worktree
-        "port": 3000,                                                              // one fixed port
-        "readyUrl": "http://localhost:{port}/system/status",
-        "envFile": "../api/.env",                                                  // optional, main-checkout-relative
-        "envTemplate": "../api/.env.example"                                       // optional, needs envFile
-      }
-    ]
+    "readyProbe": "http://localhost:3000/system/status"                            // optional pre-check URL
   }
 }
 ```
@@ -82,55 +72,10 @@ Both:
 **`readyProbe`** — your harness's external prerequisite, typically a backend health endpoint. When
 set, the scheduler curls it (up to three tries) before rendering; a 2xx or 3xx is ready. Not ready
 ends the run as `env-not-ready` — start the service and re-launch with `--resume` — instead of
-spending a red attempt on an environment the branch cannot fix. With `readyProbe` and no `servers`,
-the operator starts that service.
+spending a red attempt on an environment the branch cannot fix.
 
-## Servers the run starts
-
-**`servers`** — the services your render needs that your harness does not boot, such as a sibling
-backend. On a ticket whose record has `RS-n` rows, `/dev-pipeline:run` starts each entry once per
-run, before the first build, and keeps it up through every build, smoke and review.
-
-- **Port.** Each entry takes one fixed `port`, the one your harness calls, and the run substitutes
-  it for `{port}` in `start` and `readyUrl`. When another process already holds that port, the run
-  ends as `env-not-ready` before it starts the server. No other port is tried, and that listener is
-  never reused and never killed.
-- **Env file.** `envFile` and `envTemplate` resolve against the main checkout. `{envFile}` in
-  `start` becomes that absolute path, shell-quoted. Before the claim, a missing `envFile` is copied
-  from `envTemplate`; with neither on disk the run ends `env-not-ready`. An existing file is never
-  overwritten. `/second-shift:doctor` warns about a missing `envFile` with no template to copy.
-- **Start.** `start` runs in the ticket worktree, as the leader of its own process group, so a
-  relative path in it resolves against the worktree, not the main checkout. The worktree sits at
-  `<parent>/<repo>-worktrees/<issue>`, so `../api` does not reach a sibling checkout. Reach it
-  through the main checkout, as the example does: `git rev-parse --path-format=absolute
-  --git-common-dir` prints `<main checkout>/.git`, and `/../..` from there is its parent. The
-  command prepares any sibling checkout itself: install, build, pick the ref. What it leaves on
-  disk is yours to clean up. Its output goes to `<state>/server-<name>.log`.
-- **Ready.** The run polls `readyUrl` until it answers 2xx or 3xx, within `RUN_LANE_TIMEOUT`.
-- **Ownership.** After the start, before the smoke and before each review, each server's port must
-  be held by the process group the run started. At the same two points the ticket worktree must be
-  at the PR head; a worktree off it ends the run as `env-worktree-diverged`.
-- **Failure.** A start command that exits early, a `readyUrl` not ready in time, or a listener on
-  the port outside the group ends the run as `env-not-ready` (exit 2, no round spent), naming the
-  server and its log. The servers already started are stopped first.
-- **Stop.** The run stops each group (TERM, then KILL after 10 s) at every exit, an interrupt
-  included. It records each group in `.claude/pipeline-state/run-<issue>/servers`. A killed run
-  leaves its servers up; the next launch for the ticket stops them after its claim, but only when
-  the group leader's start time and command still match the record.
-- **Prompts.** The build and review prompts name each server's base URL,
-  `http://localhost:<port>`, and its `readyUrl`.
-- **Frontend server.** Declare the frontend dev server as an entry too, after the backend entry.
-  It takes the fixed port that its backend allows, for example in its CORS list. That can be the
-  port of your harness's own `webServer`: the harness does not run during a lane run, so the two
-  never collide. Its `start` command points it at the backend entry's port, for example through
-  the env override your harness uses for a local API.
-- **Headless browser.** Under `figma` or no provider, on a ticket with `RS-n` rows and started
-  servers, the review gets a headless browser on those servers. See "What the sessions do with
-  it".
-- **lsof.** The ownership check reads listeners with `lsof`. Without it the run refuses before the
-  claim as `env-lsof`.
-- **Interactive work.** A `--handoff` run (`/dev-pipeline:build`), `/dev-pipeline:review` and the
-  interactive skills start nothing: there the operator starts the servers.
+A run starts no service. When your render needs one that your harness does not boot, such as a
+sibling backend, start it yourself before the run, and name it in `readyProbe`.
 
 ## What the smoke does
 
@@ -192,8 +137,7 @@ returns its exit code. A `--handoff` build gets the plain command.
   write the translation plan (each component with its reason, each sized node's dimensions). Both
   then have a subagent critique the plan against the frames, render every screen with `command`,
   open the PNG, compare it with its frame and fix what differs in the parts that the ticket asks for. Under `figma` or no provider, the
-  build is granted the Figma read tools of any MCP server. The review is granted them too, and
-  with the headless browser below also that browser's tools and `design-toolkit:frame-compare`.
+  build is granted the Figma read tools of any MCP server. The review is granted them too.
   Under `claude-design`, neither session gets a design tool.
 - **An old or future element in a frame.** A frame is rarely current, so both prompts say: the ticket
   decides what is built, and the frame shows how those parts look. An element that only the frame or
@@ -225,25 +169,6 @@ returns its exit code. A `--handoff` build gets the plain command.
   the same way and tells the operator to fix the ticket's link or the Figma access, then
   `--resume`. Under `claude-design`, a frame that the review cannot open gets the same
   reason, and the scheduler's message names the committed path and the record.
-- **The headless browser.** Under `figma` or no provider, when the record has `RS-n` rows and the
-  run started `servers`, the review spawn gets an MCP config with one server, `lane-browser`: a
-  pinned `@playwright/mcp`, run headless in an isolated profile, its output in the run's scratch
-  dir. It drives the installed Google Chrome. The review prompt then tells the session to load
-  `design-toolkit:frame-compare` and compare each screen through that browser, and gives it the
-  PR head, the base branch, the worktree, the record and each server's base URL. A difference
-  from a frame is a `[blocker]`. A comparison that could not run, for example with no Chrome on
-  the machine, is a `not reviewed: design fidelity — <reason>` line in `## Notes` and does not
-  block an approve by itself. The build, pass 1 and the plain review get no browser.
-  Set `design.liveRender.storageState` to the Playwright storage-state file that the harness
-  keeps (see "Reference harness shape") to give that browser the harness's login. An absolute
-  path is used as is; any other path resolves against the main checkout, as `envFile` does. When
-  the file exists, each review spawn passes it to `lane-browser` with `--storage-state`. When it
-  is missing, the run logs one line at that spawn and the browser starts without a login. A
-  storage state holds cookies and the local storage of each origin, and an origin includes its
-  port: a state minted on another port than the one the lane frontend serves on carries no local
-  storage there. The run never creates, refreshes or checks the login. An expired one serves a
-  login page, which frame-compare reports as a `not reviewed` note. The run never names the path
-  in a prompt.
 
 ## Your own Chrome for an interactive comparison
 
@@ -286,8 +211,7 @@ A worked example: a Vite MIFE mounted in a platform admin shell, backed by a sib
 - **Playwright config** with two projects: a `setup` project (auth) and a `render` project
   (`dependencies: ['setup']`, consumes the storage state). `webServer` boots the FE dev server
   with the local-API env override; the BE is probed, not booted by the harness (a sibling-relative
-  path breaks inside worktrees). Configure it under `servers` to have the run start it, or start it
-  yourself.
+  path breaks inside worktrees). Start it yourself.
 - **Hybrid auth** — the setup project refreshes a Playwright `storageState` file via the real
   signin flow (through the FE dev proxy, using an API `request.newContext()` — no browser page)
   **when credentials are present in env** (`E2E_USERNAME`/`E2E_PASSWORD`); otherwise it consumes
@@ -310,8 +234,6 @@ A worked example: a Vite MIFE mounted in a platform admin shell, backed by a sib
 2. **Gitignored state does not exist in fresh worktrees.** Accept an absolute-path env override
    for the auth-state file (e.g. `E2E_AUTH_STATE`) so a worktree run can point at the operator's
    maintained state — or set the credential env vars and let the setup project mint a fresh one.
-   Point `design.liveRender.storageState` at the same file so the review's headless browser loads
-   it too.
 
 Before the first armed run, have the harness's dependencies up and confirm both commands run green
 by hand once from a worktree.

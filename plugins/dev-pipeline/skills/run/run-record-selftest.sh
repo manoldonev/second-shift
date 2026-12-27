@@ -23,8 +23,12 @@ FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"pat
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(z4) the gate's indented, case-insensitive disarm form is accepted"
 port=$(( 20000 + RANDOM % 20000 )); ( cd "$T" && python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1 ) & hs=$!
 until curl -s -o /dev/null "http://127.0.0.1:$port/" 2>/dev/null; do sleep 0.2; done
-FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"$PX\",\"smokeCommand\":\"true\",\"readyProbe\":\"http://127.0.0.1:$port/\"}}}" fixture z5 "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
+FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"$PX\",\"smokeCommand\":\"true\",\"readyProbe\":\"http://127.0.0.1:$port/\",\"servers\":[{\"name\":\"api\",\"start\":\"true\",\"port\":3999,\"readyUrl\":\"http://127.0.0.1:{port}/\"}],\"storageState\":\"state.json\"}}}" fixture z5 "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(z5) a readyProbe that answers 200 is ready"
+grep -q -- '--allowedTools' "$FAKE_GH/args-2.txt" && ! grep -qE -- '--mcp-config|Skill\(|frame-compare' "$FAKE_GH/args-2.txt" \
+  && ok "(z5) with servers and storageState set, the review gets no browser server and no skill grant" || bad "(z5) review args: $(tr '\n' ' ' < "$FAKE_GH/args-2.txt" | cut -c1-600)"
+grep -q 'Compare each screen with its frame, for the parts that the ticket asks for\.' "$FAKE_GH/prompt-2.txt" && ! grep -q 'frame-compare' "$FAKE_GH/prompt-2.txt" \
+  && ok "(z5) the review prompt asks for a comparison of each render with its frame, without frame-compare" || bad "(z5) review prompt: $(grep -n 'design frames' "$FAKE_GH/prompt-2.txt" | cut -c1-400)"
 kill "$hs" 2>/dev/null; wait "$hs" 2>/dev/null
 fixture z6; printf 'build-stubborn\n' > "$FAKE_CLAUDE_PLAN"; s0=$(date +%s); RUN_BUILD_TIMEOUT=2 run_case "$d"; el=$(( $(date +%s) - s0 )); expect build-blocked "(z6) a TERM-ignoring session is stopped at its cap"
 [ "$el" -lt 40 ] && ok "(z6) the cap is a bound (${el}s, KILL after TERM)" || bad "(z6) waited ${el}s"

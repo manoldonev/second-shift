@@ -19,12 +19,9 @@ plugins/dev-pipeline/skills/run/run-record-selftest.sh
 plugins/dev-pipeline/skills/run/run-review-only-selftest.sh
 plugins/dev-pipeline/skills/run/run-rows-selftest.sh
 plugins/dev-pipeline/skills/run/run-selftest.sh
-plugins/dev-pipeline/skills/run/run-servers-selftest.sh
 plugins/dev-pipeline/skills/run/run-shared-text-selftest.sh
 plugins/dev-pipeline/skills/run/run-stop-selftest.sh
-plugins/dev-pipeline/skills/run/run-storage-state-selftest.sh
 plugins/dev-pipeline/skills/run/run-verdict-selftest.sh
-plugins/dev-pipeline/skills/run/servers-cleanup-selftest.sh
 plugins/dev-pipeline/tools/plain-review-selftest.sh
 plugins/dev-pipeline/tools/verdict-join-selftest.sh
 plugins/intake-toolkit/skills/plan-interview/tools/dup-scan-selftest.sh

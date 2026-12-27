@@ -84,23 +84,19 @@ BOT_REMOVED="tracker.bot was removed — second-shift writes as your own gh and 
 ERRORS=$(jq -r --slurpfile schema "$SCHEMA" --argjson shippedTiers "$SHIPPED_TIERS_JSON" --argjson tierDocFound "$TIER_DOC_FOUND" \
   --arg noAlphabet "cannot read the tier alphabet (review-toolkit's model-tiering.md not found)" '
   def err(cond; msg): if cond then msg else empty end;
-  def is($t): if $t == "integer" then type == "number" and . == floor else type == $t end;
   def at($p; $k): if ($k | type) == "number" then "\($p)[\($k)]" elif $p == "" then $k else "\($p).\($k)" end;
 
   # The selftest fails on a schema keyword that this function does not handle.
   def check($s; $p):
     . as $v | (if $p == "" then "the config" else $p end) as $name
     | ([$s.type // empty] | flatten) as $types
-    | if $types != [] and (any($types[]; . as $t | $v | is($t)) | not) then "\($name): must be \($types | join(" or "))"
+    | if $types != [] and (any($types[]; . == ($v | type)) | not) then "\($name): must be \($types | join(" or "))"
       elif ($s | has("const")) and $v != $s.const then "\($name): must be \($s.const | tojson)"
       elif ($s | has("enum")) and (any($s.enum[]; . == $v) | not) then "\($name): must be one of \($s.enum | join(", "))"
       elif type == "string" then
         err(length < ($s.minLength // 0); "\($name): needs at least \($s.minLength) character(s)"),
         # in jq ^ and $ also match at a newline, in a JSON schema only at the two ends of the text
         err(($s | has("pattern")) and (test($s.pattern | sub("^\\^"; "\\A") | sub("\\$$"; "\\z")) | not);"\($name): must match \($s.pattern)")
-      elif type == "number" then
-        err(. < ($s.minimum // $v); "\($name): must be \($s.minimum) or more"),
-        err(. > ($s.maximum // $v); "\($name): must be \($s.maximum) or less")
       elif type == "array" then
         err(length < ($s.minItems // 0); "\($name): needs at least \($s.minItems) item(s)"),
         (if $s | has("items") then to_entries[] | .key as $k | .value | check($s.items; at($p; $k)) else empty end)
@@ -129,14 +125,7 @@ ERRORS=$(jq -r --slurpfile schema "$SCHEMA" --argjson shippedTiers "$SHIPPED_TIE
 
     (.design.liveRender // empty
       | err(.command | contains("{out}") | not; "design.liveRender.command: must take the screenshot path as {out}"),
-        (("{route}","{mustShow}") as $ph | err(.smokeCommand != null and (.smokeCommand | contains($ph) | not); "design.liveRender.smokeCommand: must take " + $ph)),
-        (.servers // []
-          | (group_by(.name) | map(select(length > 1) | .[0].name)) as $dups
-          | err($dups != []; "design.liveRender.servers: duplicate name " + ($dups | join(", "))),
-            (to_entries[] | "design.liveRender.servers[\(.key)]" as $p | .value
-              | (("start","readyUrl") as $k | err(.[$k] | contains("{port}") | not; "\($p).\($k): must take {port}")),
-                err(.envTemplate != null and .envFile == null; $p + ".envTemplate: needs envFile"),
-                err((.start | contains("{envFile}")) and .envFile == null; $p + ".start: takes {envFile}, which needs envFile"))));
+        (("{route}","{mustShow}") as $ph | err(.smokeCommand != null and (.smokeCommand | contains($ph) | not); "design.liveRender.smokeCommand: must take " + $ph)));
 
   $schema[0].properties.configVersion.const as $current
   | (if type == "object" and (.configVersion | type) == "number" then .configVersion else $current end) as $found
@@ -180,7 +169,8 @@ if [[ -n "$LOCAL_ERRORS" ]]; then
 fi
 [[ -z "$ERRORS" && -z "$LOCAL_ERRORS" ]] || exit 1
 
-IGNORED=$(jq -r '[.commands | to_entries[] | .key as $id | .value | to_entries[]
-  | select(.key == ("testRunners", "testSupport") and .value != null) | "commands.\($id).\(.key)"] | join(", ")' "$CONFIG")
+IGNORED=$(jq -r '[(.commands | to_entries[] | .key as $id | .value | to_entries[]
+  | select(.key == ("testRunners", "testSupport") and .value != null) | "commands.\($id).\(.key)"),
+  (.design.liveRender // {} | to_entries[] | select(.key == ("servers", "storageState") and .value != null) | "design.liveRender.\(.key)")] | join(", ")' "$CONFIG")
 [[ -f "$LOCAL" ]] && CONFIG="$CONFIG + $(basename "$LOCAL")"
 echo "config-lint: OK ($CONFIG)${IGNORED:+; ignored, and can be deleted: $IGNORED}"
