@@ -46,3 +46,9 @@
 
 - [x] 7.1 Test AC-2: a folder stays, with the reason, when its `.git` link or a link inside its `.git` folder cannot be reached, and when it is a registered worktree with a `.git` link. A folder whose `.git` link can be reached is marked and goes, and the target stays (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
 - [x] 7.2 Read such links (plugins/second-shift/hooks/scratch-cleanup.sh)
+
+## 8. Worktrees that were moved without git
+
+- [x] 8.1 Test AC-2: a worktree with uncommitted work that was moved with a plain `mv` stays, with the reason in the dry run and the log, also when another folder has its old place. A copy whose original is in place still goes (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 8.2 Keep such a folder (plugins/second-shift/hooks/scratch-cleanup.sh)
+- [x] 8.3 The docs follow (docs/inventory.md, plugins/second-shift/README.md)

@@ -75,20 +75,36 @@ check_worktree() {
   fi
 }
 
+# The path that the .git file or .git link in folder $1 names. Fails when it names none.
+named_git_folder() {
+  local target
+  if [[ -f "$1/.git" ]]; then target="$(sed -n '1s/^gitdir: //p' "$1/.git")"
+  else target="$(readlink "$1/.git")"; fi
+  [[ -n "$target" ]] || return 1
+  [[ "$target" == /* ]] || target="$1/$target"
+  printf '%s\n' "$target"
+}
+
+# Sets WHY when checkout $1 is no registered path of its repo, but no other folder holds the worktree that its
+# git folder $2 registers. It is then a moved worktree or the last copy of one, and can hold the only work.
+check_unregistered() {
+  local place="" other
+  if [[ -f "$2/gitdir" ]]; then place="$(<"$2/gitdir")"; fi
+  if [[ -n "$place" && "$place" != /* ]]; then place="$2/$place"; fi
+  place="${place%/.git}"
+  if [[ -n "$place" ]] && other="$(named_git_folder "$place" 2>/dev/null)" && [[ "$(physical "$other")" == "$2" ]]; then return; fi
+  WHY="the git worktree $1 is not at the place that its repo names: $place"
+}
+
 # Reads the git checkouts in folder $1. Sets HAS_REPO, WORKTREES (the registered ones) and WHY (the reason
 # to keep the folder).
 inspect_repos() {
-  local folder="$1" entry dir gitdir common paths path real target
+  local folder="$1" entry dir gitdir common paths path real target registered
   HAS_REPO=0; WORKTREES=(); WHY=""
   while IFS= read -r -d '' entry; do
     dir="${entry%/*}"
     if [[ "$entry" == */.git && ( -f "$entry" || -L "$entry" ) ]]; then
-      if [[ -f "$entry" ]]; then
-        gitdir="$(sed -n '1s/^gitdir: //p' "$entry")"
-        [[ -n "$gitdir" ]] || continue
-      else gitdir="$(readlink "$entry")"; fi
-      [[ "$gitdir" == /* ]] || gitdir="$dir/$gitdir"
-      target="$gitdir"
+      target="$(named_git_folder "$dir")" || continue
       # Its repo can be moved or on a volume that is not mounted, so nobody can tell whether it holds work.
       if ! gitdir="$(physical "$target")"; then WHY="the git folder of $dir cannot be reached: $target"; return; fi
       HAS_REPO=1
@@ -100,12 +116,16 @@ inspect_repos() {
       if ! common="$(physical "$common")" || ! paths="$(linked_worktrees "$common")"; then
         WHY="git cannot read the repo of $dir"; return
       fi
+      registered=0
       while IFS= read -r path; do
         [[ -n "$path" && "$(physical "$path")" == "$dir" ]] || continue
+        registered=1
         check_worktree "$dir" "$gitdir"
         [[ -z "$WHY" ]] || return
         WORKTREES+=("$dir"$'\n'"$common")
       done <<<"$paths"
+      if [[ "$registered" -eq 0 ]]; then check_unregistered "$dir" "$gitdir"; fi
+      [[ -z "$WHY" ]] || return
     else
       # A bare repo has no .git, so a HEAD beside objects/ and refs/ is read as a repo too.
       gitdir="$dir"

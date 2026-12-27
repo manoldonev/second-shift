@@ -32,7 +32,7 @@ use_root() {
   printf '#!/bin/sh\nwhile [ ! -e "%s" ]; do sleep 0.1; done\nexec "%s" "$@"\n' "$T/open" "$(command -v git)" > "$T/slow-git/git"
   chmod +x "$T/slow-git/git"
   GOES="$(printf '%s\n' "$TWO/clone" "$ONE/clean-wt" "$ONE/deep-keep" "$ONE/linked" "$ONE/notes dir" "$ONE/outer-wt" "$ONE/wt-copy" | LC_ALL=C sort)"
-  STAYS="$(printf '%s\n' "$TWO/bare" "$TWO/far-clone" "$TWO/used-clone" "$ONE/dirty" "$ONE/kept" "$ONE/linked-wt" "$ONE/locked-wt" "$ONE/lost-link" "$ONE/lost-parts" "$ONE/lost-wt" | LC_ALL=C sort)"
+  STAYS="$(printf '%s\n' "$TWO/bare" "$TWO/far-clone" "$TWO/used-clone" "$ONE/dirty" "$ONE/kept" "$ONE/linked-wt" "$ONE/locked-wt" "$ONE/lost-link" "$ONE/lost-parts" "$ONE/lost-wt" "$ONE/moved-wt" "$ONE/taken-wt" | LC_ALL=C sort)"
 }
 
 # The end of the stale time. Every folder made before it is stale 7 days later, which is the script's "now".
@@ -70,6 +70,9 @@ build_area() {
   git -C "$T/main" worktree add -q "$ONE/linked-wt"
   rm "$ONE/linked-wt/.git"; ln -s "$T/main/.git/worktrees/linked-wt" "$ONE/linked-wt/.git"
   mv "$T/repo" "$T/repo-moved"
+  git clone -q "$T/main" "$T/second"
+  git -C "$T/second" worktree add -q "$ONE/wt"; echo work > "$ONE/wt/new"; mv "$ONE/wt" "$ONE/moved-wt"
+  git -C "$T/second" worktree add -q "$T/taken"; echo work > "$T/taken/new"; mv "$T/taken" "$ONE/taken-wt"; mkdir "$T/taken"
   mkdir "$T/old"; echo x > "$T/old/f"; touch -t 202001010000 "$T/old/f"
   stale_until_here
   echo y > "$ONE/busy/file"
@@ -115,7 +118,7 @@ DRY="$(bash "$SCRIPT" --dry-run)"; RC=$?
 is "the dry run lists each stale folder of both layouts" "$GOES" "$(listed "$DRY")"
 is "the dry run lists each stale folder that stays" "$STAYS" "$(kept "$DRY")"
 is "the dry run exits 0" 0 "$RC"
-has "the count is the last line" "7 scratch folder(s) without a change for 7 days would go, 10 stay" "$(tail -n 1 <<<"$DRY")"
+has "the count is the last line" "7 scratch folder(s) without a change for 7 days would go, 12 stay" "$(tail -n 1 <<<"$DRY")"
 has "a clone is marked" "$TWO/clone  (holds a git repo)" "$DRY"
 has "a folder whose .git is a link is marked" "$ONE/linked  (holds a git repo)" "$DRY"
 hasnt "a plain folder is not marked" "$ONE/notes dir  (" "$DRY"
@@ -125,6 +128,8 @@ has "a worktree whose main repo was moved gives its reason" "$ONE/lost-wt: the g
 has "a .git link that cannot be reached gives its reason" "$ONE/lost-link: the git folder of $ONE/lost-link cannot be reached: $T/repo/.git" "$DRY"
 has "a .git folder with a link that cannot be reached gives its reason" "$ONE/lost-parts: the git folder of $ONE/lost-parts cannot be reached: $T/repo/.git/objects" "$DRY"
 has "a clone whose worktree outside cannot be reached gives its reason" "$TWO/far-clone: its repo has a git worktree that cannot be reached: $T/far" "$DRY"
+has "a moved worktree gives its reason" "$ONE/moved-wt: the git worktree $ONE/moved-wt is not at the place that its repo names: $ONE/wt" "$DRY"
+has "also when another folder has its old place" "$ONE/taken-wt: the git worktree $ONE/taken-wt is not at the place that its repo names: $T/taken" "$DRY"
 is "GIT_DIR of the caller changes nothing" "$DRY" "$(GIT_DIR="$T/main/.git" bash "$SCRIPT" --dry-run)"
 has "another window gives another list" "0 scratch folder(s) without a change for 9 days" "$(bash "$SCRIPT" --dry-run --days 9)"
 is "the dry run deletes nothing and writes no log" "$BEFORE no-log" "$(snapshot) $(test -e "$LOG" || echo no-log)"
@@ -185,6 +190,7 @@ is "the log names each removed folder" "$GOES" "$(sed -n 's/^[^ ]* removed //p' 
 has "the log gives the reason of a folder that stays" "kept $ONE/dirty: the git worktree $ONE/dirty/a/b/wt has uncommitted changes" "$(cat "$LOG")"
 has "also of a worktree whose main repo was moved" "kept $ONE/lost-wt: the git folder of $ONE/lost-wt cannot be reached" "$(cat "$LOG")"
 has "also of a .git link that cannot be reached" "kept $ONE/lost-link: the git folder of $ONE/lost-link cannot be reached" "$(cat "$LOG")"
+has "also of a moved worktree" "kept $ONE/moved-wt: the git worktree $ONE/moved-wt is not at the place that its repo names" "$(cat "$LOG")"
 WTS="$(git -C "$T/main" worktree list)"
 hasnt "a removed worktree is not registered any more" "$ONE/clean-wt" "$WTS"
 hasnt "nor is one inside another one" "$ONE/outer-wt" "$WTS"
