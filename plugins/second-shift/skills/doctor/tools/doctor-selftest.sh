@@ -373,7 +373,7 @@ USER_FIXTURE="$TMP/options.json" RUN_WORKTREE_ROOT="$TMP/wts" VOLUMES="$TMP/volu
   disk disk-high "WARN  scratch folders: 10.0 GB. Fix: "
 says "the command carries the window of the option" "scratch-cleanup.sh --days 5 (it shows the list and asks)"
 SCRATCH_FIX="$(sed -n 's/.*WARN  scratch folders: .* Fix: \(.*\) (it shows the list and asks).*/\1/p' <<<"$LAST_OUT")"
-PLAIN_OUT="$(env -i HOME="$HOME" PATH="$PATH" TMPDIR="$TMPDIR" bash -c "$SCRATCH_FIX --dry-run" 2>&1)"
+PLAIN_OUT="$(env -i HOME="$HOME" PATH="$PATH" TMPDIR="$TMPDIR" bash -c "$SCRATCH_FIX --dry-run" 2>&1 || true)"
 check "the command finds the same folders in a terminal without the session's variables" \
   "$(grep -qF '22 scratch folder(s) without a change for 5 days would go' <<<"$PLAIN_OUT"; echo $?)"
 says "the option is read" "listed after 5 days"

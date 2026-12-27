@@ -61,4 +61,4 @@ Until 9.1 to 9.4 are committed together, neither suite, nor the script, nor the 
 - [x] 9.2 Complete the guard: the stand-in for `date`, links, and the check of refused paths (plugins/second-shift/hooks/selftest-guard.sh)
 - [x] 9.3 Run both suites on it, with nothing before it in `PATH` and `TMPDIR` inside the fixture (plugins/second-shift/hooks/scratch-cleanup-selftest.sh, plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
 - [x] 9.4 Take the test clock out of the script (plugins/second-shift/hooks/scratch-cleanup.sh)
-- [ ] 9.5 Run both suites, then prove on a copy that the guard holds with a broken script
+- [x] 9.5 Run both suites, then prove on a copy that the guard holds with a broken script
