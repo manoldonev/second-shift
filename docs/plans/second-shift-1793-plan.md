@@ -1,0 +1,11 @@
+# Task plan — a build runs the repo command that its work needs
+
+## 1. Build prompt
+
+- [ ] 1.1 Cases (cs8) and (cs9): the rule with the worktree path stands in an unattended prompt, and not in a hand-off (`plugins/dev-pipeline/skills/run/run-audit-selftest.sh`)
+- [ ] 1.2 The rule before the first call, and the line on a denied command (`plugins/dev-pipeline/skills/run/run.sh`)
+
+## 2. Denial of a command that is not granted
+
+- [ ] 2.1 Case (h4d) and a new case for a `gh` command (`plugins/dev-pipeline/tools/lane-permission-hook-selftest.sh`)
+- [ ] 2.2 The denial names the script form, and a `git` or `gh` command gets the skip text (`plugins/dev-pipeline/tools/lane-permission-hook.sh`)
