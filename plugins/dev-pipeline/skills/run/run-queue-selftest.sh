@@ -115,7 +115,7 @@ run_case "$d"; expect claimed-elsewhere "(r1) a comment merely quoting the marke
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lanes":[{"name":"setup","commands":["false"]}],"lint":"true"}}}' fixture r2 ""
 printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"; expect checks-red-spent "(r2) lanes[] setup steps run and gate"
 [ "$(sed -n '1p' "$(SD)/checks-1.1.log")" = "RED (setup, aborting the rest): false" ] && ok "(r2) setup lane ran FIRST" || bad "(r2) order wrong: $(head -2 "$(SD)/checks-1.1.log" | tr '\n' '|')"
-fixture r3; OUT="$( cd "$d/main" && bash "$RUN" -h 2>&1 )"; RC=$?; [ "$RC" -eq 0 ] && grep -q '^usage: run.sh' <<<"$OUT" && ! grep -q '^terminal: ' <<<"$OUT" && ok "(r3) [A12] -h prints usage, exits 0, no terminal line" || bad "(r3) -h exit $RC"
+fixture r3; OUT="$( cd "$d/main" && bash "$RUN" -h 2>&1 )"; RC=$?; [ "$RC" -eq 0 ] && grep -q '^usage: run.sh' <<<"$OUT" && ! grep -q '^terminal: ' <<<"$OUT" && [ "$(grep -c '' <<<"$OUT")" -le 45 ] && ok "(r3) [A12] -h prints usage in at most 45 lines, exits 0, no terminal line" || bad "(r3) -h exit $RC, $(grep -c '' <<<"$OUT") lines"
 grep -q '^  129, 130, 143 ' <<<"$OUT" && ok "(y4) -h prints the whole exit table" || bad "(y4) -h truncated"
 # shellcheck disable=SC2016  # the check line is meant to expand in the lane, not here
 fixture r5 '- test -z "${SECOND_SHIFT_CONFIG:-}"'; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(r5) lane commands run with the config seam scrubbed"
