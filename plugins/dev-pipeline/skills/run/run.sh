@@ -1298,22 +1298,96 @@ join_verdicts() { # join_verdicts <lane draft> <plain draft or ''> <why plain is
 }
 
 # -- the worktree --
-worktree_inflight() { # -> 0 collected · 8 in flight · 1 unreadable
-  # INFLIGHT_UNPUSHED holds the unpushed commits when they, on a clean tree, are all that is in flight
-  local dirty unpushed n; INFLIGHT_REASON=""; INFLIGHT_UNPUSHED=""
+tree_unsaved() { # tree_unsaved <worktree> -> 0 clean · 8 unsaved files · 1 unreadable; INFLIGHT_REASON says which
+  local dirty n; INFLIGHT_REASON=""
   # untracked files count, whatever status.showUntrackedFiles says: a file the build forgot to add can make the checks green by chance
-  dirty="$(git -C "$WT" -c core.quotePath=false status --porcelain --untracked-files=all 2>&1)" || { INFLIGHT_REASON="its status could not be read ($dirty)"; return 1; }
+  dirty="$(git -C "$1" -c core.quotePath=false status --porcelain --untracked-files=all 2>&1)" || { INFLIGHT_REASON="its status could not be read ($dirty)"; return 1; }
   if [ -n "$dirty" ]; then
     n="$(grep -c '' <<<"$dirty")"
     INFLIGHT_REASON="its tree is not clean: $(head -n 20 <<<"$dirty" | cut -c4- | paste -sd ',' - | sed 's/,/, /g')"
     [ "$n" -le 20 ] || INFLIGHT_REASON="$INFLIGHT_REASON and $((n - 20)) more"
     return 8
   fi
+}
+worktree_inflight() { # -> 0 collected · 8 in flight · 1 unreadable
+  # INFLIGHT_UNPUSHED holds the unpushed commits when they, on a clean tree, are all that is in flight
+  local unpushed; INFLIGHT_UNPUSHED=""
+  tree_unsaved "$WT" || return
   # best effort, wrong only in the SAFE direction: a failed fetch can make pushed work look unpushed, never the reverse
   git -C "$WT" fetch --quiet origin "$BRANCH" >/dev/null 2>&1
   unpushed="$(git -C "$WT" log --oneline "refs/remotes/origin/$BRANCH..HEAD" 2>&1)" || { INFLIGHT_REASON="origin/$BRANCH is unresolvable, so nothing proves its work is pushed"; return 1; }
   if [ -n "$unpushed" ]; then INFLIGHT_REASON="it carries commits that are not on origin/$BRANCH"; INFLIGHT_UNPUSHED="$unpushed"; return 8; fi
   return 0
+}
+holds_dir() { # holds_dir <worktree> <dir>: <dir> is the worktree or inside it. By inode: git and the shell can spell one path in two ways
+  local at; at="$(cd "$2" 2>/dev/null && pwd -P)" || return 0
+  while [ -n "$at" ]; do [ ! "$at" -ef "$1" ] || return 0; at="${at%/*}"; done
+  return 1
+}
+live_run() { # live_run <ticket>: 0 with the id of a run of it whose process is alive
+  local r pid
+  for r in "$LOG_DIR/run-$1"/*/; do
+    r="${r%/}"; pid="${r##*-}"; [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    # ps also sees a process of another user, which kill -0 may not signal
+    ! { kill -0 "$pid" || ps -p "$pid"; } >/dev/null 2>&1 || { printf '%s' "${r##*/}"; return 0; }
+  done
+  return 1
+}
+handed_off() { # handed_off <ticket>: the last build prompt that a run of it wrote started no build session. A review-only run writes none, and ends no hand-off
+  local p last=""
+  for p in "$LOG_DIR/run-$1"/*/build-*.prompt; do [ ! -e "$p" ] || last="$p"; done
+  [ -n "$last" ] && [ ! -e "${last%.prompt}.json" ]
+}
+SWEEP_BLIND=0   # 1 once a PR read of the sweep failed
+sweep_one() { # sweep_one <worktree> <its branch, or ''>: 0 when it was removed; else 1, and the log says why it stays
+  local wt="$1" name="${1##*/}" head prs pr err run why=""
+  # the script's own directory counts too: a launch can run it from a worktree of this repo, and later rounds read it
+  if holds_dir "$wt" . || holds_dir "$wt" "$SKILL_DIR"; then why="this launch runs from it"
+  elif run="$(live_run "$name")"; then why="the run $run is alive"
+  elif ! tree_unsaved "$wt"; then why="$INFLIGHT_REASON"
+  elif [ -z "$2" ]; then why="its HEAD is detached, so its PR is unknown"
+  elif ! head="$(git -C "$wt" rev-parse --verify HEAD 2>/dev/null)"; then why="its HEAD could not be read"
+  elif [ "$SWEEP_BLIND" -eq 1 ]; then why="the state of its PR was not read, because an earlier read failed"
+  elif ! prs="$("$GH" pr list --head "$2" --state all --json number,state,headRefOid,commits,isCrossRepository 2>"$STATE/sweep.err")"; then
+    SWEEP_BLIND=1; why="the state of its PR could not be read ($(first_err_line "$(cat "$STATE/sweep.err" 2>/dev/null)"))"
+  else
+    pr="$(jq -r --arg h "$head" '[.[] | select(.isCrossRepository == false)] as $own
+      | [$own[] | select(.headRefOid == $h or any(.commits[]; .oid == $h))] as $mine
+      | first($own[] | select(.state == "OPEN")) // first($mine[] | select(.state == "MERGED")) // first($mine[] | select(.state == "CLOSED"))
+        // {state: (if $own == [] then "NONE" else "UNPUSHED" end), number: 0} | "\(.state) \(.number)"' <<<"$prs" 2>/dev/null)"
+    case "$pr" in
+      "OPEN "*) why="its PR #${pr#* } is open" ;;
+      "NONE "*) why="no PR has its branch $2" ;;
+      "UNPUSHED "*) why="no merged or closed PR of $2 holds its last commit" ;;
+      "CLOSED "*) ! handed_off "$name" || why="its build was handed to a session, and its PR #${pr#* } is closed, not merged" ;;
+      "MERGED "*) : ;;
+      *) SWEEP_BLIND=1; why="the state of its PR could not be read (gh gave no list of PRs)" ;;
+    esac
+    # again, because a run can have started during the read
+    if [ -z "$why" ] && run="$(live_run "$name")"; then why="the run $run is alive"; fi
+    if [ -z "$why" ]; then
+      if err="$(git -C "$MAIN_ROOT" worktree remove "$wt" 2>&1 >/dev/null)"; then
+        say "sweep: $wt removed: its PR #${pr#* } is $(tr '[:upper:]' '[:lower:]' <<<"${pr% *}")"; return 0
+      fi
+      why="git could not remove it ($(first_err_line "$err"))"
+    fi
+  fi
+  say "sweep: $wt stays: $why"; return 1
+}
+sweep_worktrees() { # removes the worktrees that finished PRs of other tickets left in $WT_ROOT; no failure here ends the run
+  local list wt branch key left=() disk
+  list="$(git -C "$MAIN_ROOT" worktree list --porcelain 2>&1)" || { say "sweep: the worktrees could not be listed ($(first_err_line "$list")); none was removed"; return 0; }
+  while IFS=$'\t' read -r wt branch; do
+    [ -d "$wt" ] && [ "${wt%/*}" -ef "$WT_ROOT" ] && [ -d "$LOG_DIR/run-${wt##*/}" ] || continue
+    key="$(tr '[:upper:]' '[:lower:]' <<<"${wt##*/}")"
+    if [ "$key" = "$(tr '[:upper:]' '[:lower:]' <<<"$ISSUE")" ]; then left+=("$wt"); continue; fi
+    case "$branch" in ''|*"$key") : ;; *) continue ;; esac
+    sweep_one "$wt" "$branch" </dev/null || left+=("$wt")
+  done <<<"$(awk '/^worktree / { n++; w = substr($0, 10); b = "" } /^branch / { b = substr($0, 8); sub(/^refs\/heads\//, "", b) }
+    /^$/ { if (n > 1) print w "\t" b; w = "" } END { if (w != "" && n > 1) print w "\t" b }' <<<"$list")"   # the first one is the main checkout
+  if [ "${#left[@]}" -eq 0 ]; then say "sweep: no pipeline worktree is left in $WT_ROOT"; return 0; fi
+  disk="$(du -sk "${left[@]}" 2>/dev/null | LC_ALL=C awk '{ s += $1 } END { if (NR == 0) exit; if (s < 1048576) printf "%d MB", (s + 1023) / 1024; else printf "%.1f GB", s / 1048576 }')"
+  say "sweep: ${#left[@]} pipeline worktree$([ "${#left[@]}" -eq 1 ] || echo s) left in $WT_ROOT, together ${disk:-of a size that du could not read}"
 }
 worktree_ready() { # before a spawn: a detached tree is put back on the branch, a clean tree is fast-forwarded to origin; dirt is the build's own resume state and is left alone
   local ref dirty
@@ -1988,6 +2062,7 @@ if [ "$HANDOFF" -eq 0 ]; then
 fi
 
 # ============================ 5. baseline ============================
+sweep_worktrees
 if [ -d "$WT" ]; then
   wt_ref="$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null)" || terminal env-worktree "$WT exists but is not a git worktree"
   case "$wt_ref" in "$BRANCH"|HEAD) : ;; *) terminal env-worktree-mismatch "$WT is on branch '$wt_ref', not $BRANCH — remove it (git worktree remove) and re-launch" ;; esac
@@ -2359,7 +2434,8 @@ done
 # ============================ 7. close-out ============================
 worktree_inflight; ifrc=$?
 case "$ifrc" in
-  0) git -C "$MAIN_ROOT" worktree remove "$WT" >/dev/null 2>&1 && say "worktree $WT removed; the branch and PR #$PR stay" || say "worktree $WT left in place (a lock, or a removal that failed); remove it by hand" ;;
+  0) if err="$(git -C "$MAIN_ROOT" worktree remove "$WT" 2>&1 >/dev/null)"; then say "worktree $WT removed; the branch and PR #$PR stay"
+     else say "worktree $WT left in place ($(first_err_line "$err")); remove it by hand"; fi ;;
   8) claimed="the ticket is still claimed and "; [ "$REVIEW_ONLY" -eq 0 ] || claimed=""
      terminal closeout-inflight "approved, but $WT still holds work nothing else has a copy of ($INFLIGHT_REASON) — ${claimed}PR #$PR is still open" ;;
   *) terminal closeout-inflight-unreadable "approved, but whether $WT still holds work could not be evaluated ($INFLIGHT_REASON)" ;;

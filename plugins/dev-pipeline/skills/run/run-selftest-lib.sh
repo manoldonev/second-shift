@@ -54,7 +54,16 @@ case "$sub" in
   "issue edit")  add=""; rm=""; while [ $# -gt 0 ]; do case "$1" in --add-label) add="$2"; shift 2;; --remove-label) rm="$2"; shift 2;; *) shift;; esac; done
                  [ -n "$add" ] && echo "$add" >> "$S/labels"; [ -n "$rm" ] && { grep -vx "$rm" "$S/labels" > "$S/l.tmp"; mv "$S/l.tmp" "$S/labels"; } ;;
   "issue comment") echo "$*" >> "$S/issue-comments" ;;
-  "pr list")     [ -f "$S/pr-list-fail-once" ] && { rm "$S/pr-list-fail-once"; exit 1; }   # exit 1: gh_help_exit-codes, as below
+  # the sweep's read of every PR on a branch: $S/branch-prs-<last part of the branch>.json, [] for a branch with none, with only the
+  # fields --json names. The shape is recorded from `gh pr list --state all --json number,state,headRefOid,commits,isCrossRepository`.
+  # $S/branch-prs-fail is the stderr of a failed read, exit 1; $S/on-read-<last part> is a script that runs during the read
+  "pr list")     case "$*" in *"--state all"*)
+                   fields=""; b=""; while [ $# -gt 0 ]; do case "$1" in --json) fields="$2" ;; --head) b="${2##*/}" ;; esac; shift; done
+                   echo "$b" >> "$S/branch-reads"; [ -f "$S/branch-prs-fail" ] && { cat "$S/branch-prs-fail" >&2; exit 1; }
+                   [ ! -f "$S/on-read-$b" ] || bash "$S/on-read-$b"
+                   [ -f "$S/branch-prs-$b.json" ] || { echo '[]'; exit 0; }
+                   jq --arg f "$fields" 'map(with_entries(select(.key | IN($f | split(",")[]))))' "$S/branch-prs-$b.json"; exit 0 ;; esac
+                 [ -f "$S/pr-list-fail-once" ] && { rm "$S/pr-list-fail-once"; exit 1; }   # exit 1: gh_help_exit-codes, as below
                  cat "$S/prs" 2>/dev/null ;;
   # each posted commit status, the latest post per context, as real gh lists one: {"name":"<context>","state":"FAILURE"},
   # exit 0 (recorded from `gh pr checks --json name,state,workflow,event` on a head carrying a failure status). An empty
