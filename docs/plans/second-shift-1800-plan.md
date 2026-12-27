@@ -41,3 +41,8 @@
 - [x] 6.5 Test AC-3: the doctor names the window and not the flag (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
 - [x] 6.6 Remove the option from the doctor, and say in its skill how a deletion is delegated (plugins/second-shift/skills/doctor/tools/doctor.sh, plugins/second-shift/skills/doctor/SKILL.md)
 - [x] 6.7 The docs follow (docs/inventory.md, docs/privacy.md, plugins/second-shift/README.md)
+
+## 7. Checkouts that point to their git folder by a link
+
+- [x] 7.1 Test AC-2: a folder stays, with the reason, when its `.git` link or a link inside its `.git` folder cannot be reached, and when it is a registered worktree with a `.git` link. A folder whose `.git` link can be reached is marked and goes, and the target stays (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 7.2 Read such links (plugins/second-shift/hooks/scratch-cleanup.sh)

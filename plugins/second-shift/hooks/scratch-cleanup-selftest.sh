@@ -31,8 +31,8 @@ use_root() {
   # This git waits for a file, so a scan or a deletion cannot end before the hook does.
   printf '#!/bin/sh\nwhile [ ! -e "%s" ]; do sleep 0.1; done\nexec "%s" "$@"\n' "$T/open" "$(command -v git)" > "$T/slow-git/git"
   chmod +x "$T/slow-git/git"
-  GOES="$(printf '%s\n' "$TWO/clone" "$ONE/clean-wt" "$ONE/deep-keep" "$ONE/notes dir" "$ONE/outer-wt" "$ONE/wt-copy" | LC_ALL=C sort)"
-  STAYS="$(printf '%s\n' "$TWO/bare" "$TWO/far-clone" "$TWO/used-clone" "$ONE/dirty" "$ONE/kept" "$ONE/locked-wt" "$ONE/lost-wt" | LC_ALL=C sort)"
+  GOES="$(printf '%s\n' "$TWO/clone" "$ONE/clean-wt" "$ONE/deep-keep" "$ONE/linked" "$ONE/notes dir" "$ONE/outer-wt" "$ONE/wt-copy" | LC_ALL=C sort)"
+  STAYS="$(printf '%s\n' "$TWO/bare" "$TWO/far-clone" "$TWO/used-clone" "$ONE/dirty" "$ONE/kept" "$ONE/linked-wt" "$ONE/locked-wt" "$ONE/lost-link" "$ONE/lost-parts" "$ONE/lost-wt" | LC_ALL=C sort)"
 }
 
 # The end of the stale time. Every folder made before it is stale 7 days later, which is the script's "now".
@@ -62,6 +62,13 @@ build_area() {
   git -C "$T/main" worktree add -q "$ONE/dirty/a/b/wt"; echo work > "$ONE/dirty/a/b/wt/new"
   cp -R "$ONE/dirty/a/b/wt" "$ONE/wt-copy"
   git clone -q "$T/main" "$T/repo"; git -C "$T/repo" worktree add -q "$ONE/lost-wt"; echo work > "$ONE/lost-wt/new"
+  mkdir "$ONE/lost-link" "$ONE/linked" "$ONE/lost-parts"
+  ln -s "$T/repo/.git" "$ONE/lost-link/.git"; ln -s "$T/main/.git" "$ONE/linked/.git"
+  # The layout of git's contrib script git-new-workdir.
+  mkdir "$ONE/lost-parts/.git"; cp "$T/repo/.git/HEAD" "$ONE/lost-parts/.git/"
+  ln -s "$T/repo/.git/objects" "$T/repo/.git/refs" "$T/repo/.git/config" "$ONE/lost-parts/.git/"
+  git -C "$T/main" worktree add -q "$ONE/linked-wt"
+  rm "$ONE/linked-wt/.git"; ln -s "$T/main/.git/worktrees/linked-wt" "$ONE/linked-wt/.git"
   mv "$T/repo" "$T/repo-moved"
   mkdir "$T/old"; echo x > "$T/old/f"; touch -t 202001010000 "$T/old/f"
   stale_until_here
@@ -108,19 +115,22 @@ DRY="$(bash "$SCRIPT" --dry-run)"; RC=$?
 is "the dry run lists each stale folder of both layouts" "$GOES" "$(listed "$DRY")"
 is "the dry run lists each stale folder that stays" "$STAYS" "$(kept "$DRY")"
 is "the dry run exits 0" 0 "$RC"
-has "the count is the last line" "6 scratch folder(s) without a change for 7 days would go, 7 stay" "$(tail -n 1 <<<"$DRY")"
+has "the count is the last line" "7 scratch folder(s) without a change for 7 days would go, 10 stay" "$(tail -n 1 <<<"$DRY")"
 has "a clone is marked" "$TWO/clone  (holds a git repo)" "$DRY"
+has "a folder whose .git is a link is marked" "$ONE/linked  (holds a git repo)" "$DRY"
 hasnt "a plain folder is not marked" "$ONE/notes dir  (" "$DRY"
 has "a worktree with work gives its reason" "$ONE/dirty: the git worktree $ONE/dirty/a/b/wt has uncommitted changes" "$DRY"
 has "a clone with a worktree outside gives its reason" "$TWO/used-clone: its repo has a git worktree in another place: $T/outside" "$DRY"
 has "a worktree whose main repo was moved gives its reason" "$ONE/lost-wt: the git folder of $ONE/lost-wt cannot be reached: $T/repo/.git/worktrees/lost-wt" "$DRY"
+has "a .git link that cannot be reached gives its reason" "$ONE/lost-link: the git folder of $ONE/lost-link cannot be reached: $T/repo/.git" "$DRY"
+has "a .git folder with a link that cannot be reached gives its reason" "$ONE/lost-parts: the git folder of $ONE/lost-parts cannot be reached: $T/repo/.git/objects" "$DRY"
 has "a clone whose worktree outside cannot be reached gives its reason" "$TWO/far-clone: its repo has a git worktree that cannot be reached: $T/far" "$DRY"
 is "GIT_DIR of the caller changes nothing" "$DRY" "$(GIT_DIR="$T/main/.git" bash "$SCRIPT" --dry-run)"
 has "another window gives another list" "0 scratch folder(s) without a change for 9 days" "$(bash "$SCRIPT" --dry-run --days 9)"
 is "the dry run deletes nothing and writes no log" "$BEFORE no-log" "$(snapshot) $(test -e "$LOG" || echo no-log)"
 
 # --- refusals ---------------------------------------------------------------------------------
-for args in "--days 0" "--days x" "--days" "--nope" "--approved" "--approved 0" "--approved x" "--approved 6 --dry-run"; do
+for args in "--days 0" "--days x" "--days" "--nope" "--approved" "--approved 0" "--approved x" "--approved 7 --dry-run"; do
   # shellcheck disable=SC2086  # each word is an argument
   bash "$SCRIPT" $args >/dev/null 2>&1; is "'$args' exits 2" 2 "$?"
 done
@@ -134,7 +144,7 @@ OUT="$(PATH="$T/slow-git:$PATH" hook)"
 is "the first session says nothing" "" "$OUT"
 if [[ -e "$PREVIEW" && ! -s "$PREVIEW" ]]; then ok "the hook returns before the scan ends"; else bad "the hook returns before the scan ends"; fi
 : > "$T/open"; wait_for scanned
-is "the scan stores the count of the dry run" 6 "$(cut -d' ' -f1 "$PREVIEW")"
+is "the scan stores the count of the dry run" 7 "$(cut -d' ' -f1 "$PREVIEW")"
 is "a second session on that day says nothing" "" "$(hook)"
 
 age_preview
@@ -144,7 +154,7 @@ is "a window that is no whole number says nothing" "" "$(CLAUDE_PLUGIN_OPTION_SC
 is "these three start no scan" "$PREVIEW" "$(find "$PREVIEW" -mmin +1440)"
 
 MSG="$(hook | jq -r .systemMessage)"; wait_for scanned
-has "a day later the message gives the count" "6 scratch folder(s)" "$MSG"
+has "a day later the message gives the count" "7 scratch folder(s)" "$MSG"
 hasnt "the message does not name the flag of a delegated deletion" --approved "$MSG"
 COMMAND="${MSG##*terminal: }"
 # A terminal does not have the variables that Claude Code's settings give to a session.
@@ -174,6 +184,7 @@ is "a yes removes the listed folders and nothing else" "$EXPECT" "$(snapshot | g
 is "the log names each removed folder" "$GOES" "$(sed -n 's/^[^ ]* removed //p' "$LOG" | LC_ALL=C sort)"
 has "the log gives the reason of a folder that stays" "kept $ONE/dirty: the git worktree $ONE/dirty/a/b/wt has uncommitted changes" "$(cat "$LOG")"
 has "also of a worktree whose main repo was moved" "kept $ONE/lost-wt: the git folder of $ONE/lost-wt cannot be reached" "$(cat "$LOG")"
+has "also of a .git link that cannot be reached" "kept $ONE/lost-link: the git folder of $ONE/lost-link cannot be reached" "$(cat "$LOG")"
 WTS="$(git -C "$T/main" worktree list)"
 hasnt "a removed worktree is not registered any more" "$ONE/clean-wt" "$WTS"
 hasnt "nor is one inside another one" "$ONE/outer-wt" "$WTS"
@@ -185,10 +196,10 @@ is "the deletion removes the stored count" gone "$(test -e "$PREVIEW" || echo go
 # --- a deletion that the operator delegates, with no terminal -----------------------------------------
 part_delegated() {
 use_root delegated; build_area; BEFORE="$(snapshot)"
-bash "$SCRIPT" --approved 5 </dev/null >/dev/null 2>&1; RC=$?
+bash "$SCRIPT" --approved 6 </dev/null >/dev/null 2>&1; RC=$?
 is "another number exits 2, deletes nothing and writes no log" "2 $BEFORE no-log" "$RC $(snapshot) $(test -e "$LOG" || echo no-log)"
 bash "$SCRIPT" --days 9 --approved 1 </dev/null >/dev/null 2>&1; is "an empty list exits 2" 2 "$?"
-OUT="$(bash "$SCRIPT" --approved 6 </dev/null)"; RC=$?
+OUT="$(bash "$SCRIPT" --approved 7 </dev/null)"; RC=$?
 is "the number of the list exits 0" 0 "$RC"
 is "it prints the list" "$GOES" "$(listed "$OUT")"
 is "it logs each removed folder" "$GOES" "$(sed -n 's/^[^ ]* removed //p' "$LOG" | LC_ALL=C sort)"
@@ -204,8 +215,11 @@ part_edges() {
 use_root edges
 mkdir -p "$ONE/late" "$ONE/stuck/sub" "$TWO/src"; echo x > "$ONE/late/f"; echo x > "$ONE/stuck/sub/f"; chmod 555 "$ONE/stuck/sub"
 git init -q "$TWO"
+LINKED="$AREA/s/linked/scratchpad"; mkdir -p "$LINKED/src"; ln -s "$T/absent" "$LINKED/.git"
 stale_until_here
-has "a folder of a scratchpad that is a checkout stays" "$TWO/src: its scratchpad is itself a git checkout" "$(bash "$SCRIPT" --dry-run)"
+DRY="$(bash "$SCRIPT" --dry-run)"
+has "a folder of a scratchpad that is a checkout stays" "$TWO/src: its scratchpad is itself a git checkout" "$DRY"
+has "also when its .git is a link that cannot be reached" "$LINKED/src: its scratchpad is itself a git checkout" "$DRY"
 BEFORE_ANSWER=use_late in_terminal y
 there "a folder used after the question stays" "$ONE/late/f"
 if [[ "$(id -u)" -ne 0 ]]; then

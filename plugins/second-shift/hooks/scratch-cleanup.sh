@@ -69,7 +69,8 @@ check_worktree() {
     || ! links="$(quiet_git -C "$1" ls-files --stage 2>/dev/null)"; then
     WHY="git cannot read the status of the git worktree $1"
   elif [[ -n "$status" ]]; then WHY="the git worktree $1 has uncommitted changes"
-  # git refuses to remove such a worktree, also when it is clean.
+  # git refuses to remove a worktree of the next two kinds, also when it is clean.
+  elif [[ -L "$1/.git" ]]; then WHY="the .git of the git worktree $1 is a link"
   elif [[ -d "$2/modules" ]] || grep -q '^160000 ' <<<"$links"; then WHY="the git worktree $1 has submodules"
   fi
 }
@@ -81,10 +82,11 @@ inspect_repos() {
   HAS_REPO=0; WORKTREES=(); WHY=""
   while IFS= read -r -d '' entry; do
     dir="${entry%/*}"
-    [[ ! -L "$entry" ]] || continue
-    if [[ "$entry" == */.git && -f "$entry" ]]; then
-      gitdir="$(sed -n '1s/^gitdir: //p' "$entry")"
-      [[ -n "$gitdir" ]] || continue
+    if [[ "$entry" == */.git && ( -f "$entry" || -L "$entry" ) ]]; then
+      if [[ -f "$entry" ]]; then
+        gitdir="$(sed -n '1s/^gitdir: //p' "$entry")"
+        [[ -n "$gitdir" ]] || continue
+      else gitdir="$(readlink "$entry")"; fi
       [[ "$gitdir" == /* ]] || gitdir="$dir/$gitdir"
       target="$gitdir"
       # Its repo can be moved or on a volume that is not mounted, so nobody can tell whether it holds work.
@@ -108,6 +110,10 @@ inspect_repos() {
       # A bare repo has no .git, so a HEAD beside objects/ and refs/ is read as a repo too.
       gitdir="$dir"
       if [[ "$entry" == */.git ]]; then gitdir="$entry"; fi
+      # git's contrib script git-new-workdir makes a .git folder with links into the main repo.
+      for path in "$gitdir/objects" "$gitdir/refs"; do
+        if [[ -L "$path" && ! -d "$path" ]]; then WHY="the git folder of $dir cannot be reached: $(readlink "$path")"; return; fi
+      done
       [[ -f "$gitdir/HEAD" && -d "$gitdir/objects" && -d "$gitdir/refs" ]] || continue
       HAS_REPO=1
       [[ -n "$(ls -A "$gitdir/worktrees" 2>/dev/null)" ]] || continue
@@ -136,7 +142,7 @@ judge() {
   if [[ "$rc" -ne 0 ]]; then WHY="a part of it cannot be read"; return; fi
   if [[ -e "$1/.keep" || -L "$1/.keep" ]]; then WHY="it has a .keep"; return; fi
   # The folder is then a part of a checkout that can be a registered worktree or still in use.
-  if [[ -e "${1%/*}/.git" ]]; then WHY="its scratchpad is itself a git checkout"; return; fi
+  if [[ -e "${1%/*}/.git" || -L "${1%/*}/.git" ]]; then WHY="its scratchpad is itself a git checkout"; return; fi
   inspect_repos "$1"
   [[ -n "$WHY" ]] || VERDICT=stale
 }
