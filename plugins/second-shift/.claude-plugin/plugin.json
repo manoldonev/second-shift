@@ -21,14 +21,5 @@
     "jira",
     "onboarding"
   ],
-  "privacyPolicyUrl": "https://github.com/manoldonev/second-shift/blob/main/docs/privacy.md",
-  "userConfig": {
-    "scratch_cleanup_days": {
-      "type": "number",
-      "title": "Scratch cleanup: days without a change",
-      "description": "A folder in a session's scratchpad counts as old when nothing in it changed for this many days. A message once a day gives their number and the command that lists them and deletes them after a yes. 0 turns the message off.",
-      "default": 7,
-      "min": 0
-    }
-  }
+  "privacyPolicyUrl": "https://github.com/manoldonev/second-shift/blob/main/docs/privacy.md"
 }

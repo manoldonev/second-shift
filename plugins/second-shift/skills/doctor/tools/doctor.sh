@@ -39,34 +39,36 @@ size_of() { awk -v kb="$1" 'BEGIN { if (kb < 1048576) printf "%d MB", kb / 1024;
 # Reads `<kb>TAB<path>` lines of du on stdin and prints the three largest.
 largest() { sort -rn | head -n 3; }
 
-report_scratch() {
-  local days out rc script tmp_area total rows kb path run
-  script="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../hooks" && pwd)/scratch-cleanup.sh"
-  # shellcheck source=/dev/null
-  source "$script"
-  days="$(jq -r '.pluginConfigs["second-shift@second-shift"].options.scratch_cleanup_days | if . == null then "" else tostring end' "$USER_SETTINGS" 2>/dev/null)"
-  days="${days:-$DEFAULT_DAYS}"
-  if [[ ! "$days" =~ ^[0-9]{1,9}$ ]]; then
-    note "scratch folders: the option scratch_cleanup_days is no whole number, so the hook does nothing. This list uses $DEFAULT_DAYS days"
-    days="$DEFAULT_DAYS"
-  elif [[ $((10#$days)) -eq 0 ]]; then
-    note "scratch folders: the hook is off (scratch_cleanup_days is 0). This list uses $DEFAULT_DAYS days"
-    days="$DEFAULT_DAYS"
-  else note "scratch folders: a folder is listed after $days days without a change"; fi
-  run="$(terminal_command "$((10#$days))")"
-  out="$(bash "$script" --dry-run --days "$days" 2>&1)"; rc=$?
-  if [[ "$rc" -ne 0 ]]; then note "scratch folders: ${out#\[scratch-cleanup\] }"; return; fi
-  sed '$d' <<<"$out" | head -n 20 | awk '{ print "[doctor]        " $0 }'
-  [[ "$(wc -l <<<"$out")" -le 21 ]] || echo "[doctor]        ... the whole list: $run --dry-run"
-  note "$(tail -n 1 <<<"$out")"
+# The real path of this user's scratch area of Claude Code. Fails when there is none that can be used.
+scratch_area() {
+  local base area
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) return 1 ;;
+    Darwin) base="${CLAUDE_CODE_TMPDIR:-/private/tmp}" ;;
+    *) base="${CLAUDE_CODE_TMPDIR:-${TMPDIR:-/tmp}}" ;;
+  esac
+  area="${base%/}/claude-$(id -u)"
+  [[ "$area" == /* && -d "$area" && ! -L "$area" && -O "$area" ]] || return 1
+  (cd -P -- "$area" 2>/dev/null && pwd -P)
+}
 
-  tmp_area="$(scratch_area)" || return
+# Every folder directly inside a session's scratchpad, each ended by a NUL.
+scratch_folders() { # $1 the area
+  (cd -- "$1" 2>/dev/null && find "$PWD" -mindepth 4 -maxdepth 4 -type d -print0) \
+    | while IFS= read -r -d '' folder; do
+        if [[ "${folder%/*}" == */scratchpad ]]; then printf '%s\0' "$folder"; fi
+      done
+}
+
+report_scratch() {
+  local tmp_area total rows kb path
+  if ! tmp_area="$(scratch_area)"; then note "scratch folders: no scratch folder of Claude Code that can be used was found"; return; fi
   # GNU xargs runs its command also for an empty list, and du would then read the present folder.
   # shellcheck disable=SC2016 # expanded by the sh that xargs starts
   rows="$(scratch_folders "$tmp_area" | xargs -0 sh -c '[ "$#" -eq 0 ] || du -sk -- "$@"' sh 2>/dev/null | grep -E '^[0-9]+[[:space:]]')"
   total="$(awk '{ kb += $1 } END { printf "%d", kb }' <<<"$rows")"
   if [[ "$total" -gt "$DISK_WARN_KB" ]]; then
-    warn "scratch folders: $(size_of "$total"). Fix: $run (it shows the list and asks). A folder with a newer change is not in that list: delete it by hand when no session needs it"
+    warn "scratch folders: $(size_of "$total"). Delete by hand the folders that no session needs. The largest:"
   else ok "scratch folders: $(size_of "$total")"; fi
   while IFS=$'\t' read -r kb path; do
     [[ -z "$path" ]] || echo "[doctor]        $(size_of "$kb")  $path"

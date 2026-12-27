@@ -37,8 +37,6 @@ quiet() { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1 (found '$2')" 1; e
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/home" "$TMP/scratch" "$TMP/run"
 export HOME="$TMP/home" TMPDIR="$TMP/run" CLAUDE_CODE_TMPDIR="$TMP/scratch" PATH="$TMP/bin:$PATH"
-# shellcheck source=../../../hooks/selftest-guard.sh
-source "$HERE/../../../hooks/selftest-guard.sh"; guard_install "$TMP"
 echo '{}' > "$TMP/empty-user-settings.json"
 # Hermetic: doctor's gh read (what is the newest release?) goes to a fake. The default fake is
 # offline; the scenarios that need an answer swap in one that has it.
@@ -183,7 +181,7 @@ cp "$FIX"/* "$TMP/fix-java/"
 # java_scenario <label> <java dir on the PATH> <JAVA_HOME> <commands as JSON> <expected substring>
 java_scenario() {
   jq --argjson c "$4" '.commands = $c' "$FIX/config-valid.json" > "$TMP/fix-java/$1.json"
-  JAVA_HOME="$3" PATH="$GUARD_BIN:$2:$PATH" FIX="$TMP/fix-java" \
+  JAVA_HOME="$3" PATH="$2:$PATH" FIX="$TMP/fix-java" \
     scenario "$1" plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "$5" lock-v1.json "$1.json"
 }
 no_java_line() { if grep -qF "Java" <<< "$LAST_OUT"; then check "$1" 1; else check "$1" 0; fi; }
@@ -214,7 +212,7 @@ java_scenario java-inline "$TMP/java-none" "" '{"app":{"typecheck":"JAVA_HOME=/o
 # render_scenario <label> <liveRender as JSON> <expected substring>: only npm commands, and no Java.
 render_scenario() {
   jq --argjson c "$NPM" --argjson r "$2" '.commands = $c | .design.liveRender = $r' "$FIX/config-valid.json" > "$TMP/fix-java/$1.json"
-  JAVA_HOME="" PATH="$GUARD_BIN:$TMP/java-none:$PATH" FIX="$TMP/fix-java" \
+  JAVA_HOME="" PATH="$TMP/java-none:$PATH" FIX="$TMP/fix-java" \
     scenario "$1" plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "$3" lock-v1.json "$1.json"
 }
 render_scenario java-render '{"command":"npm run render","smokeCommand":"./mvnw verify"}' 'design.liveRender.smokeCommand ("./mvnw verify")'
@@ -349,6 +347,8 @@ scenario disk-no-lock plugin-list-green.json settings-green.json marketplace-lis
 GB=1048576
 PAD="$TMP/scratch/claude-$(id -u)/s/one/scratchpad"
 sized "$PAD/a" $((4 * GB)); sized "$PAD/b" $((6 * GB))
+# Neither is directly inside a scratchpad, so the size stays at the limit.
+sized "${PAD%/*}/tasks/x" "$GB"; sized "$PAD/a/deep" "$GB"
 sized "$HOME/.cache/second-shift" $((10 * GB))
 git init -q "$TMP/disk-low"; sized "$TMP/disk-low-worktrees/1" $((10 * GB))
 volumes 100 > "$TMP/volumes-100"; volumes 101 > "$TMP/volumes-101"
@@ -356,30 +356,21 @@ VOLUMES="$TMP/volumes-100" disk disk-low "OK    scratch folders: 10.0 GB"
 says "the cache at its limit" "OK    old cache ~/.cache/second-shift: 10.0 GB"
 says "the worktrees at their limit" "OK    pipeline worktrees in $(cd -P "$TMP" && pwd -P)/disk-low-worktrees: 10.0 GB"
 says "a named volume is not counted" "OK    docker volumes: 100 nameless volumes"
-says "the default window is named" "listed after 7 days"
-says "the count of the dry run" "0 scratch folder(s) without a change for 7 days would go"
 SUMMARY_AT="$(grep -n 'summary: ' <<<"$LAST_OUT" | cut -d: -f1)"; DISK_AT="$(grep -n 'note  disk: ' <<<"$LAST_OUT" | cut -d: -f1)"
 check "the disk part comes right after the summary" "$((DISK_AT - SUMMARY_AT - 1))"
 check "the volumes are the last line" "$(tail -n 1 <<<"$LAST_OUT" | grep -q 'docker volumes: '; echo $?)"
 
-for i in $(seq 1 20); do sized "$PAD/n$i" 1; done
+mkdir "$TMP/linked"; ln -s "$TMP/scratch/claude-$(id -u)" "$TMP/linked/claude-$(id -u)"
+CLAUDE_CODE_TMPDIR="$TMP/linked" disk disk-linked "note  scratch folders: no scratch folder"
+
+sized "$PAD/c" 1024
 sized "$HOME/.cache/second-shift" $((10 * GB + 1))
 sized "$TMP/wts/7" $((10 * GB)); sized "$TMP/wts/8" 1
-echo '{"pluginConfigs":{"second-shift@second-shift":{"options":{"scratch_cleanup_days":5}}}}' > "$TMP/options.json"
 TREE="$(find "$TMP/scratch" "$HOME/.cache" "$TMP/wts" | sort)"
-guard_move_time $((6 * 86400))
 : > "$DOCKER_LOG"
-USER_FIXTURE="$TMP/options.json" RUN_WORKTREE_ROOT="$TMP/wts" VOLUMES="$TMP/volumes-101" \
-  disk disk-high "WARN  scratch folders: 10.0 GB. Fix: "
-says "the command carries the window of the option" "scratch-cleanup.sh --days 5 (it shows the list and asks)"
-SCRATCH_FIX="$(sed -n 's/.*WARN  scratch folders: .* Fix: \(.*\) (it shows the list and asks).*/\1/p' <<<"$LAST_OUT")"
-PLAIN_OUT="$(env -i HOME="$HOME" PATH="$PATH" TMPDIR="$TMPDIR" bash -c "$SCRATCH_FIX --dry-run" 2>&1 || true)"
-check "the command finds the same folders in a terminal without the session's variables" \
-  "$(grep -qF '22 scratch folder(s) without a change for 5 days would go' <<<"$PLAIN_OUT"; echo $?)"
-says "the option is read" "listed after 5 days"
-quiet "the flag of a delegated deletion is not named" "--approved"
-says "the count of the dry run with stale folders" "22 scratch folder(s) without a change for 5 days would go"
-check "the list stops at 20 lines" "$(($(grep -c 'would delete  ' <<<"$LAST_OUT") - 20))"
+RUN_WORKTREE_ROOT="$TMP/wts" VOLUMES="$TMP/volumes-101" disk disk-high "WARN  scratch folders: 10.0 GB"
+SCRATCH_WARN="$(grep 'WARN  scratch folders: ' <<<"$LAST_OUT" || true)"
+check "the scratch warning names no script and no rm" "$(grep -qE '\.sh|(^|[^[:alnum:]])rm([^[:alnum:]]|$)' <<<"$SCRATCH_WARN" && echo 1 || echo 0)"
 says "the largest scratch folder is named" "6.0 GB  $(cd -P "$PAD" && pwd -P)/b"
 says "the cache above its limit" "WARN  old cache ~/.cache/second-shift: 10.0 GB, and nothing uses it now. Move out first any result file that has no other copy. Fix: rm -rf ~/.cache/second-shift"
 says "the worktrees above their limit" "WARN  pipeline worktrees in $(cd -P "$TMP/wts" && pwd -P): 10.0 GB"
@@ -391,9 +382,6 @@ if [[ "$TREE" == "$(find "$TMP/scratch" "$HOME/.cache" "$TMP/wts" | sort)" ]]; t
 # The printed filter, on the same list, keeps the nameless volumes only.
 FILTER="$(sed -n "s/.*| grep -E '\([^']*\)' |.*/\1/p" <<<"$LAST_OUT")"
 check "the printed command leaves out the named volume" "$(($(grep -cE "$FILTER" "$TMP/volumes-101") - 101))"
-echo '{"pluginConfigs":{"second-shift@second-shift":{"options":{"scratch_cleanup_days":0}}}}' > "$TMP/options.json"
-USER_FIXTURE="$TMP/options.json" disk disk-off "the hook is off (scratch_cleanup_days is 0). This list uses 7 days"
-check "nothing was deleted outside the fixture" "$(guard_clean; echo $?)"
 
 if [[ "$FAILS" -gt 0 ]]; then echo "doctor selftest: $FAILS FAILURE(S)"; exit 1; fi
 
