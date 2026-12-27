@@ -9,3 +9,5 @@
 
 - [x] 2.1 Case (h4d) and a new case for a `gh` command (`plugins/dev-pipeline/tools/lane-permission-hook-selftest.sh`)
 - [x] 2.2 The denial names the script form, and a `git` or `gh` command gets the skip text (`plugins/dev-pipeline/tools/lane-permission-hook.sh`)
+- [x] 2.3 Cases (h4g), (h4h), (h4i) and (h7h): a write to a `.claude/` file that sessions load, and a shell edit of a source file (`plugins/dev-pipeline/tools/lane-permission-hook-selftest.sh`)
+- [x] 2.4 The denial offers no script for these two, and the prompt names them (`plugins/dev-pipeline/tools/lane-permission-hook.sh`, `plugins/dev-pipeline/skills/run/run.sh`)

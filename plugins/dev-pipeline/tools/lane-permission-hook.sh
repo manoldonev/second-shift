@@ -20,7 +20,8 @@
 #   2. compound   — a Bash command holding $( ), backticks, |, ;, &&, || or a newline, or led by cd
 #   3. lookup     — a Bash grep, find, ls, wc, head, cat or tail: the Grep, Glob or Read tool does that
 #   4. not granted — anything else: skip it and name it in the PR body. With a scratch dir, a command that the work needs goes
-#                   in a script there instead, as the build prompt says; a git or gh command never does
+#                   in a script there instead, as the build prompt says; a git or gh command, a write to a .claude/ file that sessions
+#                   load and the session's own edit of a file never do
 # Its one file allow: Edit or Write to a file directly in <worktree>/.claude/, except settings.json and
 # settings.local.json, after the same resolution; those two and any file in a subdirectory of it (agents/, skills/,
 # commands/, hooks/, rules/ …), which a session loads, are denied by name. The lane files are the one exception:
@@ -145,4 +146,17 @@ esac
 # 4.
 [ -n "$SCR" ] || not_granted "Bash: $CMD"
 case "$first" in git|gh) not_granted "Bash: $CMD" ;; esac
-decide deny "Bash: $CMD is not on this session's allowlist. When your work needs it, write it to a script in the scratch dir and run it as bash $2/<name>.sh. Examples are a package install, a code generator, a formatter, a run of a single test file, or a red command that you must reproduce. A check of your prompt's list runs by its own script. Skip a command that publishes or deploys. Skip any other command only when the work does not need it. Name each skipped command in the PR body as skipped."
+# the hook cannot tell a write from a read or a run, so the reason gives an answer for both
+for w in ${words[@]+"${words[@]}"}; do
+  case "$w" in /*) p="$w" ;; *) p="$CWD/$w" ;; esac
+  r="$(resolve "$p")" || continue
+  for f in ${LANE[@]+"${LANE[@]}"}; do [ "$r" != "$f" ] || continue 2; done
+  case "$r" in "$WT"/*) ;; *) continue ;; esac
+  case "$(tr '[:upper:]' '[:lower:]' <<<"${r#"$WT"/}")" in
+    .claude|.claude/*/*|.claude/settings.json|.claude/settings.local.json) ;;
+    .claude/*) [ -d "$r" ] || continue ;;
+    *) continue ;;
+  esac
+  decide deny "Bash: $CMD is not on this session's allowlist, and it names $w, which holds files that sessions load. When the command writes there, skip it and name it in the PR body as skipped: lane sessions never edit those files, from a script either. Only when it just reads or runs what is there, and your work needs it, run it from a script in the scratch dir, as your prompt says."
+done
+decide deny "Bash: $CMD is not on this session's allowlist. To edit a file yourself, use the Edit or Write tool, never a script. When your work needs the command for another reason, write it to a script in the scratch dir and run it as bash $2/<name>.sh. Examples are a package install, a code generator, a formatter, a run of a single test file, or a red command that you must reproduce. A check of your prompt's list runs by its own script. Skip a command that publishes or deploys. Skip any other command only when the work does not need it. Name each skipped command in the PR body as skipped."
