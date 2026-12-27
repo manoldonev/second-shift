@@ -16,13 +16,12 @@ Only the operator queues or launches the lane in this repo. A session never appl
 
 ## Never edit release artifacts in a feature PR
 
-Versions and the changelog are derived at release time. Do not write them.
+Every plugin has the marketplace's version. It and the release notes are derived at release time. Do
+not write them.
 
 | File | Who writes it |
 | --- | --- |
 | `plugins/*/.claude-plugin/plugin.json` → `version` | `scripts/derive-release.sh`, on the release PR |
-| `plugins/*/.claude-plugin/release` | `scripts/derive-release.sh`, on the release PR |
-| `CHANGELOG.md` | `scripts/derive-release.sh`, on the release PR |
 | `.claude-plugin/marketplace.json` → `metadata.version` | `scripts/derive-release.sh`, on the release PR |
 
 CI rejects a feature PR that touches any of them (`scripts/check-frozen-files.sh`). This binds
@@ -33,7 +32,7 @@ freely editable.
 ## Every `plugins/**` PR needs a `Changelog:` trailer
 
 The release notes are assembled from commit trailers, so changelog intent lives in the
-commit body, not in `CHANGELOG.md`:
+commit body:
 
 ```
 feat(dev-pipeline): the quality pass now reverts on red
@@ -49,11 +48,12 @@ trailer in any commit of the branch survives the squash.
 
 ## Commit verbs decide the version bump
 
-The bump level is derived from the conventional type:
+The bump level is derived from the conventional type. The highest level of the commits that touch a
+plugin bumps the one version of the release:
 
 | Commit | Bump |
 | --- | --- |
-| `BREAKING CHANGE:` footer, or `type!:` | major for each touched plugin the subject scope names; every touched plugin when it names none |
+| `BREAKING CHANGE:` footer, or `type!:` | major |
 | `feat:` | minor |
 | everything else (`fix:`, `docs:`, `test:`, `chore:`, `refactor:`) | patch |
 
@@ -64,11 +64,6 @@ it `chore:` silently downgrades a minor release to a patch. The "AI-infrastructu
 The verb goes on the PR title. Merges are squash-merges, so `derive-release.sh` reads the PR
 title as the commit subject: a verb that sits only on a branch commit is lost, and a verbless
 title derives a patch. A `BREAKING CHANGE:` line in the body still derives a major.
-
-A breaking PR title scopes every plugin it breaks. The scope is comma-split, and each name
-must equal a `plugins/` directory: `feat(dev-pipeline,review-toolkit)!:`. A touched plugin the
-scope does not name takes its type's level without the `!`. A breaking commit whose scope names
-no touched plugin majors every plugin it touches.
 
 ## A change that people notice lands with a test
 

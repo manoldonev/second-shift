@@ -445,7 +445,7 @@ The chat report and the comment have "Not covered". One line names the categorie
 
 Post with `gh pr comment --body-file`, from a file in the scratchpad. Post one comment per PR, on the PR whose code was exercised, in the template below.
 
-Line 1 of the comment is exactly `verified-by: second-shift shakedown (v<release>)`. `<release>` is the content of `<this skill's base directory>/../../.claude-plugin/release`. When that file is absent, the line is `verified-by: second-shift shakedown`.
+Line 1 of the comment is exactly `verified-by: second-shift shakedown (v<release>)`. `<release>` is `version` in `<this skill's base directory>/../../.claude-plugin/plugin.json`.
 
 ```markdown
 verified-by: second-shift shakedown (v<release>)

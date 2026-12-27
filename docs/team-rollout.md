@@ -63,7 +63,8 @@ prints the before → after versions. By hand: `claude plugin marketplace update
 `claude plugin update <plugin>@second-shift` per plugin (`install` does nothing when a plugin is
 already installed). Restart the session afterwards.
 
-Across a major, read the release's `CHANGELOG.md` entry and [`migrations/`](migrations/README.md)
+Across a major, read the release's page in the
+[GitHub releases](https://github.com/manoldonev/second-shift/releases) and [`migrations/`](migrations/README.md)
 before merging: a breaking change can need a repo-side step no tool does for you.
 `/second-shift:doctor` names the leftovers it can detect.
 

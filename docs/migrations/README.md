@@ -30,7 +30,7 @@ are listed below.
 ## Breaking changes that are not config changes
 
 These leave `configVersion` alone, so config-lint cannot point at them. Each is also in that
-release's `CHANGELOG.md` entry.
+release's page in the [GitHub releases](https://github.com/manoldonev/second-shift/releases).
 
 - **v16.0.0** — the `/dev-pipeline:pr-revision` skill was removed. Address PR review comments in
   your own session or with `/dev-pipeline:build`, and remove any reference to

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-changelog-trailer.sh — PR-time guard: a plugins/** PR must carry changelog intent.
 #
-# The release CHANGELOG is derived from 'Changelog:' commit trailers (grep-anywhere in the
+# The GitHub release's notes are derived from 'Changelog:' commit trailers (grep-anywhere in the
 # squashed body — this repo's squash prefill is COMMIT_MESSAGES, so branch commit bodies
 # survive the merge by default). A PR that touches plugins/** must have at least one commit
 # whose body carries a 'Changelog:' line — either prose for the release notes, or the

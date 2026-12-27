@@ -188,7 +188,7 @@ jq -n --arg h "$GH" --arg b "$GB" --arg w "$G" --arg be "$T/blind.json" --arg p1
     self:["lead_model","ticket_source","record","mode"]}' > "$T/tel.json"
 B4="$(date +%s)"
 OUT="$(bash "$TOOL" "$T/lead.md" "$T/plain.md" --format report --telemetry "$T/tel.json" --lane-cost 1.2 --lane-wall 100 --plain-cost 9 --plain-wall 55)"; RC=$?; AF="$(date +%s)"
-RR="$(devjs "$OUT")"; RELD="$(sed -n 1p "$HERE/../.claude-plugin/release")"
+RR="$(devjs "$OUT")"; RELD="$(jq -r .version "$HERE/../.claude-plugin/plugin.json")"
 [ "$RC" -eq 0 ] && v6ok "$RR" \
   && jq -e --arg h "$GH" --arg b "$GB" --arg hh "$WANTH" --arg rd "$RELD" --argjson b4 "$B4" --argjson af "$AF" '.head == $h and .base == $b and .t0 == 1700000000 and .tr == 1700000300
     and .mode == "interactive" and .ctx == {ticket_source: "github", record: true, files: 2, added: 6, deleted: 1}

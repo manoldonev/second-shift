@@ -2,14 +2,14 @@
 #
 # All derivation logic lives in scripts/derive-release.sh (selftest-covered, model-free);
 # this workflow is a thin shell: derive -> force-push the bot-owned release/next branch ->
-# open/update the release PR. Human judgment (migration prose, plugin
+# open/update the release PR. Human judgment (plugin
 # renames) lands as commits on that PR — LATE, after the last feature merge, because every
 # re-derive wholesale-regenerates and force-pushes the branch (superseded human commits get
 # a loud PR comment; the old head stays reachable from the PR history).
 #
 # Token: the PR must be authored with a GitHub App token, NOT the default GITHUB_TOKEN —
 # events caused by GITHUB_TOKEN do not trigger workflows, so a default-token PR would get
-# no CI (and the release-PR gates in ci.yml would never run). One-time setup, documented in
+# no CI (and the required check in ci.yml would never report). One-time setup, documented in
 # docs/releasing.md: repo secrets RELEASE_APP_ID + RELEASE_APP_PRIVATE_KEY for an App with
 # contents:write + pull_requests:write on this repo.
 name: release-pr

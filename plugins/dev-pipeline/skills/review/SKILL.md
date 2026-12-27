@@ -324,7 +324,7 @@ review.
    **Post ONE PR comment** with `gh pr comment <pr> --body-file <body file>`. The body
    follows this grammar exactly. The review prompt of `run.sh` states the same grammar.
 
-   Your `reviewed-by:` line is exactly `reviewed-by: second-shift review (v<release>)`. `<release>` is the content of `<this skill's base directory>/../../.claude-plugin/release`. When that file is absent, the line is `reviewed-by: second-shift review`.
+   Your `reviewed-by:` line is exactly `reviewed-by: second-shift review (v<release>)`. `<release>` is `version` in `<this skill's base directory>/../../.claude-plugin/plugin.json`.
 
    <!-- SHARED-BEGIN verdict-grammar -->
    The verdict comment has these parts, in this order and nothing else:

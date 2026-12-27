@@ -84,47 +84,37 @@ workflow_json() { # workflow_json <parser> <file> -> the workflow as JSON
   esac
 }
 
-# The release-scope step's own text, run with a fake `gh`. The response shape (merge_base_commit.sha, files[] with filename
-# and status, at most 300 files) is https://docs.github.com/en/rest/commits/commits#compare-two-commits
-SCOPE_DIR="$(mktemp -d)" || exit 1
-trap 'rm -rf "$SCOPE_DIR"' EXIT
-workflow_json "$PARSER" "$WORKFLOW_DIR/ci.yml" | jq -r '.jobs["release-scope"].steps[] | select(.id == "scope") | .run' > "$SCOPE_DIR/step.sh"
-printf '#!/usr/bin/env bash\ncat "%s"\n' "$SCOPE_DIR/compare.json" > "$SCOPE_DIR/gh"
-chmod +x "$SCOPE_DIR/gh"
-
-expect_sweep() { # expect_sweep <label> <true|false> ; one '<status> <filename>' per line on stdin
-  local got
-  jq -Rn '{merge_base_commit: {sha: "abc"}, files: [inputs | split(" ") | {status: .[0], filename: .[1]}]}' > "$SCOPE_DIR/compare.json"
-  : > "$SCOPE_DIR/output"
-  PATH="$SCOPE_DIR:$PATH" GITHUB_REPOSITORY=o/r HEAD_SHA=def GITHUB_OUTPUT="$SCOPE_DIR/output" bash "$SCOPE_DIR/step.sh" > "$SCOPE_DIR/log" 2>&1
-  got="$(tr '\n' ' ' < "$SCOPE_DIR/output")"
-  if [[ "$got" == "base=abc sweep=$2 " ]]; then
-    echo "  ok: release-scope: $1"
+# The release-base-swept step's own text, run with a fake `gh` that applies --jq itself. The response shapes are
+# https://docs.github.com/en/rest/commits/commits#compare-two-commits (merge_base_commit.sha) and
+# https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-workflow (workflow_runs[] with
+# status, conclusion and html_url).
+SWEPT_DIR="$(mktemp -d)" || exit 1
+trap 'rm -rf "$SWEPT_DIR"' EXIT
+workflow_json "$PARSER" "$WORKFLOW_DIR/ci.yml" | jq -r '.jobs["release-base-swept"].steps[] | select(.id == "swept") | .run' > "$SWEPT_DIR/step.sh"
+cat > "$SWEPT_DIR/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$2" in
+  "repos/o/r/compare/main...def") jq -rn "{merge_base_commit: {sha: \"abc\"}} | $4" ;;
+  "repos/o/r/actions/workflows/ci.yml/runs?head_sha=abc&event=push")
+    jq -rn --arg c "$MAIN_CONCLUSION" "{workflow_runs: [{status: \"completed\", conclusion: \$c, html_url: \"https://github.com/o/r/actions/runs/1\"}]} | $4" ;;
+  *) echo "fake gh: unexpected call: $*" >&2; exit 1 ;;
+esac
+EOF
+chmod +x "$SWEPT_DIR/gh"
+expect_swept() { # expect_swept <conclusion of main's run at the merge base> <exit code>
+  local rc
+  PATH="$SWEPT_DIR:$PATH" GITHUB_REPOSITORY=o/r HEAD_SHA=def MAIN_CONCLUSION="$1" bash "$SWEPT_DIR/step.sh" > "$SWEPT_DIR/log" 2>&1
+  rc=$?
+  if [[ "$rc" -eq "$2" ]] && grep -qF "main's ci run at abc: $1" "$SWEPT_DIR/log"; then
+    echo "  ok: release-base-swept: a run of main that ended $1 exits $2"
     PASS=$((PASS + 1))
   else
-    echo "  FAIL: release-scope: $1: expected sweep=$2, got '$got' ($(tr '\n' ' ' < "$SCOPE_DIR/log" | cut -c1-300))" >&2
+    echo "  FAIL: release-base-swept: a run of main that ended $1: expected exit $2, got $rc ($(tr '\n' ' ' < "$SWEPT_DIR/log" | cut -c1-300))" >&2
     FAIL=$((FAIL + 1))
   fi
 }
-
-DERIVED="modified CHANGELOG.md
-modified docs/onboarding.md
-modified .claude-plugin/marketplace.json
-modified plugins/a/.claude-plugin/plugin.json
-added plugins/a/.claude-plugin/release"
-CLEARED="removed docs/plans/app-7-decisions.md
-removed docs/plans/app-7-plan.md"
-records() { seq "$1" | sed 's|.*|removed docs/plans/app-&-plan.md|'; }
-
-expect_sweep "derivation files only skip the sweep" false <<<"$DERIVED"
-expect_sweep "derivation files and deleted records skip the sweep" false <<<"$DERIVED"$'\n'"$CLEARED"
-expect_sweep "an added record runs it" true <<<"$DERIVED"$'\n'"added docs/plans/app-8-decisions.md"
-expect_sweep "an edited record runs it" true <<<"$CLEARED"$'\n'"modified docs/plans/app-8-plan.md"
-expect_sweep "another deleted file in the folder runs it" true <<<"$CLEARED"$'\n'"removed docs/plans/README.md"
-expect_sweep "a deleted record in another folder runs it" true <<<"$CLEARED"$'\n'"removed docs/plans/archive/app-7-plan.md"
-expect_sweep "any other deleted file runs it" true <<<"$CLEARED"$'\n'"removed scripts/a.sh"
-expect_sweep "a list of 299 deleted records skips it" false < <(records 299)
-expect_sweep "a list of 300 deleted records runs it" true < <(records 300)
+expect_swept success 0
+expect_swept failure 1
 
 # The nightly report step, run as it stands in the workflow against a fake `gh` that answers from files.
 # The fake applies --jq itself, so the step's own filter runs. Shapes: number is a --json field that
@@ -134,7 +124,7 @@ expect_sweep "a list of 300 deleted records runs it" true < <(records 300)
 # HTTP error `gh api` skips --jq and copies the response body to stdout (processResponse in
 # https://github.com/cli/cli/blob/trunk/pkg/cmd/api/api.go).
 STEP_DIR="$(mktemp -d)" || exit 1
-trap 'rm -rf "$SCOPE_DIR" "$STEP_DIR"' EXIT
+trap 'rm -rf "$SWEPT_DIR" "$STEP_DIR"' EXIT
 NIGHTLY_JSON="$(workflow_json "$PARSER" "$WORKFLOW_DIR/nightly-guards.yml")"
 cat > "$STEP_DIR/gh" <<'EOF'
 #!/usr/bin/env bash
@@ -239,7 +229,7 @@ check "nightly report: an answer without a shard reads as shards that could not 
 # The template's unclaim step, run as GitHub runs it: `bash -e`, from the checkout. gh exits 1 when a command
 # fails: https://cli.github.com/manual/gh_help_exit-codes
 UNCLAIM_DIR="$(mktemp -d)" || exit 1
-trap 'rm -rf "$SCOPE_DIR" "$STEP_DIR" "$UNCLAIM_DIR"' EXIT
+trap 'rm -rf "$SWEPT_DIR" "$STEP_DIR" "$UNCLAIM_DIR"' EXIT
 mkdir -p "$UNCLAIM_DIR/repo/.claude"
 workflow_json "$PARSER" "$TEMPLATE_DIR/second-shift-unclaim.yml" | jq -r '.jobs.unclaim.steps[] | select(has("run")) | .run' > "$UNCLAIM_DIR/step.sh"
 cat > "$UNCLAIM_DIR/gh" <<'EOF'
