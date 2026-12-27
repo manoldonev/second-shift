@@ -3,7 +3,7 @@
 # All data sources are env-injected files; the install tree is a fake cache under mktemp.
 set -euo pipefail
 # Hermetic: a caller's value would clobber the fixtures.
-unset SECOND_SHIFT_TIER_DOC CLAUDE_CONFIG_DIR RUN_WORKTREE_ROOT SCRATCH_CLEANUP_TEST_NOW
+unset SECOND_SHIFT_TIER_DOC CLAUDE_CONFIG_DIR RUN_WORKTREE_ROOT
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DOCTOR="$HERE/doctor.sh"; FIX="$HERE/doctor-fixtures"; FAILS=0
 check() { if [[ "$2" -eq 0 ]]; then echo "  ✓ $1"; else echo "  ✗ $1"; FAILS=$((FAILS+1)); fi; }
@@ -35,8 +35,10 @@ says()  { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1" 0; else check "$1
 quiet() { if grep -qF -- "$2" <<< "$LAST_OUT"; then check "$1 (found '$2')" 1; else check "$1" 0; fi; }
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/bin" "$TMP/home" "$TMP/scratch" "$TMP/run"
+export HOME="$TMP/home" TMPDIR="$TMP/run" CLAUDE_CODE_TMPDIR="$TMP/scratch" PATH="$TMP/bin:$PATH"
 # shellcheck source=../../../hooks/selftest-guard.sh
-source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../hooks" && pwd)/selftest-guard.sh"; guard_install "$TMP"
+source "$HERE/../../../hooks/selftest-guard.sh"; guard_install "$TMP"
 echo '{}' > "$TMP/empty-user-settings.json"
 # Hermetic: doctor's gh read (what is the newest release?) goes to a fake. The default fake is
 # offline; the scenarios that need an answer swap in one that has it.
@@ -46,8 +48,7 @@ export DOCTOR_GH="$TMP/gh-offline"
 # forms that doctor calls. This docker lists the volumes in $VOLUMES. Without the file it gives the
 # recorded answer of the real client with no daemon:
 # DOCKER_HOST=unix:///nonexistent.sock docker volume ls -qf dangling=true
-mkdir -p "$TMP/bin" "$TMP/home" "$TMP/scratch"
-export HOME="$TMP/home" CLAUDE_CODE_TMPDIR="$TMP/scratch" PATH="$TMP/bin:$PATH" VOLUMES="$TMP/no-volumes" DOCKER_LOG="$TMP/docker.log"
+export VOLUMES="$TMP/no-volumes" DOCKER_LOG="$TMP/docker.log"
 cat > "$TMP/bin/du" <<'EOF'
 #!/usr/bin/env bash
 size() { cat "$1/.size" 2>/dev/null || echo 4; }
@@ -182,7 +183,7 @@ cp "$FIX"/* "$TMP/fix-java/"
 # java_scenario <label> <java dir on the PATH> <JAVA_HOME> <commands as JSON> <expected substring>
 java_scenario() {
   jq --argjson c "$4" '.commands = $c' "$FIX/config-valid.json" > "$TMP/fix-java/$1.json"
-  JAVA_HOME="$3" PATH="$2:$PATH" FIX="$TMP/fix-java" \
+  JAVA_HOME="$3" PATH="$GUARD_BIN:$2:$PATH" FIX="$TMP/fix-java" \
     scenario "$1" plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "$5" lock-v1.json "$1.json"
 }
 no_java_line() { if grep -qF "Java" <<< "$LAST_OUT"; then check "$1" 1; else check "$1" 0; fi; }
@@ -213,7 +214,7 @@ java_scenario java-inline "$TMP/java-none" "" '{"app":{"typecheck":"JAVA_HOME=/o
 # render_scenario <label> <liveRender as JSON> <expected substring>: only npm commands, and no Java.
 render_scenario() {
   jq --argjson c "$NPM" --argjson r "$2" '.commands = $c | .design.liveRender = $r' "$FIX/config-valid.json" > "$TMP/fix-java/$1.json"
-  JAVA_HOME="" PATH="$TMP/java-none:$PATH" FIX="$TMP/fix-java" \
+  JAVA_HOME="" PATH="$GUARD_BIN:$TMP/java-none:$PATH" FIX="$TMP/fix-java" \
     scenario "$1" plugin-list-green.json settings-green.json marketplace-list-pinned.json 0 "$3" lock-v1.json "$1.json"
 }
 render_scenario java-render '{"command":"npm run render","smokeCommand":"./mvnw verify"}' 'design.liveRender.smokeCommand ("./mvnw verify")'
@@ -366,13 +367,13 @@ sized "$HOME/.cache/second-shift" $((10 * GB + 1))
 sized "$TMP/wts/7" $((10 * GB)); sized "$TMP/wts/8" 1
 echo '{"pluginConfigs":{"second-shift@second-shift":{"options":{"scratch_cleanup_days":5}}}}' > "$TMP/options.json"
 TREE="$(find "$TMP/scratch" "$HOME/.cache" "$TMP/wts" | sort)"
-NOW="$(($(date +%s) + 6 * 86400))"
+guard_move_time $((6 * 86400))
 : > "$DOCKER_LOG"
-SCRATCH_CLEANUP_TEST_NOW="$NOW" USER_FIXTURE="$TMP/options.json" RUN_WORKTREE_ROOT="$TMP/wts" VOLUMES="$TMP/volumes-101" \
+USER_FIXTURE="$TMP/options.json" RUN_WORKTREE_ROOT="$TMP/wts" VOLUMES="$TMP/volumes-101" \
   disk disk-high "WARN  scratch folders: 10.0 GB. Fix: "
 says "the command carries the window of the option" "scratch-cleanup.sh --days 5 (it shows the list and asks)"
 SCRATCH_FIX="$(sed -n 's/.*WARN  scratch folders: .* Fix: \(.*\) (it shows the list and asks).*/\1/p' <<<"$LAST_OUT")"
-PLAIN_OUT="$(env -i HOME="$HOME" PATH="$PATH" SCRATCH_CLEANUP_TEST_NOW="$NOW" bash -c "$SCRATCH_FIX --dry-run" 2>&1)"
+PLAIN_OUT="$(env -i HOME="$HOME" PATH="$PATH" TMPDIR="$TMPDIR" bash -c "$SCRATCH_FIX --dry-run" 2>&1)"
 check "the command finds the same folders in a terminal without the session's variables" \
   "$(grep -qF '22 scratch folder(s) without a change for 5 days would go' <<<"$PLAIN_OUT"; echo $?)"
 says "the option is read" "listed after 5 days"
@@ -392,6 +393,7 @@ FILTER="$(sed -n "s/.*| grep -E '\([^']*\)' |.*/\1/p" <<<"$LAST_OUT")"
 check "the printed command leaves out the named volume" "$(($(grep -cE "$FILTER" "$TMP/volumes-101") - 101))"
 echo '{"pluginConfigs":{"second-shift@second-shift":{"options":{"scratch_cleanup_days":0}}}}' > "$TMP/options.json"
 USER_FIXTURE="$TMP/options.json" disk disk-off "the hook is off (scratch_cleanup_days is 0). This list uses 7 days"
+check "nothing was deleted outside the fixture" "$(guard_clean; echo $?)"
 
 if [[ "$FAILS" -gt 0 ]]; then echo "doctor selftest: $FAILS FAILURE(S)"; exit 1; fi
 

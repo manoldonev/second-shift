@@ -7,7 +7,7 @@
 #
 # A folder is stale when, inside the window, no file in it was modified and no folder in it changed.
 # EXIT: 0 done, 1 a folder could not be deleted, 2 a usage error, a list that is not the approved one, or
-# git or the scratch area cannot be used.
+# git, the scratch area or the present time cannot be used.
 #
 # doctor.sh sources this file for its functions, so nothing may run at the top level but the last line.
 set -uo pipefail
@@ -169,13 +169,15 @@ judge() {
 
 # Prepares a selection over the last $1 days. Sets AREA and CUTOFF, a file whose date is the cutoff.
 prepare() {
-  local name at stamp
+  local name now at stamp
   git --version >/dev/null 2>&1 || { echo "[scratch-cleanup] git does not run, so nothing is checked" >&2; return 2; }
+  # The suites replace `id` and `date` through PATH, so this file calls both by their plain names.
   AREA="$(scratch_area)" || { echo "[scratch-cleanup] no scratch folder of Claude Code that can be used was found" >&2; return 2; }
   for name in $(git rev-parse --local-env-vars 2>/dev/null); do unset "$name"; done
   export GIT_OPTIONAL_LOCKS=0
-  # Test-only: no test can set the change time of a folder, so it moves the present time instead.
-  at=$((${SCRATCH_CLEANUP_TEST_NOW:-$(date +%s)} - 10#$1 * 86400))
+  now="$(date +%s)"
+  [[ "$now" =~ ^[0-9]+$ ]] || { echo "[scratch-cleanup] the present time cannot be read" >&2; return 2; }
+  at=$((10#$now - 10#$1 * 86400))
   if [[ "$at" -lt 0 ]]; then at=0; fi
   CUTOFF="$(mktemp "${TMPDIR:-/tmp}/scratch-cleanup.XXXXXX")" || return 2
   trap 'rm -f "$CUTOFF"' EXIT

@@ -52,3 +52,13 @@
 - [x] 8.1 Test AC-2: a worktree with uncommitted work that was moved with a plain `mv` stays, with the reason in the dry run and the log, also when another folder has its old place. A copy whose original is in place still goes (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
 - [x] 8.2 Keep such a folder (plugins/second-shift/hooks/scratch-cleanup.sh)
 - [x] 8.3 The docs follow (docs/inventory.md, plugins/second-shift/README.md)
+
+## 9. The suites stay inside their fixture
+
+Until 9.1 to 9.4 are committed together, neither suite, nor the script, nor the doctor runs.
+
+- [x] 9.1 Test AC-4: an area of a real account name with a moved time, the printed command without its two folders, and a time that cannot be read each exit 2. The guard refuses a deletion outside the fixture, writes it down, and the suite then fails (plugins/second-shift/hooks/scratch-cleanup-selftest.sh)
+- [x] 9.2 Complete the guard: the stand-in for `date`, links, and the check of refused paths (plugins/second-shift/hooks/selftest-guard.sh)
+- [x] 9.3 Run both suites on it, with nothing before it in `PATH` and `TMPDIR` inside the fixture (plugins/second-shift/hooks/scratch-cleanup-selftest.sh, plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
+- [x] 9.4 Take the test clock out of the script (plugins/second-shift/hooks/scratch-cleanup.sh)
+- [ ] 9.5 Run both suites, then prove on a copy that the guard holds with a broken script
