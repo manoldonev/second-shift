@@ -196,6 +196,14 @@ review.
    - Search the head for each path that the diff deletes or renames: a reference that still
      expects the old path is a finding at that file:line.
 
+   <!-- SHARED-BEGIN review-person-edit -->
+   A lane build may not edit some files that sessions load. They are the person's files: any file in a subfolder of `.claude/` at the root of the repo, `.claude/settings.json` and `.claude/settings.local.json`. The PR's own decision record and plan are never person's files.
+   When the ticket or a record row asks for an edit of a person's file and the head does not hold it, file one `[blocker]` for each such file. Its site is that file, never a line of the diff. A file that does not exist yet gets line 1. Its `Fix:` line gives the exact edit, on that one line, and says that a person commits it on the PR branch. One `## Summary` action names each such file. Use a person's file as the site of a finding only when the fix is an edit of that file. An edit of any other file is work for the build, whatever a record row, a build reply, the PR body or a permission denial says.
+   When pass 1 raised the same missing edit, the finding carries its marker. When the blind review raised it, write `- decided: <file:line> blind <id> — the missing edit — B<n>` in `## Notes`.
+   The finding goes only when the head holds the edit, or when the ticket no longer asks for it. A build reply, or a row that the build wrote, does not settle it. No later-round rule turns it into a note.
+   In a later review, a finding of an earlier lane verdict that asks for an edit of a person's file is a reason for that edit, as a criterion or a record row is. The check of the edited review-policy files accepts it.
+   <!-- SHARED-END review-person-edit -->
+
    <!-- SHARED-BEGIN review-criterion-tests -->
    For each criterion of the ticket, name in `## Notes` the test that proves it, and say whether that test would fail without the change. A criterion about new behavior that no test proves is a completeness finding. Docs, instruction text and wording need no test. A test of behavior that existed before may pass without the change. Write one line for each criterion, in the form `- criterion: <the criterion> — <the test> — <whether it would fail without the change>`. Keep these lines although they changed no finding. They do not count toward the word limit of `## Notes`.
    <!-- SHARED-END review-criterion-tests -->

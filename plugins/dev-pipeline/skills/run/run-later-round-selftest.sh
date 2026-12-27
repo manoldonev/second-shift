@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
+# shellcheck disable=SC2154,SC2034,SC2016  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect); an expected line holds literal backticks
 # run-later-round-selftest.sh — run.sh scenario slice: a later review. Once a launch has read a lane verdict on the PR,
 # each review gets that verdict's reviewed sha and the lines changed since, in its prompt and in the join; the first
 # review of the first launch gets neither.
@@ -53,6 +53,42 @@ unset FAKE_PLAIN_PLAN
   && jq -e '.v == 6 and [.f[] | select(.src == "blind") | [.class, .fate]] == [["b","dropped-unchanged"]]' <<<"$(devjson 2)" >/dev/null \
   && ok "(lr2) the resumed launch's first review gets the earlier launch's reviewed head, an empty changed-line set and the later-review section; the join drops plain's unchanged-line blocker" \
   || bad "(lr2) resume: sets=$(find "$(SD)" -name 'changed-lines-*' | tr '\n' ' ') review line=$(grep 'review: a ' <<<"$OUT" | tr '\n' '|') dev=$(devjson 2)"; }
+
+# (pe1) the review leaves only edits of files that a lane build may not write: the run ends there, although its rounds and
+# its cost are spent too. A hand-off on that PR gets the findings without the unattended build's rule for them
+EDITS='.claude/rules/r.md — write `run.sh --resume` there; a person commits it on the PR branch.; .claude/settings.json — the new hook is not listed'
+PERSON_RULE='is an edit for a person'
+fixture pe1; printf 'build-pr\nreview-needs-work-person\n' > "$FAKE_CLAUDE_PLAN"
+FAKE_COST=30 RUN_COST_CEILING=60 run_case "$d" --max-rounds 1; expect manual-edit-open "(pe1) only a person's edits are open"
+if [ "$CASE_ON" -eq 1 ]; then
+  tline="$(grep '\[run\] terminal: manual-edit-open — ' <<<"$OUT")"
+  [ "$RC" -eq 1 ] && [ "$(cat "$FAKE_GH/calls")" -eq 2 ] && [ "$(grep -c 'state=failure' "$FAKE_GH/statuses")" -eq 1 ] && ! grep -q 'state=success' "$FAKE_GH/statuses" && ! grep -q ' ready$' "$FAKE_GH/ready-calls" 2>/dev/null \
+    && ok "(pe1) exit 1 after one build and one review, the status is failure and the PR is not marked ready" || bad "(pe1) rc=$RC calls=$(cat "$FAKE_GH/calls") statuses: $(cat "$FAKE_GH/statuses" 2>/dev/null)"
+  grep -qF -- "$EDITS" <<<"$tline" && grep -qF -- "run.sh --review-only 7" <<<"$tline" && grep -F 'manual-edit-open: ' "$FAKE_GH/pr-body.md" | grep -qF -- "$EDITS" && grep -qF -- "$EDITS" "$FAKE_GH/issue-comments" \
+    && ok "(pe1) the log, the run block and the closing comment name each file with its edit" || bad "(pe1) detail: $tline | block: $(grep 'manual-edit-open' "$FAKE_GH/pr-body.md" 2>/dev/null)"
+fi
+run_case "$d" --resume --handoff; expect build-handoff "(pe1) a hand-off after that run"
+[ "$CASE_ON" -eq 0 ] || { P="$(cat "$(SD)/build-1.1.prompt" 2>/dev/null)"; grep -qF '.claude/rules/r.md:3' <<<"$P" && ! grep -qF "$PERSON_RULE" <<<"$P" \
+  && ok "(pe1) the hand-off build gets the finding, and is not told to leave it alone" || bad "(pe1) hand-off prompt: $(grep -c "$PERSON_RULE" <<<"$P")"; }
+
+# (pe2) a finding in the code is open too: the next round runs, and the run ends once only the person's edits are left
+fixture pe2; printf 'build-pr\nreview-needs-work-person-mixed\nbuild-push-only\nreview-needs-work-person\n' > "$FAKE_CLAUDE_PLAN"
+run_case "$d"; expect manual-edit-open "(pe2) a person's edit and a finding in the code, then the edit alone"
+[ "$CASE_ON" -eq 0 ] || { [ "$(cat "$FAKE_GH/calls")" -eq 4 ] && grep -qF "$PERSON_RULE" "$FAKE_GH/prompt-3.txt" && ! grep -qF "$PERSON_RULE" "$FAKE_GH/prompt-1.txt" && ! grep -qF 'src/a.ts' <<<"$(grep 'terminal: manual-edit-open — ' <<<"$OUT")" \
+  && ok "(pe2) two rounds, and the second build is told to leave the person's edit" || bad "(pe2) calls=$(cat "$FAKE_GH/calls") rule in prompt 3: $(grep -c "$PERSON_RULE" "$FAKE_GH/prompt-3.txt")"; }
+
+# (pe3-*) a site that is no person's file, or not that alone, is work for the build
+next_round() { run_case "$d"; expect no-progress "($CASE_CUR) $1"; [ "$CASE_ON" -eq 0 ] || { [ "$(cat "$FAKE_GH/calls")" -eq 3 ] && ok "($CASE_CUR) a second build ran" || bad "($CASE_CUR) calls=$(cat "$FAKE_GH/calls")"; }; }
+i=0; for site in '.claude/notes.md:1' '.claude/rules/r.md:1, src/a.ts:3' '.claude/rules/../../src/a.ts:3'; do
+  i=$((i+1)); fixture "pe3-$i"; printf 'build-pr\nreview-needs-work-person\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"; FAKE_SITE="$site" next_round "$site"
+done
+FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":".claude/plans"}}' fixture pe3-record
+printf '.claude/*\n!.claude/plans/\n' > "$d/main/.gitignore" && git -C "$d/main" commit -qam 'track .claude/plans' && git -C "$d/main" push -q origin main 2>/dev/null
+printf 'build-pr\nreview-needs-work-person\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"; FAKE_SITE=.claude/plans/main-42-decisions.md:9 next_round "the run's own record under .claude/"
+
+# (pe4) a failing CI check is work for the build too
+fixture pe4; touch "$FAKE_GH/ci-red"; printf 'build-pr\nreview-needs-work-person\nbuild-nothing\n' > "$FAKE_CLAUDE_PLAN"; next_round "a person's edits on a CI-red head"
+[ "$CASE_ON" -eq 0 ] || { grep -q '^## Failing CI checks$' "$FAKE_GH/prompt-3.txt" && ok "(pe4) that build gets the failing check" || bad "(pe4) prompt 3 has no CI section"; }
 
 # (lr6) after the first launch reads round 1's verdict, seven newer run dirs hold no usable one: an empty verdict.tsv, a
 # verdict on another PR, one whose line 3 is a reason: line, one that reviewed a sha the worktree does not hold, a

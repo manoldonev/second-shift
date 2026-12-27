@@ -98,6 +98,28 @@ own text (`interviewing-baseline`, "Precedence when sources disagree"):
   `ticket-sourced` row of Kind `fact`. Its Resolution quotes the sentence and cites that ticket by
   URL (`https://<site>/browse/<KEY>`).
 
+## An edit that the build may not make
+
+A lane build may not edit some files that sessions load. They are the person's files: any file in a
+subfolder of `.claude/` at the root of the repo (`rules/`, `agents/`, `skills/`, `hooks/` and others),
+`.claude/settings.json` and `.claude/settings.local.json`. The run's own record and plan are the one
+exception, when `paths.plansDir` is in `.claude/`.
+
+When the ticket needs an edit of such a file, record it as a human setup row (`plan-interview`,
+step 2), never as work for the build:
+
+- The Resolution gives the file and the exact change. It says that a person commits it on the PR
+  branch, and that it is due before the merge. `Verify:` gives a command that shows it.
+- When a check of the repo is red without the edit, the row says so, and the edit is due as soon as
+  the PR is open.
+- A choice about the content of the edit is a decision question, with a row of its own.
+
+The rest of the ticket is built as usual. The review keeps the missing edit as an open finding until
+the PR branch holds it.
+
+**When nothing else is left to build**, stop before the Receipt. Give the operator each file and its
+exact change, and say that the ticket needs no run. Write no receipt and set no label.
+
 ## Per ticket, per slice
 
 **On a split** the interview runs for each slice in turn — the slices without a receipt, on a
