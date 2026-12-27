@@ -422,9 +422,6 @@ expect "quoted JVM directory names: the source keeps them plain" "$OUT" '.comman
 expect "quoted JVM directory names: double quotes" "$OUT" '.commands.test.value' '"my api/gradlew" -p "my api" test && "my server/mvnw" -f "my server/pom.xml" -B -ntp test && npm --prefix "my app" run test'
 expect "quoted JVM directory names: no backslash in a command" "$OUT" '[.commands[].value | strings | select(contains("\\"))] | length' 0
 
-# `run`: the start of each command that reaches a stack from the repo root, quoted as the drafted commands are
-RUNS='.stacks | map(.run) | join("|")'
-expect "run: quoted directory names" "$OUT" "$RUNS" '"my api/gradlew" -p "my api"|"my server/mvnw" -f "my server/pom.xml" -B -ntp|npm --prefix "my app" run'
 subrepo quay; scripts "my web" '{"test":"vitest run"}'; scripts "my zone" '{"test":"vitest run"}'; touch "$R/my web/yarn.lock" "$R/my zone/pnpm-lock.yaml"
 OUT="$("$DETECT" "$R")"
 expect "yarn and pnpm: double quotes" "$OUT" '.commands.test.value' 'yarn --cwd "my web" test && pnpm -C "my zone" test'
@@ -444,7 +441,7 @@ for n in 'my $HOME' 'a `b`' 'a "b"' 'a\b' $'a\tb'; do
   check "odd name $q: escaped, one word (got '$CMD' '$GOT')" "$([[ "$CMD" == "$q/gradlew -p $q test" && "$GOT" == "[-p][$n][test]" ]] && echo 0 || echo 1)"
 done
 rm "$RJ3/backend/gradlew"
-expect "run: gradle backend/, no wrapper" "$("$DETECT" "$RJ3")" "$RUNS" "gradle -p backend"
+expect "gradle backend/, no wrapper: system gradle" "$("$DETECT" "$RJ3")" '.commands.test.value' "gradle -p backend test"
 
 # A pinned yarn or pnpm version, with a stub `corepack` that prints its words
 COREPACK_STUB="$TMP/corepack-stub"; mkdir -p "$COREPACK_STUB"; cp "$STUBS/npm" "$COREPACK_STUB/corepack"
@@ -457,7 +454,6 @@ subrepo pinned; scripts ui "$ALL_SCRIPTS" '{"packageManager":"pnpm@9.12.3+sha512
 PNPM_UI="corepack pnpm@9.12.3+sha512.abc123 -C ui"
 OUT="$(corepack_detect)"
 expect "pnpm pin with a hash: each command" "$OUT" "$COMMANDS" "$PNPM_UI lint|$PNPM_UI typecheck|$PNPM_UI test|$PNPM_UI build|$PNPM_UI format"
-expect "pnpm pin with a hash: run"          "$OUT" "$RUNS" "$PNPM_UI"
 expect "pnpm pin with a hash: the source has no hash" "$OUT" '.commands.test.source' "ui/package.json scripts.test (ui/package.json pins pnpm@9.12.3$NOTE_NEW"
 expect "pnpm pin with a hash: the manager stays pnpm" "$OUT" '"\(.packageManager.value) \(.stacks[0].buildTool)"' "pnpm pnpm"
 
@@ -486,7 +482,7 @@ unused_pin() { # $1 lockfile, $2 pin, $3 the pin in the source, $4 the reason, $
   case "$1" in yarn.lock) call="yarn --cwd ui" ;; pnpm-lock.yaml) call="pnpm -C ui" ;; esac
   if [[ -n "${5:-}" ]]; then OUT="$(PATH="$COREPACK_STUB:$PATH" "$DETECT" "$R")"; else OUT="$(corepack_detect)"; fi
   rm -rf "$R"
-  expect "unused pin $2 beside $1${5:+, no Corepack}: the plain command and run" "$OUT" '"\(.commands.test.value)|\(.stacks[0].run)"' "$call test|$call"
+  expect "unused pin $2 beside $1${5:+, no Corepack}: the plain command" "$OUT" '.commands.test.value' "$call test"
   expect "unused pin $2 beside $1${5:+, no Corepack}: the reason" "$OUT" '.commands.test.source' \
     "ui/package.json scripts.test (ui/package.json pins $3, which is not used: $4)"
 }
@@ -528,10 +524,10 @@ put - mvnw; put pom-plain.xml out/x/pom.xml; put pom-plain.xml gen/pom.xml; prin
 put pom-plain.xml e2e/api/pom.xml; put pom-plain.xml apps/Fixtures/x/pom.xml; put pom-plain.xml tests/pom.xml
 OUT="$("$DETECT" "$R")"
 expect "several builds: the outermost ones, no ignored or deep test-only one" "$OUT" "$STACK_LIST" "jvm server maven,jvm tests maven,jvm a/b-x maven,jvm a/b/c maven"
-expect "several builds: the root wrapper with -f" "$OUT" '.stacks[0].run' "./mvnw -f server/pom.xml -B -ntp"
+expect "several builds: the root wrapper with -f" "$OUT" '.commands.test.value | split(" && ")[0]' "./mvnw -f server/pom.xml -B -ntp test"
 # shellcheck disable=SC2016  # the literal text of the old wrapper's call
 printf '%s\n' 'BASE_DIR=`find_maven_basedir "$(pwd)"`' > "$R/a/b/c/mvnw"
-expect "a deep pwd-based wrapper: system mvn" "$("$DETECT" "$R")" '.stacks[3].run' "mvn -f a/b/c/pom.xml -B -ntp"
+expect "a deep pwd-based wrapper: system mvn" "$("$DETECT" "$R")" '.commands.test.value | split(" && ")[3]' "mvn -f a/b/c/pom.xml -B -ntp test"
 
 # Below an Android build: its modules, and a build of its own
 subrepo rover; put build-android-root.gradle mobile/android/build.gradle; put - gradlew

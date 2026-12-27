@@ -81,3 +81,7 @@ release's `CHANGELOG.md` entry.
     nothing to do: the copies keep working. After you run `/second-shift:onboard` again, you can delete
     `.claude/tools/second-shift-doctor.sh`, `.claude/tools/second-shift-unclaim.sh` (when you took the
     new unclaim workflow) and `.claude/second-shift/.known-extensions`.
+  - The check that a new test fails without the change, and the check of the test tags in the task plan.
+    The review now names the test of each criterion. Delete `testRunners` and `testSupport` from your
+    config when you like: v21 ignores them, and v22.0.0 refuses them. The slug
+    `plan-coverage-uncheckable` no longer occurs.

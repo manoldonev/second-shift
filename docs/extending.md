@@ -58,7 +58,7 @@ A value the plugin would otherwise hardcode lives in config, and every such key 
 
 Pure parameterization — no ordering, no logic. A published key that nothing actually reads is caught by `scripts/check-dispatchers-and-readers.sh` (surface rot is a lint failure, not a silent no-op).
 
-[`config-grill.sh`](../plugins/second-shift/skills/onboard/tools/config-grill.sh) looks at the tree for two gaps that `config-lint` cannot see, because absence is legal for every optional key: tests with no `testRunners` entry, and a Maven or Gradle build that no check runs. `/second-shift:onboard` runs it on its draft before the accept-or-edit screen, and `/second-shift:doctor` runs it on the committed config. Its findings are advisory. Field reference: [`config-schema.md`](config-schema.md).
+[`config-grill.sh`](../plugins/second-shift/skills/onboard/tools/config-grill.sh) looks at the tree for a gap that `config-lint` cannot see: a Maven or Gradle build that no check runs. `/second-shift:onboard` runs it on its draft before the accept-or-edit screen, and `/second-shift:doctor` runs it on the committed config. Its findings are advisory. Field reference: [`config-schema.md`](config-schema.md).
 
 ### 3.2 `extraLanes` — add a verify command
 

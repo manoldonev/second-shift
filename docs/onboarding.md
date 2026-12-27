@@ -147,13 +147,6 @@ A plugin the build file itself does not declare (one in a parent pom or a conven
 leaves its check `null`: fill it in. Integration tests (Failsafe, or a Gradle `integrationTest`
 task) are named in the provenance and never drafted, because they usually need Docker.
 
-The drafted test runner cannot run a class that a Gradle build excludes from its `test` task. The
-grill names each Gradle build file that mentions an exclusion (`exclude`, `excludes` or `setExcludes`
-with a quoted pattern on the same line, or `excludeTestsMatching`). It does not work out which classes
-that is, so read the file: the note can also be about a jar. JUnit tags, `include` lists, convention
-plugins, variables and a pattern on another line than its `exclude` get no note. A Maven runner runs
-each class, because `-Dtest` overrides the excludes of the pom.
-
 When the build sits beside a root `package.json`, as when the frontend is built into the Spring Boot
 jar, each check runs the JVM command first and then the `package.json` script, joined with `&&`.
 When a root build already runs the npm tests in its own test phase (frontend-maven-plugin bound to

@@ -277,7 +277,7 @@ grep -qF 'build: new-selftest.sh is 100755 in its commit but not executable on d
   && ok "(zk) the log names the file whose exec bit the scheduler set" || bad "(zk) no exec-bit line in the log"
 
 # (zi) a plansDir under .claude/ — the build's hook is given the record and the plan, so the build can write the plan
-#      the plan coverage requires and edit the record's rows there; any other file in that dir is still denied
+#      and edit the record's rows there; any other file in that dir is still denied
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":".claude/plans"}}' fixture zi
 printf '.claude/*\n!.claude/plans/\n' > "$d/main/.gitignore" && git -C "$d/main" commit -qam 'track .claude/plans' && git -C "$d/main" push -q origin main 2>/dev/null
 printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(zi) a run whose plansDir is .claude/plans"

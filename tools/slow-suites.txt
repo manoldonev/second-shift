@@ -4,14 +4,11 @@ plugins/audit-toolkit/skills/sweep/tools/sweep-selftest.sh
 plugins/dev-pipeline/skills/run/herdr-adapter-selftest.sh
 plugins/dev-pipeline/skills/run/run-audit-selftest.sh
 plugins/dev-pipeline/skills/run/run-block-selftest.sh
-plugins/dev-pipeline/skills/run/run-cases-selftest.sh
 plugins/dev-pipeline/skills/run/run-ci-selftest.sh
 plugins/dev-pipeline/skills/run/run-claim-selftest.sh
 plugins/dev-pipeline/skills/run/run-design-selftest.sh
 plugins/dev-pipeline/skills/run/run-detach-selftest.sh
 plugins/dev-pipeline/skills/run/run-joined-selftest.sh
-plugins/dev-pipeline/skills/run/run-judge-selftest.sh
-plugins/dev-pipeline/skills/run/run-junit-selftest.sh
 plugins/dev-pipeline/skills/run/run-later-round-selftest.sh
 plugins/dev-pipeline/skills/run/run-mcp-access-selftest.sh
 plugins/dev-pipeline/skills/run/run-operator-selftest.sh

@@ -33,8 +33,7 @@
 #                             their Bash timeouts at that value (floor 120 s)
 #       RUN_COST_CEILING      USD (100); RUN_CHECKS_RED_MAX (3)
 #       RUN_LANE_TIMEOUT      seconds (1800), a positive integer: the bound on each setup lane, check and smoke command,
-#                             and the cap on all calls of one fails-without-the-change check together, and on the whole
-#                             wait for CI after an approve on a failing check
+#                             and the cap on the whole wait for CI after an approve on a failing check
 #       SECOND_SHIFT_INTAKE_TOOLKIT_ROOT   the intake-toolkit whose ledger-lint.sh lints the receipt (default: the
 #                             installPath of the enabled intake-toolkit record in `claude plugin list --json`)
 #       These variables and --max-rounds (3) are the only way to set a limit; the config has no key for one.
@@ -59,14 +58,7 @@
 #                 the design.liveRender.servers started, each its own process group, stopped at every exit)
 #   6 rounds     (premise; worktree at the pushed head; BUILD; its stop on a pause-and-ask region; in-flight check; one PR;
 #                 conventions; record lint at the head, with a reason or the operator's words in each row changed
-#                 since the first commit (tools/record-changes.sh); checks from the first commit; the plan's AC coverage
-#                 (tools/plan-coverage.sh: the record at the first commit, the plan at the head, and
-#                 the record at the head for an AC added under a recorded departure);
-#                 fails without the change (the head's tagged test files on the record commit's
-#                 tree, run through commands.<id>.testRunners — per file, or one batch per
-#                 reporting runner — each named test must fail there; a pending one, and each
-#                 selected case, must then pass at the head);
-#                 route smoke; review input;
+#                 since the first commit (tools/record-changes.sh); checks from the first commit; route smoke; review input;
 #                 REVIEW, re-spawned once when dark or when its pass 1 leaves no findings: pass 1 and a
 #                 plain session, each blind to the record (tools/plain-review.sh), then pass 2 in a fresh
 #                 session given the pass-1 findings; the pass-1, pass-2 and plain drafts joined by tools/verdict-join.sh
@@ -90,11 +82,9 @@
 # Rules every line below keeps:
 #   - a predicate that cannot be evaluated refuses under a named slug; a failed read is never a pass;
 #   - no refusal inside `$(...)`, a pipe or a piped loop — producers return non-zero, the CALLER refuses;
-#   - nothing here discards work: no `reset --hard`, no forced removal, no checkout over a dirty tree (the
-#     fails-without-the-change leg detaches only a tree with no tracked change, and goes back by an unforced
-#     checkout); the one history rewrite is rebase_onto_base's clean rebase onto a moved base, pushed under a lease;
-#   - the record's sections, the checks and the frames are read from its FIRST commit, never the head —
-#     one exception: the plan's AC coverage reads it for an AC added under a recorded departure, and nothing else;
+#   - nothing here discards work: no `reset --hard`, no forced removal, no checkout over a dirty tree;
+#     the one history rewrite is rebase_onto_base's clean rebase onto a moved base, pushed under a lease;
+#   - the record's sections, the checks and the frames are read from its FIRST commit, never the head;
 #   - every session is a fresh process with a wall-clock bound; every attempt keeps its own files;
 #   - a regex or record form is stated exactly, never paraphrased.
 #
@@ -103,8 +93,7 @@
 #         stopped on a pause-and-ask region of the record, which only the requester decides), no-progress (in a
 #         round after the first of a launch, the build left the head at the sha the latest bound verdict reviewed), pr-ambiguous,
 #         closeout-inflight(-unreadable), staleness-unreadable, verdict-uncheckable (the bound verdict's
-#         body could not be checked), plan-coverage-uncheckable (the record's Test intent
-#         at its first commit could not be read as an AC set), baseline-unwritten (a clean rebase was pushed but
+#         body could not be checked), baseline-unwritten (a clean rebase was pushed but
 #         the PR body's 'Record baseline:' line could not be moved to the new record commit)
 #       2 usage-* (the argv), env-* (the environment; most fire before anything is spawned, but
 #         env-not-ready, env-worktree*, env-remote-unreadable, env-tracker-unreadable, env-shallow-history,
@@ -448,7 +437,7 @@ lane() { # lane <command>: its output on stdout; a lane past its bound is red
   local out="$STATE/lane.out" rc
   bounded_group "$LANE_TO" "$out" "$1" keep; rc=$?
   cat "$out" 2>/dev/null
-  [ "$FWC_TIMED_OUT" -eq 0 ] || { echo "TIMED OUT after ${LANE_TO}s (RUN_LANE_TIMEOUT)"; return 124; }
+  [ "$GROUP_TIMED_OUT" -eq 0 ] || { echo "TIMED OUT after ${LANE_TO}s (RUN_LANE_TIMEOUT)"; return 124; }
   return "$rc"
 }
 # one piece of a shell word: a quoted run and an escaped character may hold a space. Kept in a variable: bash 3.2 reads a quoted =~ pattern as text
@@ -510,22 +499,6 @@ cmd_grants() { # cmd_grants <command> [xargs]: one ',Bash(...)' rule per command
     case "$(first_word "$run")" in rm|sh|bash|zsh|env|eval|exec|sudo|nohup|cd|python3) continue ;; esac
     printf ',Bash(%s*)' "$run"
   done < <(awk '{ gsub(/&&|\|\||[|;]/, "\n"); print }' <<<"$1")
-}
-file_grants() { # file_grants <one-file command>: one ',Bash(...)' rule per command of it, as typed, with a * for each placeholder
-  # and for each , ( ) { or }, which would break the rule. Separators in quotes do not split; a redirection becomes a *
-  awk -v sq="'" '
-    { gsub(/[{](file|cases)[}]/, "*"); n = length($0); seg = ""; q = ""; cut = 0
-      for (i = 1; i <= n + 1; i++) {
-        c = substr($0, i, 1); near = (i > 1 ? substr($0, i - 1, 1) : "") substr($0, i + 1, 1)
-        if (i > n || (q == "" && (c ~ /[|;()]/ || (c == "&" && near !~ /[<>]/)))) {
-          gsub(/[,(){}]/, "*", seg); gsub(/[*]+/, "*", seg); gsub(/^[ \t]+|[ \t]+$/, "", seg)
-          if (seg != "" && seg !~ /^[*]/) printf ",Bash(%s)", seg
-          seg = ""; cut = 0; continue
-        }
-        if (q != "") { if (c == q) q = "" } else if (c == "\"" || c == sq) q = c
-        else if (!cut && c ~ /[<>]/) { sub(/[ \t]*[0-9&]*$/, "", seg); seg = seg "*"; cut = 1 }
-        if (!cut) seg = seg c
-      } }' <<<"$1"
 }
 # -- session flags --
 DISALLOWED="AskUserQuestion,EnterWorktree,ExitWorktree"
@@ -629,11 +602,11 @@ own_from() {
 }
 shallow_history() { echo "a parent of a commit on $BRANCH is not in $MAIN_ROOT (a shallow clone), so the record commit cannot be found in the history as pushed — run 'git -C $MAIN_ROOT fetch --unshallow origin', then re-launch"; }
 record_at_first() { git -C "$WT" show "$FIRST:$RECORD_REL" 2>/dev/null; }
-record_at_head() { git -C "$WT" show "$HEAD_SHA:$RECORD_REL" 2>/dev/null; }   # read by plan-coverage.sh --head for operator-added ACs only
+record_at_head() { git -C "$WT" show "$HEAD_SHA:$RECORD_REL" 2>/dev/null; }
 record_at_pushed_tip() { git -C "$MAIN_ROOT" show "$PUSHED_TIP:$RECORD_REL" 2>/dev/null; }
 record_text() { if [ -n "$FIRST" ]; then record_at_first; elif [ "${RECORD_SOURCE:-}" = committed ]; then record_at_pushed_tip; else cat "$RECORD" 2>/dev/null; fi; }
 # the build is asked for a plan only when the record at FIRST carries the section (a v4 receipt's)
-# (the caller has read the record at FIRST already; were this read to fail, plan_coverage's own read refuses the run)
+# (the caller has read the record at FIRST already)
 record_has_test_intent() { local r; r="$(record_at_first)" || return 1; grep -qiE '^#+[[:space:]]+test intent[[:space:]]*$' <<<"$r"; }
 # the heading rule: exact title at any depth, case-folded; ANY heading closes the section; the FIRST such section decides
 section_of() { awk -v h="$1" 'on && /^#+[[:space:]]/ {on=0; done=1} !done && tolower($0) ~ ("^#+[[:space:]]+" h "[[:space:]]*$") {on=1; next} on'; }
@@ -795,17 +768,11 @@ setup_before_build() { # setup_before_build <attempt>: once per launch, so the f
   run_setup "$log" && return 0
   SETUP_RED="$log"; say "setup: RED before the build ($log) — the build is told; the checks run the setup lanes again at the pushed head"
 }
-already_ran() { # already_ran <result lines> <record check> -> '<passed|failed>\t<path>' when the check runs, as the repo does, a file that has a result line; else 1
+already_ran() { # already_ran <result lines> <record check> -> '<passed|failed>\t<path>' when the check is `bash <path>` of a file that has a result line; else 1
   # any other text is a check with its own settings, which can be stricter than the configured check
-  local v p g cmd
+  local v p
   while IFS=$'\t' read -r _ v p; do
-    case "$2" in *"$p"*) ;; *) continue ;; esac
     [ "$2" != "bash $p" ] || { printf '%s\t%s' "$v" "$p"; return 0; }
-    while IFS=$'\t' read -r g cmd; do
-      # shellcheck disable=SC2254  # $g IS a glob, as in runner_for
-      case "$p" in $g) ;; *) continue ;; esac
-      [ "$2" != "$(subst "$cmd" '{file}' "$p")" ] && [ "$2" != "$(subst "$cmd" '{file}' "$(shquote "$p")")" ] || { printf '%s\t%s' "$v" "$p"; return 0; }
-    done < <(test_runners | jq -r 'select((.format // "exit") == "exit") | .command as $c | .when[]? | strings | "\(.)\t\($c)"')
   done < <(awk -F'\t' 'NF == 3 && $3 != "" { v[$3] = $2 } END { for (p in v) printf "file\t%s\t%s\n", v[p], p }' "$1")
   return 1
 }
@@ -837,486 +804,24 @@ EOF
   [ "$n" -gt 0 ] || say "checks: every configured lane is when-scoped and none matched this diff — configured, not unverified"
   return $rc
 }
-# -- the plan's AC coverage: tools/plan-coverage.sh from $TOOLS (the installed plugin, outside every dir
-# the build is granted), handed the record at FIRST, the record at the pushed head (read for an AC added under a
-# recorded departure, nothing else) and the plan at the pushed head as git objects through pipes — never the
-# worktree, $STATE or the config, all of which the build can write. Not a configured lane: its exit code is the result.
-# PLAN_NOTES is the latest check's run-block lines; the plan's position is noted, never gating: no commit order proves a
-# test came first, so the scheduler proves "fails without the change" instead (fails_without_change below) --
-PLAN_NOTES=""
-plan_coverage() { # plan_coverage <attempt> -> the script's exit: 0 pass · 1 red (the log: $STATE/plan-coverage-<attempt>.log) · 2 uncheckable · 3 not-applicable
-  local log="$STATE/plan-coverage-$1.log" out rc after pos
-  if git -C "$WT" cat-file -e "$HEAD_SHA:$PLAN_REL" 2>/dev/null; then
-    out="$(bash "$TOOLS/plan-coverage.sh" --head <(record_at_head) <(record_at_first) <(git -C "$WT" show "$HEAD_SHA:$PLAN_REL" 2>/dev/null) 2>&1)"; rc=$?
-  else # no such file: the script names the plan missing at the head
-    out="$(bash "$TOOLS/plan-coverage.sh" --head <(record_at_head) <(record_at_first) "$HEAD_SHA:$PLAN_REL" 2>&1)"; rc=$?
-  fi
-  if [ "$rc" -eq 3 ]; then
-    PLAN_NOTES="$(printf '%s' "$out" | tail -n 1 | sed 's/^plan-coverage:/plan coverage:/')"$'\n'; say "${PLAN_NOTES%$'\n'}"; return 3
-  fi
-  after="$(git -C "$WT" rev-list --reverse --first-parent "$FIRST..$HEAD_SHA" 2>/dev/null | head -n 1)"
-  if [ -z "$after" ]; then pos="no commit follows the record commit $FIRST"
-  elif [ -n "$(git -C "$WT" diff-tree --no-commit-id --name-only --diff-filter=A -r "$after" -- "$PLAN_REL" 2>/dev/null)" ]; then pos="the first commit after the record ($after) added $PLAN_REL"
-  else pos="the first commit after the record ($after) did not add $PLAN_REL"; fi
-  { echo "plan coverage: tools/plan-coverage.sh read the record at $FIRST and $PLAN_REL at $HEAD_SHA (exit $rc)"
-    printf '%s\n' "$out"; echo "plan position (noted, not checked): $pos"; } > "$log"
-  PLAN_NOTES="plan coverage at $HEAD_SHA: $(printf '%s' "$out" | tail -n 1 | sed 's/^plan-coverage: //')"$'\n'"plan position: $pos"$'\n'
-  say "plan coverage: exit $rc — $(printf '%s' "$out" | tail -n 1 | sed 's/^plan-coverage: //') (log: $log)"; say "plan position: $pos"
-  return "$rc"
-}
-# -- fails without the change: after the checks and the coverage pass, the head's tagged test
-# files are applied onto the record commit's tree (the base code, none of the build's), beside the head's testSupport files
-# (never run), and run through the first configured testRunners entry whose `when` glob matches each. The runner's `format`
-# decides the unit: exit runs one file and its exit code judges the file (any failure counts, but 126 and 127 are a runner that did not start);
-# cases runs one file and judges each named file::case by the `case<TAB><passed|failed><TAB><id>` line it prints; vitest-json
-# and jest-json run every file of the runner in one call and judge each named test by its row in the JSON report; junit-xml
-# runs every class of the runner in one Maven or Gradle call and judges each named test by its rows in the XML reports. Every named
-# test must fail there. One whose file does not load or compile there, or that sits behind a failing vitest beforeAll, is pending:
-# the head leg runs it after the restore, at the head, with each selected test of a {cases} runner that failed on the record
-# commit's tree, and each must pass (a selected test already red there is not run again).
-# Passing at the head is otherwise the checks'. A holds AC's files are kept off it and an unchecked AC's are noted, not run;
-# the AC-to-test map comes from plan-coverage.sh --files, never a second plan parser. The tree
-# is built in $WT, which keeps its ignored dependencies: detached to the record commit only when no tracked change is in it,
-# put back on the branch by a plain checkout — which carries any change rather than discard it — under an EXIT trap, and by
-# the next launch when a mark outlives the process (red_tree_restore). The runners were read at launch: a build cannot
-# change them mid-run -- Each call runs bounded (bounded_group): one that has not finished within its runner's timeoutSeconds
-# is red, never a failure, since a runner that hangs on every tree would otherwise pass every proof (a batch is
-# one call). The calls of both legs share one deadline, RUN_LANE_TIMEOUT after the first starts: past it no call
-# starts and its tests are red, while a call in flight keeps its own bound. A report is no weaker than the exit code it
-# replaces: it is deleted before each call and copied to the run's state right after, and deliberate forgery is the review's to catch
-FWC_NOTES=""
-FWC_TIMEOUT_DEFAULT=600
-FWC_GRACE=10
-FWC_TIMED_OUT=0
+GROUP_GRACE=10
+GROUP_TIMED_OUT=0
 bounded_group() { # bounded_group <secs> <out> <command> [keep] — the command in $WT, scrubbed, as the leader of its own session, so
-  # the bound reaches every descendant: TERM the group, KILL it after FWC_GRACE. What is left
-  # of the group after a clean exit is killed too, so nothing it backgrounded writes on the red tree during the restore; `keep`
-  # leaves it running, as a lane may start a service a later lane uses.
+  # the bound reaches every descendant: TERM the group, KILL it after GROUP_GRACE. What is left
+  # of the group after a clean exit is killed too; `keep` leaves it running, as a lane may start a service a later lane uses.
   # The time limit is wall-clock ($SECONDS), not counted polls: on a loaded machine a poll takes longer than its sleep
   local secs="$1" out="$2" end rc t=0
-  FWC_TIMED_OUT=0
+  GROUP_TIMED_OUT=0
   ( cd "$WT" && exec env "${SCRUB_ENV[@]}" perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- bash -c "$3" ) > "$out" 2>&1 < /dev/null & CHILD=$!
   end=$((SECONDS + secs)); while kill -0 "$CHILD" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
   if kill -0 "$CHILD" 2>/dev/null; then
-    FWC_TIMED_OUT=1; kill -TERM -- "-$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null   # the leader too, as the watch call: a setsid that failed leaves no group
-    while { kill -0 -- "-$CHILD" || kill -0 "$CHILD"; } 2>/dev/null && [ "$t" -lt $((FWC_GRACE * 5)) ]; do sleep 0.2; t=$((t+1)); done
+    GROUP_TIMED_OUT=1; kill -TERM -- "-$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null   # the leader too, as the watch call: a setsid that failed leaves no group
+    while { kill -0 -- "-$CHILD" || kill -0 "$CHILD"; } 2>/dev/null && [ "$t" -lt $((GROUP_GRACE * 5)) ]; do sleep 0.2; t=$((t+1)); done
     kill -KILL -- "-$CHILD" 2>/dev/null; kill -KILL "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""; return 1
   fi
   wait "$CHILD"; rc=$?; [ "${4:-}" = keep ] || kill -KILL -- "-$CHILD" 2>/dev/null; CHILD=""; return "$rc"
 }
-RED_TREE_MARK="$LOG_DIR/run-$ISSUE/red-tree"
 HANDOFF_MARK="$LOG_DIR/run-$ISSUE/handoff"   # 'run=<id> worktree=<path>'; it holds by existing, whatever it contains. Never read or written on github
-test_runners() { local key; key="$(commands_key)"; [ -n "$key" ] || return 0; jq -c --arg k "$key" '.commands[$k].testRunners[]? | objects' <<<"$CONFIG_JSON" 2>/dev/null; }
-runner_for() { # runner_for <file> -> '<index>\t<timeoutSeconds>\t<format>\t<command>' of the first testRunners entry a `when` glob of which matches the file; 1 when none does
-  local r g i=0
-  while IFS= read -r r; do
-    [ -n "$r" ] || continue
-    i=$((i + 1))
-    while IFS= read -r g; do
-      [ -n "$g" ] || continue
-      # shellcheck disable=SC2254  # $g IS a glob, by contract (extraLanes' `when`)
-      case "$1" in $g) printf '%s' "$r" | jq -r --argjson d "$FWC_TIMEOUT_DEFAULT" --arg i "$i" '"\($i)\t\(.timeoutSeconds // $d)\t\(.format // "exit")\t\(.command // "")"'; return 0 ;; esac
-    done <<EOF
-$(printf '%s' "$r" | jq -r '.when[]? | strings')
-EOF
-  done <<EOF
-$(test_runners)
-EOF
-  return 1
-}
-file_runners() { # the entries a build can call itself: the other formats need paths the scheduler fills in
-  # a file that is itself the program, also after env and NAME=value words, gets ./, because the only rule that fits a bare path grants every command
-  test_runners | jq -c 'select((.format // "exit") | . == "exit" or . == "cases") | select(.command | type == "string")
-    | .command |= gsub("(?<before>(^|[&|;(])\\s*((env|-u\\s+\\S+|-\\S+|[A-Za-z_][A-Za-z0-9_]*=\\S*)\\s+)*)[{]file[}]"; .before + "./{file}")'
-}
-runner_name() { # runner_name <index, from 1> -> 'testRunners[<n>] (<when globs>)', the name a red gives the runner
-  printf 'testRunners[%s] (%s)' "$(($1 - 1))" "$(test_runners | sed -n "${1}p" | jq -r '[.when[]? | strings] | join(", ")')"
-}
-test_support() { local key; key="$(commands_key)"; [ -n "$key" ] || return 0; jq -r --arg k "$key" '.commands[$k].testSupport[]? | strings' <<<"$CONFIG_JSON" 2>/dev/null; }
-support_files() { # the files changed since the record commit that a testSupport glob matches and the head carries
-  # (one the head deleted is left as the record commit has it, so the tree still builds)
-  local globs f g; globs="$(test_support)"; [ -n "$globs" ] || return 0
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    while IFS= read -r g; do
-      [ -n "$g" ] || continue
-      # shellcheck disable=SC2254  # $g IS a glob, matched as `when` is
-      case "$f" in $g) git -C "$WT" cat-file -e "$HEAD_SHA:$f" 2>/dev/null && printf '%s\n' "$f"; break ;; esac
-    done <<<"$globs"
-  done <<EOF
-$(git -C "$WT" -c core.quotePath=false diff --name-only --no-renames "$FIRST" "$HEAD_SHA" 2>/dev/null)
-EOF
-}
-subst_many() { # subst_many <template> <placeholder> <replacement> [<placeholder> <replacement> ...] — one walk, so the text one
-  # placeholder inserts is never read for another (a build names the files and the cases)
-  local t="$1" out="" i p pre best bpre bp br; shift
-  while :; do
-    best=-1
-    for ((i = 1; i < $#; i += 2)); do
-      p="${!i}"; pre="${t%%"$p"*}"
-      [ "$pre" != "$t" ] || continue
-      if [ "$best" -lt 0 ] || [ "${#pre}" -lt "$best" ]; then best=${#pre}; bpre="$pre"; bp="$p"; br="$((i + 1))"; br="${!br}"; fi
-    done
-    [ "$best" -ge 0 ] || break
-    out="$out$bpre$br"; t="${t:${#bpre}+${#bp}}"
-  done
-  printf '%s' "$out$t"
-}
-fwc_realpath() { # fwc_realpath <repo-relative file> -> its path under the worktree, symlinks resolved, as a runner reports it
-  local dir; dir="$(cd "$WT/$(dirname "$1")" 2>/dev/null && pwd -P)" || dir="$WT/$(dirname "$1")"
-  printf '%s/%s' "$dir" "$(basename "$1")"
-}
-# One named test against a vitest/jest JSON report (the shape: testResults[] of {name: the file's absolute
-# path, status, message, assertionResults[] of {ancestorTitles, title, status}}, in both runners). The case,
-# split on ' > ', must equal ancestorTitles + title exactly. Prints one word: failed · passed · status <s> · pending hook (a
-# vitest beforeAll failure: the file failed with an empty message and no failed row) · pending load (no row, the file failed
-# with a message: it does not load) · ambiguous <n> · not-collected (the file is not in the report) · did-not-run
-# shellcheck disable=SC2016  # a jq program: its $names are jq's
-FWC_JUDGE='
-  [(.testResults // [])[] | select(.name == $n1 or .name == $n2)] as $fr
-  | if ($fr | length) == 0 then "not-collected"
-    else [$fr[] | (.assertionResults // [])[]] as $rows
-    | ($c | split(" > ")) as $want
-    | [$rows[] | select(((.ancestorTitles // []) + [.title]) == $want)] as $m
-    | if ($m | length) > 1 then "ambiguous \($m | length)"
-      elif ($m | length) == 1 then
-        if $m[0].status == "failed" then "failed"
-        elif $m[0].status == "passed" then "passed"
-        elif $fmt == "vitest-json" and any($fr[]; .status == "failed" and ((.message // "") == ""))
-             and ([$rows[] | select(.status == "failed")] | length) == 0 then "pending hook"
-        else "status \($m[0].status)" end
-      elif ($rows | length) > 0 then "did-not-run"
-      elif any($fr[]; .status == "failed" and ((.message // "") != "")) then "pending load"
-      else "did-not-run" end
-    end'
-fwc_json_verdict() { # fwc_json_verdict <report> <file> <case> <format>
-  jq -r --arg n1 "$(fwc_realpath "$2")" --arg n2 "$WT/$2" --arg c "$3" --arg fmt "$4" "$FWC_JUDGE" "$1" 2>/dev/null || echo not-collected
-}
-# A file or a case is the build's text: awk reads it from ENVIRON, never `-v`, which turns a backslash escape into another string
-fwc_cases_verdict() { # fwc_cases_verdict <output> <case> — a cases runner's case lines are its report
-  local rows n; rows="$(FWC_C="$2" awk -F'\t' '$1 == "case" && ($2 == "passed" || $2 == "failed") && $3 == ENVIRON["FWC_C"] { print $2 }' "$1" 2>/dev/null)"
-  n="$(printf '%s' "$rows" | grep -c .)"
-  if [ "$n" -eq 0 ]; then echo did-not-run; elif [ "$n" -eq 1 ]; then echo "$rows"; else echo "ambiguous $n"; fi
-}
-junit_runners() { # junit_runners <maven|gradle> -> the junit-xml runners of that tool, as runner_name gives them; the command's selector says which tool
-  test_runners | jq -rs --arg t "$1" '[to_entries[] | select(.value.format == "junit-xml")
-    | select((if .value.command // "" | contains("-Dtest={classes}") then "maven" else "gradle" end) == $t)
-    | "testRunners[\(.key)] (\([.value.when[]? | strings] | join(", ")))"] | join(", ")'
-}
-fwc_junit_reports() { # fwc_junit_reports <command> -> where its tool writes the XML under a module; neither tool has a flag that moves it
-  case "$1" in *"-Dtest={classes}"*) echo target/surefire-reports ;; *) echo build/test-results/test ;; esac
-}
-fwc_junit_class() { # fwc_junit_class <file> -> its fully qualified class name; 1 when it is not <module>/src/test/java/**/*.java
-  local p="/$1"
-  case "$p" in */src/test/java/?*.java) ;; *) return 1 ;; esac
-  p="${p#*/src/test/java/}"; p="${p%.java}"; printf '%s' "$p" | tr '/' '.'
-}
-fwc_junit_module() { # fwc_junit_module <file> -> its module's root, repo-relative, '.' at the top
-  local p="/$1"; p="${p%%/src/test/java/*}"; p="${p#/}"; printf '%s' "${p:-.}"
-}
-# One named test against a module's XML: every <testcase> whose classname is the test's class and whose name is the test's.
-# Surefire writes the method name, so its row is cut before the parameter list or invocation index. Gradle writes the display
-# name, which can start with a method's name and be another test: its row is the case itself, or the case plus nothing but a
-# parameter list, an index or both. RS="<" makes each tag one record. A test's captured output is
-# CDATA in the same file, so CDATA and comments are skipped. Prints one word: failed · passed · status skipped · ambiguous <n>
-# (Gradle: a row that is the case itself beside another match) · did-not-run (the file's class has rows, the test has none) ·
-# not-collected
-# shellcheck disable=SC2016  # an awk program: its $0 is awk's
-FWC_JUNIT_JUDGE='
-  function row(   n) {
-    if (cn != top && index(cn, top "$") != 1) return
-    any = 1; n = nm
-    if (gradle) { gsub(/&lt;/, "<", n); gsub(/&gt;/, ">", n); gsub(/&quot;/, "\"", n); gsub(/&amp;/, "\\&", n) }
-    else if (match(n, /[[({ ]/)) n = substr(n, 1, RSTART - 1)
-    if (cn != cls || want == "") return
-    if (n == want) exact++
-    else if (!gradle || index(n, want) != 1 || substr(n, length(want) + 1) !~ /^(\([^()]*\))?(\[[0-9]+\])?$/) return
-    hit++; if (bad) failed = 1; else if (skip) skipped = 1
-  }
-  BEGIN { RS = "<"; top = ENVIRON["FWC_TOP"]; cls = ENVIRON["FWC_CLASS"]; want = ENVIRON["FWC_METHOD"]; gradle = (ENVIRON["FWC_REPORTS"] ~ /^build\//) }
-  FNR == 1 { until = ""; intest = 0; next }
-  until != "" { if (index($0, until)) until = ""; next }
-  substr($0, 1, 8) == "![CDATA[" { if (!index($0, "]]>")) until = "]]>"; next }
-  substr($0, 1, 3) == "!--" { if (!index(substr($0, 4), "-->")) until = "-->"; next }
-  /^[!?]/ { next }
-  /^\// { if (intest) { if (depth == 0) { row(); intest = 0 } else depth-- } next }
-  match($0, /^[^ \t\r\n\/>]+/) {
-    tag = substr($0, 1, RLENGTH); rest = substr($0, RLENGTH + 1); split("", attr)
-    while (match(rest, /^[ \t\r\n]*[^ \t\r\n=\/>]+[ \t\r\n]*=[ \t\r\n]*/)) {
-      key = substr(rest, 1, RLENGTH); gsub(/[ \t\r\n=]/, "", key); rest = substr(rest, RLENGTH + 1)
-      q = substr(rest, 1, 1); if (q != "\"" && q != "\047") break
-      rest = substr(rest, 2); end = index(rest, q); if (!end) break
-      attr[key] = substr(rest, 1, end - 1); rest = substr(rest, end + 1)
-    }
-    empty = (rest ~ /^[ \t\r\n]*\//)
-    if (!intest && tag == "testcase") {
-      cn = attr["classname"]; nm = attr["name"]; bad = 0; skip = 0
-      if (empty) row(); else { intest = 1; depth = 0 }
-    } else if (intest) {
-      if (depth == 0 && (tag == "failure" || tag == "error")) bad = 1
-      if (depth == 0 && tag == "skipped") skip = 1
-      if (!empty) depth++
-    }
-  }
-  END { if (gradle && exact && hit > 1) print "ambiguous " hit; else print (failed ? "failed" : (skipped ? "status skipped" : (hit ? "passed" : (any ? "did-not-run" : "not-collected")))) }'
-fwc_junit_verdict() { # fwc_junit_verdict <the module's root> <its report directory, from fwc_junit_reports> <file> <case: [Inner > ...]name>
-  local dir="$1/$2" reports="$2" top nest=""; top="$(fwc_junit_class "$3")"
-  case "$4" in *" > "*) nest="\$$(subst "${4% > *}" ' > ' '$')" ;; esac
-  set -- "${4##* > }" "$dir"/TEST-*.xml
-  [ -e "$2" ] || { echo not-collected; return; }
-  LC_ALL=C FWC_REPORTS="$reports" FWC_TOP="$top" FWC_CLASS="$top$nest" FWC_METHOD="$1" awk "$FWC_JUNIT_JUDGE" "${@:2}" 2>/dev/null || echo not-collected
-}
-fwc_compile_error() { # fwc_compile_error <output> -> its first compiler error, Maven's or javac's, that names a file the check applied; nothing when none does
-  local f paths=""
-  while IFS= read -r f; do [ -z "$f" ] || paths="$paths$WT/$f"$'\n'"$(fwc_realpath "$f")"$'\n'"$f"$'\n'; done <<<"$apply"
-  # a path counts at the line's start or after a space only: the same relative path in another module follows a slash
-  LC_ALL=C FWC_PATHS="$paths" awk '
-    BEGIN { n = split(ENVIRON["FWC_PATHS"], p, "\n") }
-    /WARNING/ { next }
-    { for (i = 1; i <= n; i++) {
-        if (p[i] == "") continue
-        from = 1
-        while ((at = index(substr($0, from), p[i])) > 0) {
-          s = from + at - 1; t = substr($0, s + length(p[i])); from = s + 1
-          if (s > 1 && substr($0, s - 1, 1) != " ") continue
-          if (($0 ~ /ERROR/ && t ~ /^:\[[0-9]/) || t ~ /^:[0-9]+: error:/) { print; exit }
-        }
-      } }' "$1" 2>/dev/null
-}
-red_tree_restore() { # put $WT back on $BRANCH after the leg, never forced; 1 when git refuses (a change the checkout would overwrite)
-  [ -f "$RED_TREE_MARK" ] || return 0
-  git -C "$WT" checkout -q "$BRANCH" 2>/dev/null || return 1
-  rm -f "$RED_TREE_MARK"
-}
-# The leg's helpers below, and fwc_compile_error above, read and write fails_without_change's locals — map, log, red, ran, nt,
-# fl, notes, headq, key, apply, deadline — by bash's dynamic scope; they are called from it only
-fwc_ids() { FWC_F="$1" FWC_C="$2" awk -F'\t' '$1 == "run" && $3 == ENVIRON["FWC_F"] && $4 == ENVIRON["FWC_C"] { printf "%s ", $2 }' <<<"$map"; }   # every behavior AC tagged on this test
-fwc_rows_of() { FWC_F="$1" awk -F'\t' '$2 == ENVIRON["FWC_F"]' <<<"$2"; }   # fwc_rows_of <file> <tests: index\tfile\tcase lines> -> that file's lines
-fwc_label() { if [ -n "$2" ]; then printf '%s::%s' "$1" "$2"; else printf '%s' "$1"; fi; }
-fwc_red() { # fwc_red <file> <case> <why> — one red per AC tagged on the test, and one red still when no id is found: a red never vanishes
-  local id ids; ids="$(fwc_ids "$1" "$2")"
-  if [ -z "$ids" ]; then echo "RED: ? — $(fwc_label "$1" "$2") $3 (no AC of the plan's map names this test)" >> "$log"; red=$((red + 1)); return; fi
-  for id in $ids; do echo "RED: $id — $(fwc_label "$1" "$2") $3" >> "$log"; red=$((red + 1)); done
-}
-fwc_ok() { local id; for id in $(fwc_ids "$1" "$2"); do echo "ok: $id — $(fwc_label "$1" "$2") $3" >> "$log"; done; }
-fwc_run_red() { # fwc_run_red <index> <tests: index\tfile\tcase lines> <why> — ONE red naming the runner, covering its tests
-  local ids="" tl="" f c rest
-  while IFS=$'\t' read -r _ f c rest; do
-    [ -n "$f" ] || continue; ids="$ids$(fwc_ids "$f" "$c")"; tl="$tl${tl:+, }$(fwc_label "$f" "$c")"
-  done <<<"$2"
-  ids="$(printf '%s' "$ids" | tr ' ' '\n' | awk 'NF && !seen[$0]++' | paste -sd ' ' -)"
-  echo "RED: ${ids:-?} — $(runner_name "$1") $3 — the call covered $tl" >> "$log"; red=$((red + 1))
-}
-fwc_call() { # fwc_call <attempt> <secs> <command> -> its exit, bounded; its output at $STATE/fails-without-<attempt>.out and in the log
-  local rc
-  say "fails without the change: $3 (bound ${2}s)"; echo "\$ $3" >> "$log"
-  [ -n "$deadline" ] || deadline=$((SECONDS + LANE_TO))
-  # outside CI mode vitest and jest write a missing snapshot, and one that the change adds then refuses the checkout back.
-  # Exported in the child only: this shell's own CI is the PR's status, which the report prints
-  bounded_group "$2" "$STATE/fails-without-$1.out" "export CI=1"$'\n'"$3"; rc=$?
-  cat "$STATE/fails-without-$1.out" >> "$log" 2>/dev/null
-  return "$rc"
-}
-fwc_capped() { # fwc_capped <tests: index\tfile\tcase lines> <where> -> 0 when the deadline has passed, each test red; 1 when the call may start
-  local f c rest
-  [ -n "$deadline" ] && [ "$SECONDS" -ge "$deadline" ] || return 1
-  while IFS=$'\t' read -r _ f c rest; do
-    [ -z "$f" ] || fwc_red "$f" "$c" "was not run $2: the calls of this check together ran past ${LANE_TO}s, their cap (RUN_LANE_TIMEOUT) — tag smaller files"
-  done <<<"$1"
-}
-fwc_record_verdict() { # fwc_record_verdict <index> <file> <case> <verdict> <1 when the runner takes {cases}>
-  local id why
-  case "$4" in
-    failed) fwc_ok "$2" "$3" "fails on the record commit's tree"; nt=$((nt + 1))
-            [ "$5" -eq 0 ] || headq="$headq$1"$'\t'"$2"$'\t'"$3"$'\t'selected$'\n' ;;   # a case run alone may fail for lack of a sibling's setup
-    passed) fwc_red "$2" "$3" "passes on the record commit's tree ($FIRST) with the head's tagged test files applied: it does not fail without the change — make it test what the change does" ;;
-    "pending "*)
-      why="its file does not load there (it failed with a message and reported no test)"; [ "$4" != "pending hook" ] || why="it is skipped there behind a failing beforeAll (its file failed with an empty message and no failed test)"
-      [ "$4" != "pending compile" ] || why="its runner's test code does not compile there, and no row of the report names it"
-      for id in $(fwc_ids "$2" "$3"); do echo "pending: $id — $(fwc_label "$2" "$3"): $why — it must pass at the head" >> "$log"; done
-      headq="$headq$1"$'\t'"$2"$'\t'"$3"$'\t'"${4#pending }"$'\n' ;;
-    "status "*) fwc_red "$2" "$3" "is ${4#status } on the record commit's tree, not failed: a test that does not run proves nothing — remove its skip, only or todo" ;;
-    "ambiguous "*) fwc_red "$2" "$3" "is ambiguous: ${4#ambiguous } rows of the runner's report match it on the record commit's tree — give the tests distinct names" ;;
-    not-collected) fwc_red "$2" "$3" "was not collected: $(runner_name "$1") left $2 out of its report on the record commit's tree — check the runner's include globs and rootDir" ;;
-    *) fwc_red "$2" "$3" "did not run on the record commit's tree: no row of the runner's report names it" ;;
-  esac
-}
-fwc_head_verdict() { # fwc_head_verdict <index> <file> <case> <why it is on the head leg: load · hook · compile · selected> <verdict>
-  local id what
-  if [ "$5" != passed ]; then
-    fwc_red "$2" "$3" "does not pass at the head ($HEAD_SHA) — the report says: $5 — a pending test, and each selected case, must pass there"; return
-  fi
-  if [ "$4" = selected ]; then fwc_ok "$2" "$3" "passes at the head ($HEAD_SHA), run with only the selected cases"; return; fi
-  what="its file does not load on the record commit's tree"; [ "$4" != hook ] || what="its file fails in a beforeAll on the record commit's tree"
-  [ "$4" != compile ] || what="its runner's test code does not compile on the record commit's tree"
-  fwc_ok "$2" "$3" "passes at the head ($HEAD_SHA): file-level — $what"; nt=$((nt + 1)); fl=$((fl + 1))
-  for id in $(fwc_ids "$2" "$3"); do notes="$notes$id file-level — $(fwc_label "$2" "$3"): $what; the test passes at the head"$'\n'; done
-}
-fwc_leg() { # fwc_leg <record|head> <attempt> <index> <tests of that runner: index\tfile\tcase[\twhy] lines> — one runner's calls on one leg
-  local leg="$1" att="$2" i="$3" list="$4" r secs fmt cmd f c sel hc=0 why frc fq rep copy where v cls mods m broken reports
-  r="$(test_runners | sed -n "${i}p")"
-  secs="$(jq -r --argjson d "$FWC_TIMEOUT_DEFAULT" '.timeoutSeconds // $d' <<<"$r")"; fmt="$(jq -r '.format // "exit"' <<<"$r")"; cmd="$(jq -r '.command // ""' <<<"$r")"
-  case "$cmd" in *"{cases}"*) hc=1 ;; esac
-  where="on the record commit's tree"; [ "$leg" = record ] || where="at the head ($HEAD_SHA)"
-  case "$fmt" in
-    exit) # one call per file; its exit code judges the file — the record leg only
-      while IFS= read -r f; do
-        [ -n "$f" ] || continue
-        ! fwc_capped "$(fwc_rows_of "$f" "$list")" "$where" || continue
-        c="$(subst "$cmd" '{file}' "$(shquote "$f")")"; ran=$((ran + 1))
-        fwc_call "$att" "$secs" "$c"; frc=$?
-        if [ "$FWC_TIMED_OUT" -eq 1 ]; then fwc_run_red "$i" "$(fwc_rows_of "$f" "$list")" "did not finish within ${secs}s on the record commit's tree, and its process group was killed — tag a smaller file, or bound the wait inside it"
-        elif [ "$frc" -eq 0 ]; then fwc_red "$f" "" "passes on the record commit's tree ($FIRST) with the head's tagged test files applied: it does not fail without the change — make it test what the change does"
-        elif [ "$frc" -eq 126 ] || [ "$frc" -eq 127 ]; then fwc_run_red "$i" "$(fwc_rows_of "$f" "$list")" "could not start on the record commit's tree (exit $frc: the shell could not find or execute a command) — check its command and that its binary is in the worktree; a test that itself runs something the change adds must fail there with another exit code"
-        else fwc_ok "$f" "" "fails on the record commit's tree (exit $frc)"; fi
-      done <<<"$(cut -f2 <<<"$list" | awk 'NF && !seen[$0]++')" ;;
-    cases) # one call per file; its case lines are its report
-      while IFS= read -r f; do
-        [ -n "$f" ] || continue
-        ! fwc_capped "$(fwc_rows_of "$f" "$list")" "$where" || continue
-        sel="$(fwc_rows_of "$f" "$list" | cut -f3 | paste -sd ' ' -)"
-        c="$(subst_many "$cmd" '{file}' "$(shquote "$f")" '{cases}' "$(shquote "$sel")")"
-        fwc_call "$att" "$secs" "$c"
-        if [ "$FWC_TIMED_OUT" -eq 1 ]; then
-          fwc_run_red "$i" "$(fwc_rows_of "$f" "$list")" "did not finish within ${secs}s $where, and its process group was killed"; continue
-        fi
-        while IFS=$'\t' read -r _ f c why; do
-          [ -n "$f" ] || continue
-          if ! grep -qE $'^case\t(passed|failed)\t.' "$STATE/fails-without-$att.out" 2>/dev/null; then
-            fwc_red "$f" "$c" "did not run $where: $f printed no case lines — is the helper lib that prints them in testSupport (commands.$key.testSupport)?"; continue
-          fi
-          v="$(fwc_cases_verdict "$STATE/fails-without-$att.out" "$c")"
-          if [ "$leg" = record ]; then fwc_record_verdict "$i" "$f" "$c" "$v" "$hc"; else fwc_head_verdict "$i" "$f" "$c" "$why" "$v"; fi
-        done <<<"$(fwc_rows_of "$f" "$list")"
-      done <<<"$(cut -f2 <<<"$list" | awk 'NF && !seen[$0]++')" ;;
-    junit-xml) # one call over every class of the runner, judged by the XML reports in each file's own module
-      ! fwc_capped "$list" "$where" || return
-      cls=""; mods=""; reports="$(fwc_junit_reports "$cmd")"
-      while IFS= read -r f; do
-        [ -z "$f" ] || { cls="$cls$(fwc_junit_class "$f")"$'\n'; mods="$mods$(fwc_junit_module "$f")"$'\n'; }
-      done <<<"$(cut -f2 <<<"$list")"
-      cls="$(awk 'NF && !seen[$0]++' <<<"$cls")"; mods="$(awk 'NF && !seen[$0]++' <<<"$mods")"
-      while IFS= read -r m; do
-        rm -f "$WT/$m/$reports"/TEST-*.xml || { fwc_run_red "$i" "$list" "was not run $where: the old reports in $m/$reports could not be deleted"; return; }
-      done <<<"$mods"
-      case "$reports" in
-        target/*) sel="$(shquote "$(paste -sd ',' - <<<"$cls")")" ;;
-        *) sel=""; while IFS= read -r c; do sel="$sel${sel:+ }--tests $(shquote "$c")"; done <<<"$cls" ;;   # --tests takes one pattern, never a comma list
-      esac
-      c="$(subst "$cmd" '{classes}' "$sel")"
-      fwc_call "$att" "$secs" "$c"; frc=$?
-      copy="$STATE/fails-without-$att-$leg-$i"; rm -rf "$copy"; rep=0   # each module's reports under its own path, per run and attempt
-      while IFS= read -r m; do
-        for f in "$WT/$m/$reports"/TEST-*.xml; do
-          [ -f "$f" ] || continue
-          mkdir -p "$copy/$m/$reports" && cp "$f" "$copy/$m/$reports/" && rep=1
-        done
-      done <<<"$mods"
-      if [ "$FWC_TIMED_OUT" -eq 1 ]; then fwc_run_red "$i" "$list" "did not finish within ${secs}s $where, and its process group was killed"; return; fi
-      broken=""; [ "$leg" != record ] || [ "$frc" -eq 0 ] || broken="$(fwc_compile_error "$STATE/fails-without-$att.out")"
-      if [ -n "$broken" ]; then echo "compile: $(runner_name "$i") does not compile on the record commit's tree: $broken" >> "$log"
-      elif [ "$rep" -eq 0 ]; then fwc_run_red "$i" "$list" "left no readable report in $reports of its modules $where (exit $frc)"; return; fi
-      while IFS=$'\t' read -r _ f c why; do
-        [ -n "$f" ] || continue
-        v="$(fwc_junit_verdict "$copy/$(fwc_junit_module "$f")" "$reports" "$f" "$c")"
-        if [ -n "$broken" ]; then case "$v" in did-not-run|not-collected) v="pending compile" ;; esac; fi
-        if [ "$leg" = record ]; then fwc_record_verdict "$i" "$f" "$c" "$v" 0; else fwc_head_verdict "$i" "$f" "$c" "$why" "$v"; fi
-      done <<<"$list" ;;
-    *) # vitest-json, jest-json: one call over every file of the runner, judged by its JSON report
-      ! fwc_capped "$list" "$where" || return
-      fq=""; while IFS= read -r f; do [ -z "$f" ] || fq="$fq${fq:+ }$(shquote "$(fwc_realpath "$f")")"; done <<<"$(cut -f2 <<<"$list" | awk 'NF && !seen[$0]++')"
-      rep="$FWC_TMP/report-$i.json"; rm -f "$rep"
-      c="$(subst_many "$cmd" '{report}' "$(shquote "$rep")" '{files}' "$fq")"
-      fwc_call "$att" "$secs" "$c"; frc=$?
-      copy="$STATE/fails-without-$att-$leg-$i.json"; rm -f "$copy"; [ ! -f "$rep" ] || cp "$rep" "$copy"   # per run and attempt, in the run's state
-      why=""
-      if [ "$FWC_TIMED_OUT" -eq 1 ]; then why="did not finish within ${secs}s $where, and its process group was killed"
-      elif ! jq -e '(.testResults | type) == "array"' "$copy" >/dev/null 2>&1; then why="left no readable report at {report} $where (exit $frc)"
-      elif [ "$frc" -eq 0 ] && [ "$(jq '[.testResults[] | (.assertionResults // [])[] | select(.status == "failed")] | length' "$copy" 2>/dev/null)" != 0 ]; then
-        why="reported failed tests but exited 0 $where — the report and the exit code disagree"
-      fi
-      if [ -n "$why" ]; then fwc_run_red "$i" "$list" "$why"; return; fi
-      while IFS=$'\t' read -r _ f c why; do
-        [ -n "$f" ] || continue
-        v="$(fwc_json_verdict "$copy" "$f" "$c" "$fmt")"
-        if [ "$leg" = record ]; then fwc_record_verdict "$i" "$f" "$c" "$v" 0; else fwc_head_verdict "$i" "$f" "$c" "$why" "$v"; fi
-      done <<<"$list" ;;
-  esac
-}
-FWC_TMP=""
-fails_without_change() { # fails_without_change <attempt> -> 0 pass · 1 red (the log: $STATE/fails-without-<attempt>.log) · 3 not-applicable
-  local log="$STATE/fails-without-$1.log" map rc kind id f c r i fmt c2 red=0 ran=0 nt=0 fl=0 notes="" tests="" headq="" deadline="" apply support dirty why key summary parts
-  key="$(commands_key)"; FWC_NOTES=""
-  if [ -z "$(test_runners)" ]; then
-    why="no test runner is configured (commands.${key:-<id>}.testRunners)"
-    echo "not-applicable: $why" > "$log"; FWC_NOTES="fails without the change: not-applicable — $why"$'\n'; say "fails without the change: not-applicable — $why"; return 3
-  fi
-  map="$(bash "$TOOLS/plan-coverage.sh" --files --head <(record_at_head) <(record_at_first) <(git -C "$WT" show "$HEAD_SHA:$PLAN_REL" 2>/dev/null) 2>&1)"; rc=$?
-  [ "$rc" -eq 0 ] || terminal plan-coverage-uncheckable "tools/plan-coverage.sh --files exited $rc on the record at $FIRST and $PLAN_REL at $HEAD_SHA, whose coverage had just passed ($(printf '%s' "$map" | tr '\n' ' ' | cut -c1-300))"
-  { echo "fails without the change: the head's tagged test files at $HEAD_SHA applied onto the record commit's tree $FIRST; each must fail there"; echo; } > "$log"
-  while IFS=$'\t' read -r kind id f c; do   # the map is tab-separated, the case empty for a bare file
-    [ -n "$f" ] || continue
-    # a tagged file the head does not carry is red whatever its AC's kind — a holds or unchecked AC is no more covered by a fictitious path
-    if ! git -C "$WT" cat-file -e "$HEAD_SHA:$f" 2>/dev/null; then echo "RED: $id — $f does not exist at $HEAD_SHA" >> "$log"; red=$((red+1)); continue; fi
-    case "$kind" in
-      holds) notes="$notes$id holds — $(fwc_label "$f" "$c") is not run for it: the checks at the head prove it"$'\n' ;;
-      unchecked) notes="$notes$id unchecked — $(fwc_label "$f" "$c") is noted, not run"$'\n' ;;
-      *) if ! r="$(runner_for "$f")" || [ -z "${r##*$'\t'}" ]; then
-           echo "RED: $id — $f matches no configured test runner (commands.$key.testRunners), and the record does not mark $id unchecked" >> "$log"; red=$((red+1)); continue
-         fi
-         i="${r%%$'\t'*}"; fmt="$(cut -f3 <<<"$r")"
-         # a test its runner cannot judge is red — the runner's format decides the unit
-         if [ "$fmt" = exit ] && [ -n "$c" ]; then
-           echo "RED: $id — $f::$c names one test, but $(runner_name "$i") has format exit, which judges whole files — name the bare file, or give the runner a reporting format" >> "$log"; red=$((red+1))
-         elif [ "$fmt" = junit-xml ] && ! fwc_junit_class "$f" >/dev/null; then
-           echo "RED: $id — $(fwc_label "$f" "$c") was not run: $(runner_name "$i") has format junit-xml, which selects tests by class, and only src/test/java/**/*.java maps to a class" >> "$log"; red=$((red+1))
-         elif [ "$fmt" != exit ] && [ -z "$c" ]; then
-           echo "RED: $id — $f is a bare file, but $(runner_name "$i") has format $fmt, which judges named tests — name each test as $f::<case>" >> "$log"; red=$((red+1))
-         else tests="$tests$i"$'\t'"$f"$'\t'"$c"$'\n'; fi ;;
-    esac
-  done <<<"$map"
-  tests="$(printf '%s' "$tests" | awk 'NF && !seen[$0]++')"
-  if [ -n "$tests" ]; then
-    dirty="$(git -C "$WT" status --porcelain --untracked-files=no 2>/dev/null)" || terminal env-worktree "cannot read the status of $WT before the fails-without-the-change check"
-    [ -z "$dirty" ] || terminal env-worktree "the checks left tracked changes in $WT ($(printf '%s' "$dirty" | head -n 3 | tr '\n' ' ')) — the record commit's tree cannot be built over them, and nothing here discards them"
-    FWC_TMP="$(mktemp -d "${TMPDIR:-/tmp}/fails-without.XXXXXX")" || terminal env-state-dir "cannot make a directory for the runners' reports"
-    support="$(support_files)"; apply="$(printf '%s\n%s\n' "$(cut -f2 <<<"$tests")" "$support" | awk 'NF && !seen[$0]++')"
-    [ -z "$support" ] || echo "testSupport (commands.$key.testSupport), from the head, never run: $(printf '%s' "$support" | paste -sd ',' - | sed 's/,/, /g')" >> "$log"
-    printf 'first=%s head=%s branch=%s\n' "$FIRST" "$HEAD_SHA" "$BRANCH" > "$RED_TREE_MARK" || terminal env-state-dir "cannot write $RED_TREE_MARK"
-    trap 'red_tree_restore || say "red tree: $WT could NOT be put back on $BRANCH — run git checkout $BRANCH in it"; rm -rf "$FWC_TMP"' EXIT
-    git -C "$WT" checkout -q --detach "$FIRST" 2>>"$log" \
-      && printf '%s\n' "$apply" | tr '\n' '\0' | xargs -0 git -C "$WT" --literal-pathspecs checkout -q "$HEAD_SHA" -- 2>>"$log"; rc=$?
-    if [ "$rc" -eq 0 ]; then
-      while IFS= read -r i; do
-        [ -z "$i" ] || fwc_leg record "$1" "$i" "$(awk -F'\t' -v i="$i" '$1 == i' <<<"$tests")"
-      done <<<"$(cut -f1 <<<"$tests" | awk '!seen[$0]++')"
-    fi
-    red_tree_restore; c2=$?; trap 'rm -rf "$FWC_TMP"' EXIT
-    [ "$c2" -eq 0 ] || terminal env-worktree "could not put $WT back on $BRANCH after the fails-without-the-change check — it is detached at $FIRST with the head's tagged test files applied; run git checkout $BRANCH in it, then --resume"
-    [ "$rc" -eq 0 ] || terminal env-worktree "could not build the record commit's tree $FIRST with the head's tagged test files in $WT ($(tail -n 3 "$log" | tr '\n' ' ' | cut -c1-300)) — $WT is back on $BRANCH"
-    [ "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" = "$HEAD_SHA" ] || terminal env-worktree-diverged "$WT is not at $HEAD_SHA after the fails-without-the-change check"
-    # the head leg — after the restore, at the head, one call per json runner and one per file for cases, over every
-    # pending test and each selected test of a {cases} runner that failed on the record commit's tree; each must pass there
-    if [ -n "$headq" ]; then
-      { echo; echo "the head leg at $HEAD_SHA: every pending test, and each selected case that failed on the record commit's tree, must pass there"; } >> "$log"
-      while IFS= read -r i; do
-        [ -z "$i" ] || fwc_leg head "$1" "$i" "$(awk -F'\t' -v i="$i" '$1 == i' <<<"$headq")"
-      done <<<"$(cut -f1 <<<"$headq" | awk 'NF && !seen[$0]++')"
-    fi
-    rm -rf "$FWC_TMP"; trap - EXIT
-  fi
-  [ -z "$notes" ] || printf '%s' "$notes" >> "$log"
-  if [ "$red" -gt 0 ]; then summary="RED — $red problem(s)"
-  else
-    parts=""; [ "$nt" -eq 0 ] || parts="$nt named test(s)"
-    if [ "$ran" -gt 0 ] || [ -z "$parts" ]; then parts="$ran tagged file(s)${parts:+ and $parts}"; fi
-    summary="pass — $parts fail on the record commit's tree $FIRST"; [ "$fl" -eq 0 ] || summary="$summary, $fl of them file-level"
-  fi
-  say "fails without the change: $summary (log: $log)"
-  FWC_NOTES="fails without the change at $HEAD_SHA: $summary"$'\n'"$(printf '%s' "$notes" | sed 's/^/fails without the change: /')"
-  [ -z "$notes" ] || FWC_NOTES="$FWC_NOTES"$'\n'
-  [ "$red" -eq 0 ]
-}
 
 # -- route smoke --
 # Substitution is into a SHELL COMMAND STRING, so every value is single-quoted on the way in (a state is
@@ -1636,7 +1141,7 @@ shared_text() { # shared_text <skill file> <name>: the text between the skill's 
 }
 shared_texts_readable() { # every block the two prompts take from a skill; 1 with SHARED_MISS
   local n
-  for n in review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach deleted-path-hits \
+  for n in review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach deleted-path-hits review-criterion-tests \
            frame-scope review-later-round verdict-grammar review-risk kb-contributions verdict-style; do
     shared_text "$SKILL_DIR/../review/SKILL.md" "$n" >/dev/null || return 1
   done
@@ -1656,10 +1161,10 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   else echo "Delete every probe or scratch file you created before you end your turn. A probe that you never committed is not a test that the PR deletes."; fi
   if [ "$HANDOFF" -eq 1 ]; then
     echo "Run each shell command in the worktree: start each Bash call with 'cd $WT && ', then the command. The working directory resets between calls, and a call without the cd runs in the main checkout. Use no other chain, no shell variables and no \$( ) substitution. Run each check below exactly as written, after that cd."
-    echo "The rule against another chain does not cover a check of the list below or a one-file test command that this prompt gives. When it holds cd, && or a pipe, run it as written after that cd, in one call. $refused. Skip it, name it in the PR body and leave it to the scheduler."
+    echo "The rule against another chain does not cover a check of the list below. When it holds cd, && or a pipe, run it as written after that cd, in one call. $refused. Skip it, name it in the PR body and leave it to the scheduler."
   else
     echo "Run each shell command on its own, with absolute paths: no cd (use git -C <dir>), no shell variables. Do not chain commands with ; or &&. Do not use \$( ) substitution. Run each check below exactly as written."
-    echo "The rule against cd, chains and pipes does not cover a check of the list below or a one-file test command that this prompt gives. When it holds cd, && or a pipe, run it as written, in one call. After a check that holds cd, run 'cd $WT' alone, because the directory stays changed for your next call. $refused, also when the refusal asks for one command at a time. Skip it, name it in the PR body and leave it to the scheduler."
+    echo "The rule against cd, chains and pipes does not cover a check of the list below. When it holds cd, && or a pipe, run it as written, in one call. After a check that holds cd, run 'cd $WT' alone, because the directory stays changed for your next call. $refused, also when the refusal asks for one command at a time. Skip it, name it in the PR body and leave it to the scheduler."
   fi
   echo "Read an issue or PR comment with gh issue view or gh pr view --json comments, never gh api."
   echo "A denied command is not a reason to end your turn: skip a command outside the allowlist and name it in the PR body as skipped. Pushing $BRANCH and opening the draft PR are never skipped."
@@ -1714,29 +1219,13 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   if [ -n "$RECORD_DIFF" ]; then
     echo; echo "## Changes to the record since its first commit"
     echo "The record above is the one of commit $FIRST. The record on the branch changed since then. The git diff below shows how: a line that starts with '-' is the old text, and a line that starts with '+' is the text at the head. For your work, a changed or added row at the head binds in place of the row above, whoever changed it. A deleted row no longer binds. A review finding about a changed row is still a finding."
-    echo "Two limits. The scheduler still grades the PR against the '## Checks' and '## Test intent' sections of commit $FIRST, plus an acceptance criterion that the head adds with a recorded departure. Only a user-answered row settles the question of a pause-and-ask region."
+    echo "Two limits. The scheduler still grades the PR against the '## Checks' section of commit $FIRST. Only a user-answered row settles the question of a pause-and-ask region."
     echo; printf '%s\n' "$RECORD_DIFF"
   fi
-  if record_has_test_intent; then # the plan is a coverage map the scheduler checks, never a tick list
+  if record_has_test_intent; then # nothing checks the plan: it makes the build start from its tests
     echo; echo "For each acceptance criterion (AC), the record's '## Test intent' section names the observable behavior that its test must prove. For an exempt AC, it names the exemption and its reason."
     echo "Look first for a present test that covers the behavior, and extend it. One test can prove several ACs. Write a new test only when no present test fits. Write no test that checks only the words of a message. That a message appears, when it appears and the value in it are behavior. The rest of its text is wording."
-    echo "Your first commit after the record commit $FIRST is a task plan at $PLAN_REL. Write each group as '## N. Group'. Write each task as '- [ ] N.M Description (files)'. A task is work that you can do in this session. A record row whose Resolution holds a 'Verify:' sentence is setup work for a person, not a task. Put each test task before the implementation task that it covers. End each test task with the ids of the ACs that its test proves. Put each id in its own brackets. Put nothing after the last id. Example: '- [ ] 1.1 Description (files) [AC-1] [AC-3]'."
-    echo "Tag each AC that the section does not exempt on at least one test task. Do not tag an id that the section's 'ACs:' line does not list. Make sure that each AC's tagged test proves the behavior its line states. A ticked box has no meaning. A line that starts with '- [' and is not a task in that form is an unparseable line."
-    echo "Before a review starts, the scheduler checks the plan at the pushed head against the record at $FIRST. These problems come back to you as findings: an uncovered AC, an id that the record does not define, a missing plan, an unparseable line. A red plan check spends one checks-red attempt."
-    echo "In each task that carries an AC id, name its test files in the parentheses that end the description. Separate the file names with commas. A tagged task that names no test file comes back to you as findings in the same way."
-    # the check the scheduler runs next, stated only when a runner is configured to run it; the
-    # file::case grammar only when a runner judges named tests
-    if test_runners | jq -e 'select((.format // "exit") != "exit")' >/dev/null 2>&1; then
-      echo "A runner with format cases, vitest-json, jest-json or junit-xml judges named tests, not files. For a file such a runner matches, name each test as file::case. For vitest and jest, the case is the test's describe titles and its own title, joined with ' > ', as the runner renders them at the head. For a cases runner, the case is the id the test prints: in run-selftest-lib.sh, the name of the fixture block. Put the case in backticks when it holds a space, '>', '(', ')', ',' or '['. A case without backticks runs to the next comma. Example: (src/a.test.ts::\`Importer > dup > rejects (409)\`, src/b.test.ts::adds). A case cannot hold a backtick. An unterminated backtick, or a case that needs backticks and has none, is an unparseable line."
-    fi
-    local maven gradle fold=" All invocations of a parameterized test, and all overloads of a method, count as one test."
-    maven="$(junit_runners maven)"; gradle="$(junit_runners gradle)"
-    if [ -n "$gradle" ]; then fold=""; [ -z "$maven" ] || fold=" For the Maven runners, $maven, all invocations of a parameterized test, and all overloads of a method, count as one test."; fi
-    if [ -n "$maven$gradle" ]; then
-      echo "For a junit-xml runner, the case is the name of the test method, with no parameter list: (api/src/test/java/com/x/OrderTest.java::rejectsDuplicate). For a method of a @Nested class, put the names of the nested classes before it, joined with ' > ', and do not name the outer class: (api/src/test/java/com/x/OrderTest.java::\`WhenPaid > refunds\`).$fold Only a .java file under src/test/java/ can be named. When the runner's test code does not compile on the record commit's tree, each named test that has no result there must pass at the head instead."
-      [ -z "$gradle" ] || echo "For the Gradle runners, $gradle, the report holds the display name of a test, not its method name. All overloads of a method with no display name count as one test, named by the method. Name a test that has a @DisplayName by that exact text: (api/src/test/java/com/x/OrderTest.java::\`refunds a paid order\`). Name an invocation of a parameterized test by its own exact text, which starts with its index by default: (api/src/test/java/com/x/OrderTest.java::\`[1] amount=5\`). The method name covers all invocations only when each one is written as the method name, its parameter list, its index in brackets, and nothing else, for example \`refunds(int)[1]\`. To see the exact text, run the test and read the name attribute of its testcase in build/test-results/test/TEST-*.xml, with &lt; &gt; &quot; and &amp; decoded. A name that holds ' > ' cannot be named, and two tests of one class with the same text are red."
-    fi
-    [ -z "$(test_runners)" ] || echo "Then the scheduler puts the worktree on the record commit $FIRST. It applies the head's tagged test files on top, with the changed files that commands.$(commands_key).testSupport names, and runs the tagged tests through their configured test runner (commands.$(commands_key).testRunners). Without your change, every one must fail there. A runner with format exit judges the whole file by its exit code. A runner with format cases, vitest-json, jest-json or junit-xml judges each named test by the result that it reports for that test, and a vitest-json, jest-json or junit-xml runner runs all of its files in one call. A named test whose file does not load there, or that a failing vitest beforeAll skips there, must pass at the head instead. A cases runner that takes {cases} runs only the named cases, and each of them that fails there must also pass at the head. There are two exceptions. The scheduler does not run the files of an AC that the section marks 'holds'. That AC is existing behavior, and the checks at the head prove it. It notes the files of an AC that the section marks 'unchecked', but does not run them. A tagged test is red if it passes there, if it is skipped there, if its runner does not run it, if two tests match its name, if its runner cannot judge the form that you named it in, if no runner matches its file, or if the head does not carry its file. Each red test comes back to you as findings, and a red check spends one checks-red attempt. A test that passes without the change does not test the change. Each file must also finish there within its runner's time bound ($(test_runners | jq -r --argjson d "$FWC_TIMEOUT_DEFAULT" '"\(.when | join(", ")): \(.timeoutSeconds // $d)s\(if (.format // "exit") != "exit" then ", " + .format else "" end)"' | paste -sd ';' - | sed 's/;/; /g')), or it is red too. For a vitest-json, jest-json or junit-xml runner, the bound covers the one call over all of its files. All these calls together have a cap of ${LANE_TO}s (RUN_LANE_TIMEOUT), and a test whose call has not started by then is red. Tag a test file that contains the cases of this change, not a whole slow suite."
+    echo "Your first commit after the record commit $FIRST is a task plan at $PLAN_REL. Write each group as '## N. Group'. Write each task as '- [ ] N.M Description (files)'. A task is work that you can do in this session. A record row whose Resolution holds a 'Verify:' sentence is setup work for a person, not a task. Put each test task before the implementation task that it covers. Make sure that each AC's test proves the behavior its line states."
   fi
   if [ -n "$(frames_rows)" ]; then
     if [ "$(design_family)" = claude-design ]; then
@@ -1758,18 +1247,10 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   echo; echo "While iterating, rerun only the test file or suite your change touches."
   # a repo's CLAUDE.md or docs may list more; those commands are not granted
   echo "Run the checks listed below and the tests your change touches, never a verification list from the repo's CLAUDE.md or docs."
-  local files key cases=""; files="$(file_runners | jq -r '"- \([.when[]? | strings] | join(", ")): \(.command)"')"; key="$(commands_key)"
-  if [ -n "$files" ]; then
-    # not a case inside "$(...)": bash 3.2 ends the substitution at the pattern's )
-    case "$files" in *'{cases}'*) cases=" In place of {cases}, put the case ids of that file as one quoted, space-separated word." ;; esac
-    echo "These commands run one test file. Each line gives the globs of the files that a command covers, then the command. For a file, use the first line with a glob that matches it. In place of {file}, put the file's path from the repo root.$cases"
-    printf '%s\n' "$files"
-    if [ "$HANDOFF" -eq 0 ]; then
-      echo "Run each test file that you changed, and the test files or cases that cover the behavior you changed, with that command."
-      [ -z "$(jq -r --arg k "$key" '.commands[$k].test | strings' <<<"$CONFIG_JSON" 2>/dev/null)" ] \
-        || echo "Do not run the configured test command (commands.$key.test, one of the checks below) for a file that such a command covers, also before you push. A changed source file alone is no reason to run it. Use it for a test file that no such command covers. The scheduler runs it in every round."
-    fi
-  fi
+  echo "Run each test file that you changed, and each test file that covers the behavior you changed, on its own, with the repo's test runner.$([ -z "$SCRATCH" ] || echo " When such a call is refused, write it to a script in the scratch directory and run that script.")"
+  local key; key="$(commands_key)"
+  [ "$HANDOFF" -eq 1 ] || [ -z "$(jq -r --arg k "$key" '.commands[$k].test | strings' <<<"$CONFIG_JSON" 2>/dev/null)" ] \
+    || echo "Do not run the configured test command (commands.$key.test, one of the checks below) for a test file that you can run on its own, also before you push. A changed source file alone is no reason to run it. The scheduler runs it in every round."
   echo "Before you push, run the checks below that cover what you changed and make them green; running the whole list is not required. The scheduler runs every command below at the pushed head before a review starts. A lane with changed-file globs runs only when a changed file matches its globs. Of these commands, a red one comes back to you as findings and spends a checks-red attempt."; checks_list all | sed 's/^/- /'
   [ -n "$SETUP_RED" ] && { echo; echo "## Setup lanes red before this build"; echo "The scheduler ran the setup lanes in $WT before this build and one failed, so dependencies may be missing. A check that cannot start is skipped: name it in the PR body. The scheduler runs the setup lanes again before its checks at the pushed head. The end of the setup log:"; tail -n 80 "$SETUP_RED"; }
   if [ -n "$2" ]; then
@@ -1779,7 +1260,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     fi
     cat "$2"
   fi
-  [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. $([ -n "$files" ] && echo "Reproduce a red test file that a one-file command above covers with that command. Reproduce every other red check with its own command. Then fix the cause." || echo "Reproduce it with its command, then fix the cause.") If the check itself is wrong, say so in the PR."; cat "$3"; }
+  [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. Reproduce a red test file on its own, and every other red check with its own command. Then fix the cause. If the check itself is wrong, say so in the PR."; cat "$3"; }
   if [ -n "$CI_RED" ]; then
     echo; echo "## Failing CI checks"
     echo "These checks fail in CI on the PR's head, although the same command can pass on this machine. Find the cause of each one and fix it:"; ci_red_list
@@ -1851,6 +1332,7 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   echo "For every file under 'Review policy edited' in the scheduler input below, trace the edit to an acceptance criterion of the ticket or a row of the decision record. You load these files from the head, so this PR is reviewed against the policy it edits. An entry you cannot trace is a [blocker]. Name the file. Require the build to cite the criterion or row that authorized the edit. The edit itself is never the blocker. The blocker is a merge that does not name who decided the edit."
   echo "Under 'Deleted or renamed paths still named at the head', the scheduler input below lists each path that the PR's own diff deletes or renames away, and each line at the head that still names that path in full. Apply this rule to it:"
   shared_text "$rules" deleted-path-hits
+  shared_text "$rules" review-criterion-tests
   echo; echo "## The build's account"
   echo "Read the build's own account last, after pass 2. Only then read the PR description and the build's PR comments. Use them to reconcile the departures and rebuttals they state. Measurements show that an author's framing lowers what a reviewer finds. If that reading changes a finding, say so in the verdict's '## Notes' with a line 'revised after reading the build's account: <what changed>'."
   if [ -n "$PRIOR_SHA" ]; then
@@ -1939,8 +1421,6 @@ build_allowlist() { # derived from what the record and config name
   while IFS= read -r c; do [ -n "$c" ] && allow="$allow$(cmd_grants "$c" xargs)"; done <<EOF
 $(checks_list all)
 EOF
-  # never cmd_grants: its rule for the first word would open every command through an env-led runner
-  while IFS= read -r c; do allow="$allow$(file_grants "$c")"; done < <(file_runners | jq -r '.command')
   [ -n "$RENDER_CMD" ] && allow="$allow$(cmd_grants "$RENDER_CMD" xargs)"
   printf '%s' "$allow"
 }
@@ -2682,8 +2162,6 @@ run_report() { # <terminal slug>: the block's content, between its markers
   echo "| run | outcome | rounds | verdict | reviewed head | cost | CI |"; echo "| --- | --- | --- | --- | --- | --- | --- |"
   echo "| $RUN_ID | $1 | $ROUND | ${VERDICT:-none} | ${HEAD_SHA:-—} | \$$(usd "$COST")${UNPRICED:+ + unpriced} | $CI |"; echo
   [ -z "$RUN_NOTES" ] || printf '%s' "$RUN_NOTES" | awk '{print; print ""}'
-  [ -z "$PLAN_NOTES" ] || printf '%s' "$PLAN_NOTES" | awk '{print; print ""}'       # the latest coverage check, and the plan's position
-  [ -z "$FWC_NOTES" ] || printf '%s' "$FWC_NOTES" | awk '{print; print ""}'         # the latest fails-without-the-change check, its holds and unchecked notes
   # one denial count per session, from the denials file the scheduler wrote after it ("?" when its JSON was unread);
   # a review's count misses the denials made inside its Workflow subagents, which its result JSON does not list
   echo "| session | turns | cost | denials |"; echo "| --- | --- | --- | --- |"
@@ -2826,6 +2304,8 @@ if [ "$REVIEW_ONLY" -eq 1 ]; then
   [[ "$pushed_first" == "$PR_BASELINE"* ]] || not_reviewable "its 'Record baseline:' line names $PR_BASELINE, but the first commit of the record on $BRANCH is ${pushed_first:-none}"
 fi
 bad_lane="$(lanes_malformed)"; [ -z "$bad_lane" ] || terminal env-config-lanes "commands.$(commands_key): $bad_lane"
+ignored="$(jq -r --arg k "$(commands_key)" '.commands[$k] // {} | [(select(.testRunners != null) | "commands.\($k).testRunners"), (select(.testSupport != null) | "commands.\($k).testSupport")] | join(", ")' <<<"$CONFIG_JSON" 2>/dev/null)"
+[ -z "$ignored" ] || say "config: ignored, and can be deleted: $ignored"
 # on the receipt, so a fresh run refuses before it claims; the committed record is re-checked in phase 5 and is what counts
 if [ "$RECORD_SOURCE" = receipt ] && ! design_declared; then
   terminal env-design-undeclared "design.provider is configured but the record's design section ('## Design frames' or '## Design') neither carries RS rows nor a 'Design: none — <reason>' line — a UI ticket cannot skip the render silently"
@@ -2979,12 +2459,6 @@ fi
 if [ -d "$WT" ]; then
   wt_ref="$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null)" || terminal env-worktree "$WT exists but is not a git worktree"
   case "$wt_ref" in "$BRANCH"|HEAD) : ;; *) terminal env-worktree-mismatch "$WT is on branch '$wt_ref', not $BRANCH — remove it (git worktree remove) and re-launch" ;; esac
-  # a run killed during its fails-without-the-change check left $WT on the record commit's tree; it goes back on
-  # the branch before anything else, by the same unforced checkout, which refuses rather than discard a change
-  if [ -f "$RED_TREE_MARK" ]; then
-    red_tree_restore || terminal env-worktree "$WT was left on the record commit's tree by an interrupted fails-without-the-change check ($(cat "$RED_TREE_MARK" 2>/dev/null)), and git checkout $BRANCH refuses there — reconcile it by hand, delete $RED_TREE_MARK, then --resume"
-    say "red tree: $WT put back on $BRANCH (an earlier run was interrupted during its fails-without-the-change check)"
-  fi
 else
   git -C "$MAIN_ROOT" worktree prune 2>/dev/null || true
   if git -C "$MAIN_ROOT" rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null 2>&1 || git -C "$MAIN_ROOT" rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null 2>&1; then
@@ -3239,18 +2713,6 @@ while :; do
       head_record_lint "$RA" || { red_attempt "record lint" "$STATE/record-lint-$RA.log"; continue; }
       own="$(own_from)" && CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$own" HEAD 2>/dev/null)" || terminal env-worktree "cannot diff this branch's own changes in $WT — a diff that cannot be read must not skip every when-scoped lane"
       run_checks "$RA" || { red_attempt checks "$STATE/checks-$RA.log"; continue; }
-      plan_coverage "$RA"; pcrc=$?   # after the checks, before the smoke; not-applicable goes on
-      case "$pcrc" in
-        0|3) : ;;
-        1) red_attempt "plan coverage" "$STATE/plan-coverage-$RA.log"; continue ;;
-        *) terminal plan-coverage-uncheckable "tools/plan-coverage.sh exited $pcrc on the record at $FIRST and $PLAN_REL at $HEAD_SHA ($(tr '\n' ' ' < "$STATE/plan-coverage-$RA.log" 2>/dev/null | cut -c1-300)) — a check that cannot run is not one that passed, and no build can change the record at its first commit" ;;
-      esac
-      if [ "$pcrc" -eq 0 ]; then # after the coverage, before the smoke; a red spends the checks-red counter
-        fails_without_change "$RA"; fwrc=$?
-        [ "$fwrc" -ne 1 ] || { red_attempt "fails without the change" "$STATE/fails-without-$RA.log"; continue; }
-      else # the record carries no Test intent, or the ticket no AC block: the coverage's own not-applicable reason
-        why="${PLAN_NOTES%$'\n'}"; FWC_NOTES="fails without the change: not-applicable — ${why#plan coverage: not-applicable — }"$'\n'; say "${FWC_NOTES%$'\n'}"
-      fi
       servers_check
       route_smoke "$RA"; src=$?
       [ "$src" -ne 2 ] || terminal env-smoke-unconfigured "the record declares design frames but design.liveRender.command/smokeCommand is not configured"

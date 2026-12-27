@@ -39,15 +39,6 @@ fixture sr-cleared; merge_earlier; clear_earlier; printf 'build-pr\nreview-appro
 expect approved "(sr-cleared) the earlier record was deleted from the base"
 builds_from_own sr-cleared 1
 
-# a record with acceptance criteria and a build that writes no plan: red, whatever plan the base carries
-fixture sr-plan "- true"
-awk '/^## Checks$/ { print "## Test intent\n\nACs: AC-1\n\nAC-1: the worker stops after three tries\n" } { sub(/^Receipt: v3$/, "Receipt: v4"); print }' \
-  "$d/main/.claude/pipeline-state/42-ledger.md" > "$d/v4" && mv "$d/v4" "$d/main/.claude/pipeline-state/42-ledger.md"
-merge_earlier; printf 'build-pr\n' > "$FAKE_CLAUDE_PLAN"; RUN_CHECKS_RED_MAX=1 run_case "$d"
-expect checks-red-spent "(sr-plan) a build that writes no plan, with the earlier plan on the base"
-grep -q 'terminal: checks-red-spent — plan coverage red' <<<"$OUT" \
-  && ok "(sr-plan) the earlier plan does not count as this build's" || bad "(sr-plan) $(grep -E 'plan coverage|terminal' <<<"$OUT" | tr '\n' '|')"
-
 # a resume of the second run reads the record off its own branch, with the receipt gone
 fixture sr-resume; merge_earlier; printf 'build-pr\nreview-needs-work\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d" --max-rounds 1
 expect rounds-spent "(sr-resume) the second run's first launch"

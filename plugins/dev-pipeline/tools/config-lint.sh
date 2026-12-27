@@ -120,50 +120,6 @@ ERRORS=$(jq -r --slurpfile schema "$SCHEMA" --argjson shippedTiers "$SHIPPED_TIE
   def cross_key_rules:
     err(.tracker.type == "jira" and .tracker.labels != null; "tracker.labels: github only (a JIRA repo has no queue/claim/label vocabulary)"),
 
-    # testRunners[].command: each placeholder belongs to its formats only, and a reporting command must
-    # carry the flags that keep the report whole, each in --flag=value form: a space form, a second
-    # --reporter or an --outputFile.<x> lets the own config of the runner move or cut the report
-    (.commands | to_entries[] | .key as $id | .value.testRunners // [] | to_entries[]
-      | "commands.\($id).testRunners[\(.key)].command" as $p
-      | .value | (.format // "exit") as $f | .command as $c
-      | ($c | [splits("[[:space:]]+")] | map(select(. != ""))) as $tok
-      | err($f != "junit-xml" and ($c | contains("{classes}")); $p + ": {classes} belongs to the junit-xml format"),
-        if ($f | IN("exit","cases")) then
-          err($c | contains("{file}") | not; $p + ": required, a string that takes the test file as {file}"),
-          err($c | contains("{files}"); $p + ": {files} belongs to the vitest-json and jest-json formats; format " + $f + " runs one file, as {file}"),
-          err($c | contains("{report}"); $p + ": {report} belongs to the vitest-json and jest-json formats; format " + $f + " reads " + (if $f == "cases" then "its case lines" else "the exit code" end)),
-          err($f == "exit" and ($c | contains("{cases}")); $p + ": {cases} belongs to the cases format; format exit runs the whole file")
-        elif ($f | IN("vitest-json","jest-json")) then
-          err($c | (contains("{files}") and contains("{report}")) | not; $p + ": format " + $f + " requires {files} and {report}"),
-          err($c | contains("{file}"); $p + ": format " + $f + " runs every file in one call, as {files}; {file} is refused"),
-          err($c | contains("{cases}"); $p + ": {cases} belongs to the cases format"),
-          if $f == "vitest-json" then
-            (("--reporter=json","--outputFile={report}","--bail=0") as $r | err($tok | index([$r]) | not; $p + ": format vitest-json requires " + $r)),
-            err(any($tok[]; IN("--reporter","--outputFile","--bail")); $p + ": write --reporter, --outputFile and --bail as --flag=value; a space form is refused"),
-            err(([$tok[] | select(startswith("--reporter"))] | length) > 1; $p + ": a second --reporter is refused — the JSON report must be the only one"),
-            err(any($tok[]; startswith("--outputFile.")); $p + ": --outputFile.<x> is refused — a config outputFile would move the report")
-          else
-            (("--json","--outputFile={report}","--runTestsByPath","--bail=0") as $r | err($tok | index([$r]) | not; $p + ": format jest-json requires " + $r)),
-            err(any($tok[]; IN("--outputFile","--bail")); $p + ": write --outputFile and --bail as --flag=value; a space form is refused")
-          end
-        else
-          # {classes} arrives shell-quoted, so a word inside the quotes of the command does not count
-          ($c | gsub("\u0027[^\u0027]*\u0027|\"[^\"]*\""; "_") | [splits("[[:space:]]+")]) as $words
-          | (("{file}","{files}","{cases}") as $r | err($c | contains($r); $p + ": format junit-xml selects tests by class, as {classes}; " + $r + " is refused")),
-            # the selector says which tool runs; a command with no selector is Gradle only when it calls gradle by name
-            if ($words | index(["-Dtest={classes}"]) | not) and any($words[]; . == "{classes}" or test("(^|/)gradlew?$")) then
-              (("{classes}","--continue") as $r | err($words | index([$r]) | not; $p + ": format junit-xml with Gradle requires " + $r + " as its own unquoted word")),
-              err(any($words[]; . == "--rerun" or . == "cleanTest" or endswith(":cleanTest")) | not; $p + ": format junit-xml with Gradle requires --rerun (Gradle 7.6 or later) or cleanTest as its own unquoted word — an up-to-date test task writes no report"),
-              err(any($words[]; . == "--tests" or startswith("--tests=")); $p + ": --tests is refused — {classes} already writes it, once per class"),
-              err($words | index(["--fail-fast"]); $p + ": --fail-fast is refused — it cuts the report"),
-              err($c | contains("{report}"); $p + ": {report} is refused under format junit-xml — no Gradle flag moves the JUnit XML, so it is read from build/test-results/test of each module")
-            else
-              (("-Dtest={classes}","-Dmaven.test.failure.ignore=true","-DfailIfNoTests=false","-Dsurefire.failIfNoSpecifiedTests=false") as $r | err($words | index([$r]) | not; $p + ": format junit-xml requires " + $r + " as its own unquoted word")),
-              err($c | contains("surefire.skipAfterFailureCount"); $p + ": -Dsurefire.skipAfterFailureCount is refused, with any value — it cuts the report"),
-              err($c | contains("{report}"); $p + ": {report} is refused under format junit-xml — no Maven flag moves the Surefire reports, so they are read from target/surefire-reports of each module")
-            end
-        end),
-
     # A modelOverrides value is a dispatch model or a tier: the shipped ones and those that tierMap declares
     ($schema[0].properties.reviewers.properties.tierMap.additionalProperties.enum as $models
       | ($models + $shippedTiers + (.reviewers.tierMap // {} | keys)) as $known
@@ -224,4 +180,7 @@ if [[ -n "$LOCAL_ERRORS" ]]; then
 fi
 [[ -z "$ERRORS" && -z "$LOCAL_ERRORS" ]] || exit 1
 
-if [[ -f "$LOCAL" ]]; then echo "config-lint: OK ($CONFIG + $(basename "$LOCAL"))"; else echo "config-lint: OK ($CONFIG)"; fi
+IGNORED=$(jq -r '[.commands | to_entries[] | .key as $id | .value | to_entries[]
+  | select(.key == ("testRunners", "testSupport") and .value != null) | "commands.\($id).\(.key)"] | join(", ")' "$CONFIG")
+[[ -f "$LOCAL" ]] && CONFIG="$CONFIG + $(basename "$LOCAL")"
+echo "config-lint: OK ($CONFIG)${IGNORED:+; ignored, and can be deleted: $IGNORED}"

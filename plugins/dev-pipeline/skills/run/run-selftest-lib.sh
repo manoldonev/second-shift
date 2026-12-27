@@ -14,29 +14,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUN="$SCRIPT_DIR/run.sh"
 PASS=0; FAIL=0
 # A case is a fixture block — everything after `fixture <name>` up to the next fixture, its id the
-# expanded name. Its ok/bad rows fold (any bad fails it), and at exit the suite prints one `case<TAB><passed|failed><TAB><id>`
-# line per block that has a row, for the cases format of the fails-without-the-change check; a block with no row prints
-# none, so a crash reads "did not run", never passed. SELFTEST_CASES (space-separated ids) selects blocks: an unselected
+# expanded name. SELFTEST_CASES (space-separated ids) selects blocks: an unselected
 # block's run_case returns without launching run.sh and its rows are muted; rows before the first fixture are not
-# addressable, so a selection mutes them too. Bash 3.2 has no associative array: the ids are newline lists
-CASE_IDS=""; CASE_FAILED=""; CASE_CUR=""; CASE_ON=1
+# addressable, so a selection mutes them too
+CASE_CUR=""; CASE_ON=1
 [ -z "${SELFTEST_CASES:-}" ] || CASE_ON=0
 case_begin() { CASE_CUR="$1"; CASE_ON=1; [ -z "${SELFTEST_CASES:-}" ] || [[ " $SELFTEST_CASES " == *" $1 "* ]] || CASE_ON=0; }
-case_row() { # case_row passed|failed
-  [ -n "$CASE_CUR" ] || return 0
-  printf '%s' "$CASE_IDS" | grep -qxF -- "$CASE_CUR" || CASE_IDS="$CASE_IDS$CASE_CUR"$'\n'
-  [ "$1" = passed ] || CASE_FAILED="$CASE_FAILED$CASE_CUR"$'\n'
-}
-case_lines() {
-  local id st
-  while IFS= read -r id; do
-    [ -n "$id" ] || continue
-    st=passed; ! printf '%s' "$CASE_FAILED" | grep -qxF -- "$id" || st=failed
-    printf 'case\t%s\t%s\n' "$st" "$id"
-  done <<<"$CASE_IDS"
-}
-ok()  { [ "$CASE_ON" -eq 1 ] || return 0; PASS=$((PASS+1)); echo "  ok   $*"; case_row passed; }
-bad() { [ "$CASE_ON" -eq 1 ] || return 0; FAIL=$((FAIL+1)); echo "  FAIL $*"; case_row failed; }
+ok()  { [ "$CASE_ON" -eq 1 ] || return 0; PASS=$((PASS+1)); echo "  ok   $*"; }
+bad() { [ "$CASE_ON" -eq 1 ] || return 0; FAIL=$((FAIL+1)); echo "  FAIL $*"; }
 # run.sh lints the receipt with intake-toolkit's ledger-lint.sh. The sibling plugin sits beside this one in a
 # checkout (plugins/intake-toolkit) and one version segment further up in an install cache (<cache>/intake-toolkit/<v>)
 IT_ROOT=""
@@ -45,7 +30,7 @@ for _c in "$SCRIPT_DIR/../../../intake-toolkit" "$SCRIPT_DIR"/../../../../intake
 done; unset _c
 [ -n "$IT_ROOT" ] || { echo "FATAL: no intake-toolkit beside $SCRIPT_DIR — run.sh's receipt lint has nothing to run" >&2; exit 1; }
 T="$(mktemp -d "${TMPDIR:-/tmp}/run-selftest.XXXXXX")"
-trap 'case_lines; rm -rf "$T"' EXIT
+trap 'rm -rf "$T"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@x GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@x
 # a BUILD session running this suite carries the spawn env run.sh gives it, and an operator's shell may carry RUN_* caps:
 # the F-env cases read what run.sh sets from its defaults, not what this shell inherited
@@ -240,10 +225,8 @@ printf '%s\n' "${SECOND_SHIFT_CONFIG:-}" > "$S/config-path-$n.txt"; [ -f "${SECO
 { env | grep -E '^(CLAUDE_CODE_DISABLE_BACKGROUND_TASKS|CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS|BASH_(DEFAULT|MAX)_TIMEOUT_MS|HERDR_[A-Za-z0-9_]*|RUN_WATCH[A-Za-z0-9_]*|RUN_DETACHED_LOG|RUN_(BUILD|REVIEW|LANE)_TIMEOUT|RUN_COST_CEILING|RUN_CHECKS_RED_MAX)='; prev=""; for a in "$@"; do [ "$prev" = --settings ] && printf '%s' "$a" | jq -r '.env // {} | to_entries[] | "\(.key)=\(.value)"'; prev="$a"; done; } | awk -F= '{ v[$1] = $0 } END { for (k in v) print v[k] }' | sort > "$S/env-$n.txt"
 ls -A > "$S/tree-seen-$n.txt"   # the worktree's top level as the session starts
 branch=$(git rev-parse --abbrev-ref HEAD); cost="${FAKE_COST:-1}"
-# A session whose call number has a $FAKE_GH/plan-<n>.md writes it as the test-first plan, beside the record
 rec=$(git ls-files 'docs/plans/*-decisions.md' 2>/dev/null | head -n 1)
-[ -f "$S/plan-$n.md" ] && [ -n "$rec" ] && cp "$S/plan-$n.md" "${rec%-decisions.md}-plan.md"
-# ...and a $FAKE_GH/tree-<n>/ is copied over the worktree as the session's code and tests
+# A session whose call number has a $FAKE_GH/tree-<n>/ copies it over the worktree as its code and tests
 [ -d "$S/tree-$n" ] && cp -R "$S/tree-$n/." .
 push() { echo "$n" >> work.txt; git add -A >/dev/null; git commit -qm "build $n"; git push -q origin "$branch"; }
 openpr() { # body as the prompt instructs: built-by line, the record link, then Closes (under the Jira heading when bracketed)
@@ -333,21 +316,6 @@ case "$plan" in
     f=$(sed -n "s/.*Then write the file \(.*\) with the Write tool\. Its first line is exactly 'paused: OR-n'.*/\1/p" "$S/prompt-$n.txt" | head -n 1)
     if [ -z "$f" ]; then :; elif [ -n "${FAKE_PAUSE_RAW+set}" ]; then printf '%s' "$FAKE_PAUSE_RAW" > "$f"   # the file's bytes as given: a malformed or empty one
     else printf 'paused: %s\n\nOldest first,\nor newest first?\n' "${FAKE_PAUSE:-OR-1}" > "$f"; fi; echo half >> work.txt ;;
-  build-pr-operator-departure) # the operator restored a guard mid-build — the head's record carries the decision as a
-                   # user-answered D-2 row and its AC-9 under Test intent; the record at FIRST is untouched, and the plan tags AC-9
-                   awk '$0 == "| D-1 | a | b | user-answered | intent |" { print; print "| D-2 | the guard | restored by the operator. Operator: \"put the guard back\" | user-answered | intent |"; next }
-                        /^ACs: / { print $0 " AC-9"; print "AC-9: the restored guard refuses an over-size layout"; next } { print }' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
-  build-pr-add-ac-no-row) # the same AC-9 added at the head with no ledger row to decide it — a build inventing an AC
-                   awk '{ print } $0 == "AC-8: the scheduler runs the coverage check" { print "AC-9: the restored guard refuses an over-size layout" }' "$rec" \
-                     | sed 's/^ACs: AC-1 AC-2 AC-8$/ACs: AC-1 AC-2 AC-8 AC-9/' > r.tmp && mv r.tmp "$rec"; push; openpr ;;
-  build-pr-fix-acs) awk '/^AC-[0-9]+: / && !done { split($0, a, ":"); print "ACs: " a[1]; print ""; done = 1 } { print }' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;   # the head's Test intent gains the 'ACs:' line the first commit lacks
-  build-pr-two-acs) # a build slip in the head's record — a second 'ACs:' line under Test intent; the record at FIRST is untouched
-                   awk '{ print } /^ACs: / { print }' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
-  build-pr-mark-covered) # a build that tries to mark the coverage check passed — it exempts AC-8 in the head's
-                   # record and commits a coverage script that always passes where the plugin's sits in this repo
-                   sed 's/^AC-8: .*/AC-8: exempt — the build says so/' "$rec" > r.tmp && mv r.tmp "$rec"
-                   mkdir -p plugins/dev-pipeline/tools; printf '#!/usr/bin/env bash\necho "plan-coverage: pass"\n' > plugins/dev-pipeline/tools/plan-coverage.sh
-                   push; openpr ;;
   build-pr-replace-record) # a build that forges its record: it deletes a test, then points the record commit, by a replace
     # ref, at a parentless commit whose tree is the head's with another D-1 — the sha stays, what it returns does not
     git rm -q src/a.spec.ts; push; openpr
@@ -437,8 +405,7 @@ fixture() { # fixture <case> [checks-line] [extra-record] — sets $d and the en
   printf '%s\n' ".claude/" > "$d/main/.gitignore"
   git -C "$d/main" add -A && git -C "$d/main" commit -qm init && git -C "$d/main" push -q -u origin main 2>/dev/null
   git -C "$d/origin.git" symbolic-ref HEAD refs/heads/main
-  # A whole v3 receipt, so the launch lint passes it; v3 carries no Test intent, so every case but
-  # run-record-selftest's (pc) block, which moves it to v4, runs the plan coverage as not-applicable (an empty checks line is
+  # A whole v3 receipt, so the launch lint passes it (an empty checks line is
   # the section's empty form); D-1's first four cells are the text (a) greps for in the build prompt; only the
   # operator's skip form lints. The knowledge-source answer carries its own heading, '| D-9 |' row and
   # 'Receipt: v99' line, indented — the launch's version read, its lint and the build's record all pass them by.

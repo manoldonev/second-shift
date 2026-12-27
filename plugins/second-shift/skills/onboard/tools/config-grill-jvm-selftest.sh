@@ -39,7 +39,7 @@ NO_WRAPPER="No wrapper was found beside the build or at the repo root for"
 repo deep package.json apps/api/build.gradle apps/api/core/build.gradle
 grill_test "npm run test"
 has "t7: a deep build with no wrapper is named, its module is not" "$T7" "finding this repo tracks a JVM build that no check runs (apps/api/build.gradle):"
-has "t7: and it says that nothing was drafted" "$T7" "$NO_WRAPPER apps/api/build.gradle, so no command and no test runner was drafted there."
+has "t7: and it says that nothing was drafted" "$T7" "$NO_WRAPPER apps/api/build.gradle, so no command was drafted there."
 grill_test "make test"
 has "t7: beside make it is a note that names the same build" "$T7" "(apps/api/build.gradle), and a check in commands.app runs make or a script"
 grill_test "gradle -p apps/api test"
@@ -119,55 +119,6 @@ repo unread pom.xml
 mkdir "$TMP/alone"; cp "$GRILL" "$TMP/alone/"
 grill '{"test": "npm test"}' "$TMP/alone/config-grill.sh"
 has "t7: with no detect.sh it is a note" "$T7" "note whether each Maven and Gradle build is called by a check was not evaluated: there is no detect.sh"
-
-# An undrafted build says nothing about the runner of another one.
-repo bare-tests pom.xml.txt server/pom.xml server/src/test/java/A.java samples/x/pom.xml samples/x/src/test/kotlin/B.kt
-grill '{}'
-is "t6: the tests of an undrafted build hold no value back" '.findings[] | select(.id | startswith("T6.")) | "\(.id) \(has("value"))"' "T6.testRunners.app.jvm.server true"
-
-# --- a Gradle file that mentions an exclusion ------------------------------------------------
-T6='.findings[] | select(.id == "T6.testRunners.app.jvm")'
-JAVA=src/test/java/com/x
-repo gradle build.gradle $JAVA/OrderTest.java $JAVA/OrderIT.java
-printf "test {\n    useJUnitPlatform()\n    exclude '**/*IT.class'\n}\n" > "$R/build.gradle"
-grill '{}'
-has "t6: the build file is named, with what it means" "$T6 | .evidence" "match 2 tracked .java file(s) of its 2 test file(s). Build files that mention an exclusion: build.gradle. The runner cannot run a test class that such a file excludes from the \`test\` task, so a criterion tagged on such a class is red. The matched count can hold such classes."
-is "t6: no class is named" "$T6 | .evidence | contains(\"OrderIT\")" false
-is "t6: the entry keeps its value and its globs" "$T6 | .value.when | join(\" \")" "src/test/java/*.java */src/test/java/*.java"
-for n in 1 2 3 4 5 6; do
-  mkdir "$R/m$n"; cp "$R/build.gradle" "$R/m$n/build.gradle.kts"; git -C "$R" add "m$n/build.gradle.kts"
-done
-grill '{}'
-has "t6: five files are named and the rest are a number" "$T6 | .evidence" "exclusion: build.gradle, m1/build.gradle.kts, m2/build.gradle.kts, m3/build.gradle.kts, m4/build.gradle.kts and 2 more. The"
-
-repo maven pom.xml $JAVA/OrderTest.java $JAVA/OrderIT.java
-printf '<project><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId><configuration><excludes><exclude>**/*IT.java</exclude></excludes></configuration></plugin></plugins></build></project>\n' > "$R/pom.xml"
-grill '{}'
-has "t6: a Maven build counts its IT class" "$T6 | .evidence" "match 2 tracked .java file(s) of its 2 test file(s)."
-is "t6: and gets no note" "$T6 | .evidence | contains(\"mention an exclusion\")" false
-
-repo forms build.gradle $JAVA/OrderTest.java other/build.gradle
-while IFS='~' read -r want line; do
-  printf '%s\n' "$line" > "$R/build.gradle"
-  grill '{}'
-  is "t6: a note ($want) for: $line" "$T6 | .evidence | contains(\"mention an exclusion: build.gradle.\")" "$want"
-done <<'EOF'
-true~tasks.named('test') { exclude '**/*IT.class' }
-true~tasks.getByName<Test>("test") { exclude("**/*IT.class") }
-true~test { if (project.hasProperty('unitOnly')) { exclude "**/*IT.class" } }
-true~test.excludes = ['**/*IT.class']
-true~excludes += setOf("**/*IT.class")
-true~setExcludes(listOf("**/*IT.class"))
-true~filter { excludeTestsMatching(slowTests) }
-true~jar { exclude 'META-INF/*.SF' }
-true~configurations { exclude group: 'a' }; test { exclude '**/*IT.class' }
-false~exclude group: 'org.junit.vintage', module: 'junit-vintage-engine'
-false~implementation("a:b:1") { exclude(group = "org.x", module = "y") }
-false~  // exclude '**/*IT.class'
-false~ * exclude '**/*IT.class'
-false~test { useJUnitPlatform { excludeTags 'IT' } }
-false~test { exclude itPattern }
-EOF
 
 if [[ "$FAILS" -gt 0 ]]; then echo "config-grill jvm selftest: $FAILS FAILURE(S)"; exit 1; fi
 echo "config-grill jvm selftest: all green"

@@ -207,8 +207,8 @@ java_scenario java-lanes "$TMP/java-none" "" '{"app":{"lint":null,"lanes":[{"nam
   'commands.app.lanes ("mvn -B install")'
 java_scenario java-extra-lanes "$TMP/java-none" "" '{"app":{"extraLanes":[{"name":"b","commands":["(cd api && gradle build)"]}]}}' \
   'commands.app.extraLanes ("(cd api && gradle build)")'
-java_scenario java-runners "$TMP/java-none" "" '{"app":{"test":"npm run test"},"api":{"testRunners":[{"when":["*"],"command":"\"my api/mvnw\" test"}]}}' \
-  'commands.api.testRunners (""my api/mvnw" test")'
+java_scenario java-quoted "$TMP/java-none" "" '{"app":{"test":"npm run test"},"api":{"test":"\"my api/mvnw\" test"}}' \
+  'commands.api.test (""my api/mvnw" test")'
 # The check does not see a command's own Java, so the warning says when to ignore it.
 java_scenario java-inline "$TMP/java-none" "" '{"app":{"typecheck":"JAVA_HOME=/opt/jdk ./gradlew compileJava"}}' \
   "Ignore this when the command finds its own Java, for example by an inline JAVA_HOME"

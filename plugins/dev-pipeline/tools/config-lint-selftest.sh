@@ -54,16 +54,15 @@ refuses '.commands.app.extraLanes = [{name: "x", when: "*", commands: ["a"], fai
   "commands.app.extraLanes[0].failureClass: must be one of FORMAT, LINT_AUTOFIX, TYPE_ERROR, TEST_FAILURE, PLAN_CMD_FAILURE, INFRA" \
   "commands.app.extraLanes[1].name: needs at least 1 character(s)"
 passes  '.commands.app.extraLanes = [{name: "x", commands: ["a"]}]'
-refuses '.commands.app.testRunners = [{when: [], command: "t {file}", timeoutSeconds: 0},
-    {glob: ["*"], command: "t {file}", format: "tap", timeoutSeconds: 1.5}, {when: ["*"], command: 1, timeoutSeconds: "60"}]' \
-  "commands.app.testRunners[0].when: needs at least 1 item(s)" "commands.app.testRunners[0].timeoutSeconds: must be 1 or more" \
-  "commands.app.testRunners[1].when: required" "commands.app.testRunners[1].glob: $UNKNOWN" \
-  "commands.app.testRunners[1].format: must be one of exit, cases, vitest-json, jest-json, junit-xml" \
-  "commands.app.testRunners[1].timeoutSeconds: must be integer" "commands.app.testRunners[2].command: must be string" \
-  "commands.app.testRunners[2].timeoutSeconds: must be integer"
-refuses '.commands = {app: {testSupport: ["x", ""]}, api: {testSupport: []}}' \
-  "commands.app.testSupport[1]: needs at least 1 character(s)" "commands.api.testSupport: needs at least 1 item(s)"
-passes  '.baseBranch = "release/1.x" | .commands.app.testSupport = ["test/helpers/*.ts"]'
+# the ignored keys take any value, and the OK line names each one that is set
+ignores() { # <edit> <the end of the OK line>
+  edit "$1"
+  if [[ "$rc" -eq 0 && "$out" == "config-lint: OK ($TMP/config.json)$2" ]]; then ok "ignores: $1"; else bad "ignores: $1 (rc=$rc: $out)"; fi
+}
+ignores '.commands = {app: {testRunners: false, testSupport: null}, api: {testRunners: [{glob: 1}], testSupport: "x"}}' \
+  "; ignored, and can be deleted: commands.app.testRunners, commands.api.testRunners, commands.api.testSupport"
+ignores '.' ""
+passes  '.baseBranch = "release/1.x"'
 for b in origin/main refs/heads/main 'a b\ndevelop' 'develop\n' ''; do
   refuses ".baseBranch = \"$b\"" "baseBranch: must match $(jq -r .properties.baseBranch.pattern "$SCHEMA")"
 done
@@ -81,14 +80,13 @@ refuses '.design = {provider: "figma", liveRender: {command: "", storageState: 1
 # --- a null: absent on an optional key, refused everywhere else
 # shellcheck disable=SC2016  # a key of the config
 passes  '. += {"$schema": null, baseBranch: null, reviewers: null, paths: {plansDir: null}, design: null} | .tracker.labels = null
-  | .commands.app += {lint: null, lanes: null, testSupport: null, extraLanes: [{name: "x", when: null, commands: ["a"], failureClass: null}],
-      testRunners: [{when: ["*"], format: null, command: "t {file}", timeoutSeconds: null}]}'
+  | .commands.app += {lint: null, lanes: null, extraLanes: [{name: "x", when: null, commands: ["a"], failureClass: null}]}'
 refuses '.tracker.type = null | .bogus = null | .commands.app.lanes = [{name: "x", commands: [null]}] | .commands.web = null' \
   "tracker.type: required" "commands.app.lanes[0].commands[0]: must be string" "commands.web: must be object" "bogus: $UNKNOWN"
 
-refuses '.commands.app += {lanes: false, extraLanes: false, testRunners: false}
+refuses '.commands.app += {lanes: false, extraLanes: false}
   | .design = {provider: "figma", liveRender: {command: "r {out}", servers: false}}' \
-  "commands.app.lanes: must be array" "commands.app.extraLanes: must be array" "commands.app.testRunners: must be array" \
+  "commands.app.lanes: must be array" "commands.app.extraLanes: must be array" \
   "design.liveRender.servers: must be array"
 
 # --- removed keys, whatever their value: one line for each, and none for a key below a removed block
@@ -125,57 +123,6 @@ refuses '.design = {provider: "figma", liveRender: {command: "r {out}", servers:
 passes  '.design = {provider: "claude-design", liveRender: {command: "r {out}", smokeCommand: "s {route} {mustShow}", storageState: "x", servers: [
     {name: "api", start: "s {port} {envFile}", port: 3000.0, readyUrl: "u {port}", envFile: "a", envTemplate: "b"},
     {name: "web", start: "s {port}", port: 5173, readyUrl: "u {port}"}]}}'
-
-runner() { # <format> <command> [<violation of the command>...]; with none, the runner passes
-  local e; e=".commands.app.testRunners = [{when: [\"*\"], format: \"$1\", command: $(jq -n --arg c "$2" '$c')}]"; shift 2
-  if [[ $# -eq 0 ]]; then passes "$e"; else refuses "$e" "${@/#/commands.app.testRunners[0].command: }"; fi
-}
-JSON_ONLY="belongs to the vitest-json and jest-json formats; format"
-CLASSES="{classes} belongs to the junit-xml format"
-runner exit  'bash {file}'
-runner exit  'CASES={cases} bash {files} > {report} {classes}' "$CLASSES" "required, a string that takes the test file as {file}" \
-  "{files} $JSON_ONLY exit runs one file, as {file}" "{report} $JSON_ONLY exit reads the exit code" \
-  "{cases} belongs to the cases format; format exit runs the whole file"
-runner cases 'CASES={cases} bash {file}'
-runner cases 'bash {files} {report} {classes}' "$CLASSES" "required, a string that takes the test file as {file}" \
-  "{files} $JSON_ONLY cases runs one file, as {file}" "{report} $JSON_ONLY cases reads its case lines"
-runner vitest-json 'vitest run --reporter=json --outputFile={report} --bail=0 {files}'
-runner vitest-json 'vitest run {file} {cases}' "format vitest-json requires {files} and {report}" \
-  "format vitest-json runs every file in one call, as {files}; {file} is refused" "{cases} belongs to the cases format" \
-  "format vitest-json requires --reporter=json" "format vitest-json requires --outputFile={report}" "format vitest-json requires --bail=0"
-runner vitest-json 'vitest run --reporter json --outputFile={report} --bail=0 {files}' "format vitest-json requires --reporter=json" \
-  "write --reporter, --outputFile and --bail as --flag=value; a space form is refused"
-runner vitest-json 'vitest run --reporter=json --reporter=default --outputFile={report} --outputFile.json=x --bail=0 {files} {classes}' \
-  "$CLASSES" "a second --reporter is refused — the JSON report must be the only one" \
-  "--outputFile.<x> is refused — a config outputFile would move the report"
-runner jest-json 'jest --json --outputFile={report} --runTestsByPath --bail=0 {files}'
-runner jest-json 'jest --outputFile {report} --bail 0 {files} {classes}' "$CLASSES" "format jest-json requires --json" \
-  "format jest-json requires --outputFile={report}" "format jest-json requires --runTestsByPath" "format jest-json requires --bail=0" \
-  "write --outputFile and --bail as --flag=value; a space form is refused"
-
-WORD="as its own unquoted word"
-MVN_FLAGS="-Dmaven.test.failure.ignore=true -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false"
-BY_CLASS="format junit-xml selects tests by class, as {classes};"
-REFUSED=("$BY_CLASS {file} is refused" "$BY_CLASS {files} is refused" "$BY_CLASS {cases} is refused")
-GRADLE_RERUN="format junit-xml with Gradle requires --rerun (Gradle 7.6 or later) or cleanTest $WORD — an up-to-date test task writes no report"
-runner junit-xml "mvn test -Dtest={classes} $MVN_FLAGS"
-# a quoted word and a flag with another value do not count
-runner junit-xml "mvn test '-Dtest={classes}' \"-Dmaven.test.failure.ignore=true\" -DfailIfNoTests=true" \
-  "format junit-xml requires -Dtest={classes} $WORD" "format junit-xml requires -Dmaven.test.failure.ignore=true $WORD" \
-  "format junit-xml requires -DfailIfNoTests=false $WORD" "format junit-xml requires -Dsurefire.failIfNoSpecifiedTests=false $WORD"
-runner junit-xml "mvn test -Dtest={classes} $MVN_FLAGS -Dsurefire.skipAfterFailureCount=0 {file} {files} {cases} {report}" "${REFUSED[@]}" \
-  "-Dsurefire.skipAfterFailureCount is refused, with any value — it cuts the report" \
-  "{report} is refused under format junit-xml — no Maven flag moves the Surefire reports, so they are read from target/surefire-reports of each module"
-runner junit-xml './gradlew test --rerun {classes} --continue'
-runner junit-xml 'backend/gradlew -p backend cleanTest test {classes} --continue'
-runner junit-xml "backend/gradlew test '{classes}' \"--continue\" --rerun-tasks" "format junit-xml with Gradle requires {classes} $WORD" \
-  "format junit-xml with Gradle requires --continue $WORD" "$GRADLE_RERUN"
-runner junit-xml './gradlew test --rerun {classes} --continue --tests x --fail-fast {file} {files} {cases} {report}' "${REFUSED[@]}" \
-  "--tests is refused — {classes} already writes it, once per class" "--fail-fast is refused — it cuts the report" \
-  "{report} is refused under format junit-xml — no Gradle flag moves the JUnit XML, so it is read from build/test-results/test of each module"
-# a wrapper script with {classes} as its own word is Gradle
-runner junit-xml 'bash ci/test.sh :api:cleanTest :api:test {classes} --tests=x' "format junit-xml with Gradle requires --continue $WORD" \
-  "--tests is refused — {classes} already writes it, once per class"
 
 for f in "$HERE"/config-lint-fixtures/valid-*.json; do
   lint "$f"; if [[ "$rc" -eq 0 ]]; then ok "passes: $(basename "$f")"; else bad "passes: $(basename "$f") ($out)"; fi

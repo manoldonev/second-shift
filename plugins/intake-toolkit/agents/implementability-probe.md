@@ -92,14 +92,14 @@ guess-point: do not list it under Guess-points or count it as blocking. A depart
 Report it as a `[human]` guess-point too, also when the row does not say that it departs. The fork:
 the ticket's text, or what the row says.
 
-Then read each `exempt`, `holds` and `unchecked` line of the record's `## Test intent` beside the
+Then read each `exempt` line of the record's `## Test intent` beside the
 ticket's criterion and each `D-n` row the line cites. When the criterion is about behavior, not only
 docs, instruction text or the wording of a message, report the line as a `[human]` guess-point
 unless a cited row records the operator's decision on this very line. That a message appears, when
 it appears and the value in it are behavior. The rest of its text is wording.
 
 - A `user-answered` or `ticket-sourced` row counts when its text says that this criterion is
-  `exempt`, `holds` or `unchecked`, as the line does. A row on another subject does not count.
+  `exempt`. A row on another subject does not count.
 - A `user-delegated` row counts only when it also says that the operator gave this very choice to the
   agent.
 

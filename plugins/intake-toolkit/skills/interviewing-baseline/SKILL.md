@@ -603,28 +603,20 @@ ACs: AC-1 AC-2 AC-3 AC-8
 AC-1: a second import of one document answers 409 and writes no row
 AC-2: an upload above 50 MB is refused before the worker runs
 AC-3: exempt — the README's import section is prose; no test can prove it (D-n)
-AC-4: holds — an import under 50 MB still lands in one row (D-n)
-AC-5: unchecked — the black-box API tier needs the running app and live upstreams (D-n)
-AC-8: run.sh's checks phase runs the coverage check (a run-selftest case)
+<one such line for each other id>
 ```
 
 - **`ACs:` is the id set**, transcribed from the ticket's AC block exactly as labeled: holes stay
   holes (a slice keeps its parent's ids), and a `PM-n` item is never in it. A ticket with no AC
-  block is `ACs: none — <reason>`. The harness never reads the ticket body; this line is what it
-  holds the plan to.
+  block is `ACs: none — <reason>`.
 - **One line per id**, at the start of the line, keeping the ticket's meaning for that id unless
-  the operator chose a departure that a `D-n` row records, in one of four forms: the observable
-  behavior; `exempt — <reason>` (no test can prove it, or it is only the wording of a message);
-  `holds — <the existing behavior its test keeps>` (an AC like "X still works": its test passes
-  without the change, so the scheduler keeps its files off the fails-without-the-change check and
-  the checks at the head prove it); or
-  `unchecked — <tier and reason>` (its test sits on a tier the scheduler cannot run, such as a
-  black-box API suite that needs the running app: its files are noted, not run). A
-  holds or unchecked AC must still be tagged on a test task. The section holds no other line.
+  the operator chose a departure that a `D-n` row records, in one of two forms: the observable
+  behavior, or `exempt — <reason>` (no test can prove it, or it is only the wording of a message).
+  The section holds no other line.
 - **A line states a behavior and does not ask for a new test.** The build may extend a present test,
   and one test can prove several criteria. That a message appears, when it appears and the value in
   it are behavior. The rest of its text is wording.
-- **An exempt, holds or unchecked line rests on the operator's decision.** The line cites the `D-n`
+- **An exempt line rests on the operator's decision.** The line cites the `D-n`
   row of Kind `intent` that records it: `user-answered`, `user-delegated`, or `ticket-sourced` when
   the operator answered in a ticket comment. From v7 the lint refuses a line that cites no such row,
   or that gives only the citation.
@@ -632,28 +624,17 @@ AC-8: run.sh's checks phase runs the coverage check (a run-selftest case)
 - **An unattended intake** is one whose caller told it to ask nobody, or whose session has no
   operator to answer. It may exempt a criterion that is only docs, instruction text or the
   wording of a message. It records a `user-delegated` row and lists the exemption in its report. It
-  never writes an exempt, holds or unchecked line about behavior. When a criterion would
-  need one, its line states the behavior, a `deferred` row under a `pause-and-ask` region holds the
-  question, and the report names the question.
+  never writes an exempt line about behavior. When a criterion would need one,
+  its line states the behavior, a `deferred` row under a `pause-and-ask` region holds the question,
+  and the report names the question.
   The operator must settle that question in the receipt before the launch: the row becomes
   `user-answered` with Kind `intent`, the region goes, and the criterion's line takes the form that
-  the answer gives. After the launch it is too late, because the scheduler reads each line's form
-  from the record's first commit.
+  the answer gives.
 - **The lint cannot tell wording from behavior.** The intake session judges each line, and the
   implementability probe checks it cold.
 
-`ledger-lint.sh --receipt` is offline: an id dropped from `ACs:` is invisible to it. The scheduler reads the
-section from the record's first commit and runs `plan-coverage.sh` (dev-pipeline) on the build's
-plan at the head: every AC not exempt must be tagged on a test task that names its test files,
-and no tag may name an id `ACs:` does not list — except an id the record at the head adds under
-a `D-n` row that is new or changed since the first commit with `user-answered` or `user-delegated`
-provenance, which is a recorded departure and counts. Where the config maps test runners
-(`commands.<id>.testRunners`), it then applies the head's tagged test files onto the record
-commit's tree and runs them: every named test of a behavior AC must fail there. Under a runner
-whose format reports per test (`cases`, `vitest-json`, `jest-json`, `junit-xml`), the plan names each test as
-`file::case`, and the scheduler judges that test, not its file; under the `exit` format the file is
-the unit. So a Test intent line states the behavior one named test proves, not what a whole file
-does.
+`ledger-lint.sh --receipt` is offline: an id dropped from `ACs:` is invisible to it. The
+review names the test that proves each criterion of the ticket.
 
 ### Departures
 
