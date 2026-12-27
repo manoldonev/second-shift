@@ -205,8 +205,14 @@ review.
    <!-- SHARED-END review-person-edit -->
 
    <!-- SHARED-BEGIN review-criterion-tests -->
-   For each criterion of the ticket, name in `## Notes` the test that proves it, and say whether that test would fail without the change. A criterion about new behavior that no test proves is a completeness finding. Docs, instruction text and wording need no test. A test of behavior that existed before may pass without the change. Write one line for each criterion, in the form `- criterion: <the criterion> — <the test> — <whether it would fail without the change>`. Keep these lines although they changed no finding. They do not count toward the word limit of `## Notes`.
+   For each criterion of the ticket, name in `## Notes` the test that proves it, and say whether that test would fail without the change. A criterion about new behavior that no test proves is a completeness finding. Docs, instruction text and wording need no test. A test of behavior that existed before may pass without the change. Write one line for each criterion, in the form `- criterion: <the criterion> — <the test> — <whether it would fail without the change>`. For a change in code that deletes or moves files outside the repo's working tree, or that sends something out, accept a reading as the proof, and say in the criterion line that the proof is a reading. Keep these lines although they changed no finding. They do not count toward the word limit of `## Notes`.
    <!-- SHARED-END review-criterion-tests -->
+
+   <!-- SHARED-BEGIN proof-without-change -->
+   A proof that a test fails without the change is a reading or a held run. In a held run, something outside the code under test keeps every write and deletion of that code inside the test's own temp folder. Every send goes to a stand-in. Stand-in commands first in `PATH` are an example. They hold a run only when they cover each command by which the code writes, deletes or sends. Code that writes, deletes and sends nothing needs no hold.
+   A change can be in code that deletes or moves files outside the repo's working tree, or that sends something out, such as a git push, a tracker write or a network call. Do not run that code without the change, in a copy or in place, unless the run is held. "Without the change" means that the change is removed, broken on purpose or not written yet. So the first red run of a new test counts too.
+   Without a held run, the proof is a reading. It names the lines and says why the case would fail. A build writes its reading in the `## Checks` section of the PR body. A review writes its reading in the `- criterion:` line. This rule does not ask for a proof that nothing else asks for.
+   <!-- SHARED-END proof-without-change -->
 6. **Check the rows that turn into findings.** No row gets a score. These rules read the record
    after the code review.
 

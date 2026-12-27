@@ -847,7 +847,7 @@ shared_text() { # shared_text <skill file> <name>: the text between the skill's 
 shared_texts_readable() { # every block the two prompts take from a skill; 1 with SHARED_MISS
   local n
   for n in review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach review-person-edit review-criterion-tests \
-           frame-scope review-later-round verdict-grammar review-risk kb-contributions verdict-style; do
+           proof-without-change frame-scope review-later-round verdict-grammar review-risk kb-contributions verdict-style; do
     shared_text "$SKILL_DIR/../review/SKILL.md" "$n" >/dev/null || return 1
   done
   shared_text "$SKILL_DIR/../build/SKILL.md" build-reply >/dev/null
@@ -876,6 +876,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   echo "Pass every PR or comment body with --body-file <a file you wrote with Write>. Never pass a body inline with --body."
   echo "A stored field the change newly reads, or a field it sends across a service boundary, gets a test that moves it through the real schema or model. Do not use a hand-built fixture for this test. A fixture that already holds the value does not prove that the store keeps the value."
   echo "A test double of a dependency this repo does not own that returns an error or an empty result cites where that shape comes from. Cite the dependency's types, its docs or a recorded real response. A double that shows only what you expect proves nothing about the dependency."
+  shared_text "$SKILL_DIR/../review/SKILL.md" proof-without-change
   # unconditional, so a UI ticket with no design frames carries it too
   echo "Before you write a comment that claims a UI library does or does not do something, open the installed source of that library and check the claim. Cite the installed file in the comment when the claim is not obvious."
   echo "The PR title and every commit message say what changed. Never put $([ "$TRACKER" = github ] && echo "#$ISSUE" || echo "$ISSUE") in them. The ticket's one link is the PR body's Closes line."
@@ -1033,6 +1034,7 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   echo "Search the head for each path that the diff deletes or renames: a reference that still expects the old path is a finding at that file:line."
   shared_text "$rules" review-person-edit
   shared_text "$rules" review-criterion-tests
+  shared_text "$rules" proof-without-change
   echo; echo "## The build's account"
   echo "Read the build's own account last, after pass 2. Only then read the PR description and the build's PR comments. Use them to reconcile the departures and rebuttals they state. Measurements show that an author's framing lowers what a reviewer finds. If that reading changes a finding, say so in the verdict's '## Notes' with a line 'revised after reading the build's account: <what changed>'."
   if [ -n "$PRIOR_SHA" ]; then

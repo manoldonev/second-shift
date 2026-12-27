@@ -2,13 +2,13 @@
 
 ## 1. The prompts carry the rule
 
-- [ ] 1.1 Extend the shared-text suite: the new block stands once and whole in build prompts 1 and 3 and in the review prompts, and a damaged block refuses the launch (`plugins/dev-pipeline/skills/run/run-shared-text-selftest.sh`)
-- [ ] 1.2 Add the shared block after `review-criterion-tests`, and add the sentence about a reading to that block (`plugins/dev-pipeline/skills/review/SKILL.md`)
-- [ ] 1.3 Read the block in `build_prompt` and `review_prompt`, and list it in `shared_texts_readable` (`plugins/dev-pipeline/skills/run/run.sh`)
+- [x] 1.1 Extend the shared-text suite: the new block stands once and whole in build prompts 1 and 3 and in the review prompts, and a damaged block refuses the launch (`plugins/dev-pipeline/skills/run/run-shared-text-selftest.sh`)
+- [x] 1.2 Add the shared block after `review-criterion-tests`, and add the sentence about a reading to that block (`plugins/dev-pipeline/skills/review/SKILL.md`)
+- [x] 1.3 Read the block in `build_prompt` and `review_prompt`, and list it in `shared_texts_readable` (`plugins/dev-pipeline/skills/run/run.sh`)
 
 ## 2. The testing document
 
-- [ ] 2.1 Limit the "See each new guard fail once" rule, and add the rule for suites of deleting scripts (`docs/testing.md`)
+- [x] 2.1 Limit the "See each new guard fail once" rule, and add the rule for suites of deleting scripts (`docs/testing.md`)
 
 ## 3. Verification
 
