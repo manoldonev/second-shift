@@ -367,8 +367,12 @@ TREE="$(find "$TMP/scratch" "$HOME/.cache" "$TMP/wts" | sort)"
 NOW="$(($(date +%s) + 6 * 86400))"
 : > "$DOCKER_LOG"
 SCRATCH_CLEANUP_TEST_NOW="$NOW" USER_FIXTURE="$TMP/options.json" RUN_WORKTREE_ROOT="$TMP/wts" VOLUMES="$TMP/volumes-101" \
-  disk disk-high "WARN  scratch folders: 10.0 GB. Fix: bash "
+  disk disk-high "WARN  scratch folders: 10.0 GB. Fix: "
 says "the command carries the window of the option" "scratch-cleanup.sh --days 5 (it shows the list and asks)"
+SCRATCH_FIX="$(sed -n 's/.*WARN  scratch folders: .* Fix: \(.*\) (it shows the list and asks).*/\1/p' <<<"$LAST_OUT")"
+PLAIN_OUT="$(env -i HOME="$HOME" PATH="$PATH" SCRATCH_CLEANUP_TEST_NOW="$NOW" bash -c "$SCRATCH_FIX --dry-run" 2>&1)"
+check "the command finds the same folders in a terminal without the session's variables" \
+  "$(grep -qF '22 scratch folder(s) without a change for 5 days would go' <<<"$PLAIN_OUT"; echo $?)"
 says "the options are read" "automatic deletion is on, after 5 days"
 says "the count of the dry run with stale folders" "22 scratch folder(s) without a change for 5 days would go"
 check "the list stops at 20 lines" "$(($(grep -c 'would delete  ' <<<"$LAST_OUT") - 20))"

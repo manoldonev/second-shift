@@ -69,10 +69,11 @@ snapshot() { find "$T/tmp" "$T/main" "$T/outside" "$T/bare-outside" "$T/target" 
 listed()   { sed -n 's/^would delete  //p' <<<"$1" | sed 's/  (holds a git repo)$//' | LC_ALL=C sort; }
 kept()     { sed -n 's/^stays         //p' <<<"$1" | sed 's/: .*//' | LC_ALL=C sort; }
 
-# in_terminal <answer> <args>: runs the script in a terminal. $BEFORE_ANSWER runs between question and answer.
+# in_terminal <answer> [<command>]: runs the command, else the script, in a terminal. $BEFORE_ANSWER runs
+# between question and answer.
 in_terminal() {
-  local answer="$1" cmd; shift
-  cmd="$(printf '%q ' bash "$SCRIPT" "$@")"
+  local answer="$1" cmd
+  cmd="${2:-$(printf '%q ' bash "$SCRIPT")}"
   rm -f "$T/screen" "$T/ended"; : > "$T/screen"
   {
     wait_for grep -q 'y/N' "$T/screen"
@@ -139,7 +140,10 @@ is "these three start no scan" "$PREVIEW" "$(find "$PREVIEW" -mmin +1440)"
 
 MSG="$(hook | jq -r .systemMessage)"; wait_for scanned
 has "a day later the message gives the count" "6 scratch folder(s)" "$MSG"
-is "its command is the one that gives this list" "$DRY" "$(bash -c "${MSG##*terminal: } --dry-run")"
+COMMAND="${MSG##*terminal: }"
+# A terminal does not have the variables that Claude Code's settings give to a session.
+PLAIN=(env -i PATH="$PATH" HOME="$HOME" SCRATCH_CLEANUP_TEST_NOW="$SCRATCH_CLEANUP_TEST_NOW" bash -c)
+is "its command gives this list, also without the session's variables" "$DRY" "$("${PLAIN[@]}" "$COMMAND --dry-run" 2>&1)"
 is "the message comes once" "" "$(hook)"
 
 age_preview
@@ -157,7 +161,7 @@ in_terminal n
 is "a no exits 0, deletes nothing and writes no log" "0 $BEFORE no-log" "$RC $(snapshot) $(test -e "$LOG" || echo no-log)"
 
 EXPECT="$(while IFS= read -r p; do awk -v p="$p" '$0 == p || index($0, p "/") == 1 { next } { print }' <<<"$BEFORE" > "$T/left"; BEFORE="$(cat "$T/left")"; done <<<"$GOES"; grep -v "^$T/main/.git" "$T/left")"
-in_terminal yes --days 7
+in_terminal yes "$(printf '%q ' "${PLAIN[@]}" "$COMMAND")"
 is "a yes exits 0" 0 "$RC"
 is "a yes removes the listed folders and nothing else" "$EXPECT" "$(snapshot | grep -v "^$T/main/.git")"
 is "the log names each removed folder" "$GOES" "$(sed -n 's/^[^ ]* removed //p' "$LOG" | LC_ALL=C sort)"

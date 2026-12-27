@@ -17,21 +17,33 @@ set -uo pipefail
 
 DEFAULT_DAYS=7
 
-state_dir() { printf '%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/second-shift"; }
+claude_dir() { printf '%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; }
+state_dir() { printf '%s\n' "$(claude_dir)/second-shift"; }
 
 physical() { (cd -P -- "$1" 2>/dev/null && pwd -P); }
+
+scratch_base() {
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) return 1 ;;
+    Darwin) printf '%s\n' "${CLAUDE_CODE_TMPDIR:-/private/tmp}" ;;
+    *) printf '%s\n' "${CLAUDE_CODE_TMPDIR:-${TMPDIR:-/tmp}}" ;;
+  esac
+}
 
 # The real path of this user's scratch area. Fails when there is none that can be used.
 scratch_area() {
   local base area
-  case "$(uname -s)" in
-    MINGW* | MSYS* | CYGWIN*) return 1 ;;
-    Darwin) base="${CLAUDE_CODE_TMPDIR:-/private/tmp}" ;;
-    *) base="${CLAUDE_CODE_TMPDIR:-${TMPDIR:-/tmp}}" ;;
-  esac
+  base="$(scratch_base)" || return 1
   area="${base%/}/claude-$(id -u)"
   [[ "$area" == /* && -d "$area" && ! -L "$area" && -O "$area" ]] || return 1
   physical "$area"
+}
+
+# The command for a person to paste, for $1 days. It names both folders, because a variable set in Claude
+# Code's settings does not reach a terminal.
+terminal_command() {
+  printf 'CLAUDE_CODE_TMPDIR=%q CLAUDE_CONFIG_DIR=%q bash %q --days %s' "$(scratch_base)" "$(claude_dir)" \
+    "$(physical "$(dirname "${BASH_SOURCE[0]}")")/scratch-cleanup.sh" "$1"
 }
 
 # Every folder directly inside a session's scratchpad, each ended by a NUL.
@@ -226,7 +238,7 @@ delete_selected() {
 json_text() { local text="${1//\\/\\\\}"; printf '%s' "${text//\"/\\\"}"; }
 
 run_hook() {
-  local days="${CLAUDE_PLUGIN_OPTION_SCRATCH_CLEANUP_DAYS:-$DEFAULT_DAYS}" preview self found="" window="" day="" command
+  local days="${CLAUDE_PLUGIN_OPTION_SCRATCH_CLEANUP_DAYS:-$DEFAULT_DAYS}" preview found="" window="" day="" command
   [[ "$days" =~ ^[0-9]{1,9}$ && $((10#$days)) -gt 0 ]] || return 0
   days=$((10#$days))
   if [[ "${CLAUDE_PLUGIN_OPTION_SCRATCH_CLEANUP_AUTO:-false}" == true ]]; then
@@ -245,8 +257,7 @@ run_hook() {
       && echo "${#STALE[@]} $days $(date +%Y-%m-%d)" > "$preview.$$" && mv -f "$preview.$$" "$preview"
   ) </dev/null >/dev/null 2>&1 &
   [[ "$found" =~ ^[1-9][0-9]*$ && "$window" == "$days" ]] || return 0
-  self="$(physical "$(dirname "${BASH_SOURCE[0]}")")/scratch-cleanup.sh"
-  command="bash $(printf '%q' "$self") --days $days"
+  command="$(terminal_command "$days")"
   printf '{"systemMessage":"%s"}\n' "$(json_text "second-shift: $found scratch folder(s) of Claude Code sessions had no change for $days days (counted on $day). The options scratch_cleanup_auto and scratch_cleanup_days in /config delete them automatically or turn this message off. To see the list and then choose, run in a terminal: $command")"
 }
 

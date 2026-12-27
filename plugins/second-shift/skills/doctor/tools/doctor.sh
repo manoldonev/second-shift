@@ -55,7 +55,7 @@ report_scratch() {
     days="$DEFAULT_DAYS"
   elif [[ "$auto" == true ]]; then note "scratch folders: automatic deletion is on, after $days days without a change"
   else note "scratch folders: automatic deletion is off. The hook only reports, after $days days without a change"; fi
-  run="bash $(printf '%q' "$script") --days $((10#$days))"
+  run="$(terminal_command "$((10#$days))")"
   out="$(bash "$script" --dry-run --days "$days" 2>&1)"; rc=$?
   if [[ "$rc" -ne 0 ]]; then note "scratch folders: ${out#\[scratch-cleanup\] }"; return; fi
   sed '$d' <<<"$out" | head -n 20 | awk '{ print "[doctor]        " $0 }'

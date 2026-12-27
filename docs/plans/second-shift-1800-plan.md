@@ -20,6 +20,9 @@
 - [x] 3.2 Test AC-5: only nameless volumes count, and no volume is removed (plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
 - [x] 3.3 Add the disk part (plugins/second-shift/skills/doctor/tools/doctor.sh, plugins/second-shift/skills/doctor/SKILL.md)
 
+- [x] 3.4 Test AC-1 and AC-3: the printed command of the hook and of the doctor acts on the session's folders in a terminal that has none of its variables (plugins/second-shift/hooks/scratch-cleanup-selftest.sh, plugins/second-shift/skills/doctor/tools/doctor-selftest.sh)
+- [x] 3.5 Name the scratch area and the Claude directory in the printed command (plugins/second-shift/hooks/scratch-cleanup.sh, plugins/second-shift/skills/doctor/tools/doctor.sh)
+
 ## 4. The rule for agents
 
 - [x] 4.1 Add the rule to the three briefs (plugins/review-toolkit/skills/reviewer-baseline/SKILL.md, plugins/review-toolkit/agents/intake-lens.md, plugins/review-toolkit/skills/shakedown/SKILL.md)
