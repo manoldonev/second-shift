@@ -15,6 +15,9 @@ Hard rules:
 - Never weaken a failing config-lint: fix the config until the lint is green.
 - All example values you print must be the repo's real detected values; placeholders only
   where detection returned null.
+- The installed plugin does not hold the `docs/` pages named here, the onboarding guide
+  (`docs/onboarding.md`) included. When you need one, fetch it with its path and the `<ref>` of Step 2:
+  `gh api "repos/manoldonev/second-shift/contents/docs/<page>.md?ref=<ref>" --jq .content | base64 --decode`.
 
 ## Only on request — `qa-context.md`
 `.claude/second-shift/qa-context.md` tells `/review-toolkit:shakedown` how to test this repo. When
@@ -75,7 +78,8 @@ List each key that the page removes, and ask for one yes that covers them all. N
 ## Step 1 — Detect (provenance-first)
 Run: `bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/detect.sh"` and parse the JSON.
 - `tracker.value == "ambiguous"` → tracker choice goes into the elicitation batch,
-  presenting the evidence (origin host, MCP presence) for each option.
+  presenting the evidence (origin host, MCP presence) for each option. A `tracker.type` in the
+  present config settles the tracker, whatever detection says: ask nothing and propose no change.
 - `topology` is evidence only — the config has no topology. Non-empty
   `topology.siblingCandidates` means a sibling checkout (e.g. the frontend of this backend) sits
   next door: say so on the review screen and offer its own onboard at Step 8. Every checkout
@@ -132,7 +136,9 @@ they are.
 auto-update does nothing on it. The review screen proposes `stable` with auto-update as one more
 change. It names the present pin and says that teammates stay on that release until someone changes it
 by hand. On a no, `<ref>` is the present pin, and the settings entry, the lockfile and its versions
-stay as they are.
+stay as they are. Also drop each config change that only the newer lint or the migration page asks
+for, `configVersion` included; the copy of Step 0 has the old values. Step 5 then uses the lint and its
+files fetched at `<ref>`, also when a newer lint is installed.
 
 ## Step 3 — Draft + one-batch elicitation
 Without a config, build the draft from detection — the configVersion 3 shape, and only that. On a
@@ -181,15 +187,19 @@ RE-onboard the same rules give the changes that the screen proposes (Step 0):
   `commands.<key>.allowUnverified: true` to declare the zero-check opt-out deliberately.
 - **Say on the review screen that the lane writes as the operator:** its claim, commits, comments
   and PR go through the operator's own `gh` and git login.
-Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection settled):
-  1. tracker (only if ambiguous — show evidence per option)
+Ask AT MOST one batch of questions, before the screen. AskUserQuestion takes at most four questions in
+one call, so ask the rest of the batch in the next call, in the order of the list. Each part of a
+two-part question counts as one question, and a part that depends on an answer comes in a later call
+than that answer. The batch contains ONLY (skip any that detection settled):
+  1. tracker (only if ambiguous and the present config has no `tracker.type` — show evidence per option)
   2. branch prefix, two-part. **(a)** the team's `tracker.branchPrefix`, committed (recommended:
      `claude/<repo>-` for github, with the repo name of `commands.<key>` above; a team prefix for
      jira too, since the config is shared; a RE-onboard keeps the prefix it finds). **(b)** the
      operator's OWN prefix for their runs — ALWAYS ask, even when (a) was settled by detection: propose `<login>/` (from `gh api user --jq .login`, else the local part
      of `git config user.email`) as the recommended option, with "keep the team's prefix" as the
-     other. It is written to the gitignored `.claude/second-shift.config.local.json`, never to the
-     committed config (docs/config-schema.md#per-engineer-override).
+     other. When `.claude/second-shift.config.local.json` already sets a prefix, show it and
+     recommend it in place of `<login>/`. The answer is written to the gitignored
+     `.claude/second-shift.config.local.json`, never to the committed config (docs/config-schema.md#per-engineer-override).
   3. design fidelity, two-part — **what it buys: review gains a design-fidelity dimension, and
      with `liveRender` every declared route is rendered after each build and smoke-checked for
      the value it must show — and, with `{textScale}`, for text that overflows or clips at 2×
@@ -280,8 +290,9 @@ for npm — rather than the `npm ci` literal above; showing a pnpm adopter an np
 wrong-but-plausible suggestion. That root entry is shown only when a root `package.json` exists.
 For each `js` stack show one entry of its own, with `cwd` set to its `dir` and the install command
 of its `buildTool`, for example
-`{"name": "install-frontend", "cwd": "frontend", "commands": ["npm ci"]}`. When that directory has
-no lockfile the command is `npm install`, because `npm ci` needs one.
+`{"name": "install-frontend", "cwd": "frontend", "commands": ["npm ci"]}`. On each npm
+line, the root one included, the command is `npm install` when no lockfile is beside that
+`package.json`, because `npm ci` needs one.
 When `packageManager` is null, omit the example command; when
 `stacks` is empty too (a stack detection does not cover), point at the onboarding guide instead of
 guessing one.
@@ -349,7 +360,7 @@ else the newest user- or local-scope one, never another repo's:
 with `dev-pipeline@second-shift`, then `review-toolkit@second-shift`.
 - Found → `SECOND_SHIFT_TIER_DOC="<review-toolkit installPath>/model-tiering.md" bash "<dev-pipeline installPath>/tools/config-lint.sh" .claude/second-shift.config.json`
   (review-toolkit not installed → fetch its `model-tiering.md` as below and point the variable at it.)
-- Not installed yet (normal on first onboard) → fetch the SAME files at `<ref>`:
+- Not installed yet (normal on first onboard), or a pin that the human kept (Step 2) → fetch the SAME files at `<ref>`:
   `gh api "repos/manoldonev/second-shift/contents/plugins/dev-pipeline/tools/config-lint.sh?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/config-lint.sh"`,
   `gh api "repos/manoldonev/second-shift/contents/schema/second-shift.config.schema.json?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/second-shift.config.schema.json"`
   (the lint reads the schema from its own folder)
@@ -531,8 +542,9 @@ review screen for deletion: they read a verdict record the lane no longer writes
       `sonnet`, the label the scheduler reads for the build model; it does not queue a ticket it
       did not split.
    3. On the github tracker, the human queues it: `gh issue edit <ticket> --add-label
-      ready-for-dev` (without it the scheduler exits 3, `not-queued`). Under jira there is no
-      label: `/dev-pipeline:run` sizes the ticket at launch and records that it did.
+      <queue label>` (without it the scheduler exits 3, `not-queued`). For `<queue label>`, print the
+      value of `tracker.labels.queue` from the config, or `ready-for-dev` when the config does not set
+      it. Under jira there is no label: `/dev-pipeline:run` sizes the ticket at launch and records that it did.
    4. `/dev-pipeline:run <ticket>` — it checks the config, the record, the lane's commands and
       the design declaration before it claims anything.
 
