@@ -336,6 +336,10 @@ case "$plan" in
     v="${plan#review-}"; post "$(vbody "${v%-risk-*}" "$(git rev-parse "origin/$branch")" $'\n## Notes\n\n- risk: '"${plan##*-}"" — the call-$n reason, with \`code\` and a 'quote'")" ;;
   review-needs-work-mixed) # one blocker and one note, in the grammar's finding form
     post "$(FINDINGS=$'- [blocker] B1 src/a.ts:3 — mixed blocker\n  Scenario: a 409 → the worker never exits\n  Fix: stop after three tries\n- [note] N1 src/a.ts:9 — mixed note' vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
+  review-needs-work-person|review-needs-work-person-mixed) # an edit of $FAKE_SITE with its Fix line and a note on a settings file with none; -mixed adds a finding in the code
+    f=$'- [blocker] B1 [pass-1 B1] '"${FAKE_SITE:-\`.claude/rules/r.md:3\`}"$' — the rule names the old command\n  Scenario: a session loads the rule → it runs the old command\n  Fix: write `run.sh --resume` there; a person commits it on the PR branch.'
+    [ "$plan" = review-needs-work-person ] || f="$f"$'\n- [blocker] B2 src/a.ts:3 — mixed blocker\n  Scenario: a 409 → the worker never exits\n  Fix: stop after three tries'
+    post "$(FINDINGS="$f"$'\n- [note] N1 .claude/settings.json:1 — the new hook is not listed' vbody needs-work "$(git rev-parse "origin/$branch")")" ;;
   review-needs-work-long) # a two-sentence blocker, then eight notes that run past 600 characters in total
     f=$'- [blocker] B1 src/a.ts:3 — the worker retries a 409 forever. It never exits under load.\n  Scenario: a 409 → the worker never exits\n  Fix: stop after three tries'
     for i in 1 2 3 4 5 6 7 8; do f="$f"$'\n'"- [note] N$i src/n$i.ts:1 — a note whose one sentence runs on long enough that eight of them pass the cap"; done

@@ -14,7 +14,7 @@ mkdir -p "$(dirname "$PLUG")" && cp -R "$SCRIPT_DIR/../.." "$PLUG"
 PLUG="$(cd "$PLUG" && pwd)"   # as run.sh spells it: a TMPDIR that ends in a slash puts a double one in $T
 RUN="$PLUG/skills/run/run.sh"
 REVIEW="$PLUG/skills/review/SKILL.md"; BUILD="$PLUG/skills/build/SKILL.md"
-REVIEW_BLOCKS="review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach review-criterion-tests frame-scope review-later-round verdict-grammar review-risk kb-contributions verdict-style"
+REVIEW_BLOCKS="review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach review-person-edit review-criterion-tests frame-scope review-later-round verdict-grammar review-risk kb-contributions verdict-style"
 skill_of() { if [ "$1" = build-reply ]; then printf '%s' "$BUILD"; else printf '%s' "$REVIEW"; fi; }
 edit() { sed -E "$2" "$1" > "$T/edit.tmp" && cat "$T/edit.tmp" > "$1"; }   # edit <file> <sed script>
 begin_re() { printf '^ *<!-- (SHARED|LOCKSTEP)-BEGIN %s -->$' "$1"; }
@@ -52,7 +52,8 @@ review_blocks_at() { # review_blocks_at <prompt>: the blocks of every review
   at "$1" review-dependency-read "Added to review-record-grounds." "Read the decision record at"
   at "$1" review-pause-and-ask   "Read the decision record at" 'A `user-answered` or `ticket-sourced` row can say where'
   at "$1" review-row-reach       "Added to review-pause-and-ask." "A row can name a deferred"
-  at "$1" review-criterion-tests "Search the head for each path" "## The build's account"
+  at "$1" review-person-edit     "Search the head for each path" "For each criterion of the ticket"
+  at "$1" review-criterion-tests "Added to review-person-edit." "## The build's account"
   at "$1" verdict-grammar        'Your `reviewed-by:` line is' "Give the PR a risk level."
   at "$1" review-risk            "Added to verdict-grammar." "Knowledge-base contributions: when"
   at "$1" kb-contributions       "Added to review-risk." "Write the verdict for the human"

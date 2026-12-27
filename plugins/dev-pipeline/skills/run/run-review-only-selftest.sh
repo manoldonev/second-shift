@@ -87,6 +87,15 @@ P="$(cat "$FAKE_GH/prompt-1.txt" 2>/dev/null)"
 [ "$(grep -A1 '^### Build session permission denials' <<<"$P" | tail -n 1)" = '(no build in this run)' ] \
   && ok "(needs-work) the review is told that nothing was built" || bad "(needs-work) $(grep -A2 '^### Build session' <<<"$P")"
 
+# (person) the open findings are edits that a lane build may not make; then a person's commit holds them
+fixture person; lane_pr; printf 'review-needs-work-person\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; review_only 7; expect review-needs-work "(person) a person's edits are open"
+# shellcheck disable=SC2016  # literal backticks
+[ "$RC" -eq 6 ] && [ "$(builds)" -eq 0 ] && says '.claude/rules/r.md — write `run.sh --resume` there' && says '.claude/settings.json — the new hook is not listed' \
+  && ok "(person) exit 6, no build, and the detail names each file with its edit as the review wrote it" || bad "(person) rc=$RC $(detail)"
+mkdir -p "$d/author/.claude/rules"; echo new > "$d/author/.claude/rules/r.md"; g add -f .claude/rules/r.md; g commit -qm "docs: the rule names the new command"; g push -q origin second-shift/42
+review_only 7; expect approved "(person) the same launch after the person's commit"
+[ "$(builds)" -eq 0 ] && grep -q "^operator $(g rev-parse HEAD) .*state=success" "$FAKE_GH/statuses" && ok "(person) the pushed commit is reviewed without a build" || bad "(person) builds=$(builds) statuses: $(cat "$FAKE_GH/statuses")"
+
 # (refused-*) a PR that this launch cannot review: the reason in the detail, and nothing started or written
 refused() { # refused <reason>
   review_only 7; expect env-pr-not-reviewable "($CASE_CUR)"
