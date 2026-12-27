@@ -16,23 +16,15 @@ Only the operator queues or launches the lane in this repo. A session never appl
 
 ## Never edit release artifacts in a feature PR
 
-Every plugin has the marketplace's version. It and the release notes are derived at release time. Do
-not write them.
-
-| File | Who writes it |
-| --- | --- |
-| `plugins/*/.claude-plugin/plugin.json` → `version` | `scripts/derive-release.sh`, on the release PR |
-| `.claude-plugin/marketplace.json` → `metadata.version` | `scripts/derive-release.sh`, on the release PR |
-
-CI rejects a feature PR that touches any of them (`scripts/check-frozen-files.sh`). This binds
-every contributor, a pipeline run included: never bump a version or append a changelog entry "to
-follow repo convention". In a plugin manifest only `version` is frozen; the other fields are
-freely editable.
+Do not write `version` in `plugins/*/.claude-plugin/plugin.json` or `metadata.version` in
+`.claude-plugin/marketplace.json`. The release writes both, and the release notes
+([`docs/releasing.md`](docs/releasing.md)). This binds every contributor, a pipeline run included:
+never bump a version or append a changelog entry "to follow repo convention". In a plugin manifest
+only `version` is frozen; the other fields are freely editable.
 
 ## Every `plugins/**` PR needs a `Changelog:` trailer
 
-The release notes are assembled from commit trailers, so changelog intent lives in the
-commit body:
+It goes in a commit body, any commit of the branch:
 
 ```
 feat(dev-pipeline): the quality pass now reverts on red
@@ -42,14 +34,9 @@ Changelog: the advisory quality pass resets the worktree when its safety-net
   Migration: none.
 ```
 
-Use `Changelog: none` when nothing is consumer-visible. CI enforces that one of the two is
-present (`scripts/check-changelog-trailer.sh`). Trailers are extracted grep-anywhere, so a
-trailer in any commit of the branch survives the squash.
+Use `Changelog: none` when nothing is consumer-visible.
 
 ## Commit verbs decide the version bump
-
-The bump level is derived from the conventional type. The highest level of the commits that touch a
-plugin bumps the one version of the release:
 
 | Commit | Bump |
 | --- | --- |
@@ -132,8 +119,8 @@ In an interactive session the sweep gates nothing. CI runs it on every PR, so co
 the PR and report without waiting for it; a sweep still running is a line in the report, with its
 log path. Never poll for it: a backgrounded command re-invokes the session when it exits.
 
-A killed sweep leaves `mktemp` litter that can red the next run. The runner, concurrency and the
-scrub recipe: [`docs/testing.md`](docs/testing.md#how-the-sweep-runs).
+The runner's options, and the cleanup after a killed sweep:
+[`docs/testing.md`](docs/testing.md#how-the-sweep-runs).
 
 CI discovers suites by glob, so a new selftest needs no registration. CI is model-free by design
 (no API-billed calls).
@@ -146,16 +133,12 @@ it and holds its exceptions, each with a reason.
 
 The tier map (where a new guard goes), the scenario-first rule, the no-prose-presence-guards and
 no-mirror-harnesses rules and the mjs-seam grep exception live in the `writing-tests` skill, which
-loads when you touch a test. Full contract, with the runtime shim and the operator-run adversarial
-recipe: [`docs/testing.md`](docs/testing.md).
+loads when you touch a test. All the rules, with the runtime shim: [`docs/testing.md`](docs/testing.md).
 
 A `*-selftest.sh` suite that takes about ten seconds or more goes on the list in `tools/slow-suites.txt`.
 
 ## Other references
 
 - Release process: [`docs/releasing.md`](docs/releasing.md), the checklist of record.
-- Consumer evaluation: [`docs/consumer-eval.md`](docs/consumer-eval.md). Releases record no
-  replay; evaluation is the operator's read of consumer runs' records and verdicts, plus the
-  pinned-base recipe a one-off replay uses.
 - Enforcement principles: [`docs/pipeline-manifesto.md`](docs/pipeline-manifesto.md), P1–P10 and
   the trust boundary. A judgment aid, not a gate.

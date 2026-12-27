@@ -254,9 +254,9 @@ for f in "$SETTINGS" "$LOCAL_SETTINGS" "$USER_SETTINGS"; do
       *) needed_by="" ;;
     esac
     if [[ -n "$needed_by" ]]; then
-      warn "${k%@*} disabled in $(basename "$f") — you're opting out of its capabilities (see .claude/SECOND-SHIFT.md inventory). $needed_by $verb ${k%@*} turned on. Fix: delete the \"$k\": false entry from that file, or turn $needed_by off too"
+      warn "${k%@*} disabled in $(basename "$f") — you're opting out of its capabilities (see .claude/SECOND-SHIFT.md). $needed_by $verb ${k%@*} turned on. Fix: delete the \"$k\": false entry from that file, or turn $needed_by off too"
     else
-      warn "${k%@*} disabled in $(basename "$f") — you're opting out of its capabilities (see .claude/SECOND-SHIFT.md inventory). That's sanctioned; doctor won't mention it again this run."
+      warn "${k%@*} disabled in $(basename "$f") — you're opting out of its capabilities (see .claude/SECOND-SHIFT.md). That's sanctioned; doctor won't mention it again this run."
     fi
   done
 done

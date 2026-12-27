@@ -1,8 +1,8 @@
 # Onboarding a repo
 
 The [README's Get started](../README.md#get-started) is the first-run path. This page is the
-detail behind it: what `/second-shift:onboard` writes and why, the config you may still need to
-finish, and the manual path at the end.
+detail behind it: what `/second-shift:onboard` writes and why, and the config you may still need to
+finish.
 
 ## What onboard writes
 
@@ -18,8 +18,8 @@ the end of its output. It does not block. It writes:
   teammate gets each release within minutes. It also gets a SessionStart command that prints one line
   when no second-shift plugin is installed on the machine. It never blocks.
 - `.claude/second-shift.lock.json`: the plugins that `/second-shift:doctor` looks for.
-- `.claude/SECOND-SHIFT.md`: what installs and which hooks run, so a teammate reads it before the
-  trust prompt.
+- `.claude/SECOND-SHIFT.md`: a short note that a teammate reads before the trust prompt. It links to
+  [what installs and which hooks run](inventory.md).
 - On request (GitHub tracker): `.github/workflows/second-shift-unclaim.yml`, which removes the
   run-state labels when an issue closes
   ([team-rollout.md](team-rollout.md) has the permission it needs).
@@ -259,48 +259,9 @@ record with design frames. Set the key when your components use another extensio
 always wins. Set it to `[]` when the repo has no UI surface at all; then on an unarmed diff the ad
 hoc review routes neither review.
 
-### Manual install
+### A minimal config
 
-What onboard automates. In the repo's `.claude/settings.json`:
-
-```json
-{
-  "extraKnownMarketplaces": {
-    "second-shift": {
-      "source": { "source": "github", "repo": "manoldonev/second-shift", "ref": "stable" },
-      "autoUpdate": true
-    }
-  }
-}
-```
-
-The settings list no plugins. Each engineer installs `second-shift` and `dev-pipeline` at user scope,
-never with `--scope project`:
-
-```bash
-claude plugin install second-shift@second-shift
-claude plugin install dev-pipeline@second-shift
-```
-
-The second command also installs `review-toolkit` and `intake-toolkit`. An older release, such as
-`v20.0.0`, does not bring them in. So run `claude plugin list` afterwards, and install each toolkit
-that is still missing with its own command, unless a settings file turns it off:
-
-```bash
-claude plugin install review-toolkit@second-shift
-claude plugin install intake-toolkit@second-shift
-```
-
-Add `design-toolkit` for a repo that renders a UI ([`live-render.md`](live-render.md)
-covers its optional render check). Once `design.provider` is set, every ticket in that repo must
-list its screens or say `Design: none — <reason>`, or the run stops with `env-design-undeclared`.
-
-`audit-toolkit` is optional and personal: `/audit-toolkit:sweep` reads the session transcripts on
-your machine and reports how second-shift's skills ran ([what it reads](privacy.md)). After a sweep,
-`/audit-toolkit:patterns` looks for kinds of problems that the sweep does not name. Install it with
-`claude plugin install audit-toolkit@second-shift`, and leave it out of the repo's lockfile.
-
-A minimal config:
+`/second-shift:onboard` is the supported way in. This is a small config that a run accepts:
 
 ```json
 {
@@ -310,29 +271,12 @@ A minimal config:
 }
 ```
 
-Set `tracker.branchPrefix`, and in a shared repo make it a team prefix: the config is committed.
-An engineer who wants their own namespace overrides it for their runs only, in a gitignored
-`.claude/second-shift.config.local.json` (see [Per-engineer override](config-schema.md#per-engineer-override)).
-When neither file sets the key, every run stops with `env-branch-prefix`. The base branch
-is `baseBranch` when set, else the remote's default branch. With a `baseBranch` other than the default
-branch, a merge does not close the GitHub ticket: someone closes it by hand. The run-state labels go
-at the close only when the unclaim workflow is on the default branch; else remove them by hand.
+With a `baseBranch` other than the default branch, a merge does not close the GitHub ticket: close it
+by hand. The run-state labels go at the close only when the unclaim workflow is on the default branch.
+Without it, remove them by hand.
 
-**The supported install is the full suite following `stable`**, which is what onboard writes.
-The one documented downgrade is review-only: install just `review-toolkit`, and turn the others
-off for the repo with `false` entries under `enabledPlugins`. It is not CI-tested.
-`design-toolkit` can be turned off the same way; doctor notes it as a warning. Keep `review-toolkit`
-and `intake-toolkit` on wherever `dev-pipeline` is on, because it needs both.
-
-When the plugin cache holds no `dev-pipeline`, `/review-toolkit:review-lead` still reviews, but it loses
-three things:
-
-- the second, blind review: the report ends with a `## Notes` line that says it did not run;
-- the format check of the report: a `Format not checked:` line above the report says so;
-- the offer to post the report as a pending review on the PR.
-
-A `dev-pipeline` that is turned off for the repo but still in the plugin cache is used. A clone of the
-marketplace does not count: the installed review-toolkit does not search it.
+`audit-toolkit` is optional and personal, and onboard does not install it. Run
+`claude plugin install audit-toolkit@second-shift`, and leave it out of the repo's lockfile.
 
 ### Pinning a release
 

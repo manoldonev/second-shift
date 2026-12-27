@@ -1,8 +1,29 @@
 # Extension points (dynamic context)
 
-> This is the **reference** for the extension surface. If you're deciding *which* mechanism to use — config vs an extension file vs a repo-local reviewer vs a companion pack — start with the funnel in [`extending.md`](extending.md), which cites this page for the field-level detail.
+The contract between generic plugin machinery and repo-local domain knowledge. Rule of thumb: **missing extension = generic behavior** — every extension is optional, so onboarding is incremental.
 
-The contract between generic plugin machinery and repo-local domain knowledge. Rule of thumb: **missing extension = generic behavior** — every extension is optional, so onboarding is incremental. (Where this sits in the overall taxonomy — and what belongs in config vs knowledge docs vs run state: [`context-model.md`](context-model.md).)
+## The one rule
+
+> **Extensions ADD evidence or ADD work. They never MINT evidence, reinterpret it, or WAIVE a gate.**
+
+The test: if your change could make a red run green, fork. If it can only make a green run red, extend.
+
+Two config keys may subtract, because a config change is one line that a reviewer sees: `reviewers.remove` drops a shipped reviewer, and `commands.<id>.allowUnverified` lets a repo run with no check.
+
+## Which mechanism
+
+The first row that fits is your answer.
+
+| You want to | Use |
+| --- | --- |
+| Change a **value**: a command, a path, a label, the globs of your UI files | Config: `commands`, `paths`, `tracker.labels`, `reviewers.webComponentGlobs`. Each key is in [`config-schema.md`](config-schema.md) |
+| Add a **check of your own**: a linter, a contract test, a build | Config: `commands.<id>.extraLanes`. It runs after the built-in `lint`, `typecheck`, `test` and `format`, and it blocks. A build command fits here |
+| Give a shipped agent **domain knowledge** | An extension file under `.claude/second-shift/`, from the table below |
+| Add a **reviewer of your own** to `/review-toolkit:review-lead` | An agent file, `.claude/agents/<name>.md`, and its bare name in `reviewers.add`. Its own `model:` is not read: it runs at the `code` tier unless `reviewers.modelOverrides` names it. The lane never starts it, so a domain rule for the lane goes in `review-context.md` |
+| Turn on **design fidelity** | Config: `design.provider`. The render check is in [`live-render.md`](live-render.md) |
+
+- Something that differs between repos as a value is config.
+- Something that differs as prose (why, how, gotchas) is an extension file.
 
 ## Where extensions live
 
@@ -73,7 +94,7 @@ them when the diff newly reads a stored field. Guards worth adopting: the store 
 undeclared fields (e.g. Mongoose `strict: 'throw'`, or the stack's equivalent), test fixtures
 built through the model rather than by hand, one round-trip spec per schema, and lint rules
 for the traps syntax can catch. A migration linter runs as a `commands.<id>.extraLanes` entry
-([`extending.md` §3.2](extending.md)) scoped by `when` to the migrations dir — e.g. squawk
+scoped by `when` to the migrations dir — e.g. squawk
 (Postgres only) or strong_migrations (Rails; by its own README it does not catch dangerous
 backfills).
 List the repo's lookup and upsert verbs and wrappers (e.g. `findOne`, `upsert`, a repository's
@@ -182,7 +203,7 @@ No tool evaluates the blocks; the reviewers read them. The contract they apply:
 - **`probe` is documentation.** It records how the claim was checked when last blessed; nothing
   runs it.
 - **A claim never mints evidence.** It can only calibrate severity while it is in date — the
-  extending.md axiom.
+  one rule above.
 
 ## Authoring the intake-context surface
 
@@ -320,7 +341,7 @@ not check the lines under a heading.
 
 Precedence: `modelOverrides` > agent frontmatter default. The observed need: security-reviewer runs `opus` in one repo and `sonnet` in another from the same plugin-shipped agent file.
 
-**EP-4 covers named workflow agents too, not just panel reviewers.** `modelOverrides` keys
+**The overrides cover named workflow agents too, not just panel reviewers.** `modelOverrides` keys
 accept any agent the `.mjs` dispatch tables model — including the `structured-emitter`
 transcription sink, not only `<name>-reviewer` entries. (The
 `mutation-executor` key this section used to name left with its engine.) The schema

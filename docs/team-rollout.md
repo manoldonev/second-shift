@@ -19,8 +19,8 @@ A BE/FE pair onboards each repo on its own:
 Clone, open in Claude Code, and accept the **trust dialog**: the repo's settings register the
 marketplace. The settings list no plugins, so there are no install prompts. Two things worth knowing:
 
-- Read `.claude/SECOND-SHIFT.md` first. It says what installs and which hooks run, so the trust
-  prompt is an informed decision.
+- Read `.claude/SECOND-SHIFT.md` and the page it links to first. They say what installs and which
+  hooks run, so the trust prompt is an informed decision.
 - Install the lockfile's plugins at user scope (`claude plugin install <plugin>@second-shift`),
   never `--scope project`, which writes into the shared settings. Installing `dev-pipeline` also
   installs `review-toolkit` and `intake-toolkit`. Then run `claude plugin list` once more: a plugin

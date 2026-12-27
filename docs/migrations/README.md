@@ -4,11 +4,10 @@
 version. The contract:
 
 - A config-schema-**breaking** change ⇒ major release tag + `configVersion` bump + a migration doc
-  here named `vN-to-vN+1.md` (exact field-by-field: what moved, what to write instead, a
-  before/after example).
+  here named `vN-to-vN+1.md`, with one table row for each removed key: what was removed, and what to do.
 - A key with no reader leaves the schema at a major release with **no** `configVersion` bump.
-  config-lint rejects it as an unknown key, with its path and a pointer to the migration doc, where a
-  `Dead-key removal` section tells the consumer to delete it.
+  config-lint rejects it as an unknown key, with its path and a pointer to the migration doc, where it
+  gets a row too.
 - `config-lint` fails older configs WITH the pointer to that doc (never a bare "invalid") —
   a consumer's upgrade PR reviews itself. Newer-than-understood configs point at
   `docs/releasing.md` (upgrade the marketplace pin).
@@ -20,12 +19,8 @@ are listed below.
 
 ## Upgrade docs
 
-- [`v2-to-v3.md`](v2-to-v3.md) — the scheduler replaces the gates: `topology`, `gates`,
-  `stageParams`, `grillWaivers`, `design.liveRender.tolerancePx`/`cwd` leave the schema,
-  `webComponentGlobs` moves under `reviewers`; its part 2 lists the files to delete from your repo
-  (the merge-boundary CI job, the delta guard), the retired `LANE_*` knobs and how to
-  get audit-toolkit back. Its dead-key removal sections cover `reviewers.default`,
-  `paths.pipelineStateDir`, `tracker.bot`, `run` and `paths.runtimeData`.
+- [`v2-to-v3.md`](v2-to-v3.md) — one table of what was removed and what to do: the config keys, the old
+  CI job and its files, the `LANE_*` variables and the old audit-toolkit.
 
 ## Breaking changes that are not config changes
 
@@ -64,8 +59,8 @@ release's page in the [GitHub releases](https://github.com/manoldonev/second-shi
   - The hooks that ran at a commit. A failing type-check no longer denies a `git commit` in a session:
     add your own git hook if you want the type-check there. A `reviewers.add` entry without an agent
     file shows as a FAIL in `/second-shift:doctor`. Nothing reads `.claude/second-shift/.known-sections`
-    any more: you can delete it. The list of hooks in your `.claude/SECOND-SHIFT.md` is out of date
-    until you copy the file again.
+    any more: you can delete it. The list of hooks in your `.claude/SECOND-SHIFT.md` is out of date.
+    When you run `/second-shift:onboard` again, it replaces the list with a link.
   - The tool limit of `scope-completeness-reviewer`. It reads ticket text, and only your own permissions
     limit its MCP tools now. When you allow the write tools of a tracker's MCP server, that covers this
     agent too: deny them in your settings if you do not want that.

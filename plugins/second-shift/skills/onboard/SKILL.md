@@ -193,8 +193,8 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
   3. design fidelity, two-part — **what it buys: review gains a design-fidelity dimension, and
      with `liveRender` every declared route is rendered after each build and smoke-checked for
      the value it must show — and, with `{textScale}`, for text that overflows or clips at 2×
-     text size — instead of a reviewer's opinion of a diff** (docs/extending.md
-     §3.5; docs/live-render.md).
+     text size — instead of a reviewer's opinion of a diff**
+     (docs/live-render.md).
      (only if detection saw a UI-shaped repo — sibling FE candidate,
      or framework deps like react/vue/svelte in the root package.json or in the package.json of a
      `js` stack's directory — or a design MCP in
@@ -223,7 +223,7 @@ Ask AT MOST one AskUserQuestion batch, containing ONLY (skip any that detection 
      frames then has nothing to render with; docs/live-render.md).
   4. reviewer deltas — **what they buy: `add` puts a reviewer that knows this repo's domain on
      every panel of the ad hoc `/review-toolkit:review-lead`; `remove` stops a shipped reviewer
-     whose findings you always dismiss from spending a slot there** (docs/extending.md §3.3).
+     whose findings you always dismiss from spending a slot there** (docs/extension-points.md).
      (`reviewers.add` for repo-local reviewer agents, `.remove` for shipped
      reviewers that don't fit — e.g. db-reviewer in an FE repo —, `.modelOverrides`, `.tierMap`).
      Say on the screen that the lane's review is one session: it reviews the diff itself, reads
@@ -407,10 +407,7 @@ When an entry calls `.claude/tools/second-shift-doctor.sh`, replace that entry, 
 
 Also emit the consent doc:
 1. Copy `${CLAUDE_PLUGIN_ROOT}/templates/consumer/SECOND-SHIFT.md` to `.claude/SECOND-SHIFT.md`,
-   substituting `{{REF}}` with `<ref>` (`main` when a following entry has none) and `{{PLUGIN_LIST}}` with the comma-separated
-   backticked names of the enabled plugins from the lockfile's `plugins` map — names only,
-   never versions: the lockfile owns those, and a rendered copy drifts on every release.
-   Strip the design-toolkit section when design-toolkit was not accepted.
+   substituting each `{{REF}}` with `<ref>` (`main` when a following entry has none).
    In following mode, add this sentence after the first paragraph: "Plugins update on their
    own: this repo follows `<ref>` with auto-update, so each release reaches you within minutes,
    and `/reload-plugins` applies it to a running session."
@@ -418,7 +415,7 @@ Also emit the consent doc:
    itself: it takes every plugin from `main` to try each change before it is released, while
    other repos follow `stable` or pin a release."
 2. If the repo has a `CLAUDE.md`, offer (in the SAME final message — never a new interview,
-   never silently): append `- Toolkit consent + inventory: .claude/SECOND-SHIFT.md` to it.
+   never silently): append `- second-shift, what it is and what it installs: .claude/SECOND-SHIFT.md and the page it links to` to it.
 
 Also emit the unclaim workflow — **only when accepted in Step 3 item 7** (skip this block
 otherwise; it is opt-in, not part of the default emitted set): copy
@@ -494,13 +491,13 @@ review screen for deletion: they read a verdict record the lane no longer writes
    `````markdown
    ## second-shift toolkit
 
-   This repo uses the second-shift plugins. Read `.claude/SECOND-SHIFT.md` first: it says what installs
-   and which hooks run. Then open Claude Code in this repo, trust the folder, and paste this message:
+   This repo uses the second-shift plugins. Read `.claude/SECOND-SHIFT.md` and the page it links to first:
+   they say what installs and which hooks run. Then open Claude Code in this repo, trust the folder, and paste this message:
 
    ```text
    Set up this machine for the second-shift plugins that this repo uses.
 
-   1. Read .claude/SECOND-SHIFT.md. Tell me in a few lines what installs and which hooks run. Install nothing yet.
+   1. Read .claude/SECOND-SHIFT.md and the page it links to. Tell me in a few lines what installs and which hooks run. Install nothing yet.
    2. Compare .claude/second-shift.lock.json with `claude plugin list --json` and `claude plugin marketplace list --json`. Show me the commands that this machine needs:
       - If the second-shift marketplace is not registered: `claude plugin marketplace add <repo>@<ref>`, with the repo and the ref from the lockfile. Leave out `@<ref>` only when the lockfile has no ref.
       - For each plugin in the lockfile that is not installed as `<plugin>@second-shift`, at user scope or for this repo: `claude plugin install <plugin>@second-shift`. Never add `--scope project`.
