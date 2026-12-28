@@ -12,7 +12,7 @@
 ## Maturity stage
 - Solo maintainer on a public, user-owned repo. What is enforced and what is not: `docs/pipeline-manifesto.md` (trust boundary).
 - This repo consumes itself as a smoke test.
-- Harness-internal changes are made by hand, not through the lane: a hand-authored PR with no decision record is normal here.
+- Changes to the harness go through the lane. A hand-made PR with no decision record is normal only for a release, a repair of `main` or a small docs edit.
 - Cost is change tax (how often unrelated PRs are forced to touch a file) and consumer rounds, not line count.
 
 
@@ -28,6 +28,7 @@
 - The lane never releases the claimed label; the unclaim workflow does, on close.
 - Release artifacts are derived at release time, every `plugins/**` change carries a `Changelog:` trailer, and a change that a user or a run would notice lands with a test (for `run.sh`, a `run*-selftest.sh` case that fails without it): `CLAUDE.md`. Wording and small helper changes need no test; do not ask for one.
 - Plugin content is never vendored into consumer repos.
+- What a session is told and what it may do are one contract, held in the prompts and `build_allowlist` of `run.sh`, in `lane-permission-hook.sh` and in the skill texts. For a diff that touches one of them, walk these steps through the others: a git worktree, a script in the scratch directory, one red check, an edit in `.claude/`, and a consumer ticket that changes a dependency and its lockfile. A step that the text asks for and the grants refuse, or that a new ban covers by accident, is a `[blocker]`.
 
 
 ## Intentional complexity
