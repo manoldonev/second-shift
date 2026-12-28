@@ -27,6 +27,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-9 | Where the date and the versions of a hit are today | A stored hit has a time. The versions stand only in the digest of the session. The history has a date for each hit and no version. run: `grep -n "pluginVersions\|time: time" plugins/audit-toolkit/skills/sweep/tools/sweep.mjs` → lines 1355 and 1434. From: F-10 | codebase-derived | fact |
 | D-10 | The instructions of the sweep | `SKILL.md` says what the new fields mean, and that a last date before a fix is no new hit. run: `grep -c "last date" plugins/audit-toolkit/skills/sweep/SKILL.md` → 0 | codebase-derived | fact |
 | D-11 | The new fields of a candidate | Inputs: none — the script takes no new argument. Outputs: each candidate gets a first date and a last date, as `YYYY-MM-DD` in UTC, and its plugin versions. The build picks the field names, and `SKILL.md` names them. Errors: none — a stored sweep without the fields still gives a report. run: `grep -n "stored?.version !== FORMAT" plugins/audit-toolkit/skills/sweep/tools/sweep.mjs` → line 1999 checks the format number only. From: F-17 | codebase-derived | fact |
+| D-12 | What reads the commands of a refused call | A new function in `sweep.mjs`, `simpleCommands`, that reads the call one character at a time and gives its commands in the order of the text. `commandsIn` stays as it is, so no other detector changes. From: F-1, F-2, F-3. Added in build: a new function, because `commandsIn` misses a substitution inside a longer quoted text and keeps no order, and D-1 needs both. | user-delegated | intent |
 
 Options weighed:
 
@@ -35,6 +36,7 @@ Options weighed:
 - D-3: (a) No new mechanism: count as new once — one more ruling for each changed problem on each machine, rotated secrets included; (b) the secrets keep their ids — two naming functions, and wrong names stay; (c) move the old rulings — the most code, for one use. The operator (user-answered) chose (a) because #1815 did the same.
 - D-4: (a) the first date from all sweeps — it starts again when a problem gets a new id; (b) from this sweep only — an old problem looks a few days old. The operator (user-answered) chose (a) because an old problem must look old.
 - D-5: (a) both kinds, with a mark — the reader sees which ones are a guess; (b) only versions that ran — many problems of the lane say `unknown`; (c) as in the digests today — a guess looks like a fact. The operator (user-answered) chose (a) because it shows the most and still says what is a guess.
+- D-12: (a) No new mechanism: use `commandsIn` at `plugins/audit-toolkit/skills/sweep/tools/sweep.mjs:708` — a `git merge` in `echo "at $(git merge x)"` is missed, and the first of two denied commands is not known; (b) extend `commandsIn` — the hits of the detectors that use it change too; (c) a new function beside it — a second reader of shell text in one file. The build chose (c) because it gives what D-1 asks and changes no other detector.
 
 ## Open Regions
 
