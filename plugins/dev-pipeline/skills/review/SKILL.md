@@ -1,11 +1,14 @@
 ---
 name: review
-description: The REVIEW half of the pipeline. Review an open pipeline PR from a fresh top-level session, judge the blind findings against the code, name each departure from its decision record, and post one verdict comment for the human who decides the merge. This is the manual form of the review session of /dev-pipeline:run. Use it when a run ends review-unbound, or to review a lane PR by hand.
+description: Review any open PR from a fresh top-level session. A PR that the pipeline built gets the lane review - judge the blind findings against the code, name each departure from its decision record, and post one verdict comment for the human who decides the merge. Any other PR gets the review of review-toolkit:review-lead. Use it to review a PR by hand, or when a run ends review-unbound.
 ---
 
 # review
 
-Input: a PR number. Output: **one PR comment** in the verdict grammar (step 8). The comment has two
+Input: the number of any open PR. A PR that the lane did not build gets the review of
+`review-toolkit:review-lead`: step 1 hands it over, and the rest of this file is not for it.
+
+For a lane PR, the output is **one PR comment** in the verdict grammar (step 8). The comment has two
 fixed lines, a summary, then the findings. The same verdict goes on the
 `second-shift/review` commit status of the sha that the comment names. The status is posted only
 when the comment supports its own verdict line. The review also gives the PR a risk level, as the
@@ -32,14 +35,32 @@ review.
 1. Record when the review started, for the join: `date +%s > <your scratch dir>/t0`.
    Run `gh pr view <pr> --json number,headRefName,headRefOid,url`. Then take only the references
    from the body, not its prose. The filter prints the tokens alone, never the line around them:
-   `gh pr view <pr> --json body --jq '.body | split("\n")[] | (capture("^\\s*(?<l>(closes|fixes|resolves)\\s+#\\d+)\\s*$"; "i").l), (match("(^|[^a-z])(closes\\s+\\[[a-z][a-z0-9_]*-\\d+\\])"; "gi").captures[1].string), (capture("^(?<l>Record baseline: [0-9a-f]{7,40})\\s*$").l), scan("[^\\s()<>\\[\\]]*decisions\\.md")'`.
+   `gh pr view <pr> --json body --jq '.body | split("\n") | any(.[]; test("^Record baseline: [0-9a-f]{7,40}\\s*$")) as $lane | .[] | (capture("^\\s*(?<l>(closes|fixes|resolves)\\s+#\\d+)\\s*$"; "i").l), (match("(^|[^a-z])(closes\\s+\\[[a-z][a-z0-9_]*-\\d+\\])"; "gi").captures[1].string), (capture("^(?<l>Record baseline: [0-9a-f]{7,40})\\s*$").l), (select($lane) | scan("[^\\s()<>\\[\\]]*decisions\\.md"))'`.
    The tokens name the ticket (`Closes #N`), the `Record baseline:` and the decision record
    (`<plansDir>/<repo>-<key>-decisions.md`). When the filter prints more than one `Closes [<KEY>]`,
    the ticket is the one whose key stands in the record's file name.
-   **Refuse the command for a PR that is not a lane PR.** A lane PR always names its decision
-   record, because the build commits the record as the first commit of its branch. When the filter
-   prints no `decisions.md` token, the PR is not a lane PR. Refuse this command at once. Tell the
-   operator in one line that the PR is not a lane PR, and end the turn. Do nothing else.
+   **Hand a PR that is not a lane PR to `review-lead`.** The body of a lane PR names its decision
+   record and has the `Record baseline:` line. The filter prints the record only when the body has
+   both. When it prints no `decisions.md` token, the PR is not a lane PR. Then do only this:
+   - Tell the operator in one line that this is not a lane PR, because a lane PR's body holds a
+     decision record and a `Record baseline: <sha>` line, and that it gets the `review-lead` review.
+   - Run `gh pr checkout <pr>`, never with `--detach`: `review-lead` finds the PR from the current
+     branch. Then run `gh pr view --json number,headRefOid,baseRefName`, with no PR number. Confirm
+     that `number` is this PR and that `git rev-parse HEAD` equals `headRefOid`. When the checkout or
+     one of these checks fails, give the operator the reason and end the turn. No review runs.
+   - Load `review-toolkit:review-lead` with the Skill tool, in this session. Give it the PR and its
+     base in words: `PR <n>, base branch <baseRefName>`. Never give it a bare number, which it reads
+     as the ticket. When the load fails, or `review-lead` says that it cannot run, give the operator
+     the reason in one or two lines and end the turn. Do not review the PR yourself instead, and do
+     not report a review as done.
+
+   That load is the last thing that this skill asks for on such a PR. From then on follow
+   `review-lead` alone. No other step or rule of this skill applies, its bans on reading and on
+   dispatching reviewers included. Post no verdict comment, set no commit status and no label, and
+   collapse no earlier verdict. After a compaction, read the `review-lead` skill file again and go
+   on with it.
+
+   Everything below is for a lane PR.
    **Read the ticket yourself.** Under github, run `gh issue view <N> --json title,body,comments`.
    Under jira, use the `getJiraIssue` MCP tool, under whichever Atlassian namespace this session
    exposes, with the `fields` summary, description and comment, so that it returns the comments too.

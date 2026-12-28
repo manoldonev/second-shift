@@ -211,7 +211,7 @@ The lane's review is one session. It reviews the diff itself against the ticket 
 record, and it reads `review-context.md` when present. It dispatches one reviewer only: a
 design-fidelity reviewer, on a record with design frames, picked by the handoff host or
 `design.provider`. The other reviewers run when you run `/review-toolkit:review-lead` yourself, on
-any PR. That ad hoc review reads `reviewers.add` (repo-local agents in `.claude/agents/`),
+any PR, or `/dev-pipeline:review <pr>` on a PR that the lane did not build. That ad hoc review reads `reviewers.add` (repo-local agents in `.claude/agents/`),
 `reviewers.remove`, `reviewers.webComponentGlobs` and the per-reviewer files under
 `review-context/`. Other files the reviewers read when present are listed in [`extension-points.md`](extension-points.md).
 
