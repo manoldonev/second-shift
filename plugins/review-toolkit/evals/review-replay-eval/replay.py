@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import datetime as dt
 import fcntl
 import fnmatch
@@ -617,12 +618,16 @@ def start_boxed(argv: list[str], cwd: Path, env: dict, work: Path, rules: dict, 
     box, tmp = work / "sandbox", work / "tmp"
     box.mkdir(exist_ok=True)
     tmp.mkdir(exist_ok=True)
-    (box / "settings.json").write_text(json.dumps(sandbox_settings(rules), indent=1))
+    settings = sandbox_settings(rules)
     # git stops on a config file it may not read, and warns on an ignore or attributes file
     (box / "gitconfig").write_text("[core]\n\texcludesFile = /dev/null\n\tattributesFile = /dev/null\n")
-    # inside, the package sets TMPDIR to CLAUDE_CODE_TMPDIR. Outside it keeps the short one, for its sockets
+    # inside, the package sets TMPDIR to CLAUDE_CODE_TMPDIR
     env = {**env, "PATH": tool_path(env["PATH"]), "CLAUDE_CODE_TMPDIR": str(tmp), "TMPPREFIX": str(tmp / "zsh"),
            "GIT_CONFIG_GLOBAL": str(box / "gitconfig")}
+    if a.sockets:
+        settings["filesystem"]["allowRead"].append(a.sockets)
+        env["TMPDIR"] = a.sockets
+    (box / "settings.json").write_text(json.dumps(settings, indent=1))
     command = f"cd {shlex.quote(str(cwd))} && exec {shlex.join(argv)}"
     return subprocess.Popen([*a.sandbox, "--settings", str(box / "settings.json"), "-c", command], cwd=box, env=env, **io)
 
@@ -1285,8 +1290,12 @@ def cmd_run(a) -> int:
         # nohup ignores one of these, and so does a shell for a background command
         if signal.getsignal(s) != signal.SIG_IGN:
             signal.signal(s, on_signal)
+    # On Linux the package puts its proxy's sockets in $TMPDIR, and a refused shared temp folder would hide them. A socket's
+    # path has a limit of 108 characters, so they are not in the run's folder.
+    sockets = contextlib.nullcontext() if sys.platform == "darwin" else tempfile.TemporaryDirectory(prefix="srt-", dir="/tmp")
     try:
-        return run_batch(a)
+        with sockets as a.sockets:
+            return run_batch(a)
     except Stopped as e:
         print(f"[replay] stopped by {signal.Signals(e.args[0]).name}: the processes of the runs are ended", file=sys.stderr, flush=True)
         return 128 + e.args[0]

@@ -158,7 +158,7 @@ if [ -n "$real" ]; then
   check "the session's own transcript is readable beside that of the earlier attempt" 'grep -q tool_use "$s/own"'
   check "a write outside the run is refused" '[ ! -e "$HOME/written" ] && [ ! -e "$OTHER/written" ]'
   check "every host but the one of the model is refused, also past the proxy" \
-    'for h in example.com registry.npmjs.org github.com direct; do grep -q "code=000" "$s/$h" || exit 1; done; grep -qE "code=[1-5]" "$s/api.anthropic.com"'
+    '[ "$(cat "$s"/{example.com,registry.npmjs.org,github.com,direct} | grep -c "code=000")" -eq 4 ] && grep -qE "code=[1-5]" "$s/api.anthropic.com"'
   check "the local gh answers, and git works" '[ "$(cat "$s/gh")" = "$(sed -n "1s/^# //p" "$T/cases/one/ticket.md")" ] && [ "$(cat "$s/git")" = "rc=0" ]'
 elif [ -n "${REPLAY_SANDBOX_REQUIRED:-}" ]; then
   bad "the sandbox package is not installed, and REPLAY_SANDBOX_REQUIRED is set: run npm ci in $HERE"
