@@ -180,6 +180,8 @@ printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect
 figma_read 1 && figma_read 2 && ok "[F7] Figma reads allowed in both sessions on a frames ticket" || bad "[F7] Figma reads missing"
 grep -q 'figma-faithful' "$FAKE_GH/prompt-1.txt" && grep -q 'three rounds per screen' "$FAKE_GH/prompt-1.txt" && ok "[F18] the build prompt carries the figma-faithful sequence" || bad "[F18] sequence missing"
 grep -q 'render-unavailable' "$FAKE_GH/prompt-2.txt" && ok "[H13] the review prompt carries the render-unavailable rule" || bad "[H13] rule missing"
+grep '^## ' "$FAKE_GH/prompt-2.txt" | tail -n 1 | grep -q '^## Scheduler input' \
+  && ok "[H13] the review prompt of a real run ends with the scheduler input: no section of the replay kit follows it" || bad "[H13] last section: $(grep '^## ' "$FAKE_GH/prompt-2.txt" | tail -n 1)"
 grep -qF "The record has RS-n rows, so dispatch one design-fidelity reviewer with the Agent tool: design-toolkit:figma-faithful-reviewer." "$FAKE_GH/prompt-2.txt" && grep -qF "It is 'figma' here." "$FAKE_GH/prompt-2.txt" \
   && grep -qF "post 'verdict: needs-work' with line 3 'reason: seat-unavailable'." "$FAKE_GH/prompt-2.txt" && grep -qx 'Dispatch no other reviewer.' "$FAKE_GH/prompt-2.txt" \
   && ok "[F7] a frames record has the review dispatch its one design-fidelity reviewer by design.provider, and stop on seat-unavailable" || bad "[F7] the design-fidelity dispatch is missing from the frames review prompt"

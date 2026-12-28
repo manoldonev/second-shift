@@ -200,17 +200,17 @@ done
 [ -z "$missing" ] && ! grep -q 'editJiraIssue' "$FAKE_GH/args-2.txt" \
   && ok "(j11) all 14 write tools are in the plain session's deny list, though the lane review (writes on) is not denied them" || bad "(j11) missing:$missing"
 
-# (j12) the PR's own Claude settings, MCP config and local instructions never reach the plain tree; transcripts are denied
+# (j12) the PR's own Claude settings, MCP config and local instructions never reach the plain tree; the Claude dirs are denied
 FIXTURE_CONFIG="" fixture j12; printf 'build-pr-claude-files\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_PLAIN_PLAN"; mkdir -p "$d/cfg/projects"
 CLAUDE_CONFIG_DIR="$d/cfg" run_case "$d"; expect approved "(j12) a PR that commits .claude/settings.json, .mcp.json and CLAUDE.local.md"
 pt="$FAKE_GH/plain-tree-1.txt"
 grep -qx './work.txt' "$pt" && ! grep -qE '^\./(\.claude|\.mcp\.json|CLAUDE\.local\.md)' "$pt" && git -C "$d/origin.git" cat-file -e second-shift/42:.mcp.json \
   && ok "(j12) the head carries them, the plain tree does not" || bad "(j12) plain tree: $(tr '\n' ' ' < "$pt")"
 dis="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/plain-args-1.txt")"
-want="Read(/$(cd "$d/cfg/projects" && pwd -P)/**)"; home_ok=1
-for h in "$HOME"/.claude "$HOME"/.claude-*; do [ -d "$h/projects" ] && { [[ "$dis" == *"Read(/$(cd "$h/projects" && pwd -P)/**)"* ]] || home_ok=0; }; done
+want="Read(/$(cd "$d/cfg" && pwd -P)/**)"; home_ok=1
+for h in "$HOME"/.claude "$HOME"/.claude-*; do [ -d "$h/projects" ] && { [[ "$dis" == *"Read(/$(cd "$h" && pwd -P)/**)"* ]] || home_ok=0; }; done
 [[ "$dis" == *"$want"* ]] && [ "$home_ok" -eq 1 ] \
-  && ok "(j12) reads of every transcript dir are denied: \$CLAUDE_CONFIG_DIR/projects and each ~/.claude*/projects that exists" || bad "(j12) deny list: $dis"
+  && ok "(j12) reads of every whole Claude dir with a projects/ are denied: \$CLAUDE_CONFIG_DIR and each ~/.claude*" || bad "(j12) deny list: $dis"
 
 # (j13) an extensionless path is a site: lane Makefile:12 and plain Makefile:13 are one finding; a URL host:port is no site
 fixture j13; printf 'build-pr\nreview-needs-work-makefile\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-makefile\nplain-approve\n' > "$FAKE_PLAIN_PLAN"

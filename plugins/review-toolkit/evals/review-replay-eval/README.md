@@ -52,7 +52,10 @@ per case:
 - `lane`: today's lane review, from the `run.sh` of the checkout the kit runs in. Pass 1 and the plain review run
   side by side, the review session runs on pass 1's findings, then the join and its verdict check. A miss is run
   again once, as `run.sh` does. `lane-review.sh` sources `run.sh`'s own functions and copies only the order of the
-  calls; the gates before a review are not run. A case with no record gets a stub record commit.
+  calls; the gates before a review are not run. A case with no record gets a stub record commit. The kit serves no
+  render, no Figma and no design reviewer, so `lane-review.sh` adds its own lines at the end of the review prompt: they
+  say so, tell the session to review the code, and rule out the reasons `render-unavailable`, `frames-unlocatable` and
+  `seat-unavailable`.
 - `review-lead`: `/review-toolkit:review-lead` as a person starts it, below.
 - `plain`: the plain review, through `plain-review.sh run`.
 - `blind`: pass 1 alone, through `plain-review.sh run --prompt pass-1-review.md`.

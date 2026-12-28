@@ -30,11 +30,10 @@ Workflow({ scriptPath: "<staged>/code-review.mjs",
 
 `config` carries two groups of the consumer config, each as parsed from the file read at the start of Routing (see "Consumer config: reviewer registry" below): its `reviewers` group and its `tracker` group. Inside `config`, `reviewers` is that config group, not the selected `agentType[]` passed as `args.reviewers`. Leave out a group the file does not have, and pass `config: {}` when there is no config file. The script picks each dispatch's model from `reviewers.modelOverrides` and `reviewers.tierMap`, and words the scope-completeness fetch for the tracker named by `tracker.type`; without them every reviewer runs at its shipped tier and a JIRA key is fetched as a GitHub issue. Pass these two groups and never the whole config: the script reads nothing else from it.
 
-**Stage the script first — neither a bare filename nor the cache path dispatches.** The `Workflow` tool accepts only a path it returned itself, or one under the working directory or an added directory. The plugin cache is neither on a default install, so `scriptPath: "code-review.mjs"` comes back as "Workflow script file not found" and the cache's own absolute path as "must be a script path this tool returned". Resolve it from this skill's own base directory (which the invocation states) and copy it into the session scratchpad, then dispatch that copy:
+**Stage the script first — neither a bare filename nor the cache path dispatches.** The `Workflow` tool accepts only a path it returned itself, or one under the working directory or an added directory. The plugin cache is neither on a default install, so `scriptPath: "code-review.mjs"` comes back as "Workflow script file not found" and the cache's own absolute path as "must be a script path this tool returned". Resolve it from this skill's own base directory (which the invocation states) and copy it into the session scratchpad, then dispatch that copy. Run the copy as a command of its own, with both paths written out and no variable: a session that cannot ask for approval can be refused another form.
 
 ```bash
-SRC="$SKILL_DIR/../../workflows/code-review.mjs"
-cp "$SRC" "$SCRATCHPAD/code-review.mjs"
+cat "<skill dir>/../../workflows/code-review.mjs" > "<scratchpad>/code-review.mjs"
 ```
 
 The copy is what makes this work on a machine that has not added the plugin cache to `permissions.additionalDirectories` — and that entry has to come from the operator, since the auto-mode classifier denies settings edits as self-modification. The script ships in this plugin's own `workflows/`, so no search is needed and no other plugin is involved.

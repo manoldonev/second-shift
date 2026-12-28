@@ -8,7 +8,7 @@
 # is the draft; no verdict, or a session past --timeout, is exit 1 with the reason in <out>/why; a flag with no value
 # is usage, never a hang; <out>/status is ok or the token of the step that failed; --prompt names the prompt file, plain-review.md without it, and an unreadable one is exit 2;
 # an --out inside the worktree or a --deny-read path is exit 2, since the deny would cover the session's own tree;
-# the session is always denied the Atlassian write tools and each transcript dir, and its tree holds none
+# the session is always denied the Atlassian write tools and each Claude dir, and its tree holds none
 # of the PR's Claude config; with no --out, `run` uses `out-dir <head>`, cleared of an earlier run's files.
 #
 # Operator-safe: no network, no real claude. Exit code = number of failed checks.
@@ -28,7 +28,8 @@ git -C "$R" checkout -qb feature
 echo 'two' >> "$R/src/a.txt"; echo '| D-1 | secret-record-row |' > "$R/docs/plans/repo-7-decisions.md"
 mkdir -p "$R/.claude"; echo '{"hooks":{}}' > "$R/.claude/settings.json"; echo '{"mcpServers":{}}' > "$R/.mcp.json"; echo 'local' > "$R/CLAUDE.local.md"
 git -C "$R" add -A && git -C "$R" commit -qm change
-mkdir -p "$T/home/.claude/projects" "$T/home/.claude-work/projects" "$T/home/.claude-bare" "$T/cfg/projects"
+mkdir -p "$T/home/.claude/projects" "$T/home/.claude-work/projects" "$T/home/.claude-bare" "$T/cfg/projects" "$T/home/.claude-linked" "$T/transcripts"
+ln -s "$T/transcripts" "$T/home/.claude-linked/projects"
 HEAD_SHA="$(git -C "$R" rev-parse HEAD)"
 printf '%s\n' '# Add two' '' 'Append two to a.txt.' 'Record: docs/plans/repo-7-decisions.md' > "$T/ticket.md"
 
@@ -74,11 +75,14 @@ for s in mcp__acme-tracker_v2__ mcp__plugin_acme_tracker__ mcp__claude_ai_Acme__
 done
 [ -z "$wrong" ] \
   && ok "(p18) under github too, the Atlassian writes of both versions are denied for any server, and no read and no other server's tool is" || bad "(p18)$wrong"
-case ",$DIS," in *",Read(/$T/home/.claude/projects/**),"*) true ;; *) false ;; esac \
-  && case ",$DIS," in *",Read(/$T/home/.claude-work/projects/**),"*) true ;; *) false ;; esac \
-  && case ",$DIS," in *",Read(/$T/cfg/projects/**),"*) true ;; *) false ;; esac \
+case ",$DIS," in *",Read(/$T/home/.claude/**),"*) true ;; *) false ;; esac \
+  && case ",$DIS," in *",Read(/$T/home/.claude-work/**),"*) true ;; *) false ;; esac \
+  && case ",$DIS," in *",Read(/$T/cfg/**),"*) true ;; *) false ;; esac \
   && case "$DIS" in *"$T/home/.claude-bare"*) false ;; *) true ;; esac \
-  && ok "(p19) reads of each existing transcript dir are denied: ~/.claude, ~/.claude-*, \$CLAUDE_CONFIG_DIR" || bad "(p19) deny=$DIS"
+  && ok "(p19) reads of each whole Claude dir that has a projects/ are denied: ~/.claude, ~/.claude-*, \$CLAUDE_CONFIG_DIR" || bad "(p19) deny=$DIS"
+case ",$DIS," in *",Read(/$T/home/.claude-linked/**),"*) true ;; *) false ;; esac \
+  && case ",$DIS," in *",Read(/$T/transcripts/**),"*) true ;; *) false ;; esac \
+  && ok "(p19) a projects/ that links outside its Claude dir is denied at both places" || bad "(p19) linked projects: deny=$DIS"
 ! grep -qx '.claude' "$T/tree" && ! grep -qx '.mcp.json' "$T/tree" && ! grep -qx 'CLAUDE.local.md' "$T/tree" \
   && ok "(p20) the tree holds none of the PR's .claude/, .mcp.json or CLAUDE.local.md" || bad "(p20) tree=$(tr '\n' ' ' < "$T/tree")"
 

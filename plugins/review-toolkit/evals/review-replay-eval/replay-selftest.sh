@@ -280,6 +280,15 @@ check "the lane review session is told its PR and the ticket to read" \
   'grep -qF "You review PR #$(jq -r .pr "$T/cases/discount/case.json") of" "$T/out/runs/discount-lane-1/state/review-1.prompt" && grep -qF "gh issue view SHOP-7 --json" "$T/out/runs/discount-lane-1/state/review-1.prompt"'
 check "the lane review session starts with the plain review's draft in its prompt" \
   'grep -qF "The rename breaks the reducer." "$T/out/runs/rename-lane-1/state/review-1.prompt"'
+check "a case whose record has a design frame row reaches its review session, with that row's rules in its prompt" \
+  'jq -e ".subtype == \"success\"" "$T/out/runs/discount-lane-1/state/review-1.json" >/dev/null && grep -qF "The record has RS-n rows" "$T/out/runs/discount-lane-1/state/review-1.prompt"'
+kit_last() {  # <run>: the prompt's last section comes after run.sh's own last one, and its last line rules out the three design stops
+  local f="$T/out/runs/$1/state/review-1.prompt" last
+  [[ "$(grep "^## " "$f" | tail -n 2 | head -n 1)" == "## Scheduler input"* ]] && last="$(tail -n 1 "$f")" \
+    && [[ "$last" == *render-unavailable* && "$last" == *frames-unlocatable* && "$last" == *seat-unavailable* ]]
+}
+check "the prompt of a replayed lane review ends with the kit's own lines, with and without a frame row" \
+  'kit_last discount-lane-1 && kit_last rename-lane-1'
 check "the lane arm ran pass 1, plain and the review session" \
   '[ "$(jq -r ".sessions | length" "$T/out/runs/discount-lane-1.json")" -eq 3 ]'
 check "each run records the model and the CLI version" \
