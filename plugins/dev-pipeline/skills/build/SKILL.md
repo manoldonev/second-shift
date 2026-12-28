@@ -65,10 +65,8 @@ This path does not do the steps that the scheduler does after its build:
    `tracker.writes: false`, make no write: add the ticket edit as a request to the PR body's
    `## Before you merge` section. The same holds for an answer that the operator gives in this
    session to a `pause-and-ask` stop.
-   A steer that leaves a part of the ticket for a later build is not written into a row or into the
-   ticket text that way, because the PR closes the whole ticket. Stop as the prompt says for a part
-   left for later, before you open the PR or push to it. Go on only when the part has its own ticket
-   and this ticket no longer asks for it. A steer that drops a part for good is a row, as above.
+   When the operator postpones a part of the ticket, ask whether the part gets its own ticket, and
+   file that ticket only on the operator's yes, before you rewrite this ticket.
    Never amend, rebase or force-push over the `baseline:` commit: the review reads the record there.
 4. **Open the PR** after every listed check is green, except a check that no build can make green, as
    the prompt defines it: tell the operator about that one after the PR is open. Open the PR as a
