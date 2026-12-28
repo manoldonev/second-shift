@@ -115,6 +115,8 @@ for needs-work, linking the verdict comment. A commit pushed after the review ha
 require it, add `second-shift/review` to the default branch's required status checks (branch
 protection or a ruleset); it appears in the picker once a run has posted it. Onboard never writes
 protection rules.
+Only a PR that the lane built gets this status: any other PR never gets it, also when you review it
+with `/dev-pipeline:review`, so a rule that requires it blocks that PR.
 The run posts it with your own `gh` login, and anyone with write access to the repo can post it
 too, so treat it as a signal, not proof.
 

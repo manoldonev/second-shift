@@ -136,6 +136,8 @@ It does the same setup as a run (takes the ticket, cuts the worktree, commits yo
 /dev-pipeline:review <pr>
 ```
 
+The same command takes any PR. A PR that second-shift built gets this review, against its decision record. Any other PR gets the review of `/review-toolkit:review-lead`.
+
 An approve leaves the PR a draft; you mark it ready for review. What you give up: second-shift does not re-run your checks, apply its caps, or loop rounds on this path. Making the checks green is yours. To have second-shift run your checks at the PR's head and post its own verdict, you launch `run.sh --review-only <pr>` instead (`run.sh` sits beside the `/dev-pipeline:run` skill). It never builds.
 
 ### If something goes wrong
@@ -165,7 +167,7 @@ Any other stop explains itself on the line just above `terminal:`, and a claimed
 | Plugin | What you get |
 | --- | --- |
 | **intake-toolkit** | `/intake-toolkit:intake`: the questions before the build, written into the intake record. |
-| **dev-pipeline** | `/dev-pipeline:run`: a ticket to a reviewed PR. `/dev-pipeline:build` and `/dev-pipeline:review`: the build and the review by hand. Installing it also installs `review-toolkit` and `intake-toolkit`. |
+| **dev-pipeline** | `/dev-pipeline:run`: a ticket to a reviewed PR. `/dev-pipeline:build`: the build by hand. `/dev-pipeline:review`: the review of any PR by hand; a PR that the lane did not build gets the `review-lead` review. Installing it also installs `review-toolkit` and `intake-toolkit`. |
 | **review-toolkit** | The reviewers, and `/review-toolkit:review-lead` to run them on any PR. The lane's review is one session and runs none of them, except a design reviewer on a ticket with design frames. `/review-toolkit:shakedown` does manual QA of a PR against the stack you run. To set it up for a repo, ask `/second-shift:onboard` for `qa-context.md`. |
 | **design-toolkit** | Builds screens faithful to a Claude Design or Figma handoff (Figma needs a Dev or Full seat). Offered when the repo has a UI. `/design-toolkit:frame-compare` compares the frames with the running page, and can [use your own Chrome](docs/live-render.md#your-own-chrome-for-an-interactive-comparison). |
 | **audit-toolkit** | `/audit-toolkit:sweep`: reads your Claude Code session transcripts, rules on the problems it finds, and reports which are new, seen before, or back after a fix. `/audit-toolkit:patterns`: starts agents, after your yes, that find kinds of problems the sweep does not name: readers, one that groups their notes, and one that checks each pattern. Optional: `claude plugin install audit-toolkit@second-shift`. [What it reads and writes](docs/privacy.md). |

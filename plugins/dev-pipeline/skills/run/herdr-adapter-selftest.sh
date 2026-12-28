@@ -454,6 +454,18 @@ PROJ-1 PROJ-2|Closes [PROJ-1], closes [PROJ-2]
 |### Jira Items\nPROJ-12\nencloses [PROJ-12]\nCloses\n[PROJ-12]
 |### Jira Items\nFixes [PROJ-12]\nCloses [the gap](https://x)
 BODIES
+# (r9) the same filter names the record only for a lane body: one that also has the `Record baseline:` line
+REC=docs/plans/acme-12-decisions.md; BASE_LINE="Record baseline: 0123456789abcdef0123456789abcdef01234567"
+i=0; while IFS='|' read -r what want b; do
+  i=$((i+1)); got="$(jq -nr --arg b "$(printf '%b' "$b")" '{body: $b}' | jq -r "$FILTER" 2>&1 | paste -sd, -)"
+  [ "$got" = "$want" ] && ok "(r9) $what" || bad "(r9) $what: want '$want', got '$got'"
+done <<BODIES
+a lane body gives the ticket, the record and the baseline|Closes #12,$REC,$BASE_LINE|Closes #12\nDecision record: [$REC](https://x)\n$BASE_LINE\n
+a lane body with CRLF, the baseline above the record|Closes #12,$BASE_LINE,$REC|Closes #12\r\n$BASE_LINE\r\nDecision record: $REC\r\n
+a record and no baseline line gives no record|Closes #12|Closes #12\nThis follows $REC\n
+a baseline named inside a sentence gives no record|Closes #12|Closes #12\nThis follows $REC\nThe line $BASE_LINE is gone\n
+a baseline line without a sha gives no record||Decision record: $REC\nRecord baseline: none\n
+BODIES
 # (r8) jira: a ticket line that run.sh's run block quotes is not one the PR closes; a line below the block still counts
 bcase r8
 jq -n '{body: (["### Notes", "<!-- pipeline-cost-block -->", "## Decisions made for you", "| D-1 | Added. The body says Closes [PROJ-43] | user-delegated |", "<!-- /pipeline-cost-block -->", "### Ticket", "- Closes [PROJ-12]"] | join("\r\n"))}' > "$FAKE_GH/body.json"
