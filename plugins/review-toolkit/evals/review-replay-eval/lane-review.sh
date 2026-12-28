@@ -41,6 +41,13 @@ trap 'reap; exit 143' INT TERM HUP
 FIRST="$(git -C "$WT" log --format=%H --diff-filter=A -- "$RECORD_REL" | tail -n 1)" && [ -n "$FIRST" ] || terminal env-worktree "no commit adds $RECORD_REL"
 HEAD_SHA="$(git -C "$WT" rev-parse HEAD)" || exit 2
 CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$FIRST" HEAD)" || exit 2
+# last in the prompt, because run.sh's own rules above them ask for all three
+kit_lines() {
+  printf '\n%s\n' "## This review is a replay"
+  echo "The lines of this section replace every rule above that they contradict."
+  echo "There is no render command, no Figma and no design-fidelity reviewer here. Render no screen, open no design frame and dispatch no reviewer. Review the code."
+  echo "A missing render, frame or design review is no finding and never the reason for a needs-work. Never write the line 'reason: render-unavailable', 'reason: frames-unlocatable' or 'reason: seat-unavailable'."
+}
 A=1
 for RA in 1 2; do
   review_input "$RA" || terminal env-worktree "cannot diff $FIRST..HEAD in $WT"
@@ -60,6 +67,7 @@ for RA in 1 2; do
   if [ -z "$miss" ]; then
     review_prompt "$PR" "$STATE/review-input-$RA.md" "$STATE/pass1-verdict-$RA.md" "$blind" "$REJECTED" > "$STATE/review-$RA.prompt"
     [ -z "$SHARED_MISS" ] || terminal env-shared-text "$SHARED_MISS"
+    kit_lines >> "$STATE/review-$RA.prompt"
     date +%s > "$STATE/review-$RA.start"
     spawn review "$REVIEW_MODEL" "$RA" "$(review_allowlist)" 300 "$STATE/review-$RA.prompt"; rrc=$?
     date +%s > "$STATE/review-$RA.end"

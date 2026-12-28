@@ -27,11 +27,11 @@ git -C "$d/origin.git" cat-file -e second-shift/42:docs/plans/main-42-decisions.
   && ok "(p1) the head carries the record and .claude/; the pass-1 copy has no .git, no plans dir, no .claude/, and no dir it is given reaches the record" \
   || bad "(p1) tree: $(tr '\n' ' ' < "$pt" 2>/dev/null) reach: $(tr '\n' ' ' < "$FAKE_GH/pass1-reach-1.txt" 2>/dev/null)"
 pa="$FAKE_GH/pass1-args-1.txt"; dis="$(arg_after "$pa" --disallowedTools)"
-main_p="$(cd "$d/main" && pwd -P)"; wt_p="$(cd "$d" && pwd -P)/wt/42"; cfg_p="$(cd "$d/cfg/projects" && pwd -P)"
+main_p="$(cd "$d/main" && pwd -P)"; wt_p="$(cd "$d" && pwd -P)/wt/42"; cfg_p="$(cd "$d/cfg" && pwd -P)"
 [[ ",$dis," == *",Bash,"* && ",$dis," == *",Agent,"* && ",$dis," == *",Write,"* && ",$dis," == *",WebFetch,"* \
    && "$dis" == *"Read(/$main_p/**)"* && "$dis" == *"Read(/$wt_p/**)"* && "$dis" == *"-scratch."*"/**)"* && "$dis" == *"Read(/$cfg_p/**)"* ]] \
   && [ "$(arg_after "$pa" --allowedTools)" = 'Read,Grep,Glob' ] && [ "$(cat "$FAKE_GH/pass1-cwd-1.txt")" != "$wt_p" ] \
-  && ok "(p1) its flags deny Bash, Agent, Write, WebFetch and reads of the lane worktree, the main checkout, the lane scratch and the transcripts" \
+  && ok "(p1) its flags deny Bash, Agent, Write, WebFetch and reads of the lane worktree, the main checkout, the lane scratch and the whole Claude dir" \
   || bad "(p1) allow=$(arg_after "$pa" --allowedTools) deny=$dis"
 pp="$FAKE_GH/pass1-prompt-1.txt"
 grep -q '^Review the diff for completeness\.' "$pp" && grep -q '^Review the diff for correctness\.' "$pp" && grep -q '^End with the notes pass\.' "$pp" \

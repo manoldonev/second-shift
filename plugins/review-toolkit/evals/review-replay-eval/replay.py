@@ -53,7 +53,7 @@ REMOVED = ("dropped", "decided")
 REMOVAL_COUNTS = {"removed": "key items removed", "dropped_lines": "dropped lines", "decided_lines": "decided lines"}
 ADVISORY = ("test-quality", "maintainability/convention")
 FUNC_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\(\) \{")
-RUN_VARS = ("TEST_PATH_ERE",)
+RUN_VARS = ("TEST_PATH_ERE", "FRAMES_CELL_RULE")
 INIT_RE = re.compile(r'^[A-Z][A-Z0-9_]*=(""|[0-9]+)(; [A-Z][A-Z0-9_]*=(""|[0-9]+))*$')
 RUN_NEEDS = ("review_input", "review_prompt", "review_allowlist", "inner_ms", "blind_inputs", "blind_start",
              "blind_collect", "later_review", "joined_post", "spawn", "record_at_first")

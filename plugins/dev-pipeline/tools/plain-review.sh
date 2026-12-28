@@ -101,14 +101,18 @@ mcp_settings() {
 }
 
 # Deny rules win over any allow, and Read's also bind Grep and Glob. The Atlassian write tools are denied whatever
-# tracker.writes says: user settings can pre-allow them, and this session reads untrusted PR content. Session transcripts
-# are denied too: the lane session's own quotes the record. A Read path is //<absolute path>; each transcript dir is
-# named as it exists, physical, never as a glob. The read dirs are taken as given
+# tracker.writes says: user settings can pre-allow them, and this session reads untrusted PR content. Each Claude
+# directory is denied whole: its transcripts, file history and plans can quote the record. A Read path is
+# //<absolute path>; each directory is named as it exists, physical, never as a glob, so a projects/ that links
+# outside needs a rule of its own. The read dirs are taken as given
 deny() {
-  local base="$1" d out=""; shift
+  local base="$1" d c p out=""; shift
   for d in "$@"; do out="$out,Read(/$d/**)"; done
   for d in "$HOME"/.claude "$HOME"/.claude-* ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR"}; do
-    [ -d "$d/projects" ] && out="$out,Read(/$(cd "$d/projects" && pwd -P)/**)"
+    c="$(cd "$d" 2>/dev/null && pwd -P)" || continue
+    out="$out,Read(/$c/**)"
+    p="$(cd "$d/projects" 2>/dev/null && pwd -P)" || continue
+    case "$p/" in "$c/"*) ;; *) out="$out,Read(/$p/**)" ;; esac
   done
   printf '%s,Agent,Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch%s%s' "$base" "$(atlassian_writes)" "$out"
 }

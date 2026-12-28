@@ -49,12 +49,18 @@ names the earlier run as superseded (`receipt.md`, "Fan-out").
 
 ## 2. Launch it
 
-Stage the script (cross-plugin, by name; `$SKILL_DIR` is the intake skill's base directory and
-`$SCRATCHPAD` the session's scratchpad):
+Stage the script with two commands, each run on its own, with every path written out and no variable: a
+session that cannot ask for approval can be refused another form. First find it (cross-plugin, by name;
+`<skill dir>` is the intake skill's base directory):
 
 ```bash
-SRC=$(find "$SKILL_DIR/../../../.." -path '*/review-toolkit/*' -path '*/workflows/intake-fanout.mjs' -not -path '*/fixtures/*' 2>/dev/null | sort -V | tail -1)
-cp "$SRC" "$SCRATCHPAD/intake-fanout.mjs"
+find "<skill dir>/../../../.." -path '*/review-toolkit/*' -path '*/workflows/intake-fanout.mjs' -not -path '*/fixtures/*' 2>/dev/null | sort -V | tail -1
+```
+
+Then copy the path that it printed into the session's scratchpad:
+
+```bash
+cat "<source>" > "<scratchpad>/intake-fanout.mjs"
 ```
 
 Launch it **in the background** with `Workflow({ scriptPath, args })`, args
