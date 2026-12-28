@@ -121,6 +121,10 @@ merges into its neighbor. Splitting for the sake of splitting is a cost, not a v
 must be a logical, coherent unit of work that earns its own run. The bias narrows counts; it never
 overrides coupling, and it is no licence to merge unrelated work to fit the cap.
 
+**Parts that are built at different times are never merged**, however thin one of them is. This rule
+comes before the run-cost bias and before each reason to merge below: the PR of a merged slice would
+close its ticket with the later part unbuilt.
+
 **Thresholds.**
 
 | Dimension | Cap | Over it |
@@ -141,6 +145,8 @@ every slice after the first genuinely depends on its predecessor (a chain of ind
 a parallel split serialized for nothing). **Coverage:** reconcile the union of the slices against
 every deliverable **and** every out-of-scope bullet of the body, keyed by `AC-n`; each `PM-n` and
 each deliverable maps to exactly one slice, or carries an explicit "deferred — owning follow-up" note. A deliverable with neither → escalate.
+For a deferred deliverable the note is not enough: it names the follow-up's own ticket. When that
+ticket does not exist yet, put it on the slice list, and Step 7 creates it with the slices.
 
 ## Step 6 — Review the split as a set
 

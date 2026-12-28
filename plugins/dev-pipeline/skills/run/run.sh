@@ -504,7 +504,7 @@ pause_detail() { # pause_detail <the build's pause file> -> the terminal's detai
   region=""; [ -z "$or" ] || region="$(pause_regions | grep -m 1 -- "^$or — ")"
   ask="$(sed '1d' "$1" 2>/dev/null | tr '\n' ' ' | sed 's/^ *//; s/  */ /g; s/ *$//')"
   if grep -q '^paused: partial[[:space:]]*$' <<<"$(head -n 1 "$1" 2>/dev/null)"; then # never cut: each part named here needs a ticket
-    echo "the build stopped because this ticket leaves a part of its work to a later build. The parts left for later: ${ask:-(none written)} — move each part to its own ticket, edit this ticket so that it asks only for the rest, then --resume. Or split the ticket with /intake-toolkit:intake $ISSUE. Before that, do not merge an open PR of this ticket: it still closes the ticket. Worktree and claim left in place"
+    echo "the build stopped because this ticket leaves a part of its work to a later build. The parts left for later: ${ask:-(none written)} — move each part to its own ticket, edit this ticket so that it asks only for the rest, then --resume. When a comment asks for the part, never edit the comment: add one sentence at the end of the ticket body that names the comment's author and says that the part is not in this ticket. Or split the ticket with /intake-toolkit:intake $ISSUE. Before that, do not merge an open PR of this ticket: it still closes the ticket. Worktree and claim left in place"
     return
   fi
   ask="$(cut -c1-400 <<<"$ask")"
@@ -912,7 +912,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   if [ -n "$SCRATCH" ]; then
     echo "When a part is left for later, stop: edit nothing. Then write the file $SCRATCH/$PAUSE_FILE with the Write tool. Its first line is exactly 'paused: partial'. Under it, write one line for each part left for later: '- ', then what the part is and where the ticket or the record gives it to a later build. Then end your turn. The scheduler stops the run on that file and reports the parts. Nobody answers inside this session."
   else
-    echo "When a part is left for later, stop: edit nothing. Tell the operator each part, and where the ticket or the record gives it to a later build. Say that there are two ways on: the operator moves each part to its own ticket and edits this ticket so that it asks only for the rest, or splits the ticket with /intake-toolkit:intake. Say also not to merge an open PR of this ticket before that, because it still closes the ticket. Go on only when each part has its own ticket and this ticket no longer asks for it."
+    echo "When a part is left for later, stop: edit nothing. Tell the operator each part, and where the ticket or the record gives it to a later build. Say that there are two ways on: the operator moves each part to its own ticket and edits this ticket so that it asks only for the rest, or splits the ticket with /intake-toolkit:intake. When a comment asks for the part, say that nobody edits the comment: a sentence at the end of the ticket body names the comment's author and says that the part is not in this ticket. Say also not to merge an open PR of this ticket before that, because it still closes the ticket. Go on only when each part has its own ticket and this ticket no longer asks for it."
     echo "The operator can also leave a part for later while you build. Stop then in the same way, before you open the PR or push to it. Write no record row and no ticket text that gives the part to a later build. Your commits stay on the branch."
   fi
   local asks; asks="$(pause_regions)"
