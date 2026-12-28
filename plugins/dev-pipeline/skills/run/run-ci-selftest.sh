@@ -158,6 +158,19 @@ printf 'build-pr\nreview-approve\nbuild-push-ci-green\nreview-approve\n' > "$FAK
 [ "$(calls)" = 4 ] && ok "(ci18) the second approve ends the run" || bad "(ci18) calls=$(calls) log: $(grep 'ci: ' <<<"$OUT")"
 ci_word ci18 pending
 
+# (ci19) checks that were all skipped or neutral are not green, and they do not hold an approve; one success makes them green.
+for c in 'skipped SKIPPED SKIPPED' 'skipped NEUTRAL NEUTRAL' 'skipped SKIPPED NEUTRAL' 'green SUCCESS SKIPPED NEUTRAL'; do
+  read -r word states <<<"$c"; n="ci19-${states// /-}"; fixture "$n"
+  for s in $states; do
+    b=skipping; [ "$s" != SUCCESS ] || b=pass
+    check "job-$s" "$s" "$b" 'https://github.com/o/r/actions/runs/13/job/1'
+  done
+  printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "($n) no check failed"
+  [ "$(calls)" = 2 ] && ok "($n) the approve ends the run after one round" || bad "($n) calls=$(calls)"
+  ci_word "$n" "$word"
+  grep -qF "just before this session: $word." <<<"$(p 2)" && ok "($n) the review prompt says $word" || bad "($n) prompt-2: $(grep -A2 '## CI on the PR' <<<"$(p 2)")"
+done
+
 echo "[self-test] $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
 exit $?
