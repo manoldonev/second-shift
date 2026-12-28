@@ -20,7 +20,9 @@ npm ci --prefix plugins/review-toolkit/evals/review-replay-eval
 
 Every review run runs inside `@anthropic-ai/sandbox-runtime`, at the version that `package.json` and the lockfile name. It
 needs Node 22.12 or later. On Linux it also needs `bubblewrap`, `socat` and `ripgrep`, and Ubuntu 24.04 needs
-`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`. Ubuntu 26.04 also needs
+`sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict`. Both loosen a protection of the whole machine until the next
+restart.
 
 Before the first session `run` tries to read a file and to reach a host that must both be refused, and starts `claude
 --version`. It exits 2 with a message when the package is missing or has another version, when the sandbox does not start or
