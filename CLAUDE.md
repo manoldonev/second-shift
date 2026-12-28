@@ -102,6 +102,18 @@ it differently.
 - Remove what your own change orphaned: imports, variables, functions, a selftest case. Dead code
   that was already there is named in the report or filed, never deleted.
 
+## Intake
+
+- The blind fan-out runs on every intake. A subagent has no Workflow tool, so a session that hands
+  an intake to one runs the fan-out itself and passes the pool on. A record that says
+  `Fan-out: failed` is launched only on the operator's word.
+- A new stop, refusal, automatic cleanup or text that every session loads is the operator's
+  decision, never a delegated row. The question names one observed case that only this part
+  covers, and what Claude Code or the system already does. With no such case, the part is left out.
+- A ticket that removes something says, for each part, what a person or a consumer's session can
+  do with it today, and the search that shows it. Skill text that offers a part on demand counts
+  as a use. When fewer lines are the only gain, one option is to close the ticket.
+
 ## Where agents work
 
 <!-- LOCKSTEP-BEGIN agent-copy-rule -->

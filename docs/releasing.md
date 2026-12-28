@@ -60,6 +60,10 @@ commit types and changed paths, and land on an accumulating **release PR**.
    commits get a loud comment naming the previous head, which stays reachable from the PR
    history, but re-applying them is manual.
 
+   Look for a PR of this release that removes or narrows another one. The rows of the older one
+   are wrong on the page: write the corrections before the merge, and make them right after
+   publishing.
+
 4. **Merging the release PR tags and publishes** (`.github/workflows/release-publish.yml`):
    it creates `vX.Y.Z` on the merge commit and the GitHub Release together, with the body
    in four parts: What to do ("Nothing to do." when no commit asks for anything), Upgrade, What is
