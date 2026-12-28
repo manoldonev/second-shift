@@ -76,6 +76,8 @@ hb="$(sed -n 's/^baseline: //p' <<<"$OUT")"
 grep -q '^unpriced: build-in-calling-session' "$FAKE_GH/issue-comments" && ok "(ho) the closing comment says the build is unpriced, not \$0" || bad "(ho) closing comment: $(grep -A1 cost_usd "$FAKE_GH/issue-comments" | tr '\n' '|')"
 ! grep -q '\[run\] scratch: ' <<<"$OUT" && grep -q 'Delete every probe or scratch file you created' "$hp" && ! grep -q 'Run every check in the foreground' "$hp" \
   && ok "(ho) no scratch dir for a handoff; its prompt keeps the delete sentence and no foreground rule" || bad "(ho) handoff scratch/prompt wrong"
+delete_order() { grep -qE "'git rm <path>'.*'rm <path>'.*'git add <path>'.*as skipped" "$1"; } # delete_order <prompt-file>
+delete_order "$hp" && ok "(ho) the handoff prompt gives the order to delete a file" || bad "(ho) no delete order in the handoff prompt"
 lane_says() { jq --arg b "$1" --arg t "$2" '. + [{body:$b,user:{login:"tester",type:"User"},created_at:$t,updated_at:$t}]' "$FAKE_GH/comments.json" > "$FAKE_GH/c.tmp" && mv "$FAKE_GH/c.tmp" "$FAKE_GH/comments.json"; }
 # re-entry reads the marker the handoff itself posted (the fake gh logs comments; it does not list them back)
 hm="$(awk '/--body <!-- dev-pipeline -->/{on=1; sub(/^.*--body /,"")} on{print} on && /^second-shift-run: /{exit}' "$FAKE_GH/issue-comments")"
@@ -236,6 +238,7 @@ grep -qF 'with the Grep, Glob and Read tools, not with a Bash command' "$FAKE_GH
   && ok "(sc) the review searches with the Grep, Glob and Read tools and quotes a git pathspec" || bad "(sc) the review prompt names no search tools or no quotes"
 grep -q 'Edit files only with the Edit and Write tools, never through a shell' "$FAKE_GH/prompt-1.txt" && grep -q 'Write files only with the Write tool, never through a shell' "$FAKE_GH/prompt-2.txt" \
   && ok "(sc) files are edited with Edit/Write only, never a shell rewrite" || bad "(sc) Edit/Write line missing"
+delete_order "$FAKE_GH/prompt-1.txt" && ok "(sc) the build prompt gives the order to delete a file" || bad "(sc) no delete order in prompt-1"
 grep -q 'Run every check in the foreground: no nohup, no trailing &' "$FAKE_GH/prompt-1.txt" && grep -q 'no nohup or trailing &' "$FAKE_GH/prompt-2.txt" \
   && ok "(sc) no nohup or backgrounded commands" || bad "(sc) foreground line missing"
 grep -q 'Pass every PR or comment body with --body-file' "$FAKE_GH/prompt-1.txt" && grep -qF "Write your verdict to $scr/verdict-draft-1.1.md with the Write tool. Do not post it" "$FAKE_GH/prompt-2.txt" \

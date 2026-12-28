@@ -14,7 +14,9 @@
 # A PermissionRequest hook fires only on a call the allowlist would deny, so it can never block a granted command; the
 # allowlist stays the only grant. It denies with one reason, the first that applies:
 #   1. withheld   — a file-tool path (file_path, path), or an absolute-path word of a Bash command, that resolves (`..`
-#                   and symlinks) outside the worktree and the scratch dir; /dev/null and /dev/std* are no path. When the
+#                   and symlinks) outside the worktree and the scratch dir; /dev/null and /dev/std* are no path. A slash
+#                   in the middle of a word, or before a name that is no folder at the root of the machine, is no path
+#                   either, such as the /items of "app/(group)/items" or an awk pattern. When the
 #                   only such words of a Bash command are in the session's own tool-results folder, which the input's
 #                   transcript_path gives, the reason names the Grep and Read tools instead
 #   2. compound   — a Bash command holding $( ), backticks, |, ;, &&, || or a newline, or led by cd
@@ -27,9 +29,13 @@
 # commands/, hooks/, rules/ …), which a session loads, are denied by name. The lane files are the one exception:
 # Edit or Write to exactly a named <lane-file>, after the same resolution, is allowed wherever it sits in the worktree,
 # so a plansDir under .claude/ (say .claude/plans) can take the plan the scheduler requires and the record's row edits.
-# Its one Bash allow, once the withheld and compound checks pass: exactly `chmod +x <operand>...`, every operand a plain
-# word that resolves, against the input's cwd, inside the worktree and outside its .claude/ subdirectories. The bit
-# then sits on disk, so `git add` commits 100755 and the tree stays clean. Any other chmod is denied as above.
+# Its two Bash allows, once the withheld and compound checks pass:
+#   - exactly `chmod +x <operand>...`, every operand a plain word that resolves, against the input's cwd, inside the
+#     worktree and outside its .claude/ subdirectories. The bit then sits on disk, so `git add` commits 100755 and the
+#     tree stays clean. Any other chmod is denied as above.
+#   - `rm <operand>...` with no option, every operand a file of the worktree, for a build whose `git rm` is denied. An
+#     operand can be quoted, so that it can hold brackets. The .claude/ subdirectories, the two settings files, .git and
+#     the lane files are left out, by the place of a link and by its target. Any other rm is denied as "not granted".
 #
 # Output: one hookSpecificOutput JSON object on stdout, exit 0. With no worktree argument or unreadable input it prints
 # nothing and the permission flow proceeds as it would without the hook (a denial, under --permission-prompts none).
@@ -69,6 +75,7 @@ esac
 case ",$FAMILIES," in *,figma,*) READS="$READS create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami " ;; esac
 case "$TOOL" in mcp__*__*) case "$READS" in *" ${TOOL##*__} "*) decide allow ;; esac ;; esac
 [ -n "${1:-}" ] || exit 0
+WT_ARG="$1"; SCR_ARG="${2:-}"
 WT="$(resolve "$1")" || exit 0
 SCR=""; [ -n "${2:-}" ] && { SCR="$(resolve "$2")" || exit 0; }
 LANE=(); for f in "${@:3}"; do case "$f" in /*) lf="$(resolve "$f")" || exit 0; LANE+=("$lf") ;; esac; done
@@ -106,16 +113,70 @@ if [ "$TOOL" != Bash ]; then
 fi
 
 CMD="$(jq -r '.tool_input.command // ""' <<<"$IN")"
-# 1. every absolute-path word, its quotes dropped and split at the shell's operators, redirects and an option's `=`
-read -r -a words <<<"$(tr "'\"\`;|&()<>=\n" '            ' <<<"$CMD")"
+abs_words() { # abs_words <command>: a line '<q|u><TAB><path>' for each word that starts with a slash; q = it starts inside quotes
+  # A quote inside another quote, and each quote after a heredoc, a comment or a $'...', can be an opening or a closing
+  # one: it counts as an opening one, so a real path outside is still seen. The roots are matched whole, because their
+  # own path can hold a space or a bracket.
+  ROOTS="$WT"$'\n'"$WT_ARG"$'\n'"$SCR"$'\n'"$SCR_ARG" LC_ALL=C awk '
+    function endw() { if (w != "") print kind "\t" w; w = ""; depth = 0 }
+    function lost() { unsure = 1; q = ""; stack = "" }
+    function push(t) { stack = t (q == "" ? "-" : q) stack; q = "" }
+    function pop() { q = substr(stack, 2, 1); if (q == "-") q = ""; stack = substr(stack, 3) }
+    { s = s (NR > 1 ? "\n" : "") $0 }
+    END {
+      SQ = "\047"; DQ = "\""; nr = split(ENVIRON["ROOTS"], root, "\n"); n = length(s); st = 1
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1); nx = substr(s, i + 1, 1); dollar = pd; pd = 0; esc = 0
+        if (c == "\\" && nx != "" && !(q == SQ && nx == SQ)) {
+          i++; esc = 1; c = nx
+          if (c == "\n" && q != SQ) continue
+          if (c == SQ || c == DQ) { endw(); st = 1; continue }
+          if (q == "" || c !~ /[ \t\n|;&<>=()`]/) { if (w != "") w = w c; st = 0; continue }
+        }
+        if (c == SQ || c == DQ) {
+          if (q == "" && c == SQ && dollar) lost()
+          if (unsure || (q != "" && c != q)) { endw(); st = 1 }
+          else if (q == "") { q = c; st = 1 }
+          else { q = ""; st = 0 }
+        } else if (c == "`") {
+          endw(); st = 1
+          if (!esc && !unsure && q != SQ) { if (q == "" && substr(stack, 1, 1) == "`") pop(); else push("`") }
+        } else if (c == "(") {
+          if (q != "" && !dollar && w != "") { w = w c; depth++; continue }
+          endw(); st = 1
+          if (!esc && !unsure && (q == "" || (q == DQ && dollar))) push("(")
+        } else if (c == ")") {
+          if (q != "" && depth > 0) { w = w c; depth--; continue }
+          endw(); st = 0
+          if (q == "" && substr(stack, 1, 1) == "(") pop()
+        } else if (c ~ /[ \t\n|;&<>=]/) {
+          endw(); st = 1
+          if (c == "<" && nx == "<" && q == "") lost()
+        } else {
+          if (c == "#" && q == "" && st && w == "") lost()
+          if (c == "$") pd = 1
+          if (w != "") w = w c
+          else if (c == "/" && st) {
+            kind = (q == "" ? "u" : "q"); w = c
+            for (k = 1; k <= nr; k++) if (length(root[k]) > 1 && substr(s, i, length(root[k])) == root[k]) { w = root[k]; i += length(w) - 1; break }
+          }
+          st = 0
+        }
+      }
+      endw()
+    }' <<<"$1"
+}
+# 1. a word counts as a path only when its first folder exists: a pattern of awk or sed starts with a slash too
 saved=""
-for w in ${words[@]+"${words[@]}"}; do
-  case "$w" in /dev/null|/dev/stdin|/dev/stdout|/dev/stderr) continue ;; /*) ;; *) continue ;; esac
+while IFS=$'\t' read -r kind w; do
+  case "$w" in /dev/null|/dev/stdin|/dev/stdout|/dev/stderr) continue ;; esac
   r="$(resolve "$w")" || withheld "$w" "an unresolvable path"
+  if [ "$r" = / ]; then [ "$kind" = u ] || continue
+  else top="${r#/}"; [ -e "/${top%%/*}" ] || continue; fi
   inside "$r" && continue
   [ -n "$OWN" ] && case "$r" in "$OWN"|"$OWN"/*) saved="$w"; continue ;; esac
   withheld "$w" "$r"
-done
+done < <(abs_words "$CMD")
 [ -z "$saved" ] || decide deny "$saved is this session's own saved tool output, and this Bash command is not granted on it: use the Grep tool to search it, or the Read tool to read it or a part of it."
 # 2. a quoted string is no operator: substitution is looked for outside single quotes, the rest outside any quotes
 unsq="$(sed "s/'[^']*'//g" <<<"$CMD")"; unq="$(sed 's/"[^"]*"//g' <<<"$unsq")"
@@ -124,7 +185,32 @@ for w in ${cw[@]+"${cw[@]}"}; do case "$w" in *=*) continue ;; *) first="$w"; br
 if [[ "$unsq" == *'$('* || "$unsq" == *'`'* || "$unq" == *'|'* || "$unq" == *';'* || "$unq" == *'&&'* || "$CMD" == *$'\n'* || "$first" = cd ]]; then
   decide deny "Run each shell command on its own, with absolute paths: no \$( ) or backtick substitution, no | pipe, no ; && or || chain, no cd (use git -C <dir>). Run the commands of this call one at a time, each in its own Bash call; one that is still not granted is skipped and named in the PR body as skipped."
 fi
-# the one Bash allow. An operand must be a word the shell passes through unchanged (no quote, $, ~, glob, brace,
+# the rm allow. An operand is made of plain and quoted parts that the shell passes through unchanged
+removable() { # removable <resolved-path>: in the worktree, and no file that sessions load, git's or the run's own
+  local f low
+  case "$1" in "$WT"/*) ;; *) return 1 ;; esac
+  low="$(tr '[:upper:]' '[:lower:]' <<<"${1#"$WT"/}")"
+  case "$low" in .claude|.claude/*/*|.claude/settings.json|.claude/settings.local.json|.git|.git/*|*/.git|*/.git/*) return 1 ;; esac
+  for f in ${LANE[@]+"${LANE[@]}"}; do [ "$low" != "$(tr '[:upper:]' '[:lower:]' <<<"${f#"$WT"/}")" ] || return 1; done
+}
+if [ "$first" = rm ]; then
+  rest="${CMD#rm}"
+  [[ "$rest" =~ ^[[:blank:]]+[^[:blank:]] ]] || not_granted "Bash: $CMD"
+  bare='^([[:alnum:]._/@%+,:=-]+)(.*)$'; dq='^"([][:alnum:]()[ ._/@%+,:=-]*)"(.*)$'; sq="^'([][:alnum:]()[ ._/@%+,:=-]*)'(.*)\$"
+  while [[ "$rest" =~ ^[[:blank:]]+([^[:blank:]].*)$ ]]; do
+    rest="${BASH_REMATCH[1]}"; op=""
+    while [[ -n "$rest" && "$rest" != [[:blank:]]* ]]; do
+      [[ "$rest" =~ $bare || "$rest" =~ $dq || "$rest" =~ $sq ]] || not_granted "Bash: $CMD"
+      op="$op${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
+    done
+    case "$op" in ''|-*|=*|*/|.|..|*/.|*/..) not_granted "Bash: $CMD" ;; /*) p="$op" ;; *) p="$CWD/$op" ;; esac
+    [ ! -d "$p" ] || not_granted "Bash: $CMD"
+    # rm removes the link itself, so the place of a link counts as well as its target
+    dir="$(resolve "${p%/*}")" && r="$(resolve "$p")" && removable "$dir/${p##*/}" && removable "$r" || not_granted "Bash: $CMD"
+  done
+  decide allow
+fi
+# the chmod allow. An operand must be a word the shell passes through unchanged (no quote, $, ~, glob, brace,
 # backslash, redirect or &, and no leading =, which zsh expands to a command's path), so the path resolved here is
 # the path chmod opens
 if [ "${cw[0]:-}" = chmod ] && [ "${cw[1]:-}" = +x ] && [ "${#cw[@]}" -gt 2 ]; then
@@ -147,6 +233,7 @@ esac
 [ -n "$SCR" ] || not_granted "Bash: $CMD"
 case "$first" in git|gh) not_granted "Bash: $CMD" ;; esac
 # the hook cannot tell a write from a read or a run, so the reason gives an answer for both
+read -r -a words <<<"$(tr "'\"\`;|&()<>=\n" '            ' <<<"$CMD")"
 for w in ${words[@]+"${words[@]}"}; do
   case "$w" in /*) p="$w" ;; *) p="$CWD/$w" ;; esac
   r="$(resolve "$p")" || continue
