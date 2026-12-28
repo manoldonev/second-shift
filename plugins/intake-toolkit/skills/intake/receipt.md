@@ -158,7 +158,13 @@ Write the whole record in plain technical English:
   in one sentence.
 - **Checks** — start from the repo's verification recipe (its CLAUDE.md, the config's `commands.*`)
   and list only what the configured lanes would miss — the selftest the ticket touches, a script its
-  ACs name — one command per line; or the empty form.
+  ACs name — one command per line; or the empty form. Then compare each check that the build will
+  get, the record's and the configured ones, with the ticket's text, the rows, and each edit that the
+  record leaves to a person. A check is wrong when no build can make it green and also do what these
+  ask for. Example: a check that refuses each change under a folder in which an AC asks for a file.
+  Narrow your own check, for example with an exclusion, or drop it. When a configured check or the
+  ticket's text is on the wrong side, ask the operator. Compare again after each later change of a
+  check, a row or the ticket's text: a build cannot change its checks, so the run stops on such a one.
 - **Design frames** — on a `design.provider` repo, walk the handoff with the operator: one row per
   screen and state the ticket renders, with the frame, and agree each row's `must-show` now (the
   element that proves the right state rendered — the empty-state copy on an empty row, not the page

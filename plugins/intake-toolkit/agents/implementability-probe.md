@@ -96,6 +96,11 @@ guess-point: do not list it under Guess-points or count it as blocking. A depart
 Report it as a `[human]` guess-point too, also when the row does not say that it departs. The fork:
 the ticket's text, or what the row says.
 
+Compare also each command of the record's `## Checks`, and each check under `commands` in
+`.claude/second-shift.config.json`, with the ticket's text, the rows and each edit that the record
+leaves to a person, and report a check that no build can make green while it does what these ask for
+as a guess-point that names both sides.
+
 Then read each `exempt` line of the record's `## Test intent` beside the
 ticket's criterion and each `D-n` row the line cites. When the criterion is about behavior, not only
 docs, instruction text or the wording of a message, report the line as a `[human]` guess-point

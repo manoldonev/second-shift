@@ -2,6 +2,7 @@
 # shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
 # run-pause-selftest.sh — run.sh scenario slice: a pause-and-ask region is the requester's to decide. The build stops on it,
 # and the run ends there for a human. A part of the ticket that is left for later stops the build the same way.
+# A check that no build can pass ends the run too, once the scheduler has seen it red.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
@@ -52,6 +53,24 @@ grep -F 'build-paused — ' "$FAKE_GH/issue-comments" 2>/dev/null | grep -qF -- 
 fixture pa11; printf 'build-pause-partial\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-paused "[pause] a stop on a part left for later that names no part still stops"
 grep -qF '(none written)' <<<"$OUT" && ! grep -qF 'names no pause-and-ask region' <<<"$OUT" && [ "$RC" -eq 1 ] && ok "[pause] ...and the detail says that none was written" || bad "[pause] rc=$RC detail: $(grep 'terminal: ' <<<"$OUT" | head -n 1)"
 
+# The build names a check that no build can pass. The scheduler's own checks pass confirms the red, or the run goes on.
+FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"commands":{"main":{"lint":"test ! -f src/a.ts"}}}' fixture pa12 $'- true\n- test ! -f src/a.spec.ts'
+printf 'build-pause-check\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+FAKE_CLAIM=$'- test ! -f src/a.ts\n- test ! -f src/a.spec.ts\n\nThe ticket keeps both files '"$LONG_PART"$'\nand the body says so in its first line.\n' run_case "$d"; expect build-paused "[pause] the build named each red check, one configured and one of the record"
+[ "$RC" -eq 1 ] && [ "$(cat "$FAKE_GH/calls")" -eq 1 ] && ok "[pause] ...exit 1, no new build and no review" || bad "[pause] rc=$RC calls=$(cat "$FAKE_GH/calls")"
+claim_told() { grep -F 'build-paused' "$1" 2>/dev/null | grep -F -- '- test ! -f src/a.ts - test ! -f src/a.spec.ts' | grep -qF 'and the body says so in its first line.'; }
+[ "$CASE_ON" -eq 0 ] || printf '%s\n' "$OUT" > "$d/out"
+claim_told "$d/out" && ok "[pause] ...the detail names both sides, not cut" || bad "[pause] detail: $(grep 'terminal: ' <<<"$OUT" | head -n 1)"
+claim_told "$FAKE_GH/issue-comments" && ok "[pause] ...and so does the closing comment on the ticket" || bad "[pause] closing comment: $(tail -n 2 "$FAKE_GH/issue-comments" 2>/dev/null)"
+claim_told "$FAKE_GH/pr-body.md" && ok "[pause] ...and the run block on the PR" || bad "[pause] run block: $(grep -F 'build-paused' "$FAKE_GH/pr-body.md" 2>/dev/null)"
+fixture pa13; printf 'build-pause-check\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_CLAIM=$'- true\n\nIt is hard to pass.\n' run_case "$d"; expect approved "[pause] a named check that is green does not end the run"
+[ "$(cat "$FAKE_GH/calls")" = 2 ] && grep -qF 'every check is green' <<<"$OUT" && ok "[pause] ...the review follows, and the log says that the check is green" || bad "[pause] calls=$(cat "$FAKE_GH/calls")"
+# Build 1 leaves one red check unnamed. Build 2 turns that one green and a named one red, and it writes no file: the file of
+# build 1 names each check that is red then, so it would end the run if it still counted.
+fixture pa14 $'- false\n- test -f src/a.spec.ts\n- test ! -f src/a.spec.ts'; printf 'build-pause-check\nbuild-delete-test\n' > "$FAKE_CLAUDE_PLAN"
+FAKE_CLAIM=$'- false\n- test -f src/a.spec.ts\n\nThe ticket asks for it.\n' RUN_CHECKS_RED_MAX=2 run_case "$d"; expect checks-red-spent "[pause] a red check that the build did not name is a red attempt, and an old file does not count for the next build"
+[ "$(cat "$FAKE_GH/calls")" = 2 ] && grep -qx 'RED: test ! -f src/a.spec.ts' "$FAKE_GH/prompt-2.txt" && ok "[pause] ...the new build gets the red log" || bad "[pause] calls=$(cat "$FAKE_GH/calls")"
+
 # Under github, writes: false withholds only the Atlassian write tools, so a handoff build still amends the ticket with gh.
 # Under jira, writes: false withholds every ticket write, and the edit becomes a request in the PR body.
 FIXTURE_CONFIG='{"tracker":{"type":"github","writes":false,"branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"}}' fixture pa8; park_d2
@@ -64,6 +83,8 @@ hp="$(sed -n 's/^prompt: //p' <<<"$OUT")"
   && ok "[pause] ...its stop on a part left for later tells the operator the parts, and names no pause file" || bad "[pause] github handoff: $(grep -F 'a part is left for later, stop' "$hp" 2>/dev/null | tail -n 1)"; }
 [ "$CASE_ON" -eq 0 ] || { [ -n "$hp" ] && grep -qF "The operator can also leave a part for later while you build. Stop then in the same way, before you open the PR" "$hp" \
   && ok "[pause] ...and the same stop covers a part that the operator leaves for later during the build" || bad "[pause] github handoff: no stop on a part left for later during the build"; }
+[ "$CASE_ON" -eq 0 ] || { [ -n "$hp" ] && grep -qF "Then tell the operator each such check" "$hp" && ! grep -qF 'paused: check' "$hp" \
+  && ok "[pause] ...and its stop on a check that no build can pass tells the operator, and names no pause file" || bad "[pause] github handoff: $(grep -F 'no build can make green' "$hp" 2>/dev/null | tail -n 1)"; }
 FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/","keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture pa9; park_d2
 mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
 [ "$CASE_ON" -eq 0 ] || { OUT="$( cd "$d/main" && bash "$RUN" GH-42 --handoff 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"; }
