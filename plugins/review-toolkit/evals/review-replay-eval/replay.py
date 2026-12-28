@@ -593,7 +593,8 @@ def reach_rules(work: Path, root: Path, private: list[Path], served: list[Path],
     deny = [*denied_places(), real(root), str(config), projects, real(config / "plugins"), *map(real, private),
             *(str(old) for d in mine for old in d.iterdir()), SHARED_TMP]
     allow = [real(work), real(SHIM), *map(real, served), *program_files(), *(str(config / n) for n in CLAUDE_WRITES),
-             *(p for c in held for p in (str(c), real(c))), *map(str, mine), *LOGIN]
+             *(p for c in held for p in (str(c), real(c))), *map(str, mine), *LOGIN,
+             real(HERE / "node_modules" / SANDBOX)]  # on Linux it starts a helper of its own from inside
     return {"deny": list(dict.fromkeys(deny)), "allow": list(dict.fromkeys(allow)), "prefixes": [state],
             "write": [real(work), *(str(config / n) for n in CLAUDE_WRITES), *map(str, mine), state]}
 
