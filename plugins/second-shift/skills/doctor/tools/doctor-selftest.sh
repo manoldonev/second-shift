@@ -42,21 +42,20 @@ echo '{}' > "$TMP/empty-user-settings.json"
 # offline; the scenarios that need an answer swap in one that has it.
 printf '#!/usr/bin/env bash\nexit 1\n' > "$TMP/gh-offline"; chmod +x "$TMP/gh-offline"
 export DOCTOR_GH="$TMP/gh-offline"
-# The disk part reads fixtures only. This du gives each folder the size in its .size file, in the two
-# forms that doctor calls. This docker lists the volumes in $VOLUMES. Without the file it gives the
+# The disk part reads fixtures only. This du gives each folder the sum of the .size files in it, in the
+# two forms that doctor calls. This docker lists the volumes in $VOLUMES. Without the file it gives the
 # recorded answer of the real client with no daemon:
 # DOCKER_HOST=unix:///nonexistent.sock docker volume ls -qf dangling=true
 export VOLUMES="$TMP/no-volumes" DOCKER_LOG="$TMP/docker.log"
 cat > "$TMP/bin/du" <<'EOF'
 #!/usr/bin/env bash
-size() { cat "$1/.size" 2>/dev/null || echo 4; }
+row() { printf '%s\t%s\n' "$(find "$1" -name .size -exec cat {} + | awk '{ kb += $1 } END { printf "%d", kb }')" "$1"; }
 if [[ "$1" == -sk ]]; then
   shift; [[ "$1" != -- ]] || shift
-  for p in "$@"; do printf '%s\t%s\n' "$(size "$p")" "$p"; done
+  for p in "$@"; do row "$p"; done
 else
-  sum=0
-  for p in "$4"/*/; do p="${p%/}"; [[ -d "$p" ]] || continue; n="$(size "$p")"; sum=$((sum + n)); printf '%s\t%s\n' "$n" "$p"; done
-  printf '%s\t%s\n' "$sum" "$4"
+  find "$4" -depth -mindepth 1 -maxdepth "$3" -type d | while IFS= read -r p; do row "$p"; done
+  row "$4"
 fi
 EOF
 cat > "$TMP/bin/docker" <<'EOF'
@@ -342,17 +341,28 @@ volumes() { local i; for ((i = 0; i < $1; i++)); do printf '%064x\n' "$i"; done;
 disk disk-none "OK    old cache ~/.cache/second-shift: absent"
 says "no scratch area is a note" "note  scratch folders: no scratch folder"
 says "no docker is a note" "note  docker volumes: docker is not installed or not running"
+quiet "outside a git repo there is no line on other worktrees" "other worktrees"
 scenario disk-no-lock plugin-list-green.json settings-green.json marketplace-list-pinned.json 1 "docker volumes:" config-malformed.txt
 
 GB=1048576
 PAD="$TMP/scratch/claude-$(id -u)/s/one/scratchpad"
-sized "$PAD/a" $((4 * GB)); sized "$PAD/b" $((6 * GB))
-# Neither is directly inside a scratchpad, so the size stays at the limit.
+REAL="$(cd -P "$TMP" && pwd -P)"
+repo() { git init -q "$1"; git -C "$1" -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m init; }
+tree() { git -C "$1" worktree add -q --detach "$2"; sized "$2" "$3"; }
+sized "$PAD/a" $((3 * GB)); sized "$PAD/b" $((5 * GB))
+# Neither is directly inside a scratchpad. Both count, and neither is listed.
 sized "${PAD%/*}/tasks/x" "$GB"; sized "$PAD/a/deep" "$GB"
 sized "$HOME/.cache/second-shift" $((10 * GB))
-git init -q "$TMP/disk-low"; sized "$TMP/disk-low-worktrees/1" $((10 * GB))
+repo "$TMP/disk-low"; tree "$TMP/disk-low" "$TMP/disk-low-worktrees/1" $((10 * GB))
+# The inner worktree is inside the outer one, so its size counts once.
+tree "$TMP/disk-low" "$TMP/outer" $((6 * GB)); tree "$TMP/disk-low" "$TMP/outer/inner" $((4 * GB))
 volumes 100 > "$TMP/volumes-100"; volumes 101 > "$TMP/volumes-101"
 VOLUMES="$TMP/volumes-100" disk disk-low "OK    scratch folders: 10.0 GB"
+says "a folder inside a scratchpad is listed with all that it holds" "4.0 GB  $(cd -P "$PAD" && pwd -P)/a"
+quiet "a folder beside a scratchpad is not listed" "tasks/x"
+quiet "a folder deeper in a scratchpad is not listed" "/a/deep"
+says "the other worktrees at their limit" "OK    other worktrees of this repo: 10.0 GB"
+says "an other worktree is listed" "10.0 GB  $REAL/outer"
 says "the cache at its limit" "OK    old cache ~/.cache/second-shift: 10.0 GB"
 says "the worktrees at their limit" "OK    pipeline worktrees in $(cd -P "$TMP" && pwd -P)/disk-low-worktrees: 10.0 GB"
 says "a named volume is not counted" "OK    docker volumes: 100 nameless volumes"
@@ -363,22 +373,40 @@ check "the volumes are the last line" "$(tail -n 1 <<<"$LAST_OUT" | grep -q 'doc
 mkdir "$TMP/linked"; ln -s "$TMP/scratch/claude-$(id -u)" "$TMP/linked/claude-$(id -u)"
 CLAUDE_CODE_TMPDIR="$TMP/linked" disk disk-linked "note  scratch folders: no scratch folder"
 
-sized "$PAD/c" 1024
+AREA="claude-$(id -u)"
+sized "$TMP/new-layout/$AREA/s/one/two/three/four/five" $((10 * GB + 1))
+repo "$TMP/disk-new-layout"
+CLAUDE_CODE_TMPDIR="$TMP/new-layout" disk disk-new-layout "WARN  scratch folders in $REAL/new-layout/$AREA: 10.0 GB"
+quiet "a full area in an unknown layout gets no OK line" "OK    scratch folders"
+quiet "an unknown layout has no folder to list" "$AREA/s"
+says "a repo with no other worktree" "OK    other worktrees of this repo: none"
+
+# A loose file in the scratchpad puts the area above the limit.
+echo 1 > "$PAD/.size"
 sized "$HOME/.cache/second-shift" $((10 * GB + 1))
-sized "$TMP/wts/7" $((10 * GB)); sized "$TMP/wts/8" 1
-TREE="$(find "$TMP/scratch" "$HOME/.cache" "$TMP/wts" | sort)"
+repo "$TMP/disk-high"
+tree "$TMP/disk-high" "$TMP/wts/7" $((10 * GB)); sized "$TMP/wts/8" 1
+tree "$TMP/disk-high" "$TMP/my trees/big" $((10 * GB)); tree "$TMP/disk-high" "$TMP/disk-high/.claude/worktrees/agent" 1
+tree "$TMP/disk-high" "$TMP/gone" "$GB"; rm -rf "$TMP/gone"
+disk_tree() { find "$TMP/scratch" "$HOME/.cache" "$TMP/wts" "$TMP/my trees" "$TMP/disk-high/.claude/worktrees" | sort; git -C "$TMP/disk-high" worktree list; }
+TREE="$(disk_tree)"
 : > "$DOCKER_LOG"
-RUN_WORKTREE_ROOT="$TMP/wts" VOLUMES="$TMP/volumes-101" disk disk-high "WARN  scratch folders: 10.0 GB"
-SCRATCH_WARN="$(grep 'WARN  scratch folders: ' <<<"$LAST_OUT" || true)"
+RUN_WORKTREE_ROOT="$TMP/wts" VOLUMES="$TMP/volumes-101" disk disk-high "WARN  scratch folders in $REAL/scratch/$AREA: 10.0 GB"
+SCRATCH_WARN="$(grep 'WARN  scratch folders' <<<"$LAST_OUT" || true)"
 check "the scratch warning names no script and no rm" "$(grep -qE '\.sh|(^|[^[:alnum:]])rm([^[:alnum:]]|$)' <<<"$SCRATCH_WARN" && echo 1 || echo 0)"
-says "the largest scratch folder is named" "6.0 GB  $(cd -P "$PAD" && pwd -P)/b"
+says "the largest scratch folder is named" "5.0 GB  $(cd -P "$PAD" && pwd -P)/b"
+says "the other worktrees above their limit" "WARN  other worktrees of this repo: 10.0 GB"
+says "the command that frees an other worktree" "10.0 GB  git worktree remove $(printf '%q' "$REAL/my trees/big")"
+says "a worktree of Claude Code is an other worktree" "git worktree remove $REAL/disk-high/.claude/worktrees/agent"
+OTHERS="$(sed -n '/other worktrees of this repo/,/docker volumes/p' <<<"$LAST_OUT")"
+check "the main checkout, a pipeline worktree and a gone one are not listed" "$(($(grep -c 'git worktree remove' <<<"$OTHERS") - 2))"
 says "the cache above its limit" "WARN  old cache ~/.cache/second-shift: 10.0 GB, and nothing uses it now. Move out first any result file that has no other copy. Fix: rm -rf ~/.cache/second-shift"
 says "the worktrees above their limit" "WARN  pipeline worktrees in $(cd -P "$TMP/wts" && pwd -P): 10.0 GB"
 says "the command that frees a worktree" "git worktree remove $(cd -P "$TMP/wts" && pwd -P)/7"
 says "the volumes above their limit" "WARN  docker volumes: 101 nameless volumes"
 quiet "no command that can remove a named volume" "volume prune"
 check "doctor only lists volumes" "$(grep -vqx 'volume ls -qf dangling=true' "$DOCKER_LOG" && echo 1 || echo 0)"
-if [[ "$TREE" == "$(find "$TMP/scratch" "$HOME/.cache" "$TMP/wts" | sort)" ]]; then check "doctor deletes nothing" 0; else check "doctor deletes nothing" 1; fi
+if [[ "$TREE" == "$(disk_tree)" ]]; then check "doctor deletes nothing" 0; else check "doctor deletes nothing" 1; fi
 # The printed filter, on the same list, keeps the nameless volumes only.
 FILTER="$(sed -n "s/.*| grep -E '\([^']*\)' |.*/\1/p" <<<"$LAST_OUT")"
 check "the printed command leaves out the named volume" "$(($(grep -cE "$FILTER" "$TMP/volumes-101") - 101))"

@@ -102,6 +102,14 @@ it differently.
 - Remove what your own change orphaned: imports, variables, functions, a selftest case. Dead code
   that was already there is named in the report or filed, never deleted.
 
+## Where agents work
+
+<!-- LOCKSTEP-BEGIN agent-copy-rule -->
+```markdown
+- Agents work in the checkout or git worktree that they were given, and they can install dependencies there. They read another branch with `git show <ref>:<path>`. When they need a second tree, for example to run another branch, they make a git worktree outside the temp and scratch folders, never a copy or clone of the repo. Before they report, they remove each worktree that they made, or report its path when it holds work to keep. Copies that a shipped script or test makes are not covered.
+```
+<!-- LOCKSTEP-END agent-copy-rule -->
+
 ## Verification
 
 ```bash

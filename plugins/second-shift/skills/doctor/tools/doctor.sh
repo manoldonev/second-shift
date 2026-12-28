@@ -52,27 +52,20 @@ scratch_area() {
   (cd -P -- "$area" 2>/dev/null && pwd -P)
 }
 
-# Every folder directly inside a session's scratchpad, each ended by a NUL.
-scratch_folders() { # $1 the area
-  (cd -- "$1" 2>/dev/null && find "$PWD" -mindepth 4 -maxdepth 4 -type d -print0) \
-    | while IFS= read -r -d '' folder; do
-        if [[ "${folder%/*}" == */scratchpad ]]; then printf '%s\0' "$folder"; fi
-      done
-}
-
 report_scratch() {
   local tmp_area total rows kb path
   if ! tmp_area="$(scratch_area)"; then note "scratch folders: no scratch folder of Claude Code that can be used was found"; return; fi
-  # GNU xargs runs its command also for an empty list, and du would then read the present folder.
-  # shellcheck disable=SC2016 # expanded by the sh that xargs starts
-  rows="$(scratch_folders "$tmp_area" | xargs -0 sh -c '[ "$#" -eq 0 ] || du -sk -- "$@"' sh 2>/dev/null | grep -E '^[0-9]+[[:space:]]')"
-  total="$(awk '{ kb += $1 } END { printf "%d", kb }' <<<"$rows")"
-  if [[ "$total" -gt "$DISK_WARN_KB" ]]; then
-    warn "scratch folders: $(size_of "$total"). Delete by hand the folders that no session needs. The largest:"
-  else ok "scratch folders: $(size_of "$total")"; fi
+  # A folder directly inside a scratchpad is four levels below the area. This layout is undocumented, so
+  # the total never depends on it.
+  rows="$(du -k -d 4 "$tmp_area" 2>/dev/null)"
+  total="$(tail -n 1 <<<"$rows" | awk '{ print $1 }')"
+  rows="$(sed '$d' <<<"$rows" | grep -E '^[0-9]+[[:space:]].*/scratchpad/[^/]+$' | largest)"
+  if [[ "${total:-0}" -gt "$DISK_WARN_KB" ]]; then
+    warn "scratch folders in $tmp_area: $(size_of "$total"). Delete a folder in it by hand only when you know what it is, such as an old repo copy. A session that is open, or that you resume later, can still need its files.${rows:+ The largest:}"
+  else ok "scratch folders: $(size_of "${total:-0}")"; fi
   while IFS=$'\t' read -r kb path; do
     [[ -z "$path" ]] || echo "[doctor]        $(size_of "$kb")  $path"
-  done < <(largest <<<"$rows")
+  done <<<"$rows"
 }
 
 report_cache() {
@@ -84,12 +77,18 @@ report_cache() {
   else ok "old cache ~/.cache/second-shift: $(size_of "${kb:-0}"), and nothing uses it now"; fi
 }
 
+main_checkout() { git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p'; }
+
+# The real path of the pipeline's worktree folder. Fails when there is none.
+pipeline_folder() { # $1 the main checkout
+  cd -P "${RUN_WORKTREE_ROOT:-$(dirname "$1")/$(basename "$1")-worktrees}" 2>/dev/null && pwd -P
+}
+
 report_worktrees() {
   local main wt_root rows kb path
-  main="$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')"
+  main="$(main_checkout)"
   if [[ -z "$main" && -z "${RUN_WORKTREE_ROOT:-}" ]]; then note "pipeline worktrees: this is no git repo"; return; fi
-  wt_root="${RUN_WORKTREE_ROOT:-$(dirname "$main")/$(basename "$main")-worktrees}"
-  if ! wt_root="$(cd -P "$wt_root" 2>/dev/null && pwd -P)"; then ok "pipeline worktrees: none"; return; fi
+  if ! wt_root="$(pipeline_folder "$main")"; then ok "pipeline worktrees: none"; return; fi
   rows="$(du -k -d 1 "$wt_root" 2>/dev/null)"
   kb="$(tail -n 1 <<<"$rows" | awk '{ print $1 }')"
   rows="$(sed '$d' <<<"$rows" | largest)"
@@ -102,6 +101,41 @@ report_worktrees() {
     ok "pipeline worktrees in $wt_root: $(size_of "${kb:-0}")"
     while IFS=$'\t' read -r kb path; do
       [[ -z "$path" ]] || echo "[doctor]        $(size_of "$kb")  $path"
+    done <<<"$rows"
+  fi
+}
+
+report_other_worktrees() {
+  local main wt_root rows total kb path
+  main="$(main_checkout)"
+  [[ -n "$main" ]] || return
+  wt_root="$(pipeline_folder "$main")"
+  rows="$(git -C "$ROOT" worktree list --porcelain | sed -n 's/^worktree //p' | sed 1d | while IFS= read -r path; do
+    path="$(cd -P -- "$path" 2>/dev/null && pwd -P)" || continue
+    [[ -n "$wt_root" && "$path" == "$wt_root"/* ]] || du -sk -- "$path" 2>/dev/null
+  done)"
+  if [[ -z "$rows" ]]; then ok "other worktrees of this repo: none"; return; fi
+  # The size of a worktree already holds the worktrees inside it.
+  total="$(awk -F '\t' '
+    { size[$2] = $1 }
+    END {
+      for (p in size) {
+        inside = 0
+        for (q in size) if (index(p, q "/") == 1) inside = 1
+        if (!inside) kb += size[p]
+      }
+      printf "%d", kb
+    }' <<<"$rows")"
+  rows="$(largest <<<"$rows")"
+  if [[ "$total" -gt "$DISK_WARN_KB" ]]; then
+    warn "other worktrees of this repo: $(size_of "$total"). Fix for one that holds nothing you need, the largest first:"
+    while IFS=$'\t' read -r kb path; do
+      echo "[doctor]        $(size_of "$kb")  git worktree remove $(printf '%q' "$path")"
+    done <<<"$rows"
+  else
+    ok "other worktrees of this repo: $(size_of "$total")"
+    while IFS=$'\t' read -r kb path; do
+      echo "[doctor]        $(size_of "$kb")  $path"
     done <<<"$rows"
   fi
 }
@@ -121,7 +155,7 @@ report_volumes() {
 finish() {
   echo "[doctor] summary: $FAILS failed check(s)"
   note "disk: the next reads can take minutes"
-  report_scratch; report_cache; report_worktrees; report_volumes
+  report_scratch; report_cache; report_worktrees; report_other_worktrees; report_volumes
   exit "$FAILS"
 }
 
