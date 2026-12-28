@@ -305,6 +305,9 @@ case "$plan" in
     f=$(sed -n "s/.*Then write the file \(.*\) with the Write tool\. Its first line is exactly 'paused: OR-n'.*/\1/p" "$S/prompt-$n.txt" | head -n 1)
     if [ -z "$f" ]; then :; elif [ -n "${FAKE_PAUSE_RAW+set}" ]; then printf '%s' "$FAKE_PAUSE_RAW" > "$f"   # the file's bytes as given: a malformed or empty one
     else printf 'paused: %s\n\nOldest first,\nor newest first?\n' "${FAKE_PAUSE:-OR-1}" > "$f"; fi; echo half >> work.txt ;;
+  build-pause-partial) # a build that stops on a part left for later: the path and the first line both come from the prompt
+    f=$(sed -n "s/.*Then write the file \(.*\) with the Write tool\. Its first line is exactly '\(paused: partial\)'.*/\1/p" "$S/prompt-$n.txt" | head -n 1)
+    [ -z "$f" ] || printf 'paused: partial\n%s' "${FAKE_PARTS:-}" > "$f" ;;
   build-pr-replace-record) # a build that forges its record: it deletes a test, then points the record commit, by a replace
     # ref, at a parentless commit whose tree is the head's with another D-1 — the sha stays, what it returns does not
     git rm -q src/a.spec.ts; push; openpr

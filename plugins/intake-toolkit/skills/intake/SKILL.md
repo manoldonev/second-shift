@@ -50,6 +50,12 @@ Split runs when **any** of these holds, and is skipped otherwise:
 - the ticket carries the `epic` label (the config's name for it, where renamed);
 - Requirements finds more than one deliverable — distinct capabilities, each of which could ship
   on its own;
+- **the ticket is to be built in parts**: the ticket or an answer of the operator gives a part of it
+  to a later build. This holds for every ticket type, a bug included. A lane PR closes its ticket, so
+  each part that is built apart needs its own ticket. When the plan comes up after this stage, the
+  ticket **returns to Split**, as for a long register. These are not such parts: an edit that only a
+  person may make, a post-merge check, a part that a row drops for good, and an open `pause-and-ask`
+  region;
 - the Interview's register passes about **10 material decisions**. The ticket then **returns to
   Split** from the Interview: a register that size is a decomposition the classification missed.
   If Split then creates slices, Explore runs again for the split, and its fan-out supersedes the

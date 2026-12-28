@@ -8,6 +8,10 @@ branch's first commit, hands it to the BUILD session — its `D-n` rows binding,
 design frames from that commit. It runs per ticket — on a split, per slice, the file named for the
 slice.
 
+A receipt covers its whole ticket, because the PR that is built from it closes the ticket. No row
+gives a part of the ticket to a later build. When one does, write no receipt and return the ticket to
+Split (`SKILL.md`, "When Split runs").
+
 `${CLAUDE_PLUGIN_ROOT}` is intake-toolkit here; the lint and the scan ship beside `plan-interview`
 in this same plugin.
 

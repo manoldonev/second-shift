@@ -1,9 +1,9 @@
 # Split — the second stage of `/intake`
 
 Read by `/intake-toolkit:intake` only. Split runs when the ticket carries `epic`, when
-Requirements found more than one deliverable, or when the Interview's register passed about 10
-material decisions and returned the ticket here (`SKILL.md`, "When Split runs"). Otherwise it is
-skipped, and the receipt's `Split:` line says why.
+Requirements found more than one deliverable, when the ticket is to be built in parts, or when the
+Interview's register passed about 10 material decisions and returned the ticket here (`SKILL.md`,
+"When Split runs"). Otherwise it is skipped, and the receipt's `Split:` line says why.
 
 It answers one question — **should this ticket be split, and how?** — and ends with either "not
 split" and its reason, or the slices, created on the operator's yes **without the queue label**.
@@ -68,6 +68,8 @@ the `## Post-merge checks` section over word for word.
 A "bug" that is really a rewrite ("the auth flow is broken — rebuild it") is a feature or refactor;
 say so.
 
+A ticket that is to be built in parts gets the full analysis, whatever its type.
+
 ## Step 3 — Map the impact surface (codebase-explorer, once)
 
 `review-toolkit:codebase-explorer` runs **here, once per intake, and nowhere else**. Its map feeds
@@ -109,7 +111,8 @@ carried by `Predecessor:` / `Successor:` trailers and by keeping blocked success
 queue.
 
 **`no-split`** — at most 3 files across 2 modules; inherently atomic; splitting would make PRs too
-thin to mean anything.
+thin to mean anything. "Not split" means that one build delivers the whole ticket. It never means a
+first part now and the rest later.
 
 **Run-cost bias, both flavors.** A pipeline run per slice is expensive. Prefer fewer, fuller slices:
 as many as the work genuinely needs, and no more. A slice that cannot justify its own full pipeline
@@ -117,6 +120,10 @@ run — because it is too thin to review on its own, or has no consumer until a 
 merges into its neighbor. Splitting for the sake of splitting is a cost, not a virtue; every slice
 must be a logical, coherent unit of work that earns its own run. The bias narrows counts; it never
 overrides coupling, and it is no licence to merge unrelated work to fit the cap.
+
+**Parts that are built at different times are never merged**, however thin one of them is. This rule
+comes before the run-cost bias and before each reason to merge below: the PR of a merged slice would
+close its ticket with the later part unbuilt.
 
 **Thresholds.**
 
@@ -138,6 +145,8 @@ every slice after the first genuinely depends on its predecessor (a chain of ind
 a parallel split serialized for nothing). **Coverage:** reconcile the union of the slices against
 every deliverable **and** every out-of-scope bullet of the body, keyed by `AC-n`; each `PM-n` and
 each deliverable maps to exactly one slice, or carries an explicit "deferred — owning follow-up" note. A deliverable with neither → escalate.
+For a deferred deliverable the note is not enough: it names the follow-up's own ticket. When that
+ticket does not exist yet, put it on the slice list, and Step 7 creates it with the slices.
 
 ## Step 6 — Review the split as a set
 
@@ -166,7 +175,8 @@ migration from the code that needs it.
 
 Show the operator the slice list — titles, one line of scope each, the flavor and, for a sequential
 split, the order — and ask once whether to create them. **No slice is created without that yes.**
-On a no, record what they decided and stop (Stops and restarts in `SKILL.md`).
+On a no, record what they decided and stop (Stops and restarts in `SKILL.md`). Without a yes, write
+no receipt. An unattended intake creates nothing: it reports the slice list and stops.
 
 Every slice body is a focused, self-contained spec, not a copy of the parent, and carries:
 
