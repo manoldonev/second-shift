@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2154,SC2034  # the sourced lib sets $d, $OUT, $RC (fixture, run_case) and reads TERM_SLUG (expect)
 # run-pause-selftest.sh — run.sh scenario slice: a pause-and-ask region is the requester's to decide. The build stops on it,
-# and the run ends there for a human.
+# and the run ends there for a human. A part of the ticket that is left for later stops the build the same way.
 # The fakes, the fixture and run_case/expect live in run-selftest-lib.sh.
 set -uo pipefail
 # shellcheck source=run-selftest-lib.sh
@@ -39,6 +39,18 @@ case " \$* " in *'"pause-and-ask"'*) exit 2 ;; esac; exec "$(command -v awk)" "\
 EOF
 chmod +x "$T/awkdead/awk"; OUT="$( cd "$d/main" && PATH="$T/awkdead:$PATH" bash "$RUN" 42 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"
 expect env-worktree "[pause] regions that cannot be read refuse the build"; [ "$RC" -eq 2 ] && [ ! -f "$FAKE_GH/calls" ] && ok "[pause] ...exit 2, and no session is spawned" || bad "[pause] rc=$RC calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
+
+# The fixture record declares no open region, so only the paragraph every build gets can name the pause file. The part list is
+# longer than the 400 characters a region's question is cut to: a part that is cut off is a part nobody files.
+LONG_PART="$(printf 'x%.0s' $(seq 1 420))"
+fixture pa10; printf 'build-pause-partial\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; FAKE_PARTS=$'\n- Slice 2: the export '"$LONG_PART"$'\n- Slice 3: the import\n' run_case "$d"; expect build-paused "[pause] the build stopped on a part left for later, with no open region in the record"
+[ "$RC" -eq 1 ] && [ "$(cat "$FAKE_GH/calls")" -eq 1 ] && ok "[pause] ...exit 1, no new build and no review" || bad "[pause] rc=$RC calls=$(cat "$FAKE_GH/calls")"
+line="$(grep '^\(.* \)\{0,1\}terminal: build-paused — ' <<<"$OUT" | head -n 1)"
+grep -qF -- '- Slice 2: the export' <<<"$line" && grep -qF -- '- Slice 3: the import' <<<"$line" && ! grep -qF 'names no pause-and-ask region' <<<"$line" \
+  && ok "[pause] ...the detail names each part" || bad "[pause] detail: $line"
+grep -F 'build-paused — ' "$FAKE_GH/issue-comments" 2>/dev/null | grep -qF -- '- Slice 3: the import' && ok "[pause] ...and so does the closing comment on the ticket" || bad "[pause] closing comment: $(tail -n 2 "$FAKE_GH/issue-comments" 2>/dev/null)"
+fixture pa11; printf 'build-pause-partial\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect build-paused "[pause] a stop on a part left for later that names no part still stops"
+grep -qF '(none written)' <<<"$OUT" && ! grep -qF 'names no pause-and-ask region' <<<"$OUT" && [ "$RC" -eq 1 ] && ok "[pause] ...and the detail says that none was written" || bad "[pause] rc=$RC detail: $(grep 'terminal: ' <<<"$OUT" | head -n 1)"
 
 # Under github, writes: false withholds only the Atlassian write tools, so a handoff build still amends the ticket with gh.
 # Under jira, writes: false withholds every ticket write, and the edit becomes a request in the PR body.
