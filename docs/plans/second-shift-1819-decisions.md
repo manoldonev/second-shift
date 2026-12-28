@@ -22,12 +22,14 @@ Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a 
 | D-6 | Where the text goes | The question into `interview.md`, and the edit of the criterion into the step "Amend the ticket" of `receipt.md`, which edits only for a departure today. The shared interview rules change too (D-8). No receipt section and no lint rule is added. run: `grep -c "No departure → no edit" plugins/intake-toolkit/skills/intake/receipt.md` → 1. From: F-19, F-20 | codebase-derived | fact |
 | D-7 | A delegated answer, and an intake with nobody to answer | The present rule 6 of the shared interview rules holds, with no exception. A limit that departs from the ticket is asked once more, or it is `deferred` under a `pause-and-ask` region. cited (convention): plugins/intake-toolkit/skills/interviewing-baseline/SKILL.md:38 | codebase-derived | fact |
 | D-8 | The shared interview rules | They get the matching exceptions, as they have for the question on architecture. Rule 5 says that a question that the ticket already answers is settled, and it lists its exceptions. The text on departures describes the edit of the ticket. run: `grep -c "Three exceptions" plugins/intake-toolkit/skills/interviewing-baseline/SKILL.md` → 1 | codebase-derived | fact |
+| D-9 | The Explore stage, which named architecture as the one question that is asked although the code answers it | `explore.md` names the new question as a second exception. Added in build: without it, Explore tells the session to answer the new question from the code. | user-delegated | intent |
 
 Options weighed:
 
 - D-1: (a) the limit goes into the criterion — how many rounds it saves is not measured; (b) also a full list of cases — more work, and for most past tickets no list could be complete; (c) the review names all cases at once — another form still followed in 7 of 12 PRs; (d) No new mechanism: close the ticket — the operator keeps writing the limit by hand when a run gets stuck. The operator (user-answered) chose (a) because a criterion with its limit ended the series in #1676.
 - D-2: (a) input that the work does not control — in a trial on 31 past tickets it named 7 of 11 slow ones and 5 of 20 quick ones; (b) only when a wrong match does damage — leaves out tickets such as the detection of build tools; (c) every ticket — one more question on each ordinary ticket. The operator (user-answered) chose (a) because it asks few ordinary tickets.
 - D-3: (a) no test — a later edit can drop a sentence without a red test; (b) a test of the words — shows only that they are there. The operator (user-answered) chose (a) because the repo has no tests of prose.
+- D-9: (a) name the second exception in `explore.md` — one more instruction file changes; (b) leave `explore.md` as it is — it contradicts rule 1 of the shared interview rules. The build (user-delegated) chose (a) because two instructions that disagree can drop the question.
 
 ## Open Regions
 

@@ -93,8 +93,9 @@ minutes and returns the failed form.
 
 While it runs, read the ticket (or the parent and its slices), the affected code, the repo's ADRs
 and decision docs (wherever CLAUDE.md routes), and Split's map when Split ran. Every question the
-codebase answers is answered here and recorded `codebase-derived` — never asked. The one exception is a choice of
-architecture that the ticket states: ask it (`interview.md`, "The ticket's architecture"). Answer
+codebase answers is answered here and recorded `codebase-derived` — never asked. Two exceptions are asked: a choice of
+architecture that the ticket states (`interview.md`, "The ticket's architecture"), and what happens to a
+form of input that a criterion does not name ("Input that the work does not control"). Answer
 every other question **by running something** wherever something can be run (a grep count, `ls`,
 `git cat-file`, a tool's `--help`) and keep the command and its decisive output: a `file:line` you
 read is a pointer, not verification (`interviewing-baseline`, "Evidence").
