@@ -4,6 +4,8 @@
 
 - [x] 1.1 Add hook cases: a path with brackets (quoted, escaped), `awk` and `sed` patterns, and each form of a real outside path (plugins/dev-pipeline/tools/lane-permission-hook-selftest.sh)
 - [x] 1.2 Read the command's absolute paths by shell word and quote, and drop a path whose first folder does not exist (plugins/dev-pipeline/tools/lane-permission-hook.sh)
+- [x] 1.3 Add hook cases for an outside path after a closing quote and after an escaped separator (plugins/dev-pipeline/tools/lane-permission-hook-selftest.sh)
+- [x] 1.4 Count such a path as an outside path again (plugins/dev-pipeline/tools/lane-permission-hook.sh)
 
 ## 2. The `rm` allow (AC-4)
 

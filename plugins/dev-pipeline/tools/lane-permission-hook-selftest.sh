@@ -65,11 +65,14 @@ expect_deny "(h1m) a Write to the session's own saved output" "$WITHHELD" Write 
   && ok "(h1n) with no transcript_path in the input the folder is withheld" || bad "(h1n) the folder is not withheld without a transcript_path"
 
 for c in "tool \"app/[id]/(group)/etc/loading.tsx\"" "tool 'app/(group)/etc/x.tsx'" 'tool app/\(group\)/etc/x.tsx' 'tool "app/(group)"/etc/x.tsx' "tool \"$WT/app/(group)/etc/x.tsx\"" "tool $WT/app/\\(group\\)/etc/x.tsx" \
+  'tool app""/etc/x.tsx' 'tool "app/my dir"/etc/x.tsx' 'tool app/my\ dir/etc/x.tsx' "tool $WT/my\\ dir/etc/x.tsx" \
   "awk '/^foo/{print}' docs/a.md" "awk '/ /{print}' docs/a.md" "sed -n '/^foo/,/bar baz/p' docs/a.md" "sed 's/a\\/etc\\/b/c/' docs/a.md" "jq '.a / 2' docs/a.json"; do
   expect_deny "(h1o) no path outside the worktree: $c" "$NOTGRANTED" Bash "$(bash_in "$c")"
 done
 for c in "tool $MAIN/x" "tool '$MAIN/x'" "tool \"$MAIN/(group)/x\"" "tool --out=\"$MAIN/x\"" "tool \"\$(cat $MAIN/x)\"" "tool \"\$(cat \"$MAIN/x\")\"" "tool \"$WT/\$($MAIN/x)\"" \
   "python3 -c \"open('$MAIN/x')\"" "python3 -c 'open(\"$MAIN/x\")'" "python3 -c \"open(\\\"$MAIN/x\\\")\"" "python3 -c \"it's = open('$MAIN/x')\"" \
+  "bash -c \"cat \"$MAIN/x\"\"" "bash -c 'cat '$MAIN/x" "python3 -c \"open(\"$MAIN/x\")\"" "python3 -c \"f(1,\"$MAIN/x\")\"" "tool \"\"$MAIN/x" \
+  "bash -c cat\\ $MAIN/x" "bash -c cat\\ \"\"$MAIN/x" "bash -c cat\\ $WT/a\\ $MAIN/x" "bash -c cat\\ $WT/a\\ '$MAIN/x'" "python3 -c open\\($MAIN/x\\)" "bash -c cat\\<$MAIN/x" \
   $'python3 - <<\'EOF\'\n# don\'t\nopen(\''"$MAIN/x"$'\')\nEOF' "tool \$'don\\'t' '$MAIN/x'" $'tool # don\'t\ntool \''"$MAIN/x'"; do
   expect_deny "(h1p) a real path outside: $c" "$WITHHELD" Bash "$(bash_in "$c")" "$MAIN/"
 done

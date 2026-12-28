@@ -115,8 +115,9 @@ fi
 CMD="$(jq -r '.tool_input.command // ""' <<<"$IN")"
 abs_words() { # abs_words <command>: a line '<q|u><TAB><path>' for each word that starts with a slash; q = it starts inside quotes
   # A quote inside another quote, and each quote after a heredoc, a comment or a $'...', can be an opening or a closing
-  # one: it counts as an opening one, so a real path outside is still seen. The roots are matched whole, because their
-  # own path can hold a space or a bracket.
+  # one: it counts as an opening one, so a real path outside is still seen. So does a closing one, and an
+  # escaped separator, when what stands before the slash ends a word of code: in bash -c "cat "/x the inner shell reads
+  # /x. The roots are matched whole, because their own path can hold a space or a bracket.
   ROOTS="$WT"$'\n'"$WT_ARG"$'\n'"$SCR"$'\n'"$SCR_ARG" LC_ALL=C awk '
     function endw() { if (w != "") print kind "\t" w; w = ""; depth = 0 }
     function lost() { unsure = 1; q = ""; stack = "" }
@@ -131,13 +132,14 @@ abs_words() { # abs_words <command>: a line '<q|u><TAB><path>' for each word tha
           i++; esc = 1; c = nx
           if (c == "\n" && q != SQ) continue
           if (c == SQ || c == DQ) { endw(); st = 1; continue }
+          if (q == "" && c ~ /[ \t|;&<>=(`]/ && substr(s, i + 1) ~ /^["\047]*\//) { endw(); st = 1; continue }
           if (q == "" || c !~ /[ \t\n|;&<>=()`]/) { if (w != "") w = w c; st = 0; continue }
         }
         if (c == SQ || c == DQ) {
           if (q == "" && c == SQ && dollar) lost()
           if (unsure || (q != "" && c != q)) { endw(); st = 1 }
-          else if (q == "") { q = c; st = 1 }
-          else { q = ""; st = 0 }
+          else if (q == "") { q = c; open = i; before = st; st = 1 }
+          else { q = ""; if (open == i - 1) st = before; else if (index(",:+{[", substr(s, i - 1, 1))) st = 1 }
         } else if (c == "`") {
           endw(); st = 1
           if (!esc && !unsure && q != SQ) { if (q == "" && substr(stack, 1, 1) == "`") pop(); else push("`") }
