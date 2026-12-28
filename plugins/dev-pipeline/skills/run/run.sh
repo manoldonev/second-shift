@@ -1558,7 +1558,7 @@ ci_read() { # ci_read <pr>: the PR's checks, read once -> CI, one word, and CI_R
   # gh's fail bucket also holds TIMED_OUT and ACTION_REQUIRED; a cancelled check has its own bucket
   CI_RED="$(jq -r '.[] | select(.bucket == "fail") | [.name, .link // ""] | @tsv' <<<"$out")"
   if [ -n "$CI_RED" ]; then CI=red
-  else CI="$(jq -r 'if length == 0 then "none" elif all(.[]; .state == "SUCCESS" or .state == "NEUTRAL" or .state == "SKIPPED") then "green" else "pending" end' <<<"$out")"; fi
+  else CI="$(jq -r 'if length == 0 then "none" elif all(.[]; .state == "NEUTRAL" or .state == "SKIPPED") then "skipped" elif all(.[]; .state == "SUCCESS" or .state == "NEUTRAL" or .state == "SKIPPED") then "green" else "pending" end' <<<"$out")"; fi
 }
 ci_red_names() { awk -F'\t' '{ printf "%s%s", (NR > 1 ? "; " : ""), $1 }' <<<"$CI_RED"; }
 ci_red_list() { awk -F'\t' '{ print "- " $1 ($2 == "" ? "" : " — " $2) }' <<<"$CI_RED"; }
