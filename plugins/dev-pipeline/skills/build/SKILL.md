@@ -70,8 +70,9 @@ This path does not do the steps that the scheduler does after its build:
    left for later, before you open the PR or push to it. Go on only when the part has its own ticket
    and this ticket no longer asks for it. A steer that drops a part for good is a row, as above.
    Never amend, rebase or force-push over the `baseline:` commit: the review reads the record there.
-4. **Open the PR** after every listed check is green. Open it as a draft and leave it a draft.
-   Write the body in the order that the prompt gives.
+4. **Open the PR** after every listed check is green, except a check that no build can make green, as
+   the prompt defines it: tell the operator about that one after the PR is open. Open the PR as a
+   draft and leave it a draft. Write the body in the order that the prompt gives.
 5. **Hand off to review.** Tell the operator to run `/dev-pipeline:review <pr>` in a fresh
    session. For the scheduler's own checks and verdict, the operator launches `R --review-only <pr>`
    instead, after this session has pushed all its work. If the herdr launcher started this session

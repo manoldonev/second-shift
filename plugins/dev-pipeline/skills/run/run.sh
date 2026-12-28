@@ -498,6 +498,14 @@ pause_regions() { # each region the record's Open Regions table marks pause-and-
       if (c[4] == "pause-and-ask") { gsub(/\001/, "|", c[3]); print c[2] " — " c[3] } }'
 }
 PAUSE_FILE="pause-and-ask.md"
+check_claimed() { grep -q '^paused: check[[:space:]]*$' <<<"$(head -n 1 "$1" 2>/dev/null)"; } # check_claimed <pause file>: the build says that a check cannot pass
+check_claim_holds() { # check_claim_holds <pause file>: a check is red, and the file names each red one
+  local cmd named; [ -n "$RED_CMDS" ] || return 1
+  named="$(sed -n '1d; s/^- *//p' "$1" 2>/dev/null | sed 's/[[:space:]]*$//')"
+  while IFS= read -r cmd; do
+    grep -qxF -- "$cmd" <<<"$named" || return 1
+  done <<<"$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<<"$RED_CMDS")"
+}
 pause_detail() { # pause_detail <the build's pause file> -> the terminal's detail: the region and the build's question, or the parts left for later
   local or region ask
   or="$(sed -n '1s/^paused: \(OR-[0-9][0-9]*\)[[:space:]]*$/\1/p' "$1" 2>/dev/null)"
@@ -505,6 +513,10 @@ pause_detail() { # pause_detail <the build's pause file> -> the terminal's detai
   ask="$(sed '1d' "$1" 2>/dev/null | tr '\n' ' ' | sed 's/^ *//; s/  */ /g; s/ *$//')"
   if grep -q '^paused: partial[[:space:]]*$' <<<"$(head -n 1 "$1" 2>/dev/null)"; then # never cut: each part named here needs a ticket
     echo "the build stopped because this ticket leaves a part of its work to a later build. The parts left for later: ${ask:-(none written)} — move each part to its own ticket, edit this ticket so that it asks only for the rest, then --resume. When a comment asks for the part, never edit the comment: add one sentence at the end of the ticket body that names the comment's author and says that the part is not in this ticket. Or split the ticket with /intake-toolkit:intake $ISSUE. Before that, do not merge an open PR of this ticket: it still closes the ticket. Worktree and claim left in place"
+    return
+  fi
+  if check_claimed "$1"; then # never cut: it names both sides
+    echo "the build says that no build can pass a check and also do what this ticket asks. The check is red at $HEAD_SHA. That it conflicts is the build's claim, so a person judges it. What the build wrote: ${ask:-(none written)} — when the ticket is wrong, edit it, then --resume. When a person's edit is missing, commit it on $BRANCH and push, then launch 'run.sh --review-only $PR'. When a configured check is wrong, correct the config, then --resume. When a check of the record is wrong, an edit of it on $BRANCH has no effect, because each launch reads the checks from the record's first commit: run /dev-pipeline:review $PR in a fresh session, and decide the merge with that check red. Worktree and claim left in place"
     return
   fi
   ask="$(cut -c1-400 <<<"$ask")"
@@ -661,12 +673,13 @@ setup_before_build() { # setup_before_build <attempt>: once per launch, so the f
   run_setup "$log" && return 0
   SETUP_RED="$log"; say "setup: RED before the build ($log) — the build is told; the checks run the setup lanes again at the pushed head"
 }
+RED_CMDS=""   # each check that the last run_checks found red, one per line; a red setup lane is none, and a check's own output can hold a 'RED:' line
 run_checks() { # run_checks <attempt> -> 0 green, 1 red; the log is the next build's findings
-  local log="$STATE/checks-$1.log" cmd rc=0 n=0; : > "$log"
+  local log="$STATE/checks-$1.log" cmd rc=0 n=0; : > "$log"; RED_CMDS=""
   run_setup "$log" || return 1
   while IFS= read -r cmd; do
     [ -n "$cmd" ] || continue; n=$((n+1)); say "check: $cmd"
-    if lane "$cmd" >> "$log" 2>&1; then echo "ok: $cmd" >> "$log"; else echo "RED: $cmd" >> "$log"; rc=1; fi
+    if lane "$cmd" >> "$log" 2>&1; then echo "ok: $cmd" >> "$log"; else echo "RED: $cmd" >> "$log"; rc=1; RED_CMDS="${RED_CMDS:+$RED_CMDS$'\n'}$cmd"; fi
   done <<EOF
 $(checks_list)
 EOF
@@ -907,13 +920,20 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A finding that offers 'accept the gap, or add <unit>', in its Fix line or in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the line 'Accept the gap, or add <unit>: <the finding>' to the PR body's '## Before you merge' section. The next review accepts that reply as a rebuttal. When such a gap is the only open finding, push nothing: $([ -n "$BOUND_SHA" ] && echo "the run then stops no-progress, and the requester chooses" || echo "the next review reads this head again, with your reply"). A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. Then commit and push $BRANCH. When you edit the PR body, keep every other line of it, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'.$person"
     shared_text "$SKILL_DIR/../build/SKILL.md" build-reply
   fi
-  echo; echo "The following decisions were settled with the requester before implementation started. They are binding. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution, set the provenance to user-delegated and set the Kind cell to intent. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated and Kind intent, five cells like the other rows. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, write or replace its bullet. A delegated or build-time choice takes the smallest mechanism that delivers the outcome for the callers that exist. A unit of mechanism is one from this closed list: a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control. A row you add or edit, in any round, whose resolution adds such a unit gives each option its consequence in its bullet. One option is \"No new mechanism\", and it names the existing thing at path:line. The bullet ends with 'the build chose (x) because <reason>' on a user-delegated row, and with 'the operator chose (x) because <reason>' on a row whose steer picked an option. The row's own 'Added in build:' or 'Changed in build:' sentence names the unit. Such a row does not stop the run. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
+  echo; echo "The following decisions were settled with the requester before implementation started. They are binding, with one exception. The ticket's text wins over a user-delegated row that differs from it and does not state its departure. The ticket's body wins over a comment. A row that only picks one reading of an unclear ticket text does not differ from it. When the ticket wins, build what it asks and edit the row in the 'Changed in build:' form given below, so that the record stays true. This does not stop the run. Every other row stays binding, such as a user-answered row and a row that states its departure. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution, set the provenance to user-delegated and set the Kind cell to intent. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated and Kind intent, five cells like the other rows. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, write or replace its bullet. A delegated or build-time choice takes the smallest mechanism that delivers the outcome for the callers that exist. A unit of mechanism is one from this closed list: a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control. A row you add or edit, in any round, whose resolution adds such a unit gives each option its consequence in its bullet. One option is \"No new mechanism\", and it names the existing thing at path:line. The bullet ends with 'the build chose (x) because <reason>' on a user-delegated row, and with 'the operator chose (x) because <reason>' on a row whose steer picked an option. The row's own 'Added in build:' or 'Changed in build:' sentence names the unit. Such a row does not stop the run. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
   echo; echo "Before your first edit, check whether a part of this ticket is left for later. Your PR closes the whole ticket, so it must hold the whole ticket. A part is left for later when the ticket still asks for it, and the ticket or the record gives it to a later build. These are not such parts: an edit that only a person may make, a post-merge check, a part that a record row drops for good, and an open pause-and-ask region. A part that is only large or hard is no reason to stop: build it."
   if [ -n "$SCRATCH" ]; then
     echo "When a part is left for later, stop: edit nothing. Then write the file $SCRATCH/$PAUSE_FILE with the Write tool. Its first line is exactly 'paused: partial'. Under it, write one line for each part left for later: '- ', then what the part is and where the ticket or the record gives it to a later build. Then end your turn. The scheduler stops the run on that file and reports the parts. Nobody answers inside this session."
   else
     echo "When a part is left for later, stop: edit nothing. Tell the operator each part, and where the ticket or the record gives it to a later build. Say that there are two ways on: the operator moves each part to its own ticket and edits this ticket so that it asks only for the rest, or splits the ticket with /intake-toolkit:intake. When a comment asks for the part, say that nobody edits the comment: a sentence at the end of the ticket body names the comment's author and says that the part is not in this ticket. Say also not to merge an open PR of this ticket before that, because it still closes the ticket. Go on only when each part has its own ticket and this ticket no longer asks for it."
     echo "The operator can also leave a part for later while you build. Stop then in the same way, before you open the PR or push to it. Write no record row and no ticket text that gives the part to a later build. Your commits stay on the branch."
+  fi
+  echo; echo "A check of the list below can be one that no build can make green. Name a check as such only in one of three cases. It forbids what the ticket, or a row that the operator decided, asks for. It needs an edit that only a person may make. Or it cannot run at any head of this branch, because the base changed. These are no such cases: a check that is hard, slow or flaky, a fault of your own code, a refused command, a missing service or tool, and a conflict with a user-delegated row, which you may change."
+  echo "For such a check, do what the ticket asks, not what the check asks. Do not change the check. Finish all other work, make the other checks green, commit and push, and open the draft PR. This holds although the rules of this prompt ask for green checks before a push."
+  if [ -n "$SCRATCH" ]; then
+    echo "Then write the file $SCRATCH/$PAUSE_FILE with the Write tool. Its first line is exactly 'paused: check'. Under it, write one line for each such check: '- ', then the command, copied exactly from the list below. The command is the text after the ' — ' of its line, with no backticks around it. Under these lines, write the text that the check conflicts with, where that text stands, and why no build can meet both. Then end your turn. The scheduler runs the checks. When a check is red and the file names each red one, the run stops and a person decides. Else the run goes on as usual. Nobody answers inside this session."
+  else
+    echo "Then tell the operator each such check, the text that it conflicts with, where that text stands, and why no build can meet both. Name the way on. When the ticket is wrong, the operator edits it. When a person's edit is missing, a person commits it on $BRANCH. When a configured check is wrong, the operator corrects the config. When a check of the record is wrong, an edit of it on the branch has no effect, because the checks are read from the record's first commit: the operator decides the merge with that check red."
   fi
   local asks; asks="$(pause_regions)"
   if [ -n "$asks" ]; then
@@ -982,7 +1002,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
     fi
     cat "$2"
   fi
-  [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. Reproduce a red test file on its own. Reproduce every other red check of the list above with its script, bash $SCRATCH/check-<n>.sh. When a red line names a command that is not in that list, such as a setup lane, a render or a smoke command, write the command to a script of your own in the scratch directory and run that script. Then fix the cause. If the check itself is wrong, say so in the PR."; cat "$3"; }
+  [ -n "${3:-}" ] && { echo; echo "## Red check output"; echo "A red check cannot be rebutted. Reproduce a red test file on its own. Reproduce every other red check of the list above with its script, bash $SCRATCH/check-<n>.sh. When a red line names a command that is not in that list, such as a setup lane, a render or a smoke command, write the command to a script of your own in the scratch directory and run that script. Then fix the cause. If the check itself is wrong, say so in the PR. If it is one that no build can make green, by the three cases above, do what is said there."; cat "$3"; }
   if [ -n "$CI_RED" ]; then
     echo; echo "## Failing CI checks"
     echo "These checks fail in CI on the PR's head, although the same command can pass on this machine. Find the cause of each one and fix it:"; ci_red_list
@@ -2284,6 +2304,7 @@ while :; do
         fi
         terminal build-handoff "BUILD handed to the calling session in $WT; then the operator launches 'run.sh --review-only <pr>' for the scheduler's checks and review, or runs /dev-pipeline:review <pr> in a fresh session"
       fi
+      rm -f -- "$SCRATCH/$PAUSE_FILE" || terminal env-scratch-dir "cannot remove an earlier build's $PAUSE_FILE from $SCRATCH, and it must not count for this build"
       spawn build "$BUILD_MODEL" "$A" "$(build_allowlist)" 400 "$STATE/build-$A.prompt"; brc=$?
       read_denials "$STATE/build-$A.json" "$STATE/denials-$A.txt"
       [ "$brc" -eq 124 ] && terminal build-blocked "build session exceeded ${BUILD_TO}s; worktree and claim left in place"
@@ -2291,7 +2312,8 @@ while :; do
       [ "$sub" = success ] || terminal build-blocked "build session ended $sub (rc=$brc); worktree and claim left in place"
       over_ceiling && terminal cost-spent "\$$(usd_up "$COST") exceeds the \$$COST_CEIL ceiling"
       # before the in-flight check: a paused build may leave work in the tree, and the pause is why it stopped
-      [ ! -e "$SCRATCH/$PAUSE_FILE" ] || terminal build-paused "$(pause_detail "$SCRATCH/$PAUSE_FILE")"
+      # a claim about a check waits for the scheduler's own checks at the pushed head
+      [ ! -e "$SCRATCH/$PAUSE_FILE" ] || check_claimed "$SCRATCH/$PAUSE_FILE" || terminal build-paused "$(pause_detail "$SCRATCH/$PAUSE_FILE")"
       worktree_inflight; ifrc=$?
       case "$ifrc" in
         0) : ;;
@@ -2329,7 +2351,17 @@ while :; do
       sync_to_remote
       head_record_lint "$RA" || { red_attempt "record lint" "$STATE/record-lint-$RA.log"; continue; }
       own="$(own_from)" && CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$own" HEAD 2>/dev/null)" || terminal env-worktree "cannot diff this branch's own changes in $WT — a diff that cannot be read must not skip every when-scoped lane"
-      run_checks "$RA" || { red_attempt checks "$STATE/checks-$RA.log"; continue; }
+      run_checks "$RA"; ckrc=$?
+      if check_claimed "$SCRATCH/$PAUSE_FILE"; then
+        if check_claim_holds "$SCRATCH/$PAUSE_FILE"; then
+          detail="$(pause_detail "$SCRATCH/$PAUSE_FILE")"
+          RUN_NOTES="${RUN_NOTES}build-paused: $(public_text "$detail")"$'\n'
+          terminal build-paused "$detail"
+        fi
+        if [ "$ckrc" -eq 0 ]; then say "checks: the build named a check that no build can pass, but every check is green at $HEAD_SHA — the run goes on"
+        else say "checks: the build named a check that no build can pass, but not each red one — a red attempt"; fi
+      fi
+      [ "$ckrc" -eq 0 ] || { red_attempt checks "$STATE/checks-$RA.log"; continue; }
       route_smoke "$RA"; src=$?
       [ "$src" -ne 2 ] || terminal env-smoke-unconfigured "the record declares design frames but design.liveRender.command/smokeCommand is not configured"
       [ "$src" -ne 3 ] || terminal env-not-ready "readyProbe $READY_URL is not ready after 3 tries (last reading: $READY_READING) — start the service and --resume"
