@@ -36,6 +36,7 @@ Open region legend: `reversible-default-and-flag` = the build uses the stated de
 | D-18 | Which folder a session worked in | The names that `repoOf` gives. A folder below one with a git branch is a part of that repo. run: `sed -n 602p sweep.mjs` → "A folder below one with a git branch is a part of that repo, and its name is an ordinary word" | codebase-derived | fact |
 | D-19 | Text that the operator types with a refusal of a tool call | It is no new message. run: `sed -n 560p sweep.mjs` → `if (no?.byOperator) { s.interrupts.push({ at, text }); afterNo = true; }`, and not `say` | codebase-derived | fact |
 | D-20 | Common words when no list is saved | They keep the rule of today: masked only in paths, links and `owner/repo` forms. The eight new words follow it too. run: `sed -n 62p sweep.mjs` → "is masked only in a path, a link or an owner/repo form" | codebase-derived | fact |
+| D-21 | What the saved list says of a stand-in besides that the sweep saw it | Whether the period showed it as an owner, a repo or a working folder. One name can be more than one of them. Added in build: a stored field per stand-in, because D-15 needs the owner and the repo of a form, and the prefix of a stand-in keeps only the first of the two. | user-delegated | intent |
 
 Options weighed:
 
@@ -49,6 +50,7 @@ Options weighed:
 - D-8: (a) save which stand-ins the sweep saw — one more stored field; (b) No new mechanism: mask all names of `key.json` there — a cause can still read "filed both repo-4". The operator (user-answered) chose (a) because the ticket wants causes readable and real names masked.
 - D-9: (a) group it as `after <skill>` — a typed answer to a skill also reads `after`, and known write problems count as new once; (b) No new mechanism: show the number of messages in the example only — the group still names the wrong skill; (c) end the skill at a new request — the script must guess what is an answer; (d) end it at every typed message — a skill that talks in plain text loses its name. The operator (user-answered) chose (a) because it needs no guess.
 - D-15: (a) mask it in these forms too — a few more patterns, and a local folder that looks like owner/repo stays masked; (b) No new mechanism: only links, a repo option and two names that stand alone — the everyday repo name is readable in such commands. The operator (user-answered) chose (a) because real names must stay masked.
+- D-21: (a) save it for each stand-in — one more value per name in a file that only this script reads; (b) No new mechanism: take it from the prefix `org-` or `repo-` that `StandIns.get` gives (`plugins/audit-toolkit/skills/sweep/tools/sweep.mjs:315`) — a name that is an owner and a repo is masked in the digest and readable in the report; the build chose (a) because the report must mask as the sweep did.
 
 ## Open Regions
 
