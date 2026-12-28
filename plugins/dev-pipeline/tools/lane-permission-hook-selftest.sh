@@ -64,6 +64,28 @@ expect_deny "(h1m) a Write to the session's own saved output" "$WITHHELD" Write 
 [[ "$(jq -cn --arg c "jq . $OWN/b1.txt" --arg cwd "$WT" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$c}}' | bash "$HOOK" "$WT" "$SCR")" == *"$WITHHELD"* ]] \
   && ok "(h1n) with no transcript_path in the input the folder is withheld" || bad "(h1n) the folder is not withheld without a transcript_path"
 
+for c in "tool \"app/[id]/(group)/etc/loading.tsx\"" "tool 'app/(group)/etc/x.tsx'" 'tool app/\(group\)/etc/x.tsx' 'tool "app/(group)"/etc/x.tsx' "tool \"$WT/app/(group)/etc/x.tsx\"" "tool $WT/app/\\(group\\)/etc/x.tsx" \
+  'tool app""/etc/x.tsx' 'tool "app/my dir"/etc/x.tsx' 'tool app/my\ dir/etc/x.tsx' "tool $WT/my\\ dir/etc/x.tsx" \
+  "awk '/^foo/{print}' docs/a.md" "awk '/ /{print}' docs/a.md" "sed -n '/^foo/,/bar baz/p' docs/a.md" "sed 's/a\\/etc\\/b/c/' docs/a.md" "jq '.a / 2' docs/a.json"; do
+  expect_deny "(h1o) no path outside the worktree: $c" "$NOTGRANTED" Bash "$(bash_in "$c")"
+done
+for c in "tool $MAIN/x" "tool '$MAIN/x'" "tool \"$MAIN/(group)/x\"" "tool --out=\"$MAIN/x\"" "tool \"\$(cat $MAIN/x)\"" "tool \"\$(cat \"$MAIN/x\")\"" "tool \"$WT/\$($MAIN/x)\"" \
+  "python3 -c \"open('$MAIN/x')\"" "python3 -c 'open(\"$MAIN/x\")'" "python3 -c \"open(\\\"$MAIN/x\\\")\"" "python3 -c \"it's = open('$MAIN/x')\"" \
+  "bash -c \"cat \"$MAIN/x\"\"" "bash -c 'cat '$MAIN/x" "python3 -c \"open(\"$MAIN/x\")\"" "python3 -c \"f(1,\"$MAIN/x\")\"" "tool \"\"$MAIN/x" \
+  "bash -c cat\\ $MAIN/x" "bash -c cat\\ \"\"$MAIN/x" "bash -c cat\\ $WT/a\\ $MAIN/x" "bash -c cat\\ $WT/a\\ '$MAIN/x'" "python3 -c open\\($MAIN/x\\)" "bash -c cat\\<$MAIN/x" \
+  $'python3 - <<\'EOF\'\n# don\'t\nopen(\''"$MAIN/x"$'\')\nEOF' "tool \$'don\\'t' '$MAIN/x'" $'tool # don\'t\ntool \''"$MAIN/x'"; do
+  expect_deny "(h1p) a real path outside: $c" "$WITHHELD" Bash "$(bash_in "$c")" "$MAIN/"
+done
+for c in "tool \"$WT\"/../main/x" "tool \"$WT/(group)/../../main/x\""; do expect_deny "(h1q) a \`..\` after a quote or a bracket: $c" "$WITHHELD" Bash "$(bash_in "$c")" "$P/main/x"; done
+expect_deny "(h1r) a pattern that starts with the name of a real folder" "$WITHHELD" Bash "$(bash_in "awk '/etc/{print}' docs/a.md")"
+expect_deny "(h1s) a lone slash outside quotes" "$WITHHELD" Bash "$(bash_in "find / -name x")"
+ODD="$T/a b (c)/wt"; mkdir -p "$ODD"
+for c in "$ODD/x" "$ODD/../y"; do
+  msg="$(jq -cn --arg c "tool \"$c\"" --arg cwd "$ODD" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$c}}' | bash "$HOOK" "$ODD" "$SCR" | jq -r '.hookSpecificOutput.decision.message // ""')"
+  case "$c" in */../*) want="$WITHHELD" ;; *) want="$NOTGRANTED" ;; esac
+  [[ "$msg" == *"$want"* ]] && ok "(h1t) a worktree whose own path has a space and brackets: ${c#"$T/"}" || bad "(h1t) ${c#"$T/"}: want '$want', got: $msg"
+done
+
 echo "== (h2) run each command on its own =="
 expect_deny "(h2a) \$( ) with a || fallback, /dev/null no path" "$SINGLE" Bash "$(bash_in 'gh issue view 1040 --repo $(echo) 2>/dev/null || gh issue view 1040')"
 expect_deny "(h2b) backticks" "$SINGLE" Bash "$(bash_in 'gh issue view `echo 1`')"
@@ -147,6 +169,28 @@ done
 expect_deny "(h8n) chained with git add, the compound reason" "$SINGLE" Bash "$(bash_in "chmod +x sub/a.sh && git add sub/a.sh")"
 expect_deny "(h8o) a leading =, which zsh expands to a command's path" "$NOTGRANTED" Bash "$(bash_in "chmod +x =git")"
 expect_deny "(h8p) a sibling that shares the worktree's prefix" "$WITHHELD" Bash "$(bash_in "chmod +x ../wt-other/x.sh")" "$P/wt-other/x.sh"
+
+echo "== (h10) a plain rm of files in the worktree =="
+mkdir -p "$WT/.claude/hooks"; ln -s ../sub/a.sh "$WT/.claude/hooks/out-link"; ln -s a.sh "$WT/sub/file-link"
+for c in 'rm sub/a.sh' "rm $WT/sub/a.sh b.md" 'rm "app/[id]/(group)/etc/loading.tsx"' "rm 'app/[...slug]/page.tsx' sub/a.sh" 'rm app/"[id]"/page.tsx' "rm \"$WT/app/(group)/a b.tsx\"" 'rm .claude/NOTES.md' 'rm sub/file-link' 'rm sub/../c.sh' ' rm sub/a.sh'; do
+  expect_allow "(h10a) $c" Bash "$(bash_in "$c")"
+done
+for c in 'rm' 'rm -r sub' 'rm -f sub/a.sh' 'rm "-r" sub/a.sh' 'rm sub/a.sh -f' 'rm -- sub/a.sh' 'rm ../main/x.sh' 'rm sub/a.sh ../main/x.sh' 'rm link/x.sh' 'rm link' 'rm sub' 'rm sub/..' "rm $SCR/x" \
+  'rm .claude/agents/x.md' 'rm ".claude/agents/(x).md"' 'rm .CLAUDE/agents/x.md' 'rm sub/agents-link/x.md' 'rm .claude/hooks/out-link' 'rm .claude/settings.json' 'rm .claude/Settings.local.json' 'rm .claude/alias.md' \
+  'rm .git' 'rm .git/config' 'rm sub/.git/config' 'rm $X' 'rm "$X/a"' 'rm sub/\a.sh' 'rm ~/a' 'rm sub/*.sh' 'rm sub/a?sh' 'rm sub/[a].sh' 'rm sub/{a,b}.sh' 'rm sub/a.sh > sub/out' 'rm sub/a.sh & sleep 1' 'rm "sub/a.sh' 'rm ""' 'rm =git' 'X=1 rm sub/a.sh' ' PATH=sub rm b.md' $'\tPATH=sub rm b.md' ' sub/a=b rm b.md'; do
+  msg="$(hook Bash "$(bash_in "$c")" | jq -r '.hookSpecificOutput.decision | .behavior + " " + (.message // "")')"
+  [[ "$msg" == "deny "*"$NOTGRANTED: skip it and name it"* && "$msg" != *'<name>.sh'* ]] && ok "(h10b) refused, and told to skip: $c" || bad "(h10b) $c got: $msg"
+done
+expect_deny "(h10c) an absolute path outside the worktree" "$WITHHELD" Bash "$(bash_in "rm \"$MAIN/x.sh\"")" "$MAIN/x.sh"
+expect_deny "(h10d) chained with git add, the compound reason" "$SINGLE" Bash "$(bash_in 'rm sub/a.sh && git add sub/a.sh')"
+for f in "$LANE_REC" "$LANE_PLAN"; do
+  [[ "$(hook_lane Bash "$(bash_in "rm $f")")" == "deny "*"$NOTGRANTED"* ]] && ok "(h10e) the run's own ${f##*-42-}" || bad "(h10e) rm of ${f##*/}: $(hook_lane Bash "$(bash_in "rm $f")")"
+done
+DOCS_REC="$WT/docs/plans/wt-42-decisions.md"
+for c in 'docs/plans/wt-42-decisions.md' 'docs/plans/WT-42-decisions.md'; do
+  [ "$(jq -cn --arg c "rm $c" --arg cwd "$WT" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:$c}}' | bash "$HOOK" "$WT" "$SCR" "$DOCS_REC" | jq -r '.hookSpecificOutput.decision.behavior')" = deny ] \
+    && ok "(h10f) the record outside .claude/: $c" || bad "(h10f) rm $c was allowed"
+done
 
 echo "== (h9) --mcp: a family's reads under any server name, and nothing else =="
 hook_in() { # hook_in <families> <tool> <tool_input-json> [<hook-arg>...]: the decision's behavior, or nothing
