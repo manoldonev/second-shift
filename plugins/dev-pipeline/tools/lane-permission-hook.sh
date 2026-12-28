@@ -194,7 +194,8 @@ removable() { # removable <resolved-path>: in the worktree, and no file that ses
   for f in ${LANE[@]+"${LANE[@]}"}; do [ "$low" != "$(tr '[:upper:]' '[:lower:]' <<<"${f#"$WT"/}")" ] || return 1; done
 }
 if [ "$first" = rm ]; then
-  rest="${CMD#rm}"
+  [ "${cw[0]}" = rm ] || not_granted "Bash: $CMD"
+  rest="${CMD#*rm}"
   [[ "$rest" =~ ^[[:blank:]]+[^[:blank:]] ]] || not_granted "Bash: $CMD"
   bare='^([[:alnum:]._/@%+,:=-]+)(.*)$'; dq='^"([][:alnum:]()[ ._/@%+,:=-]*)"(.*)$'; sq="^'([][:alnum:]()[ ._/@%+,:=-]*)'(.*)\$"
   while [[ "$rest" =~ ^[[:blank:]]+([^[:blank:]].*)$ ]]; do

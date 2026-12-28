@@ -169,12 +169,12 @@ expect_deny "(h8p) a sibling that shares the worktree's prefix" "$WITHHELD" Bash
 
 echo "== (h10) a plain rm of files in the worktree =="
 mkdir -p "$WT/.claude/hooks"; ln -s ../sub/a.sh "$WT/.claude/hooks/out-link"; ln -s a.sh "$WT/sub/file-link"
-for c in 'rm sub/a.sh' "rm $WT/sub/a.sh b.md" 'rm "app/[id]/(group)/etc/loading.tsx"' "rm 'app/[...slug]/page.tsx' sub/a.sh" 'rm app/"[id]"/page.tsx' "rm \"$WT/app/(group)/a b.tsx\"" 'rm .claude/NOTES.md' 'rm sub/file-link' 'rm sub/../c.sh'; do
+for c in 'rm sub/a.sh' "rm $WT/sub/a.sh b.md" 'rm "app/[id]/(group)/etc/loading.tsx"' "rm 'app/[...slug]/page.tsx' sub/a.sh" 'rm app/"[id]"/page.tsx' "rm \"$WT/app/(group)/a b.tsx\"" 'rm .claude/NOTES.md' 'rm sub/file-link' 'rm sub/../c.sh' ' rm sub/a.sh'; do
   expect_allow "(h10a) $c" Bash "$(bash_in "$c")"
 done
 for c in 'rm' 'rm -r sub' 'rm -f sub/a.sh' 'rm "-r" sub/a.sh' 'rm sub/a.sh -f' 'rm -- sub/a.sh' 'rm ../main/x.sh' 'rm sub/a.sh ../main/x.sh' 'rm link/x.sh' 'rm link' 'rm sub' 'rm sub/..' "rm $SCR/x" \
   'rm .claude/agents/x.md' 'rm ".claude/agents/(x).md"' 'rm .CLAUDE/agents/x.md' 'rm sub/agents-link/x.md' 'rm .claude/hooks/out-link' 'rm .claude/settings.json' 'rm .claude/Settings.local.json' 'rm .claude/alias.md' \
-  'rm .git' 'rm .git/config' 'rm sub/.git/config' 'rm $X' 'rm "$X/a"' 'rm sub/\a.sh' 'rm ~/a' 'rm sub/*.sh' 'rm sub/a?sh' 'rm sub/[a].sh' 'rm sub/{a,b}.sh' 'rm sub/a.sh > sub/out' 'rm sub/a.sh & sleep 1' 'rm "sub/a.sh' 'rm ""' 'rm =git' 'X=1 rm sub/a.sh'; do
+  'rm .git' 'rm .git/config' 'rm sub/.git/config' 'rm $X' 'rm "$X/a"' 'rm sub/\a.sh' 'rm ~/a' 'rm sub/*.sh' 'rm sub/a?sh' 'rm sub/[a].sh' 'rm sub/{a,b}.sh' 'rm sub/a.sh > sub/out' 'rm sub/a.sh & sleep 1' 'rm "sub/a.sh' 'rm ""' 'rm =git' 'X=1 rm sub/a.sh' ' PATH=sub rm b.md' $'\tPATH=sub rm b.md' ' sub/a=b rm b.md'; do
   msg="$(hook Bash "$(bash_in "$c")" | jq -r '.hookSpecificOutput.decision | .behavior + " " + (.message // "")')"
   [[ "$msg" == "deny "*"$NOTGRANTED: skip it and name it"* && "$msg" != *'<name>.sh'* ]] && ok "(h10b) refused, and told to skip: $c" || bad "(h10b) $c got: $msg"
 done
