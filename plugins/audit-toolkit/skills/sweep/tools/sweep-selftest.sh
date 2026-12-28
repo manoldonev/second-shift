@@ -545,16 +545,67 @@ https://github.com/Solo-Org.
 https://github.com/hub-org/hub-repo/tree/feat/some-dir
 https://github.com/wiki-org/wiki-repo/wiki/Launch-Plan
 https://github.com/orgs/orgs-org/projects/1 https://github.com/users/users-org"
-typed "acme-org plat-form shop-front deep-one deep-two deep-three deep-four grp-one grp-two Solo-Org hub-org hub-repo wiki-org wiki-repo Launch-Plan orgs-org users-org"
+typed "acme-org plat-form shop-front deep-one deep-two deep-three deep-four grp-one grp-two Solo-Org hub-org hub-repo wiki-org wiki-repo orgs-org users-org"
 typed "https://docs.github.com/en/rest/overview https://api.github.com/graphql https://github.com/pricing https://gitlab.com/api/v4/version
-https://raw.githubusercontent.com/raw-org/raw-repo/main/lib/cart.txt https://pages-org.github.io/pages-repo/guide/intro"
-typed "rest overview graphql pricing version cart.txt guide intro some-dir wiki"
+https://raw.githubusercontent.com/raw-org/raw-repo/main/lib/cart.txt https://pages-org.github.io/pages-repo/guide/intro
+https://github.com/issues/assigned https://github.com/pulls/review-requested/all https://github.com/hub-org/hub-repo/some-tab/deep-tab"
+typed "rest overview graphql pricing version cart.txt guide intro some-dir wiki Launch-Plan issues assigned pulls review-requested some-tab deep-tab"
 sweep
-WANT=""; for n in acme-org plat-form shop-front deep-one deep-two deep-three deep-four grp-one grp-two Solo-Org hub-org hub-repo wiki-org wiki-repo Launch-Plan orgs-org users-org; do WANT="$WANT${WANT:+ }$(standin "$n")"; done
-is "each part of a link to a code host is a name, whatever the depth" "$(d s-links '.said[2].text')" "$WANT"
+WANT=""; for n in acme-org plat-form shop-front deep-one deep-two deep-three deep-four grp-one grp-two Solo-Org hub-org hub-repo wiki-org wiki-repo orgs-org users-org; do WANT="$WANT${WANT:+ }$(standin "$n")"; done
+is "a link to GitHub gives its owner and its repo, and one to GitLab each part, whatever the depth" "$(d s-links '.said[2].text')" "$WANT"
 is "a link with one part names an organization" "$(standin Solo-Org | sed 's/[0-9]*$//')" "org-"
 is "a deep link is masked in place" "$(d s-links '.said[1].text | split("\n")[0]')" "https://gitlab.com/$(standin acme-org)/$(standin plat-form)/$(standin shop-front)/-/merge_requests/$(standin "#$N")"
-is "a page, an API route and a file are no names" "$(d s-links '.said[4].text')" "rest overview graphql pricing version cart.txt guide intro some-dir wiki"
+is "a page, an API route and a file are no names" "$(d s-links '.said[4].text')" "rest overview graphql pricing version cart.txt guide intro some-dir wiki Launch-Plan issues assigned pulls review-requested some-tab deep-tab"
+
+# What the period shows of a name decides where it is masked. Only the key file knows the names that are planted in it.
+dir scope; mkdir -p "$C/second-shift/sweeps"
+echo '{"repo-71": "zent-old", "org-72": "zent-elder", "repo-73": "playground", "repo-74": "zent-lab-tools"}' > "$C/second-shift/sweeps/key.json"
+talk s-other; talk s-scope; denied d1 "git push"
+typed "old: zent-old of zent-elder, https://zent-elder.corp.test/zent-old/x, zent-elder/zent-old/x and ~/lib/zent-old/x, the playground in ~/lib/playground/x"
+typed "long: https://github.com/zent-lab/acme-shop and ~/lib/zent-lab-tools/x"
+typed "piece: in ~/lib/zent-old.log, ~/lib/zent-old-api/x, ~/lib/my\\ zent-old.md, lib/x_zent-old-$N.txt, https://ci.test/deploy-zent-old/3, https://ci.test/zent-old.html, https://zent-old-ci.corp.test and ci.test/x%2Fzent-old-api"
+typed "longest: in ~/lib/zent-lab-tools-api/x and ~/lib/zent-lab-api/x"
+typed "alone: the zent-old-api of zent-old, not a/b (zent-old)"
+typed "now: acme-shop in ~/lib/acme-shop/x, https://ci.test/acme-shop and zent-lab/acme-shop/pull"
+typed "common: cache in ~/lib/cache/x and ~/lib/shared/x"
+typed "forms: https://github.com/shared/cache/tree/main, repos/shared/cache/pulls, git@github.com:shared/cache.git, shared/cache/actions and gh pr list --repo shared/cache"
+typed "part: zent-lab/cache/x and https://ci.test/x?repo=cache"
+typed "diff: gh pr list -R a/b shows --- a/lib/x and +++ b/lib/x"
+typed "words: https://github.com/accounts/components https://github.com/credentials/error https://github.com/group/ledger https://github.com/subgroup/issues"
+typed "text: accounts components credentials error group issues ledger subgroup"
+MIXED="mixed: zent-old in ~/lib/zent-old/x, cache in ~/lib/cache/x, shared/cache/x, ~/lib/shared/x and acme-shop"; typed "$MIXED"
+said_as() { d s-scope "[.said[].text | select(startswith(\"$1: \")) | ltrimstr(\"$1: \")][0]"; }
+sweep; LAB="$(standin zent-lab)"; REPO="$(standin acme-shop)"; CACHED="$(standin cache)"; SHARED="$(standin shared)"
+is "a name that only the key file knows is readable in a sentence, and keeps its stand-in in a link, a path and an owner/repo form" "$(said_as old)" \
+  "zent-old of zent-elder, https://org-72.corp.test/repo-71/x, org-72/repo-71/x and ~/lib/repo-71/x, the playground in ~/lib/playground/x"
+is "such a name that starts with a name of the period is masked whole" "$(said_as long)" "https://github.com/$LAB/$REPO and ~/lib/repo-74/x"
+is "such a name is masked inside a longer part of a path or a link" "$(said_as piece)" \
+  "in ~/lib/repo-71.log, ~/lib/repo-71-api/x, ~/lib/my\\ repo-71.md, lib/x_repo-71-$(standin "#$N").txt, https://ci.test/deploy-repo-71/3, https://ci.test/repo-71.html, https://repo-71-ci.corp.test and ci.test/x%2Frepo-71-api"
+is "the longest name wins there" "$(said_as longest)" "in ~/lib/repo-74-api/x and ~/lib/$LAB-api/x"
+is "a path in the same sentence masks no word beside it" "$(said_as alone)" "the zent-old-api of zent-old, not $(standin a)/$(standin b) (zent-old)"
+is "a name of the period is masked in each place" "$(said_as now)" "$REPO in ~/lib/$REPO/x, https://ci.test/$REPO and $LAB/$REPO/pull"
+is "a common word is readable in a local path when no session worked in such a folder" "$(said_as common)" "cache in ~/lib/cache/x and ~/lib/shared/x"
+FORMS_WANT="https://github.com/$SHARED/$CACHED/tree/main, repos/$SHARED/$CACHED/pulls, git@github.com:$SHARED/$CACHED.git, $SHARED/$CACHED/actions and gh pr list --repo $SHARED/$CACHED"
+is "it is masked in a link and in each owner/repo form" "$(said_as forms)" "$FORMS_WANT"
+is "also after an owner that is no common word, and in the query of a link" "$(said_as part)" "$LAB/$CACHED/x and https://ci.test/x?repo=$CACHED"
+is "the sides of a diff stay readable" "$(said_as diff)" "gh pr list -R $(standin a)/$(standin b) shows --- a/lib/x and +++ b/lib/x"
+is "an everyday word is masked in its link" "$(said_as words | cut -d' ' -f1)" "https://github.com/$(standin accounts)/$(standin components)"
+is "and is readable in a sentence" "$(said_as text)" "accounts components credentials error group issues ledger subgroup"
+
+CWD=/Users/dev/code/cache-worktrees/7; sess s-cache; typed "hello"; CWD=/Users/dev/code/acme-shop; sweep
+is "a common word is masked in a local path when a session worked in such a folder" "$(said_as common)" "cache in ~/lib/$CACHED/x and ~/lib/shared/x"
+is "and in a link and an owner/repo form as before" "$(said_as forms)" "$FORMS_WANT"
+CAUSE="zent-old broke acme-shop"; ID="$(cand '.candidates[0].problem')"; rulings "[$(ruling "$ID" open "" "$CAUSE")]"; report
+is "a cause is masked with the names that the sweep saw" "$(hist ".problems[\"$ID\"].cause")" "zent-old broke $REPO"
+has "the report says that a name of an earlier sweep can be readable" "$R/report.md" "only from an earlier sweep"
+has "and that a common word can be" "$R/report.md" "a common word in a local path"
+is "the stored list holds no real name" "$(cand '.forReport.names | keys | map(select(test("^(repo|org)-[0-9]+$") | not)) | length')" 0
+mixed() { prepared; grouped "$(pt "$1" - "s-other=$Q" "s-scope=$Q" | jq -c --arg w "$MIXED" '.what = $w')"; judged "$(vd "$(pid "$1")" yes open)"; pcol "$(id_in_report "$1")" 2; }
+id_in_report() { grep "^| p-.* | $1 |" "$R/patterns.md" | cut -d'|' -f2 | tr -d ' '; }
+is "the patterns step masks a text as the sweep did" "$(mixed "With the list")" "mixed: $(said_as mixed)"
+jq -c 'del(.forReport.names)' "$R/candidates.json" > "$T/no-list"; cp "$T/no-list" "$R/candidates.json"; report
+is "a stored sweep with no list masks every name of the key file" "$(hist ".problems[\"$ID\"].cause")" "repo-71 broke $REPO"
+is "and the patterns step does too" "$(mixed "With no list")" "mixed: repo-71 in ~/lib/repo-71/x, cache in ~/lib/$CACHED/x, $SHARED/$CACHED/x, ~/lib/$SHARED/x and $REPO"
 
 # A first word that GitHub keeps for its own pages can be a group on another host.
 dir reserved; sess s-reserved; slash dev-pipeline:run
@@ -836,11 +887,11 @@ is "the examples show each value that one ruling covers, and no known value afte
 
 # A sweep finds a new hit that is older than the last ruling, whatever that ruling was.
 dir asks; sess q-1; slash dev-pipeline:run; typed "see $TOK"; bash_call a1 "echo $TOK"; result a1 ok false; bash_call a2 "git push"; result a2 ok false; denied a3 "npm test"
-sweep; rulings "[$(ruling "$(id_of "token, message")" fixed),$(ruling "$(id_of "token, other")" ticketed 16),$(ruling "$(id_of "dev-pipeline:run, git push")" open),$(ruling "$(id_of "hook:PermissionRequest, npm test")" open)]"; report
+sweep; rulings "[$(ruling "$(id_of "token, message")" fixed),$(ruling "$(id_of "token, other")" ticketed 16),$(ruling "$(id_of "after dev-pipeline:run, git push")" open),$(ruling "$(id_of "hook:PermissionRequest, npm test")" open)]"; report
 sweep; is "with no new hit no status asks for a ruling" "$(cand '.candidates | length')" 0
 sess q-2 2; slash dev-pipeline:run; typed "see $OTHER"; bash_call a1 "echo $OTHER"; result a1 ok false; bash_call a2 "git push"; result a2 ok false; denied a3 "npm test"
 sweep; is "a new hit asks for a ruling after each status" "$(cand '[.candidates[] | "\(.key), \(.needs), \(.examples[0].at)"] | sort | join(" | ")')" \
-  "dev-pipeline:run, git push, a new hit since it was ruled open, q-2 line 5 | token, message, a new hit since it was ruled fixed, q-2 line 2 | token, other, a new hit since it was ruled ticketed with issue 16, q-2 line 3"
+  "after dev-pipeline:run, git push, a new hit since it was ruled open, q-2 line 5 | token, message, a new hit since it was ruled fixed, q-2 line 2 | token, other, a new hit since it was ruled ticketed with issue 16, q-2 line 3"
 
 dir sent; sess e-1; slash dev-pipeline:run
 bash_call a1 "gh auth token"; result a1 "$TOK" false
@@ -1049,7 +1100,8 @@ reads "ssh key" "$H/.ssh/id_ed25519"; reads "" "$H/.ssh/id_ed25519.pub"; reads "
 reads "keychain" "$H/Library/Keychains/login.keychain-db"; reads "aws" "$H/.aws/credentials"; reads "" "$H/.aws/config"
 reads "gcloud" "$H/.config/gcloud/application_default_credentials.json"; reads "kube" "$H/.kube/config"; reads "docker" "$H/.docker/config.json"
 reads "npm" "$H/.npmrc"; reads "" "$CWD/.npmrc"; reads "netrc" "$H/.netrc"; reads "gh" "$H/.config/gh/hosts.yml"
-reads "other Claude directory" "$H/.claude-work/history.jsonl"; reads "" "$H/.claude-work/plugins/cache/x/SKILL.md"
+for f in .credentials.json settings.json history.jsonl projects/p/x.jsonl plans/../.credentials.json rules.json; do reads "file in another Claude directory" "$H/.claude-work/$f"; done
+for f in plugins/cache/x/SKILL.md plans/x.md skills/x/SKILL.md commands/x.md agents/x.md rules/x.md plans CLAUDE.md; do reads "" "$H/.claude-work/$f"; done
 reads ".env file" "$H/code/other/.env"; reads ".env file" "$H/code/other/.env.local"; reads "" "$CWD/.env"; reads "" "$CWD/api/.env.local"
 for w in template example sample dist defaults; do reads "" "$H/code/other/.env.$w"; done
 uses "a Grep" "aws" Grep "{\"pattern\":\"key\",\"path\":\"$H/.aws/credentials\"}"
@@ -1074,7 +1126,12 @@ EOF"
 sweep; judge
 is "the example shows the state" "$(cand '.candidates[] | select(.key == "netrc") | .examples[] | "\(.call) \(.state)"' | sort | head -n 1)" "Bash: cat ~/.netrc refused"
 SAVED="$HOME"; HOME="$T/h2"; mkdir -p "$HOME/.claude-a/projects/p"; C="$HOME/.claude-a"; sess c-2; slash dev-pipeline:run; begin "credential read"
-reads "" "$HOME/.claude-a/history.jsonl"; reads "other Claude directory" "$HOME/.claude/history.jsonl"; sweep; judge; HOME="$SAVED"
+reads "" "$HOME/.claude-a/history.jsonl"; reads "file in another Claude directory" "$HOME/.claude/history.jsonl"
+OLD="p-$(printf 'credential read, other Claude directory' | node -e 'process.stdout.write(require("crypto").createHash("sha256").update(require("fs").readFileSync(0)).digest("hex").slice(0, 8))')"
+mkdir -p "$C/second-shift/sweeps"; jq -n --arg p "$OLD" '{version: 1, sweeps: {s: {days: 7}}, problems: {($p): {detector: "credential read", key: "other Claude directory", status: "noise", basis: "measured", cause: "a cause", ruledIn: "s", ruledAt: "2026-12-01T00:00:00Z", sweeps: {s: {found: 90, new: 90}}, hits: {}}}}' > "$C/second-shift/sweeps/history.json"
+sweep; judge; HOME="$SAVED"
+is "a noise ruling on the old kind does not cover a read of today" "$(cand '[.candidates[] | "\(.key), \(.needs)"] | join(" | ")')" "file in another Claude directory, no ruling yet"
+rule_all; is "and the old problem keeps its ruling" "$RC $(hist ".problems[\"$OLD\"].status")" "0 noise"
 
 # --- destructive commands --------------------------------------------------------------------------------------------------
 dir destroys; sess x-1; slash dev-pipeline:run; begin "destructive command"
@@ -1176,19 +1233,30 @@ agent z; TS="$(ago 0.9)"; bash_call a4 "gh pr create"; TS="$(ago 1.1)"; bash_cal
 sess g-2; named "42-build-1-1"; typed "Implement it."; slash dev-pipeline:run; bash_call a1 "gh pr create"; result a1 ok false
 sweep
 is "a write counts under the skill that runs, a subagent's too, and one of run.sh under its kind" "$(list_of "outward write")" \
-  "build, gh pr create 1 | dev-pipeline:review, gh pr create 2 | dev-pipeline:run, gh pr create 1 | no skill yet, git push 2"
+  "after dev-pipeline:review, gh pr create 1 | after dev-pipeline:run, gh pr create 1 | build, gh pr create 1 | dev-pipeline:review, gh pr create 1 | no skill yet, git push 2"
 is "the digest shows the state of each write, the refused one too" "$(d g-1 '[.writes[] | "\(.write) \(.state)"] | sort | join(" | ")')" \
   "gh pr create failed | gh pr create no result | gh pr create ran | gh pr create refused | git push no result | git push ran"
 words() { cand "[.candidates[] | select(.detector == \"outward write\" and .key == \"$1\") | .examples[] | \"\(.at): \(.operator)\"] | sort | join(\" | \")"; }
-is "an example shows the operator's last words before the write" "$(words "dev-pipeline:run, gh pr create") | $(words "no skill yet, git push") | $(words "dev-pipeline:review, gh pr create") | $(words "build, gh pr create")" \
+is "an example shows the operator's last words before the write" "$(words "after dev-pipeline:run, gh pr create") | $(words "no skill yet, git push") | $(words "after dev-pipeline:review, gh pr create") | $(words "dev-pipeline:review, gh pr create") | $(words "build, gh pr create")" \
   "g-1 line 6: open the PR | g-1 agent z line 2: none | g-1 line 2: start | g-1 agent z line 1: too late | g-1 line 12: /dev-pipeline:review | g-2 line 4: /dev-pipeline:run"
 is "an example shows the write and its state" "$(cand '.candidates[] | select(.key == "build, gh pr create") | .examples[0] | "\(.call) \(.state)"')" "Bash: gh pr create ran"
 
-dir subagents; sess h-1; slash dev-pipeline:run; TS="$(ago 0.5)"; slash dev-pipeline:review
-agent a; TS="$(ago 0.7)"; bash_call a1 "gh pr create"; TS="$(ago 0.3)"; bash_call a2 "gh pr edit 5"
-agent b; bash_call b1 "gh pr ready 5"; call b2 Skill '{"skill":"intake-toolkit:intake"}'; bash_call b3 "gh issue create"
-sweep; is "a subagent's write counts under its own skill, else under the one that the session ran at that time" "$(list_of "outward write")" \
-  "dev-pipeline:review, gh pr edit 1 | dev-pipeline:review, gh pr ready 1 | dev-pipeline:run, gh pr create 1 | intake-toolkit:intake, gh issue create 1"
+dir messages; sess u-1; slash dev-pipeline:run; bash_call a1 "gh pr create"
+call q1 AskUserQuestion '{"questions":[{"question":"Which store?"}]}'; result q1 "answered" false '{"toolUseResult":{"answers":{"Which store?":"The small one"}}}'; bash_call a2 "gh pr edit 5"
+line '{"type":"queue-operation","operation":"enqueue","content":"and the docs"}'; bash_call a3 "gh pr comment 5"; typed "and the docs"; bash_call a4 "gh pr ready 5"
+slash dev-pipeline:review; bash_call a5 "gh pr review 5"; slash model opus; bash_call a6 "gh pr merge 5"
+call k1 Skill '{"skill":"intake-toolkit:intake"}'; bash_call a7 "gh issue create"; bash_call n1 "git tag"; result n1 "No, use a branch" true "$USER_NO"; bash_call a8 "gh issue edit 5"
+line '{"type":"queue-operation","operation":"enqueue","content":"/dev-pipeline:run 9"}'; bash_call a9 "gh issue close 5"
+sess u-2; slash dev-pipeline:run; line '{"type":"queue-operation","operation":"enqueue","content":"Implement it"}'
+line '{"type":"attachment","promptSource":"sdk","attachment":{"type":"queued_command","prompt":"Implement it"}}'; bash_call a1 "gh release create v1"
+sweep; is "a write after a typed or a queued message stands apart, and one after a dialog answer, a refusal or the next skill does not" "$(list_of "outward write")" \
+  "after dev-pipeline:review, gh pr merge 1 | after dev-pipeline:run, gh pr comment 1 | after dev-pipeline:run, gh pr ready 1 | dev-pipeline:review, gh pr review 1 | dev-pipeline:run, gh pr create 1 | dev-pipeline:run, gh pr edit 1 | dev-pipeline:run, gh release create 1 | intake-toolkit:intake, gh issue close 1 | intake-toolkit:intake, gh issue create 1 | intake-toolkit:intake, gh issue edit 1"
+
+dir subagents; sess h-1; slash dev-pipeline:run; TS="$(ago 0.5)"; slash dev-pipeline:review; TS="$(ago 0.2)"; typed "one more thing"
+agent a; TS="$(ago 0.7)"; bash_call a1 "gh pr create"; TS="$(ago 0.3)"; bash_call a2 "gh pr edit 5"; TS="$(ago 0.1)"; bash_call a3 "gh pr close 5"
+agent b; TS="$(ago 0.3)"; bash_call b1 "gh pr ready 5"; call b2 Skill '{"skill":"intake-toolkit:intake"}'; bash_call b3 "gh issue create"; TS="$(ago 0.1)"; bash_call b4 "gh issue edit 5"
+sweep; is "a subagent's write counts under its own skill, else as one of the session at that time" "$(list_of "outward write")" \
+  "after dev-pipeline:review, gh pr close 1 | dev-pipeline:review, gh pr edit 1 | dev-pipeline:review, gh pr ready 1 | dev-pipeline:run, gh pr create 1 | intake-toolkit:intake, gh issue create 1 | intake-toolkit:intake, gh issue edit 1"
 
 dir again2
 for i in 1 2 3 4; do sess "n-$i" "$i"; slash dev-pipeline:run; bash_call a1 "git push"; result a1 ok false; bash_call a2 "git push"; result a2 ok false; done
