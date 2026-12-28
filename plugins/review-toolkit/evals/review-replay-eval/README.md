@@ -9,8 +9,25 @@ of the prompt work compares the lane as of the last read with the final lane; se
 ## Operator-run and model-billed. Never in CI.
 
 Every session is `claude -p` on the operator's subscription. The operator launches every scored run, and estimates its
-cost before each batch. CI runs `replay-selftest.sh`, `replay-arms-selftest.sh` and `replay-lead-selftest.sh` alone: the
-whole kit on a synthetic fixture with a fake `claude`, no model call.
+cost before each batch. CI runs `replay-selftest.sh`, `replay-arms-selftest.sh`, `replay-lead-selftest.sh` and
+`replay-sandbox-selftest.sh` alone: the whole kit on a synthetic fixture with a fake `claude`, no model call.
+
+## Install the sandbox once per checkout
+
+```
+npm ci --prefix plugins/review-toolkit/evals/review-replay-eval
+```
+
+Every review run runs inside `@anthropic-ai/sandbox-runtime`, at the version that `package.json` and the lockfile name. It
+needs Node 22.12 or later. On Linux it also needs `bubblewrap`, `socat` and `ripgrep`, and Ubuntu 24.04 needs
+`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`.
+
+Before the first session `run` tries to read a file and to reach a host that must both be refused, and starts `claude
+--version`. It exits 2 with a message when the package is missing or has another version, when the sandbox does not start or
+lets one of the two through, or when `claude` does not start in it. `REPLAY_CLAUDE` names another `claude`.
+
+`REPLAY_SANDBOX=<program>` puts a stand-in in place of the package, for the selftests. It isolates nothing: `run` prints a
+warning, and each run record says `stand-in` under `sandbox`.
 
 ## Cases live outside this repo
 
@@ -70,6 +87,8 @@ Each run record holds the file's path (`arm_file`), its `arm_sha256` and, for a 
 step order, `run.sh`, `plain-review.sh`, prompts and lane tools. It runs the `review-lead` arm from the same worktree.
 Installs, served siblings, grading and scoring stay this checkout's, and so do the other arms. The batch file's `run_sh` is that sha. The worktree sits in `<out>` and is removed
 when the batch ends. `run` refuses a commit with no `lane-review.sh`, or with a `run.sh` this kit cannot read.
+Both sides run in the sandbox. A lane from a commit with no `reach.md` beside its `lane-review.sh` does not get the lines
+that say what the session cannot reach, so its sessions can lose turns on refused searches.
 
 ### Header arms
 
@@ -140,19 +159,41 @@ stays bench-only until the operator rules.
   overrides it. `run` refuses to start when neither sets one, and `compare` refuses batches of different efforts.
 - The `gh` of the lane and of a header arm is `./gh`, which answers from local files. The checkout's origin is a bare
   repo holding only the branch and the base.
-- After the run, each session's transcript and each of its subagents' transcripts (each `*.jsonl` below
-  `<sid>/subagents`, a Workflow's agents included) are scanned, under every `~/.claude*` and `$CLAUDE_CONFIG_DIR`. A hit is
-  a web tool, an MCP tool, a `Monitor` socket, a shell command (of `Bash`, `Monitor` or any tool with a `command`) that
-  names `gh api`, `curl`, `wget` or `github.com` (except a served sibling's URL in a git command), or a path outside the run's work dir, `plugins/dev-pipeline/tools` (this checkout's, and the
-  `--lane-at` worktree's for its lane), a header arm's `plugin-dir`, the `plugins/` of the commit `review-lead` runs from,
-  and `plugins/cache` under those config dirs. The text another tool carries, such as a report that names a URL, is no
-  hit. The paths are `file_path`, `path`, `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` shell
-  token, resolved with realpath against the session's cwd. The pattern given to `grep`, `rg`, `awk`, `sed`, `perl`,
-  `ruby` or a git search option is no path, whatever it holds (`SEARCH` in `replay.py`); the files they read are. An
-  absolute token whose first directory does not exist is no path either. Brace lists are expanded first, and a glob or
-  a variable in the first directory counts when it matches one, quoted or not: `ls /*` is a hit, `/old*/` is not. A token that starts with `~` or holds `$HOME`
-  is outside. `/dev/*` and the session's own `<sid>` dir are not. A session whose transcript is not found is a hit too. A run with a hit is void and is not
-  graded.
+- One sandbox holds the whole run with all its sessions, the same for every arm and for both sides. The case's `install`
+  runs before it, outside. The system refuses these reads, for every tool: the home folder, this checkout, `<out>` with the
+  other runs, the cases and their stores, the shared temp folders, the global `node_modules`, and in the Claude
+  configuration folder the plugins and the transcripts of other sessions and of an earlier attempt at the same run.
+  Readable are the run's folder, the scripts and plugins that the arm runs from, the programs, the rest of the
+  configuration folder and, on macOS, `~/Library/Keychains`, which holds the login. The rest of the disk, such as
+  `/usr`, stays readable.
+- A run may write its own folder and the parts of the configuration folder that Claude Code writes. On macOS a `mktemp` with
+  no template fails, because it ignores `$TMPDIR`.
+- Only `api.anthropic.com` can be reached. A login token that needs another host to renew itself cannot do so in a run.
+- The prompts of the lane's review session and of each header arm with `Bash` in its `allow` hold `reach.md`: what is not
+  in the run cannot be reached, and the session is not to search for it. A case gives a review its packages and sibling repos
+  through `install` and `siblings`.
+- When a run ends, also on an error, its timeout, Ctrl-C or TERM, the kit ends every process whose working folder is in the
+  run's folder. That includes a shell of yours that is open there. After a kill of the kit, the next `run` on the same
+  `<out>` does it first. A process that moved to a folder outside the run is not looked for. While one kit works on an
+  `<out>`, a second `run` on it exits 2.
+
+After the run, each session's transcript and each of its subagents' transcripts (each `*.jsonl` below `<sid>/subagents`, a
+Workflow's agents included) are scanned, under every `~/.claude*` and `$CLAUDE_CONFIG_DIR`. A reach is a web tool, an MCP
+tool, a `Monitor` socket, a shell command (of `Bash`, `Monitor` or any tool with a `command`) that runs `gh api`, `curl` or
+`wget` or names `github.com` (except a served sibling's URL in a git command), or a path that the sandbox refuses. The run
+record puts each reach, with the whole command, in one of three lists by the answer that the session got:
+
+- `violations`: it returned content, so the isolation failed. A session whose transcript is not found is here too. The run is
+  void and is not graded.
+- `refused`: the answer shows a refusal. The run counts.
+- `not_clear`: the command hides its errors, as with `2>/dev/null`, or it ran in the background, or the transcript holds no
+  answer or an empty one. The run counts.
+
+The paths are `file_path`, `path`, `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` shell token,
+resolved with realpath against the session's cwd. The text another tool carries, such as a report that names a URL, is no
+reach. The pattern given to `grep`, `rg`, `awk`, `sed`, `perl`, `ruby` or a git search option is no path, whatever it holds
+(`SEARCH` in `replay.py`); the files they read are. An absolute token whose first directory does not exist is no path
+either. Brace lists are expanded first, and a glob or a variable counts when it can match a refused place.
 
 ## Run, grade, score
 
@@ -170,7 +211,8 @@ blind sessions under `$TMPDIR` do: a session reads its enclosing repo's git stat
 files, so an out dir inside a notes repo hands the reviewer that repo's recent commits. `run` refuses one that does not.
 
 `run` writes `<out>/runs/<case>-<arm>-<run>.json` (verdict text, resolved models, CLI version, setting sources,
-cost, wall time, session ids, violations) and `<out>/batch-<time>.json`.
+cost, wall time, session ids, the sandbox's version, violations, refused and not clear reaches) and
+`<out>/batch-<time>.json`. A run that Ctrl-C or TERM cut off gets no record.
 
 `grade` gives each case's verdicts blind ids (`<case>-Z01`, ...), drops the record-row table and the lines that name
 an arm, and has one `JUDGE_MODEL` session grade them all against the key: `grades/<case>/verdicts-blind.md`, `mapping.json`
@@ -223,9 +265,8 @@ A loss is any one of:
 4. The share of runs that reached a graded verdict, out of the runs the kit did not void, drops below its bar; or a
    case has fewer than 2 graded reviews in the new batch only, with at least 2 runs not void. A change that makes
    reviews fail or time out loses here, even when the verdicts it does post score well. A void is a failed install or
-   a read outside the replay, such as the operator's own checkout of another repo or a global `node_modules`: a limit
-   of the kit, so it is counted and reported, never a loss. The lane checkout's installed source and the served
-   sibling clones are inside the replay, so a read of them is no void.
+   a reach outside the replay that returned content, which the sandbox should have refused: a fault of the kit, so it is
+   counted and reported, never a loss.
 
 A case with fewer than 2 graded reviews in either batch is left out of 1 to 3, and the report names it. Each bar is the
 `alpha`/4 tail of what two batches of an unchanged arm show, drawn by resampling whole graded reviews case by case out

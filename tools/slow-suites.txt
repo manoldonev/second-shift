@@ -28,6 +28,7 @@ plugins/intake-toolkit/skills/plan-interview/tools/dup-scan-selftest.sh
 plugins/intake-toolkit/skills/plan-interview/tools/ledger-lint-selftest.sh
 plugins/review-toolkit/evals/review-replay-eval/replay-arms-selftest.sh
 plugins/review-toolkit/evals/review-replay-eval/replay-lead-selftest.sh
+plugins/review-toolkit/evals/review-replay-eval/replay-sandbox-selftest.sh
 plugins/review-toolkit/evals/review-replay-eval/replay-selftest.sh
 plugins/review-toolkit/scripts/post-pending-review-selftest.sh
 plugins/review-toolkit/skills/shakedown/tools/shakedown-guard-selftest.sh

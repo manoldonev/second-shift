@@ -125,8 +125,8 @@ it differently.
 ## Verification
 
 ```bash
-find . -name '*.sh' -type f -print0 | xargs -0 shellcheck -e SC1091,SC2015,SC2181
-find . -name '*.json' -type f -print0 | xargs -0 -n1 jq empty
+find . -name node_modules -prune -o -name '*.sh' -type f -print0 | xargs -0 shellcheck -e SC1091,SC2015,SC2181
+find . -name node_modules -prune -o -name '*.json' -type f -print0 | xargs -0 -n1 jq empty
 SKIP_STRESS=1 bash tools/run-selftests.sh --full
 ```
 

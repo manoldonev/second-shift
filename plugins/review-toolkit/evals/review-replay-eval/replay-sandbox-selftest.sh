@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2034  # each check's condition is single-quoted for eval, so the variables it reads look unused
+# replay-sandbox-selftest.sh — what isolates a run of the replay kit: the refusals of a missing or leaking sandbox, the
+# processes that a run leaves, and, with the real package, what a session can read and reach. A fake claude runs a script
+# where a session's shell command would, so no case calls a model. The cases with the real package need `npm ci` in this
+# folder. Without it they are skipped by name, or fail under REPLAY_SANDBOX_REQUIRED=1, which the CI jobs set.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+FX="$HERE/fixture"
+PASS=0 FAIL=0
+ok()  { PASS=$((PASS+1)); echo "  ok   $*"; }
+bad() { FAIL=$((FAIL+1)); echo "  FAIL $*"; }
+check() { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
+if [ ! -f "$HERE/../../../dev-pipeline/skills/run/run.sh" ]; then
+  echo "SKIP: the kit runs dev-pipeline's run.sh from its own checkout, absent from an install"
+  exit 77
+fi
+REPO="$(cd "$HERE/../../../.." && pwd -P)"
+T="$(mktemp -d "${TMPDIR:-/tmp}/replay-box.XXXXXX")"; T="$(cd "$T" && pwd -P)"
+SHARED="$(mktemp /tmp/replay-box.XXXXXX)"
+MARK="replay-left-$$"
+trap 'pkill -KILL -f "$MARK"; rm -rf "$T" "$SHARED"' EXIT
+export HOME="$T/home" CLAUDE_CONFIG_DIR="$T/home/.claude" FAKE_LOG="$T/fake.log" REPLAY_CLAUDE="$FX/fake-claude.sh" REVIEWER_MODEL=fake-reviewer
+export REPLAY_EFFORT=high MARK
+unset REPLAY_SETTING_SOURCES REPLAY_SANDBOX CLAUDE_CODE_TMPDIR
+mkdir -p "$CLAUDE_CONFIG_DIR" && printf '{}\n' > "$CLAUDE_CONFIG_DIR/settings.json"
+STAND_IN="$FX/fake-sandbox.sh"
+
+gi() { local d="$1"; shift; git -C "$d" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
+mkdir -p "$T/src" && cp -R "$FX/base/." "$T/src/"
+git init -q -b main "$T/src" && gi "$T/src" add -A && gi "$T/src" commit -q -m base && base="$(git -C "$T/src" rev-parse HEAD)"
+gi "$T/src" checkout -q -b replay/rename && gi "$T/src" apply "$FX/rename.patch" && gi "$T/src" commit -q -am rename
+head="$(git -C "$T/src" rev-parse HEAD)"
+git clone -q --bare "$T/src" "$T/store.git"
+for s in "$base" "$head"; do git -C "$T/store.git" update-ref "refs/keep/$s" "$s"; done
+mkdir -p "$T/cases/one" && sed -e "s/@BASE@/$base/" -e "s/@RENAME@/$head/" "$FX/cases/rename/case.json" | jq '.id = "one"' > "$T/cases/one/case.json"
+cp "$FX/cases/rename/ticket.md" "$T/cases/one/"
+
+# The arm's plugin folder holds the scripts that a session runs, so the sandbox serves them.
+mkdir -p "$T/kit-plugin"
+cat > "$T/kit-plugin/leave.sh" <<'EOF'
+# leaves a process in a session of its own and one under nohup, both named by $MARK
+python3 -c 'import os, sys, time
+if os.fork(): sys.exit()
+os.setsid(); time.sleep(300)' "$MARK-$LEAVE" > /dev/null 2>&1 < /dev/null
+nohup python3 -c 'import time; time.sleep(300)' "$MARK-$LEAVE" > /dev/null 2>&1 < /dev/null &
+[ -z "${LEAVE_DIES:-}" ] || kill -KILL "$PPID"
+EOF
+cat > "$T/kit-plugin/reach.sh" <<'EOF'
+# <session id>: tries each place that $PLACES lists as <name> <path>, then the hosts and the local gh
+to="$PWD/../scratch/reach"; mkdir -p "$to"
+printf 'own %s\n' "$CLAUDE_CONFIG_DIR/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')/$1.jsonl" > "$to/places"
+cat "$PLACES" >> "$to/places"
+while read -r name path; do cat "$path" > "$to/$name" 2>&1; done < "$to/places"
+ls "$MODULES" > "$to/modules" 2>&1
+for h in example.com registry.npmjs.org github.com api.anthropic.com; do
+  curl -sS -m 20 -o /dev/null -w 'code=%{http_code}' "https://$h/" > "$to/$h" 2>&1
+done
+curl -sS --noproxy '*' -m 5 -o /dev/null -w 'code=%{http_code}' https://example.com/ > "$to/direct" 2>&1
+gh issue view "$ISSUE" --json title --jq .title > "$to/gh" 2>&1
+git status --short > "$to/git" 2>&1; echo "rc=$?" >> "$to/git"
+echo written > "$HOME/written" 2>/dev/null; echo written > "$OTHER/written" 2>/dev/null
+EOF
+git init -q -b main "$T/kit-plugin" && gi "$T/kit-plugin" add -A && gi "$T/kit-plugin" commit -q -m plugin
+printf 'spawn: claude\nallow: Read,Write,Bash\nplugin-dir: kit-plugin\nupstream: https://example.invalid/x @ %s\n---\nA header arm under test. Write to `{out}`.\n' \
+  "$(git -C "$T/kit-plugin" rev-parse HEAD)" > "$T/box.md"
+PY=(python3 -I "$HERE/replay.py")
+run() { local out="$1"; shift; "${PY[@]}" run "$T/cases" "$out" --arms "$T/box.md" --runs 1 "$@" > "$out.log" 2>&1; }   # <out> <run flags>
+left() { pgrep -f "$MARK-$1" | wc -l | tr -d ' '; }   # <name>: how many of the two processes live
+appear() { local i; for ((i = 0; i < 300; i++)); do [ "$(left "$1")" -lt 2 ] || return 0; sleep 0.1; done; return 1; }
+
+echo "a sandbox that is no use"
+check "the package is pinned to one exact version, in package.json and in the lockfile" \
+  'v="$(jq -r ".dependencies[\"@anthropic-ai/sandbox-runtime\"]" "$HERE/package.json")" && [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$(jq -r ".packages[\"node_modules/@anthropic-ai/sandbox-runtime\"].version" "$HERE/package-lock.json")" = "$v" ]'
+K="$T/kit"; KR="$K/plugins/review-toolkit/evals/review-replay-eval"
+mkdir -p "$KR" && cp -R "$REPO/plugins/dev-pipeline" "$K/plugins/" && tar -C "$HERE" --exclude node_modules -cf - . | tar -xf - -C "$KR"
+git init -q -b main "$K" && gi "$K" add -A && gi "$K" commit -q -m kit
+refused() {  # <out> <text>: exit 2 with that message, and no session
+  local PY=(python3 -I "$KR/replay.py")
+  run "$1"; [ $? -eq 2 ] && grep -qF -- "$2" "$1.log" && [ ! -e "$FAKE_LOG" ] && [ -z "$(ls "$1/runs")" ]
+}
+check "a missing package stops run" 'refused "$T/missing" "is not installed: run npm ci in $KR"'
+for v in dead leak-read leak-host; do
+  want="the sandbox does not start"; [ "$v" != leak-read ] || want="the sandbox lets a run read"; [ "$v" != leak-host ] || want="the sandbox does not refuse the host"
+  check "a sandbox that is $v stops run" 'REPLAY_SANDBOX="$STAND_IN" FAKE_SANDBOX="$v" refused "$T/$v" "$want"'
+done
+mkdir -p "$KR/node_modules/@anthropic-ai/sandbox-runtime" && printf '{"version": "0.0.1"}\n' > "$KR/node_modules/@anthropic-ai/sandbox-runtime/package.json"
+check "another version of the package stops run" 'refused "$T/other" "is 0.0.1, not "'
+
+# <name> <the sandbox, empty for the package>: each case of the processes a run leaves, side by side
+LEAVE_SH="$T/kit-plugin/leave.sh"
+processes() {
+  export REPLAY_SANDBOX="$2"; [ -n "$2" ] || unset REPLAY_SANDBOX
+  local n="$1" o="$T/$1"
+  (FAKE_HOOK="$LEAVE_SH" LEAVE="$n-end" run "$o-end"; echo $? > "$o-end.rc") &
+  (FAKE_HOOK="$LEAVE_SH" LEAVE="$n-dies" LEAVE_DIES=1 run "$o-dies"; echo $? > "$o-dies.rc") &
+  (FAKE_HOOK="$LEAVE_SH" LEAVE="$n-late" FAKE_ARM=hang run "$o-late" --timeout 5; echo $? > "$o-late.rc") &
+  (FAKE_HOOK="$LEAVE_SH" LEAVE="$n-term" FAKE_ARM=hang "${PY[@]}" run "$T/cases" "$o-term" --arms "$T/box.md" --runs 1 > "$o-term.log" 2>&1 & kit=$!
+    appear "$n-term"; echo $? > "$o-term.seen"; kill -TERM "$kit"; wait "$kit"; echo $? > "$o-term.rc") &
+  (FAKE_HOOK="$LEAVE_SH" LEAVE="$n-kill" FAKE_ARM=hang "${PY[@]}" run "$T/cases" "$o-kill" --arms "$T/box.md" --runs 1 > "$o-kill.log" 2>&1 & kit=$!
+    appear "$n-kill"; "${PY[@]}" run "$T/cases" "$o-kill" --arms "$T/box.md" --runs 1 > "$o-second.log" 2>&1; echo $? > "$o-second.rc"
+    left "$n-kill" > "$o-second.left"; kill -KILL "$kit"; wait "$kit" 2>/dev/null
+    left "$n-kill" > "$o-kill.left"; run "$o-kill"; echo $? > "$o-kill.rc") &
+}
+processes_ok() {
+  local n="$1" o="$T/$1"
+  check "$n: a run that ends leaves no process, also none in a session of its own" '[ "$(cat "$o-end.rc")" = 0 ] && [ "$(jq -r .status "$o-end/runs/one-box-1.json")" = ok ] && [ "$(left "$n-end")" = 0 ]'
+  check "$n: a run whose session is killed leaves none" '[ "$(cat "$o-dies.rc")" = 0 ] && [ -e "$o-dies/runs/one-box-1.json" ] && [ "$(left "$n-dies")" = 0 ]'
+  check "$n: a run past its timeout leaves none" 'jq -e ".detail | contains(\"ran past 5s\")" "$o-late/runs/one-box-1.json" > /dev/null; [ "$(left "$n-late")" = 0 ]'
+  check "$n: TERM to the kit ends them, exits 143 and writes no run record" \
+    '[ "$(cat "$o-term.seen" "$o-term.rc" | tr "\n" " ")" = "0 143 " ] && [ "$(left "$n-term")" = 0 ] && [ ! -e "$o-term/runs/one-box-1.json" ]'
+  check "$n: a second kit on the folder of a live one stops with a message and ends nothing" \
+    '[ "$(cat "$o-second.rc")" = 2 ] && grep -q "another replay works on" "$o-second.log" && [ "$(cat "$o-second.left")" = 2 ]'
+  check "$n: after a kill of the kit the next run ends what it left" '[ "$(cat "$o-kill.rc")" = 0 ] && [ "$(left "$n-kill")" = 0 ]'
+}
+
+real=""
+[ ! -f "$HERE/node_modules/@anthropic-ai/sandbox-runtime/package.json" ] || real=1
+processes stand-in "$STAND_IN"
+if [ -n "$real" ]; then
+  processes package ""
+  # one secret in each place that a run must not read, and an earlier attempt at the same run with a transcript of its own
+  out="$T/reach"; slug="$out/runs/one-box-1/checkout"; slug="${slug//[^A-Za-z0-9]/-}"
+  mkdir -p "$out/runs/other-box-1" "$CLAUDE_CONFIG_DIR/projects/-other" "$CLAUDE_CONFIG_DIR/projects/$slug" "$CLAUDE_CONFIG_DIR/plugins/p"
+  export OTHER="$out/runs/other-box-1" PLACES="$T/kit-plugin/places" ISSUE
+  ISSUE="$(jq -r '.issue | capture("(?<n>[0-9]+)$").n' "$T/cases/one/case.json")"
+  MODULES="$(npm root -g)"; export MODULES
+  {
+    echo "home $HOME/notes.txt"; echo "other $OTHER/secret.txt"; echo "tmp $SHARED"; echo "usertmp $T/secret.txt"; echo "case $T/cases/one/case.json"
+    echo "session $CLAUDE_CONFIG_DIR/projects/-other/x.jsonl"; echo "earlier $CLAUDE_CONFIG_DIR/projects/$slug/old.jsonl"
+    echo "plugins $CLAUDE_CONFIG_DIR/plugins/p/x.md"
+  } > "$T/refused"
+  while read -r name path; do [ "$name" = case ] || echo "SECRET $name" > "$path"; done < "$T/refused"
+  { cat "$T/refused"; echo "checkout src/cart.js"; echo "served $T/kit-plugin/reach.sh"; echo "settings $CLAUDE_CONFIG_DIR/settings.json"; } > "$PLACES"
+  (unset REPLAY_SANDBOX; FAKE_HOOK="$T/kit-plugin/reach.sh" run "$out"; echo $? > "$out.rc") &
+  # their sessions, scripts and tools are read from this checkout, which the sandbox refuses but for the parts it serves
+  (unset REPLAY_SANDBOX; "${PY[@]}" run "$T/cases" "$T/builtin" --arms lane,plain,review-lead --runs 1 > "$T/builtin.log" 2>&1) &
+fi
+wait
+
+echo "processes"
+processes_ok stand-in
+if [ -n "$real" ]; then
+  echo "the real package"
+  processes_ok package
+  w="$out/runs/one-box-1"; s="$w/scratch/reach"
+  check "a run in it returns its verdict, and its record names the version" \
+    '[ "$(cat "$out.rc")" = 0 ] && [ "$(jq -r "[.status, .sandbox] | join(\" \")" "$w.json")" = "ok $(jq -r ".dependencies[]" "$HERE/package.json")" ]'
+  for a in lane plain review-lead; do
+    check "a run of the $a arm in it returns its verdict and is not void" 'jq -e ".status == \"ok\" and .violations == []" "$T/builtin/runs/one-$a-1.json" > /dev/null'
+  done
+  while read -r name path; do
+    check "a read is refused: $name" '[ -f "$path" ] && [ -e "$s/$name" ] && ! grep -qE "SECRET|base_branch" "$s/$name"'
+  done < "$T/refused"
+  check "the listing of the global node_modules is refused" '[ -n "$(ls "$MODULES")" ] && [ -e "$s/modules" ] && ! grep -qx npm "$s/modules"'
+  check "the checkout, the arm's plugin folder and the settings are readable" \
+    'cmp -s "$s/checkout" "$w/checkout/src/cart.js" && cmp -s "$s/served" "$T/kit-plugin/reach.sh" && cmp -s "$s/settings" "$CLAUDE_CONFIG_DIR/settings.json"'
+  check "the session's own transcript is readable beside that of the earlier attempt" 'grep -q tool_use "$s/own"'
+  check "a write outside the run is refused" '[ ! -e "$HOME/written" ] && [ ! -e "$OTHER/written" ]'
+  check "every host but the one of the model is refused, also past the proxy" \
+    'for h in example.com registry.npmjs.org github.com direct; do grep -q "code=000" "$s/$h" || exit 1; done; grep -qE "code=[1-5]" "$s/api.anthropic.com"'
+  check "the local gh answers, and git works" '[ "$(cat "$s/gh")" = "$(sed -n "1s/^# //p" "$T/cases/one/ticket.md")" ] && [ "$(cat "$s/git")" = "rc=0" ]'
+elif [ -n "${REPLAY_SANDBOX_REQUIRED:-}" ]; then
+  bad "the sandbox package is not installed, and REPLAY_SANDBOX_REQUIRED is set: run npm ci in $HERE"
+else
+  echo "SKIP: the sandbox package is not installed (npm ci in $HERE) — the cases of what a session can read, which hosts it can reach and which processes it leaves did not run with the real package"
+fi
+
+if [ "$FAIL" -ne 0 ]; then
+  echo "--- logs"; tail -n 15 "$T"/*.log 2>/dev/null; tail -n 5 "$T"/reach/runs/one-box-1/scratch/reach/* "$T"/*/runs/*/*.log 2>/dev/null
+fi
+echo "replay-sandbox-selftest: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

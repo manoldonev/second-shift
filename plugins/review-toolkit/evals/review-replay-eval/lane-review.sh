@@ -45,6 +45,7 @@ CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$FIRST" HEAD)"
 kit_lines() {
   printf '\n%s\n' "## This review is a replay"
   echo "The lines of this section replace every rule above that they contradict."
+  cat "$HERE/reach.md"
   echo "There is no render command, no Figma and no design-fidelity reviewer here. Render no screen, open no design frame and dispatch no reviewer. Review the code."
   echo "A missing render, frame or design review is no finding and never the reason for a needs-work. Never write the line 'reason: render-unavailable', 'reason: frames-unlocatable' or 'reason: seat-unavailable'."
 }

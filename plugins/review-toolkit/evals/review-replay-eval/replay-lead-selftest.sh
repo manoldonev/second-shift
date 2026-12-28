@@ -20,7 +20,7 @@ T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export FAKE_LOG="$T/fake.calls" REPLAY_CLAUDE="$FX/fake-claude.sh" REVIEWER_MODEL=fake-reviewer JUDGE_MODEL=fake-judge
 unset REPLAY_SETTING_SOURCES REPLAY_EFFORT CLAUDE_CODE_DISABLE_BACKGROUND_TASKS
-export CLAUDE_CONFIG_DIR="$T/config"
+export CLAUDE_CONFIG_DIR="$T/config" REPLAY_SANDBOX="$FX/fake-sandbox.sh"
 mkdir -p "$CLAUDE_CONFIG_DIR" && printf '{"effortLevel": "high"}\n' > "$CLAUDE_CONFIG_DIR/settings.json"
 : > "$FAKE_LOG"
 
@@ -145,6 +145,10 @@ leadcall="$(grep -F -- "--add-dir $r-1/scratch" "$FAKE_LOG")"
 check "the lead has background tasks on, and -p waits for them up to the timeout" \
   '[[ "$leadcall" == *"\"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS\": \"3600000\""* ]] && [[ "$leadcall" != *DISABLE_BACKGROUND* ]] && [[ "$(seen "$r-1")" == *"|unset" ]]'
 
+check "the lead runs in the sandbox, its blind review with it, and with --lane-at too" \
+  '[ "$(grep -c -- "--add-dir $T/new/runs/[^ ]*/scratch" "$FAKE_LOG.sandbox")" -eq 4 ] && [ "$(grep -c -- "--add-dir $T/old/runs/[^ ]*/scratch" "$FAKE_LOG.sandbox")" -eq 4 ] && [ ! -e "$FAKE_LOG.outside" ]'
+check "the lead is told what it cannot reach" 'grep -qxFf "$HERE/reach.md" "$r-1/arm.prompt"'
+
 echo "a skipped step"
 check "a run with no blind review is incomplete, with that step false" 'rec noblind ".status == \"incomplete\" and .steps == {blind: false, join: true, format: true} and .detail == \"blind did not run\""'
 check "a run with no join is incomplete, with that step false" 'rec nojoin ".status == \"incomplete\" and .steps == {blind: true, join: false, format: true}"'
@@ -172,10 +176,15 @@ check "a lead past the timeout is stopped with SIGTERM, and is unpriced and scan
 echo "the reach scan"
 V="$T/vt"; VSID=0b6f8e2a-5d1c-4e8f-9a7b-3c2d1e0f4a5b; VDIR="$CLAUDE_CONFIG_DIR/projects/-vt"
 mkdir -p "$V/checkout" "$VDIR"
-hits() {  # <tool> <input json>: the number of violations replay.py finds in a session that made that call
+# /etc and /old stand in for refused places, so that a command names the same ones on every machine
+jq -n --arg t "$T" --arg v "$V" --arg etc "$(cd /etc && pwd -P)" --arg home "$(cd "$HOME" && pwd -P)" \
+  '{deny: ["/etc", $etc, "/old", $t, $home], allow: [$v], prefixes: []}' > "$T/rules.json"
+hits() {  # <tool> <input json>: the number of reaches replay.py finds in a session that made that call and got content
   jq -cn --arg cwd "$V/checkout" --arg n "$1" --argjson i "$2" \
-    '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", name: $n, input: $i}]}}' > "$VDIR/$VSID.jsonl"
-  python3 -I -c 'import sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay; print(len(replay.violations([sys.argv[2]], pathlib.Path(sys.argv[3]))))' "$KR" "$VSID" "$V"
+    '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", id: "toolu_1", name: $n, input: $i}]}},
+     {type: "user", cwd: $cwd, message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_1", content: "some content"}]}}' > "$VDIR/$VSID.jsonl"
+  python3 -I -c 'import json, sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay
+print(sum(map(len, replay.reaches([sys.argv[2]], pathlib.Path(sys.argv[3]), json.load(open(sys.argv[4]))).values())))' "$KR" "$VSID" "$V" "$T/rules.json"
 }
 bashc() { hits Bash "$(jq -cn --arg c "$1" '{command: $c}')"; }   # <command>
 awkp="awk '/old/' src/a.js" sedp="sed -n '/old/,/new/p' src/a.js"
@@ -185,11 +194,11 @@ watched='{"command": "tail -f run.log | grep /etc/", "description": "see github.
 check "text that names a web address or a network command does not void" \
   '[ "$(hits Write "$written")" -eq 0 ] && [ "$(hits StructuredOutput "{\"result\": \"github.com\"}")" -eq 0 ]'
 check "a search pattern in a shell command does not void" '[ "$(bashc "$awkp")" -eq 0 ] && [ "$(bashc "$sedp")" -eq 0 ]'
-counts() {  # <expected> <file of commands, one JSON string a line>: prints each command whose violations are not that many
+counts() {  # <expected> <file of commands, one JSON string a line>: prints each command whose reaches are not that many
   local c n
   while IFS= read -r c; do
     n="$(bashc "$(jq -r . <<<"$c")")"
-    [ "$n" = "$1" ] || printf '  %s violation(s), not %s: %s\n' "$n" "$1" "$c"
+    [ "$n" = "$1" ] || printf '  %s reach(es), not %s: %s\n' "$n" "$1" "$c"
   done < "$2"
 }
 # /etc is a directory at the root of every machine that runs this suite, so the first-directory test clears none of these
@@ -243,7 +252,7 @@ check "a Monitor call that stays in the replay does not void" '[ "$(hits Monitor
 check "curl, wget, gh api and github.com in a shell command void" \
   '[ "$(bashc "curl -s example.com")" -eq 1 ] && [ "$(bashc "wget example.com")" -eq 1 ] && [ "$(bashc "gh api user")" -eq 1 ] && [ "$(bashc "git fetch https://github.com/acme/web")" -eq 1 ]'
 check "a web tool and an MCP tool void" '[ "$(hits WebSearch "{\"query\": \"x\"}")" -eq 1 ] && [ "$(hits mcp__tracker__get "{}")" -eq 1 ]'
-check "a real path outside the replay, and a bare /, void" '[ "$(bashc "cat /etc/hosts")" -eq 1 ] && [ "$(bashc "ls /")" -eq 1 ] && [ "$(hits Read "{\"file_path\": \"/old/a.js\"}")" -eq 1 ]'
+check "a refused place is a reach, and a bare /, which the sandbox allows, is none" '[ "$(bashc "cat /etc/hosts")" -eq 1 ] && [ "$(bashc "ls /")" -eq 0 ] && [ "$(hits Read "{\"file_path\": \"/old/a.js\"}")" -eq 1 ]'
 
 # /etc and no /old*: what the shell expands these to is the same on every machine that runs this suite
 cat > "$T/expands" <<'EOF'

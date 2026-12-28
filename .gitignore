@@ -29,3 +29,6 @@
 
 # Python bytecode caches from eval runners.
 __pycache__/
+
+# The replay kit's sandbox package, installed per checkout.
+node_modules/

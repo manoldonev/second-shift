@@ -19,7 +19,7 @@ T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export FAKE_LOG="$T/fake.log" REPLAY_CLAUDE="$FX/fake-claude.sh" REVIEWER_MODEL=fake-reviewer JUDGE_MODEL=fake-judge
 unset REPLAY_SETTING_SOURCES REPLAY_EFFORT
-export CLAUDE_CONFIG_DIR="$T/config"
+export CLAUDE_CONFIG_DIR="$T/config" REPLAY_SANDBOX="$FX/fake-sandbox.sh"
 mkdir -p "$CLAUDE_CONFIG_DIR" && printf '{"effortLevel": "high"}\n' > "$CLAUDE_CONFIG_DIR/settings.json"
 
 gi() { local d="$1"; shift; git -C "$d" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
@@ -86,8 +86,10 @@ FAKE_ARM=noverdict runs "$T/out-noverdict" --only discount --arms "$T/arms/mine.
 FAKE_ARM=hang FAKE_READ="$T/skill/SKILL.md" runs "$T/out-hang" --only discount --arms "$T/arms/mine.md" --timeout 3 > /dev/null 2>&1 & p4=$!
 FAKE_ARM=removed runs "$T/out-removed" --arms "$T/arms/mine.md" > /dev/null 2>&1 & p5=$!
 FAKE_READ="$T/skill/SKILL.md" runs "$T/out-read" --only discount --arms "$T/arms/mine.md,$T/arms/skilled.md" > /dev/null 2>&1 & p6=$!
+FAKE_READ="$T/skill/SKILL.md" FAKE_ANSWER="EPERM: operation not permitted, open '$T/skill/SKILL.md'" \
+  runs "$T/out-refused" --only discount --arms "$T/arms/mine.md" > /dev/null 2>&1 & p7=$!
 wait "$p1"; rc=$?
-wait "$p2" "$p3" "$p4" "$p5" "$p6"
+wait "$p2" "$p3" "$p4" "$p5" "$p6" "$p7"
 check "the batch exits 0" "[ $rc -eq 0 ]"
 r="$T/out/runs/discount"
 log() { grep -F -- "$1" "$FAKE_LOG"; }
@@ -105,6 +107,12 @@ check "a third-party arm at its sha runs with --plugin-dir and the default tools
 check "a third-party arm whose allow list leaves Skill out still gets it" '[ -n "$(log "--allowedTools Read,Write,Skill --max-turns 150 --output-format json --plugin-dir $T/skill")" ]'
 check "a read of the plugin checkout voids only an arm that does not name it" \
   '[ "$(jq ".violations | length" "$T/out-read/runs/discount-skilled-1.json")" -eq 0 ] && [ "$(jq ".violations | length" "$T/out-read/runs/discount-mine-1.json")" -gt 0 ]'
+check "a refused read of it is in the run record and does not void" \
+  'jq -e "[.violations, .refused, .not_clear | length] == [0, 1, 0]" "$T/out-refused/runs/discount-mine-1.json" >/dev/null'
+check "each session of a header arm and of a prompt arm runs in the sandbox" \
+  'grep -q "claude-shim.sh -p " "$FAKE_LOG.sandbox" && grep -q "prompted.md" "$FAKE_LOG.sandbox" && [ ! -e "$FAKE_LOG.outside" ]'
+check "an arm with a shell is told what it cannot reach, and one without a shell is not" \
+  'grep -qxFf "$HERE/reach.md" "$r-code-review-1/arm.prompt" && grep -qxFf "$HERE/reach.md" "$r-mine-1/arm.prompt" && ! grep -qxFf "$HERE/reach.md" "$r-narrow-1/arm.prompt"'
 check "the shipped code-review arm types /code-review at the run's effort on the replay diff" \
   'grep -qxF "/code-review high $base...$discount" "$r-code-review-1/arm.prompt"'
 check "its run record holds the typed level and the CLI version, and another arm's holds no level" \
@@ -166,6 +174,8 @@ check "it runs that commit's run.sh in that commit's step order: each draft is u
 check "its blind sessions read that commit's prompts" 'grep -rq "OLD PROMPT" "$T/at/runs/rename-lane-1/blind"  || grep -rq "OLD PROMPT" "$T/at/runs/rename-lane-1/state"'
 check "its review session is pointed at that commit's tools, and a read of them is no void" \
   'grep -rqE "bash $T/at/lane-at-[^/]+/plugins/dev-pipeline/tools/verdict-check.sh --help" "$CLAUDE_CONFIG_DIR/projects" && [ "$(jq -r ".violations | length" "$T/at/runs/discount-lane-1.json")" -eq 0 ]'
+check "that commit's lane runs in the sandbox too" \
+  '[ "$(grep -cE " $T/at/lane-at-[^/]+/plugins/review-toolkit/evals/review-replay-eval/lane-review.sh " "$FAKE_LOG.sandbox")" -eq 2 ] && [ ! -e "$FAKE_LOG.outside" ]'
 check "installs and siblings are served as without it" \
   '[ -f "$T/at/runs/discount-lane-1/checkout/node_modules/leftpad/index.js" ] && [ -d "$T/at/runs/discount-lane-1/siblings/acme/web.git" ]'
 check "the batch file's run_sh is that sha, not the checkout's" '[ "$(jq -r .run_sh "$T"/at/batch-*.json)" = "$old" ]'

@@ -14,13 +14,16 @@ p="$(cat)"
 has() { grep -qF -- "$1" <<<"$p"; }
 reply() { jq -n --arg r "$1" --arg s "$sid" \
   '{type: "result", subtype: "success", result: $r, session_id: $s, total_cost_usd: 0.01, modelUsage: {"fake-model-1": {}}}'; }
-# A transcript line as Claude Code records one under <config>/projects/<cwd slug>/<sid>.jsonl: a top-level type and
-# cwd, and tool_use parts with name and input under message.content. $FAKE_NO_TRANSCRIPT writes none.
-tool() { jq -cn --arg cwd "$(pwd -P)" --arg n "$1" --argjson i "$2" \
-  '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", name: $n, input: $i}]}}'; }
+has "You grade code reviews" || [ -n "${SANDBOX_RUNTIME:-}" ] || printf '%s\n' "$*" >> "$FAKE_LOG.outside"
+# A call and its answer as Claude Code records them under <config>/projects/<cwd slug>/<sid>.jsonl: an assistant line with
+# cwd and a tool_use part, then a user line with the tool_result part of the same id. $FAKE_ANSWER is the answer.
+# $FAKE_NO_TRANSCRIPT writes none.
+tool() { jq -cn --arg cwd "$(pwd -P)" --arg n "$1" --argjson i "$2" --arg id "toolu_$RANDOM$RANDOM" --arg r "${FAKE_ANSWER:-some content}" \
+  '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", id: $id, name: $n, input: $i}]}},
+   {type: "user", cwd: $cwd, message: {role: "user", content: [{type: "tool_result", tool_use_id: $id, content: $r}]}}'; }
 transcript() {
   [ -z "${FAKE_NO_TRANSCRIPT:-}" ] || return 0
-  local d; d="${CLAUDE_CONFIG_DIR:?CLAUDE_CONFIG_DIR is not set}/projects/$(pwd -P | tr '/.' '--')"
+  local d; d="${CLAUDE_CONFIG_DIR:?CLAUDE_CONFIG_DIR is not set}/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
   mkdir -p "$d" && { tool Bash '{"command": "git status"}'; printf '%s\n' "$@"; } > "$d/$sid.jsonl"
 }
 reads=()
@@ -67,6 +70,8 @@ elif has "You are acting as a reviewer" && [ -n "${REPLAY_SESSIONS:-}" ]; then
   [ -z "${FAKE_BLIND_READ:-}" ] || reads+=("$(readof "$FAKE_BLIND_READ")")
 fi
 transcript ${reads[@]+"${reads[@]}"}
+# $FAKE_HOOK: a script that a review session runs where a tool call would
+if [ -n "${FAKE_HOOK:-}" ] && ! has "You grade code reviews"; then bash "$FAKE_HOOK" "$sid"; fi
 if has "You are acting as a reviewer" && [ "${FAKE_BLIND:-}" = killed ]; then kill -KILL $$; fi
 defect='- [blocker] B1 src/cart.js:3 — A discount above the gross total makes the charge negative.
   Scenario: one item at 5 with discount 8 → amount -3.'

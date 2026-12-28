@@ -31,10 +31,10 @@ jobs:
           # SC2015: `A && B || C` guard style is the tree's deliberate idiom (57 sites)
           # SC2181: selftests check `$?` after run_cli-style wrappers deliberately (the
           #         command under test is a variable invocation, not inlineable)
-          find . -name '*.sh' -type f -print0 | xargs -0 shellcheck -e SC1091,SC2015,SC2181
+          find . -name node_modules -prune -o -name '*.sh' -type f -print0 | xargs -0 shellcheck -e SC1091,SC2015,SC2181
 
       - name: validate JSON (manifests, schema, fixtures)
-        run: find . -name '*.json' -type f -print0 | xargs -0 -n1 jq empty
+        run: find . -name node_modules -prune -o -name '*.json' -type f -print0 | xargs -0 -n1 jq empty
 
       # Static analysis of the workflow files themselves: invalid `if:` expressions, unknown
       # contexts, bad `uses:` refs, plus shellcheck over `run:` blocks. Pinned image, no
@@ -148,11 +148,23 @@ jobs:
       - name: install shellcheck and jq
         run: sudo apt-get update -q && sudo apt-get install -y shellcheck jq
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # Ubuntu 24.04 refuses the user namespaces that bubblewrap needs.
+      - name: install the replay kit's sandbox
+        run: |
+          sudo apt-get install -y bubblewrap socat ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          npm ci --ignore-scripts --prefix plugins/review-toolkit/evals/review-replay-eval
+
       # tools/run-selftests.sh, not an inline loop or a bare `-P` flag: run concurrently, the
       # suites' raw stdout braids together; the runner captures each suite and replays it inside
       # ::group:: framing.
       - name: run this shard's selftests
         env:
+          REPLAY_SANDBOX_REQUIRED: '1'
           SHARD: ${{ matrix.shard }}
         run: bash tools/run-selftests.sh --full --shard "$SHARD/2"
 

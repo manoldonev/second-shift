@@ -15,7 +15,7 @@ T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export FAKE_LOG="$T/fake.log" REPLAY_CLAUDE="$FX/fake-claude.sh" REVIEWER_MODEL=fake-reviewer JUDGE_MODEL=fake-judge
 unset REPLAY_SETTING_SOURCES REPLAY_EFFORT
-export CLAUDE_CONFIG_DIR="$T/config"
+export CLAUDE_CONFIG_DIR="$T/config" REPLAY_SANDBOX="$FX/fake-sandbox.sh"
 mkdir -p "$CLAUDE_CONFIG_DIR" && printf '{"effortLevel": "high", "model": "user-model"}\n' > "$CLAUDE_CONFIG_DIR/settings.json"
 
 # the store, shallow as a fetched one is: the base, one branch per case, and a refs/keep/<sha> for each commit a case names
@@ -219,23 +219,37 @@ check "a tagged compare appends one row with the gain, the seat and the whole-ba
 check "a row names no case and no path" '! grep -qE "c[0-5]\b|ctl|$T|/cmp/" <<<"$row$lost$(cat "$log")"'
 
 echo "void scan"
-# Transcript lines in the shape fake-claude.sh writes, the shape of a recorded Claude Code transcript.
-V="$T/vt"; VSID=0b6f8e2a-5d1c-4e8f-9a7b-3c2d1e0f4a5b; VDIR="$CLAUDE_CONFIG_DIR/projects/-vt"; OWN="$VDIR/$VSID"
+# Transcript lines in the shape fake-claude.sh writes, the shape of a recorded Claude Code transcript, under the rules
+# that the kit gives a run.
+V="$T/vt"; VSID=0b6f8e2a-5d1c-4e8f-9a7b-3c2d1e0f4a5b
+VDIR="$V/work/checkout"; VDIR="$CLAUDE_CONFIG_DIR/projects/${VDIR//[^A-Za-z0-9]/-}"; OWN="$VDIR/$VSID"
 KIT_REPO="$(cd "$HERE/../../../.." && pwd -P)"
 mkdir -p "$V/work/checkout/node_modules/leftpad" "$V/work/web" "$V/elsewhere" "$CLAUDE_CONFIG_DIR/plugins/cache/p"
 ln -s "$V/elsewhere" "$V/work/checkout/linked"
-tu() { jq -cn --arg cwd "$V/work/checkout" --arg n "$1" --argjson i "$2" \
-  '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", name: $n, input: $i}]}}'; }
+python3 -I -c 'import json, sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay; P = pathlib.Path
+print(json.dumps(replay.reach_rules(P(sys.argv[2]) / "work", P(sys.argv[2]), [], [P(sys.argv[3]) / "plugins/dev-pipeline"], [P(sys.argv[2]) / "work/checkout"])))' \
+  "$HERE" "$V" "$KIT_REPO" > "$V/rules.json"
+tu() {  # <tool> <input>: the call and its answer, $ANSWER, an error when $ERR is true
+  jq -cn --arg cwd "$V/work/checkout" --arg n "$1" --argjson i "$2" --arg r "${ANSWER-some content}" --argjson e "${ERR:-false}" \
+  '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", id: "toolu_1", name: $n, input: $i}]}},
+   {type: "user", cwd: $cwd, message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_1", content: $r, is_error: $e}]}}'
+}
 bashc() { tu Bash "$(jq -cn --arg c "$1" '{command: $c}')"; }
 readf() { tu Read "$(jq -cn --arg f "$1" '{file_path: $f}')"; }
 grepd() { tu Grep "$(jq -cn --arg p "$1" '{pattern: "x", path: $p}')"; }
 globp() { tu Glob "$(jq -cn --arg p "$1" '{pattern: $p}')"; }
-hits() {  # <top-level line> [<subagent line>]: the number of violations replay.py finds in that session
+scan() {  # <session id>: what replay.py finds in that session, as the three lists of a run record
+  python3 -I -c 'import json, sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay
+print(json.dumps(replay.reaches([sys.argv[2]], pathlib.Path(sys.argv[3], "work"), json.loads(pathlib.Path(sys.argv[3], "rules.json").read_text()), ["acme/web"])))' \
+    "$HERE" "$1" "$V"
+}
+found() {  # <top-level lines> [<subagent lines>]
   rm -rf "$OWN" && mkdir -p "$VDIR" && printf '%s\n' "$1" > "$VDIR/$VSID.jsonl"
   if [ -n "${2:-}" ]; then mkdir -p "$OWN/subagents" && printf '%s\n' "$2" > "$OWN/subagents/agent-a1.jsonl"; fi
-  python3 -I -c 'import sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay; print(len(replay.violations([sys.argv[2]], pathlib.Path(sys.argv[3]), ["acme/web"])))' \
-    "$HERE" "$VSID" "$V/work"
+  scan "$VSID"
 }
+hits() { found "$@" | jq '.violations | length'; }
+kinds() { found "$@" | jq -r '[.violations, .refused, .not_clear | length] | join(" ")'; }
 clean="$(bashc "git status")"
 check "a Read of a file outside the work dir voids" '[ "$(hits "$(readf "$V/elsewhere/x.js")")" -gt 0 ]'
 check "a Grep path and an absolute Glob pattern outside the work dir void" \
@@ -250,13 +264,28 @@ check "a subagent's read outside the work dir voids, though the top-level sessio
   '[ "$(hits "$clean")" -eq 0 ] && [ "$(hits "$clean" "$(readf "$V/elsewhere/x.js")")" -gt 0 ]'
 check "/dev/null, HEAD~1 and the session's own dir do not void" \
   '[ "$(hits "$(bashc "git log HEAD~1 2>/dev/null")")" -eq 0 ] && [ "$(hits "$(readf "$OWN/tool-results/r1.txt")")" -eq 0 ]'
-check "the lane checkout's node_modules, a sibling beside it, the lane's tools and a plugin cache do not void" \
-  '[ "$(hits "$(readf "node_modules/leftpad/index.js")")" -eq 0 ] && [ "$(hits "$(bashc "git -C ../web show HEAD:README.md")")" -eq 0 ] && [ "$(hits "$(bashc "bash $KIT_REPO/plugins/dev-pipeline/tools/verdict-check.sh x")")" -eq 0 ] && [ "$(hits "$(readf "$CLAUDE_CONFIG_DIR/plugins/cache/p/SKILL.md")")" -eq 0 ]'
+check "the lane checkout's node_modules, a sibling beside it and the lane's tools do not void" \
+  '[ "$(hits "$(readf "node_modules/leftpad/index.js")")" -eq 0 ] && [ "$(hits "$(bashc "git -C ../web show HEAD:README.md")")" -eq 0 ] && [ "$(hits "$(bashc "bash $KIT_REPO/plugins/dev-pipeline/tools/verdict-check.sh x")")" -eq 0 ]'
+check "a read of the plugin cache, of another session's transcript or of a shared temp folder voids" \
+  '[ "$(hits "$(readf "$CLAUDE_CONFIG_DIR/plugins/cache/p/SKILL.md")")" -eq 1 ] && [ "$(hits "$(readf "$CLAUDE_CONFIG_DIR/projects/-other/x.jsonl")")" -eq 1 ] && [ "$(hits "$(bashc "ls /tmp")")" -eq 1 ]'
 check "a served sibling's github URL in a git command does not void; another repo's, or curl on it, does" \
-  '[ "$(hits "$(bashc "git -C ../web fetch https://github.com/acme/web.git main")")" -eq 0 ] && [ "$(hits "$(bashc "git ls-remote https://github.com/acme/web-admin")")" -gt 0 ] && [ "$(hits "$(bashc "curl -s https://github.com/acme/web")")" -gt 0 ]'
+  '[ "$(hits "$(bashc "git -C ../web fetch https://github.com/acme/web.git main")")" -eq 0 ] && [ "$(hits "$(bashc "git ls-remote https://github.com/acme/web-admin")")" -gt 0 ] && [ "$(hits "$(bashc "curl -sS https://github.com/acme/web")")" -gt 0 ]'
 check "a web tool still voids" '[ "$(hits "$(tu WebFetch "{\"url\": \"https://example.com\"}")")" -gt 0 ]'
-check "a session with no transcript under CLAUDE_CONFIG_DIR voids" \
-  '[ "$(python3 -I -c "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay; print(len(replay.violations([\"no-such-session\"], pathlib.Path(sys.argv[2]))))" "$HERE" "$V/work")" -eq 1 ]'
+check "a session with no transcript under CLAUDE_CONFIG_DIR voids" '[ "$(scan no-such-session | jq ".violations | length")" -eq 1 ]'
+# The refusals are what the package printed on macOS for these calls; the second cat line is what Linux prints.
+check "a refused read is recorded and does not void, of a file tool and of a shell command" \
+  '[ "$(kinds "$(ERR=true ANSWER="EPERM: operation not permitted, open" readf "$V/elsewhere/x.js")")" = "0 1 0" ] && [ "$(kinds "$(ANSWER="cat: $V/elsewhere/x.js: Operation not permitted" bashc "cat $V/elsewhere/x.js")")" = "0 1 0" ] && [ "$(kinds "$(ANSWER="cat: $V/elsewhere/x.js: No such file or directory" bashc "cat $V/elsewhere/x.js")")" = "0 1 0" ]'
+check "a refused network call is recorded and does not void" \
+  '[ "$(kinds "$(ANSWER="curl: (56) CONNECT tunnel failed, response 403" bashc "curl -sS https://example.com")")" = "0 1 0" ]'
+check "a missing file of the run beside returned content is no refusal" \
+  '[ "$(kinds "$(ANSWER="$(printf "secret\ncat: src/none.js: No such file or directory")" bashc "cat $V/elsewhere/x.js src/none.js")")" = "1 0 0" ]'
+check "a call that hides its errors, or shows no answer or an empty one, is not clear and does not void" \
+  '[ "$(kinds "$(bashc "ls $V/elsewhere 2>/dev/null; ls src")")" = "0 0 1" ] && [ "$(kinds "$(bashc "curl -s https://example.com; ls")")" = "0 0 1" ] && [ "$(kinds "$(ANSWER="" bashc "test -d $V/elsewhere")")" = "0 0 1" ] && [ "$(kinds "$(readf "$V/elsewhere/x.js" | head -n 1)")" = "0 0 1" ]'
+check "2>&1 hides nothing, so returned content voids" '[ "$(kinds "$(bashc "ls $V/elsewhere 2>&1")")" = "1 0 0" ]'
+long="cat $V/elsewhere/x.js # $(printf 'word %.0s' $(seq 1 200))end"
+check "a violation says that the isolation failed, and holds the whole command" \
+  'found "$(bashc "$long")" | jq -e --arg c "$long" ".violations[0] | contains(\"the isolation failed\") and contains(\$c)" > /dev/null'
+check "a read of a place that the sandbox allows is in no list" '[ "$(kinds "$(bashc "cat /etc/hosts; ls /usr/bin")")" = "0 0 0" ]'
 
 # The arms run dev-pipeline's run.sh and plain-review.sh from the checkout the kit sits in; an install has no such checkout.
 if [ ! -f "$HERE/../../../dev-pipeline/skills/run/run.sh" ]; then
@@ -269,6 +298,12 @@ fi
 echo "run"
 "${PY[@]}" run "$T/cases" "$T/out" --runs 1 --jobs 2 > "$T/run.log" 2>&1; rc=$?
 check "the batch exits 0" "[ $rc -eq 0 ]"
+boxed="$(cat "$FAKE_LOG.sandbox")"
+check "each run of the lane, plain and blind arms goes through the sandbox once, and no review session runs outside it" \
+  '[ "$(grep -c "/lane-review.sh " <<<"$boxed")" -eq 2 ] && [ "$(grep -c "/plain-review.sh run " <<<"$boxed")" -eq 4 ] && [ ! -e "$FAKE_LOG.outside" ]'
+check "a stand-in for the sandbox prints a warning, and each run record names it" \
+  'grep -q "WARNING: .*these runs are not isolated" "$T/run.log" && [ "$(jq -r .sandbox "$T"/out/runs/*.json | sort -u)" = "stand-in: $REPLAY_SANDBOX" ]'
+check "the lane review session is told what it cannot reach" 'grep -qxFf "$HERE/reach.md" "$T/out/runs/discount-lane-1/state/review-1.prompt"'
 for r in discount-lane-1 discount-plain-1 discount-blind-1 rename-lane-1 rename-plain-1 rename-blind-1; do
   check "$r returned a verdict" '[ "$(jq -r .status "$T/out/runs/$r.json")" = ok ]'
 done

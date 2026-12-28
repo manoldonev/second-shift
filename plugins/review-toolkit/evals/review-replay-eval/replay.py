@@ -17,17 +17,23 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import datetime as dt
+import fcntl
+import fnmatch
+import functools
 import glob
 import hashlib
+import itertools
 import json
 import os
 import random
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -72,6 +78,17 @@ SOURCES_FILE = ".claude/second-shift/qa-context.md"
 CONFIG_FILE = ".claude/second-shift.config.json"
 PATH_KEYS = ("file_path", "path", "notebook_path")
 HOME_RE = re.compile(r"^~($|/|[A-Za-z_])|\$HOME\b|\$\{HOME\}")
+OWN_HOME_RE = re.compile(r"^~(?=$|/)|\$HOME\b|\$\{HOME\}")
+CARRIED = ("content", "old_string", "new_string", "new_source", "edits")
+# What an answer says when the sandbox, its proxy, the local gh or Claude Code refused a call.
+REFUSED_RE = re.compile(
+    r"operation not permitted|permission denied|\bEPERM\b|\bEACCES\b|response 403|403 from proxy|Tunnel connection failed: 403"
+    r"|could not resolve host|couldn't connect to server|failed to connect to|connection refused|\bENOTFOUND\b|fetch failed"
+    r"|no matches found|unknown command \"api\" for \"gh\"|No such tool available|<tool_use_error>|requested permissions? to"
+    r"|Permission to use .* (?:has been )?denied", re.I)
+MISSING_RE = re.compile(r"no such file or directory|cannot access|does not exist", re.I)
+EMPTY_RE = re.compile(r"(?:\(Bash completed with no output\)|No (?:files|matches) found|(?:Error: )?Exit code \d+|\s)*")
+HIDDEN_ERRORS_RE = re.compile(r"(?<!\d)2>>?\s*(?!&1)\S|&>|>\s*/dev/null\s+2>&1|(?:2>&1[^|\n]*\||\|&)\s*(?:[ef]?grep|rg|awk|sed|head|tail)\b")
 BRACE_LIST_RE = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
 BRACE_RANGE_RE = re.compile(r"(?<!\$)\{[\w-]+\.\.[\w.-]+\}")
 VARIABLE_RE = re.compile(r"\$\{[^{}]*\}|\$\w+")
@@ -101,11 +118,34 @@ SEARCH = {
 GAIN_TAIL = 0.05
 WORK_ENTRIES = {"origin.git", "checkout", "siblings", "gh", "state", "scratch", "blind", "blind-out", "ticket.md",
                 "lane.log", "lane.status", "plain.log", "install.log", "tmp", "arm.prompt", "arm.json", "arm.log",
-                "sessions.txt"}
+                "sessions.txt", "sandbox"}
+SANDBOX = "@anthropic-ai/sandbox-runtime"
+HOSTS = ("api.anthropic.com",)
+REFUSED_HOST = "example.com"
+REACH = HERE / "reach.md"
+PROGRAMS = ("claude", "node", "git", "jq", "python3", "bash", "rg")
+# What Claude Code writes in its configuration folder, next to projects/ and .claude.json.
+CLAUDE_WRITES = ("backups", "cache", "debug", "file-history", "history.jsonl", "paste-cache", "plans", "session-env", "sessions",
+                 "shell-snapshots", "statsig", "stats-cache.json", "tasks", "telemetry", "todos", ".credentials.json")
+# Without this folder the login of Claude Code in the macOS keychain is not found.
+LOGIN = [os.path.realpath(Path.home() / "Library/Keychains")] if sys.platform == "darwin" else []
+SHARED_TMP = "/private/tmp/claude" if sys.platform == "darwin" else "/tmp/claude"
+GRACE_S = 10
+SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+STOPPING = threading.Event()
+PROBE = """for f in "$1" "$2"; do cat "$f" > /dev/null 2>&1 && echo "read $f"; done
+echo "host $(curl -sS -m 20 -o /dev/null -w ' code=%{http_code}' "https://$3/" 2>&1 | tr '\\n' ' ')"
+"$4" --version > /dev/null 2>&1 && echo started
+exit 0
+"""
 
 
 class KitError(Exception):
     pass
+
+
+class Stopped(BaseException):
+    """The kit got a signal. No KitError, so that nothing takes it for a failed run."""
 
 
 # ---------- cases ----------
@@ -448,6 +488,238 @@ def write_gh(c: dict, b: dict, ghdir: Path, issue: str) -> None:
     (ghdir / "comments.json").write_text("[]")
 
 
+# ---------- the sandbox ----------
+
+def sandbox_command() -> tuple[list[str], str]:
+    """The program that starts a run in the sandbox, and what a run record says of it. $REPLAY_SANDBOX names a stand-in,
+    which the selftests use: it isolates nothing."""
+    stand_in = os.environ.get("REPLAY_SANDBOX")
+    if stand_in:
+        print(f"[replay] WARNING: {stand_in} stands in for the sandbox: these runs are not isolated", file=sys.stderr, flush=True)
+        return [stand_in], f"stand-in: {stand_in}"
+    want = json.loads((HERE / "package.json").read_text())["dependencies"][SANDBOX]
+    package = HERE / "node_modules" / SANDBOX
+    try:
+        got = json.loads((package / "package.json").read_text())["version"]
+    except (OSError, ValueError, KeyError):
+        raise KitError(f"the sandbox {SANDBOX} {want} is not installed: run npm ci in {HERE}") from None
+    if got != want:
+        raise KitError(f"the installed {SANDBOX} is {got}, not {want}: run npm ci in {HERE}")
+    node = shutil.which("node")
+    if not node:
+        raise KitError(f"no node on PATH: {SANDBOX} needs it")
+    return [node, str(package / "dist/cli.js")], got
+
+
+def within(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+@functools.lru_cache(maxsize=None)
+def denied_places() -> tuple[str, ...]:
+    """The places that no run may read: the home folder, this checkout, the shared temp folders and the global packages."""
+    temp = ["/tmp", "/var/tmp", tempfile.gettempdir(), os.environ.get("TMPDIR") or "/tmp"]
+    if sys.platform == "darwin":
+        temp.append(os.confstr(65537) or "/tmp")  # _CS_DARWIN_USER_TEMP_DIR, where mktemp writes whatever $TMPDIR says
+    modules = ["/usr/local/lib/node_modules", "/opt/homebrew/lib/node_modules", "/usr/lib/node_modules"]
+    modules += [str(Path(p).resolve().parent.parent / "lib/node_modules") for p in on_path("node")]
+    try:
+        r = subprocess.run(["npm", "root", "-g"], text=True, capture_output=True)
+        modules += [r.stdout.strip()] if r.returncode == 0 and r.stdout.startswith("/") else []
+    except OSError:
+        pass
+    places = [str(Path.home()), str(REPO), *temp, *modules]
+    return tuple(dict.fromkeys(os.path.realpath(p) for p in places if os.path.exists(p)))
+
+
+def on_path(name: str) -> list[str]:
+    if os.sep in name:
+        return [name]
+    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    return [p for p in (os.path.join(d, name) for d in dirs) if os.access(p, os.X_OK) and not os.path.isdir(p)]
+
+
+@functools.lru_cache(maxsize=None)
+def program_files() -> tuple[str, ...]:
+    """The files of the programs a run calls, each link on the way to one included. A program that is a global node
+    package needs the folder of that package."""
+    out = []
+    for p in (p for name in (*PROGRAMS, os.environ.get("REPLAY_CLAUDE") or "claude") for p in on_path(name)):
+        for _ in range(20):
+            out.append(os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)))
+            if not os.path.islink(p):
+                break
+            p = os.path.join(os.path.dirname(p), os.readlink(p))
+        parts = Path(out[-1]).parts
+        if "node_modules" in parts:
+            i = parts.index("node_modules") + 1
+            out.append(str(Path(*parts[:i + (2 if parts[i].startswith("@") else 1)])))
+    return tuple(p for p in dict.fromkeys(out) if any(within(p, d) for d in denied_places()))
+
+
+@functools.lru_cache(maxsize=None)
+def tool_path(path: str) -> str:
+    """macOS's /usr/bin/git and python3 look up the real tool and cache the answer in the shared temp folder, so in the
+    sandbox each call prints an error. The folder of the real tools goes before /usr/bin."""
+    if sys.platform != "darwin":
+        return path
+    r = subprocess.run(["xcode-select", "-p"], text=True, capture_output=True)
+    real = f"{r.stdout.strip()}/usr/bin"
+    if r.returncode or not os.path.isdir(real):
+        return path
+    return os.pathsep.join(x for d in path.split(os.pathsep) for x in ([real, d] if d == "/usr/bin" else [d]))
+
+
+def project_slug(path: Path) -> str:
+    """The name of a folder's transcripts under projects/, as Claude Code makes it."""
+    return re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(path))
+
+
+def reach_rules(work: Path, root: Path, private: list[Path], served: list[Path], cwds: list[Path]) -> dict:
+    """What a run may read and write. The longest entry that holds a path decides. `prefixes` are allowed too: each path that
+    starts with one. private: more places to refuse. served: what the arm runs from. cwds: where its sessions start."""
+    real = os.path.realpath
+    custom = os.environ.get("CLAUDE_CONFIG_DIR")
+    config = Path(real(custom or Path.home() / ".claude"))
+    state = str(config / ".claude.json") if custom else real(Path.home()) + "/.claude.json"
+    projects = real(config / "projects")
+    mine = [Path(projects, project_slug(d)) for d in cwds]
+    for d in mine:
+        # Linux binds only what is there when the run starts, and on macOS a pattern does not open a folder of projects/
+        d.mkdir(parents=True, exist_ok=True)
+    held = [c for c in config.iterdir() if c.name not in ("plugins", "projects")] if config.is_dir() else []
+    # the package reads a deny inside an allow inside a deny, and no deeper: so the folder is refused and its parts are served
+    deny = [*denied_places(), real(root), str(config), projects, real(config / "plugins"), *map(real, private),
+            *(str(old) for d in mine for old in d.iterdir()), SHARED_TMP]
+    allow = [real(work), real(SHIM), *map(real, served), *program_files(), *(str(config / n) for n in CLAUDE_WRITES),
+             *(p for c in held for p in (str(c), real(c))), *map(str, mine), *LOGIN]
+    return {"deny": list(dict.fromkeys(deny)), "allow": list(dict.fromkeys(allow)), "prefixes": [state],
+            "write": [real(work), *(str(config / n) for n in CLAUDE_WRITES), *map(str, mine), state]}
+
+
+def sandbox_settings(rules: dict) -> dict:
+    exists = lambda paths: [p for p in paths if os.path.lexists(p)]
+    # Linux skips a pattern in the write list
+    started = [p + "*" for p in rules["prefixes"]]
+    shared = [SHARED_TMP] if sys.platform == "darwin" or os.path.exists(SHARED_TMP) else []
+    darwin = sys.platform == "darwin"
+    return {"network": {"allowedDomains": list(HOSTS), "deniedDomains": []},
+            "filesystem": {"denyRead": rules["deny"] if darwin else exists(rules["deny"]),
+                           "allowRead": (rules["allow"] if darwin else exists(rules["allow"])) + started,
+                           "allowWrite": rules["write"] + started if darwin else exists(rules["write"]), "denyWrite": shared}}
+
+
+def start_boxed(argv: list[str], cwd: Path, env: dict, work: Path, rules: dict, a, **io) -> subprocess.Popen:
+    """Starts a command in the sandbox. The sandbox itself starts in a folder of its own: it refuses writes of some names, such
+    as .gitmodules, below the folder it starts in."""
+    if STOPPING.is_set():
+        raise KitError("the kit is stopping")
+    box, tmp = work / "sandbox", work / "tmp"
+    box.mkdir(exist_ok=True)
+    tmp.mkdir(exist_ok=True)
+    (box / "settings.json").write_text(json.dumps(sandbox_settings(rules), indent=1))
+    # git stops on a config file it may not read, and warns on an ignore or attributes file
+    (box / "gitconfig").write_text("[core]\n\texcludesFile = /dev/null\n\tattributesFile = /dev/null\n")
+    # inside, the package sets TMPDIR to CLAUDE_CODE_TMPDIR. Outside it keeps the short one, for its sockets
+    env = {**env, "PATH": tool_path(env["PATH"]), "CLAUDE_CODE_TMPDIR": str(tmp), "TMPPREFIX": str(tmp / "zsh"),
+           "GIT_CONFIG_GLOBAL": str(box / "gitconfig")}
+    command = f"cd {shlex.quote(str(cwd))} && exec {shlex.join(argv)}"
+    return subprocess.Popen([*a.sandbox, "--settings", str(box / "settings.json"), "-c", command], cwd=box, env=env, **io)
+
+
+def run_boxed(argv: list[str], env: dict, work: Path, rules: dict, a, log: Path) -> int:
+    """Its output goes to a file, never a pipe: a leftover that holds a pipe open would hold the kit."""
+    try:
+        with log.open("wb") as o:
+            return start_boxed(argv, work, env, work, rules, a, stdin=subprocess.DEVNULL, stdout=o, stderr=subprocess.STDOUT).wait()
+    finally:
+        end_processes(work)
+
+
+def check_sandbox(root: Path, a) -> None:
+    """Refuses a sandbox that does not start, or that lets a run read a refused file or reach a refused host."""
+    work, secret = root / "sandbox-check", root / "refused.txt"
+    work.mkdir(exist_ok=True)
+    secret.write_text("a run must not read this\n")
+    (work / "probe.sh").write_text(PROBE)
+    log = work / "probe.log"
+    env = session_env(root / "bin")
+    run_boxed(["bash", str(work / "probe.sh"), str(secret), str(HERE / "README.md"), REFUSED_HOST, os.environ.get("REPLAY_CLAUDE") or "claude"],
+              env, work, reach_rules(work, root, [], [root / "bin"], []), a, log)
+    text = log.read_text(errors="replace")
+    host = re.search(r"^host (.*)$", text, re.M)
+    if not host:
+        raise KitError(f"the sandbox does not start: {text.strip()[-600:] or 'it says nothing'}")
+    read = re.findall(r"^read (.*)$", text, re.M)
+    if read:
+        raise KitError(f"the sandbox lets a run read {', '.join(read)}")
+    if "code=000" not in host[1] or not re.search(r"response 403|403 from proxy", host[1]):
+        raise KitError(f"the sandbox does not refuse the host {REFUSED_HOST}: {host[1].strip()}")
+    if not re.search(r"^started$", text, re.M):
+        raise KitError("the claude program does not start in the sandbox")
+
+
+# ---------- processes ----------
+
+def processes_in(folder: Path) -> set[int]:
+    """The processes whose working folder is in a folder. A process group or a parent misses what a session detached."""
+    base, out = os.path.realpath(folder), set()
+    if os.path.isdir("/proc/self"):
+        for d in glob.glob("/proc/[0-9]*"):
+            try:
+                if within(os.readlink(f"{d}/cwd"), base):
+                    out.add(int(d[6:]))
+            except OSError:
+                continue
+    else:
+        r = subprocess.run([shutil.which("lsof") or "/usr/sbin/lsof", "-w", "-a", "-u", str(os.getuid()), "-d", "cwd", "-Fpn"],
+                           text=True, errors="replace", capture_output=True)
+        pid = 0
+        for line in r.stdout.splitlines():
+            if line[:1] == "p":
+                pid = int(line[1:])
+            elif line[:1] == "n" and within(line[1:], base):
+                out.add(pid)
+    return out - {os.getpid()}
+
+
+def end_processes(folder: Path) -> None:
+    """Ends every process that works in a folder: TERM, and KILL for what is left after GRACE_S."""
+    kill_at, asked = time.monotonic() + GRACE_S, set()
+    while True:
+        pids = processes_in(folder)
+        if not pids:
+            return
+        late = time.monotonic() - kill_at
+        if late > GRACE_S:
+            print(f"[replay] WARNING: could not end {sorted(pids)}, which work in {folder}", file=sys.stderr, flush=True)
+            return
+        for pid in pids if late > 0 else pids - asked:
+            try:
+                os.kill(pid, signal.SIGKILL if late > 0 else signal.SIGTERM)
+            except OSError:
+                pass
+        asked |= pids
+        time.sleep(0.1)
+
+
+def on_signal(signum, _frame) -> None:
+    # a second signal must not stop the clean-up
+    for s in SIGNALS:
+        signal.signal(s, signal.SIG_IGN)
+    raise Stopped(signum)
+
+
+def hold(root: Path):
+    """The lock of an output folder. The system frees it when the kit ends, also after a kill."""
+    f = (root / ".lock").open("w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise KitError(f"another replay works on {root}: wait for it, or stop it") from None
+    return f
+
+
 # ---------- sessions ----------
 
 def arm_prompt(arm: str) -> Path:
@@ -652,13 +924,31 @@ def on_disk(word: str) -> bool:
     return not first or os.path.exists(f"/{first}") or bool(glob.glob("/" + BRACKET_RE.sub("?", first)))
 
 
-def outside(raw: str, cwd: str, roots: list[str]) -> bool:
-    if HOME_RE.search(raw):
+def refused_place(path: str, rules: dict) -> bool:
+    """Whether the sandbox refuses a read of a real path: the longest entry that holds it decides."""
+    deny = [len(d) for d in rules["deny"] if within(path, d)]
+    allow = [len(d) for d in rules["allow"] if within(path, d)] + [len(p) for p in rules["prefixes"] if path.startswith(p)]
+    return max(deny, default=0) > max(allow, default=0)
+
+
+def outside(raw: str, cwd: str, rules: dict) -> bool:
+    word = OWN_HOME_RE.sub(lambda _: str(Path.home()), raw)
+    if word.startswith("~"):
         return True
-    if raw == "/dev" or raw.startswith("/dev/"):
+    if within(word, "/dev"):
         return False
-    p = os.path.realpath(os.path.join(cwd, raw))
-    return not any(p == r or p.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
+    word = os.path.join(cwd, BRACKET_RE.sub("?", VARIABLE_RE.sub("*", word)))
+    if not glob.has_magic(word):
+        return refused_place(os.path.realpath(word), rules)
+    parts = Path(os.path.normpath(word)).parts
+    fixed = next(i for i, x in enumerate(parts) if glob.has_magic(x))
+    base = os.path.realpath(Path(*parts[:fixed]))
+    if refused_place(base, rules):
+        return True
+    parts = (*Path(base).parts, *parts[fixed:])
+    denied = [*rules["deny"], *(d for d in ("/tmp", "/var/tmp") if os.path.realpath(d) in rules["deny"])]
+    return any(len(d) <= len(parts) and all(map(fnmatch.fnmatchcase, d, parts))
+               for d in (Path(d).parts for d in denied))
 
 
 def without_served(cmd: str, slugs: list[str]) -> str:
@@ -669,58 +959,86 @@ def without_served(cmd: str, slugs: list[str]) -> str:
     return "".join(url.sub("", p) if p.split()[:1] == ["git"] else p for p in parts)
 
 
-def tool_calls(transcript: Path) -> list[tuple[str, dict, str | None]]:
-    """Each tool call of a transcript: its name, its input and the cwd it ran in."""
-    out = []
+def tool_calls(transcript: Path) -> list[tuple[str, dict, str | None, tuple[str, bool] | None]]:
+    """Each tool call of a transcript: its name, its input, the cwd it ran in, and its answer with whether that is an
+    error, or None when the transcript holds no answer."""
+    calls, answers = [], {}
     for line in transcript.read_text(errors="replace").splitlines():
         try:
             ev = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(ev, dict) or ev.get("type") != "assistant":
-            continue
-        for part in (ev.get("message") or {}).get("content") or []:
-            if isinstance(part, dict) and part.get("type") == "tool_use":
+        content = (ev.get("message") or {}).get("content") if isinstance(ev, dict) and ev.get("type") in ("assistant", "user") else None
+        for part in content if isinstance(content, list) else []:
+            kind = part.get("type") if isinstance(part, dict) else None
+            if kind == "tool_use":
                 inp = part.get("input")
-                out.append((str(part.get("name")), inp if isinstance(inp, dict) else {}, ev.get("cwd")))
-    return out
+                calls.append((str(part.get("name")), inp if isinstance(inp, dict) else {}, ev.get("cwd"), part.get("id")))
+            elif kind == "tool_result":
+                said = part.get("content")
+                text = said if isinstance(said, str) else "\n".join(
+                    str(x.get("text") or f"({x.get('type')})") for x in said or [] if isinstance(x, dict))
+                answers[part.get("tool_use_id")] = (text, bool(part.get("is_error")))
+    return [(name, inp, cwd, answers.get(i)) for name, inp, cwd, i in calls]
 
 
 def network(name: str, inp: dict, slugs: list[str]) -> bool:
     return bool(NETWORK_TOOL_RE.match(name) or (name == "Monitor" and inp.get("ws"))
-                or NETWORK_COMMAND_RE.search(without_served(shell_command(inp), slugs)))
+                or NETWORK_COMMAND_RE.search(" ".join(path_words(without_served(shell_command(inp), slugs))) + " "))
 
 
-def violations(session_ids: list[str], work: Path, slugs: list[str] = (), extra: list[Path] = ()) -> list[str]:
-    """A session's reach past the replay: a web, MCP or network call, or a path outside the run's work dir, the
-    lane's tools, the plugin caches and the arm's own extra dirs. Text that a tool call only carries is no reach. A
-    session whose transcript is not found is a hit too: unseen is not clean."""
-    dirs = config_dirs()
-    base = [os.path.realpath(work), os.path.realpath(REPO / "plugins/dev-pipeline/tools"),
-            *(os.path.realpath(d / "plugins" / "cache") for d in dirs), *(os.path.realpath(d) for d in extra)]
-    out = []
+def hides_errors(cmd: str) -> bool:
+    if HIDDEN_ERRORS_RE.search(cmd):
+        return True
+    words = shell_words(cmd)
+    flags = lambda program: {ch for i, w in enumerate(words) if w == program
+                             for f in itertools.takewhile(lambda x: not set(x) & set(";|&\n"), words[i + 1:])
+                             for ch in ([f] if f.startswith("--") else f[1:] if f.startswith("-") else "")}
+    curl = flags("curl")
+    return bool((curl & {"s", "--silent"} and not curl & {"S", "--show-error"}) or flags("wget") & {"q", "--quiet"}
+                or flags("grep") & {"s", "q", "--no-messages", "--quiet"})
+
+
+def outcome(name: str, inp: dict, answer: tuple[str, bool] | None, path: str = "") -> str:
+    """What the answer of a call shows of its outside part: `refused`, `not_clear`, or `violations` when it returned
+    content. The sandbox was tested before the run, so an answer that hides a refusal is no proof that it failed."""
+    if answer is None or name == "Monitor" or inp.get("run_in_background"):
+        return "not_clear"
+    text, error = answer
+    # Linux shows a refused folder as an empty one
+    last = os.path.basename(path.rstrip("/"))
+    missing = last and any(last in line for line in text.splitlines() if MISSING_RE.search(line))
+    cmd = shell_command(inp)
+    if REFUSED_RE.search(text) or missing or (error and not cmd):
+        return "refused"
+    return "not_clear" if EMPTY_RE.fullmatch(text.strip()) or hides_errors(cmd) else "violations"
+
+
+def reaches(session_ids: list[str], work: Path, rules: dict, slugs: list[str] = ()) -> dict[str, list[str]]:
+    """The sessions' reaches past the replay, by outcome: a web, MCP or network call, or a path that the rules of the run
+    refuse. Text that a tool call only carries is no reach. A session whose transcript is not found is a violation:
+    unseen is not clean."""
+    dirs, out = config_dirs(), {"violations": [], "refused": [], "not_clear": []}
     for sid in session_ids:
         t = transcript_of(sid, dirs)
         if not t:
-            out.append(f"no transcript of session {sid} under {', '.join(map(str, dirs))}")
+            out["violations"].append(f"no transcript of session {sid} under {', '.join(map(str, dirs))}")
             continue
-        own = t.parent / sid
-        roots = [*base, os.path.realpath(own)]
-        for f in [t, *sorted((own / "subagents").rglob("*.jsonl"))]:
-            for name, inp, cwd in tool_calls(f):
-                if network(name, inp, slugs):
-                    out.append(json.dumps({"name": name, "input": inp})[:300])
-                out += [f"outside the replay: {p} ({name})"[:300] for p in named_paths(name, inp) if outside(p, cwd or str(work), roots)]
+        for f in [t, *sorted((t.parent / sid / "subagents").rglob("*.jsonl"))]:
+            for name, inp, cwd, answer in tool_calls(f):
+                found = [("a network call", "")] if network(name, inp, slugs) else []
+                found += [(f"outside the replay: {p}", p) for p in named_paths(name, inp) if outside(p, cwd or str(work), rules)]
+                call = json.dumps({k: v for k, v in inp.items() if k not in CARRIED}, ensure_ascii=False) if found else ""
+                for what, path in found:
+                    kind = outcome(name, inp, answer, path)
+                    failed = ", it returned content, so the isolation failed" if kind == "violations" else ""
+                    out[kind].append(f"{what} ({name}){failed}: {call}")
     return out
 
 
 def lead_env(work: Path, a) -> dict:
-    """What a review-lead session's env adds: its blind review runs through the shim, on the batch's model, and it and
-    the CLI's own task files stay in this run's dir."""
-    tmp = work / "tmp"
-    tmp.mkdir()
-    return {"PLAIN_CLAUDE": str(SHIM), "TMPDIR": str(tmp), "CLAUDE_CODE_TMPDIR": str(tmp), "REPLAY_MODEL": a.model,
-            "REPLAY_SESSIONS": str(work / "sessions.txt")}
+    """What a review-lead session's env adds: its blind review runs through the shim, on the batch's model."""
+    return {"PLAIN_CLAUDE": str(SHIM), "REPLAY_MODEL": a.model, "REPLAY_SESSIONS": str(work / "sessions.txt")}
 
 
 def lead_evidence(work: Path, head: str, sid: str, priced: list[str], repo: Path) -> dict:
@@ -736,7 +1054,7 @@ def lead_evidence(work: Path, head: str, sid: str, priced: list[str], repo: Path
     checker = repo / "plugins/dev-pipeline/tools/verdict-check.sh"
     called = lead is not None and any(
         name == "Bash" and "verdict-check.sh" in str(inp.get("command")) and f"{repo}/" in str(inp.get("command"))
-        for name, inp, _ in tool_calls(lead))
+        for name, inp, *_ in tool_calls(lead))
     seats = set()
     for m in ((lead.parent / sid / "subagents").rglob("agent-*.meta.json") if lead else ()):
         if m.with_name(m.name.replace(".meta.json", ".jsonl")).is_file():
@@ -751,7 +1069,7 @@ def lead_evidence(work: Path, head: str, sid: str, priced: list[str], repo: Path
                       "format": called and subprocess.run(["bash", str(checker), str(report)], capture_output=True).returncode == 0}}
 
 
-def header_session(c: dict, arm: dict, b: dict, work: Path, bindir: Path, a) -> dict:
+def header_session(c: dict, arm: dict, b: dict, work: Path, rules: dict, bindir: Path, a) -> dict:
     """One session of a `spawn: claude` arm. Its verdict is the file it writes at {out}, and review-lead's the report it
     joins, whatever its final message says."""
     scratch, lead = work / "scratch", arm["name"] == LEAD
@@ -765,6 +1083,8 @@ def header_session(c: dict, arm: dict, b: dict, work: Path, bindir: Path, a) -> 
                  ("{effort}", os.environ["REPLAY_EFFORT"]), ("{pr}", c["pr"]), ("{issue}", issue),
                  ("{base_branch}", c["base_branch"]), ("{scratch}", scratch)):
         prompt = prompt.replace(k, str(v))
+    if re.search(r"\bBash\b", arm["allow"]):
+        prompt = f"{prompt.rstrip()}\n\n{REACH.read_text()}"
     (work / "arm.prompt").write_text(prompt)
     ms = str(max(a.timeout - 300, 120) * 1000)
     env = {**session_env(bindir, work / "gh"), **served_git_env(c, work)}
@@ -787,18 +1107,21 @@ def header_session(c: dict, arm: dict, b: dict, work: Path, bindir: Path, a) -> 
         argv += ["--plugin-dir", str(d)]
     why = "no verdict file"
     with (work / "arm.prompt").open("rb") as i, (work / "arm.json").open("wb") as o, (work / "arm.log").open("wb") as e:
-        p = subprocess.Popen(argv, stdin=i, stdout=o, stderr=e, cwd=b["checkout"], env=env)
         try:
-            p.wait(a.timeout)
-        except subprocess.TimeoutExpired:
-            why = f"no verdict file: the session ran past {a.timeout}s"
-            # the CLI ends its own commands on SIGTERM; a kill at once would leave a nested review running
-            p.terminate()
+            p = start_boxed(argv, b["checkout"], env, work, rules, a, stdin=i, stdout=o, stderr=e)
             try:
-                p.wait(10)
+                p.wait(a.timeout)
             except subprocess.TimeoutExpired:
-                p.kill()
-                p.wait()
+                why = f"no verdict file: the session ran past {a.timeout}s"
+                # the CLI ends its own commands on SIGTERM; a kill at once would leave a nested review running
+                p.terminate()
+                try:
+                    p.wait(GRACE_S)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+                    p.wait()
+        finally:
+            end_processes(work)
     text = out.read_text(errors="replace") if out.is_file() else None
     if text is not None and not re.search(r"^verdict:", text, re.M):
         text, why = None, "the verdict file has no verdict: line"
@@ -806,48 +1129,71 @@ def header_session(c: dict, arm: dict, b: dict, work: Path, bindir: Path, a) -> 
     return {"text": text, "status": "posted" if text else f"miss: {why}", "sid": sid, "level": level[1] if level else None}
 
 
+def arm_rules(c: dict, arm: dict, b: dict, work: Path, root: Path, funcs: Path, bindir: Path, a) -> dict:
+    """The reach_rules of one run: what each arm runs from, and where its sessions start."""
+    blind = lambda out: [out / f"{x}-{n}/tree" for x in ("pass1", "plain") for n in (1, 2)]
+    if arm["kind"] == "lane":
+        kit = a.lane_repo / LANE_REVIEW
+        served, cwds = [a.lane_repo / "plugins/dev-pipeline", kit, kit.with_name(REACH.name), funcs, Path(f"{funcs}.flags")], blind(work / "blind")
+    elif arm["kind"] == "header":
+        served, cwds = arm["roots"], [work / f"tmp/plain-review-{b['head']}/tree"]
+    else:
+        served, cwds = [REPO / "plugins/dev-pipeline", Path(arm["source"]["arm_file"])], [work / "blind-out/tree"]
+    private = [Path(a.cases), c["dir"], store_path(c), *(sibling_store(c, s) for s in c.get("siblings", []))]
+    return reach_rules(work, root, private, [*served, bindir], [b["checkout"], *cwds])
+
+
+def save(rec: dict, root: Path) -> dict:
+    """Writes a run record, but none for a run that a stop of the kit cut off."""
+    if not STOPPING.is_set():
+        (root / "runs" / f"{rec['case']}-{rec['arm']}-{rec['run']}.json").write_text(json.dumps(rec, indent=1))
+    return rec
+
+
 def review_one(c: dict, arm: dict, k: int, root: Path, funcs: Path, bindir: Path, a) -> dict:
-    name = arm["name"]
-    work = root / "runs" / f"{c['id']}-{name}-{k}"
+    work = root / "runs" / f"{c['id']}-{arm['name']}-{k}"
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
+    try:
+        return save(review(c, arm, k, root, work, funcs, bindir, a), root)
+    finally:
+        end_processes(work)
+
+
+def review(c: dict, arm: dict, k: int, root: Path, work: Path, funcs: Path, bindir: Path, a) -> dict:
+    name = arm["name"]
     rec = {"case": c["id"], "arm": name, "run": k, "cli": a.cli, "setting_sources": os.environ.get("REPLAY_SETTING_SOURCES", "project"),
-           "effort": os.environ.get("REPLAY_EFFORT") or None, **arm["source"]}
+           "effort": os.environ.get("REPLAY_EFFORT") or None, "sandbox": a.sandbox_label, **arm["source"]}
     if arm["kind"] == "header":
         rec["served"] = True
-    sid, roots = "", [a.lane_repo / "plugins/dev-pipeline/tools"] if name == "lane" else []
-    t0 = time.time()
+    sid, t0 = "", time.time()
     try:
         b = build(c, arm["kind"], work)
     except KitError as e:
         rec.update(status="build-failed", detail=str(e))
-        (root / "runs" / f"{c['id']}-{name}-{k}.json").write_text(json.dumps(rec, indent=1))
         return rec
     served = arm["kind"] in SERVED
     why = run_install(c["install"], b["checkout"], work) if served and c.get("install") else ""
     if why:
         rec.update(status="install-failed", detail=why)
-        (root / "runs" / f"{c['id']}-{name}-{k}.json").write_text(json.dumps(rec, indent=1))
         print(f"[replay] {c['id']} {name} {k}: install-failed ({why}), counted void", flush=True)
         return rec
     slugs = [s["slug"] for s in c.get("siblings", [])] if served else []
-    pd = plans_dir(c, b["checkout"])
+    pd, rules = plans_dir(c, b["checkout"]), arm_rules(c, arm, b, work, root, funcs, bindir, a)
     if name == "lane":
         ghdir = work / "gh"
         write_gh(c, b, ghdir, c["issue"])
-        r = subprocess.run(["bash", str(a.lane_repo / LANE_REVIEW), str(funcs), str(b["checkout"]), str(work), c["issue"],
-                            str(c["pr"]), c["base_branch"], b["record"], pd, a.model],
-                           env={**session_env(bindir, ghdir), **served_git_env(c, work), "REPLAY_REVIEW_TIMEOUT": str(a.timeout)},
-                           text=True, capture_output=True)
-        (work / "lane.log").write_text(r.stdout + r.stderr)
-        status = (work / "lane.status").read_text().strip() if (work / "lane.status").exists() else f"exit {r.returncode}"
+        rc = run_boxed(["bash", str(a.lane_repo / LANE_REVIEW), str(funcs), str(b["checkout"]), str(work), c["issue"],
+                        str(c["pr"]), c["base_branch"], b["record"], pd, a.model],
+                       {**session_env(bindir, ghdir), **served_git_env(c, work), "REPLAY_REVIEW_TIMEOUT": str(a.timeout)},
+                       work, rules, a, work / "lane.log")
+        status = (work / "lane.status").read_text().strip() if (work / "lane.status").exists() else f"exit {rc}"
         comments = json.loads((ghdir / "comments.json").read_text())
         text = comments[-1]["body"] + "\n" if comments else None
     elif arm["kind"] == "header":
-        s = header_session(c, arm, b, work, bindir, a)
+        s = header_session(c, arm, b, work, rules, bindir, a)
         text, status, sid = s["text"], s["status"], s["sid"]
-        roots = arm["roots"]
         if s["level"]:
             rec["code_review_level"] = s["level"]
     else:
@@ -859,11 +1205,10 @@ def review_one(c: dict, arm: dict, k: int, root: Path, funcs: Path, bindir: Path
                "--prompt", arm["source"]["arm_file"]]
         if b["record"]:
             cmd += ["--record", Path(b["record"]).name]
-        r = subprocess.run(cmd, env={**session_env(bindir), "PLAIN_CLAUDE": str(SHIM)}, text=True, capture_output=True)
-        (work / "plain.log").write_text(r.stdout + r.stderr)
+        rc = run_boxed(cmd, {**session_env(bindir), "PLAIN_CLAUDE": str(SHIM)}, work, rules, a, work / "plain.log")
         v = out / "verdict.md"
-        text = v.read_text() if r.returncode == 0 and v.exists() else None
-        status = "posted" if text else f"miss: {(out / 'why').read_text().strip() if (out / 'why').exists() else r.returncode}"
+        text = v.read_text() if rc == 0 and v.exists() else None
+        status = "posted" if text else f"miss: {(out / 'why').read_text().strip() if (out / 'why').exists() else rc}"
     results = results_of(work, {s.split("/")[1] for s in slugs})
     sids = [j["session_id"] for j in results]
     verdict, unseen = "ok" if text and status.startswith("posted") else "no-verdict", []
@@ -882,10 +1227,10 @@ def review_one(c: dict, arm: dict, k: int, root: Path, funcs: Path, bindir: Path
                models=sorted({m for j in results for m in (j.get("modelUsage") or {})}),
                cost_usd=round(sum(j.get("total_cost_usd") or 0 for j in results), 4), sessions=sids,
                wall_s=round(time.time() - t0),
-               violations=violations([s for s in sids if s not in unseen], work, slugs, roots), work=str(work))
-    (root / "runs" / f"{c['id']}-{name}-{k}.json").write_text(json.dumps(rec, indent=1))
+               **reaches([s for s in sids if s not in unseen], work, rules, slugs), work=str(work))
     print(f"[replay] {c['id']} {name} {k}: {rec['status']} ({status}) models={rec['models']} "
-          f"cost={rec['cost_usd']} wall={rec['wall_s']}s violations={len(rec['violations'])}", flush=True)
+          f"cost={rec['cost_usd']} wall={rec['wall_s']}s violations={len(rec['violations'])} refused={len(rec['refused'])} "
+          f"not_clear={len(rec['not_clear'])}", flush=True)
     return rec
 
 
@@ -936,6 +1281,35 @@ def out_exposure(root: Path) -> str:
 
 
 def cmd_run(a) -> int:
+    for s in SIGNALS:
+        # nohup ignores one of these, and so does a shell for a background command
+        if signal.getsignal(s) != signal.SIG_IGN:
+            signal.signal(s, on_signal)
+    try:
+        return run_batch(a)
+    except Stopped as e:
+        print(f"[replay] stopped by {signal.Signals(e.args[0]).name}: the processes of the runs are ended", file=sys.stderr, flush=True)
+        return 128 + e.args[0]
+
+
+def run_jobs(jobs: list[tuple], root: Path, funcs: Path, bindir: Path, a) -> list[dict]:
+    with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
+        futures = []
+        try:
+            futures += (ex.submit(review_one, *j, root, funcs, bindir, a) for j in jobs)
+            return [f.result() for f in futures]
+        except BaseException as e:
+            if isinstance(e, Stopped):
+                STOPPING.set()
+            for f in futures:
+                f.cancel()
+            while STOPPING.is_set() and not all(f.done() for f in futures):
+                end_processes(root / "runs")
+                time.sleep(0.1)
+            raise
+
+
+def run_batch(a) -> int:
     cases = load_cases(Path(a.cases), a.only)
     bad = [p for c in cases for p in case_problems(c)]
     if bad:
@@ -952,6 +1326,9 @@ def cmd_run(a) -> int:
         print(f"[replay] {root}: {seen}. A session reads up from its cwd, as the lane's blind sessions under $TMPDIR "
               "never do: use an out dir outside any repo, such as one under $TMPDIR", file=sys.stderr)
         return 2
+    a.lock = hold(root)
+    for left in (root / "runs", root / "sandbox-check"):
+        end_processes(left)
     arms = [load_arm(x) for x in a.arms.split(",")]
     names = [arm["name"] for arm in arms]
     # lower-cased, as a case-insensitive file system sees the run files the names go into
@@ -961,23 +1338,23 @@ def cmd_run(a) -> int:
     run_sh, run_sh_text = lane_source(a.lane_at)
     funcs = write_functions(root / "run-functions.sh", run_sh_text)
     bindir = install_gh(root / "bin")
+    a.sandbox, a.sandbox_label = sandbox_command()
+    check_sandbox(root, a)
     a.lane_repo = REPO
-    if a.lane_at:
-        a.lane_repo = Path(tempfile.mkdtemp(prefix="lane-at-", dir=root))
-        git(["worktree", "add", "-q", "--detach", str(a.lane_repo), run_sh], REPO)
-    for arm in arms:
-        if arm["name"] == LEAD:
-            arm["source"]["upstream_sha"] = run_sh
-            arm.update(plugin_dirs=[a.lane_repo / "plugins" / p for p in LEAD_PLUGINS], roots=[a.lane_repo / "plugins"])
-    meta = {"cli": cli_version(), "reviewer_model": a.model, "arms": names,
-            "setting_sources": os.environ.get("REPLAY_SETTING_SOURCES", "project"), "effort": os.environ.get("REPLAY_EFFORT") or None,
-            "run_sh": run_sh, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    (root / f"batch-{meta['started']}.json").write_text(json.dumps(meta, indent=1))
-    a.cli = meta["cli"]
-    jobs = [(c, arm, k) for k in range(a.start, a.start + a.runs) for c in cases for arm in arms]
     try:
-        with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex:
-            recs = list(ex.map(lambda j: review_one(*j, root, funcs, bindir, a), jobs))
+        if a.lane_at:
+            a.lane_repo = Path(tempfile.mkdtemp(prefix="lane-at-", dir=root))
+            git(["worktree", "add", "-q", "--detach", str(a.lane_repo), run_sh], REPO)
+        for arm in arms:
+            if arm["name"] == LEAD:
+                arm["source"]["upstream_sha"] = run_sh
+                arm.update(plugin_dirs=[a.lane_repo / "plugins" / p for p in LEAD_PLUGINS], roots=[a.lane_repo / "plugins"])
+        meta = {"cli": cli_version(), "reviewer_model": a.model, "arms": names, "sandbox": a.sandbox_label,
+                "setting_sources": os.environ.get("REPLAY_SETTING_SOURCES", "project"), "effort": os.environ.get("REPLAY_EFFORT") or None,
+                "run_sh": run_sh, "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        (root / f"batch-{meta['started']}.json").write_text(json.dumps(meta, indent=1))
+        a.cli = meta["cli"]
+        recs = run_jobs([(c, arm, k) for k in range(a.start, a.start + a.runs) for c in cases for arm in arms], root, funcs, bindir, a)
     finally:
         if a.lane_at:
             subprocess.run(["git", "-C", str(REPO), "worktree", "remove", "--force", str(a.lane_repo)], capture_output=True)
