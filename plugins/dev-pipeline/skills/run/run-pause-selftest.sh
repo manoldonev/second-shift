@@ -60,6 +60,8 @@ hp="$(sed -n 's/^prompt: //p' <<<"$OUT")"
 [ "$CASE_ON" -eq 0 ] || { [ -n "$hp" ] && grep -qF "write it with 'gh issue edit 42 --body-file" "$hp" && ! grep -qF 'make no ticket write' "$hp" \
   && grep -qF "When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author" "$hp" \
   && ok "[pause] ...its pause answer still amends the ticket with gh issue edit, a comment's text by a body sentence" || bad "[pause] github handoff: $(grep -F 'departs from the ticket text' "$hp" 2>/dev/null | tail -n 1)"; }
+[ "$CASE_ON" -eq 0 ] || { [ -n "$hp" ] && grep -qF "When a part is left for later, stop: edit nothing. Tell the operator each part" "$hp" && ! grep -qF 'paused: partial' "$hp" \
+  && ok "[pause] ...its stop on a part left for later tells the operator the parts, and names no pause file" || bad "[pause] github handoff: $(grep -F 'a part is left for later, stop' "$hp" 2>/dev/null | tail -n 1)"; }
 FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/","keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture pa9; park_d2
 mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
 [ "$CASE_ON" -eq 0 ] || { OUT="$( cd "$d/main" && bash "$RUN" GH-42 --handoff 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"; }
