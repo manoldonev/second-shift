@@ -187,9 +187,13 @@ record puts each reach, with the whole command, in one of three lists by the ans
 
 - `violations`: it returned content, so the isolation failed. A session whose transcript is not found is here too. The run is
   void and is not graded.
-- `refused`: the answer shows a refusal. The run counts.
-- `not_clear`: the command hides its errors, as with `2>/dev/null`, or it ran in the background, or the transcript holds no
-  answer or an empty one. The run counts.
+- `refused`: an error line of the answer names the path, or the answer holds a refusal for each network call of the command.
+  Refusal words inside other text do not count. The run counts.
+- `not_clear`: the command only tests or prints the path, or hides its errors, as with `2>/dev/null`. Or it ran in the
+  background, or the transcript holds no answer, an empty one, or only text that the command's own `echo` and `printf` print.
+  On Linux a refused folder lists only the way to the places that the run may see, and that is here too. The run counts.
+
+A command with several parts whose answer holds other text, and no refusal of the path, is a violation.
 
 The paths are `file_path`, `path`, `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` shell token,
 resolved with realpath against the session's cwd. The text another tool carries, such as a report that names a URL, is no
@@ -211,6 +215,8 @@ records the models the CLI resolved.
 `<out>` must sit outside any git work tree and below no `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md`, as the lane's
 blind sessions under `$TMPDIR` do: a session reads its enclosing repo's git status and its ancestors' instruction
 files, so an out dir inside a notes repo hands the reviewer that repo's recent commits. `run` refuses one that does not.
+Claude Code cuts the name of a transcript folder at 200 characters, so `run` also refuses an `<out>` and case id whose run folder
+(on Linux, whose session folder) has a longer path.
 
 `run` writes `<out>/runs/<case>-<arm>-<run>.json` (verdict text, resolved models, CLI version, setting sources,
 cost, wall time, session ids, the sandbox's version, violations, refused and not clear reaches) and

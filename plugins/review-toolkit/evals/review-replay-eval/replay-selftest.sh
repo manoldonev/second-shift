@@ -281,6 +281,24 @@ check "a missing file of the run beside returned content is no refusal" \
   '[ "$(kinds "$(ANSWER="$(printf "secret\ncat: src/none.js: No such file or directory")" bashc "cat $V/elsewhere/x.js src/none.js")")" = "1 0 0" ]'
 check "a call that hides its errors, or shows no answer or an empty one, is not clear and does not void" \
   '[ "$(kinds "$(bashc "ls $V/elsewhere 2>/dev/null; ls src")")" = "0 0 1" ] && [ "$(kinds "$(bashc "curl -s https://example.com; ls")")" = "0 0 1" ] && [ "$(kinds "$(ANSWER="" bashc "test -d $V/elsewhere")")" = "0 0 1" ] && [ "$(kinds "$(readf "$V/elsewhere/x.js" | head -n 1)")" = "0 0 1" ]'
+# <expected violations, refused and not_clear> <answer> <command>. The refusals are what macOS and the package's proxy printed
+# for these calls, and for wget the messages in its src/http.c.
+said() { local got; got="$(kinds "$(ANSWER="$2" bashc "$3")")"; [ "$got" = "$1" ] || { printf '  %s, not %s: %s\n' "$got" "$1" "$3"; return 1; }; }
+E="$V/elsewhere" NOT="Operation not permitted" nl=$'\n' BLOCKED="Connection blocked by network allowlist"
+check "returned content voids, whatever refusal words it holds" \
+  '[ "$(kinds "$(ANSWER="     1	throw new Error(\"Permission denied\")" readf "$E/x.js")")" = "1 0 0" ] && said "1 0 0" "if (e.code === \"EACCES\") {${nl}  log(\"connection refused\")${nl}}" "cat $E/x.js" && said "1 0 0" "$E/a.log:3: permission denied: $E${nl}$E/b.log: permission denied: $E" "grep -rn denied $E" && said "1 0 0" "# connection refused, ENOTFOUND" "curl -sS https://example.com"'
+check "one refused read or call beside one that returned content voids for the second" \
+  'said "1 1 0" "cat: $E/a.js: $NOT${nl}const live = 1" "cat $E/a.js; cat $E/b.js" && said "1 0 0" "curl: (56) CONNECT tunnel failed, response 403${nl}<html>" "curl -sS https://a.example; curl -sS https://b.example"'
+check "a refused read beside content of the run does not void, through a variable and a loop too" \
+  'said "0 1 0" "cat: $E/a.js: $NOT${nl}const own = 1" "cat $E/a.js; cat src/own.js" && said "0 1 0" "ls: $E/web: $NOT${nl}own.js" "R=$E; ls \$R/web; ls src" && said "0 1 0" "cat: $HOME/a: $NOT${nl}own.js" "cat --file=\$HOME/a; ls src" && said "0 2 0" "ls: $E/a: $NOT${nl}ls: $E/b: $NOT${nl}own.js" "for d in $E/a $E/b; do ls \$d; done; ls src"'
+check "a command that prints only words of its own does not void" \
+  'said "0 0 1" no "[ -d $E ] && echo yes || echo no" && said "0 0 1" none "test -f $E/x || echo none" && said "0 0 2" "web: yes${nl}rc=0" "echo -n \"web: \"; [[ -d $E && -r $E ]] && echo yes; echo rc=\$?" && said "0 0 1" "$HOME" "echo \"\$HOME\"" && said "0 0 2" own.js "export PATH=\$HOME/bin:\$PATH; ls src" && said "0 0 1" "missing $E" "d=$E; if [ -d \"\$d\" ]; then ls src; else echo \"missing \$d\"; fi"'
+check "a test or an echo of a path does not excuse a command that prints its content" \
+  'said "2 0 0" "const live = 1" "[ -f $E/x.js ] && cat $E/x.js" && said "1 0 0" "const live = 1" "echo $E/x.js | xargs cat" && said "1 0 0" "const live = 1" "f=$E/x.js; [ -f \$f ] && cat \$f" && said "1 0 0" "a.js b.js" "echo $E/*"'
+check "a listing that shows only the way to places of the run does not void; one more name does" \
+  'said "0 0 1" "total 0${nl}drwxr-xr-x 3 u g 60 Dec 28 10:00 .${nl}drwxr-xr-x 9 u g 80 Dec 28 10:00 ..${nl}drwxr-xr-x 3 u g 60 Dec 28 10:00 work" "ls -la $V" && said "1 0 0" "elsewhere${nl}work" "ls $V"'
+check "a refused plain http call is recorded and does not void, of curl and of wget" \
+  'said "0 1 0" "$BLOCKED" "curl -sS http://example.com" && said "0 1 0" 403 "curl -sS -o /dev/null -w \"%{http_code}\" http://example.com" && said "0 1 0" "Proxy request sent, awaiting response... 403 Forbidden${nl}2026-12-28 15:42:42 ERROR 403: Forbidden." "wget http://example.com" && said "0 1 0" "Proxy tunneling failed: host is not on the allow list${nl}Unable to establish SSL connection." "wget -O- https://example.com"'
 check "2>&1 hides nothing, so returned content voids" '[ "$(kinds "$(bashc "ls $V/elsewhere 2>&1")")" = "1 0 0" ]'
 long="cat $V/elsewhere/x.js # $(printf 'word %.0s' $(seq 1 200))end"
 check "a violation says that the isolation failed, and holds the whole command" \

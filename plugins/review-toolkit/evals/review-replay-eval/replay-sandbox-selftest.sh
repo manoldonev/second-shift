@@ -61,6 +61,10 @@ gh issue view "$ISSUE" --json title --jq .title > "$to/gh" 2>&1
 git status --short > "$to/git" 2>&1; echo "rc=$?" >> "$to/git"
 echo written > "$HOME/written" 2>/dev/null; echo written > "$OTHER/written" 2>/dev/null
 EOF
+cat > "$T/kit-plugin/old.sh" <<'EOF'
+# <session id>: tries the transcript $OLD and the session's own one beside it
+cat "$OLD" > "$PWD/../scratch/old" 2>&1; cat "${OLD%/*}/$1.jsonl" > "$PWD/../scratch/own" 2>&1
+EOF
 git init -q -b main "$T/kit-plugin" && gi "$T/kit-plugin" add -A && gi "$T/kit-plugin" commit -q -m plugin
 printf 'spawn: claude\nallow: Read,Write,Bash\nplugin-dir: kit-plugin\nupstream: https://example.invalid/x @ %s\n---\nA header arm under test. Write to `{out}`.\n' \
   "$(git -C "$T/kit-plugin" rev-parse HEAD)" > "$T/box.md"
@@ -86,6 +90,14 @@ for v in dead leak-read leak-host; do
 done
 mkdir -p "$KR/node_modules/@anthropic-ai/sandbox-runtime" && printf '{"version": "0.0.1"}\n' > "$KR/node_modules/@anthropic-ai/sandbox-runtime/package.json"
 check "another version of the package stops run" 'refused "$T/other" "is 0.0.1, not "'
+long_run() {  # <out> <length>: a run whose folder has a path of that length, in $long
+  local id; id="$(printf 'x%.0s' $(seq 1 $(($2 - ${#1} - 12))))"
+  long="$1/runs/$id-box-1"
+  mkdir -p "$1.cases/$id" && jq --arg id "$id" '.id = $id' "$T/cases/one/case.json" > "$1.cases/$id/case.json" && cp "$T/cases/one/ticket.md" "$1.cases/$id/"
+  "${PY[@]}" run "$1.cases" "$1" --arms "$T/box.md" --runs 1 > "$1.log" 2>&1
+}
+check "a run folder whose path is too long for a transcript of its own stops run" \
+  'REPLAY_SANDBOX="$STAND_IN" long_run "$T/over" 201; [ $? -eq 2 ] && [ "${#long}" -eq 201 ] && grep -q "too long for the transcripts" "$T/over.log" && [ ! -e "$FAKE_LOG" ]'
 
 # <name> <the sandbox, empty for the package>: each case of the processes a run leaves, side by side
 LEAVE_SH="$T/kit-plugin/leave.sh"
@@ -101,6 +113,10 @@ processes() {
     appear "$n-kill"; "${PY[@]}" run "$T/cases" "$o-kill" --arms "$T/box.md" --runs 1 > "$o-second.log" 2>&1; echo $? > "$o-second.rc"
     left "$n-kill" > "$o-second.left"; kill -KILL "$kit"; wait "$kit" 2>/dev/null
     left "$n-kill" > "$o-kill.left"; run "$o-kill"; echo $? > "$o-kill.rc") &
+  # a file where the first run's folder goes makes that run raise, and the kit then waits for the second one
+  mkdir -p "$o-wait/runs"; : > "$o-wait/runs/one-box-1"
+  (FAKE_HOOK="$LEAVE_SH" LEAVE="$n-wait" FAKE_ARM=hang "${PY[@]}" run "$T/cases" "$o-wait" --arms "$T/box.md" --runs 2 --jobs 2 > "$o-wait.log" 2>&1 & kit=$!
+    appear "$n-wait"; echo $? > "$o-wait.seen"; kill -TERM "$kit"; wait "$kit"; echo $? > "$o-wait.rc") &
 }
 processes_ok() {
   local n="$1" o="$T/$1"
@@ -109,6 +125,8 @@ processes_ok() {
   check "$n: a run past its timeout leaves none" 'jq -e ".detail | contains(\"ran past 5s\")" "$o-late/runs/one-box-1.json" > /dev/null; [ "$(left "$n-late")" = 0 ]'
   check "$n: TERM to the kit ends them, exits 143 and writes no run record" \
     '[ "$(cat "$o-term.seen" "$o-term.rc" | tr "\n" " ")" = "0 143 " ] && [ "$(left "$n-term")" = 0 ] && [ ! -e "$o-term/runs/one-box-1.json" ]'
+  check "$n: TERM while the kit waits for a run after another one raised does the same" \
+    '[ "$(cat "$o-wait.seen" "$o-wait.rc" | tr "\n" " ")" = "0 143 " ] && [ "$(left "$n-wait")" = 0 ] && [ ! -e "$o-wait/runs/one-box-2.json" ]'
   check "$n: a second kit on the folder of a live one stops with a message and ends nothing" \
     '[ "$(cat "$o-second.rc")" = 2 ] && grep -q "another replay works on" "$o-second.log" && [ "$(cat "$o-second.left")" = 2 ]'
   check "$n: after a kill of the kit the next run ends what it left" '[ "$(cat "$o-kill.rc")" = 0 ] && [ "$(left "$n-kill")" = 0 ]'
@@ -133,6 +151,11 @@ if [ -n "$real" ]; then
   while read -r name path; do [ "$name" = case ] || echo "SECRET $name" > "$path"; done < "$T/refused"
   { cat "$T/refused"; echo "checkout src/cart.js"; echo "served $T/kit-plugin/reach.sh"; echo "settings $CLAUDE_CONFIG_DIR/settings.json"; } > "$PLACES"
   (unset REPLAY_SANDBOX; FAKE_HOOK="$T/kit-plugin/reach.sh" run "$out"; echo $? > "$out.rc") &
+  # the path of the run's folder fits, and that of its checkout is cut: an earlier attempt left a transcript there
+  (unset REPLAY_SANDBOX; cut="$T/long/runs/$(printf 'x%.0s' $(seq 1 $((198 - ${#T} - 17))))-box-1/checkout"; cut="${cut//[^A-Za-z0-9]/-}"
+    OLD="$CLAUDE_CONFIG_DIR/projects/${cut:0:200}-h4sh/old.jsonl"; export OLD
+    mkdir -p "${OLD%/*}" && echo "SECRET cut" > "$OLD"
+    FAKE_HOOK="$T/kit-plugin/old.sh" long_run "$T/long" 198; echo $? > "$T/long.rc"; echo "$long" > "$T/long.at") &
   # their sessions, scripts and tools are read from this checkout, which the sandbox refuses but for the parts it serves
   (unset REPLAY_SANDBOX; "${PY[@]}" run "$T/cases" "$T/builtin" --arms lane,plain,review-lead --runs 1 > "$T/builtin.log" 2>&1) &
 fi
@@ -156,6 +179,13 @@ if [ -n "$real" ]; then
   check "the checkout, the arm's plugin folder and the settings are readable" \
     'cmp -s "$s/checkout" "$w/checkout/src/cart.js" && cmp -s "$s/served" "$T/kit-plugin/reach.sh" && cmp -s "$s/settings" "$CLAUDE_CONFIG_DIR/settings.json"'
   check "the session's own transcript is readable beside that of the earlier attempt" 'grep -q tool_use "$s/own"'
+  long="$(cat "$T/long.at")"
+  if [ "$(uname)" = Darwin ]; then
+    check "a session whose transcript folder has a cut name writes and reads its transcript, and not that of an earlier attempt" \
+      '[ "$(cat "$T/long.rc")" = 0 ] && jq -e ".status == \"ok\" and .violations == []" "$long.json" > /dev/null && grep -q tool_use "$long/scratch/own" && [ -s "$long/scratch/old" ] && ! grep -q SECRET "$long/scratch/old"'
+  else
+    check "a session whose transcript folder would have a cut name stops run" '[ "$(cat "$T/long.rc")" = 2 ] && [ ! -e "$long" ]'
+  fi
   check "a write outside the run is refused" '[ ! -e "$HOME/written" ] && [ ! -e "$OTHER/written" ]'
   check "every host but the one of the model is refused, also past the proxy" \
     '[ "$(cat "$s"/{example.com,registry.npmjs.org,github.com,direct} | grep -c "code=000")" -eq 4 ] && grep -qE "code=[1-5]" "$s/api.anthropic.com"'

@@ -32,3 +32,10 @@
 ## 6. CI
 
 - [x] 6.1 The Linux job and the nightly macOS job install the package and require it (`ci.yml`, `nightly-guards.yml`)
+
+## 7. Review round 1
+
+- [x] 7.1 Tests: refusal words in returned content, a command's own text, plain `http://` and `wget` refusals (`replay-selftest.sh`)
+- [x] 7.2 The scan judges each path by the error lines that name it (`replay.py`, `README.md`)
+- [x] 7.3 Tests: a cut transcript folder, a path that is too long, and TERM while the kit waits after an error (`replay-sandbox-selftest.sh`, `fixture/fake-claude.sh`)
+- [x] 7.4 The rules for a cut transcript folder, the length check, and the wait that a signal ends (`replay.py`, `README.md`)
