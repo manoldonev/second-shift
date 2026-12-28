@@ -19,11 +19,9 @@ import concurrent.futures
 import contextlib
 import datetime as dt
 import fcntl
-import fnmatch
 import functools
 import glob
 import hashlib
-import itertools
 import json
 import os
 import random
@@ -67,8 +65,6 @@ RUN_NEEDS = ("review_input", "review_prompt", "review_allowlist", "inner_ms", "b
 FLAGS_FROM, FLAGS_TO = 'DISALLOWED="AskUserQuestion', "SPAWN_COMMON=("
 GIT_ENV = {"GIT_AUTHOR_NAME": "replay", "GIT_AUTHOR_EMAIL": "replay@example.invalid",
            "GIT_COMMITTER_NAME": "replay", "GIT_COMMITTER_EMAIL": "replay@example.invalid"}
-NETWORK_TOOL_RE = re.compile(r"WebFetch$|WebSearch$|mcp__")
-NETWORK_COMMAND_RE = re.compile(r"github\.com|\bgh api\b|\bcurl\s|\bwget\s")
 CASE_KEYS = {"id", "store", "head", "base", "base_branch", "branch", "issue", "pr", "pr_title", "record", "plans_dir",
              "control", "items", "accepted", "install", "siblings", "tags"}
 SIBLING_KEYS = ("slug", "store", "default_branch", "sha")
@@ -77,74 +73,6 @@ SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 URL_RE = re.compile(r"^(?:[a-z+]+://(?:[^@/\s]+@)?[^/\s]+/|[^@/\s]+@[^:/\s]+:)([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/.*)?$")
 SOURCES_FILE = ".claude/second-shift/qa-context.md"
 CONFIG_FILE = ".claude/second-shift.config.json"
-PATH_KEYS = ("file_path", "path", "notebook_path")
-HOME_RE = re.compile(r"^~($|/|[A-Za-z_])|\$HOME\b|\$\{HOME\}")
-OWN_HOME_RE = re.compile(r"^~(?=$|/)|\$HOME\b|\$\{HOME\}")
-CARRIED = ("content", "old_string", "new_string", "new_source", "edits")
-# What Claude Code answers when it did not run a call.
-NOT_RUN_RE = re.compile(r"\s*(?:<tool_use_error>|(?:Error: )?(?:No such tool available|Claude requested permissions? to|Permission to use ))")
-# An error line of a program starts with its name or path, a shell's also with the place in the script. The refusal words
-# count only there, because source code and logs hold them too.
-ERROR_LINE_RE = re.compile(r"\[?(?:(?P<path>/[^\s:]*)|(?:\(eval\)|zsh|bash|sh|cd)(?::\w+)*|[A-Za-z][\w+-]*|python[\d.]+): ")
-REFUSED_RE = re.compile(r"operation not permitted|permission denied|\bEPERM\b|\bEACCES\b|no matches found|can't open file", re.I)
-MISSING_RE = re.compile(r"no such file or directory|cannot access|does not exist|not a git repository", re.I)
-NETWORK_REFUSED_RE = re.compile(
-    r"response 403|403 from proxy|Tunnel connection failed: 403|returned error: (?:HTTP/\S+ )?403|could not resolve host"
-    r"|couldn't connect to server|failed to connect to|connection refused|\bENOTFOUND\b|fetch failed", re.I)
-# Whole lines that say it with no program name before: the local gh, the body and the header of the sandbox's proxy, two of
-# wget, and the status that curl -w prints.
-NETWORK_REFUSED_LINES = tuple(map(re.compile, (
-    r'unknown command "api" for "gh"', r"Connection blocked by network allowlist", r"X-Proxy-Error: .*",
-    r"Proxy tunneling failed: .*", r"\S+ \S+ ERROR 403: .*", r"(?:\w+[=: ]+)?(?:000|403)")))
-NOISE_RE = re.compile(r"\(Bash completed with no output\)|No (?:files|matches) found|(?:Error: )?Exit code \d+|Shell cwd was reset to .*"
-                      r"|Found \d+ files?.*|")
-KEYWORDS = {"if", "then", "elif", "else", "do", "while", "until", "!", "{", "time"}
-TESTS = {"test", "[", "[["}
-ECHOES = {"echo", "printf"}
-LISTERS = {"ls", "find", "du"}
-DECLARE = {"export", "local", "readonly", "declare", "typeset"}
-ASSIGN_RE = re.compile(r"([A-Za-z_]\w*)=(.*)", re.S)
-NAME_RE = re.compile(r"\$\{(\w+)\}|\$([A-Za-z_]\w*)")
-HIDDEN_ERRORS_RE = re.compile(r"(?<!\d)2>>?\s*(?!&1)\S|&>|>\s*/dev/null\s+2>&1|(?:2>&1[^|\n]*\||\|&)\s*(?:[ef]?grep|rg|awk|sed)\b")
-# head and tail pass a refusal on, unless other text of the same pipe pushes it out.
-CUT_ERRORS_RE = re.compile(r"([^;|\n]*?)(?:2>&1[^|;\n]*\||\|&)\s*(?:head|tail)\b")
-BRACE_LIST_RE = re.compile(r"(?<!\$)\{([^{}]*,[^{}]*)\}")
-BRACE_RANGE_RE = re.compile(r"(?<!\$)\{[\w-]+\.\.[\w.-]+\}")
-VARIABLE_RE = re.compile(r"\$\{[^{}]*\}|\$\w+")
-BRACKET_RE = re.compile(r"\[(?:\[:\w+:\]|[^\]])+\]")
-
-
-def option_roles(**names: str) -> dict:
-    return {n: role for role, ns in names.items() for n in ns.split()}
-
-
-GREP_ROLES = option_roles(pattern="e regexp", file="f file", data="A B C m d D after-context before-context context max-count "
-                          "directories devices include exclude exclude-dir label")
-AWK_ROLES = option_roles(pattern="e source", file="f file", data="F v field-separator assign")
-SCRIPT_ROLES = option_roles(pattern="e E", attached="F I M i r")
-# Each search program: whether its first plain argument is its pattern, and what its options hold.
-SEARCH = {
-    **dict.fromkeys(("grep", "egrep", "fgrep", "zgrep"), (True, GREP_ROLES)),
-    "rg": (True, option_roles(
-        pattern="e regexp", file="f file", listing="files type-list",
-        data="A B C E M T d g j m r t after-context before-context context encoding max-columns type-not max-depth glob "
-             "iglob threads max-count replace type sort sortr engine colors color context-separator")),
-    **dict.fromkeys(("awk", "gawk", "mawk"), (True, AWK_ROLES)),
-    "sed": (True, option_roles(pattern="e expression", file="f file", suffix="i")),
-    **dict.fromkeys(("perl", "ruby"), (False, SCRIPT_ROLES)),
-    "git": (False, option_roles(pattern="G L S grep")),
-}
-GREPS = {"grep", "egrep", "fgrep", "zgrep", "rg"}
-# These print nothing when their input is empty.
-FILTERS = {*GREPS, "awk", "gawk", "mawk", "sed", "cat", "head", "tail", "less", "more", "nl", "sort", "uniq", "cut", "tr", "tac", "rev"}
-READERS = {*FILTERS, *LISTERS, "wc", "stat", "strings", "tree", "diff", "jq"}
-SILENT = {":", "true", "false", "exit", "return", "cd", "set", "shopt", "read", "unset", "mkdir", "touch", "rm", "sleep", "wait",
-          "done", "fi", "esac", "}", "for", "case"}
-WRAPPERS = {"command", "env", "exec", "builtin", "nice", "nohup", "stdbuf", "sudo", "time", "timeout", "xargs"}
-WRAPPER_VALUES = {"-n", "-I", "-P", "-L", "-u", "-s", "-k", "-d"}
-SHELLS = {"bash", "sh", "zsh"}
-FETCHERS = {"curl", "wget"}
-GIT_REMOTE = {"ls-remote", "fetch", "clone", "pull", "push", "archive", "submodule", "remote"}
 GAIN_TAIL = 0.05
 WORK_ENTRIES = {"origin.git", "checkout", "siblings", "gh", "state", "scratch", "blind", "blind-out", "ticket.md",
                 "lane.log", "lane.status", "plain.log", "install.log", "tmp", "arm.prompt", "arm.json", "arm.log",
@@ -152,7 +80,7 @@ WORK_ENTRIES = {"origin.git", "checkout", "siblings", "gh", "state", "scratch", 
 SANDBOX = "@anthropic-ai/sandbox-runtime"
 # The model, and the renewal of the login: https://code.claude.com/docs/en/network-config
 HOSTS = ("api.anthropic.com", "platform.claude.com")
-REFUSED_HOST = "example.com"
+REFUSED_HOST, REFUSED_FILE = "example.com", "refused.txt"
 REACH = HERE / "reach.md"
 PROGRAMS = ("claude", "node", "git", "jq", "python3", "bash", "rg")
 # What Claude Code writes in its configuration folder, next to projects/ and .claude.json.
@@ -165,9 +93,11 @@ SHARED_TMP = "/private/tmp/claude" if sys.platform == "darwin" else "/tmp/claude
 GRACE_S = 10
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 STOPPING = threading.Event()
-PROBE = """for f in "$1" "$2"; do cat "$f" > /dev/null 2>&1 && echo "read $f"; done
-echo "host $(curl -sS -m 20 -o /dev/null -w ' code=%{http_code}' "https://$3/" 2>&1 | tr '\\n' ' ')"
-"$4" --version > /dev/null 2>&1 && echo started
+# <a file> <a host> <a folder>...: what a run can read, reach and list of them
+PROBE = """file="$1" host="$2"; shift 2
+cat "$file" > /dev/null 2>&1 && echo "read $file"
+for d; do ls -A "$d" 2> /dev/null | while IFS= read -r x; do printf 'entry %s/%s\\n' "$d" "$x"; done; done
+echo "host $(curl -sS -m 20 -o /dev/null -w ' code=%{http_code}' "https://$host/" 2>&1 | tr '\\n' ' ')"
 exit 0
 """
 
@@ -459,7 +389,7 @@ def serve_siblings(c: dict, work: Path) -> None:
 
 
 def served_urls(slug: str) -> list[str]:
-    """The github URL forms of a slug the void scan lets a git command name. insteadOf rewrites by longest prefix, so
+    """The github URL forms of a slug that a git command can name. insteadOf rewrites by longest prefix, so
     each .git form is its own entry: the bare form alone would rewrite it to <bare>.git."""
     return [f"{p}{slug}{g}" for p in ("https://github.com/", "ssh://git@github.com/", "git@github.com:") for g in ("", ".git")]
 
@@ -527,7 +457,6 @@ def sandbox_command() -> tuple[list[str], str]:
     which the selftests use: it isolates nothing."""
     stand_in = os.environ.get("REPLAY_SANDBOX")
     if stand_in:
-        print(f"[replay] WARNING: {stand_in} stands in for the sandbox: these runs are not isolated", file=sys.stderr, flush=True)
         return [stand_in], f"stand-in: {stand_in}"
     want = json.loads((HERE / "package.json").read_text())["dependencies"][SANDBOX]
     package = HERE / "node_modules" / SANDBOX
@@ -687,16 +616,22 @@ def run_boxed(argv: list[str], env: dict, work: Path, rules: dict, a, log: Path)
         end_processes(work)
 
 
-def check_sandbox(root: Path, a) -> None:
-    """Refuses a sandbox that does not start, or that lets a run read a refused file or reach a refused host."""
-    work, secret = root / "sandbox-check", root / "refused.txt"
-    work.mkdir(exist_ok=True)
-    secret.write_text("a run must not read this\n")
-    (work / "probe.sh").write_text(PROBE)
-    log = work / "probe.log"
-    env = session_env(root / "bin")
-    run_boxed(["bash", str(work / "probe.sh"), str(secret), str(HERE / "README.md"), REFUSED_HOST, os.environ.get("REPLAY_CLAUDE") or "claude"],
-              env, work, reach_rules(work, root, [], [root / "bin"], []), a, log)
+def refused_place(path: str, rules: dict) -> bool:
+    """Whether the sandbox refuses a read of a path: the longest entry that holds it decides."""
+    deny = [len(d) for d in rules["deny"] if within(path, d)]
+    allow = [len(d) for d in rules["allow"] if within(path, d)] + [len(p) for p in rules["prefixes"] if path.startswith(p)]
+    return max(deny, default=0) > max(allow, default=0)
+
+
+def check_sandbox(work: Path, root: Path, rules: dict, bindir: Path, a) -> None:
+    """Tests the sandbox with the settings of one run: it must start, and refuse a file, a host and the listing of each
+    refused folder."""
+    sandbox_command()
+    box = work / "sandbox"
+    box.mkdir()
+    (box / "probe.sh").write_text(PROBE)
+    log, folders = box / "probe.log", [d for d in rules["deny"] if os.path.isdir(d) and refused_place(d, rules)]
+    run_boxed(["bash", str(box / "probe.sh"), str(root / REFUSED_FILE), REFUSED_HOST, *folders], session_env(bindir), work, rules, a, log)
     text = log.read_text(errors="replace")
     host = re.search(r"^host (.*)$", text, re.M)
     if not host:
@@ -704,10 +639,13 @@ def check_sandbox(root: Path, a) -> None:
     read = re.findall(r"^read (.*)$", text, re.M)
     if read:
         raise KitError(f"the sandbox lets a run read {', '.join(read)}")
+    # on Linux a refused folder shows the way to the allowed places in it
+    allowed = [*rules["allow"], *rules["prefixes"], *([a.sockets] if a.sockets else [])]
+    seen = [p for p in re.findall(r"^entry (.*)$", text, re.M) if refused_place(p, rules) and not any(within(x, p) for x in allowed)]
+    if seen:
+        raise KitError(f"the sandbox lets a run list {', '.join(sorted({os.path.dirname(p) for p in seen}))}")
     if "code=000" not in host[1] or not re.search(r"response 403|403 from proxy", host[1]):
         raise KitError(f"the sandbox does not refuse the host {REFUSED_HOST}: {host[1].strip()}")
-    if not re.search(r"^started$", text, re.M):
-        raise KitError("the claude program does not start in the sandbox")
 
 
 # ---------- processes ----------
@@ -863,541 +801,20 @@ def transcript_of(sid: str, dirs: list[Path]) -> Path | None:
     return None
 
 
-def shell_words(cmd: str) -> list[str]:
-    # a newline ends a command, so it is a token of its own; an escaped one is no newline
-    lex = shlex.shlex(cmd.replace("\\\n", ""), posix=True, punctuation_chars="();<>|&\n")
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    try:
-        return list(lex)
-    except ValueError:
-        return cmd.split()
-
-
-def path_words(cmd: str) -> list[str]:
-    """The words of a shell command that can name a path: all but the pattern of a search program (SEARCH) and the
-    options of it that hold data. Its file arguments, its -f file and each redirect target stay."""
-    words, out, i = shell_words(cmd), [], 0
-    roles, pending, options = {}, False, False
-
-    def keep(w: str) -> None:
-        out.append(w)
-        if "=" in w:
-            out.append(w.split("=", 1)[1])
-
-    while i < len(words):
-        w = words[i]
-        i += 1
-        if w and set(w) <= set("();<>|&\n"):
-            if set(w) & set("();\n") or not set(w) & set("<>"):
-                roles, pending = {}, False
-            elif i < len(words):
-                keep(words[i])
-                i += 1
-            continue
-        if w.isdigit() and i < len(words) and words[i][:1] in ("<", ">"):
-            continue
-        if not pending and w.lstrip("`") in SEARCH:
-            pending, roles = SEARCH[w.lstrip("`")]
-            options = True
-            continue
-        if not roles:
-            keep(w)
-            continue
-        if options and w == "--":
-            options = False
-            continue
-        if options and w.startswith("-") and len(w) > 1:
-            if w.startswith("--"):
-                key, eq, value = w[2:].partition("=")
-                role, attached = roles.get(key) if len(key) > 1 else None, bool(eq)
-            else:
-                at = next((n for n, ch in enumerate(w) if n and ch in roles), None)
-                role, value = (roles[w[at]], w[at + 1:]) if at else (None, "")
-                attached = bool(value)
-            if role == "suffix":
-                # BSD sed's -i takes its suffix as the next word, GNU's only attached
-                if not attached and i < len(words) and (not words[i] or words[i].startswith(".")):
-                    i += 1
-                continue
-            if role in ("pattern", "file", "listing"):
-                pending = False
-            if role in (None, "attached", "listing"):
-                keep(w)
-                continue
-            if not attached and i < len(words):
-                value = words[i]
-                i += 1
-            if role == "file":
-                keep(value)
-            continue
-        if pending:
-            pending = False
-            continue
-        keep(w)
-    return out
-
-
-def named_paths(name: str, inp: dict) -> list[str]:
-    out = [inp[k] for k in PATH_KEYS if isinstance(inp.get(k), str) and inp[k]]
-    if name == "Glob" and isinstance(inp.get("pattern"), str) and inp["pattern"].startswith("/"):
-        out.append(inp["pattern"])
-    out += [w for word in path_words(shell_command(inp)) for w in brace_words(word)
-            if on_disk(w) or ".." in Path(w).parts or HOME_RE.search(w)]
-    return out
-
-
-def brace_words(word: str) -> list[str]:
-    """The words a shell expands the brace lists of a word to. A sequence such as {a..z} becomes a glob."""
-    done, todo = [], [BRACE_RANGE_RE.sub("*", word)]
-    # the bound is for minified JSON, whose nested objects read as brace lists
-    while todo and len(done) + len(todo) < 1000:
-        w = todo.pop()
-        m = BRACE_LIST_RE.search(w)
-        if m:
-            todo += [w[:m.start()] + part + w[m.end():] for part in m[1].split(",")]
-        else:
-            done.append(w)
-    return list(dict.fromkeys(done + todo))
-
-
-def shell_command(inp: dict) -> str:
-    """The shell command a tool call runs. Bash is not the only tool that runs one: Monitor does too."""
-    return inp["command"] if isinstance(inp.get("command"), str) else ""
-
-
-def on_disk(word: str) -> bool:
-    """Whether an absolute word can be a path: its first directory exists, or can once the shell expands it."""
-    if not word.startswith("/"):
-        return False
-    first = VARIABLE_RE.sub("*", word).lstrip("/").split("/")[0]
-    # Python's glob has no [^...] and no [[:class:]]
-    return not first or os.path.exists(f"/{first}") or bool(glob.glob("/" + BRACKET_RE.sub("?", first)))
-
-
-def refused_place(path: str, rules: dict) -> bool:
-    """Whether the sandbox refuses a read of a real path: the longest entry that holds it decides."""
-    deny = [len(d) for d in rules["deny"] if within(path, d)]
-    allow = [len(d) for d in rules["allow"] if within(path, d)] + [len(p) for p in rules["prefixes"] if path.startswith(p)]
-    return max(deny, default=0) > max(allow, default=0)
-
-
-def outside(raw: str, cwd: str, rules: dict) -> bool:
-    word = OWN_HOME_RE.sub(lambda _: str(Path.home()), raw)
-    if word.startswith("~"):
-        return True
-    if within(word, "/dev"):
-        return False
-    word = os.path.join(cwd, BRACKET_RE.sub("?", VARIABLE_RE.sub("*", word)))
-    if not glob.has_magic(word):
-        return refused_place(os.path.realpath(word), rules)
-    parts = Path(os.path.normpath(word)).parts
-    fixed = next(i for i, x in enumerate(parts) if glob.has_magic(x))
-    base = os.path.realpath(Path(*parts[:fixed]))
-    if refused_place(base, rules):
-        return True
-    parts = (*Path(base).parts, *parts[fixed:])
-    denied = [*rules["deny"], *(d for d in ("/tmp", "/var/tmp") if os.path.realpath(d) in rules["deny"])]
-    return any(len(d) <= len(parts) and all(map(fnmatch.fnmatchcase, d, parts))
-               for d in (Path(d).parts for d in denied))
-
-
-def without_served(cmd: str, slugs: list[str]) -> str:
-    if not slugs:
-        return cmd
-    url = re.compile(r"(?:https://|ssh://git@|git@)?github\.com[/:](?:%s)(?:\.git)?(?![\w.-])" % "|".join(map(re.escape, slugs)))
-    parts = re.split(r"(&&|\|\||[;|\n])", cmd)
-    return "".join(url.sub("", p) if p.split()[:1] == ["git"] else p for p in parts)
-
-
-def tool_calls(transcript: Path) -> list[tuple[str, dict, str | None, tuple[str, bool] | None]]:
-    """Each tool call of a transcript: its name, its input, the cwd it ran in, and its answer with whether that is an
-    error, or None when the transcript holds no answer."""
-    calls, answers = [], {}
+def tool_calls(transcript: Path) -> list[tuple[str, dict]]:
+    """Each tool call of a transcript: its name and its input."""
+    out = []
     for line in transcript.read_text(errors="replace").splitlines():
         try:
             ev = json.loads(line)
         except ValueError:
             continue
-        content = (ev.get("message") or {}).get("content") if isinstance(ev, dict) and ev.get("type") in ("assistant", "user") else None
-        for part in content if isinstance(content, list) else []:
-            kind = part.get("type") if isinstance(part, dict) else None
-            if kind == "tool_use":
+        if not isinstance(ev, dict) or ev.get("type") != "assistant":
+            continue
+        for part in (ev.get("message") or {}).get("content") or []:
+            if isinstance(part, dict) and part.get("type") == "tool_use":
                 inp = part.get("input")
-                calls.append((str(part.get("name")), inp if isinstance(inp, dict) else {}, ev.get("cwd"), part.get("id")))
-            elif kind == "tool_result":
-                said = part.get("content")
-                text = said if isinstance(said, str) else "\n".join(
-                    str(x.get("text") or f"({x.get('type')})") for x in said or [] if isinstance(x, dict))
-                answers[part.get("tool_use_id")] = (text, bool(part.get("is_error")))
-    return [(name, inp, cwd, answers.get(i)) for name, inp, cwd, i in calls]
-
-
-def network(name: str, inp: dict, slugs: list[str]) -> bool:
-    if NETWORK_TOOL_RE.match(name) or (name == "Monitor" and inp.get("ws")):
-        return True
-    cmd = without_served(shell_command(inp), slugs)
-    if not cmd:
-        return False
-    try:
-        shlex.split(cmd)
-    except ValueError:
-        # a line that does not split into its commands, such as one with an apostrophe in a heredoc
-        return bool(NETWORK_COMMAND_RE.search(cmd))
-    commands = simple_commands(cmd)
-    return bool(network_calls(commands, shell_values(commands)))
-
-
-def unwrapped(words: list[str]) -> list[str]:
-    """A command without its assignments and without the programs that only start another, such as env or xargs."""
-    words = list(itertools.dropwhile(ASSIGN_RE.fullmatch, words))
-    while len(words) > 1 and os.path.basename(words[0]) in WRAPPERS:
-        rest = words[1:]
-        if words[0] == "command" and rest[0] in ("-v", "-V"):
-            break
-        while rest and (rest[0].startswith("-") or ASSIGN_RE.fullmatch(rest[0]) or re.fullmatch(r"[\d.]+[smhd]?", rest[0])):
-            rest = rest[2 if rest[0] in WRAPPER_VALUES else 1:]
-        words = rest
-    return words
-
-
-def network_calls(commands: list, values: dict) -> list[list[str]]:
-    """The commands that reach the network, also inside a substitution or a nested shell. One that only names curl, wget or
-    github.com is none."""
-    out = []
-    for raw, _, _ in commands:
-        words = unwrapped(raw)
-        program, rest = (os.path.basename(words[0]), words[1:]) if words else ("", [])
-        scripts = []
-        if program in SHELLS and any(re.fullmatch(r"-\w*c", w) for w in rest):
-            at = next(i for i, w in enumerate(rest) if re.fullmatch(r"-\w*c", w))
-            scripts = rest[at + 1:at + 2]
-        elif program == "eval":
-            scripts = [" ".join(rest)]
-        elif program == "find":
-            scripts = [shlex.join(rest[i + 1:]) for i, w in enumerate(rest) if w in ("-exec", "-execdir", "-ok")]
-        elif program not in SEARCH:
-            scripts = [re.sub(r"\$\(|[`()]", ";", w) for w in raw if "$(" in w or "`" in w]
-        for s in scripts:
-            out += network_calls(simple_commands(s), values)
-        if program in FETCHERS:
-            if not {"-V", "--version", "-h", "--help"} & set(rest):
-                out.append(words)
-        elif program == "gh":
-            # the kit's own gh answers all else from files
-            if rest[:1] == ["api"]:
-                out.append(words)
-        elif not program or program in {*READERS, *ECHOES, *TESTS, *DECLARE, *SILENT} or program == "git" and not GIT_REMOTE & set(rest):
-            continue
-        elif any("github.com" in e for w in path_words(shlex.join([program, *rest])) for e in expansions(w, values)):
-            out.append(words)
-    return out
-
-
-def own_place(word: str, cwd: str, rules: dict) -> bool:
-    """Whether a word names something that is there and that the run may read."""
-    path = os.path.join(cwd, word)
-    return any(not within(p, "/dev") and not refused_place(os.path.realpath(p), rules)
-               for p in ([path] if os.path.lexists(path) else glob.glob(path) if glob.has_magic(path) else []))
-
-
-def own_source(commands: list, values: dict, cwd: str, rules: dict) -> bool:
-    """Whether a command of a shell line can print text that comes from the run itself. The texts of own_texts are none."""
-    fed = False
-    for raw, _, piped in commands:
-        words, reads_pipe, fed = unwrapped(raw), fed, piped
-        program = os.path.basename(words[0]) if words else ""
-        if not program or program in {*SILENT, *TESTS, *DECLARE} or words[-1] == "]]":
-            continue
-        if any("$(" in w or "`" in w for w in words):
-            return True
-        if program in ECHOES:
-            if any("$" in e.replace("$?", "") or "/" in e and glob.has_magic(e) for w in words[1:] for e in expansions(w, values)):
-                return True
-            continue
-        if network_calls([(words, [], False)], values):
-            if any(re.match(r"-\w*w|--write-out", w) for w in words[1:]):
-                return True
-            continue
-        if program == "git":
-            folders = [e for w, d in zip(words, words[1:]) if w == "-C" for e in expansions(d, values)]
-            if not folders or not all(outside(d, cwd, rules) for d in folders):
-                return True
-            continue
-        if program not in READERS or reads_pipe and program in GREPS and any(re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*|--count", w) for w in words):
-            return True
-        named = path_words(shlex.join([program, *words[1:]]))
-        if program not in SEARCH:
-            named = named[1:]
-        if program == "find":
-            named = list(itertools.takewhile(lambda w: not w.startswith("-"), named))
-        named = [w for w in named if not w.startswith("-")][program == "jq":]
-        if not named:
-            if reads_pipe and program in FILTERS:
-                continue
-            return True
-        if any("$" in e or own_place(e, cwd, rules) for w in named for part in brace_words(w) for e in expansions(part, values)):
-            return True
-    return False
-
-
-def hides_errors(cmd: str, cwd: str, rules: dict) -> bool:
-    if HIDDEN_ERRORS_RE.search(cmd):
-        return True
-    for m in CUT_ERRORS_RE.finditer(cmd):
-        before = simple_commands(m[1])
-        if re.search(r"[)}]\s*$", m[1]) or own_source(before, shell_values(simple_commands(cmd)), cwd, rules):
-            return True
-    words = shell_words(cmd)
-    flags = lambda program: {ch for i, w in enumerate(words) if w == program
-                             for f in itertools.takewhile(lambda x: not set(x) & set(";|&\n"), words[i + 1:])
-                             for ch in ([f] if f.startswith("--") else f[1:] if f.startswith("-") else "")}
-    curl = flags("curl")
-    return bool((curl & {"s", "--silent"} and not curl & {"S", "--show-error"}) or flags("wget") & {"q", "--quiet"}
-                or flags("grep") & {"s", "q", "--no-messages", "--quiet"})
-
-
-def simple_commands(cmd: str) -> list[tuple[list[str], list[str], bool]]:
-    """The commands of a shell line: the words of each, the files it writes by a redirect, and whether a pipe reads it."""
-    tokens, out, words, writes, i = shell_words(cmd), [], [], [], 0
-    while i <= len(tokens):
-        w = tokens[i] if i < len(tokens) else ";"
-        i += 1
-        if w and set(w) <= set("();<>|&\n"):
-            if set(w) & set("<>") and not set(w) & set("();\n"):
-                (writes if ">" in w else words).extend(tokens[i:i + 1])
-                i += 1
-                continue
-            while words and words[0] in KEYWORDS:
-                words = words[1:]
-            if words or writes:
-                out.append((words or [":"], writes, "|" in w and "||" not in w))
-            words, writes = [], []
-        elif not (w.isdigit() and tokens[i:] and tokens[i][:1] in ("<", ">")):
-            words.append(w)
-    return out
-
-
-def shell_values(commands: list) -> dict[str, list[str]]:
-    """The values that a shell line itself gives to its variables, by an assignment or a for loop."""
-    values = {"HOME": [str(Path.home())]}
-    for words, _, _ in commands:
-        if words[0] == "for" and words[2:3] == ["in"]:
-            values.setdefault(words[1], []).extend(w for word in words[3:] for w in brace_words(word))
-        for w in words:
-            m = ASSIGN_RE.fullmatch(w)
-            if not m and words[0] not in DECLARE:
-                break
-            if m:
-                values.setdefault(m[1], []).append(m[2])
-    return values
-
-
-def expansions(word: str, values: dict) -> list[str]:
-    """What a word can be once its variables have their values. One with no known value stays."""
-    todo, done = [word], []
-    # the bound is for a value that names its own variable, such as PATH=x:$PATH
-    for _ in range(200):
-        if not todo:
-            break
-        w = todo.pop()
-        m = next((m for m in NAME_RE.finditer(w) if values.get(m[1] or m[2])), None)
-        if m:
-            todo += [w[:m.start()] + v + w[m.end():] for v in values[m[1] or m[2]]]
-        else:
-            done.append(w)
-    return [OWN_HOME_RE.sub(lambda _: str(Path.home()), w) for w in dict.fromkeys(done + todo)]
-
-
-def prints_no_content(words: list[str], piped: bool) -> bool:
-    """Whether a command only tests its paths, or prints them as they are written."""
-    if any("$(" in w or "`" in w for w in words):
-        return False
-    return (words[0] in TESTS or words[-1] == "]]"
-            or words[0] in ECHOES and not piped and not any("/" in w and glob.has_magic(w) for w in words[1:]))
-
-
-def reads_of(path: str, commands: list, values: dict) -> list[str]:
-    """The paths that a shell line gives to a command that can print what is in them, for one path word of the line: the
-    word itself, or what is built from a variable that holds it."""
-    last = lambda w: w.split("=", 1)[1] if "=" in w else w
-    holds = lambda w: not w.startswith("PATH=") and (path in brace_words(w) or path in brace_words(last(w)))
-    names, out, seen = set(), [], False
-    for words, writes, piped in commands:
-        uses = [w for w in words if any((m[1] or m[2]) in names for m in NAME_RE.finditer(w))]
-        held = any(map(holds, words))
-        seen = seen or held or any(path in brace_words(w) for w in [*writes, *words, *map(last, words)])
-        if words[0] == "for" and (held or uses):
-            names.add(words[1])
-        elif words[0] in DECLARE or all(map(ASSIGN_RE.fullmatch, words)):
-            names |= {m[1] for m in map(ASSIGN_RE.fullmatch, words) if m and (holds(m[0]) or m[0] in uses)}
-        elif not prints_no_content(words, piped):
-            out += expansions(last(path), values) if held else []
-            out += [e for w in uses for e in expansions(last(w), values)]
-    return out if seen else expansions(path, values)
-
-
-def own_texts(commands: list, values: dict) -> list[re.Pattern]:
-    """The texts that the echo and printf commands of a shell line print, as far as the line itself shows them."""
-    texts = []
-    for words, _, _ in commands:
-        args = list(itertools.dropwhile(lambda w: re.fullmatch(r"-[neE]+", w), words[1:]))
-        if words[0] not in ECHOES or not args:
-            continue
-        texts.append(" ".join(args))
-        if words[0] == "printf":
-            parts, rest = re.split(r"%[-\d.]*[sdq]", args[0]), args[1:]
-            n = max(len(parts) - 1, 1)
-            texts += ["".join(p + v for p, v in itertools.zip_longest(parts, rest[k:k + n], fillvalue=""))
-                      for k in range(0, len(rest) or 1, n)]
-    pieces = {p.strip() for t in texts for e in expansions(t, values) for p in re.split(r"\\n|\n", e)} - {""}
-    return [re.compile(re.escape(p).replace(re.escape("$?"), r"\d{1,3}")) for p in pieces]
-
-
-def made_of(line: str, texts: list[re.Pattern]) -> bool:
-    """Whether a line is only such texts, one after the other: echo -n ends none."""
-    ends = {0}
-    for i in range(len(line)):
-        if i in ends:
-            ends |= {i + 1} if line[i].isspace() else {m.end() for m in (t.match(line, i) for t in texts) if m}
-    return len(line) in ends
-
-
-def names_path(line: str, path: str, cwd: str) -> bool:
-    forms = {path.rstrip("/") or "/", os.path.normpath(os.path.join(cwd, path)), os.path.realpath(os.path.join(cwd, path))}
-    return any(re.search(r"(?<![\w./~-])" + re.escape(f) + r"/?(?![\w/-]|\.\w)", line) for f in forms)
-
-
-def own_entry(line: str, folder: str, rules: dict) -> bool:
-    """Whether a line of a listing names only a place that the run may see, or a folder on the way to one: on Linux these are
-    what a refused folder holds."""
-    if re.fullmatch(r"total \d\S*", line):
-        return True
-    name = line.split(" -> ")[0].split()[-1] if re.match(r"[-dlbcps][-rwxsStT]{9}", line) else line.rstrip(":")
-    place = os.path.realpath(os.path.join(folder, name))
-    return place == folder or not refused_place(place, rules) or any(within(a, place) for a in rules["allow"])
-
-
-def network_refused(lines: list[str], calls: list[list[str]]) -> bool:
-    """Whether the answer holds a refusal for each network call of the command."""
-    refusals = max(sum(bool(ERROR_LINE_RE.match(x) and NETWORK_REFUSED_RE.search(x)) for x in lines),
-                   *(sum(bool(r.fullmatch(x)) for x in lines) for r in NETWORK_REFUSED_LINES))
-    return refusals >= max(1, sum(max(1, sum("://" in w for w in words)) for words in calls))
-
-
-def fixed_folder(path: str, cwd: str) -> str:
-    """The folder that a glob starts from, or the path itself when it is none."""
-    folder = os.path.join(cwd, path)
-    while glob.has_magic(folder):
-        folder = os.path.dirname(folder)
-    return os.path.realpath(folder)
-
-
-def shows_refused(lines: list[str], errors: list[str], globs: list[str], program: str, cwd: str, rules: dict) -> bool:
-    """Whether the output of a glob names something inside a refused place. The names in a folder that the run may list, a
-    refused place among them, are no content of it."""
-    def inside(name: str) -> bool:
-        place = os.path.normpath(os.path.join(folder, name))
-        real = os.path.realpath(place)
-        return (refused_place(os.path.realpath(os.path.dirname(place)), rules) and refused_place(real, rules)
-                and not any(within(a, real) for a in rules["allow"]))
-
-    matches = [m for g in globs for m in glob.glob(os.path.join(cwd, g))]
-    # ls prints no header for a single folder
-    folder = matches[0] if program == "ls" and len(matches) == 1 else cwd
-    for x in lines:
-        if program == "ls" and x.endswith(":"):
-            # one that the errors name shows nothing, so what follows is of another command
-            folder = cwd if any(names_path(e, x[:-1], cwd) for e in errors) else os.path.join(cwd, x[:-1])
-        elif program in ECHOES:
-            if any(map(inside, x.split())):
-                return True
-        elif program in LISTERS or program == "Glob":
-            if re.fullmatch(r"total \d\S*", x):
-                continue
-            name = x.split(" -> ")[0].split()[-1] if re.match(r"[-dlbcps][-rwxsStT]{9}", x) else x.split("\t")[-1]
-            if inside(name):
-                return True
-        elif program in GREPS or program in ("head", "tail"):
-            m = re.match(r"==> (.+) <==$", x) or re.match(r"([^\s:]+)(?::|$)", x)
-            if m and inside(m[1]):
-                return True
-    return False
-
-
-def glob_outcome(globs: list[str], program: str, lines: list[str], errors: list[str], hidden: bool, commands: list, values: dict,
-                 cwd: str, rules: dict) -> str:
-    """The outcome of a glob that starts in an allowed folder and can match a refused place."""
-    if shows_refused(lines, errors, globs, program, cwd, rules):
-        return "violations"
-    named = [w for x in errors for w in re.findall(r"(?:^|(?<=\s))[^\s:]*/[^\s:]*", x)]
-    denied = any(refused_place(os.path.realpath(os.path.join(cwd, w)), rules) for w in named)
-    names_only = program in {*LISTERS, *ECHOES, "Glob"}
-    if (lines and not names_only and not denied and not any(own_place(g, cwd, rules) for g in globs)
-            and not (hidden and own_source(commands, values, cwd, rules))):
-        return "violations"
-    return "refused" if denied else "not_clear"
-
-
-def outcome(name: str, inp: dict, answer: tuple[str, bool] | None, path: str, cwd: str, rules: dict, slugs: list[str]) -> str:
-    """What the answer of a call shows of its outside part: `refused`, `not_clear`, or `violations` when it returned
-    content. The sandbox was tested before the run, so an answer that hides a refusal is no proof that it failed."""
-    if answer is None or name == "Monitor" or inp.get("run_in_background"):
-        return "not_clear"
-    text, error = answer
-    cmd = shell_command(inp)
-    if error and (not cmd or NOT_RUN_RE.match(text)):
-        return "refused"
-    lines = [x.strip() for x in text.splitlines() if not NOISE_RE.fullmatch(x.strip())]
-    commands = simple_commands(cmd if path else without_served(cmd, slugs))
-    values = shell_values(commands)
-    errors = [x for x in lines if (m := ERROR_LINE_RE.match(x)) and not (m["path"] and refused_place(os.path.realpath(m["path"]), rules))
-              and (REFUSED_RE.search(x) or MISSING_RE.search(x) or NETWORK_REFUSED_RE.search(x))]
-    reads = []
-    if cmd and path:
-        reads = reads_of(path, commands, values)
-        if all(any(names_path(x, r, cwd) for x in errors) for r in reads or expansions(path, values)):
-            return "refused"
-        if not reads:
-            return "not_clear"
-    elif cmd and network_refused(lines, network_calls(commands, values)):
-        return "refused"
-    texts = own_texts(commands, values)
-    rest = [x for x in lines if x not in errors and not made_of(x, texts)]
-    hidden = hides_errors(cmd, cwd, rules)
-    places = reads or expansions(path, values) if path else []
-    if places and all(glob.has_magic(p) and not refused_place(fixed_folder(p, cwd), rules) for p in places):
-        holds = lambda w: path in brace_words(w) or any(p in expansions(w, values) for p in places)
-        program = next((os.path.basename(w[0]) for w in (unwrapped(words) for words, _, _ in commands) if w and any(map(holds, w[1:]))), name)
-        return glob_outcome(places, program, rest, errors, hidden, commands, values, cwd, rules)
-    if path and (name in ("Glob", "Grep") or any(words[0] in LISTERS and path in words for words, _, _ in commands)):
-        folder = fixed_folder(places[0], cwd)
-        # the home folder of another user does not resolve to one
-        rest = [x for x in rest if not refused_place(folder, rules) or not own_entry(x, folder, rules)]
-    if rest:
-        return "not_clear" if hidden and own_source(commands, values, cwd, rules) else "violations"
-    return "refused" if any(REFUSED_RE.search(x) or NETWORK_REFUSED_RE.search(x) for x in errors) else "not_clear"
-
-
-def reaches(session_ids: list[str], work: Path, rules: dict, slugs: list[str] = ()) -> dict[str, list[str]]:
-    """The sessions' reaches past the replay, by outcome: a web, MCP or network call, or a path that the rules of the run
-    refuse. Text that a tool call only carries is no reach. A session whose transcript is not found is a violation:
-    unseen is not clean."""
-    dirs, out = config_dirs(), {"violations": [], "refused": [], "not_clear": []}
-    for sid in session_ids:
-        t = transcript_of(sid, dirs)
-        if not t:
-            out["violations"].append(f"no transcript of session {sid} under {', '.join(map(str, dirs))}")
-            continue
-        for f in [t, *sorted((t.parent / sid / "subagents").rglob("*.jsonl"))]:
-            for name, inp, cwd, answer in tool_calls(f):
-                found = [("a network call", "")] if network(name, inp, slugs) else []
-                found += [(f"outside the replay: {p}", p) for p in named_paths(name, inp) if outside(p, cwd or str(work), rules)]
-                call = json.dumps({k: v for k, v in inp.items() if k not in CARRIED}, ensure_ascii=False) if found else ""
-                for what, path in found:
-                    kind = outcome(name, inp, answer, path, cwd or str(work), rules, slugs)
-                    failed = ", it returned content, so the isolation failed" if kind == "violations" else ""
-                    out[kind].append(f"{what} ({name}){failed}: {call}")
+                out.append((str(part.get("name")), inp if isinstance(inp, dict) else {}))
     return out
 
 
@@ -1419,7 +836,7 @@ def lead_evidence(work: Path, head: str, sid: str, priced: list[str], repo: Path
     checker = repo / "plugins/dev-pipeline/tools/verdict-check.sh"
     called = lead is not None and any(
         name == "Bash" and "verdict-check.sh" in str(inp.get("command")) and f"{repo}/" in str(inp.get("command"))
-        for name, inp, *_ in tool_calls(lead))
+        for name, inp in tool_calls(lead))
     seats = set()
     for m in ((lead.parent / sid / "subagents").rglob("agent-*.meta.json") if lead else ()):
         if m.with_name(m.name.replace(".meta.json", ".jsonl")).is_file():
@@ -1465,7 +882,7 @@ def header_session(c: dict, arm: dict, b: dict, work: Path, rules: dict, bindir:
     settings = {"env": {**background, "BASH_DEFAULT_TIMEOUT_MS": ms, "BASH_MAX_TIMEOUT_MS": ms}}
     sid = str(uuid.uuid4())
     argv = [str(SHIM), "-p", "--session-id", sid, "--model", a.model, "--permission-mode", "acceptEdits", "--permission-prompts", "none",
-            "--disallowedTools", "AskUserQuestion,EnterWorktree,ExitWorktree,WebFetch,WebSearch", "--setting-sources", "project",
+            "--disallowedTools", "AskUserQuestion,EnterWorktree,ExitWorktree", "--setting-sources", "project",
             "--add-dir", str(scratch), "--settings", json.dumps(settings), "--allowedTools", arm["allow"], "--max-turns", "150",
             "--output-format", "json"]
     for d in arm["plugin_dirs"]:
@@ -1527,18 +944,21 @@ def save(rec: dict, root: Path) -> dict:
     return rec
 
 
-def review_one(c: dict, arm: dict, k: int, root: Path, funcs: Path, bindir: Path, a) -> dict:
+def review_one(c: dict, arm: dict, k: int, root: Path, funcs: Path, bindir: Path, a) -> dict | None:
+    if a.unsafe.is_set():
+        return None
     work = run_folder(c, arm, k, root)
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
     try:
-        return save(review(c, arm, k, root, work, funcs, bindir, a), root)
+        rec = review(c, arm, k, root, work, funcs, bindir, a)
+        return rec and save(rec, root)
     finally:
         end_processes(work)
 
 
-def review(c: dict, arm: dict, k: int, root: Path, work: Path, funcs: Path, bindir: Path, a) -> dict:
+def review(c: dict, arm: dict, k: int, root: Path, work: Path, funcs: Path, bindir: Path, a) -> dict | None:
     name = arm["name"]
     rec = {"case": c["id"], "arm": name, "run": k, "cli": a.cli, "setting_sources": os.environ.get("REPLAY_SETTING_SOURCES", "project"),
            "effort": os.environ.get("REPLAY_EFFORT") or None, "sandbox": a.sandbox_label, **arm["source"]}
@@ -1550,6 +970,14 @@ def review(c: dict, arm: dict, k: int, root: Path, work: Path, funcs: Path, bind
     except KitError as e:
         rec.update(status="build-failed", detail=str(e))
         return rec
+    rules = arm_rules(c, arm, b, work, root, funcs, bindir, a)
+    try:
+        check_sandbox(work, root, rules, bindir, a)
+    except KitError as e:
+        a.unsafe.set()
+        raise KitError(f"{c['id']} {name} {k}: {e}. This run and each later one did not start") from e
+    if a.unsafe.is_set():
+        return None  # the test of another run failed during this one's
     served = arm["kind"] in SERVED
     why = run_install(c["install"], b["checkout"], work) if served and c.get("install") else ""
     if why:
@@ -1557,7 +985,7 @@ def review(c: dict, arm: dict, k: int, root: Path, work: Path, funcs: Path, bind
         print(f"[replay] {c['id']} {name} {k}: install-failed ({why}), counted void", flush=True)
         return rec
     slugs = [s["slug"] for s in c.get("siblings", [])] if served else []
-    pd, rules = plans_dir(c, b["checkout"]), arm_rules(c, arm, b, work, root, funcs, bindir, a)
+    pd = plans_dir(c, b["checkout"])
     if name == "lane":
         ghdir = work / "gh"
         write_gh(c, b, ghdir, c["issue"])
@@ -1588,26 +1016,24 @@ def review(c: dict, arm: dict, k: int, root: Path, work: Path, funcs: Path, bind
         status = "posted" if text else f"miss: {(out / 'why').read_text().strip() if (out / 'why').exists() else rc}"
     results = results_of(work, {s.split("/")[1] for s in slugs})
     sids = [j["session_id"] for j in results]
-    verdict, unseen = "ok" if text and status.startswith("posted") else "no-verdict", []
+    verdict = "ok" if text and status.startswith("posted") else "no-verdict"
     if name == LEAD:
         ev = lead_evidence(work, b["head"], sid, sids, a.lane_repo)
-        sids, unseen = ev["sessions"], ev["unseen"]
+        sids = ev["sessions"]
         rec.update(steps=ev["steps"], seats=ev["seats"], unpriced=ev["unpriced"])
         gaps = [f"{k} did not run" for k, ran in ev["steps"].items() if not ran]
-        gaps += ["a session left no result file and no transcript"] if unseen else []
+        gaps += ["a session left no result file and no transcript"] if ev["unseen"] else []
         if verdict == "ok" and gaps:
             verdict, status = "incomplete", ", ".join(gaps)
     elif sid and text and not sids:
-        # a session killed after it wrote its verdict left no envelope, and its transcript is still to be scanned
+        # a session killed after it wrote its verdict left no envelope
         sids = [sid]
     rec.update(status=verdict, detail=status, text=text,
                models=sorted({m for j in results for m in (j.get("modelUsage") or {})}),
                cost_usd=round(sum(j.get("total_cost_usd") or 0 for j in results), 4), sessions=sids,
-               wall_s=round(time.time() - t0),
-               **reaches([s for s in sids if s not in unseen], work, rules, slugs), work=str(work))
+               wall_s=round(time.time() - t0), work=str(work))
     print(f"[replay] {c['id']} {name} {k}: {rec['status']} ({status}) models={rec['models']} "
-          f"cost={rec['cost_usd']} wall={rec['wall_s']}s violations={len(rec['violations'])} refused={len(rec['refused'])} "
-          f"not_clear={len(rec['not_clear'])}", flush=True)
+          f"cost={rec['cost_usd']} wall={rec['wall_s']}s", flush=True)
     return rec
 
 
@@ -1714,8 +1140,7 @@ def run_batch(a) -> int:
               "never do: use an out dir outside any repo, such as one under $TMPDIR", file=sys.stderr)
         return 2
     a.lock = hold(root)
-    for left in (root / "runs", root / "sandbox-check"):
-        end_processes(left)
+    end_processes(root / "runs")
     arms = [load_arm(x) for x in a.arms.split(",")]
     names = [arm["name"] for arm in arms]
     # lower-cased, as a case-insensitive file system sees the run files the names go into
@@ -1730,7 +1155,10 @@ def run_batch(a) -> int:
     funcs = write_functions(root / "run-functions.sh", run_sh_text)
     bindir = install_gh(root / "bin")
     a.sandbox, a.sandbox_label = sandbox_command()
-    check_sandbox(root, a)
+    if a.sandbox_label.startswith("stand-in"):
+        print(f"[replay] WARNING: {a.sandbox[0]} stands in for the sandbox: these runs are not isolated", file=sys.stderr, flush=True)
+    (root / REFUSED_FILE).write_text("a run must not read this\n")
+    a.unsafe = threading.Event()  # set by the first run whose test of the sandbox fails
     a.lane_repo = REPO
     try:
         if a.lane_at:
@@ -2090,9 +1518,8 @@ def compare(old: dict, new: dict, alpha: float, trials: int, seed: int, tag: str
         tests.append({"name": name + " per graded review", "old": o / go if go else 0.0, "new": n / gn if gn else 0.0,
                       "diff": obs[i], "bar": bar, "loss": obs[i] > bar, "totals": [o, n]})
     # Coverage: the share of the runs the kit did not void that reached a graded verdict. A change that makes reviews
-    # fail or time out loses there, even when the verdicts it does post score well. A void is a failed install or a
-    # read outside the replay, such as the operator's own checkout or a global install; the lane checkout's installed
-    # source and the served sibling clones are inside it. A void is a limit of the kit, reported but not a loss.
+    # fail or time out loses there, even when the verdicts it does post score well. A void is a failed install or,
+    # in a batch of an older kit, a read outside the replay. It is a limit of the kit, reported but not a loss.
     live = lambda a, c: a["cases"][c]["attempted"] - a["cases"][c]["void"]
     ao = sum(live(old, c) for c in ov) or sum(map(len, ov.values()))
     an = sum(live(new, c) for c in nv) or sum(map(len, nv.values()))

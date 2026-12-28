@@ -24,9 +24,12 @@ needs Node 22.12 or later. On Linux it also needs `bubblewrap`, `socat` and `rip
 `sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict`. Both loosen a protection of the whole machine until the next
 restart.
 
-Before the first session `run` tries to read a file and to reach a host that must both be refused, and starts `claude
---version`. It exits 2 with a message when the package is missing or has another version, when the sandbox does not start or
-lets one of the two through, or when `claude` does not start in it. `REPLAY_CLAUDE` names another `claude`.
+Before the first session of each run, `run` tests the sandbox with that run's own settings: it tries to list each refused
+folder that exists, to read a file that must be refused, and to reach a host that must be refused. An empty listing, or one that
+shows only the way to a place that the run may read, counts as refused. When the package is missing or has another version, or
+the sandbox does not start or lets something through, that run and each later one do not start. Runs that are already active
+end normally and keep their records. Then `run` exits 2 with a message. A hole that this test does not try is not
+found. `REPLAY_CLAUDE` names another `claude`.
 
 `REPLAY_SANDBOX=<program>` puts a stand-in in place of the package, for the selftests. It isolates nothing: `run` prints a
 warning, and each run record says `stand-in` under `sandbox`.
@@ -154,8 +157,8 @@ stays bench-only until the operator rules.
 
 ## What a session can reach
 
-- `claude-shim.sh` runs every session with `--setting-sources project` (`REPLAY_SETTING_SOURCES` overrides it) and
-  no MCP server. Under user settings a session takes the operator's effort level, model and plugins, and a tracker
+- `claude-shim.sh` runs every session with `--setting-sources project` (`REPLAY_SETTING_SOURCES` overrides it),
+  no MCP server or connector, no web search and no web fetch. Under user settings a session takes the operator's effort level, model and plugins, and a tracker
   connector can read today's ticket. The one user setting kept is `effortLevel`, the effort the lane runs at: the kit
   reads it and passes it as `--effort` to every session, grader included, and records it per run. `REPLAY_EFFORT`
   overrides it. `run` refuses to start when neither sets one, and `compare` refuses batches of different efforts.
@@ -179,31 +182,8 @@ stays bench-only until the operator rules.
   `<out>` does it first. A process that moved to a folder outside the run is not looked for. While one kit works on an
   `<out>`, a second `run` on it exits 2.
 
-After the run, each session's transcript and each of its subagents' transcripts (each `*.jsonl` below `<sid>/subagents`, a
-Workflow's agents included) are scanned, under every `~/.claude*` and `$CLAUDE_CONFIG_DIR`. A reach is a web tool, an MCP
-tool, a `Monitor` socket, a shell command (of `Bash`, `Monitor` or any tool with a `command`) that runs `gh api`, `curl` or
-`wget` or gives `github.com` to a program that can reach it (except a served sibling's URL in a git command), or a path that the
-sandbox refuses. A command that only names one of these, such as `which curl`, is no reach. The run
-record puts each reach, with the whole command, in one of three lists by the answer that the session got:
-
-- `violations`: it returned content, so the isolation failed. A session whose transcript is not found is here too. The run is
-  void and is not graded.
-- `refused`: an error line of the answer names the path, or the answer holds a refusal for each network call of the command.
-  Refusal words inside other text do not count. The run counts.
-- `not_clear`: the command only tests or prints the path. Or it hides its errors, as with `2>/dev/null`, and another part of
-  it can have printed the text. Or a glob such as `/*` covers allowed and refused places, and the answer shows neither a
-  refusal nor something inside a refused place. Or it ran in the background, or the transcript holds no answer, an empty one,
-  or only text that the command's own `echo` and `printf` print.
-  On Linux a refused folder lists only the way to the places that the run may see, and that is here too. The run counts.
-
-Any other text with no refusal of the path is a violation, also when the command hides its errors and only the refused place can
-have printed it.
-
-The paths are `file_path`, `path`, `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` shell token,
-resolved with realpath against the session's cwd. The text another tool carries, such as a report that names a URL, is no
-reach. The pattern given to `grep`, `rg`, `awk`, `sed`, `perl`, `ruby` or a git search option is no path, whatever it holds
-(`SEARCH` in `replay.py`); the files they read are. An absolute token whose first directory does not exist is no path
-either. Brace lists are expanded first, and a glob or a variable counts when it can match a refused place.
+The kit does not judge or record which outside places a session tried to read. A new run is void only when its `install`
+failed. A stored record that lists `violations`, from a batch before the sandbox, stays void.
 
 ## Run, grade, score
 
@@ -223,8 +203,7 @@ Claude Code cuts the name of a transcript folder at 200 characters, so `run` als
 (on Linux, whose session folder) has a longer path.
 
 `run` writes `<out>/runs/<case>-<arm>-<run>.json` (verdict text, resolved models, CLI version, setting sources,
-cost, wall time, session ids, the sandbox's version, violations, refused and not clear reaches) and
-`<out>/batch-<time>.json`. A run that Ctrl-C or TERM cut off gets no record.
+cost, wall time, session ids, the sandbox's version) and `<out>/batch-<time>.json`. A run that Ctrl-C or TERM cut off gets no record.
 
 `grade` gives each case's verdicts blind ids (`<case>-Z01`, ...), drops the record-row table and the lines that name
 an arm, and has one `JUDGE_MODEL` session grade them all against the key: `grades/<case>/verdicts-blind.md`, `mapping.json`
@@ -276,9 +255,8 @@ A loss is any one of:
 3. Wrong findings plus findings on accepted decisions, per graded review, rise above their bar.
 4. The share of runs that reached a graded verdict, out of the runs the kit did not void, drops below its bar; or a
    case has fewer than 2 graded reviews in the new batch only, with at least 2 runs not void. A change that makes
-   reviews fail or time out loses here, even when the verdicts it does post score well. A void is a failed install or
-   a reach outside the replay that returned content, which the sandbox should have refused: a fault of the kit, so it is
-   counted and reported, never a loss.
+   reviews fail or time out loses here, even when the verdicts it does post score well. A void is a failed install
+   or a stored record that lists `violations`: a fault of the kit, so it is counted and reported, never a loss.
 
 A case with fewer than 2 graded reviews in either batch is left out of 1 to 3, and the report names it. Each bar is the
 `alpha`/4 tail of what two batches of an unchanged arm show, drawn by resampling whole graded reviews case by case out

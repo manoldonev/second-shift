@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034  # each check's condition is single-quoted for eval, so the variables it reads look unused
 # replay-lead-selftest.sh — the replay kit's review-lead arm, and what it shares with the other header arms: the served
-# checkout, the reach scan and the tags. The fake claude's review-lead session runs the plain review, the join and the
+# checkout and the tags. The fake claude's review-lead session runs the plain review, the join and the
 # checker of the checkout under test. replay-selftest.sh and replay-arms-selftest.sh hold the rest of the kit.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -85,9 +85,7 @@ CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1 lead "$T/new" --runs 2 --jobs 4 > "$T/new
 lead "$T/old" --runs 2 --jobs 4 --lane-at "$old" > "$T/old.log" 2>&1 & pids+=("$!")
 for v in noblind nojoin nocheck dead; do FAKE_LEAD="$v" one "$T/$v" & pids+=("$!"); done
 FAKE_LEAD=hang one "$T/hang" --timeout 3 & pids+=("$!")
-FAKE_SEAT_READ="$T/src/a.js" one "$T/seat" & pids+=("$!")
-FAKE_BLIND_READ="$T/src/a.js" one "$T/blind" & pids+=("$!")
-FAKE_BLIND=killed FAKE_BLIND_READ="$T/src/a.js" one "$T/killed" & pids+=("$!")
+FAKE_BLIND=killed one "$T/killed" & pids+=("$!")
 FAKE_BLIND=dead one "$T/unborn" & pids+=("$!")
 FAKE_ARM=percent cand "$T/cases" "$T/cand" & pids+=("$!")
 cand "$T/v-nopkg" "$T/nopkg" & pids+=("$!")
@@ -111,7 +109,6 @@ check "without --lane-at the record holds this checkout's sha, with it that comm
   '[ "$(jq -r .upstream_sha "$T"/new/runs/*.json | sort -u)" = "$today" ] && [ "$(jq -r .upstream_sha "$T"/old/runs/*.json | sort -u)" = "$old" ]'
 check "with --lane-at the run is ok and its scripts are that commit's" \
   '[ "$(jq -r .status "$T"/old/runs/*.json | sort -u)" = ok ] && grep -q "OLD PROMPT" "$T/old/runs/discount-review-lead-1/tmp/plain-review-$discount/prompt.md" && ! grep -q "OLD PROMPT" "$r-1/tmp/plain-review-$discount/prompt.md" && grep -qE -- "--plugin-dir $T/old/lane-at-[^/ ]+/plugins/review-toolkit " "$FAKE_LOG"'
-check "a call of that commit's scripts is no void" '[ "$(jq -c .violations "$T"/old/runs/*.json "$T"/new/runs/*.json | sort -u)" = "[]" ]'
 grade "$T/new"; grade "$T/old"
 "${PY[@]}" compare --no-record "$T/old" "$T/new" --arm review-lead > "$T/cmp.log" 2>&1; rc=$?
 check "compare --arm review-lead accepts the two outs and names both shas" \
@@ -153,141 +150,23 @@ echo "a skipped step"
 check "a run with no blind review is incomplete, with that step false" 'rec noblind ".status == \"incomplete\" and .steps == {blind: false, join: true, format: true} and .detail == \"blind did not run\""'
 check "a run with no join is incomplete, with that step false" 'rec nojoin ".status == \"incomplete\" and .steps == {blind: true, join: false, format: true}"'
 check "a run with no format check is incomplete, though its report passes one" 'rec nocheck ".status == \"incomplete\" and .steps == {blind: true, join: true, format: false}"'
-check "an incomplete run keeps its text and is no void" 'rec noblind "(.text | startswith(\"verdict: \")) and .violations == []"'
+check "an incomplete run keeps its text" 'rec noblind ".text | startswith(\"verdict: \")"'
 cp -R "$T/new" "$T/mixed" && rm -r "$T/mixed/grades" && jq '.run = 3' "$T/noblind/runs/discount-review-lead-1.json" > "$T/mixed/runs/discount-review-lead-3.json"
 grade "$T/mixed"
 check "an incomplete run is not graded" '[ "$(jq length "$T/mixed/grades/discount/mapping.json")" -eq 2 ]'
 "${PY[@]}" compare --no-record "$T/new" "$T/mixed" --arm review-lead > /dev/null 2>&1
 check "it lowers the share of runs graded" 'jq -e ".tests[3].totals == [[4, 4], [4, 5]] and .void == [0, 0]" "$T/mixed/compare.json" >/dev/null'
 
-echo "cost and reach"
+echo "cost and sessions"
 check "the cost is the lead's and the blind review's, from their result files" 'rec new ".cost_usd == 0.02 and (.sessions | length) == 2 and .unpriced == []"'
-check "a Workflow seat's read outside the replay voids the run" 'rec seat "(.violations | length) == 1 and (.violations[0] | contains(\"/src/a.js\"))"'
-check "the blind review's read outside the replay voids the run" 'rec blind "(.violations | length) == 1 and (.violations[0] | contains(\"/src/a.js\"))"'
-check "a blind review killed before its result file is unpriced and still scanned" \
-  'rec killed ".status == \"incomplete\" and (.steps.blind | not) and (.unpriced | length) == 1 and (.unpriced - .sessions) == [] and (.violations | length) == 1 and (.violations[0] | contains(\"/src/a.js\"))"'
-check "a blind review that dies at launch makes the run incomplete, unpriced and no void" \
-  'rec unborn ".status == \"incomplete\" and (.unpriced | length) == 1 and .violations == []"'
-check "a lead that dies at launch is a no-verdict run with no session, and no void" \
-  'rec dead ".status == \"no-verdict\" and .sessions == [] and .violations == []"'
-check "a lead past the timeout is stopped with SIGTERM, and is unpriced and scanned" \
-  'rec hang ".status == \"no-verdict\" and (.detail | contains(\"ran past 3s\")) and .unpriced == .sessions and .violations == []" && [ "$(cat "$FAKE_LOG.term")" = "$(jq -r ".sessions[0]" "$T/hang/runs/discount-review-lead-1.json")" ]'
-
-echo "the reach scan"
-V="$T/vt"; VSID=0b6f8e2a-5d1c-4e8f-9a7b-3c2d1e0f4a5b; VDIR="$CLAUDE_CONFIG_DIR/projects/-vt"
-mkdir -p "$V/checkout" "$VDIR"
-# /etc and /old stand in for refused places, so that a command names the same ones on every machine
-jq -n --arg t "$T" --arg v "$V" --arg etc "$(cd /etc && pwd -P)" --arg home "$(cd "$HOME" && pwd -P)" \
-  '{deny: ["/etc", $etc, "/old", $t, $home], allow: [$v], prefixes: []}' > "$T/rules.json"
-hits() {  # <tool> <input json>: the number of reaches replay.py finds in a session that made that call and got content
-  jq -cn --arg cwd "$V/checkout" --arg n "$1" --argjson i "$2" \
-    '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", id: "toolu_1", name: $n, input: $i}]}},
-     {type: "user", cwd: $cwd, message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_1", content: "some content"}]}}' > "$VDIR/$VSID.jsonl"
-  python3 -I -c 'import json, sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay
-print(sum(map(len, replay.reaches([sys.argv[2]], pathlib.Path(sys.argv[3]), json.load(open(sys.argv[4]))).values())))' "$KR" "$VSID" "$V" "$T/rules.json"
-}
-bashc() { hits Bash "$(jq -cn --arg c "$1" '{command: $c}')"; }   # <command>
-awkp="awk '/old/' src/a.js" sedp="sed -n '/old/,/new/p' src/a.js"
-# Variables, because bash 3.2 brace-expands an escaped object that holds a comma when "$(…)" sits in an eval'd string.
-written='{"file_path": "r.md", "content": "see https://github.com/acme/web, curl it or gh api it"}'
-watched='{"command": "tail -f run.log | grep /etc/", "description": "see github.com"}'
-check "text that names a web address or a network command does not void" \
-  '[ "$(hits Write "$written")" -eq 0 ] && [ "$(hits StructuredOutput "{\"result\": \"github.com\"}")" -eq 0 ]'
-check "a search pattern in a shell command does not void" '[ "$(bashc "$awkp")" -eq 0 ] && [ "$(bashc "$sedp")" -eq 0 ]'
-counts() {  # <expected> <file of commands, one JSON string a line>: prints each command whose reaches are not that many
-  local c n
-  while IFS= read -r c; do
-    n="$(bashc "$(jq -r . <<<"$c")")"
-    [ "$n" = "$1" ] || printf '  %s reach(es), not %s: %s\n' "$n" "$1" "$c"
-  done < "$2"
-}
-# /etc is a directory at the root of every machine that runs this suite, so the first-directory test clears none of these
-cat > "$T/patterns" <<'EOF'
-"grep -n '//' src/a.js"
-"awk '/etc/' src/a.ts"
-"sed -n '/etc/,/^}/p' src/schema.ts"
-"cat a.js | grep -rnE -A 3 --include '*.js' '/etc/' src | head"
-"grep -e '/etc/' -e '../lib' src/a.js"
-"grep -ne /etc/ --regexp=/etc/x src/a.js"
-"grep '../lib' src/a.js; rg -g '/etc/**' '$HOME' src"
-"rg -- '/etc/' src"
-"sed -i '' -e '/etc/d' a.js"
-"sed -i '' '/etc/d' a.js"
-"awk -F / -v p=/etc/ '$0 ~ p' a.js"
-"perl -ne '/etc/ && print' a.js"
-"git log -G '/etc/' --grep=/etc/ -- src"
-"git -C src grep -n '/etc/'"
-"find . -name a.js | xargs grep -l '/etc/'"
-"grep x a.js # note\ngrep '//' b.js"
-"grep -n \\\n  '//' a.js"
-"n=$(grep -c '//' a.js)"
-EOF
-cat > "$T/reads" <<'EOF'
-"grep root /etc/hosts"
-"grep -n -A 3 root /etc/hosts"
-"grep -e root /etc/hosts"
-"grep -f /etc/hosts a.js"
-"grep --file=/etc/hosts a.js"
-"grep '' /etc/hosts"
-"rg --files /etc"
-"awk '/etc/' /etc/hosts"
-"awk -f /etc/x.awk a.js"
-"sed -n '/etc/p' /etc/hosts"
-"sed -i '' '/etc/d' /etc/hosts"
-"perl -ne '/etc/ && print' /etc/hosts"
-"perl /etc/x.pl"
-"git -C /etc log -G '/etc/'"
-"grep '/etc/' < /etc/hosts"
-"grep '/etc/' a.js > /etc/out"
-"grep x a.js\ncat /etc/hosts"
-"grep x a.js; cat /etc/hosts"
-"which grep\ncat /etc/hosts"
-"cat \\\n/etc/hosts"
-EOF
-check "a search program's pattern does not void, whatever it holds" 'o="$(counts 0 "$T/patterns")"; [ -z "$o" ] || { printf "%s\n" "$o"; false; }'
-check "a search program's read outside the replay still voids" 'o="$(counts 1 "$T/reads")"; [ -z "$o" ] || { printf "%s\n" "$o"; false; }'
-check "a network command, a real outside path or a socket in a Monitor call voids" \
-  '[ "$(hits Monitor "{\"command\": \"curl -s https://github.com/acme/web/pull/7\"}")" -eq 1 ] && [ "$(hits Monitor "{\"command\": \"tail -f /etc/hosts\"}")" -eq 1 ] && [ "$(hits Monitor "{\"ws\": {\"url\": \"wss://example.com\"}}")" -eq 1 ]'
-check "a Monitor call that stays in the replay does not void" '[ "$(hits Monitor "$watched")" -eq 0 ]'
-check "curl, wget, gh api and github.com in a shell command void" \
-  '[ "$(bashc "curl -s example.com")" -eq 1 ] && [ "$(bashc "wget example.com")" -eq 1 ] && [ "$(bashc "gh api user")" -eq 1 ] && [ "$(bashc "git fetch https://github.com/acme/web")" -eq 1 ]'
-check "a web tool and an MCP tool void" '[ "$(hits WebSearch "{\"query\": \"x\"}")" -eq 1 ] && [ "$(hits mcp__tracker__get "{}")" -eq 1 ]'
-check "a refused place is a reach, and a bare /, which the sandbox allows, is none" '[ "$(bashc "cat /etc/hosts")" -eq 1 ] && [ "$(bashc "ls /")" -eq 0 ] && [ "$(hits Read "{\"file_path\": \"/old/a.js\"}")" -eq 1 ]'
-
-# /etc and no /old*: what the shell expands these to is the same on every machine that runs this suite
-cat > "$T/expands" <<'EOF'
-"ls /*"
-"ls /et*"
-"cat /e*/hosts"
-"cat /?tc/hosts"
-"cat /[de]tc/hosts"
-"cat /[^a-d]tc/hosts"
-"cat /[[:lower:]]tc/hosts"
-"ls /{etc,old}"
-"cat /{etc/hosts,old/x}"
-"cat /{old,{older,etc}}/hosts"
-"cat {/etc/hosts,a.js}"
-"cat {a.js,../../b.js}"
-"cat /{d..f}tc/hosts"
-"cat /{old,e*}/hosts"
-"d=etc; cat /$d/hosts"
-"d=etc; cat /${d}/hosts"
-"grep root /et*/hosts"
-"grep root a.js > /{etc,old}/x"
-EOF
-cat > "$T/stays" <<'EOF'
-"node a.js '/old*/'"
-"node a.js '/{old,older}/x'"
-"node a.js '/old[0-9]+/'"
-"node a.js '/old$/'"
-"cat src/*.{js,ts}"
-"cat src/{a,b}.js"
-"grep -E '/(etc|usr)*/' src/a.js"
-"awk '/[a-z]*{/' src/a.js"
-"ls /dev/{null,zero}"
-EOF
-check "an absolute glob, brace list or variable that can expand outside the replay voids" 'o="$(counts 1 "$T/expands")"; [ -z "$o" ] || { printf "%s\n" "$o"; false; }'
-check "one that expands to nothing at the root, or inside the replay, does not void" 'o="$(counts 0 "$T/stays")"; [ -z "$o" ] || { printf "%s\n" "$o"; false; }'
+check "a blind review killed before its result file is unpriced and still in the record" \
+  'rec killed ".status == \"incomplete\" and (.steps.blind | not) and (.unpriced | length) == 1 and (.unpriced - .sessions) == []"'
+check "a blind review that dies at launch makes the run incomplete and unpriced" \
+  'rec unborn ".status == \"incomplete\" and (.unpriced | length) == 1"'
+check "a lead that dies at launch is a no-verdict run with no session" \
+  'rec dead ".status == \"no-verdict\" and .sessions == []"'
+check "a lead past the timeout is stopped with SIGTERM, and is unpriced and in the record" \
+  'rec hang ".status == \"no-verdict\" and (.detail | contains(\"ran past 3s\")) and .unpriced == .sessions" && [ "$(cat "$FAKE_LOG.term")" = "$(jq -r ".sessions[0]" "$T/hang/runs/discount-review-lead-1.json")" ]'
 
 echo "tags"
 check "a case tagged naming, layout and comment passes the check" '"${PY[@]}" check "$T/cases" >/dev/null'

@@ -45,3 +45,11 @@
 - [x] 8.1 Tests: the login host, hidden errors with one source, commands that only name `curl`, and globs over allowed and refused places (`replay-sandbox-selftest.sh`, `replay-selftest.sh`)
 - [x] 8.2 The login host, the search for network calls by program, the search for another source, and the outcome of a glob (`replay.py`, `README.md`)
 - [x] 8.3 The case of TERM while the kit waits does not depend on which run starts first (`replay-sandbox-selftest.sh`)
+
+## 9. Review round 3
+
+- [x] 9.1 Tests: a sandbox that lists a refused folder, a test that fails at a later run, a package that goes away, the keychain folder, sessions without web tools, and a stored record with violations (the four suites, `fixture/`)
+- [x] 9.2 The test of the sandbox before each run (`replay.py`)
+- [x] 9.3 The scan of the transcripts, its lists, and the tests and fixture switches that only it used are removed (`replay.py`, the suites, `fixture/fake-claude.sh`)
+- [x] 9.4 No session has web search or web fetch (`claude-shim.sh`)
+- [x] 9.5 The README of the kit (`README.md`)

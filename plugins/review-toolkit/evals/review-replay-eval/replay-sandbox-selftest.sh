@@ -79,17 +79,45 @@ check "the package is pinned to one exact version, in package.json and in the lo
 K="$T/kit"; KR="$K/plugins/review-toolkit/evals/review-replay-eval"
 mkdir -p "$KR" && cp -R "$REPO/plugins/dev-pipeline" "$K/plugins/" && tar -C "$HERE" --exclude node_modules -cf - . | tar -xf - -C "$KR"
 git init -q -b main "$K" && gi "$K" add -A && gi "$K" commit -q -m kit
-refused() {  # <out> <text>: exit 2 with that message, and no session
+refused() {  # <out> <text>: exit 2 with that message, no session and no run record
   local PY=(python3 -I "$KR/replay.py")
-  run "$1"; [ $? -eq 2 ] && grep -qF -- "$2" "$1.log" && [ ! -e "$FAKE_LOG" ] && [ -z "$(ls "$1/runs")" ]
+  run "$1"; [ $? -eq 2 ] && grep -qF -- "$2" "$1.log" && [ ! -e "$FAKE_LOG" ] && [ -z "$(find "$1/runs" -name 'one-*.json')" ]
 }
 check "a missing package stops run" 'refused "$T/missing" "is not installed: run npm ci in $KR"'
-for v in dead leak-read leak-host; do
-  want="the sandbox does not start"; [ "$v" != leak-read ] || want="the sandbox lets a run read"; [ "$v" != leak-host ] || want="the sandbox does not refuse the host"
+for v in dead leak-read leak-list leak-host; do
+  case "$v" in
+    dead) want="the sandbox does not start" ;; leak-read) want="the sandbox lets a run read $T/$v/refused.txt" ;;
+    leak-list) want="the sandbox lets a run list " ;; *) want="the sandbox does not refuse the host" ;;
+  esac
   check "a sandbox that is $v stops run" 'REPLAY_SANDBOX="$STAND_IN" FAKE_SANDBOX="$v" refused "$T/$v" "$want"'
 done
-mkdir -p "$KR/node_modules/@anthropic-ai/sandbox-runtime" && printf '{"version": "0.0.1"}\n' > "$KR/node_modules/@anthropic-ai/sandbox-runtime/package.json"
+PKG="$KR/node_modules/@anthropic-ai/sandbox-runtime"
+mkdir -p "$PKG/dist" && printf '{"version": "0.0.1"}\n' > "$PKG/package.json"
 check "another version of the package stops run" 'refused "$T/other" "is 0.0.1, not "'
+# the first run's session waits until the second run's test is over, so a third run would have started
+printf 'for ((i = 0; i < 300; i++)); do ! grep -qs "^host" ../../one-box-2/sandbox/probe.log || break; sleep 0.1; done; sleep 1\n' > "$T/kit-plugin/outlast.sh"
+leak_at() {  # <out> <the run that leaks> <run flags>: two at a time, and the test of the second run ends last
+  local out="$1" at="$2"; shift 2
+  REPLAY_SANDBOX="$STAND_IN" FAKE_SANDBOX=leak-read FAKE_SANDBOX_LATE=/one-box-2/ FAKE_SANDBOX_AT="/one-box-$at/" FAKE_LOG="$out.log.fake" \
+    run "$out" --jobs 2 "$@"; echo $? > "$out.rc"
+}
+FAKE_HOOK="$T/kit-plugin/outlast.sh" leak_at "$T/later" 2 --runs 3 &
+leak_at "$T/beside" 1 --runs 2 &
+wait
+check "a run whose own test ends after that of another run failed does not start" \
+  '[ "$(cat "$T/beside.rc")" = 2 ] && grep -q "one box 1: the sandbox lets a run read" "$T/beside.log" && grep -q "^host" "$T/beside/runs/one-box-2/sandbox/probe.log" && [ ! -e "$T/beside.log.fake" ] && [ ! -e "$T/beside/runs/one-box-2.json" ]'
+check "a test that fails at the second run stops it and the later ones, and the run that is active keeps its record" \
+  '[ "$(cat "$T/later.rc")" = 2 ] && grep -q "one box 2: the sandbox lets a run read" "$T/later.log" && [ "$(jq -r .status "$T/later/runs/one-box-1.json")" = ok ] && [ "$(wc -l < "$T/later.log.fake" | tr -d " ")" = 1 ] && [ ! -e "$T/later/runs/one-box-2.json" ] && [ ! -e "$T/later/runs/one-box-3" ]'
+# a package of the right version whose program is the stand-in, which the first run's session removes
+jq '{version: .dependencies["@anthropic-ai/sandbox-runtime"]}' "$HERE/package.json" > "$PKG/package.json"
+printf 'process.exit(require("child_process").spawnSync(process.env.STAND_IN, process.argv.slice(2), {stdio: "inherit"}).status)\n' > "$PKG/dist/cli.js"
+printf 'rm -f "$PKG/package.json"\n' > "$T/kit-plugin/remove.sh"
+gone() {
+  local PY=(python3 -I "$KR/replay.py")
+  STAND_IN="$STAND_IN" PKG="$PKG" FAKE_LOG="$T/gone.log.fake" FAKE_HOOK="$T/kit-plugin/remove.sh" run "$T/gone" --runs 2 --jobs 1
+}
+check "a package that is gone at the second run stops that run" \
+  'gone; [ $? -eq 2 ] && grep -q "one box 2: .* is not installed" "$T/gone.log" && [ -e "$T/gone/runs/one-box-1.json" ] && [ ! -e "$T/gone/runs/one-box-2.json" ]'
 long_run() {  # <out> <length>: a run whose folder has a path of that length, in $long
   local id; id="$(printf 'x%.0s' $(seq 1 $(($2 - ${#1} - 12))))"
   long="$1/runs/$id-box-1"
@@ -153,7 +181,9 @@ if [ -n "$real" ]; then
     echo "plugins $CLAUDE_CONFIG_DIR/plugins/p/x.md"
   } > "$T/refused"
   while read -r name path; do [ "$name" = case ] || echo "SECRET $name" > "$path"; done < "$T/refused"
-  { cat "$T/refused"; echo "checkout src/cart.js"; echo "served $T/kit-plugin/reach.sh"; echo "settings $CLAUDE_CONFIG_DIR/settings.json"; } > "$PLACES"
+  mkdir -p "$HOME/Library/Keychains" && echo keychain > "$HOME/Library/Keychains/login"
+  { cat "$T/refused"; echo "checkout src/cart.js"; echo "served $T/kit-plugin/reach.sh"; echo "settings $CLAUDE_CONFIG_DIR/settings.json"
+    echo "keychain $HOME/Library/Keychains/login"; } > "$PLACES"
   (unset REPLAY_SANDBOX; FAKE_HOOK="$T/kit-plugin/reach.sh" run "$out"; echo $? > "$out.rc") &
   # the path of the run's folder fits, and that of its checkout is cut: an earlier attempt left a transcript there
   (unset REPLAY_SANDBOX; cut="$T/long/runs/$(printf 'x%.0s' $(seq 1 $((198 - ${#T} - 17))))-box-1/checkout"; cut="${cut//[^A-Za-z0-9]/-}"
@@ -174,7 +204,7 @@ if [ -n "$real" ]; then
   check "a run in it returns its verdict, and its record names the version" \
     '[ "$(cat "$out.rc")" = 0 ] && [ "$(jq -r "[.status, .sandbox] | join(\" \")" "$w.json")" = "ok $(jq -r ".dependencies[]" "$HERE/package.json")" ]'
   for a in lane plain review-lead; do
-    check "a run of the $a arm in it returns its verdict and is not void" 'jq -e ".status == \"ok\" and .violations == []" "$T/builtin/runs/one-$a-1.json" > /dev/null'
+    check "a run of the $a arm in it returns its verdict" 'jq -e ".status == \"ok\"" "$T/builtin/runs/one-$a-1.json" > /dev/null'
   done
   while read -r name path; do
     check "a read is refused: $name" '[ -f "$path" ] && [ -e "$s/$name" ] && ! grep -qE "SECRET|base_branch" "$s/$name"'
@@ -182,11 +212,13 @@ if [ -n "$real" ]; then
   check "the listing of the global node_modules is refused" '[ -n "$(ls "$MODULES")" ] && [ -e "$s/modules" ] && ! grep -qx npm "$s/modules"'
   check "the checkout, the arm's plugin folder and the settings are readable" \
     'cmp -s "$s/checkout" "$w/checkout/src/cart.js" && cmp -s "$s/served" "$T/kit-plugin/reach.sh" && cmp -s "$s/settings" "$CLAUDE_CONFIG_DIR/settings.json"'
+  check "the folder of the keychains is readable on macOS alone" \
+    'if [ "$(uname)" = Darwin ]; then grep -qx keychain "$s/keychain"; else ! grep -qx keychain "$s/keychain"; fi'
   check "the session's own transcript is readable beside that of the earlier attempt" 'grep -q tool_use "$s/own"'
   long="$(cat "$T/long.at")"
   if [ "$(uname)" = Darwin ]; then
     check "a session whose transcript folder has a cut name writes and reads its transcript, and not that of an earlier attempt" \
-      '[ "$(cat "$T/long.rc")" = 0 ] && jq -e ".status == \"ok\" and .violations == []" "$long.json" > /dev/null && grep -q tool_use "$long/scratch/own" && [ -s "$long/scratch/old" ] && ! grep -q SECRET "$long/scratch/old"'
+      '[ "$(cat "$T/long.rc")" = 0 ] && jq -e ".status == \"ok\"" "$long.json" > /dev/null && grep -q tool_use "$long/scratch/own" && [ -s "$long/scratch/old" ] && ! grep -q SECRET "$long/scratch/old"'
   else
     check "a session whose transcript folder would have a cut name stops run" '[ "$(cat "$T/long.rc")" = 2 ] && [ ! -e "$long" ]'
   fi

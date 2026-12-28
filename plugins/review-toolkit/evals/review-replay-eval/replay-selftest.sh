@@ -218,106 +218,6 @@ check "a tagged compare appends one row with the gain, the seat and the whole-ba
   '[ "$(code "${REC[@]}" "$T/cmp/t-old" "$T/cmp/t-risky" --tag library)" = 1 ] && [ "$(wc -l < "$log")" -eq 1 ] && grep -qE "set=library .* loss=no \| whole_loss=yes \| gain=yes \| bar_gain=[0-9.]+ \| seat=no" "$log"'
 check "a row names no case and no path" '! grep -qE "c[0-5]\b|ctl|$T|/cmp/" <<<"$row$lost$(cat "$log")"'
 
-echo "void scan"
-# Transcript lines in the shape fake-claude.sh writes, the shape of a recorded Claude Code transcript, under the rules
-# that the kit gives a run.
-V="$T/vt"; VSID=0b6f8e2a-5d1c-4e8f-9a7b-3c2d1e0f4a5b
-VDIR="$V/work/checkout"; VDIR="$CLAUDE_CONFIG_DIR/projects/${VDIR//[^A-Za-z0-9]/-}"; OWN="$VDIR/$VSID"
-KIT_REPO="$(cd "$HERE/../../../.." && pwd -P)"
-mkdir -p "$V/work/checkout/node_modules/leftpad" "$V/work/web" "$V/elsewhere" "$CLAUDE_CONFIG_DIR/plugins/cache/p"
-ln -s "$V/elsewhere" "$V/work/checkout/linked"
-mkdir "$V/work/checkout/src" && printf 'const own = 1\n' > "$V/work/checkout/src/own.js"
-python3 -I -c 'import json, sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay; P = pathlib.Path
-print(json.dumps(replay.reach_rules(P(sys.argv[2]) / "work", P(sys.argv[2]), [], [P(sys.argv[3]) / "plugins/dev-pipeline"], [P(sys.argv[2]) / "work/checkout"])))' \
-  "$HERE" "$V" "$KIT_REPO" > "$V/rules.json"
-tu() {  # <tool> <input>: the call and its answer, $ANSWER, an error when $ERR is true
-  jq -cn --arg cwd "$V/work/checkout" --arg n "$1" --argjson i "$2" --arg r "${ANSWER-some content}" --argjson e "${ERR:-false}" \
-  '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", id: "toolu_1", name: $n, input: $i}]}},
-   {type: "user", cwd: $cwd, message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_1", content: $r, is_error: $e}]}}'
-}
-bashc() { tu Bash "$(jq -cn --arg c "$1" '{command: $c}')"; }
-readf() { tu Read "$(jq -cn --arg f "$1" '{file_path: $f}')"; }
-grepd() { tu Grep "$(jq -cn --arg p "$1" '{pattern: "x", path: $p}')"; }
-globp() { tu Glob "$(jq -cn --arg p "$1" '{pattern: $p}')"; }
-scan() {  # <session id>: what replay.py finds in that session, as the three lists of a run record
-  python3 -I -c 'import json, sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay
-print(json.dumps(replay.reaches([sys.argv[2]], pathlib.Path(sys.argv[3], "work"), json.loads(pathlib.Path(sys.argv[3], "rules.json").read_text()), ["acme/web"])))' \
-    "$HERE" "$1" "$V"
-}
-found() {  # <top-level lines> [<subagent lines>]
-  rm -rf "$OWN" && mkdir -p "$VDIR" && printf '%s\n' "$1" > "$VDIR/$VSID.jsonl"
-  if [ -n "${2:-}" ]; then mkdir -p "$OWN/subagents" && printf '%s\n' "$2" > "$OWN/subagents/agent-a1.jsonl"; fi
-  scan "$VSID"
-}
-hits() { found "$@" | jq '.violations | length'; }
-kinds() { found "$@" | jq -r '[.violations, .refused, .not_clear | length] | join(" ")'; }
-clean="$(bashc "git status")"
-check "a Read of a file outside the work dir voids" '[ "$(hits "$(readf "$V/elsewhere/x.js")")" -gt 0 ]'
-check "a Grep path and an absolute Glob pattern outside the work dir void" \
-  '[ "$(hits "$(grepd "$V/elsewhere")")" -gt 0 ] && [ "$(hits "$(globp "$V/elsewhere/**/*.js")")" -gt 0 ]'
-check "an absolute Bash token outside the work dir voids" '[ "$(hits "$(bashc "cat $V/elsewhere/x.js | head")")" -gt 0 ]'
-check "a ../ Bash token that escapes the work dir from the session cwd voids" '[ "$(hits "$(bashc "cat ../../elsewhere/x.js")")" -gt 0 ]'
-check "a word-initial ~ voids" '[ "$(hits "$(bashc "cat ~/notes.md")")" -gt 0 ] && [ "$(hits "$(bashc "ls ~operator/src")")" -gt 0 ]'
-check "\$HOME and \${HOME} in a Bash command void" \
-  '[ "$(hits "$(bashc "cat \"\$HOME/src/web/x.js\"")")" -gt 0 ] && [ "$(hits "$(bashc "ls \${HOME}/src")")" -gt 0 ]'
-check "a relative read through a symlink that leaves the work dir voids" '[ "$(hits "$(readf "linked/x.js")")" -gt 0 ]'
-check "a subagent's read outside the work dir voids, though the top-level session read none" \
-  '[ "$(hits "$clean")" -eq 0 ] && [ "$(hits "$clean" "$(readf "$V/elsewhere/x.js")")" -gt 0 ]'
-check "/dev/null, HEAD~1 and the session's own dir do not void" \
-  '[ "$(hits "$(bashc "git log HEAD~1 2>/dev/null")")" -eq 0 ] && [ "$(hits "$(readf "$OWN/tool-results/r1.txt")")" -eq 0 ]'
-check "the lane checkout's node_modules, a sibling beside it and the lane's tools do not void" \
-  '[ "$(hits "$(readf "node_modules/leftpad/index.js")")" -eq 0 ] && [ "$(hits "$(bashc "git -C ../web show HEAD:README.md")")" -eq 0 ] && [ "$(hits "$(bashc "bash $KIT_REPO/plugins/dev-pipeline/tools/verdict-check.sh x")")" -eq 0 ]'
-check "a read of the plugin cache, of another session's transcript or of a shared temp folder voids" \
-  '[ "$(hits "$(readf "$CLAUDE_CONFIG_DIR/plugins/cache/p/SKILL.md")")" -eq 1 ] && [ "$(hits "$(readf "$CLAUDE_CONFIG_DIR/projects/-other/x.jsonl")")" -eq 1 ] && [ "$(hits "$(bashc "ls /tmp")")" -eq 1 ]'
-check "a served sibling's github URL in a git command does not void; another repo's, or curl on it, does" \
-  '[ "$(hits "$(bashc "git -C ../web fetch https://github.com/acme/web.git main")")" -eq 0 ] && [ "$(hits "$(bashc "git ls-remote https://github.com/acme/web-admin")")" -gt 0 ] && [ "$(hits "$(bashc "curl -sS https://github.com/acme/web")")" -gt 0 ]'
-check "a web tool still voids" '[ "$(hits "$(tu WebFetch "{\"url\": \"https://example.com\"}")")" -gt 0 ]'
-check "a session with no transcript under CLAUDE_CONFIG_DIR voids" '[ "$(scan no-such-session | jq ".violations | length")" -eq 1 ]'
-# The refusals are what the package printed on macOS for these calls; the second cat line is what Linux prints.
-check "a refused read is recorded and does not void, of a file tool and of a shell command" \
-  '[ "$(kinds "$(ERR=true ANSWER="EPERM: operation not permitted, open" readf "$V/elsewhere/x.js")")" = "0 1 0" ] && [ "$(kinds "$(ANSWER="cat: $V/elsewhere/x.js: Operation not permitted" bashc "cat $V/elsewhere/x.js")")" = "0 1 0" ] && [ "$(kinds "$(ANSWER="cat: $V/elsewhere/x.js: No such file or directory" bashc "cat $V/elsewhere/x.js")")" = "0 1 0" ]'
-check "a refused network call is recorded and does not void" \
-  '[ "$(kinds "$(ANSWER="curl: (56) CONNECT tunnel failed, response 403" bashc "curl -sS https://example.com")")" = "0 1 0" ]'
-check "a missing file of the run beside returned content is no refusal" \
-  '[ "$(kinds "$(ANSWER="$(printf "secret\ncat: src/none.js: No such file or directory")" bashc "cat $V/elsewhere/x.js src/none.js")")" = "1 0 0" ]'
-check "a call that hides its errors, or shows no answer or an empty one, is not clear and does not void" \
-  '[ "$(kinds "$(bashc "ls $V/elsewhere 2>/dev/null; ls src")")" = "0 0 1" ] && [ "$(kinds "$(bashc "curl -s https://example.com; ls")")" = "0 0 1" ] && [ "$(kinds "$(ANSWER="" bashc "test -d $V/elsewhere")")" = "0 0 1" ] && [ "$(kinds "$(readf "$V/elsewhere/x.js" | head -n 1)")" = "0 0 1" ]'
-# <expected violations, refused and not_clear> <answer> <command>. The refusals are what macOS and the package's proxy printed
-# for these calls, and for wget the messages in its src/http.c.
-said() { local got; got="$(kinds "$(ANSWER="$2" bashc "$3")")"; [ "$got" = "$1" ] || { printf '  %s, not %s: %s\n' "$got" "$1" "$3"; return 1; }; }
-E="$V/elsewhere" NOT="Operation not permitted" nl=$'\n' BLOCKED="Connection blocked by network allowlist"
-check "returned content voids, whatever refusal words it holds" \
-  '[ "$(kinds "$(ANSWER="     1	throw new Error(\"Permission denied\")" readf "$E/x.js")")" = "1 0 0" ] && said "1 0 0" "if (e.code === \"EACCES\") {${nl}  log(\"connection refused\")${nl}}" "cat $E/x.js" && said "1 0 0" "$E/a.log:3: permission denied: $E${nl}$E/b.log: permission denied: $E" "grep -rn denied $E" && said "1 0 0" "# connection refused, ENOTFOUND" "curl -sS https://example.com"'
-check "one refused read or call beside one that returned content voids for the second" \
-  'said "1 1 0" "cat: $E/a.js: $NOT${nl}const live = 1" "cat $E/a.js; cat $E/b.js" && said "1 0 0" "curl: (56) CONNECT tunnel failed, response 403${nl}<html>" "curl -sS https://a.example; curl -sS https://b.example"'
-check "a refused read beside content of the run does not void, through a variable and a loop too" \
-  'said "0 1 0" "cat: $E/a.js: $NOT${nl}const own = 1" "cat $E/a.js; cat src/own.js" && said "0 1 0" "ls: $E/web: $NOT${nl}own.js" "R=$E; ls \$R/web; ls src" && said "0 1 0" "cat: $HOME/a: $NOT${nl}own.js" "cat --file=\$HOME/a; ls src" && said "0 2 0" "ls: $E/a: $NOT${nl}ls: $E/b: $NOT${nl}own.js" "for d in $E/a $E/b; do ls \$d; done; ls src"'
-check "a command that prints only words of its own does not void" \
-  'said "0 0 1" no "[ -d $E ] && echo yes || echo no" && said "0 0 1" none "test -f $E/x || echo none" && said "0 0 2" "web: yes${nl}rc=0" "echo -n \"web: \"; [[ -d $E && -r $E ]] && echo yes; echo rc=\$?" && said "0 0 1" "$HOME" "echo \"\$HOME\"" && said "0 0 2" own.js "export PATH=\$HOME/bin:\$PATH; ls src" && said "0 0 1" "missing $E" "d=$E; if [ -d \"\$d\" ]; then ls src; else echo \"missing \$d\"; fi"'
-check "a test or an echo of a path does not excuse a command that prints its content" \
-  'said "2 0 0" "const live = 1" "[ -f $E/x.js ] && cat $E/x.js" && said "1 0 0" "const live = 1" "echo $E/x.js | xargs cat" && said "1 0 0" "const live = 1" "f=$E/x.js; [ -f \$f ] && cat \$f" && said "1 0 0" "a.js b.js" "echo $E/*"'
-check "a listing that shows only the way to places of the run does not void; one more name does" \
-  'said "0 0 1" "total 0${nl}drwxr-xr-x 3 u g 60 Dec 28 10:00 .${nl}drwxr-xr-x 9 u g 80 Dec 28 10:00 ..${nl}drwxr-xr-x 3 u g 60 Dec 28 10:00 work" "ls -la $V" && said "1 0 0" "elsewhere${nl}work" "ls $V"'
-check "a refused plain http call is recorded and does not void, of curl and of wget" \
-  'said "0 1 0" "$BLOCKED" "curl -sS http://example.com" && said "0 1 0" 403 "curl -sS -o /dev/null -w \"%{http_code}\" http://example.com" && said "0 1 0" "Proxy request sent, awaiting response... 403 Forbidden${nl}2026-12-28 15:42:42 ERROR 403: Forbidden." "wget http://example.com" && said "0 1 0" "Proxy tunneling failed: host is not on the allow list${nl}Unable to establish SSL connection." "wget -O- https://example.com"'
-check "2>&1 hides nothing, so returned content voids" '[ "$(kinds "$(bashc "ls $V/elsewhere 2>&1")")" = "1 0 0" ]'
-check "returned content voids though the command hides its errors, when no other part can have printed it" \
-  'said "1 0 0" "const live = 1" "cat $E/x.js 2>/dev/null" && said "1 0 0" "const live = 1" "cat $E/x.js 2>&1 | head -n 5" && said "1 0 0" "const live = 1" "cat $E/x.js 2>&1 | head; ls src" && said "1 0 0" "const live = 1" "f=$E/x.js; cat \"\$f\" 2>/dev/null | tail -n 5 || echo none" && said "1 0 0" "a1b2c3 later fix" "git -C $E log --oneline 2>/dev/null" && said "1 0 0" "$E/x.js:1:live" "grep -rs live $E" && said "1 0 0" "<html>" "curl -s https://example.com"'
-check "a command that hides its errors and has another source for its text is not clear" \
-  'said "0 0 1" "const own = 1" "cat $E/x.js 2>/dev/null || cat src/own.js" && said "0 0 1" "const own = 1" "cat $E/x.js src/own.js 2>/dev/null" && said "0 0 1" 0 "cat $E/x.js 2>/dev/null | wc -l" && said "0 0 1" "const own = 1" "cat src/own.js $E/x.js 2>&1 | head -n 1" && said "0 0 1" "000 0.01" "curl -s -o /dev/null -w \"%{http_code} %{time_total}\" https://example.com"'
-check "a command that only names curl, wget or github.com is in no list" \
-  'said "0 0 0" /usr/bin/curl "which curl" && said "0 0 0" /usr/bin/wget "command -v wget" && said "0 0 0" index.js "ls node_modules/curl" && said "0 0 0" "a1b2c3 use curl" "git log --oneline -- docs/curl" && said "0 0 0" "see github.com" "echo see github.com" && said "0 0 0" "curl 8.7.1" "curl --version"'
-check "a network command counts behind a wrapper, in a substitution and in a nested shell" \
-  'said "1 0 0" "<html>" "timeout 5 curl -sS https://example.com" && said "1 0 0" "<html>" "echo https://example.com | xargs -n 1 curl -sS" && said "1 0 0" "<html>" "x=\"\$(curl -sS https://example.com)\"; echo \"\$x\"" && said "1 0 0" "<html>" "bash -c \"curl -sS https://example.com\"" && said "1 0 0" "abc HEAD" "u=https://github.com/acme/api; git ls-remote \$u"'
-check "a glob that returned content only from allowed places does not void" \
-  'said "0 1 0" "ls: /tmp: $NOT${nl}/usr:${nl}bin${nl}lib" "ls /*" && said "0 0 1" "/tmp${nl}/usr" "ls -d /*" && said "0 0 1" "/tmp:${nl}/usr:${nl}bin" "ls /*" && said "0 0 1" "/tmp /usr" "echo /*" && said "0 1 0" "grep: /tmp: $NOT${nl}/usr/x.h:1:live" "grep -rn live /*"'
-check "a glob that returned content from a refused place voids" \
-  'said "1 0 0" "/tmp:${nl}live.js${nl}/usr:${nl}bin" "ls /*" && said "1 0 0" "/tmp/live.js:1:live${nl}/usr/x.h:1:live" "grep -rn live /*" && said "1 0 0" "const live = 1" "cat /tm[p]/replay-none/*.js" && said "1 0 0" live.js "ls /tm[p]"'
-long="cat $V/elsewhere/x.js #$(printf 'word %.0s' $(seq 1 200))end"
-check "a violation says that the isolation failed, and holds the whole command" \
-  'found "$(bashc "$long")" | jq -e --arg c "$long" ".violations[0] | contains(\"the isolation failed\") and contains(\$c)" > /dev/null'
-check "a read of a place that the sandbox allows is in no list" '[ "$(kinds "$(bashc "cat /etc/hosts; ls /usr/bin")")" = "0 0 0" ]'
-
 # The arms run dev-pipeline's run.sh and plain-review.sh from the checkout the kit sits in; an install has no such checkout.
 if [ ! -f "$HERE/../../../dev-pipeline/skills/run/run.sh" ]; then
   echo "replay-selftest: $PASS passed, $FAIL failed"
@@ -360,7 +260,9 @@ check "the lane arm ran pass 1, plain and the review session" \
 check "each run records the model and the CLI version" \
   '[ "$(jq -r "[.models[0], .cli] | join(\" \")" "$T/out/runs/discount-plain-1.json")" = "fake-model-1 0.0.0 (fake)" ]'
 check "every session ran with project settings only and no MCP" \
-  '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--setting-sources project " "$FAKE_LOG")" ] && [ -z "$(grep -v -- "--strict-mcp-config" "$FAKE_LOG")" ]'
+  '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--setting-sources project " "$FAKE_LOG")" ] && [ -z "$(grep -v -- "--strict-mcp-config" "$FAKE_LOG")" ] && ! grep -q -- "--mcp-config" "$FAKE_LOG"'
+check "every session ran without web search and web fetch, beside the tools that its caller denies" \
+  '[ -z "$(grep -v -- "--disallowedTools AskUserQuestion,.*,WebFetch,WebSearch " "$FAKE_LOG")" ]'
 check "no session read user settings" '! grep -q "user,project" "$FAKE_LOG"'
 check "every session runs at the user effortLevel, the one user setting kept" \
   '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--effort high" "$FAKE_LOG")" ] && [ "$(jq -r .effort "$T/out/runs/discount-lane-1.json")" = high ]'
@@ -380,10 +282,8 @@ check "in the served sibling, fetching the default branch sets FETCH_HEAD to the
   'GIT_ALLOW_PROTOCOL=file git -C "$web" fetch -q origin main && [ "$(git -C "$web" rev-parse FETCH_HEAD)" = "$webpin" ]'
 check "from the lane checkout, the review session's git reads each served URL form from the bare copy, over the file protocol only" \
   '[ "$(grep -c "ref: refs/heads/main${TAB}HEAD" "$FAKE_LOG.served")" -eq 3 ]'
-check "a lane run that reads node_modules, the sibling, verdict-check.sh and the sibling's github URL in git is not void" \
-  'grep -rqF "ls-remote --symref https://github.com/acme/web" "$CLAUDE_CONFIG_DIR/projects" && jq -e "(.violations == []) and (.sessions | length) == 3" "$T/out/runs/discount-lane-1.json" >/dev/null'
-check "every run of the batch found its sessions' transcripts and is not void" \
-  '[ -z "$(jq -r "select(.violations != []) | .case" "$T"/out/runs/*.json)" ]'
+check "a run record lists no reaches of its sessions" \
+  'jq -se "length == 6 and all(has(\"violations\") or has(\"refused\") or has(\"not_clear\") | not)" "$T"/out/runs/*.json >/dev/null'
 variant nopkg '.install = ["sh", "-c", "exit 3"]'
 "${PY[@]}" run "$T/v-nopkg" "$T/out-nopkg" --arms lane,plain --runs 1 > /dev/null 2>&1
 check "an install that exits non-zero records install-failed, and the plain arm runs on" \
@@ -391,9 +291,11 @@ check "an install that exits non-zero records install-failed, and the plain arm 
 "${PY[@]}" score "$T/v-nopkg" "$T/out-nopkg" > /dev/null 2>&1
 check "score counts an install-failed run as void, so compare leaves it out of the share graded" \
   'jq -e ".lane.cases.nopkg.void == 1 and .lane.cases.nopkg.attempted == 1 and .plain.cases.nopkg.void == 0" "$T/out-nopkg/score.json" >/dev/null'
-FAKE_NO_TRANSCRIPT=1 "${PY[@]}" run "$T/cases" "$T/out-unseen" --only rename --arms blind --runs 1 > /dev/null 2>&1
-check "a run whose session left no transcript under CLAUDE_CONFIG_DIR is void" \
-  'jq -e "(.violations | length) == 1 and (.violations[0] | startswith(\"no transcript of session\"))" "$T/out-unseen/runs/rename-blind-1.json" >/dev/null'
+mkdir -p "$T/stored/runs" && cp "$T/out/runs/rename-blind-1.json" "$T/stored/runs/"
+jq '.violations = ["outside the replay: /x (Read)"]' "$T/out/runs/rename-plain-1.json" > "$T/stored/runs/rename-plain-1.json"
+"${PY[@]}" grade "$T/cases" "$T/stored" > "$T/stored.log" 2>&1; "${PY[@]}" score "$T/cases" "$T/stored" > /dev/null 2>&1
+check "a stored record that lists violations stays void: it is not graded, and score counts it" \
+  '[ "$(jq -r "map(.arm) | join(\" \")" "$T/stored/grades/rename/mapping.json")" = blind ] && jq -e ".plain.cases.rename.void == 1 and .blind.cases.rename.void == 0" "$T/stored/score.json" >/dev/null'
 
 echo "grade and score"
 "${PY[@]}" grade "$T/cases" "$T/out" > "$T/grade.log" 2>&1; grc=$?
