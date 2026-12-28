@@ -15,7 +15,7 @@ T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export FAKE_LOG="$T/fake.log" REPLAY_CLAUDE="$FX/fake-claude.sh" REVIEWER_MODEL=fake-reviewer JUDGE_MODEL=fake-judge
 unset REPLAY_SETTING_SOURCES REPLAY_EFFORT
-export CLAUDE_CONFIG_DIR="$T/config"
+export CLAUDE_CONFIG_DIR="$T/config" REPLAY_SANDBOX="$FX/fake-sandbox.sh"
 mkdir -p "$CLAUDE_CONFIG_DIR" && printf '{"effortLevel": "high", "model": "user-model"}\n' > "$CLAUDE_CONFIG_DIR/settings.json"
 
 # the store, shallow as a fetched one is: the base, one branch per case, and a refs/keep/<sha> for each commit a case names
@@ -218,46 +218,6 @@ check "a tagged compare appends one row with the gain, the seat and the whole-ba
   '[ "$(code "${REC[@]}" "$T/cmp/t-old" "$T/cmp/t-risky" --tag library)" = 1 ] && [ "$(wc -l < "$log")" -eq 1 ] && grep -qE "set=library .* loss=no \| whole_loss=yes \| gain=yes \| bar_gain=[0-9.]+ \| seat=no" "$log"'
 check "a row names no case and no path" '! grep -qE "c[0-5]\b|ctl|$T|/cmp/" <<<"$row$lost$(cat "$log")"'
 
-echo "void scan"
-# Transcript lines in the shape fake-claude.sh writes, the shape of a recorded Claude Code transcript.
-V="$T/vt"; VSID=0b6f8e2a-5d1c-4e8f-9a7b-3c2d1e0f4a5b; VDIR="$CLAUDE_CONFIG_DIR/projects/-vt"; OWN="$VDIR/$VSID"
-KIT_REPO="$(cd "$HERE/../../../.." && pwd -P)"
-mkdir -p "$V/work/checkout/node_modules/leftpad" "$V/work/web" "$V/elsewhere" "$CLAUDE_CONFIG_DIR/plugins/cache/p"
-ln -s "$V/elsewhere" "$V/work/checkout/linked"
-tu() { jq -cn --arg cwd "$V/work/checkout" --arg n "$1" --argjson i "$2" \
-  '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", name: $n, input: $i}]}}'; }
-bashc() { tu Bash "$(jq -cn --arg c "$1" '{command: $c}')"; }
-readf() { tu Read "$(jq -cn --arg f "$1" '{file_path: $f}')"; }
-grepd() { tu Grep "$(jq -cn --arg p "$1" '{pattern: "x", path: $p}')"; }
-globp() { tu Glob "$(jq -cn --arg p "$1" '{pattern: $p}')"; }
-hits() {  # <top-level line> [<subagent line>]: the number of violations replay.py finds in that session
-  rm -rf "$OWN" && mkdir -p "$VDIR" && printf '%s\n' "$1" > "$VDIR/$VSID.jsonl"
-  if [ -n "${2:-}" ]; then mkdir -p "$OWN/subagents" && printf '%s\n' "$2" > "$OWN/subagents/agent-a1.jsonl"; fi
-  python3 -I -c 'import sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay; print(len(replay.violations([sys.argv[2]], pathlib.Path(sys.argv[3]), ["acme/web"])))' \
-    "$HERE" "$VSID" "$V/work"
-}
-clean="$(bashc "git status")"
-check "a Read of a file outside the work dir voids" '[ "$(hits "$(readf "$V/elsewhere/x.js")")" -gt 0 ]'
-check "a Grep path and an absolute Glob pattern outside the work dir void" \
-  '[ "$(hits "$(grepd "$V/elsewhere")")" -gt 0 ] && [ "$(hits "$(globp "$V/elsewhere/**/*.js")")" -gt 0 ]'
-check "an absolute Bash token outside the work dir voids" '[ "$(hits "$(bashc "cat $V/elsewhere/x.js | head")")" -gt 0 ]'
-check "a ../ Bash token that escapes the work dir from the session cwd voids" '[ "$(hits "$(bashc "cat ../../elsewhere/x.js")")" -gt 0 ]'
-check "a word-initial ~ voids" '[ "$(hits "$(bashc "cat ~/notes.md")")" -gt 0 ] && [ "$(hits "$(bashc "ls ~operator/src")")" -gt 0 ]'
-check "\$HOME and \${HOME} in a Bash command void" \
-  '[ "$(hits "$(bashc "cat \"\$HOME/src/web/x.js\"")")" -gt 0 ] && [ "$(hits "$(bashc "ls \${HOME}/src")")" -gt 0 ]'
-check "a relative read through a symlink that leaves the work dir voids" '[ "$(hits "$(readf "linked/x.js")")" -gt 0 ]'
-check "a subagent's read outside the work dir voids, though the top-level session read none" \
-  '[ "$(hits "$clean")" -eq 0 ] && [ "$(hits "$clean" "$(readf "$V/elsewhere/x.js")")" -gt 0 ]'
-check "/dev/null, HEAD~1 and the session's own dir do not void" \
-  '[ "$(hits "$(bashc "git log HEAD~1 2>/dev/null")")" -eq 0 ] && [ "$(hits "$(readf "$OWN/tool-results/r1.txt")")" -eq 0 ]'
-check "the lane checkout's node_modules, a sibling beside it, the lane's tools and a plugin cache do not void" \
-  '[ "$(hits "$(readf "node_modules/leftpad/index.js")")" -eq 0 ] && [ "$(hits "$(bashc "git -C ../web show HEAD:README.md")")" -eq 0 ] && [ "$(hits "$(bashc "bash $KIT_REPO/plugins/dev-pipeline/tools/verdict-check.sh x")")" -eq 0 ] && [ "$(hits "$(readf "$CLAUDE_CONFIG_DIR/plugins/cache/p/SKILL.md")")" -eq 0 ]'
-check "a served sibling's github URL in a git command does not void; another repo's, or curl on it, does" \
-  '[ "$(hits "$(bashc "git -C ../web fetch https://github.com/acme/web.git main")")" -eq 0 ] && [ "$(hits "$(bashc "git ls-remote https://github.com/acme/web-admin")")" -gt 0 ] && [ "$(hits "$(bashc "curl -s https://github.com/acme/web")")" -gt 0 ]'
-check "a web tool still voids" '[ "$(hits "$(tu WebFetch "{\"url\": \"https://example.com\"}")")" -gt 0 ]'
-check "a session with no transcript under CLAUDE_CONFIG_DIR voids" \
-  '[ "$(python3 -I -c "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay; print(len(replay.violations([\"no-such-session\"], pathlib.Path(sys.argv[2]))))" "$HERE" "$V/work")" -eq 1 ]'
-
 # The arms run dev-pipeline's run.sh and plain-review.sh from the checkout the kit sits in; an install has no such checkout.
 if [ ! -f "$HERE/../../../dev-pipeline/skills/run/run.sh" ]; then
   echo "replay-selftest: $PASS passed, $FAIL failed"
@@ -269,6 +229,12 @@ fi
 echo "run"
 "${PY[@]}" run "$T/cases" "$T/out" --runs 1 --jobs 2 > "$T/run.log" 2>&1; rc=$?
 check "the batch exits 0" "[ $rc -eq 0 ]"
+boxed="$(cat "$FAKE_LOG.sandbox")"
+check "each run of the lane, plain and blind arms goes through the sandbox once, and no review session runs outside it" \
+  '[ "$(grep -c "/lane-review.sh " <<<"$boxed")" -eq 2 ] && [ "$(grep -c "/plain-review.sh run " <<<"$boxed")" -eq 4 ] && [ ! -e "$FAKE_LOG.outside" ]'
+check "a stand-in for the sandbox prints a warning, and each run record names it" \
+  'grep -q "WARNING: .*these runs are not isolated" "$T/run.log" && [ "$(jq -r .sandbox "$T"/out/runs/*.json | sort -u)" = "stand-in: $REPLAY_SANDBOX" ]'
+check "the lane review session is told what it cannot reach" 'grep -qxFf "$HERE/reach.md" "$T/out/runs/discount-lane-1/state/review-1.prompt"'
 for r in discount-lane-1 discount-plain-1 discount-blind-1 rename-lane-1 rename-plain-1 rename-blind-1; do
   check "$r returned a verdict" '[ "$(jq -r .status "$T/out/runs/$r.json")" = ok ]'
 done
@@ -294,7 +260,9 @@ check "the lane arm ran pass 1, plain and the review session" \
 check "each run records the model and the CLI version" \
   '[ "$(jq -r "[.models[0], .cli] | join(\" \")" "$T/out/runs/discount-plain-1.json")" = "fake-model-1 0.0.0 (fake)" ]'
 check "every session ran with project settings only and no MCP" \
-  '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--setting-sources project " "$FAKE_LOG")" ] && [ -z "$(grep -v -- "--strict-mcp-config" "$FAKE_LOG")" ]'
+  '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--setting-sources project " "$FAKE_LOG")" ] && [ -z "$(grep -v -- "--strict-mcp-config" "$FAKE_LOG")" ] && ! grep -q -- "--mcp-config" "$FAKE_LOG"'
+check "every session ran without web search and web fetch, beside the tools that its caller denies" \
+  '[ -z "$(grep -v -- "--disallowedTools AskUserQuestion,.*,WebFetch,WebSearch " "$FAKE_LOG")" ]'
 check "no session read user settings" '! grep -q "user,project" "$FAKE_LOG"'
 check "every session runs at the user effortLevel, the one user setting kept" \
   '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--effort high" "$FAKE_LOG")" ] && [ "$(jq -r .effort "$T/out/runs/discount-lane-1.json")" = high ]'
@@ -314,10 +282,8 @@ check "in the served sibling, fetching the default branch sets FETCH_HEAD to the
   'GIT_ALLOW_PROTOCOL=file git -C "$web" fetch -q origin main && [ "$(git -C "$web" rev-parse FETCH_HEAD)" = "$webpin" ]'
 check "from the lane checkout, the review session's git reads each served URL form from the bare copy, over the file protocol only" \
   '[ "$(grep -c "ref: refs/heads/main${TAB}HEAD" "$FAKE_LOG.served")" -eq 3 ]'
-check "a lane run that reads node_modules, the sibling, verdict-check.sh and the sibling's github URL in git is not void" \
-  'grep -rqF "ls-remote --symref https://github.com/acme/web" "$CLAUDE_CONFIG_DIR/projects" && jq -e "(.violations == []) and (.sessions | length) == 3" "$T/out/runs/discount-lane-1.json" >/dev/null'
-check "every run of the batch found its sessions' transcripts and is not void" \
-  '[ -z "$(jq -r "select(.violations != []) | .case" "$T"/out/runs/*.json)" ]'
+check "a run record lists no reaches of its sessions" \
+  'jq -se "length == 6 and all(has(\"violations\") or has(\"refused\") or has(\"not_clear\") | not)" "$T"/out/runs/*.json >/dev/null'
 variant nopkg '.install = ["sh", "-c", "exit 3"]'
 "${PY[@]}" run "$T/v-nopkg" "$T/out-nopkg" --arms lane,plain --runs 1 > /dev/null 2>&1
 check "an install that exits non-zero records install-failed, and the plain arm runs on" \
@@ -325,9 +291,11 @@ check "an install that exits non-zero records install-failed, and the plain arm 
 "${PY[@]}" score "$T/v-nopkg" "$T/out-nopkg" > /dev/null 2>&1
 check "score counts an install-failed run as void, so compare leaves it out of the share graded" \
   'jq -e ".lane.cases.nopkg.void == 1 and .lane.cases.nopkg.attempted == 1 and .plain.cases.nopkg.void == 0" "$T/out-nopkg/score.json" >/dev/null'
-FAKE_NO_TRANSCRIPT=1 "${PY[@]}" run "$T/cases" "$T/out-unseen" --only rename --arms blind --runs 1 > /dev/null 2>&1
-check "a run whose session left no transcript under CLAUDE_CONFIG_DIR is void" \
-  'jq -e "(.violations | length) == 1 and (.violations[0] | startswith(\"no transcript of session\"))" "$T/out-unseen/runs/rename-blind-1.json" >/dev/null'
+mkdir -p "$T/stored/runs" && cp "$T/out/runs/rename-blind-1.json" "$T/stored/runs/"
+jq '.violations = ["outside the replay: /x (Read)"]' "$T/out/runs/rename-plain-1.json" > "$T/stored/runs/rename-plain-1.json"
+"${PY[@]}" grade "$T/cases" "$T/stored" > "$T/stored.log" 2>&1; "${PY[@]}" score "$T/cases" "$T/stored" > /dev/null 2>&1
+check "a stored record that lists violations stays void: it is not graded, and score counts it" \
+  '[ "$(jq -r "map(.arm) | join(\" \")" "$T/stored/grades/rename/mapping.json")" = blind ] && jq -e ".plain.cases.rename.void == 1 and .blind.cases.rename.void == 0" "$T/stored/score.json" >/dev/null'
 
 echo "grade and score"
 "${PY[@]}" grade "$T/cases" "$T/out" > "$T/grade.log" 2>&1; grc=$?

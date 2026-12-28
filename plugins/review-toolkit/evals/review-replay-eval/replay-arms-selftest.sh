@@ -19,7 +19,7 @@ T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
 export FAKE_LOG="$T/fake.log" REPLAY_CLAUDE="$FX/fake-claude.sh" REVIEWER_MODEL=fake-reviewer JUDGE_MODEL=fake-judge
 unset REPLAY_SETTING_SOURCES REPLAY_EFFORT
-export CLAUDE_CONFIG_DIR="$T/config"
+export CLAUDE_CONFIG_DIR="$T/config" REPLAY_SANDBOX="$FX/fake-sandbox.sh"
 mkdir -p "$CLAUDE_CONFIG_DIR" && printf '{"effortLevel": "high"}\n' > "$CLAUDE_CONFIG_DIR/settings.json"
 
 gi() { local d="$1"; shift; git -C "$d" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
@@ -83,11 +83,10 @@ code="$HERE/arms/code-review.md"
 runs "$T/out" --jobs 4 --arms "$T/arms/mine.md,$T/arms/prompted.md,$T/arms/skilled.md,$T/arms/narrow.md,$code" > "$T/run.log" 2>&1 & p1=$!
 FAKE_ARM=none runs "$T/out-none" --only discount --arms "$T/arms/mine.md" > /dev/null 2>&1 & p2=$!
 FAKE_ARM=noverdict runs "$T/out-noverdict" --only discount --arms "$T/arms/mine.md" > /dev/null 2>&1 & p3=$!
-FAKE_ARM=hang FAKE_READ="$T/skill/SKILL.md" runs "$T/out-hang" --only discount --arms "$T/arms/mine.md" --timeout 3 > /dev/null 2>&1 & p4=$!
+FAKE_ARM=hang runs "$T/out-hang" --only discount --arms "$T/arms/mine.md" --timeout 3 > /dev/null 2>&1 & p4=$!
 FAKE_ARM=removed runs "$T/out-removed" --arms "$T/arms/mine.md" > /dev/null 2>&1 & p5=$!
-FAKE_READ="$T/skill/SKILL.md" runs "$T/out-read" --only discount --arms "$T/arms/mine.md,$T/arms/skilled.md" > /dev/null 2>&1 & p6=$!
 wait "$p1"; rc=$?
-wait "$p2" "$p3" "$p4" "$p5" "$p6"
+wait "$p2" "$p3" "$p4" "$p5"
 check "the batch exits 0" "[ $rc -eq 0 ]"
 r="$T/out/runs/discount"
 log() { grep -F -- "$1" "$FAKE_LOG"; }
@@ -103,8 +102,13 @@ check "a third-party arm's run record holds its upstream sha" '[ "$(jq -r .upstr
 check "a third-party arm at its sha runs with --plugin-dir and the default tools, Skill among them" \
   '[ -n "$(log "--allowedTools Read,Grep,Glob,Write,Skill,Bash(git *) --max-turns 150 --output-format json --plugin-dir $T/skill")" ]'
 check "a third-party arm whose allow list leaves Skill out still gets it" '[ -n "$(log "--allowedTools Read,Write,Skill --max-turns 150 --output-format json --plugin-dir $T/skill")" ]'
-check "a read of the plugin checkout voids only an arm that does not name it" \
-  '[ "$(jq ".violations | length" "$T/out-read/runs/discount-skilled-1.json")" -eq 0 ] && [ "$(jq ".violations | length" "$T/out-read/runs/discount-mine-1.json")" -gt 0 ]'
+check "the sandbox serves the plugin checkout only to an arm that names it" \
+  'served() { jq -e --arg d "$T/skill" ".filesystem.allowRead | index(\$d) != null" "$r-$1-1/sandbox/settings.json" >/dev/null; }; served skilled && ! served mine'
+check "every session starts without web search and web fetch" '[ -s "$FAKE_LOG" ] && [ -z "$(grep -v -- "--disallowedTools .*WebFetch,WebSearch " "$FAKE_LOG")" ]'
+check "each session of a header arm and of a prompt arm runs in the sandbox" \
+  'grep -q "claude-shim.sh -p " "$FAKE_LOG.sandbox" && grep -q "prompted.md" "$FAKE_LOG.sandbox" && [ ! -e "$FAKE_LOG.outside" ]'
+check "an arm with a shell is told what it cannot reach, and one without a shell is not" \
+  'grep -qxFf "$HERE/reach.md" "$r-code-review-1/arm.prompt" && grep -qxFf "$HERE/reach.md" "$r-mine-1/arm.prompt" && ! grep -qxFf "$HERE/reach.md" "$r-narrow-1/arm.prompt"'
 check "the shipped code-review arm types /code-review at the run's effort on the replay diff" \
   'grep -qxF "/code-review high $base...$discount" "$r-code-review-1/arm.prompt"'
 check "its run record holds the typed level and the CLI version, and another arm's holds no level" \
@@ -112,7 +116,7 @@ check "its run record holds the typed level and the CLI version, and another arm
 check "a header arm's verdict is the file it wrote, not its final message" 'jq -e ".status == \"ok\" and (.text | startswith(\"verdict: needs-work\"))" "$r-mine-1.json" >/dev/null'
 check "a header arm that writes no file is a no-verdict run" 'jq -e ".status == \"no-verdict\" and .text == null" "$T/out-none/runs/discount-mine-1.json" >/dev/null'
 check "a verdict file with no verdict: line is a no-verdict run" 'jq -e ".status == \"no-verdict\" and .text == null" "$T/out-noverdict/runs/discount-mine-1.json" >/dev/null'
-check "a session killed after it wrote its verdict is still scanned" 'jq -e "(.sessions | length) == 1 and (.violations | length) == 1 and (.violations[0] | startswith(\"outside the replay\"))" "$T/out-hang/runs/discount-mine-1.json" >/dev/null'
+check "a session killed after it wrote its verdict is still in the run record" 'jq -e ".status == \"ok\" and (.sessions | length) == 1" "$T/out-hang/runs/discount-mine-1.json" >/dev/null'
 
 echo "removals"
 "${PY[@]}" grade "$T/cases" "$T/out" > "$T/grade.log" 2>&1 & p1=$!
@@ -164,8 +168,10 @@ check "the lane at an older sha returns its verdicts" '[ "$rc" -eq 0 ] && [ "$(j
 check "it runs that commit's run.sh in that commit's step order: each draft is under its own heading" \
   'grep -qx "OLD RUN.SH" "$rp" && [[ "$(sed -n "/^<blind>/,/^<\/blind>/p" "$rp")" == *"breaks the reducer"* ]] && [[ "$(sed -n "/^<pass-1>/,/^<\/pass-1>/p" "$rp")" == *"verdict: approve"* ]]'
 check "its blind sessions read that commit's prompts" 'grep -rq "OLD PROMPT" "$T/at/runs/rename-lane-1/blind"  || grep -rq "OLD PROMPT" "$T/at/runs/rename-lane-1/state"'
-check "its review session is pointed at that commit's tools, and a read of them is no void" \
-  'grep -rqE "bash $T/at/lane-at-[^/]+/plugins/dev-pipeline/tools/verdict-check.sh --help" "$CLAUDE_CONFIG_DIR/projects" && [ "$(jq -r ".violations | length" "$T/at/runs/discount-lane-1.json")" -eq 0 ]'
+check "its review session is pointed at that commit's tools, and the sandbox serves them" \
+  'grep -rqE "bash $T/at/lane-at-[^/]+/plugins/dev-pipeline/tools/verdict-check.sh --help" "$CLAUDE_CONFIG_DIR/projects" && jq -r ".filesystem.allowRead[]" "$T/at/runs/discount-lane-1/sandbox/settings.json" | grep -qE "^$T/at/lane-at-[^/]+/plugins/dev-pipeline$"'
+check "that commit's lane runs in the sandbox too" \
+  '[ "$(grep -cE " $T/at/lane-at-[^/]+/plugins/review-toolkit/evals/review-replay-eval/lane-review.sh " "$FAKE_LOG.sandbox")" -eq 2 ] && [ ! -e "$FAKE_LOG.outside" ]'
 check "installs and siblings are served as without it" \
   '[ -f "$T/at/runs/discount-lane-1/checkout/node_modules/leftpad/index.js" ] && [ -d "$T/at/runs/discount-lane-1/siblings/acme/web.git" ]'
 check "the batch file's run_sh is that sha, not the checkout's" '[ "$(jq -r .run_sh "$T"/at/batch-*.json)" = "$old" ]'

@@ -1,0 +1,11 @@
+{
+  "name": "review-replay-eval",
+  "private": true,
+  "description": "The sandbox that every review run of the replay kit runs in. Run `npm ci` here once for each checkout.",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.84"
+  }
+}

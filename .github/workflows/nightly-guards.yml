@@ -27,11 +27,19 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: install the replay kit's sandbox
+        run: npm ci --ignore-scripts --prefix plugins/review-toolkit/evals/review-replay-eval
+
       # GitHub's macOS runners put Homebrew bash 5 first on the PATH.
       - name: run all selftests under stock bash 3.2
         env:
           # Parallel-write stress cases are documented as too flaky for CI.
           SKIP_STRESS: '1'
+          REPLAY_SANDBOX_REQUIRED: '1'
           SHARD: ${{ matrix.shard }}
         run: |
           mkdir -p /tmp/bash32

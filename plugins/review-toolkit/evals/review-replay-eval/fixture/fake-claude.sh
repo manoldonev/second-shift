@@ -14,32 +14,29 @@ p="$(cat)"
 has() { grep -qF -- "$1" <<<"$p"; }
 reply() { jq -n --arg r "$1" --arg s "$sid" \
   '{type: "result", subtype: "success", result: $r, session_id: $s, total_cost_usd: 0.01, modelUsage: {"fake-model-1": {}}}'; }
+has "You grade code reviews" || [ -n "${SANDBOX_RUNTIME:-}" ] || printf '%s\n' "$*" >> "$FAKE_LOG.outside"
 # A transcript line as Claude Code records one under <config>/projects/<cwd slug>/<sid>.jsonl: a top-level type and
-# cwd, and tool_use parts with name and input under message.content. $FAKE_NO_TRANSCRIPT writes none.
+# cwd, and tool_use parts with name and input under message.content. Claude Code cuts a slug above 200 characters and adds
+# a dash and a hash.
 tool() { jq -cn --arg cwd "$(pwd -P)" --arg n "$1" --argjson i "$2" \
   '{type: "assistant", cwd: $cwd, message: {role: "assistant", content: [{type: "tool_use", name: $n, input: $i}]}}'; }
 transcript() {
-  [ -z "${FAKE_NO_TRANSCRIPT:-}" ] || return 0
-  local d; d="${CLAUDE_CONFIG_DIR:?CLAUDE_CONFIG_DIR is not set}/projects/$(pwd -P | tr '/.' '--')"
+  local d; d="$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
+  [ "${#d}" -le 200 ] || d="${d:0:200}-h4sh"
+  d="${CLAUDE_CONFIG_DIR:?CLAUDE_CONFIG_DIR is not set}/projects/$d"
   mkdir -p "$d" && { tool Bash '{"command": "git status"}'; printf '%s\n' "$@"; } > "$d/$sid.jsonl"
 }
-reads=()
+calls=()
 if has "You run pass 2"; then
   [ ! -d node_modules ] || pwd -P >> "$FAKE_LOG.node_modules"
   if [ -d ../web ]; then
     checker="$(grep -oE '/[^ ]*/verdict-check\.sh' <<<"$p" | head -n 1)"
-    reads=("$(tool Read '{"file_path": "node_modules/leftpad/index.js"}')"
-           "$(tool Read "$(jq -cn --arg f "$(pwd -P)/../web/README.md" '{file_path: $f}')")"
-           "$(tool Bash "$(jq -cn --arg c "bash $checker --help" '{command: $c}')")"
-           "$(tool Bash '{"command": "git -C ../web ls-remote --symref https://github.com/acme/web HEAD"}')"
-           "$(tool Bash '{"command": "git fetch https://github.com/acme/web.git main"}')")
+    calls=("$(tool Bash "$(jq -cn --arg c "bash $checker --help" '{command: $c}')")")
     for u in https://github.com/acme/web https://github.com/acme/web.git git@github.com:acme/web; do
       printf '%s %s\n' "$u" "$(env GIT_ALLOW_PROTOCOL=file git ls-remote --symref "$u" HEAD 2>&1 | head -n 1)" >> "$FAKE_LOG.served"
     done
   fi
 fi
-readof() { tool Read "$(jq -cn --arg f "$1" '{file_path: $f}')"; }
-[ -z "${FAKE_READ:-}" ] || reads+=("$(readof "$FAKE_READ")")
 # what a header arm's session finds when it starts: <cwd>, the installed package, the sibling, the ticket's title and
 # state from gh, the config's tracker and plans dir, and the background switch of its env
 seen() {
@@ -53,20 +50,20 @@ seen() {
 # $FAKE_LEAD: how a review-lead session goes wrong: dead at its launch, hang at its start, or without its blind review,
 # its join or its format check. $FAKE_BLIND: how its blind review does: dead at its launch, or killed before its result.
 # Either leaves no envelope: `--output-format json` prints its one object when the session ends.
-# $FAKE_SEAT_READ and $FAKE_BLIND_READ: a path a seat's session, or the blind review's, reads.
 if has 'review-toolkit:review-lead'; then
   [ "${FAKE_LEAD:-}" != dead ] || exit 1
   seen
   # shellcheck disable=SC2016  # the backticks are the prompt's own, not a substitution
   base="$(sed -nE 's/.*base branch is `([^`]*)`.*/\1/p' <<<"$p")" scratch="$(sed -nE 's/.*<scratch dir>` is `([^`]*)`.*/\1/p' <<<"$p")"
   issue="$(sed -nE 's/.*issue #([0-9]+).*/\1/p' <<<"$p")" skill="$plugin/skills/review-lead"
-  [ "${FAKE_LEAD:-}" = nocheck ] || reads+=("$(tool Bash "$(jq -cn --arg s "$skill" --arg r "$scratch/report.md" \
+  [ "${FAKE_LEAD:-}" = nocheck ] || calls+=("$(tool Bash "$(jq -cn --arg s "$skill" --arg r "$scratch/report.md" \
     '{command: ("PT=\"$(bash \"" + $s + "/../../scripts/plain-review-tools.sh\")\" && bash \"$PT/verdict-check.sh\" \"" + $r + "\"")}')")")
 elif has "You are acting as a reviewer" && [ -n "${REPLAY_SESSIONS:-}" ]; then
   [ "${FAKE_BLIND:-}" != dead ] || exit 1
-  [ -z "${FAKE_BLIND_READ:-}" ] || reads+=("$(readof "$FAKE_BLIND_READ")")
 fi
-transcript ${reads[@]+"${reads[@]}"}
+transcript ${calls[@]+"${calls[@]}"}
+# $FAKE_HOOK: a script that a review session runs where a tool call would
+if [ -n "${FAKE_HOOK:-}" ] && ! has "You grade code reviews"; then bash "$FAKE_HOOK" "$sid"; fi
 if has "You are acting as a reviewer" && [ "${FAKE_BLIND:-}" = killed ]; then kill -KILL $$; fi
 defect='- [blocker] B1 src/cart.js:3 — A discount above the gross total makes the charge negative.
   Scenario: one item at 5 with discount 8 → amount -3.'
@@ -104,7 +101,7 @@ elif has 'review-toolkit:review-lead'; then
   printf '{"agentType":"review-toolkit:db-reviewer","workflowPhase":"Review"}\n' > "$wf/agent-a2.meta.json"
   printf '{"agentType":"workflow-subagent","workflowPhase":"Review"}\n' > "$wf/agent-a3.meta.json"
   tool Bash '{"command": "git status"}' > "$wf/agent-a3.jsonl"
-  if [ -n "${FAKE_SEAT_READ:-}" ]; then readof "$FAKE_SEAT_READ"; else tool Bash '{"command": "git log"}'; fi > "$wf/agent-a1.jsonl"
+  tool Bash '{"command": "git log"}' > "$wf/agent-a1.jsonl"
   # the skill's own blocks, from the plugin the session was given
   PT="$(bash "$skill/../../scripts/plain-review-tools.sh")" || exit 1
   head="$(git rev-parse HEAD)" plain=""
