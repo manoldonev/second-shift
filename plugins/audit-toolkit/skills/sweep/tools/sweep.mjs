@@ -139,6 +139,12 @@ const NAMED_VALUE = re(`(?:${SECRET_WORD}[\\w.-]{0,60}${CLOSE}\\s*(?:=>|[:=]=?)\
 const PLACEHOLDER = /example|dummy|placeholder|your[-_]|change[-_]?me|redacted|sample|fake|xxxx|\.\.\.|^password$/i;
 const REFERENCE = /^(?:\.{0,2}\/|~|[a-z][a-z0-9+.-]*:\/\/|[$%*{<[]|[A-Za-z_$][\w$]{0,15}(?:\??\.[A-Za-z_$]|->|::)|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$|\S*\/\S*\.[a-z]{1,5}$)/;
 const LOCAL_HOST = /^(?:(?:.*\.)?localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|host\.docker\.internal)$/i;
+// A value that is as a whole a date and time, also in a file name, in a link or in a server log.
+const DATE_TIME = re('^(?:\\d{4}-?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\\d|3[01])|(?:0?[1-9]|[12]\\d|3[01])[/-](?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[/-]\\d{4})'
+  + '(?:[T_:+-]|%20)(?:[01]\\d|2[0-3])(?:[:-]|%3A)?[0-5]\\d(?:(?:[:-]|%3A)?[0-6]\\d(?:[.-]\\d{1,9})?)?(?:Z|UTC|GMT|(?:[+-]|%2B)\\d{2}(?:(?::|%3A)?\\d{2})?)?$', 'i');
+// The name of a step of the lane, with nothing before or after it. In JSON a line break before it is the letters `\n`.
+const STEP_NAME = /(?<=^|[\s"'`*([{,;|>]|\\[nrt])secret[-_ ]scan(?![\w.-])/y;
+const isStepName = (text, at) => { STEP_NAME.lastIndex = at; return STEP_NAME.test(text); };
 const isRandom = (v) => /[A-Za-z]/.test(v) && /\d/.test(v) && new Set(v).size >= 10 && !PLACEHOLDER.test(v);
 function secretsIn(text) {
   const found = []; const add = (kind, value, more) => found.push({ kind, value, name: '', open: '', ...more });
@@ -152,7 +158,7 @@ function secretsIn(text) {
     const name = /[\w.-]*$/.exec(text.slice(Math.max(0, m.index - 40), m.index))[0] + /^[\w.-]+(?:\s[\w.-]+)?/.exec(m[0])[0];
     const token = found.find((f) => f.from >= from && f.from < from + value.length);
     if (token) token.name ||= name;
-    else if (value.length >= 20 && !m[2] && !REFERENCE.test(value) && isRandom(value)) add('secret', value, { name });
+    else if (value.length >= 20 && !m[2] && !REFERENCE.test(value) && isRandom(value) && !DATE_TIME.test(value) && !isStepName(text, m.index)) add('secret', value, { name });
   }
   return found.filter((f, i) => found.findIndex((x) => x.value === f.value) === i);
 }
@@ -446,30 +452,98 @@ function commandOf(t) {
 const SUBCOMMANDS = /^(?:aws|brew|bun|cargo|claude|docker|dotnet|gcloud|gh|git|go|gradle|gradlew|helm|kubectl|make|mvn|mvnw|npm|npx|pip3?|pnpm|poetry|systemctl|terraform|uv|yarn)$/;
 const TAKES_VALUE = /^(?:-C|-c|-R|-f|-n|--repo|--cwd|--prefix|--git-dir|--work-tree|--context|--namespace)$/;
 const HERE_DOC = /(?<!<)(?<op><<-?[ \t]*(?<quote>\\|['"]|)(?<tag>[\w.-]+)['"]?)(?<rest>[^\n]*)\n(?<body>(?:[\s\S]*?\n)??)[ \t]*\k<tag>(?=\n|$)/g;
-const QUOTED_TEXT = /"(?:\\[\s\S]|[^"\\])*"|'[^']*'/g;
 const BEFORE_COMMAND = /^(?:[A-Za-z_]\w*=.*|if|elif|while|until|time|do|then|else|[!{])$/;
 const PROGRAM = /^[A-Za-z./][\w./-]*$/;
 const NO_WORK = /^(?:cd|echo|printf|export|set|mkdir|true|test|read|for|in|done|case|esac|fi|select|function)$/;
-const OFTEN_DENIED = /^(?:rm|git (?:merge|reset|rebase|clean|branch|stash|checkout|restore|push))$/;
+const OFTEN_DENIED = /^(?:rm|git (?:merge|reset|rebase|clean|branch|stash|checkout|restore|push))(?=-|$)/;
+const WRAPPER = /^(?:sudo|exec|nohup|env|nice|xargs|timeout)$/;
+// The options of a wrapper that take the next word as their value.
+const WRAPPER_VALUE = {
+  sudo: /^(?:-[CDgpRTu]|--user|--group)$/, env: /^(?:-[uC]|--unset|--chdir)$/, xargs: /^-[adEIJLnPRs]$/, nice: /^-n$/,
+  timeout: /^(?:-[ks]|--signal|--kill-after)$/, exec: /^-a$/,
+};
+
+// The simple commands of a call, each with its words, the place of each word, and whether it runs inside a quoted text. A
+// quoted text is the word `""` and a substitution is `$()`. The words of an array, of arithmetic, of a glob and of a
+// pattern in `[[ ]]` or `case` are no command. Misses a substitution in the body of a here-document, and a `case` inside
+// `$(...)`, which ends at its first `)`.
+function simpleCommands(command) {
+  const text = command.replace(HERE_DOC, ' $<rest>'); const all = []; let i = 0;
+  const skip = (pattern) => { pattern.lastIndex = i; i += pattern.exec(text)[0].length; };
+  const substitution = (c, quoted) => {
+    if (c === '`') read('`', quoted, true);
+    else if (c === '$' && text[i] === '(') { i++; read(')', quoted, text[i] !== '('); } else return false;
+    return true;
+  };
+  const string = () => {
+    while (i < text.length) { const c = text[i++]; if (c === '"') return; if (c === '\\') i++; else substitution(c, true); }
+  };
+  function read(end, quoted, runs) {
+    const own = []; let piece; let word;
+    const open = (by) => { piece = { words: [], quoted, runs, by }; word = null; own.push(piece); all.push(piece); };
+    const add = (part) => { if (!word) piece.words.push(word = { text: '', at: i }); word.text += part; };
+    const holds = (t) => piece.words.some((w) => w.text === t);
+    const inTest = () => holds('[[') && !holds(']]');
+    open();
+    while (i < text.length) {
+      const c = text[i++];
+      if (c === end) return;
+      if (c === '\\') { if (text[i] !== '\n') add(c + (text[i] ?? '')); i++; }
+      else if (c === "'") { skip(word?.text.endsWith('$') ? /(?:\\[\s\S]|[^'\\])*'?/y : /[^']*'?/y); add('""'); }
+      else if (c === '"') { string(); add('""'); }
+      else if (substitution(c, quoted)) add('$()');
+      else if (c === '#' && !word) skip(/[^\n]*/y);
+      else if (c === '(' && text[i] === ')') { i++; piece.words = []; word = null; } // the name of a function
+      else if (c === '(' && (!runs || inTest() || (word && !/[<>]$/.test(word.text)))) { read(')', quoted, false); add('()'); }
+      else if (c === '(') { read(')', quoted, text[i] !== '('); open(); }
+      else if (c === ')') {
+        for (const p of [...own].reverse()) { if (p.words.some((w) => w.text === 'in')) break; p.runs = false; if (p.by !== '|') break; }
+        open(c);
+      }
+      else if (/[;&|\n]/.test(c) && !inTest() && !(/[&|]/.test(c) && (/[<>]/.test(text[i - 2] ?? '') || (c === '&' && text[i] === '>')))) open(c);
+      else if (/\s/.test(c)) word = null;
+      else add(c);
+    }
+  }
+  read(undefined, false, true);
+  return all.filter((p) => p.runs);
+}
+function nameOf(words) {
+  const [first = '', ...rest] = words.map((w) => w.text); const program = path.basename(first);
+  if (!PROGRAM.test(first) || !program || NO_WORK.test(program)) return null;
+  let sub = '';
+  if (SUBCOMMANDS.test(program)) {
+    for (let w = 0; w < rest.length; w++) {
+      if (TAKES_VALUE.test(rest[w])) w++;
+      else if (!rest[w].startsWith('-')) { if (/^[\w:.@/-]+$/.test(rest[w])) sub = ' ' + rest[w]; break; }
+    }
+  }
+  return program + sub;
+}
+// The words of a command from its program on. With `unwrap` a wrapper and its options go too.
+function programOf(words, unwrap) {
+  const left = [...words];
+  while (left.length) {
+    const wrapper = path.basename(left[0].text);
+    if (BEFORE_COMMAND.test(left[0].text)) left.shift();
+    else if (unwrap && WRAPPER.test(wrapper)) {
+      left.shift();
+      while (/^-|^[\d.]+[smhd]?$/.test(left[0]?.text ?? '')) if (WRAPPER_VALUE[wrapper]?.test(left.shift().text)) left.shift();
+    } else break;
+  }
+  return left;
+}
 // Claude Code does not say which part of a command it refused, so the group is a guess by a small closed rule and not by
 // a shell parser: a form that the rule does not name can get another group, and the example shows the whole command.
 function shapeOf(tool, input, reason) {
   if (tool !== 'Bash' || typeof input?.command !== 'string') return tool;
-  const shapes = input.command.replace(HERE_DOC, ' $<rest>').replace(QUOTED_TEXT, '""').split(/[;&|()`\n]/).flatMap((piece) => {
-    const words = piece.trim().split(/\s+/);
-    while (words.length && BEFORE_COMMAND.test(words[0])) words.shift();
-    const program = path.basename(words[0] ?? '');
-    if (!PROGRAM.test(words[0] ?? '') || !program || NO_WORK.test(program)) return [];
-    let sub = '';
-    if (SUBCOMMANDS.test(program)) {
-      for (let w = 1; w < words.length; w++) {
-        if (TAKES_VALUE.test(words[w])) w++;
-        else if (!words[w].startsWith('-')) { if (/^[\w:.@/-]+$/.test(words[w])) sub = ' ' + words[w]; break; }
-      }
-    }
-    return [program + sub];
-  });
-  return (reason.startsWith('rule:') && shapes.find((s) => OFTEN_DENIED.test(s))) || shapes[0] || 'other';
+  const commands = simpleCommands(input.command);
+  const inOrder = (unwrap) => commands.map(({ words, quoted }) => ({ words: programOf(words, unwrap), quoted })).filter((c) => c.words.length)
+    .map(({ words, quoted }) => ({ name: nameOf(words), at: words[0].at, quoted })).sort((a, b) => a.at - b.at);
+  if (reason.startsWith('rule:')) for (const { name } of inOrder(true)) { const [denied] = OFTEN_DENIED.exec(name ?? '') ?? []; if (denied) return denied; }
+  const all = inOrder(false); const outside = all.find((c) => !c.quoted)?.at ?? Infinity;
+  const named = all.filter((c) => c.name);
+  return (named.find((c) => !c.quoted || c.at < outside) ?? named[0])?.name ?? 'other';
 }
 // In JSON a line break is `\n`, and that letter would hide the start of the next word from the masking. So each control
 // character is written as itself.
@@ -701,7 +775,6 @@ function opened(command) {
 const homeOf = (cwd) => /^\/(?:Users|home)\/[^/]+/.exec(cwd)?.[0] ?? os.homedir();
 const atFolder = (dir, p) => (/^[/$~]/.test(p) ? p : `${dir}/${p}`);
 const within = (p, dir) => p === dir || p.startsWith(dir.replace(/\/$/, '') + '/');
-const WRAPPER = /^(?:sudo|exec|nohup|env|nice|xargs|timeout)$/;
 
 // The commands of a Bash call: each with its program, its arguments and the folder it runs in. A variable that the same
 // command set, `$HOME`, `$PWD`, `$TMPDIR` and `mktemp` are read, and each other variable stays as it is.
@@ -1434,8 +1507,24 @@ function problemsOf(sessions, standIns) {
     found.set(at, { at, time: time || s.to, real: !s.benchmark, s, shows, around, by, secrets: parts, numbers: secrets.map((x) => x.n) });
     secrets.forEach(({ n }, i) => values.set(n, { text: values.get(n)?.text ?? parts[i], at: [...(values.get(n)?.at ?? []), at] }));
   }
-  return [...problems.values()].map(({ values, ...p }) => ({ ...p, hits: [...p.hits.values()].sort(realFirst), secrets: [...values.values()] }))
+  return [...problems.values()].map(({ values, ...p }) => { const found = [...p.hits.values()].sort(realFirst); return { ...p, hits: found, secrets: [...values.values()], versions: versionsOf(new Set(found.map((h) => h.s))) }; })
     .sort((a, b) => isCritical(b) - isCritical(a) || b.hits.length - a.hits.length || (a.id < b.id ? -1 : 1));
+}
+// The base folder of a skill shows a version that ran. A version in any other path is only mentioned.
+function versionsOf(sessions) {
+  const listOf = (field) => PLUGINS.flatMap((plugin) => {
+    const versions = new Set([...sessions].flatMap((s) => [...(s[field][plugin] ?? [])]));
+    return versions.size ? [`${plugin} ${[...versions].sort(attempts.compare).join(', ')}`] : [];
+  }).join('; ');
+  const ran = listOf('based'); if (ran) return ran;
+  const mentioned = listOf('seen'); return mentioned ? `mentioned: ${mentioned}` : 'unknown';
+}
+// The first date is that of all sweeps, and the last one that of this sweep when it has a hit.
+function datesOf(found, known) {
+  const times = (list) => list.map((t) => new Date(t ?? NaN).getTime()).filter(Boolean).sort((a, b) => a - b);
+  const here = found.map((h) => h.time); const before = Object.values(known?.hits ?? {});
+  const day = (time) => (time ? new Date(time).toISOString().slice(0, 10) : 'unknown');
+  return { firstDate: day(times([...here, ...before])[0]), lastDate: day(times(here.length ? here : before).at(-1)) };
 }
 const isCritical = (p) => SEVERITY[p.detector] === 'critical';
 
@@ -1581,9 +1670,9 @@ function settle(folder, sweep, rulings, history, standIns) {
     const k = known[id]; const { hits: here = k.detector === PATTERN ? Object.entries(k.hits).map(([at, time]) => ({ at, time: Date.parse(time), real: true })) : [], mark: marked = 'seen before' } = found.get(id) ?? {};
     const mark = cameBack(k, here) ? 'back' : marked;
     if (!named.has(id) && mark !== 'back' && Object.hasOwn(quiet, k.status)) { quiet[k.status]++; continue; }
-    const real = here.filter((h) => h.real).length;
+    const real = here.filter((h) => h.real).length; const { firstDate, lastDate } = datesOf(here, k);
     rows.push([id, SEVERITY[k.detector] ?? '', `${k.detector}: ${k.key}`, mark, k.status, k.basis, k.cause.replace(/#?\bticket-\d+\b/g, '[ticket]'), k.ruledAt.slice(0, 10), real, here.length - real,
-      k.issue ? `#${k.issue} ${issueOf(k.issue).says}` : 'none', pointers(here.map((h) => h.at))]);
+      k.issue ? `#${k.issue} ${issueOf(k.issue).says}` : 'none', pointers(here.map((h) => h.at)), firstDate, lastDate, found.get(id)?.versions ?? 'unknown']);
   }
   rows.sort((a, b) => (b[1] === 'critical') - (a[1] === 'critical'));
   const leaked = sweep.problems.filter((p) => ['open', 'ticketed'].includes(known[p.id].status))
@@ -1591,7 +1680,7 @@ function settle(folder, sweep, rulings, history, standIns) {
   const totals = rows.flatMap(([id]) => { const t = found.get(id)?.totals; return t ? [[id, t.launches, t.rounds, t.cost]] : []; });
   const idle = (status, patterns = false) => Object.entries(known).filter(([id, k]) => k.status === status && (k.detector === PATTERN) === patterns && !found.has(id)).length;
   return [...sweep.head, '## Problems', '', rows.length
-    ? table(['Problem', 'Severity', 'What','Mark', 'Status', 'Basis', 'Cause', 'Ruled on', 'Real', 'Benchmark', 'Issue', 'Pointers'], rows) : 'None to list.', '',
+    ? table(['Problem', 'Severity', 'What','Mark', 'Status', 'Basis', 'Cause', 'Ruled on', 'Real', 'Benchmark', 'Issue', 'Pointers', 'First date', 'Last date', 'Plugin versions'], rows) : 'None to list.', '',
   `Known problems with a hit in this sweep that are not listed: ${Object.entries(quiet).map(([status, n]) => `${n} ${status}`).join(', ')}.`,
   `Problems with no hit in this sweep: ${idle('open')} open, ${idle('ticketed')} ticketed.`,
   `Patterns in the history: ${idle('open', true)} open, ${idle('ticketed', true)} ticketed.`, '',
@@ -1962,14 +2051,15 @@ function main() {
     const needs = !known ? 'no ruling yet' : mark === 'back' ? 'back after it was fixed'
       : hasNewHit(p, known) ? `a new hit since it was ruled ${known.status}${known.issue ? ` with issue ${known.issue}` : ''}`
         : ['expected', 'noise'].includes(known.status) && hasGrown(known, p.hits, days, history) ? `more hits than when it was ruled ${known.status}` : null;
-    return { ...p, mark, needs, examples: needs ? examplesOf(p, known) : [] };
+    return { ...p, ...datesOf(p.hits, known), mark, needs, examples: needs ? examplesOf(p, known) : [] };
   });
   const candidates = problems.filter((p) => p.needs).map((p) => {
     const real = p.hits.filter((h) => h.real).length;
     return { problem: p.id, detector: p.detector, ...(p.severity && { severity: p.severity }), key: p.key, mark: p.mark, needs: p.needs, real, benchmark: p.hits.length - real,
+      firstDate: p.firstDate, lastDate: p.lastDate, versions: p.versions,
       ...(p.totals && { totals: p.totals }), examples: p.examples.map((h) => exampleOf(h, standIns)) };
   });
-  const sweep = { days, names: standIns.shown, ...frameOf(digests, c, first), problems: problems.map(({ examples, ...p }) => ({ ...p, hits: p.hits.map(({ at, time, real }) => ({ at, time, real })) })) };
+  const sweep = { days, names: standIns.shown, ...frameOf(digests, c, first), problems: problems.map(({ examples, firstDate, lastDate, ...p }) => ({ ...p, hits: p.hits.map(({ at, time, real }) => ({ at, time, real })) })) };
   const forSession = `{\n"version": ${FORMAT},\n"candidates": ${JSON.stringify(candidates, null, 1)},\n`;
   const dir = path.join(out, now.toISOString().replace(/[:.]/g, '-'));
   fs.mkdirSync(path.join(dir, 'digests'), { recursive: true, mode: 0o700 });

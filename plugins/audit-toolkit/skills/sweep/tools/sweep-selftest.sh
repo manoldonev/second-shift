@@ -50,6 +50,7 @@ RULE_NO='{"toolDenialKind":"permission-rule","permissionDecision":{"decision":"r
 denied() { bash_call "$1" "$2"; result "$1" "${4:-no}" true "${3:-$HOOK_NO}"; } # denied <call id> <command> [line fields] [text]
 report() { CLAUDE_CONFIG_DIR="$C" node "$SWEEP" report "${1-$R}" > "$T/out" 2> "$T/err"; RC=$?; }
 cand() { jq -r "$1" "$R/candidates.json"; }
+list_of() { cand "[.candidates[] | select(.detector == \"$1\") | \"\(.key) \(.real)\"] | sort | join(\" | \")"; }
 hist() { jq -r "$1" "$C/second-shift/sweeps/history.json"; }
 id_of() { cand ".forReport.problems[] | select(.key == \"$1\") | .id"; }
 rulings() { printf '%s\n' "$1" > "$R/rulings.json"; }
@@ -57,7 +58,7 @@ ruling() { # ruling <problem> <status> [issue] [cause]
   jq -cn --arg p "$1" --arg s "$2" --argjson i "${3:-null}" --arg c "${4:-a cause}" '{problem: $p, status: $s, basis: "measured", cause: $c} + (if $i then {issue: $i} else {} end)'
 }
 rule_all() { rulings "$(jq -c '[.candidates[] | {problem, status: "open", basis: "inferred", cause: "a cause"}]' "$R/candidates.json")"; report; }
-# col <problem> <column>: 1 severity, 2 what, 3 mark, 4 status, 5 basis, 6 cause, 8 real, 9 benchmark, 10 issue, 11 pointers
+# col <problem> <column>: 1 severity, 2 what, 3 mark, 4 status, 5 basis, 6 cause, 8 real, 9 benchmark, 10 issue, 11 pointers, 12 first date, 13 last date, 14 versions
 col() { grep "^| $1 |" "$R/report.md" | cut -d'|' -f"$(($2 + 2))" | sed 's/^ //; s/ $//'; }
 
 # The answers have the shape that `gh issue view 1675 --repo manoldonev/second-shift --json state,stateReason,closedAt`
@@ -760,8 +761,24 @@ shape "a command with a folder before it" "$HOOK_NO" "cd x; ./bin/deploy.sh now"
 {
   shape "a command in code marks whose output is kept" "$HOOK_NO" 'OUT=`gh pr list`; echo "$OUT"' "gh pr"
   shape "a command after a folder in quotes" "$HOOK_NO" 'cd "$(git rev-parse --show-toplevel)" && npm test' "npm test"
-  shape "a command that is only in quotes" "$HOOK_NO" 'OUT="$(gh pr list)"' "other"
+  shape "a command that is only in quotes" "$HOOK_NO" 'OUT="$(gh pr list)"' "gh pr"
+  shape "a quoted substitution with quotes inside" "$HOOK_NO" 'N="$(grep -cE "a|j1|B10" x.md)"; echo "$N"' "grep"
+  shape "a quoted substitution in another one" "$HOOK_NO" 'N="$(basename "$(git rev-parse --show-toplevel | tr "a|b" c)")"; jq .' "basename"
+  shape "a quoted substitution after another command" "$HOOK_NO" 'cd x; N="$(gh pr list)"; jq .' "jq"
+  shape "a quoted program path" "$HOOK_NO" '"$D/x.sh" "a|b"; jq .' "jq"
+  shape "a wrapper" "$HOOK_NO" 'sudo npm test' "sudo"
+  shape "a comment with a separator and a quote" "$HOOK_NO" "# don't; make all | rm x
+jq . # it's; done" "jq"
+  shape "a pattern of a test" "$HOOK_NO" '[[ $x =~ ^(foo|bar)$ && $y == b ]] && jq .' "jq"
+  shape "a pattern of a case" "$HOOK_NO" 'case $x in foo|bar) jq . ;; esac' "jq"
+  shape "the words of an array" "$RULE_NO" 'A=(foo rm); B=$((c + 1)); jq .' "jq"
+  shape "a rm in a function" "$RULE_NO" 'clean() { rm x; }; clean' "rm"
+  shape "a rm in a longer quoted text" "$RULE_NO" 'jq . "a $(rm x) b"' "rm"
+  shape "a rm that is only a quoted word" "$RULE_NO" 'jq . "rm x" && sudo echo rm' "jq"
+  shape "a denied command in the value of a variable before another one" "$RULE_NO" 'A="$(git merge x)" rm y' "git merge"
+  shape "a denied command around another one" "$RULE_NO" 'rm "$(git merge x)"' "rm"
 }
+for w in "timeout 60" "timeout -k 5 60" "sudo -u bob" "env -u A B=1" "xargs -I {}" "nice -n 5 nohup"; do shape "a rm behind $w" "$RULE_NO" "jq . | $w rm x" "rm"; done
 shape "a command that only changes the folder" "$HOOK_NO" "cd x" "other"
 for w in merge reset rebase clean branch stash checkout restore push; do shape "a git $w" "$RULE_NO" "jq . ; git -C /x $w y" "git $w"; done
 for w in cd echo printf export set mkdir true read for case select function; do shape "a $w first" "$HOOK_NO" "$w a; jq ." "jq"; done
@@ -772,6 +789,14 @@ while [ "$i" -lt "${#SHAPES[@]}" ]; do
   is "the group of ${SHAPES[$i]}" "$(d s-shapes ".denials[$((i / 2))].shape")" "${SHAPES[$((i+1))]}"
   i=$((i+2))
 done
+
+dir rules; sess s-rules; slash dev-pipeline:run
+denied m1 "jq . && git merge x" "$RULE_NO"; denied m2 "ls; git merge-base a b" "$RULE_NO"; denied m3 "timeout 60 git merge x" "$RULE_NO"
+# shellcheck disable=SC2016  # the command of the fixture holds the `$`
+denied m4 'cat y; echo "at $(git merge-base a b)"' "$RULE_NO"
+denied m5 "npm test; git push && git merge x" "$RULE_NO"
+sweep
+is "the refusals of one often-denied command are one problem" "$(list_of "permission denial")" "rule:userSettings, git merge 4 | rule:userSettings, git push 1"
 
 # --- secrets -----------------------------------------------------------------------------------------------------------
 # A value with enough different characters for the strict rule, and the tokens made of it.
@@ -794,7 +819,6 @@ found_at() { local by="$1"; shift; jq -r --arg d "$by" '.findings as $f | $ARGS.
 judge() { local j=0 got; found_at "$DETECTOR" "${AT[@]}" > "$T/found"; while IFS= read -r got; do is "${WHAT[$j]}" "$got" "${WANTS[$j]}"; j=$((j+1)); done < "$T/found"; is "each case of $DETECTOR was read" "$j" "${#WHAT[@]}"; }
 at_of() { local j; for j in "${!WHAT[@]}"; do [ "${WHAT[$j]}" = "$1" ] && echo "${AT[$j]}"; done; } # at_of <label>: the pointer of that case
 wrote() { call "w$RANDOM$RANDOM" Write "$(jq -n --arg f "$1" --arg c "$2" '{file_path: $f, content: $c}')"; } # wrote <file> <text>
-list_of() { cand "[.candidates[] | select(.detector == \"$1\") | \"\(.key) \(.real)\"] | sort | join(\" | \")"; }
 
 dir leaks; sess k-1; slash dev-pipeline:run; begin "secret in the logs"
 says_it "a token is a secret" "token, message" "use $TOK here"
@@ -843,6 +867,17 @@ says_it "a value on the line after its flag" "secret, message" "mytool --api-key
 says_it "a flag after a flag" "" "mytool --token --$V"
 says_it "a variable after a flag" "" "mytool --token \$TOKEN_aB3dEgH7jK9mN1"
 says_it "a flag with no secret name" "" "mytool --id $V"
+for w in 2026-12-28T14:15:43Z 2026-12-28T14:15:43.123Z 2026-12-28T14:15:43+02:00 2026-12-28T14:15:43.123456-0500 20261228T141543.123Z 2026-12-28T14-15-43-123Z 2026-12-28T14%3A15%3A43Z 28/Dec/2026:14:15:43; do
+  says_it "the time $w" "" "{\"credential_expires_at\": \"$w\"} token=$w"
+done
+says_it "a random value after the name of a time" "secret, message" "credential_expires_at: $V"
+says_it "a value that only starts with a time" "secret, message" "API_KEY=2026-12-28T14:15:43Z-$V"
+says_it "a value that only looks like a time" "secret, message" "API_KEY=2026-19-28T94:15:43.123Z"
+for w in secret-scan secret_scan "secret scan"; do says_it "a value after the step name $w" "" "- $w: $V"; done
+says_it "a value after a quoted step name in a JSON text" "" "a\\n\\\"secret-scan\\\": \\\"$V\\\""
+says_it "a token after the step name" "token, message" "secret-scan: $TOK"
+for w in secret_scan_token SECRET_SCAN my-secret-scan job/secret-scan; do says_it "a value after the longer or other name $w" "secret, message" "$w: $V"; done
+says_it "a value after a flag with the step name" "secret, message" "mytool --secret-scan $V"
 says "The value $V was printed."
 typed "$V"
 sweep; judge
@@ -1703,6 +1738,31 @@ sweep 14; ID="$(cand '.candidates[0].problem')"; rule_all; sweep; rulings "[$(ru
 sweep 14; is "hits that the history already holds are no growth" "$(grown)" "4 hits, 0 to rule"
 sess k-5 10; slash dev-pipeline:run; denied a1 "git push"
 sweep 14; is "a new hit on top of them is growth" "$(grown)" "5 hits, 1 to rule"
+
+dir dates
+base() { line "$(jq -n --arg v "$1" '{type: "user", isMeta: true, message: {role: "user", content: [{type: "text", text: "Base directory for this skill: /x/second-shift/\($v)/skills/y"}]}}')"; }
+sees() { says "see /x/second-shift/$1/README.md"; }
+on() { ago "$1" | cut -c1-10; }
+shows() { cand ".candidates[] | select(.key == \"hook:PermissionRequest, $1\") | \"\(.firstDate) \(.lastDate) \(.versions)\""; }
+row_of() { echo "$(col "$1" 12) $(col "$1" 13) $(col "$1" 14)"; }
+sess d-1 10; slash dev-pipeline:run; denied a1 "git push"; denied a2 "npm test"
+sess d-2 9; slash dev-pipeline:run; denied a1 "npm test"
+sweep 14; PUSH="$(id_of 'hook:PermissionRequest, git push')"; NPM="$(id_of 'hook:PermissionRequest, npm test')"
+is "a problem of sessions that name no version" "$(shows "npm test")" "$(on 10) $(on 9) unknown"
+rulings "[$(ruling "$PUSH" expected),$(ruling "$NPM" open)]"; report
+sess d-3 3; slash dev-pipeline:run; base dev-pipeline/20.1.0; sees review-toolkit/1.0.0; denied a1 "git push"; denied a2 "make all"
+sess d-4 2; slash dev-pipeline:run; base dev-pipeline/9.7.0; base intake-toolkit/9.1.0; denied a1 "git push"
+sess d-5 1; slash dev-pipeline:run; sees dev-pipeline/7.0.0; denied a1 "git push"; denied a2 "cargo build"
+sess d-6; TS=""; slash dev-pipeline:run; denied a1 "yarn build"; sweep
+is "a hit with no time gives no date" "$(shows "yarn build")" "unknown unknown unknown"
+RAN="dev-pipeline 9.7.0, 20.1.0; intake-toolkit 9.1.0"
+is "the first date is that of an earlier sweep, and only versions that ran count when one did" "$(shows "git push")" "$(on 10) $(on 1) $RAN"
+is "versions that a session only names are marked" "$(shows "cargo build")" "$(on 1) $(on 1) mentioned: dev-pipeline 7.0.0"
+rulings "$(jq -c --arg n "$NPM" '[(.candidates[].problem), $n] | map({problem: ., status: "open", basis: "measured", cause: "a cause"})' "$R/candidates.json")"; report
+is "the report shows the same dates and versions" "$(row_of "$PUSH")" "$(on 10) $(on 1) $RAN"
+is "a row with no hit in this sweep takes its dates from the history" "$(row_of "$NPM")" "$(on 10) $(on 9) unknown"
+jq 'del(.candidates[] | .firstDate, .lastDate, .versions) | del(.forReport.problems[] | .versions, .hits[].time)' "$R/candidates.json" > "$T/old.json"; cp "$T/old.json" "$R/candidates.json"; report
+is "a stored sweep without dates and versions still gives a report" "$RC $(row_of "$PUSH")" "0 $(on 10) unknown unknown"
 
 dir learned; sess n-1; slash dev-pipeline:run; denied a1 "npm test"; denied a2 "pnpm test"; denied a3 "zent-tool x"; denied a4 "zent-lint x"
 sweep; ID="$(id_of 'hook:PermissionRequest, pnpm test')"

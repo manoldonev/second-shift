@@ -23,6 +23,8 @@ You are `/audit-toolkit:sweep`. A script does the reading, the masking, the dete
    - `cause`: the most likely cause in the skill, the prompt or the setup, in one or two sentences. Use the stand-ins, and no path.
    - `issue`: the number of an issue of `manoldonev/second-shift`. `ticketed` needs it. Give it with `fixed` too when the user names one, because its closing date is then the date of the fix. When you leave `issue` out, the problem keeps the issue that it has. Write `null` only when the user says that the issue is wrong: it removes the issue.
 
+   `firstDate` is the oldest date of the problem in all sweeps, and `lastDate` is the last date of a hit in this sweep, both in UTC. `versions` names the plugin versions that ran in the sessions with these hits. After `mentioned:` they are only named in those sessions, so they are a guess. `unknown` means that the sessions do not show it. A last date before a fix is no new hit: the problem can be fixed already. Say so in the cause when a date or a version shows it.
+
    When `needs` says that there is a new hit since the problem was ruled `ticketed` or `fixed`, you may keep that status when the new hit changes nothing. Give the issue that `needs` names. A secret that was `fixed` becomes `open`, because the new value may not be rotated.
 
    An example of a tool call has a `state`: `ran`, `failed`, `refused` or `no result`. `call` is the start of the call, and `part` holds the commands or the words in it that the example is about. Rule by detector:
