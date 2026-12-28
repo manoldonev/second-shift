@@ -3,7 +3,7 @@
 ## 1. Deny the whole Claude directory to blind sessions
 
 - [x] 1.1 Change the three present tests to expect the whole directory, and add a `projects/` link to a place outside (plugins/dev-pipeline/tools/plain-review-selftest.sh, plugins/dev-pipeline/skills/run/run-joined-selftest.sh, plugins/dev-pipeline/skills/run/run-pass1-selftest.sh)
-- [x] 1.2 Print a deny rule for each Claude directory that has a `projects/` folder, and for a linked `projects/` outside it (plugins/dev-pipeline/tools/plain-review.sh)
+- [x] 1.2 Print a deny rule for each Claude directory that exists, and for a linked `projects/` outside it (plugins/dev-pipeline/tools/plain-review.sh)
 
 ## 2. Blind prompts
 

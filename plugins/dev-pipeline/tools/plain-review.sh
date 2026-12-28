@@ -109,9 +109,9 @@ deny() {
   local base="$1" d c p out=""; shift
   for d in "$@"; do out="$out,Read(/$d/**)"; done
   for d in "$HOME"/.claude "$HOME"/.claude-* ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR"}; do
-    [ -d "$d/projects" ] || continue
-    c="$(cd "$d" && pwd -P)"; p="$(cd "$d/projects" && pwd -P)"
+    c="$(cd "$d" 2>/dev/null && pwd -P)" || continue
     out="$out,Read(/$c/**)"
+    p="$(cd "$d/projects" 2>/dev/null && pwd -P)" || continue
     case "$p/" in "$c/"*) ;; *) out="$out,Read(/$p/**)" ;; esac
   done
   printf '%s,Agent,Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch%s%s' "$base" "$(atlassian_writes)" "$out"

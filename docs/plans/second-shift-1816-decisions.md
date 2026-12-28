@@ -8,7 +8,7 @@ The two blind prompts tell a session what to do with a result that was cut. The 
 
 Open regions: none.
 
-Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a fact from the code or the docs, with its proof.
+Provenance legend: `user-answered` = the operator chose. `user-delegated` = the build chose. `codebase-derived` = a fact from the code or the docs, with its proof.
 
 ## Decision Ledger
 
@@ -18,7 +18,7 @@ Provenance legend: `user-answered` = the operator chose. `codebase-derived` = a 
 | D-2 | How a session stages the workflow script | With `cat "<source>" > "<target>"`, as a command of its own, with both paths written out and no variable. The change is in `review-lead/SKILL.md` and in intake's `explore.md`. The search for the source in `explore.md` stays a command of its own before it. From: F-1, F-3, F-4, F-14. Departs from the ticket's requirement 2: it named only the review-lead session. Here the intake skill changes too. | user-answered | intent |
 | D-3 | How a replayed review learns what the kit cannot serve | `lane-review.sh` adds its own lines at the end of the prompt file that it already writes. AC-4 gives their content. The kit's README names them. `run.sh` does not change for this. From: F-15. Departs from the ticket's requirement 3: it named only the render. Here the frames and the design reviewer are covered too. | user-answered | intent |
 | D-4 | The crash on a record with a frame table | It is fixed in this ticket. `RUN_VARS` in `replay.py` takes `FRAMES_CELL_RULE` too. run: `bash call.sh rows` (the kit's extracted functions, a record with one frame row) → "FRAMES_CELL_RULE: unbound variable", exit 1. From: F-8. Departs from the ticket's problem 3: it did not name the crash. Here it is in scope. | user-answered | intent |
-| D-5 | Which folders the blind sessions cannot read | Each Claude directory as a whole: `~/.claude`, each `~/.claude-*` and `$CLAUDE_CONFIG_DIR`, when it has a `projects/` folder. The path is the physical one. When `projects/` is a link to a place outside, that place is denied too, as today. From: F-17. Departs from the ticket's requirement 1: it named the record, the plan and transcripts, not whole folders. Here the whole directory is denied. | user-answered | intent |
+| D-5 | Which folders the blind sessions cannot read | Each Claude directory as a whole: `~/.claude`, each `~/.claude-*` and `$CLAUDE_CONFIG_DIR`, when it exists, with or without a `projects/` folder. The path is the physical one. When `projects/` is a link to a place outside, that place is denied too, as today. From: F-17. Departs from the ticket's requirement 1: it named the record, the plan and transcripts, not whole folders. Here the whole directory is denied. Changed in build: the row denied only a directory with a `projects/` folder, but AC-2 names each Claude directory, and one without that folder can hold a plan. | user-delegated | intent |
 | D-6 | A test for AC-1, the text of the blind prompts | None. It is instruction text, and CI runs no model. PM-1 checks the effect. | user-answered | intent |
 | D-7 | A test for AC-3, the copy command in the two skills | None. It is instruction text, and only a live session shows whether Claude Code allows it. PM-1 checks the effect. | user-answered | intent |
 | D-8 | A check of the effect after the merge | PM-1 in the ticket. It needs no batch of its own. | user-answered | intent |
@@ -32,7 +32,7 @@ Options weighed:
 - D-2: (a) No new mechanism: `cat` in both skills — touches intake by two lines; (b) `cat` in review-lead only — the intake skill keeps a form that can be refused; (c) a `cp` with literal paths — refused from an installed plugin. The operator (user-answered) chose (a) because it ran in all five setups that allow Bash.
 - D-3: (a) No new mechanism: the kit adds its own lines — the prompt says two things, and the last one must win; (b) a switch in `run.sh` — if it is ever set in a real run, a review can approve a screen that nobody rendered; (c) only the render — a case with frames can still end without a verdict. The operator (user-answered) chose (a) because the prompt of a real run then stays the same.
 - D-4: (a) fix it here — a few more lines; (b) a ticket of its own — a second intake and run for a small change. The operator (user-answered) chose (a) because AC-4 cannot be tested on such a case without it.
-- D-5: (a) No new mechanism: the same rule for the whole Claude directory — three present tests change; (b) add `file-history` only — plans and pasted text stay open; (c) leave it — a finding that came from the record looks like an independent one. The operator (user-answered) chose (a) because a blind session needs nothing there.
+- D-5: (a) No new mechanism: the present rule in `deny` (`plugins/dev-pipeline/tools/plain-review.sh:108`) for each Claude directory that exists — a `~/.claude-*` directory that is not Claude Code's own is denied too; (b) only a directory with a `projects/` folder — a plan in another one stays open, against AC-2; (c) add `file-history` only — plans and pasted text stay open; (d) leave it — a finding that came from the record looks like an independent one. The operator had chosen the whole directory with the condition of (b); the build chose (a) because AC-2 has no such condition and a blind session needs nothing there.
 - D-6: (a) no test — a later edit can drop the sentences; (b) a test of the words — shows only that they are there. The operator (user-answered) chose (a) because the repo has no tests of prose.
 - D-7: (a) no test — a later change in Claude Code can refuse this form; (b) a test of the words — cannot show that Claude Code allows it. The operator (user-answered) chose (a) because the repo has no tests of prose.
 - D-8: (a) a post-merge check with the next replay — the operator must look at it once; (b) no check — nobody notices when the text has no effect. The operator (user-answered) chose (a) because no diff can show the effect.
@@ -46,7 +46,7 @@ No open regions. Every decision in scope is settled.
 ACs: AC-1 AC-2 AC-3 AC-4 AC-5 AC-6
 
 AC-1: exempt — the text of two prompts; no test can prove its effect (D-6)
-AC-2: the flags of a blind session deny each Claude directory that has a `projects/` folder, as a whole, from `run.sh` and from `plain-review.sh run`
+AC-2: the flags of a blind session deny each Claude directory that exists, as a whole, with or without a `projects/` folder, from `run.sh` and from `plain-review.sh run`
 AC-3: exempt — the text of two skills; no test can prove that Claude Code allows the command (D-7)
 AC-4: the prompt file of a replayed lane review ends with the lines that rule out the render, the frames and the design reviewer
 AC-5: the review prompt that `run.sh` writes in a real run holds the render rule and none of the kit's lines

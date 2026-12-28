@@ -29,7 +29,7 @@ echo 'two' >> "$R/src/a.txt"; echo '| D-1 | secret-record-row |' > "$R/docs/plan
 mkdir -p "$R/.claude"; echo '{"hooks":{}}' > "$R/.claude/settings.json"; echo '{"mcpServers":{}}' > "$R/.mcp.json"; echo 'local' > "$R/CLAUDE.local.md"
 git -C "$R" add -A && git -C "$R" commit -qm change
 mkdir -p "$T/home/.claude/projects" "$T/home/.claude-work/projects" "$T/home/.claude-bare" "$T/cfg/projects" "$T/home/.claude-linked" "$T/transcripts"
-ln -s "$T/transcripts" "$T/home/.claude-linked/projects"
+ln -s "$T/transcripts" "$T/home/.claude-linked/projects"; : > "$T/home/.claude-file"
 HEAD_SHA="$(git -C "$R" rev-parse HEAD)"
 printf '%s\n' '# Add two' '' 'Append two to a.txt.' 'Record: docs/plans/repo-7-decisions.md' > "$T/ticket.md"
 
@@ -78,8 +78,10 @@ done
 case ",$DIS," in *",Read(/$T/home/.claude/**),"*) true ;; *) false ;; esac \
   && case ",$DIS," in *",Read(/$T/home/.claude-work/**),"*) true ;; *) false ;; esac \
   && case ",$DIS," in *",Read(/$T/cfg/**),"*) true ;; *) false ;; esac \
-  && case "$DIS" in *"$T/home/.claude-bare"*) false ;; *) true ;; esac \
-  && ok "(p19) reads of each whole Claude dir that has a projects/ are denied: ~/.claude, ~/.claude-*, \$CLAUDE_CONFIG_DIR" || bad "(p19) deny=$DIS"
+  && case ",$DIS," in *",Read(/$T/home/.claude-bare/**),"*) true ;; *) false ;; esac \
+  && ok "(p19) reads of each whole Claude dir are denied, with or without a projects/: ~/.claude, ~/.claude-*, \$CLAUDE_CONFIG_DIR" || bad "(p19) deny=$DIS"
+case ",$DIS," in *"$T/home/.claude-file"*|*",Read(//**),"*) false ;; *) true ;; esac \
+  && ok "(p19) a ~/.claude-* that is a file adds no rule, and none that denies every path" || bad "(p19) file: deny=$DIS"
 case ",$DIS," in *",Read(/$T/home/.claude-linked/**),"*) true ;; *) false ;; esac \
   && case ",$DIS," in *",Read(/$T/transcripts/**),"*) true ;; *) false ;; esac \
   && ok "(p19) a projects/ that links outside its Claude dir is denied at both places" || bad "(p19) linked projects: deny=$DIS"
