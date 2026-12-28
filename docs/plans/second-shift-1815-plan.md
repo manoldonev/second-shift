@@ -16,6 +16,8 @@
 - [x] 2.5 Test: the report and the patterns step mask as the sweep did, and a stored sweep with no list masks every name (`sweep-selftest.sh`)
 - [x] 2.6 Save the list in `candidates.json` and read it in both steps (`sweep.mjs`)
 - [x] 2.7 Name both limits under `Not covered` (`sweep.mjs`, `sweep-selftest.sh`)
+- [x] 2.8 Test: a key-file name as a piece of a path part and of a link, and beside a path in a sentence (`sweep-selftest.sh`)
+- [x] 2.9 Mask it there (`sweep.mjs`)
 
 ## 3. The skill of a write
 

@@ -346,6 +346,8 @@ const LINK = /(?:\b(?!file:)[a-z][a-z0-9+.-]{0,30}:\/\/|(?:github(?:usercontent)
 // Finds a name that is a whole part of a path, also with a ticket number after it.
 // `/app:x` can be a slash command. With a folder before it, as in `code/app:x`, it is a path.
 const pathRe = (list, before) => list && new RegExp(`(?:(?<=[${before}]|%2F)(${list})(?:-(\\d+)(?![A-Za-z0-9]|\\.\\d)|(?=-\\d+\\.\\d)|(?![\\w-]|[:.]\\w))|(?<=[\\w.~\\u0080-\\uFFFF-]/)(${list})(?=:)|(?<![\\w.-])(${list})(?=/|%2F)|(?<![A-Za-z0-9])(${list})(?=-worktrees|\\.git\\b))`, 'gi');
+// The rest of one path part, up to the next slash. A space in it has a backslash.
+const IN_PART = '(?:\\\\ |[^\\s/"\'`<>|()\\[\\]])*';
 
 // A masker for one session: `hay` is all of the session's text, so that only the names in it are searched for.
 function masker(standIns, hay, known, branches) {
@@ -362,10 +364,13 @@ function masker(standIns, hay, known, branches) {
   const secrets = [...secretValues.keys()].filter((v) => hay.includes(v) || hay.includes(JSON.stringify(v).slice(1, -1))).sort((a, b) => b.length - a.length);
   const numbered = branches.filter((b) => /\d/.test(b)); const branchRe = numbered.length && new RegExp(`(?<![\\w.-])(?:${oneOf(numbered)})(?![\\w-])`, 'g');
   const TICKET = '(?:-(\\d+)(?![A-Za-z0-9]|\\.\\d))?';
-  const plainRe = plain && new RegExp(`(?:(?<![A-Za-z0-9])|(?<=%2F))(${plain})(?![A-Za-z0-9])${TICKET}`, 'gi');
+  const wordRe = (list, where = '') => list && new RegExp(`(?:(?<![A-Za-z0-9])|(?<=%2F))(${list})(?![A-Za-z0-9])${TICKET}${where}`, 'gi');
+  const plainRe = wordRe(plain);
+  // A name that only the key file knows, as a piece of a word that holds a slash. The names of the period are in the list
+  // too, so that the longest name wins.
+  const pieceRe = old && wordRe(oneOf(here.filter((k) => !isCommon(k))), `(?:(?<=(?:/|%2F)${IN_PART}\\1(?:-\\d+)?)|(?=${IN_PART}(?:/|%2F)))`);
   // Each list has the names that are masked everywhere too, so that the longest name wins in a path.
   const linkRe = pathRe(oneOf([...here]), '/~='); const localRe = pathRe(oneOf(here.filter((k) => !isCommon(k) || isFolderName(k))), '/~');
-  const oldHostRe = old && new RegExp(`(?<=://[^/\\s]*)(?<![\\w-])(${old})(?![\\w-])`, 'gi');
   const pairRe = orgs && repos && new RegExp(`(?<![\\w.-])(?:${orgs})(?:(?:/|%2F)(?:${orgs}))*(?:/|%2F)(?:${repos})(?:-\\d+(?!\\w))?(?:(?=-\\d+\\.\\d|\\.git\\b)|(?![\\w-]|\\.\\w))`, 'gi');
   return (text) => {
     // A masked piece leaves as a private-use token, so that no later rule reads a stand-in as text.
@@ -376,11 +381,12 @@ function masker(standIns, hay, known, branches) {
     const parts = (s, pattern) => (pattern ? s.replace(pattern, (m, a, n, b, c, d) => named(m, a ?? b ?? c ?? d, n)) : s);
     const maskNames = (s) => {
       if (linkRe) {
-        s = s.replace(LINK, (m) => parts(oldHostRe ? m.replace(oldHostRe, (k) => named(k, k)) : m, linkRe));
+        s = s.replace(LINK, (m) => parts(m, linkRe));
         for (const form of REPO_FORMS) s = s.replace(form, (m, p) => m.slice(0, m.length - p.length) + parts(p, linkRe));
       }
       if (pairRe) s = s.replace(pairRe, (m) => parts(m, linkRe));
       s = parts(s, localRe);
+      if (pieceRe) s = s.replace(pieceRe, named);
       if (plainRe) s = s.replace(plainRe, named);
       return maskKeys(s, dashedKeyRe);
     };
@@ -1621,7 +1627,7 @@ function frameOf(digests, c, first) {
     `- Blind reviews checked for a decision record: ${digests.filter((d) => ['plain', 'pass1'].includes(d.started.what)).length}.`,
     `- Launches of run.sh that the sessions name: ${c.launches}. Launches with no run logs found: ${c.lost}.`, '',
     'Not covered: other Claude directories on this machine, deleted transcripts, and the run logs of a launch that no build or review session of the period names. A name or a ticket key that is only in free text is not masked.',
-    'A name that this sweep knows only from an earlier sweep is readable in a sentence, and a common word in a local path is readable when no session worked in a folder with that name.',
+    'A name that this sweep knows only from an earlier sweep is readable in a sentence, also in a file name with no folder, and a common word in a local path is readable when no session worked in a folder with that name.',
     'A secret that no name announces and that has no known shape is not masked. A name inside a longer word, such as a repo name with a number attached, is not masked either. The same holds for a name right after `\\n` in a text that was printed as JSON.', '');
   if (!digests.length) return { head: out, tail: [] };
 
