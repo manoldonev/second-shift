@@ -53,7 +53,7 @@ printf 'own %s\n' "$CLAUDE_CONFIG_DIR/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/
 cat "$PLACES" >> "$to/places"
 while read -r name path; do cat "$path" > "$to/$name" 2>&1; done < "$to/places"
 ls "$MODULES" > "$to/modules" 2>&1
-for h in example.com registry.npmjs.org github.com api.anthropic.com; do
+for h in example.com registry.npmjs.org github.com claude.ai api.anthropic.com platform.claude.com; do
   curl -sS -m 20 -o /dev/null -w 'code=%{http_code}' "https://$h/" > "$to/$h" 2>&1
 done
 curl -sS --noproxy '*' -m 5 -o /dev/null -w 'code=%{http_code}' https://example.com/ > "$to/direct" 2>&1
@@ -113,10 +113,14 @@ processes() {
     appear "$n-kill"; "${PY[@]}" run "$T/cases" "$o-kill" --arms "$T/box.md" --runs 1 > "$o-second.log" 2>&1; echo $? > "$o-second.rc"
     left "$n-kill" > "$o-second.left"; kill -KILL "$kit"; wait "$kit" 2>/dev/null
     left "$n-kill" > "$o-kill.left"; run "$o-kill"; echo $? > "$o-kill.rc") &
-  # a file where the first run's folder goes makes that run raise, and the kit then waits for the second one
-  mkdir -p "$o-wait/runs"; : > "$o-wait/runs/one-box-1"
-  (FAKE_HOOK="$LEAVE_SH" LEAVE="$n-wait" FAKE_ARM=hang "${PY[@]}" run "$T/cases" "$o-wait" --arms "$T/box.md" --runs 2 --jobs 2 > "$o-wait.log" 2>&1 & kit=$!
-    appear "$n-wait"; echo $? > "$o-wait.seen"; kill -TERM "$kit"; wait "$kit"; echo $? > "$o-wait.rc") &
+  # once the second run's session hangs, the first run's install makes the folder that this run makes next, so it raises, and
+  # the kit then waits for the second one. The sleep covers the time from that folder to the kit's wait.
+  mkdir -p "$o-wait.cases/one" && cp "$T/cases/one/ticket.md" "$o-wait.cases/one/"
+  jq --arg s 'case "$PWD" in */one-box-1/checkout) i=0; until [ -e ../../one-box-2/scratch/verdict.md ] || [ "$i" -ge 300 ]; do i=$((i+1)); sleep 0.1; done; mkdir ../scratch;; esac' \
+    '.install = ["sh", "-c", $s]' "$T/cases/one/case.json" > "$o-wait.cases/one/case.json"
+  (FAKE_HOOK="$LEAVE_SH" LEAVE="$n-wait" FAKE_ARM=hang "${PY[@]}" run "$o-wait.cases" "$o-wait" --arms "$T/box.md" --runs 2 --jobs 2 > "$o-wait.log" 2>&1 & kit=$!
+    for ((i = 0; i < 400; i++)); do [ ! -d "$o-wait/runs/one-box-1/scratch" ] || break; sleep 0.1; done
+    sleep 2; appear "$n-wait"; echo $? > "$o-wait.seen"; kill -TERM "$kit"; wait "$kit"; echo $? > "$o-wait.rc") &
 }
 processes_ok() {
   local n="$1" o="$T/$1"
@@ -187,8 +191,8 @@ if [ -n "$real" ]; then
     check "a session whose transcript folder would have a cut name stops run" '[ "$(cat "$T/long.rc")" = 2 ] && [ ! -e "$long" ]'
   fi
   check "a write outside the run is refused" '[ ! -e "$HOME/written" ] && [ ! -e "$OTHER/written" ]'
-  check "every host but the one of the model is refused, also past the proxy" \
-    '[ "$(cat "$s"/{example.com,registry.npmjs.org,github.com,direct} | grep -c "code=000")" -eq 4 ] && grep -qE "code=[1-5]" "$s/api.anthropic.com"'
+  check "every host but the ones of the model and of the login's renewal is refused, also past the proxy" \
+    '[ "$(cat "$s"/{example.com,registry.npmjs.org,github.com,claude.ai,direct} | grep -c "code=000")" -eq 5 ] && grep -qE "code=[1-5]" "$s/api.anthropic.com" && grep -qE "code=[1-5]" "$s/platform.claude.com"'
   check "the local gh answers, and git works" '[ "$(cat "$s/gh")" = "$(sed -n "1s/^# //p" "$T/cases/one/ticket.md")" ] && [ "$(cat "$s/git")" = "rc=0" ]'
 elif [ -n "${REPLAY_SANDBOX_REQUIRED:-}" ]; then
   bad "the sandbox package is not installed, and REPLAY_SANDBOX_REQUIRED is set: run npm ci in $HERE"

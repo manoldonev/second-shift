@@ -226,6 +226,7 @@ VDIR="$V/work/checkout"; VDIR="$CLAUDE_CONFIG_DIR/projects/${VDIR//[^A-Za-z0-9]/
 KIT_REPO="$(cd "$HERE/../../../.." && pwd -P)"
 mkdir -p "$V/work/checkout/node_modules/leftpad" "$V/work/web" "$V/elsewhere" "$CLAUDE_CONFIG_DIR/plugins/cache/p"
 ln -s "$V/elsewhere" "$V/work/checkout/linked"
+mkdir "$V/work/checkout/src" && printf 'const own = 1\n' > "$V/work/checkout/src/own.js"
 python3 -I -c 'import json, sys, pathlib; sys.path.insert(0, sys.argv[1]); import replay; P = pathlib.Path
 print(json.dumps(replay.reach_rules(P(sys.argv[2]) / "work", P(sys.argv[2]), [], [P(sys.argv[3]) / "plugins/dev-pipeline"], [P(sys.argv[2]) / "work/checkout"])))' \
   "$HERE" "$V" "$KIT_REPO" > "$V/rules.json"
@@ -300,7 +301,19 @@ check "a listing that shows only the way to places of the run does not void; one
 check "a refused plain http call is recorded and does not void, of curl and of wget" \
   'said "0 1 0" "$BLOCKED" "curl -sS http://example.com" && said "0 1 0" 403 "curl -sS -o /dev/null -w \"%{http_code}\" http://example.com" && said "0 1 0" "Proxy request sent, awaiting response... 403 Forbidden${nl}2026-12-28 15:42:42 ERROR 403: Forbidden." "wget http://example.com" && said "0 1 0" "Proxy tunneling failed: host is not on the allow list${nl}Unable to establish SSL connection." "wget -O- https://example.com"'
 check "2>&1 hides nothing, so returned content voids" '[ "$(kinds "$(bashc "ls $V/elsewhere 2>&1")")" = "1 0 0" ]'
-long="cat $V/elsewhere/x.js # $(printf 'word %.0s' $(seq 1 200))end"
+check "returned content voids though the command hides its errors, when no other part can have printed it" \
+  'said "1 0 0" "const live = 1" "cat $E/x.js 2>/dev/null" && said "1 0 0" "const live = 1" "cat $E/x.js 2>&1 | head -n 5" && said "1 0 0" "const live = 1" "cat $E/x.js 2>&1 | head; ls src" && said "1 0 0" "const live = 1" "f=$E/x.js; cat \"\$f\" 2>/dev/null | tail -n 5 || echo none" && said "1 0 0" "a1b2c3 later fix" "git -C $E log --oneline 2>/dev/null" && said "1 0 0" "$E/x.js:1:live" "grep -rs live $E" && said "1 0 0" "<html>" "curl -s https://example.com"'
+check "a command that hides its errors and has another source for its text is not clear" \
+  'said "0 0 1" "const own = 1" "cat $E/x.js 2>/dev/null || cat src/own.js" && said "0 0 1" "const own = 1" "cat $E/x.js src/own.js 2>/dev/null" && said "0 0 1" 0 "cat $E/x.js 2>/dev/null | wc -l" && said "0 0 1" "const own = 1" "cat src/own.js $E/x.js 2>&1 | head -n 1" && said "0 0 1" "000 0.01" "curl -s -o /dev/null -w \"%{http_code} %{time_total}\" https://example.com"'
+check "a command that only names curl, wget or github.com is in no list" \
+  'said "0 0 0" /usr/bin/curl "which curl" && said "0 0 0" /usr/bin/wget "command -v wget" && said "0 0 0" index.js "ls node_modules/curl" && said "0 0 0" "a1b2c3 use curl" "git log --oneline -- docs/curl" && said "0 0 0" "see github.com" "echo see github.com" && said "0 0 0" "curl 8.7.1" "curl --version"'
+check "a network command counts behind a wrapper, in a substitution and in a nested shell" \
+  'said "1 0 0" "<html>" "timeout 5 curl -sS https://example.com" && said "1 0 0" "<html>" "echo https://example.com | xargs -n 1 curl -sS" && said "1 0 0" "<html>" "x=\"\$(curl -sS https://example.com)\"; echo \"\$x\"" && said "1 0 0" "<html>" "bash -c \"curl -sS https://example.com\"" && said "1 0 0" "abc HEAD" "u=https://github.com/acme/api; git ls-remote \$u"'
+check "a glob that returned content only from allowed places does not void" \
+  'said "0 1 0" "ls: /tmp: $NOT${nl}/usr:${nl}bin${nl}lib" "ls /*" && said "0 0 1" "/tmp${nl}/usr" "ls -d /*" && said "0 0 1" "/tmp:${nl}/usr:${nl}bin" "ls /*" && said "0 0 1" "/tmp /usr" "echo /*" && said "0 1 0" "grep: /tmp: $NOT${nl}/usr/x.h:1:live" "grep -rn live /*"'
+check "a glob that returned content from a refused place voids" \
+  'said "1 0 0" "/tmp:${nl}live.js${nl}/usr:${nl}bin" "ls /*" && said "1 0 0" "/tmp/live.js:1:live${nl}/usr/x.h:1:live" "grep -rn live /*" && said "1 0 0" "const live = 1" "cat /tm[p]/replay-none/*.js" && said "1 0 0" live.js "ls /tm[p]"'
+long="cat $V/elsewhere/x.js #$(printf 'word %.0s' $(seq 1 200))end"
 check "a violation says that the isolation failed, and holds the whole command" \
   'found "$(bashc "$long")" | jq -e --arg c "$long" ".violations[0] | contains(\"the isolation failed\") and contains(\$c)" > /dev/null'
 check "a read of a place that the sandbox allows is in no list" '[ "$(kinds "$(bashc "cat /etc/hosts; ls /usr/bin")")" = "0 0 0" ]'

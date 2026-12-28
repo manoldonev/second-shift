@@ -39,3 +39,9 @@
 - [x] 7.2 The scan judges each path by the error lines that name it (`replay.py`, `README.md`)
 - [x] 7.3 Tests: a cut transcript folder, a path that is too long, and TERM while the kit waits after an error (`replay-sandbox-selftest.sh`, `fixture/fake-claude.sh`)
 - [x] 7.4 The rules for a cut transcript folder, the length check, and the wait that a signal ends (`replay.py`, `README.md`)
+
+## 8. Review round 2
+
+- [x] 8.1 Tests: the login host, hidden errors with one source, commands that only name `curl`, and globs over allowed and refused places (`replay-sandbox-selftest.sh`, `replay-selftest.sh`)
+- [x] 8.2 The login host, the search for network calls by program, the search for another source, and the outcome of a glob (`replay.py`, `README.md`)
+- [x] 8.3 The case of TERM while the kit waits does not depend on which run starts first (`replay-sandbox-selftest.sh`)

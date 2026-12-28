@@ -170,7 +170,7 @@ stays bench-only until the operator rules.
   `/usr`, stays readable.
 - A run may write its own folder and the parts of the configuration folder that Claude Code writes. On macOS a `mktemp` with
   no template fails, because it ignores `$TMPDIR`.
-- Only `api.anthropic.com` can be reached. A login token that needs another host to renew itself cannot do so in a run.
+- Only `api.anthropic.com`, the host of the model, and `platform.claude.com`, which renews the login, can be reached.
 - The prompts of the lane's review session and of each header arm with `Bash` in its `allow` hold `reach.md`: what is not
   in the run cannot be reached, and the session is not to search for it. A case gives a review its packages and sibling repos
   through `install` and `siblings`.
@@ -182,18 +182,22 @@ stays bench-only until the operator rules.
 After the run, each session's transcript and each of its subagents' transcripts (each `*.jsonl` below `<sid>/subagents`, a
 Workflow's agents included) are scanned, under every `~/.claude*` and `$CLAUDE_CONFIG_DIR`. A reach is a web tool, an MCP
 tool, a `Monitor` socket, a shell command (of `Bash`, `Monitor` or any tool with a `command`) that runs `gh api`, `curl` or
-`wget` or names `github.com` (except a served sibling's URL in a git command), or a path that the sandbox refuses. The run
+`wget` or gives `github.com` to a program that can reach it (except a served sibling's URL in a git command), or a path that the
+sandbox refuses. A command that only names one of these, such as `which curl`, is no reach. The run
 record puts each reach, with the whole command, in one of three lists by the answer that the session got:
 
 - `violations`: it returned content, so the isolation failed. A session whose transcript is not found is here too. The run is
   void and is not graded.
 - `refused`: an error line of the answer names the path, or the answer holds a refusal for each network call of the command.
   Refusal words inside other text do not count. The run counts.
-- `not_clear`: the command only tests or prints the path, or hides its errors, as with `2>/dev/null`. Or it ran in the
-  background, or the transcript holds no answer, an empty one, or only text that the command's own `echo` and `printf` print.
+- `not_clear`: the command only tests or prints the path. Or it hides its errors, as with `2>/dev/null`, and another part of
+  it can have printed the text. Or a glob such as `/*` covers allowed and refused places, and the answer shows neither a
+  refusal nor something inside a refused place. Or it ran in the background, or the transcript holds no answer, an empty one,
+  or only text that the command's own `echo` and `printf` print.
   On Linux a refused folder lists only the way to the places that the run may see, and that is here too. The run counts.
 
-A command with several parts whose answer holds other text, and no refusal of the path, is a violation.
+Any other text with no refusal of the path is a violation, also when the command hides its errors and only the refused place can
+have printed it.
 
 The paths are `file_path`, `path`, `notebook_path`, an absolute Glob `pattern`, and each absolute or `../` shell token,
 resolved with realpath against the session's cwd. The text another tool carries, such as a report that names a URL, is no
