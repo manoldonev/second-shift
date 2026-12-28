@@ -5,6 +5,8 @@
 - [x] 1.1 Add the cases: a stop on `paused: partial` with no open region, and the same stop with no part named (`run-pause-selftest.sh`, `run-selftest-lib.sh`)
 - [x] 1.2 Give `pause_detail` the second first line, with the parts and the way on (`run.sh`)
 - [x] 1.3 Tell every build to check for a part left for later before its first edit, unattended and in a hand-off (`run.sh`)
+- [x] 1.4 Check that a hand-off prompt also stops on a part that the operator leaves for later during the build (`run-pause-selftest.sh`)
+- [x] 1.5 Apply the stop to such a steer (`run.sh`, `plugins/dev-pipeline/skills/build/SKILL.md`)
 
 ## 2. Run skill
 

@@ -62,6 +62,8 @@ hp="$(sed -n 's/^prompt: //p' <<<"$OUT")"
   && ok "[pause] ...its pause answer still amends the ticket with gh issue edit, a comment's text by a body sentence" || bad "[pause] github handoff: $(grep -F 'departs from the ticket text' "$hp" 2>/dev/null | tail -n 1)"; }
 [ "$CASE_ON" -eq 0 ] || { [ -n "$hp" ] && grep -qF "When a part is left for later, stop: edit nothing. Tell the operator each part" "$hp" && ! grep -qF 'paused: partial' "$hp" \
   && ok "[pause] ...its stop on a part left for later tells the operator the parts, and names no pause file" || bad "[pause] github handoff: $(grep -F 'a part is left for later, stop' "$hp" 2>/dev/null | tail -n 1)"; }
+[ "$CASE_ON" -eq 0 ] || { [ -n "$hp" ] && grep -qF "The operator can also leave a part for later while you build. Stop then in the same way, before you open the PR" "$hp" \
+  && ok "[pause] ...and the same stop covers a part that the operator leaves for later during the build" || bad "[pause] github handoff: no stop on a part left for later during the build"; }
 FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"branchPrefix":"jdoe/","keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture pa9; park_d2
 mv "$d/main/.claude/pipeline-state/42-ledger.md" "$d/main/.claude/pipeline-state/GH-42-ledger.md"
 [ "$CASE_ON" -eq 0 ] || { OUT="$( cd "$d/main" && bash "$RUN" GH-42 --handoff 2>&1 )"; RC=$?; TERM_SLUG="$(printf '%s\n' "$OUT" | sed -n 's/^terminal: //p' | tail -n 1)"; }

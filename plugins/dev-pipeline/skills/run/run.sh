@@ -912,7 +912,8 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   if [ -n "$SCRATCH" ]; then
     echo "When a part is left for later, stop: edit nothing. Then write the file $SCRATCH/$PAUSE_FILE with the Write tool. Its first line is exactly 'paused: partial'. Under it, write one line for each part left for later: '- ', then what the part is and where the ticket or the record gives it to a later build. Then end your turn. The scheduler stops the run on that file and reports the parts. Nobody answers inside this session."
   else
-    echo "When a part is left for later, stop: edit nothing. Tell the operator each part, and where the ticket or the record gives it to a later build. Say that there are two ways on: the operator moves each part to its own ticket and edits this ticket so that it asks only for the rest, or splits the ticket with /intake-toolkit:intake. Say also not to merge an open PR of this ticket before that, because it still closes the ticket. Go on only when the ticket no longer asks for those parts."
+    echo "When a part is left for later, stop: edit nothing. Tell the operator each part, and where the ticket or the record gives it to a later build. Say that there are two ways on: the operator moves each part to its own ticket and edits this ticket so that it asks only for the rest, or splits the ticket with /intake-toolkit:intake. Say also not to merge an open PR of this ticket before that, because it still closes the ticket. Go on only when each part has its own ticket and this ticket no longer asks for it."
+    echo "The operator can also leave a part for later while you build. Stop then in the same way, before you open the PR or push to it. Write no record row and no ticket text that gives the part to a later build. Your commits stay on the branch."
   fi
   local asks; asks="$(pause_regions)"
   if [ -n "$asks" ]; then
