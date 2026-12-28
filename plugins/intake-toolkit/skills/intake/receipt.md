@@ -75,9 +75,20 @@ text. When the text is in a comment, never edit the comment: add one sentence at
 body that names the comment's author and states the chosen behavior. Change nothing else in the
 body. The row's departure sentence keeps the original text.
 
-The operator's choice of the departure authorizes the write, as in the post-merge scan. On github:
-`gh issue view <issue> --json body,comments`, edit the body, `gh issue edit <issue> --body-file
-<file>`. Under jira, edit the description. No departure → no edit.
+**A limit on input that the work does not control** (`interview.md`, "Input that the work does not
+control") goes into the criterion itself, also when it departs from no text of the ticket. Do this for
+each `user-answered` or `ticket-sourced` row that holds such an answer. The criterion then:
+
+- names the forms that the operator confirmed;
+- says what happens to every other form, in each direction that the operator answered;
+- says that this is an accepted limit and not a defect.
+
+Keep the rest of the criterion. When the criterion promises every form, the limit replaces that promise,
+and the row is marked as a departure. A `user-delegated` row never puts a limit into the ticket.
+
+The operator's choice of the departure or of the limit authorizes the write, as in the post-merge
+scan. On github: `gh issue view <issue> --json body,comments`, edit the body, `gh issue edit <issue>
+--body-file <file>`. Under jira, edit the description. No departure and no such limit → no edit.
 
 A later step that adds or changes an operator-chosen row ("Act on the report", "Check the retry
 answers", "Lint it") runs this gate again over that row, and then lints again.

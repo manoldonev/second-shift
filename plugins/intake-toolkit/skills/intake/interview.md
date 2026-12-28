@@ -57,6 +57,40 @@ the Summary.
 An answer that the operator already gave to an intake question counts as asked: in this session, in
 the parent's intake, in an earlier slice or in a ticket comment. Keep it and do not ask again.
 
+## Input that the work does not control
+
+Some criteria decide by the form of input that somebody else writes: text, files, configuration,
+commands or tool output. Examples: a parser, the detection of a build tool, a mask for secrets, an
+automatic deletion. The forms of such input have no end, and a review finds the next one each round.
+
+Read each acceptance criterion. When one decides by the form of such input, and does not itself say
+what happens to a form that it does not name, ask one decision question about it:
+
+- **A limit in another part of the ticket is not an answer**, because the review holds the build to
+  the criterion. What the code does today is not an answer either.
+- **An answer that the operator already gave in this intake counts.** Do not ask again. The Receipt
+  writes it into the criterion.
+- **No such criterion** → no question, and no line in the record.
+
+The question asks what happens to a form that is not named, in both directions: a form that the work
+misses, and a form that it takes by mistake. When the criterion or an earlier answer already settles
+one direction, ask only about the other. The question text also lists the forms that must work, from
+the ticket and the code. The operator confirms or changes that list with the same answer. Do not try
+to list every form.
+
+The options:
+
+- **Safe outcomes only**, when a wrong match can delete, send or leak something, or break an existing
+  caller. Examples: keep the folder, mask the value, stop with a message. An unsafe option that the
+  ticket or the operator names is still shown. Its consequence says that a review blocks it.
+- **A simpler result**, when one can deliver the outcome. Example: print a note in place of an exact
+  reading.
+
+The answer is an `intent` row. It holds the confirmed forms and what happens to every other form. The
+Receipt writes it into the criterion (`receipt.md`, "Amend the ticket"). A delegated answer does not
+change the ticket. A limit on a criterion that promises every form departs from the ticket, so a
+delegation does not cover it (`interviewing-baseline`, rule 6).
+
 ## The knowledge source
 
 The provider's answer is evidence, read beside the code, never in place of it
