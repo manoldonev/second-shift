@@ -91,6 +91,92 @@ Receipt writes it into the criterion (`receipt.md`, "Amend the ticket"). A deleg
 change the ticket. A limit on a criterion that promises every form departs from the ticket, so a
 delegation does not cover it (`interviewing-baseline`, rule 6).
 
+## What an outsider can do
+
+<!-- LOCKSTEP-BEGIN outsider-definition -->
+An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, or a logged-in user with a lower role. A change can alter what an outsider can do in six ways:
+- reach: code becomes callable without the needed privilege, such as a public route, a removed guard, a webhook or a callback.
+- identity: it creates, checks or changes a token, secret, session, signature, permission or tenant scope.
+- data out: it changes what a route returns to an outsider, or what an outsider can enumerate.
+- effects: an outsider can trigger something outside the request, such as an email, an invite, a payment or a write to another system.
+- cost: an outsider controls how much work the service does, such as an unbounded query, a list size, an upload or a fan-out of external calls.
+- interpreted input: an outsider's input reaches a query, a template, a file path, a fetched URL or rendered HTML.
+<!-- LOCKSTEP-END outsider-definition -->
+
+**Does the ticket match?** Decide it from the ticket and the code. A ticket matches when one of these is
+true after the change:
+
+- an outsider can do, see, trigger or cost something new in one of the six ways;
+- the change relies on a check to keep an outsider out.
+
+A word such as token, session or permission is no match by itself. When a doubt stays after you read
+the code, the ticket matches. A ticket that does not match gets no question and no line in the record,
+and the rest of this section does not apply to it.
+
+**Put these questions to the design, and answer them from the ticket and the code.** The ticket's own
+protection is part of the design.
+
+- For each entry point that the change adds or alters: who can call it, what comes back, what does it
+  trigger outside the request, and what bounds the work that one call costs?
+- For each token, secret, signature or permission check: who can obtain a valid one, and what does
+  holding it prove? Follow the code to each place that hands one out.
+
+**Ask the operator only about these three.** The ticket's text, an ADR or an existing pattern does not
+settle the first two. An existing pattern does not show that a protection works.
+
+1. **An action that is public on purpose.** Ask whether an outsider may take it, and what bounds it. When
+   an option has no real bound, its consequence says that the review then blocks the action.
+2. **A protection that any caller can satisfy**, such as a token that a public route hands out. Offer
+   three ways out: a protection that works, the action made public on purpose, or no such action. An
+   unsafe option that the ticket names is still shown, and its consequence says that the review blocks it.
+3. **A refusal that no criterion of the ticket states.** Ask this last, because the first two answers
+   change what must be refused ("The criterion" below).
+
+An answer to one of these that the operator already gave, in this intake or in a ticket comment, counts.
+Do not ask again.
+
+**"Your call" does not make anything public.** For the first two, ask once more after a "your call".
+After a second one, or when nobody can answer, the row is `deferred` with Kind `open`, under a
+`pause-and-ask` region. Its bullet keeps the options, their consequences and the recommendation. The
+bullet also says that an answer that comes after the record's first commit needs
+`Operator: "<exact words>"`, and that a link alone does not count for it.
+
+**The exposure row.** An action that the operator makes public on purpose, with a real bound, is a
+row of its own, of Kind `intent`. It is `user-answered`, or `ticket-sourced` with the link of the
+operator's comment. It is never a `fact` row, never `user-delegated` and never from a parent ticket's
+text. Its Resolution carries three labeled sentences:
+
+```
+| D-4 | Public invite lookup | Public on purpose. Who: any caller with no login. Gets: the name of the team, and nothing else. Bound: one invite per call and 10 calls per minute for each address. | user-answered | intent |
+```
+
+An exposure row never calls a check that any caller can satisfy a protection. When the operator wants no
+bound, or picks the unsafe option all the same, the answer is an ordinary `intent` row without the three
+labels, and the run can launch.
+
+**The criterion.** The build and the review test what the ticket's criteria state. So each check that
+keeps an outsider out needs a criterion that states its refusal: who is refused, the attempt with what an
+outsider can really obtain, and what must not happen. An attempt with an invalid token proves nothing when
+any caller can get a valid one. When a refusal is missing, ask one question with the drafted text of one
+criterion that lists each missing refusal.
+
+- **A yes, or "your call"** → the drafted text. The Receipt writes it into the ticket (`receipt.md`,
+  "Amend the ticket").
+- **A no** → a row records it, and the ticket stays as it is.
+- **Nobody can answer** → the ticket stays as it is, a `user-delegated` row states the refusal, and the
+  report gives the drafted text.
+
+None of these holds the run. An action that is public on purpose refuses nobody, so it gets no such
+criterion. The same holds for a useless protection that the operator kept.
+
+**An old leak near the change** was open to an outsider before, and the ticket neither extends it nor
+relies on it. Ask nothing about it. Name it to the operator in the chat, as something to file. Write it
+into no snapshot, record, ticket or comment, because these can be public. When a fan-out item found it, the
+item's row says only `an old leak near the change` as its claim and `told to the operator` in its
+disposition, with no place.
+
+**The record of a match** is on the `Explore:` step line (`explore.md`, "Outcome for the receipt").
+
 ## The knowledge source
 
 The provider's answer is evidence, read beside the code, never in place of it

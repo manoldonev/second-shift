@@ -369,7 +369,8 @@ grep -q 'record lint red — the findings are the log; another BUILD attempt of 
   && ! grep -q '^ok: ' "$(SD)/checks-1.1.log" 2>/dev/null \
   && [ "$(cut -d' ' -f3 <<<"$hl_reds" | tr '\n' ' ')" = "$(row_id "$HL_ROW") $(row_id "$HL_NEW") " ] \
   && [ "$(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt" | grep '^record-changes: RED: ')" = "$hl_reds" ] \
-  && ok "(hl8) no check or review ran on the red head, and the next build is handed each finding uncut" || bad "(hl8) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log") prompt-2: $(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
+  && grep -q 'lets an outsider do something.* link alone does not count' <<<"$hl_reds" \
+  && ok "(hl8) no check or review ran on the red head, and the next build is handed each finding uncut, with the limit on a link" || bad "(hl8) calls=$(cat "$FAKE_GH/calls") $(grep -E 'record lint|terminal' <<<"$OUT" | tr '\n' '|') log=$(tr '\n' '|' 2>/dev/null < "$(SD)/record-lint-1.1.log") prompt-2: $(sed -n '/^## Red check output/,$p' "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
 # (hl9) the pushed record credits the operator with a changed row and no pointer: the launch stops before the claim. The
 # same row, relabeled with no reason, is a build's to fix, so that launch goes on
 fixture_v6 hl9; commit_record

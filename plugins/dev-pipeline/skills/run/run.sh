@@ -524,7 +524,7 @@ pause_detail() { # pause_detail <the build's pause file> -> the terminal's detai
   fi
   ask="$(cut -c1-400 <<<"$ask")"
   if [ -n "$region" ]; then
-    echo "the build stopped on $region. The record marks that region pause-and-ask, so only the requester decides it. The build's question: ${ask:-(none written)} — write the answer into the deferred row that cites $or in $RECORD_REL on $BRANCH. When no deferred row cites $or, add a new five-cell row that cites it and carries the answer. In both cases, set the row's provenance to user-answered and its Kind cell to intent, and write its '- D-n:' bullet under 'Options weighed:'. When the answer departs from the ticket text, also rewrite that text in the ticket body in place: keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. Then push, and --resume. That launch refuses the answered row when it has no pointer to the requester's words: in its Resolution or its bullet, quote their exact words, also for a plain pick, in the form Operator: \"1 yes\", or write the https:// link of the comment that holds the answer. Worktree and claim left in place"
+    echo "the build stopped on $region. The record marks that region pause-and-ask, so only the requester decides it. The build's question: ${ask:-(none written)} — write the answer into the deferred row that cites $or in $RECORD_REL on $BRANCH. When no deferred row cites $or, add a new five-cell row that cites it and carries the answer. In both cases, set the row's provenance to user-answered and its Kind cell to intent, and write its '- D-n:' bullet under 'Options weighed:'. When the answer departs from the ticket text, also rewrite that text in the ticket body in place: keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. Then push, and --resume. That launch refuses the answered row when it has no pointer to the requester's words: in its Resolution or its bullet, quote their exact words, also for a plain pick, in the form Operator: \"1 yes\", or write the https:// link of the comment that holds the answer. An answer that lets an outsider do something needs the exact words: a link alone does not count for it. Worktree and claim left in place"
   else
     echo "the build stopped and wrote $PAUSE_FILE, but its first line names no pause-and-ask region of the record ('$(head -n 1 "$1" 2>/dev/null | cut -c1-80)'). What it wrote: ${ask:-(nothing)} — a human decides what happens next. Worktree and claim left in place"
   fi
@@ -867,7 +867,7 @@ shared_text() { # shared_text <skill file> <name>: the text between the skill's 
 }
 shared_texts_readable() { # every block the two prompts take from a skill; 1 with SHARED_MISS
   local n
-  for n in review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach review-outsider review-person-edit review-criterion-tests \
+  for n in review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach outsider-definition review-outsider review-person-edit review-criterion-tests \
            proof-without-change frame-scope review-later-round verdict-grammar review-risk kb-contributions verdict-style; do
     shared_text "$SKILL_DIR/../review/SKILL.md" "$n" >/dev/null || return 1
   done
@@ -1059,7 +1059,8 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   shared_text "$rules" review-pause-and-ask
   shared_text "$rules" review-row-reach
   echo "A row can name a deferred, unmeasured or inherited cost, load or performance risk. The row is the operator's decision. Its risk is also required performance work: the review states the worst-case bound. A bound that breaks an existing caller or existing data is a [blocker] under the severity rule of pass 1. A bound within the risk that a user-answered or ticket-sourced row accepts is one '- decided:' line in '## Notes' that quotes the row. Otherwise it is a [note] when it is relevant, and one line in '## Notes' when it is not. The row permits the out-of-diff reads that check the bound. The row can name a file that the diff does not touch. That fact does not bound the risk. When an outsider controls the cost, only a recorded exposure of the rules below ends the finding."
-  shared_text "$rules" review-outsider
+  shared_text "$rules" outsider-definition
+  echo; shared_text "$rules" review-outsider
   if [ -n "$(frames_rows)" ]; then
     echo "The record has RS-n rows, so dispatch one design-fidelity reviewer with the Agent tool: design-toolkit:$(design_reviewer). The config's design.provider picks it, by the rule that picked the build's design sequence: claude-design picks design-faithful-reviewer, and figma or no provider picks figma-faithful-reviewer. It is '${DESIGN_PROVIDER:-not set}' here. A handoff URL in the record does not change the pick. Give it the diff and the record. If you cannot dispatch it, or it returns no report, you cannot approve: post 'verdict: needs-work' with line 3 'reason: seat-unavailable'."
   fi

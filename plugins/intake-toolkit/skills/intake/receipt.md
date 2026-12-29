@@ -86,9 +86,16 @@ each `user-answered` or `ticket-sourced` row that holds such an answer. The crit
 Keep the rest of the criterion. When the criterion promises every form, the limit replaces that promise,
 and the row is marked as a departure. A `user-delegated` row never puts a limit into the ticket.
 
-The operator's choice of the departure or of the limit authorizes the write, as in the post-merge
-scan. On github: `gh issue view <issue> --json body,comments`, edit the body, `gh issue edit <issue>
---body-file <file>`. Under jira, edit the description. No departure and no such limit → no edit.
+**The refusal of an outsider** (`interview.md`, "What an outsider can do") goes into the ticket as one new
+criterion, with the drafted text that the operator approved or left to you with "your call". Its id is
+above the highest one of the ticket, its parent and its sibling slices. When a criterion asked for a
+protection that any caller can satisfy, correct that criterion in place instead. A ticket with no
+criteria gets an `## Acceptance Criteria` section with this one.
+
+The operator's choice of the departure or of the limit, and their answer on the refusal, authorize the
+write, as in the post-merge scan. On github: `gh issue view <issue> --json body,comments`, edit the body,
+`gh issue edit <issue> --body-file <file>`. Under jira, edit the description. No departure, no such limit
+and no such refusal → no edit.
 
 A later step that adds or changes an operator-chosen row ("Act on the report", "Check the retry
 answers", "Lint it") runs this gate again over that row, and then lints again.
@@ -297,13 +304,15 @@ cannot check:
   another subject. A `user-delegated` row covers a line about behavior only when the operator gave
   that very choice to you.
 
-Fix and re-lint until it is clean. There is one exception, for an unattended intake.
+Fix and re-lint until it is clean. There is one exception, for a question that
+only the operator can settle.
 
 **A receipt that waits for an answer.** An unattended intake leaves a question that a delegation does
-not cover as a `deferred` row under a `pause-and-ask` region (`interviewing-baseline`, rule 6). A
+not cover as a `deferred` row under a `pause-and-ask` region (`interviewing-baseline`, rule 6). An attended
+intake does so too, for example after a second "your call" on something that would be open to everyone. A
 surface that this question decides keeps `decided (D-n)` or `contract (D-n)`. The lint refuses the
 receipt until the answer is in, and that is right: the run must not launch before it. Never mark
-the surface `out-of-scope` to clear the lint. An unattended intake may hand over a receipt whose only
+the surface `out-of-scope` to clear the lint. Such an intake may hand over a receipt whose only
 refusals are of that kind. It names each refusal in the report and sets no sizing label. The
 operator settles the question before the launch: the row becomes `user-answered` with Kind `intent`,
 its bullet gets the choice, and the region goes. The session that writes the answer lints again and
@@ -325,8 +334,9 @@ sizes and queues):
   never queued by intake: queueing it is the operator's.
 
 Then hand off: name the receipt's path, its lint result, each ticket text you amended, each
-criterion with an `exempt` line and the row it cites, each question an
-unattended intake left under a `pause-and-ask` region, and the command that launches the run. When
+criterion with an `exempt` line and the row it cites, each question that the intake
+left under a `pause-and-ask` region, and the command that launches the run. When
 such a question is about an `exempt` line, or is one that a delegation does
 not cover, say that the operator must settle it in the receipt before they launch, and how ("A
-receipt that waits for an answer" above, and `interviewing-baseline`, "Test intent").
+receipt that waits for an answer" above, and `interviewing-baseline`, "Test intent"). Under jira, when
+the refusal of an outsider became a criterion, say that the edit must be in the ticket before the launch.

@@ -287,7 +287,7 @@ review.
    The row can name a file that the diff does not touch. That fact does not bound the risk. When an
    outsider controls the cost, only a recorded exposure of the block below ends the finding.
 
-   <!-- SHARED-BEGIN review-outsider -->
+   <!-- LOCKSTEP-BEGIN outsider-definition -->
    An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, or a logged-in user with a lower role. A change can alter what an outsider can do in six ways:
    - reach: code becomes callable without the needed privilege, such as a public route, a removed guard, a webhook or a callback.
    - identity: it creates, checks or changes a token, secret, session, signature, permission or tenant scope.
@@ -295,7 +295,9 @@ review.
    - effects: an outsider can trigger something outside the request, such as an email, an invite, a payment or a write to another system.
    - cost: an outsider controls how much work the service does, such as an unbounded query, a list size, an upload or a fan-out of external calls.
    - interpreted input: an outsider's input reaches a query, a template, a file path, a fetched URL or rendered HTML.
+   <!-- LOCKSTEP-END outsider-definition -->
 
+   <!-- SHARED-BEGIN review-outsider -->
    A path on which this PR lets an outsider get data, trigger an effect or control cost is a `[blocker]`. The finding says who can call it and what they get. These rules hold for such an outsider blocker. They win over every other rule on dropped, decided and later-round lines:
    - It carries `[outsider <id>]` right after its own id, with the id that the outsider session gave it: `- [blocker] B1 [outsider B2] path:line — <defect>`. Give it `[outsider]` with no id when that session did not raise it or did not run. `[pass-1 <id>]` markers may stand beside it. Each one is its own entry with one outsider id, before every other blocker.
    - A recorded exposure ends it. That is a row of the decision record of Kind `intent` that names who may call, what they get or trigger, and what bounds it, when the code stays inside that. The row is `user-answered` or `ticket-sourced` and unchanged since the record's first commit, or it is `user-answered`, came later and holds the operator's words (`Operator: "…"`). Write `- decided: <file:line> outsider <id> — <the finding> — D-n`, with the row's id last.
