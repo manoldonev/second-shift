@@ -181,13 +181,18 @@ stays bench-only until the operator rules.
   repo holding only the branch and the base.
 - One sandbox holds the whole run with all its sessions, the same for every arm and for both sides. The case's `install`
   runs before it, outside. The system refuses these reads, for every tool: the home folder, this checkout, `<out>` with the
-  other runs, the cases and their stores, the shared temp folders, the global `node_modules`, and in the Claude
-  configuration folder the plugins and the transcripts of other sessions and of an earlier attempt at the same run.
-  Readable are the run's folder, the scripts and plugins that the arm runs from, the programs, the rest of the
-  configuration folder and, on macOS, `~/Library/Keychains`, which holds the login. The rest of the disk, such as
-  `/usr`, stays readable.
-- A run may write its own folder and the parts of the configuration folder that Claude Code writes. On macOS a `mktemp` with
-  no template fails, because it ignores `$TMPDIR`.
+  other runs and the folder that holds `<out>`, the cases and their stores, the shared temp folders, the global
+  `node_modules`, and the Claude configuration folder. Readable are the run's folder, the scripts and plugins that the arm
+  runs from, the programs, the parts of the configuration folder below and, on macOS, `~/Library/Keychains`, which holds
+  the login. The rest of the disk, such as `/usr`, stays readable.
+- The folder that holds `<out>` stays readable when it is `/` or when a program of the run is in it, such as
+  `/usr/local`: the sessions could not start that program. Then a run can read what stands beside its `<out>`.
+- In the configuration folder a run can open the state file `.claude.json` with its copies, the transcripts of its own
+  sessions, but not those of an earlier attempt, and a fixed list of names: `CLAUDE_WRITES` and `CLAUDE_READS` in
+  `replay.py`. The file history, the plans and the prompt history are refused, and so is each name that a later Claude Code adds. When
+  sessions fail after an update of Claude Code, look there first for a missing name.
+- A run may write its own folder, its transcripts, the state file and the names in `CLAUDE_WRITES`. On macOS a `mktemp`
+  with no template fails, because it ignores `$TMPDIR`.
 - Only `api.anthropic.com`, the host of the model, and `platform.claude.com`, which renews the login, can be reached.
 - The prompts of the lane's review session and of each header arm with `Bash` in its `allow` hold `reach.md`: what is not
   in the run cannot be reached, and the session is not to search for it. A case gives a review its packages and sibling repos

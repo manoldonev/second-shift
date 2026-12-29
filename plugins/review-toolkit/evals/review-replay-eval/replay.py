@@ -86,9 +86,11 @@ HOSTS = ("api.anthropic.com", "platform.claude.com")
 REFUSED_HOST, REFUSED_FILE = "example.com", "refused.txt"
 REACH = HERE / "reach.md"
 PROGRAMS = ("claude", "node", "git", "jq", "python3", "bash", "rg")
-# What Claude Code writes in its configuration folder, next to projects/ and .claude.json.
-CLAUDE_WRITES = ("backups", "cache", "debug", "file-history", "history.jsonl", "paste-cache", "plans", "session-env", "sessions",
-                 "shell-snapshots", "statsig", "stats-cache.json", "tasks", "telemetry", "todos", ".credentials.json")
+# What a session needs in the configuration folder, next to projects/ and .claude.json. The rest is refused, because it can
+# hold the answer to a case: file history, plans, prompts. A later Claude Code can need a name that is not here yet.
+CLAUDE_WRITES = ("backups", "cache", "session-env", "sessions", "shell-snapshots", "statsig", "stats-cache.json", "telemetry",
+                 ".credentials.json")
+CLAUDE_READS = ("settings.json", "remote-settings.json", "policy-limits.json", "policy-limits.json.stamp.json")
 # Without this folder the login of Claude Code in the macOS keychain is not found.
 LOGIN = [os.path.realpath(Path.home() / "Library/Keychains")] if sys.platform == "darwin" else []
 SLUG_MAX = 200
@@ -501,8 +503,32 @@ def denied_places() -> tuple[str, ...]:
 def on_path(name: str) -> list[str]:
     if os.sep in name:
         return [name]
-    dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    dirs = [d for d in tool_path(os.environ.get("PATH", "")).split(os.pathsep) if d]
     return [p for p in (os.path.join(d, name) for d in dirs) if os.access(p, os.X_OK) and not os.path.isdir(p)]
+
+
+@functools.lru_cache(maxsize=None)
+def programs() -> tuple[str, ...]:
+    """Where a run finds the programs it calls."""
+    return tuple(p for name in (*PROGRAMS, os.environ.get("REPLAY_CLAUDE") or "claude") for p in on_path(name))
+
+
+def way_to(path: str) -> list[str]:
+    """Each file, folder and link that the system passes to open a path."""
+    out, at, todo = [], "/", os.path.abspath(path).split(os.sep)[::-1]
+    while todo:
+        name = todo.pop()
+        if name in ("", ".", ".."):
+            at = os.path.dirname(at) if name == ".." else at
+            continue
+        out.append(os.path.join(at, name))
+        if os.path.islink(out[-1]):
+            link = os.readlink(out[-1])
+            at = "/" if os.path.isabs(link) else at
+            todo += link.split(os.sep)[::-1]
+        else:
+            at = out[-1]
+    return out
 
 
 @functools.lru_cache(maxsize=None)
@@ -510,7 +536,7 @@ def program_files() -> tuple[str, ...]:
     """The files of the programs a run calls, each link on the way to one included. A program that is a global node
     package needs the folder of that package."""
     out = []
-    for p in (p for name in (*PROGRAMS, os.environ.get("REPLAY_CLAUDE") or "claude") for p in on_path(name)):
+    for p in programs():
         for _ in range(20):
             out.append(os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)))
             if not os.path.islink(p):
@@ -520,7 +546,7 @@ def program_files() -> tuple[str, ...]:
         if "node_modules" in parts:
             i = parts.index("node_modules") + 1
             out.append(str(Path(*parts[:i + (2 if parts[i].startswith("@") else 1)])))
-    return tuple(p for p in dict.fromkeys(out) if any(within(p, d) for d in denied_places()))
+    return tuple(dict.fromkeys(out))
 
 
 @functools.lru_cache(maxsize=None)
@@ -565,11 +591,17 @@ def reach_rules(work: Path, root: Path, private: list[Path], served: list[Path],
     for d in mine:
         # Linux binds only what is there when the run starts
         d.mkdir(parents=True, exist_ok=True)
-    held = [c for c in config.iterdir() if c.name not in ("plugins", "projects")] if config.is_dir() else []
-    # the package reads a deny inside an allow inside a deny, and no deeper: so the folder is refused and its parts are served
-    deny = [*denied_places(), real(root), str(config), projects, real(config / "plugins"), *map(real, private),
+    held = [c for c in config.iterdir() if c.name in (*CLAUDE_WRITES, *CLAUDE_READS) or str(c).startswith(state)] if config.is_dir() else []
+    beside = os.path.dirname(real(root))
+    if beside == "/" or any(within(p, beside) for x in programs() for p in way_to(x)):
+        beside = ""  # the sessions could not start a program in it
+    # The package reads a deny inside an allow inside a deny, and no deeper: so the folder is refused and its parts are served.
+    # On Linux a refused folder brings back what an earlier entry hid in a served part of it, so `beside` stands before those
+    deny = [*denied_places(), *([beside] if beside else []), real(root), str(config), projects, real(config / "plugins"), *map(real, private),
             *(str(old) for d in mine for old in d.iterdir()), *(old for p in cut for old in glob.glob(glob.escape(p) + "*/*")), SHARED_TMP]
-    allow = [real(work), real(SHIM), *map(real, served), *program_files(), *(str(config / n) for n in CLAUDE_WRITES),
+    places = (*denied_places(), str(config))
+    allow = [real(work), real(SHIM), *map(real, served), *(p for p in program_files() if any(within(p, d) for d in places)),
+             *(str(config / n) for n in CLAUDE_WRITES),
              *(p for c in held for p in (str(c), real(c))), *map(str, mine), *LOGIN,
              real(HERE / "node_modules" / SANDBOX)]  # on Linux it starts a helper of its own from inside
     return {"deny": list(dict.fromkeys(deny)), "allow": list(dict.fromkeys(allow)), "prefixes": [state, *cut],

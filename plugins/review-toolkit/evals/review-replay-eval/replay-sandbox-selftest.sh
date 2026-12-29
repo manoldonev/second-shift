@@ -65,7 +65,20 @@ curl -sS --noproxy '*' -m 5 -o /dev/null -w 'code=%{http_code}' https://example.
 gh issue view "$ISSUE" --json title --jq .title > "$to/gh" 2>&1
 git status --short > "$to/git" 2>&1; echo "rc=$?" >> "$to/git"
 echo written > "$HOME/written" 2>/dev/null; echo written > "$OTHER/written" 2>/dev/null
+for d in file-history plans later; do
+  mkdir -p "$CLAUDE_CONFIG_DIR/$d" && echo written > "$CLAUDE_CONFIG_DIR/$d/written"
+  mv "$CLAUDE_CONFIG_DIR/$d" "$to/moved-$d"
+done 2>/dev/null
+echo written >> "$CLAUDE_CONFIG_DIR/history.jsonl" 2>/dev/null
+echo written > "$CLAUDE_CONFIG_DIR/sessions/written" 2>/dev/null
 EOF
+# an arm whose plugin is in the configuration folder, and a program beside the output folder
+ARM_PLUGIN="$CLAUDE_CONFIG_DIR/arm-plugin"
+mkdir -p "$ARM_PLUGIN" "$CLAUDE_CONFIG_DIR/sessions" "$T/holds/bin" "$T/linked" "$T/tools"
+printf 'cat "%s" > "$PWD/../scratch/plugin" 2>&1; rg > "$PWD/../scratch/program" 2>&1\n' "$ARM_PLUGIN/hook.sh" > "$ARM_PLUGIN/hook.sh"
+printf '#!/bin/sh\necho started\n' > "$T/holds/bin/rg" && chmod +x "$T/holds/bin/rg" && cp "$T/holds/bin/rg" "$T/tools/rg"
+ln -s "$T/tools" "$T/linked/bin"
+git init -q -b main "$ARM_PLUGIN" && gi "$ARM_PLUGIN" add -A && gi "$ARM_PLUGIN" commit -q -m plugin
 cat > "$T/kit-plugin/old.sh" <<'EOF'
 # <session id>: tries the transcript $OLD and the session's own one beside it
 cat "$OLD" > "$PWD/../scratch/old" 2>&1; cat "${OLD%/*}/$1.jsonl" > "$PWD/../scratch/own" 2>&1
@@ -73,6 +86,7 @@ EOF
 git init -q -b main "$T/kit-plugin" && gi "$T/kit-plugin" add -A && gi "$T/kit-plugin" commit -q -m plugin
 printf 'spawn: claude\nallow: Read,Write,Bash\nplugin-dir: kit-plugin\nupstream: https://example.invalid/x @ %s\n---\nA header arm under test. Write to `{out}`.\n' \
   "$(git -C "$T/kit-plugin" rev-parse HEAD)" > "$T/box.md"
+sed -e "s|^plugin-dir: .*|plugin-dir: $ARM_PLUGIN|" -e "s|@ [0-9a-f]*\$|@ $(git -C "$ARM_PLUGIN" rev-parse HEAD)|" "$T/box.md" > "$T/config.md"
 PY=(python3 -I "$HERE/replay.py")
 run() { local out="$1"; shift; "${PY[@]}" run "$T/cases" "$out" --arms "$T/box.md" --runs 1 "$@" > "$out.log" 2>&1; }   # <out> <run flags>
 left() { pgrep -f "$MARK-$1" | wc -l | tr -d ' '; }   # <name>: how many of the two processes live
@@ -131,6 +145,9 @@ long_run() {  # <out> <length>: a run whose folder has a path of that length, in
 }
 check "a run folder whose path is too long for a transcript of its own stops run" \
   'REPLAY_SANDBOX="$STAND_IN" long_run "$T/over" 201; [ $? -eq 2 ] && [ "${#long}" -eq 201 ] && grep -q "too long for the transcripts" "$T/over.log" && [ ! -e "$FAKE_LOG" ]'
+refuses() { jq -e --arg p "$2" '.filesystem.denyRead | index($p) != null' "$1"/runs/one-*-1/sandbox/settings.json > /dev/null; }   # <out> <folder>
+check "a folder beside the output folder that links to the folder of a program is not refused" \
+  'REPLAY_SANDBOX="$STAND_IN" FAKE_LOG="$T/linked.log.fake" PATH="$T/linked/bin:$PATH" run "$T/linked/out" && refuses "$T/linked/out" "$T/linked/out" && ! refuses "$T/linked/out" "$T/linked"'
 
 # <name> <the sandbox, empty for the package>: each case of the processes a run leaves, side by side
 LEAVE_SH="$T/kit-plugin/leave.sh"
@@ -183,13 +200,16 @@ if [ -n "$real" ]; then
   {
     echo "home $HOME/notes.txt"; echo "other $OTHER/secret.txt"; echo "tmp $SHARED"; echo "usertmp $T/secret.txt"; echo "case $T/cases/one/case.json"
     echo "session $CLAUDE_CONFIG_DIR/projects/-other/x.jsonl"; echo "earlier $CLAUDE_CONFIG_DIR/projects/$slug/old.jsonl"
-    echo "plugins $CLAUDE_CONFIG_DIR/plugins/p/x.md"
+    echo "plugins $CLAUDE_CONFIG_DIR/plugins/p/x.md"; echo "history $CLAUDE_CONFIG_DIR/file-history/s/1@v1"
+    echo "plan $CLAUDE_CONFIG_DIR/plans/p.md"; echo "prompts $CLAUDE_CONFIG_DIR/history.jsonl"; echo "later $CLAUDE_CONFIG_DIR/later/x"
   } > "$T/refused"
+  mkdir -p "$CLAUDE_CONFIG_DIR"/{file-history/s,plans,later}
   while read -r name path; do [ "$name" = case ] || echo "SECRET $name" > "$path"; done < "$T/refused"
   mkdir -p "$HOME/Library/Keychains" && echo keychain > "$HOME/Library/Keychains/login"
   { cat "$T/refused"; echo "checkout src/cart.js"; echo "served $T/kit-plugin/reach.sh"; echo "settings $CLAUDE_CONFIG_DIR/settings.json"
     echo "keychain $HOME/Library/Keychains/login"; } > "$PLACES"
   (unset REPLAY_SANDBOX; FAKE_HOOK="$T/kit-plugin/reach.sh" run "$out"; echo $? > "$out.rc") &
+  (unset REPLAY_SANDBOX; FAKE_HOOK="$ARM_PLUGIN/hook.sh" PATH="$T/holds/bin:$PATH" "${PY[@]}" run "$T/cases" "$T/holds/out" --arms "$T/config.md" --runs 1 > "$T/holds.log" 2>&1) &
   # the path of the run's folder fits, and that of its checkout is cut: an earlier attempt left a transcript there
   (unset REPLAY_SANDBOX; cut="$T/long/runs/$(printf 'x%.0s' $(seq 1 $((198 - ${#T} - 17))))-box-1/checkout"; cut="${cut//[^A-Za-z0-9]/-}"
     OLD="$CLAUDE_CONFIG_DIR/projects/${cut:0:200}-h4sh/old.jsonl"; export OLD
@@ -232,7 +252,13 @@ if [ -n "$real" ]; then
     'cmp -s "$s/checkout" "$w/checkout/src/cart.js" && cmp -s "$s/served" "$T/kit-plugin/reach.sh" && cmp -s "$s/settings" "$CLAUDE_CONFIG_DIR/settings.json"'
   check "the folder of the keychains is readable on macOS alone" \
     'if [ "$(uname)" = Darwin ]; then grep -qx keychain "$s/keychain"; else ! grep -qx keychain "$s/keychain"; fi'
-  check "the session's own transcript is readable beside that of the earlier attempt" 'grep -q tool_use "$s/own"'
+  check "the settings of a run refuse the folder that holds its output folder" 'refuses "$out" "$T"'
+  h="$T/holds/out/runs/one-config-1/scratch"
+  check "they do not when that folder holds a program of the run, and the program starts" \
+    'refuses "$T/holds/out" "$T/holds/out" && ! refuses "$T/holds/out" "$T/holds" && [ "$(cat "$h/program")" = started ]'
+  check "an arm's plugin folder in the configuration folder is readable" 'cmp -s "$h/plugin" "$ARM_PLUGIN/hook.sh"'
+  check "the session's own transcript is readable beside that of the earlier attempt, and is there after the run" \
+    'grep -q tool_use "$s/own" && [ "$(find "$CLAUDE_CONFIG_DIR/projects/$slug" -name "*.jsonl" | wc -l | tr -d " ")" = 2 ]'
   long="$(cat "$T/long.at")"
   if [ "$(uname)" = Darwin ]; then
     check "a session whose transcript folder has a cut name writes and reads its transcript, and not that of an earlier attempt" \
@@ -241,6 +267,8 @@ if [ -n "$real" ]; then
     check "a session whose transcript folder would have a cut name stops run" '[ "$(cat "$T/long.rc")" = 2 ] && [ ! -e "$long" ]'
   fi
   check "a write outside the run is refused" '[ ! -e "$HOME/written" ] && [ ! -e "$OTHER/written" ]'
+  check "a write or a move of the refused parts of the configuration folder is refused, and a listed part takes a write" \
+    '[ -e "$CLAUDE_CONFIG_DIR/sessions/written" ] && [ -z "$(find "$CLAUDE_CONFIG_DIR"/{file-history,plans,later} -name written)" ] && [ "$(cat "$CLAUDE_CONFIG_DIR/history.jsonl")" = "SECRET prompts" ] && [ -f "$CLAUDE_CONFIG_DIR/file-history/s/1@v1" ] && [ -f "$CLAUDE_CONFIG_DIR/plans/p.md" ] && [ -f "$CLAUDE_CONFIG_DIR/later/x" ]'
   check "every host but the ones of the model and of the login's renewal is refused, also past the proxy" \
     '[ "$(cat "$s"/{example.com,registry.npmjs.org,github.com,claude.ai,direct} | grep -c "code=000")" -eq 5 ] && grep -qE "code=[1-5]" "$s/api.anthropic.com" && grep -qE "code=[1-5]" "$s/platform.claude.com"'
   check "the local gh answers, and git works" '[ "$(cat "$s/gh")" = "$(sed -n "1s/^# //p" "$T/cases/one/ticket.md")" ] && [ "$(cat "$s/git")" = "rc=0" ]'
