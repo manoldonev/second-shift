@@ -280,7 +280,7 @@ The lint then refuses the receipt, and "A receipt that waits for an answer" belo
 
 Say how many points came and what happened to them. Each point has exactly one of these: changed, with
 the row ids; kept by the operator, with the row ids; refuted; too small; doubt; waiting. Example:
-`Plan questions: 3 points. Changed: 1 (D-4). Refuted: 1. Doubt: 1.`
+`Plan questions: 3 points. Changed: 1 (D-n). Refuted: 1. Doubt: 1.`
 
 Say it also when the answer was `NONE`, when it was cut short, when the operator skipped the step
 (`skipped by the operator`), and when the step did not run or gave no usable answer, with the reason.
