@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # The gh a replay's lane review finds first on PATH, the scheduler side and the review session alike. It reaches no
 # code host: it answers from the files in $GH_LOCAL_DIR: `issue view` from issue.json, `pr view` from pr.json and the comments
-# posted so far, `pr diff` from the branch, and `pr comment` appends to comments.json. Anything else fails
-# as gh does for an unknown command. It prints no path: an error message names nothing the session should
-# not see.
+# posted so far, `pr diff` from the branch, and `pr comment` appends to comments.json. `repo view` names a made-up
+# private repo. Anything else fails as gh does for an unknown command. It prints no path: an error message names nothing
+# the session should not see.
 set -uo pipefail
 D="${GH_LOCAL_DIR:?GH_LOCAL_DIR is not set}"
 cmd="${1:-} ${2:-}"
@@ -30,6 +30,8 @@ emit() { # emit <json>: --json keeps the named fields, --jq filters what is left
 }
 pr_number() { jq -r .number "$D/pr.json"; }
 case "$cmd" in
+  # private, because on a public repo the lane takes its old-leak lines out of the verdict, and then the grader misses them
+  "repo view") emit '{"nameWithOwner": "replay/replay", "visibility": "PRIVATE"}' ;;
   "issue view")
     [ "${num#\#}" = "$(jq -r .number "$D/issue.json")" ] \
       || { echo "GraphQL: Could not resolve to an issue or pull request with the number of ${num#\#}. (repository.issue)" >&2; exit 1; }

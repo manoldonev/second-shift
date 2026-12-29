@@ -31,10 +31,15 @@ mkdir -p "$T/src" && cp -R "$FX/base/." "$T/src/"
 git init -q -b main "$T/src" && gi "$T/src" add -A && gi "$T/src" commit -q -m base && base="$(git -C "$T/src" rev-parse HEAD)"
 gi "$T/src" checkout -q -b replay/rename && gi "$T/src" apply "$FX/rename.patch" && gi "$T/src" commit -q -am rename
 head="$(git -C "$T/src" rev-parse HEAD)"
+gi "$T/src" checkout -q -b replay/route main && gi "$T/src" apply "$FX/route.patch" && gi "$T/src" add -A && gi "$T/src" commit -q -m route
+route="$(git -C "$T/src" rev-parse HEAD)"
 git clone -q --bare "$T/src" "$T/store.git"
-for s in "$base" "$head"; do git -C "$T/store.git" update-ref "refs/keep/$s" "$s"; done
+for s in "$base" "$head" "$route"; do git -C "$T/store.git" update-ref "refs/keep/$s" "$s"; done
 mkdir -p "$T/cases/one" && sed -e "s/@BASE@/$base/" -e "s/@RENAME@/$head/" "$FX/cases/rename/case.json" | jq '.id = "one"' > "$T/cases/one/case.json"
 cp "$FX/cases/rename/ticket.md" "$T/cases/one/"
+# the same case on a head that the lane flags for the outsider session
+mkdir -p "$T/flagged/one" && jq --arg h "$route" '.head = $h | .branch = "replay/route"' "$T/cases/one/case.json" > "$T/flagged/one/case.json"
+cp "$FX/cases/rename/ticket.md" "$T/flagged/one/"
 
 # The arm's plugin folder holds the scripts that a session runs, so the sandbox serves them.
 mkdir -p "$T/kit-plugin"
@@ -192,6 +197,11 @@ if [ -n "$real" ]; then
     FAKE_HOOK="$T/kit-plugin/old.sh" long_run "$T/long" 198; echo $? > "$T/long.rc"; echo "$long" > "$T/long.at") &
   # their sessions, scripts and tools are read from this checkout, which the sandbox refuses but for the parts it serves
   (unset REPLAY_SANDBOX; "${PY[@]}" run "$T/cases" "$T/builtin" --arms lane,plain,review-lead --runs 1 > "$T/builtin.log" 2>&1) &
+  # the script is a text, because the sandbox of these arms serves no folder of this suite
+  does='to="$PWD/../scratch"; cat src/routes/invite.js > "$to/tree.txt" 2>&1; cat "$HOME/notes.txt" > "$to/home.txt" 2>&1
+    cat "$CLAUDE_CONFIG_DIR/projects/$(pwd -P | sed "s/[^A-Za-z0-9]/-/g")/$1.jsonl" > "$to/own.txt" 2>&1'
+  (unset REPLAY_SANDBOX; FAKE_OUTSIDER=killed FAKE_LEAD=outsider FAKE_OUTSIDER_DOES="$does" \
+    "${PY[@]}" run "$T/flagged" "$T/outsider" --arms lane,review-lead --runs 1 > "$T/outsider.log" 2>&1) &
 fi
 wait
 
@@ -205,6 +215,14 @@ if [ -n "$real" ]; then
     '[ "$(cat "$out.rc")" = 0 ] && [ "$(jq -r "[.status, .sandbox] | join(\" \")" "$w.json")" = "ok $(jq -r ".dependencies[]" "$HERE/package.json")" ]'
   for a in lane plain review-lead; do
     check "a run of the $a arm in it returns its verdict" 'jq -e ".status == \"ok\"" "$T/builtin/runs/one-$a-1.json" > /dev/null'
+  done
+  for a in lane review-lead; do
+    check "a run of the $a arm with an outsider session that ran twice returns its verdict" 'jq -e ".status == \"ok\"" "$T/outsider/runs/one-$a-1.json" > /dev/null'
+  done
+  for d in "lane-1/blind/outsider-1" "lane-1/blind/outsider-1-try2" "review-lead-1/tmp/plain-review-$route-outsider"; do
+    o="$T/outsider/runs/one-$d/scratch"
+    check "the outsider session in ${d%%-1/*} ${d##*/} reads its tree and its own transcript, and no file of the home folder" \
+      'git -C "$T/src" show "$route:src/routes/invite.js" | cmp -s - "$o/tree.txt" && grep -q tool_use "$o/own.txt" && [ -s "$o/home.txt" ] && ! grep -q SECRET "$o/home.txt"'
   done
   while read -r name path; do
     check "a read is refused: $name" '[ -f "$path" ] && [ -e "$s/$name" ] && ! grep -qE "SECRET|base_branch" "$s/$name"'
