@@ -608,7 +608,9 @@ lines:
   Write `- decided: <file:line> outsider <id> — <the finding> — "<ticket sentence>"`, with the sentence copied exactly
   and last. A comment on the ticket does not count.
 - Nothing else ends it: no maturity note, no sibling, no low confidence. The join adds back each finding of this session
-  that has none of these lines and no tag on an open `[blocker]`.
+  that has none of these lines and no tag on an open `[blocker]`. One exception: a finding of the plain review that is
+  the same defect as an open outsider blocker can leave on a `same defect as` line ("Judge and join"). The defect stays
+  open under the blocker's own id. Such a line never names a finding of this session.
 - A protection that any caller can satisfy, such as a token that a public route hands out, is an outsider blocker too,
   and it is no bound of an exposure. Its defect starts with `useless protection:`. When the ticket or the record asked
   for it, quote that text. Only a quote of the code ends it. A check that was there before the PR becomes such a
@@ -621,8 +623,12 @@ lines:
 
 **An old hole** is insecure code that was open to an outsider before the PR, and that the PR does not copy, make worse or
 rely on. It is no finding and does not change the verdict. Write one line for it in `## Notes`:
-`- old leak: <file:line> — <what an outsider gets> — file it`. When a session raised it as a finding, name that
-finding's id after the file:line, `outsider <id>` or `blind <id>`. Then write its `- dropped:` line too, with the code
+`- old leak: <file:line> — <what an outsider gets> — file it`. Old holes that one change would close are one line, with
+every place in it, a match of the search below included:
+`- old leak: <file:line> <marked id>, <file:line> <marked id> — <the cause, and what an outsider gets> — file it`. Every
+place stands before the first ` — `. A path that stays open after that change keeps its own line. In a later review, the
+line names only the places that are still open, and it goes when none is. When a session raised a hole as a finding, name
+that finding's id right after its own file:line, `outsider <id>` or `blind <id>`. Then write its `- dropped:` line too, with the code
 that was there before the PR as the quote. Name the hole nowhere else in the report. Keep the line although it changed no
 finding.
 
@@ -631,10 +637,11 @@ finding that is still open, and from no other finding. Search this repo, outside
 pattern. Search each sibling repo that `## Sources` in `.claude/second-shift/qa-context.md` names too, and read it by the
 rule in `lead-pass-checklist.md`, "Installed and sibling source". With no `## Sources`, search this repo alone. A match is
 a place that you opened and read, never a line that a search printed.
-- Write one old-leak line for each match, in the form above. In a sibling repo, the place is `<repo>/<file:line>`. For a
-  performance match, the line says what the place costs. A match is no finding and does not change the verdict.
-- Then write one line `- old leak: searched <repos>; not read: <repos>; <k> matches`, also when k is 0. With no sibling
-  repo named, write `no sibling repo is named` in place of the repos that were not read. When the search did not finish,
+- Write each match as a place on an old-leak line, in the forms above: one line for each cause. In a sibling repo, the
+  place is `<repo>/<file:line>`. For performance matches, the second part gives the cause and what the places cost. A
+  match is no finding and does not change the verdict.
+- Then write one line `- old leak: searched <repos>; not read: <repos>; <k> matches`, also when k is 0. `<k>` counts each
+  place, not each line. With no sibling repo named, write `no sibling repo is named` in place of the repos that were not read. When the search did not finish,
   the line says so and why. Write this line only after a search.
 
 **Who may read the old-leak lines.** When your report has one, read the visibility of the PR's repo. `<repo>` is the
@@ -654,14 +661,28 @@ chat only. Never put a withheld line in a post.
 
 **Judge it, then join it (Process step 17).** Wait for the background run to finish. Never end the turn before it
 does. Print its draft with the void-round block below. Judge each of its findings against the code, as you judge a
-reviewer's. A finding stays unless a read of the code or a command (git, jq or a gh read) disproves it. For each one
-you drop, write `- dropped: <file:line> blind <id> — <the finding> — <the quote>` in your report's `## Notes`,
+reviewer's. A finding stays unless a read of the code or a command (git, jq or a gh read) disproves it, or the rule on
+the same defect below takes it out. For each one you drop, write `- dropped: <file:line> blind <id> — <the finding> — <the quote>` in your report's `## Notes`,
 with the id the finding has in the draft. The quote is the evidence, copied exactly from the file or from the command
 output, never paraphrased: the `<file:line>` then that line in backticks, or the command in backticks, `→`, then the
 output lines that disprove the finding, each in backticks, all on the one line. A disproof by absence quotes the
-command and `→ no output`. A drop with no quote does not happen, and the finding stays. A finding with no file:line
-takes `blind <id>` alone. The join leaves out
-only the finding a dropped line names by its `blind <id>`. Then write your synthesized report to
+command and `→ no output`. A drop with no quote does not happen, and the finding stays. Only the line on the same
+defect needs no quote. A finding with no file:line takes `blind <id>` alone. The join leaves out
+only the finding a dropped line names by its `blind <id>`.
+
+**The same defect at two places.** One bug can stand at one place in the plain review and at another place in your
+report. Then list it once. Write
+`- dropped: <file:line> blind <id> — <the finding> — same defect as <the id of your open finding>` in `## Notes`. Your
+finding can be an outsider blocker. This line needs no quote, because the plain finding is not disproved. Write it only
+when all of these hold:
+- The two places are in different files, or more than 3 lines apart. The join pairs nearer ones itself.
+- The `Fix:` line of your finding also ends the plain one. When it ends only a part of it, write no such line.
+- A plain `[blocker]` is never the same defect as your `[note]`.
+- The line names a finding of the plain review alone, never one of the outsider session.
+
+The join still adds each plain finding that no line names.
+
+**Write the report and join it.** Then write your synthesized report to
 `<scratch dir>/lead-report.md` exactly as you would give it, and record when you finished it:
 `date +%s > "<scratch dir>/tr"`. Then run the block below. In it, `<base>` is the base of Process step 1,
 `<mode>` is `headless` when the session runs headless and `interactive` otherwise, `<model>` is the model id this
@@ -874,7 +895,7 @@ The script reads the sha from the report's line 2 and runs the same checks again
 after the offer still gets its moved-on line. Each finding whose site is inside the diff becomes an inline comment,
 and the review body leaves it out: an inline note goes, and an inline blocker keeps one pointer line. The posted
 review carries no run metadata: one `Reviewed by second-shift review-lead (v<release>).` line replaces the head lines,
-the join's visible lines are left out, and each finding keeps its dimension tag without `[blind]`, `[lane+blind]` or `[outsider <id>]`.
+the join's visible lines and the dropped lines of `## Notes` are left out, and each finding keeps its dimension tag without `[blind]`, `[lane+blind]` or `[outsider <id>]`.
 The post keeps the hidden machine line as its last line, with no finding's path or line in it; it does not render.
 `<scratch dir>/report.md` and the terminal keep everything. Give
 everything it printed, as it printed it. On exit 0, the review is posted; its output names the review, the inline
@@ -905,14 +926,14 @@ Before triaging, merge duplicate findings:
 - If security-reviewer and db-reviewer both flag the same missing `userId` filter → keep the db-reviewer's finding (more specific), drop the duplicate
 - If performance-reviewer and pipeline-reviewer both flag the same N+1 query → merge into one finding, credit both
 - Same file:line from multiple reviewers = one finding, pick the best description
-- **Exception**: Do not merge a `[Pre-existing]` finding into a new finding at the same location. Keep the new finding, and leave the pre-existing one out (Step 3). An old hole keeps its Notes line ("The outsider session")
+- **Exception**: Do not merge a `[Pre-existing]` finding into a new finding at the same location. Keep the new finding, and leave the pre-existing one out (Step 3). An old hole keeps its place on a Notes line ("The outsider session")
 - If two findings from different reviewers have the same root cause but different file:line locations, group them under one finding with both locations listed and the higher severity
 
 ### Step 2: Confidence-based filter
 
 - Findings with confidence ≥80: proceed to normal triage
 - Findings with confidence <80: left out of the report (reviewers filter at source, but double-check). A suppressed finding is never listed.
-- `[Pre-existing]` findings: left out of the report (Step 3). One that starts with `old hole:` becomes one `- old leak:` line, or a `[blocker]` when the PR copies the code, makes it worse or relies on it ("The outsider session")
+- `[Pre-existing]` findings: left out of the report (Step 3). One that starts with `old hole:` goes on the `- old leak:` line of its cause, or becomes a `[blocker]` when the PR copies the code, makes it worse or relies on it ("The outsider session")
 - A `nit` that holds a measured time is not one of them: it becomes one `## Notes` line (Step 3, "A measured cost"). Neither is a `performance-reviewer` `nit` that starts with a `D-n` or `OR-n` id: it becomes one `## Notes` line too (Step 3, "A small bound of a record-named cost risk")
 
 The report carries no confidence number.
@@ -928,7 +949,7 @@ For every finding from a sub-reviewer, classify it:
 | Classification       | Criteria                                                                                 | Action                                                                                                            |
 | -------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | **New gap**          | The PR introduces a pattern/vulnerability that doesn't exist elsewhere in the codebase   | Keep as a finding, `[blocker]` or `[note]` by the tag rule                                                        |
-| **Pre-existing gap** | The PR follows an existing codebase pattern that happens to be imperfect — never a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included): citing a sibling does not downgrade it — and never one under the outsider exception | Leave it out of the report — it is not this PR's. An old hole gets its Notes line |
+| **Pre-existing gap** | The PR follows an existing codebase pattern that happens to be imperfect — never a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included): citing a sibling does not downgrade it — and never one under the outsider exception | Leave it out of the report — it is not this PR's. An old hole goes on the Notes line of its cause |
 | **Aspirational**     | The reviewer demands infrastructure that doesn't exist yet (auth, tests, shared clients), and names no outsider's gain | Leave it out of the report — do NOT fail the review                                                               |
 
 **A dismissal cites the artifact that makes the finding harmless.** Downgrading or omitting a reviewer finding needs a citation — the schema showing the persisted shape, the guard that already rejects the input, the sibling that establishes the pattern. A rationale with no artifact behind it ("harmless over JSON") is not a dismissal; the finding stays at the reviewer's severity. For a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included), a sibling is not that artifact: a pattern nobody depended on is not an established pattern, and sibling handlers without commit-point dedup do not clear a new delivery source. For a finding about a name, a structure, a layout or a comment, a decision in the PR's own ticket, record or plan is not that artifact either (`lead-pass-checklist.md`, "A recorded decision is not an excuse"). For an outsider blocker, a sibling, a declared pattern and a maturity note are not that artifact: only the two exits of "The outsider session" end it.
@@ -1054,7 +1075,7 @@ Apply **Plan/Spec Awareness** above — the three checks (missing requirements, 
 ### Report format
 
 The report is the lane's verdict format without the record rows. The terminal shows it whole, and the posted
-review is the same text without its run metadata and without the findings posted inline ("Posting the report").
+review is the same text without its run metadata, the dropped lines and the findings posted inline ("Posting the report").
 There is no second report.
 `verdict-check.sh` in its no-record mode checks it ("Check the format").
 
@@ -1088,14 +1109,14 @@ The report has these parts, in this order and nothing else:
   line is `Scenario: <input or state> → <wrong outcome>`. A finding with no file:line names its dimension and its
   defect.
   An outsider blocker carries its `[outsider <id>]` tag before the dimension, and stands before every other blocker.
-  Dismissed, suppressed, pre-existing and aspirational findings are not listed. An old hole is one `## Notes` line. Each finding id appears once. A
+  Dismissed, suppressed, pre-existing and aspirational findings are not listed. Old holes with one cause are one `## Notes` line. Each finding id appears once. A
   section with no findings holds the single line `None.`.
 - `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, a small measured time, a small bound of a record-named cost risk, the design fidelity
   summary, the `### Design frames` topic, which stays although it changed no finding), the dropped lines of Process step 17, the decided and old-leak lines of "The outsider session", what changed a finding, and the knowledge-base block last. The join adds its lines after them.
 
 `Ready to merge?` is never written anywhere in the report. There is no Strengths, Suggestions, Plan Compliance,
 Data provenance, Pre-existing gaps, Suppressed or Verdicts section, and no `## Decision record rows`. An old hole has no
-section either: its `- old leak:` line stands in `## Notes`.
+section either: the `- old leak:` line of its cause stands in `## Notes`.
 
 **Each line stands on its own.** A finding, a Summary line and a Notes line that you write names no reviewer, seat or
 pass, no record row, no `D-n` and no `OR-n`. A `Fix:` line that cites the requirement for a unit quotes its words,

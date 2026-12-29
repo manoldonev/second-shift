@@ -71,7 +71,7 @@ the severity of a finding.
 
 Score every finding 0-100 — 90-100 certain, 80-89 high, 60-79 moderate, below 60 speculative.
 **Report only ≥ 80.** A finding scored below 80 is not listed, and neither is a `[Pre-existing]`
-one: the report lists only what this PR must address. An old hole gets its one Notes line instead
+one: the report lists only what this PR must address. An old hole goes on the Notes line of its cause instead
 ("The outsider exception"). The confidence score is for your triage; the report carries no number.
 
 A pass with no finding is a strong review, not a weak one. Do not manufacture a finding to prove
@@ -115,8 +115,8 @@ path, and what they get, trigger or make the service spend.
   **new** and a `[blocker]`, also when every sibling does the same. Anchor it on the diff line that
   does so.
 - **The diff only touches the insecure code, or the code is only nearby.** It is an old hole, never a
-  finding, and it does not change the verdict. It gets one `- old leak:` line in `## Notes` that says
-  to file it (the SKILL's "The outsider session").
+  finding, and it does not change the verdict. It goes on an `- old leak:` line in `## Notes` that says
+  to file it. Old holes that one change would close share one line (the SKILL's "The outsider session").
 - **A maturity note**, such as "no login yet", excuses no such finding. It still lowers every other
   finding.
 
@@ -634,7 +634,7 @@ its validation, upload and response-whitelist rules are additive to the generic 
 **Diff-scope discipline.** Findings must be tied to code in the diff. Read siblings for pattern
 context, but a concern that exists only in unchanged code is out of scope: a missing owner filter
 on an untouched service, validation gaps on an untouched handler, guard coverage on an untouched
-route. An old hole that you saw while reading still gets its one Notes line ("The outsider exception").
+route. An old hole that you saw while reading still goes on the Notes line of its cause ("The outsider exception").
 
 **Maturity calibration.** If review-context declares a maturity stage (pre-auth, validation at the
 API layer, no shared client), honor it. Where the repo uses a fenced `second-shift-claims` block,

@@ -8,7 +8,7 @@
 # id, site and tier tag; the body leaves an inline note out, keeps one pointer line for an inline blocker, keeps a
 # finding outside the diff in full, and counts the inline notes; the body opens with one attribution line, keeps every
 # section, the KB block and the finding ids, and posts no head or visible join line, nor review-lead's own
-# `Joined review:` line; the machine line posts last with no path or line in its f rows and no @-mention backticks, and is
+# `Joined review:` line, nor a dropped line of `## Notes`; the machine line posts last with no path or line in its f rows and no @-mention backticks, and is
 # left out, with a line saying so, above 60,000 bytes or inside an open code fence; [blind], [lane+blind], [blind: blocker] and [outsider <id>] are dropped and [Scope completeness] posts as [Completeness]; the
 # report file is left as it was; @-mentions outside code are backticked; a sha that is a PR commit but not the head
 # posts with a moved-on line, one outside the PR posts nothing; a failed create is reported once; the head posts without
@@ -463,6 +463,25 @@ run "$S/report.md"; rc=$?
   && grep -qF 'Joined review: the blind review did not run' "$S/report.md" \
   && ok "(p26) review-lead's own Joined review line for a blind review that did not run is left out of the post and kept in the report" \
   || bad "(p26) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
+
+setup dropped "$H1" "$BASE" "$H1"
+DECIDED='- decided: src/b.ts:7 — the old order stays — the ticket' LEAK='- old leak: src/b.ts:9 — anyone reads the ids — file it'
+{ sed '/^## Notes$/,$d' "$T/lead.md"; printf '%s\n' '## Notes' '' '- dropped: src/a.ts:35 blind B2 — off by one — src/a.ts:35 `a35 changed`' '  the loop ends one line before' '' '  and it never starts at 0' \
+  "$DECIDED" '  as the table says' '- dropped: src/d.ts:1 blind N1 — style — same defect as B1' "$LEAK"; } > "$S/lead.md"
+bash "$PT/verdict-join.sh" "$S/lead.md" "$T/plain.md" --format report > "$S/report.md"
+cp "$S/report.md" "$S/report.before"
+run "$S/report.md"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(grep -c '^- dropped: ' "$S/report.md")" = 2 ] \
+  && [ "$(section '## Notes' "$S/body.txt" | grep . | grep -v '^<!-- plain-vs-lane: ')" = "$(printf '%s\n' "$DECIDED" '  as the table says' "$LEAK")" ] \
+  && cmp -s "$S/report.md" "$S/report.before" \
+  && ok "(p48) the dropped lines and the lines that continue them are left out of the post, the decided and old-leak lines stay, and the report file keeps all of them" \
+  || bad "(p48) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
+setup droppedalone "$H1" "$BASE" "$H1"
+{ sed '/^## Notes$/,$d' "$T/lead.md"; printf '%s\n' '## Notes' '' '- dropped: src/a.ts:35 blind B2 — off by one — src/a.ts:35 `a35 changed`' '  the loop ends one line before'; } > "$S/lead.md"
+bash "$PT/verdict-join.sh" "$S/lead.md" "$T/plain.md" --format report > "$S/report.md"
+run "$S/report.md"; rc=$?
+[ "$rc" -eq 0 ] && grep -q '^- dropped: ' "$S/report.md" && ! grep -q '^## Notes\|dropped:\|the loop ends' "$S/body.txt" && [ "$(body | tail -1 | mjson | jq -cS .)" = "$(sited "$S/report.md")" ] \
+  && ok "(p48) with nothing but dropped lines and the join's lines under it, the Notes heading goes too" || bad "(p48) rc=$rc err=$(cat "$S/err") body=$(body | tr '\n' '|')"
 
 setup logins "$H1" "$BASE" "$H1"
 printf '%s\n' 'verdict: needs-work' "reviewed: $H1" 'reviewed-by: second-shift review-lead' '' '## Summary' '' 'Not mergeable yet.' 'Fix every finding.' '' \
