@@ -106,7 +106,9 @@ case "$sub" in
   # a url read that fails exits 1, as https://cli.github.com/manual/gh_help_exit-codes gives for any failed command
   "pr view")     case "$*" in *body*) jq -n --rawfile b "$S/pr-created-body.txt" --arg t "$(cat "$S/pr-created-title.txt" 2>/dev/null || echo 'fix: a change')" --argjson d "$([ -f "$S/draft" ] && echo true || echo false)" '{body:$b, title:$t, isDraft:$d}' ;;
                    *) [ -f "$S/pr-url-fail" ] && { cat "$S/pr-url-fail" >&2; exit 1; }; echo "https://x/pr/7" ;; esac ;;
-  "repo view")   echo "o/r" ;;
+  # $S/visibility holds the repo's visibility, PUBLIC, PRIVATE or INTERNAL (GraphQL's RepositoryVisibility,
+  # https://docs.github.com/en/graphql/reference/enums#repositoryvisibility); with no file the read fails, exit 1, as above
+  "repo view")   case "$*" in *visibility*) echo read >> "$S/visibility-reads"; cat "$S/visibility" 2>/dev/null || exit 1 ;; *) echo "o/r" ;; esac ;;
   "api -X")      # PATCH repos/o/r/pulls/7 -F body=@<file> | POST .../labels --input - | DELETE .../labels/<name>
                  verb="$1"; p="$2"
                  case "$verb $p" in
@@ -150,8 +152,21 @@ if [ -n "${CHECK:-}" ]; then
   exec perl -e 'sleep 60' -- "$S"
 fi
 # pass 1 and the plain session of a review round run side by side: each keeps its own counter and plan
-# ($FAKE_PASS1_PLAN, default pass1-none; $FAKE_PLAIN_PLAN, default plain-approve), so the lane's call numbers never race them
-prev=""; for a in "$@"; do [ "$prev" = -n ] && case "$a" in *-plain-*) PLAIN_SESSION=1 ;; *-pass1-*) PASS1_SESSION=1 ;; esac; prev="$a"; done
+# ($FAKE_PASS1_PLAN, default pass1-none; $FAKE_PLAIN_PLAN, default plain-approve), so the lane's call numbers never race them.
+# The outsider session of a flagged PR runs beside them, with $FAKE_OUTSIDER_PLAN, default outsider-none
+prev=""; for a in "$@"; do [ "$prev" = -n ] && case "$a" in *-plain-*) PLAIN_SESSION=1 ;; *-pass1-*) PASS1_SESSION=1 ;; *-outsider-*) OUTSIDER_SESSION="$a" ;; esac; prev="$a"; done
+if [ -n "${OUTSIDER_SESSION:-}" ]; then
+  k=$(cat "$S/outsider-calls" 2>/dev/null || echo 0); k=$((k+1)); echo "$k" > "$S/outsider-calls"
+  cat > "$S/outsider-prompt-$k.txt"; echo "$OUTSIDER_SESSION $(basename "$(dirname "$(pwd -P)")")" >> "$S/outsider-names"; find . | sort > "$S/outsider-tree-$k.txt"
+  plan=$(sed -n "${k}p" "${FAKE_OUTSIDER_PLAN:-/dev/null}" 2>/dev/null); [ -n "$plan" ] || plan=outsider-none
+  case "$plan" in
+    outsider-none)        r=$'verdict: approve\n## Findings\nNone.\n## Answers\n- src/open.controller.ts:1, the route — members only\n## Old leaks\nNone.' ;;
+    outsider-blocker)     r=$'verdict: needs-work\n## Findings\n- [blocker] B1 src/open.controller.ts:2 — any caller gets the member list\n  Fix: ask for a login\n## Answers\n- src/open.controller.ts:2, the route — anyone\n## Old leaks\nNone.' ;;
+    outsider-no-findings) r=$'verdict: approve' ;;
+    outsider-silent)      r="I read the diff and have nothing to say." ;;
+  esac
+  jq -n --arg r "$r" '{subtype:"success",result:$r,total_cost_usd:0.125,num_turns:2}'; exit 0
+fi
 if [ -n "${PASS1_SESSION:-}" ]; then
   k=$(cat "$S/pass1-calls" 2>/dev/null || echo 0); k=$((k+1)); echo "$k" > "$S/pass1-calls"
   cat > "$S/pass1-prompt-$k.txt"; printf '%s\n' "$@" > "$S/pass1-args-$k.txt"; pwd -P > "$S/pass1-cwd-$k.txt"; find . | sort > "$S/pass1-tree-$k.txt"

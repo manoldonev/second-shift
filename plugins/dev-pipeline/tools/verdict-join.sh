@@ -5,6 +5,8 @@
 #   verdict-join.sh <lane-draft> <plain-draft or ''> [--why <why plain is missing>] [--format verdict|report]
 #                   [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false]
 #                   [--pass1 <pass-1 draft>] [--changed <changed-lines.sh set>] [--demoted] [--telemetry <file>]
+#                   [--outsider <outsider draft>] [--record <record at the head>] [--record-first <record at its first commit>]
+#                   [--withhold <file>]
 #
 # --pass1 is required with --format verdict, the default, and optional with --format report. The join first adds back
 # each pass-1 finding, blocker or note, that the lane draft does not account for. The draft accounts for one with a
@@ -13,6 +15,24 @@
 # added finding keeps its own text, is tagged [pass-1] and takes the next free id. It turns an approve into a needs-work,
 # and --changed never leaves it out. A finding with no id is always added; a `ticket-unavailable` note never is. From
 # there on an added finding is a lane finding: the rules below, the counts and the machine line treat it as one.
+#
+# An outsider blocker is a lane blocker with `[outsider <id>]` or `[outsider]` after its id; `[pass-1 <id>]` markers may
+# stand beside it in any order. After the pass-1 add-back, the join puts each one before every other blocker, each in its
+# own entry, and writes the `- risk:` line as `critical` with the first one's defect as the reason, also when the draft
+# has no such line. An entry holds one outsider id: a second marker goes, and its finding is added.
+#
+# --outsider names the draft of the session that answered the outsider questions. The join adds back each [blocker] of it
+# that the lane draft does not account for, also on an unchanged line, as `[outsider <id>]`; a [note] of it never joins.
+# Three things account for one: its marker on an open blocker; a `- dropped:` line that names `outsider <id>` before its
+# first ` — ` and whose last ` — ` part is a path:line, then the code in backticks; and a `- decided:` line that names it
+# and ends with the id of a record row that is the operator's own (record-changes.sh --operator-rows on --record-first and
+# --record; without both files no row counts). A dropped line that says `too small`, a command as the quote, and any other
+# line account for nothing. A decided line never ends a finding whose defect starts with `useless protection:`.
+#
+# --withhold is for a PR that anyone can read. The join writes each `- old leak:` line to that file and not to the
+# verdict, and with it each other Notes line that names an id that the leak line names before its first ` — `
+# (`outsider <id>`, `pass-1 <id>` or `blind <id>`). A blind finding that such a dropped, decided or later-round line
+# judged is in no count and in no row of the machine line. The file is empty when nothing was withheld.
 #
 # --format report joins a review-lead report. The report is in the lane verdict grammar, so it is joined by the same
 # rules; the format changes only the machine line's "tool", its rows' category and the wording of the Notes line when
@@ -80,12 +100,14 @@
 # blind blocker merged into a lane finding another already matched), else paired, else dropped-unchanged.
 #
 # Exit: 0 the joined verdict on stdout · 2 usage, or the lane draft, the --pass1 draft, the --changed set or the
-# --telemetry file cannot be read, --format verdict has no --pass1, or the --pass1 draft has no `## Findings` line.
+# --telemetry file cannot be read, --format verdict has no --pass1, or the --pass1 draft has no `## Findings` line. The
+# same for the --outsider draft, a record that cannot be read, a --withhold file that cannot be written, and one of these
+# four options with --format report.
 set -uo pipefail
-usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--pass1 <file>, required with --format verdict] [--changed <file>] [--demoted] [--telemetry <file>]" >&2; exit 2; }
+usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--pass1 <file>, required with --format verdict] [--changed <file>] [--demoted] [--telemetry <file>] [--outsider <file>] [--record <file>] [--record-first <file>] [--withhold <file>]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 lane="$1" plain="$2"; shift 2
-why="the blind review did not return" fmt=verdict lc="" pc="" lw="" pw="" chf="" chg=0 dem=0 tf="" tel=0 p1="" p1g=0
+why="the blind review did not return" fmt=verdict lc="" pc="" lw="" pw="" chf="" chg=0 dem=0 tf="" tel=0 p1="" p1g=0 of="" ofg=0 rh="" rhg=0 r1="" r1g=0 wh="" whg=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --why) why="${2-}"; shift 2 ;;
@@ -93,6 +115,10 @@ while [ $# -gt 0 ]; do
     --changed) chf="${2-}"; chg=1; shift 2 ;;
     --demoted) dem=1; shift ;;
     --telemetry) tf="${2-}"; tel=1; shift 2 ;;
+    --outsider) of="${2-}"; ofg=1; shift; [ $# -eq 0 ] || shift ;;
+    --record) rh="${2-}"; rhg=1; shift; [ $# -eq 0 ] || shift ;;
+    --record-first) r1="${2-}"; r1g=1; shift; [ $# -eq 0 ] || shift ;;
+    --withhold) wh="${2-}"; whg=1; shift; [ $# -eq 0 ] || shift ;;
     --ticket) case "${2-}" in true|false) : ;; *) usage ;; esac; shift 2 ;;
     --format) fmt="${2-}"; case "$fmt" in verdict|report) : ;; *) usage ;; esac; shift 2 ;;
     --lane-cost) lc="${2-}"; shift 2 ;;
@@ -107,6 +133,12 @@ done
 [ "$fmt" = verdict ] && p1g=1
 [ "$p1g" -eq 0 ] || { [ -f "$p1" ] && [ -r "$p1" ]; } || { echo "verdict-join: cannot read the pass-1 draft ${p1:-(no --pass1 given)}" >&2; exit 2; }
 [ "$p1g" -eq 0 ] || grep -qE '^## Findings[[:space:]]*$' "$p1" || { echo "verdict-join: the pass-1 draft $p1 has no ## Findings line, so pass 1 failed" >&2; exit 2; }
+[ "$fmt" = verdict ] || [ $((ofg + rhg + r1g + whg)) -eq 0 ] || usage
+[ "$ofg" -eq 0 ] || { [ -f "$of" ] && [ -r "$of" ]; } || { echo "verdict-join: cannot read the outsider draft ${of:-(no name given)}" >&2; exit 2; }
+[ "$ofg" -eq 0 ] || grep -qE '^## Findings[[:space:]]*$' "$of" || { echo "verdict-join: the outsider draft $of has no ## Findings line, so its session failed" >&2; exit 2; }
+[ "$rhg" -eq 0 ] || { [ -f "$rh" ] && [ -r "$rh" ]; } || { echo "verdict-join: cannot read the decision record ${rh:-(no name given)}" >&2; exit 2; }
+[ "$r1g" -eq 0 ] || { [ -f "$r1" ] && [ -r "$r1" ]; } || { echo "verdict-join: cannot read the first decision record ${r1:-(no name given)}" >&2; exit 2; }
+[ "$whg" -eq 0 ] || { [ -n "$wh" ] && : > "$wh"; } 2>/dev/null || { echo "verdict-join: cannot write the withheld lines to ${wh:-(no name given)}" >&2; exit 2; }
 [ -z "$plain" ] || [ -r "$plain" ] || plain=""
 num() { case "$1" in ''|*[!0-9.]*|.*) printf 'null' ;; *) printf '%s' "$1" ;; esac; }
 TEL='{}'
@@ -196,7 +228,10 @@ if [ -z "$p1" ]; then DRAFT="$(cat "$lane")"; else
     sec == "## Findings" && match($0, /^- \[(blocker|note)\] [BNH][0-9]+ /) {
       t = substr($0, RLENGTH + 1); lab = substr($0, 1, RLENGTH - 1); sub(/^.* /, "", lab)
       c = substr(lab, 1, 1); if (substr(lab, 2) + 0 > top[c]) top[c] = substr(lab, 2) + 0
-      while (match(t, /^\[pass-1 [BNH][0-9]+\] /)) { held[substr(t, 9, RLENGTH - 10)] = 1; t = substr(t, RLENGTH + 1) }
+      while (match(t, /^\[(pass-1|outsider) [BNH][0-9]+\] /) || match(t, /^\[outsider\] /)) {
+        if (t ~ /^\[pass-1/) held[substr(t, 9, RLENGTH - 10)] = 1
+        t = substr(t, RLENGTH + 1)
+      }
     }
     sec == "## Notes" && match($0, /^- (dropped|decided|later-round note): /) {
       t = substr($0, RLENGTH + 1); p = index(t, DASH); if (p) t = substr(t, 1, p - 1)
@@ -225,6 +260,145 @@ if [ -z "$p1" ]; then DRAFT="$(cat "$lane")"; else
       }
       if (sec == "## Findings") { add("B"); add("N") }
     }' "$lane")" || { echo "verdict-join: the pass-1 draft $p1 could not be joined" >&2; exit 2; }
+fi
+
+# It works on bytes, and a draft with no outsider blocker and nothing to withhold leaves it as it came in. A withheld
+# line that can judge a blind finding goes on to the blind join behind a \002, which reads it and never prints it.
+# shellcheck disable=SC2016  # a perl program, not shell
+OUTSIDER_PROG='
+  use strict; use warnings;
+  my ($draft, $operator_rows, $withhold) = @ARGV;
+  my $D = " — "; my $ID = qr/[BNH][0-9]+/;
+  my $LOC = qr{(?=[^\s:]*[A-Za-z])[\w\@./()\[\]-]+:[0-9]+(?:-[0-9]+)?};
+  my %own = map { $_ => 1 } split " ", $operator_rows;
+  sub cut { my $p = index($_[0], $D); return $p < 0 ? ($_[0], "") : (substr($_[0], 0, $p), substr($_[0], $p + length $D)) }
+  sub ids { my ($kind, $s) = @_; my @f; $s = " $s "; push @f, $1 while $s =~ /[ (`\[]\Q$kind\E ($ID)(?=[\] )`,;.])/g; return @f }
+  sub useless { return $_[0] =~ /(?:^|$D)[\s*_"`]*useless protection:/i }
+  sub defect { my ($t) = @_; my ($site, $d) = cut($t); $d = $t if $d !~ /\S/; $d =~ s/^\s+|\s+$//g; return $d }
+  sub proved {
+    my ($s) = @_; my @code;
+    $s =~ s/(`+)(.+?)\1/push @code, $2; "\001$#code\001"/ge;
+    return 0 if $s =~ /\btoo small\s*:/i || $s =~ /$D\s*too small\b/i;
+    my @part = split /\Q$D\E/, $s;
+    return 0 if @part < 2;
+    my $quote = $part[-1];
+    $quote =~ s/\001([0-9]+)\001/my $n = $1; $code[$n] =~ m{^\s*$LOC\s*$} ? $code[$n] : "\001$n\001"/ge;
+    return $quote =~ /$LOC[^\001]*\001([0-9]+)\001(?!\s*(?:→|->))/ && $code[$1] =~ /\S/;
+  }
+
+  my @l = split /\n/, do { local $/; my $in = <STDIN>; defined $in ? $in : "" }, -1;
+  pop @l if @l && $l[-1] eq "";
+  my ($sec, $max, $risk_at, @open, %entry, %held) = ("", 0);
+  for my $i (0 .. $#l) {
+    if ($l[$i] =~ /^## /) { ($sec = $l[$i]) =~ s/[ \t]+$//; next }
+    if ($sec eq "## Findings" && $l[$i] =~ /^(- \[blocker\] B([0-9]+) )(.*)$/) {
+      my ($start, $n, $t) = ($1, $2, $3); my (@id, $marks, $other); $marks = 0; $other = "";
+      $max = $n if $n > $max;
+      while ($t =~ s/^(\[(?:pass-1(?: $ID)?|outsider(?: ($ID))?)\] )//) {
+        my ($m, $id) = ($1, $2);
+        if ($m =~ /^\[outsider/) { $marks++; push @id, $id if defined $id } else { $other .= $m }
+      }
+      next if !$marks;
+      $held{$id[0]} = 1 if @id;
+      $l[$i] = $start . "[outsider" . (@id ? " $id[0]" : "") . "] $other$t" if $marks > 1;
+      $entry{$i} = 1; push @open, $t;
+    }
+    elsif ($sec eq "## Notes" && $l[$i] =~ /^- (dropped|decided): (.*)$/) {
+      my $kind = $1; my ($named, $rest) = cut($2);
+      my $ends = $kind eq "dropped" ? proved($rest) : $rest =~ /\b(D-[0-9]+)[^A-Za-z0-9]*$/ && $own{$1} && !useless($rest);
+      next if !$ends;
+      for (ids("outsider", $named)) { $held{$_} = 1 if $kind eq "dropped"; $held{"row $_"} = 1 if $kind eq "decided" }
+    }
+    elsif ($sec eq "## Notes" && $l[$i] =~ /^- risk:/) { $risk_at = $i if !defined $risk_at }
+  }
+
+  my (@add, %seen, $in, $cur);
+  if ($draft ne "") {
+    open(my $fh, "<", $draft) or die "cannot read $draft: $!\n";
+    while (my $s = <$fh>) {
+      $s =~ s/\r?\n?$//; $s =~ s/Ready to merge\?/Ready to merge/g;
+      if ($s =~ /^## /) { $in = $s =~ /^## Findings\s*$/; $cur = undef; next }
+      next if !$in;
+      if ($s =~ /^- \[blocker\] (.*)$/) {
+        my $t = $1; my $id = $t =~ s/^($ID) // ? $1 : "";
+        $t =~ s/^(?:\[outsider[^\]]*\] )+//;
+        $id = "" if $id ne "" && $seen{$id}++;
+        $cur = undef;
+        next if $id ne "" && ($held{$id} || ($held{"row $id"} && !useless($t)));
+        $cur = { id => $id, text => $t, more => [] }; push @add, $cur;
+      }
+      elsif ($s =~ /^[ \t]+(\S.*)$/) { push @{ $cur->{more} }, "  $1" if $cur }
+      else { $cur = undef }
+    }
+    close $fh;
+  }
+
+  my @o = @l;
+  if (@open || @add) {
+    my $risk = "- risk: critical$D" . defect(@open ? $open[0] : $add[0]{text});
+    my $flip = @add && $l[0] eq "verdict: approve";
+    my ($found, $noted, $first); @o = (); $sec = "";
+    for (my $i = 0; $i < @l; $i++) {
+      my $s = $l[$i];
+      if ($s =~ /^## /) {
+        ($sec = $s) =~ s/[ \t]+$//; push @o, $s;
+        if ($sec eq "## Notes" && !$noted++ && !defined $risk_at) { push @o, "", $risk }
+        next if $sec ne "## Findings" || $found++;
+        my (@top, @rest); my $to = \@rest;
+        while ($i < $#l && $l[$i + 1] !~ /^## /) {
+          my $y = $l[++$i];
+          if ($y =~ /^- \[/) { $to = $entry{$i} ? \@top : \@rest }
+          elsif ($y !~ /^[ \t]+\S/) { $to = \@rest; next if @add && $y =~ /^None(?:\.| open\. [0-9]+ resolved, listed in ## Notes\.)$/ }
+          push @$to, $y;
+        }
+        for my $f (@add) { $max++; push @top, "- [blocker] B$max [outsider" . ($f->{id} ne "" ? " $f->{id}" : "") . "] $f->{text}", @{ $f->{more} } }
+        shift @rest while @rest && $rest[0] !~ /\S/;
+        pop @rest while @rest && $rest[-1] !~ /\S/;
+        push @o, "", @top, @rest, $i < $#l ? "" : ();
+        next;
+      }
+      if ($i == 0 && $flip) { $s = "verdict: needs-work" }
+      elsif ($sec eq "## Summary" && $flip) {
+        if (!$first && $s =~ /\S/) { $first = 1; $s = "Not mergeable yet." }
+        $s = "Fix the findings in Findings." if $s eq "Nothing to do.";
+      }
+      elsif ($sec eq "## Notes" && $s =~ /^- risk:/) { next if $i != $risk_at; $s = $risk }
+      push @o, $s;
+    }
+    push @o, "", "## Notes", "", $risk if !$noted;
+  }
+
+  if ($withhold ne "") {
+    my (%leak, @kept, @out, $hidden); $sec = "";
+    for (@o) {
+      next if !/^\s*- old leak:(.*)$/;
+      my ($named) = cut($1);
+      for my $kind ("outsider", "pass-1", "blind") { $leak{"$kind $_"} = 1 for ids($kind, $named) }
+    }
+    for my $s (@o) {
+      if ($hidden && $s =~ /^[ \t]+\S/ && $s !~ /^\s*- old leak:/) { push @out, $s; next }
+      $hidden = 0;
+      if ($s =~ /^## /) { ($sec = $s) =~ s/[ \t]+$// }
+      my $names = 0;
+      if ($sec eq "## Notes" && $s =~ /^- (?!resolved:|risk:)/) {
+        for my $kind ("outsider", "pass-1", "blind") { $names ||= $leak{"$kind $_"} for ids($kind, $s) }
+      }
+      if ($s =~ /^\s*- old leak:/) { $hidden = 1 }
+      elsif ($names) { $hidden = 1; push @kept, "\002$s" if $s =~ /^- (?:dropped|decided|later-round note):/ }
+      if ($hidden) { push @out, $s } else { push @kept, $s }
+    }
+    @o = @kept;
+    open(my $fh, ">", $withhold) or die "cannot write $withhold: $!\n";
+    print $fh map { "$_\n" } @out;
+    close($fh) or die "cannot write $withhold: $!\n";
+  }
+  print map { "$_\n" } @o;'
+if [ "$fmt" = verdict ]; then
+  rows=""
+  if [ "$rhg" -eq 1 ] && [ "$r1g" -eq 1 ]; then
+    rows="$(bash "$HERE/record-changes.sh" --operator-rows "$r1" "$rh")" || { echo "verdict-join: the operator's rows of $rh could not be read" >&2; exit 2; }
+  fi
+  DRAFT="$(perl -C0 -e "$OUTSIDER_PROG" "$of" "$rows" "$wh" <<<"$DRAFT")" || { echo "verdict-join: the outsider findings could not be joined" >&2; exit 2; }
 fi
 
 # shellcheck disable=SC2016  # an awk program, not shell
@@ -430,7 +604,7 @@ awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v dem="$dem" -v why="
       inb = 0
     }
   }
-  { sub(/\r$/, ""); line[++n] = $0
+  { sub(/\r$/, ""); hid = sub(/^\002/, ""); if (!hid) line[++n] = $0
     if ($0 ~ /^## /) { sec = $0; sub(/[ \t]+$/, "", sec) }
     else if (sec == "## Findings" && match($0, /^- \[blocker\] B[0-9]+ /)) {
       r = RLENGTH; nb++; bline[nb] = n; bid[nb] = substr($0, 13, r - 13)
@@ -446,17 +620,21 @@ awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v dem="$dem" -v why="
       jk = $0 ~ /^- dropped/ ? "judged-out" : "decided"
       t = substr($0, RLENGTH + 1); p = index(t, DASH); if (p) t = substr(t, 1, p - 1)
       t = " " t " "
-      if (blindid(t)) { nj++; jkind[nj] = jk; jid[nj] = substr(t, RSTART + 7, RLENGTH - 8) }
+      if (blindid(t)) { nj++; jkind[nj] = jk; jid[nj] = substr(t, RSTART + 7, RLENGTH - 8); if (hid) gone[jid[nj]] = 1 }
     }
     else if (later($0)) {
       t = notehead($0)
       while (blindid(t)) {
         id = substr(t, RSTART + 7, RLENGTH - 8); t = substr(t, RSTART + RLENGTH - 1)
-        if (demotable(id)) { nj++; jkind[nj] = "demoted"; jid[nj] = id }
+        if (demotable(id)) { nj++; jkind[nj] = "demoted"; jid[nj] = id; if (hid) gone[id] = 1 }
       }
     }
   }
   END {
+    c = np; np = 0
+    for (k = 1; k <= c; k++) if (!(pid[k] in gone)) { np++; pid[np] = pid[k]; ptext[np] = ptext[k]; ploc[np] = ploc[k]; pcont[np] = pcont[k] }
+    c = nq; nq = 0
+    for (k = 1; k <= c; k++) if (!(qid[k] in gone)) { nq++; qid[nq] = qid[k]; qtx[nq] = qtx[k]; qloc[nq] = qloc[k]; qcont[nq] = qcont[k] }
     for (k = 1; k <= np; k++) {
       if ((pj[k] = judged(pid[k])) != "") continue
       for (b = 1; b <= nb; b++) if (near(ploc[k], bloc[b])) { pmatch[k] = b; agreed[bline[b]] = b; bagreed[b] = 1; break }

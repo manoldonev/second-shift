@@ -629,5 +629,97 @@ checked "$OUT" && [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] && [ "$(fate
   && ok "(r70) one later-round note that names a pass-1 id and a blind id accounts for both: neither is added, and only the blind id leaves the printed note" \
   || bad "(r70) check=$CHECK fates=$(fates "$OUT") $(tr '\n' '|' <<<"$OUT")"
 
+# ---- --outsider: a blocker of the outsider session stands first until a record row or a code quote ends it ----
+HOLE='src/open.ts:4 — any caller gets a member list'
+p1draft "- [blocker] B1 $HOLE" '  Fix: ask for a login' '- [note] N1 src/open.ts:9 — a remark' '' '## Answers' '- [blocker] B9 not a finding' '## Old leaks' '- src/old.ts:3 — ids' > "$T/out.md"
+rows() { printf '# R\n\n## Decision Ledger\n\n| ID | Decision | Resolution | Provenance | Kind |\n| --- | --- | --- | --- | --- |\n%s\n' "$2" > "$1"; }
+rows "$T/rec-first.md" $'| D-1 | open list | Anyone, the names, 20 a call. | user-answered | intent |\n| D-2 | cache | x | user-delegated | intent |'
+rows "$T/rec-head.md" $'| D-1 | open list | Anyone, the names, 20 a call. | user-answered | intent |\n| D-2 | cache | x | user-delegated | intent |\n| D-3 | open list | y. Added in build: z. | user-delegated | intent |'
+RECS=(--record "$T/rec-head.md" --record-first "$T/rec-first.md")
+ojoin() { OUT="$(bash "$JOIN" "$1" "${@:2}" --pass1 "$P1NONE" 2>"$T/err")"; RC=$?; }   # ojoin <lane draft> <blind draft> [flags]
+risk() { grep '^- risk:' <<<"$OUT"; }
+ADDED="- [blocker] B1 [outsider B1] $HOLE"
+
+ojoin "$T/lane-approve.md" "$T/blind-none.md" --outsider "$T/out.md"; checked "$OUT"
+[ "$RC" -eq 0 ] && [ -z "$CHECK" ] && [ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] && grep -qx 'Not mergeable yet.' <<<"$OUT" \
+  && [ "$(findings "$OUT" | sed '/^$/d')" = "$ADDED"$'\n''  Fix: ask for a login' ] && [ "$(risk)" = '- risk: critical — any caller gets a member list' ] \
+  && ok "(o1) an approve that omits an outsider blocker becomes a needs-work that lists it, with the level critical and no note of that session" || bad "(o1) rc=$RC check=$CHECK $(tr '\n' '|' <<<"$OUT")"
+
+p1lane needs-work '- [blocker] B1 src/z.ts:1 — a missing test' '- [blocker] B4 [pass-1 B2] [outsider B1] src/open.ts:4 — the list is open' '  Fix: a guard' '- [note] N1 src/z.ts:30 — a lane note' \
+  -- '- risk: low — one file' > "$T/lane-hole.md"
+p1draft "- [blocker] B1 $HOLE" '- [blocker] B2 src/open.ts:5 — any caller sends an email' '- [blocker] src/open.ts:6 — no bound' > "$T/out-three.md"
+p1draft '- [blocker] B2 src/a.ts:12 — a pass-1 defect' > "$T/p1-b2.md"
+OUT="$(bash "$JOIN" "$T/lane-hole.md" "$T/blind-none.md" --outsider "$T/out-three.md" --pass1 "$T/p1-b2.md" --changed "$T/changed.txt")"; checked "$OUT"
+[ -z "$CHECK" ] && [ "$(findings "$OUT" | sed '/^$/d')" = "$(printf '%s\n' '- [blocker] B4 [pass-1 B2] [outsider B1] src/open.ts:4 — the list is open' '  Fix: a guard' \
+    '- [blocker] B5 [outsider B2] src/open.ts:5 — any caller sends an email' '- [blocker] B6 [outsider] src/open.ts:6 — no bound' '- [blocker] B1 src/z.ts:1 — a missing test' '- [note] N1 src/z.ts:30 — a lane note')" ] \
+  && [ "$(risk)" = '- risk: critical — the list is open' ] \
+  && ok "(o2) outsider blockers go first, each in its own entry, also beside another one, on an unchanged line and with no id; a pass-1 marker beside one counts" || bad "(o2) check=$CHECK $(tr '\n' '|' <<<"$OUT")"
+
+ojoin "$T/lane-hole.md" "$T/blind-none.md"
+[ "$RC" -eq 0 ] && [ "$(findings "$OUT" | grep -m 1 '^- ')" = '- [blocker] B4 [pass-1 B2] [outsider B1] src/open.ts:4 — the list is open' ] && [ "$(risk)" = '- risk: critical — the list is open' ] \
+  && ok "(o3) with no outsider draft, a marked lane blocker still goes first and raises the level" || bad "(o3) rc=$RC $(tr '\n' '|' <<<"$OUT")"
+
+p1lane needs-work '- [blocker] B1 [outsider B1] [outsider B2] src/open.ts:4 — both' -- 'x' > "$T/lane-two.md"
+ojoin "$T/lane-two.md" '' --outsider "$T/out-three.md"
+[ "$(findings "$OUT" | grep '^- ' | cut -d' ' -f1-5)" = "$(printf '%s\n' '- [blocker] B1 [outsider B1]' '- [blocker] B2 [outsider B2]' '- [blocker] B3 [outsider] src/open.ts:6')" ] \
+  && ok "(o4) an entry holds one outsider id: a second marker goes, and its finding gets its own entry" || bad "(o4) $(findings "$OUT" | tr '\n' '|')"
+
+# ends <0 or 1> <title> <draft> <notes line> [flags]: the line ends the outsider blocker, or the join adds it back
+miss=""
+ends() {
+  local want="$1" d="$2" l="$3" got; shift 3
+  p1lane approve 'None.' -- "$l" '- risk: low — one file' > "$T/lane-out.md"; ojoin "$T/lane-out.md" "$T/blind-none.md" --outsider "$d" "$@"
+  got=0; [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] && [ "$(risk)" = '- risk: low — one file' ] && got=1
+  [ "$RC" -eq 0 ] && [ "$got" -eq "$want" ] || miss="$miss [want $want: $l]"
+}
+S='src/open.ts:4 outsider B1 — the list is open'
+ends 1 "$T/out.md" "- dropped: $S — src/guard.ts:7 \`if (!user) throw — denied\`"
+ends 1 "$T/out.md" "- dropped: $S — \`src/guard.ts:7\` \`if (!user) throw\` runs first"
+ends 1 "$T/out.md" "- decided: $S — D-1" "${RECS[@]}"
+[ -z "$miss" ] && ok "(o5) a dropped line with a code quote, or a decided line that ends with the operator's own row, ends an outsider blocker" || bad "(o5)$miss"
+miss=""
+for l in "- dropped: $S — the ticket asked for it" "- dropped: $S — \`git grep -n open src/\` → no output" "- dropped: $S — src/guard.ts:7 \`npm test\` → \`ok\`" "- dropped: $S src/guard.ts:7 \`if (!user) throw\`" \
+  "- dropped: $S — too small: rare — src/guard.ts:7 \`if (!user) throw\`" "- dropped: src/open.ts:4 B1 — the list is open — src/guard.ts:7 \`if (!user) throw\`" \
+  "- later-round note: $S" "- old leak: $S" "- decided: $S — the ticket" "- decided: $S — D-2" "- decided: $S — D-3" "- decided: $S, see D-1 — the ticket" "outsider B1 is fine."; do
+  ends 0 "$T/out.md" "$l" "${RECS[@]}"
+done
+ends 0 "$T/out.md" "- decided: $S — D-1"
+ends 0 "$T/out.md" "- decided: $S — D-1" --record "$T/rec-head.md"
+[ -z "$miss" ] && ok "(o6) no other line ends it: no quote, a command, too small, no marked id, a later-round note, an old leak, a row of the build, or a row with no records to check it" || bad "(o6)$miss"
+p1draft '- [blocker] B1 src/open.ts:4 — useless protection: any caller gets the token' > "$T/out-useless.md"; miss=""
+ends 0 "$T/out-useless.md" "- decided: $S — D-1" "${RECS[@]}"
+ends 1 "$T/out-useless.md" "- dropped: $S — src/guard.ts:7 \`if (!user) throw\`" "${RECS[@]}"
+[ -z "$miss" ] && ok "(o7) the operator's row never ends a useless protection; a code quote does" || bad "(o7)$miss"
+p1lane needs-work '- [note] N1 [outsider B1] src/open.ts:4 — the list is open' -- 'x' > "$T/lane-note.md"
+ojoin "$T/lane-note.md" '' --outsider "$T/out.md"
+grep -qxF -- "$ADDED" <<<"$OUT" && ok "(o8) a marker on a [note] accounts for nothing" || bad "(o8) $(findings "$OUT" | tr '\n' '|')"
+
+# ---- an old leak: posted as written, or withheld with every line and row about it ----
+p1draft '- [blocker] B2 src/old.ts:3 — ids leak' '- [blocker] B3 src/q.ts:40 — a bug' > "$T/blind-leak.md"
+LEAK='- old leak: src/old.ts:3 outsider B1, blind B2 — anyone reads the ids'
+p1lane approve 'None.' -- "$LEAK" "- dropped: src/old.ts:3 outsider B1 — ids leak — src/old.ts:3 \`return ids\`" '- dropped: src/old.ts:3 blind B2 — ids leak — src/old.ts:3 `return ids`' \
+  '- dropped: src/q.ts:40 blind B3 — a bug — src/q.ts:40 `x`' '- risk: normal — a page' > "$T/lane-leak.md"
+ojoin "$T/lane-leak.md" "$T/blind-leak.md" --outsider "$T/out.md"; checked "$OUT"
+[ "$RC" -eq 0 ] && [ -z "$CHECK" ] && [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] && grep -qxF -- "$LEAK" <<<"$OUT" && [ "$(risk)" = '- risk: normal — a page' ] \
+  && ok "(o9) an old leak holds no PR, and its line is posted as written" || bad "(o9) rc=$RC check=$CHECK $(tr '\n' '|' <<<"$OUT")"
+ojoin "$T/lane-leak.md" "$T/blind-leak.md" --outsider "$T/out.md" --withhold "$T/withheld.txt"; checked "$OUT"
+[ "$RC" -eq 0 ] && [ -z "$CHECK" ] && [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] && ! grep -q 'old\.ts\|B2\|old leak' <<<"$OUT" && grep -q '^- dropped: src/q.ts:40 blind B3 ' <<<"$OUT" \
+  && [ "$(fates "$OUT")" = '[["B3","judged-out"]]' ] && grep -qxF 'lane vs blind: 0 agreed, 0 rated differently, 0 lane alone, 1 blind alone' <<<"$OUT" \
+  && [ "$(cat "$T/withheld.txt")" = "$(grep 'old\.ts' "$T/lane-leak.md")" ] \
+  && ok "(o10) --withhold takes the leak's lines, its blind row and its count out of the verdict and into the file; another finding stays" || bad "(o10) rc=$RC check=$CHECK fates=$(fates "$OUT") withheld=$(cat "$T/withheld.txt") $(tr '\n' '|' <<<"$OUT")"
+ojoin "$T/lane-hole.md" "$T/blind-none.md" --withhold "$T/withheld.txt"; held="$OUT"; ojoin "$T/lane-hole.md" "$T/blind-none.md"
+[ ! -s "$T/withheld.txt" ] && [ "$(above "$held")" = "$(above "$OUT")" ] && ok "(o11) with no old leak, --withhold changes nothing and leaves an empty file" || bad "(o11) $(cat "$T/withheld.txt")"
+
+miss=""
+for a in "--outsider $T/none.md" "--outsider $T/p1-nofindings.md" "--outsider" "--record $T/none.md" "--record-first $T/none.md" "--withhold $T/none/w.txt"; do
+  # shellcheck disable=SC2086  # the words of one option
+  ojoin "$T/lane-approve.md" "$T/blind-none.md" $a; [ "$RC" -eq 2 ] && [ -z "$OUT" ] && [ -s "$T/err" ] || miss="$miss [$a: rc=$RC]"
+done
+for a in "--outsider $T/out.md" "--record $T/rec-head.md" "--record-first $T/rec-first.md" "--withhold $T/withheld.txt"; do
+  # shellcheck disable=SC2086  # the words of one option
+  OUT="$(bash "$JOIN" "$T/lead-clean.md" "$T/blind-none.md" --format report $a 2>/dev/null)"; RC=$?; [ "$RC" -eq 2 ] && [ -z "$OUT" ] || miss="$miss [report $a: rc=$RC]"
+done
+[ -z "$miss" ] && ok "(o12) a named file that cannot be read or written, a draft with no ## Findings line, and any of the four options on a report are exit 2 with no verdict" || bad "(o12)$miss"
+
 echo "verdict-join-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"

@@ -2,7 +2,7 @@
 # record-changes.sh — refuses a decision row that was changed, added or deleted after the record's first
 # commit when it does not say why, or credits the operator without the operator's words.
 #
-# Usage: record-changes.sh [--answers-only] <record-at-first> <record-at-head>
+# Usage: record-changes.sh [--answers-only | --operator-rows] <record-at-first> <record-at-head>
 #
 # It reads the two files it is handed (a process substitution works) and nothing else.
 #
@@ -22,22 +22,30 @@
 # --answers-only: only the user-answered rule. A launch uses it, because a build can write a missing
 # reason, and only the operator has the words.
 #
+# --operator-rows: no check. It prints the id of each row of Kind `intent` that is the operator's own decision, one per
+# line: a user-answered or ticket-sourced row that did not change, or a user-answered row that was changed or added and
+# holds an Operator: "<exact words>" that is new. A link does not count, because a build can link any comment.
+# verdict-join.sh asks it which rows may end a finding about an outsider.
+#
 # stdout: one `record-changes: RED: D-n …` line per refused row, then one summary line.
 # Exit: 0 pass · 1 red · 2 a usage error, or a file that is empty or cannot be read
 set -uo pipefail
 
-usage() { echo "usage: record-changes.sh [--answers-only] <record-at-first> <record-at-head>" >&2; exit 2; }
-ANSWERS_ONLY=0
-[ "${1-}" != --answers-only ] || { ANSWERS_ONLY=1; shift; }
+usage() { echo "usage: record-changes.sh [--answers-only | --operator-rows] <record-at-first> <record-at-head>" >&2; exit 2; }
+ANSWERS_ONLY=0 OPERATOR_ROWS=0
+case "${1-}" in
+  --answers-only) ANSWERS_ONLY=1; shift ;;
+  --operator-rows) OPERATOR_ROWS=1; shift ;;
+esac
 [ $# -eq 2 ] || usage
 case "$1$2" in -*) usage ;; esac
 
-perl - "$ANSWERS_ONLY" "$1" "$2" <<'PL'
+perl - "$ANSWERS_ONLY" "$1" "$2" "$OPERATOR_ROWS" <<'PL'
 use strict; use warnings; use utf8; use Encode ();
 # perl's own exit code for a die can be 1, which here means a red
 $SIG{__DIE__} = sub { print STDERR "record-changes: $_[0]"; exit 2 };
 binmode STDOUT, ':encoding(UTF-8)';
-my ($answers_only, $first_file, $head_file) = @ARGV;
+my ($answers_only, $first_file, $head_file, $operator_rows) = @ARGV;
 
 sub rows { # the record's rows and first bullets, by id
   my ($file) = @_;
@@ -54,7 +62,7 @@ sub rows { # the record's rows and first bullets, by id
       my @cells = split /(?<!\\)\|/, $line;
       s/^\s+|\s+$//g for @cells;
       (my $key = $line) =~ s/\s+//g;
-      $row{$id} = { line => $line, key => $key, resolution => $cells[3] // '', provenance => $cells[4] // '' };
+      $row{$id} = { line => $line, key => $key, resolution => $cells[3] // '', provenance => $cells[4] // '', kind => $cells[5] // '' };
       push @ids, $id;
     }
     elsif ($in_ledger && $line =~ /^- (D-[0-9]+):/) { $bullet{$1} //= $line }
@@ -96,6 +104,20 @@ sub has_new { # has_new <found at the head> <found at the first commit>
 
 my ($first_row, $first_bullet, $first_ids) = rows($first_file);
 my ($head_row, $head_bullet, $head_ids) = rows($head_file);
+if ($operator_rows) {
+  for my $id (@$head_ids) {
+    my ($was, $is) = ($first_row->{$id}, $head_row->{$id});
+    next if $is->{kind} ne 'intent';
+    if ($was && $was->{key} eq $is->{key}) { next if $is->{provenance} !~ /^(?:user-answered|ticket-sourced)$/ }
+    else {
+      my @words = grep { /^quote:/ } pointers($is->{resolution}), pointers($head_bullet->{$id} // '');
+      next if $is->{provenance} ne 'user-answered'
+        || !has_new(\@words, [pointers($was ? $was->{line} : ''), pointers($first_bullet->{$id} // '')]);
+    }
+    print "$id\n";
+  }
+  exit 0;
+}
 my ($changed, @red) = (0);
 for my $id (@$head_ids) {
   my ($was, $is) = ($first_row->{$id}, $head_row->{$id});

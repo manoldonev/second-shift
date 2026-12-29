@@ -44,7 +44,7 @@ EOF
 chmod +x "$T/gh"
 
 SHA=0123456789abcdef0123456789abcdef01234567
-start() { S="$T/$1"; mkdir -p "$S"; : > "$S/writes"; printf 'risk:high\nrisk:normal\nrisk:low\n' > "$S/repo-labels"; shift; : > "$S/pr-labels"; [ $# -eq 0 ] || printf '%s\n' "$@" > "$S/pr-labels"; }
+start() { S="$T/$1"; mkdir -p "$S"; : > "$S/writes"; printf 'risk:critical\nrisk:high\nrisk:normal\nrisk:low\n' > "$S/repo-labels"; shift; : > "$S/pr-labels"; [ $# -eq 0 ] || printf '%s\n' "$@" > "$S/pr-labels"; }
 run() { FAKE_GH="$S" GH="$T/gh" bash "$TOOL" "$@" > "$S/out" 2> "$S/err"; RC=$?; }
 labels() { sort "$S/pr-labels" | tr '\n' ' '; }
 status() { grep '/statuses/' "$S/writes"; }
@@ -69,12 +69,17 @@ start r3 Risk:High; run 7 "$SHA" normal x
 start r4 risk:low risk:normal; run 7 "$SHA" high 'it edits a hook'
 [ "$RC" -eq 0 ] && [ "$(labels)" = "risk:high " ] && ok "(r4) a higher level replaces each lower label" || bad "(r4) $(state)"
 
+start r4b risk:high; run 7 "$SHA" critical 'any caller gets a token'; after="$(labels)"; run 7 "$SHA" high 'it edits a hook'
+[ "$RC" -eq 0 ] && [ "$after" = "risk:critical " ] && [ "$(labels)" = "risk:critical " ] && [ "$(cat "$S/out")" = "effective risk: critical" ] \
+  && grep -q 'description=critical — review: any caller gets a token$' "$S/writes" \
+  && ok "(r4b) critical replaces high, and a later high leaves the critical label in place" || bad "(r4b) after=$after $(state)"
+
 repo_labels() { sort "$S/repo-labels" | tr '\n' ' '; }
 start r5; : > "$S/repo-labels"; run 7 "$SHA" low x
-[ "$RC" -eq 0 ] && [ "$(repo_labels)" = "risk:high risk:low risk:normal " ] && [ "$(labels)" = "risk:low " ] && ok "(r5) a repo with no risk label gets all three, and the PR gets its own" || bad "(r5) $(state)"
+[ "$RC" -eq 0 ] && [ "$(repo_labels)" = "risk:critical risk:high risk:low risk:normal " ] && [ "$(labels)" = "risk:low " ] && ok "(r5) a repo with no risk label gets all four, and the PR gets its own" || bad "(r5) $(state)"
 
 start r5b risk:normal; echo risk:normal > "$S/repo-labels"; run 7 "$SHA" normal x
-[ "$RC" -eq 0 ] && [ "$(repo_labels)" = "risk:high risk:low risk:normal " ] && [ "$(labels)" = "risk:normal " ] && [ "$(grep -c '^POST repos/o/r/labels ' "$S/writes")" -eq 2 ] \
+[ "$RC" -eq 0 ] && [ "$(repo_labels)" = "risk:critical risk:high risk:low risk:normal " ] && [ "$(labels)" = "risk:normal " ] && [ "$(grep -c '^POST repos/o/r/labels ' "$S/writes")" -eq 3 ] \
   && ok "(r5b) only the labels the repo lacks are created, also when the PR has its label" || bad "(r5b) $(state)"
 
 start r6; run 7 "$SHA" high "$(printf 'é%.0s' $(seq 200))"
@@ -84,7 +89,7 @@ d="$(status)"; d="${d#*description=}"
 start r7
 bad_args=0
 while IFS='|' read -r pr sha level reason; do run "$pr" "$sha" "$level" "$reason"; [ "$RC" -eq 2 ] || bad_args=$((bad_args+1)); done <<EOF
-7|$SHA|critical|x
+7|$SHA|severe|x
 7|$SHA|High|x
 7|$SHA|high|
 x|$SHA|high|x

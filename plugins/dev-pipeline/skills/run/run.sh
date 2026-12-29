@@ -100,7 +100,7 @@ exit_code_for() { # the taxonomy a wrapper branches on
     not-queued|env-no-record|env-receipt-invalid) echo 3 ;;
     usage-*|env-*|claimed-elsewhere) echo 2 ;;
     rounds-spent|checks-red-spent|cost-spent) echo 4 ;;
-    review-unbound) echo 5 ;;
+    review-unbound|outsider-unbound) echo 5 ;;
     review-needs-work) echo 6 ;;
     ticket-closed|staleness-expired) echo 7 ;;
     *) echo 1 ;;
@@ -128,6 +128,10 @@ public_text() { # public_text <text>
 terminal() { # terminal <slug> <detail> — the run block on the PR whenever one exists, one closing comment when the run claimed
   # --resume starts a build. A review-needs-work detail quotes edits from the verdict, which stay as they are
   [ "$REVIEW_ONLY" -eq 0 ] || [ "$1" = review-needs-work ] || set -- "$1" "${2//--resume/launch the same command again}"
+  # the one place that these lines go: the PR is on a repo that others can read
+  if [ -n "${STATE:-}" ] && [ -s "$STATE/withheld.txt" ]; then
+    local w; while IFS= read -r w; do say "withheld from the PR: $w"; done < "$STATE/withheld.txt"
+  fi
   say "terminal: $1 — $2"; echo "terminal: $1"
   if [ -n "$PR" ] && [ "${BLOCK_DONE:-0}" -eq 0 ]; then BLOCK_DONE=1; write_run_block "$1"; fi
   if [ "$CLAIMED" -eq 1 ] && [ "$TRACKER" = github ]; then
@@ -147,9 +151,9 @@ SCRATCH=""; PLAIN_ROOT=""
 MCP_ROOT=""   # under jira, the private dir of the sessions' MCP config files, which can hold a token: given to no session, never archived
 blind_stop() { # each blind session's subshell stops its own session; above scratch_close, which terminal can call before the library is read
   local p
-  for p in "${PLAIN_PID:-}" "${PASS1_PID:-}"; do [ -z "$p" ] || kill -TERM "$p" 2>/dev/null; done
-  for p in "${PLAIN_PID:-}" "${PASS1_PID:-}"; do [ -z "$p" ] || wait "$p" 2>/dev/null; done
-  PLAIN_PID=""; PASS1_PID=""
+  for p in "${PLAIN_PID:-}" "${PASS1_PID:-}" "${OUTSIDER_PID:-}"; do [ -z "$p" ] || kill -TERM "$p" 2>/dev/null; done
+  for p in "${PLAIN_PID:-}" "${PASS1_PID:-}" "${OUTSIDER_PID:-}"; do [ -z "$p" ] || wait "$p" 2>/dev/null; done
+  PLAIN_PID=""; PASS1_PID=""; OUTSIDER_PID=""
 }
 scratch_close() {
   # the plain review's trees are exports of a pushed head, and its drafts are copied into $STATE as they are read
@@ -291,9 +295,9 @@ cap REVIEW_TO RUN_REVIEW_TIMEOUT 3600 int
 cap COST_CEIL RUN_COST_CEILING 100
 cap CHECKS_RED_MAX RUN_CHECKS_RED_MAX 3 int
 cap LANE_TO RUN_LANE_TIMEOUT 1800 int
-# The two blind sessions of a review round, pass 1 and the plain review; under jira each fetches its own ticket
-# (plain_ticket, plain_args)
-PLAIN_PROMPT_FILE="$SKILL_DIR/plain-review.md"; PASS1_PROMPT_FILE="$SKILL_DIR/pass-1-review.md"
+# The blind sessions of a review round: pass 1, the plain review and, on a flagged PR, the outsider session; under jira
+# each fetches its own ticket (plain_ticket, plain_args)
+PLAIN_PROMPT_FILE="$SKILL_DIR/plain-review.md"; PASS1_PROMPT_FILE="$SKILL_DIR/pass-1-review.md"; OUTSIDER_PROMPT_FILE="$SKILL_DIR/outsider-review.md"
 # a session's own waits end 5 minutes inside its bound, never below the harness's own 120 s / 600 s, so a hung
 # command or dispatch fails inside the session while it can still commit and report; capped at the JS timer maximum
 inner_ms() { local s=$(($1-300)); [ "$s" -ge "$2" ] || s="$2"; s=$((s*1000)); [ "$s" -le 2147483647 ] || s=2147483647; printf '%s' "$s"; }
@@ -327,6 +331,9 @@ command -v perl >/dev/null 2>&1 || terminal env-perl "the lanes need perl for se
 # ============================ library ============================
 # -- processes --
 PLAIN_PID=""; PASS1_PID=""   # each blind session's background subshell while it runs; only that subshell knows its session's pid
+# OUTSIDER_DRAFT is the outsider session's draft for the head OUTSIDER_HEAD, and empty on a PR that is not flagged. The
+# replay kit takes this line as it stands, with no comment on it, because its reviews read these names
+OUTSIDER_PID=""; OUTSIDER_DRAFT=""; OUTSIDER_HEAD=""; OUTSIDER_WHY=""
 # shellcheck disable=SC2329  # invoked from the traps
 reap() {
   blind_stop
@@ -860,7 +867,7 @@ shared_text() { # shared_text <skill file> <name>: the text between the skill's 
 }
 shared_texts_readable() { # every block the two prompts take from a skill; 1 with SHARED_MISS
   local n
-  for n in review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach review-person-edit review-criterion-tests \
+  for n in review-claim-expiry review-record-grounds review-dependency-read review-pause-and-ask review-row-reach review-outsider review-person-edit review-criterion-tests \
            proof-without-change frame-scope review-later-round verdict-grammar review-risk kb-contributions verdict-style; do
     shared_text "$SKILL_DIR/../review/SKILL.md" "$n" >/dev/null || return 1
   done
@@ -914,7 +921,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
   else
     local person=""   # a hand-off's operator can allow the edit
     [ "$HANDOFF" -eq 1 ] || person=" A finding whose file is in a subfolder of .claude/ at the root of the repo, or is .claude/settings.json or .claude/settings.local.json, is an edit for a person: this session may not write there. The record $RECORD_REL and the plan $PLAN_REL are never such files. Do not try the edit, do not rebut the finding, and change no record row for it. Name the file and its edit in the PR body's '## Before you merge' section. When only such findings are open, and this prompt names no red check and no failing CI check, push nothing."
-    echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A finding that offers 'accept the gap, or add <unit>', in its Fix line or in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the line 'Accept the gap, or add <unit>: <the finding>' to the PR body's '## Before you merge' section. The next review accepts that reply as a rebuttal. When such a gap is the only open finding, push nothing: $([ -n "$BOUND_SHA" ] && echo "the run then stops no-progress, and the requester chooses" || echo "the next review reads this head again, with your reply"). A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. Then commit and push $BRANCH. When you edit the PR body, keep every other line of it, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'.$person"
+    echo "Address the review below: fix each finding, [blocker] or [note], or rebut it in a PR comment. A finding that offers 'accept the gap, or add <unit>', in its Fix line or in its text, can be answered without the unit: post a reply that leaves the choice to the requester, and add the line 'Accept the gap, or add <unit>: <the finding>' to the PR body's '## Before you merge' section. The next review accepts that reply as a rebuttal. When such a gap is the only open finding, push nothing: $([ -n "$BOUND_SHA" ] && echo "the run then stops no-progress, and the requester chooses" || echo "the next review reads this head again, with your reply"). A '- later-round note:' line in the review's '## Notes' is not a finding: it is for the human who merges, and fixing it is optional. An '- old leak:' line there is no finding either: do not fix it. Then commit and push $BRANCH. When you edit the PR body, keep every other line of it, the marker lines and the scheduler's lines between them included. Edit the body with 'gh pr edit <pr> --body-file <a file you wrote with Write>'.$person"
     shared_text "$SKILL_DIR/../build/SKILL.md" build-reply
   fi
   echo; echo "The following decisions were settled with the requester before implementation started. They are binding, with one exception. The ticket's text wins over a user-delegated row that differs from it and does not state its departure. The ticket's body wins over a comment. A row that only picks one reading of an unclear ticket text does not differ from it. When the ticket wins, build what it asks and edit the row in the 'Changed in build:' form given below, so that the record stays true. This does not stop the run. Every other row stays binding, such as a user-answered row and a row that states its departure. The record's '## Knowledge source' and '## Fan-out' sections are context, not binding. They hold evidence that intake read, not decisions. Only the D-n rows bind. Where a row cites a finding with 'From: F-n', read that finding in the record's '## Fan-out' section, because it is the evidence the row rests on. The record is committed at $RECORD_REL; edit rows there. If you must change the decision of a row, edit that row in place. Write the new resolution, set the provenance to user-delegated and set the Kind cell to intent. End the cell with one sentence that starts 'Changed in build:' and gives the reason. A material decision that no row covers gets a new row with provenance user-delegated and Kind intent, five cells like the other rows. End its cell with one sentence that starts 'Added in build:' and gives the reason. When such a row departs from the ticket text, put the sentence 'Departs from AC-n: <original text>.' or 'Departs from the ticket's <part>: <original text>.' before that closing sentence. For each row you add, write a '- D-n:' bullet in the ledger's 'Options weighed:' list that names the options you weighed as '(a) …; (b) …'. For each row you change, write or replace its bullet. A delegated or build-time choice takes the smallest mechanism that delivers the outcome for the callers that exist. A unit of mechanism is one from this closed list: a refactor, new abstraction, layer, generalization or extension point, or a cache, timeout, lock, retry, flag or option, config key, stored or request field, renderer, a second writer of an existing artifact, or a user-facing control. A row you add or edit, in any round, whose resolution adds such a unit gives each option its consequence in its bullet. One option is \"No new mechanism\", and it names the existing thing at path:line. The bullet ends with 'the build chose (x) because <reason>' on a user-delegated row, and with 'the operator chose (x) because <reason>' on a row whose steer picked an option. The row's own 'Added in build:' or 'Changed in build:' sentence names the unit. Such a row does not stop the run. Commit each edit with the code. Commit $FIRST is the record baseline the review reads: never amend, rebase or force-push over it. Never post a comment starting with 'verdict:'."
@@ -1039,6 +1046,11 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   else
     echo "The blind review returned no findings: ${PLAIN_WHY:-it did not return}. Review on pass 1 alone. The scheduler adds a '## Notes' line that says why."
   fi
+  if [ -n "$OUTSIDER_DRAFT" ]; then
+    echo; echo "## The outsider session's findings"
+    echo "The diff shows a sign that this PR can change what an outsider can do. So one more blind session ran beside pass 1, in the same kind of copy, and answered that question alone. Its findings are starting findings of pass 2 like those of pass 1, and the rules on outsiders below decide what ends one. Its answers for each entry point are under '## Answers', and the old leaks that it saw are under '## Old leaks'. Its output, as it returned it:"
+    echo "<outsider>"; cat "$OUTSIDER_DRAFT"; echo "</outsider>"
+  fi
   echo; echo "## Pass 2: judge the findings, then read the decision record"
   echo "The PR's base branch is $BASE_NAME. The diff is origin/$BASE_NAME...HEAD, not the remote default branch. Read it with git -C $WT diff origin/$BASE_NAME...HEAD."
   shared_text "$rules" review-record-grounds
@@ -1046,7 +1058,8 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   echo "Read the decision record at $RECORD_REL twice, after you judge the findings. First read it as it stood at commit $FIRST (git show $FIRST:$RECORD_REL). Then read it as it stands at the head."
   shared_text "$rules" review-pause-and-ask
   shared_text "$rules" review-row-reach
-  echo "A row can name a deferred, unmeasured or inherited cost, load or performance risk. The row is the operator's decision. Its risk is also required performance work: the review states the worst-case bound. A bound that breaks an existing caller or existing data is a [blocker] under the severity rule of pass 1. A bound within the risk that a user-answered or ticket-sourced row accepts is one '- decided:' line in '## Notes' that quotes the row. Otherwise it is a [note] when it is relevant, and one line in '## Notes' when it is not. The row permits the out-of-diff reads that check the bound. The row can name a file that the diff does not touch. That fact does not bound the risk."
+  echo "A row can name a deferred, unmeasured or inherited cost, load or performance risk. The row is the operator's decision. Its risk is also required performance work: the review states the worst-case bound. A bound that breaks an existing caller or existing data is a [blocker] under the severity rule of pass 1. A bound within the risk that a user-answered or ticket-sourced row accepts is one '- decided:' line in '## Notes' that quotes the row. Otherwise it is a [note] when it is relevant, and one line in '## Notes' when it is not. The row permits the out-of-diff reads that check the bound. The row can name a file that the diff does not touch. That fact does not bound the risk. When an outsider controls the cost, only a recorded exposure of the rules below ends the finding."
+  shared_text "$rules" review-outsider
   if [ -n "$(frames_rows)" ]; then
     echo "The record has RS-n rows, so dispatch one design-fidelity reviewer with the Agent tool: design-toolkit:$(design_reviewer). The config's design.provider picks it, by the rule that picked the build's design sequence: claude-design picks design-faithful-reviewer, and figma or no provider picks figma-faithful-reviewer. It is '${DESIGN_PROVIDER:-not set}' here. A handoff URL in the record does not change the pick. Give it the diff and the record. If you cannot dispatch it, or it returns no report, you cannot approve: post 'verdict: needs-work' with line 3 'reason: seat-unavailable'."
   fi
@@ -1068,7 +1081,7 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
       echo "This is round $ROUND of this launch. From round 3, a new judgment finding, tagged [blocker] or [note], from pass 1, the blind review or you, does not gate when both hold: its cited file is a .md file, and its cited line, or a file:line written in its text, is in $FIX_SEEN. That file has the form of the changed-line list above. It lists each line that changed since the PR's first lane verdict or since its last one. The finding is not in '## Findings'. Write it in '## Notes' as '- later-round note: <file:line> pass-1 <id> — <defect> (a [blocker] on fix line <path:line>, demoted in round $ROUND)', or with '(a [note] on fix line <path:line>, demoted in round $ROUND)', without 'pass-1 <id>' when pass 1 did not raise it. The tag is the one that the finding had. A note for several findings shows the most severe tag that any of them had. <path:line> is the line of $FIX_SEEN that the finding cites or names."
       echo "When the blind review raised the finding, alone or beside pass 1 or you, name its id before the note's first ' — ', after any 'pass-1 <id>': '- later-round note: <file:line> blind <id> — <defect> (…)', or '<file:line> pass-1 <id>, blind <id>' when pass 1 raised it too. A note for two blind findings names both ids in full: 'blind B1, blind N2'. The scheduler leaves each named finding out of the join, and removes each 'blind <id>' from the note it posts. It leaves out only a finding whose first path:line is in a .md file. A blind finding that you demote without its id is added again and gates. Name an id only in the note for that same defect."
       echo "A demoted note of an earlier lane verdict is carried forward under the later-round note rule above. A finding, from pass 1, the blind review or you, that names the same defect as a demoted note of the latest lane verdict is that note raised again, not new: when it is neither fixed nor validly rebutted, write it again as that later-round note, and keep the text in its parentheses, its round number included. When this round's pass 1 raised it again, name that finding's 'pass-1 <id>', and when the blind review did, its 'blind <id>', as above. It does not gate, on a changed or an unchanged line."
-      echo "This rule covers new findings only. A finding that names the same defect as a finding of the latest lane verdict is raised again, not new: when it is neither fixed nor validly rebutted, it gates, in any file. A finding that names the same defect as a resolved line of the latest lane verdict that ends in 'fixed' is raised again too, because the defect came back. It gates, in any file and on any line: write it in '## Findings' and leave out its resolved line. A defect whose resolved line ends in 'rebuttal accepted: <why>' or 'ticket edited' keeps the rule above: do not raise it again unless its code changed since that verdict. A different defect on the same lines is new. The rule never covers a rule-raised [blocker]: row-reach at an untouched caller, a pause-and-ask region the build decided, an untraced test-expectation change, design fidelity, an untraced review-policy edit, or a missing edit of a person's file. A new [blocker] of pass 1 or of yours in a file that is not a .md file gates. One in a .md file that neither cites nor names a line of $FIX_SEEN gates. A new [note] that this rule does not cover follows the later-round note rule above. A blind finding that this rule does not cover joins by the rules above."
+      echo "This rule covers new findings only. A finding that names the same defect as a finding of the latest lane verdict is raised again, not new: when it is neither fixed nor validly rebutted, it gates, in any file. A finding that names the same defect as a resolved line of the latest lane verdict that ends in 'fixed' is raised again too, because the defect came back. It gates, in any file and on any line: write it in '## Findings' and leave out its resolved line. A defect whose resolved line ends in 'rebuttal accepted: <why>' or 'ticket edited' keeps the rule above: do not raise it again unless its code changed since that verdict. A different defect on the same lines is new. The rule never covers a rule-raised [blocker]: row-reach at an untouched caller, a pause-and-ask region the build decided, an untraced test-expectation change, design fidelity, an untraced review-policy edit, or a missing edit of a person's file. It never covers an outsider blocker. A new [blocker] of pass 1 or of yours in a file that is not a .md file gates. One in a .md file that neither cites nor names a line of $FIX_SEEN gates. A new [note] that this rule does not cover follows the later-round note rule above. A blind finding that this rule does not cover joins by the rules above."
       echo "At this round, for the findings this rule covers and the demoted notes it carries forward, it overrides every sentence of this prompt that says otherwise: 'A new [blocker] gates on any line' and the rule that limits later-round notes to new [note]s on unchanged lines, above; the three sentences that say only a dropped or decided line takes a blind finding out: 'all but those your dropped and decided lines name by their marked id', 'The scheduler leaves out only the blind finding that a dropped or decided line names by its marked id' and 'The join adds a blind finding that no dropped or decided line names'; the list of record grounds in pass 2, the two later-review grounds included; the verdict grammar's '## Notes' definition of a later-round note, its form '- later-round note: <file:line> pass-1 <id> — <defect>' included, and 'A [blocker] and a [note] both make the verdict needs-work'; and pass 1's 'A note gates like a blocker'."
     fi
   fi
@@ -1150,7 +1163,8 @@ review_allowlist() { # Agent is for the design-fidelity reviewer alone
 }
 # -- the blind sessions of a review round: pass 1 (pass-1-review.md beside this file), whose findings the review session
 # is given, and the plain review (plain-review.md), whose draft the review session judges and the scheduler joins with its own into one
-# verdict and posts. Their parts are tools/plain-review.sh's alone; the review skills compose the same ones --
+# verdict and posts. On a PR that tools/outsider-signals.sh flags, the outsider session (outsider-review.md) runs beside
+# them. Their parts are tools/plain-review.sh's alone; the review skills compose the same ones --
 plain_disallowed() { # plain_disallowed <lane scratch>
   local wt; wt="$(cd "$WT" 2>/dev/null && pwd -P)" || wt="$WT"
   bash "$TOOLS/plain-review.sh" deny "$DISALLOWED" "$MAIN_ROOT" "$wt" "$1"
@@ -1177,20 +1191,20 @@ plain_args() {
   bash "$TOOLS/plain-review.sh" args "$1" "$2" "$(plain_disallowed "$SCRATCH")" "$REVIEW_BASH_MS" "$TRACKER" ${jira[@]+"${jira[@]}"}
 }
 plain_draft() { bash "$TOOLS/plain-review.sh" draft "$1" "$2"; }
-blind_name() { [ "$1" = pass1 ] && printf 'pass 1' || printf 'the blind review'; }
-blind_inputs() { # blind_inputs <attempt>: the ticket and the diff both blind sessions read; 1 with BLIND_WHY
+blind_name() { case "$1" in pass1) printf 'pass 1' ;; outsider) printf 'the outsider session' ;; *) printf 'the blind review' ;; esac; }
+blind_inputs() { # blind_inputs <attempt>: the ticket and the diff the blind sessions read; 1 with BLIND_WHY
   BLIND_WHY=""; PLAIN_TICKET=false
   if plain_ticket "$STATE/plain-ticket-$1.md"; then PLAIN_TICKET=true; else say "blind sessions: no ticket body to hand them — they review the diff alone"; fi
   bash "$TOOLS/plain-review.sh" diff "$WT" "origin/$BASE_NAME" "$HEAD_SHA" "$PLANS_DIR" > "$STATE/plain-diff-$1.diff" 2>/dev/null || { BLIND_WHY="the diff could not be read for the blind sessions"; return 1; }
 }
-blind_status() { # blind_status <plain|pass1> <attempt> <token>: the token set plain-review.sh run writes to <out>/status
+blind_status() { # blind_status <plain|pass1|outsider> <attempt> <token>: the token set plain-review.sh run writes to <out>/status
   printf '%s\n' "$3" > "$STATE/$1-$2.status"
 }
-blind_start() { # blind_start <plain|pass1> <attempt> <prompt file>: the session in the background, its subshell in BLIND_PID; 1 with BLIND_WHY
-  local k="$1" n r="$PLAIN_ROOT/$1-$2" sid a args=()
+blind_start() { # blind_start <plain|pass1|outsider> <attempt> <prompt file> [<the attempt whose inputs it reads, when that is another one>]: the session in the background, its subshell in BLIND_PID; 1 with BLIND_WHY
+  local k="$1" n r="$PLAIN_ROOT/$1-$2" from="${4:-$2}" sid a args=()
   n="$(blind_name "$k")"; BLIND_PID=""
   plain_tree "$r/tree" && mkdir -p "$r/scratch" || { BLIND_WHY="$n's tree could not be written"; blind_status "$k" "$2" tree; return 1; }
-  bash "$TOOLS/plain-review.sh" prompt "$r/scratch/verdict.md" "$STATE/plain-ticket-$2.md" "$STATE/plain-diff-$2.diff" "$PLAIN_TICKET" "$3" > "$STATE/$k-$2.prompt" \
+  bash "$TOOLS/plain-review.sh" prompt "$r/scratch/verdict.md" "$STATE/plain-ticket-$from.md" "$STATE/plain-diff-$from.diff" "$PLAIN_TICKET" "$3" > "$STATE/$k-$2.prompt" \
     || { BLIND_WHY="$n's prompt could not be written"; blind_status "$k" "$2" prompt; return 1; }
   sid="$(new_uuid)" || { BLIND_WHY="no session id for $n"; blind_status "$k" "$2" setup; return 1; }
   plain_args "$r/tree" "$r/scratch" > "$STATE/$k-$2.args" || { BLIND_WHY="$n's flags could not be written"; blind_status "$k" "$2" setup; return 1; }
@@ -1199,7 +1213,7 @@ blind_start() { # blind_start <plain|pass1> <attempt> <prompt file>: the session
   date +%s > "$STATE/$k-$2.start"
   # the subshell stops its own session, never its sibling's, at its bound and on a signal. HUP too: a closed terminal, or a
   # HUP to a detached run's group, reaches the subshell directly
-  ( PLAIN_PID=""; PASS1_PID=""; trap 'trap "" HUP INT TERM; reap; exit 143' TERM INT HUP; BOUNDED_CWD="$r/tree"; BOUNDED_STDIN="$STATE/$k-$2.prompt"
+  ( PLAIN_PID=""; PASS1_PID=""; OUTSIDER_PID=""; trap 'trap "" HUP INT TERM; reap; exit 143' TERM INT HUP; BOUNDED_CWD="$r/tree"; BOUNDED_STDIN="$STATE/$k-$2.prompt"
     bounded "$REVIEW_TO" "$STATE/$k-$2.json" env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"} -u SECOND_SHIFT_CONFIG "$CLAUDE" -p --session-id "$sid" \
       -n "$ISSUE-$k-$(printf '%s' "$2" | tr -c 'A-Za-z0-9-' '-')" --model "$REVIEW_MODEL" "${args[@]}"; rc=$?
     date +%s > "$STATE/$k-$2.end"; exit "$rc" ) & BLIND_PID=$!
@@ -1207,15 +1221,46 @@ blind_start() { # blind_start <plain|pass1> <attempt> <prompt file>: the session
 session_wall() { # session_wall <start file> <end file>: whole seconds between the two epochs, or nothing
   local a b; a="$(cat "$1" 2>/dev/null)" && b="$(cat "$2" 2>/dev/null)" && [ -n "$a" ] && [ -n "$b" ] && echo $((b - a))
 }
-blind_collect() { # blind_collect <plain|pass1> <attempt> <pid>: waits for the session and counts its cost; 0 with its draft at $STATE/<kind>-verdict-<attempt>.md, 1 with BLIND_WHY
+blind_collect() { # blind_collect <plain|pass1|outsider> <attempt> <pid>: waits for the session and counts its cost; 0 with its draft at $STATE/<kind>-verdict-<attempt>.md, 1 with BLIND_WHY
   local rc n d="$STATE/$1-verdict-$2.md"; n="$(blind_name "$1")"; BLIND_WHY=""
   wait "$3"; rc=$?
   add_cost "$STATE/$1-$2.json"
   [ "$rc" -ne 124 ] || { BLIND_WHY="$n ran past ${REVIEW_TO}s"; blind_status "$1" "$2" timeout; return 1; }
   plain_draft "$STATE/$1-$2.json" "$d" || { BLIND_WHY="$n returned no verdict"; blind_status "$1" "$2" no-verdict; return 1; }
-  # pass 1's findings are what the review session is given: a draft without the section hands it nothing to read
-  [ "$1" != pass1 ] || grep -qE '^## Findings[[:space:]]*$' "$d" || { BLIND_WHY="pass 1 returned no findings block"; return 1; }
+  # the findings of pass 1 and of the outsider session are what the review session is given: a draft without the section hands it nothing to read
+  [ "$1" = plain ] || grep -qE '^## Findings[[:space:]]*$' "$d" || { BLIND_WHY="$n returned no findings block"; return 1; }
   blind_status "$1" "$2" ok
+}
+outsider_due() { # outsider_due <attempt>: 0 when this head needs the outsider session: its diff has a sign and no draft of this head is there yet
+  local out rc
+  [ -z "$OUTSIDER_DRAFT" ] || [ "$OUTSIDER_HEAD" != "$HEAD_SHA" ] || { say "outsider session: its draft for $HEAD_SHA is used again"; return 1; }
+  OUTSIDER_DRAFT=""; OUTSIDER_HEAD="$HEAD_SHA"
+  out="$(bash "$TOOLS/outsider-signals.sh" "$WT" "origin/$BASE_NAME" "$HEAD_SHA" 2>&1)"; rc=$?
+  printf '%s\n' "$out" > "$STATE/outsider-signals-$1.txt"
+  case "$rc" in
+    0) say "outsider session: due — $(grep -c . <<<"$out") sign(s) in the diff, listed in $STATE/outsider-signals-$1.txt" ;;
+    1) return 1 ;;
+    *) say "outsider session: due — the diff could not be read for its signs ($(first_err_line "$out"))" ;;
+  esac
+}
+outsider_draft() { # outsider_draft <attempt> <pid, empty when it did not start>: waits for the session, and runs it once more when it failed; 0 with OUTSIDER_DRAFT, 1 with OUTSIDER_WHY
+  local a="$1"
+  if [ -n "$2" ]; then
+    if blind_collect outsider "$a" "$2"; then OUTSIDER_PID=""; OUTSIDER_DRAFT="$STATE/outsider-verdict-$a.md"; return 0; fi
+    OUTSIDER_PID=""; OUTSIDER_WHY="$BLIND_WHY"
+  fi
+  over_ceiling && terminal cost-spent "\$$(usd_up "$COST") exceeds the \$$COST_CEIL ceiling"
+  say "$OUTSIDER_WHY — running the outsider session once more"; a="$1-try2"
+  if blind_start outsider "$a" "$OUTSIDER_PROMPT_FILE" "$1"; then
+    OUTSIDER_PID="$BLIND_PID"
+    if blind_collect outsider "$a" "$OUTSIDER_PID"; then OUTSIDER_PID=""; OUTSIDER_DRAFT="$STATE/outsider-verdict-$a.md"; return 0; fi
+    OUTSIDER_PID=""
+  fi
+  OUTSIDER_WHY="$BLIND_WHY"; return 1
+}
+repo_private() { # 0 only when the code host says that the PR's repo is private
+  local repo; repo="$(repo_slug)" || return 1
+  [ "$("$GH" repo view "$repo" --json visibility --jq .visibility 2>/dev/null)" = PRIVATE ]
 }
 earlier_verdict() { # earlier_verdict: 0 with EARLIER_SHA, the head the verdict the newest earlier launch read on this PR reviewed,
   # EARLIER_RUN, that launch's run id, and EARLIER_BODY; 1 with EARLIER_WHY, and EARLIER_SEEN 0 when no launch stored one. The body is read as that launch stored it, never fetched again:
@@ -1636,21 +1681,33 @@ verdict_check() { # verdict_check <attempt> -> verdict-check.sh's exit: 0 backed
   bash "$TOOLS/verdict-check.sh" "$STATE/verdict-body-$1.md" > "$STATE/verdict-check-$1.txt" 2>&1
 }
 joined_post() { # joined_post <attempt> <round start, ISO>: joins the lane draft with the pass-1 and plain ones, checks the result and posts it once; 1 a miss, in JOINED_MISS
-  local j="$STATE/joined-verdict-$1.md" t="$STATE/telemetry-$1.json" p="" err chg=()
+  local j="$STATE/joined-verdict-$1.md" t="$STATE/telemetry-$1.json" p="" p5="" w="" err chg=() out=()
   [ -s "$LANE_DRAFT" ] || { JOINED_MISS="the review session wrote no verdict draft to $LANE_DRAFT"; return 1; }
   [ "$PLAIN_OK" -eq 1 ] && p="$STATE/plain-verdict-$1.md"
   [ -z "$CHANGED_SET" ] || chg=(--changed "$CHANGED_SET")
   [ -z "$FIX_SEEN" ] || chg+=(--demoted)
   cp "$LANE_DRAFT" "$STATE/lane-verdict-$1.md" 2>/dev/null
+  if [ -n "$OUTSIDER_DRAFT" ]; then
+    p5="$OUTSIDER_PROMPT_FILE"; out=(--outsider "$OUTSIDER_DRAFT")
+    # a head that deleted its record gets no row that ends a finding, and verdict_check then stops the run
+    if record_at_first > "$STATE/record-first-$1.md" && git -C "$WT" show "$HEAD_SHA:$RECORD_REL" > "$STATE/record-head-$1.md" 2>/dev/null; then
+      out+=(--record "$STATE/record-head-$1.md" --record-first "$STATE/record-first-$1.md")
+    fi
+  fi
+  if grep -q 'old leak:' "$LANE_DRAFT" && ! repo_private; then w="$STATE/withheld-$1.txt"; out+=(--withhold "$w"); fi
   jq -n --arg head "$HEAD_SHA" --arg base "$(git -C "$WT" rev-parse "origin/$BASE_NAME" 2>/dev/null)" --arg wt "$WT" --arg t0 "$2" \
     --arg ts "$TRACKER" --arg be "$STATE/plain-$1.json" --arg le "$STATE/review-$1.json" --arg bs "$(cat "$STATE/plain-$1.status" 2>/dev/null)" \
-    --arg p1 "$SKILL_DIR/run.sh" --arg p2 "$PLAIN_PROMPT_FILE" --arg p3 "$PASS1_PROMPT_FILE" --arg p4 "$SKILL_DIR/../review/SKILL.md" \
+    --arg p1 "$SKILL_DIR/run.sh" --arg p2 "$PLAIN_PROMPT_FILE" --arg p3 "$PASS1_PROMPT_FILE" --arg p4 "$SKILL_DIR/../review/SKILL.md" --arg p5 "$p5" \
     '{head: $head, base: $base, worktree: $wt, t0: (($t0 | fromdateiso8601?) // null), tr: null, mode: "headless", ticket_source: $ts, record: true,
-      blind_envelope: $be, lead_envelope: $le, rel_review_toolkit: null, prompts: [$p1, $p2, $p3, $p4], blind_status: $bs, self: []}' > "$t" \
+      blind_envelope: $be, lead_envelope: $le, rel_review_toolkit: null, prompts: ([$p1, $p2, $p3, $p4, $p5] | map(select(. != ""))), blind_status: $bs, self: []}' > "$t" \
     || { JOINED_MISS="the join's telemetry file could not be written"; return 1; }
-  join_verdicts "$LANE_DRAFT" "$p" "${PLAIN_WHY:-the blind review did not return}" --pass1 "$STATE/pass1-verdict-$1.md" --telemetry "$t" ${chg[@]+"${chg[@]}"} \
+  join_verdicts "$LANE_DRAFT" "$p" "${PLAIN_WHY:-the blind review did not return}" --pass1 "$STATE/pass1-verdict-$1.md" --telemetry "$t" ${chg[@]+"${chg[@]}"} ${out[@]+"${out[@]}"} \
     --lane-wall "$(session_wall "$STATE/review-$1.start" "$STATE/review-$1.end")" --plain-wall "$(session_wall "$STATE/plain-$1.start" "$STATE/plain-$1.end")" \
     > "$j" || { JOINED_MISS="the lane, pass-1 and plain drafts could not be joined"; return 1; }
+  if [ -n "$w" ] && [ -s "$w" ]; then # terminal prints them: each line of all rounds, once
+    cat "$w" >> "$STATE/withheld.txt" && awk '!seen[$0]++' "$STATE/withheld.txt" > "$STATE/withheld.tmp" && mv "$STATE/withheld.tmp" "$STATE/withheld.txt"
+    say "verdict: the repo is not private, so $(grep -c . "$w") line(s) about an old leak stay out of the verdict; they stand at the end of this log"
+  fi
   cp "$j" "$STATE/verdict-body.md" || { JOINED_MISS="the joined verdict could not be staged for its check"; return 1; }
   verdict_check "$1"; case $? in
     0) : ;;
@@ -1681,12 +1738,12 @@ review_status() {
   fi
   STATUS_NOTES="${STATUS_NOTES}status: NOT posted ($STATUS_CONTEXT=$state on $HEAD_SHA) — $why"$'\n'; say "status: NOT posted on $HEAD_SHA — $why"
 }
-# -- the risk level: the one '- risk:' line of the review session's draft, as a commit status on the reviewed sha and a
+# -- the risk level: the one '- risk:' line of the bound verdict, where the join can have raised it, as a commit status on the reviewed sha and a
 # label on the PR. It only informs: a level that is not written is one run-block line, never fatal --
 risk_level() {
-  local line out repo why re='^- risk: (high|normal|low) — (.*[^[:space:]])[[:space:]]*$'
-  line="$(awk '{ sub(/\r$/, "") } /^## / { notes = /^## Notes[ \t]*$/ } notes && /^- risk:/ { n++; l = $0 } END { if (n == 1) print l }' "$LANE_DRAFT" 2>/dev/null)"
-  if ! [[ "$line" =~ $re ]]; then why="the review's draft has no single '- risk: <high|normal|low> — <reason>' line"
+  local line out repo why re='^- risk: (critical|high|normal|low) — (.*[^[:space:]])[[:space:]]*$'
+  line="$(awk '{ sub(/\r$/, "") } /^## / { notes = /^## Notes[ \t]*$/ } notes && /^- risk:/ { n++; l = $0 } END { if (n == 1) print l }' "$STATE/verdict-body.md" 2>/dev/null)"
+  if ! [[ "$line" =~ $re ]]; then why="the review's draft has no single '- risk: <critical|high|normal|low> — <reason>' line"
   elif ! repo="$(repo_slug)"; then why="the repo slug could not be read"
   elif out="$(GH="$GH" bash "$TOOLS/post-risk-level.sh" --repo "$repo" "$PR" "$HEAD_SHA" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" 2>&1)"; then
     say "risk: ${BASH_REMATCH[1]} on $HEAD_SHA; $out"; return 0
@@ -2367,7 +2424,7 @@ while :; do
     [ "$after" = "$HEAD_SHA" ] || { miss="the head moved during the checks ($HEAD_SHA -> $after). The checks run again on the new head before a review"; NEED_CHECKS=1; }
     if [ -z "$miss" ]; then
       LANE_DRAFT="$SCRATCH/verdict-draft-$RA.md"
-      PLAIN_OK=0; PLAIN_WHY=""; blind=""
+      PLAIN_OK=0; PLAIN_WHY=""; blind=""; outsider=0
       start="$(now)"; later_review "$RA"; blind_status plain "$RA" not-started
       # pass 1 and the plain session run side by side; the review session starts on both drafts, and on pass 1's alone when
       # the plain one is missing. A pass 1 that leaves none is a review miss: the plain session is still collected and priced
@@ -2376,11 +2433,18 @@ while :; do
       else
         PASS1_PID="$BLIND_PID"
         blind_start plain "$RA" "$PLAIN_PROMPT_FILE" && PLAIN_PID="$BLIND_PID" || { PLAIN_WHY="$BLIND_WHY"; say "plain review: not started — $PLAIN_WHY"; }
+        if outsider_due "$RA"; then
+          outsider=1; blind_start outsider "$RA" "$OUTSIDER_PROMPT_FILE" && OUTSIDER_PID="$BLIND_PID" || OUTSIDER_WHY="$BLIND_WHY"
+        fi
         blind_collect pass1 "$RA" "$PASS1_PID" || miss="$BLIND_WHY"; PASS1_PID=""
       fi
       if [ -n "$PLAIN_PID" ]; then
         if blind_collect plain "$RA" "$PLAIN_PID"; then PLAIN_OK=1; blind="$STATE/plain-verdict-$RA.md"; else PLAIN_WHY="$BLIND_WHY"; say "plain review: $PLAIN_WHY"; fi
         PLAIN_PID=""
+      fi
+      # a flagged PR is never reviewed without its answers: a second failure ends the run, whatever the other sessions returned
+      if [ "$outsider" -eq 1 ] && ! outsider_draft "$RA" "$OUTSIDER_PID"; then
+        terminal outsider-unbound "$OUTSIDER_WHY. This happened twice, and the diff of PR #$PR shows that it can change what an outsider can do. No verdict was posted for $HEAD_SHA, no round was spent and no build was spawned. The operator launches 'run.sh --review-only $PR' to review this head again without a build, or runs /dev-pipeline:review $PR in a fresh session"
       fi
       if [ -z "$miss" ]; then
         ci_read "$PR"
