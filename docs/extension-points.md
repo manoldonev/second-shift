@@ -368,4 +368,4 @@ defaults and a config that sets none dispatches exactly as before. This is the s
 consumer whose subscription lacks a model class uses instead of forking the plugin.
 
 Neither key reaches an agent that a session starts with `Task`. At intake these are `spec-reviewer`,
-`codebase-explorer` and `implementability-probe`: they run on the model in their agent file.
+`codebase-explorer`, `plan-questioner` and `implementability-probe`: they run on the model in their agent file.

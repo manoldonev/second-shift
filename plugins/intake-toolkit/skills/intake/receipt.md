@@ -18,8 +18,8 @@ in this same plugin.
 ## The exit gates, in order
 
 Run these before writing, in this order. Each runs once per ticket or slice, except that gate 3
-runs again for a row a later step adds or changes. The probe and the check of the retry answers run
-after the write ("Probe the record", "Check the retry answers").
+runs again for a row a later step adds or changes. The plan questions, the probe and the check of the
+retry answers run after the write ("Question the plan", "Probe the record", "Check the retry answers").
 
 ### 1. Post-merge scan
 
@@ -99,8 +99,8 @@ write, as in the post-merge scan. On github: `gh issue view <issue> --json body,
 `gh issue edit <issue> --body-file <file>`. Under jira, edit the description. No departure, no such limit
 and no such refusal → no edit.
 
-A later step that adds or changes an operator-chosen row ("Act on the report", "Check the retry
-answers", "Lint it") runs this gate again over that row, and then lints again.
+A later step that adds or changes an operator-chosen row ("Question the plan", "Act on the report",
+"Check the retry answers", "Lint it") runs this gate again over that row, and then lints again.
 
 ## Write the receipt
 
@@ -131,7 +131,7 @@ Open region legend: `pause-and-ask` = the build stops and asks. `reversible-defa
 ## Design frames        (on a repo whose config sets design.provider)
 ## Intake steps
 
-Requirements: <the route and what it did — requirements.md, "Outcome for the receipt">
+Requirements: <the route and what it did — requirements.md, "Outcome for the receipt"; then the plan questions — "Question the plan">
 
 Split: <not split and why, not triggered and why, or the slices — split.md>
 
@@ -203,6 +203,88 @@ Write the whole record in plain technical English:
   operator's**: put it to them as a question, record the answer as its own `intent` row, and only
   then write the line, citing that row. Never write one silently. **An unattended intake** follows
   `interviewing-baseline`, "Test intent".
+
+## Question the plan
+
+The probe asks where a builder would have to guess. This step asks what is most likely wrong. It runs
+once per ticket or slice, after the write and before the probe, so the probe reads each changed row. It
+runs also when the ticket has no AC block and when the intake is unattended. It does not run when the
+record has no `D-n` row.
+
+Only the operator skips it. The brief of another session does not count as the operator's word.
+
+Write two files to your scratch folder:
+
+- the ticket body, as the tracker holds it now;
+- a copy of the record that ends before the `<details>` fold:
+  `sed '/^<details>$/,$d' .claude/pipeline-state/<issue>-ledger.md > <scratch folder>/<issue>-record.md`
+
+Dispatch `intake-toolkit:plan-questioner` via `Task`. The task message holds the two paths and nothing
+else: no interview, no fan-out, no report of another check. It answers with at most three numbered
+points, or with `NONE`. Never inline it, and never repeat a run that failed. An answer that was cut
+short counts with the points that it holds.
+
+### Settle each point
+
+Settle each point yourself, before the probe runs. Run the check that the point names, or a cheaper one
+that settles the same point, when that is cheap and changes nothing outside a scratch folder. Only the
+output of a command, an opened source line or the official documentation of the tool proves or refutes a
+point. An argument alone leaves a doubt.
+
+- **Refuted**: that evidence shows that the point is wrong.
+- **Too small**: the point is true, but it changes nothing in what gets built, or the plan already
+  covers or accepts it.
+- **Proven**: that evidence contradicts the plan, or shows the bad result that the point names.
+- **Doubt**: neither proven nor refuted, and not too small if it were true.
+
+An answer of the operator is a `user-answered` row, or a `ticket-sourced` row that cites the operator's
+comment.
+
+| Point | The operator is there | An unattended intake (`interviewing-baseline`, "Test intent") |
+| --- | --- | --- |
+| Refuted, or too small | Drop it and count it. Do not ask. | The same. |
+| Proven, on a fact or on a choice that was left to you | Correct the row in place, with the proof. | The same. |
+| Proven, on an answer of the operator or on the ticket's text | Ask the question once more, with the proof beside the earlier answer. The second answer stands. | The ticket waits ("A point that waits" below). |
+| Doubt | One question, also when the operator answered that row before. The first option keeps the plan as it is. | Write the doubt down and go on. |
+
+- **A correction that departs from the ticket, or that needs a decision of the operator**
+  (`interviewing-baseline`, rule 6), makes the point one on the ticket's text.
+- **The operator keeps the plan against the proof** → the row says so, with the proof, so that the
+  build and the review see it. **The operator keeps the plan on a doubt** → the row stays as it is.
+- **A proven point on a ticket sentence that no row holds** gets a row for the answer.
+- **A changed row** → correct everything that rests on it: its bullet, the other rows, the `AC-n` lines
+  of Test intent, the checks and the Summary. For a row that the operator changed, run "Amend the
+  ticket" again.
+- **A doubt in an unattended intake** → the row stays as it is and gets one sentence that names the
+  doubt and what would settle it. Put it before a departure sentence or the evidence that must end the
+  cell. When no row holds the point, the sentence stands on the `Requirements:` line.
+- **A point about something that would be open to everyone, or about an old leak near the change**,
+  follows `interview.md`, "What an outsider can do", also when it is a doubt in an unattended intake. An
+  old leak goes to the operator in the chat only. It counts as too small, and the record gives no place.
+
+### A point that waits
+
+In an unattended intake, a proven point on an answer of the operator or on the ticket's text makes that
+ticket wait. Other tickets and slices go on.
+
+- The row becomes `deferred` with Kind `open`, under a `pause-and-ask` region. A ticket sentence that no
+  row holds gets such a row. Its bullet keeps the operator's earlier words, the proof, the options and
+  the recommendation.
+- At least one Surface Inventory row cites that `D-n` as `decided` or `contract`. When none does, add
+  one that says what the answer decides. Without it the lint passes, and the run starts before the
+  answer.
+
+The lint then refuses the receipt, and "A receipt that waits for an answer" below says what follows.
+
+### Record it on the `Requirements:` line
+
+Say how many points came and what happened to them. Each point has exactly one of these: changed, with
+the row ids; kept by the operator, with the row ids; refuted; too small; doubt; waiting. Example:
+`Plan questions: 3 points. Changed: 1 (D-4). Refuted: 1. Doubt: 1.`
+
+Say it also when the answer was `NONE`, when it was cut short, when the operator skipped the step
+(`skipped by the operator`), and when the step did not run or gave no usable answer, with the reason.
+Then go on: none of these stops the intake. Never write that the plan was checked or is right.
 
 ## Probe the record
 
@@ -310,15 +392,18 @@ Fix and re-lint until it is clean. There is one exception, for a question that
 only the operator can settle.
 
 **A receipt that waits for an answer.** An unattended intake leaves a question that a delegation does
-not cover as a `deferred` row under a `pause-and-ask` region (`interviewing-baseline`, rule 6). An attended
-intake does so too, for example after a second "your call" on something that would be open to everyone. A
+not cover as a `deferred` row under a `pause-and-ask` region (`interviewing-baseline`, rule 6). It leaves
+a proven point of the plan questions on the operator's answer or the ticket's text in the same way
+("A point that waits"). An attended intake does so too, for example after a second "your call" on something that would be open to everyone. A
 surface that this question decides keeps `decided (D-n)` or `contract (D-n)`. The lint refuses the
 receipt until the answer is in, and that is right: the run must not launch before it. Never mark
 the surface `out-of-scope` to clear the lint. Such an intake may hand over a receipt whose only
 refusals are of that kind. It names each refusal in the report and sets no sizing label. The
 operator settles the question before the launch: the row becomes `user-answered` with Kind `intent`,
-its bullet gets the choice, and the region goes. The session that writes the answer lints again and
-sets the label.
+its bullet gets the choice, and the region goes. For a point of the plan questions, the `Requirements:`
+line changes from waiting to changed or to kept by the operator. When the answer changed the plan,
+correct everything that rests on the row and run "Amend the ticket" again. The session that writes the
+answer lints again and sets the label.
 
 ## After it lints clean
 
@@ -336,9 +421,9 @@ sizes and queues):
   never queued by intake: queueing it is the operator's.
 
 Then hand off: name the receipt's path, its lint result, each ticket text you amended, each
-criterion with an `exempt` line and the row it cites, each question that the intake
-left under a `pause-and-ask` region, and the command that launches the run. When
-such a question is about an `exempt` line, or is one that a delegation does
-not cover, say that the operator must settle it in the receipt before they launch, and how ("A
+criterion with an `exempt` line and the row it cites, each doubt of the plan questions that you wrote
+down, each question that the intake left under a `pause-and-ask` region, and the command that launches
+the run. When such a question is about an `exempt` line, is one that a delegation does
+not cover, or is a point of the plan questions that waits, say that the operator must settle it in the receipt before they launch, and how ("A
 receipt that waits for an answer" above, and `interviewing-baseline`, "Test intent"). Under jira, when
 the refusal of an outsider became a criterion, say that the edit must be in the ticket before the launch.
