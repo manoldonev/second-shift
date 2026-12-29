@@ -98,6 +98,18 @@ record "$T/head.md" "$(delegated 'New.')"$'\n| D-2 | b | x | user-answered | int
 run --answers-only "$T/first.md" "$T/head.md"
 [ "$RC" -eq 0 ] && ok "--answers-only passes a missing reason and a deleted row" || bad "--answers-only pass: rc=$RC out=$OUT"
 
+echo "-- --operator-rows"
+row() { printf '| %s | a | %s | %s | %s |\n' "$@"; }
+record "$T/rows-first.md" "$(row D-1 x user-answered intent; row D-2 x ticket-sourced intent; row D-3 x user-delegated intent; row D-4 x user-answered fact
+  row D-5 x user-answered intent; row D-6 'x Operator: "old words"' user-answered intent; row D-7 x user-delegated intent; row D-8 x ticket-sourced intent)"
+record "$T/rows-head.md" "$(row D-1 x user-answered intent; row D-2 x ticket-sourced intent; row D-3 x user-delegated intent; row D-4 x user-answered fact
+  row D-5 'y https://x.test/a' user-answered intent; row D-6 'y Operator: "old words"' user-answered intent; row D-7 'y Operator: "yes, open it"' user-answered intent
+  row D-8 'y Operator: "yes"' ticket-sourced intent; row D-9 y user-answered intent; row D-10 y user-answered intent)" '- D-10: (a) x; (b) y. Operator: "1 yes"'
+run --operator-rows "$T/rows-first.md" "$T/rows-head.md"
+[ "$RC" -eq 0 ] && [ "$(tr '\n' ' ' <<< "$OUT")" = "D-1 D-2 D-7 D-10 " ] \
+  && ok "--operator-rows prints an unchanged answer or ticket row, and a later answer with new words; a fact, a delegated row, a link and old words are left out" \
+  || bad "--operator-rows: rc=$RC out=$OUT err=$ERR"
+
 echo "-- the contract"
 record "$T/head.md" "$(delegated 'New. Changed in build: z.')"$'\n| D-2 | b | x | user-answered | intent |\n| D-3 | c | x | user-delegated | intent |\n| D-4 | d | y. Changed in build: z. | user-delegated | intent |'
 OUT="$(bash "$TOOL" <(cat "$T/first.md") <(cat "$T/head.md") 2>&1)"; RC=$?

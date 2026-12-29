@@ -11,6 +11,10 @@ first commit → up to `--max-rounds` rounds of a fresh BUILD session, the sched
 (config lanes plus the record's `## Checks`, read from that first commit) and route smoke, then a
 fresh REVIEW. A review round runs two sessions blind to the record side by side: pass 1, with the
 prompt in `pass-1-review.md` beside `R`, and a plain review, with the prompt in `plain-review.md`.
+When the diff shows a sign that the PR can change what an outsider can do, a third blind session runs beside
+them, the outsider session, with the prompt in `outsider-review.md`. It runs once more when it fails, and a second failure ends the
+run `outsider-unbound`. The join puts each blocker of it first, adds back each one that the REVIEW session neither lists nor
+ends with the operator's own record row or a code quote, and writes the risk level `critical` while one is open.
 The REVIEW session then runs pass 2 on the pass-1 findings. The scheduler joins its draft with pass 1's
 and the plain review's and posts the one verdict, which ends with one `lane vs blind:` line and a hidden machine line.
 The join adds back, as an open finding that gates, each pass-1 finding that the draft does not account for, a note too, on a changed or an unchanged line.
@@ -63,7 +67,9 @@ A blocker that only the plain review raises on an unchanged line does not gate.
      After such a kill a session can still run: it leads its own group, which `pgrep -g <pid>` does not check.
    The operator may have exported `RUN_WATCH_CMD` (e.g. `herdr-adapter.sh` beside `R`, a herdr workspace per ticket); its one `watch:` log line is never a signal to act on.
 4. **Read the terminal and nothing else.** The log's `terminal: <slug>` line and `rc` are the whole
-   signal:
+   signal, with one exception. Just before that line, the log can hold `withheld from the PR:` lines. Each
+   one is about a leak that was there before the PR, on a repo that is not private. Report them to the
+   operator in the chat, and put them in no comment, issue or PR. The slugs:
 
    | rc | slugs | what you do |
    | --- | --- | --- |
@@ -72,7 +78,7 @@ A blocker that only the plain review raises on an unchanged line does not gate.
    | `2` | `usage-*`, `env-*` (among them `env-receipt-lint-unavailable`: no intake-toolkit lint this run can trust for the record; and, under jira, `env-jira-access`: no connected MCP server offers `getJiraIssue`, so the operator signs in with `/mcp` first), `claimed-elsewhere` | Fix what the detail line names and re-launch the same command. On `claimed-elsewhere`, stop: `--resume` takes over someone else's claim (or a `/dev-pipeline:build` handoff's), and that is the operator's call. |
    | `3` | `not-queued`, `env-no-record`, `env-receipt-invalid` | Resumable. Pay off intake (`/intake-toolkit:intake <issue>`, which writes the record — or rewrites one that fails `ledger-lint.sh --receipt`) and re-launch the same command. A run moves the receipt to `.claude/pipeline-state/run-<issue>/<run>/receipt.md` once its record is pushed. When a pull request of the ticket is merged, run a new intake, and never copy the old receipt back: it holds the decisions of the finished run. When none is merged, copy it back to the path that `env-no-record` names to start the ticket again from nothing. When the `env-receipt-invalid` detail names rows of the record on the branch, intake is not the remedy: those rows credit the operator with no pointer to their words. Ask the operator for the words. Add `Operator: "<exact words>"`, or the `https://` link of the comment that holds the answer, to each row's Resolution or its `- D-n:` bullet, push the branch and re-launch. Never write words that the operator did not say. |
    | `4` | `rounds-spent`, `checks-red-spent`, `cost-spent` | Stop. A spent budget is a human's read, never an automatic re-launch. An approve on a head with a failing CI check does not end the run `approved`: the next build gets the check and its log. In the last round the run ends `rounds-spent`, and the detail line names the check. |
-   | `5` | `review-unbound` | Report it: a rebuild fixes nothing. The operator launches `bash R --review-only <pr>` (below), or runs `/dev-pipeline:review <pr>` by hand in a fresh session. |
+   | `5` | `review-unbound`, `outsider-unbound` | Report it: a rebuild fixes nothing. The operator launches `bash R --review-only <pr>` (below), or runs `/dev-pipeline:review <pr>` by hand in a fresh session. |
    | `6` | `review-needs-work` | Only a `--review-only` run ends here. Report the verdict that the detail line names. No build was started. |
    | `7` | `ticket-closed`, `staleness-expired` | Closed: stop. Stale: the base moved into this branch's files and `R` could not rebase onto it (a conflict, or uncommitted work in the worktree) — rebase the branch, then re-launch; the claim marker lets it re-enter. A clean rebase is `R`'s own: it pushes it and moves the PR body's `Record baseline:` line, and the run goes on. |
    | `129` / `130` / `143` | interrupted | The claim is left in place; re-launch to re-enter. |
@@ -172,6 +178,7 @@ The detail line above the slug names the file, the row or the command to fix.
 - `rounds-spent`, `checks-red-spent`, `cost-spent`: `--max-rounds`, `RUN_CHECKS_RED_MAX` or
   `RUN_COST_CEILING` is reached.
 - `review-unbound`: two review attempts left no usable verdict on the current head.
+- `outsider-unbound`: the outsider session of a flagged PR failed twice. Nothing was posted for the head.
 - `review-needs-work`: a `--review-only` run posted a needs-work verdict.
 - `ticket-closed`: the ticket closed during the run. `staleness-expired`: the base moved into this
   branch's files, and the rebase failed.

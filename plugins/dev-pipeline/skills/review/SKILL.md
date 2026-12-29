@@ -133,6 +133,20 @@ review.
    writes to that dir's sibling with `-pass-1` appended. Its out dir holds its working tree, so it
    must stay outside every `--deny-read` path: a denied tree leaves pass 1 the diff text alone. Each run
    first clears what an earlier run left in its out dir.
+
+   **Start the outsider session, when the diff needs it.** Ask the script whether this PR can change
+   what an outsider can do:
+
+   ```bash
+   bash <this skill's base directory>/../../tools/outsider-signals.sh "$(git rev-parse --show-toplevel)" "origin/<base>" <headRefOid>
+   ```
+
+   ([the script](../../tools/outsider-signals.sh)). Exit 1 is a PR that is not flagged: start no such
+   session, and leave out what this skill says about one. Exit 0 prints the signs, and the PR is
+   flagged. Treat exit 2 as flagged too. On a flagged PR, run the pass-1 block a second time beside
+   the other two, with two changes: `--prompt` names
+   `<this skill's base directory>/../run/outsider-review.md`, and the out dir ends in `-outsider` in
+   place of `-pass-1`.
 3. **Pass 1 is the blind session, never this session.** Do not review the diff for pass 1
    yourself, and do not open the decision record, the plan, the PR description, a PR comment or an
    earlier verdict while pass 1 runs. Wait for the pass-1 run to finish. Its findings are
@@ -145,6 +159,13 @@ review.
    Then wait for the plain review to finish too. Its findings are `verdict.md` in the plain out
    dir. When that file is missing, review on pass 1 alone: the join's `## Notes` line says why.
 
+   On a flagged PR, wait for the outsider session as well. It has failed in the same two cases as
+   pass 1: a non-zero exit, or a `verdict.md` in its out dir with no `## Findings` line. Run its block
+   once more. If it fails again, do not start pass 2: tell the operator that the outsider session
+   returned no findings and why, post nothing, and end the turn. Its findings are starting findings of
+   pass 2 like those of pass 1, by the outsider rules of step 6. Its answers for each entry point are
+   under `## Answers`, and the old leaks that it saw are under `## Old leaks`.
+
    Read `.claude/second-shift/review-context.md` at the head when it exists. It is the repo's
    context for this review. Dispatch no reviewer, except the one design-fidelity reviewer of step 7.
 
@@ -155,7 +176,7 @@ review.
    Start it only on the pass-1 and plain findings of step 3. The diff is `origin/<base>...HEAD`, where `<base>` is the PR's base branch.
 
    <!-- SHARED-BEGIN review-record-grounds -->
-   The findings of pass 1 and of the blind review are this review's starting findings, with the tags each gave them. Judge each one against the code before you read the record. It stays, with its severity, unless a read of the code or a command disproves it, or shows that it is too small. A command is one this session may run: git, jq or a gh read. For each starting finding on completeness, correctness or tests, check its size too, not only whether it is true. It is big enough when the change is incorrect as it stands: existing code or tests will break, the change has a bug that must be fixed before merge, or it does not meet a requirement the ticket states. A smaller one is too small, such as a bug with a trigger and a trivial effect. A finding about a missing or weak test is big enough only when a criterion of the ticket about new behavior has no test that would fail without that behavior. That rule alone decides about a test. Never drop these as too small: a break of existing data, of an existing caller or of a security boundary, and a requirement of the ticket that is not met, other than one that asks for a test. Drop each finding that is too small, also when no read disproves it, and do not turn it into a `[note]`. It does not count, so the review can approve. Its dropped line says `too small: <why>` after the finding, and its quote is the code or the test that shows it. For each finding you drop, write `- dropped: <file:line> <marked id> — <the finding> — <the quote>` in `## Notes`. The quote is the evidence, copied exactly from the file at the reviewed head or from the command output, never paraphrased. For code it is the `<file:line>`, then that line in backticks. For a command it is the command in backticks, `→`, then the output lines that disprove the finding or show that it is too small, each in backticks, on the same line. When the disproof is an absence, it is the command and `→ no output`, as in `` `git grep -n old-flag docs/` → no output ``. A drop with no quote does not happen, and the finding stays. The marked id is `blind <id>` or `pass-1 <id>`, with the id the finding has in its review's output. A finding with no file:line takes its marked id alone. The scheduler leaves out only the blind finding that a dropped or decided line names by its marked id, so a line written without it removes nothing. An open finding that came from pass 1 carries the marker `[pass-1 <id>]` right after its own id, one marker for each pass-1 finding it holds. Each pass-1 finding that leaves `## Findings` is named as `pass-1 <id>`, before the first ` — `, on a dropped, decided or later-round note line. The scheduler adds back every pass-1 finding that has neither, a `[note]` too, as an open finding that gates. A record row never removes, dismisses or downgrades a finding. When a row decided the behavior that a finding shows breaking an existing caller, existing data or the ticket, the finding keeps its severity and names the row. A break of existing data, an existing caller or a security boundary is a `[blocker]`, whatever the ticket or a row says. Three sources decide a behavior: the ticket text, a design frame for a part that the ticket asks for, and a `user-answered` or `ticket-sourced` record row. A finding that only disputes a decided behavior, and breaks nothing above, leaves `## Findings`. Write `- decided: <file:line> <marked id> — <the behavior> — <where it was decided>` in `## Notes` for it. A finding is no finding when it says only that the page lacks an element that the frame has and the ticket does not ask for, or that the page keeps an element of the app that the frame lacks. When pass 1 or the blind review raised it, write a decided line for it with `a frame is rarely current` as the place where it was decided. An element that the PR body's `Left out of the frame:` line names is no finding either, unless the ticket's text or a `must-show` value names it. Read that line with the build's account, and do not ask for proof from the code that the element is old. A test intent's exemption of an acceptance criterion from a test, and a mechanism that one of the three sources prescribes, get a decided line too, with the marked id when pass 1 or the blind review raised the finding. Code that contradicts a `user-answered` or `ticket-sourced` row is a finding. A finding that asks for an item under the ticket's `## Post-merge checks` heading is no finding. When pass 1 raised it, write `- decided: <file:line> pass-1 <id> — <the item> — the ticket's post-merge checks` in `## Notes`. When there is a record, pass 2 reads it at its first commit and at the head. For each row the build edited, added or deleted, write `- departed: D-n — <what changed> — decided by <who> (<provenance>)` in `## Notes`. No row gets a score. In a later review, two more grounds apply: a new `[note]` on a line unchanged since the last reviewed head becomes a later-round note in `## Notes`, and a finding that an earlier verdict accepted, or dropped as too small, leaves unless its code changed since that verdict. One dropped as too small also stays when it is of a kind that is never dropped as too small. A finding that is still an open finding of the latest verdict is not new, and it stays in `## Findings`. Apply these two grounds only after you read the earlier verdicts. A dismissed or suppressed finding is never listed.
+   The findings of pass 1 and of the blind review are this review's starting findings, with the tags each gave them. Judge each one against the code before you read the record. It stays, with its severity, unless a read of the code or a command disproves it, or shows that it is too small. A command is one this session may run: git, jq or a gh read. For each starting finding on completeness, correctness or tests, check its size too, not only whether it is true. It is big enough when the change is incorrect as it stands: existing code or tests will break, the change has a bug that must be fixed before merge, or it does not meet a requirement the ticket states. A smaller one is too small, such as a bug with a trigger and a trivial effect. A finding about a missing or weak test is big enough only when a criterion of the ticket about new behavior has no test that would fail without that behavior. That rule alone decides about a test. Never drop these as too small: a break of existing data, of an existing caller or of a security boundary, and a requirement of the ticket that is not met, other than one that asks for a test. Drop each finding that is too small, also when no read disproves it, and do not turn it into a `[note]`. It does not count, so the review can approve. Its dropped line says `too small: <why>` after the finding, and its quote is the code or the test that shows it. For each finding you drop, write `- dropped: <file:line> <marked id> — <the finding> — <the quote>` in `## Notes`. The quote is the evidence, copied exactly from the file at the reviewed head or from the command output, never paraphrased. For an old leak it is the code that was there before the PR. For code it is the `<file:line>`, then that line in backticks. For a command it is the command in backticks, `→`, then the output lines that disprove the finding or show that it is too small, each in backticks, on the same line. When the disproof is an absence, it is the command and `→ no output`, as in `` `git grep -n old-flag docs/` → no output ``. A drop with no quote does not happen, and the finding stays. The marked id is `blind <id>` or `pass-1 <id>`, with the id the finding has in its review's output. A finding with no file:line takes its marked id alone. The scheduler leaves out only the blind finding that a dropped or decided line names by its marked id, so a line written without it removes nothing. An open finding that came from pass 1 carries the marker `[pass-1 <id>]` right after its own id, one marker for each pass-1 finding it holds. Each pass-1 finding that leaves `## Findings` is named as `pass-1 <id>`, before the first ` — `, on a dropped, decided or later-round note line. The scheduler adds back every pass-1 finding that has neither, a `[note]` too, as an open finding that gates. A record row never removes, dismisses or downgrades a finding, except that a recorded exposure can end an outsider blocker. When a row decided the behavior that a finding shows breaking an existing caller, existing data or the ticket, the finding keeps its severity and names the row. A break of existing data, an existing caller or a security boundary is a `[blocker]`, whatever the ticket or a row says. Three sources decide a behavior: the ticket text, a design frame for a part that the ticket asks for, and a `user-answered` or `ticket-sourced` record row. A finding that only disputes a decided behavior, and breaks nothing above, leaves `## Findings`. Write `- decided: <file:line> <marked id> — <the behavior> — <where it was decided>` in `## Notes` for it. A finding is no finding when it says only that the page lacks an element that the frame has and the ticket does not ask for, or that the page keeps an element of the app that the frame lacks. When pass 1 or the blind review raised it, write a decided line for it with `a frame is rarely current` as the place where it was decided. An element that the PR body's `Left out of the frame:` line names is no finding either, unless the ticket's text or a `must-show` value names it. Read that line with the build's account, and do not ask for proof from the code that the element is old. A test intent's exemption of an acceptance criterion from a test, and a mechanism that one of the three sources prescribes, get a decided line too, with the marked id when pass 1 or the blind review raised the finding. Code that contradicts a `user-answered` or `ticket-sourced` row is a finding. A finding that asks for an item under the ticket's `## Post-merge checks` heading is no finding. When pass 1 raised it, write `- decided: <file:line> pass-1 <id> — <the item> — the ticket's post-merge checks` in `## Notes`. When there is a record, pass 2 reads it at its first commit and at the head. For each row the build edited, added or deleted, write `- departed: D-n — <what changed> — decided by <who> (<provenance>)` in `## Notes`. No row gets a score. In a later review, two more grounds apply: a new `[note]` on a line unchanged since the last reviewed head becomes a later-round note in `## Notes`, and a finding that an earlier verdict accepted, or dropped as too small, leaves unless its code changed since that verdict. One dropped as too small also stays when it is of a kind that is never dropped as too small. A finding that is still an open finding of the latest verdict is not new, and it stays in `## Findings`. Apply these two grounds only after you read the earlier verdicts. A dismissed or suppressed finding is never listed.
    A starting finding on a wrong structure says that the diff adds one of three kinds: a second copy of something that the repo or a framework it uses already has, a unit in the wrong place, or a heavier way than needed. A finding on a unit that nothing needs is not of these kinds, and the rules above alone judge it. For the three kinds, from pass 1 and from the blind review, these rules win over the rule that a finding stays unless a read disproves it, here and for a dependency:
    - Keep the finding only when its proof holds in the code at the reviewed head. For a second copy, the cited thing does this job. For a framework, the cited line declares the dependency, and you confirm the named function in the installed source. For a wrong place, the repo has the cited shared place for such a unit, or the cited other features use the unit. For a heavier way, the present callers and the ticket show that the named simpler way loses nothing. A present caller of the unit does not disprove the finding, and the finding needs no failing input.
    - When the proof is missing, does not hold or cannot be confirmed, drop the finding on a `- dropped:` line. Its quote is the code that disproves the proof, or the sentence of the finding that has no proof, copied exactly.
@@ -263,7 +284,29 @@ review.
    under the severity rule of pass 1. A bound within the risk that a `user-answered` or
    `ticket-sourced` row accepts is one `- decided:` line in `## Notes` that quotes the row.
    Otherwise it is a `[note]` when it is relevant, and one line in `## Notes` when it is not. The row permits the out-of-diff reads that check the bound.
-   The row can name a file that the diff does not touch. That fact does not bound the risk.
+   The row can name a file that the diff does not touch. That fact does not bound the risk. When an
+   outsider controls the cost, only a recorded exposure of the block below ends the finding.
+
+   <!-- SHARED-BEGIN review-outsider -->
+   An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, or a logged-in user with a lower role. A change can alter what an outsider can do in six ways:
+   - reach: code becomes callable without the needed privilege, such as a public route, a removed guard, a webhook or a callback.
+   - identity: it creates, checks or changes a token, secret, session, signature, permission or tenant scope.
+   - data out: it changes what a route returns to an outsider, or what an outsider can enumerate.
+   - effects: an outsider can trigger something outside the request, such as an email, an invite, a payment or a write to another system.
+   - cost: an outsider controls how much work the service does, such as an unbounded query, a list size, an upload or a fan-out of external calls.
+   - interpreted input: an outsider's input reaches a query, a template, a file path, a fetched URL or rendered HTML.
+
+   A path on which this PR lets an outsider get data, trigger an effect or control cost is a `[blocker]`. The finding says who can call it and what they get. These rules hold for such an outsider blocker. They win over every other rule on dropped, decided and later-round lines:
+   - It carries `[outsider <id>]` right after its own id, with the id that the outsider session gave it: `- [blocker] B1 [outsider B2] path:line — <defect>`. Give it `[outsider]` with no id when that session did not raise it or did not run. `[pass-1 <id>]` markers may stand beside it. Each one is its own entry with one outsider id, before every other blocker.
+   - A recorded exposure ends it. That is a row of the decision record of Kind `intent` that names who may call, what they get or trigger, and what bounds it, when the code stays inside that. The row is `user-answered` or `ticket-sourced` and unchanged since the record's first commit, or it is `user-answered`, came later and holds the operator's words (`Operator: "…"`). Write `- decided: <file:line> outsider <id> — <the finding> — D-n`, with the row's id last.
+   - A quote of the code that proves it wrong ends it. Write `- dropped: <file:line> outsider <id> — <the finding> — <file:line> ` and then that code in backticks. The quote is the last part of the line. A command and its output are no such quote.
+   - Nothing else ends it. The ticket's text, another record row, a rebuttal that an earlier verdict accepted, `too small` and a later-round note do not. The scheduler adds back each finding of the outsider session that has none of the two lines above and no marker on an open `[blocker]`.
+   - Its `Fix:` line never offers `accept the gap`. A build reply that leaves such a gap to the requester is no rebuttal. When only the operator can allow the path, the line asks for a recorded exposure.
+   - A protection that any caller can satisfy, such as a token that a public route hands out, is an outsider blocker also when the ticket or the record asked for it. Its defect starts with `useless protection:`, and the finding quotes the text that asked for it. No record row ends it.
+   - A later review keeps it open until the code is fixed or one of the two lines above holds. A finding carried from an earlier verdict has `[outsider]` with no id, unless this round's outsider session raised it again.
+
+   An old leak is a path that was open to an outsider before this PR, that the PR does not make worse and does not depend on. It is no finding and does not hold any PR. When the diff touches such a path, write one line `- old leak: <file:line> — <what an outsider gets>` in `## Notes`, in each review until the leak is gone. When a session raised the leak as a finding, name that finding's id after the file:line: `outsider <id>`, `pass-1 <id>` or `blind <id>`. Write its `- dropped:` line too, with the code that was there before the PR as the quote: the `- old leak:` line alone takes nothing off the list. Name the leak nowhere else in the verdict. On a repo that is not private, these lines are taken out of the comment and only the operator sees them.
+   <!-- SHARED-END review-outsider -->
 7. **Design frames.** The `## Design frames` (or `## Design`) section of the record can have
    `| RS-n |` rows. Then do these things.
    - Dispatch one design-fidelity reviewer with the Agent tool. The config's `design.provider`
@@ -386,8 +429,9 @@ review.
    <!-- SHARED-END verdict-grammar -->
 
    <!-- SHARED-BEGIN review-risk -->
-   Give the PR a risk level. In every review, a later one and a needs-work too, write exactly one line `- risk: <level> — <reason>` in `## Notes`, before every other line there. `<level>` is `high`, `normal` or `low`. `<reason>` is one line that says what decided the level. Only its first 100 characters or so show on the PR's check line, so put the cause first.
+   Give the PR a risk level. In every review, a later one and a needs-work too, write exactly one line `- risk: <level> — <reason>` in `## Notes`, before every other line there. `<level>` is `critical`, `high`, `normal` or `low`. `<reason>` is one line that says what decided the level. Only its first 100 characters or so show on the PR's check line, so put the cause first.
    Judge the whole diff of the PR. Risk is what the change can break and how hard it is to undo, not its size.
+   - `critical`: the change alters what an outsider can do, in one of the six ways above, and you can name what an outsider gains. It is `critical` also when a recorded exposure allows it, and when it matches `high` too. A change that only adds or corrects a protection, and gives an outsider nothing, is not `critical`. The scheduler writes this level itself when an outsider blocker is open.
    - `high`: the change touches something that gates, grants or checks: CI, hooks, permissions, or the review's own rules. `high` also covers a contract that other code or consumers read, a release step, and data that is hard to restore. A change that weakens tests is `high`.
    - `low`: the change cannot change behavior: docs, comments, wording.
    - `normal`: everything else.
@@ -449,10 +493,24 @@ review.
    later review, add `--changed <your scratch dir>/changed-lines.txt` to the `verdict-join.sh`
    line. Then the join leaves out a plain finding on an unchanged line.
 
+   On a flagged PR, first write the record at its first commit to `<your scratch dir>/record-first.md`
+   and the record at the head to `<your scratch dir>/record-head.md`, each with `git show <sha>:<record> > <file>`.
+   Then add `--outsider "$O-outsider/verdict.md" --record <your scratch dir>/record-head.md --record-first <your scratch dir>/record-first.md`
+   to the `verdict-join.sh` line, and add `<this skill's base directory>/../run/outsider-review.md` to
+   the `prompts` of the telemetry, as `$p4`.
+
+   When your draft has an `- old leak:` line, run `gh repo view <repo> --json visibility --jq .visibility`,
+   where `<repo>` is the `<owner>/<name>` of the PR's URL. Unless it prints exactly `PRIVATE`, add
+   `--withhold <your scratch dir>/withheld.txt` to the `verdict-join.sh` line, also when the command
+   fails. After the post, tell the operator each line of that file in the chat. Never put one in a PR
+   comment, a status or the PR body.
+
    The joined draft is the body you check and post, unchanged. The script first adds back, tagged
    `[pass-1]`, each pass-1 finding that your draft neither marks on an open finding nor names on a
    dropped, decided or later-round note line. An added finding turns an approve into a needs-work. When the
-   script cannot read the pass-1 draft, or the draft has no `## Findings` line, it exits 2 and prints no verdict. It then merges plain's findings
+   script cannot read the pass-1 draft, or the draft has no `## Findings` line, it exits 2 and prints no verdict. Then it puts each outsider blocker first, adds back each finding of the
+   outsider session that your draft does not account for, and writes the risk line as `critical` while one is
+   open. It then merges plain's findings
    by `run.sh`'s rules, leaves out each one that a dropped or decided line of your draft names, makes a plain-only finding turn an approve into a needs-work, and ends the
    body under `## Notes` with one `lane vs blind:` line that counts how the two reviews' findings
    pair, and a hidden machine line. This session's cost and time are null in it. When the plain review did not
@@ -490,12 +548,12 @@ review.
    - Exit 3: the post failed. Say so in a plain PR comment.
 
    Then write the risk level, also when no review status was posted, but not when the head moved.
-   Take `<level>` and `<reason>` from the one `- risk:` line of your draft. Put the reason in single
+   Take `<level>` and `<reason>` from the one `- risk:` line of the joined draft. Put the reason in single
    quotes, and write each `'` in it as `'\''`: in double quotes, the shell runs text in backticks.
    `bash <this skill's base directory>/../../tools/post-risk-level.sh <pr> <sha> <level> '<reason>'`
    ([the script](../../tools/post-risk-level.sh)). It posts the level as the `second-shift/risk`
    commit status, always `success`, and sets the `risk:*` label. The label keeps the highest level so
-   far. Never lower or remove a `risk:*` label yourself. When the draft has no such line, or more than
+   far. Never lower or remove a `risk:*` label yourself. When the joined draft has no such line, or more than
    one, write no level. Then, and when the script exits non-zero, say so in your session output, not
    in a PR comment, and continue. The verdict and the review status stay as they are.
 

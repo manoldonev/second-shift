@@ -54,6 +54,7 @@ Words: an "outsider blocker" is a `[blocker]` finding that carries `[outsider]` 
 | D-37 | Several markers on one finding | One entry holds one `[outsider <id>]` marker. The join adds a second outsider id back as its own entry. `[pass-1 <id>]` markers may stand beside it, in any order, and each one counts. | user-delegated | intent |
 | D-38 | Which PRs the old-leak rule covers, and what a later review does | It covers each lane PR, critical or not. A PR that only touches an old leak gives an outsider nothing new, so it is often not critical. On a private repo, a later review writes the line again until the leak is gone, because the earlier comment is collapsed. | user-delegated | intent |
 | D-39 | The marker of an outsider blocker from an earlier round | A later review writes a carried blocker with `[outsider]` and no id. It gets an id only when this round's outsider session raised the same hole again. An old id would hide this round's finding with the same number. | user-delegated | intent |
+| D-40 | Where the rule of D-33 is computed | `record-changes.sh` gets the option `--operator-rows <record-at-first> <record-at-head>`. It prints the id of each row that is the operator's own, one per line, and checks nothing. `verdict-join.sh` reads that list. On a row that was changed later, the operator's words must be new. Added in build: the option `--operator-rows` keeps one reader of record rows, so the join holds no second copy of the rule. | user-delegated | intent |
 
 Options weighed:
 
@@ -91,6 +92,7 @@ Options weighed:
 - D-37: (a) one outsider id for each entry — no hole is merged away; (b) several ids on one entry, as for pass 1 — two holes can stand in one entry. The agent (user-delegated) chose (a) because D-7 gives each hole its own entry.
 - D-38: (a) each lane PR, with the line repeated — the last verdict holds each old leak; (b) critical PRs only — a PR that only touches the old page could still be held; (c) the line once — it stays in a collapsed comment. The agent (user-delegated) chose (a) because the operator said that such a PR does not wait.
 - D-39: (a) `[outsider]` with no id; (b) keep the old id — a new hole with the same number is lost. The agent (user-delegated) chose (a) because pass 1 has the same rule today.
+- D-40: (a) an option of `record-changes.sh` — one script reads the rows, and it has one more mode; (b) the join reads the two records itself — a second parser of the table can drift from the first; (c) No new mechanism: the present check at `plugins/dev-pipeline/tools/record-changes.sh:128` — it accepts a link, so a build could write its own exemption, and it names no rows. The build chose (a) because the parser and the comparison with the first commit are already there.
 
 Signs measured at intake, on 777 commits. Only `.ts` and `.tsx` files that are not tests were read, with moved lines counted. In the first two, case matters.
 

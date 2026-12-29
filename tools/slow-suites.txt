@@ -12,6 +12,7 @@ plugins/dev-pipeline/skills/run/run-joined-selftest.sh
 plugins/dev-pipeline/skills/run/run-later-round-selftest.sh
 plugins/dev-pipeline/skills/run/run-mcp-access-selftest.sh
 plugins/dev-pipeline/skills/run/run-operator-selftest.sh
+plugins/dev-pipeline/skills/run/run-outsider-selftest.sh
 plugins/dev-pipeline/skills/run/run-pass1-selftest.sh
 plugins/dev-pipeline/skills/run/run-pause-selftest.sh
 plugins/dev-pipeline/skills/run/run-queue-selftest.sh

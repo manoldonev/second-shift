@@ -172,7 +172,9 @@ check notes-risk "$(body approve 'None.')"$'\n\n## Notes\n\n- risk: high — '"$
 passes "(l6) a risk line that takes the Notes past 150 words passes: it is not counted"
 check notes-criterion "$(body approve 'None.')"$'\n\n## Notes\n\n'"$(printf -- '- criterion: item %s — %s— it would fail without the change\n' 1 "$(words 15)" 2 "$(words 15)")"$'\n\n'"$N149"
 passes "(l8) criterion lines that take the Notes past 150 words pass: they are not counted"
-for tag in risk criterion 'later-round note' departed decided dropped 'held back'; do
+check notes-old-leak "$(body approve 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n- old leak: src/a.ts:9 — '"$(words 20)"
+passes "(l9) an old-leak line that takes the Notes past 150 words passes: it is not counted"
+for tag in risk criterion 'later-round note' departed decided dropped 'held back' 'old leak'; do
   check notes-nospace "$(body approve 'None.')"$'\n\n## Notes\n\n'"$N149"$'\n\n'"- $tag:x"
   fails_with "(l7) a '- $tag:' line with no space after the colon is counted" "Notes of 150 words or more"
 done
