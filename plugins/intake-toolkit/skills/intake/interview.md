@@ -147,7 +147,7 @@ operator's comment. It is never a `fact` row, never `user-delegated` and never f
 text. Its Resolution carries three labeled sentences:
 
 ```
-| D-4 | Public invite lookup | Public on purpose. Who: any caller with no login. Gets: the name of the team, and nothing else. Bound: one invite per call and 10 calls per minute for each address. | user-answered | intent |
+| D-n | Public team lookup | Public on purpose. Who: any caller with no login. Gets: the name of the team, and nothing else. Bound: one team per call and 10 calls per minute for each address. | user-answered | intent |
 ```
 
 An exposure row never calls a check that any caller can satisfy a protection. When the operator wants no
