@@ -38,7 +38,8 @@
 # inline comment on the right side: the defect and its continuation lines, without the id, the site and the
 # [blocker]/[note] tag, with its pillar tag. The body is the report without the inline findings and without its run
 # metadata: one `Reviewed by <the reviewed-by line's tool and release>.` line replaces the head lines, and the
-# `lane vs blind:` and `Joined review:` lines and a `## Notes` heading the join's lines alone filled are left out. The
+# `lane vs blind:` and `Joined review:` lines, each `- dropped:` line of `## Notes` with the indented lines that continue
+# it, and a `## Notes` heading that these lines alone filled are left out. The
 # hidden `<!-- plain-vs-lane: ` line is kept as the body's last line, after one blank line, with no path and no line
 # in its `f` rows, every other byte as the report has it, and without @-mention backticks. It is left out, and the output says
 # so, when the body with it would pass 60,000 bytes or when the body ends inside an open code fence. In
@@ -329,6 +330,9 @@ counts="$(awk -v dir="$T" -v inline="$inline" -v hl="$HL" -v attr="Reviewed by $
         i = fe[k]; continue
       }
       if (osec == "## Notes" && raw[i] ~ /^<!-- plain-vs-lane: /) { printf "%s\n", compact(raw[i]) > (dir "/machine"); continue }
+      if (osec == "## Notes" && raw[i] ~ /^- dropped:/) { dropping = 1; continue }
+      if (dropping && raw[i] ~ /^[ \t]+[^ \t]/) continue
+      if (raw[i] ~ /[^ \t]/) dropping = 0
       if (osec == "## Notes" && joinline(raw[i])) continue
       if (osec == "## Summary" && raw[i] ~ /^Fix the \[blind\] (blockers|findings) in Findings\.$/) { s = raw[i]; sub(/\[blind\] /, "", s); out(s); continue }
       out(raw[i])
