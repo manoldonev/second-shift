@@ -17,3 +17,4 @@
 - [x] 3.2 The third exception and the `Explore:` line (`plugins/intake-toolkit/skills/intake/explore.md`)
 - [x] 3.3 The criterion, the receipt that waits for an answer and the hand-off (`plugins/intake-toolkit/skills/intake/receipt.md`)
 - [x] 3.4 Rules 1, 3, 5 and 6, and the edit without a departure (`plugins/intake-toolkit/skills/interviewing-baseline/SKILL.md`)
+- [x] 3.5 The departure stands on the answer about the protection, never on the refusal (`plugins/intake-toolkit/skills/intake/receipt.md`, `plugins/intake-toolkit/skills/interviewing-baseline/SKILL.md`)

@@ -655,8 +655,9 @@ review's first pass grades the diff against the ticket alone, and no record row 
 Two answers change the ticket body without a departure. A limit on input that the work does not
 control goes into its criterion (`intake/interview.md`, "Input that the work does not control"). Its
 row gets a departure sentence only when the criterion promised every form. The refusal of an outsider
-becomes a criterion (`intake/interview.md`, "What an outsider can do"). Its row gets a departure
-sentence only when it corrects a criterion that asked for a protection that any caller can satisfy.
+becomes a criterion (`intake/interview.md`, "What an outsider can do"). Its row never gets a
+departure sentence. When a criterion asked for a protection that any caller can satisfy, the row of the
+operator's answer on that protection gets it.
 
 A decision the receipt never covered will sometimes surface during BUILD. That is normal
 operation (P9), not a failure — what must not happen is the run quietly making the call. The

@@ -88,9 +88,11 @@ and the row is marked as a departure. A `user-delegated` row never puts a limit 
 
 **The refusal of an outsider** (`interview.md`, "What an outsider can do") goes into the ticket as one new
 criterion, with the drafted text that the operator approved or left to you with "your call". Its id is
-above the highest one of the ticket, its parent and its sibling slices. When a criterion asked for a
-protection that any caller can satisfy, correct that criterion in place instead. A ticket with no
-criteria gets an `## Acceptance Criteria` section with this one.
+above the highest one of the ticket, its parent and its sibling slices. A ticket with no criteria gets an
+`## Acceptance Criteria` section with this one. The row of the refusal is never a departure, so "your
+call" covers it, and you do not ask it again. When a criterion asked for a protection that any caller can
+satisfy, the departure is the operator's own answer on that protection. Mark that row, and correct the
+criterion in place from it.
 
 The operator's choice of the departure or of the limit, and their answer on the refusal, authorize the
 write, as in the post-merge scan. On github: `gh issue view <issue> --json body,comments`, edit the body,
