@@ -65,6 +65,15 @@ sed -i.bak 's|^You are acting as a reviewer|OLD PROMPT. You are acting as a revi
   && rm "$K/plugins/dev-pipeline/skills/run/plain-review.md.bak"
 gi "$K" commit -q -am old && old="$(git -C "$K" rev-parse HEAD)"
 gi "$K" checkout -q -f -B main "$today"
+# two commits that differ in one thing, whatever this checkout's review-lead has: a file of its skill names the prompt of
+# the outsider session
+LS="$K/plugins/review-toolkit/skills/review-lead"
+while IFS= read -r f; do sed -i.bak '/outsider-review\.md/d' "$f" && rm "$f.bak"; done < <(grep -rlF outsider-review.md "$LS")
+gi "$K" commit -q --allow-empty -am "no step" && nostep="$(git -C "$K" rev-parse HEAD)"
+mkdir -p "$LS/references" && printf 'Start it with skills/run/outsider-review.md.\n' > "$LS/references/outsider.md"
+gi "$K" add -A && gi "$K" commit -q -m step && step="$(git -C "$K" rev-parse HEAD)"
+gi "$K" checkout -q -f -B main "$today"
+variant needs '.tags = ["outsider"]'
 PY=(python3 -I "$KR/replay.py")
 lead() { "${PY[@]}" run "$T/cases" "$1" --arms review-lead "${@:2}"; }   # <out> <run flags>
 one() { lead "$1" --runs 1 --only discount "${@:2}" > "$1.log" 2>&1; }   # <out> <run flags>: one run of the discount case
@@ -90,6 +99,13 @@ FAKE_BLIND=dead one "$T/unborn" & pids+=("$!")
 FAKE_ARM=percent cand "$T/cases" "$T/cand" & pids+=("$!")
 cand "$T/v-nopkg" "$T/nopkg" & pids+=("$!")
 cand "$T/v-nobuild" "$T/nobuild" & pids+=("$!")
+needs() { "${PY[@]}" run "$T/v-needs" "$T/$1" --arms review-lead --runs 1 --lane-at "$2" > "$T/$1.log" 2>&1; }   # <out> <commit>: the tagged case
+needs out-skipped "$step" & pids+=("$!")
+needs out-older "$nostep" & pids+=("$!")
+FAKE_LEAD=outsider needs out-ran "$step" & pids+=("$!")
+FAKE_LEAD=outsider FAKE_OUTSIDER=killed needs out-retried "$step" & pids+=("$!")
+one "$T/out-untagged" --lane-at "$step" & pids+=("$!")
+FAKE_LEAD=outsider FAKE_OUTSIDER="nofindings nofindings" one "$T/out-failed" --lane-at "$step" & pids+=("$!")
 for p in "${pids[@]}"; do wait "$p"; done
 grade() { "${PY[@]}" grade "${2:-$T/cases}" "$1" > "$1.grade.log" 2>&1; "${PY[@]}" score "${2:-$T/cases}" "$1" > /dev/null 2>&1; }   # <out> [<cases>]
 r="$T/new/runs/discount-review-lead"
@@ -156,6 +172,24 @@ grade "$T/mixed"
 check "an incomplete run is not graded" '[ "$(jq length "$T/mixed/grades/discount/mapping.json")" -eq 2 ]'
 "${PY[@]}" compare --no-record "$T/new" "$T/mixed" --arm review-lead > /dev/null 2>&1
 check "it lowers the share of runs graded" 'jq -e ".tests[3].totals == [[4, 4], [4, 5]] and .void == [0, 0]" "$T/mixed/compare.json" >/dev/null'
+
+echo "the outsider session"
+tagged() { jq -e "$2" "$T/$1/runs/needs-review-lead-1.json" > /dev/null; }   # <out> <jq condition>
+three='.steps == {blind: true, join: true, format: true}'
+check "a tagged case without the session is incomplete, and its detail names the step" \
+  'tagged out-skipped ".status == \"incomplete\" and .steps.outsider == false and .detail == \"outsider did not run\""'
+check "a tagged case with the session is ok, and its steps say so" \
+  'tagged out-ran ".status == \"ok\" and .steps == {blind: true, join: true, format: true, outsider: true} and (.sessions | length) == 3"'
+check "a case with no tag and no session is judged by the three other steps" 'rec out-untagged ".status == \"ok\" and $three"'
+check "a session that review-lead started and that returned no findings section makes the run incomplete, also with no tag" \
+  'rec out-failed ".status == \"incomplete\" and .steps.outsider == false and .detail == \"outsider did not run\""'
+check "a commit whose review-lead has no such step is judged by the three other steps, also on a tagged case" \
+  'tagged out-older ".status == \"ok\" and $three"'
+check "the first try of a session that ran again is unpriced and in the record" \
+  'tagged out-retried ".status == \"ok\" and .steps.outsider and (.sessions | length) == 4 and (.unpriced | length) == 1 and .cost_usd == 0.03"'
+writable() { jq -e --arg d "$CLAUDE_CONFIG_DIR/projects/${2//[^A-Za-z0-9]/-}" '.filesystem.allowWrite | index($d) != null' "$1/sandbox/settings.json" > /dev/null; }   # <run folder> <session folder>
+check "the sandbox rules of a review-lead run let the session write its own transcript, and those of another header arm do not name it" \
+  'writable "$r-1" "$r-1/tmp/plain-review-$discount-outsider/tree" && ! grep -q -- "-outsider" "$T/cand/runs/discount-candidate-1/sandbox/settings.json"'
 
 echo "cost and sessions"
 check "the cost is the lead's and the blind review's, from their result files" 'rec new ".cost_usd == 0.02 and (.sessions | length) == 2 and .unpriced == []"'

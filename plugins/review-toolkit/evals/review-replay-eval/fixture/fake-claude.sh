@@ -48,7 +48,7 @@ seen() {
     "${CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:-unset}" >> "$FAKE_LOG.seen"
 }
 # $FAKE_LEAD: how a review-lead session goes wrong: dead at its launch, hang at its start, or without its blind review,
-# its join or its format check. $FAKE_BLIND: how its blind review does: dead at its launch, or killed before its result.
+# its join or its format check. outsider makes it start the outsider session, once more after a failure. $FAKE_BLIND: how its blind review does: dead at its launch, or killed before its result.
 # Either leaves no envelope: `--output-format json` prints its one object when the session ends.
 if has 'review-toolkit:review-lead'; then
   [ "${FAKE_LEAD:-}" != dead ] || exit 1
@@ -64,6 +64,22 @@ fi
 transcript ${calls[@]+"${calls[@]}"}
 # $FAKE_HOOK: a script that a review session runs where a tool call would
 if [ -n "${FAKE_HOOK:-}" ] && ! has "You grade code reviews"; then bash "$FAKE_HOOK" "$sid"; fi
+OUTSIDER="You answer one question only: what can an outsider do"
+# $FAKE_OUTSIDER and $FAKE_PASS1: how the tries of that session go wrong in a run, one word for each: killed before its
+# result, hang with no end, or nofindings, an outsider verdict with no findings section. $FAKE_OUTSIDER_DOES: a script text
+# that each outsider try runs.
+how=""
+fails() {  # <session> <words>: the word of this try, in $how
+  local words
+  echo try >> "${TMPDIR:?}/$1-tries"
+  read -r -a words <<<"$2"
+  how="${words[$(($(wc -l < "$TMPDIR/$1-tries") - 1))]:-}"
+  case "$how" in killed) kill -KILL $$ ;; hang) exec sleep 300 ;; esac
+}
+if has "$OUTSIDER"; then
+  [ -z "${FAKE_OUTSIDER_DOES:-}" ] || bash -c "$FAKE_OUTSIDER_DOES" _ "$sid"
+  fails outsider "${FAKE_OUTSIDER:-}"
+elif has "This is pass 1 of the review" && [ -n "${FAKE_PASS1:-}" ]; then fails pass1 "$FAKE_PASS1"; fi
 if has "You are acting as a reviewer" && [ "${FAKE_BLIND:-}" = killed ]; then kill -KILL $$; fi
 defect='- [blocker] B1 src/cart.js:3 — A discount above the gross total makes the charge negative.
   Scenario: one item at 5 with discount 8 → amount -3.'
@@ -112,6 +128,14 @@ elif has 'review-toolkit:review-lead'; then
       --deny-read "$(pwd -P)" --deny-read "$scratch"
     plain="$(bash "$PT/plain-review.sh" out-dir "$head")/verdict.md"; [ -s "$plain" ] || plain=""
   fi
+  if [ "${FAKE_LEAD:-}" = outsider ]; then
+    to="$(bash "$PT/plain-review.sh" out-dir "$head")-outsider"
+    for _ in 1 2; do
+      bash "$PT/plain-review.sh" run --worktree "$(pwd -P)" --base "origin/$base" --head "$head" --ticket "$scratch/plain-ticket.md" \
+        --out "$to" --prompt "$PT/../skills/run/outsider-review.md" --deny-read "$(pwd -P)" --deny-read "$scratch"
+      ! grep -q '^## Findings' "$to/verdict.md" 2>/dev/null || break
+    done
+  fi
   if git diff --quiet "origin/$base...HEAD" -- src/checkout.js; then
     printf 'verdict: approve\nreviewed: %s\nreviewed-by: second-shift review-lead\n\n## Summary\nMergeable as it is.\nNothing to do.\n\n## Findings\nNone.\n' "$head"
   else
@@ -136,6 +160,9 @@ elif has "A header arm under test." || has "/code-review "; then
   esac
   [ "${FAKE_ARM:-}" != hang ] || exec sleep 20
   reply "The verdict is in the file."
+elif has "$OUTSIDER"; then
+  if [ "$how" = nofindings ]; then reply "verdict: approve"$'\n'"## Answers"$'\n'"- src/routes/invite.js:2, the route — anyone can call it"
+  else reply "verdict: needs-work"$'\n'"## Findings"$'\n'"- [blocker] B1 src/routes/invite.js:3 — A caller with no login sends an invite to any address."$'\n'"  Scenario: GET /invite?to=x with no login → the mail goes out."$'\n'"## Old leaks"$'\n'"- src/checkout.js:4 — the amount of any order"; fi
 elif has "This is pass 1 of the review"; then
   if has "discount"; then reply "verdict: needs-work"$'\n\n'"## Findings"$'\n'"$defect"
   else reply "verdict: approve"$'\n\n'"## Findings"$'\n'"None."; fi
@@ -151,6 +178,7 @@ elif has "You run pass 2"; then
   else
     printf 'verdict: approve\nreviewed: %s\n%s\n\n## Summary\nMergeable as it is.\n\n## Findings\nNone.\n' "$head" "$by" > "$draft"
   fi
+  ! grep -qx "<outsider>" <<<"$p" || printf '\n## Notes\n\n- old leak: src/checkout.js:4 — the amount of any order\n' >> "$draft"
   reply "The draft is at $draft."
 else
   echo "fake claude: no session kind matches the prompt" >&2; exit 1

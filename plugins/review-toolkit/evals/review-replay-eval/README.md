@@ -55,8 +55,10 @@ per case:
     through `url.<bare>.insteadOf`, so its fetches stay local. The sessions of these arms get the same insteadOf through
     git's environment config, for the HTTPS and SSH forms with or without `.git`, so a git command that names a
     served URL reads the bare copy from any directory.
-  - `tags`: a list drawn from `library`, `cross-repo`, `naming`, `layout` and `comment`, for `score --tag` and
-    `compare --tag`. The last three mark a case whose key has an item on a name, on where code sits, or on a comment.
+  - `tags`: a list drawn from `library`, `cross-repo`, `naming`, `layout`, `comment` and `outsider`, for `score --tag` and
+    `compare --tag`. `outsider` also says that the change needs the outsider session: a `review-lead` run of the case
+    without that session is `incomplete`. Tag each case whose change is critical, which means that it changes what an
+    outsider can do, before a replay of `review-lead`. `naming`, `layout` and `comment` mark a case whose key has an item on a name, on where code sits, or on a comment.
     Give such an item weight 1, so that a `[note]` on it counts in full. Never list a name, a layout or a
     comment under `accepted`: review-lead may report one although a decision fixed it.
 
@@ -78,6 +80,12 @@ per case:
   render, no Figma and no design reviewer, so `lane-review.sh` adds its own lines at the end of the review prompt: they
   say so, tell the session to review the code, and rule out the reasons `render-unavailable`, `frames-unlocatable` and
   `seat-unavailable`.
+  On a head that `outsider-signals.sh` flags, the outsider session runs beside the two others, as in `run.sh`, and its
+  draft goes to the review session and to the join. When it fails, it alone runs once more. When it fails again, the run
+  stops: it posts nothing, starts no second round, and `lane.status` and the record's `detail` start with
+  `miss: outsider-unbound`. The local `gh` says that the repo is private, so the verdict keeps its lines about old leaks.
+  `cost_usd` and `sessions` hold each try that left a result file. A session that was killed left no price. The run record
+  then names it under `unpriced`, such as `outsider-1`, and `cost_usd` is a lower bound.
 - `review-lead`: `/review-toolkit:review-lead` as a person starts it, below.
 - `plain`: the plain review, through `plain-review.sh run`.
 - `blind`: pass 1 alone, through `plain-review.sh run --prompt pass-1-review.md`.
@@ -92,6 +100,9 @@ Each run record holds the file's path (`arm_file`), its `arm_sha256` and, for a 
 step order, `run.sh`, `plain-review.sh`, prompts and lane tools. It runs the `review-lead` arm from the same worktree.
 Installs, served siblings, grading and scoring stay this checkout's, and so do the other arms. The batch file's `run_sh` is that sha. The worktree sits in `<out>` and is removed
 when the batch ends. `run` refuses a commit with no `lane-review.sh`, or with a `run.sh` this kit cannot read.
+The lane arm of a commit whose `lane-review.sh` does not name the outsider session runs without it. These are the commits
+from before that session, and those from 4887749e, which gave it to `run.sh`, up to the one that gave it to this kit. So such
+a commit from 4887749e on replays without a session that its own lane runs had.
 Both sides run in the sandbox. A lane from a commit with no `reach.md` beside its `lane-review.sh` does not get the lines
 that say what the session cannot reach, so its sessions can lose turns on refused searches.
 
@@ -140,10 +151,14 @@ The verdict is `<work>/scratch/report.md`, the report the skill's join writes. T
 
 - `steps`: whether the `blind` review, the `join` and the `format` check ran, read from files and the transcript. The blind
   review ran when its `status` file reads `ok`, the join when the report holds the join's hidden line, and the check
-  when the session called the checker of the pinned commit and the report passes it.
+  when the session called the checker of the pinned commit and the report passes it. `outsider` is there in two cases: the
+  case has the tag `outsider` and a file of the commit's review-lead skill names `outsider-review.md`, or the review started
+  the session. It ran when `status` in `<work>/tmp/plain-review-<head>-outsider` reads `ok` and `verdict.md` there has a
+  `## Findings` line.
 - `seats`: the reviewer types that ran. No seat is required.
-- `unpriced`: the sessions with no result file, such as a killed blind review. Their cost is missing from `cost_usd`,
-  which sums the lead, its seats and the blind review.
+- `unpriced`: the sessions with no result file, such as a killed blind review, or the first try of an outsider session that
+  ran twice, because the second try clears its folder. Their cost is missing from `cost_usd`, which sums the lead, its
+  seats and the blind sessions.
 
 A run with a report and a step that did not run, or with a session that left neither a result file nor a transcript, is
 `incomplete`: its `detail` names the gap, it is not graded, and it lowers the share of runs graded. A round that writes no

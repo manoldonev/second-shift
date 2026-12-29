@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016,SC2034  # each check's condition is single-quoted for eval, so the variables it reads look unused
-# replay-arms-selftest.sh — the replay kit's arm files, the lane at a sha and the removal counts, on the synthetic
-# fixture with a fake claude. replay-selftest.sh holds the rest of the kit; the two are apart so they run side by side.
+# replay-arms-selftest.sh — the replay kit's arm files, the lane's outsider session, the lane at a sha and the removal
+# counts, on the synthetic fixture with a fake claude. replay-selftest.sh holds the rest of the kit; the two are apart so they run side by side.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 FX="$HERE/fixture"
@@ -36,7 +36,9 @@ g apply "$FX/discount.patch" && g commit -q -am "feat: a flat discount"
 discount="$(g rev-parse HEAD)"
 g checkout -q -b replay/rename main && g apply "$FX/rename.patch" && g commit -q -am "refactor: rename"
 rename="$(g rev-parse HEAD)"
-git clone -q --bare "$T/src" "$T/store.git" && keep "$T/store.git" "$base" "$discount" "$rename"
+g checkout -q -b replay/route main && g apply "$FX/route.patch" && g add -A && g commit -q -m "feat: invite by link"
+route="$(g rev-parse HEAD)"
+git clone -q --bare "$T/src" "$T/store.git" && keep "$T/store.git" "$base" "$discount" "$rename" "$route"
 git init -q -b main "$T/websrc" && printf 'web\n' > "$T/websrc/README.md" && gi "$T/websrc" add -A && gi "$T/websrc" commit -q -m web
 webpin="$(git -C "$T/websrc" rev-parse HEAD)"
 git clone -q --bare "$T/websrc" "$T/web.git" && keep "$T/web.git" "$webpin"
@@ -44,6 +46,11 @@ cp -R "$FX/cases" "$T/cases"
 for f in "$T"/cases/*/case.json; do
   sed -i.bak -e "s/@BASE@/$base/" -e "s/@DISCOUNT@/$discount/" -e "s/@RENAME@/$rename/" -e "s/@WEB@/$webpin/" "$f" && rm "$f.bak"
 done
+# a case set of its own, whose one case the lane flags for the outsider session
+mkdir -p "$T/flagged/route" && printf '# Invite by link\n\nAdd a route that sends an invite.\n' > "$T/flagged/route/ticket.md"
+jq --arg h "$route" '. + {id: "route", head: $h, branch: "replay/route", issue: "SHOP-9", pr: 9, pr_title: "feat: invite by link",
+  control: false, items: [{id: "K1", weight: 3, defect: "a caller with no login sends an invite"}], tags: ["outsider"]}' \
+  "$T/cases/rename/case.json" > "$T/flagged/route/case.json"
 PY=(python3 -I "$HERE/replay.py")
 runs() { "${PY[@]}" run "$T/cases" "$@" --runs 1; }   # <out> <run flags>
 refused() {  # <text of the reason> <out> <run flags>: run exits 2 for that reason and starts no session
@@ -80,6 +87,9 @@ check "a run with no effort set is refused" 'CLAUDE_CONFIG_DIR="$T/noeffort" ref
 echo "arms"
 # Each batch has an out of its own, so they run side by side.
 code="$HERE/arms/code-review.md"
+flagged() { "${PY[@]}" run "$T/flagged" "$T/$1" --arms lane --runs 1 "${@:2}" > "$T/$1.log" 2>&1; }   # <out> <run flags>
+# read with the lane's outsider session below, and started here because it waits for the bound
+FAKE_OUTSIDER=hang flagged fl-late --timeout 20 & late=$!
 runs "$T/out" --jobs 4 --arms "$T/arms/mine.md,$T/arms/prompted.md,$T/arms/skilled.md,$T/arms/narrow.md,$code" > "$T/run.log" 2>&1 & p1=$!
 FAKE_ARM=none runs "$T/out-none" --only discount --arms "$T/arms/mine.md" > /dev/null 2>&1 & p2=$!
 FAKE_ARM=noverdict runs "$T/out-noverdict" --only discount --arms "$T/arms/mine.md" > /dev/null 2>&1 & p3=$!
@@ -139,6 +149,41 @@ check "score sums the removed items and the dropped and decided lines over the a
 check "score.md shows them per arm" 'grep -q "key items removed | dropped lines | decided lines |" "$T/out-removed/score.md" && grep -q "^| mine |.*| 1 | 4 | 2 |$" "$T/out-removed/score.md"'
 check "score --tag counts the tagged cases alone" 'jq -e "[.mine.removed, .mine.dropped_lines, .mine.decided_lines] == [1, 2, 1]" "$T/out-removed/score-library.json" >/dev/null'
 
+echo "the lane's outsider session"
+flagged fl-good & pids=("$!")
+FAKE_OUTSIDER=killed flagged fl-killed & pids+=("$!")
+FAKE_OUTSIDER=nofindings flagged fl-short & pids+=("$!")
+pids+=("$late")
+FAKE_OUTSIDER="killed nofindings" flagged fl-twice & pids+=("$!")
+FAKE_PASS1=killed FAKE_OUTSIDER="nofindings nofindings" flagged fl-both & pids+=("$!")
+FAKE_PASS1=killed flagged fl-again & pids+=("$!")
+for p in "${pids[@]}"; do wait "$p"; done
+run_of() { echo "$T/$1/runs/route-lane-1"; }   # <out>
+rec() { jq -e "$2" "$(run_of "$1").json" > /dev/null; }   # <out> <jq condition>
+held='(.text | test("(?m)^verdict: needs-work")) and (.text | test("(?m)^- \\[blocker\\] B[0-9]+ \\[outsider B1\\] src/routes/invite.js:3"))'
+check "on a flagged case the lane runs four sessions, and the blocker that only the outsider session raised is in the verdict" \
+  'rec fl-good ".status == \"ok\" and (.sessions | length) == 4 and .cost_usd == 0.04 and (has(\"unpriced\") | not) and $held"'
+check "the verdict of a replay keeps its line about an old leak" 'rec fl-good ".text | test(\"(?m)^- old leak: src/checkout.js:4\")"'
+check "a session that returns no findings section runs once more, and both tries are in the cost and the sessions" \
+  'rec fl-short ".status == \"ok\" and (.sessions | length) == 5 and .cost_usd == 0.05 and (has(\"unpriced\") | not) and $held"'
+check "a try that was killed, or stopped at its bound, runs once more and is named as unpriced" \
+  'for o in fl-killed fl-late; do rec "$o" ".status == \"ok\" and (.sessions | length) == 4 and .cost_usd == 0.04 and .unpriced == [\"outsider-1\"] and $held" || break; done && grep -qx timeout "$(run_of fl-late)/state/outsider-1.status"'
+stopped() {  # <out>: the run ended on the session's second failure, with no comment and no second round
+  local d; d="$(run_of "$1")"
+  grep -q "^miss: outsider-unbound — " "$d/lane.status" && [ "$(jq length "$d/gh/comments.json")" -eq 0 ] \
+    && [ -z "$(find "$d/state" -name 'review-1.json' -o -name 'pass1-2.*')" ] && rec "$1" '.status == "no-verdict" and .text == null'
+}
+check "a second failure stops the run, and its record holds the cost of each session" \
+  'stopped fl-twice && rec fl-twice "(.detail | startswith(\"miss: outsider-unbound\")) and (.sessions | length) == 3 and .cost_usd == 0.03 and .unpriced == [\"outsider-1\"]"'
+check "it stops the run also when pass 1 failed in that round" 'stopped fl-both && rec fl-both ".unpriced == [\"pass1-1\"] and (.sessions | length) == 3"'
+check "a second round uses the good draft of the first one again" \
+  'grep -qx "posted 2" "$(run_of fl-again)/lane.status" && [ ! -e "$(run_of fl-again)/blind/outsider-2" ] && rec fl-again "(.sessions | length) == 5 and .unpriced == [\"pass1-1\"] and $held"'
+writable() { jq -e --arg d "$CLAUDE_CONFIG_DIR/projects/${2//[^A-Za-z0-9]/-}" '.filesystem.allowWrite | index($d) != null' "$1/sandbox/settings.json" > /dev/null; }   # <run folder> <session folder>
+check "the sandbox rules of a lane run let each outsider try write its own transcript" \
+  'd="$(run_of fl-good)"; for x in outsider-1 outsider-1-try2 outsider-2 outsider-2-try2; do writable "$d" "$d/blind/$x/tree" || break; done'
+check "the rules of a header arm and of a prompt arm name no outsider folder" \
+  '! grep -q outsider "$r-mine-1/sandbox/settings.json" && ! grep -q outsider "$r-prompted-1/sandbox/settings.json"'
+
 echo "the lane at a sha"
 # A repo that holds the kit and dev-pipeline, with an older commit whose lane differs in each part the arm takes from it:
 # lane-review.sh hands review_prompt its two drafts in the other order, as that commit's run.sh reads them.
@@ -148,6 +193,9 @@ git init -q -b main "$K" && gi "$K" add -A && gi "$K" commit -q -m today && toda
 swap() { sed -i.bak "$2" "$1" && rm "$1.bak"; }
 swap "$KR/lane-review.sh" 's|"$STATE/pass1-verdict-$RA.md" "$blind"|"$blind" "$STATE/pass1-verdict-$RA.md"|'
 swap "$DP/skills/run/run.sh" 's|^review_prompt() {|review_prompt() { set -- "$1" "$2" "$4" "$3" "${5:-}"; echo "OLD RUN.SH";|'
+# that commit is from before the outsider session
+swap "$KR/lane-review.sh" '/outsider/d'
+swap "$DP/skills/run/run.sh" '/^outsider_due() {/,/^}/d'; swap "$DP/skills/run/run.sh" '/^outsider_draft() {/,/^}/d'
 swap "$DP/skills/run/plain-review.md" 's|^You are acting as a reviewer|OLD PROMPT. You are acting as a reviewer|'
 swap "$DP/tools/plain-review.sh" 's|^  echo "$has" > "$out/ticket"|&; true|'
 swap "$DP/tools/verdict-check.sh" '2s|^|# old tools\
@@ -159,12 +207,19 @@ gi "$K" checkout -q -f -B main "$today"
 swap "$DP/skills/review/SKILL.md" '/END verdict-style -->$/d' && gi "$K" commit -q -am unclosed && unclosed="$(git -C "$K" rev-parse HEAD)"
 gi "$K" checkout -q -f -B main "$today"
 PY=(python3 -I "$KR/replay.py")
+swap "$DP/skills/run/run.sh" 's|^outsider_draft() {|outsider_answer() {|'
+check "a checkout whose run.sh lacks a function that its lane-review.sh calls is refused" \
+  'refused "run.sh no longer defines outsider_draft" "$T/no-at" --arms lane'
+gi "$K" checkout -q -f -B main "$today"
 check "the older commit differs in lane-review.sh, run.sh, a prompt and the tools" '[ "$(git -C "$K" diff --name-only "$today" "$old" | wc -l | tr -d " ")" -eq 5 ]'
 check "a sha with no lane-review.sh is refused" 'refused "that commit has no plugins/review-toolkit/evals/review-replay-eval/lane-review.sh" "$T/no-at" --arms lane --lane-at "$none"'
 check "a sha whose run.sh the kit cannot read is refused" 'refused "run.sh no longer defines blind_collect" "$T/no-at" --arms lane --lane-at "$unreadable"'
 runs "$T/at" --arms lane --lane-at "$old" --jobs 2 > "$T/at.log" 2>&1; rc=$?
 rp="$T/at/runs/rename-lane-1/state/review-1.prompt"
 check "the lane at an older sha returns its verdicts" '[ "$rc" -eq 0 ] && [ "$(jq -r .status "$T"/at/runs/*.json | sort -u)" = ok ]'
+flagged at-route --lane-at "$old"
+check "a commit from before the outsider session replays a flagged case with its three sessions" \
+  '! git -C "$K" show "$old:plugins/dev-pipeline/skills/run/run.sh" | grep -qE "^outsider_(due|draft)\(\)" && rec at-route ".status == \"ok\" and (.sessions | length) == 3" && [ ! -e "$(run_of at-route)/blind/outsider-1" ]'
 check "it runs that commit's run.sh in that commit's step order: each draft is under its own heading" \
   'grep -qx "OLD RUN.SH" "$rp" && [[ "$(sed -n "/^<blind>/,/^<\/blind>/p" "$rp")" == *"breaks the reducer"* ]] && [[ "$(sed -n "/^<pass-1>/,/^<\/pass-1>/p" "$rp")" == *"verdict: approve"* ]]'
 check "its blind sessions read that commit's prompts" 'grep -rq "OLD PROMPT" "$T/at/runs/rename-lane-1/blind"  || grep -rq "OLD PROMPT" "$T/at/runs/rename-lane-1/state"'
@@ -181,7 +236,7 @@ check "a lane whose review skill has an unreadable text block stops before its r
 check "the worktree is gone after the batch" '[ "$(git -C "$K" worktree list | wc -l | tr -d " ")" -eq 1 ]'
 
 if [ "$FAIL" -ne 0 ]; then
-  echo "--- logs"; tail -n 40 "$T/run.log" "$T/grade.log" "$T/refused.log" "$T/at.log" 2>/dev/null
+  echo "--- logs"; tail -n 40 "$T/run.log" "$T/grade.log" "$T/refused.log" "$T/at.log" "$T"/fl-*.log "$T"/fl-*/runs/*/lane.log 2>/dev/null
 fi
 echo "replay-arms-selftest: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -255,8 +255,8 @@ kit_last() {  # <run>: the prompt's last section comes after run.sh's own last o
 }
 check "the prompt of a replayed lane review ends with the kit's own lines, with and without a frame row" \
   'kit_last discount-lane-1 && kit_last rename-lane-1'
-check "the lane arm ran pass 1, plain and the review session" \
-  '[ "$(jq -r ".sessions | length" "$T/out/runs/discount-lane-1.json")" -eq 3 ]'
+check "on cases that are not flagged the lane arm ran pass 1, plain and the review session alone" \
+  'jq -se "all((.sessions | length) == 3 and (has(\"unpriced\") | not))" "$T"/out/runs/*-lane-1.json > /dev/null && [ -z "$(find "$T/out/runs" -path "*/blind/outsider*")" ]'
 check "each run records the model and the CLI version" \
   '[ "$(jq -r "[.models[0], .cli] | join(\" \")" "$T/out/runs/discount-plain-1.json")" = "fake-model-1 0.0.0 (fake)" ]'
 check "every session ran with project settings only and no MCP" \
@@ -349,7 +349,7 @@ echo "run-functions' output file"
 RF="$T/rf" RFK=plugins/review-toolkit/evals/review-replay-eval RFR=plugins/dev-pipeline/skills/run
 rf() { git -C "$RF" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }
 mkdir -p "$RF/$RFK" "$RF/$RFR"
-cp "$HERE/replay.py" "$RF/$RFK/" && cp "$HERE/../../../dev-pipeline/skills/run/run.sh" "$RF/$RFR/"
+cp "$HERE/replay.py" "$HERE/lane-review.sh" "$RF/$RFK/" && cp "$HERE/../../../dev-pipeline/skills/run/run.sh" "$RF/$RFR/"
 printf 'mine\n' > "$RF/held.sh.flags"
 git init -q -b main "$RF" && rf add -A && rf commit -q -m tree && rf worktree add -q --detach "$T/rf-wt"
 RFC=(python3 -I "$RF/$RFK/replay.py" run-functions)

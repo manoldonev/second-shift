@@ -1,0 +1,11 @@
+--- /dev/null
++++ b/src/routes/invite.js
+@@ -0,0 +1,8 @@
++module.exports = (app, mailer) => {
++  app.get('/invite', async (req, res) => {
++    await mailer.sendInvite(req.query.to);
++    res.json({ sent: true });
++  });
++};
++
++module.exports.path = '/invite';

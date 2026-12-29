@@ -62,13 +62,16 @@ RUN_VARS = ("TEST_PATH_ERE", "FRAMES_CELL_RULE")
 INIT_RE = re.compile(r'^[A-Z][A-Z0-9_]*=(""|[0-9]+)(; [A-Z][A-Z0-9_]*=(""|[0-9]+))*$')
 RUN_NEEDS = ("review_input", "review_prompt", "review_allowlist", "inner_ms", "blind_inputs", "blind_start",
              "blind_collect", "later_review", "joined_post", "spawn", "record_at_first")
+# Needed only when the commit's own lane-review.sh calls them: an older run.sh has no outsider session.
+OUTSIDER_NEEDS = ("outsider_due", "outsider_draft")
+OUTSIDER_PROMPT = "outsider-review.md"
 FLAGS_FROM, FLAGS_TO = 'DISALLOWED="AskUserQuestion', "SPAWN_COMMON=("
 GIT_ENV = {"GIT_AUTHOR_NAME": "replay", "GIT_AUTHOR_EMAIL": "replay@example.invalid",
            "GIT_COMMITTER_NAME": "replay", "GIT_COMMITTER_EMAIL": "replay@example.invalid"}
 CASE_KEYS = {"id", "store", "head", "base", "base_branch", "branch", "issue", "pr", "pr_title", "record", "plans_dir",
              "control", "items", "accepted", "install", "siblings", "tags"}
 SIBLING_KEYS = ("slug", "store", "default_branch", "sha")
-TAGS = ("library", "cross-repo", "naming", "layout", "comment")
+TAGS = ("library", "cross-repo", "naming", "layout", "comment", "outsider")
 SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 URL_RE = re.compile(r"^(?:[a-z+]+://(?:[^@/\s]+@)?[^/\s]+/|[^@/\s]+@[^:/\s]+:)([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/.*)?$")
 SOURCES_FILE = ".claude/second-shift/qa-context.md"
@@ -228,10 +231,11 @@ def bash_parses(chunk: str) -> bool:
     return subprocess.run(["bash", "-n"], input=chunk, text=True, capture_output=True).returncode == 0
 
 
-def run_functions(text: str) -> tuple[str, str]:
+def run_functions(text: str, lane: str) -> tuple[str, str]:
     """Every function run.sh defines with the globals they read, and its session-flags block, as text: run.sh runs
     its launch at the top level and has no source guard, so it is read, never sourced. Its top-level literal
-    initializers come along, so a global the functions read under set -u is never unbound."""
+    initializers come along, so a global the functions read under set -u is never unbound. lane: the text of the
+    lane-review.sh that calls them."""
     lines = text.split("\n")
     out, names = [l for l in lines if INIT_RE.match(l)], set()
     for v in RUN_VARS:
@@ -258,7 +262,8 @@ def run_functions(text: str) -> tuple[str, str]:
                 break
             j += 1
         out.extend(lines[i:j + 1]); names.add(m[1]); i = j + 1
-    missing = [n for n in RUN_NEEDS if n not in names]
+    needs = [*RUN_NEEDS, *(n for n in OUTSIDER_NEEDS if re.search(rf"\b{n}\b", lane))]
+    missing = [n for n in needs if n not in names]
     if missing:
         raise KitError(f"run.sh no longer defines {', '.join(missing)}")
     a = next((k for k, l in enumerate(lines) if l.startswith(FLAGS_FROM)), None)
@@ -281,8 +286,8 @@ def git_tracks(path: Path) -> bool:
     return r.returncode == 0 and not p.is_dir()
 
 
-def write_functions(dest: Path, text: str) -> Path:
-    body, flags = run_functions(text)
+def write_functions(dest: Path, text: str, lane: str) -> Path:
+    body, flags = run_functions(text, lane)
     flags_dest = Path(f"{dest}.flags")
     for f in (dest, flags_dest):
         if git_tracks(f):
@@ -292,20 +297,20 @@ def write_functions(dest: Path, text: str) -> Path:
     return dest
 
 
-def lane_source(ref: str) -> tuple[str, str]:
-    """The sha the lane arm's run.sh is read from, and its text: this checkout's own, or that of --lane-at, refused here
-    when the kit cannot run the lane of that commit."""
+def lane_source(ref: str) -> tuple[str, str, str]:
+    """The sha the lane arm runs from, and the texts of its run.sh and lane-review.sh: this checkout's own, or those of
+    --lane-at, refused here when the kit cannot run the lane of that commit."""
     if not ref:
-        return git(["rev-parse", "HEAD"], REPO), RUN_SH.read_text()
+        return git(["rev-parse", "HEAD"], REPO), RUN_SH.read_text(), (REPO / LANE_REVIEW).read_text()
     sha = git(["rev-parse", "--verify", f"{ref}^{{commit}}"], REPO)
     if subprocess.run(["git", "-C", str(REPO), "cat-file", "-e", f"{sha}:{LANE_REVIEW}"], capture_output=True).returncode:
         raise KitError(f"--lane-at {ref}: that commit has no {LANE_REVIEW}")
-    text = git(["show", f"{sha}:{RUN_SH.relative_to(REPO)}"], REPO)
+    text, lane = (git(["show", f"{sha}:{path}"], REPO) for path in (RUN_SH.relative_to(REPO), LANE_REVIEW))
     try:
-        run_functions(text)
+        run_functions(text, lane)
     except KitError as e:
         raise KitError(f"--lane-at {ref}: {e}") from e
-    return sha, text
+    return sha, text, lane
 
 
 # ---------- checkouts ----------
@@ -770,6 +775,21 @@ def session_env(bindir: Path, ghdir: Path | None = None) -> dict:
     return env
 
 
+def result_in(f: Path) -> dict | None:
+    """The result that a session printed at its end, or None when the file holds none."""
+    try:
+        j = json.loads(f.read_text())
+    except (OSError, ValueError):
+        return None
+    return j if isinstance(j, dict) and "session_id" in j and "modelUsage" in j else None
+
+
+def lane_unpriced(work: Path) -> list[str]:
+    """The sessions of a lane run that started and left no price, such as outsider-1. run.sh writes a .start file for each."""
+    starts = sorted((work / "state").glob("*.start"))
+    return [f.stem for f in starts if (result_in(f.with_suffix(".json")) or {}).get("total_cost_usd") is None]
+
+
 def results_of(work: Path, served: set[str] = frozenset()) -> list[dict]:
     out = []
     for f in sorted(work.rglob("*.json")):
@@ -777,11 +797,8 @@ def results_of(work: Path, served: set[str] = frozenset()) -> list[dict]:
             continue
         if f.relative_to(work).parts[0] in {"siblings", *served}:
             continue
-        try:
-            j = json.loads(f.read_text())
-        except (OSError, ValueError):
-            continue
-        if isinstance(j, dict) and "session_id" in j and "modelUsage" in j:
+        j = result_in(f)
+        if j:
             out.append(j)
     return out
 
@@ -823,9 +840,16 @@ def lead_env(work: Path, a) -> dict:
     return {"PLAIN_CLAUDE": str(SHIM), "REPLAY_MODEL": a.model, "REPLAY_SESSIONS": str(work / "sessions.txt")}
 
 
-def lead_evidence(work: Path, head: str, sid: str, priced: list[str], repo: Path) -> dict:
+def has_outsider_step(repo: Path) -> bool:
+    """Whether the review-lead of a checkout starts the outsider session: it must name that session's prompt file."""
+    skill = repo / "plugins/review-toolkit/skills/review-lead"
+    return any(OUTSIDER_PROMPT in f.read_text(errors="replace") for f in skill.rglob("*") if f.is_file())
+
+
+def lead_evidence(work: Path, head: str, sid: str, priced: list[str], repo: Path, tags: list[str]) -> dict:
     """What files and transcripts show of a review-lead run, never the review's own words: the steps that ran, the seats,
-    and its sessions, `unpriced` those with no result file and `unseen` those of them with no transcript either."""
+    and its sessions, `unpriced` those with no result file and `unseen` those of them with no transcript either. The
+    outsider step is among the steps only when the case needs it and the commit has it, or when the review started it."""
     dirs = config_dirs()
     ids = work / "sessions.txt"
     nested = ids.read_text().split() if ids.is_file() else []
@@ -844,11 +868,17 @@ def lead_evidence(work: Path, head: str, sid: str, priced: list[str], repo: Path
                 seats.add(str(json.loads(m.read_text()).get("agentType")))
             except (ValueError, AttributeError):
                 continue
+    ok = lambda f: f.is_file() and f.read_text().strip() == "ok"
+    steps = {"blind": ok(status),
+             "join": report.is_file() and re.search(r"^<!-- plain-vs-lane:", report.read_text(errors="replace"), re.M) is not None,
+             "format": called and subprocess.run(["bash", str(checker), str(report)], capture_output=True).returncode == 0}
+    outsider = outsider_dir(work, head)
+    if outsider.is_dir() or ("outsider" in tags and has_outsider_step(repo)):
+        draft = outsider / "verdict.md"
+        steps["outsider"] = ok(outsider / "status") and draft.is_file() \
+            and re.search(r"^## Findings\s*$", draft.read_text(errors="replace"), re.M) is not None
     return {"sessions": sessions, "unpriced": unpriced, "unseen": [s for s in unpriced if not transcript_of(s, dirs)],
-            "seats": sorted(s for s in seats if s.endswith("-reviewer")),
-            "steps": {"blind": status.is_file() and status.read_text().strip() == "ok",
-                      "join": report.is_file() and re.search(r"^<!-- plain-vs-lane:", report.read_text(errors="replace"), re.M) is not None,
-                      "format": called and subprocess.run(["bash", str(checker), str(report)], capture_output=True).returncode == 0}}
+            "seats": sorted(s for s in seats if s.endswith("-reviewer")), "steps": steps}
 
 
 def header_session(c: dict, arm: dict, b: dict, work: Path, rules: dict, bindir: Path, a) -> dict:
@@ -911,12 +941,19 @@ def header_session(c: dict, arm: dict, b: dict, work: Path, rules: dict, bindir:
     return {"text": text, "status": "posted" if text else f"miss: {why}", "sid": sid, "level": level[1] if level else None}
 
 
+def outsider_dir(work: Path, head: str) -> Path:
+    """The folder of the outsider session that review-lead starts."""
+    return work / f"tmp/plain-review-{head}-outsider"
+
+
 def session_cwds(arm: dict, work: Path, head: str) -> list[Path]:
     """Where the sessions of a run start."""
     if arm["kind"] == "lane":
-        blind = [work / f"blind/{x}-{n}/tree" for x in ("pass1", "plain") for n in (1, 2)]
+        blind = [work / f"blind/{x}/tree" for n in (1, 2) for x in (f"pass1-{n}", f"plain-{n}", f"outsider-{n}", f"outsider-{n}-try2")]
     else:
         blind = [work / (f"tmp/plain-review-{head}/tree" if arm["kind"] == "header" else "blind-out/tree")]
+    if arm["name"] == LEAD:
+        blind.append(outsider_dir(work, head) / "tree")
     return [work / "checkout", *blind]
 
 
@@ -996,6 +1033,9 @@ def review(c: dict, arm: dict, k: int, root: Path, work: Path, funcs: Path, bind
         status = (work / "lane.status").read_text().strip() if (work / "lane.status").exists() else f"exit {rc}"
         comments = json.loads((ghdir / "comments.json").read_text())
         text = comments[-1]["body"] + "\n" if comments else None
+        unpriced = lane_unpriced(work)
+        if unpriced:
+            rec["unpriced"] = unpriced
     elif arm["kind"] == "header":
         s = header_session(c, arm, b, work, rules, bindir, a)
         text, status, sid = s["text"], s["status"], s["sid"]
@@ -1018,7 +1058,7 @@ def review(c: dict, arm: dict, k: int, root: Path, work: Path, funcs: Path, bind
     sids = [j["session_id"] for j in results]
     verdict = "ok" if text and status.startswith("posted") else "no-verdict"
     if name == LEAD:
-        ev = lead_evidence(work, b["head"], sid, sids, a.lane_repo)
+        ev = lead_evidence(work, b["head"], sid, sids, a.lane_repo, c.get("tags", []))
         sids = ev["sessions"]
         rec.update(steps=ev["steps"], seats=ev["seats"], unpriced=ev["unpriced"])
         gaps = [f"{k} did not run" for k, ran in ev["steps"].items() if not ran]
@@ -1151,8 +1191,8 @@ def run_batch(a) -> int:
         for arm in arms:
             work = run_folder(c, arm, a.start + a.runs - 1, root)
             check_length(work, session_cwds(arm, work, c["head"]))
-    run_sh, run_sh_text = lane_source(a.lane_at)
-    funcs = write_functions(root / "run-functions.sh", run_sh_text)
+    run_sh, *texts = lane_source(a.lane_at)
+    funcs = write_functions(root / "run-functions.sh", *texts)
     bindir = install_gh(root / "bin")
     a.sandbox, a.sandbox_label = sandbox_command()
     if a.sandbox_label.startswith("stand-in"):
@@ -1787,7 +1827,7 @@ def main() -> int:
             print("\n".join(bad) or "ok")
             return 1 if bad else 0
         if a.cmd == "run-functions":
-            write_functions(Path(a.out_file), RUN_SH.read_text())
+            write_functions(Path(a.out_file), RUN_SH.read_text(), (REPO / LANE_REVIEW).read_text())
             return 0
         return {"run": cmd_run, "grade": cmd_grade, "score": cmd_score, "compare": cmd_compare, "calibrate": cmd_calibrate}[a.cmd](a)
     except KitError as e:
