@@ -612,8 +612,8 @@ lines:
 - A protection that any caller can satisfy, such as a token that a public route hands out, is an outsider blocker too,
   and it is no bound of an exposure. Its defect starts with `useless protection:`. When the ticket or the record asked
   for it, quote that text. Only a quote of the code ends it. A check that was there before the PR becomes such a
-  protection when it now also accepts a token that the PR hands out for another purpose, for example because one secret
-  signs both. Report it although you cannot read what the code behind the check then returns, and say so in the scenario.
+  protection when it now also accepts a token that was made for another purpose and that an outsider can get, for
+  example because one secret signs both. When no outsider can get that token, it is a `[note]`. Report it although you cannot read what the code behind the check then returns, and say so in the scenario.
   When the lines before that code refuse the token, it is no finding.
 - Its `Fix:` line never offers `accept the gap`. When only a person can allow the path, the line asks for a recorded
   exposure. On a PR with no record, it asks for a sentence in the ticket that names who may call, what they get and what
