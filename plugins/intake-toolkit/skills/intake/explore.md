@@ -93,9 +93,11 @@ minutes and returns the failed form.
 
 While it runs, read the ticket (or the parent and its slices), the affected code, the repo's ADRs
 and decision docs (wherever CLAUDE.md routes), and Split's map when Split ran. Every question the
-codebase answers is answered here and recorded `codebase-derived` — never asked. Two exceptions are asked: a choice of
-architecture that the ticket states (`interview.md`, "The ticket's architecture"), and what happens to a
-form of input that a criterion does not name ("Input that the work does not control"). Answer
+codebase answers is answered here and recorded `codebase-derived` — never asked. Three exceptions are asked: a choice of
+architecture that the ticket states (`interview.md`, "The ticket's architecture"), what happens to a
+form of input that a criterion does not name ("Input that the work does not control"), and something that
+would be open to everyone ("What an outsider can do"). Decide here whether the ticket matches that last
+section, and answer its questions on the design from the code. Answer
 every other question **by running something** wherever something can be run (a grep count, `ls`,
 `git cat-file`, a tool's `--help`) and keep the command and its decisive output: a `file:line` you
 read is a pointer, not verification (`interviewing-baseline`, "Evidence").
@@ -141,6 +143,8 @@ shared run (`interview.md`, "On a split").
 
 ## Outcome for the receipt
 
-`Explore:` says what you explored (`done — the worker, its DTOs and the proxy config`). `Fan-out:`
+`Explore:` says what you explored (`done — the worker, its DTOs and the proxy config`). On a ticket
+that matches "What an outsider can do" (`interview.md`), it also names each way that matched and says that
+the outsider questions were answered. On any other ticket it says nothing about them. `Fan-out:`
 says `ran — <n> items, see Fan-out` (on a slice: `ran once for the #<parent> split — <n> items
 touch this slice`), or carries the skipped or failed form above.

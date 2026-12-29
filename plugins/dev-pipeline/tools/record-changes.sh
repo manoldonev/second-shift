@@ -130,10 +130,10 @@ for my $id (@$head_ids) {
                     [pointers($was ? $was->{line} : ''), pointers($first_bullet->{$id} // '')]);
     my $undo = $was ? "put back the first commit's row" : 'remove the row';
     # run.sh hands the next build only the first 400 characters of a line, so this one stays below that
-    push @red, "$id was " . lc($verb) . " and credits the operator with no new pointer. "
-      . "If the operator said it, add Operator: \"<exact words>\" or the comment's https:// link to the Resolution or the '- $id:' bullet. "
-      . "Otherwise set user-delegated and end the Resolution with '$verb in build: <reason>', or $undo. "
-      . "Never write words that the operator did not say.";
+    push @red, "$id was " . lc($verb) . " with no new pointer to the operator's words. "
+      . "Add Operator: \"<exact words>\" or the comment's https:// link to its Resolution or bullet. "
+      . "For an answer that lets an outsider do something, a link alone does not count. "
+      . "Never invent words: with none, set user-delegated and end the Resolution with '$verb in build: <reason>', or $undo.";
   } elsif (!$answers_only && $is->{provenance} ne 'ticket-sourced') {
     next if has_new([reasons($is->{resolution})], [reasons($was ? $was->{resolution} : '')]);
     push @red, "$id was $done and gives no new reason. End its Resolution with one sentence: '$verb in build: <reason>'.";
