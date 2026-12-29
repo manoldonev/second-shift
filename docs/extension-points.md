@@ -105,7 +105,7 @@ native verbs only.
 ## Maturity stage
 E.g. "pre-auth: no ownership parameter or guards exist yet". Read by: security-reviewer
 (missing tenancy scoping in a declared pre-auth codebase files as forward-compatibility,
-not a new Critical).
+not a new Critical). The note does not excuse a finding that names what an outsider gains.
 
 ## Architectural invariants & deliberate deviations
 The rules that must hold, and the places you knowingly break convention. Read by: all
@@ -176,7 +176,10 @@ absent: reviewers infer conservatively and say so.
 ### Verified calibration claims (`second-shift-claims`)
 
 Maturity-calibration claims are severity waivers — security-reviewer downgrades Criticals to
-`[Pre-existing]` on their word — and prose does not expire on its own. Declare every
+`[Pre-existing]` on their word — and prose does not expire on its own. No claim lowers a finding
+that names what an outsider gains, such as a new route that anyone can call. To allow such a route,
+write who may call it, what they get and what bounds it in the decision record, or in the ticket
+when the PR has no record. Declare every
 severity-downgrading claim in a fenced block (fence-tag anchored, so it works
 in any `.claude/second-shift/**/*.md` regardless of heading layout). The tag must be exactly
 ` ```second-shift-claims ` at column 0 — reviewers do not recognize an indented or typo'd tag as a claims

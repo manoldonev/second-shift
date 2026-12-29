@@ -48,9 +48,9 @@ For best synthesis quality, invoke this skill from a session running on an Opus-
 
 ## Maturity calibration
 
-Before classifying findings, understand the codebase's current maturity. If `.claude/second-shift/review-context.md` exists in the repo under review, load it — it declares the repo's stack, maturity stage, and known-accepted patterns (e.g. a pre-auth placeholder, absent web test infra, no shared client, validation at a specific layer). Each reviewer self-loads that shared file plus its own `.claude/second-shift/review-context/<reviewer-name>.md` when present (per-reviewer repo rules; additive, never protocol-weakening) — do not paste either file into dispatch prompts. Honor the context when triaging: a PR that follows a declared, established gap is CONSISTENT, not a new finding.
+Before classifying findings, understand the codebase's current maturity. If `.claude/second-shift/review-context.md` exists in the repo under review, load it — it declares the repo's stack, maturity stage, and known-accepted patterns (e.g. a pre-auth placeholder, absent web test infra, no shared client, validation at a specific layer). Each reviewer self-loads that shared file plus its own `.claude/second-shift/review-context/<reviewer-name>.md` when present (per-reviewer repo rules; additive, never protocol-weakening) — do not paste either file into dispatch prompts. Honor the context when triaging: a PR that follows a declared, established gap is CONSISTENT, not a new finding. A maturity note excuses no finding that names what an outsider gains.
 
-**Rule: A PR that follows existing codebase patterns is CONSISTENT, not broken.** Only flag a pattern as critical if the PR _introduces a new gap_ that didn't exist before, or if the gap creates an immediate exploitable risk in the current deployment context.
+**Rule: A PR that follows existing codebase patterns is CONSISTENT, not broken.** Only flag a pattern as critical if the PR _introduces a new gap_ that didn't exist before, or if the gap creates an immediate exploitable risk in the current deployment context. The rule does not hold for a finding that names what an outsider gains: see "The outsider exception" in [`lead-pass-checklist.md`](lead-pass-checklist.md). It wins over each rule of this skill that excuses an existing pattern.
 
 ## Consumer config: reviewer registry
 
@@ -85,7 +85,7 @@ Specialized reviewer sub-agents (Sonnet, mostly) produce false positives regular
 
 - Read the source material yourself BEFORE dispatching sub-agents
 - Critically evaluate every finding against your own reading of the code and existing patterns
-- Dismiss findings that don't hold up on closer inspection (especially when a reviewer flags an established pattern as a problem)
+- Dismiss findings that don't hold up on closer inspection (especially when a reviewer flags an established pattern as a problem, unless the outsider exception applies)
 - Never auto-fail or auto-escalate a finding to blocker/critical severity based solely on a sub-agent's classification
 - When in doubt, read the actual code yourself before relaying a finding
 - Resolve gaps yourself when the answer is determinable from the codebase or the document at hand
@@ -115,18 +115,18 @@ The Scope Completeness Gate (see Synthesis Rules) is the one exception — its F
 3. Read 2-3 existing files in the same directory to understand current patterns, never a plan file ("Before the pass: the plan files stay closed" below)
 4. Find the committed decision record (see "The committed decision record" below), the OpenSpec change (see "The OpenSpec change" below), any plan or spec the user names, and the ticket key (see "The ticket key" below, used to dispatch scope-completeness-reviewer). Find the record, the change and the plan by path only: from here until the lead pass is done, "Before the pass: the plan files stay closed" below says what you may read of them
 5. Determine which reviewers to spawn based on change size + file routing
-6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. Then run the **frame comparison** yourself, when the ticket or the PR links Figma frames (see "The frame comparison" below), because it can ask the operator a question in the first minutes. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions (performance only when its reviewer was not dispatched), plus security whenever its conditional did not fire. Then read the plan files, and do what needs them (see "After the pass: read the plan files" below)
+6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. On a critical change, and in doubt, start the **outsider session** beside it (see "The outsider session" below). Then run the **frame comparison** yourself, when the ticket or the PR links Figma frames (see "The frame comparison" below), because it can ask the operator a question in the first minutes. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions (performance only when its reviewer was not dispatched), plus security whenever its conditional did not fire. Then read the plan files, and do what needs them (see "After the pass: read the plan files" below)
 7. Run the fan-out by invoking `code-review.mjs` via the `Workflow` tool with the selected `reviewers` (the script issues them in parallel via `agent()`) — do NOT run them sequentially. **When step 5 selected nothing, skip this step and step 8 entirely**: the script rejects an empty `reviewers[]`, and the round is the lead pass plus synthesis
 8. Wait for the script to return the structured findings
 9. If this is round 2+ of a multi-round review, apply prior round context (see below)
 10. Deduplicate findings (see below) — lead-pass findings, frame findings and subagent findings dedup against each other exactly as two subagents' do
 11. Apply confidence filter (see below)
-12. Triage remaining findings against existing patterns
+12. Triage remaining findings against existing patterns, which excuse no finding under the outsider exception
 13. Apply Scope Completeness Gate (hard gate — see below)
 14. Cross-reviewer self-check (see below)
 15. Write the knowledge-base contributions, when the repo declares a sink (see Knowledge-base contributions below)
 16. Synthesize the report in the verdict format (see "Report format" below)
-17. Judge the plain review's findings, then join the rest into the report (see "The plain review" below)
+17. Judge the plain review's findings, and those of the outsider session. On a critical change, search for similar cases (see "The outsider session" below). Then join the rest into the report (see "The plain review" below)
 18. Check the joined report's format, and give it (see "Check the format" below)
 19. Offer to post the report on the branch's PR as a pending review (see "Posting the report" below)
 
@@ -549,6 +549,109 @@ bash "$PT/plain-review.sh" run --worktree "$(git rev-parse --show-toplevel)" --b
 
 With no `--out`, the run writes to `out-dir <head sha>` and first clears what an earlier run left there.
 
+### The outsider session
+
+A third session answers one question: what can an outsider do after this change? It is the outsider session of the
+lane review, with the same prompt. An outsider is defined in `lead-pass-checklist.md`, "Is the change critical?".
+
+**When it runs.** Read that definition, and decide from the diff before you start the plain review. Start this session
+when the change is critical, and also when you are in doubt. Call no script to decide. On any other change, skip this
+session. When Routing has voided the round, do not start it.
+
+First check that the installed dev-pipeline has it:
+
+```bash
+PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" && [ -f "$PT/../skills/run/outsider-review.md" ] && \
+grep -q '^usage().*--ticket-text' "$PT/verdict-join.sh" && echo "the outsider session can run"
+```
+
+**Start it** beside the plain review. Run the plain review's start block a second time with `run_in_background`, with
+two more options: `--prompt "$PT/../skills/run/outsider-review.md"` and
+`--out "$(bash "$PT/plain-review.sh" out-dir <head sha>)-outsider"`.
+
+**Wait for it** as for the plain review. It failed when the run exits non-zero, or when `verdict.md` in its out dir has
+no `## Findings` line. `why` in the same dir says why. Run its block once more.
+
+**It did not run** when it failed twice, or when the check above does not print its line. Then do all of this:
+- Give the rest of the report. Keep every other finding.
+- Write `verdict: needs-work` with line 3 `reason: seat-unavailable`.
+- Add the entry `outsider check: not run, <why>` to the `Not reviewed:` line.
+
+This holds only for a change that needs the session. A change that does not need it gets no such entry.
+
+**Print its draft** with this block, after it returned:
+
+```bash
+PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" || exit 1
+O="$(bash "$PT/plain-review.sh" out-dir <head sha>)-outsider" || exit 1
+if grep -q '^## Findings' "$O/verdict.md" 2>/dev/null; then cat "$O/verdict.md"; else echo "It did not return: $(cat "$O/why" 2>/dev/null || echo 'no reason was written')."; fi
+```
+
+Its answers for each entry point are under `## Answers`, and the old holes that it saw are under `## Old leaks`.
+
+**Judge its findings (Process step 17).** A path on which the PR lets an outsider get data, trigger an effect or control
+cost is an outsider blocker, whoever raised it: this session, the lead pass, a reviewer or the plain review. The finding
+says who can call it and what they get. These rules win over every rule on duplicates, confidence, triage and dropped
+lines:
+- It is a `[blocker]` with the tag `[outsider <id>]` right after its own id, before its dimension:
+  `- [blocker] B1 [outsider B2] [Security] path:line — <defect>`. The id is the one that this session gave it. Give it
+  `[outsider]` with no id when this session did not raise it. Each one is its own entry with one outsider id, before
+  every other blocker.
+- A quote of the code that proves it wrong ends it. Write
+  `- dropped: <file:line> outsider <id> — <the finding> — <file:line> ` and then that code in backticks. The quote is
+  the last part of the line. A command and its output are no such quote.
+- A recorded exposure ends it, when it names who may call, what they get or trigger, and what bounds it, and the code
+  stays inside that. With a committed decision record, it is a row of Kind `intent` that is `user-answered` or
+  `ticket-sourced` and unchanged since the record's first commit, or a later `user-answered` row with the operator's
+  words (`Operator: "…"`). Write `- decided: <file:line> outsider <id> — <the finding> — D-n`, with the row's id last.
+- With no record, a sentence of the ticket's title or body that names these three things takes the place of the row.
+  Write `- decided: <file:line> outsider <id> — <the finding> — "<ticket sentence>"`, with the sentence copied exactly
+  and last. A comment on the ticket does not count.
+- Nothing else ends it: no maturity note, no sibling, no low confidence. The join adds back each finding of this session
+  that has none of these lines and no tag on an open `[blocker]`.
+- A protection that any caller can satisfy, such as a token that a public route hands out, is an outsider blocker too,
+  and it is no bound of an exposure. Its defect starts with `useless protection:`. When the ticket or the record asked
+  for it, quote that text. Only a quote of the code ends it. A check that was there before the PR becomes such a
+  protection when it now also accepts a token that was made for another purpose and that an outsider can get, for
+  example because one secret signs both. When no outsider can get that token, it is a `[note]`. Report it although you cannot read what the code behind the check then returns, and say so in the scenario.
+  When the lines before that code refuse the token, it is no finding.
+- Its `Fix:` line never offers `accept the gap`. When only a person can allow the path, the line asks for a recorded
+  exposure. On a PR with no record, it asks for a sentence in the ticket that names who may call, what they get and what
+  bounds it. It never asks for a record row there.
+
+**An old hole** is insecure code that was open to an outsider before the PR, and that the PR does not copy, make worse or
+rely on. It is no finding and does not change the verdict. Write one line for it in `## Notes`:
+`- old leak: <file:line> — <what an outsider gets> — file it`. When a session raised it as a finding, name that
+finding's id after the file:line, `outsider <id>` or `blind <id>`. Then write its `- dropped:` line too, with the code
+that was there before the PR as the quote. Name the hole nowhere else in the report. Keep the line although it changed no
+finding.
+
+**Search for similar cases** on a critical change, after you judged the findings. Start from each security or performance
+finding that is still open, and from no other finding. Search this repo, outside the lines of the diff, for the same
+pattern. Search each sibling repo that `## Sources` in `.claude/second-shift/qa-context.md` names too, and read it by the
+rule in `lead-pass-checklist.md`, "Installed and sibling source". With no `## Sources`, search this repo alone. A match is
+a place that you opened and read, never a line that a search printed.
+- Write one old-leak line for each match, in the form above. In a sibling repo, the place is `<repo>/<file:line>`. For a
+  performance match, the line says what the place costs. A match is no finding and does not change the verdict.
+- Then write one line `- old leak: searched <repos>; not read: <repos>; <k> matches`, also when k is 0. With no sibling
+  repo named, write `no sibling repo is named` in place of the repos that were not read. When the search did not finish,
+  the line says so and why. Write this line only after a search.
+
+**Who may read the old-leak lines.** When your report has one, read the visibility of the PR's repo. `<repo>` is the
+`<owner>/<name>` of the PR's URL. With no PR, leave it out:
+
+```bash
+gh repo view <repo> --json visibility --jq .visibility
+```
+
+Only `PRIVATE` keeps the lines in the report. On any other answer, and when the command fails, pass `--withhold` to the
+join. It moves these lines, and each dropped or decided line that judges the same hole, to `<scratch dir>/withheld.txt`.
+After you give the report, show the person each line of that file in the chat, under the report. When the join cannot
+run, or the check above did not print its line, write no old-leak line in the report on any repo: show the lines in the
+chat only. Never put a withheld line in a post.
+
+### Judge and join
+
 **Judge it, then join it (Process step 17).** Wait for the background run to finish. Never end the turn before it
 does. Print its draft with the void-round block below. Judge each of its findings against the code, as you judge a
 reviewer's. A finding stays unless a read of the code or a command (git, jq or a gh read) disproves it. For each one
@@ -563,7 +666,20 @@ only the finding a dropped line names by its `blind <id>`. Then write your synth
 `date +%s > "<scratch dir>/tr"`. Then run the block below. In it, `<base>` is the base of Process step 1,
 `<mode>` is `headless` when the session runs headless and `interactive` otherwise, `<model>` is the model id this
 session runs on, `<source>` is `github` for a GitHub issue number, `jira` for a Jira key and `none` for neither, and
-`<record>` is `true` when Process step 4 found a decision record and `false` otherwise:
+`<record>` is `true` when Process step 4 found a decision record and `false` otherwise.
+
+The parts in `[ ]` are for the outsider rules. Leave each one out when its case does not hold:
+- `["$PT/../skills/run/outsider-review.md"]` and `[--outsider …]`: the outsider session returned its findings.
+- `[--record … --record-first …]`: the outsider session returned its findings, and the PR has a committed decision
+  record. First write the record at the head to `<scratch dir>/record-head.md` with
+  `git --no-replace-objects show HEAD:<record path> > <file>`. The record's first commit is what
+  `git --no-replace-objects log --format=%H --diff-filter=AM origin/<base>..HEAD -- <record path> | tail -n 1` prints.
+  Write the record at that commit to `<scratch dir>/record-first.md` the same way.
+- `[--ticket-text …]`: the outsider session returned its findings, the PR has no committed decision record, and you could
+  read the ticket. First write the ticket's title and body to `<scratch dir>/ticket-text.md`, never its comments. For a
+  GitHub issue, run `jq -r '.title, "", (.body // "")' "<scratch dir>/plain-issue.json" > "<scratch dir>/ticket-text.md"`.
+  For a Jira key, write what `getJiraIssue` returns for the summary and the description.
+- `[--withhold …]`: your report has an old-leak line, and the repo did not read as `PRIVATE`.
 
 ```bash
 PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" || exit 1
@@ -578,12 +694,14 @@ if grep -q '^usage().*--telemetry' "$PT/verdict-join.sh"; then
     '{head: $head, base: $base, worktree: $wt, t0: (($t0 | tonumber?) // null), tr: (($tr | tonumber?) // null), mode: $mode,
       lead_model: $model, ticket_source: $ts, record: $record, blind_envelope: $be, lead_envelope: null, rel_review_toolkit: $rel,
       prompts: $ARGS.positional, blind_status: $bs, self: ["lead_model", "ticket_source", "record", "mode"]}' \
-    "<skill dir>/SKILL.md" "<skill dir>"/../../agents/*.md "<skill dir>/../../workflows/code-review.mjs" "$PT/../skills/run/plain-review.md" \
+    "<skill dir>/SKILL.md" "<skill dir>"/../../agents/*.md "<skill dir>/../../workflows/code-review.mjs" "$PT/../skills/run/plain-review.md" ["$PT/../skills/run/outsider-review.md"] \
     > "<scratch dir>/telemetry.json" && set -- --telemetry "<scratch dir>/telemetry.json"
 fi
 bash "$PT/verdict-join.sh" "<scratch dir>/lead-report.md" "$P" --format report \
   --why "$(cat "$O/why" 2>/dev/null || echo 'the blind review did not return')" \
   --ticket "$(cat "$O/ticket" 2>/dev/null || echo false)" \
+  [--outsider "$O-outsider/verdict.md"] [--record "<scratch dir>/record-head.md" --record-first "<scratch dir>/record-first.md"] \
+  [--ticket-text "<scratch dir>/ticket-text.md"] [--withhold "<scratch dir>/withheld.txt"] \
   --plain-cost "$(jq -r '.total_cost_usd | numbers' "$O/result.json" 2>/dev/null)" \
   --plain-wall "$(cat "$O/wall" 2>/dev/null)" "$@" > "<scratch dir>/report.md" && cat "<scratch dir>/report.md"
 ```
@@ -597,9 +715,11 @@ it by the lane's rules: it leaves out each plain finding that one of your droppe
 lines of it, adds each other plain-only blocker and note as a `[blind]` finding with the next free id, and turns
 `verdict: approve` into `verdict: needs-work` when it adds one. It ends `## Notes` with one `lane vs blind:` line that
 counts how the two reviews' findings pair, dropped ones included, and a hidden machine line. When the plain review did
-not return, the report stands as you wrote it and its `## Notes` says why.
+not return, the report stands as you wrote it and its `## Notes` says why. It puts each outsider blocker first, adds back
+one that nothing ended, and while one is open writes the `Critical change:` line of `## Summary` itself. When it exits 2,
+there is no joined report: fix the file that its message names, and run the block again.
 
-**A void round runs no join.** When Step 4b-void voids the round after the plain review started, wait for the
+**A void round runs no join.** When Step 4b-void voids the round after the plain review started, wait for each
 background run to finish as above. Do not run the join block: it would add the blind blockers to a report that
 does not exist. Give the "review did not run" report. Under it, give the line `The blind review alone, not joined:`
 and the output of this block in a `text` fence:
@@ -609,6 +729,9 @@ PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" || exit 1
 O="$(bash "$PT/plain-review.sh" out-dir <head sha>)" || exit 1
 if [ -s "$O/verdict.md" ]; then cat "$O/verdict.md"; else echo "It did not return: $(cat "$O/why" 2>/dev/null || echo 'no reason was written')."; fi
 ```
+
+When the outsider session started too, give under it the line `The outsider session alone, not joined:` and the output of
+the block that prints its draft, in a `text` fence of its own.
 
 A void round offers no post (see "Posting the report").
 
@@ -751,7 +874,7 @@ The script reads the sha from the report's line 2 and runs the same checks again
 after the offer still gets its moved-on line. Each finding whose site is inside the diff becomes an inline comment,
 and the review body leaves it out: an inline note goes, and an inline blocker keeps one pointer line. The posted
 review carries no run metadata: one `Reviewed by second-shift review-lead (v<release>).` line replaces the head lines,
-the join's visible lines are left out, and each finding keeps its dimension tag without `[blind]` or `[lane+blind]`.
+the join's visible lines are left out, and each finding keeps its dimension tag without `[blind]`, `[lane+blind]` or `[outsider <id>]`.
 The post keeps the hidden machine line as its last line, with no finding's path or line in it; it does not render.
 `<scratch dir>/report.md` and the terminal keep everything. Give
 everything it printed, as it printed it. On exit 0, the review is posted; its output names the review, the inline
@@ -782,14 +905,14 @@ Before triaging, merge duplicate findings:
 - If security-reviewer and db-reviewer both flag the same missing `userId` filter → keep the db-reviewer's finding (more specific), drop the duplicate
 - If performance-reviewer and pipeline-reviewer both flag the same N+1 query → merge into one finding, credit both
 - Same file:line from multiple reviewers = one finding, pick the best description
-- **Exception**: Do not merge a `[Pre-existing]` finding into a new finding at the same location. Keep the new finding, and leave the pre-existing one out (Step 3)
+- **Exception**: Do not merge a `[Pre-existing]` finding into a new finding at the same location. Keep the new finding, and leave the pre-existing one out (Step 3). An old hole keeps its Notes line ("The outsider session")
 - If two findings from different reviewers have the same root cause but different file:line locations, group them under one finding with both locations listed and the higher severity
 
 ### Step 2: Confidence-based filter
 
 - Findings with confidence ≥80: proceed to normal triage
 - Findings with confidence <80: left out of the report (reviewers filter at source, but double-check). A suppressed finding is never listed.
-- `[Pre-existing]` findings: left out of the report (Step 3)
+- `[Pre-existing]` findings: left out of the report (Step 3). One that starts with `old hole:` becomes one `- old leak:` line, or a `[blocker]` when the PR copies the code, makes it worse or relies on it ("The outsider session")
 - A `nit` that holds a measured time is not one of them: it becomes one `## Notes` line (Step 3, "A measured cost"). Neither is a `performance-reviewer` `nit` that starts with a `D-n` or `OR-n` id: it becomes one `## Notes` line too (Step 3, "A small bound of a record-named cost risk")
 
 The report carries no confidence number.
@@ -805,10 +928,10 @@ For every finding from a sub-reviewer, classify it:
 | Classification       | Criteria                                                                                 | Action                                                                                                            |
 | -------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | **New gap**          | The PR introduces a pattern/vulnerability that doesn't exist elsewhere in the codebase   | Keep as a finding, `[blocker]` or `[note]` by the tag rule                                                        |
-| **Pre-existing gap** | The PR follows an existing codebase pattern that happens to be imperfect — never a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included): citing a sibling does not downgrade it | Leave it out of the report — it is not this PR's                                                                  |
-| **Aspirational**     | The reviewer demands infrastructure that doesn't exist yet (auth, tests, shared clients) | Leave it out of the report — do NOT fail the review                                                               |
+| **Pre-existing gap** | The PR follows an existing codebase pattern that happens to be imperfect — never a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included): citing a sibling does not downgrade it — and never one under the outsider exception | Leave it out of the report — it is not this PR's. An old hole gets its Notes line |
+| **Aspirational**     | The reviewer demands infrastructure that doesn't exist yet (auth, tests, shared clients), and names no outsider's gain | Leave it out of the report — do NOT fail the review                                                               |
 
-**A dismissal cites the artifact that makes the finding harmless.** Downgrading or omitting a reviewer finding needs a citation — the schema showing the persisted shape, the guard that already rejects the input, the sibling that establishes the pattern. A rationale with no artifact behind it ("harmless over JSON") is not a dismissal; the finding stays at the reviewer's severity. For a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included), a sibling is not that artifact: a pattern nobody depended on is not an established pattern, and sibling handlers without commit-point dedup do not clear a new delivery source. For a finding about a name, a structure, a layout or a comment, a decision in the PR's own ticket, record or plan is not that artifact either (`lead-pass-checklist.md`, "A recorded decision is not an excuse").
+**A dismissal cites the artifact that makes the finding harmless.** Downgrading or omitting a reviewer finding needs a citation — the schema showing the persisted shape, the guard that already rejects the input, the sibling that establishes the pattern. A rationale with no artifact behind it ("harmless over JSON") is not a dismissal; the finding stays at the reviewer's severity. For a finding the diff is the first to depend on (lead-pass rule 4, Duplicate delivery included), a sibling is not that artifact: a pattern nobody depended on is not an established pattern, and sibling handlers without commit-point dedup do not clear a new delivery source. For a finding about a name, a structure, a layout or a comment, a decision in the PR's own ticket, record or plan is not that artifact either (`lead-pass-checklist.md`, "A recorded decision is not an excuse"). For an outsider blocker, a sibling, a declared pattern and a maturity note are not that artifact: only the two exits of "The outsider session" end it.
 
 **A measured cost.** After a dispatch on the measure trigger, `performance-reviewer` returns a time or a `not measured —` Warning for each case:
 
@@ -826,6 +949,8 @@ For every finding from a sub-reviewer, classify it:
 - "No input validation" → when validation is done at the API layer and every other component trusts this
 - "Zero test coverage" → when the workspace has no test framework configured
 - "No shared API client" → when every component in the codebase defines inline fetch functions
+
+None of these is a false positive when the finding names what an outsider gains.
 
 ### Step 4: Scope Completeness Gate
 
@@ -937,17 +1062,20 @@ The report has these parts, in this order and nothing else:
 
 - Line 1 is exactly `verdict: approve` or `verdict: needs-work`. Line 2 is exactly `reviewed: <head sha>`: the full
   sha the plain review uses as `<head sha>`, what `git rev-parse HEAD` printed for the head you review. An optional
-  line 3 is exactly `reason: seat-unavailable` (a gate reviewer still dark, Step 4b) or `reason: ticket-unreadable`
+  line 3 is exactly `reason: seat-unavailable` (a gate reviewer still dark, Step 4b, or an outsider session that did not run) or `reason: ticket-unreadable`
   (the scope reviewer could not read the ticket, Step 4). The next line is
   `reviewed-by: second-shift review-lead (v<release>)`. `<release>` is `version` in
   `<skill dir>/../../.claude-plugin/plugin.json`. Write these as plain lines: the join passes every line above the first
   `## ` through unchanged.
 - `## Summary`. Its first line is exactly `Mergeable as it is.` on an approve, or `Not mergeable yet.` on a
-  needs-work. Then, when the gate ran in partial mode, the one `Not delivered by this PR (linked as <verb>): <items>`
+  needs-work. Then, on a critical change, the one line `Critical change: <what an outsider gains>`. Write it when the
+  review names what an outsider gains, also when a recorded exposure allows it. Never write a risk line, a status or a
+  label. The join writes this line over yours while an outsider blocker is open, so keep one of the eight lines free
+  for it when you did not write it. Then, when the gate ran in partial mode, the one `Not delivered by this PR (linked as <verb>): <items>`
   line (Step 4). Then, when the scope reviewer returned `[deferred]` items, the one
   `Left for later by the ticket: <items>` line (Step 4). Then the one `Not reviewed: <entries>` line, separated by `; `: each reviewer still dark (Step 4b),
-  each of the three not-selected cases (Step 4c), each gap of the frame comparison ("The frame comparison"), and a missing ticket
-  reference, on any PR (Step 4). Write each entry as the
+  each of the three not-selected cases (Step 4c), each gap of the frame comparison ("The frame comparison"), an outsider check that did not run ("The outsider session"),
+  and a missing ticket reference, on any PR (Step 4). Write each entry as the
   area and the reason in plain words, such as `security: not checked, the check did not finish`. Leave the line out
   when everything ran. When the report has a `reason:` line, write one line that gives the reason in plain words,
   such as `The linked ticket could not be read, so completeness was not checked.` Then each action the human must
@@ -959,18 +1087,21 @@ The report has these parts, in this order and nothing else:
   the dimension a repo-local reviewer declares; it never names a reviewer, a seat or a pass. Its first continuation
   line is `Scenario: <input or state> → <wrong outcome>`. A finding with no file:line names its dimension and its
   defect.
-  Dismissed, suppressed, pre-existing and aspirational findings are not listed. Each finding id appears once. A
+  An outsider blocker carries its `[outsider <id>]` tag before the dimension, and stands before every other blocker.
+  Dismissed, suppressed, pre-existing and aspirational findings are not listed. An old hole is one `## Notes` line. Each finding id appears once. A
   section with no findings holds the single line `None.`.
 - `## Notes` (optional): the one-line items the rules above require (a recovered reviewer, a small measured time, a small bound of a record-named cost risk, the design fidelity
-  summary, the `### Design frames` topic, which stays although it changed no finding), the dropped lines of Process step 17, what changed a finding, and the knowledge-base block last. The join adds its lines after them.
+  summary, the `### Design frames` topic, which stays although it changed no finding), the dropped lines of Process step 17, the decided and old-leak lines of "The outsider session", what changed a finding, and the knowledge-base block last. The join adds its lines after them.
 
 `Ready to merge?` is never written anywhere in the report. There is no Strengths, Suggestions, Plan Compliance,
-Data provenance, Pre-existing gaps, Suppressed or Verdicts section, and no `## Decision record rows`.
+Data provenance, Pre-existing gaps, Suppressed or Verdicts section, and no `## Decision record rows`. An old hole has no
+section either: its `- old leak:` line stands in `## Notes`.
 
 **Each line stands on its own.** A finding, a Summary line and a Notes line that you write names no reviewer, seat or
 pass, no record row, no `D-n` and no `OR-n`. A `Fix:` line that cites the requirement for a unit quotes its words,
-not its id. A finding states what breaks, where, and for which input. A dropped line's `blind <id>` is the one
-place a line names the blind review's finding id. This binds your own lines only: the join's `[blind]` findings keep the wording the blind review gave them, and a
+not its id. A finding states what breaks, where, and for which input. The lines of "Judge and join" and "The outsider
+session" are the only exceptions: the `[outsider <id>]` tag, the `blind <id>` or `outsider <id>` of a dropped, decided or
+old-leak line, and the `D-n` that ends a decided line on a PR with a record. This binds your own lines only: the join's `[blind]` findings keep the wording the blind review gave them, and a
 `Joined review:` line is run metadata the posted review leaves out.
 
 `verdict: approve` means mergeable as it is: there is no finding and no `reason:` line. `verdict: needs-work`
