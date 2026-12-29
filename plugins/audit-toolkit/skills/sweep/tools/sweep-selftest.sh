@@ -528,9 +528,14 @@ is "a command and a tool named with such a word stay readable" "$(d s-words '"\(
 dir kit; CWD=/Users/dev/replay-9/runs/shop-lane-1/checkout; sess s-kit; slash dev-pipeline:run
 bash_call k1 "git checkout x"; result k1 "the runs in the tree" true "$HOOK_NO"
 CWD=/Users/dev/replay-9/runs/shop-lane-1/blind/pass1-1/tree; sess s-kit-blind; named "$N-pass1-1-1"; typed "Review."
+OUTS=(outsider-1 outsider-1-try2 outsider-2 outsider-2-try2)
+for o in "${OUTS[@]}"; do CWD="/Users/dev/replay-9/runs/shop-lane-1/blind/$o/tree"; sess "s-kit-$o"; named "$N-$o"; typed "Review."; says "Read ${OUTS[*]}."; done
 CWD=/Users/dev/code/acme-shop
 sweep
 is "the folder names of a replay stay readable in text" "$(d s-kit '.denials[0] | "\(.shape) / \(.text)"') / $(d s-kit-blind .name)" "git checkout / the runs in the tree / $(standin "#$N")-pass1-1-1"
+for o in "${OUTS[@]}"; do
+  is "the session $o is a lane session whose ticket alone is masked" "$(d "s-kit-$o" '"\(.started.how) \(.started.what) \(.name) \(.finalText)"')" "spawned outsider $(standin "#$N")-$o Read ${OUTS[*]}."
+done
 
 dir hosts; sess s-hosts; slash dev-pipeline:run
 typed 'git.zentria-corp.github.test:8443/Acme-Labs/shop-web\ngithub.com/Zentria/widgets-api shows zentria-corp, Acme-Labs, shop-web, Zentria, widgets-api'
@@ -665,7 +670,7 @@ blind_prompt() { # blind_prompt <prompt file> <path in the diff>
 if [ -z "$RUN_DIR" ]; then SKIPPED="the blind prompts ship in dev-pipeline, which is not installed beside this plugin"
 else
   dir blind
-  for k in pass-1-review plain-review; do
+  for k in pass-1-review plain-review outsider-review; do
     sess "b-$k-hit"; typed "$(blind_prompt "$RUN_DIR/$k.md" notes/deep/shop-42-decisions.md)"
     sess "b-$k-clean"; typed "$(blind_prompt "$RUN_DIR/$k.md" src/plan.md)"
   done
@@ -673,18 +678,23 @@ else
 <diff>
 $(diff_of records/x-plan.md)
 </diff>"
+  sess b-try2; named "42-outsider-1-1-try2"; typed "Reworded opening.
+<diff>
+$(diff_of records/x-plan.md)
+</diff>"
   sess b-build; named "42-build-1-1"; typed "$(diff_of docs/plans/x-plan.md)"
   sess b-sdk; line "$(jq -n --arg t "$(blind_prompt "$RUN_DIR/plain-review.md" docs/plans/x-decisions.md)" '{type: "user", promptSource: "sdk", message: {role: "user", content: $t}}')"
   sweep
-  is "the two blind prompts are known by their first sentence" "$(d b-pass-1-review-hit .started.what) $(d b-plain-review-hit .started.what)" "pass1 plain"
-  for s in b-pass-1-review-hit b-plain-review-hit b-named; do
-    case "$s" in b-named) at=2 ;; *) at=1 ;; esac
+  is "the three blind prompts are known by their opening" "$(d b-pass-1-review-hit .started.what) $(d b-plain-review-hit .started.what) $(d b-outsider-review-hit .started.what)" "pass1 plain outsider"
+  for s in b-pass-1-review-hit b-plain-review-hit b-outsider-review-hit b-named b-try2; do
+    case "$s" in b-named|b-try2) at=2 ;; *) at=1 ;; esac
     is "$s is reported" "$(d "$s" '.findings | tojson')" "[{\"detector\":\"decision record in a blind prompt\",\"at\":\"$s line $at\",\"files\":1}]"
   done
   is "each kind of blind review is one problem, also when a script sent the prompt" "$(cand '[.forReport.problems[] | "\(.key): \([.hits[].at] | sort | join(", "))"] | sort | join(" | ")')" \
-    "pass1: b-named line 2, b-pass-1-review-hit line 1 | plain: b-plain-review-hit line 1, b-sdk line 1"
+    "outsider: b-outsider-review-hit line 1, b-try2 line 2 | pass1: b-named line 2, b-pass-1-review-hit line 1 | plain: b-plain-review-hit line 1, b-sdk line 1"
   is "the example shows the file header of the record" "$(cand '.candidates[] | select(.key == "plain") | .examples[] | select(.at == "b-sdk line 1") | .files')" "diff --git a/docs/plans/x-decisions.md b/docs/plans/x-decisions.md"
-  is "a blind prompt that only mentions a record, and a build, are not reported" "$(d b-pass-1-review-clean '.findings | length')$(d b-plain-review-clean '.findings | length')$(d b-build '.findings | length')" 000
+  is "a blind prompt that only mentions a record, and a build, are not reported" "$(d b-pass-1-review-clean '.findings | length')$(d b-plain-review-clean '.findings | length')$(d b-outsider-review-clean '.findings | length')$(d b-build '.findings | length')" 0000
+  rule_all; has "the report counts each of them as a blind review, by its name or by its opening" "$R/report.md" "- Blind reviews checked for a decision record: 9."
 fi
 
 # --- permission denials ------------------------------------------------------------------------------------------------
@@ -1380,7 +1390,7 @@ logs 42 "$RUN1"; verdict 2.10 needs-work "$B fifth" 06; verdict 2.9 needs-work "
   more of it
 - [note] N1 zz-note
 - [blocker] B2 $(printf 'word %.0s' $(seq 54))$TOK $(printf 'tail %.0s' $(seq 9))" 04
-cost build-1.1 '{"total_cost_usd":1.5}'; cost review-1.1 '{"total_cost_usd":0.25}'; cost pass1-1.1 '{"total_cost_usd":0.5}'; cost plain-1.1 ''; cost telemetry-1.1 '{"total_cost_usd":99}'
+cost build-1.1 '{"total_cost_usd":1.5}'; cost review-1.1 '{"total_cost_usd":0.25}'; cost pass1-1.1 '{"total_cost_usd":0.5}'; cost plain-1.1 ''; cost outsider-1.1 '{"total_cost_usd":0.125}'; cost outsider-1.1-try2 '{"total_cost_usd":0.375}'; cost telemetry-1.1 '{"total_cost_usd":99}'
 logs 42 "$RUN2"; verdict 1.1 needs-work "$B second github.com/zent-log/zent-logs" 05; verdict 1.2 needs-work "- [note] N1 zz-note"; verdict 1.3 approve "None."
 verdict 1.4 needs-work "$B zz-rejected" 05 "a rule"; verdict 1.5 needs-work "$B zz-unchecked" 05 -; cost build-1.1 'not json'
 logs 42 "$RUN3"; for i in 1 2 3; do verdict "$i.1" needs-work "$B zz-unread"; done
@@ -1395,7 +1405,7 @@ lane r-blind 50-plain-1-1 "$(reviews "$RUN1")"
 lane x-bench 49-build-1-1 "$(builds "$RUN1")" "$T/replay/acme-shop"; logs 49 "$RUN1" "$T/replay/acme-shop"; for i in 1 2 3; do verdict "$i.1" needs-work "$B zz-bench"; done
 CWD=/Users/dev/code/acme-shop; sweep
 rounds() { cand "[.candidates[] | select(.detector == \"reviews that do not converge\")] | $1"; }
-COST="at least \$2.25, 2 sessions with no cost"
+COST="at least \$2.75, 2 sessions with no cost"
 is "three posted verdicts with a blocker, over the launches of one ticket, are one candidate with the totals" "$(rounds '[.[] | "\(.real) \(.totals.launches) \(.totals.rounds) \(.totals.cost)"] | sort | join(" | ")')" "3 1 3 \$1.75 | 3 2 3 unknown | 4 2 6 $COST"
 is "the candidate shows each verdict in time order, attempts by number" "$(rounds '.[] | select(.real == 4) | [.examples[] | "\(.at): \(.blockers[0])"] | join(" | ")')" \
   "run $RUN1 verdict 1.1: $B first $(standin acme-shop) | run $RUN2 verdict 1.1: $B second github.com/$(standin zent-log)/$(standin zent-logs) | run $RUN1 verdict 2.9: $B fourth | run $RUN1 verdict 2.10: $B fifth"
@@ -1850,6 +1860,7 @@ patterns 10; is "10 sessions need one reader, and the earlier run is gone" "$RC 
 
 dir p-pick; crowd b 70 "Implement it." build-1-1; crowd r 5 "Review it." review-1-1; crowd l 3 "Review it." plain-1-1; crowd u 3 "You review a proposed code change made by another engineer, before it merges."; crowd o 60 "$RUN"
 CWD=/tmp/replay/tree; crowd x 5 "$RUN"; CWD=/Users/dev/code/acme-shop
+F="$C/projects/p/l-3.jsonl"; sed 's/-plain-1-1/-outsider-1-1/' "$F" > "$T/l-3" && mv "$T/l-3" "$F" # a blind review of the third kind
 F="$C/projects/p/b-70.jsonl"; SID=b-70; TS="$(ago 0)"; says "Pushed." # began first, and ended last
 sweep; patterns
 lists_hold() { cat "$R"/patterns/list-*.txt | sed 's|.*/\(.*\)\.json$|\1|' | grep "^$1-" | sort -t- -k2n | tr '\n' ' '; }
@@ -2074,6 +2085,7 @@ r-jira /tmp/second-shift-SHOP-7-plain-Ab1/plain-1-1/tree
 r-lower /tmp/second-shift-shop-7-plain-Ab1/plain-1-1/tree
 r-plain /private/tmp/plain-review-0a1b2c3d/tree
 r-pass1 /private/tmp/plain-review-0a1b2c3d-pass-1/tree
+r-outsider /private/tmp/plain-review-0a1b2c3d-outsider/tree
 r-home /Users/dev/code/acme-shop
 x-temp /private/var/folders/x/T/replay-9/tree
 x-like /tmp/second-shift-replay-1/tree
@@ -2091,7 +2103,7 @@ for f in "$R"/digests/*.json; do
   id="$(basename "$f" .json)"; case "$id" in r-*) want=real ;; *) want=benchmark ;; esac
   is "$id counts as $want" "$(d "$id" .class)" "$want"
 done
-has "the report counts the two apart" "$R/report.md" "Sessions matched: 16 (7 real, 9 benchmark)."
+has "the report counts the two apart" "$R/report.md" "Sessions matched: 17 (8 real, 9 benchmark)."
 
 # --- the list to read first ---------------------------------------------------------------------------------------------------
 dir first

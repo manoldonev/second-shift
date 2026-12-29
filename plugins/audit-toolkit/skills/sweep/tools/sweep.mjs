@@ -45,7 +45,9 @@ import { fileURLToPath } from 'node:url';
 const PLUGINS = ['dev-pipeline', 'review-toolkit', 'intake-toolkit', 'design-toolkit', 'audit-toolkit', 'second-shift'];
 const OWN_SKILL = /^audit-toolkit:/;
 // The first sentence of pass-1-review.md and of plain-review.md, for a blind review that has no session name.
+// outsider-review.md starts as pass-1-review.md does, so its opening holds the second sentence too and is looked for first.
 const BLIND_OPENINGS = {
+  outsider: 'You review a proposed code change made by another engineer, before it merges. Two other sessions review it for completeness and correctness.',
   pass1: 'You review a proposed code change made by another engineer, before it merges.',
   plain: 'You are acting as a reviewer for a proposed code change made by another engineer, before it merges.',
 };
@@ -68,7 +70,7 @@ local log logs main mcp mobile model models module modules my-app name next node
 playground plugin private product products project projects prototype public python react release repo repos repository
 review root run sandbox scripts sdk server service services shakedown shared shop site source staging starter storage store
 sweep swift template templates temp test testing tests tmp tool toolkit tools tree types ui user users utils var vite vue web website
-work worker workspace workspaces your-org your-repo blind blind-out checkout pass1-1 runs tree
+work worker workspace workspaces your-org your-repo blind blind-out checkout pass1-1 outsider-1 outsider-1-try2 outsider-2 outsider-2-try2 runs tree
 archive blame branches browse commits compare contents discussions edit graphs heads history labels license merge_requests milestone
 milestones network new pipelines projects pull-requests pulls raw readme readme.md refs scm security settings stargazers tags wiki wikis
 about components credentials error features group issues ledger login marketplace notifications orgs search sponsors subgroup topics`.split(/\s+/));
@@ -76,7 +78,7 @@ about components credentials error features group issues ledger login marketplac
 const STAND_IN = /^(?:repo|org|ticket)-\d+$/;
 const NOT_KEYS = /^(?:AC|ADR|CVE|ISO|OR|RFC|SHA|UTF)-/;
 // Parts of the names that run.sh gives its sessions and folders, such as second-shift-42 and pass1-1.
-const LANE_PARTS = /^(?:BUILD|REVIEW|PLAIN|PASS1?|SHIFT)-/;
+const LANE_PARTS = /^(?:BUILD|REVIEW|PLAIN|PASS1?|OUTSIDER|SHIFT)-/;
 // Names that say nothing about the consumer, and everyday words that make a digest hard to read when they are masked.
 const PUBLIC = new Set([...PLUGINS, '.claude', '.github', 'use', 'read', 'src', 'plugins', 'skills', 'text', 'set', 'node_modules']);
 const HOST_LABEL = /^(?:www|api|raw|gist|codeload|github|gitlab|bitbucket|githubusercontent|io|com|org|net|co)$/i;
@@ -415,7 +417,7 @@ function masker(standIns, hay, known, branches) {
       .replace(/(?<!&)#(\d{1,7})(?![A-Za-z0-9_])/g, (m, n) => `#${ticket(n)}`)
       .replace(/(\/(?:issues?|pulls?|merge_requests|discussions)\/)(\d+)/g, (m, p, n) => p + ticket(n))
       .replace(/(worktrees[/-]|pipeline-state\/(?:run-)?|second-shift-)(\d+)(?!\d|\.\d)/g, (m, p, n) => p + ticket(n))
-      .replace(/(?<!\w)(\d+)(?=-(?:build|review|plain|pass1)-)/g, (m, n) => ticket(n));
+      .replace(/(?<!\w)(\d+)(?=-(?:build|review|plain|pass1|outsider)-)/g, (m, n) => ticket(n));
     return maskNames(s).replace(/\uE000(\d+)\uE001/g, (m, i) => held[i]);
   };
 }
@@ -559,7 +561,7 @@ function refusalOf(o) {
   return { byOperator: byOperator || decision?.decision === 'cancelled', reason: decision?.reasonCode || kind || 'unknown' };
 }
 
-const SPAWNED = new RegExp(`^(\\d+|${ANY_KEY_RE})-(build|review|plain|pass1)-[A-Za-z0-9-]+$`);
+const SPAWNED = new RegExp(`^(\\d+|${ANY_KEY_RE})-(build|review|plain|pass1|outsider)-[A-Za-z0-9-]+$`);
 // replay.py gives each run the folder <out>/runs/<case>-<arm>-<number>, and every session of the run works in or below it.
 const REPLAYED = /\/runs\/[^/]+-[^/]+-\d+(?:\/|$)/;
 const VERSION_PATH = re(`second-shift/(${PLUGIN_RE})/(\\d+\\.\\d+\\.\\d+)(?=/)`, 'g');
@@ -720,7 +722,7 @@ function readSession(id, main, agentFiles, unreadable) {
   s.folders = [...folders.keys()];
   const [, ticket, spawned] = SPAWNED.exec(s.name ?? '') ?? []; s.ticket = ticket;
   const opening = Object.keys(BLIND_OPENINGS).find((k) => s.first?.text.trimStart().startsWith(BLIND_OPENINGS[k]));
-  s.blind = ['plain', 'pass1'].includes(spawned) || !!opening;
+  s.blind = ['plain', 'pass1', 'outsider'].includes(spawned) || !!opening;
   s.started = spawned ? { how: 'spawned', what: spawned } : s.skills.length ? { how: s.skills[0].how, what: s.skills[0].skill }
     : opening ? { how: 'blind prompt', what: opening } : null;
   // Nobody typed the prompt of a session that a script started. A headless session can also queue it first.
@@ -729,7 +731,7 @@ function readSession(id, main, agentFiles, unreadable) {
     if (i >= 0) s.said.splice(i, 1);
   }
   s.benchmark = /^bench-/.test(s.name ?? '') || REPLAYED.test(s.cwd ?? '') || (!!s.cwd && inTemp(s.cwd)
-    && !new RegExp(`/(?:second-shift-(?:\\d+|${ANY_KEY_RE})-[^/]*|plain-review-[0-9a-f]+(?:-pass-1)?)(?:/|$)`).test(s.cwd));
+    && !new RegExp(`/(?:second-shift-(?:\\d+|${ANY_KEY_RE})-[^/]*|plain-review-[0-9a-f]+(?:-pass-1|-outsider)?)(?:/|$)`).test(s.cwd));
   s.records = s.blind ? recordFiles(s.first?.text ?? '') : [];
   return s;
 }
@@ -1360,7 +1362,7 @@ function readLaunch(dir) {
     const blockers = verdict === 'needs-work' ? findings.slice(0, end < 0 ? findings.length : end).filter((l) => l.startsWith('- [blocker] ')) : [];
     return [{ attempt, blockers, time: fs.statSync(path.join(dir, f)).mtimeMs }];
   }).sort((a, b) => attempts.compare(a.attempt, b.attempt));
-  const costs = files.filter((f) => /^(?:build|review|pass1|plain)-\d[\w.-]*\.json$/.test(f)).map((f) => {
+  const costs = files.filter((f) => /^(?:build|review|pass1|plain|outsider)-\d[\w.-]*\.json$/.test(f)).map((f) => {
     try { const cost = JSON.parse(read(f)).total_cost_usd; return Number.isFinite(cost) ? cost : null; } catch { return null; }
   });
   return { verdicts, costs };
@@ -1713,7 +1715,7 @@ function frameOf(digests, c, first) {
     `- Transcripts that could not be read: ${c.unreadable.length}${c.unreadable.length ? ` (${c.unreadable.join(', ')})` : ''}.`,
     `- Broken lines skipped: ${c.broken}, in ${c.brokenIn} session${c.brokenIn === 1 ? '' : 's'}. The rest of each session was read.`,
     `- Sessions with no known plugin version: ${digests.filter((d) => d.pluginVersions === 'unknown').length}.`,
-    `- Blind reviews checked for a decision record: ${digests.filter((d) => ['plain', 'pass1'].includes(d.started.what)).length}.`,
+    `- Blind reviews checked for a decision record: ${digests.filter((d) => ['plain', 'pass1', 'outsider'].includes(d.started.what)).length}.`,
     `- Launches of run.sh that the sessions name: ${c.launches}. Launches with no run logs found: ${c.lost}.`, '',
     'Not covered: other Claude directories on this machine, deleted transcripts, and the run logs of a launch that no build or review session of the period names. A name or a ticket key that is only in free text is not masked.',
     'A name that this sweep knows only from an earlier sweep is readable in a sentence, also in a file name with no folder, and a common word in a local path is readable when no session worked in a folder with that name.',
@@ -1734,7 +1736,7 @@ function frameOf(digests, c, first) {
 
 const PATTERN = 'pattern';
 const KINDS = ['builds', 'reviews', 'blind reviews', 'sessions that a person started'];
-const kindOf = ({ started: { how, what } }) => KINDS[['pass1', 'plain'].includes(what) ? 2 : how !== 'spawned' ? 3 : what === 'build' ? 0 : 1];
+const kindOf = ({ started: { how, what } }) => KINDS[['pass1', 'plain', 'outsider'].includes(what) ? 2 : how !== 'spawned' ? 3 : what === 'build' ? 0 : 1];
 const PER_READER = 20;
 // Measured in one trial: the tokens of one reader, and those of the grouper and the checker together.
 const COST = { reader: 115000, others: 313000 };
