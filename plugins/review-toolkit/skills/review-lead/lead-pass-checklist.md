@@ -47,14 +47,32 @@ negative.
 deduplicated, confidence-filtered and triaged identically. Being found in-session buys a finding
 nothing.
 
+## Is the change critical?
+
+Decide this from the diff before the plain review starts (the SKILL's "The outsider session").
+
+<!-- LOCKSTEP-BEGIN outsider-definition -->
+An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, or a logged-in user with a lower role. A change can alter what an outsider can do in six ways:
+- reach: code becomes callable without the needed privilege, such as a public route, a removed guard, a webhook or a callback.
+- identity: it creates, checks or changes a token, secret, session, signature, permission or tenant scope.
+- data out: it changes what a route returns to an outsider, or what an outsider can enumerate.
+- effects: an outsider can trigger something outside the request, such as an email, an invite, a payment or a write to another system.
+- cost: an outsider controls how much work the service does, such as an unbounded query, a list size, an upload or a fan-out of external calls.
+- interpreted input: an outsider's input reaches a query, a template, a file path, a fetched URL or rendered HTML.
+<!-- LOCKSTEP-END outsider-definition -->
+
+A change that matches one of the six ways is critical. A change that only adds or corrects a
+protection, and gives an outsider nothing, is not critical. `critical` is a level of the PR. It is not
+the severity of a finding.
+
 ## Universal rules (every dimension)
 
 ### Confidence, and what stays visible
 
 Score every finding 0-100 — 90-100 certain, 80-89 high, 60-79 moderate, below 60 speculative.
 **Report only ≥ 80.** A finding scored below 80 is not listed, and neither is a `[Pre-existing]`
-one: the report lists only what this PR must address. The confidence score is for your triage; the
-report carries no number.
+one: the report lists only what this PR must address. An old hole gets its one Notes line instead
+("The outsider exception"). The confidence score is for your triage; the report carries no number.
 
 A pass with no finding is a strong review, not a weak one. Do not manufacture a finding to prove
 the pass happened.
@@ -65,7 +83,7 @@ For each finding, decide which it is before you decide its severity:
 
 1. Does the same pattern exist in unchanged files — siblings in the same directory or module?
 2. If the diff follows an existing imperfect pattern, label it `[Pre-existing]`. It informs
-   triage; it never blocks.
+   triage; it never blocks. "The outsider exception" below wins over this rule.
 3. If the diff introduces a pattern that exists nowhere else, it is **new**.
 4. If the defect lives in unchanged code but **the diff is the first code to depend on it** — it
    newly reads, sends or relies on the defective behavior — the finding is **new**: the diff
@@ -85,7 +103,24 @@ For each finding, decide which it is before you decide its severity:
    from "Amplification through a new entry point" under Performance. This rule is scoped to
    cost; it does not reach correctness defects, which rule 4 governs.
 
-**A change that follows existing codebase patterns is CONSISTENT, not broken.**
+**A change that follows existing codebase patterns is CONSISTENT, not broken.** The outsider exception
+is the one exception.
+
+### The outsider exception
+
+An existing pattern is no precedent for a finding that names what an outsider gains: who can call the
+path, and what they get, trigger or make the service spend.
+
+- **The diff copies the insecure code, makes it worse or relies on it for protection.** The finding is
+  **new** and a `[blocker]`, also when every sibling does the same. Anchor it on the diff line that
+  does so.
+- **The diff only touches the insecure code, or the code is only nearby.** It is an old hole, never a
+  finding, and it does not change the verdict. It gets one `- old leak:` line in `## Notes` that says
+  to file it (the SKILL's "The outsider session").
+- **A maturity note**, such as "no login yet", excuses no such finding. It still lowers every other
+  finding.
+
+A finding that names no outsider's gain keeps every other rule of this file.
 
 ### The closest existing one
 
@@ -234,7 +269,7 @@ Before emitting any Critical or Warning, answer three questions to yourself. A f
    apply when the diff is the first consumer of the defect: a pattern nobody depended on is not an
    established pattern (rule 4). Nor does it apply to a Duplicate delivery finding: sibling
    handlers without commit-point dedup do not make a new delivery source or a new write in a
-   redelivered handler consistent.
+   redelivered handler consistent. Nor does it apply under "The outsider exception".
 
 ### Grounding
 
@@ -599,19 +634,20 @@ its validation, upload and response-whitelist rules are additive to the generic 
 **Diff-scope discipline.** Findings must be tied to code in the diff. Read siblings for pattern
 context, but a concern that exists only in unchanged code is out of scope: a missing owner filter
 on an untouched service, validation gaps on an untouched handler, guard coverage on an untouched
-route.
+route. An old hole that you saw while reading still gets its one Notes line ("The outsider exception").
 
 **Maturity calibration.** If review-context declares a maturity stage (pre-auth, validation at the
 API layer, no shared client), honor it. Where the repo uses a fenced `second-shift-claims` block,
 do not honor a severity-downgrading claim past its `reverify-by` — treat it as absent and apply the
-generic rules.
+generic rules. No stage and no claim lowers a finding under "The outsider exception".
 
 **Critical — these always, when introduced new**
 
 1. **Tenant/owner isolation breach** on owner-scoped data: the tenant key is in scope at the call
    site (argument, decorator, request context) AND the query returning owned rows omits it. When
    the key is not in scope *at all* — a new surface in a codebase whose auth system does not yet
-   exist — that is `[Pre-existing]`, a forward-compatibility note. When the **client** names the
+   exist — that is `[Pre-existing]`, a forward-compatibility note, unless "The outsider exception"
+   applies: a new surface that gives an outsider something is Critical. When the **client** names the
    tenant key (path/query/body parameter), that is Critical regardless of pre-auth state.
 2. **Injection** — a raw or interpolated query fragment carrying user-derived values, or string
    concatenation into a query body.
@@ -645,7 +681,7 @@ no `.env` committed.
 **Suppressed** — real-but-low-confidence, or speculative/conformance-shaped: "if this token ever
 lacks a subject claim"; auth-scheme case sensitivity; a missing per-response documentation string;
 pattern-consistency drift on internal-only endpoints; pre-existing patterns reproduced
-consistently.
+consistently, unless "The outsider exception" applies.
 
 **Do NOT flag**
 

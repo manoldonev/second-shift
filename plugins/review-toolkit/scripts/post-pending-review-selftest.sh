@@ -9,7 +9,7 @@
 # finding outside the diff in full, and counts the inline notes; the body opens with one attribution line, keeps every
 # section, the KB block and the finding ids, and posts no head or visible join line, nor review-lead's own
 # `Joined review:` line; the machine line posts last with no path or line in its f rows and no @-mention backticks, and is
-# left out, with a line saying so, above 60,000 bytes or inside an open code fence; [blind], [lane+blind] and [blind: blocker] are dropped and [Scope completeness] posts as [Completeness]; the
+# left out, with a line saying so, above 60,000 bytes or inside an open code fence; [blind], [lane+blind], [blind: blocker] and [outsider <id>] are dropped and [Scope completeness] posts as [Completeness]; the
 # report file is left as it was; @-mentions outside code are backticked; a sha that is a PR commit but not the head
 # posts with a moved-on line, one outside the PR posts nothing; a failed create is reported once; the head posts without
 # the capped commit list; --check runs the same refusals and the moved-on line and writes nothing.
@@ -426,6 +426,17 @@ run "$S/report.md"; rc=$?
   && jq -e '[.comments[] | select(.line == 36) | .body] == ["[Test Coverage] no test for the new branch\nFix: add a test\nblind B1: src/a.ts:35 — off by one"]' "$S/payload.json" >/dev/null \
   && ok "(p30) a note the join tagged [blind: blocker] posts without the tag, in the body and inline, and keeps its dimension tag" \
   || bad "(p30) rc=$rc err=$(cat "$S/err") report=$(grep '^- \[' "$S/report.md" | tr '\n' '|') body=$(body | tr '\n' '|') comments=$(jq -c .comments "$S/payload.json" 2>/dev/null)"
+setup outsider "$H1" "$BASE" "$H1"
+sed 's/^- \[note\] N3 \[Test Coverage\] /- [blocker] B2 [outsider] [Security] /' "$T/lead.md" > "$S/lead.md"
+printf '%s\n' 'verdict: needs-work' '## Findings' '- [blocker] B1 src/a.ts:21 — the token is open' '- [blocker] B2 src/b.ts:6 — any caller reads the list' > "$S/outsider.md"
+sed -i.bak 's/^- \[blocker\] B1 /- [blocker] B1 [outsider B1] /' "$S/lead.md"
+bash "$PT/verdict-join.sh" "$S/lead.md" "$T/plain.md" --format report --outsider "$S/outsider.md" > "$S/report.md"
+run "$S/report.md"; rc=$?
+[ "$rc" -eq 0 ] && grep -qF -- '- [blocker] B1 [lane+blind] [outsider B1] [Security] ' "$S/report.md" && grep -qF -- '- [blocker] B2 [outsider] [Security] ' "$S/report.md" && grep -qF -- '- [blocker] B3 [outsider B2] ' "$S/report.md" \
+  && ! grep -qF '[outsider' "$S/payload.json" && grep -qxF -- '- [blocker] B3 src/b.ts:6 — any caller reads the list' "$S/body.txt" \
+  && jq -e '[.comments[] | .body | split("\n")[0]] | index("[Security] no test for the new branch") and index("[Security] Token leaks to `@jdoe` in the log. The logger prints the whole request.")' "$S/payload.json" >/dev/null \
+  && ok "(p47) an outsider blocker posts without its tag, in the body and inline, and keeps its dimension tag" \
+  || bad "(p47) rc=$rc err=$(cat "$S/err") report=$(grep '^- \[' "$S/report.md" | tr '\n' '|') body=$(body | tr '\n' '|') comments=$(jq -c .comments "$S/payload.json" 2>/dev/null)"
 setup flip "$H1" "$BASE" "$H1"
 printf '%s\n' 'verdict: approve' "reviewed: $H1" 'reviewed-by: second-shift review-lead' '' '## Summary' '' 'Mergeable as it is.' 'Nothing to do.' '' \
   '## Findings' '' 'None.' > "$S/lead.md"

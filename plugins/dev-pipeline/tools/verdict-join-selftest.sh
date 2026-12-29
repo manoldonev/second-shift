@@ -22,6 +22,8 @@
 # A pass-1 finding that the lane draft neither marks on an open finding nor names on a
 # dropped, decided or later-round line is added back as a lane finding, on an unchanged line too, before the blind join.
 # --format verdict refuses to join without a readable pass-1 draft.
+# An outsider blocker goes first in both formats until a code quote or the operator's own row ends it; in a report with
+# no record, a sentence of the ticket ends it too. A verdict then has the critical risk line, a report the Summary line.
 #
 # Operator-safe: no network. Exit code = number of failed checks.
 set -uo pipefail
@@ -715,11 +717,71 @@ for a in "--outsider $T/none.md" "--outsider $T/p1-nofindings.md" "--outsider" "
   # shellcheck disable=SC2086  # the words of one option
   ojoin "$T/lane-approve.md" "$T/blind-none.md" $a; [ "$RC" -eq 2 ] && [ -z "$OUT" ] && [ -s "$T/err" ] || miss="$miss [$a: rc=$RC]"
 done
-for a in "--outsider $T/out.md" "--record $T/rec-head.md" "--record-first $T/rec-first.md" "--withhold $T/withheld.txt"; do
+rjoin() { OUT="$(bash "$JOIN" "$1" "${@:2}" --format report 2>"$T/err")"; RC=$?; }   # rjoin <report> <blind draft> [flags]
+printf '%s\n' 'Open list' '' 'Anyone may read the names of the open teams,' '  at most 20 a call — no more.' > "$T/ticket.md"
+for a in "--outsider $T/none.md" "--outsider $T/p1-nofindings.md" "--record $T/none.md" "--record-first $T/none.md" "--withhold $T/none/w.txt" "--ticket-text $T/none.md" "--ticket-text"; do
   # shellcheck disable=SC2086  # the words of one option
-  OUT="$(bash "$JOIN" "$T/lead-clean.md" "$T/blind-none.md" --format report $a 2>/dev/null)"; RC=$?; [ "$RC" -eq 2 ] && [ -z "$OUT" ] || miss="$miss [report $a: rc=$RC]"
+  rjoin "$T/lead-clean.md" "$T/blind-none.md" $a; [ "$RC" -eq 2 ] && [ -z "$OUT" ] && [ -s "$T/err" ] || miss="$miss [report $a: rc=$RC]"
 done
-[ -z "$miss" ] && ok "(o12) a named file that cannot be read or written, a draft with no ## Findings line, and any of the four options on a report are exit 2 with no verdict" || bad "(o12)$miss"
+ojoin "$T/lane-approve.md" "$T/blind-none.md" --ticket-text "$T/ticket.md"; [ "$RC" -eq 2 ] && [ -z "$OUT" ] || miss="$miss [--ticket-text on a verdict: rc=$RC]"
+[ -z "$miss" ] && ok "(o12) in both formats a named file that cannot be read or written and a draft with no ## Findings line are exit 2 with no output; so is --ticket-text on a verdict" || bad "(o12)$miss"
+
+# ---- the same rules on a review-lead report ----
+critical() { grep '^Critical change:' <<<"$OUT"; }
+rjoin "$T/lead-clean.md" "$T/blind-none.md" --outsider "$T/out.md"; checked "$OUT"
+[ "$RC" -eq 0 ] && [ -z "$CHECK" ] && [ "$(head -n 1 <<<"$OUT")" = 'verdict: needs-work' ] && [ "$(findings "$OUT" | sed '/^$/d')" = "$ADDED"$'\n''  Fix: ask for a login' ] \
+  && [ "$(awk '/^## Summary/ { on = 1; next } /^## / { on = 0 } on && NF' <<<"$OUT")" = "$(printf '%s\n' 'Not mergeable yet.' 'Critical change: any caller gets a member list' 'Fix the findings in Findings.')" ] \
+  && ! grep -q '^- risk:' <<<"$OUT" \
+  && ok "(o13) a report's approve that omits an outsider blocker becomes a needs-work that lists it, says that the change is critical after its first Summary line, and has no risk line" || bad "(o13) rc=$RC check=$CHECK $(tr '\n' '|' <<<"$OUT")"
+
+lead needs-work 'Not mergeable yet.' 'Critical change: an old text' 'Fix every finding.' -- '- [blocker] B1 [Security] src/a.ts:10 — injection' '- [blocker] B2 [outsider B1] [Security] src/open.ts:4 — the list is open' > "$T/lead-hole.md"
+p1draft '- [blocker] B1 src/open.ts:5 — the same list' > "$T/blind-hole.md"
+rjoin "$T/lead-hole.md" "$T/blind-hole.md" --outsider "$T/out-three.md"; checked "$OUT"
+[ "$RC" -eq 0 ] && [ -z "$CHECK" ] && [ "$(findings "$OUT" | grep '^- ' | sed 's/ — .*//')" = "$(printf '%s\n' '- [blocker] B2 [lane+blind] [outsider B1] [Security] src/open.ts:4' '- [blocker] B3 [outsider B2] src/open.ts:5' \
+    '- [blocker] B4 [outsider] src/open.ts:6' '- [blocker] B1 [Security] src/a.ts:10')" ] && [ "$(critical)" = 'Critical change: the list is open' ] \
+  && jq -e '[.f[] | select(.src == "lead") | [.id, .category]] | sort == [["B1","security"],["B2","security"],["B3",null],["B4",null]]' <<<"$(devjs "$OUT")" >/dev/null \
+  && ok "(o14) in a report the outsider blockers go first, the Summary line is replaced, and the machine line reads the dimension behind the tag" || bad "(o14) rc=$RC check=$CHECK $(devjs "$OUT" | jq -c .f) $(tr '\n' '|' <<<"$OUT")"
+
+lead approve 'Mergeable as it is.' 'Critical change: anyone reads the names, as the ticket allows' 'Nothing to do.' -- 'None.' > "$T/lead-allowed.md"
+rjoin "$T/lead-allowed.md" "$T/blind-none.md"
+[ "$RC" -eq 0 ] && [ "$(above "$OUT" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')" = "$(cat "$T/lead-allowed.md"; printf '\n## Notes')" ] \
+  && ok "(o15) with no outsider blocker open, the report keeps its own Critical change line and every other line" || bad "(o15) rc=$RC $(tr '\n' '|' <<<"$OUT")"
+
+# rends <0 or 1> <draft> <notes line> [flags]: the line ends the outsider blocker of a report, or the join adds it back
+rends() {
+  local want="$1" d="$2" l="$3" got; shift 3
+  { cat "$T/lead-clean.md"; printf '%s\n' '' '## Notes' '' "$l"; } > "$T/lead-out.md"; rjoin "$T/lead-out.md" "$T/blind-none.md" --outsider "$d" "$@"
+  got=0; [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] && [ -z "$(critical)" ] && got=1
+  [ "$RC" -eq 0 ] && [ "$got" -eq "$want" ] || miss="$miss [want $want, rc=$RC: $l $*]"
+}
+QUOTE='"Anyone may read the names of the open teams, at most 20 a call — no more."'; TT=(--ticket-text "$T/ticket.md"); miss=""
+rends 1 "$T/out.md" "- decided: $S — $QUOTE" "${TT[@]}"
+rends 1 "$T/out.md" "- decided: $S — D-1" "${RECS[@]}"
+rends 1 "$T/out.md" "- dropped: $S — src/guard.ts:7 \`if (!user) throw\`"
+rends 0 "$T/out.md" "- decided: $S — $QUOTE"
+rends 0 "$T/out.md" "- decided: $S — $QUOTE" "${TT[@]}" "${RECS[@]}"
+rends 0 "$T/out.md" "- decided: $S — $QUOTE" "${TT[@]}" --record "$T/rec-head.md"
+rends 0 "$T/out.md" "- decided: $S — \"Anyone may read every name.\"" "${TT[@]}"
+rends 0 "$T/out.md" "- decided: $S — \"\"" "${TT[@]}"
+rends 0 "$T/out.md" "- decided: $S — the ticket says $QUOTE, so" "${TT[@]}"
+rends 0 "$T/out.md" "- dropped: $S — $QUOTE" "${TT[@]}"
+rends 0 "$T/out-useless.md" "- decided: $S — $QUOTE" "${TT[@]}"
+[ -z "$miss" ] && ok "(o16) a decided line that ends with a sentence of the ticket ends an outsider blocker of a report, across a line break, but not beside a record, not a useless protection, and not when the ticket lacks the sentence; the record row and the code quote hold as in a verdict" || bad "(o16)$miss"
+
+SEARCHED='- old leak: searched o/r and o/web; not read: o/app; 1 matches'
+{ lead approve 'Mergeable as it is.' 'Nothing to do.' -- 'None.'; printf '%s\n' '' '## Notes' '' "$LEAK — file it" "- dropped: src/old.ts:3 outsider B1 — ids leak — src/old.ts:3 \`return ids\`" \
+  '- decided: src/old.ts:3 blind B2 — ids leak — "ids"' '- old leak: o/web/src/list.ts:8 — anyone reads the ids — file it' "$SEARCHED" '- dropped: src/q.ts:40 blind B3 — a bug — src/q.ts:40 `x`'; } > "$T/lead-leak.md"
+rjoin "$T/lead-leak.md" "$T/blind-leak.md" --outsider "$T/out.md"; checked "$OUT"; kept="$OUT" keptrc="$RC$CHECK"
+rjoin "$T/lead-leak.md" "$T/blind-leak.md" --outsider "$T/out.md" --withhold "$T/withheld.txt"; checked "$OUT"
+[ "$keptrc" = 0 ] && [ "$(grep -c '^- old leak: ' <<<"$kept")" -eq 3 ] && grep -qxF -- "$SEARCHED" <<<"$kept" \
+  && [ "$RC" -eq 0 ] && [ -z "$CHECK" ] && [ "$(head -n 1 <<<"$OUT")" = 'verdict: approve' ] && ! grep -qE 'old leak|old\.ts|o/web|B2' <<<"$OUT" && grep -q '^- dropped: src/q.ts:40 blind B3 ' <<<"$OUT" \
+  && [ "$(cat "$T/withheld.txt")" = "$(grep -E '^- (old leak|dropped: src/old|decided: src/old)' "$T/lead-leak.md")" ] \
+  && ok "(o17) a report keeps its old-leak and search lines; with --withhold they and each line that judges such a leak go to the file alone" || bad "(o17) kept=$keptrc rc=$RC check=$CHECK withheld=$(cat "$T/withheld.txt") $(tr '\n' '|' <<<"$OUT")"
+
+lead needs-work 'Not mergeable yet.' 'Not reviewed: outsider check: not run, the session failed twice' 'The outsider check did not run.' 'Run the review again.' -- 'None.' | awk 'NR == 3 { print "reason: seat-unavailable" } { print }' > "$T/lead-noseat.md"
+rjoin "$T/lead-noseat.md" "$T/blind-none.md"; checked "$OUT"
+[ "$RC" -eq 0 ] && [ -z "$CHECK" ] && [ "$(sed -n 3p <<<"$OUT")" = 'reason: seat-unavailable' ] && grep -q '^Not reviewed: outsider check: not run, ' <<<"$OUT" \
+  && ok "(o18) a report whose outsider check did not run keeps its reason line and passes verdict-check" || bad "(o18) rc=$RC check=$CHECK $(tr '\n' '|' <<<"$OUT")"
 
 echo "verdict-join-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"

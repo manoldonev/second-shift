@@ -6,7 +6,7 @@
 #                   [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false]
 #                   [--pass1 <pass-1 draft>] [--changed <changed-lines.sh set>] [--demoted] [--telemetry <file>]
 #                   [--outsider <outsider draft>] [--record <record at the head>] [--record-first <record at its first commit>]
-#                   [--withhold <file>]
+#                   [--withhold <file>] [--ticket-text <file>, with --format report alone]
 #
 # --pass1 is required with --format verdict, the default, and optional with --format report. The join first adds back
 # each pass-1 finding, blocker or note, that the lane draft does not account for. The draft accounts for one with a
@@ -35,8 +35,12 @@
 # judged is in no count and in no row of the machine line. The file is empty when nothing was withheld.
 #
 # --format report joins a review-lead report. The report is in the lane verdict grammar, so it is joined by the same
-# rules; the format changes only the machine line's "tool", its rows' category and the wording of the Notes line when
-# plain is missing. --ticket is accepted and read by nothing.
+# rules; the format changes only the machine line's "tool", its rows' category, the wording of the Notes line when
+# plain is missing, and two things about an outsider blocker. A report has no risk line: while such a blocker is open, the
+# join writes `Critical change: <the first one's defect>` after the first `## Summary` line, in place of one that is
+# there. And --ticket-text names a file with the ticket's own text, for a PR with no record: with neither --record nor
+# --record-first, a decided line that ends with `— "<sentence>"` accounts for an outsider finding when the file holds that
+# sentence, each run of whitespace read as one space. --ticket is accepted and read by nothing.
 #
 # The lane session judged the plain draft before it wrote its own: each plain finding it dropped has a
 # `- dropped: <site> blind <id> — <the finding> — <the quote>` line in the lane's `## Notes`, and each it found
@@ -101,13 +105,13 @@
 #
 # Exit: 0 the joined verdict on stdout · 2 usage, or the lane draft, the --pass1 draft, the --changed set or the
 # --telemetry file cannot be read, --format verdict has no --pass1, or the --pass1 draft has no `## Findings` line. The
-# same for the --outsider draft, a record that cannot be read, a --withhold file that cannot be written, and one of these
-# four options with --format report.
+# same for the --outsider draft, a record or a ticket text that cannot be read, a --withhold file that cannot be written,
+# and --ticket-text with --format verdict.
 set -uo pipefail
-usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--pass1 <file>, required with --format verdict] [--changed <file>] [--demoted] [--telemetry <file>] [--outsider <file>] [--record <file>] [--record-first <file>] [--withhold <file>]" >&2; exit 2; }
+usage() { echo "usage: verdict-join.sh <lane-draft> <plain-draft or ''> [--why <text>] [--format verdict|report] [--lane-cost <usd>] [--plain-cost <usd>] [--lane-wall <s>] [--plain-wall <s>] [--ticket true|false] [--pass1 <file>, required with --format verdict] [--changed <file>] [--demoted] [--telemetry <file>] [--outsider <file>] [--record <file>] [--record-first <file>] [--withhold <file>] [--ticket-text <file>, with --format report]" >&2; exit 2; }
 [ $# -ge 2 ] || usage
 lane="$1" plain="$2"; shift 2
-why="the blind review did not return" fmt=verdict lc="" pc="" lw="" pw="" chf="" chg=0 dem=0 tf="" tel=0 p1="" p1g=0 of="" ofg=0 rh="" rhg=0 r1="" r1g=0 wh="" whg=0
+why="the blind review did not return" fmt=verdict lc="" pc="" lw="" pw="" chf="" chg=0 dem=0 tf="" tel=0 p1="" p1g=0 of="" ofg=0 rh="" rhg=0 r1="" r1g=0 wh="" whg=0 tt="" ttg=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --why) why="${2-}"; shift 2 ;;
@@ -119,6 +123,7 @@ while [ $# -gt 0 ]; do
     --record) rh="${2-}"; rhg=1; shift; [ $# -eq 0 ] || shift ;;
     --record-first) r1="${2-}"; r1g=1; shift; [ $# -eq 0 ] || shift ;;
     --withhold) wh="${2-}"; whg=1; shift; [ $# -eq 0 ] || shift ;;
+    --ticket-text) tt="${2-}"; ttg=1; shift; [ $# -eq 0 ] || shift ;;
     --ticket) case "${2-}" in true|false) : ;; *) usage ;; esac; shift 2 ;;
     --format) fmt="${2-}"; case "$fmt" in verdict|report) : ;; *) usage ;; esac; shift 2 ;;
     --lane-cost) lc="${2-}"; shift 2 ;;
@@ -133,7 +138,8 @@ done
 [ "$fmt" = verdict ] && p1g=1
 [ "$p1g" -eq 0 ] || { [ -f "$p1" ] && [ -r "$p1" ]; } || { echo "verdict-join: cannot read the pass-1 draft ${p1:-(no --pass1 given)}" >&2; exit 2; }
 [ "$p1g" -eq 0 ] || grep -qE '^## Findings[[:space:]]*$' "$p1" || { echo "verdict-join: the pass-1 draft $p1 has no ## Findings line, so pass 1 failed" >&2; exit 2; }
-[ "$fmt" = verdict ] || [ $((ofg + rhg + r1g + whg)) -eq 0 ] || usage
+[ "$fmt" = report ] || [ "$ttg" -eq 0 ] || usage
+[ "$ttg" -eq 0 ] || { [ -f "$tt" ] && [ -r "$tt" ]; } || { echo "verdict-join: cannot read the ticket text ${tt:-(no name given)}" >&2; exit 2; }
 [ "$ofg" -eq 0 ] || { [ -f "$of" ] && [ -r "$of" ]; } || { echo "verdict-join: cannot read the outsider draft ${of:-(no name given)}" >&2; exit 2; }
 [ "$ofg" -eq 0 ] || grep -qE '^## Findings[[:space:]]*$' "$of" || { echo "verdict-join: the outsider draft $of has no ## Findings line, so its session failed" >&2; exit 2; }
 [ "$rhg" -eq 0 ] || { [ -f "$rh" ] && [ -r "$rh" ]; } || { echo "verdict-join: cannot read the decision record ${rh:-(no name given)}" >&2; exit 2; }
@@ -267,14 +273,33 @@ fi
 # shellcheck disable=SC2016  # a perl program, not shell
 OUTSIDER_PROG='
   use strict; use warnings;
-  my ($draft, $operator_rows, $withhold) = @ARGV;
+  my ($draft, $operator_rows, $withhold, $format, $ticket_file) = @ARGV;
+  my $report = $format eq "report";
   my $D = " — "; my $ID = qr/[BNH][0-9]+/;
   my $LOC = qr{(?=[^\s:]*[A-Za-z])[\w\@./()\[\]-]+:[0-9]+(?:-[0-9]+)?};
   my %own = map { $_ => 1 } split " ", $operator_rows;
   sub cut { my $p = index($_[0], $D); return $p < 0 ? ($_[0], "") : (substr($_[0], 0, $p), substr($_[0], $p + length $D)) }
   sub ids { my ($kind, $s) = @_; my @f; $s = " $s "; push @f, $1 while $s =~ /[ (`\[]\Q$kind\E ($ID)(?=[\] )`,;.])/g; return @f }
   sub useless { return $_[0] =~ /(?:^|$D)[\s*_"`]*useless protection:/i }
-  sub defect { my ($t) = @_; my ($site, $d) = cut($t); $d = $t if $d !~ /\S/; $d =~ s/^\s+|\s+$//g; return $d }
+  sub defect {
+    my ($t) = @_; my ($site, $d) = cut($t);
+    # a finding of a report can have no site, and then its text starts with the dimension
+    if ($d !~ /\S/ || ($report && $site !~ $LOC)) { $d = $t; $d =~ s/^\[[A-Za-z0-9 _.\/-]+\] // if $report }
+    $d =~ s/^\s+|\s+$//g; return $d;
+  }
+  sub plain { my ($s) = @_; $s =~ s/\s+/ /g; $s =~ s/^ | $//g; return $s }
+  my $ticket = "";
+  if ($ticket_file ne "") {
+    open(my $fh, "<", $ticket_file) or die "cannot read $ticket_file: $!\n";
+    $ticket = plain(do { local $/; my $in = <$fh>; defined $in ? $in : "" });
+  }
+  # the sentence and the finding can both hold a dash, so each place where the quote can start is tried
+  sub in_ticket {
+    my ($s) = @_;
+    return 0 if $ticket eq "" || $s !~ s/"\s*$//;
+    while ($s =~ /$D"/g) { my $q = plain(substr($s, pos $s)); return 1 if $q =~ /[A-Za-z0-9]/ && index($ticket, $q) >= 0 }
+    return 0;
+  }
   sub proved {
     my ($s) = @_; my @code;
     $s =~ s/(`+)(.+?)\1/push @code, $2; "\001$#code\001"/ge;
@@ -305,7 +330,8 @@ OUTSIDER_PROG='
     }
     elsif ($sec eq "## Notes" && $l[$i] =~ /^- (dropped|decided): (.*)$/) {
       my $kind = $1; my ($named, $rest) = cut($2);
-      my $ends = $kind eq "dropped" ? proved($rest) : $rest =~ /\b(D-[0-9]+)[^A-Za-z0-9]*$/ && $own{$1} && !useless($rest);
+      my $ends = $kind eq "dropped" ? proved($rest)
+        : !useless($rest) && (($rest =~ /\b(D-[0-9]+)[^A-Za-z0-9]*$/ && $own{$1}) || in_ticket($rest));
       next if !$ends;
       for (ids("outsider", $named)) { $held{$_} = 1 if $kind eq "dropped"; $held{"row $_"} = 1 if $kind eq "decided" }
     }
@@ -335,14 +361,15 @@ OUTSIDER_PROG='
 
   my @o = @l;
   if (@open || @add) {
-    my $risk = "- risk: critical$D" . defect(@open ? $open[0] : $add[0]{text});
+    my $gain = defect(@open ? $open[0] : $add[0]{text});
+    my $risk = "- risk: critical$D$gain";
     my $flip = @add && $l[0] eq "verdict: approve";
     my ($found, $noted, $first); @o = (); $sec = "";
     for (my $i = 0; $i < @l; $i++) {
       my $s = $l[$i];
       if ($s =~ /^## /) {
         ($sec = $s) =~ s/[ \t]+$//; push @o, $s;
-        if ($sec eq "## Notes" && !$noted++ && !defined $risk_at) { push @o, "", $risk }
+        if (!$report && $sec eq "## Notes" && !$noted++ && !defined $risk_at) { push @o, "", $risk }
         next if $sec ne "## Findings" || $found++;
         my (@top, @rest); my $to = \@rest;
         while ($i < $#l && $l[$i + 1] !~ /^## /) {
@@ -358,14 +385,16 @@ OUTSIDER_PROG='
         next;
       }
       if ($i == 0 && $flip) { $s = "verdict: needs-work" }
-      elsif ($sec eq "## Summary" && $flip) {
-        if (!$first && $s =~ /\S/) { $first = 1; $s = "Not mergeable yet." }
-        $s = "Fix the findings in Findings." if $s eq "Nothing to do.";
+      elsif ($sec eq "## Summary") {
+        next if $report && $s =~ /^Critical change:/;
+        my $head = $s =~ /\S/ && !$first++;
+        if ($flip) { $s = $head ? "Not mergeable yet." : $s eq "Nothing to do." ? "Fix the findings in Findings." : $s }
+        if ($report && $head) { push @o, $s, "Critical change: $gain"; next }
       }
-      elsif ($sec eq "## Notes" && $s =~ /^- risk:/) { next if $i != $risk_at; $s = $risk }
+      elsif (!$report && $sec eq "## Notes" && $s =~ /^- risk:/) { next if $i != $risk_at; $s = $risk }
       push @o, $s;
     }
-    push @o, "", "## Notes", "", $risk if !$noted;
+    push @o, "", "## Notes", "", $risk if !$report && !$noted;
   }
 
   if ($withhold ne "") {
@@ -393,13 +422,12 @@ OUTSIDER_PROG='
     close($fh) or die "cannot write $withhold: $!\n";
   }
   print map { "$_\n" } @o;'
-if [ "$fmt" = verdict ]; then
-  rows=""
-  if [ "$rhg" -eq 1 ] && [ "$r1g" -eq 1 ]; then
-    rows="$(bash "$HERE/record-changes.sh" --operator-rows "$r1" "$rh")" || { echo "verdict-join: the operator's rows of $rh could not be read" >&2; exit 2; }
-  fi
-  DRAFT="$(perl -C0 -e "$OUTSIDER_PROG" "$of" "$rows" "$wh" <<<"$DRAFT")" || { echo "verdict-join: the outsider findings could not be joined" >&2; exit 2; }
+rows=""
+if [ "$rhg" -eq 1 ] && [ "$r1g" -eq 1 ]; then
+  rows="$(bash "$HERE/record-changes.sh" --operator-rows "$r1" "$rh")" || { echo "verdict-join: the operator's rows of $rh could not be read" >&2; exit 2; }
 fi
+[ $((rhg + r1g)) -eq 0 ] || tt=""
+DRAFT="$(perl -C0 -e "$OUTSIDER_PROG" "$of" "$rows" "$wh" "$fmt" "$tt" <<<"$DRAFT")" || { echo "verdict-join: the outsider findings could not be joined" >&2; exit 2; }
 
 # shellcheck disable=SC2016  # an awk program, not shell
 awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v dem="$dem" -v why="$why" -v fmt="$fmt" '
@@ -494,6 +522,7 @@ awk -v pf="$plain" -v lv="$lv" -v cf="$chf" -v chg="$chg" -v dem="$dem" -v why="
     p = index(s, DASH); return LRN (h == "" ? "" : " " h) (p ? substr(s, p) : "")
   }
   function dim(t,   d) {
+    sub(/^\[outsider( [BNH][0-9]+)?\] /, "", t)
     if (fmt != "report" || !match(t, /^\[[A-Za-z0-9 _.\/-]+\] /)) return ""
     d = tolower(substr(t, 2, RLENGTH - 3)); gsub(/ /, "-", d)
     return index(" " DIMS " ", " " d " ") ? d : "other"

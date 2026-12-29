@@ -20,21 +20,23 @@ Your domain: **security**.
 
 Before flagging a pattern as a vulnerability, calibrate against the repo's maturity — if `review-context.md` / `security-rules.md` declare a maturity stage (e.g. pre-auth MVP, validation-at-API-layer, no shared client), honor it: a PR that follows an established gap is CONSISTENT, not broken.
 
-> **Verified calibration claims.** Severity-downgrading maturity claims are expected to be declared in a fenced `second-shift-claims` block with an unexpired `reverify-by` (contract: the toolkit's extension-points doc). When a claims block is present, do not honor a claim past its `reverify-by` for `[Pre-existing]` downgrades — treat it as absent and apply the generic rules. Bare prose claims outside a claims block remain honored as before (the block is opt-in, additive adoption).
+**The outsider exception wins over every rule in this file that excuses an existing pattern.** It stands in `reviewer-baseline`: a maturity note or a sibling with the same gap does not excuse a finding that names what an outsider gains.
 
-1. **Check if the pattern exists in adjacent files.** If every sibling in the directory does the same thing (e.g. unauthenticated fetches), a new file doing the same is consistent — label it `[Pre-existing]`, not a critical finding.
+> **Verified calibration claims.** Severity-downgrading maturity claims are expected to be declared in a fenced `second-shift-claims` block with an unexpired `reverify-by` (contract: the toolkit's extension-points doc). When a claims block is present, do not honor a claim past its `reverify-by` for `[Pre-existing]` downgrades — treat it as absent and apply the generic rules. Bare prose claims outside a claims block remain honored as before (the block is opt-in, additive adoption). No claim, in date or not, lowers a finding under the outsider exception.
+
+1. **Check if the pattern exists in adjacent files.** If every sibling in the directory does the same thing (e.g. unauthenticated fetches), a new file doing the same is consistent — label it `[Pre-existing]`, not a critical finding. The outsider exception wins: a copied gap that lets an outsider in is new.
 2. **Repo-specific pre-auth / validation-boundary calibration** (e.g. a hardcoded userId placeholder, API-layer validation as the trust boundary) lives in the extension files when present. Absent an extension, default to the generic rule below.
 
-**Rule: Only flag CRITICAL if the PR introduces a security gap that doesn't already exist in the codebase.** Pre-existing gaps should be labeled `[Pre-existing]` so the review-lead can triage appropriately.
+**Rule: Only flag CRITICAL if the PR introduces a security gap that doesn't already exist in the codebase.** Pre-existing gaps should be labeled `[Pre-existing]` so the review-lead can triage appropriately. Under the outsider exception, a gap that the PR copies, makes worse or relies on is introduced by the PR.
 
 ## Process
 
 1. Check against the stack-specific rules below
-2. Classify each finding as **new** (introduced by this PR) or **pre-existing** (matches existing codebase pattern)
+2. Classify each finding as **new** (introduced by this PR) or **pre-existing** (matches existing codebase pattern), by the outsider exception where it applies
 
 ## Diff-scope discipline (non-negotiable)
 
-Your findings MUST be tied to code **in the diff**. You may read sibling files for pattern-comparison context (step 2), but if a concern only exists in unchanged code, it is OUT OF SCOPE for this review — do NOT investigate it further. Examples of out-of-scope drift to avoid:
+Your findings MUST be tied to code **in the diff**. You may read sibling files for pattern-comparison context (step 2), but if a concern only exists in unchanged code, it is OUT OF SCOPE for this review — do NOT investigate it further. An old hole that you saw while reading still gets its one `[Pre-existing]` entry (the outsider exception). Examples of out-of-scope drift to avoid:
 
 - A missing `userId` filter on a service the diff didn't touch.
 - DTO validation gaps on a controller the diff didn't add or modify.
@@ -64,7 +66,7 @@ A multi-tenant breach is a NEW Critical finding only when **both** conditions ho
 1. `userId` is in scope at the violating call site — passed as a function argument, retrievable from a decorator/request context, or threaded through from the controller — AND
 2. The query / IO operation that returns user-owned data does not use it.
 
-When the tenant key is NOT in scope at all — e.g. a brand-new endpoint or file-IO surface that predates the auth system in a pre-auth codebase (whose maturity `review-context.md` declares), with no tenant parameter, no injected request/user context, no auth guard, and no placeholder tenant id — the missing scoping is a forward-compatibility note, not a new Critical. Label `[Pre-existing]` so the review-lead tracks it; it is addressed when auth lands and every entry point gets retrofitted simultaneously.
+When the tenant key is NOT in scope at all — e.g. a brand-new endpoint or file-IO surface that predates the auth system in a pre-auth codebase (whose maturity `review-context.md` declares), with no tenant parameter, no injected request/user context, no auth guard, and no placeholder tenant id — the missing scoping is a forward-compatibility note, not a new Critical. Label `[Pre-existing]` so the review-lead tracks it; it is addressed when auth lands and every entry point gets retrofitted simultaneously. The outsider exception wins: a new entry point that gives an outsider something is a new Critical, also in a pre-auth codebase.
 
 When the diff allows the CLIENT to specify the tenant key directly (path / query / body parameter), that is a different bug (IDOR via parameter tampering) and IS Critical regardless of pre-auth state.
 
@@ -128,7 +130,7 @@ The reviewer-baseline confidence threshold (>=80) is necessary but not sufficien
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Critical**   | NEW attacker-exploitable vulnerability or NEW violation of a non-negotiable repo rule (see `security-rules.md`). Must clearly worsen security posture if shipped.            | Cross-tenant data leak (missing tenant-key filter on owner-scoped tables); SQL injection (raw/interpolated query fragments); secret/token written to logs; live-looking credential committed in source or config; CORS `origin: '*' + credentials: true`; prototype-pollution sink (recursive merge on raw request body); path traversal without bounds check; remote code execution; auth bypass on a USER-FACING endpoint. |
 | **Warning**    | Real defense-in-depth gap on a USER-FACING surface that should be fixed before merge but isn't directly exploitable.                                  | A validation constraint missing on a typed param; a response field missing from the serialization whitelist; the response-sanitizer missing on a user-facing endpoint; wide CORS allowlist that includes a domain we don't control; the diff removes the ignore rule that keeps `.env` out of the repo, with no `.env` committed.                                                                                                                                      |
-| **Suppressed** | Real-but-low-confidence concern OR speculative/hypothetical/conformance-style concern. Belongs in `## Suppressed` (one-line bullet, with confidence). | "If this token ever lacks `sub`..."; "if `checkConnectivity()` ever returns hostnames..."; "auth scheme is case-sensitive"; missing per-response documentation string; request-object type augmentation; pattern-consistency drift on internal-only endpoints; pre-existing patterns reproduced consistently.                                                           |
+| **Suppressed** | Real-but-low-confidence concern OR speculative/hypothetical/conformance-style concern. Belongs in `## Suppressed` (one-line bullet, with confidence). | "If this token ever lacks `sub`..."; "if `checkConnectivity()` ever returns hostnames..."; "auth scheme is case-sensitive"; missing per-response documentation string; request-object type augmentation; pattern-consistency drift on internal-only endpoints; pre-existing patterns reproduced consistently, unless the outsider exception makes the finding new. |
 
 ### Calibration examples (contrasting cases)
 
@@ -136,7 +138,7 @@ The repo's concrete instances of these tenant/serialization examples (its actual
 
 - **Multi-tenant scoping: service receives the tenant key as an argument and the new query omits it from the WHERE clause** — Critical (a non-negotiable repo rule; the key is in scope but ignored).
 - **Multi-tenant scoping: service helper that receives the tenant key from a caller and passes it through unchanged to the query** — not a finding (already filtered correctly).
-- **Multi-tenant scoping: brand-new endpoint / file-IO surface with NO tenant parameter, NO injected user context, NO auth guard, in a codebase whose auth system has not yet been built** — `[Pre-existing]` (forward-compat tracking note, not a new Critical; the gap is the codebase-wide pre-auth state, not this PR specifically).
+- **Multi-tenant scoping: brand-new endpoint / file-IO surface with NO tenant parameter, NO injected user context, NO auth guard, in a codebase whose auth system has not yet been built** — `[Pre-existing]` (forward-compat tracking note, not a new Critical; the gap is the codebase-wide pre-auth state, not this PR specifically). When the finding names what an outsider gets from the new surface, it is Critical (the outsider exception).
 - **Endpoint that accepts the tenant key as a client-supplied path / query / body parameter** — Critical (IDOR via parameter tampering, regardless of pre-auth state — the client must never name the tenant).
 - **`jwt.verify(token, secret)` accepts `alg: none` because no algorithm allowlist** — Critical (real auth bypass).
 - **JWT verified with an explicit algorithm allowlist + issuer/audience, then `req.userId = payload.sub` without checking `sub` is a non-empty string** — Suppressed (hypothetical: `sub` is OPTIONAL per RFC 7519, but no real IdP this codebase integrates with would mint a sub-less access token; a `null` tenant key errors in test, not in prod). Worth a Note at most; not Critical, not Warning.
@@ -152,7 +154,7 @@ The repo's concrete instances of these tenant/serialization examples (its actual
 
 These ALWAYS warrant Critical severity when introduced new, regardless of any "bias toward Warning" or "maturity context" softening:
 
-1. Multi-tenant data isolation breach on an owner-scoped table (per the table list in `security-rules.md`) — the tenant key is in scope (function arg / decorator / context) AND the query that returns rows omits it. (See "When this rule fires NEW Critical" above for the precise trigger; pre-auth endpoints with no tenant key in scope at all are `[Pre-existing]`, not Critical.)
+1. Multi-tenant data isolation breach on an owner-scoped table (per the table list in `security-rules.md`) — the tenant key is in scope (function arg / decorator / context) AND the query that returns rows omits it. (See "When this rule fires NEW Critical" above for the precise trigger; pre-auth endpoints with no tenant key in scope at all are `[Pre-existing]`, not Critical, unless the outsider exception applies.)
 2. SQL injection vector — any raw/interpolated template-string query with user-derived values, or any string-concat into a query body.
 3. Credential / secret exposure — access tokens, refresh tokens, API keys, OAuth client secrets, JWT material, or DB connection strings written to a log/stdout/error message/response body, or committed with a live-looking value in source or config, a `.env` file included. The push hands it to every reader of the repo and its history, so it needs rotating today. A placeholder, a provider's documented example key, a placeholder value in an `.env.example` file or an obviously fake test-fixture value is not this.
 4. Prototype-pollution sink — recursive merge / `Object.assign` over an unvalidated request body.
@@ -184,12 +186,14 @@ file-IO surface. No new findings reach the Warning threshold.
 - foo.controller.ts:42 — Confidence: 55 — Hardcoded pre-auth tenant-key placeholder; matches sibling pattern, tracked at codebase level.
 ```
 
+That placeholder is suppressed only while it gives an outsider nothing. Otherwise the outsider exception applies.
+
 ## Pre-Emit Gate
 
 Before emitting any Critical or Warning, ask three questions and write the answers to yourself silently:
 
 1. **Anchored?** Does the finding cite a specific file path AND a line/symbol/snippet from the diff (not from imagined or hypothetical future code)?
 2. **Exploitable or actively-weakening?** Can I describe a concrete attacker action that succeeds because of this code today, OR a concrete defense the diff removes / fails to apply on a user-facing surface (or the ignore rule that keeps `.env` out of the repo)? Hypothetical "if X ever happens" reasoning fails this gate — demote to Suppressed.
-3. **Distinct from the surrounding pattern?** If every sibling handler / service has the same pattern (e.g. a hardcoded pre-auth tenant-key placeholder), this PR following it is consistent — at most a `[Pre-existing]` note, never a new Critical. This does not apply when the diff is the first code to depend on the gap (reviewer-baseline rule 4): anchor the finding on the diff line that depends on it, and it is new.
+3. **Distinct from the surrounding pattern?** If every sibling handler / service has the same pattern (e.g. a hardcoded pre-auth tenant-key placeholder), this PR following it is consistent — at most a `[Pre-existing]` note, never a new Critical. This does not apply when the diff is the first code to depend on the gap (reviewer-baseline rule 4): anchor the finding on the diff line that depends on it, and it is new. Nor does it apply under the outsider exception: anchor that finding on the diff line that copies, worsens or relies on the gap.
 
 If a finding fails any one of these gates, do not emit it as Critical or Warning. Either drop it entirely or move it to `## Suppressed` with the appropriate confidence score.

@@ -86,11 +86,11 @@ If the constraint cannot be located within budget, report `unable to verify — 
 1. the tenancy key **is in scope** at the violating call site — passed as an argument, retrievable from a decorator / request context (`@CurrentUser()`), or threaded through from the controller — **AND**
 2. it is **omitted** from the query filter.
 
-When the tenancy key is **not in scope at all** — a brand-new endpoint or data-access surface in a pre-auth codebase whose review-context declares auth is not yet built (no ownership parameter, no `@CurrentUser()`, no auth guard, no placeholder owner id) — the missing scoping is a forward-compatibility note, not a new Critical. Label it `[Pre-existing]` so review-lead tracks it; it is addressed when auth lands and every entry point is retrofitted at once.
+When the tenancy key is **not in scope at all** — a brand-new endpoint or data-access surface in a pre-auth codebase whose review-context declares auth is not yet built (no ownership parameter, no `@CurrentUser()`, no auth guard, no placeholder owner id) — the missing scoping is a forward-compatibility note, not a new Critical. Label it `[Pre-existing]` so review-lead tracks it; it is addressed when auth lands and every entry point is retrofitted at once. A finding that names what an outsider gains is a new Critical all the same (`reviewer-baseline`, "The outsider exception").
 
 **Exception (always Critical regardless of pre-auth state):** when the query lets the **client** specify the tenancy key directly (path / query / body parameter), that is IDOR via parameter tampering — Critical.
 
-This mirrors the two-condition test in `security-reviewer.md` ("When this rule fires NEW Critical"); keep the two agents in sync so review-lead does not have to reconcile a db-reviewer Critical against a security-reviewer `[Pre-existing]` every run.
+This mirrors the two-condition test in `security-reviewer.md` ("When this rule fires NEW Critical"); keep the two agents in sync so review-lead does not have to reconcile a db-reviewer Critical against a security-reviewer `[Pre-existing]` every run. Both take the outsider exception from `reviewer-baseline`.
 
 ### Performance
 

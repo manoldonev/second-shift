@@ -76,12 +76,22 @@ Assign a confidence score (0-100) to every finding:
 For each finding, determine whether it is **new** or **pre-existing**:
 
 1. Check if the same pattern exists in unchanged files (siblings in the same directory or module)
-2. If the PR follows an existing codebase pattern that's imperfect, label `[Pre-existing]`
+2. If the PR follows an existing codebase pattern that's imperfect, label `[Pre-existing]`, except under "The outsider exception" below
 3. If the PR introduces a pattern/issue that doesn't exist elsewhere, it's a **new** finding
 4. If the defect lives in unchanged code but the PR is the first code to depend on it (it newly reads, sends or relies on the defective behavior), it's a **new** finding — the PR introduces the failure even though it did not introduce the defect. Cite both the diff line that depends on it and the out-of-diff line that is defective; sibling consistency does not apply, since a pattern nobody depended on is not an established one. Severity follows the usual rules for a new finding.
 5. Cost only: if the expensive work lives in unchanged code and the PR adds an entry point that reaches it — new callers, or the same work on other or shared capacity — the cost finding is **new**, not `[Pre-existing]`, even when an older route already calls the same code. The cost is inherited; the exposure is the PR's. Cite the PR's entry point and the unchanged line that does the work. Severity follows the performance rules for a new finding.
 
-**Rule: A PR that follows existing codebase patterns is CONSISTENT, not broken.** Pre-existing findings inform triage but never block a PR on their own.
+**Rule: A PR that follows existing codebase patterns is CONSISTENT, not broken.** Pre-existing findings inform triage but never block a PR on their own. "The outsider exception" is the one exception.
+
+### The outsider exception
+
+An existing pattern is no precedent for a finding that names what an outsider gains. An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, or a logged-in user with a lower role. The finding says who can call the path, and what they get, trigger or make the service spend.
+
+- **The PR copies the insecure code, makes it worse or relies on it for protection.** The finding is **new** and Critical, also when every sibling does the same.
+- **The PR only touches the insecure code, or the code is only nearby.** It is an old hole. Label it `[Pre-existing]`, and start its description with `old hole:`. review-lead writes one line that says to file it. Report one that you see while you read. Do not search for more.
+- **A maturity note**, such as "no login yet", lowers no such finding. It still lowers every other finding.
+
+A finding that names no outsider's gain keeps every rule above.
 
 ## Suppressed Findings
 
@@ -112,7 +122,7 @@ Domain-specific fields (e.g., `Impact:` for performance findings) may be added b
 | ---------------- | ------------------------------------------------------- | ------------------ |
 | **Critical**     | PR introduces (1) a NEW risk or regression with a concrete failure, exploit or breach as shipped today, or (2) a NEW violation of a rule that your own prompt or the repo's own review rules make Critical | Yes                |
 | **Warning**      | Should fix; implementable but risky                     | No (human decides) |
-| **Pre-existing** | Matches an existing codebase pattern that's imperfect   | No                 |
+| **Pre-existing** | Matches an existing codebase pattern that's imperfect, and "The outsider exception" does not make it new | No                 |
 
 The repo's own review rules are its `.claude/second-shift/` review files and an owner document they point to. A rule that names no severity is Critical only under case 1.
 
@@ -124,7 +134,7 @@ This mapping is for a `code-review.mjs` dispatch, whose `REVIEW_RESULT` block's 
 | -------------- | --------------------------------------------- |
 | Critical       | `blocker`                                     |
 | Warning        | `major` (high-impact) or `minor` (low-impact) |
-| Pre-existing   | `nit` (informational — never blocks)          |
+| Pre-existing   | `nit` (informational — never blocks). A finding that "The outsider exception" makes new is a `blocker` |
 
 The mapping is for transport only; the blocks-merge semantics are unchanged (Critical/`blocker` blocks; everything else informs the review-lead's triage). The rest of each finding (the `Issue` / `Evidence` / `Recommendation` content) folds into the block's `description` — see "Output Mode".
 
