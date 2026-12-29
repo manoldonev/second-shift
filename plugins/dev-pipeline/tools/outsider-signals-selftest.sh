@@ -24,6 +24,10 @@ put src/list.ts $'@UseGuards(OrgGuard)\nexport class List {}'
 put src/two.ts $'class Members {\n  @Get("list") list() {}\n}\nclass Open {\n}'
 put src/app/people/route.ts 'export const x = 1'
 put src/sum.ts 'export const sum = (a, b) => a + b'
+put src/server.ts $'app.use(ensureLoggedIn())\nstart()'
+put src/open.ts $'class Open {\n  @Get("open") open() {}\n}'
+put src/order.ts $'await stripe.verify(order)\nship(order)'
+put src/gate.ts $'if (!user) return redirect("/login")\nshow()'
 git -C "$R" add -A; git -C "$R" commit -q -m base
 BASE="$(git -C "$R" rev-parse HEAD)"
 
@@ -55,6 +59,11 @@ one "(s6) input: raw HTML"                     input      src/a.tsx '<p dangerou
 
 start; put src/list.ts 'export class List {}'; run
 flagged "(s7) a removed guard" "access src/list.ts"
+removed() { start; put "$3" "$4"; run; flagged "$1" "$2 $3"; }   # removed <case> <sign> <path> <the text that stays>
+removed "(s7) a removed login check of all routes" route  src/server.ts 'start()'
+removed "(s7) a removed route decorator"           route  src/open.ts   $'class Open {\n  open() {}\n}'
+removed "(s7) a removed payment check"             effect src/order.ts  'ship(order)'
+removed "(s7) a removed redirect to the login"     input  src/gate.ts   'show()'
 start; put src/two.ts $'class Members {\n}\nclass Open {\n  @Get("list") list() {}\n}'; run
 flagged "(s7) a route moved to another class" "route src/two.ts"
 start; put src/users.controller.ts "$(sed 's/id: 1/id: 1, email: 2/' "$R/src/users.controller.ts")"; run

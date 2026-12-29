@@ -54,17 +54,17 @@ signs="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-textconv -
   /^@@ / { if (head) file(); head = 0; next }
   skip || !/^[-+]/ { next }
   {
-    t = tolower($0); plus = /^\+/
-    if (plus && (t ~ /^\+ *@(controller|get|post|put|patch|delete|all|query|mutation|subscription|resolver|sse|subscribemessage)\(/ \
+    t = tolower($0)
+    if (t ~ /^[-+] *@(controller|get|post|put|patch|delete|all|query|mutation|subscription|resolver|sse|subscribemessage)\(/ \
       || t ~ /@[a-z_.]*(route|mapping|\.(get|post|put|patch|delete))\(/ || t ~ /(^|[^a-z0-9_])(app|router|server|fastify|r)\.(get|post|put|patch|delete|all|use|any|route|handlefunc)\(/ \
-      || t ~ /handlefunc\(|\[http(get|post|put|patch|delete)|getserversideprops|publicprocedure|use server/ || $0 ~ /export +(async +)?(function|const) +(GET|POST|PUT|PATCH|DELETE)([^A-Za-z0-9_]|$)/)) sign("route")
+      || t ~ /handlefunc\(|\[http(get|post|put|patch|delete)|getserversideprops|publicprocedure|use server/ || $0 ~ /export +(async +)?(function|const) +(GET|POST|PUT|PATCH|DELETE)([^A-Za-z0-9_]|$)/) sign("route")
     if (t ~ /@(public|roles)([^a-z0-9_]|$)|useguards|skipauth|allowanonymous|app_guard|useglobalguards|permission|(^|[^a-z])roles([^a-z]|$)|user_?role|is_?admin|is_?public|is_?authenticated|authorize|require_?(auth|login|role|admin|user)|login_required|row level security|create policy/) sign("access")
     if (t ~ /token|secret|signature|jsonwebtoken|jwt|hmac|timingsafeequal|api_?key|session|cookie|password|bearer|authorization/) sign("credential")
     if (t ~ /tenant|org_?id|organi[sz]ation_?id|workspace_?id/) sign("tenant")
     if (t ~ /webhook/) sign("webhook")
-    if (plus && t ~ /send_?(mail|email|invit|sms)|invite|invitation|nodemailer|sendgrid|mailgun|twilio|stripe|paypal|payment|refund|httpservice\.|httpclient|axios|fetch\(|requests\.(get|post|put|patch|delete)\(/) sign("effect")
+    if (t ~ /send_?(mail|email|invit|sms)|invite|invitation|nodemailer|sendgrid|mailgun|twilio|stripe|paypal|payment|refund|httpservice\.|httpclient|axios|fetch\(|requests\.(get|post|put|patch|delete)\(/) sign("effect")
     if (t ~ /limit:|\.limit\(|rate_?limit|throttl|page_?size|upload|multipart|multer/) sign("limit")
-    if (plus && t ~ /\$queryraw|\$executeraw|\.query\(|\.raw\(|\$where|aggregate\(|innerhtml|v-html|html_safe|mark_safe|render_template_string|new regexp\(|child_process|sendfile\(|readfile|createreadstream|path\.join\(|new url\(|redirect\(/) sign("input")
+    if (t ~ /\$queryraw|\$executeraw|\.query\(|\.raw\(|\$where|aggregate\(|innerhtml|v-html|html_safe|mark_safe|render_template_string|new regexp\(|child_process|sendfile\(|readfile|createreadstream|path\.join\(|new url\(|redirect\(/) sign("input")
   }
   ')" || { echo "outsider-signals: the diff of $BASE...$HEAD_SHA could not be read" >&2; exit 2; }
 [ -n "$signs" ] || exit 1
