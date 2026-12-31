@@ -35,3 +35,5 @@
 - [x] 6.2 The outsider's diff shows each text file as text, D-22 (plugins/dev-pipeline/tools/plain-review.sh, plugins/dev-pipeline/skills/run/outsider-review.md)
 - [x] 6.3 The question before the checkout follows links and loaded files, D-21 (plugins/dev-pipeline/skills/review/SKILL.md)
 - [x] 6.4 The Receipt writes the safe option into the ticket, D-20 (plugins/intake-toolkit/skills/intake/receipt.md, and the texts that cite it)
+- [x] 6.5 No text that the PR controls enters a shell command before the checkout question (plugins/dev-pipeline/skills/review/SKILL.md)
+- [x] 6.6 The red team part finds outsider findings in posted reviews, D-13 (plugins/review-toolkit/skills/shakedown/SKILL.md)

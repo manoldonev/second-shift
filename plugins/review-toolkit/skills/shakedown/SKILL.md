@@ -224,12 +224,12 @@ Cover each of these, or state under "Not covered" (section 7) why it does not ap
 This part applies when one of these is true. Decide it from the code reader's map, and call no script:
 
 - The change matches the definition in `<this skill's base directory>/../review-lead/lead-pass-checklist.md`, "Is the change critical?". A doubt counts as a match.
-- A review comment of the PR holds an outsider finding, marked `[outsider`, open or closed. An earlier comment counts too.
+- A review of the PR holds an outsider finding, open or closed. Read every review of the PR for one: the verdict comments, the texts of the posted reviews and their inline comments, the earlier, resolved and collapsed ones included. Decide it from what the finding says: it is an outsider finding when it says that someone gets data, triggers an effect, controls cost or runs code that they should not. A `[outsider` tag settles it, but only the verdict comment of a lane PR keeps that tag: a posted `review-lead` review never has it. A `Critical change:` line in such a review says that it holds at least one.
 
 Then add these scenarios to the list. They are part of the plan, so they wait for the yes, and every hard rule holds.
 
 - **For each refusal that the PR adds, changes or relies on,** plan attempts to get past it with what an outsider can really obtain: a token made for another purpose, an expired token, a used token, a guessed id, and another route to the same effect with the refused caller's own login. Leave out an attempt that cannot apply, such as a token where the check reads none. An attempt with an invalid token alone proves little.
-- **For each outsider finding,** plan its steps, also when the finding is closed: they show whether the fix holds.
+- **For each outsider finding,** with or without the tag, plan its steps, also when the finding is closed: they show whether the fix holds. In a posted review, the steps can stand in the inline comment alone.
 - The expected result of an attempt is that the app refuses it and that the stored record did not change.
 - The limits on identities stay (section 1): another organization is a made-up id. An attempt that needs a login that the run does not have goes under "Not run live".
 - **For package, agent file, hook and CI changes,** install and run nothing, because that would run untrusted code on this machine. The plan lists them under "What I won't test". A PR that has only such changes gets no new stop.
