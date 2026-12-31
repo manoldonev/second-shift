@@ -655,7 +655,8 @@ The Receipt adds that sentence when the row lacks it. Before it writes the recei
 each such row a later step adds, it amends the ticket body to state the chosen behavior
 ("3. Amend the ticket" in `intake/receipt.md`), and the body wins where a comment disagrees. The
 review's first pass grades the diff against the ticket alone, and no record row clears its finding.
-Two answers change the ticket body without a departure. A limit on input that the work does not
+Three answers change the ticket body without a departure sentence. The safe option for code that runs
+replaces the text that asked for the refused code (`intake/receipt.md`, "3. Amend the ticket"). A limit on input that the work does not
 control goes into its criterion (`intake/interview.md`, "Input that the work does not control"). Its
 row gets a departure sentence only when the criterion promised every form. The refusal of an outsider
 becomes a criterion (`intake/interview.md`, "What an outsider can do"). Its row never gets a

@@ -299,6 +299,15 @@ for p in plain-review pass-1-review; do
   [ "$RC" -eq 0 ] && grep -qx '+three' "$T/prompt" && ! grep -q '^+.*agent-\|^+local$' "$T/prompt" && ok "(p38) the prompt of $p holds none of them" || bad "(p38) $p rc=$RC"
 done
 
+# (p39) an attribute of the PR hides no change from the outsider session; a file that holds a NUL byte stays binary
+echo '* -diff' > "$R/.gitattributes"; rm "$R/src/a.txt"; printf 'image-text\0' > "$R/src/i.png"; echo 'spaced-name' > "$R/src/b c.txt"
+git -C "$R" add -Af && git -C "$R" commit -qm attributes; H4="$(git -C "$R" rev-parse HEAD)"
+FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H4" --out "$T/o16" --plans-dir docs/plans --prompt "$OP" >/dev/null 2>&1; RC=$?
+shown=""; for w in '^-one$' '^+spaced-name$' '^+.*agent-hook' '^+.*agent-server' '^+.*agent-script' '^+local$' '^Binary files .*src/i.png differ$'; do grep -q -e "$w" "$T/prompt" || shown="$shown missing:$w"; done
+for w in hidden- claude-record-row secret-record-row -decisions.md image-text; do ! LC_ALL=C grep -aq -e "$w" "$T/prompt" || shown="$shown shown:$w"; done
+[ "$RC" -eq 0 ] && [ -z "$shown" ] && [ "$(grep -c '^Binary files' "$T/prompt")" -eq 1 ] \
+  && ok "(p39) with \`* -diff\` in the PR, the outsider prompt still holds the text of each change, a deleted file included" || bad "(p39) rc=$RC$shown $(grep '^Binary files' "$T/prompt")"
+
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
 bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
 [ "$RC" -eq 0 ] && [ "$(tail -1 "$T/trail.md")" = "- [note] N1 src/a.txt:1 — meh" ] && grep -qx 'loose line' "$T/trail.md" && grep -qx '  Scenario: two → bad' "$T/trail.md" \

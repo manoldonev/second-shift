@@ -141,7 +141,7 @@ only these. The ticket's text or an existing pattern does not settle them.
 "Your call" and an unattended intake take the first option, or the second when the first is not possible.
 They never accept it as it is, and they need no second question, also when the ticket's text names the code
 without a fixed version. The row is `user-delegated`, with no departure sentence, and the report names it
-(`interviewing-baseline`, rule 6). An acceptance is a row of
+(`interviewing-baseline`, rule 6). The Receipt corrects the ticket's text (`receipt.md`, "Amend the ticket"). An acceptance is a row of
 the operator, of Kind `intent`, that names the code, who controls it and what it can reach. It needs no
 bound. It has the provenance of an exposure row below, never `user-delegated`.
 

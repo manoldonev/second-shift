@@ -68,7 +68,7 @@ Read each `intent` row. Compare it with the whole ticket body (the ACs, the Scop
 text) and with each requirement that a comment states. A `user-delegated` row that differs from that
 text is no departure that the operator chose: a delegation does not cover it (`interviewing-baseline`,
 rule 6). Ask that question once more, or in an unattended intake do what rule 6 says, before you go
-on. Where a `user-answered` or `ticket-sourced` row chose a behavior that differs from that text,
+on. The two cases of code that runs, below, are the exception. Where a `user-answered` or `ticket-sourced` row chose a behavior that differs from that text,
 mark the row as a departure if it is not marked yet. When the text is in the body,
 rewrite it in place so that it states the chosen behavior. Keep the id and the position of that
 text. When the text is in a comment, never edit the comment: add one sentence at the end of the
@@ -94,12 +94,19 @@ call" covers it, and you do not ask it again. When a criterion asked for a prote
 satisfy, the departure is the operator's own answer on that protection. Mark that row, and correct the
 criterion in place from it.
 
-The operator's choice of the departure or of the limit, and their answer on the refusal, authorize the
-write, as in the post-merge scan. On github: `gh issue view <issue> --json body,comments`, edit the body,
-`gh issue edit <issue> --body-file <file>`. Under jira, edit the description. No departure, no such limit
-and no such refusal → no edit.
+**The safe option for code that runs** (`interview.md`, "Code that runs") goes into the ticket too, also
+when "your call" or an unattended intake took it. Do not ask that question again. Where the ticket's text
+asks for the code or the workflow that the row turns down, rewrite that text as above, so that the ticket
+asks for the safe option alone. The `user-delegated` row gets no departure sentence. It keeps the
+original text in plain words, and the report names the edit.
 
-A later step that adds or changes an operator-chosen row ("Question the plan", "Act on the report",
+The operator's choice of the departure or of the limit, and their answer on the refusal, authorize the
+write, as in the post-merge scan. For the safe option, the rule above is enough. On github:
+`gh issue view <issue> --json body,comments`, edit the body, `gh issue edit <issue> --body-file <file>`.
+Under jira, edit the description. No departure, no such limit, no such refusal and no text that asks for
+the refused code → no edit.
+
+A later step that adds or changes an operator-chosen row or such a safe option ("Question the plan", "Act on the report",
 "Check the retry answers", "Lint it") runs this gate again over that row, and then lints again.
 
 ## Write the receipt

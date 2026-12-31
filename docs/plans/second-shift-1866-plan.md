@@ -28,3 +28,10 @@
 ## 5. Docs
 
 - [x] 5.1 Name the new kinds where the outsider session is described (docs/inventory.md, README.md, plugins/dev-pipeline/skills/run/SKILL.md)
+
+## 6. Review findings
+
+- [x] 6.1 Test: a `.gitattributes` of the PR hides no change from the outsider prompt (plugins/dev-pipeline/tools/plain-review-selftest.sh)
+- [x] 6.2 The outsider's diff shows each text file as text, D-22 (plugins/dev-pipeline/tools/plain-review.sh, plugins/dev-pipeline/skills/run/outsider-review.md)
+- [x] 6.3 The question before the checkout follows links and loaded files, D-21 (plugins/dev-pipeline/skills/review/SKILL.md)
+- [x] 6.4 The Receipt writes the safe option into the ticket, D-20 (plugins/intake-toolkit/skills/intake/receipt.md, and the texts that cite it)

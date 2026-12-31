@@ -129,11 +129,24 @@ tree() {
   git -C "$1" archive --format=tar "$2" -- "${p[@]}" | tar -x -C "$4"
 }
 wants_agent_files() { awk '$0 == "---" { exit } $0 == "agent-files: in the diff" { found = 1 } END { exit !found }' "$1"; }
+# A .gitattributes of the PR can call any file binary, and git then prints no line of its change. Only a NUL byte in the
+# change keeps a file binary here: an image as text would fill the prompt
+text_diff() { # text_diff <worktree> <range> <pathspec>...
+  local wt="$1" range="$2" rec n marked=() rest=() d=(--no-ext-diff --no-textconv --no-relative); shift 2
+  while IFS= read -r -d '' rec; do
+    case "$rec" in -$'\t'-$'\t'*) rec="${rec#-?-?}" ;; *) continue ;; esac
+    n="$(git -C "$wt" diff "${d[@]}" --no-renames --text "$range" -- ":(literal)$rec" | LC_ALL=C tr -dc '\000' | wc -c)" || return
+    [ "$n" -eq 0 ] || continue
+    marked+=(":(literal)$rec"); rest+=(":(exclude,literal)$rec")
+  done < <(git -C "$wt" diff "${d[@]}" --no-renames --numstat -z "$range" -- "$@")
+  git -C "$wt" diff "${d[@]}" "$range" -- "$@" ${rest[@]+"${rest[@]}"} || return
+  [ ${#marked[@]} -eq 0 ] || git -C "$wt" diff "${d[@]}" --no-renames --text "$range" -- "${marked[@]}"
+}
 blind_diff() {
   local p=() f records=":(exclude,glob)**/*-decisions.md"
   while IFS= read -r f; do p+=("$f"); done < <(blind_paths "$4")
   [ -n "${5:-}" ] && wants_agent_files "$5" || { git -C "$1" diff "$2...$3" -- "${p[@]}"; return; }
-  git -C "$1" diff "$2...$3" -- "${p[@]}" "$records" || return
+  text_diff "$1" "$2...$3" "${p[@]}" "$records" || return
   # the agent files that the tree leaves out, as text alone. A text document counts only where a session loads it, so
   # notes kept under .claude/ stay out like the plans do
   p=()
@@ -145,7 +158,7 @@ blind_diff() {
     p+=(":(literal)$f")
   done < <(git -C "$1" diff --no-relative --no-renames --name-only -z "$2...$3" -- .claude .mcp.json CLAUDE.local.md \
     ":(exclude)$4" ":(exclude).claude/plans" ":(exclude).claude/pipeline-state" "$records")
-  [ ${#p[@]} -eq 0 ] || git -C "$1" diff --no-renames "$2...$3" -- "${p[@]}"
+  [ ${#p[@]} -eq 0 ] || text_diff "$1" "$2...$3" "${p[@]}"
 }
 
 strip() { awk -v a="$1/" -v b="$2" 'index($0, a) == 0 && (b == "" || index($0, b) == 0)'; }
