@@ -47,8 +47,8 @@ rp="$FAKE_GH/prompt-2.txt"
   && grep -qF "First read it as it stood at commit $first (git show $first:docs/plans/main-42-decisions.md)" "$rp" && grep -qF 'Then read it as it stands at the head.' "$rp" \
   && ok "(p1) the review session starts after pass 1 returned; its prompt carries the pass-1 findings, no pass-1 review section, and the record at its first commit and at the head" \
   || bad "(p1) pass-1 seen=$(cat "$FAKE_GH/pass1-seen-2.txt" 2>/dev/null) review prompt: $(sed -n '/Pass 1/,/Pass 2/p' "$rp" | head -n 12 | tr '\n' '|')"
-grep -q '^cost_usd: 2.75$' "$FAKE_GH/issue-comments" \
-  && ok "(p1) the run's cost counts pass 1 with the build, the plain session and the review session" || bad "(p1) cost: $(grep -o 'cost_usd: [0-9.]*' "$FAKE_GH/issue-comments")"
+grep -q '^cost_usd: 2.88$' "$FAKE_GH/issue-comments" \
+  && ok "(p1) the run's cost counts pass 1 with the build, the plain session, the outsider session that its agent settings start, and the review session" || bad "(p1) cost: $(grep -o 'cost_usd: [0-9.]*' "$FAKE_GH/issue-comments")"
 
 # (p2) a second round: pass 1 reads no earlier verdict, and a None. pass 1 is a valid one that starts the review session
 fixture p2; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_PASS1_PLAN"; : > "$FAKE_PLAIN_PLAN"

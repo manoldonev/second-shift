@@ -280,6 +280,25 @@ D2="$(bash "$TOOL" diff "$R" main "$H2" docs/plans)"
   && grep -q '^+three$' <<<"$D2" && ! grep -q 'repo-8-decisions\|settings.json\|\.mcp\.json\|CLAUDE\.local' <<<"$D2" \
   && ok "(p31) with no config, a record under .claude/plans stays out of the prompt's diff and out of \`diff\`, like the tree" || bad "(p31) rc=$RC $(grep -n 'repo-8\|claude-record' "$T/prompt" | head -3)"
 
+# (p38) the outsider prompt asks for the agent files: they are text in its diff and never files in its tree
+mkdir -p "$R/.claude/skills/x" "$R/.claude/pipeline-state" "$R/docs/other"
+echo '{"hooks":{"SessionStart":"agent-hook"}}' > "$R/.claude/settings.json"; echo '{"mcpServers":{"agent-server":{}}}' > "$R/.mcp.json"
+echo 'agent-script' > "$R/.claude/setup.mjs"; echo 'agent-skill' > "$R/.claude/skills/x/SKILL.md"; echo 'agent-memory' > "$R/.claude/CLAUDE.md"
+echo 'hidden-note' > "$R/.claude/notes.md"; echo 'hidden-state' > "$R/.claude/pipeline-state/a.json"; echo '{"a":"hidden-plan"}' > "$R/.claude/plans/a.json"
+echo 'hidden-record' > "$R/.claude/skills/x/repo-9-decisions.md"; echo 'hidden-record' > "$R/docs/other/repo-9-decisions.md"; echo 'hidden-plan' > "$R/docs/plans/repo-9-plan.md"
+git -C "$R" add -Af && git -C "$R" commit -qm agent-files; H3="$(git -C "$R" rev-parse HEAD)"
+OP="$HERE/../skills/run/outsider-review.md"
+FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H3" --out "$T/o14" --plans-dir docs/plans --prompt "$OP" >/dev/null 2>&1; RC=$?
+shown=""; for w in agent-hook agent-server agent-script agent-skill agent-memory; do grep -q "^+.*$w" "$T/prompt" || shown="$shown missing:$w"; done
+for w in hidden- claude-record-row secret-record-row -decisions.md '^agent-files:'; do ! grep -q -e "$w" "$T/prompt" || shown="$shown shown:$w"; done
+[ "$RC" -eq 0 ] && [ -z "$shown" ] && grep -qx '+local' "$T/prompt" && grep -qx '+three' "$T/prompt" \
+  && ok "(p38) the outsider prompt holds the agent files' changes, and no record, plan or loose document" || bad "(p38) rc=$RC$shown"
+! grep -qx '.claude\|.mcp.json\|CLAUDE.local.md' "$T/tree" && ok "(p38) its tree holds none of these files" || bad "(p38) tree=$(tr '\n' ' ' < "$T/tree")"
+for p in plain-review pass-1-review; do
+  FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H3" --out "$T/o15" --plans-dir docs/plans --prompt "$HERE/../skills/run/$p.md" >/dev/null 2>&1; RC=$?
+  [ "$RC" -eq 0 ] && grep -qx '+three' "$T/prompt" && ! grep -q '^+.*agent-\|^+local$' "$T/prompt" && ok "(p38) the prompt of $p holds none of them" || bad "(p38) $p rc=$RC"
+done
+
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
 bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
 [ "$RC" -eq 0 ] && [ "$(tail -1 "$T/trail.md")" = "- [note] N1 src/a.txt:1 — meh" ] && grep -qx 'loose line' "$T/trail.md" && grep -qx '  Scenario: two → bad' "$T/trail.md" \

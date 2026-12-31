@@ -115,7 +115,7 @@ Undocumented endpoints are a security risk — they bypass review and can expose
 - Missing CSRF protection (handled globally by the framework)
 - CORS configuration (when managed centrally) — but DO flag a wildcard origin combined with `credentials: true`, that's a different bug
 - Generic type safety (not security)
-- Dependencies/supply chain (out of scope)
+- Dependencies/supply chain (out of scope), except two cases that fall under the outsider exception when the PR adds or changes the line: code from outside the repo with no fixed version that runs on a developer's machine or in CI, and a workflow that lets a stranger's PR reach a secret or write access. No fixed version is a branch, `latest` or another moving name, no version at all, or a download that is run without a check of its content. A version tag such as `@v5`, a version range, a package that the lock file fixes, code of the same owner, a CI runner image and a system package pass
 - Internal service-to-service calls (internal-only services on a trusted network)
 - Auth-scheme case sensitivity, header-parsing pedantry, missing per-response documentation strings, request-object type augmentation — these are robustness/style concerns, not security
 - Missing response-whitelist / sanitizer on internal-only probes (health/readiness, excluded endpoints) where the response shape is a constant literal with no DB/service spread — the whitelist is mandatory on user-facing endpoints, not internal liveness checks

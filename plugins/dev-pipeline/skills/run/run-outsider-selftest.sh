@@ -48,6 +48,17 @@ FAKE_REVIEW_BODY="$(body '- risk: normal — one file' | sed -e 's/^verdict: app
 [ "$(verdict_n 1 | grep -m 1 '^- \[')" = '- [blocker] B2 [outsider] src/a.ts:9 — any caller gets the list' ] && [ "$(cat "$FAKE_GH/pr-labels" 2>/dev/null)" = risk:critical ] \
   && ok "(o2) that hole still goes first and raises the level" || bad "(o2) $(verdict_n 1 | tr '\n' '|')"
 
+# (o9) agent files alone: they are in the prompt of the outsider session, and in no tree and no other blind prompt
+fixture o9; printf 'build-pr-claude-files\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; export FAKE_OUTSIDER_PLAN="$d/outsider-plan"; printf 'outsider-silent\noutsider-none\n' > "$FAKE_OUTSIDER_PLAN"
+run_case "$d"; expect approved "(o9) a PR that adds agent settings and MCP servers"
+seen=""; for k in 1 2; do
+  for w in '+{"hooks":{}}' '+{"mcpServers":{}}' '+local'; do grep -qxF -- "$w" "$FAKE_GH/outsider-prompt-$k.txt" || seen="$seen missing-$k:$w"; done
+done
+for f in pass1 plain; do ! grep -qxF -e '+{"hooks":{}}' -e '+{"mcpServers":{}}' -e '+local' "$FAKE_GH/$f-prompt-1.txt" || seen="$seen in-$f"; done
+[ -z "$seen" ] && [ "$(count outsider-calls)" = 2 ] && ! grep -q 'decisions\.md' "$FAKE_GH/outsider-prompt-1.txt" \
+  && ! grep -qE '^\./(\.claude|\.mcp\.json|CLAUDE\.local\.md)(/|$)' "$FAKE_GH/outsider-tree-1.txt" \
+  && ok "(o9) each try of the outsider session gets them as text in its diff alone" || bad "(o9) outsider=$(count outsider-calls)$seen"
+
 # (o3) one failure costs one more outsider session, and nothing else runs again
 for f in outsider-silent outsider-no-findings; do
   flagged "o3-$f" 'build-pr\nreview-approve\n' "$f\noutsider-none\n"

@@ -96,7 +96,7 @@ and decision docs (wherever CLAUDE.md routes), and Split's map when Split ran. E
 codebase answers is answered here and recorded `codebase-derived` — never asked. Three exceptions are asked: a choice of
 architecture that the ticket states (`interview.md`, "The ticket's architecture"), what happens to a
 form of input that a criterion does not name ("Input that the work does not control"), and something that
-would be open to everyone ("What an outsider can do"). Decide here whether the ticket matches that last
+would be open to everyone, or code with no fixed version ("What an outsider can do"). Decide here whether the ticket matches that last
 section, and answer its questions on the design from the code. Answer
 every other question **by running something** wherever something can be run (a grep count, `ls`,
 `git cat-file`, a tool's `--help`) and keep the command and its decisive output: a `file:line` you

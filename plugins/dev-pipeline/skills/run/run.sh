@@ -1049,7 +1049,7 @@ review_prompt() { # review_prompt <pr> <review-input-file> <pass-1 draft> <blind
   fi
   if [ -n "$OUTSIDER_DRAFT" ]; then
     echo; echo "## The outsider session's findings"
-    echo "The diff shows a sign that this PR can change what an outsider can do. So one more blind session ran beside pass 1, in the same kind of copy, and answered that question alone. Its findings are starting findings of pass 2 like those of pass 1, and the rules on outsiders below decide what ends one. Its answers for each entry point are under '## Answers', and the old leaks that it saw are under '## Old leaks'. Its output, as it returned it:"
+    echo "The diff shows a sign that this PR can change what an outsider can do, or what runs on a developer's machine or in CI. So one more blind session ran beside pass 1, in the same kind of copy, and answered that question alone. Its findings are starting findings of pass 2 like those of pass 1, and the rules on outsiders below decide what ends one. Its answers for each entry point and each change that runs code are under '## Answers', and the old leaks that it saw are under '## Old leaks'. Its output, as it returned it:"
     echo "<outsider>"; cat "$OUTSIDER_DRAFT"; echo "</outsider>"
   fi
   echo; echo "## Pass 2: judge the findings, then read the decision record"
@@ -1203,10 +1203,13 @@ blind_status() { # blind_status <plain|pass1|outsider> <attempt> <token>: the to
   printf '%s\n' "$3" > "$STATE/$1-$2.status"
 }
 blind_start() { # blind_start <plain|pass1|outsider> <attempt> <prompt file> [<the attempt whose inputs it reads, when that is another one>]: the session in the background, its subshell in BLIND_PID; 1 with BLIND_WHY
-  local k="$1" n r="$PLAIN_ROOT/$1-$2" from="${4:-$2}" sid a args=()
-  n="$(blind_name "$k")"; BLIND_PID=""
+  local k="$1" n r="$PLAIN_ROOT/$1-$2" from="${4:-$2}" diff sid a args=()
+  n="$(blind_name "$k")"; BLIND_PID=""; diff="$STATE/plain-diff-$from.diff"
   plain_tree "$r/tree" && mkdir -p "$r/scratch" || { BLIND_WHY="$n's tree could not be written"; blind_status "$k" "$2" tree; return 1; }
-  bash "$TOOLS/plain-review.sh" prompt "$r/scratch/verdict.md" "$STATE/plain-ticket-$from.md" "$STATE/plain-diff-$from.diff" "$PLAIN_TICKET" "$3" > "$STATE/$k-$2.prompt" \
+  # its prompt asks for the agent files too, which the other two sessions never get
+  [ "$k" != outsider ] || { diff="$STATE/outsider-diff-$2.diff"; bash "$TOOLS/plain-review.sh" diff "$WT" "origin/$BASE_NAME" "$HEAD_SHA" "$PLANS_DIR" "$3" > "$diff" 2>/dev/null; } \
+    || { BLIND_WHY="the diff could not be read for $n"; blind_status "$k" "$2" diff; return 1; }
+  bash "$TOOLS/plain-review.sh" prompt "$r/scratch/verdict.md" "$STATE/plain-ticket-$from.md" "$diff" "$PLAIN_TICKET" "$3" > "$STATE/$k-$2.prompt" \
     || { BLIND_WHY="$n's prompt could not be written"; blind_status "$k" "$2" prompt; return 1; }
   sid="$(new_uuid)" || { BLIND_WHY="no session id for $n"; blind_status "$k" "$2" setup; return 1; }
   plain_args "$r/tree" "$r/scratch" > "$STATE/$k-$2.args" || { BLIND_WHY="$n's flags could not be written"; blind_status "$k" "$2" setup; return 1; }
@@ -2446,7 +2449,7 @@ while :; do
       fi
       # a flagged PR is never reviewed without its answers: a second failure ends the run, whatever the other sessions returned
       if [ "$outsider" -eq 1 ] && ! outsider_draft "$RA" "$OUTSIDER_PID"; then
-        terminal outsider-unbound "$OUTSIDER_WHY. This happened twice, and the diff of PR #$PR shows that it can change what an outsider can do. No verdict was posted for $HEAD_SHA, no round was spent and no build was spawned. The operator launches 'run.sh --review-only $PR' to review this head again without a build, or runs /dev-pipeline:review $PR in a fresh session"
+        terminal outsider-unbound "$OUTSIDER_WHY. This happened twice, and the diff of PR #$PR shows that it can change what an outsider can do, or what runs on a developer's machine or in CI. No verdict was posted for $HEAD_SHA, no round was spent and no build was spawned. The operator launches 'run.sh --review-only $PR' to review this head again without a build, or runs /dev-pipeline:review $PR in a fresh session"
       fi
       if [ -z "$miss" ]; then
         ci_read "$PR"

@@ -85,7 +85,7 @@ For each finding, determine whether it is **new** or **pre-existing**:
 
 ### The outsider exception
 
-An existing pattern is no precedent for a finding that names what an outsider gains. An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, or a logged-in user with a lower role. The finding says who can call the path, and what they get, trigger or make the service spend.
+An existing pattern is no precedent for a finding that names what an outsider gains. An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, a logged-in user with a lower role, or whoever controls code from outside the repo that runs on a developer's machine or in CI. The finding says who can call the path, and what they get, trigger or make the service spend. For code that runs on a developer's machine or in CI, it says who controls the code and what it can reach. There, only code from outside with no fixed version, and a workflow that lets a stranger's PR reach a secret or write access, are such a finding.
 
 - **The PR copies the insecure code, makes it worse or relies on it for protection.** The finding is **new** and Critical, also when every sibling does the same.
 - **The PR only touches the insecure code, or the code is only nearby.** It is an old hole. Label it `[Pre-existing]`, and start its description with `old hole:`. review-lead writes one line that says to file it. Report one that you see while you read. Do not search for more.

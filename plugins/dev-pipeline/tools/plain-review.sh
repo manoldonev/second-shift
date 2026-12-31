@@ -15,7 +15,9 @@
 #                       the operator disabled there, whatever its source
 #   plain-review.sh deny <base-disallowed> <read-dir>...   the session's --disallowedTools
 #   plain-review.sh tree <worktree> <head> <plans-dir> <dir>     the head as files, with no .git and no plans dir
-#   plain-review.sh diff <worktree> <base> <head> <plans-dir>   <base>...<head> less the paths the tree leaves out
+#   plain-review.sh diff <worktree> <base> <head> <plans-dir> [<prompt-file>]   <base>...<head> less the paths the tree
+#                       leaves out. When the header of the prompt file has the line `agent-files: in the diff`, the agent
+#                       files among these paths come last, without the plans, the records and the loose documents
 #   plain-review.sh strip <plans-dir> <record-name> < <ticket>   drops every line naming the plans dir or the record
 #   plain-review.sh ticket-text github < <issue-json> | jira <KEY> | none   the ticket block: from `gh issue view --json
 #                       title,body,comments`, the fetch instruction under jira, or none
@@ -40,7 +42,7 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,36p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,38p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
@@ -118,16 +120,32 @@ deny() {
 }
 
 # Without the PR's own Claude settings, MCP config and local instructions, which a headless session would load. The
-# diff leaves out the same paths, so a record kept under .claude/ stays out when the plans dir resolves elsewhere
+# diff leaves out the same paths, unless the prompt asks for the agent files, so a record kept under .claude/ stays out
+# when the plans dir resolves elsewhere
 blind_paths() { printf '%s\n' . ":(exclude)$1" ":(exclude).claude" ":(exclude).mcp.json" ":(exclude)CLAUDE.local.md"; }
 tree() {
   mkdir -p "$4" || return 1
   local p=(); while IFS= read -r l; do p+=("$l"); done < <(blind_paths "$3")
   git -C "$1" archive --format=tar "$2" -- "${p[@]}" | tar -x -C "$4"
 }
+wants_agent_files() { awk '$0 == "---" { exit } $0 == "agent-files: in the diff" { found = 1 } END { exit !found }' "$1"; }
 blind_diff() {
-  local p=(); while IFS= read -r l; do p+=("$l"); done < <(blind_paths "$4")
-  git -C "$1" diff "$2...$3" -- "${p[@]}"
+  local p=() f records=":(exclude,glob)**/*-decisions.md"
+  while IFS= read -r f; do p+=("$f"); done < <(blind_paths "$4")
+  [ -n "${5:-}" ] && wants_agent_files "$5" || { git -C "$1" diff "$2...$3" -- "${p[@]}"; return; }
+  git -C "$1" diff "$2...$3" -- "${p[@]}" "$records" || return
+  # the agent files that the tree leaves out, as text alone. A text document counts only where a session loads it, so
+  # notes kept under .claude/ stay out like the plans do
+  p=()
+  while IFS= read -r -d '' f; do
+    case "$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')" in
+      */claude.md|claude.local.md|.claude/skills/*|.claude/agents/*|.claude/commands/*|.claude/rules/*|.claude/output-styles/*|.claude/hooks/*|.claude/second-shift/*) ;;
+      *.md|*.mdx|*.mdc|*.markdown|*.rst|*.adoc|*.txt) continue ;;
+    esac
+    p+=(":(literal)$f")
+  done < <(git -C "$1" diff --no-relative --no-renames --name-only -z "$2...$3" -- .claude .mcp.json CLAUDE.local.md \
+    ":(exclude)$4" ":(exclude).claude/plans" ":(exclude).claude/pipeline-state" "$records")
+  [ ${#p[@]} -eq 0 ] || git -C "$1" diff --no-renames "$2...$3" -- "${p[@]}"
 }
 
 strip() { awk -v a="$1/" -v b="$2" 'index($0, a) == 0 && (b == "" || index($0, b) == 0)'; }
@@ -238,7 +256,7 @@ run() {
   elif [ -n "$jira" ]; then tracker=jira; ticket_text jira "$jira" > "$out/ticket.md"
   else has=false; ticket_text none > "$out/ticket.md"; fi
   echo "$has" > "$out/ticket"
-  blind_diff "$wt" "$base" "$head" "$plans" > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
+  blind_diff "$wt" "$base" "$head" "$plans" "$pf" > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
   prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why prompt "the blind review's prompt could not be written"; return; }
   dis="$(deny "AskUserQuestion,EnterWorktree,ExitWorktree" "${reads[@]}")"
   ms=$((secs - 300)); [ "$ms" -ge 120 ] || ms=120; ms=$((ms * 1000)); [ "$ms" -le 2147483647 ] || ms=2147483647
@@ -264,7 +282,7 @@ case "$cmd" in
   atlassian-writes) [ $# -eq 0 ] || usage; atlassian_writes ;;
   deny) [ $# -ge 1 ] || usage; deny "$@" ;;
   tree) [ $# -eq 4 ] || usage; tree "$@" ;;
-  diff) [ $# -eq 4 ] || usage; blind_diff "$@" ;;
+  diff) [ $# -eq 4 ] || [ $# -eq 5 ] || usage; blind_diff "$@" ;;
   strip) [ $# -eq 2 ] || usage; strip "$@" ;;
   ticket-text) [ $# -ge 1 ] || usage; ticket_text "$@" ;;
   prompt) [ $# -ge 4 ] && [ $# -le 5 ] || usage; prompt "$@" ;;
