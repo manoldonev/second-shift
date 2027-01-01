@@ -35,6 +35,9 @@ grep -q 'description=critical — review: any caller gets the member list$' <<<"
   && grep -q '^+@Controller("open")$' "$FAKE_GH/outsider-prompt-1.txt" && grep -q 'Do the thing in src/a.ts' "$FAKE_GH/outsider-prompt-1.txt" \
   && ! grep -qE '^\./(\.git|docs/plans)(/|$)' "$FAKE_GH/outsider-tree-1.txt" && ! grep -q '{diff}\|{ticket}\|decisions\.md' "$FAKE_GH/outsider-prompt-1.txt" \
   && ok "(o1) one outsider session in each round, blind to the record, with the ticket and the diff" || bad "(o1) outsider=$(count outsider-calls) names=$(tr '\n' '|' < "$FAKE_GH/outsider-names")"
+oa="$FAKE_GH/outsider-args-1.txt"
+[ "$(flag_of "$oa" --tools)" = 'Read,Grep,Glob' ] && [ "$(flag_of "$oa" --allowedTools)" = 'Read,Grep,Glob' ] \
+  && ok "(o1) the outsider session has and is allowed Read, Grep and Glob only" || bad "(o1) tools=$(flag_of "$oa" --tools) allow=$(flag_of "$oa" --allowedTools)"
 sed -n '/^<outsider>$/,/^<\/outsider>$/p' "$FAKE_GH/prompt-2.txt" | grep -q '^- src/open.controller.ts:2, the route — anyone$' \
   && ok "(o1) the review session reads the findings and the answers" || bad "(o1) the review prompt has no outsider draft"
 grep -q '^cost_usd: 5.75$' "$FAKE_GH/issue-comments" && ok "(o1) the run's cost counts the outsider sessions" || bad "(o1) $(grep -o 'cost_usd: [0-9.]*' "$FAKE_GH/issue-comments")"
