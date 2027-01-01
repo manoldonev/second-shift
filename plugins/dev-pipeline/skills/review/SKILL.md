@@ -72,6 +72,13 @@ review.
      the number of the last line that you read is the number that `wc -l < <your scratch dir>/changed` prints.
      A list that you did not read to that line, and a fetch or a diff that fails, is a list that cannot be
      read. It counts as one with such a change, and the question says so.
+   - Then run this command on the list. It prints each line with a character that a disk can open as plain
+     letters. Exit 1 means that there is none. Exit 2 is a list that cannot be read:
+
+     ```bash
+     LC_ALL=C grep -anE $'\305\277|\342\204\252|\303\237|\341\272\236|\357\254[\200-\206]' <your scratch dir>/changed
+     ```
+
    - Save the listing of the PR's head, one line for each path with its mode, its sha and the path:
      `gh api "repos/<owner>/<repo>/git/trees/<headRefOid>?recursive=1" --jq 'if .truncated then "truncated" else .tree[] | [.mode, .sha, .path] | @json end' > <your scratch dir>/tree`.
      To read a file at the head, take its sha from that listing, never its path:
@@ -98,6 +105,13 @@ review.
        of the present checkout. The text of a link is its target. Treat a changed file at the target as if it
        stood at the place of the link: with `.claude` as a link to `tools/agent`, `tools/agent/settings.json`
        counts. A changed link at one of these paths counts by itself.
+
+     This holds for each item above, the links and the named scripts too. Read each line that the command
+     printed by it:
+
+     <!-- LOCKSTEP-BEGIN other-spellings -->
+     A path also counts by the name that it has when you read U+017F as `s`, U+212A as `k`, U+00DF and U+1E9E as `ss`, and U+FB00 to U+FB06 as the letters that they join. Upper and lower case do not matter.
+     <!-- LOCKSTEP-END other-spellings -->
    - The list goes one step deep. A file that a named script loads in turn does not count, and neither do the
      sources and tests that a command such as `npm test` runs. A PR that changes only ordinary source files
      never gets the question.

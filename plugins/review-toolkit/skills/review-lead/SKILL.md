@@ -105,6 +105,21 @@ The panel named throughout this skill is the **plugin-shipped generic registry**
 - `reviewers.remove[]` — plugin-shipped reviewers disabled in this repo (e.g. `db-reviewer` in a pure-FE repo). Never spawn a removed reviewer; it gets no `Not reviewed:` entry.
 - `reviewers.modelOverrides{}` — per-reviewer model-tier override applied when dispatching (e.g. `security-reviewer: opus` in one repo, `sonnet` in another). Pass the `reviewers` group as `config.reviewers` (see Pre-flight); the `code-review.mjs` fan-out resolves each reviewer's tier from `modelOverrides` and `tierMap`, else from its shipped table.
 
+**The repo's own reviewers on a PR from someone else.** A `reviewers.add` reviewer runs by its definition in the
+checkout, which can be the PR's own. So run this command before you select one. It covers the definitions, their folders
+and the links to them, under each name that opens them. `<context sha>` is that of "The context of another person's PR",
+`none` included:
+
+```bash
+(cd "$(git rev-parse --show-toplevel)" && git diff -z --name-only --no-renames '<context sha>...HEAD' > "<scratch dir>/paths" && while IFS= read -r -d '' f; do
+  if [ "$f" -ef .claude ]; then echo "$f"; elif [ -e "$f" ] && [ -e .claude/agents ]; then find -L .claude/agents -samefile "$f"; fi
+done < "<scratch dir>/paths") 2>/dev/null || echo 'cannot be read'
+```
+
+When it prints a line, select no `reviewers.add` reviewer in this review. Each one that you would have selected gets a
+`Not reviewed:` entry (Step 4c). When it prints nothing, select them as usual. The operator's own PR, and a branch with no
+PR, need no such check.
+
 If the config is absent or has no `reviewers` block, the effective registry is exactly the plugin panel. Repo-local `add` reviewers are referenced **bare**, and plugin-shipped reviewers **qualified** (`docs/namespaces.md` rule 2) — that asymmetry is the disambiguation between roots, and it is what the panel above is spelled to satisfy. The names in the panel are dispatch names: they reach `agent({ agentType })` through `code-review.mjs`, so a bare plugin name there is not a stylistic choice but an agent type that does not resolve.
 
 Two further keys are read from the same file at the start of Routing, both feeding the design-fidelity dimension (see Reviewer Routing):
@@ -405,7 +420,7 @@ round, and performance whenever its reviewer was not dispatched, so they get no 
 | **scope-completeness-reviewer** | Process step 4 found a ticket key: the invocation references a tracker issue (e.g., `Closes #758`, `Part of #758`, an explicit `--issue 758` flag, a Jira key), or the PR's body, title or branch carries one (see "The ticket key"). Spawn unconditionally — depth routing does not apply. If no key is found, do not spawn. Pass the PR body's link verb (see "Special handling").|
 | **a11y-reviewer**               | Diff touches the repo's web-component surface — `$WEB_COMPONENT_GLOBS` (config `reviewers.webComponentGlobs`, default `**/*.{tsx,jsx,vue,svelte,css,scss,less}`). WCAG/ARIA/keyboard/contrast/reduced-motion, primitives-library-aware.                                                    |
 | **design-fidelity dimension**   | **ALWAYS on an armed decision record** — a `## Design frames` (or `## Design`) section carrying `RS-n` render-state rows — where the diff does not enter into it. On an unarmed diff, the same `$WEB_COMPONENT_GLOBS` trigger as `a11y-reviewer`, spawned alongside it, selecting exactly one of **design-faithful-reviewer** / **figma-faithful-reviewer** by config `design.provider` — see "Design-fidelity dimension" below. |
-| **repo-local domain reviewers** | Registered via config `reviewers.add`; spawn per the `dimensions[]` each declares (e.g. an `orders-reviewer` on orders-domain paths). Never suppressed by depth routing.                                                                                                     |
+| **repo-local domain reviewers** | Registered via config `reviewers.add`; spawn per the `dimensions[]` each declares (e.g. an `orders-reviewer` on orders-domain paths). Never suppressed by depth routing. On a PR from someone else that changes them, none is selected ("Consumer config: reviewer registry").                                                                                                     |
 
 When in doubt about whether a domain reviewer is relevant, spawn it — a "no issues found" response is cheap.
 
@@ -950,11 +965,13 @@ every PR, the reviewer's own or another's. Nothing is posted without the reviewe
     `gh pr view <n> --json headRefOid --jq .headRefOid` prints at that moment, `<default sha>` is what
     `gh api 'repos/<owner>/<repo>/commits/HEAD' --jq .sha` prints, and `<remote>` is the remote of the PR's repo. The
     fetch puts no file on the disk. Before the checkout, look in the list that the second command prints for a change of
-    `.claude/`, `.mcp.json` or a git hook, which can start code at the checkout.
+    `.claude/`, `.mcp.json` or a git hook, which can start code at the checkout. Look also at each path in which git
+    prints `\305\277`, `\342\204\252`, `\303\237`, `\341\272\236` or `\357\254`: a disk can open such a character as
+    plain letters.
 
     ```bash
     git fetch <remote> <sha> <default sha>
-    git diff --name-only <default sha>...<sha>
+    git -c core.quotePath=true diff --name-only <default sha>...<sha>
     git checkout --no-track -b 'pr-<n>-<first 8 of sha>' <sha>
     git config 'branch.pr-<n>-<first 8 of sha>.remote' <remote>
     git config 'branch.pr-<n>-<first 8 of sha>.merge' 'refs/pull/<n>/head'
@@ -1163,13 +1180,14 @@ This deliberately overrides the "Always give a clear verdict" rule under Rules, 
 
 ### Step 4c: Not-selected ≠ dark
 
-A reviewer that was **never selected** is a different case from a dark reviewer: nothing failed, the trigger simply did not fire, so it is **not** a coverage gap. Any other reviewer that was not selected gets no `Not reviewed:` entry. Three not-selected cases still must not be invisible, because in each one a whole dimension is silently absent while the round looks green. Each is one entry on the `Not reviewed:` line:
+A reviewer that was **never selected** is a different case from a dark reviewer: nothing failed, the trigger simply did not fire, so it is **not** a coverage gap. Any other reviewer that was not selected gets no `Not reviewed:` entry. Four not-selected cases still must not be invisible, because in each one a whole dimension is silently absent while the round looks green. Each is one entry on the `Not reviewed:` line:
 
 - **Unmatched web-component surface.** No changed path matched `$WEB_COMPONENT_GLOBS`, so neither `a11y-reviewer` nor the design-fidelity dimension was routed. The entry **includes the resolved globs** so a mis-scoped config is diagnosable from the line itself — e.g. "accessibility and design fidelity: not checked, no changed file matched `reviewers.webComponentGlobs` `**/*.{tsx,jsx,vue,svelte,css,scss,less}`". When the key is an explicit `[]`, the entry reads "accessibility and design fidelity: not checked, `reviewers.webComponentGlobs` is `[]`, so the repo declares no web components" instead of printing an empty list. A genuinely non-FE diff is the overwhelmingly common case; escalating it would make every backend PR noisy.
 - **Security conditional did not fire.** No auth / tenancy / session / upload / query-construction surface in the diff and no `review-context/security-reviewer.md` in the repo, so `security-reviewer` was not selected. The entry names what carried the dimension instead — e.g. "security: no security-sensitive code changed, checked with the other dimensions". Never silent: the reader has to be able to tell "no security surface" from "nobody looked".
 - **Design-toolkit not installed.** A changed path *did* match and the provider map selected a fidelity reviewer — by any row, **the no-provider default included** — but the design-toolkit agent type is not available to dispatch (Routing detected this pre-dispatch). The entry: "design fidelity: not checked, design-toolkit is not installed". `a11y-reviewer` is unaffected and still spawns. The trigger is selection, not a declared `design.provider`: on the default row no provider is declared and the dimension is still selected, so a provider-keyed condition would make this entry unreachable for the commonest consumer.
+- **The PR changes the repo's own reviewers.** The command under "Consumer config: reviewer registry" printed a line, so no `reviewers.add` reviewer was selected. Each one that you would have selected gets its own entry, and `<area>` is what its `dimensions[]` declare. After a path: "`<area>`: not checked, the branch of this PR changes the repo's own reviewers". After `cannot be read`: "`<area>`: not checked, the changes of this PR against the base branch could not be read".
 
-All three are **visible, never a finding, and never silent** — and none changes the verdict.
+All four are **visible, never a finding, and never silent** — and none changes the verdict.
 
 ### Step 5: Cross-Reviewer Self-Check
 
@@ -1211,7 +1229,7 @@ The report has these parts, in this order and nothing else:
   for it when you did not write it. Then, when the gate ran in partial mode, the one `Not delivered by this PR (linked as <verb>): <items>`
   line (Step 4). Then, when the scope reviewer returned `[deferred]` items, the one
   `Left for later by the ticket: <items>` line (Step 4). Then the one `Not reviewed: <entries>` line, separated by `; `: each reviewer still dark (Step 4b),
-  each of the three not-selected cases (Step 4c), each gap of the frame comparison ("The frame comparison"), an outsider check that did not run ("The outsider session"),
+  each of the four not-selected cases (Step 4c), each gap of the frame comparison ("The frame comparison"), an outsider check that did not run ("The outsider session"),
   and a missing ticket reference, on any PR (Step 4). Write each entry as the
   area and the reason in plain words, such as `security: not checked, the check did not finish`. Leave the line out
   when everything ran. When the report has a `reason:` line, write one line that gives the reason in plain words,

@@ -357,6 +357,71 @@ const dispatchedConfig = (() => {
   ok('H3c no spec arg names no decision record', !/Decision record/.test(p))
 }
 {
+  // H6 — the command that stands in review-lead and says whether a PR changed what defines the repo's own reviewers.
+  const skill = readFileSync(join(HERE, '..', 'skills', 'review-lead', 'SKILL.md'), 'utf8')
+  const command = (skill.match(/```bash\n(\(cd [^`]*cannot be read'\n)```/) || [])[1] || 'echo no command'
+  const top = mkdtempSync(join(tmpdir(), 'runtime-shim-defs.'))
+  const AGENT = '.claude/agents/orders.md'
+  const put = (repo, path, text) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    writeFileSync(join(repo, path), text)
+  }
+  const link = (repo, target, path) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true })
+    symlinkSync(target, join(repo, path))
+  }
+  let n = 0
+  const changed = (base, pr, from) => {
+    const repo = join(top, `r${++n}`)
+    const git = (...argv) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...argv], { encoding: 'utf8' }).trim()
+    const commit = (change) => {
+      change(repo)
+      git('add', '-Af')
+      git('commit', '-q', '-m', 'c')
+      return git('rev-parse', 'HEAD')
+    }
+    mkdirSync(repo)
+    git('init', '-q')
+    const sha = commit((r) => {
+      put(r, 'src/a.ts', 'a')
+      base(r)
+    })
+    commit(pr)
+    const text = command.replaceAll('<context sha>', from ?? sha).replaceAll('<scratch dir>', top)
+    return spawnSync('bash', ['-c', text], { cwd: join(repo, 'src'), encoding: 'utf8' }).stdout.trim()
+  }
+  try {
+    const plain = (r) => put(r, AGENT, 'x')
+    eq('H6 a changed definition prints its line', changed(plain, (r) => put(r, AGENT, 'y')), AGENT)
+    eq('H6 an added definition in a subfolder prints its line', changed(plain, (r) => put(r, '.claude/agents/more/new one.md', 'y')), '.claude/agents/more/new one.md')
+    eq('H6 a changed file behind a linked agents folder prints a line', changed(
+      (r) => { put(r, 'tools/agents/orders.md', 'x'); link(r, '../tools/agents', '.claude/agents') },
+      (r) => put(r, 'tools/agents/orders.md', 'y')), AGENT)
+    eq('H6 a changed file behind a linked definition prints a line', changed(
+      (r) => { put(r, 'docs/orders.md', 'x'); link(r, '../../docs/orders.md', AGENT) },
+      (r) => put(r, 'docs/orders.md', 'y')), AGENT)
+    eq('H6 a changed file behind a linked .claude prints a line', changed(
+      (r) => { put(r, 'tools/agent/agents/orders.md', 'x'); link(r, 'tools/agent', '.claude') },
+      (r) => put(r, 'tools/agent/agents/orders.md', 'y')), AGENT)
+    eq('H6 an agents folder that the PR replaces with a link prints a line', changed(
+      (r) => { put(r, 'tools/agents/orders.md', 'x'); put(r, '.claude/notes.md', 'x') },
+      (r) => link(r, '../tools/agents', '.claude/agents')), '.claude/agents')
+    eq('H6 a .claude that the PR adds as a link prints a line', changed(
+      (r) => put(r, 'tools/agent/agents/orders.md', 'x'),
+      (r) => link(r, 'tools/agent', '.claude')), '.claude')
+    eq('H6 other files, settings included, print nothing', changed(plain, (r) => {
+      put(r, '.claude/settings.json', '{}')
+      put(r, 'src/a.ts', 'b')
+    }), '')
+    eq('H6 a repo with no agents folder prints nothing', changed(() => {}, (r) => put(r, 'src/a.ts', 'b')), '')
+    for (const from of ['none', '0123456789abcdef0123456789abcdef01234567']) {
+      eq(`H6 with the commit ${from}, it says that the changes cannot be read`, changed(plain, (r) => put(r, 'src/a.ts', 'b'), from), 'cannot be read')
+    }
+  } finally {
+    rmSync(top, { recursive: true, force: true })
+  }
+}
+{
   // H4 — a decision record path reaches the scope reviewer as evidence, the path and nothing else.
   const { calls } = await runCodeReview([findingsBlock()], {
     reviewers: ['review-toolkit:scope-completeness-reviewer'],
