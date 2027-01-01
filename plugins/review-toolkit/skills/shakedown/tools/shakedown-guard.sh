@@ -76,6 +76,7 @@ GIT worktree list
 GIT fetch [\w.][\w./-]* (?:pull/\d+/head|refs/heads/[\w./-]+)
 gh (?:pr|issue) (?:view|list|diff|checks)(?: -[HLRq]| --(?:json|jq|repo|state|limit|search|head|base|comments|name-only)| ARG)*
 gh api(?: --paginate| --jq| -q| ARG)*
+bash [^\x01]*/(?:scripts/plain-review-tools|tools/pr-own)\.sh(?: ARG)*
 EOF
 
 # Blocked before the yes, unless the command is a plain read or the declared read-back script.

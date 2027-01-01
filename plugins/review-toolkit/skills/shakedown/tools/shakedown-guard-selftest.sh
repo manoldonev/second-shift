@@ -84,9 +84,11 @@ for c in 'gh pr view 7 --json number,url' 'gh pr list --state open --limit 1000 
   "grep -E '^[[:space:]]*(export[[:space:]]+)?NAME[[:space:]]*=' /x/.env | tail -n 1 | cut -d= -f2- | grep -vE '://[^/@]*@'" 'ps -o lstart= -p 12' 'stat -f %m /x' \
   "gh pr diff https://github.com/o/r/pull/7 > $SCR/pr.diff" 'git -C /x fetch origin 0a1b2c3 4d5e6f7' "git -C /x diff 0a1b2c3...4d5e6f7 > $SCR/pr.diff" \
   "gh api --paginate repos/o/r/pulls/7/files --jq '.[] | \"--- \\(.filename)\", (.patch // \"NO PATCH\")' > $SCR/pr.diff" \
-  'jq -r ".paths.plansDir // \"docs/plans\"" /x/c.json 2>/dev/null' 'cd /x && git status' "sed -n '1,20p' a.ts" 'test -d /x'; do
+  'jq -r ".paths.plansDir // \"docs/plans\"" /x/c.json 2>/dev/null' 'cd /x && git status' "sed -n '1,20p' a.ts" 'test -d /x' \
+  'bash "/p q/skills/pr-preflight/../../scripts/plain-review-tools.sh"' 'bash "/p q/tools/pr-own.sh" o/r 7 0a1b2c3'; do
   sh_want allow "$c"
 done
+for c in 'bash /p/tools/pr-own.sh o/r 7 0a1b2c3; node x.js' 'bash /p/tools/other.sh' 'bash -c /p/tools/pr-own.sh'; do sh_want deny "$c" "$NOT_YET"; done
 want allow "Read" "$(tool Read '{"file_path":"/x"}')"
 want allow "a browser read" "$(tool mcp__claude-in-chrome__get_page_text '{"tabId":1}')"
 

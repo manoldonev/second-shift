@@ -127,6 +127,30 @@ for (const reviewer of ['complexity-reviewer', 'unit-test-mutation-reviewer', 's
 }
 
 {
+  const sha = '0123456789abcdef0123456789abcdef01234567'
+  const FROM_COMMIT = `show '${sha}:<path>'`
+  const NO_COMMIT = 'No commit of the repo\'s base branch could be read'
+  for (const reviewer of ['complexity-reviewer', 'unit-test-mutation-reviewer', 'scope-completeness-reviewer']) {
+    const run = async (extra) => (await runCodeReview(['', findingsBlock('approve')], { reviewers: [`review-toolkit:${reviewer}`], ...extra })).calls.map((c) => c.prompt)
+    const at = await run({ contextBase: sha })
+    ok(`B1 ${reviewer} is told to read the repo's context at the commit, on the retry too`, at.length === 2 && at.every((p) => p.includes(FROM_COMMIT) && !p.includes(NO_COMMIT)), at[0])
+    const none = await run({ contextBase: 'none' })
+    ok(`B1 ${reviewer} is told that no commit could be read`, none.length === 2 && none.every((p) => p.includes(NO_COMMIT) && !p.includes(':<path>')), none[0])
+    const without = await run({})
+    ok(`B1 ${reviewer} is told neither without contextBase`, without.length === 2 && without.every((p) => !p.includes(':<path>') && !p.includes(NO_COMMIT)), without[0])
+  }
+  for (const contextBase of ['', 'origin/main']) {
+    let threw = ''
+    try {
+      await runCodeReview([findingsBlock('approve')], { contextBase })
+    } catch (e) {
+      threw = String(e)
+    }
+    ok(`B1 a contextBase of '${contextBase}' throws before any dispatch`, /contextBase/.test(threw), threw)
+  }
+}
+
+{
   let threw = ''
   try {
     await runCodeReview([findingsBlock('approve')], { reviewers: [] })

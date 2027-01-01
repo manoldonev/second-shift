@@ -29,13 +29,34 @@ The first row that fits is your answer.
 
 All extension files sit under the consumer repo's `.claude/second-shift/` directory (created on demand). Repo-local skills and agents stay in their normal homes (`.claude/skills/`, `.claude/agents/`).
 
+### From which commit a review reads them
+
+This holds for each file of `.claude/second-shift/`, and for `.claude/second-shift.config.json`:
+
+| Review | Your own PR, or a branch with no PR | Another person's PR |
+| --- | --- | --- |
+| `/review-toolkit:review-lead` and each reviewer that it starts | The checkout | One commit of the repo's base branch |
+| `/dev-pipeline:review` on a PR of the lane | The checkout, which is the PR's head | One commit of the repo's base branch |
+| The unattended review of `run.sh` | The PR's head, and the config of the main checkout | One commit of the repo's base branch |
+
+- A PR is your own when the account that `gh` is logged in as opened it and alone pushed to its branch. In each other
+  case it is another person's. Without the dev-pipeline plugin, `review-lead` cannot tell, and each PR counts as another
+  person's.
+- The repo's base branch is `baseBranch` of the config on the default branch, else the default branch. It is not the
+  branch that the PR names. Without the dev-pipeline plugin, it is the default branch.
+- In `review-lead` and `/dev-pipeline:review`, a file that this commit does not have counts only when git does not track it
+  in the checkout. An untracked file that `SECOND_SHIFT_CONFIG` names is the config.
+- A change of these files in another person's PR is text under review. It takes effect after the merge.
+- `/review-toolkit:shakedown` and `/design-toolkit:frame-compare` have their own rule for a PR that changes
+  `qa-context.md` ("Authoring the qa-context surface" below).
+
 ## The extension surface
 
 | Extension | Read by | Purpose |
 | --- | --- | --- |
 | `.claude/second-shift/blocker-mutants.md` | unit-test-mutation-reviewer, the `mutation-review` skill | Domain-specific blocker-class mutants (e.g. "account-scope filter removed", "financial rounding guard flipped") appended to the generic blocker list |
 | `.claude/second-shift/security-rules.md` | security-reviewer, db-reviewer, plan-reviewer, review-lead's lead pass (when it owns the security dimension) | Domain security review rules (tenancy invariants, credential-handling rules, permission-set ↔ OAuth-scope mapping requirements) |
-| `.claude/second-shift/review-context.md` | the lane's review session (it reads it at the head); every panel reviewer + the ad hoc review-lead (each self-loads it) | Repo-wide review context: stack orientation, maturity/severity calibration, architectural invariants, known-accepted patterns, and an ownership table pointing at the docs that own enumerable values (the section names reviewers key on: "Authoring the review-context surface" below). **Database stack** (engine, ORM/ODM/driver, schema/model + data-access globs, migration tooling, special capabilities like vector search) — db-reviewer applies its checks in the terms this section (or `review-context/db-reviewer.md`) declares; absent = db-reviewer infers the stack and lowers confidence. plan-reviewer applies this section's round-trip traps at plan time only when they are in this shared file — it does not load `review-context/db-reviewer.md`, so traps declared only there are applied at review time |
+| `.claude/second-shift/review-context.md` | the lane's review session; every panel reviewer + the ad hoc review-lead (each self-loads it) | Repo-wide review context: stack orientation, maturity/severity calibration, architectural invariants, known-accepted patterns, and an ownership table pointing at the docs that own enumerable values (the section names reviewers key on: "Authoring the review-context surface" below). **Database stack** (engine, ORM/ODM/driver, schema/model + data-access globs, migration tooling, special capabilities like vector search) — db-reviewer applies its checks in the terms this section (or `review-context/db-reviewer.md`) declares; absent = db-reviewer infers the stack and lowers confidence. plan-reviewer applies this section's round-trip traps at plan time only when they are in this shared file — it does not load `review-context/db-reviewer.md`, so traps declared only there are applied at review time |
 | `.claude/second-shift/review-context/<reviewer-name>.md` | exactly that reviewer (self-loaded after the shared file) when the ad hoc review-lead dispatches it; the lane's review does not read it | Per-reviewer repo rules: severity examples, what-not-to-flag lists, stack resolutions only that reviewer consumes. Basename must be a reviewer in the effective registry — linted fail-closed by `review-toolkit/scripts/check-review-context.sh` (review-lead pre-flight) on top of the manifest glob |
 | `.claude/second-shift/intake-context.md` | `/intake-toolkit:intake` (its Requirements stage) | Intake context. `## Knowledge source` names a provider agent of the repo's own — one that answers from the repo's knowledge base — and the question to ask it; intake dispatches it once per intake, before the first question to the engineer, and the receipt's `## Knowledge source` carries the whole answer. Absent = `Knowledge source: none declared`. Authoring: "Authoring the intake-context surface" below |
 | `.claude/second-shift/qa-context.md` | review-toolkit `/review-toolkit:shakedown` (one file per exercised checkout), through the `pr-preflight` skill it shares with frame-compare; design-toolkit `/design-toolkit:frame-compare` (its Sources, Targets, Run channels and Test data) | Manual-QA context: sibling repos, targets and their URLs, domain coverage rows, run channels, the read-back helper's `Command:` line, and test-data rules. Names `.env` variables, never holds values. Absent = the run takes what it needs from the prompt and the repo, and names what was not declared. Authoring: "Authoring the qa-context surface" below |
@@ -72,7 +93,7 @@ pass loads the shared file plus each of those reviewers' `review-context/<review
 exactly as the subagent would have. So a `review-context/performance-reviewer.md` is read whether
 or not `performance-reviewer` is dispatched this round. The names are kept as the reader tokens
 because they remain effective-registry members; the semantic is "this section calibrates that dimension, applied by whoever reviews it".
-On the lane, that is the review session: it reads the shared file at the head and reviews every
+On the lane, that is the review session: it reads the shared file and reviews every
 dimension itself, and it does not read the per-reviewer files.
 
 ```markdown
