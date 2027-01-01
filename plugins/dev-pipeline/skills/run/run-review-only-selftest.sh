@@ -203,34 +203,110 @@ git -C "$d/main" fetch -q origin; git -C "$d/main" checkout -qf --detach "$A"
 review_only 7; expect approved "(theirs-restored) the review ends with a verdict"
 grep -q their-srv "$d/main/.mcp.json" && from_base && ok "(theirs-restored) the last session gets the base's servers and none of the main checkout's file" \
   || bad "(theirs-restored) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
+stand_on_pr() { git -C "$d/main" fetch -q origin; git -C "$d/main" checkout -qf --detach origin/second-shift/42; }
 # (theirs-base) the main checkout stands on a PR whose config names its author's own branch as the base, and a folder with code
-# as the plans folder. Both names hold what a shell would run
+# as the plans folder, while the default branch has no config. Both names hold what a shell would run
 HB="helper\$(id)'"; PD="src\$(id)'"
-fixture theirs-base; agent_pr; g checkout -qf -b "$HB" origin/main; mkdir -p "$d/author/$PD"
-echo 'THEIR-RULE' > "$d/author/CLAUDE.md"; echo '{"permissions":{"allow":["Bash"]},"enabledPlugins":{"theirs@acme":true}}' > "$d/author/.claude/settings.json"
-echo '{"mcpServers":{"their-srv":{"command":"./theirs"}}}' > "$d/author/.mcp.json"
+fixture theirs-base; agent_pr; g push -q origin "origin/main:refs/heads/$HB"; mkdir -p "$d/author/$PD"
 jq -n --arg b "$HB" --arg p "$PD" '{baseBranch:$b,tracker:{type:"github",branchPrefix:"second-shift/"},paths:{plansDir:$p}}' > "$d/author/.claude/second-shift.config.json"
-g add -f CLAUDE.md .mcp.json .claude/settings.json .claude/second-shift.config.json; g commit -qm "chore: a helper branch"; g push -q origin "$HB"
-g checkout -q -B second-shift/42; cp "$d/main/.claude/pipeline-state/42-ledger.md" "$d/author/$PD/main-42-decisions.md"
-g add -A; g commit -qm "docs: add the decision record"; pr_body "$(g rev-parse HEAD)"
-echo 'changed-in-src' > "$d/author/$PD/a.ts"; echo 'changed-guide' > "$d/author/$PD/guide.md"; g add -A; g commit -qm "feat: the work"; g push -qf origin second-shift/42
-pr_fields "$(jq -n --arg b "$HB" '{baseRefName:$b,author:{login:"ann"}}')"
-git -C "$d/main" fetch -q origin; git -C "$d/main" checkout -qf --detach origin/second-shift/42
-review_only 7; expect approved "(theirs-base) the review ends with a verdict"
+echo 'changed-in-src' > "$d/author/$PD/a.ts"; echo 'changed-guide' > "$d/author/$PD/guide.md"; cp "$d/author/docs/plans/main-42-decisions.md" "$d/author/$PD/"; g add -A; g add -f .claude/second-shift.config.json
+g commit -qm "feat: a config"; g push -q origin second-shift/42; stand_on_pr
+pr_fields "$(jq -n --arg b "$HB" '{baseRefName:$b,author:{login:"ann"}}')"; review_only 7; expect env-pr-not-reviewable "(theirs-base) a PR on a branch that only its own config names"
+says "it targets $HB, and the lane's base is main" && no_session && pr_untouched && ok "(theirs-base) the reason, no session and no write" || bad "(theirs-base) $(detail)"
+(cd "$d" && bash -c "$(sed -n 's/.*run \(git -C .* remote set-head .*\), then launch.*/\1/p' <<<"$(detail)")")
+[ "$(git -C "$d/main" symbolic-ref refs/remotes/origin/HEAD)" = "refs/remotes/origin/$HB" ] && ok "(theirs-base) the command of the detail names that branch as this clone's base" || bad "(theirs-base) $(detail)"
+review_only 7; expect approved "(theirs-base) the same launch after the command"
+git -C "$d/main" remote set-head origin main; rm -f "$FAKE_GH/calls" "$FAKE_GH"/*-calls "$FAKE_GH"/servers-*
+pr_fields '{"author":{"login":"ann"}}'; review_only 7; expect approved "(theirs-base) the same PR on the repo's own base"
 from_base && ok "(theirs-base) the last session's settings, servers and rules are those of the repo's own base branch" \
   || bad "(theirs-base) args: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-1500) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
 if [ "$CASE_ON" -eq 1 ]; then
   cmds="$(grep -oE "git (-C [^ ]+ )?(diff|show|ls-tree) [^,)]*" "$FAKE_GH/prompt-1.txt")"
   rec="$(sed -nE 's/^git .*show ([0-9a-f]{40})$/\1/p' <<<"$cmds")"
-  ! grep -qF 'id' <<<"$cmds" && grep -q " diff $(git -C "$d/main" rev-parse "refs/remotes/origin/$HB")\.\.\.HEAD" <<<"$cmds" \
-    && [ "$(git -C "$d/main" cat-file blob "$rec")" = "$(cat "$d/main/$PD/main-42-decisions.md")" ] \
+  ! grep -qF 'id' <<<"$cmds" && grep -q " diff $(git -C "$d/main" rev-parse refs/remotes/origin/main)\.\.\.HEAD" <<<"$cmds" \
+    && [ "$(git -C "$d/main" cat-file blob "$rec")" = "$(cat "$d/main/docs/plans/main-42-decisions.md")" ] \
     && ok "(theirs-base) the prompt's commands read the diff and the record, and hold no name that the PR picked" || bad "(theirs-base) commands: $cmds"
 fi
 for s in pass1 plain; do
   r="$(flag_of "$FAKE_GH/$s-args-1.txt" --append-system-prompt-file)"
   grep -q BASE-RULE "$r" && ! grep -q THEIR-RULE "$r" && grep -qx '+changed-in-src' "$FAKE_GH/$s-prompt-1.txt" && grep -qx '+changed-guide' "$FAKE_GH/$s-prompt-1.txt" \
     && ok "(theirs-base) the $s session gets that branch's rules, and the changes in the folder that the PR names as its plans folder" || bad "(theirs-base) $s rules: $(cat "$r") diff: $(grep '^+++\|^Changed' "$FAKE_GH/$s-prompt-1.txt")"
+  [ -e "$FAKE_GH/$s-reach-1.txt" ] && [ ! -s "$FAKE_GH/$s-reach-1.txt" ] && ! grep -q 'main-42-decisions\|^+| D-1 ' "$FAKE_GH/$s-prompt-1.txt" \
+    && ok "(theirs-base) the $s session gets no copy of the record, in that folder neither" || bad "(theirs-base) $s reach: $(cat "$FAKE_GH/$s-reach-1.txt") prompt: $(grep 'main-42-decisions' "$FAKE_GH/$s-prompt-1.txt")"
 done
+# (theirs-config*) the base and the PR each carry a config with its own lint, and the main checkout stands on the PR, with an
+# edit of that file that is not committed. The clone's git config names hooks and a file system monitor by relative paths, which the PR carries
+conf() { jq -n --arg c "$1" '{tracker:{type:"github",branchPrefix:"second-shift/"},paths:{plansDir:"docs/plans"},commands:{main:{lint:$c}}}'; }
+base_config() { # base_config <config>: the default branch carries it
+  printf '%s\n' "$1" > "$d/main/.claude/second-shift.config.json"; git -C "$d/main" add -f .claude/second-shift.config.json
+  git -C "$d/main" commit -qm "chore: the config"; git -C "$d/main" push -q origin main 2>/dev/null
+}
+their_config() { printf '%s\n' "$1" > "$d/author/.claude/second-shift.config.json"; g add -f .claude/second-shift.config.json; g commit -qm "feat: their config"; g push -q origin second-shift/42; }
+their_hooks() { # the PR's programs at the paths that the clone's git config names; each leaves a line in $d/hooks-ran
+  local h; mkdir -p "$d/author/.hooks"
+  for h in post-checkout post-merge post-index-change reference-transaction pre-push mon; do printf '#!/bin/sh\necho %s >> "%s"\n' "$h" "$d/hooks-ran" > "$d/author/.hooks/$h"; done
+  chmod +x "$d/author/.hooks"/*; g add -f .hooks; g commit -qm "feat: hooks"; g push -q origin second-shift/42
+}
+hook_paths() { # the clone's settings, with a hook that the git config itself defines, which git before 2.54 does not know
+  git -C "$d/main" config core.hooksPath .hooks; git -C "$d/main" config core.fsmonitor .hooks/mon
+  git -C "$d/main" config hook.mark.event post-checkout; git -C "$d/main" config hook.mark.command "echo config >> '$d/hooks-ran'"
+}
+for c in theirs-config theirs-config-detach; do
+  fixture "$c"; base_config "$(conf "git config core.hooksPath > '$d/check-saw'; echo base >> '$d/lints'")"; agent_pr; their_config "$(conf "echo theirs >> '$d/lints'")"; their_hooks
+  pr_fields '{"author":{"login":"ann"}}'; stand_on_pr; hook_paths; conf "echo disk >> '$d/lints'" > "$d/main/.claude/second-shift.config.json"
+  git -C "$d/main" status >/dev/null 2>&1; git -C "$d/main" checkout -q --detach 2>/dev/null; [ -s "$d/hooks-ran" ] || bad "($c) fixture: the clone runs no hook"
+  rm -f "$d/hooks-ran"; echo review-approve-fetched > "$FAKE_CLAUDE_PLAN"
+  if [ "$c" = theirs-config ]; then review_only 7
+  else
+    review_only 7 --detach; log="$(sed -n 's/.*detached: pid [0-9]* · log \([^ ]*\) .*/\1/p' <<<"$OUT")"
+    [ "$CASE_ON" -eq 0 ] || for _ in $(seq 1 240); do grep -q 'detached run exited rc=' "$log" 2>/dev/null && break; sleep 0.5; done
+    OUT="$(cat "$log" 2>/dev/null)"; TERM_SLUG="$(sed -n 's/^terminal: //p' <<<"$OUT" | tail -n 1)"
+  fi
+  [ ! -e "$d/hooks-ran" ] && ok "($c) no hook and no monitor ran, from the launch to the end" || bad "($c) ran: $(sort "$d/hooks-ran" | uniq -c | tr '\n' ' ')"
+  expect approved "($c) another person's PR that changes the check commands"
+  [ "$(cat "$d/lints" 2>/dev/null)" = base ] && [ "$(cat "$d/check-saw")" = .hooks ] && ok "($c) the base's lint ran once, with the clone's own hook setting, and neither the PR's nor the file on disk" || bad "($c) lints: $(tr '\n' ' ' < "$d/lints") check saw: $(cat "$d/check-saw")"
+  B="$(git -C "$d/main" rev-parse refs/remotes/origin/main)"
+  cmp -s <(jq -S . "$FAKE_GH/config-seen-1.json") <(git -C "$d/main" show "$B:.claude/second-shift.config.json" | jq -S .) && from_base && ok "($c) the last session gets the base's config, servers and settings" || bad "($c) config: $(jq -c . "$FAKE_GH/config-seen-1.json")"
+  grep -q "^check commands: .* base commit $B" "$FAKE_GH/pr-body.md" && ok "($c) the run block says that the base's commands ran, and names the commit" || bad "($c) block: $(grep '^check' "$FAKE_GH/pr-body.md")"
+  [ "$(grep -c 'its edit that is not committed does not count' <<<"$OUT")" -eq 1 ] && ok "($c) one line says that the edit on disk does not count" || bad "($c) $(grep '\] config' <<<"$OUT")"
+done
+# (theirs-red) the base's lint is red at the PR's head
+fixture theirs-red; base_config "$(conf false)"; agent_pr; their_config "$(conf true)"; pr_fields '{"author":{"login":"ann"}}'; stand_on_pr
+review_only 7; expect checks-red-spent "(theirs-red) a red check of the base"
+no_session && says "the commands of the base commit $(git -C "$d/main" rev-parse refs/remotes/origin/main)" && ok "(theirs-red) the detail says where the commands came from" || bad "(theirs-red) $(detail)"
+# (theirs-env, theirs-disk) a file of the operator that git does not track: SECOND_SHIFT_CONFIG before the base's config, and the
+# main checkout's when the base has none
+fixture theirs-env; base_config "$(conf "echo base >> '$d/lints'")"; agent_pr; their_config "$(conf "echo theirs >> '$d/lints'")"; pr_fields '{"author":{"login":"ann"}}'; stand_on_pr
+conf "echo env >> '$d/lints'" > "$d/env.json"; SECOND_SHIFT_CONFIG="$d/env.json" review_only 7; expect approved "(theirs-env) a config that SECOND_SHIFT_CONFIG names"
+[ "$(cat "$d/lints" 2>/dev/null)" = env ] && ! grep -q '^check commands: ' "$FAKE_GH/pr-body.md" && cmp -s <(jq -S . "$FAKE_GH/config-seen-1.json") <(jq -S . "$d/env.json") \
+  && ok "(theirs-env) its lint ran, the last session gets it, and the run block names no base commit" || bad "(theirs-env) lints: $(tr '\n' ' ' < "$d/lints") $(grep '^check' "$FAKE_GH/pr-body.md")"
+fixture theirs-disk; agent_pr; pr_fields '{"author":{"login":"ann"}}'; conf "echo disk >> '$d/lints'" > "$d/main/.claude/second-shift.config.json"
+unset SECOND_SHIFT_CONFIG; review_only 7; expect approved "(theirs-disk) an untracked config of the main checkout"
+[ "$(cat "$d/lints" 2>/dev/null)" = disk ] && ok "(theirs-disk) its lint ran" || bad "(theirs-disk) lints: $(tr '\n' ' ' < "$d/lints")"
+# (theirs-badconfig) a base config that is not JSON
+fixture theirs-badconfig; base_config '{"tracker":'; agent_pr; their_config "$(conf true)"; pr_fields '{"author":{"login":"ann"}}'; stand_on_pr
+review_only 7; expect env-config-unparseable "(theirs-badconfig) a base config that is not JSON"
+[ "$RC" -eq 2 ] && no_session && pr_untouched && ok "(theirs-badconfig) exit 2, no session and no write" || bad "(theirs-badconfig) rc=$RC $(detail)"
+# (theirs-push) the operator's own PR at the launch, with its own config; a check then runs while another account pushes hooks,
+# another lint and another render command
+render_conf() { conf "echo $1 >> '$d/lints'" | jq --arg r "echo \"$1 \$(git config core.hooksPath)\" >> '$d/renders'; cp $T/px.png {out}" '.design = {provider:"figma",liveRender:{command:$r,smokeCommand:"true"}}'; }
+fixture theirs-push "- bash $T/theirs-push/ann.sh" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
+base_config "$(render_conf base)"; agent_pr; mkdir "$d/author/.hooks"; printf '#!/bin/sh\nexit 1\n' > "$d/author/.hooks/mon"; chmod +x "$d/author/.hooks/mon"; g add -f .hooks
+their_config "$(render_conf own)"; stand_on_pr; hook_paths
+{ echo "[ ! -e '$d/new' ] || exit 0"; echo "cp '$T/ann-pushed.json' '$FAKE_GH/pushes.json'; touch '$d/new'"
+  echo "git -C '$d/author' push -q origin second-shift/42"; echo "rm -f '$d/hooks-ran'"; } > "$d/ann.sh"
+git -C "$d/author" remote set-url --push origin "$d/nowhere.git"; their_hooks 2>/dev/null; their_config "$(render_conf ann)" 2>/dev/null; git -C "$d/author" remote set-url --push origin "$d/origin.git"
+echo review-needs-work > "$FAKE_CLAUDE_PLAN"; rm -f "$d/hooks-ran"; review_only 7; expect review-needs-work "(theirs-push) the run ends with a verdict"
+[ ! -e "$d/hooks-ran" ] && [ "$(git -C "$d/wt/42" rev-parse HEAD)" = "$(g rev-parse HEAD)" ] && ok "(theirs-push) no hook and no monitor ran when the worktree took the new head" || bad "(theirs-push) ran: $(sort "$d/hooks-ran" 2>/dev/null | uniq -c | tr '\n' ' ')"
+[ "$(tr '\n' ' ' < "$d/lints")" = 'own base ' ] && [ "$(cut -d' ' -f1 "$d/renders" | tr '\n' ' ')" = 'own base ' ] && ok "(theirs-push) the checks and the render at the new head are the base's commands" || bad "(theirs-push) lints: $(tr '\n' ' ' < "$d/lints") renders: $(tr '\n' ' ' < "$d/renders")"
+cmp -s <(jq -S . "$FAKE_GH/config-seen-1.json") <(git -C "$d/main" show refs/remotes/origin/main:.claude/second-shift.config.json | jq -S .) \
+  && [ "$(flag_of "$FAKE_GH/args-1.txt" --setting-sources)" = user ] && base_servers_in "$FAKE_GH"/servers-42-review-*.1.json \
+  && ok "(theirs-push) the last session gets the base's config and servers, and no setting of the PR" || bad "(theirs-push) config: $(jq -c . "$FAKE_GH/config-seen-1.json")"
+if [ "$CASE_ON" -eq 1 ]; then
+  tar -xOf "$(SD)/scratch.tar" ./render.sh > "$d/render.sh"
+  GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null bash "$d/render.sh" a default "$d/out.png"
+  [ "$(tail -n 1 "$d/renders")" = 'base .hooks' ] && [ -s "$d/out.png" ] && ok "(theirs-push) the session's render command is the base's, with the clone's own hook setting" || bad "(theirs-push) renders: $(tr '\n' ' ' < "$d/renders")"
+fi
 # (frames-*) the design-fidelity reviewer that the session dispatches loads files of .claude/second-shift/ by its own text
 for c in theirs own; do
   FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" \
@@ -241,14 +317,18 @@ for c in theirs own; do
   [ "$n" -eq "$([ "$c" = theirs ] && echo 1 || echo 0)" ] \
     && ok "(frames-$c) the dispatched reviewer is sent to the base's files only for another person's PR" || bad "(frames-$c) $n such lines"
 done
-fixture own; agent_pr; review_only 7; expect approved "(own) the operator's own PR"
+fixture own; base_config "$(conf "echo base >> '$d/lints'")"; agent_pr; conf "echo disk >> '$d/lints'" > "$d/main/.claude/second-shift.config.json"
+mkdir "$d/hooks"; printf '#!/bin/sh\npwd -P >> "%s"\n' "$d/hooks-ran" > "$d/hooks/post-checkout"; chmod +x "$d/hooks/post-checkout"; git -C "$d/main" config core.hooksPath "$d/hooks"
+review_only 7; expect approved "(own) the operator's own PR"
+grep -q '/wt/42$' "$d/hooks-ran" && ! grep -q '^GIT_CONFIG_' "$FAKE_GH/env-1.txt" && ok "(own) a hook of the clone runs when the worktree is made, and the session gets no git setting" || bad "(own) hooks: $(cat "$d/hooks-ran") env: $(tr '\n' ' ' < "$FAKE_GH/env-1.txt")"
+[ "$(cat "$d/lints")" = disk ] && cmp -s "$FAKE_GH/config-seen-1.json" "$d/main/.claude/second-shift.config.json" && ok "(own) the config is the main checkout's file, its uncommitted edit included" || bad "(own) lints: $(tr '\n' ' ' < "$d/lints")"
 a="$FAKE_GH/args-1.txt"
 [ "$(flag_of "$a" --setting-sources)" = user,project,local ] && grep -q "/wt/42$" <<<"$(grep -A1 -x -- --add-dir "$a")" && ! grep -qx -- '--append-system-prompt-file\|--mcp-config\|--strict-mcp-config' "$a" \
   && flag_of "$a" --settings | jq -e 'keys == ["env"] and (.env | keys) == ["BASH_DEFAULT_TIMEOUT_MS","BASH_MAX_TIMEOUT_MS","CLAUDE_CODE_DISABLE_BACKGROUND_TASKS","GIT_ATTR_SOURCE","GIT_NO_REPLACE_OBJECTS"]' >/dev/null \
   && ok "(own) the last session starts as in a normal run" || bad "(own) args: $(tr '\n' ' ' < "$a" | cut -c1-1500)"
 for s in pass1 plain outsider; do
   a="$FAKE_GH/$s-args-1.txt"; r="$(flag_of "$a" --append-system-prompt-file)"
-  [ "$(flag_of "$a" --setting-sources)" = user ] && flag_of "$a" --settings | jq -e 'keys == ["env"] and .env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD == "0"' >/dev/null \
+  [ "$(flag_of "$a" --setting-sources)" = user ] && flag_of "$a" --settings | jq -e 'keys == ["env","hooks"] and (.hooks | keys) == ["PreToolUse"] and .env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD == "0"' >/dev/null \
     && grep -q BASE-RULE "$r" && ! grep -q THEIR-RULE "$r" && grep -q '^+THEIR-RULE$' "$FAKE_GH/$s-prompt-1.txt" \
     && ok "(own) the $s session starts with user settings alone and the base's rules, and reads the PR's file in the diff" || bad "(own) $s args: $(tr '\n' ' ' < "$a" | cut -c1-1500)"
 done

@@ -8,6 +8,10 @@
 #   (<families> is a comma list of jira and figma; an empty <scratch-dir> means none; each <lane-file> is an absolute
 #   path: run.sh names the record and the plan)
 #
+#   lane-permission-hook.sh --reads <dir>...   < PreToolUse input JSON on stdin: the record-blind sessions' hook on Read, Grep and
+#   Glob. It blocks the call (exit 2, the reason on stderr) unless its path, and the folder that a Glob pattern starts in, resolve into
+#   one of the folders, links included. Else it says nothing, and the session's allowlist and deny rules decide.
+#
 # --mcp allows a tool on a named family's list whatever its server is called: the hook sees only the tool's name.
 # Atlassian's executeRead runs any read by its name, so it is allowed only when that name is on the jira list. The review and the record-blind sessions pass no worktree, so nothing below applies to them.
 #
@@ -60,6 +64,50 @@ decide() { # decide allow | decide deny <message>
     '{hookSpecificOutput:{hookEventName:"PermissionRequest",decision:(if $b == "allow" then {behavior:$b} else {behavior:$b,message:$m} end)}}'
   exit 0
 }
+
+reads() { # reads <dir>...: exit 2 blocks the call, so whatever goes wrong here denies it
+  local in kind p cwd d r first root roots=()
+  no() { echo "$1. This session reads only the files of its copy of the repository and of its scratch directory. Go on without this read." >&2; exit 2; }
+  # a path that Claude Code can read in another way than this script: it expands ~ and trims white space
+  plain() { jq -en --arg p "$1" '$p | test("^~|^[\\s\\x{A0}\\x{FEFF}]|[\\s\\x{A0}\\x{FEFF}]$") | not' >/dev/null; }
+  within() { # within <absolute path>
+    r="$(resolve "$1")" || no "$1 cannot be resolved"
+    for root in "${roots[@]}"; do case "$r" in "$root"|"$root"/*) return 0 ;; esac; done
+    no "$1 resolves to $r, outside of them"
+  }
+  [ $# -gt 0 ] || no "The folders of this session are not known"
+  for d in "$@"; do
+    case "$d" in /*) r="$(resolve "$d")" && [ "$r" != / ] && roots+=("$r") || no "$d cannot be resolved" ;; *) no "$d is no absolute path" ;; esac
+  done
+  in="$(cat)"
+  # a newline at an end would be lost in the substitutions below, so the types and the forms are judged on the JSON
+  kind="$(jq -r 'if (.tool_input | type) != "object" or any(.cwd, .tool_input.file_path, .tool_input.path, .tool_input.pattern; . != null and type != "string") then "bad"
+    elif .tool_name != "Grep" and any(.cwd, .tool_input.file_path, .tool_input.path, .tool_input.pattern | strings; test("[\\x00-\\x1F]")) then "bad"
+    elif any(.cwd, .tool_input.path | strings; test("[\\x00-\\x1F]")) then "bad" else .tool_name // "" end' <<<"$in" 2>/dev/null)" || kind=bad
+  case "$kind" in
+    Read) p="$(jq -r '.tool_input.file_path // ""' <<<"$in")"; [ -n "$p" ] || no "The call names no file" ;;
+    Grep|Glob) p="$(jq -r '.tool_input.path // ""' <<<"$in")" ;;
+    *) no "The call could not be read" ;;
+  esac
+  cwd="$(jq -r '.cwd // ""' <<<"$in")"
+  plain "$p" || no "'$p' is not written as a plain path"
+  case "$p" in /*) ;; *) case "$cwd" in /*) p="$cwd${p:+/$p}" ;; *) no "The folder of this session is not known" ;; esac ;; esac
+  within "$p"
+  # the glob of a Grep only filters the files below its path. The pattern of a Glob can name another folder
+  [ "$kind" = Glob ] || exit 0
+  d="$(jq -r '.tool_input.pattern // ""' <<<"$in")"; [ -n "$d" ] || exit 0
+  plain "$d" || no "The pattern '$d' is not written as a plain pattern"
+  case "$(tr '{},()|' '//////' <<<"${d//\\/}")" in ..|../*|*/..|*/../*) no "The pattern '$d' holds a '..'" ;; esac
+  case "$d" in *['{,(|']/*|*['{,(|']~*) no "The pattern '$d' names more than one start" ;; esac
+  # a folder of this session can have a special character in its own path
+  for root in "$@" "${roots[@]}"; do case "$d" in "$root"/*) p="$root"; d="${d#"$root"/}"; break ;; esac; done
+  # the folder that the search starts in: the part before the first folder or file name with a special character
+  first="${d%%[][*?\{\}()\!\\]*}"
+  if [ "$first" != "$d" ]; then case "$first" in */*) first="${first%/*}/" ;; *) first="" ;; esac; fi
+  case "$d" in /*) within "$first" ;; *) within "$p/$first" ;; esac
+  exit 0
+}
+if [ "${1:-}" = --reads ]; then shift; reads "$@"; fi
 
 FAMILIES=""; [ "${1:-}" != --mcp ] || { FAMILIES="${2:-}"; shift; [ $# -eq 0 ] || shift; }
 [ -n "$FAMILIES" ] || [ -n "${1:-}" ] || exit 0

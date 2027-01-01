@@ -49,22 +49,30 @@ done
 single_branch() { # single_branch <branch>: the fixture's main checkout becomes a --single-branch clone of it
   git clone -q --single-branch -b "$1" "$d/origin.git" "$d/single" 2>/dev/null && cp -R "$d/main/.claude" "$d/single/.claude" && rm -rf "$d/main" && mv "$d/single" "$d/main"
 }
-sb_refused() { # sb_refused <id> <names the message must list> <arguments of set-branches --add origin>
+sb_refused() { # sb_refused <id> <names the message must list> <arguments of set-branches --add -- origin>
   [ "$RC" -eq 2 ] && grep -qx ready-for-dev "$FAKE_GH/labels" && [ ! -e "$FAKE_GH/issue-comments" ] && [ ! -f "$FAKE_GH/calls" ] \
     && ok "($1) exit 2, still queued, no comment and no session" || bad "($1) rc=$RC labels=$(tr '\n' ' ' < "$FAKE_GH/labels") calls=$(cat "$FAKE_GH/calls" 2>/dev/null)"
   sb_cmd="$(sed -n 's/.*terminal: env-fetch-refspec — .*run \(git -C .*\), then re-launch.*/\1/p' <<<"$OUT")"
-  grep -qF "not $2:" <<<"$OUT" && [ "${sb_cmd##*--add origin }" = "$3" ] && ok "($1) the message names $2 and one command" || bad "($1) message: $(grep 'terminal: env' <<<"$OUT" | head -n 1)"
+  grep -qF "not $2:" <<<"$OUT" && [ "${sb_cmd##*--add -- origin }" = "$3" ] && ok "($1) the message names $2 and one command" || bad "($1) message: $(grep 'terminal: env' <<<"$OUT" | head -n 1)"
 }
 sb_fixed() { bash -c "$sb_cmd"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "($1) the same launch after the command"; }
 fixture sb1; git -C "$d/main" push -q origin main:rel 2>/dev/null; single_branch rel
 run_case "$d"; expect env-fetch-refspec "(sb1) a clone of one other branch"
-sb_refused sb1 "second-shift/42 and main" "'second-shift/*' main"; sb_fixed sb1
+sb_refused sb1 "second-shift/42 and main" 'second-shift/\* main'; sb_fixed sb1
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"baseBranch":"develop"}' fixture sb2
 git -C "$d/main" push -q origin main:develop 2>/dev/null; single_branch main; git -C "$d/main" remote set-branches --add origin 'second-shift/*'
 run_case "$d"; expect env-fetch-refspec "(sb2) only the configured baseBranch is not covered"
 sb_refused sb2 "develop" "develop"; sb_fixed sb2
 fixture sb3; single_branch main; run_case "$d"; expect env-fetch-refspec "(sb3) only the lane's branch is not covered"
-sb_refused sb3 "second-shift/42" "'second-shift/*'"; sb_fixed sb3
+sb_refused sb3 "second-shift/42" 'second-shift/\*'; sb_fixed sb3
+# a name that a shell or git would read as more than a name: the command, as pasted, adds just that one
+i=0; for x in "-o'" "a\$(>ran)"; do
+  i=$((i+1)); FIXTURE_CONFIG="$(jq -n --arg p "$x/" '{tracker:{type:"github",branchPrefix:$p},paths:{plansDir:"docs/plans"}}')" fixture "sb3-odd$i"; single_branch main
+  run_case "$d"; expect env-fetch-refspec "(sb3-odd$i) the prefix $x/"
+  (cd "$d" && bash -c "$(sed -n 's/.*terminal: env-fetch-refspec — .*run \(git -C .*\), then re-launch.*/\1/p' <<<"$OUT")")
+  [ "$(git -C "$d/main" config --get-all remote.origin.fetch)" = "+refs/heads/main:refs/remotes/origin/main"$'\n'"+refs/heads/$x/*:refs/remotes/origin/$x/*" ] && [ ! -e "$d/ran" ] \
+    && ok "(sb3-odd$i) the command adds the lane's branches and nothing else" || bad "(sb3-odd$i) $(git -C "$d/main" config --get-all remote.origin.fetch) $(grep 'terminal: env' <<<"$OUT")"
+done
 fixture sb4; git -C "$d/main" remote remove origin; run_case "$d"; expect env-remote-unreadable "(sb4) a repo with no origin keeps its own refusal"
 # followRemoteHEAD=never: git 2.48 and later would create the local origin/HEAD on a fetch, which an older git does not
 default_develop() { # the remote's default becomes develop, one commit ahead of main
@@ -73,7 +81,7 @@ default_develop() { # the remote's default becomes develop, one commit ahead of 
 }
 fixture sb5; default_develop; single_branch main; git -C "$d/main" config remote.origin.followRemoteHEAD never
 run_case "$d"; expect env-fetch-refspec "(sb5) no baseBranch, and the remote's default is not in the clone"
-sb_refused sb5 "second-shift/42 and develop" "'second-shift/*' develop"; sb_fixed sb5
+sb_refused sb5 "second-shift/42 and develop" 'second-shift/\* develop'; sb_fixed sb5
 git -C "$d/origin.git" merge-base --is-ancestor develop second-shift/42 && grep -q "gh pr create --draft --base develop" "$FAKE_GH/prompt-1.txt" \
   && ok "(sb5) the run forks from and targets the branch that the message named" || bad "(sb5) PR base: $(grep -o "against [^ ]*" "$FAKE_GH/prompt-1.txt")"
 fixture sb6; single_branch main; git -C "$d/main" remote set-head origin main; git -C "$d/main" remote set-branches --add origin 'second-shift/*'

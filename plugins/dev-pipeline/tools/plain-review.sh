@@ -10,7 +10,10 @@
 #                       ref, or as a commit in a clone that does not track it: baseBranch of the config on the default branch,
 #                       else the default branch. <base> when there is no code host, and for an own PR when the default branch
 #                       has no config; 1 when it cannot be read
-#   plain-review.sh plans-dir <worktree> <base>   paths.plansDir of the config at that commit, else docs/plans
+#   plain-review.sh config <worktree> <commit>   the config that counts for another person's PR with that base: on the first line
+#                       where it comes from, then its text. `env <path>` is $SECOND_SHIFT_CONFIG when git does not track that file,
+#                       `base <commit>` the one of the commit, `main <path>` the main checkout's when git does not track it, else
+#                       `none`. 1 when the commit cannot be read
 #   plain-review.sh mcp-config <checkout> <out-file> [--base <ref>]   the main checkout's own MCP servers as an --mcp-config
 #                       file, mode 0600: the local-scope ones and those of its .mcp.json, without the disabled ones. 1 when
 #                       the file cannot be written
@@ -26,16 +29,21 @@
 #                       CLAUDE.md, .claude/CLAUDE.md, .claude/rules/, the CLAUDE.md or else the AGENTS.md of each folder above
 #                       a changed file, and their imports. Nothing when the base has none; 1 when it cannot be read
 #   plain-review.sh deny <base-disallowed> <read-dir>...   the session's --disallowedTools
-#   plain-review.sh tree <worktree> <head> <plans-dir> <dir>     the head as files, with no .git and no plans dir
-#   plain-review.sh diff <worktree> <base> <head> <plans-dir> [<prompt-file>]   <base>...<head> less the paths the tree
+#   plain-review.sh left-out <worktree> <base> <record-name>   the names of the record and its plan, one a line, when the default
+#                       branch has no config and the name ends in -decisions.md; else nothing. With no origin, the base counts as
+#                       the default branch. tree, diff and strip take them as <name>s and leave them out in every folder, but tree and
+#                       diff keep a file that sessions load as instructions
+#   plain-review.sh tree <worktree> <head> <plans-dir> <dir> [<name>...]     the head as files, with no .git and no plans dir
+#   plain-review.sh diff <worktree> <base> <head> <plans-dir> [<prompt-file or ''> [<name>...]]   <base>...<head> less the paths the tree
 #                       leaves out. When the header of the prompt file has the line `agent-files: in the diff`, the agent
 #                       files among these paths come last, without the plans and the loose documents. A last line names
 #                       each changed file that is left out, but no document of a plans folder, the record among them
-#   plain-review.sh strip <plans-dir> <record-name> < <ticket>   drops every line naming the plans dir or the record
+#   plain-review.sh strip <plans-dir> <record-name> [<name>...] < <ticket>   drops every line naming the plans dir, the record or a name
 #   plain-review.sh ticket-text github < <issue-json> | jira <KEY> | none   the ticket block: from `gh issue view --json
 #                       title,body,comments`, the fetch instruction under jira, or none
 #   plain-review.sh prompt <draft> <ticket-file> <diff-file> <true|false: a ticket is given> [<prompt-file>]
-#   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <rules-file> github    the session's flags, one per line;
+#   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <rules-file> github    the session's flags, one per line; its
+#                       file tools open only what is in <tree> and <scratch>;
 #   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <rules-file> jira <checkout> <mcp-config-file> <base>
 #                       under jira, with the ticket reads
 #   plain-review.sh draft <result-json> <out>   the verdict the final message carries, fences and trailing prose dropped; 1 when none
@@ -58,7 +66,7 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,62p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
@@ -109,12 +117,21 @@ own_or_project_file() { # as project_file. With none in the base, one of the mai
 }
 project_settings() { own_or_project_file "$1" "$2" "$3" .claude/settings.json; }
 project_servers() { own_or_project_file "$1" "$2" "$3" .mcp.json; }
-own_config() { # own_config <worktree> <commit>: the repo's config there, or $SECOND_SHIFT_CONFIG when git does not track that file
-  local main cfg="${SECOND_SHIFT_CONFIG:-}"
-  if [ -n "$cfg" ] && ! tracked "$(dirname "$cfg")" "${cfg##*/}"; then json_object "$cfg"; return; fi
-  main="$(main_checkout "$1")" || main=""
-  own_or_project_file "$1" "$main" "$2" .claude/second-shift.config.json
+CONFIG_REL=.claude/second-shift.config.json
+config_from() { # config_from <worktree> <commit>: the first that is there, as `env <path>`, `base <blob>`, `main <path>` or `none`. A tracked file on disk can be the PR's
+  local main sha f="${SECOND_SHIFT_CONFIG:-}"
+  if [ -f "$f" ] && ! tracked "$(dirname "$f")" "${f##*/}"; then printf 'env %s\n' "$f"; return; fi
+  if sha="$(base_blob "$1" "$2" "$CONFIG_REL")"; then printf 'base %s\n' "$sha"; return; fi
+  main="$(main_checkout "$1")" || main=""; f="$main/$CONFIG_REL"
+  if [ -n "$main" ] && [ -f "$f" ] && ! tracked "${f%/*}" "${f##*/}"; then printf 'main %s\n' "$f"; else echo none; fi
 }
+config_text() { case "$2" in base\ *) git -C "$1" cat-file blob "${2#base }" ;; env\ *|main\ *) cat "${2#* }" ;; esac; } # config_text <worktree> <what config_from gave>
+config() { # its text stays as it is, so the caller can tell one that is not JSON from a missing one
+  local from sha; sha="$(git -C "$1" rev-parse -q --verify "$2^{commit}")" && from="$(config_from "$1" "$sha")" || return 1
+  case "$from" in base\ *) echo "base $sha" ;; *) printf '%s\n' "$from" ;; esac
+  config_text "$1" "$from"
+}
+own_config() { json_object <(config_text "$1" "$(config_from "$1" "$2")"); } # own_config <worktree> <commit>: that config as one object, {} when none counts
 # The plans dir stays out of what a blind session gets, so a PR that could name it could hide any folder
 plans_dir() { local p; p="$(own_config "$1" "$2" | jq -r '.paths | objects | .plansDir | strings')"; printf '%s\n' "${p:-docs/plans}"; }
 # The author of a PR picks its base branch and can have written it, so that branch gives a session no server, plugin or
@@ -122,21 +139,34 @@ plans_dir() { local p; p="$(own_config "$1" "$2" | jq -r '.paths | objects | .pl
 # that names no default branch is no code host, so the given base counts there too. A default branch with no config names
 # nothing: the given base counts for the operator's own PR, and for any other PR the default branch itself
 own_base() {
-  local head b out cfg given; given="$(given_base "$1" "$2")" || return 1
-  git -C "$1" config --get remote.origin.url >/dev/null || { printf '%s\n' "$given"; return; }
-  if ! head="$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD)" || ! git -C "$1" show-ref --verify --quiet "$head"; then
-    out="$(GIT_TERMINAL_PROMPT=0 git -C "$1" ls-remote --symref origin HEAD 2>/dev/null)" || return 1
-    b="$(sed -n 's#^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$#\1#p' <<<"$out" | head -n 1)"
-    [ -n "$b" ] || { printf '%s\n' "$given"; return; }
-    head="$(origin_branch "$1" "$b")" || return 1
-  fi
+  local head b cfg given; given="$(given_base "$1" "$2")" && head="$(default_branch "$1")" || return 1
+  [ -n "$head" ] || { printf '%s\n' "$given"; return; }
   cfg="$(own_config "$1" "$head")"
   if [ "$cfg" = '{}' ]; then
     [ "$3" != yes ] || { printf '%s\n' "$given"; return; }
-    [ "$(own_config "$1" "$given")" = '{}' ] || echo "plain-review: the default branch of origin has no second-shift config, and $2 has one that the author of the PR can have written. So the servers, plugins, rules and plans folder of this review come from the default branch. When $2 is the base branch of this repo, run git -C $(printf '%q' "$1") remote set-head origin $(printf '%q' "${2#origin/}"), then start the review again" >&2
+    [ "$(own_config "$1" "$given")" = '{}' ] || echo "plain-review: the default branch of origin has no second-shift config, and $2 has one that the author of the PR can have written. So the servers, plugins, rules and plans folder of this review come from the default branch. When $2 is the base branch of this repo, run git -C $(printf '%q' "$1") remote set-head -- origin $(printf '%q' "${2#origin/}"), then start the review again" >&2
   fi
   b="$(jq -r '.baseBranch | strings' <<<"$cfg")"; [ -z "$b" ] || head="$(origin_branch "$1" "$b")" || return 1
   printf '%s\n' "$head"
+}
+default_branch() { # default_branch <worktree>: origin's default branch as origin_branch gives it, nothing when there is no origin or it names none; 1 when it cannot be read
+  local head out b
+  git -C "$1" config --get remote.origin.url >/dev/null || return 0
+  if ! head="$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD)" || ! git -C "$1" show-ref --verify --quiet "$head"; then
+    out="$(GIT_TERMINAL_PROMPT=0 git -C "$1" ls-remote --symref origin HEAD 2>/dev/null)" || return 1
+    b="$(sed -n 's#^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$#\1#p' <<<"$out" | head -n 1)"
+    [ -n "$b" ] || return 0
+    head="$(origin_branch "$1" "$b")" || return 1
+  fi
+  printf '%s\n' "$head"
+}
+# With no config on the default branch, the plans folder of the record can be another than the one that stays out of the
+# copies, so the record and its plan stay out by name. A branch that cannot be read counts as one with no config
+left_out() {
+  local head n="${3##*/}"
+  case "$n" in *-decisions.md) ;; *) return 0 ;; esac
+  if head="$(default_branch "$1")"; then ! base_blob "$1" "${head:-$2}" "$CONFIG_REL" >/dev/null || return 0; fi
+  printf '%s\n' "$n" "${n%-decisions.md}-plan.md"
 }
 origin_branch() { # origin_branch <worktree> <branch>: its tracking ref, or its commit, fetched under no ref, in a clone that does not track it
   local ref="refs/remotes/origin/$2" sha
@@ -275,17 +305,41 @@ deny() {
 # Without the PR's own Claude settings, MCP config and local instructions, which a headless session would load. The
 # diff leaves out the same paths, unless the prompt asks for the agent files, so a record kept under .claude/ stays out
 # when the plans dir resolves elsewhere. Without letter case, because a disk can ignore it
-blind_paths() { printf '%s\n' . ":(exclude,icase)$1" ":(exclude,icase).claude" ":(exclude,icase).mcp.json" ":(exclude,icase)CLAUDE.local.md"; }
+blind_paths() { printf '%s\n' . ":(exclude,icase)$1" ":(exclude,icase).claude" ":(exclude,icase).mcp.json" ":(exclude,icase)CLAUDE.local.md"; } # blind_paths <plans-dir>
+lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
+loaded() { # loaded <worktree> <commit> <path>: 0 when its folder makes it a file that sessions load: one of a .claude/ folder, or of a plugin
+  local d="$3" in=""
+  case "/$(lower "$3")" in */.claude/skills/*|*/.claude/agents/*|*/.claude/commands/*|*/.claude/rules/*|*/.claude/output-styles/*|*/.claude/hooks/*|*/.claude/second-shift/*) return 0 ;; esac
+  while [ -n "$d" ]; do
+    case "$d" in */*) d="${d%/*}" ;; *) d="" ;; esac
+    [ -z "$in" ] || ! git -C "$1" cat-file -e "$2:${d:+$d/}.claude-plugin" 2>/dev/null || return 0
+    case "$(lower "${d##*/}")" in skills|agents|commands|output-styles|hooks) in=1 ;; esac
+  done
+  return 1
+}
+# The author of a PR picks the names of its files, so a name hides no file that sessions load
+record_files() { # record_files <worktree> <commit> [<name>...]: NUL-ended, each path there with such a name, in any letter case, that sessions do not load
+  local wt="$1" c="$2" none n f; shift 2
+  [ $# -gt 0 ] || return 0
+  none="$(git -C "$wt" hash-object -t tree /dev/null)" || return 1
+  for n in "$@"; do
+    # shellcheck disable=SC2001  # the replacement holds the match, which bash 3.2 cannot write
+    while IFS= read -r -d '' f; do
+      [ "$(lower "${f##*/}")" != "$(lower "$n")" ] || loaded "$wt" "$c" "$f" || printf '%s\0' "$f"
+    done < <(git -C "$wt" diff --no-relative --no-renames --name-only -z "$none" "$c" -- ":(icase,glob)**/$(sed 's/[][*?\\]/\\&/g' <<<"$n")")
+  done
+}
 # Not with git archive, which leaves out what the PR marks export-ignore. The empty tree as the source of the attributes
 # keeps each file as committed: no encoding or filter of the PR changes its text. No hook, because a relative
-# core.hooksPath names the PR's own files here
+# core.hooksPath names the PR's own files here. A link becomes a text file that holds its target, so none leads out of the copy
 tree() {
   local dir none l rc p=()
   mkdir -p "$4" && dir="$(cd "$4" && pwd -P)" && none="$(git -C "$1" hash-object -t tree /dev/null)" || return 1
   while IFS= read -r l; do p+=("$l"); done < <(blind_paths "$3")
+  while IFS= read -r -d '' l; do p+=(":(exclude,literal)$l"); done < <(record_files "$1" "$2" "${@:5}")
   ( export GIT_INDEX_FILE="$dir.index" GIT_ATTR_SOURCE="$none"
     git -C "$1" -c core.hooksPath=/dev/null read-tree "$2" \
-      && git -C "$1" ls-files -z -- "${p[@]}" | git -C "$1" checkout-index -f -z --stdin --prefix="$dir/" ); rc=$?
+      && git -C "$1" ls-files -z -- "${p[@]}" | git -C "$1" -c core.symlinks=false checkout-index -f -z --stdin --prefix="$dir/" ); rc=$?
   rm -f "$dir.index"; return "$rc"
 }
 wants_agent_files() { awk '$0 == "---" { exit } $0 == "agent-files: in the diff" { found = 1 } END { exit !found }' "$1"; }
@@ -302,29 +356,32 @@ text_diff() { # text_diff <worktree> <range> <pathspec>...
   git -C "$wt" diff "${d[@]}" "$range" -- "$@" ${rest[@]+"${rest[@]}"} || return
   [ ${#marked[@]} -eq 0 ] || git -C "$wt" diff "${d[@]}" --text "$range" -- "${marked[@]}"
 }
-case_clashes() { # case_clashes <worktree> <head> <plans-dir>: each set of paths of which a disk that ignores case holds one
-  git -C "$1" ls-tree -r -z --name-only "$2" | lines_of_z | PLANS="$3" LC_ALL=C awk '
-    BEGIN { plans = tolower(ENVIRON["PLANS"]) "/" }
-    { l = tolower($0); if (index(l, plans) == 1 || l ~ /^\.claude\//) next
+case_clashes() { # case_clashes <worktree> <head> <plans-dir> [<left-out path>...]: each set of paths of which a disk that ignores case holds one
+  git -C "$1" ls-tree -r -z --name-only "$2" | lines_of_z | PLANS="$3" OUT="$(printf '%s\0' "${@:4}" | lines_of_z)" LC_ALL=C awk '
+    BEGIN { plans = tolower(ENVIRON["PLANS"]) "/"; k = split(tolower(ENVIRON["OUT"]), p, "\n"); for (i = 1; i <= k; i++) out[p[i]] = 1; k = 0 }
+    { l = tolower($0); if (index(l, plans) == 1 || l ~ /^\.claude\// || l in out) next
+      n = split(l, p, "/")
       if (!(l in all)) order[++k] = l; else clash[l] = 1
       all[l] = all[l] (all[l] == "" ? "" : " and ") $0
-      n = split(l, p, "/"); d = ""; for (i = 1; i < n; i++) { d = d p[i]; dir[d] = 1; d = d "/" } }
+      d = ""; for (i = 1; i < n; i++) { d = d p[i]; dir[d] = 1; d = d "/" } }
     END { for (i = 1; i <= k; i++) { l = order[i]; if (l in clash || l in dir) print all[l] } }'
 }
 listed() { LC_ALL=C tr '\000-\011\013-\037\177`' '?' | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }'; }
 blind_diff() {
-  local p=() left=() f l mb clash line="" agents="" plans
+  local p=() left=() records=() f l mb clash line="" agents="" plans
   plans="$(printf '%s' "${4%/}" | tr '[:upper:]' '[:lower:]')"; plans="${plans#./}"
   while IFS= read -r f; do p+=("$f"); done < <(blind_paths "$4")
   [ -z "${5:-}" ] || ! wants_agent_files "$5" || agents=1
   # attributes of the base: a .gitattributes of the PR hides no change, and a bundle that the base marks binary does not
   # fill the prompt. A git without GIT_ATTR_SOURCE ignores it and reads the worktree's attributes
   mb="$(git -C "$1" merge-base "$2" "$3")" || return
+  while IFS= read -r -d '' f; do records+=("$f"); p+=(":(exclude,literal)$f"); done < <(record_files "$1" "$mb" "${@:6}"; record_files "$1" "$3" "${@:6}")
   GIT_ATTR_SOURCE="$mb" git -C "$1" diff --no-ext-diff --no-textconv --no-relative "$2...$3" -- "${p[@]}" || return
   # the agent files that the tree leaves out come as text alone, where the prompt asks for them. A text document counts
   # as one only where a session loads it, so notes kept under .claude/ stay out like the plans do
   p=()
   while IFS= read -r -d '' f; do
+    for l in ${records[@]+"${records[@]}"}; do [ "$l" != "$f" ] || continue 2; done
     l="$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')"
     case "$l" in
       # a document of a plans folder is a plan or the record, unless it is one that a session loads as its instructions.
@@ -342,13 +399,13 @@ blind_diff() {
   done < <(git -C "$1" diff --no-relative --no-renames --name-only -z "$2...$3" -- ":(icase).claude" ":(icase).mcp.json" ":(icase)CLAUDE.local.md" \
     ":(icase)$4")
   [ ${#p[@]} -eq 0 ] || text_diff "$1" "$2...$3" "${p[@]}" || return
-  clash="$(case_clashes "$1" "$3" "$plans")" || return
+  clash="$(case_clashes "$1" "$3" "$plans" ${records[@]+"${records[@]}"})" || return
   [ ${#left[@]} -eq 0 ] || line="Changed files that neither this diff nor the tree holds: $(printf '%s\n' "${left[@]//$'\n'/?}" | listed)."
   [ -z "$clash" ] || line="${line:+$line }Paths of which the tree holds only one on a disk that ignores the case of letters: $(listed <<<"$clash")."
   [ -z "$line" ] || printf '%s\n' "$line"
 }
 
-strip() { awk -v a="$1/" -v b="$2" 'index($0, a) == 0 && (b == "" || index($0, b) == 0)'; }
+strip() { awk -v a="$1/" -v b="$2" -v c="${4:-}" 'index($0, a) == 0 && (b == "" || index($0, b) == 0) && (c == "" || index($0, c) == 0)'; }
 
 # A session that cannot fetch its Jira ticket, or read all its comments, says so with a ticket-unavailable note, which verdict-join.sh reads. Under
 # github the lane's own claim and closing comments are dropped by their markers. The body wins over a comment because
@@ -392,12 +449,16 @@ prompt() {
 # Only its own tree and scratch are added. Under github no MCP server loads, so no tracker or code-host tool can fetch the
 # record. Under jira the servers load as they do for the lane sessions, and the hook allows the ticket reads: every
 # other MCP tool needs a grant this session never gets, and --permission-prompts none denies it. With user settings alone
-# no instruction file of the PR loads from the tree; the variable keeps out those of the added folders, the tree again
+# no instruction file of the PR loads from the tree; the variable keeps out those of the added folders, the tree again.
+# The operator's own settings can add folders and allow reads, so the --reads hook holds the file tools to the two. A file
+# that the prompt names with an @ would load without a tool call, so such mentions are off
 args() {
   local sets jira='{}' mcp=(--strict-mcp-config) rules=()
   [ "$6" = jira ] && { mcp=(--mcp-config "$8"); jira="$(mcp_settings "$7" jira "$9")" || return 1; }
   [ ! -s "$5" ] || rules=(--append-system-prompt-file "$5")
-  sets="$(jq -cn --arg ms "$4" --argjson jira "$jira" '$jira * {env:{CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:"1",CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD:"0",BASH_DEFAULT_TIMEOUT_MS:$ms,BASH_MAX_TIMEOUT_MS:$ms}}')" || return 1
+  sets="$(jq -cn --arg ms "$4" --arg hook "$HERE/lane-permission-hook.sh" --arg tree "$1" --arg scratch "$2" --argjson jira "$jira" '$jira
+    * {env:{CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:"1",CLAUDE_CODE_DISABLE_FILE_MENTIONS:"1",CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD:"0",BASH_DEFAULT_TIMEOUT_MS:$ms,BASH_MAX_TIMEOUT_MS:$ms},
+       hooks:{PreToolUse:[{matcher:"Read|Grep|Glob",hooks:[{type:"command",command:"bash \($hook | @sh) --reads \($tree | @sh) \($scratch | @sh)",onFailure:"block"}]}]}}')" || return 1
   printf '%s\n' --permission-mode acceptEdits --permission-prompts none --disallowedTools "$3" \
     --setting-sources user "${mcp[@]}" ${rules[@]+"${rules[@]}"} --add-dir "$1" --add-dir "$2" --output-format json \
     --settings "$sets" --allowedTools "Read,Grep,Glob" --max-turns 150
@@ -445,7 +506,7 @@ run() {
   why() { printf '%s\n' "$1" > "$out/status"; printf '%s\n' "$2" > "$out/why"; return 1; }
   mkdir -p "$out/scratch" || { echo "plain-review: cannot create $out" >&2; return 2; }
   out="$(physical "$out")"
-  local dis ms a own flags=() reads=()
+  local dis ms a own flags=() reads=() names=()
   reads=("$(physical "$wt")"); for d in ${deny[@]+"${deny[@]}"}; do reads+=("$(physical "$d")"); done
   for d in "${reads[@]}"; do
     case "$out/" in "${d%/}/"*) echo "plain-review: the out dir $out is inside the denied path $d, so the session could not read its own tree" >&2; return 2 ;; esac
@@ -454,13 +515,14 @@ run() {
     || { echo "plain-review: cannot clear $out" >&2; return 2; }
   own="$(own_base "$wt" "$base" "$mine")" || { why setup "the repo's own base branch (baseBranch, else the default branch) could not be read from origin for the blind review: fetch it, then start the review again"; return; }
   [ -n "$plans" ] || plans="$(plans_dir "$wt" "$own")"
-  tree "$wt" "$head" "$plans" "$out/tree" || { why tree "the blind review's tree could not be written"; return; }
+  while IFS= read -r a; do names+=("$a"); done < <(left_out "$wt" "$base" "$record")
+  tree "$wt" "$head" "$plans" "$out/tree" ${names[@]+"${names[@]}"} || { why tree "the blind review's tree could not be written"; return; }
   local has=true tracker=github
-  if [ -n "$ticket" ]; then strip "$plans" "$record" < "$ticket" > "$out/ticket.md" || { why ticket "the ticket could not be read for the blind review"; return; }
+  if [ -n "$ticket" ]; then strip "$plans" "$record" ${names[@]+"${names[@]}"} < "$ticket" > "$out/ticket.md" || { why ticket "the ticket could not be read for the blind review"; return; }
   elif [ -n "$jira" ]; then tracker=jira; ticket_text jira "$jira" > "$out/ticket.md"
   else has=false; ticket_text none > "$out/ticket.md"; fi
   echo "$has" > "$out/ticket"
-  base="$(given_base "$wt" "$base")" && blind_diff "$wt" "$base" "$head" "$plans" "$pf" > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
+  base="$(given_base "$wt" "$base")" && blind_diff "$wt" "$base" "$head" "$plans" "$pf" ${names[@]+"${names[@]}"} > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
   prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why prompt "the blind review's prompt could not be written"; return; }
   dis="$(deny "AskUserQuestion,EnterWorktree,ExitWorktree" "${reads[@]}")"
   ms=$((secs - 300)); [ "$ms" -ge 120 ] || ms=120; ms=$((ms * 1000)); [ "$ms" -le 2147483647 ] || ms=2147483647
@@ -486,13 +548,14 @@ cmd="$1"; shift
 case "$cmd" in
   atlassian-writes) [ $# -eq 0 ] || usage; atlassian_writes ;;
   deny) [ $# -ge 1 ] || usage; deny "$@" ;;
-  tree) [ $# -eq 4 ] || usage; tree "$@" ;;
-  diff) [ $# -eq 4 ] || [ $# -eq 5 ] || usage; blind_diff "$@" ;;
-  strip) [ $# -eq 2 ] || usage; strip "$@" ;;
+  tree) [ $# -ge 4 ] || usage; tree "$@" ;;
+  diff) [ $# -ge 4 ] || usage; blind_diff "$@" ;;
+  strip) [ $# -ge 2 ] || usage; strip "$@" ;;
+  left-out) [ $# -eq 3 ] || usage; left_out "$@" ;;
+  config) [ $# -eq 2 ] || usage; config "$@" ;;
   ticket-text) [ $# -ge 1 ] || usage; ticket_text "$@" ;;
   prompt) [ $# -ge 4 ] && [ $# -le 5 ] || usage; prompt "$@" ;;
   own-base) [ $# -eq 3 ] || usage; own_base "$@" ;;
-  plans-dir) [ $# -eq 2 ] || usage; plans_dir "$@" ;;
   mcp-config) [ $# -ge 2 ] || usage; mcp_config "$@" ;;
   mcp-settings) [ $# -eq 2 ] || [ $# -eq 3 ] || usage; mcp_settings "$@" ;;
   base-settings) [ $# -eq 2 ] || usage; base_settings "$@" ;;

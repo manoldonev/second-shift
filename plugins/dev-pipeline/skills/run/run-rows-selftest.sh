@@ -412,7 +412,7 @@ s="$(rsec 'Configured lanes not run')"; [ "$s" = "(none)" ] && grep -qx 'ok: tru
 fixture dp4; printf 'build-delete-test\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; mkdir -p "$T/gitbasefetchdead"
 cat > "$T/gitbasefetchdead/git" <<EOF
 #!/usr/bin/env bash
-case " \$* " in *" fetch -q origin main "*) [ -s "\$FAKE_GH/prs" ] && { echo "fatal: unable to access origin" >&2; exit 128; } ;; esac; exec "$(command -v git)" "\$@"
+case " \$* " in *" fetch -q origin refs/heads/main "*) [ -s "\$FAKE_GH/prs" ] && { echo "fatal: unable to access origin" >&2; exit 128; } ;; esac; exec "$(command -v git)" "\$@"
 EOF
 chmod +x "$T/gitbasefetchdead/git"; PATH="$T/gitbasefetchdead:$PATH" run_case "$d"; expect env-remote-unreadable "[I10] a base fetch that fails before the review input"
 [ "$RC" -eq 2 ] && [ "$(cat "$FAKE_GH/calls")" = 1 ] && [ ! -f "$FAKE_GH/pass1-calls" ] && [ ! -f "$FAKE_GH/plain-calls" ] \

@@ -187,9 +187,22 @@ grep -q 'cannot reach origin to read second-shift/42 — whether the record is a
 nothing_written ae2
 # (ae3) a local branch origin does not have is unpushed work: refused, kept
 fixture ae3; git -C "$d/main" branch -q second-shift/42 main; run_case "$d"; expect env-branch-unpushed "(ae3) a local branch origin lacks is refused"
-grep -q 'origin has no second-shift/42, but there is a local branch second-shift/42 — push it (git push -u origin second-shift/42) to resume it, or remove the worktree and the branch' <<<"$OUT" \
+grep -q 'origin has no second-shift/42, but there is a local branch second-shift/42 — push it (git push -u origin refs/heads/second-shift/42) to resume it, or remove the worktree and the branch' <<<"$OUT" \
   && git -C "$d/main" rev-parse -q --verify refs/heads/second-shift/42 >/dev/null && ok "(ae3) the refusal names the branch and both ways out; the branch is kept" || bad "(ae3) $(grep 'terminal: env' <<<"$OUT")"
 nothing_written ae3
+# (ae3-odd*) the commands of this refusal and of a tracking ref that cannot be deleted, as pasted, with a name that a shell
+# or git would read as more than a name
+i=0; for x in "-o'" "a\$(>ran)"; do
+  i=$((i+1)); FIXTURE_CONFIG="$(jq -n --arg p "$x/" '{tracker:{type:"github",branchPrefix:$p},paths:{plansDir:"docs/plans"}}')" fixture "ae3-odd$i"
+  git -C "$d/main" update-ref "refs/heads/$x/42" main; run_case "$d"; expect env-branch-unpushed "(ae3-odd$i) a local branch $x/42"
+  (cd "$d/main" && bash -c "$(sed -n 's/.*push it (\(git push .*\)) to resume it, .*/\1/p' <<<"$OUT")" >/dev/null 2>&1)
+  git -C "$d/origin.git" rev-parse -q --verify "refs/heads/$x/42" >/dev/null && [ ! -e "$d/main/ran" ] && ok "(ae3-odd$i) the push command pushes the branch" || bad "(ae3-odd$i) $(grep 'terminal: env' <<<"$OUT")"
+  git -C "$d/origin.git" update-ref -d "refs/heads/$x/42"; git -C "$d/main" update-ref -d "refs/heads/$x/42"
+  git -C "$d/main" update-ref "refs/remotes/origin/$x/42" main; lock="$d/main/.git/refs/remotes/origin/$x/42.lock"; : > "$lock"
+  run_case "$d"; expect env-branch-unpushed "(ae3-odd$i) a stale tracking ref that git cannot delete"; rm -f "$lock"
+  (cd "$d/main" && bash -c "$(sed -n 's/.*delete it (\(git update-ref .*\)) and re-launch.*/\1/p' <<<"$OUT")" >/dev/null 2>&1)
+  ! git -C "$d/main" rev-parse -q --verify "refs/remotes/origin/$x/42" >/dev/null && [ ! -e "$d/main/ran" ] && ok "(ae3-odd$i) the update-ref command deletes the ref" || bad "(ae3-odd$i) $(grep 'terminal: env' <<<"$OUT")"
+done
 # (ae4) so is a detached worktree at $WT
 fixture ae4; mkdir -p "$d/wt"; git -C "$d/main" worktree add -q --detach "$d/wt/42" origin/main; run_case "$d"; expect env-branch-unpushed "(ae4) a detached worktree for a branch origin lacks is refused"
 grep -q "but there is a detached worktree at $d/wt/42" <<<"$OUT" && [ -d "$d/wt/42" ] && ok "(ae4) the refusal names the worktree; it is kept" || bad "(ae4) $(grep 'terminal: env' <<<"$OUT")"
