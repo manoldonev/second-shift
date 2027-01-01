@@ -109,7 +109,7 @@ reads() { # reads <dir>...: exit 2 blocks the call, so whatever goes wrong here 
 }
 if [ "${1:-}" = --reads ]; then shift; reads "$@"; fi
 
-FAMILIES=""; [ "${1:-}" != --mcp ]|| { FAMILIES="${2:-}"; shift; [ $# -eq 0 ] || shift; }
+FAMILIES=""; [ "${1:-}" != --mcp ] || { FAMILIES="${2:-}"; shift; [ $# -eq 0 ] || shift; }
 [ -n "$FAMILIES" ] || [ -n "${1:-}" ] || exit 0
 IN="$(cat)"; jq -e 'type == "object"' >/dev/null 2>&1 <<<"$IN" || exit 0
 TOOL="$(jq -r '.tool_name // ""' <<<"$IN")"

@@ -296,7 +296,8 @@ Glob|pattern|$COPY/out/*
 Glob|pattern|$COPY//etc/../../../main/*
 Glob|pattern|~/*
 EOF
-for v in ' /etc/hosts' $'\u00a0/etc/hosts' $'/etc/hosts\n' $'src/a.ts\n'; do
+# a no-break space as its two bytes: bash 3.2 has no \u
+for v in ' /etc/hosts' $'\xc2\xa0/etc/hosts' $'/etc/hosts\n' $'src/a.ts\n'; do
   reads Read "$(at file_path "$v")"; [ "$RC" -eq 2 ] && ok "(h11c) a path with white space at an end is blocked: $(tr '\n' '$' <<<"$v")" || bad "(h11c) '$v': rc=$RC"
 done
 reads Grep '{"pattern":"x"}'; [ "$RC" -eq 0 ] && ok "(h11d) a search with no path in the session's folder" || bad "(h11d) rc=$RC $WHY"
