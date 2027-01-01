@@ -176,7 +176,7 @@ review.
    ```bash
    bash <this skill's base directory>/../../tools/plain-review.sh run --prompt <this skill's base directory>/../run/pass-1-review.md \
      --out "$(bash <this skill's base directory>/../../tools/plain-review.sh out-dir <headRefOid>)-pass-1" --worktree "$(git rev-parse --show-toplevel)" \
-     --base 'origin/<base>' --head <headRefOid> <--ticket <file> | --jira-key <KEY>> --record '<record file name>' \
+     --base 'origin/<base>' --own-pr <yes|no> --head <headRefOid> <--ticket <file> | --jira-key <KEY>> --record '<record file name>' \
      --deny-read "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" --deny-read <your scratch dir>
    ```
 
@@ -184,7 +184,7 @@ review.
 
    ```bash
    bash <this skill's base directory>/../../tools/plain-review.sh run --worktree "$(git rev-parse --show-toplevel)" \
-     --base 'origin/<base>' --head <headRefOid> <--ticket <file> | --jira-key <KEY>> --record '<record file name>' \
+     --base 'origin/<base>' --own-pr <yes|no> --head <headRefOid> <--ticket <file> | --jira-key <KEY>> --record '<record file name>' \
      --deny-read "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" --deny-read <your scratch dir>
    ```
 
@@ -197,7 +197,9 @@ review.
    first clears what an earlier run left in its out dir. `--base` gives a run its diff alone. The author of
    a PR picks its base branch, so each run takes its servers, plugins and rules, and the name of the
    plans directory, from the repo's own base branch: `baseBranch` of the config on the default branch,
-   else the default branch.
+   else the default branch. `--own-pr` is `no` when step 1 found that the PR is from someone else, else
+   `yes`. With `yes`, `<base>` counts when the default branch has no config. With `no`, a run then prints a
+   line on stderr when `<base>` has one: give that line to the operator.
 
    **Start the outsider session, when the diff needs it.** Ask the script whether this PR can change
    what an outsider can do, or what runs on a developer's machine or in CI:

@@ -2067,14 +2067,16 @@ if [ "$RECORD_SOURCE" = committed ] && [ -n "$pushed_first" ]; then
   esac
 fi
 [ "$RECORD_SOURCE" != receipt ] || design_check "$MAIN_ROOT" "origin/$BASE_NAME"   # a committed record is checked in phase 5
-# not $BASE_NAME and $PLANS_DIR: they come from the config on disk, which is the PR's when the main checkout stands on it
-OWN_BASE="$(bash "$TOOLS/plain-review.sh" own-base "$MAIN_ROOT" "origin/$BASE_NAME")" \
-  || terminal env-base-unreadable "the repo's own base branch (baseBranch of the config on the default branch, else the default branch) could not be read from origin, and the review sessions take their rules and settings from it — run git -C $(printf '%q' "$MAIN_ROOT") fetch origin, fix what it reports, then re-launch"
-OWN_BASE="${OWN_BASE#refs/remotes/}"; OWN_PLANS="$(bash "$TOOLS/plain-review.sh" plans-dir "$MAIN_ROOT" "$OWN_BASE")"
+# where the sessions that judge the PR take their rules, settings and plans folder from
+OWN_BASE="origin/$BASE_NAME" OWN_PLANS="$PLANS_DIR"
 if [ "$REVIEW_ONLY" -eq 1 ]; then
   pr_author="$(jq -r '.author.login // empty' <<<"$PR_INFO")"
   if [ -z "$pr_author" ] || [ "$pr_author" != "$(gh_login)" ]; then
-    FOREIGN=1; say "review only: the author of PR #$ONLY_PR is ${pr_author:-not readable}, not this run's own account — the last review session takes its settings, plugins and rules from $OWN_BASE, and none from the PR"
+    # not from the config on disk, which is the PR's when the main checkout stands on it
+    FOREIGN=1; OWN_BASE="$(bash "$TOOLS/plain-review.sh" own-base "$MAIN_ROOT" "origin/$BASE_NAME" no)" \
+      || terminal env-base-unreadable "the repo's own base branch (baseBranch of the config on the default branch, else the default branch) could not be read from origin, and the sessions that review another person's PR take their rules and settings from it — run git -C $(printf '%q' "$MAIN_ROOT") ls-remote --symref origin HEAD, fix what it reports, then re-launch"
+    OWN_BASE="${OWN_BASE#refs/remotes/}"; OWN_PLANS="$(bash "$TOOLS/plain-review.sh" plans-dir "$MAIN_ROOT" "$OWN_BASE")"
+    say "review only: the author of PR #$ONLY_PR is ${pr_author:-not readable}, not this run's own account — the last review session takes its settings, plugins and rules from $OWN_BASE, and none from the PR"
   fi
 fi
 gh_login >/dev/null || terminal env-tracker-unreadable "could not read the account gh is logged in as (gh api user), so the lane could not recognize its own claim or verdict — log gh in as a user, not as a GitHub App, then re-launch"

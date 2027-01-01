@@ -561,11 +561,16 @@ record was found in Process step 4, so a ticket line naming it is dropped. Run t
 ```bash
 PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" && \
 bash "$PT/plain-review.sh" run --worktree "$(git rev-parse --show-toplevel)" --base 'origin/<base>' --head <head sha> \
-  [--ticket "<scratch dir>/plain-ticket.md" | --jira-key <KEY>] [--record '<name>'] \
+  [--ticket "<scratch dir>/plain-ticket.md" | --jira-key <KEY>] [--record '<name>'] [--own-pr yes] \
   --deny-read "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" --deny-read "<scratch dir>"
 ```
 
 With no `--out`, the run writes to `out-dir <head sha>` and first clears what an earlier run left there.
+Pass `--own-pr yes` only when the operator wrote the PR: it comes from no fork, and the `author.login` of `gh pr view`
+is the login that `gh api user --jq .login` prints. The installed dev-pipeline must know the flag:
+`grep -q -- '--own-pr' "$PT/plain-review.sh"`. The run then takes the repo's rules from the PR's base when the default
+branch has no second-shift config. Without the flag it can print a line on stderr that says which branch it used instead:
+give that line to the operator.
 
 ### The outsider session
 

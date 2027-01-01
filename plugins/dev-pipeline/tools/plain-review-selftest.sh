@@ -504,6 +504,35 @@ git -C "$MW" symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null; git -C "$MW" 
 mcp_run m9 origin/helper "$H9" >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 1 ] && [ "$(cat "$T/m9/status")" = setup ] && [ ! -e "$T/args" ] && ok "(p46) when that branch cannot be read, the status is setup and no session starts" || bad "(p46) unreadable: rc=$RC status=$(cat "$T/m9/status")"
 
+# (p49) the work goes to develop, whose config no other branch has: develop counts for the operator's own PR, and for any other
+# PR once the clone's origin/HEAD names it. Until then a line names the branch that counts in its place
+W="$T/dev"; git init -q --bare "$T/dev.git"; git -C "$T/dev.git" symbolic-ref HEAD refs/heads/main
+git init -q -b main "$W" && git -C "$W" config user.email t@example.com && git -C "$W" config user.name t && git -C "$W" remote add origin "$T/dev.git"
+echo main-rule > "$W/CLAUDE.md"; git -C "$W" add -A && git -C "$W" commit -qm base
+git -C "$W" checkout -qb develop; mkdir -p "$W/.claude" "$W/notes"; echo develop-rule > "$W/CLAUDE.md"
+echo '{"baseBranch":"develop","paths":{"plansDir":"notes"}}' > "$W/.claude/second-shift.config.json"; git -C "$W" add -Af && git -C "$W" commit -qm config
+git -C "$W" checkout -qb work; echo work > "$W/work.txt"; echo secret-record-row > "$W/notes/t-decisions.md"; git -C "$W" add -A && git -C "$W" commit -qm work
+git -C "$W" push -q origin main develop work && git -C "$W" fetch -q origin; H12="$(git -C "$W" rev-parse HEAD)"
+dev_run() { # dev_run <worktree> [<flag>...]: what the session got, as the rule and, when it got the record, the word record
+  local w="$1" rule; shift
+  FAKE_MODE=verdict bash "$TOOL" run --worktree "$w" --base origin/develop --head "$H12" --out "$T/o21" "$@" >/dev/null 2>"$T/o21.err"; RC=$?
+  rule="$(grep -- '-rule$' "$(rule_file)")"; GOT="$rule$(! grep -q secret-record-row "$T/prompt" && [ ! -e "$T/o21/tree/notes" ] || echo ' record')"
+}
+dev_run "$W" --own-pr yes
+[ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && [ ! -s "$T/o21.err" ] && ok "(p49) an own PR: the base that it names gives the rules and the plans folder" || bad "(p49) own: rc=$RC got=$GOT $(cat "$T/o21.err")"
+dev_run "$W"
+[ "$RC" -eq 0 ] && [ "${GOT%% *}" = main-rule ] && grep -qF "git -C $W remote set-head origin develop" "$T/o21.err" && ok "(p49) any other PR: the default branch gives the rules, and a line says so" || bad "(p49) other: rc=$RC got=$GOT $(cat "$T/o21.err")"
+bash -c "$(sed -n 's/.*run \(git -C .*\), then start.*/\1/p' "$T/o21.err")"; dev_run "$W"
+[ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && [ ! -s "$T/o21.err" ] && ok "(p49) after the command of that line, develop counts for it too" || bad "(p49) set-head: rc=$RC got=$GOT $(cat "$T/o21.err")"
+# a clone that tracks no main: the default branch is read from origin, and nothing stops. followRemoteHEAD=never as an older git does
+git clone -q --single-branch -b develop "$T/dev.git" "$T/dev1" 2>/dev/null; git -C "$T/dev1" config remote.origin.followRemoteHEAD never
+git -C "$T/dev1" remote set-head origin -d 2>/dev/null; git -C "$T/dev1" remote set-branches --add origin work; git -C "$T/dev1" fetch -q origin
+dev_run "$T/dev1" --own-pr yes; [ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && ok "(p49) a clone without the default branch: an own PR" || bad "(p49) clone, own: rc=$RC got=$GOT $(cat "$T/o21/why" 2>/dev/null)"
+dev_run "$T/dev1"; [ "$RC" -eq 0 ] && [ "${GOT%% *}" = main-rule ] && ! git -C "$T/dev1" rev-parse -q --verify origin/main >/dev/null \
+  && ok "(p49) a clone without the default branch: any other PR gets that branch's rules, and the clone gets no new ref" || bad "(p49) clone, other: rc=$RC got=$GOT $(cat "$T/o21/why" 2>/dev/null)"
+git -C "$W" checkout -q main; mkdir -p "$W/.claude"; echo '{"baseBranch":"develop"}' > "$W/.claude/second-shift.config.json"; git -C "$W" add -Af && git -C "$W" commit -qm released && git -C "$W" push -q origin main
+dev_run "$T/dev1"; [ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && [ ! -s "$T/o21.err" ] && ok "(p49) a clone without the default branch: the config there names develop" || bad "(p49) clone, released: rc=$RC got=$GOT $(cat "$T/o21/why" "$T/o21.err" 2>/dev/null)"
+
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
 bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
 [ "$RC" -eq 0 ] && [ "$(tail -1 "$T/trail.md")" = "- [note] N1 src/a.txt:1 — meh" ] && grep -qx 'loose line' "$T/trail.md" && grep -qx '  Scenario: two → bad' "$T/trail.md" \

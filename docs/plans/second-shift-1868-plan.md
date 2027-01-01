@@ -58,3 +58,8 @@
 - [x] 10.2 The servers, the base branch and the plans folder from the repo's own base branch (`plain-review.sh`, `run.sh`, `review/SKILL.md`)
 - [x] 10.3 No file counts as a record or a plan by its name alone (`plain-review.sh`)
 - [x] 10.4 The replay kit gives its config to the blind sessions in an untracked file (`replay.py`, `lane-review.sh`)
+
+## 11. After the fifth review
+
+- [x] 11.1 Tests: a config that only the configured base has, and a clone that does not track the default branch (`plain-review-selftest.sh`, `run-verdict-selftest.sh`)
+- [x] 11.2 The operator's own PR takes the base of the run, and any other PR says which branch counts (`plain-review.sh`, `run.sh`, `review/SKILL.md`, `review-lead/SKILL.md`)

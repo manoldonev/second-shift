@@ -6,8 +6,10 @@
 #
 # Usage:
 #   plain-review.sh atlassian-writes   deny rules for the Atlassian write tools of any MCP server, as `,mcp__*__<pattern>` items
-#   plain-review.sh own-base <worktree> <base>   the ref of the repo's own base branch on origin: baseBranch of the config on
-#                       the default branch, else the default branch. <base> when there is no code host; 1 when it cannot be read
+#   plain-review.sh own-base <worktree> <base> <yes|no: the operator's own PR>   the repo's own base branch on origin, as a
+#                       ref, or as a commit in a clone that does not track it: baseBranch of the config on the default branch,
+#                       else the default branch. <base> when there is no code host, and for an own PR when the default branch
+#                       has no config; 1 when it cannot be read
 #   plain-review.sh plans-dir <worktree> <base>   paths.plansDir of the config at that commit, else docs/plans
 #   plain-review.sh mcp-config <checkout> <out-file> [--base <ref>]   the main checkout's own MCP servers as an --mcp-config
 #                       file, mode 0600: the local-scope ones and those of its .mcp.json, without the disabled ones. 1 when
@@ -41,9 +43,9 @@
 #                                        later shell that holds only the head sha finds it again
 #   plain-review.sh run --worktree <dir> --base <ref> --head <sha> [--out <dir>] [--plans-dir <dir>]
 #                       [--ticket <file> | --jira-key <KEY>] [--record <name>] [--model <m>] [--timeout <s>]
-#                       [--prompt <file>] [--deny-read <path>]...
+#                       [--prompt <file>] [--own-pr <yes|no>] [--deny-read <path>]...
 #     --base is the base of the diff. The session's servers, plugins and rules, and the plans dir when no --plans-dir names
-#     it, come from the own-base branch.
+#     it, come from the own-base branch. --own-pr (default no) says that the operator wrote the PR.
 #     --prompt is the session's prompt file (default skills/run/plain-review.md); one that cannot be read is exit 2.
 #     An <out> inside the worktree or a --deny-read path is exit 2: the session could not read its own tree there.
 #     Clears what an earlier run left in <out>, then writes <out>/verdict.md, <out>/ticket (true|false),
@@ -56,7 +58,7 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,52p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
@@ -117,19 +119,31 @@ own_config() { # own_config <worktree> <commit>: the repo's config there, or $SE
 plans_dir() { local p; p="$(own_config "$1" "$2" | jq -r '.paths | objects | .plansDir | strings')"; printf '%s\n' "${p:-docs/plans}"; }
 # The author of a PR picks its base branch and can have written it, so that branch gives a session no server, plugin or
 # rule. The default branch names the one that does. With no origin there is no PR, and the caller chose the base. A remote
-# that names no default branch is no code host, so the given base counts there too
+# that names no default branch is no code host, so the given base counts there too. A default branch with no config names
+# nothing: the given base counts for the operator's own PR, and for any other PR the default branch itself
 own_base() {
-  local head b out
+  local head b out cfg
   git -C "$1" config --get remote.origin.url >/dev/null || { printf '%s\n' "$2"; return; }
   if ! head="$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD)" || ! git -C "$1" rev-parse -q --verify "$head^{commit}" >/dev/null; then
     out="$(GIT_TERMINAL_PROMPT=0 git -C "$1" ls-remote --symref origin HEAD 2>/dev/null)" || return 1
     b="$(sed -n 's#^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$#\1#p' <<<"$out" | head -n 1)"
     [ -n "$b" ] || { printf '%s\n' "$2"; return; }
-    head="refs/remotes/origin/$b"
+    head="$(origin_branch "$1" "$b")" || return 1
   fi
-  b="$(own_config "$1" "$head" | jq -r '.baseBranch | strings')"; [ -z "$b" ] || head="refs/remotes/origin/$b"
-  git -C "$1" rev-parse -q --verify "$head^{commit}" >/dev/null || return 1
+  cfg="$(own_config "$1" "$head")"
+  if [ "$cfg" = '{}' ]; then
+    [ "$3" != yes ] || { printf '%s\n' "$2"; return; }
+    [ "$(own_config "$1" "$2")" = '{}' ] || echo "plain-review: the default branch of origin has no second-shift config, and $2 has one that the author of the PR can have written. So the servers, plugins, rules and plans folder of this review come from the default branch. When $2 is the base branch of this repo, run git -C $(printf '%q' "$1") remote set-head origin $(printf '%q' "${2#origin/}"), then start the review again" >&2
+  fi
+  b="$(jq -r '.baseBranch | strings' <<<"$cfg")"; [ -z "$b" ] || head="$(origin_branch "$1" "$b")" || return 1
   printf '%s\n' "$head"
+}
+origin_branch() { # origin_branch <worktree> <branch>: its tracking ref, or its commit, fetched under no ref, in a clone that does not track it
+  local ref="refs/remotes/origin/$2" sha
+  ! git -C "$1" rev-parse -q --verify "$ref^{commit}" >/dev/null || { printf '%s\n' "$ref"; return; }
+  sha="$(GIT_TERMINAL_PROMPT=0 git -C "$1" ls-remote origin "refs/heads/$2" 2>/dev/null | awk -v r="refs/heads/$2" '$2 == r { print $1; exit }')"
+  [ -n "$sha" ] && GIT_TERMINAL_PROMPT=0 git -C "$1" fetch -q --no-tags --no-write-fetch-head origin "refs/heads/$2" 2>/dev/null \
+    && git -C "$1" rev-parse -q --verify "$sha^{commit}"
 }
 
 # A server's definition can hold a token, so it goes from file to file and never through an argument. The session runs in
@@ -404,13 +418,13 @@ mcp_file() { # mcp_file <worktree> <base>: writes $MCP_DIR/mcp.json, in a privat
 out_dir() { case "$1" in ''|*[!0-9a-f]*) return 2 ;; esac; printf '%s\n' "${TMPDIR:-/tmp}/plain-review-$1"; }
 
 run() {
-  local wt="" base="" head="" out="" plans="" ticket="" jira="" record="" model="" secs=3600 pf="$PROMPT_FILE_DEFAULT" deny=() d
+  local wt="" base="" head="" out="" plans="" ticket="" jira="" record="" model="" secs=3600 pf="$PROMPT_FILE_DEFAULT" mine=no deny=() d
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1" in
       --worktree) wt="${2-}" ;; --base) base="${2-}" ;; --head) head="${2-}" ;; --out) out="${2-}" ;;
       --plans-dir) plans="${2-}" ;; --ticket) ticket="${2-}" ;; --jira-key) jira="${2-}" ;; --record) record="${2-}" ;;
-      --model) model="${2-}" ;; --timeout) secs="${2-}" ;; --prompt) pf="${2-}" ;; --deny-read) deny+=("${2-}") ;;
+      --model) model="${2-}" ;; --timeout) secs="${2-}" ;; --prompt) pf="${2-}" ;; --own-pr) mine="${2-}" ;; --deny-read) deny+=("${2-}") ;;
       *) usage ;;
     esac
     shift 2
@@ -421,6 +435,7 @@ run() {
   [ -z "$ticket" ] || [ -z "$jira" ] || usage
   case "$secs" in ''|*[!0-9]*) usage ;; esac
   case "$jira" in ''|[A-Za-z]*-[0-9]*) : ;; *) usage ;; esac
+  case "$mine" in yes|no) : ;; *) usage ;; esac
   why() { printf '%s\n' "$1" > "$out/status"; printf '%s\n' "$2" > "$out/why"; return 1; }
   mkdir -p "$out/scratch" || { echo "plain-review: cannot create $out" >&2; return 2; }
   out="$(physical "$out")"
@@ -431,7 +446,7 @@ run() {
   done
   rm -rf "$out/tree" "$out/scratch"/* && rm -f "$out"/{why,status,verdict.md,ticket,ticket.md,diff.diff,rules.md,prompt.md,result.json,session.err,start,end,wall} \
     || { echo "plain-review: cannot clear $out" >&2; return 2; }
-  own="$(own_base "$wt" "$base")" || { why setup "the repo's own base branch (baseBranch, else the default branch) could not be read from origin for the blind review: fetch it, then start the review again"; return; }
+  own="$(own_base "$wt" "$base" "$mine")" || { why setup "the repo's own base branch (baseBranch, else the default branch) could not be read from origin for the blind review: fetch it, then start the review again"; return; }
   [ -n "$plans" ] || plans="$(plans_dir "$wt" "$own")"
   tree "$wt" "$head" "$plans" "$out/tree" || { why tree "the blind review's tree could not be written"; return; }
   local has=true tracker=github
@@ -470,7 +485,7 @@ case "$cmd" in
   strip) [ $# -eq 2 ] || usage; strip "$@" ;;
   ticket-text) [ $# -ge 1 ] || usage; ticket_text "$@" ;;
   prompt) [ $# -ge 4 ] && [ $# -le 5 ] || usage; prompt "$@" ;;
-  own-base) [ $# -eq 2 ] || usage; own_base "$@" ;;
+  own-base) [ $# -eq 3 ] || usage; own_base "$@" ;;
   plans-dir) [ $# -eq 2 ] || usage; plans_dir "$@" ;;
   mcp-config) [ $# -ge 2 ] || usage; mcp_config "$@" ;;
   mcp-settings) [ $# -eq 2 ] || [ $# -eq 3 ] || usage; mcp_settings "$@" ;;
