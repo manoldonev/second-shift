@@ -31,3 +31,8 @@
 - [x] 6.1 Run the check for a tracked file that each reviewer is given, on a folder in another letter case and on a linked folder (plugins/review-toolkit/workflows/runtime-shim-selftest.mjs)
 - [x] 6.2 Find a tracked file in any letter case of its folders and its name (plugins/review-toolkit/workflows/code-review.mjs, both skills)
 - [x] 6.3 Take the config of a lane PR from `plain-review.sh config` (plugins/dev-pipeline/skills/review/SKILL.md, docs/extension-points.md)
+
+## 7. The second review
+
+- [x] 7.1 Test a file that git tracks under a name that only the disk folds (plugins/review-toolkit/workflows/runtime-shim-selftest.mjs, plugins/dev-pipeline/tools/plain-review-selftest.sh)
+- [x] 7.2 Compare the files and not their names (plugins/review-toolkit/workflows/code-review.mjs, plugins/dev-pipeline/tools/plain-review.sh, both skills)

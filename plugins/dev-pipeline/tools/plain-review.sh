@@ -100,11 +100,14 @@ project_file() { # project_file <checkout> <main checkout> <base or ''> <path>: 
   elif sha="$(base_blob "$1" "$3" "$4")"; then json_object <(git -C "$1" cat-file blob "$sha")
   else echo '{}'; fi
 }
-tracked() { # tracked <dir> <name>: 0 when git tracks the file there, in any letter case
-  local d p
+tracked() { # tracked <dir> <name>: 0 when git tracks the file there, in any letter case or under another name that opens it
+  local d p f
   # from the root, because git matches the folder that it runs in with its letter case, icase or not
-  d="$(cd "$1" 2>/dev/null && pwd -P)" && p="$(git -C "$d" rev-parse --show-prefix 2>/dev/null)" \
-    && git -C "$d" ls-files --error-unmatch -- ":(top,icase,literal)${p}$2" >/dev/null 2>&1
+  d="$(cd "$1" 2>/dev/null && pwd -P)" && p="$(git -C "$d" rev-parse --show-prefix 2>/dev/null)" || return 1
+  ! git -C "$d" ls-files --error-unmatch -- ":(top,icase,literal)${p}$2" >/dev/null 2>&1 || return 0
+  # a disk can fold letters that git does not, such as a long s, so the files are compared and not their names
+  while IFS= read -r -d '' f; do [ ! "$d/$f" -ef "$d/$2" ] || return 0; done < <(git -C "$d" ls-files -z :/)
+  return 1
 }
 local_settings() { # local_settings <main checkout> <base or ''>: the operator's settings.local.json. A tracked one can be the PR's
   [ -z "$2" ] || ! tracked "$1/.claude" settings.local.json || { echo '{}'; return; }
