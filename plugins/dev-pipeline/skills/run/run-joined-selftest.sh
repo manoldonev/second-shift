@@ -111,6 +111,8 @@ fixture j4; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'p
 run_case "$d"; expect approved "(j4) plain-crash"
 has_posted 1 -x 'Joined review: the blind review returned no verdict, so this verdict is the lane review alone.' && grep -q '^cost_usd: 2.75$' "$FAKE_GH/issue-comments" \
   && ok "(j4) plain-crash: the lane's verdict is posted with a Notes line saying plain did not return; its cost still counts" || bad "(j4) plain-crash: $(posted 1 | tr '\n' '|')"
+[ "$(grep -c 'the session ended with exit 1: error_during_execution$' <<<"$OUT")" -eq 1 ] && ! grep -q 'error_during_execution' "$FAKE_GH/pr-comment-bodies" "$FAKE_GH/issue-comments" \
+  && ok "(j4) plain-crash: the log has the reason line, and no comment holds it" || bad "(j4) plain-crash reason: $(grep 'the session ended' <<<"$OUT")"
 join_tail 1 && jq -e '.vd.blind == null and ([.f[] | select(.src == "blind")] | length) == 0 and .blind.usd == 0.5 and .blind_status == "no-verdict"' <<<"$(devjson 1)" >/dev/null \
   && has_posted 1 -x 'lane vs blind: the blind review did not return' \
   && ok "(j4) plain-crash: the lane vs blind line says plain did not return; the JSON line keeps its cost and its status no-verdict" || bad "(j4) plain-crash join lines: $(devjson 1)"

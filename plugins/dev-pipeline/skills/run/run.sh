@@ -1377,7 +1377,7 @@ blind_collect() { # blind_collect <plain|pass1|outsider> <attempt> <pid>: waits 
   wait "$3"; rc=$?
   add_cost "$STATE/$1-$2.json"
   [ "$rc" -ne 124 ] || { BLIND_WHY="$n ran past ${REVIEW_TO}s"; blind_status "$1" "$2" timeout; return 1; }
-  plain_draft "$STATE/$1-$2.json" "$d" || { BLIND_WHY="$n returned no verdict"; blind_status "$1" "$2" no-verdict; return 1; }
+  plain_draft "$STATE/$1-$2.json" "$d" || { say "$n: $(bash "$TOOLS/plain-review.sh" reason "$rc" "$STATE/$1-$2.json" "$STATE/$1-$2.json.err")"; BLIND_WHY="$n returned no verdict"; blind_status "$1" "$2" no-verdict; return 1; }
   # the findings of pass 1 and of the outsider session are what the review session is given: a draft without the section hands it nothing to read
   [ "$1" = plain ] || grep -qE '^## Findings[[:space:]]*$' "$d" || { BLIND_WHY="$n returned no findings block"; return 1; }
   blind_status "$1" "$2" ok

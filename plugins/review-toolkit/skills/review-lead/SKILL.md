@@ -112,7 +112,7 @@ and the links to them, under each name that opens them. `<context sha>` is that 
 
 ```bash
 (cd "$(git rev-parse --show-toplevel)" && git diff -z --name-only --no-renames '<context sha>...HEAD' > "<scratch dir>/paths" && while IFS= read -r -d '' f; do
-  if [ "$f" -ef .claude ]; then echo "$f"; elif [ -e "$f" ] && [ -e .claude/agents ]; then find -L .claude/agents -samefile "$f"; fi
+  if [ "$f" -ef .claude ]; then echo "$f"; elif [ -e "$f" ] && [ -e .claude/agents ]; then find -L .claude/agents -samefile "$f" || exit 1; fi
 done < "<scratch dir>/paths") 2>/dev/null || echo 'cannot be read'
 ```
 
@@ -648,6 +648,9 @@ Pass `--own-pr yes` only when `pr-own.sh` exited 0 ("The PR's text and the ticke
 `grep -q -- '--own-pr' "$PT/plain-review.sh"`. The run then takes the repo's rules from the PR's base when the default
 branch has no second-shift config. Without the flag it can print a line on stderr that says which branch it used instead:
 give that line to the operator.
+
+A session that ended with no verdict leaves one line on stderr, `plain-review: the session ended with exit <code>: <text>`.
+Give the operator this line in the chat, and put it in no comment and no report that you post: the text can hold anything.
 
 ### The outsider session
 

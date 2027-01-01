@@ -52,6 +52,8 @@
 #   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <rules-file> jira <checkout> <mcp-config-file> <base> [<init event file>]
 #                       under jira, with the ticket reads; the last file is the one of mcp-settings
 #   plain-review.sh draft <result-json> <out>   the verdict the final message carries, fences and trailing prose dropped; 1 when none
+#   plain-review.sh reason <exit code> <result-json> <session-stderr>   one line that says why a session gave no verdict: its exit
+#                       code and a text of at most 300 characters. The text can hold anything, so it goes in no comment
 #   plain-review.sh out-dir <head-sha>   ${TMPDIR:-/tmp}/plain-review-<sha>: the out dir `run` uses with no --out, so a
 #                                        later shell that holds only the head sha finds it again
 #   plain-review.sh run --worktree <dir> --base <ref> --head <sha> [--out <dir>] [--plans-dir <dir>]
@@ -64,14 +66,15 @@
 #     Clears what an earlier run left in <out>, then writes <out>/verdict.md, <out>/ticket (true|false),
 #     <out>/result.json, <out>/start and <out>/end (epoch seconds), <out>/wall (whole seconds, only once the session
 #     has ended), <out>/why on a failure, and <out>/status: ok on a draft, else tree, ticket, diff, prompt, setup, timeout or
-#     no-verdict, the step that failed. Exit 0 a draft · 1 no draft (<out>/why says why) · 2 usage, with no status.
+#     no-verdict, the step that failed. Exit 0 a draft · 1 no draft (<out>/why says why) · 2 usage, with no status ·
+#     143 stopped by a TERM, HUP or INT. With no-verdict, the line of `reason` is on stderr.
 # Env: PLAIN_CLAUDE (default claude) is the session binary for `run`.
 set -uo pipefail
 # the tree and the diff are the objects as pushed, whatever replace ref the checkout carries
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,67p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,70p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
@@ -500,11 +503,31 @@ draft() {
 
 physical() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"; }
 
+reason() { # reason <exit code> <result-json> <session-stderr>
+  jq -Rrs --arg rc "$1" --slurpfile r <(json_object "$2") '
+    def text: strings | explode | map(if . < 32 or (. >= 127 and . < 160) then 32 else . end) | implode | gsub("^ +| +$"; "") | select(. != "");
+    . as $err | $r[0] as $r
+    | first((if $r.is_error == true or $r.subtype != "success" then $r.result, ([$r.errors | arrays | .[] | strings] | join("; ")), $r.subtype else empty end | text),
+        ($err | text), "it gave no error text")
+    | "the session ended with exit \($rc): \(.[:300])"' \
+    < <({ tr '\000' ' ' < "$3" | LC_ALL=C awk '/[^[:space:][:cntrl:]]/ { l = $0 } END { print l }'; } 2>/dev/null)
+}
+
 SESSION=""; MCP_DIR=""
-session_stop() { kill -TERM "$SESSION" 2>/dev/null; sleep 2; kill -KILL "$SESSION" 2>/dev/null; wait "$SESSION" 2>/dev/null; SESSION=""; }
-mcp_close() { [ -z "$SESSION" ] || session_stop; [ -z "$MCP_DIR" ] || rm -rf -- "$MCP_DIR"; }
+# Claude Code kills what it stops about 1.4 seconds after the TERM, so the file with the tokens goes before the wait. A
+# session that is stopped ends its own MCP servers and hooks, which is what the wait is for
+session_stop() {
+  local t=0   # fifths of a second
+  [ -z "$MCP_DIR" ] || rm -rf -- "$MCP_DIR"
+  [ -n "$SESSION" ] || return 0
+  kill -TERM "$SESSION" 2>/dev/null
+  while kill -0 "$SESSION" 2>/dev/null; do
+    [ "$t" -lt 50 ] || { kill -KILL "$SESSION" 2>/dev/null; break; }
+    sleep 0.2; t=$((t + 1))
+  done
+  wait "$SESSION" 2>/dev/null; SESSION=""
+}
 mcp_file() { # mcp_file <worktree> <base>: writes $MCP_DIR/mcp.json, in a private dir that no session is given
-  trap mcp_close EXIT; trap 'exit 143' TERM INT HUP
   MCP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/plain-review-mcp.XXXXXX")" && mcp_config "$1" "$MCP_DIR/mcp.json" --base "$2"
 }
 
@@ -552,9 +575,11 @@ run() {
   prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why prompt "the blind review's prompt could not be written"; return; }
   dis="$(deny "AskUserQuestion,EnterWorktree,ExitWorktree" "${reads[@]}")"
   ms=$((secs - 300)); [ "$ms" -ge 120 ] || ms=120; ms=$((ms * 1000)); [ "$ms" -le 2147483647 ] || ms=2147483647
+  trap session_stop EXIT; trap 'trap "" TERM INT HUP; exit 143' TERM INT HUP
   [ "$tracker" = github ] || mcp_file "$wt" "$own" || { why setup "the blind review's MCP config could not be written"; return; }
   rules "$wt" "$own" "$head" > "$out/rules.md" 2>/dev/null || { why setup "the base branch's rules could not be read for the blind review"; return; }
-  while IFS= read -r a; do flags+=("$a"); done < <(args "$out/tree" "$out/scratch" "$dis" "$ms" "$out/rules.md" "$tracker" "$wt" "$MCP_DIR/mcp.json" "$own")
+  a="$(args "$out/tree" "$out/scratch" "$dis" "$ms" "$out/rules.md" "$tracker" "$wt" "$MCP_DIR/mcp.json" "$own")" || { why setup "the blind review's flags could not be written"; return; }
+  while IFS= read -r d; do flags+=("$d"); done <<<"$a"
   [ -z "$model" ] || flags+=(--model "$model")
   local t0 t=0; t0="$(date +%s)"; echo "$t0" > "$out/start"; rm -f "$out/wall"
   ended() { local t1; t1="$(date +%s)"; echo "$t1" > "$out/end"; echo $((t1 - t0)) > "$out/wall"; }
@@ -563,9 +588,9 @@ run() {
   while kill -0 "$SESSION" 2>/dev/null; do
     if [ "$t" -ge "$secs" ]; then session_stop; ended; why timeout "the blind review ran past ${secs}s"; return; fi
     sleep 1; t=$((t + 1))
-  done
-  wait "$SESSION"; SESSION=""; ended
-  draft "$out/result.json" "$out/verdict.md" || { why no-verdict "the blind review returned no verdict"; return; }
+  done 2>/dev/null   # bash 3.2 prints its notice of a killed job here, and bash 5 at the wait
+  local rc; wait "$SESSION" 2>/dev/null; rc=$?; SESSION=""; ended
+  draft "$out/result.json" "$out/verdict.md" || { echo "plain-review: $(reason "$rc" "$out/result.json" "$out/session.err")" >&2; why no-verdict "the blind review returned no verdict"; return; }
   echo ok > "$out/status"
 }
 
@@ -589,6 +614,7 @@ case "$cmd" in
   rules) [ $# -eq 3 ] || usage; rules "$@" ;;
   args) [ $# -eq 9 ] || [ $# -eq 10 ] || { [ $# -eq 6 ] && [ "$6" != jira ]; } || usage; args "$@" ;;
   draft) [ $# -eq 2 ] || usage; draft "$@" ;;
+  reason) [ $# -eq 3 ] || usage; reason "$@" ;;
   out-dir) [ $# -eq 1 ] || usage; out_dir "$1" || usage ;;
   run) run "$@" ;;
   *) usage ;;

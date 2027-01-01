@@ -12,7 +12,7 @@
 // Exit code = number of failed checks (repo selftest convention).
 
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -371,7 +371,7 @@ const dispatchedConfig = (() => {
     symlinkSync(target, join(repo, path))
   }
   let n = 0
-  const changed = (base, pr, from) => {
+  const changed = (base, pr, from, checkout = () => {}) => {
     const repo = join(top, `r${++n}`)
     const git = (...argv) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...argv], { encoding: 'utf8' }).trim()
     const commit = (change) => {
@@ -387,6 +387,7 @@ const dispatchedConfig = (() => {
       base(r)
     })
     commit(pr)
+    checkout(repo)
     const text = command.replaceAll('<context sha>', from ?? sha).replaceAll('<scratch dir>', top)
     return spawnSync('bash', ['-c', text], { cwd: join(repo, 'src'), encoding: 'utf8' }).stdout.trim()
   }
@@ -416,6 +417,17 @@ const dispatchedConfig = (() => {
     eq('H6 a repo with no agents folder prints nothing', changed(() => {}, (r) => put(r, 'src/a.ts', 'b')), '')
     for (const from of ['none', '0123456789abcdef0123456789abcdef01234567']) {
       eq(`H6 with the commit ${from}, it says that the changes cannot be read`, changed(plain, (r) => put(r, 'src/a.ts', 'b'), from), 'cannot be read')
+    }
+    // the search for docs/a.md fails on the locked folder, and src/gone.ts, which the PR deletes, needs no search
+    let locked
+    try {
+      eq('H6 a folder that cannot be read is said, also when a later file needs no search', changed(
+        (r) => { plain(r); put(r, 'docs/a.md', 'x'); put(r, 'src/gone.ts', 'x') },
+        (r) => { put(r, 'docs/a.md', 'y'); rmSync(join(r, 'src/gone.ts')) },
+        undefined,
+        (r) => { locked = join(r, '.claude/agents/locked'); mkdirSync(locked); chmodSync(locked, 0) }), 'cannot be read')
+    } finally {
+      if (locked) chmodSync(locked, 0o700)
     }
   } finally {
     rmSync(top, { recursive: true, force: true })

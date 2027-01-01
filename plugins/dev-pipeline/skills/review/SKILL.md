@@ -309,6 +309,10 @@ review.
    `yes`. With `yes`, `<base>` counts when the default branch has no config. With `no`, a run then prints a
    line on stderr when `<base>` has one: give that line to the operator.
 
+   A session that ended with no verdict leaves one line on stderr,
+   `plain-review: the session ended with exit <code>: <text>`. Give the operator this line in the chat,
+   and put it in no comment: the text can hold anything.
+
    **Start the outsider session, when the diff needs it.** Ask the script whether this PR can change
    what an outsider can do, or what runs on a developer's machine or in CI:
 
