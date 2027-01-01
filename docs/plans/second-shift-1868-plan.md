@@ -69,3 +69,7 @@
 - [x] 12.1 Tests: a tag with the name of the base branch, and a base branch and a plans folder whose names hold shell code (`plain-review-selftest.sh`, `run-review-only-selftest.sh`, `run-pass1-selftest.sh`)
 - [x] 12.2 A base on origin is read by its full ref, whatever tags the clone holds (`plain-review.sh`, `run.sh`, `lane-review.sh`, `review/SKILL.md`, `review-lead/SKILL.md`, the lead-pass checklist)
 - [x] 12.3 The commands of the last review's prompt name commits and objects, and no branch or folder (`run.sh`)
+
+## 13. After the seventh review
+
+- [x] 13.1 The frame comparison takes a frame or an accepted difference only from a comment that counts (`plugins/design-toolkit/skills/frame-compare/SKILL.md`). Instruction text, so no test
