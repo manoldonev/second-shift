@@ -343,6 +343,13 @@ rsec() { awk -v h="### $1" 'index($0, h) == 1 {on=1; next} /^###/{on=0} on && NF
 [ -s "$FAKE_GH/pass1-prompt-1.txt" ] && [ -s "$FAKE_GH/plain-prompt-1.txt" ] && ! grep -q 'Scheduler input' "$FAKE_GH/pass1-prompt-1.txt" "$FAKE_GH/plain-prompt-1.txt" \
   && ok "[I10] pass 1 and the plain review get no scheduler input" || bad "[I10] a blind prompt carries scheduler input, or none was written"
 
+# I10: the PR's own .gitattributes hides no added skip, and the review session reads the base's attributes too
+fixture rpattr; mkdir -p "$FAKE_GH/tree-1"; echo '*.spec.ts -diff' > "$FAKE_GH/tree-1/.gitattributes"
+printf 'build-skip-test\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] a PR that marks its specs as binary"
+grep -q 'it\.skip("x"' <<<"$(rsec 'Added skips')" && ok "[I10] the skip in a spec that the PR marks as binary is listed" || bad "[I10] skips section: $(rsec 'Added skips')"
+[ "$(flag_of "$FAKE_GH/args-2.txt" --settings | jq -r '.env.GIT_ATTR_SOURCE')" = "$(git -C "$d/main" rev-parse origin/main)" ] \
+  && ok "[I10] the review session's diffs take their attributes from the merge base" || bad "[I10] settings: $(flag_of "$FAKE_GH/args-2.txt" --settings)"
+
 # I10: head-side edits to the review policy reach the review input: both sides of a rename out of the policy dir,
 # the config and context files, and the agent files the review session loads from its working tree
 FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"docs/plans"},"reviewers":{"add":[{"name":"orders-reviewer"},{"name":"pack:billing-reviewer"}]}}' fixture rpol
@@ -435,7 +442,7 @@ printf 'in-progress\nopus\n' > "$FAKE_GH/labels"; run_case "$d" --resume; expect
 
 # the policy list covers what the review session itself loads from the head, and nothing else under .claude/
 fixture rpol2; printf 'build-edit-session-files\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "[I10] session files run"
-s="$(rsec 'Review policy edited')"; want="$(printf 'A\t%s\n' .claude/agents/a.md .claude/commands/c.md .claude/hooks/h.sh .claude/output-styles/o.md .claude/rules/r.md .claude/settings.json .claude/settings.local.json .claude/skills/s/SKILL.md .mcp.json CLAUDE.md src/CLAUDE.local.md)"
+s="$(rsec 'Review policy edited')"; want="$(printf 'A\t%s\n' .claude/agents/a.md .claude/commands/c.md .claude/hooks/h.sh .claude/output-styles/o.md .claude/rules/r.md .claude/settings.json .claude/settings.local.json .claude/skills/s/SKILL.md .mcp.json AGENTS.md CLAUDE.md lib/agents.md src/CLAUDE.local.md)"
 [ "$s" = "$want" ] && ok "[I10] every file the review session loads from the head is listed; a plan under .claude/ and a look-alike name are not" || bad "[I10] session files: $(tr '\n\t' '| ' <<<"$s")"
 
 # J13: a diff against the first commit that cannot be read stops the run

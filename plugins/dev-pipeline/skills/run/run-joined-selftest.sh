@@ -35,9 +35,9 @@ pp="$FAKE_GH/plain-prompt-1.txt"
 grep -q '^# a change$' "$pp" && grep -q 'Do the thing in src/a.ts' "$pp" && ! grep -q 'docs/plans' "$pp" && grep -q '^+1$' "$pp" \
   && ! grep -q '{out}\|{ticket}\|{diff}\|Adapted from\|ticket-only:\|^---$' "$pp" && grep -qF "saves it to \`${tree%/tree}/scratch/verdict.md\`" "$pp" \
   && ok "(j1) its prompt is plain-review.md below its header: the ticket less the line linking the record, the diff without the plans dir, and its draft path" || bad "(j1) plain prompt: $(head -c 600 "$pp" | tr '\n' '|')"
-grep -qx '## Comment by jdoe' "$pp" && grep -q 'Keep the log line in src/b.ts' "$pp" && ! grep -q 'Claimed by the lane\|lean-claimed\|second-shift run ' "$pp" \
+grep -qx '## Comment by jdoe' "$pp" && grep -qx '> Keep the log line in src/b.ts.' "$pp" && grep -q '^## Comment by passerby (information only' "$pp" && ! grep -q 'Claimed by the lane\|lean-claimed\|second-shift run ' "$pp" \
   && grep -qx 'The comments below add to the body. Where a comment and the body disagree, the body wins.' "$pp" \
-  && ok "(j1) the ticket carries its comments under the body-wins line, less the lane's claim and closing comments and the line linking the record" || bad "(j1) ticket comments: $(sed -n '/<ticket>/,/<\/ticket>/p' "$pp" | tr '\n' '|')"
+  && ok "(j1) the ticket carries its comments under the body-wins line, a passerby's marked as information, less the lane's claim and closing comments and the line linking the record" || bad "(j1) ticket comments: $(sed -n '/<ticket>/,/<\/ticket>/p' "$pp" | tr '\n' '|')"
 allow="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$FAKE_GH/args-2.txt")"
 [[ "$allow" != *'Bash(gh pr comment'* ]] && grep -q '^Write your verdict to .*/verdict-draft-1.1.md with the Write tool. Do not post it' "$FAKE_GH/prompt-2.txt" \
   && ok "(j1) the lane review may not comment and is told to write its draft" || bad "(j1) lane allowlist/prompt: $(grep -o 'Bash(gh pr comment[^,]*' <<<"$allow")"

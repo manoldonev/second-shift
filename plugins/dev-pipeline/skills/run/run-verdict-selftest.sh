@@ -28,6 +28,22 @@ grep -q ': approved ' "$FAKE_GH/issue-comments" && ! grep -q 'does not close thi
 fixture bb4; git -C "$d/origin.git" symbolic-ref HEAD refs/heads/gone; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(bb4) a remote that names no default branch"
 grep -q ': approved ' "$FAKE_GH/issue-comments" && ! grep -q 'does not close this ticket' "$FAKE_GH/issue-comments" && grep -q 'origin names no default branch' <<<"$OUT" \
   && ok "(bb4) the closing comment says nothing about the merge, and the log says why" || bad "(bb4) log: $(grep -c 'names no default branch' <<<"$OUT"), comment: $(tail -n 4 "$FAKE_GH/issue-comments" | tr '\n' '|')"
+# (bb5, bb6) the config is merged to develop and not yet to main. The blind sessions get develop's rules and never the record, also
+# in a clone that does not track main
+for c in bb5 bb6; do
+  FIXTURE_CONFIG='{"tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"notes"},"baseBranch":"develop"}' fixture "$c"
+  git -C "$d/main" switch -q -c develop; echo DEVELOP-RULE > "$d/main/CLAUDE.md"; git -C "$d/main" add -f CLAUDE.md .claude/second-shift.config.json; git -C "$d/main" commit -qm config; git -C "$d/main" push -q -u origin develop 2>/dev/null
+  if [ "$c" = bb6 ]; then
+    git clone -q --single-branch -b develop "$d/origin.git" "$d/single" 2>/dev/null; cp -R "$d/main/.claude/pipeline-state" "$d/single/.claude/"; rm -rf "$d/main"; mv "$d/single" "$d/main"
+    git -C "$d/main" config remote.origin.followRemoteHEAD never; git -C "$d/main" remote set-branches --add origin 'second-shift/*'
+  fi
+  printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "($c) a config that only develop has"
+  for s in pass1 plain; do
+    r="$(flag_of "$FAKE_GH/$s-args-1.txt" --append-system-prompt-file)"
+    grep -q DEVELOP-RULE "$r" 2>/dev/null && grep -q '^+++ b/work.txt' "$FAKE_GH/$s-prompt-1.txt" && ! grep -q 'notes/\|^| D-1 ' "$FAKE_GH/$s-prompt-1.txt" \
+      && ok "($c) the $s session gets develop's rules and not the record" || bad "($c) $s rules: $(cat "$r" 2>&1) diff: $(grep '^+++\|^Changed' "$FAKE_GH/$s-prompt-1.txt" 2>&1)"
+  done
+done
 
 # (sb) a clone whose fetch setting covers only some branches is refused before the claim, and the command in the message clears it
 single_branch() { # single_branch <branch>: the fixture's main checkout becomes a --single-branch clone of it

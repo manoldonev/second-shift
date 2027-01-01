@@ -15,6 +15,7 @@ FUNCS="$1"
 . "$FUNCS" || exit 2
 # after the source: it carries run.sh's top-level initializers, ISSUE="" and PR="" among them
 WT="$2" WORK="$3" ISSUE="$4" PR="$5" BASE_NAME="$6" RECORD_REL="$7" PLANS_DIR="$8" REVIEW_MODEL="$9"
+OWN_BASE="refs/remotes/origin/$BASE_NAME" OWN_PLANS="$PLANS_DIR"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../../.." && pwd)"
 TOOLS="$REPO/plugins/dev-pipeline/tools"; SKILL_DIR="$REPO/plugins/dev-pipeline/skills/run"

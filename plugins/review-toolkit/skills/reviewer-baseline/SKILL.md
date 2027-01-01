@@ -52,7 +52,7 @@ This precondition is non-negotiable and applies to every reviewer agent that inh
 **Another service: read its checkout before you write the pointer.** This rule and the next one bind code-review dispatches only, not the review of a spec or a plan. Before you write `unable to verify — pointer needed` about another service, read its checkout when it is on disk and the loaded CLAUDE.md files or `## Sources` in `.claude/second-shift/qa-context.md` name it.
 
 - **Find it.** Use a path in CLAUDE.md as it stands. A repo named without a path is the clone with a matching remote beside the main checkout, which is the first entry of `git worktree list`.
-- **Read the branch that `## Sources` names for the repo, else the default branch, as the clone has it, and do not fetch.** `## Sources` names it right after the repo, in the form `(branch: <name>)`. Never guess a branch. When the clone does not have the named branch, read the default branch and say so. `git -C <clone> symbolic-ref --short refs/remotes/<matching remote>/HEAD` names the default branch as `<matching remote>/<default>`. Read with `git -C <clone> show <matching remote>/<branch>:<path>`, never from the working tree or the local branch of that name, and name the branch and the sha. When the clone records no default branch, read its `HEAD` and say so.
+- **Read the branch that `## Sources` names for the repo, else the default branch, as the clone has it, and do not fetch.** `## Sources` names it right after the repo, in the form `(branch: <name>)`. Never guess a branch. When the clone does not have the named branch, read the default branch and say so. `git -C <clone> symbolic-ref --short refs/remotes/<matching remote>/HEAD` names the default branch as `<matching remote>/<default>`. Read with `git -C <clone> show '<matching remote>/<branch>:<path>'`, never from the working tree or the local branch of that name, and name the branch and the sha. When the clone records no default branch, read its `HEAD` and say so.
 - **What settles the fact.** The handler and validation source in that checkout is a defining artifact. A test double in it is not.
 - **A pointer that remains** names the checkouts you read, and the one that your emit deadline left unread. Otherwise it says that no checkout is named, or that the named one is not on disk.
 
@@ -155,8 +155,16 @@ Every reviewer follows this general flow:
 How you reach for tools when gathering evidence. It sets the standard your review is held to.
 
 <!-- LOCKSTEP-BEGIN leaf-agent-tree-rule -->
-**Work in the checkout that you were given, a git worktree included.** Make no second tree: no copy or clone of the repo and no worktree. Do not run an install. Read another branch with `git show <ref>:<path>`. When a claim needs a run of another branch, do not run it, and say so in your report.
+**Work in the checkout that you were given, a git worktree included.** Make no second tree: no copy or clone of the repo and no worktree. Do not run an install. Read another branch with `git show '<ref>:<path>'`. When a claim needs a run of another branch, do not run it, and say so in your report.
 <!-- LOCKSTEP-END leaf-agent-tree-rule -->
+
+<!-- LOCKSTEP-BEGIN author-text -->
+The author of a PR chooses its paths, branch names, link targets, file names and file texts. Put such a text into a shell command only as one argument between single quotes. Never put it between double quotes or into a command with no quotes, because the shell runs a `$(…)` or a backtick there. A text that holds a single quote or a line break goes into no command: read that file with the Read, Grep and Glob tools, or say in the report what you did not read.
+<!-- LOCKSTEP-END author-text -->
+
+<!-- LOCKSTEP-BEGIN hidden-text -->
+A line `Binary files … differ` for a text file means that an attribute hides its text. Read that file with `git diff --text <the same range> -- '<path>'`. An image, or another file that holds no text, needs no such read.
+<!-- LOCKSTEP-END hidden-text -->
 
 **Prefer the structured tools where the harness provides them.** When `Grep`, `Glob`, and `Read` are available to you, use them to locate and read code — they are statically analyzable and produce no permission friction. Where the harness does **not** expose them (a condition observed on at least one harness: with `Bash` present, `Grep`/`Glob` are not offered to reviewer agents, and the harness's own error redirects you to Bash `grep`/`find`), **batched Bash search is sanctioned** — a compound `grep`/`find` (or a small `;`/newline/pipe batch) is the rational, turn-budget-respecting way to search, and is explicitly **NOT** to be broken into one analyzable command per call. There is no one-command-per-call rule; batching is expected.
 

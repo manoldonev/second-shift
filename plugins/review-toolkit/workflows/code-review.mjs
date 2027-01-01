@@ -157,6 +157,10 @@ const CLOSING_LINK = /^(close[sd]?|fix(e[sd])?|resolve[sd]?)$/i
 // THREE-DOT is load-bearing — see the base/head contract above. Two-dot re-admits base-only
 // commits as phantom deletions.
 const range = `${base}...${head}`
+// The PR's author can choose a branch name, and a git ref may hold `$(…)`, a backtick or a single quote.
+const showDiff = /['\r\n]/.test(range)
+  ? 'no git command, because the range holds a single quote or a line break: read the changed files with the Read, Grep and Glob tools'
+  : `\`git -C '${worktree.replaceAll("'", "'\\''")}' diff '${range}'\``
 const fileList = changedFiles.length ? changedFiles.join(', ') : '(see diff)'
 // ROOT CAUSE: why reviewers die before they emit (measured on a 1326-line low-signal diff,
 // maintainability-reviewer): they exhaust their turn budget GROUNDING THE
@@ -369,7 +373,7 @@ const dispatchReviewer = async (requested) => {
     prompt =
       `Verify scope completeness for ${ref}. ` +
       `Branch head \`${head}\` vs base \`${base}\`; repo worktree \`${worktree}\` ` +
-      `(run \`git -C ${worktree} diff ${range}\` to see the change). ` +
+      `(to see the change: ${showDiff}). ` +
       `${fetchInstr} and classify each scope item against the diff. ` +
       (spec ? `Decision record: the committed decision record \`${spec}\`. ` : '') +
       (issueLink === undefined
@@ -382,7 +386,7 @@ const dispatchReviewer = async (requested) => {
   } else if (bare(dispatched) === 'unit-test-mutation-reviewer') {
     prompt =
       `Mutation review in ADVISORY mode on unit tests for this change. ` +
-      `Diff scope: \`git -C ${worktree} diff ${range}\`. Changed files: ${fileList}.` +
+      `Diff scope: ${showDiff}. Changed files: ${fileList}.` +
       (prContext ? ` Context: ${prContext}.` : '') +
       ` Propose mutants and predict survived/untested — LLM prediction ONLY; ` +
       `do NOT apply mutants or run tests (this fan-out has no executor). ` +
@@ -392,7 +396,7 @@ const dispatchReviewer = async (requested) => {
       PROGRESSIVE_EMIT
   } else {
     prompt =
-      `Review this change in your domain. Diff scope: \`git -C ${worktree} diff ${range}\`. ` +
+      `Review this change in your domain. Diff scope: ${showDiff}. ` +
       `Changed files: ${fileList}.` +
       (prContext ? ` Context: ${prContext}.` : '') +
       ` Return your verdict and a deduplicated list of findings (severity blocker/major/minor/nit, ` +

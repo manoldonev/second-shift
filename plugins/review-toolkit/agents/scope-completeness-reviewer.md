@@ -81,8 +81,8 @@ If the issue body has zero extractable items (e.g., empty, or "fix the bug"), em
 ### Step 3: Read the diff
 
 ```bash
-git diff <base>...HEAD --stat
-git diff <base>...HEAD         # or scoped per-file as needed
+git diff '<base>...HEAD' --stat
+git diff '<base>...HEAD'         # or scoped per-file as needed: -- '<path>'
 ```
 
 **Three dots, not two.** Three-dot diffs from `merge-base(<base>, HEAD)`, so you see only this
@@ -98,7 +98,7 @@ Its **intent rows** are the `| D-n |` rows whose Kind cell reads `intent` — th
 
 - `honored` — the code does what the row's Resolution says.
 - `violated` — it does not, and the row was not edited on this branch. A departure the build did not write into the record is `violated`, never `departed`.
-- `departed` — the row was edited after the record's first commit on this branch (compare the row at that commit, `git log --reverse --format=%H -- <record> | head -1`, with the row at the head), and the code follows the edited row. Name the decider from the edited row's Provenance: the departure is decided only when it reads `user-answered` or `user-delegated` and the row states its reason. Start the evidence with `Decided by <who> (<value>).` Any other provenance, or no reason → the departure is undecided.
+- `departed` — the row was edited after the record's first commit on this branch (compare the row at that commit, `git log --reverse --format=%H -- '<record>' | head -1`, with the row at the head), and the code follows the edited row. Name the decider from the edited row's Provenance: the departure is decided only when it reads `user-answered` or `user-delegated` and the row states its reason. Start the evidence with `Decided by <who> (<value>).` Any other provenance, or no reason → the departure is undecided.
 - `undeterminable` — the diff cannot show it either way. Say why.
 
 A process row, one that decides how the work runs rather than what the code does, is determinable from the branch's own records. `violated`, `undeterminable` and an undecided `departed` are each a failing row.

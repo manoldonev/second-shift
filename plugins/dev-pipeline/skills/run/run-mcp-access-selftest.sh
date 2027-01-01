@@ -40,6 +40,10 @@ no_wait() { flag_of "$FAKE_GH/$1.txt" --settings | jq -e '.env | has("MCP_CONNEC
 FIXTURE_CONFIG="$(cfg_of jira false figma)" fixture ma1 "- true" "$FRAMES"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 echo '{"mcpServers":{"file-srv":{"command":"./srv"}}}' > "$d/main/.mcp.json"
 echo '{"enabledPlugins":{"tracker@acme":true}}' > "$d/main/.claude/settings.json"
+git -C "$d/main" add -f .claude/settings.json; git -C "$d/main" commit -qm "the base's plugins"; git -C "$d/main" push -q origin main 2>/dev/null
+# what the checkout has of its own: an edit as a checked-out PR leaves it, and the operator's untracked file
+echo '{"enabledPlugins":{"tracker@acme":true,"theirs@acme":true}}' > "$d/main/.claude/settings.json"
+echo '{"enabledPlugins":{"mine@acme":true}}' > "$d/main/.claude/settings.local.json"
 jq -n --arg m "$(cd "$d/main" && pwd -P)" '{projects:{($m):{mcpServers:{"local-srv":{type:"http",url:"https://local.invalid"}}}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
 jira_case --build-model opus; expect approved "(ma1) a jira run with a connected server"
 [ "$(cat "$FAKE_GH/checks" 2>/dev/null)" = check ] && [ "$(cat "$FAKE_GH/check-cwd.txt")" = "$(cd "$d/main" && pwd -P)" ] && ! session_sleep_alive && ! grep -qi 'getJiraIssue' <<<"$OUT" \
@@ -51,9 +55,10 @@ for s in $SESSIONS; do
   hook_allows "$f" "$ANY" $JIRA_READS && hook_allows_none "$f" "$ANY" $JIRA_OTHERS \
     && ok "(ma1) $s: the hook allows the ticket reads of both versions under a new server name and none of that server's other tools" || bad "(ma1) $s: settings $(flag_of "$f" --settings)"
   ! grep -qi 'atlassian' <<<"$(flag_of "$f" --allowedTools; flag_of "$f" --disallowedTools)" || bad "(ma1) $s names an Atlassian server"
-  waits "$s" && flag_of "$f" --settings | jq -e '.enabledPlugins == {"tracker@acme":true}' >/dev/null || bad "(ma1) $s lacks the wait or the main checkout's plugins"
+  case "$s" in args-*) plugins='{"tracker@acme":true,"theirs@acme":true,"mine@acme":true}' ;; *) plugins='{"tracker@acme":true,"mine@acme":true}' ;; esac
+  waits "$s" && flag_of "$f" --settings | jq -e --argjson p "$plugins" '.enabledPlugins == $p' >/dev/null || bad "(ma1) $s lacks the wait, or its plugins are not $plugins"
 done
-waits check-args && ok "(ma1) the check and every session wait for the servers and enable the main checkout's plugins; no rule names an Atlassian server" || bad "(ma1) the check does not wait for the servers"
+waits check-args && ok "(ma1) the check and every session wait for the servers; the build and the review enable the main checkout's plugins, the record-blind sessions the base's and the operator's; no rule names an Atlassian server" || bad "(ma1) the check does not wait for the servers"
 # shellcheck disable=SC2086
 hook_allows "$FAKE_GH/args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows "$FAKE_GH/args-2.txt" mcp__acme_design__ $FIGMA_READS \
   && hook_allows_none "$FAKE_GH/args-1.txt" mcp__acme_design__ use_figma && hook_allows_none "$FAKE_GH/args-2.txt" mcp__acme_design__ use_figma \
@@ -76,7 +81,7 @@ dirs="$(grep -hA1 -x -- --add-dir "$FAKE_GH"/*args-*.txt)"
   && ok "(ma1) their file has mode 0600, sits in a directory no session is given, is gone after the run and is not in the log" || bad "(ma1) file ${at:-none}, left: $(ls -A "$d/tmp")"
 
 # (ma2) tracker writes on: the build and the review are denied no write tool, the record-blind sessions all of them; the
-#       lane allows none; a PR that changes .mcp.json starts none of that file's servers in a record-blind session
+#       lane allows none; a PR that adds a .mcp.json takes no server of the operator's own from a record-blind session
 FIXTURE_CONFIG="$(cfg_of jira true "")" fixture ma2; printf 'build-pr-claude-files\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 echo '{"mcpServers":{"file-srv":{"command":"./srv"}}}' > "$d/main/.mcp.json"
 jq -n --arg m "$(cd "$d/main" && pwd -P)" '{projects:{($m):{mcpServers:{"local-srv":{type:"http",url:"https://local.invalid"}}}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
@@ -91,8 +96,8 @@ done
 hook_allows_none "$FAKE_GH/args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows_none "$FAKE_GH/args-2.txt" mcp__acme_design__ $FIGMA_READS \
   && ok "(ma2) without frames neither the build nor the review may call a Figma tool" || bad "(ma2) a Figma tool is allowed without frames"
 keys() { jq -c '.mcpServers | keys' "$FAKE_GH"/servers-GH-42-"$1"-*.1.json 2>/dev/null; }
-[ "$(keys pass1)" = '["local-srv"]' ] && [ "$(keys plain)" = '["local-srv"]' ] && [ "$(keys review)" = '["file-srv","local-srv"]' ] \
-  && ok "(ma2) the PR changes .mcp.json: the record-blind sessions get the local-scope servers only" || bad "(ma2) pass1 $(keys pass1) plain $(keys plain) review $(keys review)"
+[ "$(keys pass1)" = '["file-srv","local-srv"]' ] && [ "$(keys plain)" = '["file-srv","local-srv"]' ] && [ "$(keys review)" = '["file-srv","local-srv"]' ] \
+  && ok "(ma2) the PR adds a .mcp.json: every session keeps the local-scope servers and those of the operator's untracked file" || bad "(ma2) pass1 $(keys pass1) plain $(keys plain) review $(keys review)"
 
 # (ma3) a github run: no check, no jira family, no wait; frames give the build and the review the Figma reads
 for c in ma3 ma3f; do

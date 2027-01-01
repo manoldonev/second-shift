@@ -66,10 +66,11 @@ fi
 git -C "$WT" cat-file -e "$sha^{commit}" 2>/dev/null || full "the reviewed sha $sha cannot be read"
 git -C "$WT" cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null || full "the head $HEAD_SHA cannot be read"
 
-diff="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-textconv --no-color -U0 -M --src-prefix=a/ --dst-prefix=b/ "$sha" "$HEAD_SHA" 2>/dev/null)" \
+# --text: no attribute of the PR may keep a changed line out of the set
+diff="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-textconv --no-color --text -U0 -M --src-prefix=a/ --dst-prefix=b/ "$sha" "$HEAD_SHA" 2>/dev/null | LC_ALL=C tr -d '\000')" \
   || full "git diff $sha $HEAD_SHA failed"
 # shellcheck disable=SC2016  # an awk program, not shell
-printf '%s\n' "$diff" | awk '
+printf '%s\n' "$diff" | LC_ALL=C awk '
   /^diff --git / { p = ""; h = 1; next }
   h && /^\+\+\+ / { p = substr($0, 5); if (p == "/dev/null") p = ""; else sub(/^b\//, "", p); next }
   /^@@ / { h = 0 }

@@ -98,6 +98,9 @@ Watch it as in step 3 and read its terminal as in step 4, with these differences
   CI check.
 - `env-pr-not-reviewable` (rc 2) means that the PR is not an open lane PR of this repo. The detail
   line names the reason.
+- When the author of the PR is not the account that runs `R`, the review that sees the record takes its permissions,
+  plugins and rules from the base branch. It loads no setting, hook, MCP server or instruction file of the PR. The
+  repo's checks still run the PR's own code.
 - `build-inflight` means that the lane worktree holds unsaved work, and nothing was reviewed.
 
 ## Who removes a worktree
