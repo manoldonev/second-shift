@@ -21,6 +21,12 @@ expect approved "(t2) a run that finds gh on PATH"
 dis=$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$FAKE_GH/args-1.txt")
 [[ ",$dis," == *',Bash(gh pr comment *--edit-last*),'* && ",$dis," == *',Bash(gh pr comment *--delete-last*),'* ]] \
   && ok "(t2) the build is denied gh pr comment --edit-last and --delete-last" || bad "(t2) build --disallowedTools: $dis"
+miss=""; for n in 1 2; do
+  dis="$(flag_of "$FAKE_GH/args-$n.txt" --disallowedTools)"
+  for t in CronCreate CronDelete CronList ListAgents PushNotification RemoteTrigger SavePlugin ScheduleWakeup SendMessage; do [[ ",$dis," == *",$t,"* ]] || miss="$miss $n:$t"; done
+  ! grep -qx -- --tools "$FAKE_GH/args-$n.txt" || miss="$miss $n:--tools"
+done
+[ -z "$miss" ] && ok "(t2) the build and the lead review are denied the nine tools that no run needs, and get no --tools list" || bad "(t2) not denied, or a list:$miss"
 fixture t3; : > "$FAKE_GH/state"; cat > "$T/bin/gh-dead" <<EOF
 #!/usr/bin/env bash
 if [ "\$1 \$2" = "issue view" ] && [[ "\$*" == *state* ]]; then exit 1; fi; exec "$T/bin/gh" "\$@"

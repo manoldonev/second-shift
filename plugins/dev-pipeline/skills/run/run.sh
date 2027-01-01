@@ -471,7 +471,7 @@ lane() { # lane <command>: its output on stdout; a lane past its bound is red
   return "$rc"
 }
 # -- session flags --
-DISALLOWED="AskUserQuestion,EnterWorktree,ExitWorktree"
+DISALLOWED="AskUserQuestion,EnterWorktree,ExitWorktree,CronCreate,CronDelete,CronList,ListAgents,PushNotification,RemoteTrigger,SavePlugin,ScheduleWakeup,SendMessage"
 ATLASSIAN_WRITES="$(bash "$TOOLS/plain-review.sh" atlassian-writes)" || terminal env-session-flags "cannot read the Atlassian write tools from $TOOLS/plain-review.sh"
 [ "$TRACKER_WRITES" = true ] || DISALLOWED="$DISALLOWED$ATLASSIAN_WRITES"
 # the last comment of the operator's account is the verdict or the operator's own words, and the build holds Bash(gh pr comment*)

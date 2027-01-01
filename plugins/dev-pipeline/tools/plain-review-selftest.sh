@@ -57,9 +57,10 @@ grep -qx '+two' "$T/prompt" && ! grep -q 'secret-record-row\|repo-7-decisions' "
   && ok "(p3) the prompt holds the diff less the plans dir and the ticket less the record line, below the header" || bad "(p3) $(head -c 600 "$T/prompt")"
 DIS="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$T/args")"
 ALW="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$T/args")"
-[ "$ALW" = "Read,Grep,Glob" ] && case ",$DIS," in *",Bash,"*",Read(/$R/**),Read(/$T/lane-scratch/**),"*) true ;; *) false ;; esac \
+TLS="$(awk 'p { print; exit } $0 == "--tools" { p = 1 }' "$T/args")"
+[ "$TLS" = "Read,Grep,Glob" ] && [ "$ALW" = "Read,Grep,Glob" ] && case ",$DIS," in *",Bash,"*",Read(/$R/**),Read(/$T/lane-scratch/**),"*) true ;; *) false ;; esac \
   && grep -qx -- '--strict-mcp-config' "$T/args" && grep -qx opus "$T/args" \
-  && ok "(p4) Read/Grep/Glob only, no MCP, and reads of the checkout and each --deny-read path denied" || bad "(p4) allow=$ALW deny=$DIS"
+  && ok "(p4) Read/Grep/Glob only, no MCP, and reads of the checkout and each --deny-read path denied" || bad "(p4) tools=$TLS allow=$ALW deny=$DIS"
 WRITES="addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext"
 # the version 2 names are from support.atlassian.com/atlassian-rovo-mcp-server/docs/supported-tools: one write per verb
 WRITES_V2="addOrEditJiraIssueComment approveJsmRequestResolverPlans archiveConfluenceContent completeConfluenceTask convertJiraIssueHierarchy copyConfluenceContent createJiraIssue decideJsmRequestApproval deleteJiraIssue disableConfluencePublicLink editJiraIssue enableConfluencePublicLink manageJiraProjectVersion moveConfluenceContent removeConfluenceReaction reopenConfluenceTask replaceConfluenceContentPermissions restoreConfluenceContentVersion setConfluenceSpaceInstructions starConfluenceContent transitionJiraIssue unarchiveConfluenceContent unstarConfluenceContent unwatchConfluenceContent updateJiraProject uploadAttachmentToJiraIssue watchJiraIssue executeWrite executeDestructive"
@@ -99,12 +100,13 @@ grep -qx 'No ticket is available for this change.' "$T/prompt" && ! grep -q 'Als
 FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o5" --plans-dir docs/plans --jira-key ABC-12 >/dev/null 2>&1
 ALW="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$T/args")"
 DIS="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$T/args")"
+TLS="$(awk 'p { print; exit } $0 == "--tools" { p = 1 }' "$T/args")"
 grep -q 'Fetch ticket ABC-12 with the getJiraIssue tool' "$T/prompt" && grep -q '^Also flag a requirement the ticket states' "$T/prompt" \
   && grep -q 'take it from the getAccessibleAtlassianResources tool' "$T/prompt" && grep -q "^Pass getJiraIssue the fields summary, description and comment, and read the ticket's comments too" "$T/prompt" \
   && ! grep -qx -- '--strict-mcp-config' "$T/args" && [ "$(cat "$T/o5/ticket")" = true ] \
-  && [ "$ALW" = "Read,Grep,Glob" ] \
+  && [ "$TLS" = "Read,Grep,Glob,ToolSearch" ] && [ "$ALW" = "Read,Grep,Glob" ] \
   && [[ "$DIS" != *getJiraIssue* && "$DIS" != *getAccessibleAtlassianResources* ]] \
-  && ok "(p7) --jira-key: MCP loads, no server is named in the allowlist, no ticket read is denied, and the prompt names the key and asks for the comments" || bad "(p7) allow=$ALW"
+  && ok "(p7) --jira-key: MCP loads, ToolSearch joins the tools, no server is named in the allowlist, no ticket read is denied, and the prompt names the key and asks for the comments" || bad "(p7) tools=$TLS allow=$ALW"
 
 # (p33) --jira-key from a linked worktree: the session gets the main checkout's servers, its plugins, the wait and the hook
 MW="$T/mcp-main"; mkdir -p "$MW/.claude" "$MW/tools"

@@ -92,6 +92,10 @@ for t in $WRITES $WRITES_V2; do
   for s in pass1-args-1 plain-args-1; do denies "$s" "$ANY$t" || wrong="$wrong $s:$t"; done
 done
 [ -z "$wrong" ] && ok "(ma2) the build and the review are neither denied nor allowed a write; the record-blind sessions are denied the writes of both versions" || bad "(ma2) $wrong"
+wrong=""; for s in pass1-args-1 plain-args-1 outsider-args-1; do f="$FAKE_GH/$s.txt"
+  [ "$(flag_of "$f" --tools)" = 'Read,Grep,Glob,ToolSearch' ] && [ "$(flag_of "$f" --allowedTools)" = 'Read,Grep,Glob' ] && hook_allows "$f" "$ANY" getJiraIssue || wrong="$wrong $s:$(flag_of "$f" --tools)"
+done
+[ -z "$wrong" ] && ok "(ma2) each record-blind session has Read, Grep, Glob and ToolSearch alone, and may read the ticket" || bad "(ma2) tools:$wrong"
 # shellcheck disable=SC2086
 hook_allows_none "$FAKE_GH/args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows_none "$FAKE_GH/args-2.txt" mcp__acme_design__ $FIGMA_READS \
   && ok "(ma2) without frames neither the build nor the review may call a Figma tool" || bad "(ma2) a Figma tool is allowed without frames"

@@ -466,15 +466,17 @@ prompt() {
 # The operator's own settings can add folders and allow reads, so the --reads hook holds the file tools to the two. A file
 # that the prompt names with an @ would load without a tool call, so such mentions are off
 args() {
-  local sets jira='{}' mcp=(--strict-mcp-config) rules=()
-  [ "$6" = jira ] && { mcp=(--mcp-config "$8"); jira="$(mcp_settings "$7" jira "$9")" || return 1; }
+  local sets jira='{}' mcp=(--strict-mcp-config) rules=() files="Read,Grep,Glob" tools
+  tools="$files"
+  # without ToolSearch every MCP tool's schema loads at the start
+  [ "$6" = jira ] && { tools="$files,ToolSearch"; mcp=(--mcp-config "$8"); jira="$(mcp_settings "$7" jira "$9")" || return 1; }
   [ ! -s "$5" ] || rules=(--append-system-prompt-file "$5")
   sets="$(jq -cn --arg ms "$4" --arg hook "$HERE/lane-permission-hook.sh" --arg tree "$1" --arg scratch "$2" --argjson jira "$jira" '$jira
     * {env:{CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:"1",CLAUDE_CODE_DISABLE_FILE_MENTIONS:"1",CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD:"0",BASH_DEFAULT_TIMEOUT_MS:$ms,BASH_MAX_TIMEOUT_MS:$ms},
        hooks:{PreToolUse:[{matcher:"Read|Grep|Glob",hooks:[{type:"command",command:"bash \($hook | @sh) --reads \($tree | @sh) \($scratch | @sh)",onFailure:"block"}]}]}}')" || return 1
   printf '%s\n' --permission-mode acceptEdits --permission-prompts none --disallowedTools "$3" \
     --setting-sources user "${mcp[@]}" ${rules[@]+"${rules[@]}"} --add-dir "$1" --add-dir "$2" --output-format json \
-    --settings "$sets" --allowedTools "Read,Grep,Glob" --max-turns 150
+    --settings "$sets" --tools "$tools" --allowedTools "$files" --max-turns 150
 }
 
 draft() {
