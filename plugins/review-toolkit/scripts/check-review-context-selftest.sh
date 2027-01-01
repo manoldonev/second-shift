@@ -65,5 +65,24 @@ mkdir -p "$TMP/r6/.claude/second-shift/review-context"
 : > "$TMP/r6/.claude/second-shift/review-context/db-reviewer.txt"
 bash "$CHECK" "$TMP/r6" >/dev/null 2>&1 && bad "non-.md file should FAIL" || ok "non-.md file -> fail closed"
 
+# (7) --at reads the names of a commit, and none of the folder on disk
+R="$TMP/r7"; RC="$R/.claude/second-shift/review-context"
+g() { git -C "$R" -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
+mkdir -p "$RC"; git init -q "$R"
+: > "$R/README.md"; g add -A; g commit -qm none; none="$(g rev-parse HEAD)"
+: > "$RC/db-reviewer.md"; g add -A; g commit -qm good; good="$(g rev-parse HEAD)"
+: > "$RC/preformance-reviewer.md"; g add -A; g commit -qm typo; typo="$(g rev-parse HEAD)"
+bash "$CHECK" --at "$good" "$R" >/dev/null 2>&1 && ok "--at: a wrong name only on disk -> clean" || bad "--at read a name from the disk"
+bash "$CHECK" --at "$none" "$R" >/dev/null 2>&1 && ok "--at: no folder at the commit -> clean" || bad "--at a commit with no folder should pass"
+rm "$RC/preformance-reviewer.md"
+out="$(bash "$CHECK" --at "$typo" "$R" 2>&1)" && bad "--at missed a wrong name of the commit" \
+  || { grep -q "UNKNOWN-REVIEWER-FILE:.*preformance-reviewer.md" <<<"$out" && ok "--at: a wrong name only in the commit -> fail closed" || bad "--at failed without the name: $out"; }
+rm -r "$RC"
+bash "$CHECK" --at "$typo" "$R" >/dev/null 2>&1 && bad "--at passed a wrong name when the folder is gone from the disk" || ok "--at: no folder on disk does not skip the check"
+for c in 0123456789012345678901234567890123456789 ""; do
+  rc=0; bash "$CHECK" --at "$c" "$R" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && ok "--at '$c', which cannot be read -> exit 1" || bad "--at '$c' exited $rc"
+done
+
 echo
 if [ "$FAILS" -eq 0 ]; then echo "check-review-context-selftest: ALL PASS"; else echo "check-review-context-selftest: $FAILS FAILURE(S)"; exit 1; fi

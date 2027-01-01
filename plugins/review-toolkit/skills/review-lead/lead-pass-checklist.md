@@ -371,7 +371,8 @@ removal step is named (see Complexity).
 
 Repo calibration lives in `.claude/second-shift/review-context.md` (shared) plus
 `.claude/second-shift/review-context/<reviewer-name>.md` per dimension, and — for the security
-dimension — `.claude/second-shift/security-rules.md`. Load what is present; it
+dimension — `.claude/second-shift/security-rules.md`. For a PR from someone else, read them as the skill's
+"The context of another person's PR" says. Load what is present; it
 is **additive** and never weakens a rule below. A section that exists as a heading but is empty or
 a TODO counts as **absent** — infer conservatively from the diff and say that you did. Never quote
 an empty section back as an exemption.

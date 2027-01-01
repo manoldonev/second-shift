@@ -11,7 +11,9 @@
 //
 // Exit code = number of failed checks (repo selftest convention).
 
-import { readFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -124,6 +126,68 @@ for (const reviewer of ['complexity-reviewer', 'unit-test-mutation-reviewer', 's
   ok(`B1 ${reviewer} gets a branch name with a $(…) only between single quotes`, hostile.includes("diff 'aaa...x$(id)'`"), hostile)
   const quoted = await run("x'$(id)'")
   ok(`B1 ${reviewer} gets no command for a branch name with a single quote`, !/git -C/.test(quoted) && /Read, Grep and Glob/.test(quoted), quoted)
+}
+
+{
+  const sha = '0123456789abcdef0123456789abcdef01234567'
+  const FROM_COMMIT = `show '${sha}:<path>'`
+  const NO_COMMIT = 'No commit of the repo\'s base branch could be read'
+  for (const reviewer of ['complexity-reviewer', 'unit-test-mutation-reviewer', 'scope-completeness-reviewer']) {
+    const run = async (extra) => (await runCodeReview(['', findingsBlock('approve')], { reviewers: [`review-toolkit:${reviewer}`], ...extra })).calls.map((c) => c.prompt)
+    const at = await run({ contextBase: sha })
+    ok(`B1 ${reviewer} is told to read the repo's context at the commit, on the retry too`, at.length === 2 && at.every((p) => p.includes(FROM_COMMIT) && !p.includes(NO_COMMIT)), at[0])
+    const none = await run({ contextBase: 'none' })
+    ok(`B1 ${reviewer} is told that no commit could be read`, none.length === 2 && none.every((p) => p.includes(NO_COMMIT) && !p.includes(':<path>')), none[0])
+    const without = await run({})
+    ok(`B1 ${reviewer} is told neither without contextBase`, without.length === 2 && without.every((p) => !p.includes(':<path>') && !p.includes(NO_COMMIT)), without[0])
+  }
+  const repo = mkdtempSync(join(tmpdir(), 'runtime-shim-tracked.'))
+  try {
+    const git = (input, ...argv) => execFileSync('git', ['-C', repo, ...argv], { input, encoding: 'utf8' }).trim()
+    git('', 'init', '-q')
+    const blob = git('x', 'hash-object', '-w', '--stdin')
+    const folder = join(repo, '.claude/second-shift')
+    mkdirSync(folder, { recursive: true })
+    mkdirSync(join(repo, 'tools/agent'), { recursive: true })
+    symlinkSync('tools/agent', join(repo, 'linked'))
+    for (const name of ['security-rules.md', 'complexity-exemptions.md', 'performance-thresholds.md', 'own.md']) writeFileSync(join(folder, name), 'x')
+    writeFileSync(join(repo, 'tools/agent/rules.md'), 'x')
+    // What the index calls each file. macOS opens the file by that name too; a hard link stands in on a disk that does not.
+    const inIndex = {
+      '.Claude/Second-Shift/Security-Rules.md': '.claude/second-shift/security-rules.md',
+      '.claude/second-shift/complexity-exemption\u017f.md': '.claude/second-shift/complexity-exemptions.md',
+      '.claude/\u017fecond-shift/performance-thresholds.md': '.claude/second-shift/performance-thresholds.md',
+      'tools/agent/rules.md': 'tools/agent/rules.md',
+    }
+    for (const [path, file] of Object.entries(inIndex)) {
+      git('', 'update-index', '--add', '--cacheinfo', `100644,${blob},${path}`)
+      if (existsSync(join(repo, path))) continue
+      mkdirSync(dirname(join(repo, path)), { recursive: true })
+      linkSync(join(repo, file), join(repo, path))
+    }
+    for (const contextBase of [sha, 'none']) {
+      const { calls } = await runCodeReview([findingsBlock('approve')], { contextBase })
+      const command = (calls[0].prompt.match(/`([^`]*'<its folder>'[^`]*)`/) || [])[1] || 'echo no command'
+      const tracks = (dir, name) => spawnSync('bash', ['-c', command.replaceAll('<its folder>', dir).replaceAll('<its name>', name)], { encoding: 'utf8' }).stdout.trim()
+      const at = contextBase === sha ? 'a commit' : contextBase
+      eq(`B1 with ${at}, the given check finds a tracked file whose folder and name have another letter case`, tracks(folder, 'security-rules.md'), 'tracked')
+      eq(`B1 with ${at}, the given check finds a file that git tracks under a name with a letter that only the disk folds`, tracks(folder, 'complexity-exemptions.md'), 'tracked')
+      eq(`B1 with ${at}, the given check finds a file that git tracks in a folder with such a letter`, tracks(folder, 'performance-thresholds.md'), 'tracked')
+      eq(`B1 with ${at}, the given check finds a tracked file through a linked folder`, tracks(join(repo, 'linked'), 'rules.md'), 'tracked')
+      eq(`B1 with ${at}, the given check does not find the operator's own file`, tracks(folder, 'own.md'), '')
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
+  }
+  for (const contextBase of ['', 'origin/main']) {
+    let threw = ''
+    try {
+      await runCodeReview([findingsBlock('approve')], { contextBase })
+    } catch (e) {
+      threw = String(e)
+    }
+    ok(`B1 a contextBase of '${contextBase}' throws before any dispatch`, /contextBase/.test(threw), threw)
+  }
 }
 
 {

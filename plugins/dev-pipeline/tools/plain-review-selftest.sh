@@ -582,6 +582,11 @@ conf() { bash "$TOOL" config "$C" "$1" 2>&1 | paste -sd '|' -; }
 [ "$(conf main)" = none ] && ok "(p51) with none in the base, a tracked one on disk does not count" || bad "(p51) tracked: $(conf main)"
 git -C "$C" checkout -qf main; mkdir -p "$C/.claude"; echo '{"v":"mine"}' > "$CF"
 [ "$(conf main)" = "main $CF|{\"v\":\"mine\"}" ] && ok "(p51) with none in the base, an untracked one of the main checkout counts" || bad "(p51) untracked: $(conf main)"
+# macOS opens this name, with a long s, as the config, and git does not fold that letter. A hard link stands in on another disk
+ALIAS=$'.claude/\305\277econd-shift.config.json'; [ -e "$C/$ALIAS" ] || ln "$CF" "$C/$ALIAS"
+git -C "$C" update-index --add --cacheinfo "100644,$(git -C "$C" hash-object -w "$CF"),$ALIAS"
+[ "$(conf main)" = none ] && [ "$(SECOND_SHIFT_CONFIG="$CF" conf main)" = none ] \
+  && ok "(p51) one that git tracks under another name that opens the same file does not count" || bad "(p51) alias: $(conf main) $(SECOND_SHIFT_CONFIG="$CF" conf main)"
 bash "$TOOL" config "$C" no-such >/dev/null 2>&1; RC=$?; [ "$RC" -eq 1 ] && ok "(p51) a commit that cannot be read is exit 1" || bad "(p51) rc=$RC"
 
 # (p52) the default branch has no config, so the folder of the record is not known: the record and its plan stay out by name,
