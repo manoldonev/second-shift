@@ -20,7 +20,7 @@ the code only far enough to make each job concrete. Read nothing about how this 
 eventually resolved; you write from the ticket and the code as they stand.
 
 <!-- LOCKSTEP-BEGIN leaf-agent-tree-rule -->
-**Work in the checkout that you were given, a git worktree included.** Make no second tree: no copy or clone of the repo and no worktree. Do not run an install. Read another branch with `git show <ref>:<path>`. When a claim needs a run of another branch, do not run it, and say so in your report.
+**Work in the checkout that you were given, a git worktree included.** Make no second tree: no copy or clone of the repo and no worktree. Do not run an install. Read another branch with `git show '<ref>:<path>'`. When a claim needs a run of another branch, do not run it, and say so in your report.
 <!-- LOCKSTEP-END leaf-agent-tree-rule -->
 
 When your prompt carries the consumer's knowledge-source answer, you alone see it: the lenses do

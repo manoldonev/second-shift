@@ -465,6 +465,9 @@ a lane body with CRLF, the baseline above the record|Closes #12,$BASE_LINE,$REC|
 a record and no baseline line gives no record|Closes #12|Closes #12\nThis follows $REC\n
 a baseline named inside a sentence gives no record|Closes #12|Closes #12\nThis follows $REC\nThe line $BASE_LINE is gone\n
 a baseline line without a sha gives no record||Decision record: $REC\nRecord baseline: none\n
+a record as a plain link is found under its file name|Closes #12,//github.com/o/r/blob/main/$REC,$BASE_LINE|Closes #12\nDecision record: https://github.com/o/r/blob/main/$REC\n$BASE_LINE\n
+a record in backticks is found|Closes #12,$REC,$BASE_LINE|Closes #12\nDecision record: \`$REC\`\n$BASE_LINE\n
+a record name with shell text gives only the characters of a file name|Closes #12,/x-decisions.md,$BASE_LINE|Closes #12\nDecision record: docs/plans/a\$(id)'\`;"/x-decisions.md\n$BASE_LINE\n
 BODIES
 # (r8) jira: a ticket line that run.sh's run block quotes is not one the PR closes; a line below the block still counts
 bcase r8

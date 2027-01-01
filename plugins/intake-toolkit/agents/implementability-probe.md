@@ -49,7 +49,7 @@ live (a pre-queue spec review approved a spec that then broke in implementation)
    language, do not rank the spec's quality.
 
 <!-- LOCKSTEP-BEGIN leaf-agent-tree-rule -->
-**Work in the checkout that you were given, a git worktree included.** Make no second tree: no copy or clone of the repo and no worktree. Do not run an install. Read another branch with `git show <ref>:<path>`. When a claim needs a run of another branch, do not run it, and say so in your report.
+**Work in the checkout that you were given, a git worktree included.** Make no second tree: no copy or clone of the repo and no worktree. Do not run an install. Read another branch with `git show '<ref>:<path>'`. When a claim needs a run of another branch, do not run it, and say so in your report.
 <!-- LOCKSTEP-END leaf-agent-tree-rule -->
 
 ## Classifying a guess-point

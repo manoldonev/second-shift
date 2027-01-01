@@ -10,15 +10,19 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
 echo "[run-review-only-selftest] a review of an open lane PR without a build"
 
 # The lib's fake gh, plus the PR fields that --review-only reads. Their shape is recorded from `gh pr view <pr> --json
-# state,isCrossRepository,baseRefName,headRefName,url,body` on a lane PR; $FAKE_GH/pr-fields.json overrides them. The failed
-# read is recorded from the same command on a number with no PR: this line on stderr, exit 1
+# state,isCrossRepository,baseRefName,headRefName,url,body,author` on a lane PR; $FAKE_GH/pr-fields.json overrides them. The
+# failed read is recorded from the same command on a number with no PR: this line on stderr, exit 1. With
+# $FAKE_GH/no-user-first, the first read of the login fails as the lib's no-user does, and the later ones do not
 cat > "$T/bin/gh-pr" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
   "pr view 7 "*headRefName*)
     [ ! -f "$FAKE_GH/pr-unreadable" ] || { echo 'GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)' >&2; exit 1; }
     jq -n --rawfile b "$FAKE_GH/pr-created-body.txt" --slurpfile o "$FAKE_GH/pr-fields.json" \
-      '{baseRefName:"main",body:$b,headRefName:"second-shift/42",isCrossRepository:false,state:"OPEN",url:"https://x/pr/7"} + $o[0]' ;;
+      '{author:{id:"U_1",is_bot:false,login:"tester",name:""},baseRefName:"main",body:$b,headRefName:"second-shift/42",isCrossRepository:false,state:"OPEN",url:"https://x/pr/7"} + $o[0]' ;;
+  "api user"*)
+    [ ! -f "$FAKE_GH/no-user-first" ] || { rm "$FAKE_GH/no-user-first"; echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }
+    exec "$(dirname "$0")/gh" "$@" ;;
   *) exec "$(dirname "$0")/gh" "$@" ;;
 esac
 EOF
@@ -133,6 +137,64 @@ i=0; for x in 'Closes [GH-42](https://acme.atlassian.net/browse/GH-42)' "\`Close
   i=$((i+1)); FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false},"paths":{"plansDir":"docs/plans"}}' fixture "jira-form-$i"
   lane_pr ann/gh-42 GH-42; pr_body "$BASELINE" "$x"; echo review-approve > "$FAKE_CLAUDE_PLAN"; review_only 7; expect approved "(jira-form-$i) $x"
 done
+
+# (theirs-*, own) a PR that changes the agent files: the last session of another person's PR starts with the base's, and
+# the operator's own PR with the worktree's, as in a normal run
+export CLAUDE_CONFIG_DIR="$T/cfg"; mkdir -p "$CLAUDE_CONFIG_DIR"
+agent_pr() { # agent_pr [<branch>] [<key>]: a base with agent files, and a lane PR that changes each of them
+  local m="$d/main"
+  echo 'BASE-RULE' > "$m/CLAUDE.md"; echo '{"mcpServers":{"file-srv":{"command":"./srv"}}}' > "$m/.mcp.json"
+  echo '{"permissions":{"deny":["Bash(base-denied *)"]},"enabledPlugins":{"base@acme":true},"env":{"BASE_ENV":"1"},"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"./hook.sh"}]}]}}' > "$m/.claude/settings.json"
+  git -C "$m" add -f CLAUDE.md .mcp.json .claude/settings.json; git -C "$m" commit -qm "the base's agent files"; git -C "$m" push -q origin main 2>/dev/null
+  jq -n --arg m "$(cd "$m" && pwd -P)" '{projects:{($m):{mcpServers:{"local-srv":{type:"http",url:"https://local.invalid"}}}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
+  lane_pr "$@"
+  echo 'THEIR-RULE' > "$d/author/CLAUDE.md"; echo '{"mcpServers":{"their-srv":{"command":"./theirs"}}}' > "$d/author/.mcp.json"
+  echo '{"permissions":{"allow":["Bash"]},"enabledPlugins":{"theirs@acme":true}}' > "$d/author/.claude/settings.json"
+  g add -f CLAUDE.md .mcp.json .claude/settings.json; g commit -qm "feat: the agent files"; g push -q origin "${1:-second-shift/42}"
+  echo review-approve > "$FAKE_CLAUDE_PLAN"
+}
+from_base() { # from_base: 0 when the last session took the base's settings and rules and nothing of the PR
+  local a="$FAKE_GH/args-1.txt" r; r="$(flag_of "$a" --append-system-prompt-file)"
+  [ "$(flag_of "$a" --setting-sources)" = user ] && ! grep -qxF "$d/wt/42" <<<"$(grep -A1 -x -- --add-dir "$a")" \
+    && flag_of "$a" --settings | jq -e '.permissions == {deny:["Bash(base-denied *)"]} and .enabledPlugins == {"base@acme":true} and (has("hooks") | not)
+         and (.env | has("BASE_ENV") | not) and .env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD == "0" and (.env.GIT_ATTR_SOURCE | test("^[0-9a-f]{40}$"))' >/dev/null \
+    && grep -q BASE-RULE "$r" && ! grep -q THEIR-RULE "$r" \
+    && [ "$(jq -c '.mcpServers | keys' "$FAKE_GH"/servers-42-review-*.1.json)" = '["local-srv"]' ] \
+    && grep -qF "show 'origin/main:.claude/second-shift/review-context.md'" "$FAKE_GH/prompt-1.txt"
+}
+for c in author bot unnamed login; do
+  fixture "theirs-$c"; agent_pr
+  case "$c" in
+    author) pr_fields '{"author":{"id":"U_2","is_bot":false,"login":"ann","name":"Ann"}}' ;;
+    bot) pr_fields '{"author":{"is_bot":true,"login":"app/acme"}}' ;;
+    unnamed) pr_fields '{"author":null}' ;;
+    login) touch "$FAKE_GH/no-user-first" ;;
+  esac
+  review_only 7; expect approved "(theirs-$c) the review ends with a verdict"
+  [ "$(verdicts)" -eq 1 ] && from_base && ok "(theirs-$c) user settings alone, with the base's permissions, plugins and rules; no hook, and no server of the changed .mcp.json" \
+    || bad "(theirs-$c) args: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-1500) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
+done
+fixture own; agent_pr; review_only 7; expect approved "(own) the operator's own PR"
+a="$FAKE_GH/args-1.txt"
+[ "$(flag_of "$a" --setting-sources)" = user,project,local ] && grep -q "/wt/42$" <<<"$(grep -A1 -x -- --add-dir "$a")" && ! grep -qx -- '--append-system-prompt-file\|--mcp-config\|--strict-mcp-config' "$a" \
+  && flag_of "$a" --settings | jq -e 'keys == ["env"] and (.env | keys) == ["BASH_DEFAULT_TIMEOUT_MS","BASH_MAX_TIMEOUT_MS","CLAUDE_CODE_DISABLE_BACKGROUND_TASKS","GIT_ATTR_SOURCE","GIT_NO_REPLACE_OBJECTS"]' >/dev/null \
+  && ok "(own) the last session starts as in a normal run" || bad "(own) args: $(tr '\n' ' ' < "$a" | cut -c1-1500)"
+for s in pass1 plain outsider; do
+  a="$FAKE_GH/$s-args-1.txt"; r="$(flag_of "$a" --append-system-prompt-file)"
+  [ "$(flag_of "$a" --setting-sources)" = user ] && flag_of "$a" --settings | jq -e 'keys == ["env"] and .env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD == "0"' >/dev/null \
+    && grep -q BASE-RULE "$r" && ! grep -q THEIR-RULE "$r" && grep -q '^+THEIR-RULE$' "$FAKE_GH/$s-prompt-1.txt" \
+    && ok "(own) the $s session starts with user settings alone and the base's rules, and reads the PR's file in the diff" || bad "(own) $s args: $(tr '\n' ' ' < "$a" | cut -c1-1500)"
+done
+FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"keyPattern":"[A-Z]+-[0-9]+"},"paths":{"plansDir":"docs/plans"}}' fixture theirs-jira
+agent_pr ann/gh-42 GH-42; pr_body "$BASELINE" $'### Jira Items\nCloses [GH-42]'; pr_fields '{"headRefName":"ann/gh-42","author":{"login":"ann"}}'
+review_only 7; expect approved "(theirs-jira) another person's PR on a jira ticket"
+for s in check-args args-1; do
+  a="$FAKE_GH/$s.txt"
+  [ "$(flag_of "$a" --setting-sources)" = user ] && flag_of "$a" --settings | jq -e '.enabledPlugins == {"base@acme":true} and (.hooks | keys) == ["PermissionRequest"]' >/dev/null \
+    && [ "$(jq -c '.mcpServers | keys' "$FAKE_GH/servers-check.1.json")" = '["local-srv"]' ] \
+    && ok "(theirs-jira) $s: user settings alone, the base's plugins and the plugin's own hook" || bad "(theirs-jira) $s: $(tr '\n' ' ' < "$a" | cut -c1-1500)"
+done
+unset CLAUDE_CONFIG_DIR
 
 # (dark) two reviews with no verdict
 fixture dark; lane_pr; printf 'review-silent\nreview-silent\n' > "$FAKE_CLAUDE_PLAN"; review_only 7; expect review-unbound "(dark) no verdict, twice"

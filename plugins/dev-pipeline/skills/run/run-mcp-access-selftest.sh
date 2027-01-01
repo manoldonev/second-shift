@@ -40,6 +40,10 @@ no_wait() { flag_of "$FAKE_GH/$1.txt" --settings | jq -e '.env | has("MCP_CONNEC
 FIXTURE_CONFIG="$(cfg_of jira false figma)" fixture ma1 "- true" "$FRAMES"; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 echo '{"mcpServers":{"file-srv":{"command":"./srv"}}}' > "$d/main/.mcp.json"
 echo '{"enabledPlugins":{"tracker@acme":true}}' > "$d/main/.claude/settings.json"
+git -C "$d/main" add -f .claude/settings.json; git -C "$d/main" commit -qm "the base's plugins"; git -C "$d/main" push -q origin main 2>/dev/null
+# what the checkout has of its own: an edit as a checked-out PR leaves it, and the operator's untracked file
+echo '{"enabledPlugins":{"tracker@acme":true,"theirs@acme":true}}' > "$d/main/.claude/settings.json"
+echo '{"enabledPlugins":{"mine@acme":true}}' > "$d/main/.claude/settings.local.json"
 jq -n --arg m "$(cd "$d/main" && pwd -P)" '{projects:{($m):{mcpServers:{"local-srv":{type:"http",url:"https://local.invalid"}}}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
 jira_case --build-model opus; expect approved "(ma1) a jira run with a connected server"
 [ "$(cat "$FAKE_GH/checks" 2>/dev/null)" = check ] && [ "$(cat "$FAKE_GH/check-cwd.txt")" = "$(cd "$d/main" && pwd -P)" ] && ! session_sleep_alive && ! grep -qi 'getJiraIssue' <<<"$OUT" \
@@ -51,9 +55,10 @@ for s in $SESSIONS; do
   hook_allows "$f" "$ANY" $JIRA_READS && hook_allows_none "$f" "$ANY" $JIRA_OTHERS \
     && ok "(ma1) $s: the hook allows the ticket reads of both versions under a new server name and none of that server's other tools" || bad "(ma1) $s: settings $(flag_of "$f" --settings)"
   ! grep -qi 'atlassian' <<<"$(flag_of "$f" --allowedTools; flag_of "$f" --disallowedTools)" || bad "(ma1) $s names an Atlassian server"
-  waits "$s" && flag_of "$f" --settings | jq -e '.enabledPlugins == {"tracker@acme":true}' >/dev/null || bad "(ma1) $s lacks the wait or the main checkout's plugins"
+  case "$s" in args-*) plugins='{"tracker@acme":true,"theirs@acme":true,"mine@acme":true}' ;; *) plugins='{"tracker@acme":true,"mine@acme":true}' ;; esac
+  waits "$s" && flag_of "$f" --settings | jq -e --argjson p "$plugins" '.enabledPlugins == $p' >/dev/null || bad "(ma1) $s lacks the wait, or its plugins are not $plugins"
 done
-waits check-args && ok "(ma1) the check and every session wait for the servers and enable the main checkout's plugins; no rule names an Atlassian server" || bad "(ma1) the check does not wait for the servers"
+waits check-args && ok "(ma1) the check and every session wait for the servers; the build and the review enable the main checkout's plugins, the record-blind sessions the base's and the operator's; no rule names an Atlassian server" || bad "(ma1) the check does not wait for the servers"
 # shellcheck disable=SC2086
 hook_allows "$FAKE_GH/args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows "$FAKE_GH/args-2.txt" mcp__acme_design__ $FIGMA_READS \
   && hook_allows_none "$FAKE_GH/args-1.txt" mcp__acme_design__ use_figma && hook_allows_none "$FAKE_GH/args-2.txt" mcp__acme_design__ use_figma \

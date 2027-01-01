@@ -133,6 +133,14 @@ FAKE_GH="$S" GH="$T/bin/gh-refuse" bash "$TOOL" --reviewed "$(tr 'a-f' 'A-F' <<<
 [ "$rc1" -eq 2 ] && [ "$rc2" -eq 2 ] && [ ! -e "$S/set" ] && [ ! -e "$S/gh-calls" ] \
   && ok "(cl8) --reviewed with a short or an upper-case sha is usage (exit 2)" || bad "(cl8) rc=$rc1/$rc2 set=$([ -e "$S/set" ] && echo present || echo absent)"
 
+# (cl9) a file that the PR marks as binary, and one with a NUL byte, still have their changed lines
+git -C "$R" checkout -q -b marked "$H"; sed '10s/.*/marked/' "$R/f" > "$R/f.t" && mv "$R/f.t" "$R/f"; printf 'a\0\nb\n' > "$R/n"; echo '* -diff' > "$R/.gitattributes"
+git -C "$R" add -A; git -C "$R" commit -qm M; M="$(git -C "$R" rev-parse HEAD)"; git -C "$R" checkout -q "$H"
+setup marked
+run --reviewed "$H" -C "$R" 7 "$M" "$S/set"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(tr '\n' ' ' < "$S/set")" = ".gitattributes:1-4 f:7-13 n:1-5 " ] \
+  && ok "(cl9) an attribute of the PR keeps no changed line out of the set" || bad "(cl9) rc=$rc set=$(tr '\n' ' ' < "$S/set" 2>/dev/null)"
+
 # (cl6) usage
 setup usage
 run 7 "$H" "$S/set"; rc1=$?; run -C "$R" x "$H" "$S/set"; rc2=$?; run -C "$R" 7 "$H"; rc3=$?

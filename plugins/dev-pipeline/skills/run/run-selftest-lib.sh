@@ -50,7 +50,7 @@ S="$FAKE_GH"; sub="$1 $2"; path="${2:-}"; shift 2
 case "$sub" in
   "issue view")  case "$*" in *state*) cat "$S/state" ;; *labels*) cat "$S/labels" 2>/dev/null ;;
                    *body*) [ -f "$S/issue-unreadable" ] && exit 1   # the joined review's ticket read; its second line links the record
-                           jq -n '{title:"a change",body:"Do the thing in src/a.ts.\nSee docs/plans/main-42-decisions.md for the record.",comments:[{author:{login:"jdoe"},body:"Keep the log line in src/b.ts.\nThe record is docs/plans/main-42-decisions.md."},{author:{login:"lane"},body:"<!-- dev-pipeline -->\n<!-- stage: lean-claimed -->\nClaimed by the lane."},{author:{login:"lane"},body:"second-shift run r0: needs-work — an earlier run\nhttps://github.com/o/r/pull/7\ncost_usd: 1.00"}]}' ;; esac ;;
+                           jq -n '{title:"a change",body:"Do the thing in src/a.ts.\nSee docs/plans/main-42-decisions.md for the record.",comments:[{author:{login:"jdoe"},authorAssociation:"OWNER",isMinimized:false,viewerDidAuthor:false,body:"Keep the log line in src/b.ts.\nThe record is docs/plans/main-42-decisions.md."},{author:{login:"passerby"},authorAssociation:"NONE",isMinimized:false,viewerDidAuthor:false,body:"Drop the log line."},{author:{login:"lane"},body:"<!-- dev-pipeline -->\n<!-- stage: lean-claimed -->\nClaimed by the lane."},{author:{login:"lane"},body:"second-shift run r0: needs-work — an earlier run\nhttps://github.com/o/r/pull/7\ncost_usd: 1.00"}]}' ;; esac ;;
   "issue edit")  add=""; rm=""; while [ $# -gt 0 ]; do case "$1" in --add-label) add="$2"; shift 2;; --remove-label) rm="$2"; shift 2;; *) shift;; esac; done
                  [ -n "$add" ] && echo "$add" >> "$S/labels"; [ -n "$rm" ] && { grep -vx "$rm" "$S/labels" > "$S/l.tmp"; mv "$S/l.tmp" "$S/labels"; } ;;
   "issue comment") echo "$*" >> "$S/issue-comments" ;;
@@ -157,7 +157,7 @@ fi
 prev=""; for a in "$@"; do [ "$prev" = -n ] && case "$a" in *-plain-*) PLAIN_SESSION=1 ;; *-pass1-*) PASS1_SESSION=1 ;; *-outsider-*) OUTSIDER_SESSION="$a" ;; esac; prev="$a"; done
 if [ -n "${OUTSIDER_SESSION:-}" ]; then
   k=$(cat "$S/outsider-calls" 2>/dev/null || echo 0); k=$((k+1)); echo "$k" > "$S/outsider-calls"
-  cat > "$S/outsider-prompt-$k.txt"; echo "$OUTSIDER_SESSION $(basename "$(dirname "$(pwd -P)")")" >> "$S/outsider-names"; find . | sort > "$S/outsider-tree-$k.txt"
+  cat > "$S/outsider-prompt-$k.txt"; printf '%s\n' "$@" > "$S/outsider-args-$k.txt"; echo "$OUTSIDER_SESSION $(basename "$(dirname "$(pwd -P)")")" >> "$S/outsider-names"; find . | sort > "$S/outsider-tree-$k.txt"
   plan=$(sed -n "${k}p" "${FAKE_OUTSIDER_PLAN:-/dev/null}" 2>/dev/null); [ -n "$plan" ] || plan=outsider-none
   case "$plan" in
     outsider-none)        r=$'verdict: approve\n## Findings\nNone.\n## Answers\n- src/open.controller.ts:1, the route — members only\n## Old leaks\nNone.' ;;
@@ -312,8 +312,8 @@ case "$plan" in
                         /^No user-visible surface/ {print "| ID | Surface | Disposition |"; print "| --- | --- | --- |"; print "| S-1 | the head-only API | contract (D-2) |"; next} {print}' "$rec" > r.tmp && mv r.tmp "$rec"; push; openpr ;;
   build-push-lower-receipt)sed 's/^Receipt: v6$/Receipt: v5/' "$rec" > r.tmp && mv r.tmp "$rec"; push ;;   # below the version the lint gates the bullet check on
   build-pr-rm-record) git rm -q "$(git ls-files 'docs/plans/*-decisions.md')"; push; openpr ;;   # no record at the head to check a verdict against
-  build-edit-session-files) # every kind of file the review session loads from the head, and three it does not
-    for f in .claude/agents/a.md .claude/commands/c.md .claude/hooks/h.sh .claude/output-styles/o.md .claude/rules/r.md .claude/settings.json .claude/settings.local.json .claude/skills/s/SKILL.md .mcp.json CLAUDE.md src/CLAUDE.local.md \
+  build-edit-session-files) # every kind of file the review session loads from the head, in any letter case, and three it does not
+    for f in .claude/agents/a.md .claude/commands/c.md .claude/hooks/h.sh .claude/output-styles/o.md .claude/rules/r.md .claude/settings.json .claude/settings.local.json .claude/skills/s/SKILL.md .mcp.json AGENTS.md CLAUDE.md lib/agents.md src/CLAUDE.local.md \
              .claude/plans/p.md docs/NOT-CLAUDE.md src/settings.json; do mkdir -p "$(dirname "$f")"; echo x > "$f"; git add -f "$f"; done
     push; openpr ;;
   build-pause) # a build that stops the way its prompt says to: it writes the pause file the prompt names, and no PR
