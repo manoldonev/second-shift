@@ -1334,7 +1334,7 @@ plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body an
 }
 plain_args() { # plain_args <tree> <scratch> <rules file>
   local jira=()
-  [ "$TRACKER" != jira ] || jira=("$MAIN_ROOT" "$MCP_ROOT/base-servers.json" "$OWN_BASE")
+  [ "$TRACKER" != jira ] || jira=("$MAIN_ROOT" "$MCP_ROOT/base-servers.json" "$OWN_BASE" "$MCP_ROOT/init.json")
   bash "$TOOLS/plain-review.sh" args "$1" "$2" "$(plain_disallowed "$SCRATCH")" "$REVIEW_BASH_MS" "$3" "$TRACKER" ${jira[@]+"${jira[@]}"}
 }
 plain_draft() { bash "$TOOLS/plain-review.sh" draft "$1" "$2"; }
@@ -2467,7 +2467,7 @@ spawn() { # spawn <role> <model> <id> <allowlist> <max-turns> <prompt-file> -> r
   # under -p a turn that ends waiting on a background task ends the process, and a background shell dies with it.
   # Both sessions run every command in the foreground, inside their own bound. Passed as --settings env, which sits above
   # the user, project and local files, so a repo's own settings.json env cannot quietly put a session back on the 120 s default
-  local sets fam mcp attrs rules theirs common=("${SPAWN_COMMON[@]}") ref=() envv=(env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"})
+  local sets fam mcp attrs rules theirs init="" common=("${SPAWN_COMMON[@]}") ref=() envv=(env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"})
   [ "$FOREIGN" -eq 0 ] || ref=("$OWN_BASE")
   fam="$(mcp_families)"
   # the BUILD always gets the PermissionRequest hook, which fires only on a call its allowlist denies
@@ -2483,10 +2483,13 @@ spawn() { # spawn <role> <model> <id> <allowlist> <max-turns> <prompt-file> -> r
   else attrs="$(git -C "$WT" merge-base "refs/remotes/origin/$BASE_NAME" HEAD 2>/dev/null)" || terminal env-base-unreadable "cannot resolve the merge-base of origin/$BASE_NAME and $BRANCH"
     sets="$(jq -cn --arg ms "$REVIEW_BASH_MS" --arg attrs "$attrs" '{env:{CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:"1",BASH_DEFAULT_TIMEOUT_MS:$ms,BASH_MAX_TIMEOUT_MS:$ms,GIT_NO_REPLACE_OBJECTS:"1",GIT_ATTR_SOURCE:$attrs}}')" \
       || terminal env-session-settings "cannot write the review session's --settings JSON"; fi
+  # with a family, the session can read through a connector of the operator's claude.ai account. Under jira the launch check
+  # tells which ones; the Figma one of a github run is not known, so there every connector stays
   if [ -n "$fam" ]; then
-    mcp="$(bash "$TOOLS/plain-review.sh" mcp-settings "$MAIN_ROOT" "$fam" ${ref[@]+"${ref[@]}"})" && sets="$(jq -c --argjson mcp "$mcp" '$mcp * .' <<<"$sets")" \
+    [ "$TRACKER" != jira ] || init="$MCP_ROOT/init.json"
+    mcp="$(bash "$TOOLS/plain-review.sh" mcp-settings "$MAIN_ROOT" "$fam" "${ref[0]:-}" "$init")" && sets="$(jq -c --argjson mcp "$mcp" '$mcp * .' <<<"$sets")" \
       || terminal env-session-settings "cannot add the MCP servers' part to the $1 session's --settings JSON"
-  fi
+  else sets="$(jq -c '.disableClaudeAiConnectors = true' <<<"$sets")" || terminal env-session-settings "cannot turn the account connectors off in the $1 session's --settings JSON"; fi
   if [ "$FOREIGN" -eq 1 ]; then
     rules="$STATE/rules-$1-$3.md"
     bash "$TOOLS/plain-review.sh" rules "$WT" "${ref[0]}" HEAD > "$rules" && theirs="$(bash "$TOOLS/plain-review.sh" base-settings "$MAIN_ROOT" "${ref[0]}")" \

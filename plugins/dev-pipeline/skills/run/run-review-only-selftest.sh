@@ -166,7 +166,7 @@ base_servers_in() { # base_servers_in <file>: 0 when it holds the base's .mcp.js
 from_base() { # from_base [<k>]: 0 when the k-th review session, the first by default, took the base's settings and rules and nothing of the PR
   local a="$FAKE_GH/args-${1:-1}.txt" r; r="$(flag_of "$a" --append-system-prompt-file)"
   [ "$(flag_of "$a" --setting-sources)" = user ] && ! grep -qxF "$d/wt/42" <<<"$(grep -A1 -x -- --add-dir "$a")" \
-    && flag_of "$a" --settings | jq -e '.permissions == {deny:["Bash(base-denied *)"]} and .enabledPlugins == {"base@acme":true} and (has("hooks") | not)
+    && flag_of "$a" --settings | jq -e '.permissions == {deny:["Bash(base-denied *)"]} and .enabledPlugins == {"base@acme":true} and .disableClaudeAiConnectors == true and (has("hooks") | not)
          and (.env | has("BASE_ENV") | not) and .env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD == "0" and (.env.GIT_ATTR_SOURCE | test("^[0-9a-f]{40}$"))' >/dev/null \
     && grep -q BASE-RULE "$r" && ! grep -q THEIR-RULE "$r" \
     && base_servers_in "$FAKE_GH"/servers-42-review-*.1.json \
@@ -185,7 +185,7 @@ for c in author pusher bot unnamed login tag; do
       g commit -qm "chore: a base of their own"; g tag origin/main; g push -q origin HEAD:refs/heads/ann-base refs/tags/origin/main ;;
   esac
   review_only 7; expect approved "(theirs-$c) the review ends with a verdict"
-  [ "$(verdicts)" -eq 1 ] && from_base && ok "(theirs-$c) user settings alone, with the base's permissions, plugins and rules; no hook, and the base's servers in place of the changed .mcp.json" \
+  [ "$(verdicts)" -eq 1 ] && from_base && ok "(theirs-$c) user settings alone, with the base's permissions, plugins and rules; no account connector, no hook, and the base's servers in place of the changed .mcp.json" \
     || bad "(theirs-$c) args: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-1500) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
 done
 git -C "$d/main" rev-parse -q --verify refs/tags/origin/main >/dev/null || [ "$CASE_ON" -eq 0 ] || bad "(theirs-tag) fixture: the tag is not in the main checkout"
@@ -324,7 +324,7 @@ grep -q '/wt/42$' "$d/hooks-ran" && ! grep -q '^GIT_CONFIG_' "$FAKE_GH/env-1.txt
 [ "$(cat "$d/lints")" = disk ] && cmp -s "$FAKE_GH/config-seen-1.json" "$d/main/.claude/second-shift.config.json" && ok "(own) the config is the main checkout's file, its uncommitted edit included" || bad "(own) lints: $(tr '\n' ' ' < "$d/lints")"
 a="$FAKE_GH/args-1.txt"
 [ "$(flag_of "$a" --setting-sources)" = user,project,local ] && grep -q "/wt/42$" <<<"$(grep -A1 -x -- --add-dir "$a")" && ! grep -qx -- '--append-system-prompt-file\|--mcp-config\|--strict-mcp-config' "$a" \
-  && flag_of "$a" --settings | jq -e 'keys == ["env"] and (.env | keys) == ["BASH_DEFAULT_TIMEOUT_MS","BASH_MAX_TIMEOUT_MS","CLAUDE_CODE_DISABLE_BACKGROUND_TASKS","GIT_ATTR_SOURCE","GIT_NO_REPLACE_OBJECTS"]' >/dev/null \
+  && flag_of "$a" --settings | jq -e 'keys == ["disableClaudeAiConnectors","env"] and .disableClaudeAiConnectors == true and (.env | keys) == ["BASH_DEFAULT_TIMEOUT_MS","BASH_MAX_TIMEOUT_MS","CLAUDE_CODE_DISABLE_BACKGROUND_TASKS","GIT_ATTR_SOURCE","GIT_NO_REPLACE_OBJECTS"]' >/dev/null \
   && ok "(own) the last session starts as in a normal run" || bad "(own) args: $(tr '\n' ' ' < "$a" | cut -c1-1500)"
 for s in pass1 plain outsider; do
   a="$FAKE_GH/$s-args-1.txt"; r="$(flag_of "$a" --append-system-prompt-file)"

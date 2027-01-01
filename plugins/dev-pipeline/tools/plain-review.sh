@@ -17,10 +17,12 @@
 #   plain-review.sh mcp-config <checkout> <out-file> [--base <ref>]   the main checkout's own MCP servers as an --mcp-config
 #                       file, mode 0600: the local-scope ones and those of its .mcp.json, without the disabled ones. 1 when
 #                       the file cannot be written
-#   plain-review.sh mcp-settings <checkout> <families> [<base>]   the --settings part of a session that reads through MCP
+#   plain-review.sh mcp-settings <checkout> <families> [<base or ''> [<init event file>]]   the --settings part of a session that reads through MCP
 #                       servers (<families>: a comma list of jira and figma): the wait for the servers, the hook that allows
 #                       the families' reads and, with jira, the main checkout's enabledPlugins and a deny of each server
-#                       that the operator disabled there, whatever its source
+#                       that the operator disabled there, whatever its source, and of each connector of the operator's
+#                       claude.ai account that the init event of an earlier session shows as connected with none of these
+#                       reads. A file that is missing or holds no such event adds no name
 #                       With a base, both read .claude/settings.json and .mcp.json at that commit. The main checkout's
 #                       settings.local.json, and its copy of a file that the base lacks, count only when git does not
 #                       track them there
@@ -47,8 +49,8 @@
 #   plain-review.sh prompt <draft> <ticket-file> <diff-file> <true|false: a ticket is given> [<prompt-file>]
 #   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <rules-file> github    the session's flags, one per line; its
 #                       file tools open only what is in <tree> and <scratch>;
-#   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <rules-file> jira <checkout> <mcp-config-file> <base>
-#                       under jira, with the ticket reads
+#   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <rules-file> jira <checkout> <mcp-config-file> <base> [<init event file>]
+#                       under jira, with the ticket reads; the last file is the one of mcp-settings
 #   plain-review.sh draft <result-json> <out>   the verdict the final message carries, fences and trailing prose dropped; 1 when none
 #   plain-review.sh out-dir <head-sha>   ${TMPDIR:-/tmp}/plain-review-<sha>: the out dir `run` uses with no --out, so a
 #                                        later shell that holds only the head sha finds it again
@@ -209,17 +211,26 @@ mcp_config() {
 
 # Without the wait a session starts before its servers are connected, and a sign-in that works looks missing. Claude Code
 # reads disabledMcpServers from the project's own entry, which a session in a temp tree does not have: the same names go
-# in as deniedMcpServers. A name it would reject there (empty, or with outer whitespace) is dropped
+# in as deniedMcpServers. A name it would reject there (empty, or with outer whitespace) is dropped. The server part of a
+# tool's name holds other characters than the server's name, so the two are compared by their ASCII letters and digits.
+# A connector that is not connected shows no tools, so it can be the needed one and stays
 mcp_settings() {
-  local main; main="$(main_checkout "$1")" || main=""
-  jq -cn --arg f "$2" --arg main "$main" --arg hook "$HERE/lane-permission-hook.sh" \
-    --slurpfile state <(json_object "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json") \
+  local main reads; main="$(main_checkout "$1")" || main=""
+  reads="$(bash "$HERE/lane-permission-hook.sh" --list "$2")" || return 1
+  jq -cn --arg f "$2" --arg main "$main" --arg hook "$HERE/lane-permission-hook.sh" --arg reads "$reads" \
+    --slurpfile state <(json_object "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json") --slurpfile init <(json_object "${4:-}") \
     --slurpfile s1 <(project_settings "$1" "$main" "${3:-}") --slurpfile s2 <(local_settings "$main" "${3:-}") '
+    def plain: gsub("[^A-Za-z0-9]"; "");
+    def unneeded: select(.type == "system" and .subtype == "init")
+      | ([.tools | arrays | .[] | strings | capture("^mcp__(?<server>.*)__(?<tool>.*)$") | select(.tool as $t | $reads | split(" ") | index($t)) | .server | plain]) as $needed
+      | .mcp_servers | arrays | .[] | objects | select(.source == "claudeai" and .status == "connected") | .name | strings
+      | select(plain as $n | $needed | index($n) | not);
     {env: {MCP_CONNECTION_NONBLOCKING: "0", MCP_CONNECT_TIMEOUT_MS: "30000"},
      hooks: {PermissionRequest: [{hooks: [{type: "command", command: "bash \($hook | @sh) --mcp \($f)"}]}]}}
     + if $f | split(",") | index("jira") | not then {} else
         ([$s1[0], $s2[0]] | map(.enabledPlugins | objects) | add // {} | if . == {} then {} else {enabledPlugins: .} end)
-        + ([$state[0].projects | objects | .[$main] | objects | .disabledMcpServers | arrays | .[] | strings | select(test("^\\S(.*\\S)?$"))]
+        + ([$state[0].projects | objects | .[$main] | objects | .disabledMcpServers | arrays | .[]] | . + ([$init[0] | unneeded] - .)
+           | map(strings | select(test("^\\S(.*\\S)?$")))
            | if . == [] then {} else {deniedMcpServers: map({serverName: .})} end)
       end'
 }
@@ -469,7 +480,7 @@ args() {
   local sets jira='{}' mcp=(--strict-mcp-config) rules=() files="Read,Grep,Glob" tools
   tools="$files"
   # without ToolSearch every MCP tool's schema loads at the start
-  [ "$6" = jira ] && { tools="$files,ToolSearch"; mcp=(--mcp-config "$8"); jira="$(mcp_settings "$7" jira "$9")" || return 1; }
+  [ "$6" = jira ] && { tools="$files,ToolSearch"; mcp=(--mcp-config "$8"); jira="$(mcp_settings "$7" jira "$9" "${10:-}")" || return 1; }
   [ ! -s "$5" ] || rules=(--append-system-prompt-file "$5")
   sets="$(jq -cn --arg ms "$4" --arg hook "$HERE/lane-permission-hook.sh" --arg tree "$1" --arg scratch "$2" --argjson jira "$jira" '$jira
     * {env:{CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:"1",CLAUDE_CODE_DISABLE_FILE_MENTIONS:"1",CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD:"0",BASH_DEFAULT_TIMEOUT_MS:$ms,BASH_MAX_TIMEOUT_MS:$ms},
@@ -573,10 +584,10 @@ case "$cmd" in
   prompt) [ $# -ge 4 ] && [ $# -le 5 ] || usage; prompt "$@" ;;
   own-base) [ $# -eq 3 ] || usage; own_base "$@" ;;
   mcp-config) [ $# -ge 2 ] || usage; mcp_config "$@" ;;
-  mcp-settings) [ $# -eq 2 ] || [ $# -eq 3 ] || usage; mcp_settings "$@" ;;
+  mcp-settings) [ $# -ge 2 ] && [ $# -le 4 ] || usage; mcp_settings "$@" ;;
   base-settings) [ $# -eq 2 ] || usage; base_settings "$@" ;;
   rules) [ $# -eq 3 ] || usage; rules "$@" ;;
-  args) [ $# -eq 9 ] || { [ $# -eq 6 ] && [ "$6" != jira ]; } || usage; args "$@" ;;
+  args) [ $# -eq 9 ] || [ $# -eq 10 ] || { [ $# -eq 6 ] && [ "$6" != jira ]; } || usage; args "$@" ;;
   draft) [ $# -eq 2 ] || usage; draft "$@" ;;
   out-dir) [ $# -eq 1 ] || usage; out_dir "$1" || usage ;;
   run) run "$@" ;;

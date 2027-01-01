@@ -53,6 +53,12 @@ Before the claim it starts one short session in the main checkout to see whether
 sign-in or failed. Sign in with `/mcp` in an interactive session, then launch the run again. A server
 that is still connecting does not stop the run.
 
+The sessions of the run then start without each connector of your claude.ai account that this session
+shows as connected and that offers none of their reads: those of the table, `discover`, and for the
+build and the review of a ticket with Figma frames the Figma reads. A connector that is not connected
+stays, and so does every other MCP server. No setting brings such a connector back. When a run needs
+its service, add the service as an MCP server of your own.
+
 ## Operations (all read-only on the tracker)
 
 | Operation | jira implementation |
