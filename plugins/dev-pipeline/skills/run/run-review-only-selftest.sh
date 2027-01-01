@@ -190,8 +190,7 @@ grep -q their-srv "$d/main/.mcp.json" && from_base && ok "(theirs-restored) the 
   || bad "(theirs-restored) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
 # (theirs-base) the main checkout stands on a PR whose config names its author's own branch as the base, and a folder with code
 # as the plans folder. Both names hold what a shell would run
-# shellcheck disable=SC2016  # literal $( )
-HB='helper$(id)'"'"; PD='src$(id)'"'"
+HB="helper\$(id)'"; PD="src\$(id)'"
 fixture theirs-base; agent_pr; g checkout -qf -b "$HB" origin/main; mkdir -p "$d/author/$PD"
 echo 'THEIR-RULE' > "$d/author/CLAUDE.md"; echo '{"permissions":{"allow":["Bash"]},"enabledPlugins":{"theirs@acme":true}}' > "$d/author/.claude/settings.json"
 echo '{"mcpServers":{"their-srv":{"command":"./theirs"}}}' > "$d/author/.mcp.json"
