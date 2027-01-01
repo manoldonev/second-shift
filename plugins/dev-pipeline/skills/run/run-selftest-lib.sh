@@ -332,7 +332,7 @@ case "$plan" in
     git replace "$first" "$(git commit-tree "$tree" -m forged)" ;;
   review-crash)    printf '{"subtype":"error_during_execution","total_cost_usd":0}\n'; exit 1 ;;
   review-approve-read-first) # runs the read of the record at its first commit that the prompt names, as a review does
-    $(sed -n 's/.*First read it as it stood at commit [0-9a-f]* (\(git show [^)]*\)).*/\1/p' "$S/prompt-$n.txt" | head -n 1) > "$S/review-read-first-$n.txt" 2>&1
+    $(sed -n 's/.*First read it as it stood at commit [0-9a-f]* (\(git -C [^)]* show [^)]*\)).*/\1/p' "$S/prompt-$n.txt" | head -n 1) > "$S/review-read-first-$n.txt" 2>&1
     post "$(vbody approve "$(git rev-parse "origin/$branch")")" ;;
   review-approve|review-needs-work|review-wrong-sha|review-approve-dirty|review-approve-runtime|review-approve-and-push|review-needs-work-drop-base|review-needs-work-diverge|review-needs-work-notes-reason|review-needs-work-move-base|review-approve-fetched|review-push-approve-new)
     case "$plan" in   # a real review reads the PR's head as it is now, not the worktree's last fetch

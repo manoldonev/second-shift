@@ -44,7 +44,7 @@
 #   plain-review.sh run --worktree <dir> --base <ref> --head <sha> [--out <dir>] [--plans-dir <dir>]
 #                       [--ticket <file> | --jira-key <KEY>] [--record <name>] [--model <m>] [--timeout <s>]
 #                       [--prompt <file>] [--own-pr <yes|no>] [--deny-read <path>]...
-#     --base is the base of the diff. The session's servers, plugins and rules, and the plans dir when no --plans-dir names
+#     --base is the base of the diff; origin/<branch> is that branch of origin, never a tag. The session's servers, plugins and rules, and the plans dir when no --plans-dir names
 #     it, come from the own-base branch. --own-pr (default no) says that the operator wrote the PR.
 #     --prompt is the session's prompt file (default skills/run/plain-review.md); one that cannot be read is exit 2.
 #     An <out> inside the worktree or a --deny-read path is exit 2: the session could not read its own tree there.
@@ -122,28 +122,34 @@ plans_dir() { local p; p="$(own_config "$1" "$2" | jq -r '.paths | objects | .pl
 # that names no default branch is no code host, so the given base counts there too. A default branch with no config names
 # nothing: the given base counts for the operator's own PR, and for any other PR the default branch itself
 own_base() {
-  local head b out cfg
-  git -C "$1" config --get remote.origin.url >/dev/null || { printf '%s\n' "$2"; return; }
-  if ! head="$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD)" || ! git -C "$1" rev-parse -q --verify "$head^{commit}" >/dev/null; then
+  local head b out cfg given; given="$(given_base "$1" "$2")" || return 1
+  git -C "$1" config --get remote.origin.url >/dev/null || { printf '%s\n' "$given"; return; }
+  if ! head="$(git -C "$1" symbolic-ref -q refs/remotes/origin/HEAD)" || ! git -C "$1" show-ref --verify --quiet "$head"; then
     out="$(GIT_TERMINAL_PROMPT=0 git -C "$1" ls-remote --symref origin HEAD 2>/dev/null)" || return 1
     b="$(sed -n 's#^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$#\1#p' <<<"$out" | head -n 1)"
-    [ -n "$b" ] || { printf '%s\n' "$2"; return; }
+    [ -n "$b" ] || { printf '%s\n' "$given"; return; }
     head="$(origin_branch "$1" "$b")" || return 1
   fi
   cfg="$(own_config "$1" "$head")"
   if [ "$cfg" = '{}' ]; then
-    [ "$3" != yes ] || { printf '%s\n' "$2"; return; }
-    [ "$(own_config "$1" "$2")" = '{}' ] || echo "plain-review: the default branch of origin has no second-shift config, and $2 has one that the author of the PR can have written. So the servers, plugins, rules and plans folder of this review come from the default branch. When $2 is the base branch of this repo, run git -C $(printf '%q' "$1") remote set-head origin $(printf '%q' "${2#origin/}"), then start the review again" >&2
+    [ "$3" != yes ] || { printf '%s\n' "$given"; return; }
+    [ "$(own_config "$1" "$given")" = '{}' ] || echo "plain-review: the default branch of origin has no second-shift config, and $2 has one that the author of the PR can have written. So the servers, plugins, rules and plans folder of this review come from the default branch. When $2 is the base branch of this repo, run git -C $(printf '%q' "$1") remote set-head origin $(printf '%q' "${2#origin/}"), then start the review again" >&2
   fi
   b="$(jq -r '.baseBranch | strings' <<<"$cfg")"; [ -z "$b" ] || head="$(origin_branch "$1" "$b")" || return 1
   printf '%s\n' "$head"
 }
 origin_branch() { # origin_branch <worktree> <branch>: its tracking ref, or its commit, fetched under no ref, in a clone that does not track it
   local ref="refs/remotes/origin/$2" sha
-  ! git -C "$1" rev-parse -q --verify "$ref^{commit}" >/dev/null || { printf '%s\n' "$ref"; return; }
+  ! git -C "$1" show-ref --verify --quiet "$ref" || { printf '%s\n' "$ref"; return; }
   sha="$(GIT_TERMINAL_PROMPT=0 git -C "$1" ls-remote origin "refs/heads/$2" 2>/dev/null | awk -v r="refs/heads/$2" '$2 == r { print $1; exit }')"
   [ -n "$sha" ] && GIT_TERMINAL_PROMPT=0 git -C "$1" fetch -q --no-tags --no-write-fetch-head origin "refs/heads/$2" 2>/dev/null \
     && git -C "$1" rev-parse -q --verify "$sha^{commit}"
+}
+# Git reads origin/<branch> as a tag or a local branch of that name first, and the author of a PR can push such a tag
+given_base() { # given_base <worktree> <base>: the given base. For origin/<branch>, as origin_branch gives it
+  local b="${2#refs/remotes/}"
+  case "$b" in origin/*) ! git -C "$1" config --get remote.origin.url >/dev/null || { origin_branch "$1" "${b#origin/}"; return; } ;; esac
+  printf '%s\n' "$2"
 }
 
 # A server's definition can hold a token, so it goes from file to file and never through an argument. The session runs in
@@ -454,7 +460,7 @@ run() {
   elif [ -n "$jira" ]; then tracker=jira; ticket_text jira "$jira" > "$out/ticket.md"
   else has=false; ticket_text none > "$out/ticket.md"; fi
   echo "$has" > "$out/ticket"
-  blind_diff "$wt" "$base" "$head" "$plans" "$pf" > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
+  base="$(given_base "$wt" "$base")" && blind_diff "$wt" "$base" "$head" "$plans" "$pf" > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
   prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why prompt "the blind review's prompt could not be written"; return; }
   dis="$(deny "AskUserQuestion,EnterWorktree,ExitWorktree" "${reads[@]}")"
   ms=$((secs - 300)); [ "$ms" -ge 120 ] || ms=120; ms=$((ms * 1000)); [ "$ms" -le 2147483647 ] || ms=2147483647

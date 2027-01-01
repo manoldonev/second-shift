@@ -163,20 +163,24 @@ from_base() { # from_base: 0 when the last session took the base's settings and 
          and (.env | has("BASE_ENV") | not) and .env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD == "0" and (.env.GIT_ATTR_SOURCE | test("^[0-9a-f]{40}$"))' >/dev/null \
     && grep -q BASE-RULE "$r" && ! grep -q THEIR-RULE "$r" \
     && base_servers_in "$FAKE_GH"/servers-42-review-*.1.json \
-    && grep -qF "show 'origin/main:.claude/second-shift/review-context.md'" "$FAKE_GH/prompt-1.txt"
+    && grep -qF "show '$(git -C "$d/main" rev-parse refs/remotes/origin/main):.claude/second-shift/review-context.md'" "$FAKE_GH/prompt-1.txt"
 }
-for c in author bot unnamed login; do
+for c in author bot unnamed login tag; do
   fixture "theirs-$c"; agent_pr
   case "$c" in
     author) pr_fields '{"author":{"id":"U_2","is_bot":false,"login":"ann","name":"Ann"}}' ;;
     bot) pr_fields '{"author":{"is_bot":true,"login":"app/acme"}}' ;;
     unnamed) pr_fields '{"author":null}' ;;
     login) touch "$FAKE_GH/no-user-first" ;;
+    tag) # the run's own fetch brings a tag that git reads before the branch of the same short name
+      pr_fields '{"author":{"login":"ann"}}'; g checkout -q --detach origin/main; g checkout -q second-shift/42 -- CLAUDE.md .mcp.json .claude/settings.json
+      g commit -qm "chore: a base of their own"; g tag origin/main; g push -q origin HEAD:refs/heads/ann-base refs/tags/origin/main ;;
   esac
   review_only 7; expect approved "(theirs-$c) the review ends with a verdict"
   [ "$(verdicts)" -eq 1 ] && from_base && ok "(theirs-$c) user settings alone, with the base's permissions, plugins and rules; no hook, and the base's servers in place of the changed .mcp.json" \
     || bad "(theirs-$c) args: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-1500) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
 done
+git -C "$d/main" rev-parse -q --verify refs/tags/origin/main >/dev/null || [ "$CASE_ON" -eq 0 ] || bad "(theirs-tag) fixture: the tag is not in the main checkout"
 # (theirs-restored) the head has the base's .mcp.json again, and the main checkout stands on the commit that changed it
 fixture theirs-restored; agent_pr; pr_fields '{"author":{"login":"ann"}}'; A="$(g rev-parse HEAD)"
 g checkout -q origin/main -- .mcp.json; g commit -qm "chore: restore the servers"; g push -q origin second-shift/42
@@ -184,20 +188,30 @@ git -C "$d/main" fetch -q origin; git -C "$d/main" checkout -qf --detach "$A"
 review_only 7; expect approved "(theirs-restored) the review ends with a verdict"
 grep -q their-srv "$d/main/.mcp.json" && from_base && ok "(theirs-restored) the last session gets the base's servers and none of the main checkout's file" \
   || bad "(theirs-restored) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
-# (theirs-base) the main checkout stands on a PR whose config names its author's own branch as the base, and src/ as the plans folder
-fixture theirs-base; agent_pr; g checkout -qf -b helper origin/main
+# (theirs-base) the main checkout stands on a PR whose config names its author's own branch as the base, and a folder with code
+# as the plans folder. Both names hold what a shell would run
+# shellcheck disable=SC2016  # literal $( )
+HB='helper$(id)'"'"; PD='src$(id)'"'"
+fixture theirs-base; agent_pr; g checkout -qf -b "$HB" origin/main; mkdir -p "$d/author/$PD"
 echo 'THEIR-RULE' > "$d/author/CLAUDE.md"; echo '{"permissions":{"allow":["Bash"]},"enabledPlugins":{"theirs@acme":true}}' > "$d/author/.claude/settings.json"
 echo '{"mcpServers":{"their-srv":{"command":"./theirs"}}}' > "$d/author/.mcp.json"
-echo '{"baseBranch":"helper","tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"src"}}' > "$d/author/.claude/second-shift.config.json"
-g add -f CLAUDE.md .mcp.json .claude/settings.json .claude/second-shift.config.json; g commit -qm "chore: a helper branch"; g push -q origin helper
-g checkout -q -B second-shift/42; cp "$d/main/.claude/pipeline-state/42-ledger.md" "$d/author/src/main-42-decisions.md"
+jq -n --arg b "$HB" --arg p "$PD" '{baseBranch:$b,tracker:{type:"github",branchPrefix:"second-shift/"},paths:{plansDir:$p}}' > "$d/author/.claude/second-shift.config.json"
+g add -f CLAUDE.md .mcp.json .claude/settings.json .claude/second-shift.config.json; g commit -qm "chore: a helper branch"; g push -q origin "$HB"
+g checkout -q -B second-shift/42; cp "$d/main/.claude/pipeline-state/42-ledger.md" "$d/author/$PD/main-42-decisions.md"
 g add -A; g commit -qm "docs: add the decision record"; pr_body "$(g rev-parse HEAD)"
-echo 'changed-in-src' > "$d/author/src/a.ts"; echo 'changed-guide' > "$d/author/src/guide.md"; g add -A; g commit -qm "feat: the work"; g push -qf origin second-shift/42
-pr_fields '{"baseRefName":"helper","author":{"login":"ann"}}'
+echo 'changed-in-src' > "$d/author/$PD/a.ts"; echo 'changed-guide' > "$d/author/$PD/guide.md"; g add -A; g commit -qm "feat: the work"; g push -qf origin second-shift/42
+pr_fields "$(jq -n --arg b "$HB" '{baseRefName:$b,author:{login:"ann"}}')"
 git -C "$d/main" fetch -q origin; git -C "$d/main" checkout -qf --detach origin/second-shift/42
 review_only 7; expect approved "(theirs-base) the review ends with a verdict"
 from_base && ok "(theirs-base) the last session's settings, servers and rules are those of the repo's own base branch" \
   || bad "(theirs-base) args: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-1500) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
+if [ "$CASE_ON" -eq 1 ]; then
+  cmds="$(grep -oE "git (-C [^ ]+ )?(diff|show|ls-tree) [^,)]*" "$FAKE_GH/prompt-1.txt")"
+  rec="$(sed -nE 's/^git .*show ([0-9a-f]{40})$/\1/p' <<<"$cmds")"
+  ! grep -qF 'id' <<<"$cmds" && grep -q " diff $(git -C "$d/main" rev-parse "refs/remotes/origin/$HB")\.\.\.HEAD" <<<"$cmds" \
+    && [ "$(git -C "$d/main" cat-file blob "$rec")" = "$(cat "$d/main/$PD/main-42-decisions.md")" ] \
+    && ok "(theirs-base) the prompt's commands read the diff and the record, and hold no name that the PR picked" || bad "(theirs-base) commands: $cmds"
+fi
 for s in pass1 plain; do
   r="$(flag_of "$FAKE_GH/$s-args-1.txt" --append-system-prompt-file)"
   grep -q BASE-RULE "$r" && ! grep -q THEIR-RULE "$r" && grep -qx '+changed-in-src' "$FAKE_GH/$s-prompt-1.txt" && grep -qx '+changed-guide' "$FAKE_GH/$s-prompt-1.txt" \
@@ -209,7 +223,7 @@ for c in theirs own; do
     fixture "frames-$c" "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
   lane_pr; echo review-approve > "$FAKE_CLAUDE_PLAN"; [ "$c" = own ] || pr_fields '{"author":{"login":"ann"}}'
   review_only 7; expect approved "(frames-$c) a PR with design frames"
-  n="$(grep -A1 'dispatch one design-fidelity reviewer' "$FAKE_GH/prompt-1.txt" | grep -c "in its prompt, as written: .*$d/wt/42 show origin/main:<path>")"
+  n="$(grep -A1 'dispatch one design-fidelity reviewer' "$FAKE_GH/prompt-1.txt" | grep -c "in its prompt, as written: .*$d/wt/42 show '$(git -C "$d/main" rev-parse origin/main):<path>'")"
   [ "$n" -eq "$([ "$c" = theirs ] && echo 1 || echo 0)" ] \
     && ok "(frames-$c) the dispatched reviewer is sent to the base's files only for another person's PR" || bad "(frames-$c) $n such lines"
 done

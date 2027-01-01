@@ -44,7 +44,7 @@ rp="$FAKE_GH/prompt-2.txt"
 [ "$(cat "$FAKE_GH/pass1-seen-2.txt" 2>/dev/null)" = 1 ] && grep -qx '<pass-1>' "$rp" && grep -qF -- '- [blocker] B1 src/a.ts:2 — the pass-1 defect' "$rp" \
   && ! grep -q '^## Pass 1: the ticket and the code\|^Review the diff for completeness\.\|^Review the diff for correctness\.' "$rp" \
   && first="$(git -C "$d/origin.git" log --format=%H --diff-filter=A second-shift/42 -- docs/plans/main-42-decisions.md | tail -n 1)" \
-  && grep -qF "First read it as it stood at commit $first (git show $first:docs/plans/main-42-decisions.md)" "$rp" && grep -qF 'Then read it as it stands at the head.' "$rp" \
+  && grep -qF "First read it as it stood at commit $first (git -C $d/wt/42 show $(git -C "$d/origin.git" rev-parse "$first:docs/plans/main-42-decisions.md"))" "$rp" && grep -qF 'Then read it as it stands at the head.' "$rp" \
   && ok "(p1) the review session starts after pass 1 returned; its prompt carries the pass-1 findings, no pass-1 review section, and the record at its first commit and at the head" \
   || bad "(p1) pass-1 seen=$(cat "$FAKE_GH/pass1-seen-2.txt" 2>/dev/null) review prompt: $(sed -n '/Pass 1/,/Pass 2/p' "$rp" | head -n 12 | tr '\n' '|')"
 grep -q '^cost_usd: 2.88$' "$FAKE_GH/issue-comments" \

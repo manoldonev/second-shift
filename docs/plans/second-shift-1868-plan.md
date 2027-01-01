@@ -63,3 +63,9 @@
 
 - [x] 11.1 Tests: a config that only the configured base has, and a clone that does not track the default branch (`plain-review-selftest.sh`, `run-verdict-selftest.sh`)
 - [x] 11.2 The operator's own PR takes the base of the run, and any other PR says which branch counts (`plain-review.sh`, `run.sh`, `review/SKILL.md`, `review-lead/SKILL.md`)
+
+## 12. After the sixth review
+
+- [x] 12.1 Tests: a tag with the name of the base branch, and a base branch and a plans folder whose names hold shell code (`plain-review-selftest.sh`, `run-review-only-selftest.sh`, `run-pass1-selftest.sh`)
+- [x] 12.2 A base on origin is read by its full ref, whatever tags the clone holds (`plain-review.sh`, `run.sh`, `lane-review.sh`, `review/SKILL.md`, `review-lead/SKILL.md`, the lead-pass checklist)
+- [x] 12.3 The commands of the last review's prompt name commits and objects, and no branch or folder (`run.sh`)

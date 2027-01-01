@@ -142,7 +142,8 @@ review.
 2. Check out the PR head, once step 1's question is settled. Confirm that `git rev-parse HEAD` equals `headRefOid`. You review that
    sha, and you name it.
    Then run `git fetch origin '<base>'`, where `<base>` is the PR's base branch. The two reviews below
-   and step 4 read `origin/<base>`. With an old one, step 4 can take the merge of an earlier run's
+   and step 4 read that branch of origin. Name it `refs/remotes/origin/<base>` in your own git commands: git reads
+   the short `origin/<base>` as a tag of that name first, and the author of a PR can push one. With an old one, step 4 can take the merge of an earlier run's
    record for this branch's own commit. When the fetch fails, `## Notes` says so and why.
 
    **Find the last reviewed head.**
@@ -205,7 +206,7 @@ review.
    what an outsider can do, or what runs on a developer's machine or in CI:
 
    ```bash
-   bash <this skill's base directory>/../../tools/outsider-signals.sh "$(git rev-parse --show-toplevel)" 'origin/<base>' <headRefOid>
+   bash <this skill's base directory>/../../tools/outsider-signals.sh "$(git rev-parse --show-toplevel)" 'refs/remotes/origin/<base>' <headRefOid>
    ```
 
    ([the script](../../tools/outsider-signals.sh)). Exit 1 is a PR that is not flagged: start no such
@@ -242,7 +243,7 @@ review.
    A claim in a fenced `second-shift-claims` block of `review-context.md` counts only while it is in date. When today is past its `reverify-by` date, or it has no date in the form YYYY-MM-DD, treat the claim as absent: do not lower or drop a finding because of it.
    <!-- SHARED-END review-claim-expiry -->
 4. **Pass 2: judge the findings, then read the record at its first commit and at the head.**
-   Start it only on the pass-1 and plain findings of step 3. The diff is `origin/<base>...HEAD`, where `<base>` is the PR's base branch.
+   Start it only on the pass-1 and plain findings of step 3. The diff is `refs/remotes/origin/<base>...HEAD`, where `<base>` is the PR's base branch.
 
    <!-- LOCKSTEP-BEGIN hidden-text -->
    A line `Binary files … differ` for a text file means that an attribute hides its text. Read that file with `git diff --text <the same range> -- '<path>'`. An image, or another file that holds no text, needs no such read.
@@ -274,7 +275,7 @@ review.
    <!-- LOCKSTEP-END review-dependency-read -->
 
    The first commit is the oldest commit of the branch that adds or edits the record and that the
-   base does not have: `FIRST=$(git --no-replace-objects log --format=%H --diff-filter=AM 'origin/<base>..HEAD' -- '<record>' | tail -n 1)`.
+   base does not have: `FIRST=$(git --no-replace-objects log --format=%H --diff-filter=AM 'refs/remotes/origin/<base>..HEAD' -- '<record>' | tail -n 1)`.
    An earlier run of the ticket can have merged a record at the same path, and that one is not this PR's. Read
    `git --no-replace-objects show "$FIRST":'<record>'`. It shows what was decided before the build started. Then read the
    file at the head. Write `git --no-replace-objects` in every command that reads `FIRST`, as
@@ -293,7 +294,7 @@ review.
    The record's test intent can exempt an acceptance criterion from a test. Then the finding that
    the criterion has no test leaves `## Findings`, and `## Notes` gets one decided line that
    quotes the exemption.
-5. **Look at what the scheduler would have given you.** Read `git --no-replace-objects diff 'origin/<base>...HEAD'` and check
+5. **Look at what the scheduler would have given you.** Read `git --no-replace-objects diff 'refs/remotes/origin/<base>...HEAD'` and check
    each item below. Do not use `$FIRST..HEAD` here: when the base was merged into the branch, it also holds what
    other PRs changed on the base. Each item is a question that the diff must answer, whatever the stack.
    - Deleted or renamed test files. A top-level `tests/`, `__tests__/`, `test_*.py`,
@@ -312,7 +313,7 @@ review.
    - Every `when`-scoped `extraLanes` entry that no changed file matched. That is a configured
      lane that did not run on this diff.
    - Every added, edited, deleted or renamed review-policy file. List them with
-     `git --no-replace-objects diff --name-status 'origin/<base>...HEAD'`, and check both sides of a rename. The review-policy
+     `git --no-replace-objects diff --name-status 'refs/remotes/origin/<base>...HEAD'`, and check both sides of a rename. The review-policy
      files are `.claude/second-shift.config.json`, anything under `.claude/second-shift/`, and
      what your own session loads from the working tree: `.claude/settings.json`,
      `.claude/settings.local.json`, `.mcp.json`, a `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md` in any
@@ -568,7 +569,7 @@ review.
    ```bash
    O="$(bash <this skill's base directory>/../../tools/plain-review.sh out-dir <headRefOid>)" || exit 1
    P=""; [ -s "$O/verdict.md" ] && P="$O/verdict.md"
-   jq -n --arg head <headRefOid> --arg base "$(git rev-parse 'origin/<base>')" --arg wt "$(git rev-parse --show-toplevel)" \
+   jq -n --arg head <headRefOid> --arg base "$(git rev-parse 'refs/remotes/origin/<base>')" --arg wt "$(git rev-parse --show-toplevel)" \
      --arg t0 "$(cat <your scratch dir>/t0 2>/dev/null)" --arg model "<model>" --arg ts <tracker> --arg be "$O/result.json" \
      --arg bs "$(cat "$O/status" 2>/dev/null)" --arg p1 <this skill's base directory>/SKILL.md --arg p2 <this skill's base directory>/../run/plain-review.md \
      --arg p3 <this skill's base directory>/../run/pass-1-review.md \

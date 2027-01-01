@@ -520,6 +520,11 @@ dev_run() { # dev_run <worktree> [<flag>...]: what the session got, as the rule 
 }
 dev_run "$W" --own-pr yes
 [ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && [ ! -s "$T/o21.err" ] && ok "(p49) an own PR: the base that it names gives the rules and the plans folder" || bad "(p49) own: rc=$RC got=$GOT $(cat "$T/o21.err")"
+# a tag with the short name of the base comes before the branch in git, and a PR's author can push one
+git -C "$W" checkout -q --detach; echo tag-rule > "$W/CLAUDE.md"; git -C "$W" commit -qam tagged; git -C "$W" tag origin/develop; git -C "$W" checkout -q work
+dev_run "$W" --own-pr yes
+[ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && grep -qx '+work' "$T/prompt" && ok "(p49) a tag named origin/develop gives no rules and hides no change" || bad "(p49) tag: rc=$RC got=$GOT $(grep '^+++' "$T/prompt")"
+git -C "$W" tag -d origin/develop >/dev/null
 dev_run "$W"
 [ "$RC" -eq 0 ] && [ "${GOT%% *}" = main-rule ] && grep -qF "git -C $W remote set-head origin develop" "$T/o21.err" && ok "(p49) any other PR: the default branch gives the rules, and a line says so" || bad "(p49) other: rc=$RC got=$GOT $(cat "$T/o21.err")"
 bash -c "$(sed -n 's/.*run \(git -C .*\), then start.*/\1/p' "$T/o21.err")"; dev_run "$W"
@@ -530,6 +535,10 @@ git -C "$T/dev1" remote set-head origin -d 2>/dev/null; git -C "$T/dev1" remote 
 dev_run "$T/dev1" --own-pr yes; [ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && ok "(p49) a clone without the default branch: an own PR" || bad "(p49) clone, own: rc=$RC got=$GOT $(cat "$T/o21/why" 2>/dev/null)"
 dev_run "$T/dev1"; [ "$RC" -eq 0 ] && [ "${GOT%% *}" = main-rule ] && ! git -C "$T/dev1" rev-parse -q --verify origin/main >/dev/null \
   && ok "(p49) a clone without the default branch: any other PR gets that branch's rules, and the clone gets no new ref" || bad "(p49) clone, other: rc=$RC got=$GOT $(cat "$T/o21/why" 2>/dev/null)"
+git -C "$T/dev1" tag refs/remotes/origin/main "$H12"
+dev_run "$T/dev1"; [ "$RC" -eq 0 ] && [ "${GOT%% *}" = main-rule ] \
+  && ok "(p49) a clone without the default branch: a tag with the full name of that branch's ref does not count" || bad "(p49) clone, tag: rc=$RC got=$GOT $(cat "$T/o21/why" 2>/dev/null)"
+git -C "$T/dev1" tag -d refs/remotes/origin/main >/dev/null
 git -C "$W" checkout -q main; mkdir -p "$W/.claude"; echo '{"baseBranch":"develop"}' > "$W/.claude/second-shift.config.json"; git -C "$W" add -Af && git -C "$W" commit -qm released && git -C "$W" push -q origin main
 dev_run "$T/dev1"; [ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && [ ! -s "$T/o21.err" ] && ok "(p49) a clone without the default branch: the config there names develop" || bad "(p49) clone, released: rc=$RC got=$GOT $(cat "$T/o21/why" "$T/o21.err" 2>/dev/null)"
 
