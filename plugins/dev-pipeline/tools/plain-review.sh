@@ -38,6 +38,9 @@
 #                       leaves out. When the header of the prompt file has the line `agent-files: in the diff`, the agent
 #                       files among these paths come last, without the plans and the loose documents. A last line names
 #                       each changed file that is left out, but no document of a plans folder, the record among them
+#   plain-review.sh loaded <worktree> <commit> < <NUL-ended paths>   one line for each path, in order: `claude` or `plugin` when its
+#                       folder in a .claude/ folder or in a plugin makes it a file that sessions load, else `no`. 1 when the commit
+#                       cannot be read
 #   plain-review.sh strip <plans-dir> <record-name> [<name>...] < <ticket>   drops every line naming the plans dir, the record or a name
 #   plain-review.sh ticket-text github < <issue-json> | jira <KEY> | none   the ticket block: from `gh issue view --json
 #                       title,body,comments`, the fetch instruction under jira, or none
@@ -66,7 +69,7 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,62p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,65p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
@@ -310,15 +313,22 @@ deny() {
 # when the plans dir resolves elsewhere. Without letter case, because a disk can ignore it
 blind_paths() { printf '%s\n' . ":(exclude,icase)$1" ":(exclude,icase).claude" ":(exclude,icase).mcp.json" ":(exclude,icase)CLAUDE.local.md"; } # blind_paths <plans-dir>
 lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
+in_claude() { case "/$(lower "$1")" in */.claude/skills/*|*/.claude/agents/*|*/.claude/commands/*|*/.claude/rules/*|*/.claude/output-styles/*|*/.claude/hooks/*|*/.claude/second-shift/*) return 0 ;; esac; return 1; }
 loaded() { # loaded <worktree> <commit> <path>: 0 when its folder makes it a file that sessions load: one of a .claude/ folder, or of a plugin
   local d="$3" in=""
-  case "/$(lower "$3")" in */.claude/skills/*|*/.claude/agents/*|*/.claude/commands/*|*/.claude/rules/*|*/.claude/output-styles/*|*/.claude/hooks/*|*/.claude/second-shift/*) return 0 ;; esac
+  ! in_claude "$3" || return 0
   while [ -n "$d" ]; do
     case "$d" in */*) d="${d%/*}" ;; *) d="" ;; esac
     [ -z "$in" ] || ! git -C "$1" cat-file -e "$2:${d:+$d/}.claude-plugin" 2>/dev/null || return 0
     case "$(lower "${d##*/}")" in skills|agents|commands|output-styles|hooks) in=1 ;; esac
   done
   return 1
+}
+loaded_from() {
+  local f; git -C "$1" rev-parse -q --verify "$2^{commit}" >/dev/null 2>&1 || return 1
+  while IFS= read -r -d '' f; do
+    if in_claude "$f"; then echo claude; elif loaded "$1" "$2" "$f"; then echo plugin; else echo no; fi
+  done
 }
 # The author of a PR picks the names of its files, so a name hides no file that sessions load
 record_files() { # record_files <worktree> <commit> [<name>...]: NUL-ended, each path there with such a name, in any letter case, that sessions do not load
@@ -553,6 +563,7 @@ case "$cmd" in
   deny) [ $# -ge 1 ] || usage; deny "$@" ;;
   tree) [ $# -ge 4 ] || usage; tree "$@" ;;
   diff) [ $# -ge 4 ] || usage; blind_diff "$@" ;;
+  loaded) [ $# -eq 2 ] || usage; loaded_from "$@" ;;
   strip) [ $# -ge 2 ] || usage; strip "$@" ;;
   left-out) [ $# -eq 3 ] || usage; left_out "$@" ;;
   config) [ $# -eq 2 ] || usage; config "$@" ;;
