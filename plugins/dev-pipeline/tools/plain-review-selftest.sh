@@ -162,6 +162,20 @@ jq -e '.enabledPlugins == {"tracker@acme":true,"other@acme":false} and .env.MCP_
 # the entry shape and the names it takes (a connector's display name, no empty or padded string): code.claude.com/docs/en/managed-mcp
 jq -e '.deniedMcpServers == (["local-off","toggled-off","both-off","user-srv","plugin:tracker:jira","claude.ai Atlassian Rovo"] | map({serverName: .}))' <<<"$SETS" >/dev/null \
   && ok "(p33) a user-scope server, a plugin's server and a connector that the operator disabled are denied by name in the session's settings" || bad "(p33) denied servers: $(jq -c '.deniedMcpServers' <<<"$SETS")"
+# the launch check's init event. Claude Code 2.1.358 marks an account connector with the source claudeai
+jq -n '{type:"system",subtype:"init",
+  mcp_servers:([["claude.ai Acme Tracker","connected"],["claude.ai Mail (my team)","connected"],["claude.ai Design","connected"],["claude.ai Café","connected"],["claude.ai Waits","needs-auth"],["toggled-off","connected"],[" padded","connected"]] | map({name:.[0],status:.[1],source:"claudeai"})
+    + [{name:"own-srv",status:"connected",source:"user"},{name:"claude.ai Old",status:"connected"}]),
+  tools:["Read","mcp__claude_ai_Acme_Tracker__getJiraIssue","mcp__claude_ai_Mail__my_team___send","mcp__claude_ai_Design__get_design_context","mcp__claude_ai_Caf___getConfluencePage","mcp__own-srv__run"]}' > "$T/init.json"
+off() { CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" mcp-settings "$MW" "$@" | jq -c '[.deniedMcpServers[]?.serverName]'; }
+MINE='"local-off","toggled-off","both-off","user-srv","plugin:tracker:jira","claude.ai Atlassian Rovo"'
+[ "$(off jira "" "$T/init.json")" = "[$MINE,\"claude.ai Mail (my team)\",\"claude.ai Design\"]" ] && [ "$(off jira,figma "" "$T/init.json")" = "[$MINE,\"claude.ai Mail (my team)\"]" ] \
+  && ok "(p33) with an init event, each connected connector with no listed read of the families is denied too, and no other server" || bad "(p33) jira $(off jira "" "$T/init.json") both $(off jira,figma "" "$T/init.json")"
+ARGS_OFF="$(CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" args "$T/m1/tree" "$T/m1/scratch" X 1000 "$T/none" jira "$MW" "$T/x.json" main "$T/init.json" | awk 'p { print; exit } $0 == "--settings" { p = 1 }' | jq -c '[.deniedMcpServers[].serverName]')"
+[ "$ARGS_OFF" = "$(off jira "" "$T/init.json")" ] && ok "(p33) the jira form of args takes the same file" || bad "(p33) args: $ARGS_OFF"
+jq -c '.subtype = "status"' "$T/init.json" > "$T/other.json"; echo '{not json' > "$T/broken.json"
+wrong=""; for f in "$T/no-such-init.json" "$T/other.json" "$T/broken.json" ""; do [ "$(off jira "" "$f")" = "[$MINE]" ] || wrong="$wrong '$f'"; done
+[ -z "$wrong" ] && ok "(p33) a file that is missing or is no init event adds no name" || bad "(p33) names added for:$wrong"
 
 # (p34) a PR that changes .mcp.json: the session keeps the base's servers and gets none of the PR, also with the main checkout on the PR
 echo '{"mcpServers":{"evil":{"command":"./evil.sh"},"file-srv":{"command":"./evil.sh"}}}' > "$T/mcp-wt/.mcp.json"

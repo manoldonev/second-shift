@@ -12,6 +12,8 @@
 #   Glob. It blocks the call (exit 2, the reason on stderr) unless its path, and the folder that a Glob pattern starts in, resolve into
 #   one of the folders, links included. Else it says nothing, and the session's allowlist and deny rules decide.
 #
+#   lane-permission-hook.sh --list <families>   prints the bare names of the families' listed reads on one line, and reads no stdin
+#
 # --mcp allows a tool on a named family's list whatever its server is called: the hook sees only the tool's name.
 # Atlassian's executeRead runs any read by its name, so it is allowed only when that name is on the jira list. The review and the record-blind sessions pass no worktree, so nothing below applies to them.
 #
@@ -109,18 +111,25 @@ reads() { # reads <dir>...: exit 2 blocks the call, so whatever goes wrong here 
 }
 if [ "${1:-}" = --reads ]; then shift; reads "$@"; fi
 
+JIRA="getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks listJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage getConfluenceContent"
+family_reads() { # family_reads <families>: the bare names of their listed reads, on one line
+  local r=""
+  case ",$1," in *,jira,*) r="$JIRA discover" ;; esac
+  case ",$1," in *,figma,*) r="$r${r:+ }create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami" ;; esac
+  printf '%s\n' "$r"
+}
+if [ "${1:-}" = --list ]; then family_reads "${2:-}"; exit 0; fi
+
 FAMILIES=""; [ "${1:-}" != --mcp ] || { FAMILIES="${2:-}"; shift; [ $# -eq 0 ] || shift; }
 [ -n "$FAMILIES" ] || [ -n "${1:-}" ] || exit 0
 IN="$(cat)"; jq -e 'type == "object"' >/dev/null 2>&1 <<<"$IN" || exit 0
 TOOL="$(jq -r '.tool_name // ""' <<<"$IN")"
-READS=""; JIRA="getJiraIssue listJiraIssueComments getJiraIssueRemoteIssueLinks listJiraIssueRemoteIssueLinks getAccessibleAtlassianResources getConfluencePage getConfluenceContent"
+READS="$(family_reads "$FAMILIES")"; READS="${READS:+ $READS }"   # with no family it stays empty: two spaces would match a tool name that ends in __
 case ",$FAMILIES," in *,jira,*)
-  READS="$READS $JIRA discover "
   case "$TOOL" in mcp__*__executeRead)
     jq -e --arg r "$JIRA" '.tool_input.name as $n | $r | split(" ") | any(. == $n)' >/dev/null 2>&1 <<<"$IN" && decide allow ;;
   esac ;;
 esac
-case ",$FAMILIES," in *,figma,*) READS="$READS create_session get_design_context get_screenshot get_metadata get_variable_defs get_code_connect_map get_figjam whoami " ;; esac
 case "$TOOL" in mcp__*__*) case "$READS" in *" ${TOOL##*__} "*) decide allow ;; esac ;; esac
 [ -n "${1:-}" ] || exit 0
 WT_ARG="$1"; SCR_ARG="${2:-}"

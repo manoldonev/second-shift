@@ -231,14 +231,18 @@ for s in mcp__acme-tracker_v2__ mcp__plugin_acme_tracker__ mcp__claude_ai_Acme__
   [ -z "$wrong" ] && ok "(h9) ${s}executeRead: allowed for a ticket read by its name, and for nothing else" || bad "(h9) ${s}executeRead:$wrong"
 done
 [ "$(hook_mcp jira getJiraIssue "$WT")" = deny ] && ok "(h9) a tool with no MCP prefix is not on the list" || bad "(h9) a bare getJiraIssue was allowed"
+list() { bash "$HOOK" --list "$1" < /dev/null | tr -s ' \n' '\n' | sort | tr '\n' ' '; }
+words() { tr ' ' '\n' <<<"$1" | sort | tr '\n' ' '; }
+[ "$(list jira)" = "$(words "$JIRA_READS")" ] && [ "$(list figma)" = "$(words "$FIGMA_READS")" ] && [ "$(list jira,figma)" = "$(words "$JIRA_READS $FIGMA_READS")" ] \
+  && ok "(h9) --list prints the reads of each family that it allows" || bad "(h9) --list: jira '$(list jira)' figma '$(list figma)' both '$(list jira,figma)'"
 said=""
 for i in "Edit $(file_in "$WT/.claude/NOTES.md")" "Write $(file_in "$WT/.claude/settings.json")" "Bash $(bash_in "chmod +x sub/a.sh")" "Bash $(bash_in "ls /")"; do
   said="$said$(jq -cn --arg t "${i%% *}" --argjson i "${i#* }" --arg cwd "$WT" '{cwd:$cwd,tool_name:$t,tool_input:$i}' | bash "$HOOK" --mcp jira)"
 done
 [ -z "$said" ] && ok "(h9) with no worktree an edit, a write, a chmod and a lookup get no answer" || bad "(h9) decided without a worktree: $said"
 expect_allow "(h9) a worktree with no --mcp still answers as before" Write "$(file_in "$WT/.claude/NOTES.md")"
-for t in getJiraIssue listJiraIssueComments; do
-  expect_deny "(h9) with no --mcp an MCP read is not granted: $t" "$NOTGRANTED" "mcp__acme__$t" '{}' "mcp__acme__$t"
+for t in getJiraIssue listJiraIssueComments purge__; do
+  expect_deny "(h9) with no --mcp an MCP tool is not granted: $t" "$NOTGRANTED" "mcp__acme__$t" '{}' "mcp__acme__$t"
 done
 
 echo "== (h11) --reads: the blind sessions' Read, Grep and Glob stay in the folders it is given =="
