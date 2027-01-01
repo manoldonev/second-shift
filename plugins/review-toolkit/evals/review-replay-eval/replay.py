@@ -936,6 +936,12 @@ def header_session(c: dict, arm: dict, b: dict, work: Path, rules: dict, bindir:
         for k in ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "SECOND_SHIFT_DEV_PIPELINE_ROOT"):
             env.pop(k, None)
         env.update(lead_env(work, a))
+        # its blind review takes the plans dir from the base's config, and not from a tracked file that the kit changed
+        cfg = b["checkout"] / CONFIG_FILE
+        if cfg.is_file():
+            own = scratch / "second-shift.config.json"
+            own.write_text(json.dumps({**json.loads(cfg.read_text()), "baseBranch": c["base_branch"]}) + "\n")
+            env["SECOND_SHIFT_CONFIG"] = str(own)
         # review-lead starts its blind review and its seats in the background, and -p drops a task it stops waiting for
         background = {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": str(a.timeout * 1000)}
     else:

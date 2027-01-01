@@ -169,12 +169,17 @@ for at in main "$SH"; do
   [ "$RC" -eq 0 ] && jq -e '(.mcpServers | keys) == ["both","file-srv","local-srv"] and (.mcpServers["file-srv"].args | index("./tools/srv.sh")) and (tostring | contains("evil") | not)' "$T/mcp.json" >/dev/null 2>&1 \
     && ok "(p34) a diff that changes .mcp.json leaves the session with the base's servers, the checkout at $at" || bad "(p34) checkout at $at: rc=$RC $(jq -c .mcpServers "$T/mcp.json" 2>&1)"
 done
+# the head has the base's file again, and the main checkout still stands on the commit that changed it
+git -C "$T/mcp-wt" checkout -q main -- .mcp.json && git -C "$T/mcp-wt" commit -qm "restore the servers"; UH="$(git -C "$T/mcp-wt" rev-parse HEAD)"
+mcp_run m2 main "$UH" >/dev/null 2>&1; RC=$?
+[ "$RC" -eq 0 ] && grep -q evil "$MW/.mcp.json" && jq -e '(.mcpServers | keys) == ["both","file-srv","local-srv"] and (tostring | contains("evil") | not)' "$T/mcp.json" >/dev/null 2>&1 \
+  && ok "(p34) a head that restores .mcp.json, with the checkout on an older commit of the PR, gives the base's servers" || bad "(p34) restored: rc=$RC $(jq -c .mcpServers "$T/mcp.json" 2>&1)"
 git -C "$MW" checkout -q main
 # a base with no .mcp.json: one that the PR adds does not count, and one that git does not track in the main checkout is the operator's own
 git -C "$MW" rm -q --cached .mcp.json && git -C "$MW" commit -qm "no servers"; NB="$(git -C "$MW" rev-parse HEAD)"
-CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" mcp-config "$MW" "$T/own.json" --base "$NB" --base-project-file; RC=$?
+CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" mcp-config "$MW" "$T/own.json" --base "$NB"; RC=$?
 git -C "$MW" add .mcp.json
-CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" mcp-config "$MW" "$T/added.json" --base "$NB" --base-project-file; RC2=$?
+CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" mcp-config "$MW" "$T/added.json" --base "$NB"; RC2=$?
 git -C "$MW" reset -q --hard main~1
 [ "$RC$RC2" = 00 ] && jq -e '.mcpServers | has("file-srv")' "$T/own.json" >/dev/null && jq -e '(.mcpServers | keys) == ["both","local-srv"]' "$T/added.json" >/dev/null \
   && ok "(p34) with none in the base, an untracked .mcp.json of the main checkout counts and a tracked one does not" || bad "(p34) none in the base: rc=$RC,$RC2 $(jq -c '.mcpServers | keys' "$T/own.json" "$T/added.json" 2>&1)"
@@ -310,22 +315,22 @@ mkdir -p "$R/.claude/skills/x" "$R/.claude/pipeline-state" "$R/docs/other"
 echo '{"hooks":{"SessionStart":"agent-hook"}}' > "$R/.claude/settings.json"; echo '{"mcpServers":{"agent-server":{}}}' > "$R/.mcp.json"
 echo 'agent-script' > "$R/.claude/setup.mjs"; echo 'agent-skill' > "$R/.claude/skills/x/SKILL.md"; echo 'agent-memory' > "$R/.claude/CLAUDE.md"
 echo 'hidden-note' > "$R/.claude/notes.md"; echo 'hidden-state' > "$R/.claude/pipeline-state/a.json"; echo '{"a":"hidden-plan"}' > "$R/.claude/plans/a.json"
-echo 'hidden-record' > "$R/.claude/skills/x/repo-9-decisions.md"; echo 'hidden-record' > "$R/docs/other/repo-9-decisions.md"; echo 'hidden-plan' > "$R/docs/plans/repo-9-plan.md"
+echo 'agent-by-folder' > "$R/.claude/skills/x/repo-9-decisions.md"; echo 'named-like-a-record' > "$R/docs/other/repo-9-decisions.md"; echo 'hidden-record' > "$R/docs/plans/repo-9-decisions.md"; echo 'hidden-plan' > "$R/docs/plans/repo-9-plan.md"
 git -C "$R" add -Af && git -C "$R" commit -qm agent-files; H3="$(git -C "$R" rev-parse HEAD)"
 OP="$HERE/../skills/run/outsider-review.md"
 FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H3" --out "$T/o14" --plans-dir docs/plans --prompt "$OP" >/dev/null 2>&1; RC=$?
-shown=""; for w in agent-hook agent-server agent-script agent-skill agent-memory; do grep -q "^+.*$w" "$T/prompt" || shown="$shown missing:$w"; done
-for w in hidden- claude-record-row secret-record-row -decisions.md '^agent-files:'; do ! grep -q -e "$w" "$T/prompt" || shown="$shown shown:$w"; done
+shown=""; for w in agent-hook agent-server agent-script agent-skill agent-memory agent-by-folder named-like-a-record; do grep -q "^+.*$w" "$T/prompt" || shown="$shown missing:$w"; done
+for w in hidden- claude-record-row secret-record-row 'plans/.*-decisions.md' '^agent-files:'; do ! grep -q -e "$w" "$T/prompt" || shown="$shown shown:$w"; done
 [ "$RC" -eq 0 ] && [ -z "$shown" ] && grep -qx '+local' "$T/prompt" && grep -qx '+three' "$T/prompt" \
-  && ok "(p38) the outsider prompt holds the agent files' changes, and no record, plan or loose document" || bad "(p38) rc=$RC$shown"
+  && ok "(p38) the outsider prompt holds the agent files' changes, one named like a record included, and no record, plan or loose document" || bad "(p38) rc=$RC$shown"
 LEFT='^Changed files that neither this diff nor the tree holds: '
 [ "$(grep "$LEFT" "$T/prompt" | sed "s/$LEFT//")" = ".claude/notes.md, .claude/pipeline-state/a.json, .claude/plans/a.json." ] \
   && ok "(p38) one line of it names the loose files, and no agent file, record or plan" || bad "(p38) line: $(grep "$LEFT" "$T/prompt")"
 ! grep -qx '.claude\|.mcp.json\|CLAUDE.local.md' "$T/tree" && ok "(p38) its tree holds none of these files" || bad "(p38) tree=$(tr '\n' ' ' < "$T/tree")"
 for p in plain-review pass-1-review; do
   FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H3" --out "$T/o15" --plans-dir docs/plans --prompt "$HERE/../skills/run/$p.md" >/dev/null 2>&1; RC=$?
-  [ "$RC" -eq 0 ] && grep -qx '+three' "$T/prompt" && ! grep -q '^+.*agent-\|^+local$' "$T/prompt" && ok "(p38) the prompt of $p holds none of them" || bad "(p38) $p rc=$RC"
-  [ "$(grep "$LEFT" "$T/prompt" | sed "s/$LEFT//")" = ".claude/CLAUDE.md, .claude/notes.md, .claude/pipeline-state/a.json, .claude/plans/a.json, .claude/settings.json, .claude/setup.mjs, .claude/skills/x/SKILL.md, .mcp.json, CLAUDE.local.md." ] \
+  [ "$RC" -eq 0 ] && grep -qx '+three' "$T/prompt" && grep -qx '+named-like-a-record' "$T/prompt" && ! grep -q '^+.*agent-\|^+local$' "$T/prompt" && ok "(p38) the prompt of $p holds none of them" || bad "(p38) $p rc=$RC"
+  [ "$(grep "$LEFT" "$T/prompt" | sed "s/$LEFT//")" = ".claude/CLAUDE.md, .claude/notes.md, .claude/pipeline-state/a.json, .claude/plans/a.json, .claude/settings.json, .claude/setup.mjs, .claude/skills/x/SKILL.md, .claude/skills/x/repo-9-decisions.md, .mcp.json, CLAUDE.local.md." ] \
     && ok "(p38) one line of it names each of them, and no record or plan" || bad "(p38) $p line: $(grep "$LEFT" "$T/prompt")"
 done
 
@@ -334,7 +339,7 @@ echo '* -diff' > "$R/.gitattributes"; rm "$R/src/a.txt"; printf 'image-text\0' >
 git -C "$R" add -Af && git -C "$R" commit -qm attributes; H4="$(git -C "$R" rev-parse HEAD)"
 FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H4" --out "$T/o16" --plans-dir docs/plans --prompt "$OP" >/dev/null 2>&1; RC=$?
 shown=""; for w in '^-one$' '^+spaced-name$' '^+.*agent-hook' '^+.*agent-server' '^+.*agent-script' '^+local$' '^Binary files .*src/i.png differ$'; do grep -q -e "$w" "$T/prompt" || shown="$shown missing:$w"; done
-for w in hidden- claude-record-row secret-record-row -decisions.md image-text; do ! LC_ALL=C grep -aq -e "$w" "$T/prompt" || shown="$shown shown:$w"; done
+for w in hidden- claude-record-row secret-record-row 'plans/.*-decisions.md' image-text; do ! LC_ALL=C grep -aq -e "$w" "$T/prompt" || shown="$shown shown:$w"; done
 [ "$RC" -eq 0 ] && [ -z "$shown" ] && [ "$(grep -c '^Binary files' "$T/prompt")" -eq 1 ] \
   && ok "(p39) with \`* -diff\` in the PR, the outsider prompt still holds the text of each change, a deleted file included" || bad "(p39) rc=$RC$shown $(grep '^Binary files' "$T/prompt")"
 
@@ -381,14 +386,26 @@ D7="$(bash "$TOOL" diff "$R" main "$H7" docs/plans "$OP")"
   && ok "(p42) the outsider diff holds the text of the agent files in every spelling" || bad "(p42) $(grep '^+++\|^Changed' <<<"$D7")"
 
 # (p45) a file in a plans folder that is neither a plan nor a record is named, whatever the spelling of the configured folder
-git -C "$R" checkout -qb in-plans main; mkdir -p "$R/docs/plans/sub" "$R/.claude/plans"
-for f in docs/plans/run.sh docs/plans/sub/AGENTS.md docs/plans/2027-topic.md docs/plans/repo-7-decisions.md .claude/plans/go.sh .claude/plans/calm-river.md; do echo 'in-plans-text' > "$R/$f"; done
+git -C "$R" checkout -qb in-plans main; mkdir -p "$R/docs/plans/sub/.claude/skills/x" "$R/.claude/plans"
+for f in docs/plans/run.sh docs/plans/sub/AGENTS.md docs/plans/sub/.claude/skills/x/SKILL.md docs/plans/2027-topic.md docs/plans/repo-7-decisions.md .claude/plans/go.sh .claude/plans/calm-river.md; do echo 'in-plans-text' > "$R/$f"; done
 git -C "$R" add -Af && git -C "$R" commit -qm in-plans; H9="$(git -C "$R" rev-parse HEAD)"
 for p in docs/plans ./docs/plans/; do for f in "" "$OP"; do
   D9="$(bash "$TOOL" diff "$R" main "$H9" "$p" ${f:+"$f"})"
-  [ "$D9" = "Changed files that neither this diff nor the tree holds: .claude/plans/go.sh, docs/plans/run.sh, docs/plans/sub/AGENTS.md." ] \
-    && ok "(p45) plans dir $p${f:+, outsider}: the diff names the script and the instruction file, and no plan or record" || bad "(p45) $p ${f##*/}: $D9"
+  [ "$D9" = "Changed files that neither this diff nor the tree holds: .claude/plans/go.sh, docs/plans/run.sh, docs/plans/sub/.claude/skills/x/SKILL.md, docs/plans/sub/AGENTS.md." ] \
+    && ok "(p45) plans dir $p${f:+, outsider}: the diff names the script and the agent files, and no plan or record" || bad "(p45) $p ${f##*/}: $D9"
 done; done
+
+# (p47) no name makes a file a plan or a record outside the plans folders: it is shown, or named where the diff leaves it out
+git -C "$R" checkout -qb by-name main; mkdir -p "$R/.claude/rules" "$R/.claude/agents"
+SUFFIXED=""; for s in decisions plan ledger; do for f in .claude/rules .claude/agents src; do echo "by-name-$s" > "$R/$f/x-$s.md"; done; done
+git -C "$R" add -Af && git -C "$R" commit -qm by-name; H10="$(git -C "$R" rev-parse HEAD)"
+for f in .claude/agents .claude/rules; do for s in decisions ledger plan; do SUFFIXED="$SUFFIXED${SUFFIXED:+, }$f/x-$s.md"; done; done
+D10="$(bash "$TOOL" diff "$R" main "$H10" docs/plans)"
+[ "$(tail -n 1 <<<"$D10")" = "Changed files that neither this diff nor the tree holds: $SUFFIXED." ] && [ "$(grep -c '^+by-name-' <<<"$D10")" -eq 3 ] \
+  && ok "(p47) the plain diff names each such agent file and holds the text of the others" || bad "(p47) $(grep '^+++\|^Changed' <<<"$D10")"
+D10="$(bash "$TOOL" diff "$R" main "$H10" docs/plans "$OP")"
+[ "$(grep -c '^+by-name-' <<<"$D10")" -eq 9 ] && ! grep -q "$LEFT" <<<"$D10" \
+  && ok "(p47) the outsider diff holds the text of every one" || bad "(p47) outsider: $(grep '^+++\|^Changed' <<<"$D10")"
 
 # (p43) the session loads user settings alone, and gets the base's instruction files as text
 git -C "$R" checkout -qb ruled-base main; mkdir -p "$R/.claude/rules/deep" "$R/docs/more" "$R/pkg/only-agents/in" "$R/pkg/quiet"
@@ -451,9 +468,20 @@ for c in untracked tracked; do
 done
 git -C "$MW" reset -q --hard main~1
 
+unset SECOND_SHIFT_CONFIG
+# (p48) the plans folder is the one that the base's config names: a PR that names another one hides nothing with it
+git -C "$R" checkout -qb own-plans main; mkdir -p "$R/.claude" "$R/notes"; echo '{"paths":{"plansDir":"notes"}}' > "$R/.claude/second-shift.config.json"
+git -C "$R" add -Af && git -C "$R" commit -qm own-plans; git -C "$R" checkout -qb moved-plans
+echo '{"paths":{"plansDir":"src"}}' > "$R/.claude/second-shift.config.json"; echo 'changed-skill' > "$R/src/SKILL.md"; echo 'noted-plan' > "$R/notes/t-plan.md"
+git -C "$R" add -Af && git -C "$R" commit -qm moved-plans; H11="$(git -C "$R" rev-parse HEAD)"
+for p in plain-review pass-1-review outsider-review; do
+  FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base own-plans --head "$H11" --out "$T/o20" --prompt "$HERE/../skills/run/$p.md" >/dev/null 2>&1; RC=$?
+  [ "$RC" -eq 0 ] && grep -qx '+changed-skill' "$T/prompt" && [ -e "$T/o20/tree/src/SKILL.md" ] && ! grep -q 'noted-plan' "$T/prompt" && [ ! -e "$T/o20/tree/notes" ] \
+    && ok "(p48) $p: the folder that the PR names as its plans folder is in the diff and the copy, and the base's is in neither" || bad "(p48) $p rc=$RC $(grep '^+++\|^Changed' "$T/prompt") $(ls "$T/o20/tree")"
+done
+
 # (p46) the PR's base branch is one that its author wrote: the servers, plugins and rules are those of the repo's own base
 # branch, and the checkout stands on the PR
-unset SECOND_SHIFT_CONFIG
 git init -q --bare "$T/origin.git"; git -C "$T/origin.git" symbolic-ref HEAD refs/heads/main; git -C "$MW" remote add origin "$T/origin.git"
 echo own-rule > "$MW/CLAUDE.md"; git -C "$MW" add -A && git -C "$MW" commit -qm "own rules"; cp "$MW/.mcp.json" "$T/own-mcp.json"
 git -C "$MW" checkout -qb develop; echo develop-rule > "$MW/CLAUDE.md"; git -C "$MW" commit -qam "develop rules"

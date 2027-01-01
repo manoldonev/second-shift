@@ -51,3 +51,10 @@
 - [x] 9.1 Tests: a base branch that the PR's author wrote, an untracked `settings.json`, and the prompt of the dispatched design reviewer (`plain-review-selftest.sh`, `run-review-only-selftest.sh`)
 - [x] 9.2 The repo's own base branch for the servers, plugins and rules, and the operator's own `settings.json` (`plain-review.sh`, `review/SKILL.md`)
 - [x] 9.3 The dispatched reviewer reads the files of `.claude/second-shift/` from the base (`run.sh`)
+
+## 10. After the fourth review
+
+- [x] 10.1 Tests: a main checkout on an older commit of the PR or on a PR that names its own base and plans folder, and files with the name of a record or a plan (`plain-review-selftest.sh`, `run-review-only-selftest.sh`)
+- [x] 10.2 The servers, the base branch and the plans folder from the repo's own base branch (`plain-review.sh`, `run.sh`, `review/SKILL.md`)
+- [x] 10.3 No file counts as a record or a plan by its name alone (`plain-review.sh`)
+- [x] 10.4 The replay kit gives its config to the blind sessions in an untracked file (`replay.py`, `lane-review.sh`)

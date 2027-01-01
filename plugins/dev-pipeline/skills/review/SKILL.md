@@ -195,8 +195,9 @@ review.
    writes to that dir's sibling with `-pass-1` appended. Its out dir holds its working tree, so it
    must stay outside every `--deny-read` path: a denied tree leaves pass 1 the diff text alone. Each run
    first clears what an earlier run left in its out dir. `--base` gives a run its diff alone. The author of
-   a PR picks its base branch, so each run takes its servers, plugins and rules from the repo's own base
-   branch: `baseBranch` of the config on the default branch, else the default branch.
+   a PR picks its base branch, so each run takes its servers, plugins and rules, and the name of the
+   plans directory, from the repo's own base branch: `baseBranch` of the config on the default branch,
+   else the default branch.
 
    **Start the outsider session, when the diff needs it.** Ask the script whether this PR can change
    what an outsider can do, or what runs on a developer's machine or in CI:

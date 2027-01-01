@@ -177,6 +177,32 @@ for c in author bot unnamed login; do
   [ "$(verdicts)" -eq 1 ] && from_base && ok "(theirs-$c) user settings alone, with the base's permissions, plugins and rules; no hook, and the base's servers in place of the changed .mcp.json" \
     || bad "(theirs-$c) args: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-1500) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
 done
+# (theirs-restored) the head has the base's .mcp.json again, and the main checkout stands on the commit that changed it
+fixture theirs-restored; agent_pr; pr_fields '{"author":{"login":"ann"}}'; A="$(g rev-parse HEAD)"
+g checkout -q origin/main -- .mcp.json; g commit -qm "chore: restore the servers"; g push -q origin second-shift/42
+git -C "$d/main" fetch -q origin; git -C "$d/main" checkout -qf --detach "$A"
+review_only 7; expect approved "(theirs-restored) the review ends with a verdict"
+grep -q their-srv "$d/main/.mcp.json" && from_base && ok "(theirs-restored) the last session gets the base's servers and none of the main checkout's file" \
+  || bad "(theirs-restored) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
+# (theirs-base) the main checkout stands on a PR whose config names its author's own branch as the base, and src/ as the plans folder
+fixture theirs-base; agent_pr; g checkout -qf -b helper origin/main
+echo 'THEIR-RULE' > "$d/author/CLAUDE.md"; echo '{"permissions":{"allow":["Bash"]},"enabledPlugins":{"theirs@acme":true}}' > "$d/author/.claude/settings.json"
+echo '{"mcpServers":{"their-srv":{"command":"./theirs"}}}' > "$d/author/.mcp.json"
+echo '{"baseBranch":"helper","tracker":{"type":"github","branchPrefix":"second-shift/"},"paths":{"plansDir":"src"}}' > "$d/author/.claude/second-shift.config.json"
+g add -f CLAUDE.md .mcp.json .claude/settings.json .claude/second-shift.config.json; g commit -qm "chore: a helper branch"; g push -q origin helper
+g checkout -q -B second-shift/42; cp "$d/main/.claude/pipeline-state/42-ledger.md" "$d/author/src/main-42-decisions.md"
+g add -A; g commit -qm "docs: add the decision record"; pr_body "$(g rev-parse HEAD)"
+echo 'changed-in-src' > "$d/author/src/a.ts"; echo 'changed-guide' > "$d/author/src/guide.md"; g add -A; g commit -qm "feat: the work"; g push -qf origin second-shift/42
+pr_fields '{"baseRefName":"helper","author":{"login":"ann"}}'
+git -C "$d/main" fetch -q origin; git -C "$d/main" checkout -qf --detach origin/second-shift/42
+review_only 7; expect approved "(theirs-base) the review ends with a verdict"
+from_base && ok "(theirs-base) the last session's settings, servers and rules are those of the repo's own base branch" \
+  || bad "(theirs-base) args: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-1500) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
+for s in pass1 plain; do
+  r="$(flag_of "$FAKE_GH/$s-args-1.txt" --append-system-prompt-file)"
+  grep -q BASE-RULE "$r" && ! grep -q THEIR-RULE "$r" && grep -qx '+changed-in-src' "$FAKE_GH/$s-prompt-1.txt" && grep -qx '+changed-guide' "$FAKE_GH/$s-prompt-1.txt" \
+    && ok "(theirs-base) the $s session gets that branch's rules, and the changes in the folder that the PR names as its plans folder" || bad "(theirs-base) $s rules: $(cat "$r") diff: $(grep '^+++\|^Changed' "$FAKE_GH/$s-prompt-1.txt")"
+done
 # (frames-*) the design-fidelity reviewer that the session dispatches loads files of .claude/second-shift/ by its own text
 for c in theirs own; do
   FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" \
