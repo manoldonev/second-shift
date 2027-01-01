@@ -12,11 +12,12 @@
 #
 # The sign `run` is a change of what runs on a developer's machine or in CI with no further step of a person. It has its
 # own rules on paths: a CI file counts also when its name says test, and an instruction file counts when an added line
-# runs or fetches something. A package.json is parsed at the merge base and at the head, because one line of a diff does
+# runs or fetches something. The folder of a file makes it an instruction file, by the rule of plain-review.sh, whatever a
+# name on its path says. A package.json is parsed at the merge base and at the head, because one line of a diff does
 # not show its section. One that cannot be parsed at the head gets the sign.
 #
 # Exit: 0 flagged, with one `<sign> <path>` line for each sign of a file · 1 not flagged, no output · 2 wrong arguments,
-# or the diff could not be read. A caller treats 2 as flagged.
+# or the diff or the folder rule could not be read. A caller treats 2 as flagged.
 set -uo pipefail
 usage() { echo "usage: outsider-signals.sh <worktree> <base ref> <head sha>" >&2; exit 2; }
 [ $# -eq 3 ] && [ -n "$1" ] && [ -n "$2" ] && [ -n "$3" ] || usage
@@ -27,6 +28,14 @@ unread() { echo "outsider-signals: the diff of $BASE...$HEAD_SHA could not be re
 for r in "$BASE" "$HEAD_SHA"; do
   git -C "$WT" rev-parse --verify --quiet "$r^{commit}" >/dev/null 2>&1 || { echo "outsider-signals: cannot read the commit $r" >&2; exit 2; }
 done
+FROM="$(git -C "$WT" merge-base "$BASE" "$HEAD_SHA" 2>/dev/null)" || unread
+
+changed() { git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-relative --no-renames --name-only "$@" "$BASE...$HEAD_SHA" -- 2>/dev/null; }
+# the C locale, because tr can refuse a name that is no UTF-8
+folders="$(changed -z | LC_ALL=C bash "$(dirname "${BASH_SOURCE[0]}")/plain-review.sh" loaded "$WT" "$HEAD_SHA" 2>/dev/null)" \
+  || { echo "outsider-signals: cannot read from plain-review.sh which changed files sessions load" >&2; exit 2; }
+# without -z, git writes each name in the form that the diff has
+names="$(changed)" || unread
 
 # each option is one that a machine's git config or attributes file could set another way
 # shellcheck disable=SC2016  # an awk program, not shell
@@ -45,17 +54,20 @@ signs="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-textconv -
     return 0
   }
   function name(s) {
-    sub(/\t$/, "", s); if (s ~ /^".*"$/) s = substr(s, 2, length(s) - 2)
+    sub(/\t$/, "", s); s = bald(s)
     return s == "/dev/null" ? "" : substr(s, 3)
   }
+  function bald(s) { return s ~ /^".*"$/ ? substr(s, 2, length(s) - 2) : s }
   # what a change of the file can start: any change, a line of a CI file, or an added line of an instruction file
   function runs(p,   l, text) {
     l = tolower(p); text = l ~ /\.(md|mdx|mdc|markdown|rst|adoc|txt)$/
     if (l ~ /^(\.github\/(workflows|actions)|\.circleci)\// || l ~ /^(\.gitlab-ci\.yml|azure-pipelines\.yml|jenkinsfile)$/) { if (!text) return "ci" }
-    if (l ~ /(^|\/)(tests?|spec|fixtures?|__tests__|__mocks__|__snapshots__|__fixtures__)\//) return ""
-    if (l ~ /(^|\/)\.claude\/(plans|pipeline-state)\// || l ~ /(^|\/)\.claude\/second-shift\.lock\.json$/ || l ~ /-decisions\.md$/) return ""
+    if (text && (p in loaded || l ~ /(^|\/)\.(cursor|gemini|codex)\//)) return "text"
+    if (p in loaded && loaded[p] == "claude") return "any"
+    if (l ~ /(^|\/)\.claude\/pipeline-state\// || l ~ /(^|\/)\.claude\/second-shift\.lock\.json$/) return ""
+    if (l ~ /(^|\/)\.claude\/plans\//) return l ~ /(^|\/)(claude|claude\.local|agents)\.md$/ ? "text" : ""
     if (l ~ /(^|\/)(claude|claude\.local|agents|gemini|copilot-instructions)\.md$/ || l ~ /(^|\/)\.cursorrules$/) return "text"
-    if (text) return l ~ /(^|\/)\.(cursor|gemini|codex)\// || l ~ /(^|\/)\.claude\/(skills|agents|commands|rules|output-styles|hooks|second-shift)\// ? "text" : ""
+    if (text || l ~ /(^|\/)(tests?|spec|fixtures?|__tests__|__mocks__|__snapshots__|__fixtures__)\//) return ""
     if (l ~ /(^|\/)\.(claude|cursor|gemini|codex)\// || l ~ /(^|\/)(\.npmrc|\.yarnrc\.yml|\.pnpmfile\.cjs|\.mcp\.json)$/ || l ~ /(^|\/)\.vscode\/(tasks|settings|launch|mcp)\.json$/ \
       || l ~ /^(\.husky|\.devcontainer)\// || l ~ /^(\.pre-commit-config\.yaml|lefthook\.yml)$/) return "any"
     return ""
@@ -74,7 +86,7 @@ signs="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-textconv -
     if (t ~ /(^|[^a-z0-9_.-])node( +-[^ ]+)* +(-[a-z]*e|--eval)([^a-z]|$)/ || t ~ /(^|[^a-z0-9_.-])python[0-9.]*( +-[^ ]+)* +-[a-z]*c([^a-z]|$)/) return 1
     # in a row of a table, a plain bar ends a cell and an escaped one is a pipe
     if (t ~ /^\+[ \t]*\|.*\|[ \t\r]*$/ ? t ~ /\\\|&?[ \t]*(sudo +)?([^ |]*\/)?(env +)?(ba|z|da|k)?sh([^a-z0-9_-]|$)/ : t ~ /\|&?[ \t]*(sudo +)?([^ |]*\/)?(env +)?(ba|z|da|k)?sh([^a-z0-9_-]|$)/) return 1
-    return tolower(path) ~ /(^|\/)\.claude\// && (t ~ /^\+([ \t]|- )*(hooks|mcpservers|command):/ || t ~ /!`/)
+    return (path in loaded || tolower(path) ~ /(^|\/)\.claude\//) && (t ~ /^\+([ \t]|- )*(hooks|mcpservers|command):/ || t ~ /!`/)
   }
   # an empty or a mode-only change of a file has no --- and +++ lines: its one path stands twice in the first line
   function bare(   q) {
@@ -88,6 +100,8 @@ signs="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-textconv -
     l = tolower(path)
     if (l ~ /controller|guard|middleware|route|resolver|\.dto|auth/ || l ~ /(^|\/)(pages|api)\// || l ~ /(^|\/)page\.[^\/]+$/) sign("path")
   }
+  from == "folders" { folder[++n] = $0; next }
+  from == "names" { if (folder[++m] != "no") loaded[bald($0)] = folder[m]; next }
   /^diff --git / { bare(); head = 1; first = substr($0, 12); old = new = path = kind = ""; skip = 1; next }
   head && /^--- / { old = name(substr($0, 5)); next }
   head && /^\+\+\+ / { new = name(substr($0, 5)); next }
@@ -109,7 +123,7 @@ signs="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-textconv -
     if (t ~ /\$queryraw|\$executeraw|\.query\(|\.raw\(|\$where|aggregate\(|innerhtml|v-html|html_safe|mark_safe|render_template_string|new regexp\(|child_process|sendfile\(|readfile|createreadstream|path\.join\(|new url\(|redirect\(/) sign("input")
   }
   END { bare() }
-  ')" || unread
+  ' from=folders <(printf '%s\n' "$folders") from=names <(printf '%s\n' "$names") from=diff -)" || unread
 
 new_package() { # new_package <path>: 0 when the head adds a package, a source for one or an install script, or cannot be parsed
   local was now
@@ -133,7 +147,6 @@ new_package() { # new_package <path>: 0 when the head adds a package, a source f
     end' <<<"$now" >/dev/null 2>&1
   [ $? -ne 1 ]
 }
-FROM="$(git -C "$WT" merge-base "$BASE" "$HEAD_SHA" 2>/dev/null)" || unread
 packages="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-relative --no-renames --name-only --diff-filter=d "$BASE...$HEAD_SHA" -- ':(top,icase,glob)**/package.json' 2>/dev/null)" || unread
 while IFS= read -r p; do
   case "/$p" in '/'|*/test/*|*/tests/*|*/spec/*|*/fixture/*|*/fixtures/*|*/__tests__/*|*/__mocks__/*|*/__snapshots__/*|*/__fixtures__/*) continue ;; esac

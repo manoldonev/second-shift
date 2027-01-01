@@ -613,6 +613,9 @@ for own in yes no; do for p in plain-review outsider-review; do
 done; done
 named_run r-7-notes.md; [ "$RC" -eq 0 ] && [[ "$GOT" == *'secret-row specs/r-7-decisions.md'* && "$GOT" == *'./specs/r-7-notes.md'* ]] \
   && ok "(p52) a name that does not end in -decisions.md leaves no file out" || bad "(p52) other name: rc=$RC $GOT"
+GOT="$(printf '%s\0' lib/agents/r-7-plan.md tools/agents/r-7-plan.md $'.claude/rules/a\nb.md' tools/Agents/gone.sh a.txt | bash "$TOOL" loaded "$N" "$H13" | paste -sd ' ' -)"
+bash "$TOOL" loaded "$N" no-such </dev/null >/dev/null 2>&1; RC=$?
+[ "$GOT" = "no plugin claude plugin no" ] && [ "$RC" -eq 1 ] && ok "(p52) loaded answers for each path in order, and a commit that cannot be read is exit 1" || bad "(p52) loaded: rc=$RC $GOT"
 git -C "$N" checkout -q main; mkdir -p "$N/.claude"; echo '{}' > "$N/.claude/second-shift.config.json"; git -C "$N" add -Af && git -C "$N" commit -qm config && git -C "$N" push -q origin main; git -C "$N" fetch -q origin
 named_run r-7-decisions.md; [ "$RC" -eq 0 ] && [[ "$GOT" == *'secret-row specs/r-7-decisions.md'* ]] \
   && ok "(p52) with a config on the default branch, its plans folder alone stays out" || bad "(p52) configured: rc=$RC $GOT"

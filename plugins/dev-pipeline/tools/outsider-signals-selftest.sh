@@ -119,6 +119,7 @@ put package.json "$PKG"; put pnpm-lock.yaml 'a: 1'
 for n in $(seq 40); do put "p$n/package.json" "$PKG"; done; N=0
 put .github/workflows/test.yml $'on: push\n# a comment\njobs: {}'
 put .claude/settings.json '{}'; put .mcp.json '{}'; put .husky/pre-commit 'npm test'; put CLAUDE.md '# Rules'
+put plugins/p/.claude-plugin/plugin.json '{}'; put .claude/plugins/p/.claude-plugin/plugin.json '{}'; put .claude/hooks/tests/a.sh 'x'
 git -C "$R" add -A; git -C "$R" commit -q -m "base with a package"; BASE="$(git -C "$R" rev-parse HEAD)"
 
 pkg() { N=$((N+1)); "$1" "$2: $3" "p$N/package.json" "$(jq -c "$3" <<<"$PKG")"; }   # pkg <run_only|no_run> <case> <jq edit>: on a package of its own
@@ -145,15 +146,16 @@ start; git -C "$R" rm -q package.json; run; no_run_line "(r2) a deleted package.
 
 for f in .npmrc app/.npmrc .yarnrc.yml .pnpmfile.cjs .mcp.json app/.mcp.json .vscode/tasks.json .vscode/settings.json .vscode/launch.json .vscode/mcp.json \
     .claude/settings.json .claude/setup.mjs app/.claude/hooks/a.sh .cursor/mcp.json .gemini/settings.json .codex/config.toml plugins/x/.mcp.json \
-    .husky/pre-push .pre-commit-config.yaml lefthook.yml .devcontainer/devcontainer.json; do
+    .husky/pre-push .pre-commit-config.yaml lefthook.yml .devcontainer/devcontainer.json .claude/skills/x/fixtures/a.sh .claude/hooks/tests/a.sh; do
   run_only "(r3) what a tool loads" "$f" '{"x": 1}'
 done
 settle
 start; git -C "$R" rm -q .claude/settings.json; run; flagged "(r3) a deleted settings file" "run .claude/settings.json"
+start; git -C "$R" rm -q .claude/hooks/tests/a.sh; run; flagged "(r3) a deleted hook in a test folder" "run .claude/hooks/tests/a.sh"
 start; git -C "$R" update-index --chmod=+x .husky/pre-commit; git -C "$R" commit -q -m mode
 OUT="$(bash "$TOOL" "$R" main HEAD 2>"$T/err")"; RC=$?; flagged "(r3) a hook that only becomes executable" "run .husky/pre-commit"
-for f in .claude/plans/a.json .claude/pipeline-state/a.json .claude/second-shift.lock.json .claude/skills/x/fixtures/a.sh app/.husky/pre-push .vscode/extensions.json \
-    plugins/x/hooks/hooks.json plugins/x/.claude-plugin/plugin.json; do
+for f in .claude/plans/a.json .claude/pipeline-state/a.json .claude/second-shift.lock.json app/.husky/pre-push .vscode/extensions.json \
+    plugins/p/hooks/hooks.json plugins/p/skills/x/a.sh plugins/x/.claude-plugin/plugin.json .claude/plugins/p/hooks/tests/a.sh .claude/tests/a.sh; do
   no_run "(r4) no step of its own" "$f" '{"x": 1}'
 done
 
@@ -195,14 +197,18 @@ echo x | base64 -d
 eval "$x"
 EOF
 for f in app/CLAUDE.md CLAUDE.local.md AGENTS.md GEMINI.md .cursorrules .github/copilot-instructions.md .cursor/rules/a.mdc .gemini/a.md .codex/a.md \
-    .claude/CLAUDE.md .claude/skills/x/SKILL.md .claude/agents/a.md .claude/commands/a.md .claude/rules/a.md .claude/output-styles/a.md .claude/hooks/a.md .claude/second-shift/a.md; do
+    .claude/CLAUDE.md .claude/skills/x/SKILL.md .claude/agents/a.md .claude/commands/a.md .claude/rules/a.md .claude/output-styles/a.md .claude/hooks/a.md .claude/second-shift/a.md \
+    .claude/skills/x/repo-1-decisions.md .claude/skills/x/fixtures/a.md .claude/rules/tests/a.md .claude/skills/spec/SKILL.md tests/.claude/rules/a.md .cursor/rules/repo-1-decisions.md \
+    plugins/p/skills/x/SKILL.md plugins/p/agents/tests/repo-1-decisions.md tests/CLAUDE.md fixtures/.cursorrules .claude/plans/CLAUDE.md .claude/plans/CLAUDE.local.md .claude/plans/AGENTS.md; do
   run_only "(r7) an instruction file" "$f" 'npx tool'
 done
 # shellcheck disable=SC2016  # the changed lines of the fixtures
 for l in 'hooks:' '      command: x' 'mcpServers:' 'State: !`git status`'; do
   N=$((N+1)); run_only "(r7) under .claude/: $l" "t$N/.claude/skills/x/SKILL.md" "$l"
-  no_run "(r8) outside .claude/: $l" "t$N/CLAUDE.md" "$l"
+  run_only "(r7) in a plugin: $l" "plugins/p/skills/s$N/SKILL.md" "$l"
+  no_run "(r8) outside .claude/ and a plugin: $l" "t$N/CLAUDE.md" "$l"
 done
+for f in .claude/skills/prose/SKILL.md plugins/p/skills/prose/SKILL.md; do no_run "(r8) prose" "$f" 'Use npm test before a push.'; done
 while IFS= read -r l; do N=$((N+1)); no_run "(r8) $l" "t$N/CLAUDE.md" "$l"; done <<'EOF'
 Use npm test before a push.
 Evaluate the shell of the curling team.
@@ -210,10 +216,18 @@ Evaluate the shell of the curling team.
 The review-replay-eval kit.
 We use npm to install nothing.
 EOF
-for f in docs/a.md README.md .claude/notes.md .claude/plans/a.md .claude/skills/x/repo-1-decisions.md .claude/skills/x/fixtures/a.md; do
+for f in docs/a.md README.md .claude/notes.md .claude/plans/a.md .claude/plans/repo-1-decisions.md .claude/plans/GEMINI.md \
+    docs/plans/repo-1-decisions.md tests/a.md skills/x/SKILL.md; do
   no_run "(r8) no instruction file" "$f" 'npx tool'
 done
 settle
+# git prints these names in quotes, with a backslash before the character
+start; put '.claude/rules/a"b.md' 'npx tool'; put '.claude/rules/a\b.md' 'npx tool'; run
+flagged "(r7) a name with a quote" 'run .claude/rules/a\"b.md'; flagged "(r7) a name with a backslash" 'run .claude/rules/a\\b.md'
+# macOS cannot hold this name on disk, so it goes into the index alone
+start; git -C "$R" update-index --add --cacheinfo "100644,$(echo 'npx tool' | git -C "$R" hash-object -w --stdin),.claude/rules/"$'\xff.md'; git -C "$R" commit -q -m name
+OUT="$(LC_ALL=en_US.UTF-8 bash "$TOOL" "$R" main HEAD 2>"$T/err")"; RC=$?
+[ "$RC" -eq 0 ] && LC_ALL=C grep -qxF -- $'run .claude/rules/\xff.md' <<<"$OUT" && ok "(r7) a name that is no UTF-8" || bad "(r7) a name that is no UTF-8: rc=$RC"
 start; put CLAUDE.md 'npx tool'; run; git -C "$R" checkout -q -f -B main2; put CLAUDE.md '# Rules'; run main2~1
 no_run_line "(r8) an instruction that is removed"
 
@@ -244,6 +258,8 @@ orphan="$(git -C "$R" commit-tree -m orphan "HEAD^{tree}")"
 run "$orphan"; refused "(s13) two commits with no common history are exit 2"
 OUT="$(bash "$TOOL" "$R" main 2>"$T/err")"; RC=$?; refused "(s13) a missing argument is exit 2"
 OUT="$(bash "$TOOL" "$T/none" main "$HEAD_SHA" 2>"$T/err")"; RC=$?; refused "(s13) a worktree that is not there is exit 2"
+mkdir "$T/alone"; cp "$TOOL" "$T/alone/"
+OUT="$(bash "$T/alone/outsider-signals.sh" "$R" main "$HEAD_SHA" 2>"$T/err")"; RC=$?; refused "(s13) a folder rule that cannot be read is exit 2"
 
 echo "outsider-signals-selftest: $PASS passed, $FAIL failed"
 exit "$FAIL"
