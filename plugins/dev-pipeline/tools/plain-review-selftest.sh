@@ -584,23 +584,27 @@ git -C "$C" checkout -qf main; mkdir -p "$C/.claude"; echo '{"v":"mine"}' > "$CF
 [ "$(conf main)" = "main $CF|{\"v\":\"mine\"}" ] && ok "(p51) with none in the base, an untracked one of the main checkout counts" || bad "(p51) untracked: $(conf main)"
 bash "$TOOL" config "$C" no-such >/dev/null 2>&1; RC=$?; [ "$RC" -eq 1 ] && ok "(p51) a commit that cannot be read is exit 1" || bad "(p51) rc=$RC"
 
-# (p52) the default branch has no config, so the folder of the record is not known: the record and its plan stay out by name
+# (p52) the default branch has no config, so the folder of the record is not known: the record and its plan stay out by name,
+# but a file that sessions load as instructions is shown or named, whatever its name
 N="$T/unconf"; git init -q --bare "$T/unconf.git"; git -C "$T/unconf.git" symbolic-ref HEAD refs/heads/main
 git init -q -b main "$N" && git -C "$N" config user.email t@example.com && git -C "$N" config user.name t && git -C "$N" remote add origin "$T/unconf.git"
-echo base > "$N/a.txt"; git -C "$N" add -A && git -C "$N" commit -qm base; git -C "$N" checkout -qb work; mkdir -p "$N/specs/in" "$N/.claude/rules"
-echo '{"paths":{"plansDir":"specs"}}' > "$N/.claude/second-shift.config.json"; echo work > "$N/a.txt"
-for f in specs/r-7-decisions.md specs/in/R-7-Plan.md .claude/rules/r-7-plan.md r-7-plan.md; do echo "secret-row $f" > "$N/$f"; done
+echo base > "$N/a.txt"; git -C "$N" add -A && git -C "$N" commit -qm base; git -C "$N" checkout -qb work; mkdir -p "$N/specs/in" "$N/.claude/rules" "$N/.claude/specs" "$N/pkg/.claude/skills" "$N/tools/.claude-plugin" "$N/tools/agents" "$N/lib/agents"
+echo '{"paths":{"plansDir":"specs"}}' > "$N/.claude/second-shift.config.json"; echo work > "$N/a.txt"; echo '{"name":"tools"}' > "$N/tools/.claude-plugin/plugin.json"
+for f in specs/r-7-decisions.md specs/in/R-7-Plan.md .claude/specs/r-7-plan.md lib/agents/r-7-plan.md r-7-plan.md; do echo "secret-row $f" > "$N/$f"; done
+for f in .claude/rules/r-7-plan.md pkg/.claude/skills/r-7-plan.md tools/agents/r-7-plan.md; do echo "loaded-row" > "$N/$f"; done
 for f in specs/r-7-notes.md specs/r-70-plan.md; do echo "shown-row" > "$N/$f"; done
 git -C "$N" add -Af && git -C "$N" commit -qm work; git -C "$N" push -q origin main work; git -C "$N" fetch -q origin; H13="$(git -C "$N" rev-parse HEAD)"
 printf '%s\n' 'Do the work.' 'The record is r-7-decisions.md.' 'Its plan is r-7-plan.md.' 'Look at specs/r-7-notes.md.' > "$T/unconf-ticket.md"
-named_run() { # named_run <record name> [<flag>...]: what of the record the session could see, and the number of other rows
+LOADED='.claude/rules/r-7-plan.md pkg/.claude/skills/r-7-plan.md tools/agents/r-7-plan.md|./pkg/.claude/skills/r-7-plan.md ./specs/r-7-notes.md ./tools/agents/r-7-plan.md'
+named_run() { # named_run <record name> [<flag>...]: the paths and rows with such a name in the prompt, the ones in the copy, and the number of other rows
   local rec="$1"; shift
   FAKE_MODE=verdict bash "$TOOL" run --worktree "$N" --base origin/main --head "$H13" --out "$T/o23" --ticket "$T/unconf-ticket.md" --record "$rec" "$@" >/dev/null 2>&1; RC=$?
-  GOT="$(grep -ihoE 'secret-row [^ ]*|r-7-decisions|r-7-plan' "$T/prompt" | sort -u | paste -sd ' ' -)|$(cd "$T/o23/tree" && find . -iname 'r-7-*' | sort | paste -sd ' ' -)|$(grep -c '^+shown-row$' "$T/prompt")|$(grep -c 'specs/r-7-notes.md\.$' "$T/prompt")"
+  GOT="$(grep -ihoE 'secret-row [^ ]*|[^ ]*r-7-(decisions|plan)[^ ]*' "$T/prompt" | sed 's#^[ab]/##; s/[.,]*$//' | LC_ALL=C sort -u | paste -sd ' ' -)|$(cd "$T/o23/tree" && find . -iname 'r-7-*' | LC_ALL=C sort | paste -sd ' ' -)|$(grep -c '^+shown-row$' "$T/prompt")|$(grep -c 'specs/r-7-notes.md\.$' "$T/prompt")|$(grep -c '^+loaded-row$' "$T/prompt")"
 }
 for own in yes no; do for p in plain-review outsider-review; do
   named_run r-7-decisions.md --own-pr "$own" --prompt "$HERE/../skills/run/$p.md"
-  [ "$RC" -eq 0 ] && [ "$GOT" = '|./specs/r-7-notes.md|2|1' ] && ok "(p52) $p, --own-pr $own: no copy, diff or ticket text holds the record or its plan, in any folder" || bad "(p52) $p $own: rc=$RC $GOT"
+  n=2; [ "$p" = plain-review ] || n=3
+  [ "$RC" -eq 0 ] && [ "$GOT" = "$LOADED|2|1|$n" ] && ok "(p52) $p, --own-pr $own: no copy, diff or ticket text holds the record or its plan, and each instruction file of that name is shown or named" || bad "(p52) $p $own: rc=$RC $GOT"
 done; done
 named_run r-7-notes.md; [ "$RC" -eq 0 ] && [[ "$GOT" == *'secret-row specs/r-7-decisions.md'* && "$GOT" == *'./specs/r-7-notes.md'* ]] \
   && ok "(p52) a name that does not end in -decisions.md leaves no file out" || bad "(p52) other name: rc=$RC $GOT"

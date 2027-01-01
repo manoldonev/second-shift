@@ -14,7 +14,6 @@
 #                       where it comes from, then its text. `env <path>` is $SECOND_SHIFT_CONFIG when git does not track that file,
 #                       `base <commit>` the one of the commit, `main <path>` the main checkout's when git does not track it, else
 #                       `none`. 1 when the commit cannot be read
-#   plain-review.sh plans-dir <worktree> <base>   paths.plansDir of that config, else docs/plans
 #   plain-review.sh mcp-config <checkout> <out-file> [--base <ref>]   the main checkout's own MCP servers as an --mcp-config
 #                       file, mode 0600: the local-scope ones and those of its .mcp.json, without the disabled ones. 1 when
 #                       the file cannot be written
@@ -32,7 +31,8 @@
 #   plain-review.sh deny <base-disallowed> <read-dir>...   the session's --disallowedTools
 #   plain-review.sh left-out <worktree> <base> <record-name>   the names of the record and its plan, one a line, when the default
 #                       branch has no config and the name ends in -decisions.md; else nothing. With no origin, the base counts as
-#                       the default branch. tree, diff and strip take them as <name>s and leave them out in every folder
+#                       the default branch. tree, diff and strip take them as <name>s and leave them out in every folder, but tree and
+#                       diff keep a file that sessions load as instructions
 #   plain-review.sh tree <worktree> <head> <plans-dir> <dir> [<name>...]     the head as files, with no .git and no plans dir
 #   plain-review.sh diff <worktree> <base> <head> <plans-dir> [<prompt-file or ''> [<name>...]]   <base>...<head> less the paths the tree
 #                       leaves out. When the header of the prompt file has the line `agent-files: in the diff`, the agent
@@ -305,10 +305,29 @@ deny() {
 # Without the PR's own Claude settings, MCP config and local instructions, which a headless session would load. The
 # diff leaves out the same paths, unless the prompt asks for the agent files, so a record kept under .claude/ stays out
 # when the plans dir resolves elsewhere. Without letter case, because a disk can ignore it
-blind_paths() { # blind_paths <plans-dir> [<name>...]: each name in every folder
-  local n; printf '%s\n' . ":(exclude,icase)$1" ":(exclude,icase).claude" ":(exclude,icase).mcp.json" ":(exclude,icase)CLAUDE.local.md"; shift
-  # shellcheck disable=SC2001  # the replacement holds the match, which bash 3.2 cannot write
-  for n in "$@"; do printf ':(exclude,icase,glob)**/%s\n' "$(sed 's/[][*?\\]/\\&/g' <<<"$n")"; done
+blind_paths() { printf '%s\n' . ":(exclude,icase)$1" ":(exclude,icase).claude" ":(exclude,icase).mcp.json" ":(exclude,icase)CLAUDE.local.md"; } # blind_paths <plans-dir>
+lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
+loaded() { # loaded <worktree> <commit> <path>: 0 when its folder makes it a file that sessions load: one of a .claude/ folder, or of a plugin
+  local d="$3" in=""
+  case "/$(lower "$3")" in */.claude/skills/*|*/.claude/agents/*|*/.claude/commands/*|*/.claude/rules/*|*/.claude/output-styles/*|*/.claude/hooks/*|*/.claude/second-shift/*) return 0 ;; esac
+  while [ -n "$d" ]; do
+    case "$d" in */*) d="${d%/*}" ;; *) d="" ;; esac
+    [ -z "$in" ] || ! git -C "$1" cat-file -e "$2:${d:+$d/}.claude-plugin" 2>/dev/null || return 0
+    case "$(lower "${d##*/}")" in skills|agents|commands|output-styles|hooks) in=1 ;; esac
+  done
+  return 1
+}
+# The author of a PR picks the names of its files, so a name hides no file that sessions load
+record_files() { # record_files <worktree> <commit> [<name>...]: NUL-ended, each path there with such a name, in any letter case, that sessions do not load
+  local wt="$1" c="$2" none n f; shift 2
+  [ $# -gt 0 ] || return 0
+  none="$(git -C "$wt" hash-object -t tree /dev/null)" || return 1
+  for n in "$@"; do
+    # shellcheck disable=SC2001  # the replacement holds the match, which bash 3.2 cannot write
+    while IFS= read -r -d '' f; do
+      [ "$(lower "${f##*/}")" != "$(lower "$n")" ] || loaded "$wt" "$c" "$f" || printf '%s\0' "$f"
+    done < <(git -C "$wt" diff --no-relative --no-renames --name-only -z "$none" "$c" -- ":(icase,glob)**/$(sed 's/[][*?\\]/\\&/g' <<<"$n")")
+  done
 }
 # Not with git archive, which leaves out what the PR marks export-ignore. The empty tree as the source of the attributes
 # keeps each file as committed: no encoding or filter of the PR changes its text. No hook, because a relative
@@ -316,7 +335,8 @@ blind_paths() { # blind_paths <plans-dir> [<name>...]: each name in every folder
 tree() {
   local dir none l rc p=()
   mkdir -p "$4" && dir="$(cd "$4" && pwd -P)" && none="$(git -C "$1" hash-object -t tree /dev/null)" || return 1
-  while IFS= read -r l; do p+=("$l"); done < <(blind_paths "$3" "${@:5}")
+  while IFS= read -r l; do p+=("$l"); done < <(blind_paths "$3")
+  while IFS= read -r -d '' l; do p+=(":(exclude,literal)$l"); done < <(record_files "$1" "$2" "${@:5}")
   ( export GIT_INDEX_FILE="$dir.index" GIT_ATTR_SOURCE="$none"
     git -C "$1" -c core.hooksPath=/dev/null read-tree "$2" \
       && git -C "$1" ls-files -z -- "${p[@]}" | git -C "$1" -c core.symlinks=false checkout-index -f -z --stdin --prefix="$dir/" ); rc=$?
@@ -336,11 +356,11 @@ text_diff() { # text_diff <worktree> <range> <pathspec>...
   git -C "$wt" diff "${d[@]}" "$range" -- "$@" ${rest[@]+"${rest[@]}"} || return
   [ ${#marked[@]} -eq 0 ] || git -C "$wt" diff "${d[@]}" --text "$range" -- "${marked[@]}"
 }
-case_clashes() { # case_clashes <worktree> <head> <plans-dir> [<name>...]: each set of paths of which a disk that ignores case holds one
-  git -C "$1" ls-tree -r -z --name-only "$2" | lines_of_z | PLANS="$3" NAMES="$(printf '%s\n' "${@:4}")" LC_ALL=C awk '
-    BEGIN { plans = tolower(ENVIRON["PLANS"]) "/"; k = split(tolower(ENVIRON["NAMES"]), p, "\n"); for (i = 1; i <= k; i++) out[p[i]] = 1; k = 0 }
-    { l = tolower($0); if (index(l, plans) == 1 || l ~ /^\.claude\//) next
-      n = split(l, p, "/"); if (p[n] in out) next
+case_clashes() { # case_clashes <worktree> <head> <plans-dir> [<left-out path>...]: each set of paths of which a disk that ignores case holds one
+  git -C "$1" ls-tree -r -z --name-only "$2" | lines_of_z | PLANS="$3" OUT="$(printf '%s\0' "${@:4}" | lines_of_z)" LC_ALL=C awk '
+    BEGIN { plans = tolower(ENVIRON["PLANS"]) "/"; k = split(tolower(ENVIRON["OUT"]), p, "\n"); for (i = 1; i <= k; i++) out[p[i]] = 1; k = 0 }
+    { l = tolower($0); if (index(l, plans) == 1 || l ~ /^\.claude\// || l in out) next
+      n = split(l, p, "/")
       if (!(l in all)) order[++k] = l; else clash[l] = 1
       all[l] = all[l] (all[l] == "" ? "" : " and ") $0
       d = ""; for (i = 1; i < n; i++) { d = d p[i]; dir[d] = 1; d = d "/" } }
@@ -348,21 +368,21 @@ case_clashes() { # case_clashes <worktree> <head> <plans-dir> [<name>...]: each 
 }
 listed() { LC_ALL=C tr '\000-\011\013-\037\177`' '?' | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }'; }
 blind_diff() {
-  local p=() left=() f l mb clash line="" agents="" plans names
+  local p=() left=() records=() f l mb clash line="" agents="" plans
   plans="$(printf '%s' "${4%/}" | tr '[:upper:]' '[:lower:]')"; plans="${plans#./}"
-  names=$'\n'"$(printf '%s\n' "${@:6}" | tr '[:upper:]' '[:lower:]')"$'\n'
-  while IFS= read -r f; do p+=("$f"); done < <(blind_paths "$4" "${@:6}")
+  while IFS= read -r f; do p+=("$f"); done < <(blind_paths "$4")
   [ -z "${5:-}" ] || ! wants_agent_files "$5" || agents=1
   # attributes of the base: a .gitattributes of the PR hides no change, and a bundle that the base marks binary does not
   # fill the prompt. A git without GIT_ATTR_SOURCE ignores it and reads the worktree's attributes
   mb="$(git -C "$1" merge-base "$2" "$3")" || return
+  while IFS= read -r -d '' f; do records+=("$f"); p+=(":(exclude,literal)$f"); done < <(record_files "$1" "$mb" "${@:6}"; record_files "$1" "$3" "${@:6}")
   GIT_ATTR_SOURCE="$mb" git -C "$1" diff --no-ext-diff --no-textconv --no-relative "$2...$3" -- "${p[@]}" || return
   # the agent files that the tree leaves out come as text alone, where the prompt asks for them. A text document counts
   # as one only where a session loads it, so notes kept under .claude/ stay out like the plans do
   p=()
   while IFS= read -r -d '' f; do
+    for l in ${records[@]+"${records[@]}"}; do [ "$l" != "$f" ] || continue 2; done
     l="$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')"
-    case "$names" in *$'\n'"${l##*/}"$'\n'*) continue ;; esac
     case "$l" in
       # a document of a plans folder is a plan or the record, unless it is one that a session loads as its instructions.
       # Only the folder makes it one: a name such as x-decisions.md is the PR author's to choose
@@ -379,7 +399,7 @@ blind_diff() {
   done < <(git -C "$1" diff --no-relative --no-renames --name-only -z "$2...$3" -- ":(icase).claude" ":(icase).mcp.json" ":(icase)CLAUDE.local.md" \
     ":(icase)$4")
   [ ${#p[@]} -eq 0 ] || text_diff "$1" "$2...$3" "${p[@]}" || return
-  clash="$(case_clashes "$1" "$3" "$plans" "${@:6}")" || return
+  clash="$(case_clashes "$1" "$3" "$plans" ${records[@]+"${records[@]}"})" || return
   [ ${#left[@]} -eq 0 ] || line="Changed files that neither this diff nor the tree holds: $(printf '%s\n' "${left[@]//$'\n'/?}" | listed)."
   [ -z "$clash" ] || line="${line:+$line }Paths of which the tree holds only one on a disk that ignores the case of letters: $(listed <<<"$clash")."
   [ -z "$line" ] || printf '%s\n' "$line"
@@ -536,7 +556,6 @@ case "$cmd" in
   ticket-text) [ $# -ge 1 ] || usage; ticket_text "$@" ;;
   prompt) [ $# -ge 4 ] && [ $# -le 5 ] || usage; prompt "$@" ;;
   own-base) [ $# -eq 3 ] || usage; own_base "$@" ;;
-  plans-dir) [ $# -eq 2 ] || usage; plans_dir "$@" ;;
   mcp-config) [ $# -ge 2 ] || usage; mcp_config "$@" ;;
   mcp-settings) [ $# -eq 2 ] || [ $# -eq 3 ] || usage; mcp_settings "$@" ;;
   base-settings) [ $# -eq 2 ] || usage; base_settings "$@" ;;
