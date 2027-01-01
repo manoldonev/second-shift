@@ -71,7 +71,7 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,65p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,67p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it

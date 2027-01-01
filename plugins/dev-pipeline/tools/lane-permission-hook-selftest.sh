@@ -236,7 +236,7 @@ words() { tr ' ' '\n' <<<"$1" | sort | tr '\n' ' '; }
 [ "$(list jira)" = "$(words "$JIRA_READS")" ] && [ "$(list figma)" = "$(words "$FIGMA_READS")" ] && [ "$(list jira,figma)" = "$(words "$JIRA_READS $FIGMA_READS")" ] \
   && ok "(h9) --list prints the reads of each family that it allows" || bad "(h9) --list: jira '$(list jira)' figma '$(list figma)' both '$(list jira,figma)'"
 said=""
-for i in "Edit$(file_in "$WT/.claude/NOTES.md")" "Write $(file_in "$WT/.claude/settings.json")" "Bash $(bash_in "chmod +x sub/a.sh")" "Bash $(bash_in "ls /")"; do
+for i in "Edit $(file_in "$WT/.claude/NOTES.md")" "Write $(file_in "$WT/.claude/settings.json")" "Bash $(bash_in "chmod +x sub/a.sh")" "Bash $(bash_in "ls /")"; do
   said="$said$(jq -cn --arg t "${i%% *}" --argjson i "${i#* }" --arg cwd "$WT" '{cwd:$cwd,tool_name:$t,tool_input:$i}' | bash "$HOOK" --mcp jira)"
 done
 [ -z "$said" ] && ok "(h9) with no worktree an edit, a write, a chmod and a lookup get no answer" || bad "(h9) decided without a worktree: $said"
