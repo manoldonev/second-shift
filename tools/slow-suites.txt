@@ -22,6 +22,7 @@ plugins/dev-pipeline/skills/run/run-rows-selftest.sh
 plugins/dev-pipeline/skills/run/run-selftest.sh
 plugins/dev-pipeline/skills/run/run-shared-text-selftest.sh
 plugins/dev-pipeline/skills/run/run-stop-selftest.sh
+plugins/dev-pipeline/skills/run/run-ticket-text-selftest.sh
 plugins/dev-pipeline/skills/run/run-verdict-selftest.sh
 plugins/dev-pipeline/tools/plain-review-selftest.sh
 plugins/dev-pipeline/tools/verdict-join-selftest.sh

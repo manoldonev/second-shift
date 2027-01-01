@@ -12,14 +12,21 @@ echo "[run-review-only-selftest] a review of an open lane PR without a build"
 # The lib's fake gh, plus the PR fields that --review-only reads. Their shape is recorded from `gh pr view <pr> --json
 # state,isCrossRepository,baseRefName,headRefName,url,body,author` on a lane PR; $FAKE_GH/pr-fields.json overrides them. The
 # failed read is recorded from the same command on a number with no PR: this line on stderr, exit 1. With
-# $FAKE_GH/no-user-first, the first read of the login fails as the lib's no-user does, and the later ones do not
+# $FAKE_GH/no-user-first, the first read of the login fails as the lib's no-user does, and the later ones do not.
+# The activity list holds one push of the operator with the head, and the entries of $FAKE_GH/pushes.json; its shape is that of
+# "List repository activities", https://docs.github.com/en/rest/repos/repos#list-repository-activities
 cat > "$T/bin/gh-pr" <<'EOF'
 #!/usr/bin/env bash
+ref="$(jq -r '.headRefName // "second-shift/42"' "$FAKE_GH/pr-fields.json" 2>/dev/null)"
+head="$(git -C "$FAKE_GH/../origin.git" rev-parse -q --verify "refs/heads/$ref")"
 case "$*" in
   "pr view 7 "*headRefName*)
     [ ! -f "$FAKE_GH/pr-unreadable" ] || { echo 'GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)' >&2; exit 1; }
-    jq -n --rawfile b "$FAKE_GH/pr-created-body.txt" --slurpfile o "$FAKE_GH/pr-fields.json" \
-      '{author:{id:"U_1",is_bot:false,login:"tester",name:""},baseRefName:"main",body:$b,headRefName:"second-shift/42",isCrossRepository:false,state:"OPEN",url:"https://x/pr/7"} + $o[0]' ;;
+    jq -n --rawfile b "$FAKE_GH/pr-created-body.txt" --slurpfile o "$FAKE_GH/pr-fields.json" --arg h "$head" \
+      '{author:{id:"U_1",is_bot:false,login:"tester",name:""},baseRefName:"main",body:$b,headRefName:"second-shift/42",headRefOid:$h,isCrossRepository:false,state:"OPEN",url:"https://x/pr/7"} + $o[0]' ;;
+  "api --method GET repos/o/r/activity "*"-f ref=refs/heads/$ref "*)
+    [ -f "$FAKE_GH/pushes.json" ] || echo '[]' > "$FAKE_GH/pushes.json"
+    jq --arg h "$head" '[{id:1,node_id:"n",before:"0",after:$h,ref:"r",timestamp:"2027-01-01T00:00:00Z",activity_type:"push",actor:{login:"tester"}}] + .' "$FAKE_GH/pushes.json" ;;
   "api user"*)
     [ ! -f "$FAKE_GH/no-user-first" ] || { rm "$FAKE_GH/no-user-first"; echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }
     exec "$(dirname "$0")/gh" "$@" ;;
@@ -138,8 +145,8 @@ i=0; for x in 'Closes [GH-42](https://acme.atlassian.net/browse/GH-42)' "\`Close
   lane_pr ann/gh-42 GH-42; pr_body "$BASELINE" "$x"; echo review-approve > "$FAKE_CLAUDE_PLAN"; review_only 7; expect approved "(jira-form-$i) $x"
 done
 
-# (theirs-*, own) a PR that changes the agent files: the last session of another person's PR starts with the base's, and
-# the operator's own PR with the worktree's, as in a normal run
+# (theirs-*, own) a PR that changes the agent files: the last session of another person's PR, or of the operator's PR that
+# another account pushed to, starts with the base's, and the operator's own PR with the worktree's, as in a normal run
 export CLAUDE_CONFIG_DIR="$T/cfg"; mkdir -p "$CLAUDE_CONFIG_DIR"
 agent_pr() { # agent_pr [<branch>] [<key>]: a base with agent files, and a lane PR that changes each of them
   local m="$d/main"
@@ -165,9 +172,10 @@ from_base() { # from_base: 0 when the last session took the base's settings and 
     && base_servers_in "$FAKE_GH"/servers-42-review-*.1.json \
     && grep -qF "show '$(git -C "$d/main" rev-parse refs/remotes/origin/main):.claude/second-shift/review-context.md'" "$FAKE_GH/prompt-1.txt"
 }
-for c in author bot unnamed login tag; do
+for c in author pusher bot unnamed login tag; do
   fixture "theirs-$c"; agent_pr
   case "$c" in
+    pusher) jq -n '[{id:2,node_id:"n",before:"0",after:"0123",ref:"r",timestamp:"2027-01-01T00:00:00Z",activity_type:"force_push",actor:{login:"ann"}}]' > "$FAKE_GH/pushes.json" ;;
     author) pr_fields '{"author":{"id":"U_2","is_bot":false,"login":"ann","name":"Ann"}}' ;;
     bot) pr_fields '{"author":{"is_bot":true,"login":"app/acme"}}' ;;
     unnamed) pr_fields '{"author":null}' ;;
