@@ -45,3 +45,9 @@
 
 - [x] 8.1 Tests: the base's servers when a PR changes `.mcp.json`, and the files of a plans folder that are no plan (`plain-review-selftest.sh`, `run-review-only-selftest.sh`, `run-mcp-access-selftest.sh`)
 - [x] 8.2 The project file of the base branch, and the last line of the diff (`plain-review.sh`, `run.sh`)
+
+## 9. After the third review
+
+- [x] 9.1 Tests: a base branch that the PR's author wrote, an untracked `settings.json`, and the prompt of the dispatched design reviewer (`plain-review-selftest.sh`, `run-review-only-selftest.sh`)
+- [x] 9.2 The repo's own base branch for the servers, plugins and rules, and the operator's own `settings.json` (`plain-review.sh`, `review/SKILL.md`)
+- [x] 9.3 The dispatched reviewer reads the files of `.claude/second-shift/` from the base (`run.sh`)

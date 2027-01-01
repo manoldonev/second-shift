@@ -177,6 +177,16 @@ for c in author bot unnamed login; do
   [ "$(verdicts)" -eq 1 ] && from_base && ok "(theirs-$c) user settings alone, with the base's permissions, plugins and rules; no hook, and the base's servers in place of the changed .mcp.json" \
     || bad "(theirs-$c) args: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-1500) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
 done
+# (frames-*) the design-fidelity reviewer that the session dispatches loads files of .claude/second-shift/ by its own text
+for c in theirs own; do
+  FIXTURE_CONFIG="{\"tracker\":{\"type\":\"github\",\"branchPrefix\":\"second-shift/\"},\"paths\":{\"plansDir\":\"docs/plans\"},\"design\":{\"provider\":\"figma\",\"liveRender\":{\"command\":\"cp $T/px.png {out}\",\"smokeCommand\":\"true\"}}}" \
+    fixture "frames-$c" "- true" $'\n## Design frames\n\n| RS | route | state | frame | must-show |\n| --- | --- | --- | --- | --- |\n| RS-1 | a | default | 1:2 | ok |\n'
+  lane_pr; echo review-approve > "$FAKE_CLAUDE_PLAN"; [ "$c" = own ] || pr_fields '{"author":{"login":"ann"}}'
+  review_only 7; expect approved "(frames-$c) a PR with design frames"
+  n="$(grep -A1 'dispatch one design-fidelity reviewer' "$FAKE_GH/prompt-1.txt" | grep -c "in its prompt, as written: .*$d/wt/42 show origin/main:<path>")"
+  [ "$n" -eq "$([ "$c" = theirs ] && echo 1 || echo 0)" ] \
+    && ok "(frames-$c) the dispatched reviewer is sent to the base's files only for another person's PR" || bad "(frames-$c) $n such lines"
+done
 fixture own; agent_pr; review_only 7; expect approved "(own) the operator's own PR"
 a="$FAKE_GH/args-1.txt"
 [ "$(flag_of "$a" --setting-sources)" = user,project,local ] && grep -q "/wt/42$" <<<"$(grep -A1 -x -- --add-dir "$a")" && ! grep -qx -- '--append-system-prompt-file\|--mcp-config\|--strict-mcp-config' "$a" \

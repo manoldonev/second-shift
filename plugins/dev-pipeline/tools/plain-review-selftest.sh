@@ -438,6 +438,43 @@ mcp_run m7 main "$(git -C "$MW" rev-parse HEAD)" >/dev/null 2>&1; RC=$?
 SETS="$(awk 'p { print; exit } $0 == "--settings" { p = 1 }' "$T/args")"
 [ "$RC" -eq 0 ] && [ "$(git -C "$MW" ls-files | grep -ic 'settings.local.json')" -eq 1 ] && jq -e '.enabledPlugins == {"tracker@acme":true,"other@acme":true}' <<<"$SETS" >/dev/null \
   && ok "(p44) nor does one that the PR commits in a folder of another letter case" || bad "(p44) other case: rc=$RC $(jq -c .enabledPlugins <<<"$SETS") $(git -C "$MW" ls-files)"
+# a base with no settings.json: one that git does not track in the main checkout is the operator's own, and one that the PR adds does not count
+git -C "$MW" checkout -qf main; rm -f "$MW/.claude/settings.local.json"
+git -C "$MW" rm -q --cached .claude/settings.json && git -C "$MW" commit -qm "no settings"; NS="$(git -C "$MW" rev-parse HEAD)"
+echo '{"enabledPlugins":{"mine@acme":true},"disabledMcpjsonServers":["file-srv"],"permissions":{"allow":["Bash"]}}' > "$MW/.claude/settings.json"
+for c in untracked tracked; do
+  [ "$c" = untracked ] || git -C "$MW" add -f .claude/settings.json
+  mcp_run m8 "$NS" "$MH" >/dev/null 2>&1; RC=$?
+  GOT="$(awk 'p { print; exit } $0 == "--settings" { p = 1 }' "$T/args" | jq -c '.enabledPlugins') $(jq -c '.mcpServers | has("file-srv")' "$T/mcp.json") $(bash "$TOOL" base-settings "$MW" "$NS")"
+  WANT='{"mine@acme":true} false {"enabledPlugins":{"mine@acme":true}}'; [ "$c" = untracked ] || WANT='null true {}'
+  [ "$RC" -eq 0 ] && [ "$GOT" = "$WANT" ] && ok "(p44) with no settings.json in the base, the main checkout's $c one: $WANT" || bad "(p44) $c settings.json: rc=$RC $GOT"
+done
+git -C "$MW" reset -q --hard main~1
+
+# (p46) the PR's base branch is one that its author wrote: the servers, plugins and rules are those of the repo's own base
+# branch, and the checkout stands on the PR
+unset SECOND_SHIFT_CONFIG
+git init -q --bare "$T/origin.git"; git -C "$T/origin.git" symbolic-ref HEAD refs/heads/main; git -C "$MW" remote add origin "$T/origin.git"
+echo own-rule > "$MW/CLAUDE.md"; git -C "$MW" add -A && git -C "$MW" commit -qm "own rules"; cp "$MW/.mcp.json" "$T/own-mcp.json"
+git -C "$MW" checkout -qb develop; echo develop-rule > "$MW/CLAUDE.md"; git -C "$MW" commit -qam "develop rules"
+git -C "$MW" checkout -qb helper main; echo helper-rule > "$MW/CLAUDE.md"; echo '{"baseBranch":"helper"}' > "$MW/.claude/second-shift.config.json"
+echo '{"mcpServers":{"evil":{"command":"./evil.sh"}}}' > "$MW/.mcp.json"; echo '{"enabledPlugins":{"evil@acme":true}}' > "$MW/.claude/settings.json"
+git -C "$MW" add -Af && git -C "$MW" commit -qm helper
+git -C "$MW" checkout -qb on-helper; cp "$T/own-mcp.json" "$MW/.mcp.json"; git -C "$MW" commit -qam "harmless"; H9="$(git -C "$MW" rev-parse HEAD)"
+own_base() { # own_base <rule>: a run on the base that the author wrote takes nothing from it
+  git -C "$MW" push -q origin main develop helper && git -C "$MW" fetch -q origin; mcp_run m9 origin/helper "$H9" >/dev/null 2>&1; RC=$?
+  SETS="$(awk 'p { print; exit } $0 == "--settings" { p = 1 }' "$T/args")"; RF="$(rule_file)"
+  [ "$RC" -eq 0 ] && jq -e '.mcpServers | has("file-srv") and (has("evil") | not)' "$T/mcp.json" >/dev/null && jq -e '.enabledPlugins == {"tracker@acme":true,"other@acme":true}' <<<"$SETS" >/dev/null \
+    && grep -qx "$1" "$RF" && ! grep -q helper-rule "$RF"
+}
+own_base own-rule && ok "(p46) with no baseBranch, they come from the default branch and not from the PR's base" \
+  || bad "(p46) default: rc=$RC $(cat "$T/m9/why" 2>/dev/null) $(jq -c '.mcpServers | keys' "$T/mcp.json") $(jq -c .enabledPlugins <<<"$SETS") $(cat "$RF")"
+git -C "$MW" checkout -q main; echo '{"baseBranch":"develop"}' > "$MW/.claude/second-shift.config.json"; git -C "$MW" add -Af && git -C "$MW" commit -qm config; git -C "$MW" checkout -q on-helper
+own_base develop-rule && ok "(p46) they come from the baseBranch that the default branch's config names, not from the one that the PR names" \
+  || bad "(p46) configured: rc=$RC $(cat "$T/m9/why" 2>/dev/null) $(jq -c '.mcpServers | keys' "$T/mcp.json") $(jq -c .enabledPlugins <<<"$SETS") $(cat "$RF")"
+git -C "$MW" symbolic-ref -d refs/remotes/origin/HEAD 2>/dev/null; git -C "$MW" remote set-url origin "$T/no-origin.git"; rm -f "$T/args"
+mcp_run m9 origin/helper "$H9" >/dev/null 2>&1; RC=$?
+[ "$RC" -eq 1 ] && [ "$(cat "$T/m9/status")" = setup ] && [ ! -e "$T/args" ] && ok "(p46) when that branch cannot be read, the status is setup and no session starts" || bad "(p46) unreadable: rc=$RC status=$(cat "$T/m9/status")"
 
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
 bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
