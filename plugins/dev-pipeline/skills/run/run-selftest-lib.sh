@@ -49,8 +49,9 @@ cat > "$T/bin/gh" <<'EOF'
 S="$FAKE_GH"; sub="$1 $2"; path="${2:-}"; shift 2
 case "$sub" in
   "issue view")  case "$*" in *state*) cat "$S/state" ;; *labels*) cat "$S/labels" 2>/dev/null ;;
-                   *body*) [ -f "$S/issue-unreadable" ] && exit 1   # the joined review's ticket read; its second line links the record
-                           jq -n '{title:"a change",body:"Do the thing in src/a.ts.\nSee docs/plans/main-42-decisions.md for the record.",comments:[{author:{login:"jdoe"},authorAssociation:"OWNER",isMinimized:false,viewerDidAuthor:false,body:"Keep the log line in src/b.ts.\nThe record is docs/plans/main-42-decisions.md."},{author:{login:"passerby"},authorAssociation:"NONE",isMinimized:false,viewerDidAuthor:false,body:"Drop the log line."},{author:{login:"lane"},body:"<!-- dev-pipeline -->\n<!-- stage: lean-claimed -->\nClaimed by the lane."},{author:{login:"lane"},body:"second-shift run r0: needs-work — an earlier run\nhttps://github.com/o/r/pull/7\ncost_usd: 1.00"}]}' ;; esac ;;
+                   *comments*) # the joined review's ticket read; its second line links the record. A read of the comments alone prints no other field
+                           f=.; case "$*" in *body*) [ ! -f "$S/issue-unreadable" ] || exit 1 ;; *) [ ! -f "$S/comments-unreadable" ] || exit 1; f='{comments}' ;; esac
+                           jq -n '{title:"a change",body:"Do the thing in src/a.ts.\nSee docs/plans/main-42-decisions.md for the record.",comments:[{author:{login:"jdoe"},authorAssociation:"OWNER",isMinimized:false,viewerDidAuthor:false,body:"Keep the log line in src/b.ts.\nThe record is docs/plans/main-42-decisions.md."},{author:{login:"passerby"},authorAssociation:"NONE",isMinimized:false,viewerDidAuthor:false,body:"Drop the log line."},{author:{login:"lane"},body:"<!-- dev-pipeline -->\n<!-- stage: lean-claimed -->\nClaimed by the lane."},{author:{login:"lane"},body:"second-shift run r0: needs-work — an earlier run\nhttps://github.com/o/r/pull/7\ncost_usd: 1.00"}]}' | jq "$f" ;; esac ;;
   "issue edit")  add=""; rm=""; while [ $# -gt 0 ]; do case "$1" in --add-label) add="$2"; shift 2;; --remove-label) rm="$2"; shift 2;; *) shift;; esac; done
                  [ -n "$add" ] && echo "$add" >> "$S/labels"; [ -n "$rm" ] && { grep -vx "$rm" "$S/labels" > "$S/l.tmp"; mv "$S/l.tmp" "$S/labels"; } ;;
   "issue comment") echo "$*" >> "$S/issue-comments" ;;
@@ -126,7 +127,14 @@ case "$sub" in
   # `gh api user` under an App installation token, which cannot read /user
   "api user")    [ -f "$S/no-user" ] && [ "$(cat "$S/calls" 2>/dev/null || echo 0)" -ge "$(cat "$S/no-user")" ] && { echo 'HTTP 403: Resource not accessible by integration' >&2; exit 1; }
                  echo tester ;;
-  "api graphql") [ -f "$S/minimize-fail" ] && { cat "$S/minimize-fail" >&2; exit 1; }   # one line per minimize: who, the node id
+  # the ticket's text and who changed it: the operator's issue, unless $S/ticket-<k>.json gives other fields from the k-th read of
+  # the run on. The shape is GraphQL's Issue and RenamedTitleEvent, where author, editor, lastEditedAt and actor can be null
+  # (https://docs.github.com/public/fpt/schema.docs.graphql). $S/ticket-fail-<k> fails that read, exit 1: gh_help_exit-codes, as above
+  "api graphql") case "$*" in *authorAssociation*)
+                   k=$(($(cat "$S/ticket-reads" 2>/dev/null || echo 0) + 1)); echo "$k" > "$S/ticket-reads"; [ ! -f "$S/ticket-fail-$k" ] || exit 1
+                   o='{}'; for i in $(seq 1 "$k"); do [ ! -f "$S/ticket-$i.json" ] || o="$(cat "$S/ticket-$i.json")"; done
+                   jq -n --argjson o "$o" '{data:{repository:{issue:({title:"a change",body:"Do the thing in src/a.ts.",authorAssociation:"OWNER",viewerDidAuthor:true,author:{login:"tester"},editor:null,lastEditedAt:null,timelineItems:{nodes:[]}} + $o)}}}'; exit 0 ;; esac
+                 [ -f "$S/minimize-fail" ] && { cat "$S/minimize-fail" >&2; exit 1; }   # one line per minimize: who, the node id
                  for a in "$@"; do case "$a" in id=*) echo "${FAKE_GH_AS:-operator} ${a#id=}" >> "$S/minimized" ;; esac; done; echo '{}' ;;
   api*)         case "$path" in
                   *comments*) cat "$S/comments.json" ;; *pulls*) echo '{"body":"built-by: fake"}' ;; *) echo '{}' ;; esac ;;

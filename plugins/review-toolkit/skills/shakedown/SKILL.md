@@ -429,7 +429,12 @@ Each finding states its origin, with the reason: this PR, older than this PR, a 
 
 In the chat report, "Findings for later tickets" has one entry for each finding, with its evidence and its tracker search, so that the operator can file it. In the PR comment it is one line, with no evidence. With no such finding, the comment has no line.
 
-**A hole that lets an outsider in.** A hole of this PR is a defect like any other. A hole that is older than the PR goes into the PR comment only when `gh repo view <owner>/<repo> --json visibility --jq .visibility` prints exactly `PRIVATE` for the PR's repo. On any other answer, and when the command fails, tell the operator about it in the chat, and leave it out of each PR comment, its count, its scenario's result and "Reaches a customer" included. Tell the operator that the comment leaves it out.
+**A hole that lets an outsider in.** A hole that exists only at the head of a PR that is not merged is a defect like any other. A hole is live when the PR is merged, when the hole is older than the PR, when a later commit brought it, or when its origin is not established. A live hole goes into a PR comment only when `gh repo view <owner>/<repo> --json visibility --jq .visibility` prints exactly `PRIVATE` for the PR's repo. On any other answer, and when the command fails:
+
+- Tell the operator about the hole in the chat, and leave it out of each PR comment, its count, its scenario's result and "Reaches a customer" included. Tell the operator that the comment leaves it out, and that everyone can read an issue on a public repo.
+- Just before you post, run `gh pr view <url> --json state --jq .state` again. When it prints `MERGED`, or fails, a hole of this PR is live: take it out of the comment too.
+- When this PR brought a hole that you left out, or the origin of one is not established, leave the sentence `No defect found in this PR.` out of the comment. For a hole that is older, or that a later commit brought, the sentence stays when the PR has no defect, because it is true.
+- The comment never says or hints that something was left out.
 
 The chat report and the comment have "Not covered". One line names the categories of section 3 that do not apply, each with a short reason. Then one entry for each sub-check of a covered category that never became a scenario, with one reason. Each item of the plan's "What I won't test" appears here too. A planned scenario that did not run goes under "Not run live", not here.
 

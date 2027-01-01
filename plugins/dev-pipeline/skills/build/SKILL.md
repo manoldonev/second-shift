@@ -61,7 +61,11 @@ This path does not do the steps that the scheduler does after its build:
    position, and change nothing else. When the departed text is a comment's, never edit the
    comment: add one sentence at the end of the body that names the comment's author and states the
    chosen behavior. On github: `gh issue view <issue> --json body`, edit,
-   `gh issue edit <issue> --body-file <file>`. Under jira, edit the description. Under jira
+   `gh issue edit <issue> --body-file <file>`. When the prompt itself holds the ticket's body, edit that
+   text, without the `> ` of each line, and not the body that `gh issue view` prints. For each later change
+   in this session, edit the body that this session wrote last, so that the earlier changes stay. When the
+   body that `gh issue view` prints differs from the text that you started the change from, write all the same, and tell the operator that your write replaces an edit and that the issue's edit
+   history holds it. Under jira, edit the description. Under jira
    `tracker.writes: false`, make no write: add the ticket edit as a request to the PR body's
    `## Before you merge` section. The same holds for an answer that the operator gives in this
    session to a `pause-and-ask` stop.

@@ -98,10 +98,26 @@ Watch it as in step 3 and read its terminal as in step 4, with these differences
   CI check.
 - `env-pr-not-reviewable` (rc 2) means that the PR is not an open lane PR of this repo. The detail
   line names the reason.
-- When the author of the PR is not the account that runs `R`, the review that sees the record takes its permissions,
-  plugins and rules from the base branch. It loads no setting, hook, MCP server or instruction file of the PR. The
+- When another account than the one that runs `R` opened the PR or pushed to its branch, or when that
+  cannot be read, the review that sees the record takes its permissions, plugins and rules from the base
+  branch. `R` looks again at each head that it takes, so a push during the run counts too. A `review only:`
+  line of the log gives the reason. The review loads no setting, hook, MCP server or instruction file of the PR. The
   repo's checks still run the PR's own code.
 - `build-inflight` means that the lane worktree holds unsaved work, and nothing was reviewed.
+
+## Which ticket text the sessions work from
+
+Each session reads the ticket from the tracker. One case is different: a GitHub issue whose author is
+no owner, member or collaborator of the repo and not the account that runs `R`. Its title and body
+stay as they stood at the launch, and the sessions get them in their prompts.
+
+- A later edit of the author does not count. A `ticket:` line of the log and the verdict's `## Notes`
+  name it. Read the edit, and launch `R` again when it must count.
+- A later edit of any other account counts from the next session on, as a whole.
+- When the author edits again after such an edit and before the next session, both count only from the
+  next launch on. To keep the other edit without the author's, undo the author's edit first.
+
+Each launch takes the text as it stands then, `--resume`, `--review-only` and `--handoff` included.
 
 ## Who removes a worktree
 
