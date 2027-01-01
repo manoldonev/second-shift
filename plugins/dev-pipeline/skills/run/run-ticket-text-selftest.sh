@@ -9,7 +9,8 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/run-selftest-lib.sh"
 
 echo "[run-ticket-text-selftest] the ticket text that the sessions work from"
 
-# The reads of the text in a run: 1 at the launch, 2 before the first build, 3 before its review, 4 and 5 in the next round
+# The reads of the text in a run: 1 at the launch, 2 before the first build, 3 before its blind sessions, 4 before its last
+# review session, 5 to 7 in the next round
 ticket() { # ticket <k> <body> [<fields>]: from the k-th read on, ann's issue with that body
   local none='{}'
   jq -n --arg b "$2" --argjson o "${3:-$none}" '{body:$b,authorAssociation:"NONE",viewerDidAuthor:false,author:{login:"ann"}} + $o' > "$FAKE_GH/ticket-$1.json"
@@ -39,18 +40,31 @@ holds plain-prompt-1.txt 'Keep the log line in src/b.ts.' && ok "(author) the bl
   && ok "(author) one log line, and the review is asked for a line in the notes" || bad "(author) $(left_lines) log lines: $(grep 'ticket: ' <<<"$OUT")"
 
 # (other) another account changes the body and the title before the review; the author's own edit comes after it
-fixture other; ticket 1 'the launch text'; ticket 3 'MAINTAINER-EDIT' "$(jq -s add <(edited bo 1) <(renamed MAINTAINER-TITLE bo))"; ticket 4 'AUTHOR-EDIT' "$(edited ann 2)"
+fixture other; ticket 1 'the launch text'; ticket 3 'MAINTAINER-EDIT' "$(jq -s add <(edited bo 1) <(renamed MAINTAINER-TITLE bo))"; ticket 5 'AUTHOR-EDIT' "$(edited ann 2)"
 printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(other) two rounds"
 holds prompt-1.txt 'the launch text' MAINTAINER- && m="$(all_hold MAINTAINER-EDIT 'the launch text' pass1-prompt-1.txt plain-prompt-1.txt prompt-2.txt)" && holds prompt-2.txt MAINTAINER-TITLE \
   && ok "(other) the edit counts from the next session on, as a whole" || bad "(other) not in:${m:-}"
 m="$(all_hold MAINTAINER-EDIT AUTHOR-EDIT prompt-3.txt pass1-prompt-2.txt plain-prompt-2.txt prompt-4.txt)" && ok "(other) the author's later edit does not undo it" || bad "(other) not in:$m"
 ! grep -q 'this run took' "$FAKE_GH/prompt-2.txt" && grep -q 'this run took' "$FAKE_GH/prompt-4.txt" && ok "(other) only the review after the author's edit is told of one" || bad "(other) the sentence on a left-out edit"
 
+# (between) while the blind sessions run, another account changes the body and the author changes the title
+fixture between; ticket 1 'the launch text'; ticket 4 'MAINTAINER-EDIT' "$(jq -s add <(edited bo 1) <(renamed AUTHOR-TITLE ann))"
+printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; run_case "$d"; expect approved "(between) the run goes on"
+m="$(all_hold 'the launch text' MAINTAINER-EDIT pass1-prompt-1.txt plain-prompt-1.txt)" && holds prompt-2.txt MAINTAINER-EDIT 'the launch text' && holds prompt-2.txt 'this run took' AUTHOR-TITLE \
+  && [ "$(left_lines)" -eq 1 ] && ok "(between) the last review session gets the new body, and is told of the title that was left out" || bad "(between) not in:${m:-} $(grep 'ticket: ' <<<"$OUT")"
+
+# (retry) the outsider session of a flagged PR fails, and the one that runs in its place starts after another account's edit
+fixture retry; ticket 1 'the launch text'; ticket 4 'MAINTAINER-EDIT' "$(edited bo 1)"
+printf 'build-pr-claude-files\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; export FAKE_OUTSIDER_PLAN="$d/outsider-plan"; printf 'outsider-silent\noutsider-none\n' > "$FAKE_OUTSIDER_PLAN"
+run_case "$d"; expect approved "(retry) the run goes on"; unset FAKE_OUTSIDER_PLAN
+holds outsider-prompt-1.txt 'the launch text' MAINTAINER-EDIT && holds outsider-prompt-2.txt MAINTAINER-EDIT 'the launch text' \
+  && ok "(retry) the second outsider session gets the new body" || bad "(retry) the ticket of the second outsider session"
+
 # (keep-*) a later read that does not show who made the change, or shows nothing
 for c in failed no-editor unrecorded; do
   fixture "keep-$c"; ticket 1 'the launch text' "$(edited bo 1)"
   case "$c" in
-    failed) touch "$FAKE_GH/ticket-fail-2" "$FAKE_GH/ticket-fail-3" ;;
+    failed) touch "$FAKE_GH/ticket-fail-2" "$FAKE_GH/ticket-fail-3" "$FAKE_GH/ticket-fail-4" ;;
     no-editor) ticket 2 LATER "$(edited null 2)" ;;
     unrecorded) ticket 2 LATER "$(edited bo 1)" ;;   # the time and the editor are those of an edit before the launch
   esac

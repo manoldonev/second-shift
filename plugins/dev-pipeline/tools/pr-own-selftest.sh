@@ -34,14 +34,15 @@ chmod +x "$T/bin/fake-gh"
 # p <type> <login, or null> <after>: one entry of the list, with the fields and the nullable actor of "List repository
 # activities", https://docs.github.com/en/rest/repos/repos#list-repository-activities
 p() { jq -n --arg t "$1" --arg l "$2" --arg a "$3" '{id:1,node_id:"n",before:"b0",after:$a,ref:"refs/heads/feat/x",timestamp:"2027-01-01T00:00:00Z",activity_type:$t,actor:(if $l == "null" then null else {login:$l} end)}'; }
+h2="$(printf '2%.0s' {1..40})"; h3="$(printf '3%.0s' {1..40})"
 setup() { # setup <name> [<PR fields>]: the operator's PR at the head h2, which the operator pushed
   local none='{}'; S="$T/$1"; mkdir -p "$S"
-  jq -n --argjson o "${2:-$none}" '{author:{login:"tester"},isCrossRepository:false,headRefName:"feat/x",headRefOid:"h2"} + $o' > "$S/pr.json"
-  pushes "$(p push tester h2)" "$(p branch_creation tester h1)"
+  jq -n --argjson o "${2:-$none}" '{author:{login:"tester"},isCrossRepository:false,headRefName:"feat/x"} + $o' > "$S/pr.json"
+  pushes "$(p push tester "$h2")" "$(p branch_creation tester h1)"
 }
 pushes() { printf '%s\n' "$@" | jq -s . > "$S/activity.json"; }
-says() { # says <exit> <output pattern> <label>
-  local out rc; out="$(FAKE_GH="$S" GH="$T/bin/fake-gh" bash "$TOOL" o/r 7 2>/dev/null)"; rc=$?
+says() { # says <exit> <output pattern> <label> [<sha, or h2>]
+  local out rc; out="$(FAKE_GH="$S" GH="$T/bin/fake-gh" bash "$TOOL" o/r 7 "${4:-$h2}" 2>/dev/null)"; rc=$?
   # shellcheck disable=SC2254  # the pattern is a glob
   case "$out" in $2) [ "$rc" -eq "$1" ] && { ok "$3"; return; } ;; esac
   bad "$3: rc=$rc '$out'"
@@ -50,14 +51,14 @@ says() { # says <exit> <output pattern> <label>
 echo "== pr-own.sh =="
 
 setup own;                                                                   says 0 own "the operator alone pushed"
-pushes "$(p force_push tester h2)" "$(p branch_deletion ann 0000)" "$(p push tester h1)"; says 0 own "another account's deletion of the branch is no push"
-{ p push tester h2 | jq -s .; p push tester h1 | jq -s .; } > "$S/activity.json"; says 0 own "a list of two pages"
-{ p push tester h2 | jq -s .; p push ann h1 | jq -s .; } > "$S/activity.json";    says 1 'other: *ann*' "another pusher on the second page"
+pushes "$(p force_push tester "$h2")" "$(p branch_deletion ann 0000)" "$(p push tester h1)"; says 0 own "another account's deletion of the branch is no push"
+{ p push tester "$h2" | jq -s .; p push tester h1 | jq -s .; } > "$S/activity.json"; says 0 own "a list of two pages"
+{ p push tester "$h2" | jq -s .; p push ann h1 | jq -s .; } > "$S/activity.json";    says 1 'other: *ann*' "another pusher on the second page"
 
-setup pusher; pushes "$(p push tester h2)" "$(p push ann h1)" "$(p push bo h0)";  says 1 'other: *ann, bo*' "two other pushers, whose commits were replaced"
-pushes "$(p push tester h2)" "$(p pr_merge ann h1)";                          says 1 'other: *ann*' "another account's merge into the branch"
-pushes "$(p push 'dependabot[bot]' h2)";                                      says 1 'other: *dependabot\[bot\]*' "a bot under its own account"
-pushes "$(p push tester h2)" "$(p push null h1)";                             says 1 'other: *pushed*' "a push with no account"
+setup pusher; pushes "$(p push tester "$h2")" "$(p push ann h1)" "$(p push bo h0)";  says 1 'other: *ann, bo*' "two other pushers, whose commits were replaced"
+pushes "$(p push tester "$h2")" "$(p pr_merge ann h1)";                          says 1 'other: *ann*' "another account's merge into the branch"
+pushes "$(p push 'dependabot[bot]' "$h2")";                                      says 1 'other: *dependabot\[bot\]*' "a bot under its own account"
+pushes "$(p push tester "$h2")" "$(p push null h1)";                             says 1 'other: *pushed*' "a push with no account"
 
 setup fork '{"isCrossRepository":true,"author":{"login":"ann"}}';            says 1 'other: *ann*' "a fork"
 setup author '{"author":{"login":"ann"}}';                                   says 1 'other: *ann*' "another author"
@@ -67,10 +68,11 @@ setup nopr; rm "$S/pr.json";                                                 say
 setup nolist; rm "$S/activity.json";                                         says 1 'other: *list*' "no readable list"
 # an empty array is what the list gives for a branch that it knows nothing of
 setup empty; echo '[]' > "$S/activity.json";                                 says 1 'other: *list*' "an empty list"
-setup nohead '{"headRefOid":"h3"}';                                          says 1 'other: *list*head*' "a list without the head"
+setup nohead;                                                                says 1 'other: *list*head*' "a list without the head" "$h3"
+pushes "$(p push ann "$h3")" "$(p push tester "$h2")";                       says 1 'other: *ann*' "another account's push after that commit"
 
 setup usage; n=0
-for a in '' 'o/r' 'o/r x' 'r 7' 'o/r 7 8' 'o/r/s 7'; do
+for a in '' 'o/r' 'o/r 7' "o/r x $h2" "r 7 $h2" 'o/r 7 8' "o/r 7 $h2 8" "o/r/s 7 $h2"; do
   # shellcheck disable=SC2086  # each entry is an argument list
   FAKE_GH="$S" GH="$T/bin/fake-gh" bash "$TOOL" $a >/dev/null 2>&1; [ $? -eq 2 ] || { n=1; bad "usage: '$a'"; }
 done

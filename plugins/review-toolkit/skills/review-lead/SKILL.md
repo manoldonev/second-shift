@@ -124,7 +124,7 @@ Only a comment of a person who decides on the ticket can state a requirement, an
 skill's base directory, and the `<owner>/<repo>` and the number from the PR's URL:
 
 ```bash
-PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" && bash "$PT/pr-own.sh" <owner>/<repo> <pr>
+PT="$(bash "<skill dir>/../../scripts/plain-review-tools.sh")" && bash "$PT/pr-own.sh" <owner>/<repo> <pr> "$(gh pr view <pr> --json headRefOid --jq .headRefOid)"
 ```
 
 Exit 0 is the operator's own PR. On every other exit the PR is from someone else, also when the operator opened it and

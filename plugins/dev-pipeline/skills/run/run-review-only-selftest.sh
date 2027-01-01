@@ -163,14 +163,14 @@ agent_pr() { # agent_pr [<branch>] [<key>]: a base with agent files, and a lane 
 base_servers_in() { # base_servers_in <file>: 0 when it holds the base's .mcp.json server and the local-scope one, and none of the PR
   jq -e '(.mcpServers | keys) == ["file-srv","local-srv"]' "$1" >/dev/null
 }
-from_base() { # from_base: 0 when the last session took the base's settings and rules and nothing of the PR
-  local a="$FAKE_GH/args-1.txt" r; r="$(flag_of "$a" --append-system-prompt-file)"
+from_base() { # from_base [<k>]: 0 when the k-th review session, the first by default, took the base's settings and rules and nothing of the PR
+  local a="$FAKE_GH/args-${1:-1}.txt" r; r="$(flag_of "$a" --append-system-prompt-file)"
   [ "$(flag_of "$a" --setting-sources)" = user ] && ! grep -qxF "$d/wt/42" <<<"$(grep -A1 -x -- --add-dir "$a")" \
     && flag_of "$a" --settings | jq -e '.permissions == {deny:["Bash(base-denied *)"]} and .enabledPlugins == {"base@acme":true} and (has("hooks") | not)
          and (.env | has("BASE_ENV") | not) and .env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD == "0" and (.env.GIT_ATTR_SOURCE | test("^[0-9a-f]{40}$"))' >/dev/null \
     && grep -q BASE-RULE "$r" && ! grep -q THEIR-RULE "$r" \
     && base_servers_in "$FAKE_GH"/servers-42-review-*.1.json \
-    && grep -qF "show '$(git -C "$d/main" rev-parse refs/remotes/origin/main):.claude/second-shift/review-context.md'" "$FAKE_GH/prompt-1.txt"
+    && grep -qF "show '$(git -C "$d/main" rev-parse refs/remotes/origin/main):.claude/second-shift/review-context.md'" "$FAKE_GH/prompt-${1:-1}.txt"
 }
 for c in author pusher bot unnamed login tag; do
   fixture "theirs-$c"; agent_pr
@@ -189,6 +189,13 @@ for c in author pusher bot unnamed login tag; do
     || bad "(theirs-$c) args: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-1500) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
 done
 git -C "$d/main" rev-parse -q --verify refs/tags/origin/main >/dev/null || [ "$CASE_ON" -eq 0 ] || bad "(theirs-tag) fixture: the tag is not in the main checkout"
+# (theirs-later) the operator's own PR at the launch; the head then moves during the review, and the list now names another account
+jq -n '[{id:2,node_id:"n",before:"0",after:"0123",ref:"r",timestamp:"2027-01-01T00:00:00Z",activity_type:"push",actor:{login:"ann"}}]' > "$T/ann-pushed.json"
+fixture theirs-later "- cp $T/ann-pushed.json $T/theirs-later/gh/pushes.json"; agent_pr; printf 'review-push-approve-new\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
+review_only 7; expect approved "(theirs-later) the review of the new head ends with a verdict"
+[ "$(flag_of "$FAKE_GH/args-1.txt" --setting-sources)" = user,project,local ] && from_base 2 \
+  && ok "(theirs-later) the session on the first head starts as on an own PR, and the one on the new head with the base's settings, servers and rules" \
+  || bad "(theirs-later) args: $(tr '\n' ' ' < "$FAKE_GH/args-2.txt" | cut -c1-1500) $(grep 'review only: ' <<<"$OUT")"
 # (theirs-restored) the head has the base's .mcp.json again, and the main checkout stands on the commit that changed it
 fixture theirs-restored; agent_pr; pr_fields '{"author":{"login":"ann"}}'; A="$(g rev-parse HEAD)"
 g checkout -q origin/main -- .mcp.json; g commit -qm "chore: restore the servers"; g push -q origin second-shift/42

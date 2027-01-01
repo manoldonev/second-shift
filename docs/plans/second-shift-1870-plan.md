@@ -24,4 +24,14 @@
 ## 4. Close
 
 - [x] 4.1 The manual of the run (`plugins/dev-pipeline/skills/run/SKILL.md`). No page of `docs/` describes these parts
-- [x] 4.2 The checks that cover the change. The build changed no record row
+- [x] 4.2 The checks that cover the change
+
+## 5. The first review
+
+- [x] 5.1 Tests: an edit while the blind sessions run, and before a second outsider session (`plugins/dev-pipeline/skills/run/run-ticket-text-selftest.sh`)
+- [x] 5.2 The read just before those sessions (`plugins/dev-pipeline/skills/run/run.sh`)
+- [x] 5.3 Tests: a push of another account after the launch of `--review-only`, and the answer for a given commit (`plugins/dev-pipeline/skills/run/run-review-only-selftest.sh`, `plugins/dev-pipeline/tools/pr-own-selftest.sh`)
+- [x] 5.4 Whose PR it is, asked for each head that is taken (`plugins/dev-pipeline/skills/run/run.sh`, `plugins/dev-pipeline/tools/pr-own.sh`, `plugins/review-toolkit/skills/review-lead/SKILL.md`)
+- [x] 5.5 A second amendment in one handoff build keeps the first (`plugins/dev-pipeline/skills/run/run.sh`, `plugins/dev-pipeline/skills/build/SKILL.md`)
+- [x] 5.6 A cut file list, and the checkout of the operator's own PR by the judged commit (`plugins/dev-pipeline/skills/review/SKILL.md`)
+- [x] 5.7 The changed record rows: D-4, D-6, D-8, D-10, D-11 and D-22 (`docs/plans/second-shift-1870-decisions.md`)

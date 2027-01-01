@@ -1004,7 +1004,7 @@ build_prompt() { # build_prompt <round> <review-findings-file-or-empty> <red-che
       elif [ "$TRACKER" = jira ]; then
         echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket's description in place, keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the description that names the comment's author and states the chosen behavior."
       else
-        echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket body in place, keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. $(if [ -z "$TICKET_TEXT" ]; then echo "Read the body with 'gh issue view $ISSUE --json body', and write it with 'gh issue edit $ISSUE --body-file <a file you wrote with Write>'."; else echo "Make the change in the body above, without the '> ' of each line, and write the whole body with 'gh issue edit $ISSUE --body-file <a file you wrote with Write>'. Just before that write, read the issue's body with 'gh issue view $ISSUE --json body'. When it differs from the body above, write all the same, and tell the operator that your write replaces an edit, and that the issue's edit history holds it."; fi)"
+        echo "When the answer departs from the ticket text, amend the ticket in this session: rewrite that text in the ticket body in place, keep its id and its position, and change nothing else. When that text is a comment's, never edit the comment: add one sentence at the end of the body that names the comment's author and states the chosen behavior. $(if [ -z "$TICKET_TEXT" ]; then echo "Read the body with 'gh issue view $ISSUE --json body', and write it with 'gh issue edit $ISSUE --body-file <a file you wrote with Write>'."; else echo "Make the first change in the body above, without the '> ' of each line. Make each later change in the body that this session wrote last, so that the earlier changes stay. Write the whole body with 'gh issue edit $ISSUE --body-file <a file you wrote with Write>'. Just before each write, read the issue's body with 'gh issue view $ISSUE --json body'. When it differs from the body that you started the change from, write all the same, and tell the operator that your write replaces an edit, and that the issue's edit history holds it."; fi)"
       fi
     fi
   fi
@@ -1330,6 +1330,7 @@ outsider_draft() { # outsider_draft <attempt> <pid, empty when it did not start>
   fi
   over_ceiling && terminal cost-spent "\$$(usd_up "$COST") exceeds the \$$COST_CEIL ceiling"
   say "$OUTSIDER_WHY — running the outsider session once more"; a="$1-try2"
+  ticket_refresh; [ -z "$TICKET_TEXT" ] || plain_ticket "$STATE/plain-ticket-$1.md"
   if blind_start outsider "$a" "$OUTSIDER_PROMPT_FILE" "$1"; then
     OUTSIDER_PID="$BLIND_PID"
     if blind_collect outsider "$a" "$OUTSIDER_PID"; then OUTSIDER_PID=""; OUTSIDER_DRAFT="$STATE/outsider-verdict-$a.md"; return 0; fi
@@ -2131,9 +2132,9 @@ fi
 [ "$RECORD_SOURCE" != receipt ] || design_check "$MAIN_ROOT" "refs/remotes/origin/$BASE_NAME"  # a committed record is checked in phase 5
 # where the sessions that judge the PR take their rules, settings and plans folder from
 OWN_BASE="refs/remotes/origin/$BASE_NAME" OWN_PLANS="$PLANS_DIR"
-if [ "$REVIEW_ONLY" -eq 1 ]; then
-  whose="the name of this repo could not be read"
-  if ! { slug="$(repo_slug)" && [ -n "$slug" ] && whose="$(GH="$GH" bash "$TOOLS/pr-own.sh" "$slug" "$ONLY_PR" 2>&1)"; }; then
+whose_pr() { # whose_pr <head>: sets FOREIGN, OWN_BASE and OWN_PLANS when the PR, up to that head, does not count as the operator's own
+  local slug whose="the name of this repo could not be read"
+  if ! { slug="$(repo_slug)" && [ -n "$slug" ] && whose="$(GH="$GH" bash "$TOOLS/pr-own.sh" "$slug" "$ONLY_PR" "$1" 2>&1)"; }; then
     # not from the config on disk, which is the PR's when the main checkout stands on it
     FOREIGN=1; OWN_BASE="$(bash "$TOOLS/plain-review.sh" own-base "$MAIN_ROOT" "origin/$BASE_NAME" no)" \
       || terminal env-base-unreadable "the repo's own base branch (baseBranch of the config on the default branch, else the default branch) could not be read from origin, and the sessions that review another person's PR take their rules and settings from it — run git -C $(printf '%q' "$MAIN_ROOT") ls-remote --symref origin HEAD, fix what it reports, then re-launch"
@@ -2142,7 +2143,8 @@ if [ "$REVIEW_ONLY" -eq 1 ]; then
     OWN_BASE="$(git -C "$MAIN_ROOT" rev-parse -q --verify "$OWN_BASE^{commit}")" || terminal env-base-unreadable "the commit of the repo's own base branch could not be read"
     OWN_PLANS="$(bash "$TOOLS/plain-review.sh" plans-dir "$MAIN_ROOT" "$OWN_BASE")"
   fi
-fi
+}
+[ "$REVIEW_ONLY" -eq 0 ] || whose_pr "$PUSHED_TIP"
 gh_login >/dev/null || terminal env-tracker-unreadable "could not read the account gh is logged in as (gh api user), so the lane could not recognize its own claim or verdict — log gh in as a user, not as a GitHub App, then re-launch"
 ticket_take || terminal env-tracker-unreadable "could not read the text of #$ISSUE and who changed it from the tracker"
 if [ -z "$BUILD_MODEL" ] && [ "$HANDOFF" -eq 0 ] && [ "$REVIEW_ONLY" -eq 0 ]; then # an unsized ticket is refused with nothing written to the tracker
@@ -2188,11 +2190,14 @@ jira_ready() { # before the claim: some connected server offers getJiraIssue, or
   [ -z "$named" ] || terminal env-jira-access "no connected MCP server offers getJiraIssue, so no session could read $ISSUE. These servers are not connected: $named — $signin"
   terminal env-jira-access "no Atlassian MCP is configured: no server offers getJiraIssue, so no session could read $ISSUE. Add an Atlassian MCP server, $signin"
 }
-if { [ "$TRACKER" = jira ] && [ "$HANDOFF" -eq 0 ]; } || [ "$FOREIGN" -eq 1 ]; then
-  MCP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/second-shift-$ISSUE-mcp.XXXXXX")" || terminal env-scratch-dir "cannot create the MCP config's dir under ${TMPDIR:-/tmp}"
+mcp_files() { # the sessions' MCP config files in MCP_ROOT, those of OWN_BASE included
+  [ -n "$MCP_ROOT" ] || MCP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/second-shift-$ISSUE-mcp.XXXXXX")" || terminal env-scratch-dir "cannot create the MCP config's dir under ${TMPDIR:-/tmp}"
   bash "$TOOLS/plain-review.sh" mcp-config "$MAIN_ROOT" "$MCP_ROOT/servers.json" \
     && bash "$TOOLS/plain-review.sh" mcp-config "$MAIN_ROOT" "$MCP_ROOT/base-servers.json" --base "$OWN_BASE" \
     || terminal env-scratch-dir "cannot write the sessions' MCP config into $MCP_ROOT"
+}
+if { [ "$TRACKER" = jira ] && [ "$HANDOFF" -eq 0 ]; } || [ "$FOREIGN" -eq 1 ]; then
+  mcp_files
   [ "$TRACKER" != jira ] || jira_ready
 fi
 
@@ -2506,6 +2511,10 @@ while :; do
     RA="$A"; [ "$review_tries" -eq 0 ] || RA="$A-retry$review_tries"
     if [ "$NEED_CHECKS" -eq 1 ]; then
       sync_to_remote
+      # this head can hold another account's push that came after the last look
+      if [ "$REVIEW_ONLY" -eq 1 ] && [ "$FOREIGN" -eq 0 ]; then
+        whose_pr "$HEAD_SHA"; [ "$FOREIGN" -eq 0 ] || mcp_files
+      fi
       head_record_lint "$RA" || { red_attempt "record lint" "$STATE/record-lint-$RA.log"; continue; }
       own="$(own_from)" && CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$own" HEAD 2>/dev/null)" || terminal env-worktree "cannot diff this branch's own changes in $WT — a diff that cannot be read must not skip every when-scoped lane"
       run_checks "$RA"; ckrc=$?
@@ -2558,6 +2567,7 @@ while :; do
       fi
       if [ -z "$miss" ]; then
         ci_read "$PR"
+        ticket_refresh   # the blind sessions ran since the last read
         review_prompt "$PR" "$INPUT" "$STATE/pass1-verdict-$RA.md" "$blind" "$REJECTED" > "$STATE/review-$RA.prompt"
         [ -z "$SHARED_MISS" ] || terminal env-shared-text "$SHARED_MISS"
         date +%s > "$STATE/review-$RA.start"

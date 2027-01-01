@@ -100,7 +100,8 @@ Watch it as in step 3 and read its terminal as in step 4, with these differences
   line names the reason.
 - When another account than the one that runs `R` opened the PR or pushed to its branch, or when that
   cannot be read, the review that sees the record takes its permissions, plugins and rules from the base
-  branch. A `review only:` line of the log gives the reason. It loads no setting, hook, MCP server or instruction file of the PR. The
+  branch. `R` looks again at each head that it takes, so a push during the run counts too. A `review only:`
+  line of the log gives the reason. The review loads no setting, hook, MCP server or instruction file of the PR. The
   repo's checks still run the PR's own code.
 - `build-inflight` means that the lane worktree holds unsaved work, and nothing was reviewed.
 
