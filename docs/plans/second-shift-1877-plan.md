@@ -25,3 +25,9 @@
 ## 5. The docs
 
 - [x] 5.1 Say from which commit each review reads the files of `.claude/second-shift/` (docs/extension-points.md)
+
+## 6. The first review
+
+- [x] 6.1 Run the check for a tracked file that each reviewer is given, on a folder in another letter case and on a linked folder (plugins/review-toolkit/workflows/runtime-shim-selftest.mjs)
+- [x] 6.2 Find a tracked file in any letter case of its folders and its name (plugins/review-toolkit/workflows/code-review.mjs, both skills)
+- [x] 6.3 Take the config of a lane PR from `plain-review.sh config` (plugins/dev-pipeline/skills/review/SKILL.md, docs/extension-points.md)

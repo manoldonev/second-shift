@@ -11,7 +11,9 @@
 //
 // Exit code = number of failed checks (repo selftest convention).
 
-import { readFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -138,6 +140,28 @@ for (const reviewer of ['complexity-reviewer', 'unit-test-mutation-reviewer', 's
     ok(`B1 ${reviewer} is told that no commit could be read`, none.length === 2 && none.every((p) => p.includes(NO_COMMIT) && !p.includes(':<path>')), none[0])
     const without = await run({})
     ok(`B1 ${reviewer} is told neither without contextBase`, without.length === 2 && without.every((p) => !p.includes(':<path>') && !p.includes(NO_COMMIT)), without[0])
+  }
+  const repo = mkdtempSync(join(tmpdir(), 'runtime-shim-tracked.'))
+  try {
+    const git = (input, ...argv) => execFileSync('git', ['-C', repo, ...argv], { input, encoding: 'utf8' }).trim()
+    git('', 'init', '-q')
+    const blob = git('x', 'hash-object', '-w', '--stdin')
+    for (const path of ['.Claude/Second-Shift/Security-Rules.md', 'tools/agent/rules.md']) git('', 'update-index', '--add', '--cacheinfo', `100644,${blob},${path}`)
+    const folder = join(repo, '.claude/second-shift')
+    mkdirSync(folder, { recursive: true })
+    mkdirSync(join(repo, 'tools/agent'), { recursive: true })
+    symlinkSync('tools/agent', join(repo, 'linked'))
+    for (const contextBase of [sha, 'none']) {
+      const { calls } = await runCodeReview([findingsBlock('approve')], { contextBase })
+      const command = (calls[0].prompt.match(/`(git -C '<its folder>' ls-files [^`]*)`/) || [])[1] || 'exit 99'
+      const tracks = (dir, name) => spawnSync('bash', ['-c', command.replaceAll('<its folder>', dir).replaceAll('<its name>', name)]).status
+      const at = contextBase === sha ? 'a commit' : contextBase
+      eq(`B1 with ${at}, the given check finds a tracked file whose folder and name have another letter case`, tracks(folder, 'security-rules.md'), 0)
+      eq(`B1 with ${at}, the given check finds a tracked file through a linked folder`, tracks(join(repo, 'linked'), 'rules.md'), 0)
+      eq(`B1 with ${at}, the given check does not find the operator's own file`, tracks(folder, 'own.md'), 1)
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true })
   }
   for (const contextBase of ['', 'origin/main']) {
     let threw = ''

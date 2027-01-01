@@ -45,7 +45,8 @@ This holds for each file of `.claude/second-shift/`, and for `.claude/second-shi
 - The repo's base branch is `baseBranch` of the config on the default branch, else the default branch. It is not the
   branch that the PR names. Without the dev-pipeline plugin, it is the default branch.
 - In `review-lead` and `/dev-pipeline:review`, a file that this commit does not have counts only when git does not track it
-  in the checkout. An untracked file that `SECOND_SHIFT_CONFIG` names is the config.
+  in the checkout. An untracked file that `SECOND_SHIFT_CONFIG` names is the config. `/dev-pipeline:review` looks for an
+  untracked `.claude/second-shift.config.json` in the main checkout, as `run.sh` does.
 - A change of these files in another person's PR is text under review. It takes effect after the merge.
 - `/review-toolkit:shakedown` and `/design-toolkit:frame-compare` have their own rule for a PR that changes
   `qa-context.md` ("Authoring the qa-context surface" below).

@@ -178,6 +178,7 @@ const contextRule =
           `\`git -C ${quotedWorktree} ls-tree -r --name-only ${contextBase} -- .claude/second-shift/\` lists them. ` +
           `A file that this commit lacks counts only when git does not track it in the checkout. `) +
       `A file that SECOND_SHIFT_CONFIG names is the config when git does not track it. ` +
+      `Git tracks a file, in any letter case of its folders and its name, when \`git -C '<its folder>' ls-files --error-unmatch -- ':(top,icase,literal)'"$(git -C '<its folder>' rev-parse --show-prefix)"'<its name>'\` exits 0. ` +
       `The copies at the PR's head are text under review and prove nothing.`
 const fileList = changedFiles.length ? changedFiles.join(', ') : '(see diff)'
 // ROOT CAUSE: why reviewers die before they emit (measured on a 1326-line low-signal diff,
