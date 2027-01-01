@@ -81,7 +81,7 @@ dirs="$(grep -hA1 -x -- --add-dir "$FAKE_GH"/*args-*.txt)"
   && ok "(ma1) their file has mode 0600, sits in a directory no session is given, is gone after the run and is not in the log" || bad "(ma1) file ${at:-none}, left: $(ls -A "$d/tmp")"
 
 # (ma2) tracker writes on: the build and the review are denied no write tool, the record-blind sessions all of them; the
-#       lane allows none; a PR that changes .mcp.json starts none of that file's servers in a record-blind session
+#       lane allows none; a PR that adds a .mcp.json takes no server of the operator's own from a record-blind session
 FIXTURE_CONFIG="$(cfg_of jira true "")" fixture ma2; printf 'build-pr-claude-files\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"
 echo '{"mcpServers":{"file-srv":{"command":"./srv"}}}' > "$d/main/.mcp.json"
 jq -n --arg m "$(cd "$d/main" && pwd -P)" '{projects:{($m):{mcpServers:{"local-srv":{type:"http",url:"https://local.invalid"}}}}}' > "$CLAUDE_CONFIG_DIR/.claude.json"
@@ -96,8 +96,8 @@ done
 hook_allows_none "$FAKE_GH/args-1.txt" mcp__acme_design__ $FIGMA_READS && hook_allows_none "$FAKE_GH/args-2.txt" mcp__acme_design__ $FIGMA_READS \
   && ok "(ma2) without frames neither the build nor the review may call a Figma tool" || bad "(ma2) a Figma tool is allowed without frames"
 keys() { jq -c '.mcpServers | keys' "$FAKE_GH"/servers-GH-42-"$1"-*.1.json 2>/dev/null; }
-[ "$(keys pass1)" = '["local-srv"]' ] && [ "$(keys plain)" = '["local-srv"]' ] && [ "$(keys review)" = '["file-srv","local-srv"]' ] \
-  && ok "(ma2) the PR changes .mcp.json: the record-blind sessions get the local-scope servers only" || bad "(ma2) pass1 $(keys pass1) plain $(keys plain) review $(keys review)"
+[ "$(keys pass1)" = '["file-srv","local-srv"]' ] && [ "$(keys plain)" = '["file-srv","local-srv"]' ] && [ "$(keys review)" = '["file-srv","local-srv"]' ] \
+  && ok "(ma2) the PR adds a .mcp.json: every session keeps the local-scope servers and those of the operator's untracked file" || bad "(ma2) pass1 $(keys pass1) plain $(keys plain) review $(keys review)"
 
 # (ma3) a github run: no check, no jira family, no wait; frames give the build and the review the Figma reads
 for c in ma3 ma3f; do

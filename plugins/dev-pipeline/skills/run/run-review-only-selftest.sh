@@ -153,13 +153,16 @@ agent_pr() { # agent_pr [<branch>] [<key>]: a base with agent files, and a lane 
   g add -f CLAUDE.md .mcp.json .claude/settings.json; g commit -qm "feat: the agent files"; g push -q origin "${1:-second-shift/42}"
   echo review-approve > "$FAKE_CLAUDE_PLAN"
 }
+base_servers_in() { # base_servers_in <file>: 0 when it holds the base's .mcp.json server and the local-scope one, and none of the PR
+  jq -e '(.mcpServers | keys) == ["file-srv","local-srv"]' "$1" >/dev/null
+}
 from_base() { # from_base: 0 when the last session took the base's settings and rules and nothing of the PR
   local a="$FAKE_GH/args-1.txt" r; r="$(flag_of "$a" --append-system-prompt-file)"
   [ "$(flag_of "$a" --setting-sources)" = user ] && ! grep -qxF "$d/wt/42" <<<"$(grep -A1 -x -- --add-dir "$a")" \
     && flag_of "$a" --settings | jq -e '.permissions == {deny:["Bash(base-denied *)"]} and .enabledPlugins == {"base@acme":true} and (has("hooks") | not)
          and (.env | has("BASE_ENV") | not) and .env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD == "0" and (.env.GIT_ATTR_SOURCE | test("^[0-9a-f]{40}$"))' >/dev/null \
     && grep -q BASE-RULE "$r" && ! grep -q THEIR-RULE "$r" \
-    && [ "$(jq -c '.mcpServers | keys' "$FAKE_GH"/servers-42-review-*.1.json)" = '["local-srv"]' ] \
+    && base_servers_in "$FAKE_GH"/servers-42-review-*.1.json \
     && grep -qF "show 'origin/main:.claude/second-shift/review-context.md'" "$FAKE_GH/prompt-1.txt"
 }
 for c in author bot unnamed login; do
@@ -171,7 +174,7 @@ for c in author bot unnamed login; do
     login) touch "$FAKE_GH/no-user-first" ;;
   esac
   review_only 7; expect approved "(theirs-$c) the review ends with a verdict"
-  [ "$(verdicts)" -eq 1 ] && from_base && ok "(theirs-$c) user settings alone, with the base's permissions, plugins and rules; no hook, and no server of the changed .mcp.json" \
+  [ "$(verdicts)" -eq 1 ] && from_base && ok "(theirs-$c) user settings alone, with the base's permissions, plugins and rules; no hook, and the base's servers in place of the changed .mcp.json" \
     || bad "(theirs-$c) args: $(tr '\n' ' ' < "$FAKE_GH/args-1.txt" | cut -c1-1500) servers: $(cat "$FAKE_GH"/servers-42-review-*.1.json 2>/dev/null)"
 done
 fixture own; agent_pr; review_only 7; expect approved "(own) the operator's own PR"
@@ -189,10 +192,10 @@ FIXTURE_CONFIG='{"tracker":{"type":"jira","writes":false,"keyPattern":"[A-Z]+-[0
 agent_pr ann/gh-42 GH-42; pr_body "$BASELINE" $'### Jira Items\nCloses [GH-42]'; pr_fields '{"headRefName":"ann/gh-42","author":{"login":"ann"}}'
 review_only 7; expect approved "(theirs-jira) another person's PR on a jira ticket"
 for s in check-args args-1; do
-  a="$FAKE_GH/$s.txt"
+  a="$FAKE_GH/$s.txt"; f="$FAKE_GH/servers-check.1.json"; [ "$s" = check-args ] || f="$(ls "$FAKE_GH"/servers-GH-42-review-*.1.json)"
   [ "$(flag_of "$a" --setting-sources)" = user ] && flag_of "$a" --settings | jq -e '.enabledPlugins == {"base@acme":true} and (.hooks | keys) == ["PermissionRequest"]' >/dev/null \
-    && [ "$(jq -c '.mcpServers | keys' "$FAKE_GH/servers-check.1.json")" = '["local-srv"]' ] \
-    && ok "(theirs-jira) $s: user settings alone, the base's plugins and the plugin's own hook" || bad "(theirs-jira) $s: $(tr '\n' ' ' < "$a" | cut -c1-1500)"
+    && base_servers_in "$f" \
+    && ok "(theirs-jira) $s: user settings alone, the base's plugins and servers, and the plugin's own hook" || bad "(theirs-jira) $s: $(tr '\n' ' ' < "$a" | cut -c1-1500)"
 done
 unset CLAUDE_CONFIG_DIR
 

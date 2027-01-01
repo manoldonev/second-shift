@@ -6,9 +6,11 @@
 #
 # Usage:
 #   plain-review.sh atlassian-writes   deny rules for the Atlassian write tools of any MCP server, as `,mcp__*__<pattern>` items
-#   plain-review.sh mcp-config <checkout> <out-file> [--base <ref>] [--no-project-file]   the main checkout's own MCP
-#                       servers as an --mcp-config file, mode 0600: the local-scope ones and, unless told not to, those of
-#                       its .mcp.json, without the disabled ones. 1 when the file cannot be written
+#   plain-review.sh mcp-config <checkout> <out-file> [--base <ref> [--base-project-file]]   the main checkout's own MCP
+#                       servers as an --mcp-config file, mode 0600: the local-scope ones and those of its .mcp.json,
+#                       without the disabled ones. 1 when the file cannot be written. With --base-project-file, for a PR
+#                       that changes .mcp.json, that file is the base's, or the checkout's when neither git there nor
+#                       the base tracks one
 #   plain-review.sh mcp-settings <checkout> <families> [<base>]   the --settings part of a session that reads through MCP
 #                       servers (<families>: a comma list of jira and figma): the wait for the servers, the hook that allows
 #                       the families' reads and, with jira, the main checkout's enabledPlugins and a deny of each server
@@ -50,7 +52,7 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,46p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,48p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
@@ -78,19 +80,27 @@ base_blob() { # base_blob <worktree> <commit> <path>: the sha of the file there,
   local l; l="$(printf '%s\n' "$2:$3" | git -C "$1" cat-file --batch-check --follow-symlinks 2>/dev/null | head -n 1)"
   [[ "$l" =~ ^([0-9a-f]+)\ blob\ [0-9]+$ ]] && printf '%s\n' "${BASH_REMATCH[1]}"
 }
-project_settings() { # project_settings <checkout> <main checkout> <base or ''>: the repo's settings.json
+project_file() { # project_file <checkout> <main checkout> <base or ''> <path>: a JSON file of the repo
   local sha
-  if [ -z "$3" ]; then json_object "$2/.claude/settings.json"
-  elif sha="$(base_blob "$1" "$3" .claude/settings.json)"; then json_object <(git -C "$1" cat-file blob "$sha")
+  if [ -z "$3" ]; then json_object "$2/$4"
+  elif sha="$(base_blob "$1" "$3" "$4")"; then json_object <(git -C "$1" cat-file blob "$sha")
   else echo '{}'; fi
 }
-local_settings() { # local_settings <main checkout> <base or ''>: the operator's settings.local.json. A tracked one can be the PR's
+project_settings() { project_file "$1" "$2" "$3" .claude/settings.json; }
+tracked() { # tracked <dir> <name>: 0 when git tracks the file there, in any letter case
   local d p
   # from the root, because git matches the folder that it runs in with its letter case, icase or not
-  [ -z "$2" ] || ! d="$(cd "$1/.claude" 2>/dev/null && pwd -P)" || ! p="$(git -C "$d" rev-parse --show-prefix 2>/dev/null)" \
-    || ! git -C "$d" ls-files --error-unmatch -- ":(top,icase,literal)${p}settings.local.json" >/dev/null 2>&1 \
-    || { echo '{}'; return; }
+  d="$(cd "$1" 2>/dev/null && pwd -P)" && p="$(git -C "$d" rev-parse --show-prefix 2>/dev/null)" \
+    && git -C "$d" ls-files --error-unmatch -- ":(top,icase,literal)${p}$2" >/dev/null 2>&1
+}
+local_settings() { # local_settings <main checkout> <base or ''>: the operator's settings.local.json. A tracked one can be the PR's
+  [ -z "$2" ] || ! tracked "$1/.claude" settings.local.json || { echo '{}'; return; }
   json_object "$1/.claude/settings.local.json"
+}
+project_servers() { # project_servers <checkout> <main checkout> <base or ''>: the repo's .mcp.json. An untracked one is the operator's own
+  local base="$3"
+  [ -z "$base" ] || base_blob "$1" "$base" .mcp.json >/dev/null || tracked "$2" .mcp.json || base=""
+  project_file "$1" "$2" "$base" .mcp.json
 }
 
 # A server's definition can hold a token, so it goes from file to file and never through an argument. The session runs in
@@ -98,19 +108,20 @@ local_settings() { # local_settings <main checkout> <base or ''>: the operator's
 mcp_config() {
   local main project="" base="" user="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" from="$1" to="$2"; shift 2
   while [ $# -gt 0 ]; do
-    case "$1" in --no-project-file) project="$1" ;; --base) [ -n "${2:-}" ] || usage; base="$2"; shift ;; *) usage ;; esac
+    case "$1" in --base-project-file) project="$1" ;; --base) [ -n "${2:-}" ] || usage; base="$2"; shift ;; *) usage ;; esac
     shift
   done
+  [ -z "$project" ] || { [ -n "$base" ] || usage; project="$base"; }
   set -- "$from" "$to"
   main="$(main_checkout "$1")" || main=""
-  ( umask 077; rm -f "$2" && jq -n --arg main "$main" --arg no_project "$project" \
-      --slurpfile state <(json_object "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json") --slurpfile file <(json_object "$main/.mcp.json") \
+  ( umask 077; rm -f "$2" && jq -n --arg main "$main" \
+      --slurpfile state <(json_object "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json") --slurpfile file <(project_servers "$1" "$main" "$project") \
       --slurpfile s1 <(json_object "$user") --slurpfile s2 <(project_settings "$1" "$main" "$base") --slurpfile s3 <(local_settings "$main" "$base") '
       def servers: (.mcpServers | objects) // {} | with_entries(select(.value | type == "object"));
       def names($k): [.[$k] | arrays | .[]];
       def without($off): with_entries(select(.key as $n | $off | index($n) | not));
       ((($state[0].projects | objects) // {})[$main] | objects) // {} | . as $entry
-      | (if $no_project != "" then {} else $file[0] | servers | without([$entry, $s1[0], $s2[0], $s3[0]] | map(names("disabledMcpjsonServers")) | add) end) as $project
+      | ($file[0] | servers | without([$entry, $s1[0], $s2[0], $s3[0]] | map(names("disabledMcpjsonServers")) | add)) as $project
       | {mcpServers: ($project + ($entry | servers) | without($entry | names("disabledMcpServers")) | map_values(
           (if (.command | type) == "string" then .args = (["-c", "cd \"$0\" && exec \"$@\"", $main, .command] + [.args | arrays | .[]]) | .command = "sh" else . end)
           | if (.headersHelper | type) == "string" then .headersHelper = "cd " + ($main | @sh) + " && " + .headersHelper else . end))}' > "$2" ) 2>/dev/null
@@ -257,7 +268,8 @@ case_clashes() { # case_clashes <worktree> <head> <plans-dir>: each set of paths
 }
 listed() { LC_ALL=C tr '\000-\011\013-\037\177`' '?' | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }'; }
 blind_diff() {
-  local p=() left=() f l mb clash line="" agents="" records=":(exclude,icase,glob)**/*-decisions.md"
+  local p=() left=() f l mb clash line="" agents="" records=":(exclude,icase,glob)**/*-decisions.md" plans
+  plans="$(printf '%s' "${4%/}" | tr '[:upper:]' '[:lower:]')"; plans="${plans#./}"
   while IFS= read -r f; do p+=("$f"); done < <(blind_paths "$4")
   [ -z "${5:-}" ] || ! wants_agent_files "$5" || { agents=1; p+=("$records"); }
   # attributes of the base: a .gitattributes of the PR hides no change, and a bundle that the base marks binary does not
@@ -270,6 +282,10 @@ blind_diff() {
   while IFS= read -r -d '' f; do
     l="$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')"
     case "$l" in
+      # a document of a plans folder is a plan, unless it is one that a session loads as its instructions
+      "$plans"/*|.claude/plans/*)
+        case "$l" in */claude.md|*/claude.local.md|*/agents.md) ;; *.md|*.markdown|*.rst|*.adoc) continue ;; esac
+        left+=("$f"); continue ;;
       .claude/pipeline-state/*) ;;
       .claude/claude.md|.claude/*/claude.md|claude.local.md|.claude/skills/*|.claude/agents/*|.claude/commands/*|.claude/rules/*|.claude/output-styles/*|.claude/hooks/*|.claude/second-shift/*)
         [ -n "$agents" ] && p+=(":(literal)$f") || left+=("$f"); continue ;;
@@ -278,7 +294,7 @@ blind_diff() {
     esac
     case "$l" in *-plan.md|*-ledger.md) ;; *) left+=("$f") ;; esac
   done < <(git -C "$1" diff --no-relative --no-renames --name-only -z "$2...$3" -- ":(icase).claude" ":(icase).mcp.json" ":(icase)CLAUDE.local.md" \
-    ":(icase)$4" ":(exclude)$4" ":(exclude,icase).claude/plans" "$records")
+    ":(icase)$4" "$records")
   [ ${#p[@]} -eq 0 ] || text_diff "$1" "$2...$3" "${p[@]}" || return
   clash="$(case_clashes "$1" "$3" "$4")" || return
   [ ${#left[@]} -eq 0 ] || line="Changed files that neither this diff nor the tree holds: $(printf '%s\n' "${left[@]//$'\n'/?}" | listed)."
@@ -355,11 +371,11 @@ SESSION=""; MCP_DIR=""
 session_stop() { kill -TERM "$SESSION" 2>/dev/null; sleep 2; kill -KILL "$SESSION" 2>/dev/null; wait "$SESSION" 2>/dev/null; SESSION=""; }
 mcp_close() { [ -z "$SESSION" ] || session_stop; [ -z "$MCP_DIR" ] || rm -rf -- "$MCP_DIR"; }
 mcp_file() { # mcp_file <worktree> <base> <head>: writes $MCP_DIR/mcp.json, in a private dir that no session is given
-  local no_project=--no-project-file
-  # a PR must not start a program of its own in a session that reads its text
-  git -C "$1" diff --quiet "$2...$3" -- ":(icase).mcp.json" 2>/dev/null && no_project=""
+  local project=--base-project-file
+  # a PR must not define a server of a session that reads its text
+  git -C "$1" diff --quiet "$2...$3" -- ":(icase).mcp.json" 2>/dev/null && project=""
   trap mcp_close EXIT; trap 'exit 143' TERM INT HUP
-  MCP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/plain-review-mcp.XXXXXX")" && mcp_config "$1" "$MCP_DIR/mcp.json" --base "$2" $no_project
+  MCP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/plain-review-mcp.XXXXXX")" && mcp_config "$1" "$MCP_DIR/mcp.json" --base "$2" $project
 }
 
 out_dir() { case "$1" in ''|*[!0-9a-f]*) return 2 ;; esac; printf '%s\n' "${TMPDIR:-/tmp}/plain-review-$1"; }

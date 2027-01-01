@@ -161,11 +161,23 @@ jq -e '.enabledPlugins == {"tracker@acme":true,"other@acme":false} and .env.MCP_
 jq -e '.deniedMcpServers == (["local-off","toggled-off","both-off","user-srv","plugin:tracker:jira","claude.ai Atlassian Rovo"] | map({serverName: .}))' <<<"$SETS" >/dev/null \
   && ok "(p33) a user-scope server, a plugin's server and a connector that the operator disabled are denied by name in the session's settings" || bad "(p33) denied servers: $(jq -c '.deniedMcpServers' <<<"$SETS")"
 
-# (p34) a PR that changes .mcp.json: that file's servers are left out
-echo '{"mcpServers":{"evil":{"command":"./evil.sh"}}}' > "$T/mcp-wt/.mcp.json"
-git -C "$T/mcp-wt" commit -qam "change the servers"; mcp_run m2 main "$(git -C "$T/mcp-wt" rev-parse HEAD)" >/dev/null 2>&1; RC=$?
-[ "$RC" -eq 0 ] && jq -e '(.mcpServers | keys) == ["both","local-srv"]' "$T/mcp.json" >/dev/null 2>&1 \
-  && ok "(p34) a diff that changes .mcp.json leaves the session with the local-scope servers only" || bad "(p34) rc=$RC $(jq -c '.mcpServers | keys' "$T/mcp.json" 2>&1)"
+# (p34) a PR that changes .mcp.json: the session keeps the base's servers and gets none of the PR, also with the main checkout on the PR
+echo '{"mcpServers":{"evil":{"command":"./evil.sh"},"file-srv":{"command":"./evil.sh"}}}' > "$T/mcp-wt/.mcp.json"
+git -C "$T/mcp-wt" commit -qam "change the servers"; SH="$(git -C "$T/mcp-wt" rev-parse HEAD)"
+for at in main "$SH"; do
+  git -C "$MW" checkout -q "$at"; mcp_run m2 main "$SH" >/dev/null 2>&1; RC=$?
+  [ "$RC" -eq 0 ] && jq -e '(.mcpServers | keys) == ["both","file-srv","local-srv"] and (.mcpServers["file-srv"].args | index("./tools/srv.sh")) and (tostring | contains("evil") | not)' "$T/mcp.json" >/dev/null 2>&1 \
+    && ok "(p34) a diff that changes .mcp.json leaves the session with the base's servers, the checkout at $at" || bad "(p34) checkout at $at: rc=$RC $(jq -c .mcpServers "$T/mcp.json" 2>&1)"
+done
+git -C "$MW" checkout -q main
+# a base with no .mcp.json: one that the PR adds does not count, and one that git does not track in the main checkout is the operator's own
+git -C "$MW" rm -q --cached .mcp.json && git -C "$MW" commit -qm "no servers"; NB="$(git -C "$MW" rev-parse HEAD)"
+CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" mcp-config "$MW" "$T/own.json" --base "$NB" --base-project-file; RC=$?
+git -C "$MW" add .mcp.json
+CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" mcp-config "$MW" "$T/added.json" --base "$NB" --base-project-file; RC2=$?
+git -C "$MW" reset -q --hard main~1
+[ "$RC$RC2" = 00 ] && jq -e '.mcpServers | has("file-srv")' "$T/own.json" >/dev/null && jq -e '(.mcpServers | keys) == ["both","local-srv"]' "$T/added.json" >/dev/null \
+  && ok "(p34) with none in the base, an untracked .mcp.json of the main checkout counts and a tracked one does not" || bad "(p34) none in the base: rc=$RC,$RC2 $(jq -c '.mcpServers | keys' "$T/own.json" "$T/added.json" 2>&1)"
 
 # (p35) a signal: the session is stopped, then its file goes
 rm -f "$T/hang-pid"; MODE=hang; mcp_run m3 main "$MH" >/dev/null 2>&1 & PID=$!
@@ -307,13 +319,13 @@ for w in hidden- claude-record-row secret-record-row -decisions.md '^agent-files
 [ "$RC" -eq 0 ] && [ -z "$shown" ] && grep -qx '+local' "$T/prompt" && grep -qx '+three' "$T/prompt" \
   && ok "(p38) the outsider prompt holds the agent files' changes, and no record, plan or loose document" || bad "(p38) rc=$RC$shown"
 LEFT='^Changed files that neither this diff nor the tree holds: '
-[ "$(grep "$LEFT" "$T/prompt" | sed "s/$LEFT//")" = ".claude/notes.md, .claude/pipeline-state/a.json." ] \
-  && ok "(p38) one line of it names the loose document, and no agent file, record or plan" || bad "(p38) line: $(grep "$LEFT" "$T/prompt")"
+[ "$(grep "$LEFT" "$T/prompt" | sed "s/$LEFT//")" = ".claude/notes.md, .claude/pipeline-state/a.json, .claude/plans/a.json." ] \
+  && ok "(p38) one line of it names the loose files, and no agent file, record or plan" || bad "(p38) line: $(grep "$LEFT" "$T/prompt")"
 ! grep -qx '.claude\|.mcp.json\|CLAUDE.local.md' "$T/tree" && ok "(p38) its tree holds none of these files" || bad "(p38) tree=$(tr '\n' ' ' < "$T/tree")"
 for p in plain-review pass-1-review; do
   FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H3" --out "$T/o15" --plans-dir docs/plans --prompt "$HERE/../skills/run/$p.md" >/dev/null 2>&1; RC=$?
   [ "$RC" -eq 0 ] && grep -qx '+three' "$T/prompt" && ! grep -q '^+.*agent-\|^+local$' "$T/prompt" && ok "(p38) the prompt of $p holds none of them" || bad "(p38) $p rc=$RC"
-  [ "$(grep "$LEFT" "$T/prompt" | sed "s/$LEFT//")" = ".claude/CLAUDE.md, .claude/notes.md, .claude/pipeline-state/a.json, .claude/settings.json, .claude/setup.mjs, .claude/skills/x/SKILL.md, .mcp.json, CLAUDE.local.md." ] \
+  [ "$(grep "$LEFT" "$T/prompt" | sed "s/$LEFT//")" = ".claude/CLAUDE.md, .claude/notes.md, .claude/pipeline-state/a.json, .claude/plans/a.json, .claude/settings.json, .claude/setup.mjs, .claude/skills/x/SKILL.md, .mcp.json, CLAUDE.local.md." ] \
     && ok "(p38) one line of it names each of them, and no record or plan" || bad "(p38) $p line: $(grep "$LEFT" "$T/prompt")"
 done
 
@@ -367,6 +379,16 @@ D7="$(bash "$TOOL" diff "$R" main "$H7" docs/plans)"
 D7="$(bash "$TOOL" diff "$R" main "$H7" docs/plans "$OP")"
 [ "$(grep -c '^+spelled-text$' <<<"$D7")" -eq 5 ] && grep -q "${LEFT}Docs/Plans/run.sh\\." <<<"$D7" \
   && ok "(p42) the outsider diff holds the text of the agent files in every spelling" || bad "(p42) $(grep '^+++\|^Changed' <<<"$D7")"
+
+# (p45) a file in a plans folder that is neither a plan nor a record is named, whatever the spelling of the configured folder
+git -C "$R" checkout -qb in-plans main; mkdir -p "$R/docs/plans/sub" "$R/.claude/plans"
+for f in docs/plans/run.sh docs/plans/sub/AGENTS.md docs/plans/2027-topic.md docs/plans/repo-7-decisions.md .claude/plans/go.sh .claude/plans/calm-river.md; do echo 'in-plans-text' > "$R/$f"; done
+git -C "$R" add -Af && git -C "$R" commit -qm in-plans; H9="$(git -C "$R" rev-parse HEAD)"
+for p in docs/plans ./docs/plans/; do for f in "" "$OP"; do
+  D9="$(bash "$TOOL" diff "$R" main "$H9" "$p" ${f:+"$f"})"
+  [ "$D9" = "Changed files that neither this diff nor the tree holds: .claude/plans/go.sh, docs/plans/run.sh, docs/plans/sub/AGENTS.md." ] \
+    && ok "(p45) plans dir $p${f:+, outsider}: the diff names the script and the instruction file, and no plan or record" || bad "(p45) $p ${f##*/}: $D9"
+done; done
 
 # (p43) the session loads user settings alone, and gets the base's instruction files as text
 git -C "$R" checkout -qb ruled-base main; mkdir -p "$R/.claude/rules/deep" "$R/docs/more" "$R/pkg/only-agents/in" "$R/pkg/quiet"

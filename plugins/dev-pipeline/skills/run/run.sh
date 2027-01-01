@@ -1199,9 +1199,9 @@ plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body an
   bash "$TOOLS/plain-review.sh" ticket-text none > "$1"; return 1
 }
 base_servers() { # base_servers <checkout> <head>: the MCP config file of a session that takes no setting of the PR
-  # a PR must not start a program of its own in a session that reads its text
+  # a PR must not define a server of a session that reads its text
   if git -C "$1" diff --quiet "origin/$BASE_NAME...$2" -- ':(icase).mcp.json' 2>/dev/null; then printf '%s' "$MCP_ROOT/base-servers.json"
-  else printf '%s' "$MCP_ROOT/base-local-servers.json"; fi
+  else printf '%s' "$MCP_ROOT/base-project-servers.json"; fi
 }
 plain_args() { # plain_args <tree> <scratch> <rules file>
   local jira=()
@@ -2125,7 +2125,7 @@ if { [ "$TRACKER" = jira ] && [ "$HANDOFF" -eq 0 ]; } || [ "$FOREIGN" -eq 1 ]; t
   MCP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/second-shift-$ISSUE-mcp.XXXXXX")" || terminal env-scratch-dir "cannot create the MCP config's dir under ${TMPDIR:-/tmp}"
   bash "$TOOLS/plain-review.sh" mcp-config "$MAIN_ROOT" "$MCP_ROOT/servers.json" \
     && bash "$TOOLS/plain-review.sh" mcp-config "$MAIN_ROOT" "$MCP_ROOT/base-servers.json" --base "origin/$BASE_NAME" \
-    && bash "$TOOLS/plain-review.sh" mcp-config "$MAIN_ROOT" "$MCP_ROOT/base-local-servers.json" --base "origin/$BASE_NAME" --no-project-file \
+    && bash "$TOOLS/plain-review.sh" mcp-config "$MAIN_ROOT" "$MCP_ROOT/base-project-servers.json" --base "origin/$BASE_NAME" --base-project-file \
     || terminal env-scratch-dir "cannot write the sessions' MCP config into $MCP_ROOT"
   [ "$TRACKER" != jira ] || jira_ready
 fi

@@ -40,3 +40,8 @@
 - [x] 7.1 Tests: the diff command of each reviewer prompt, and a tracked local settings file in a folder of another letter case (`plugins/review-toolkit/workflows/runtime-shim-selftest.mjs`, `plain-review-selftest.sh`)
 - [x] 7.2 Quotes in the other review commands (`plugins/review-toolkit/workflows/code-review.mjs`, `plugins/review-toolkit/agents/`, `mutation-review`, `shakedown`, the lead-pass checklist)
 - [x] 7.3 The lookup of the tracked local settings (`plain-review.sh`), and the checkout texts without the other plugin's name (`review-lead/SKILL.md`, `pr-preflight/SKILL.md`)
+
+## 8. After the second review
+
+- [x] 8.1 Tests: the base's servers when a PR changes `.mcp.json`, and the files of a plans folder that are no plan (`plain-review-selftest.sh`, `run-review-only-selftest.sh`, `run-mcp-access-selftest.sh`)
+- [x] 8.2 The project file of the base branch, and the last line of the diff (`plain-review.sh`, `run.sh`)
