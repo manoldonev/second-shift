@@ -1,0 +1,26 @@
+# Plan — an interactive review of another person's PR reads its context from the base branch
+
+## 1. The check of the reviewer files at a commit
+
+- [ ] 1.1 Test `--at`: a wrong name only on disk, a wrong name only in the commit, no folder, and a commit that cannot be read (plugins/review-toolkit/scripts/check-review-context-selftest.sh)
+- [ ] 1.2 Add the option `--at <commit>` (plugins/review-toolkit/scripts/check-review-context.sh)
+
+## 2. What the reviewers are told
+
+- [ ] 2.1 Test the prompt of each kind of reviewer with a sha, with `none` and without the argument (plugins/review-toolkit/workflows/runtime-shim-selftest.mjs)
+- [ ] 2.2 Add the argument `contextBase` (plugins/review-toolkit/workflows/code-review.mjs)
+
+## 3. What the review sessions read
+
+- [ ] 3.1 Name the commit, the config and the sentence, and use them in each place that reads the config or the context (plugins/review-toolkit/skills/review-lead/SKILL.md)
+- [ ] 3.2 Do the same for a lane PR, and put the sentence in the prompt of the design-fidelity reviewer (plugins/dev-pipeline/skills/review/SKILL.md)
+- [ ] 3.3 Count the files of `.claude/second-shift/` of such a PR as text under review (both skills)
+
+## 4. The look before a checkout
+
+- [ ] 4.1 Take the list from the default branch for a PR on another base, and count each setting that starts a program (plugins/dev-pipeline/skills/review/SKILL.md)
+- [ ] 4.2 Print checkout commands that take one sha, and quote each branch name (plugins/review-toolkit/skills/review-lead/SKILL.md, plugins/review-toolkit/skills/pr-preflight/SKILL.md, plugins/dev-pipeline/skills/review/SKILL.md)
+
+## 5. The docs
+
+- [ ] 5.1 Say from which commit each review reads the files of `.claude/second-shift/` (docs/extension-points.md)
