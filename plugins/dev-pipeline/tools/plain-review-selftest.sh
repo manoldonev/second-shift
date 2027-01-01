@@ -308,6 +308,20 @@ for w in hidden- claude-record-row secret-record-row -decisions.md image-text; d
 [ "$RC" -eq 0 ] && [ -z "$shown" ] && [ "$(grep -c '^Binary files' "$T/prompt")" -eq 1 ] \
   && ok "(p39) with \`* -diff\` in the PR, the outsider prompt still holds the text of each change, a deleted file included" || bad "(p39) rc=$RC$shown $(grep '^Binary files' "$T/prompt")"
 
+# (p40) a file that the base branch marks binary stays one line, unless it is an agent file; a renamed agent file is shown whole
+git -C "$R" checkout -qb marked-base main; mkdir -p "$R/vendor" "$R/.claude"
+printf '/vendor/* binary\n/.claude/setup.mjs -diff\n' > "$R/.gitattributes"; echo 'bundle-old' > "$R/vendor/b.js"; echo 'marked-old' > "$R/.claude/setup.mjs"
+printf '{"hooks":\n"renamed-hook"}\n' > "$R/.claude/settings.example.json"
+git -C "$R" add -Af && git -C "$R" commit -qm marked-base; git -C "$R" checkout -qb marked-head
+echo 'bundle-new' > "$R/vendor/b.js"; echo 'marked-new' > "$R/.claude/setup.mjs"; echo 'plain-new' > "$R/src/n.txt"; echo '*.txt -diff' >> "$R/.gitattributes"
+git -C "$R" mv .claude/settings.example.json .claude/settings.json
+git -C "$R" add -Af && git -C "$R" commit -qm marked-head; H5="$(git -C "$R" rev-parse HEAD)"
+FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base marked-base --head "$H5" --out "$T/o17" --plans-dir docs/plans --prompt "$OP" >/dev/null 2>&1; RC=$?
+shown=""; for w in '^Binary files .*vendor/b.js differ$' '^+marked-new$' '^+plain-new$'; do grep -q -e "$w" "$T/prompt" || shown="$shown missing:$w"; done
+[ "$RC" -eq 0 ] && [ -z "$shown" ] && ! grep -q 'bundle-' "$T/prompt" \
+  && ok "(p40) a file that the base branch marks binary is one line in the outsider prompt; an agent file and a file that only the PR marks are text" || bad "(p40) rc=$RC$shown $(grep 'bundle-' "$T/prompt")"
+grep -q '^+"renamed-hook"}$' "$T/prompt" && ok "(p40) a renamed agent file is in the outsider prompt in full" || bad "(p40) $(grep '^similarity\|^rename' "$T/prompt")"
+
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
 bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
 [ "$RC" -eq 0 ] && [ "$(tail -1 "$T/trail.md")" = "- [note] N1 src/a.txt:1 — meh" ] && grep -qx 'loose line' "$T/trail.md" && grep -qx '  Scenario: two → bad' "$T/trail.md" \

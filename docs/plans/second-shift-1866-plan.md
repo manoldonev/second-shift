@@ -37,3 +37,6 @@
 - [x] 6.4 The Receipt writes the safe option into the ticket, D-20 (plugins/intake-toolkit/skills/intake/receipt.md, and the texts that cite it)
 - [x] 6.5 No text that the PR controls enters a shell command before the checkout question (plugins/dev-pipeline/skills/review/SKILL.md)
 - [x] 6.6 The red team part finds outsider findings in posted reviews, D-13 (plugins/review-toolkit/skills/shakedown/SKILL.md)
+- [x] 6.7 Test: a file that the base branch marks binary stays one line, and a renamed agent file is shown in full (plugins/dev-pipeline/tools/plain-review-selftest.sh)
+- [x] 6.8 The attributes of the merge base decide, and agent files are listed without renames, D-22 (plugins/dev-pipeline/tools/plain-review.sh, plugins/dev-pipeline/skills/run/outsider-review.md)
+- [x] 6.9 The checkout question goes one step deep, as AC-8 now says, D-21 (plugins/dev-pipeline/skills/review/SKILL.md)

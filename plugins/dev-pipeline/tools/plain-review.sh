@@ -129,24 +129,27 @@ tree() {
   git -C "$1" archive --format=tar "$2" -- "${p[@]}" | tar -x -C "$4"
 }
 wants_agent_files() { awk '$0 == "---" { exit } $0 == "agent-files: in the diff" { found = 1 } END { exit !found }' "$1"; }
-# A .gitattributes of the PR can call any file binary, and git then prints no line of its change. Only a NUL byte in the
-# change keeps a file binary here: an image as text would fill the prompt
+# The session has these files nowhere else, so neither a .gitattributes nor a rename may hide their text. Only a NUL byte
+# in the change keeps a file binary here: an image as text would fill the prompt
 text_diff() { # text_diff <worktree> <range> <pathspec>...
-  local wt="$1" range="$2" rec n marked=() rest=() d=(--no-ext-diff --no-textconv --no-relative); shift 2
+  local wt="$1" range="$2" rec n marked=() rest=() d=(--no-ext-diff --no-textconv --no-relative --no-renames); shift 2
   while IFS= read -r -d '' rec; do
     case "$rec" in -$'\t'-$'\t'*) rec="${rec#-?-?}" ;; *) continue ;; esac
-    n="$(git -C "$wt" diff "${d[@]}" --no-renames --text "$range" -- ":(literal)$rec" | LC_ALL=C tr -dc '\000' | wc -c)" || return
+    n="$(git -C "$wt" diff "${d[@]}" --text "$range" -- ":(literal)$rec" | LC_ALL=C tr -dc '\000' | wc -c)" || return
     [ "$n" -eq 0 ] || continue
     marked+=(":(literal)$rec"); rest+=(":(exclude,literal)$rec")
-  done < <(git -C "$wt" diff "${d[@]}" --no-renames --numstat -z "$range" -- "$@")
+  done < <(git -C "$wt" diff "${d[@]}" --numstat -z "$range" -- "$@")
   git -C "$wt" diff "${d[@]}" "$range" -- "$@" ${rest[@]+"${rest[@]}"} || return
-  [ ${#marked[@]} -eq 0 ] || git -C "$wt" diff "${d[@]}" --no-renames --text "$range" -- "${marked[@]}"
+  [ ${#marked[@]} -eq 0 ] || git -C "$wt" diff "${d[@]}" --text "$range" -- "${marked[@]}"
 }
 blind_diff() {
-  local p=() f records=":(exclude,glob)**/*-decisions.md"
+  local p=() f mb records=":(exclude,glob)**/*-decisions.md"
   while IFS= read -r f; do p+=("$f"); done < <(blind_paths "$4")
   [ -n "${5:-}" ] && wants_agent_files "$5" || { git -C "$1" diff "$2...$3" -- "${p[@]}"; return; }
-  text_diff "$1" "$2...$3" "${p[@]}" "$records" || return
+  # attributes of the base: a .gitattributes of the PR hides no change, and a bundle that the base marks binary does not
+  # fill the prompt. A git without GIT_ATTR_SOURCE ignores it and reads the worktree's attributes
+  mb="$(git -C "$1" merge-base "$2" "$3")" || return
+  GIT_ATTR_SOURCE="$mb" git -C "$1" diff --no-ext-diff --no-textconv --no-relative "$2...$3" -- "${p[@]}" "$records" || return
   # the agent files that the tree leaves out, as text alone. A text document counts only where a session loads it, so
   # notes kept under .claude/ stay out like the plans do
   p=()
