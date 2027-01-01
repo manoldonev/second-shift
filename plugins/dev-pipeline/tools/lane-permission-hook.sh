@@ -124,7 +124,7 @@ FAMILIES=""; [ "${1:-}" != --mcp ] || { FAMILIES="${2:-}"; shift; [ $# -eq 0 ] |
 [ -n "$FAMILIES" ] || [ -n "${1:-}" ] || exit 0
 IN="$(cat)"; jq -e 'type == "object"' >/dev/null 2>&1 <<<"$IN" || exit 0
 TOOL="$(jq -r '.tool_name // ""' <<<"$IN")"
-READS=" $(family_reads "$FAMILIES") "
+READS="$(family_reads "$FAMILIES")"; READS="${READS:+ $READS }"   # with no family it stays empty: two spaces would match a tool name that ends in __
 case ",$FAMILIES," in *,jira,*)
   case "$TOOL" in mcp__*__executeRead)
     jq -e --arg r "$JIRA" '.tool_input.name as $n | $r | split(" ") | any(. == $n)' >/dev/null 2>&1 <<<"$IN" && decide allow ;;

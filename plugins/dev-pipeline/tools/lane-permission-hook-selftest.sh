@@ -241,8 +241,8 @@ for i in "Edit $(file_in "$WT/.claude/NOTES.md")" "Write $(file_in "$WT/.claude/
 done
 [ -z "$said" ] && ok "(h9) with no worktree an edit, a write, a chmod and a lookup get no answer" || bad "(h9) decided without a worktree: $said"
 expect_allow "(h9) a worktree with no --mcp still answers as before" Write "$(file_in "$WT/.claude/NOTES.md")"
-for t in getJiraIssue listJiraIssueComments; do
-  expect_deny "(h9) with no --mcp an MCP read is not granted: $t" "$NOTGRANTED" "mcp__acme__$t" '{}' "mcp__acme__$t"
+for t in getJiraIssue listJiraIssueComments purge__; do
+  expect_deny "(h9) with no --mcp an MCP tool is not granted: $t" "$NOTGRANTED" "mcp__acme__$t" '{}' "mcp__acme__$t"
 done
 
 echo "== (h11) --reads: the blind sessions' Read, Grep and Glob stay in the folders it is given =="
