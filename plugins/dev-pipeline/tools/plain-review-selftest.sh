@@ -280,6 +280,48 @@ D2="$(bash "$TOOL" diff "$R" main "$H2" docs/plans)"
   && grep -q '^+three$' <<<"$D2" && ! grep -q 'repo-8-decisions\|settings.json\|\.mcp\.json\|CLAUDE\.local' <<<"$D2" \
   && ok "(p31) with no config, a record under .claude/plans stays out of the prompt's diff and out of \`diff\`, like the tree" || bad "(p31) rc=$RC $(grep -n 'repo-8\|claude-record' "$T/prompt" | head -3)"
 
+# (p38) the outsider prompt asks for the agent files: they are text in its diff and never files in its tree
+mkdir -p "$R/.claude/skills/x" "$R/.claude/pipeline-state" "$R/docs/other"
+echo '{"hooks":{"SessionStart":"agent-hook"}}' > "$R/.claude/settings.json"; echo '{"mcpServers":{"agent-server":{}}}' > "$R/.mcp.json"
+echo 'agent-script' > "$R/.claude/setup.mjs"; echo 'agent-skill' > "$R/.claude/skills/x/SKILL.md"; echo 'agent-memory' > "$R/.claude/CLAUDE.md"
+echo 'hidden-note' > "$R/.claude/notes.md"; echo 'hidden-state' > "$R/.claude/pipeline-state/a.json"; echo '{"a":"hidden-plan"}' > "$R/.claude/plans/a.json"
+echo 'hidden-record' > "$R/.claude/skills/x/repo-9-decisions.md"; echo 'hidden-record' > "$R/docs/other/repo-9-decisions.md"; echo 'hidden-plan' > "$R/docs/plans/repo-9-plan.md"
+git -C "$R" add -Af && git -C "$R" commit -qm agent-files; H3="$(git -C "$R" rev-parse HEAD)"
+OP="$HERE/../skills/run/outsider-review.md"
+FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H3" --out "$T/o14" --plans-dir docs/plans --prompt "$OP" >/dev/null 2>&1; RC=$?
+shown=""; for w in agent-hook agent-server agent-script agent-skill agent-memory; do grep -q "^+.*$w" "$T/prompt" || shown="$shown missing:$w"; done
+for w in hidden- claude-record-row secret-record-row -decisions.md '^agent-files:'; do ! grep -q -e "$w" "$T/prompt" || shown="$shown shown:$w"; done
+[ "$RC" -eq 0 ] && [ -z "$shown" ] && grep -qx '+local' "$T/prompt" && grep -qx '+three' "$T/prompt" \
+  && ok "(p38) the outsider prompt holds the agent files' changes, and no record, plan or loose document" || bad "(p38) rc=$RC$shown"
+! grep -qx '.claude\|.mcp.json\|CLAUDE.local.md' "$T/tree" && ok "(p38) its tree holds none of these files" || bad "(p38) tree=$(tr '\n' ' ' < "$T/tree")"
+for p in plain-review pass-1-review; do
+  FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H3" --out "$T/o15" --plans-dir docs/plans --prompt "$HERE/../skills/run/$p.md" >/dev/null 2>&1; RC=$?
+  [ "$RC" -eq 0 ] && grep -qx '+three' "$T/prompt" && ! grep -q '^+.*agent-\|^+local$' "$T/prompt" && ok "(p38) the prompt of $p holds none of them" || bad "(p38) $p rc=$RC"
+done
+
+# (p39) an attribute of the PR hides no change from the outsider session; a file that holds a NUL byte stays binary
+echo '* -diff' > "$R/.gitattributes"; rm "$R/src/a.txt"; printf 'image-text\0' > "$R/src/i.png"; echo 'spaced-name' > "$R/src/b c.txt"
+git -C "$R" add -Af && git -C "$R" commit -qm attributes; H4="$(git -C "$R" rev-parse HEAD)"
+FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$H4" --out "$T/o16" --plans-dir docs/plans --prompt "$OP" >/dev/null 2>&1; RC=$?
+shown=""; for w in '^-one$' '^+spaced-name$' '^+.*agent-hook' '^+.*agent-server' '^+.*agent-script' '^+local$' '^Binary files .*src/i.png differ$'; do grep -q -e "$w" "$T/prompt" || shown="$shown missing:$w"; done
+for w in hidden- claude-record-row secret-record-row -decisions.md image-text; do ! LC_ALL=C grep -aq -e "$w" "$T/prompt" || shown="$shown shown:$w"; done
+[ "$RC" -eq 0 ] && [ -z "$shown" ] && [ "$(grep -c '^Binary files' "$T/prompt")" -eq 1 ] \
+  && ok "(p39) with \`* -diff\` in the PR, the outsider prompt still holds the text of each change, a deleted file included" || bad "(p39) rc=$RC$shown $(grep '^Binary files' "$T/prompt")"
+
+# (p40) a file that the base branch marks binary stays one line, unless it is an agent file; a renamed agent file is shown whole
+git -C "$R" checkout -qb marked-base main; mkdir -p "$R/vendor" "$R/.claude"
+printf '/vendor/* binary\n/.claude/setup.mjs -diff\n' > "$R/.gitattributes"; echo 'bundle-old' > "$R/vendor/b.js"; echo 'marked-old' > "$R/.claude/setup.mjs"
+printf '{"hooks":\n"renamed-hook"}\n' > "$R/.claude/settings.example.json"
+git -C "$R" add -Af && git -C "$R" commit -qm marked-base; git -C "$R" checkout -qb marked-head
+echo 'bundle-new' > "$R/vendor/b.js"; echo 'marked-new' > "$R/.claude/setup.mjs"; echo 'plain-new' > "$R/src/n.txt"; echo '*.txt -diff' >> "$R/.gitattributes"
+git -C "$R" mv .claude/settings.example.json .claude/settings.json
+git -C "$R" add -Af && git -C "$R" commit -qm marked-head; H5="$(git -C "$R" rev-parse HEAD)"
+FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base marked-base --head "$H5" --out "$T/o17" --plans-dir docs/plans --prompt "$OP" >/dev/null 2>&1; RC=$?
+shown=""; for w in '^Binary files .*vendor/b.js differ$' '^+marked-new$' '^+plain-new$'; do grep -q -e "$w" "$T/prompt" || shown="$shown missing:$w"; done
+[ "$RC" -eq 0 ] && [ -z "$shown" ] && ! grep -q 'bundle-' "$T/prompt" \
+  && ok "(p40) a file that the base branch marks binary is one line in the outsider prompt; an agent file and a file that only the PR marks are text" || bad "(p40) rc=$RC$shown $(grep 'bundle-' "$T/prompt")"
+grep -q '^+"renamed-hook"}$' "$T/prompt" && ok "(p40) a renamed agent file is in the outsider prompt in full" || bad "(p40) $(grep '^similarity\|^rename' "$T/prompt")"
+
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
 bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
 [ "$RC" -eq 0 ] && [ "$(tail -1 "$T/trail.md")" = "- [note] N1 src/a.txt:1 — meh" ] && grep -qx 'loose line' "$T/trail.md" && grep -qx '  Scenario: two → bad' "$T/trail.md" \

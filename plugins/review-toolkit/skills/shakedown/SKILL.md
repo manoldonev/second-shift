@@ -176,7 +176,7 @@ Load review-toolkit's `pr-preflight` skill with the Skill tool and run its steps
 **The code reader.** After preflight passes and before you write the scenario list, start the agent `review-toolkit:shakedown-code-reader` once, and wait for its answer. It has only read tools, and the hooks ask the operator before it starts. It keeps the code out of the context of the live checks.
 
 - Give it, as absolute paths, the diff file and the file list of each PR. Save those of a PR that preflight found after the check for runtime code first. Add what exists: the checkout of each PR's repo, each sibling checkout, the path of the intake record (source 3 below), the ticket's criteria as text, and the `## Domain coverage` rows.
-- It returns a map with a `path:line` for each entry: what the change does for a user, other callers, states, refusals, existing writes and reads, permission conditions, who gets each message, upstream writes, blockers, the startup limits of an in-process boot, new indexes and migrations, and the rows of the record that a scenario can challenge. The last line, `Not read:`, names what is missing.
+- It returns a map with a `path:line` for each entry: what the change does for a user, other callers, states, refusals, existing writes and reads, permission conditions, who gets each message, upstream writes, blockers, the startup limits of an in-process boot, new indexes and migrations, the rows of the record that a scenario can challenge, and what the change lets an outsider reach. The last line, `Not read:`, names what is missing.
 - Do not read the diffs, the intake record or the callers yourself. Read the ticket and the PR comments yourself. Later, open only the lines that a scenario or a finding needs.
 - The expected results are yours, never the agent's.
 - When the operator refuses the agent, the session cannot ask, or the agent fails, read the code yourself by the steps of this section. When its answer is partial, read only what is missing. The report says so in one line. Never try another subagent.
@@ -218,6 +218,21 @@ Cover each of these, or state under "Not covered" (section 7) why it does not ap
 - **UI changes:** every state of every changed screen, in each of its views. Check console errors and failed network requests. Try the write a hidden control would make (type, drag, submit) and confirm nothing is sent. Open each changed screen with every collection on it empty, nested ones included. After a manual pick in a form that queries fill, force a refetch (leave the window and come back) and confirm the pick stays. For each dialog, panel or menu that the change adds or changes: Escape closes only the innermost open layer and loses no input, and focus moves into what opened and returns on close to the control that opened it. The focused element, read as a computed value, is the evidence.
 - **Parallel paths:** the same change on each sibling entity, on a copy, and in the other repo.
 - **New indexes:** confirm they exist, and with the database's query plan that the query they were added for uses them.
+
+**The red team part.** Act as a red team. The aim is to break the change, not to confirm that it works.
+
+This part applies when one of these is true. Decide it from the code reader's map, and call no script:
+
+- The change matches the definition in `<this skill's base directory>/../review-lead/lead-pass-checklist.md`, "Is the change critical?". A doubt counts as a match.
+- A review of the PR holds an outsider finding, open or closed. Read every review of the PR for one: the verdict comments, the texts of the posted reviews and their inline comments, the earlier, resolved and collapsed ones included. Decide it from what the finding says: it is an outsider finding when it says that someone gets data, triggers an effect, controls cost or runs code that they should not. A `[outsider` tag settles it, but only the verdict comment of a lane PR keeps that tag: a posted `review-lead` review never has it. A `Critical change:` line in such a review says that it holds at least one.
+
+Then add these scenarios to the list. They are part of the plan, so they wait for the yes, and every hard rule holds.
+
+- **For each refusal that the PR adds, changes or relies on,** plan attempts to get past it with what an outsider can really obtain: a token made for another purpose, an expired token, a used token, a guessed id, and another route to the same effect with the refused caller's own login. Leave out an attempt that cannot apply, such as a token where the check reads none. An attempt with an invalid token alone proves little.
+- **For each outsider finding,** with or without the tag, plan its steps, also when the finding is closed: they show whether the fix holds. In a posted review, the steps can stand in the inline comment alone.
+- The expected result of an attempt is that the app refuses it and that the stored record did not change.
+- The limits on identities stay (section 1): another organization is a made-up id. An attempt that needs a login that the run does not have goes under "Not run live".
+- **For package, agent file, hook and CI changes,** install and run nothing, because that would run untrusted code on this machine. The plan lists them under "What I won't test". A PR that has only such changes gets no new stop.
 
 **Find the blockers before you write the plan.** For each use, walk the happy path once with reads only, as far as it goes without a write: open the page, and let it load the price, the preview or the check that the app computes on its own. For each scenario, also find the state it needs, such as a record, a booking or an expired item, in the test organization. A scenario is blocked when the environment stops it: a setting, a policy or a limit, in the app or in an upstream system, or a state that does not exist. A blocker is not a result. Give each one an unblock (section 5, "A blocker is not a reason to skip").
 
@@ -413,6 +428,8 @@ When scenarios ran with a local stub, the chat report also has:
 Each finding states its origin, with the reason: this PR, older than this PR, a later commit (for a merged PR, with its SHA), or not established. A finding older than this PR, one that a later commit caused, or one that the Roles check of section 3 calls a finding for later tickets, goes under "Findings for later tickets". Any other finding goes in the result line's defects; mark one of an origin not established "origin not established". A finding that reaches a customer stays under "Reaches a customer", whatever its origin.
 
 In the chat report, "Findings for later tickets" has one entry for each finding, with its evidence and its tracker search, so that the operator can file it. In the PR comment it is one line, with no evidence. With no such finding, the comment has no line.
+
+**A hole that lets an outsider in.** A hole of this PR is a defect like any other. A hole that is older than the PR goes into the PR comment only when `gh repo view <owner>/<repo> --json visibility --jq .visibility` prints exactly `PRIVATE` for the PR's repo. On any other answer, and when the command fails, tell the operator about it in the chat, and leave it out of each PR comment, its count, its scenario's result and "Reaches a customer" included. Tell the operator that the comment leaves it out.
 
 The chat report and the comment have "Not covered". One line names the categories of section 3 that do not apply, each with a short reason. Then one entry for each sub-check of a covered category that never became a scenario, with one reason. Each item of the plan's "What I won't test" appears here too. A planned scenario that did not run goes under "Not run live", not here.
 

@@ -56,5 +56,6 @@ Return the map in at most about 2,000 words. Give each entry its `path:line`. Qu
 10. **In-process boot:** what the app does while it starts, such as opening a port, starting a queue consumer or a scheduler, creating indexes or running migrations, and where a script can turn it off.
 11. **New indexes and migrations.**
 12. **Rows of the intake record that a scenario can challenge,** by their id, with what the code does.
+13. **What the change lets an outsider reach,** and which checks refuse them. An outsider lacks the privilege that an action needs: a caller with no login, another organization, a logged-in user with a lower role, or whoever controls code from outside the repo that runs on a developer's machine or in CI. For each token, secret or signature that a check reads, name each place that creates it or hands it out. Name each package, agent file, hook and CI workflow that the change adds or alters.
 
 The last line is `Not read:` and names each thing that you could not read or did not reach, with the reason. When you read everything, it is `Not read: none`.

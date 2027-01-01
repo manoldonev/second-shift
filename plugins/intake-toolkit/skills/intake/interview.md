@@ -94,19 +94,20 @@ delegation does not cover it (`interviewing-baseline`, rule 6).
 ## What an outsider can do
 
 <!-- LOCKSTEP-BEGIN outsider-definition -->
-An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, or a logged-in user with a lower role. A change can alter what an outsider can do in six ways:
+An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, a logged-in user with a lower role, or whoever controls code from outside the repo that runs on a developer's machine or in CI. A change can alter what an outsider can do in seven ways:
 - reach: code becomes callable without the needed privilege, such as a public route, a removed guard, a webhook or a callback.
 - identity: it creates, checks or changes a token, secret, session, signature, permission or tenant scope.
 - data out: it changes what a route returns to an outsider, or what an outsider can enumerate.
 - effects: an outsider can trigger something outside the request, such as an email, an invite, a payment or a write to another system.
 - cost: an outsider controls how much work the service does, such as an unbounded query, a list size, an upload or a fan-out of external calls.
 - interpreted input: an outsider's input reaches a query, a template, a file path, a fetched URL or rendered HTML.
+- running code: code from outside the repo, or a stranger's pull request, gets to run on a developer's machine or in CI, such as through a new package, an install script, an agent setting, a hook, an MCP server, an editor task or a CI workflow. A new version of a present package is no match.
 <!-- LOCKSTEP-END outsider-definition -->
 
 **Does the ticket match?** Decide it from the ticket and the code. A ticket matches when one of these is
 true after the change:
 
-- an outsider can do, see, trigger or cost something new in one of the six ways;
+- an outsider can do, see, trigger or cost something new in one of the seven ways;
 - the change relies on a check to keep an outsider out.
 
 A word such as token, session or permission is no match by itself. When a doubt stays after you read
@@ -120,8 +121,31 @@ protection is part of the design.
   trigger outside the request, and what bounds the work that one call costs?
 - For each token, secret, signature or permission check: who can obtain a valid one, and what does
   holding it prove? Follow the code to each place that hands one out.
+- For each change that makes code run on a developer's machine or in CI: what runs, when and without whose
+  action? Who controls that code, and does it have a fixed version? Which secrets and which write access
+  can it reach?
 
-**Ask the operator only about these three.** The ticket's text, an ADR or an existing pattern does not
+**Code that runs.** For the seventh way, ask the operator only about two cases, because the review blocks
+only these. The ticket's text or an existing pattern does not settle them.
+
+- **Code from outside with no fixed version.** That is a branch, `latest` or another moving name such as
+  `stable`, no version at all, or a download that is run without a check of its content. These pass, also
+  when that list fits: a commit sha, a version tag such as `@v5`, an exact version or a version range, a
+  package that the lock file fixes, code of the repo itself or of the same owner, the image name of a CI
+  runner, and a package from the system's own package manager. The options, in this order: a fixed
+  version, no such code, or accept it as it is.
+- **A workflow that lets a stranger's pull request reach a secret or write access.** The options, in this
+  order: no secret and no write access for a stranger's pull request, no such workflow, or accept it as it
+  is.
+
+"Your call" and an unattended intake take the first option, or the second when the first is not possible.
+They never accept it as it is, and they need no second question, also when the ticket's text names the code
+without a fixed version. The row is `user-delegated`, with no departure sentence, and the report names it
+(`interviewing-baseline`, rule 6). The Receipt corrects the ticket's text (`receipt.md`, "Amend the ticket"). An acceptance is a row of
+the operator, of Kind `intent`, that names the code, who controls it and what it can reach. It needs no
+bound. It has the provenance of an exposure row below, never `user-delegated`.
+
+**For the other six ways, ask the operator only about these three.** The ticket's text, an ADR or an existing pattern does not
 settle the first two. An existing pattern does not show that a protection works.
 
 1. **An action that is public on purpose.** Ask whether an outsider may take it, and what bounds it. When
@@ -167,7 +191,8 @@ criterion that lists each missing refusal.
   report gives the drafted text.
 
 None of these holds the run. An action that is public on purpose refuses nobody, so it gets no such
-criterion. The same holds for a useless protection that the operator kept.
+criterion. The same holds for a useless protection that the operator kept, and for the two cases of code
+that runs.
 
 **An old leak near the change** was open to an outsider before, and the ticket neither extends it nor
 relies on it. Ask nothing about it. Name it to the operator in the chat, as something to file. Write it

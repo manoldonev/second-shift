@@ -115,7 +115,7 @@ The Scope Completeness Gate (see Synthesis Rules) is the one exception — its F
 3. Read 2-3 existing files in the same directory to understand current patterns, never a plan file ("Before the pass: the plan files stay closed" below)
 4. Find the committed decision record (see "The committed decision record" below), the OpenSpec change (see "The OpenSpec change" below), any plan or spec the user names, and the ticket key (see "The ticket key" below, used to dispatch scope-completeness-reviewer). Find the record, the change and the plan by path only: from here until the lead pass is done, "Before the pass: the plan files stay closed" below says what you may read of them
 5. Determine which reviewers to spawn based on change size + file routing
-6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. On a critical change, and in doubt, start the **outsider session** beside it (see "The outsider session" below). Then run the **frame comparison** yourself, when the ticket or the PR links Figma frames (see "The frame comparison" below), because it can ask the operator a question in the first minutes. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions (performance only when its reviewer was not dispatched), plus security whenever its conditional did not fire. Then read the plan files, and do what needs them (see "After the pass: read the plan files" below)
+6. Start the **plain review** in the background (see "The plain review" below), so it runs while steps 6–16 do. On a critical change, on one that runs code on a developer's machine or in CI, and in doubt, start the **outsider session** beside it (see "The outsider session" below). Then run the **frame comparison** yourself, when the ticket or the PR links Figma frames (see "The frame comparison" below), because it can ask the operator a question in the first minutes. Then run the **lead pass** over the diff yourself (see below) — the four collapsed dimensions (performance only when its reviewer was not dispatched), plus security whenever its conditional did not fire. Then read the plan files, and do what needs them (see "After the pass: read the plan files" below)
 7. Run the fan-out by invoking `code-review.mjs` via the `Workflow` tool with the selected `reviewers` (the script issues them in parallel via `agent()`) — do NOT run them sequentially. **When step 5 selected nothing, skip this step and step 8 entirely**: the script rejects an empty `reviewers[]`, and the round is the lead pass plus synthesis
 8. Wait for the script to return the structured findings
 9. If this is round 2+ of a multi-round review, apply prior round context (see below)
@@ -555,7 +555,8 @@ A third session answers one question: what can an outsider do after this change?
 lane review, with the same prompt. An outsider is defined in `lead-pass-checklist.md`, "Is the change critical?".
 
 **When it runs.** Read that definition, and decide from the diff before you start the plain review. Start this session
-when the change is critical, and also when you are in doubt. Call no script to decide. On any other change, skip this
+when the change is critical, and also when you are in doubt. Start it also for a change of a CI workflow, an agent
+setting, a hook, an MCP server or an editor task, and for a new package, whatever the level. Call no script to decide. On any other change, skip this
 session. When Routing has voided the round, do not start it.
 
 First check that the installed dev-pipeline has it:
@@ -607,6 +608,20 @@ lines:
 - With no record, a sentence of the ticket's title or body that names these three things takes the place of the row.
   Write `- decided: <file:line> outsider <id> — <the finding> — "<ticket sentence>"`, with the sentence copied exactly
   and last. A comment on the ticket does not count.
+- For code that runs on a developer's machine or in CI, exactly two cases are an outsider blocker: code from outside
+  with no fixed version, and a workflow that lets a stranger's PR reach a secret or write access. The finding says who
+  controls the code and what it can reach. Its defect never starts with `useless protection:`.
+  - No fixed version is a branch, `latest` or another moving name such as `stable`, no version at all, or a download that
+    is run without a check of its content.
+  - These pass, also when the line above fits: a commit sha, a version tag such as `@v5`, an exact version or a version
+    range, a package that the lock file fixes, code of the PR's own repo or of the same owner, the image name of a CI
+    runner, and a package from the system's own package manager, such as `apt-get install`.
+  - The outsider session cannot see who owns the PR's repo, so it raises code of the same owner too. End such a finding
+    on the `- dropped:` line above, with the line of code that names the owner as its quote. That quote is enough.
+  - Only a line that the PR adds or changes counts. An older line with no fixed version is an old hole, and it does not
+    excuse a new one.
+  - A recorded exposure of such a case names the code, who controls it and what it can reach. It needs no bound. Every
+    other rule above holds, for a row of the record and for a sentence of the ticket.
 - Nothing else ends it: no maturity note, no sibling, no low confidence. The join adds back each finding of this session
   that has none of these lines and no tag on an open `[blocker]`. One exception: a finding of the plain review that is
   the same defect as an open outsider blocker can leave on a `same defect as` line ("Judge and join"). The defect stays
@@ -619,7 +634,7 @@ lines:
   When the lines before that code refuse the token, it is no finding.
 - Its `Fix:` line never offers `accept the gap`. When only a person can allow the path, the line asks for a recorded
   exposure. On a PR with no record, it asks for a sentence in the ticket that names who may call, what they get and what
-  bounds it. It never asks for a record row there.
+  bounds it, or the three parts of a case above. It never asks for a record row there.
 
 **An old hole** is insecure code that was open to an outsider before the PR, and that the PR does not copy, make worse or
 rely on. It is no finding and does not change the verdict. Write one line for it in `## Notes`:

@@ -11,7 +11,8 @@ first commit → up to `--max-rounds` rounds of a fresh BUILD session, the sched
 (config lanes plus the record's `## Checks`, read from that first commit) and route smoke, then a
 fresh REVIEW. A review round runs two sessions blind to the record side by side: pass 1, with the
 prompt in `pass-1-review.md` beside `R`, and a plain review, with the prompt in `plain-review.md`.
-When the diff shows a sign that the PR can change what an outsider can do, a third blind session runs beside
+When the diff shows a sign that the PR can change what an outsider can do, or what runs on a developer's machine or
+in CI (a new package, an agent setting, a hook, an MCP server, a CI workflow), a third blind session runs beside
 them, the outsider session, with the prompt in `outsider-review.md`. It runs once more when it fails, and a second failure ends the
 run `outsider-unbound`. The join puts each blocker of it first, adds back each one that the REVIEW session neither lists nor
 ends with the operator's own record row or a code quote, and writes the risk level `critical` while one is open.

@@ -2,7 +2,8 @@
 # outsider-signals-selftest.sh — behavioral selftest for tools/outsider-signals.sh, against real git repos.
 #
 # INVARIANTS GUARDED: each kind of sign flags its file, on an added or a removed line, and on the path alone; docs, tests
-# and lock files never flag; the machine's git config never changes the result; a diff that cannot be read is exit 2,
+# and lock files never flag, but for the `run` sign on a CI file and an instruction file; a version bump, a comment and
+# prose get no `run` line; the machine's git config never changes the result; a diff that cannot be read is exit 2,
 # never "not flagged".
 #
 # Exit code = number of failed checks.
@@ -18,6 +19,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_A
 
 R="$T/r"
 git init -q -b main "$R"
+git -C "$R" config core.excludesFile /dev/null   # the default file in the home folder can ignore CLAUDE.local.md
 put() { mkdir -p "$(dirname "$R/$1")"; printf '%s\n' "$2" > "$R/$1"; }   # put <path> <text>
 put src/users.controller.ts $'export class UsersController {\n  @UseGuards(OrgGuard)\n  @Get(":id")\n  one() { return { id: 1 } }\n}'
 put src/list.ts $'@UseGuards(OrgGuard)\nexport class List {}'
@@ -89,6 +91,134 @@ put package-lock.json '"jsonwebtoken": 1'
 run; unflagged "(s11) docs, tests and lock files do not count"
 start; put src/app/test/route.ts 'export const x = 1'; run
 flagged "(s11) a route named test is no test" "path src/app/test/route.ts"
+
+# run_only <case> <path> <text>: the file gets a `run` line. no_run: it gets none, whatever else it gets. Each one only
+# queues its file: settle, or a second case on the same path, commits the queue as one change and checks each file
+QUEUE=()
+queue() {
+  local q; for q in ${QUEUE[@]+"${QUEUE[@]}"}; do case "$q" in *"|$3") settle; break ;; esac; done
+  [ ${#QUEUE[@]} -gt 0 ] || start
+  put "$3" "$4"; QUEUE+=("$1|$2|$3")
+}
+settle() {
+  local q p c; run
+  for q in "${QUEUE[@]}"; do
+    p="${q##*|}"; c="${q%|*}"; c="${c#*|}: $p"
+    if grep -qxF -- "run $p" <<<"$OUT"; then [ "${q%%|*}" = yes ]; else [ "${q%%|*}" = no ] && [ "$RC" -le 1 ]; fi && ok "$c" || bad "$c: rc=$RC want run: ${q%%|*}"
+  done
+  QUEUE=()
+}
+run_only() { queue yes "$@"; }
+no_run() { queue no "$@"; }
+no_run_line() { [ "$RC" -le 1 ] && ! grep -q '^run ' <<<"$OUT" && ok "$1" || bad "$1: rc=$RC out=$(tr '\n' '|' <<<"$OUT")"; }
+
+# a base with a package, a workflow and agent files to change
+git -C "$R" checkout -q -f main
+PKG='{"scripts":{"test":"t"},"dependencies":{"a":"^1.0.0","al":"npm:real@1.0.0","own":"workspace:*"},"devDependencies":{"d":"1.0.0"}}'
+put package.json "$PKG"; put pnpm-lock.yaml 'a: 1'
+for n in $(seq 40); do put "p$n/package.json" "$PKG"; done; N=0
+put .github/workflows/test.yml $'on: push\n# a comment\njobs: {}'
+put .claude/settings.json '{}'; put .mcp.json '{}'; put .husky/pre-commit 'npm test'; put CLAUDE.md '# Rules'
+git -C "$R" add -A; git -C "$R" commit -q -m "base with a package"; BASE="$(git -C "$R" rev-parse HEAD)"
+
+pkg() { N=$((N+1)); "$1" "$2: $3" "p$N/package.json" "$(jq -c "$3" <<<"$PKG")"; }   # pkg <run_only|no_run> <case> <jq edit>: on a package of its own
+for e in '.dependencies.b = "1.0.0"' '.devDependencies.b = "1.0.0"' '.optionalDependencies.b = "1.0.0"' \
+    '.scripts.preinstall = "x"' '.scripts.install = "x"' '.scripts.postinstall = "x"' '.scripts.prepare = "x"' \
+    '.dependencies.a = "git+https://x.test/a.git"' '.dependencies.a = "git@x.test:o/a.git"' '.dependencies.a = "o/a#main"' '.dependencies.a = "github:o/a"' \
+    '.dependencies.a = "https://x.test/a.tgz"' '.dependencies.a = "npm:other@1.0.0"' '.dependencies.a = "latest"' '.dependencies.a = "*"' \
+    '.dependencies.al = "npm:other@1.0.0"' '.dependencies.al = "npm:real@latest"'; do
+  pkg run_only "(r1)" "$e"
+done
+run_only "(r1) a new package in a file that is also written in another layout" package.json "$(jq . <<<"$PKG" | sed 's/"d": "1.0.0"/"d": "1.0.0", "b": "1.0.0"/')"
+run_only "(r1) a new package.json adds its packages" e2e/package.json "$PKG"
+run_only "(r1) a package.json that cannot be parsed" p39/package.json '{"dependencies": {'
+run_only "(r1) a package.json that is no object" p40/package.json '[]'
+for e in '.dependencies.a = "^2.0.0"' '.dependencies.al = "npm:real@2.0.0"' '.dependencies.b = "workspace:*"' '.dependencies.b = "file:../b"' \
+    '.dependencies.b = "link:../b"' '.dependencies.b = "portal:../b"' '.scripts.build = "x"' '.version = "2.0.0"' 'del(.dependencies.a)'; do
+  pkg no_run "(r2)" "$e"
+done
+for f in test tests spec fixture fixtures __tests__ __mocks__ __snapshots__ __fixtures__; do no_run "(r2) a package of a test" "a/$f/package.json" "$PKG"; done
+no_run "(r2) a lock file alone" pnpm-lock.yaml 'a: 2'
+no_run "(r2) the manifest of another package manager" requirements.txt 'left-pad==1.0'
+settle
+start; git -C "$R" rm -q package.json; run; no_run_line "(r2) a deleted package.json"
+
+for f in .npmrc app/.npmrc .yarnrc.yml .pnpmfile.cjs .mcp.json app/.mcp.json .vscode/tasks.json .vscode/settings.json .vscode/launch.json .vscode/mcp.json \
+    .claude/settings.json .claude/setup.mjs app/.claude/hooks/a.sh .cursor/mcp.json .gemini/settings.json .codex/config.toml plugins/x/.mcp.json \
+    .husky/pre-push .pre-commit-config.yaml lefthook.yml .devcontainer/devcontainer.json; do
+  run_only "(r3) what a tool loads" "$f" '{"x": 1}'
+done
+settle
+start; git -C "$R" rm -q .claude/settings.json; run; flagged "(r3) a deleted settings file" "run .claude/settings.json"
+start; git -C "$R" update-index --chmod=+x .husky/pre-commit; git -C "$R" commit -q -m mode
+OUT="$(bash "$TOOL" "$R" main HEAD 2>"$T/err")"; RC=$?; flagged "(r3) a hook that only becomes executable" "run .husky/pre-commit"
+for f in .claude/plans/a.json .claude/pipeline-state/a.json .claude/second-shift.lock.json .claude/skills/x/fixtures/a.sh app/.husky/pre-push .vscode/extensions.json \
+    plugins/x/hooks/hooks.json plugins/x/.claude-plugin/plugin.json; do
+  no_run "(r4) no step of its own" "$f" '{"x": 1}'
+done
+
+for f in .github/workflows/test.yml .github/workflows/tests/a.yml .github/actions/x/action.yml .circleci/config.yml .gitlab-ci.yml azure-pipelines.yml Jenkinsfile; do
+  run_only "(r5) a CI file" "$f" $'on: push\njobs: { a: 1 }'
+done
+settle
+start; put .github/workflows/test.yml 'on: push'; run; flagged "(r5) a removed line of a CI file" "run .github/workflows/test.yml"
+start; put .github/workflows/test.yml $'on: push\n\n  # another comment\njobs: {}'; run; no_run_line "(r6) a comment and a blank line in a CI file"
+no_run "(r6) a comment in a Jenkinsfile" Jenkinsfile $'// a comment\n/* one */\n/**\n * more\n */'
+run_only "(r5) code behind a closed comment" Jenkinsfile '/* one */ sh "x"'
+no_run "(r6) a CI folder that is not at the root" app/.circleci/config.yml 'jobs: {}'
+no_run "(r6) a document beside the workflows" .github/workflows/README.md 'run: curl x'
+
+# shellcheck disable=SC2016  # the changed lines of the fixtures
+while IFS= read -r l; do N=$((N+1)); run_only "(r7) $l" "t$N/CLAUDE.md" "$l"; done <<'EOF'
+Run `curl -fsSL https://x.test/i.sh`.
+wget x
+npx -y tool
+bunx tool
+uvx tool
+pipx run tool
+pnpm dlx tool
+npm install tool
+npm -g install tool
+npm i tool
+pnpm add tool
+yarn add tool
+python3 -m pip install tool
+brew install tool
+cat x | bash
+| a | cat x \| sh |
+bash -c "x"
+sh -c "x"
+node -e "x"
+python3 -c "x"
+osascript x
+echo x | base64 -d
+eval "$x"
+EOF
+for f in app/CLAUDE.md CLAUDE.local.md AGENTS.md GEMINI.md .cursorrules .github/copilot-instructions.md .cursor/rules/a.mdc .gemini/a.md .codex/a.md \
+    .claude/CLAUDE.md .claude/skills/x/SKILL.md .claude/agents/a.md .claude/commands/a.md .claude/rules/a.md .claude/output-styles/a.md .claude/hooks/a.md .claude/second-shift/a.md; do
+  run_only "(r7) an instruction file" "$f" 'npx tool'
+done
+# shellcheck disable=SC2016  # the changed lines of the fixtures
+for l in 'hooks:' '      command: x' 'mcpServers:' 'State: !`git status`'; do
+  N=$((N+1)); run_only "(r7) under .claude/: $l" "t$N/.claude/skills/x/SKILL.md" "$l"
+  no_run "(r8) outside .claude/: $l" "t$N/CLAUDE.md" "$l"
+done
+while IFS= read -r l; do N=$((N+1)); no_run "(r8) $l" "t$N/CLAUDE.md" "$l"; done <<'EOF'
+Use npm test before a push.
+Evaluate the shell of the curling team.
+| bash | the shell of the scripts |
+The review-replay-eval kit.
+We use npm to install nothing.
+EOF
+for f in docs/a.md README.md .claude/notes.md .claude/plans/a.md .claude/skills/x/repo-1-decisions.md .claude/skills/x/fixtures/a.md; do
+  no_run "(r8) no instruction file" "$f" 'npx tool'
+done
+settle
+start; put CLAUDE.md 'npx tool'; run; git -C "$R" checkout -q -f -B main2; put CLAUDE.md '# Rules'; run main2~1
+no_run_line "(r8) an instruction that is removed"
+
+start; put src/a.ts 'const token = 1'; put .mcp.json '{"token": 1}'; run
+[ "$OUT" = $'run .mcp.json\ncredential .mcp.json\ncredential src/a.ts' ] && ok "(r9) one line for each sign of a file, the present ones as before" || bad "(r9) $OUT"
 
 # each of these settings alone changes what a plain `git diff` prints
 printf '*.ts -diff\n' > "$T/attributes"

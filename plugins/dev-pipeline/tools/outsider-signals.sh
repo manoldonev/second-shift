@@ -10,6 +10,11 @@
 # renamed file counts as removed and added. Docs, tests and lock files do not count. The list is wide, and it matches a
 # part of a word. A form that it does not know is not flagged: that is an accepted limit.
 #
+# The sign `run` is a change of what runs on a developer's machine or in CI with no further step of a person. It has its
+# own rules on paths: a CI file counts also when its name says test, and an instruction file counts when an added line
+# runs or fetches something. A package.json is parsed at the merge base and at the head, because one line of a diff does
+# not show its section. One that cannot be parsed at the head gets the sign.
+#
 # Exit: 0 flagged, with one `<sign> <path>` line for each sign of a file · 1 not flagged, no output · 2 wrong arguments,
 # or the diff could not be read. A caller treats 2 as flagged.
 set -uo pipefail
@@ -18,6 +23,7 @@ usage() { echo "usage: outsider-signals.sh <worktree> <base ref> <head sha>" >&2
 case "$2$3" in -*) usage ;; esac
 export GIT_NO_REPLACE_OBJECTS=1
 WT="$1" BASE="$2" HEAD_SHA="$3"
+unread() { echo "outsider-signals: the diff of $BASE...$HEAD_SHA could not be read" >&2; exit 2; }
 for r in "$BASE" "$HEAD_SHA"; do
   git -C "$WT" rev-parse --verify --quiet "$r^{commit}" >/dev/null 2>&1 || { echo "outsider-signals: cannot read the commit $r" >&2; exit 2; }
 done
@@ -42,16 +48,52 @@ signs="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-textconv -
     sub(/\t$/, "", s); if (s ~ /^".*"$/) s = substr(s, 2, length(s) - 2)
     return s == "/dev/null" ? "" : substr(s, 3)
   }
+  # what a change of the file can start: any change, a line of a CI file, or an added line of an instruction file
+  function runs(p,   l, text) {
+    l = tolower(p); text = l ~ /\.(md|mdx|mdc|markdown|rst|adoc|txt)$/
+    if (l ~ /^(\.github\/(workflows|actions)|\.circleci)\// || l ~ /^(\.gitlab-ci\.yml|azure-pipelines\.yml|jenkinsfile)$/) { if (!text) return "ci" }
+    if (l ~ /(^|\/)(tests?|spec|fixtures?|__tests__|__mocks__|__snapshots__|__fixtures__)\//) return ""
+    if (l ~ /(^|\/)\.claude\/(plans|pipeline-state)\// || l ~ /(^|\/)\.claude\/second-shift\.lock\.json$/ || l ~ /-decisions\.md$/) return ""
+    if (l ~ /(^|\/)(claude|claude\.local|agents|gemini|copilot-instructions)\.md$/ || l ~ /(^|\/)\.cursorrules$/) return "text"
+    if (text) return l ~ /(^|\/)\.(cursor|gemini|codex)\// || l ~ /(^|\/)\.claude\/(skills|agents|commands|rules|output-styles|hooks|second-shift)\// ? "text" : ""
+    if (l ~ /(^|\/)\.(claude|cursor|gemini|codex)\// || l ~ /(^|\/)(\.npmrc|\.yarnrc\.yml|\.pnpmfile\.cjs|\.mcp\.json)$/ || l ~ /(^|\/)\.vscode\/(tasks|settings|launch|mcp)\.json$/ \
+      || l ~ /^(\.husky|\.devcontainer)\// || l ~ /^(\.pre-commit-config\.yaml|lefthook\.yml)$/) return "any"
+    return ""
+  }
+  function ci_code(s) {
+    s = substr(s, 2); gsub(/^[ \t]+|[ \t\r]+$/, "", s)
+    if (s == "") return 0
+    if (tolower(path) !~ /(^|\/)jenkinsfile$|\.(groovy|[cm]?[jt]s)$/) return s !~ /^#/ || s ~ /^#!/
+    return !(s ~ /^\/\// || (s ~ /^(\/\*|\*( |\/|$))/ && s !~ /\*\/[ \t]*[^ \t]/))
+  }
+  function starts(t) {
+    if (t ~ /(^|[^a-z0-9_.-])(curl|wget|npx|bunx|uvx|pipx|osascript|base64|eval)([^a-z0-9_-]|$)/) return 1
+    if (t ~ /(^|[^a-z0-9_.-])pnpm( +-[^ ]+)* +dlx([^a-z0-9_-]|$)/) return 1
+    if (t ~ /(^|[^a-z0-9_.-])(npm|pnpm|yarn|pip[0-9.]*|brew)( +-[^ ]+( +[^- ][^ ]*)?)*( +global)? +(install|i|ci|add|reinstall)([^a-z0-9_-]|$)/) return 1
+    if (t ~ /(^|[^a-z0-9_.-])(ba|z|da|k)?sh( +-[^ ]+)* +-[a-z]*c([^a-z]|$)/) return 1
+    if (t ~ /(^|[^a-z0-9_.-])node( +-[^ ]+)* +(-[a-z]*e|--eval)([^a-z]|$)/ || t ~ /(^|[^a-z0-9_.-])python[0-9.]*( +-[^ ]+)* +-[a-z]*c([^a-z]|$)/) return 1
+    # in a row of a table, a plain bar ends a cell and an escaped one is a pipe
+    if (t ~ /^\+[ \t]*\|.*\|[ \t\r]*$/ ? t ~ /\\\|&?[ \t]*(sudo +)?([^ |]*\/)?(env +)?(ba|z|da|k)?sh([^a-z0-9_-]|$)/ : t ~ /\|&?[ \t]*(sudo +)?([^ |]*\/)?(env +)?(ba|z|da|k)?sh([^a-z0-9_-]|$)/) return 1
+    return tolower(path) ~ /(^|\/)\.claude\// && (t ~ /^\+([ \t]|- )*(hooks|mcpservers|command):/ || t ~ /!`/)
+  }
+  # an empty or a mode-only change of a file has no --- and +++ lines: its one path stands twice in the first line
+  function bare(   q) {
+    if (!head) return
+    q = first ~ /^"/ ? 1 : 0; path = substr(first, 3 + q, (length(first) - 5 - 4 * q) / 2)
+    if (path != "" && runs(path) == "any") sign("run")
+  }
   function file(   l) {
-    path = new != "" ? new : old; skip = path == "" || ignored(path); if (skip) return
+    path = new != "" ? new : old; kind = path == "" ? "" : runs(path); if (kind == "any") sign("run")
+    skip = path == "" || ignored(path); if (skip) return
     l = tolower(path)
     if (l ~ /controller|guard|middleware|route|resolver|\.dto|auth/ || l ~ /(^|\/)(pages|api)\// || l ~ /(^|\/)page\.[^\/]+$/) sign("path")
   }
-  /^diff --git / { head = 1; old = new = path = ""; skip = 1; next }
+  /^diff --git / { bare(); head = 1; first = substr($0, 12); old = new = path = kind = ""; skip = 1; next }
   head && /^--- / { old = name(substr($0, 5)); next }
   head && /^\+\+\+ / { new = name(substr($0, 5)); next }
-  # an empty or a mode-only change of a file has no --- and +++ lines
   /^@@ / { if (head) file(); head = 0; next }
+  kind == "ci" && /^[-+]/ && ci_code($0) { sign("run") }
+  kind == "text" && /^\+/ && starts(tolower($0)) { sign("run") }
   skip || !/^[-+]/ { next }
   {
     t = tolower($0)
@@ -66,6 +108,37 @@ signs="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-textconv -
     if (t ~ /limit:|\.limit\(|rate_?limit|throttl|page_?size|upload|multipart|multer/) sign("limit")
     if (t ~ /\$queryraw|\$executeraw|\.query\(|\.raw\(|\$where|aggregate\(|innerhtml|v-html|html_safe|mark_safe|render_template_string|new regexp\(|child_process|sendfile\(|readfile|createreadstream|path\.join\(|new url\(|redirect\(/) sign("input")
   }
-  ')" || { echo "outsider-signals: the diff of $BASE...$HEAD_SHA could not be read" >&2; exit 2; }
+  END { bare() }
+  ')" || unread
+
+new_package() { # new_package <path>: 0 when the head adds a package, a source for one or an install script, or cannot be parsed
+  local was now
+  now="$(git -C "$WT" cat-file blob "$HEAD_SHA:$1" 2>/dev/null)" || return 0
+  was="$(git -C "$WT" cat-file blob "$FROM:$1" 2>/dev/null | jq -cs 'if length == 1 and (.[0] | type) == "object" then .[0] else {} end' 2>/dev/null)"
+  jq -es --argjson was "${was:-"{}"}" '
+    def part($o; $k): $o[$k] | if type == "object" then . else {} end;
+    def text: if type == "string" then gsub("^\\s+|\\s+$"; "") else "" end;
+    def own: test("^(workspace|file|link|portal):");
+    def alias: capture("^npm:(?<name>@?[^@]+)(@(?<version>.+))?$") // {name: null, version: null};
+    def moving: . == "latest" or . == "*";
+    def source($old):
+      if startswith("npm:") then (alias as $a | ($old | alias) as $b | $a.name != $b.name or ($a.version == null) or ($a.version | moving))
+      else moving or test("^[a-z][a-z0-9+.-]*://"; "i") or test("^(git|github|gitlab|bitbucket|gist):"; "i") or test("^[\\w.-]+@[\\w.-]+:") or test("^[\\w-][\\w.-]*/[^\\s]+$") end;
+    if length != 1 or (.[0] | type) != "object" then true else .[0] as $now
+      | any("dependencies", "devDependencies", "optionalDependencies"; . as $k | part($was; $k) as $old
+          | any(part($now; $k) | to_entries[]; (.value | text) as $v
+              | if .key as $n | $old | has($n) then .key as $n | ($old[$n] | text) as $o | $v != $o and ($v | own | not) and ($v | source($o))
+                else $v | own | not end))
+        or any("preinstall", "install", "postinstall", "prepare"; . as $k | part($now; "scripts")[$k] as $s | $s != null and $s != part($was; "scripts")[$k])
+    end' <<<"$now" >/dev/null 2>&1
+  [ $? -ne 1 ]
+}
+FROM="$(git -C "$WT" merge-base "$BASE" "$HEAD_SHA" 2>/dev/null)" || unread
+packages="$(git -C "$WT" -c core.quotePath=false diff --no-ext-diff --no-relative --no-renames --name-only --diff-filter=d "$BASE...$HEAD_SHA" -- ':(top,icase,glob)**/package.json' 2>/dev/null)" || unread
+while IFS= read -r p; do
+  case "/$p" in '/'|*/test/*|*/tests/*|*/spec/*|*/fixture/*|*/fixtures/*|*/__tests__/*|*/__mocks__/*|*/__snapshots__/*|*/__fixtures__/*) continue ;; esac
+  case $'\n'"$signs"$'\n' in *$'\n'"run $p"$'\n'*) continue ;; esac
+  new_package "$p" && signs="${signs:+$signs$'\n'}run $p"
+done <<<"$packages"
 [ -n "$signs" ] || exit 1
 printf '%s\n' "$signs"

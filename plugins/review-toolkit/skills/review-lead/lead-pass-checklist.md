@@ -52,18 +52,20 @@ nothing.
 Decide this from the diff before the plain review starts (the SKILL's "The outsider session").
 
 <!-- LOCKSTEP-BEGIN outsider-definition -->
-An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, or a logged-in user with a lower role. A change can alter what an outsider can do in six ways:
+An outsider is anyone who lacks the privilege that an action needs: a caller with no login, another tenant or organization, a logged-in user with a lower role, or whoever controls code from outside the repo that runs on a developer's machine or in CI. A change can alter what an outsider can do in seven ways:
 - reach: code becomes callable without the needed privilege, such as a public route, a removed guard, a webhook or a callback.
 - identity: it creates, checks or changes a token, secret, session, signature, permission or tenant scope.
 - data out: it changes what a route returns to an outsider, or what an outsider can enumerate.
 - effects: an outsider can trigger something outside the request, such as an email, an invite, a payment or a write to another system.
 - cost: an outsider controls how much work the service does, such as an unbounded query, a list size, an upload or a fan-out of external calls.
 - interpreted input: an outsider's input reaches a query, a template, a file path, a fetched URL or rendered HTML.
+- running code: code from outside the repo, or a stranger's pull request, gets to run on a developer's machine or in CI, such as through a new package, an install script, an agent setting, a hook, an MCP server, an editor task or a CI workflow. A new version of a present package is no match.
 <!-- LOCKSTEP-END outsider-definition -->
 
-A change that matches one of the six ways is critical. A change that only adds or corrects a
-protection, and gives an outsider nothing, is not critical. `critical` is a level of the PR. It is not
-the severity of a finding.
+A change that matches one of the seven ways is critical. A change that only adds or corrects a
+protection, and gives an outsider nothing, is not critical. A change that only adds code with a fixed
+version (the SKILL's "The outsider session") is not critical for that reason. That session still runs
+on it. `critical` is a level of the PR. It is not the severity of a finding.
 
 ## Universal rules (every dimension)
 
@@ -109,7 +111,8 @@ is the one exception.
 ### The outsider exception
 
 An existing pattern is no precedent for a finding that names what an outsider gains: who can call the
-path, and what they get, trigger or make the service spend.
+path, and what they get, trigger or make the service spend. For code that runs on a developer's machine
+or in CI, it names who controls the code and what it can reach.
 
 - **The diff copies the insecure code, makes it worse or relies on it for protection.** The finding is
   **new** and a `[blocker]`, also when every sibling does the same. Anchor it on the diff line that
@@ -688,7 +691,9 @@ consistently, unless "The outsider exception" applies.
 - CSRF where the framework handles it globally.
 - Centrally managed CORS configuration (the wildcard-plus-credentials case above excepted).
 - Generic type safety — not security.
-- Dependencies and supply chain — out of scope.
+- Dependencies and supply chain — out of scope, except the two blockers for code that runs (the SKILL's
+  "The outsider session"): code from outside with no fixed version, and a workflow that lets a
+  stranger's PR reach a secret or write access.
 - Internal service-to-service calls on a trusted network.
 - Header-parsing pedantry, request-object type augmentation, missing per-response doc strings.
 - A missing response whitelist on an internal liveness/readiness probe returning a constant
