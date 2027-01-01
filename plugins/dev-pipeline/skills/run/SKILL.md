@@ -103,6 +103,10 @@ Watch it as in step 3 and read its terminal as in step 4, with these differences
   branch. `R` looks again at each head that it takes, so a push during the run counts too. A `review only:`
   line of the log gives the reason. The review loads no setting, hook, MCP server or instruction file of the PR. The
   repo's checks still run the PR's own code.
+  - The config is the file that `SECOND_SHIFT_CONFIG` names, when git does not track it. Else it is the
+    base branch's, or the main checkout's file when the base has none and git does not track that file.
+    So the check commands are the base's too. When the PR changes them, the run block says so.
+  - No git hook and no `core.fsmonitor` program runs, yours included. The checks keep your git settings.
 - `build-inflight` means that the lane worktree holds unsaved work, and nothing was reviewed.
 
 ## Which ticket text the sessions work from

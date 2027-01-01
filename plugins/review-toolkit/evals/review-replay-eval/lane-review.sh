@@ -37,6 +37,7 @@ OUTSIDER_PROMPT_FILE="$SKILL_DIR/outsider-review.md"
 RUN_ID="replay-$ISSUE"; RUN_NAME="second-shift run $RUN_ID"; REVIEWED_BY="reviewed-by: $RUN_NAME"
 WATCH_UNSET=(); COST=0; UNPRICED=""; CHILD=""; BOUND_SHA=""; REJECTED=""; RECORD_SOURCE=committed
 PLAIN_PID=""; PASS1_PID=""
+LEFT_OUT=(); while IFS= read -r l; do LEFT_OUT+=("$l"); done < <(bash "$TOOLS/plain-review.sh" left-out "$WT" "$OWN_BASE" "${RECORD_REL##*/}")
 trap 'reap; exit 143' INT TERM HUP
 # shellcheck source=/dev/null
 . "$FUNCS.flags" || exit 2

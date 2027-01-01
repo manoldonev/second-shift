@@ -241,6 +241,72 @@ for t in getJiraIssue listJiraIssueComments; do
   expect_deny "(h9) with no --mcp an MCP read is not granted: $t" "$NOTGRANTED" "mcp__acme__$t" '{}' "mcp__acme__$t"
 done
 
+echo "== (h11) --reads: the blind sessions' Read, Grep and Glob stay in the folders it is given =="
+# The input is the PreToolUse one of the same page; a hook that exits 2 blocks the call and its stderr is the reason
+COPY="$T/blind [1]/tree"; NOTES="$T/blind [1]/scratch"; mkdir -p "$COPY/src" "$NOTES" "$T/blind [1]/tree-2"; echo x > "$COPY/src/a.ts"
+ln -s "$MAIN" "$COPY/out"; ln -s src "$COPY/in"; ln -s loop "$COPY/loop"
+reads() { # reads <tool> <tool_input-json> [<cwd>]: RC and WHY
+  WHY="$(jq -cn --arg t "$1" --argjson i "$2" --arg cwd "${3-$COPY}" '{session_id:"s1",cwd:$cwd,permission_mode:"acceptEdits",hook_event_name:"PreToolUse",tool_name:$t,tool_input:$i}' | bash "$HOOK" --reads "$COPY" "$NOTES" 2>&1)"; RC=$?
+}
+at() { jq -cn --arg k "$1" --arg v "$2" '{pattern:"x"} + {($k):$v}'; }   # at <field> <value>: a tool input with that field
+while IFS='|' read -r t k v; do
+  reads "$t" "$(at "$k" "$v")"; [ "$RC" -eq 0 ] && [ -z "$WHY" ] && ok "(h11a) $t ${v#"$T/"} is left to the allowlist" || bad "(h11a) $t $k=$v: rc=$RC $WHY"
+done <<EOF
+Read|file_path|$COPY/src/a.ts
+Read|file_path|src/a.ts
+Read|file_path|$NOTES/verdict.md
+Read|file_path|$COPY/src/../src/a.ts
+Read|file_path|in/a.ts
+Read|file_path|src/app/[id]/(group)/a b.tsx
+Grep|path|$COPY
+Grep|path|src
+Grep|pattern|^/etc|~|\.\.
+Grep|glob|*.{ts,tsx}
+Glob|pattern|**/*.ts
+Glob|pattern|src/a.ts
+Glob|pattern|src/{a,b}/*.js
+Glob|pattern|$COPY/src/**
+Glob|path|$NOTES
+EOF
+while IFS='|' read -r t k v; do
+  reads "$t" "$(at "$k" "$v")"; [ "$RC" -eq 2 ] && [[ "$WHY" == *'only the files of its copy'* ]] && ok "(h11b) $t ${v#"$T/"} is blocked" || bad "(h11b) $t $k=$v: rc=$RC $WHY"
+done <<EOF
+Read|file_path|$MAIN/x
+Read|file_path|/etc/hosts
+Read|file_path|$COPY/../../main/x
+Read|file_path|../tree-2/x
+Read|file_path|$COPY-2/x
+Read|file_path|out/x
+Read|file_path|loop
+Read|file_path|~/x
+Read|file_path|
+Grep|path|$MAIN
+Grep|path|..
+Grep|path|out
+Grep|path|~
+Glob|path|$MAIN
+Glob|pattern|$MAIN/**
+Glob|pattern|/*/hosts
+Glob|pattern|../**
+Glob|pattern|src/../../x
+Glob|pattern|{/etc/hosts,x}
+Glob|pattern|{..,x}/y
+Glob|pattern|out/*
+Glob|pattern|$COPY/out/*
+Glob|pattern|$COPY//etc/../../../main/*
+Glob|pattern|~/*
+EOF
+for v in ' /etc/hosts' $'\u00a0/etc/hosts' $'/etc/hosts\n' $'src/a.ts\n'; do
+  reads Read "$(at file_path "$v")"; [ "$RC" -eq 2 ] && ok "(h11c) a path with white space at an end is blocked: $(tr '\n' '$' <<<"$v")" || bad "(h11c) '$v': rc=$RC"
+done
+reads Grep '{"pattern":"x"}'; [ "$RC" -eq 0 ] && ok "(h11d) a search with no path in the session's folder" || bad "(h11d) rc=$RC $WHY"
+reads Grep '{"pattern":"x"}' "$MAIN"; A=$RC; reads Glob '{"pattern":"*"}' "$MAIN"; [ "$A$RC" = 22 ] && ok "(h11d) a search with no path in another folder is blocked" || bad "(h11d) rc=$A,$RC"
+reads Read '{"file_path":["/etc/hosts"]}'; A=$RC; reads Read '{"file_path":"a"}' ''; B=$RC; printf 'not json' | bash "$HOOK" --reads "$COPY" 2>/dev/null; C=$?; printf '{}' | bash "$HOOK" --reads 2>/dev/null; D=$?
+[ "$A$B$C$D" = 2222 ] && ok "(h11e) an input that cannot be read, and a hook with no folder, block the call" || bad "(h11e) rc=$A,$B,$C,$D"
+mkdir -p "$T/nojq"; for c in bash cat tr readlink; do ln -s "$(command -v "$c")" "$T/nojq/$c"; done
+printf '{"cwd":"%s","tool_name":"Read","tool_input":{"file_path":"%s"}}' "$COPY" "$COPY/src/a.ts" | PATH="$T/nojq" bash "$HOOK" --reads "$COPY" 2>/dev/null; RC=$?
+[ "$RC" -eq 2 ] && ok "(h11f) without jq every read is blocked" || bad "(h11f) rc=$RC"
+
 echo "== (h6) no worktree or unreadable input: the hook says nothing, the flow proceeds unchanged =="
 [ -z "$(printf '{}' | bash "$HOOK")" ] && [ -z "$(printf 'not json' | bash "$HOOK" "$WT")" ] && ok "(h6) silent" || bad "(h6) the hook decided without a worktree or on unreadable input"
 

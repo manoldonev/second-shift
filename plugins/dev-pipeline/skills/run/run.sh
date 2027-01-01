@@ -110,6 +110,10 @@ exit_code_for() { # the taxonomy a wrapper branches on
 # and each session's ignores replace refs. A shallow file or info/grafts still rewrites parents for every walk but
 # record_first_commit's.
 export GIT_NO_REPLACE_OBJECTS=1
+# A detached second start and a second read of the config get SECOND_SHIFT_CONFIG as the launch had it: a file that this
+# run wrote must not count there as the operator's own
+LAUNCH_CONFIG="${SECOND_SHIFT_CONFIG-}"; LAUNCH_HAD_CONFIG="${SECOND_SHIFT_CONFIG+1}"
+launch_config() { if [ -n "$LAUNCH_HAD_CONFIG" ]; then export SECOND_SHIFT_CONFIG="$LAUNCH_CONFIG"; else unset SECOND_SHIFT_CONFIG; fi; }
 # Run state the terminal reports on. Set as the run advances; empty until then.
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 COST=0; UNPRICED=""; ROUND=0; ATTEMPT=0; CHECKS_RED=0; CLAIMED=0; PR=""; PR_URL=""; PR_DRAFT=""; HEAD_SHA=""; VERDICT=""; CI=""; FIRST=""; CHILD=""; TRACKER=""
@@ -149,8 +153,14 @@ terminal() { # terminal <slug> <detail> — the run block on the PR whenever one
 # removed, so /tmp is left clean and a blocked run's probes survive as evidence. A failed archive keeps the dir.
 SCRATCH=""; PLAIN_ROOT=""
 MCP_ROOT=""   # the private dir of the sessions' MCP config files, which can hold a token: given to no session, never archived
-# 1 on a --review-only run on a PR that tools/pr-own.sh does not call the operator's own: its last review session takes no setting, server or instruction file of the PR
+# 1 on a --review-only run on a PR that tools/pr-own.sh does not call the operator's own: its config is never the PR's, its git
+# calls run no hook, and its last review session takes no setting, server or instruction file of the PR
 FOREIGN=0
+SETTLED_HEAD=""
+CONFIG_ROOT=""   # the private dir of that run's own copy of the config
+CONFIG_FROM=""   # where that config comes from, as `plain-review.sh config` names it
+COMMANDS_NOTE=""   # that the PR changes the check commands, and whose ran
+HOOKS_ENV=()     # the env arguments that give a command of the repo the git settings of the launch back
 # The ticket of an author who does not decide on it, as ticket_read gives it, with the text that the sessions work from.
 # Empty for every other ticket, which each session reads from the tracker
 TICKET_TEXT=""
@@ -164,6 +174,7 @@ scratch_close() {
   # the plain review's trees are exports of a pushed head, and its drafts are copied into $STATE as they are read
   blind_stop
   [ -z "$MCP_ROOT" ] || { rm -rf -- "$MCP_ROOT"; MCP_ROOT=""; }
+  [ -z "$CONFIG_ROOT" ] || { rm -rf -- "$CONFIG_ROOT"; CONFIG_ROOT=""; }
   [ -z "$PLAIN_ROOT" ] || { rm -rf -- "$PLAIN_ROOT"; PLAIN_ROOT=""; }
   [ -n "$SCRATCH" ] && [ -d "$SCRATCH" ] || return 0
   local d="$SCRATCH" err; SCRATCH=""
@@ -184,21 +195,80 @@ RUN_NAME="second-shift run $RUN_ID${RELEASE:+ (v$RELEASE)}"
 BUILT_BY="built-by: $RUN_NAME"
 REVIEWED_BY="reviewed-by: $RUN_NAME"
 
+repo_slug() { "$GH" repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null; }
+pr_theirs() { # pr_theirs <head>: 0 with PR_WHOSE, the reason, when the PR, up to that head, does not count as the operator's own
+  local slug; PR_WHOSE="the name of this repo could not be read"
+  ! { slug="$(repo_slug)" && [ -n "$slug" ] && PR_WHOSE="$(GH="$GH" bash "$TOOLS/pr-own.sh" "$slug" "$ONLY_PR" "$1" 2>&1)"; }
+}
+hooks_off() { # in the environment, so that each git call of this run, its tools and its sessions has it: no hook, and no file system monitor
+  local n=$((10#${GIT_CONFIG_COUNT:-0})) k v undo=()
+  while IFS= read -r k; do
+    v="${k##*=}"; k="${k%=*}"
+    export "GIT_CONFIG_KEY_$n=$k" "GIT_CONFIG_VALUE_$n=$v"; undo+=(-u "GIT_CONFIG_KEY_$n" -u "GIT_CONFIG_VALUE_$n"); n=$((n + 1))
+  done < <(printf '%s\n' core.hooksPath=/dev/null core.fsmonitor=false
+    # a hook that the git config itself defines runs whatever core.hooksPath is
+    git -C "$MAIN_ROOT" config --name-only --get-regexp '^hook\..*\.command$' 2>/dev/null | sort -u | sed 's/\.command$/.enabled=false/')
+  if [ -n "${GIT_CONFIG_COUNT+1}" ]; then undo+=("GIT_CONFIG_COUNT=$GIT_CONFIG_COUNT"); else undo+=(-u GIT_CONFIG_COUNT); fi
+  export GIT_CONFIG_COUNT="$n"; HOOKS_ENV=("${undo[@]}")
+}
+theirs_config() { # theirs_config <the PR's base branch>: the run goes on as one on another person's PR. Sets OWN_BASE, the commit of the repo's own base branch, and reads the config by the rule of plain-review.sh
+  local ref out disk
+  FOREIGN=1; hooks_off; launch_config
+  git -C "$MAIN_ROOT" fetch -q origin 2>/dev/null || true
+  ref="$(bash "$TOOLS/plain-review.sh" own-base "$MAIN_ROOT" "origin/$1" no)" \
+    || terminal env-base-unreadable "the repo's own base branch (baseBranch of the config on the default branch, else the default branch) could not be read from origin, and the review of another person's PR takes its config, rules and settings from it — run git -C $(printf '%q' "$MAIN_ROOT") ls-remote --symref origin HEAD, fix what it reports, then re-launch"
+  # the commit, because the prompt's commands name it
+  OWN_BASE="$(git -C "$MAIN_ROOT" rev-parse -q --verify "$ref^{commit}")" && out="$(bash "$TOOLS/plain-review.sh" config "$MAIN_ROOT" "$OWN_BASE")" \
+    || terminal env-base-unreadable "the commit of the repo's own base branch could not be read"
+  CONFIG_FROM="${out%%$'\n'*}"; CONFIG_JSON=""
+  case "$out" in *$'\n'*) CONFIG_JSON="${out#*$'\n'}" ;; esac
+  case "$CONFIG_FROM" in
+    none) CONFIG="no config"; CONFIG_JSON='{}' ;;
+    base\ *) CONFIG="the config of the base commit $OWN_BASE" ;;
+    *) CONFIG="${CONFIG_FROM#* }" ;;
+  esac
+  say "review only: PR #$ONLY_PR counts as another person's: ${PR_WHOSE#other: } — no git hook runs, the config is ${CONFIG/#no config/none, because no file counts}, and the last review session takes its settings, plugins and rules from ${ref#refs/remotes/}, and none from the PR"
+  disk="$MAIN_ROOT/.claude/second-shift.config.json"; [ ! -f "${SECOND_SHIFT_CONFIG:-}" ] || disk="$SECOND_SHIFT_CONFIG"
+  case "$(git --literal-pathspecs -C "$(dirname "$disk")" status --porcelain -- "${disk##*/}" 2>/dev/null)" in
+    ''|'??'*) : ;;
+    *) say "config: git tracks $disk, so its edit that is not committed does not count" ;;
+  esac
+}
+config_copy() { # the one config of a run on another person's PR, as a file for its tools, in place of the file on disk
+  [ -n "$CONFIG_ROOT" ] || CONFIG_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/second-shift-$ISSUE-config.XXXXXX")" || terminal env-scratch-dir "cannot create the config's dir under ${TMPDIR:-/tmp}"
+  printf '%s\n' "$CONFIG_JSON" > "$CONFIG_ROOT/second-shift.config.json" || terminal env-scratch-dir "cannot write the run's copy of the config into $CONFIG_ROOT"
+  export SECOND_SHIFT_CONFIG="$CONFIG_ROOT/second-shift.config.json"
+}
+not_reviewable() { terminal env-pr-not-reviewable "PR #$ONLY_PR cannot be reviewed with --review-only: $1"; }
+
+CONFIG=""; CONFIG_LOCAL=""; CONFIG_JSON=""
+# whose PR it is comes before the first value of the config, which is the PR's when the main checkout stands on it
+if [ "$REVIEW_ONLY" -eq 1 ]; then
+  PR_INFO="$("$GH" pr view "$ONLY_PR" --json state,isCrossRepository,baseRefName,headRefName,headRefOid,url,body 2>/dev/null)" && jq -e '.state and .baseRefName and .headRefName and .headRefOid' <<<"$PR_INFO" >/dev/null 2>&1 \
+    || terminal env-tracker-unreadable "could not read PR #$ONLY_PR (gh pr view)"
+  pr_state="$(jq -r .state <<<"$PR_INFO")"; [ "$pr_state" = OPEN ] || not_reviewable "it is not open ($pr_state)"
+  [ "$(jq -r .isCrossRepository <<<"$PR_INFO")" = false ] || not_reviewable "it comes from a fork"
+  SETTLED_HEAD="$(jq -r .headRefOid <<<"$PR_INFO")"
+  ! pr_theirs "$SETTLED_HEAD" || theirs_config "$(jq -r .baseRefName <<<"$PR_INFO")"
+fi
 # an absent file means the consumer configured nothing; a present-but-unparseable one is a refusal
-CONFIG="${SECOND_SHIFT_CONFIG:-$MAIN_ROOT/.claude/second-shift.config.json}"
-CONFIG_LOCAL="${CONFIG%.json}.local.json"   # the per-engineer override beside it, read below
-# The config is read once, here, and every later read is of this copy in memory: a build session, or a check lane running
-# code the build wrote, can edit the file mid-run, and an edit must not change the checks a run holds that build to.
-CONFIG_JSON=""
-if [ -f "$CONFIG" ]; then CONFIG_JSON="$(cat "$CONFIG" 2>/dev/null)"; jq -e . <<<"$CONFIG_JSON" >/dev/null 2>&1 || terminal env-config-unparseable "$CONFIG is present but not JSON — refusing to fall back to defaults"
-else CONFIG=""; fi
-# an unmigrated v2 config is refused, never half-honored (configVersion 3 removed these keys)
-if [ -n "$CONFIG" ]; then
+if [ "$FOREIGN" -eq 0 ]; then
+  CONFIG="${SECOND_SHIFT_CONFIG:-$MAIN_ROOT/.claude/second-shift.config.json}"
+  CONFIG_LOCAL="${CONFIG%.json}.local.json"   # the per-engineer override beside it, read below
+  # The config is read once, here, and every later read is of this copy in memory: a build session, or a check lane running
+  # code the build wrote, can edit the file mid-run, and an edit must not change the checks a run holds that build to.
+  if [ -f "$CONFIG" ]; then CONFIG_JSON="$(cat "$CONFIG" 2>/dev/null)"; else CONFIG=""; fi
+fi
+config_usable() { # ends the run on a config that is not JSON or not of this version
+  local stale; [ -n "$CONFIG" ] || return 0
+  jq -e . <<<"$CONFIG_JSON" >/dev/null 2>&1 || terminal env-config-unparseable "$CONFIG is present but not JSON — refusing to fall back to defaults"
+  # an unmigrated v2 config is refused, never half-honored (configVersion 3 removed these keys)
   stale="$(jq -r '[ (["topology","gates","stageParams","grillWaivers"][] as $k | select(has($k)) | $k),
       (if (.design.liveRender | type) == "object" then (["tolerancePx","cwd"][] as $k | select(.design.liveRender | has($k)) | "design.liveRender.\($k)") else empty end),
       (if (.configVersion | type) == "number" and .configVersion != 3 then "configVersion \(.configVersion)" else empty end) ] | join(", ")' <<<"$CONFIG_JSON" 2>/dev/null)"
   [ -z "$stale" ] || terminal env-config-stale "$CONFIG is not a configVersion 3 config ($stale) — migrate an older one with docs/migrations/v2-to-v3.md or upgrade the marketplace pin for a newer one, then re-launch"
-fi
+}
+config_usable
 # each engineer may name their own branch namespace in a gitignored <config>.local.json. It sets
 # tracker.branchPrefix and nothing else: a personal file must not change what the team's runs check or how
 # they claim. Every leaf counts, false and null included. A removed tracker.bot block is ignored, here as in the
@@ -220,7 +290,7 @@ cfg() { [ -n "$CONFIG" ] && jq -r "$1 // empty" <<<"$CONFIG_JSON" 2>/dev/null ||
 cfg_bool() { [ -n "$CONFIG" ] && jq -r "if $1 == null then \"\" else ($1|tostring) end" <<<"$CONFIG_JSON" 2>/dev/null || true; }
 # this process's own tools read the resolved path; the sessions, whose worktree may carry no config, read a
 # copy in their scratch dir (spawn)
-[ -n "$CONFIG" ] && export SECOND_SHIFT_CONFIG="$CONFIG"
+[ -n "$CONFIG" ] && [ "$FOREIGN" -eq 0 ] && export SECOND_SHIFT_CONFIG="$CONFIG"
 
 TRACKER="$(cfg .tracker.type)"; TRACKER="${TRACKER:-github}"
 case "$TRACKER" in github|jira) : ;; *) terminal env-tracker-type "tracker.type '$TRACKER' is not github or jira — a typo must not silently pick the arm that attests less" ;; esac
@@ -230,24 +300,22 @@ KEY_PATTERN="$(cfg .tracker.keyPattern)"
 PLANS_DIR="$(cfg .paths.plansDir)"; PLANS_DIR="${PLANS_DIR:-docs/plans}"
 STATE_DIR=".claude/pipeline-state"
 BASE_CFG="$(cfg .baseBranch)"   # the branch the lane forks from and targets; unset = the remote default (resolved in preflight)
-RENDER_CMD="$(cfg .design.liveRender.command)"; SMOKE_CMD="$(cfg .design.liveRender.smokeCommand)"
-READY_URL="$(cfg .design.liveRender.readyProbe)"; DESIGN_PROVIDER="$(cfg .design.provider)"
+config_render() {
+  RENDER_CMD="$(cfg .design.liveRender.command)"; SMOKE_CMD="$(cfg .design.liveRender.smokeCommand)"
+  READY_URL="$(cfg .design.liveRender.readyProbe)"; DESIGN_PROVIDER="$(cfg .design.provider)"
+}
+config_render
 L_QUEUE="$(cfg .tracker.labels.queue)"; L_QUEUE="${L_QUEUE:-ready-for-dev}"
 L_CLAIMED="$(cfg .tracker.labels.claimed)"; L_CLAIMED="${L_CLAIMED:-in-progress}"
 if [ -n "$CONFIG" ] && [ "$(jq -r '.tracker.labels.blockers | type' <<<"$CONFIG_JSON" 2>/dev/null)" = array ]; then L_BLOCKERS="$(jq -r '.tracker.labels.blockers | join("\n")' <<<"$CONFIG_JSON")"   # [] means none
 else L_BLOCKERS="$(printf 'epic\nneeds-intake-review\nneeds-spec-work')"; fi
 # A review-only run takes the ticket, the branch and the baseline from the PR
-not_reviewable() { terminal env-pr-not-reviewable "PR #$ONLY_PR cannot be reviewed with --review-only: $1"; }
 closes_keys() { # closes_keys < body: each ticket key after 'closes', once, in the two forms pr_conventions accepts
   if [ "$TRACKER" = github ]; then grep -oiE '(^|[^a-z])closes[[:space:]]+#[0-9]+' | sed 's/.*#//'
   else grep -oiE '(^|[^a-z])closes[[:space:]]+\[[a-z][a-z0-9_]*-[0-9]+\]' | sed 's/.*\[//; s/\]$//'
   fi | awk '!seen[tolower($0)]++'
 }
 if [ "$REVIEW_ONLY" -eq 1 ]; then
-  PR_INFO="$("$GH" pr view "$ONLY_PR" --json state,isCrossRepository,baseRefName,headRefName,url,body 2>/dev/null)" && jq -e '.state and .baseRefName and .headRefName' <<<"$PR_INFO" >/dev/null 2>&1 \
-    || terminal env-tracker-unreadable "could not read PR #$ONLY_PR (gh pr view)"
-  pr_state="$(jq -r .state <<<"$PR_INFO")"; [ "$pr_state" = OPEN ] || not_reviewable "it is not open ($pr_state)"
-  [ "$(jq -r .isCrossRepository <<<"$PR_INFO")" = false ] || not_reviewable "it comes from a fork"
   # the run block quotes record rows, which can hold a Closes of their own; it ends where write_run_block ends it
   pr_text="$(jq -r '.body // ""' <<<"$PR_INFO" | tr -d '\r' | awk '
     $0 == "<!-- pipeline-cost-block -->" { off = 1 }
@@ -319,8 +387,10 @@ if [ "$DETACH" -eq 1 ]; then
   # of that pid or of the whole process group stops the run through its own trap instead of orphaning it. nohup leaves HUP
   # ignored and `&` leaves INT ignored, and a signal ignored on entry cannot be trapped: both are restored before the exec.
   # caffeinate (macOS) holds the machine awake on the run's pid rather than wrapping it, so it never stands in for the pid.
+  # the second start reads everything again, from the environment that this one was launched with
+  launch_config
   # shellcheck disable=SC2016,SC2094  # the inner script expands in the child, not here; the log path is handed over, not read
-  RUN_DETACHED_LOG="$DETACH_LOG" nohup perl -MPOSIX -e 'POSIX::setsid(); $SIG{HUP} = $SIG{INT} = "DEFAULT"; exec @ARGV or die "exec: $!\n"' -- \
+  RUN_DETACHED_LOG="$DETACH_LOG" nohup env ${HOOKS_ENV[@]+"${HOOKS_ENV[@]}"} perl -MPOSIX -e 'POSIX::setsid(); $SIG{HUP} = $SIG{INT} = "DEFAULT"; exec @ARGV or die "exec: $!\n"' -- \
     bash -c 'perl -e "\$SIG{INT} = q(DEFAULT); exec @ARGV or die" -- bash "$@" & p=$!
       command -v caffeinate >/dev/null 2>&1 && { caffeinate -dims -w "$p" & }
       fwd() { kill -"$1" "$p" 2>/dev/null; }; trap "fwd TERM" TERM; trap "fwd INT" INT; trap "fwd HUP" HUP
@@ -332,6 +402,7 @@ if [ "$DETACH" -eq 1 ]; then
 fi
 # a lane's bound reaches every process it starts only through setsid, so it is asked for before anything runs
 command -v perl >/dev/null 2>&1 || terminal env-perl "the lanes need perl for setsid, so their time bound reaches every process a lane starts"
+[ "$FOREIGN" -eq 0 ] || config_copy
 
 # ============================ library ============================
 # -- processes --
@@ -428,7 +499,6 @@ usd_up() { LC_ALL=C awk -v c="$1" 'BEGIN{x = c * 100 - 1e-9; n = int(x); if (x >
 # -- tracker reads: every producer returns non-zero on a failed read; callers refuse --
 issue_state() { [ "$TRACKER" = github ] || { echo OPEN; return 0; }; "$GH" issue view "$ISSUE" --json state --jq .state 2>/dev/null; }
 has_label() { local names; [ "$TRACKER" = github ] || return 1; names="$("$GH" issue view "$ISSUE" --json labels --jq '.labels[].name' 2>/dev/null)" || return 1; grep -qxF "$1" <<<"$names"; }
-repo_slug() { "$GH" repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null; }
 gh_login() { local l; l="$("$GH" api user --jq .login 2>/dev/null)" && [ -n "$l" ] && printf '%s' "$l"; }
 ticket_read() { # the issue's title and body, whether its author decides on it, and who changed each of the two last, and when
   local slug out
@@ -747,7 +817,7 @@ bounded_group() { # bounded_group <secs> <out> <command> [keep] — the command 
   # The time limit is wall-clock ($SECONDS), not counted polls: on a loaded machine a poll takes longer than its sleep
   local secs="$1" out="$2" end rc t=0
   GROUP_TIMED_OUT=0
-  ( cd "$WT" && exec env "${SCRUB_ENV[@]}" perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- bash -c "$3" ) > "$out" 2>&1 < /dev/null & CHILD=$!
+  ( cd "$WT" && exec env "${SCRUB_ENV[@]}" ${HOOKS_ENV[@]+"${HOOKS_ENV[@]}"} perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- bash -c "$3" ) > "$out" 2>&1 < /dev/null & CHILD=$!
   end=$((SECONDS + secs)); while kill -0 "$CHILD" 2>/dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
   if kill -0 "$CHILD" 2>/dev/null; then
     GROUP_TIMED_OUT=1; kill -TERM -- "-$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null   # the leader too, as the watch call: a setsid that failed leaves no group
@@ -792,7 +862,9 @@ render_script() { # render.sh <route> <state> <out>: the render command, its pla
     declare -f shquote subst
     printf '[ "$#" -eq 3 ] || { echo "usage: bash render.sh <route> <state> <out>" >&2; exit 2; }\n'
     printf 'cd %s || exit 1\nc=%s\n' "$(shquote "$WT")" "$(shquote "$RENDER_CMD")"
-    printf 'for p in "{route}" "{state}" "{out}"; do c="$(subst "$c" "$p" "$(shquote "$1")")"; shift; done\nexec bash -c "$c"\n'
+    printf 'for p in "{route}" "{state}" "{out}"; do c="$(subst "$c" "$p" "$(shquote "$1")")"; shift; done\n'
+    [ "${#HOOKS_ENV[@]}" -eq 0 ] || printf 'exec env%s bash -c "$c"\n' "$(printf ' %q' "${HOOKS_ENV[@]}")"
+    printf 'exec bash -c "$c"\n'
   } > "$SCRATCH/render.sh"
 }
 hash_file() { local h; h="$(shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1)"; [ -n "$h" ] || h="$(sha256sum "$1" 2>/dev/null | cut -d' ' -f1)"; [ -n "$h" ] && printf '%s' "$h"; }
@@ -872,7 +944,7 @@ policy_edited() { # policy_edited <name-status> -> each row that adds, edits, de
 review_input() { # review_input <attempt> -> writes $STATE/review-input-<attempt>.md; 1 when a diff cannot be read (the caller refuses)
   local out="$STATE/review-input-$1.md" from ns full names lanes attrs
   # the base moves under a merge from it; with a stale origin/<base>, own_from and the review's own diff show the base's changes as the PR's
-  git -C "$WT" fetch -q origin "$BASE_NAME" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BASE_NAME before the review input; --resume"
+  git -C "$WT" fetch -q origin "refs/heads/$BASE_NAME" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BASE_NAME before the review input; --resume"
   from="$(own_from)" || return 1
   # the attributes of the base: a .gitattributes of the PR hides no change from the lists below
   attrs="$(git -C "$WT" merge-base "refs/remotes/origin/$BASE_NAME" HEAD 2>/dev/null)" || return 1
@@ -1197,7 +1269,7 @@ design_catch_up() { # when $WT lacks a frame, bring it to origin/$BRANCH, which 
   design_armed && [ -n "$(design_uncommitted "$WT" HEAD)" ] || return 0
   worktree_ready
   # worktree_ready leaves a dirty tree where it is; git keeps uncommitted work through a fast-forward, or refuses it
-  if ! git -C "$WT" merge -q --ff-only "origin/$BRANCH" >/dev/null 2>&1 && [ -z "$(design_uncommitted "$WT" "origin/$BRANCH")" ]; then
+  if ! git -C "$WT" merge -q --ff-only "refs/remotes/origin/$BRANCH" >/dev/null 2>&1 && [ -z "$(design_uncommitted "$WT" "refs/remotes/origin/$BRANCH")" ]; then
     terminal env-worktree-diverged "origin/$BRANCH holds the design frames, but $WT cannot be fast-forwarded to it over its uncommitted work or unpushed commits — reconcile by hand and --resume"
   fi
   BASE_START="$(git -C "$WT" merge-base "refs/remotes/origin/$BASE_NAME" HEAD 2>/dev/null)" || terminal env-base-unreadable "cannot resolve the merge-base of origin/$BASE_NAME and $BRANCH"
@@ -1243,7 +1315,7 @@ plain_disallowed() { # plain_disallowed <lane scratch>
   local wt; wt="$(cd "$WT" 2>/dev/null && pwd -P)" || wt="$WT"
   bash "$TOOLS/plain-review.sh" deny "$DISALLOWED" "$MAIN_ROOT" "$wt" "$1"
 }
-plain_tree() { bash "$TOOLS/plain-review.sh" tree "$WT" "$HEAD_SHA" "$OWN_PLANS" "$1"; }
+plain_tree() { bash "$TOOLS/plain-review.sh" tree "$WT" "$HEAD_SHA" "$OWN_PLANS" "$1" ${LEFT_OUT[@]+"${LEFT_OUT[@]}"}; }
 plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body and comments, less the lane's own comments and every line that names the plans dir or the
   # record; under jira, the instruction to fetch it, since this process reads no Jira ticket and the session can. A github
   # read that fails writes the no-ticket line instead and returns 1
@@ -1255,7 +1327,7 @@ plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body an
     j="$(printf '%s\n' "$TICKET_TEXT" "$c" | jq -cs '{title: .[0].title, body: .[0].body, comments: .[1].comments}')"
   else j="$("$GH" issue view "$ISSUE" --json title,body,comments 2>/dev/null)" || j=""; fi
   if [ -n "$j" ] && bash "$TOOLS/plain-review.sh" ticket-text github <<<"$j" > "$1.raw" 2>/dev/null; then
-    bash "$TOOLS/plain-review.sh" strip "$OWN_PLANS" "${RECORD_REL##*/}" < "$1.raw" > "$1"
+    bash "$TOOLS/plain-review.sh" strip "$OWN_PLANS" "${RECORD_REL##*/}" ${LEFT_OUT[@]+"${LEFT_OUT[@]}"} < "$1.raw" > "$1"
     return 0
   fi
   bash "$TOOLS/plain-review.sh" ticket-text none > "$1"; return 1
@@ -1270,7 +1342,7 @@ blind_name() { case "$1" in pass1) printf 'pass 1' ;; outsider) printf 'the outs
 blind_inputs() { # blind_inputs <attempt>: the ticket, the base's rules and the diff the blind sessions read; 1 with BLIND_WHY
   BLIND_WHY=""; PLAIN_TICKET=false; ticket_refresh
   if plain_ticket "$STATE/plain-ticket-$1.md"; then PLAIN_TICKET=true; else say "blind sessions: no ticket body to hand them — they review the diff alone"; fi
-  bash "$TOOLS/plain-review.sh" diff "$WT" "refs/remotes/origin/$BASE_NAME" "$HEAD_SHA" "$OWN_PLANS" > "$STATE/plain-diff-$1.diff" 2>/dev/null || { BLIND_WHY="the diff could not be read for the blind sessions"; return 1; }
+  bash "$TOOLS/plain-review.sh" diff "$WT" "refs/remotes/origin/$BASE_NAME" "$HEAD_SHA" "$OWN_PLANS" '' ${LEFT_OUT[@]+"${LEFT_OUT[@]}"} > "$STATE/plain-diff-$1.diff" 2>/dev/null || { BLIND_WHY="the diff could not be read for the blind sessions"; return 1; }
   bash "$TOOLS/plain-review.sh" rules "$WT" "$OWN_BASE" "$HEAD_SHA" > "$STATE/rules-$1.md" 2>/dev/null || { BLIND_WHY="the rules of $OWN_BASE could not be read for the blind sessions"; return 1; }
 }
 blind_status() { # blind_status <plain|pass1|outsider> <attempt> <token>: the token set plain-review.sh run writes to <out>/status
@@ -1281,7 +1353,7 @@ blind_start() { # blind_start <plain|pass1|outsider> <attempt> <prompt file> [<t
   n="$(blind_name "$k")"; BLIND_PID=""; diff="$STATE/plain-diff-$from.diff"
   plain_tree "$r/tree" && mkdir -p "$r/scratch" || { BLIND_WHY="$n's tree could not be written"; blind_status "$k" "$2" tree; return 1; }
   # its prompt asks for the agent files too, which the other two sessions never get
-  [ "$k" != outsider ] || { diff="$STATE/outsider-diff-$2.diff"; bash "$TOOLS/plain-review.sh" diff "$WT" "refs/remotes/origin/$BASE_NAME" "$HEAD_SHA" "$OWN_PLANS" "$3" > "$diff" 2>/dev/null; } \
+  [ "$k" != outsider ] || { diff="$STATE/outsider-diff-$2.diff"; bash "$TOOLS/plain-review.sh" diff "$WT" "refs/remotes/origin/$BASE_NAME" "$HEAD_SHA" "$OWN_PLANS" "$3" ${LEFT_OUT[@]+"${LEFT_OUT[@]}"} > "$diff" 2>/dev/null; } \
     || { BLIND_WHY="the diff could not be read for $n"; blind_status "$k" "$2" diff; return 1; }
   bash "$TOOLS/plain-review.sh" prompt "$r/scratch/verdict.md" "$STATE/plain-ticket-$from.md" "$diff" "$PLAIN_TICKET" "$3" > "$STATE/$k-$2.prompt" \
     || { BLIND_WHY="$n's prompt could not be written"; blind_status "$k" "$2" prompt; return 1; }
@@ -1463,7 +1535,7 @@ worktree_inflight() { # -> 0 collected · 8 in flight · 1 unreadable
   local unpushed; INFLIGHT_UNPUSHED=""
   tree_unsaved "$WT" || return
   # best effort, wrong only in the SAFE direction: a failed fetch can make pushed work look unpushed, never the reverse
-  git -C "$WT" fetch --quiet origin "$BRANCH" >/dev/null 2>&1
+  git -C "$WT" fetch --quiet origin "refs/heads/$BRANCH" >/dev/null 2>&1
   unpushed="$(git -C "$WT" log --oneline "refs/remotes/origin/$BRANCH..HEAD" 2>&1)" || { INFLIGHT_REASON="origin/$BRANCH is unresolvable, so nothing proves its work is pushed"; return 1; }
   if [ -n "$unpushed" ]; then INFLIGHT_REASON="it carries commits that are not on origin/$BRANCH"; INFLIGHT_UNPUSHED="$unpushed"; return 8; fi
   return 0
@@ -1539,21 +1611,24 @@ sweep_worktrees() { # removes the worktrees that finished PRs of other tickets l
   say "sweep: ${#left[@]} pipeline worktree$([ "${#left[@]}" -eq 1 ] || echo s) left in $WT_ROOT, together ${disk:-of a size that du could not read}"
 }
 worktree_ready() { # before a spawn: a detached tree is put back on the branch, a clean tree is fast-forwarded to origin; dirt is the build's own resume state and is left alone
-  local ref dirty
+  local ref dirty tip
   ref="$(git -C "$WT" rev-parse --abbrev-ref HEAD 2>/dev/null)" || terminal env-worktree "$WT is not a git worktree"
   dirty="$(git -C "$WT" status --porcelain 2>/dev/null)" || terminal env-worktree "cannot read the status of $WT"
   if [ -n "$dirty" ]; then
     [ "$ref" = "$BRANCH" ] || terminal env-worktree "$WT is detached and carries uncommitted work — put it on $BRANCH by hand"
     say "worktree: uncommitted work in $WT is left for the build"; return 0
   fi
+  git -C "$WT" fetch -q origin "refs/heads/$BRANCH" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BRANCH into $WT"
+  tip="$(git -C "$WT" rev-parse -q --verify "refs/remotes/origin/$BRANCH^{commit}" 2>/dev/null)" || terminal env-remote-unreadable "origin/$BRANCH does not resolve after the fetch"
+  settle_head "$tip"
   [ "$ref" = "$BRANCH" ] || git -C "$WT" checkout -q "$BRANCH" 2>/dev/null || terminal env-worktree "cannot put $WT on $BRANCH"
-  git -C "$WT" fetch -q origin "$BRANCH" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BRANCH into $WT"
-  git -C "$WT" merge -q --ff-only "origin/$BRANCH" >/dev/null 2>&1 || terminal env-worktree-diverged "$WT and origin/$BRANCH have diverged — reconcile by hand and --resume"
+  git -C "$WT" merge -q --ff-only "$tip" >/dev/null 2>&1 || terminal env-worktree-diverged "$WT and origin/$BRANCH have diverged — reconcile by hand and --resume"
 }
 sync_to_remote() { # after a collected build: the worktree at the pushed head, which is what the checks and the review read; sets HEAD_SHA
-  git -C "$WT" fetch -q origin "$BRANCH" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BRANCH after the build — a network blip is not the build's fault"
-  git -C "$WT" merge -q --ff-only "origin/$BRANCH" >/dev/null 2>&1 || terminal env-worktree-diverged "$WT and origin/$BRANCH have diverged after the build"
-  HEAD_SHA="$(git -C "$WT" rev-parse --verify "refs/remotes/origin/$BRANCH" 2>/dev/null)" || terminal env-remote-unreadable "origin/$BRANCH does not resolve after the fetch"
+  git -C "$WT" fetch -q origin "refs/heads/$BRANCH" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BRANCH after the build — a network blip is not the build's fault"
+  HEAD_SHA="$(git -C "$WT" rev-parse -q --verify "refs/remotes/origin/$BRANCH^{commit}" 2>/dev/null)" || terminal env-remote-unreadable "origin/$BRANCH does not resolve after the fetch"
+  settle_head "$HEAD_SHA"
+  git -C "$WT" merge -q --ff-only "$HEAD_SHA" >/dev/null 2>&1 || terminal env-worktree-diverged "$WT and origin/$BRANCH have diverged after the build"
   [ "$(git -C "$WT" rev-parse HEAD 2>/dev/null)" = "$HEAD_SHA" ] || terminal env-worktree-diverged "$WT is not at origin/$BRANCH ($HEAD_SHA) after the fast-forward"
 }
 review_worktree() { # a review-only run's worktree at the pushed head; unsaved work is terminal
@@ -1601,7 +1676,7 @@ premise_holds() { # re-asked before every build spawn; a predicate that cannot b
   local st base_now overlap
   st="$(issue_state)"; [ -n "$st" ] || terminal staleness-unreadable "could not read #$ISSUE from the tracker mid-run"
   [ "$st" = OPEN ] || terminal ticket-closed "#$ISSUE closed mid-run; worktree and claim left in place"
-  git -C "$WT" fetch -q origin "$BASE_NAME" 2>/dev/null || terminal staleness-unreadable "could not fetch origin/$BASE_NAME"
+  git -C "$WT" fetch -q origin "refs/heads/$BASE_NAME" 2>/dev/null || terminal staleness-unreadable "could not fetch origin/$BASE_NAME"
   base_now="$(git -C "$WT" rev-parse -q --verify "refs/remotes/origin/$BASE_NAME" 2>/dev/null)" || terminal staleness-unreadable "origin/$BASE_NAME does not resolve"
   [ "$base_now" = "$BASE_START" ] && return 0
   local base_files ours
@@ -1871,7 +1946,7 @@ decisions_made() {
   local first="$STATE/decisions-first.md" head="$STATE/decisions-head.md" tip
   echo "## Decisions made for you"; echo
   if [ -z "$FIRST" ]; then echo "Not derived — this run read no record baseline."; echo; return 0; fi
-  if ! git -C "$MAIN_ROOT" fetch -q origin "$BRANCH" 2>/dev/null || ! tip="$(git -C "$MAIN_ROOT" rev-parse --verify -q "refs/remotes/origin/$BRANCH^{commit}" 2>/dev/null)"; then
+  if ! git -C "$MAIN_ROOT" fetch -q origin "refs/heads/$BRANCH" 2>/dev/null || ! tip="$(git -C "$MAIN_ROOT" rev-parse --verify -q "refs/remotes/origin/$BRANCH^{commit}" 2>/dev/null)"; then
     echo "Not derived — the pushed head of $BRANCH cannot be fetched."; echo; return 0
   fi
   if ! git -C "$MAIN_ROOT" show "$FIRST:$RECORD_REL" > "$first" 2>/dev/null; then echo "Not derived — the record at $FIRST:$RECORD_REL cannot be read."; echo; return 0; fi
@@ -1936,6 +2011,7 @@ run_report() { # <terminal slug>: the block's content, between its markers
   echo "| run | outcome | rounds | verdict | reviewed head | cost | CI |"; echo "| --- | --- | --- | --- | --- | --- | --- |"
   echo "| $RUN_ID | $1 | $ROUND | ${VERDICT:-none} | ${HEAD_SHA:-—} | \$$(usd "$COST")${UNPRICED:+ + unpriced} | $CI |"; echo
   [ -z "$RUN_NOTES" ] || printf '%s' "$RUN_NOTES" | awk '{print; print ""}'
+  [ -z "$COMMANDS_NOTE" ] || printf '%s\n\n' "$COMMANDS_NOTE"
   # one denial count per session, from the denials file the scheduler wrote after it ("?" when its JSON was unread);
   # a review's count misses the denials made inside its Workflow subagents, which its result JSON does not list
   echo "| session | turns | cost | denials |"; echo "| --- | --- | --- | --- |"
@@ -2016,9 +2092,9 @@ if [ -z "$base_want" ]; then
 fi
 if git -C "$MAIN_ROOT" remote get-url origin >/dev/null 2>&1; then
   missed=""; missed_args=""; key_lc="$(printf '%s' "$ISSUE" | tr '[:upper:]' '[:lower:]')"
-  fetch_covers "$BRANCH" || { missed="$BRANCH"; missed_args=" '${BRANCH%"$key_lc"}*'"; }
-  [ -z "$base_want" ] || fetch_covers "$base_want" || { missed="${missed:+$missed and }$base_want"; missed_args="$missed_args $base_want"; }
-  [ -z "$missed" ] || terminal env-fetch-refspec "this clone fetches only some branches of origin (remote.origin.fetch), and not $missed: the run would read a missing or an old origin/<branch> — run git -C $(printf '%q' "$MAIN_ROOT") remote set-branches --add origin$missed_args, then re-launch"
+  fetch_covers "$BRANCH" || { missed="$BRANCH"; missed_args=" $(printf '%q' "${BRANCH%"$key_lc"}*")"; }
+  [ -z "$base_want" ] || fetch_covers "$base_want" || { missed="${missed:+$missed and }$base_want"; missed_args="$missed_args $(printf '%q' "$base_want")"; }
+  [ -z "$missed" ] || terminal env-fetch-refspec "this clone fetches only some branches of origin (remote.origin.fetch), and not $missed: the run would read a missing or an old origin/<branch> — run git -C $(printf '%q' "$MAIN_ROOT") remote set-branches --add -- origin$missed_args, then re-launch"
 fi
 # the base first, because the branch's own record commit is one the base does not have. A named base that does not
 # resolve refuses — never a silent fall back to another branch
@@ -2036,7 +2112,9 @@ else
 fi
 BASE_NAME="${base#refs/remotes/origin/}"
 if [ "$REVIEW_ONLY" -eq 1 ]; then
-  pr_base="$(jq -r .baseRefName <<<"$PR_INFO")"; [ "$pr_base" = "$BASE_NAME" ] || not_reviewable "it targets $pr_base, and the lane's base is $BASE_NAME"
+  pr_base="$(jq -r .baseRefName <<<"$PR_INFO")"; set_head=""
+  [ "$CONFIG_FROM" != none ] || set_head=". No config counts for this PR: the base branch has none, and no untracked one is there. When $pr_base is the base branch of this repo, run git -C $(printf '%q' "$MAIN_ROOT") remote set-head -- origin $(printf '%q' "$pr_base"), then launch the same command again"
+  [ "$pr_base" = "$BASE_NAME" ] || not_reviewable "it targets $pr_base, and the lane's base is $BASE_NAME$set_head"
 fi
 committed_record_exists() { # the branch on origin already committed its own record: the receipt on disk is no longer read at all
   # asked of the remote, never of a local ref — a failed fetch keeps a stale refs/remotes/origin/$BRANCH, and
@@ -2046,7 +2124,7 @@ committed_record_exists() { # the branch on origin already committed its own rec
   case "$rc" in
     0) sha="$(printf '%s\n' "$out" | awk -v r="refs/heads/$BRANCH" '$2 == r { print $1; exit }')"
        [ -n "$sha" ] || terminal env-remote-unreadable "origin listed no refs/heads/$BRANCH line — whether the record is already committed is unknown, so neither it nor the receipt is read"
-       git -C "$MAIN_ROOT" fetch -q origin "$BRANCH" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BRANCH — whether the record is already committed is unknown, so neither it nor the receipt is read"
+       git -C "$MAIN_ROOT" fetch -q origin "refs/heads/$BRANCH" 2>/dev/null || terminal env-remote-unreadable "cannot fetch origin/$BRANCH — whether the record is already committed is unknown, so neither it nor the receipt is read"
        git -C "$MAIN_ROOT" cat-file -e "$sha^{commit}" 2>/dev/null || terminal env-remote-unreadable "origin/$BRANCH moved past $sha during the fetch — whether the record is already committed is unknown, so neither it nor the receipt is read"
        PUSHED_TIP="$sha"; git -C "$MAIN_ROOT" cat-file -e "$sha:$RECORD_REL" 2>/dev/null || return 1
        # a history that cannot be walked counts as committed, so phase 5 refuses it
@@ -2059,10 +2137,10 @@ committed_record_exists() { # the branch on origin already committed its own rec
            HEAD) found="${found:+$found and }a detached worktree at $WT" ;;
          esac   # on another named branch: phase 5's env-worktree-mismatch
        fi
-       [ -z "$found" ] || terminal env-branch-unpushed "origin has no $BRANCH, but there is $found — push it (git push -u origin $BRANCH) to resume it, or remove the worktree and the branch to start fresh from the receipt"
+       [ -z "$found" ] || terminal env-branch-unpushed "origin has no $BRANCH, but there is $found — push it (git push -u origin $(printf '%q' "refs/heads/$BRANCH")) to resume it, or remove the worktree and the branch to start fresh from the receipt"
        if stale="$(git -C "$MAIN_ROOT" rev-parse -q --verify "refs/remotes/origin/$BRANCH" 2>/dev/null)"; then
          git -C "$MAIN_ROOT" update-ref -d "refs/remotes/origin/$BRANCH" 2>/dev/null \
-           || terminal env-branch-unpushed "origin has no $BRANCH, but its stale tracking ref origin/$BRANCH ($stale) could not be deleted — delete it (git update-ref -d refs/remotes/origin/$BRANCH) and re-launch"
+           || terminal env-branch-unpushed "origin has no $BRANCH, but its stale tracking ref origin/$BRANCH ($stale) could not be deleted — delete it (git update-ref -d $(printf '%q' "refs/remotes/origin/$BRANCH")) and re-launch"
          say "record: origin has no $BRANCH — deleted the stale tracking ref origin/$BRANCH ($stale), so the branch is cut fresh from the base"
        fi
        return 1 ;;
@@ -2077,7 +2155,8 @@ if [ "$REVIEW_ONLY" -eq 1 ]; then
   [ "$first_rc" -ne 2 ] || terminal env-shallow-history "$(shallow_history)"
   [[ "$pushed_first" == "$PR_BASELINE"* ]] || not_reviewable "its 'Record baseline:' line names $PR_BASELINE, but the first commit of the record on $BRANCH is ${pushed_first:-none}"
 fi
-bad_lane="$(lanes_malformed)"; [ -z "$bad_lane" ] || terminal env-config-lanes "commands.$(commands_key): $bad_lane"
+lanes_usable() { local bad; bad="$(lanes_malformed)"; [ -z "$bad" ] || terminal env-config-lanes "commands.$(commands_key): $bad"; }
+lanes_usable
 ignored="$(jq -r --arg k "$(commands_key)" '[(.commands[$k] // {} | (select(.testRunners != null) | "commands.\($k).testRunners"), (select(.testSupport != null) | "commands.\($k).testSupport")),
   (.design.liveRender? | objects | (select(.servers != null) | "design.liveRender.servers"), (select(.storageState != null) | "design.liveRender.storageState"))] | join(", ")' <<<"$CONFIG_JSON" 2>/dev/null)"
 case "$ignored" in *design.liveRender.*) ignored="$ignored. A run starts no service: start each one that the render needs yourself, and name it in design.liveRender.readyProbe" ;; esac
@@ -2131,20 +2210,29 @@ if [ "$RECORD_SOURCE" = committed ] && [ -n "$pushed_first" ]; then
 fi
 [ "$RECORD_SOURCE" != receipt ] || design_check "$MAIN_ROOT" "refs/remotes/origin/$BASE_NAME"  # a committed record is checked in phase 5
 # where the sessions that judge the PR take their rules, settings and plans folder from
-OWN_BASE="refs/remotes/origin/$BASE_NAME" OWN_PLANS="$PLANS_DIR"
-whose_pr() { # whose_pr <head>: sets FOREIGN, OWN_BASE and OWN_PLANS when the PR, up to that head, does not count as the operator's own
-  local slug whose="the name of this repo could not be read"
-  if ! { slug="$(repo_slug)" && [ -n "$slug" ] && whose="$(GH="$GH" bash "$TOOLS/pr-own.sh" "$slug" "$ONLY_PR" "$1" 2>&1)"; }; then
-    # not from the config on disk, which is the PR's when the main checkout stands on it
-    FOREIGN=1; OWN_BASE="$(bash "$TOOLS/plain-review.sh" own-base "$MAIN_ROOT" "origin/$BASE_NAME" no)" \
-      || terminal env-base-unreadable "the repo's own base branch (baseBranch of the config on the default branch, else the default branch) could not be read from origin, and the sessions that review another person's PR take their rules and settings from it — run git -C $(printf '%q' "$MAIN_ROOT") ls-remote --symref origin HEAD, fix what it reports, then re-launch"
-    say "review only: PR #$ONLY_PR counts as another person's: ${whose#other: } — the last review session takes its settings, plugins and rules from ${OWN_BASE#refs/remotes/}, and none from the PR"
-    # the commit, because the prompt's commands name it
-    OWN_BASE="$(git -C "$MAIN_ROOT" rev-parse -q --verify "$OWN_BASE^{commit}")" || terminal env-base-unreadable "the commit of the repo's own base branch could not be read"
-    OWN_PLANS="$(bash "$TOOLS/plain-review.sh" plans-dir "$MAIN_ROOT" "$OWN_BASE")"
-  fi
+[ "$FOREIGN" -eq 1 ] || OWN_BASE="refs/remotes/origin/$BASE_NAME"
+OWN_PLANS="$PLANS_DIR"
+LEFT_OUT=(); while IFS= read -r l; do LEFT_OUT+=("$l"); done < <(bash "$TOOLS/plain-review.sh" left-out "$MAIN_ROOT" "refs/remotes/origin/$BASE_NAME" "${RECORD_REL##*/}")
+settle_head() { # settle_head <head>: before the worktree of a review-only run takes that head. When another account pushed it, the run goes on as one on
+  # another person's PR: no hook, the base's config and its checks. The ticket, the base branch and the record path stay as the launch settled them
+  [ "$REVIEW_ONLY" -eq 1 ] && [ "$FOREIGN" -eq 0 ] && [ "$1" != "$SETTLED_HEAD" ] || return 0
+  SETTLED_HEAD="$1"; pr_theirs "$1" || return 0
+  theirs_config "$BASE_NAME"; config_usable; lanes_usable; config_render; render_how; config_copy
+  OWN_PLANS="$(cfg .paths.plansDir)"; OWN_PLANS="${OWN_PLANS:-docs/plans}"
+  mcp_files
 }
-[ "$REVIEW_ONLY" -eq 0 ] || whose_pr "$PUSHED_TIP"
+render_how() {
+  RENDER_HOW=""
+  [ -z "$RENDER_CMD" ] || [ -z "$SCRATCH" ] || RENDER_HOW=" Run it as 'bash $SCRATCH/render.sh <route> <state> <out>', with each value in single quotes. <out> is the absolute path of the PNG that it writes, in your scratch directory."
+}
+commands_note() { # sets COMMANDS_NOTE when the config is the base's and the PR, from its merge base to its head, changes the check commands
+  local mb; COMMANDS_NOTE=""
+  [ "$FOREIGN" -eq 1 ] && [[ "$CONFIG_FROM" == base\ * ]] || return 0
+  mb="$(git -C "$WT" merge-base "refs/remotes/origin/$BASE_NAME" "$HEAD_SHA" 2>/dev/null)" || return 0
+  [ "$(commands_at "$mb")" = "$(commands_at "$HEAD_SHA")" ] \
+    || COMMANDS_NOTE="check commands: this PR changes the commands of the second-shift config. The run used the commands of the base commit $OWN_BASE, at the head of the PR."
+}
+commands_at() { local c; c="$(git -C "$WT" show "$1:.claude/second-shift.config.json" 2>/dev/null | jq -cS '.commands // {}' 2>/dev/null)"; printf '%s' "${c:-"{}"}"; }
 gh_login >/dev/null || terminal env-tracker-unreadable "could not read the account gh is logged in as (gh api user), so the lane could not recognize its own claim or verdict — log gh in as a user, not as a GitHub App, then re-launch"
 ticket_take || terminal env-tracker-unreadable "could not read the text of #$ISSUE and who changed it from the tracker"
 if [ -z "$BUILD_MODEL" ] && [ "$HANDOFF" -eq 0 ] && [ "$REVIEW_ONLY" -eq 0 ]; then # an unsized ticket is refused with nothing written to the tracker
@@ -2196,6 +2284,7 @@ mcp_files() { # the sessions' MCP config files in MCP_ROOT, those of OWN_BASE in
     && bash "$TOOLS/plain-review.sh" mcp-config "$MAIN_ROOT" "$MCP_ROOT/base-servers.json" --base "$OWN_BASE" \
     || terminal env-scratch-dir "cannot write the sessions' MCP config into $MCP_ROOT"
 }
+[ "$REVIEW_ONLY" -eq 0 ] || settle_head "$PUSHED_TIP"   # a push can have come since the PR was read
 if { [ "$TRACKER" = jira ] && [ "$HANDOFF" -eq 0 ]; } || [ "$FOREIGN" -eq 1 ]; then
   mcp_files
   [ "$TRACKER" != jira ] || jira_ready
@@ -2241,7 +2330,7 @@ if [ "$HANDOFF" -eq 0 ]; then
   say "scratch: $SCRATCH (both sessions; archived to $STATE/scratch.tar at exit)"
   PLAIN_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/second-shift-$ISSUE-plain.XXXXXX")" || terminal env-scratch-dir "cannot create the blind sessions' dir under ${TMPDIR:-/tmp}"
   PLAIN_ROOT="$(cd "$PLAIN_ROOT" && pwd -P)"
-  [ -z "$RENDER_CMD" ] || RENDER_HOW=" Run it as 'bash $SCRATCH/render.sh <route> <state> <out>', with each value in single quotes. <out> is the absolute path of the PNG that it writes, in your scratch directory."
+  render_how
 fi
 
 # ============================ 5. baseline ============================
@@ -2251,8 +2340,12 @@ if [ -d "$WT" ]; then
   case "$wt_ref" in "$BRANCH"|HEAD) : ;; *) terminal env-worktree-mismatch "$WT is on branch '$wt_ref', not $BRANCH — remove it (git worktree remove) and re-launch" ;; esac
 else
   git -C "$MAIN_ROOT" worktree prune 2>/dev/null || true
-  if git -C "$MAIN_ROOT" rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null 2>&1 || git -C "$MAIN_ROOT" rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null 2>&1; then
-    git -C "$MAIN_ROOT" worktree add -q "$WT" "$BRANCH" 2>/dev/null || git -C "$MAIN_ROOT" worktree add -q --track -b "$BRANCH" "$WT" "origin/$BRANCH" || terminal env-worktree "could not attach $WT to $BRANCH"
+  tip="$(git -C "$MAIN_ROOT" rev-parse -q --verify "refs/remotes/origin/$BRANCH^{commit}" 2>/dev/null)" && settle_head "$tip"
+  # an existing local branch by its short name: its full name would leave the worktree detached
+  if git -C "$MAIN_ROOT" rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null 2>&1; then
+    git -C "$MAIN_ROOT" worktree add -q "$WT" "$BRANCH" || terminal env-worktree "could not attach $WT to $BRANCH"
+  elif [ -n "$tip" ]; then
+    git -C "$MAIN_ROOT" worktree add -q --track -b "$BRANCH" "$WT" "refs/remotes/origin/$BRANCH" || terminal env-worktree "could not attach $WT to $BRANCH"
   else
     git -C "$MAIN_ROOT" worktree add -q -b "$BRANCH" "$WT" "$base" || terminal env-worktree "could not create $WT from $base"
   fi
@@ -2293,7 +2386,7 @@ fi
 
 # ============================ 6. rounds ============================
 red_attempt() { # a red check, smoke or convention spends the checks-red counter, never a round; its log goes to the next build beside the review's findings
-  [ "$REVIEW_ONLY" -eq 0 ] || terminal checks-red-spent "$1 red at the head $HEAD_SHA (cost \$$(usd "$COST")) — the log is $2"
+  [ "$REVIEW_ONLY" -eq 0 ] || terminal checks-red-spent "$1 red at the head $HEAD_SHA (cost \$$(usd "$COST")) — the log is $2$([ "$1" != checks ] || [ -z "$COMMANDS_NOTE" ] || echo ". ${COMMANDS_NOTE#check commands: }")"
   CHECKS_RED=$((CHECKS_RED+1)); [ "$CHECKS_RED" -lt "$CHECKS_RED_MAX" ] || terminal checks-red-spent "$1 red $CHECKS_RED times (cost \$$(usd "$COST"))"
   RED_LOG="$(findings_excerpt "$2")"; NEED_BUILD=1; say "$1 red — the findings are the log; another BUILD attempt of round $ROUND"
 }
@@ -2510,11 +2603,7 @@ while :; do
     # ---- every configured check, at the pushed head: the authority, whatever the build ran itself; re-run only when the head moved (ids: the build attempt, suffixed on a re-spawn) ----
     RA="$A"; [ "$review_tries" -eq 0 ] || RA="$A-retry$review_tries"
     if [ "$NEED_CHECKS" -eq 1 ]; then
-      sync_to_remote
-      # this head can hold another account's push that came after the last look
-      if [ "$REVIEW_ONLY" -eq 1 ] && [ "$FOREIGN" -eq 0 ]; then
-        whose_pr "$HEAD_SHA"; [ "$FOREIGN" -eq 0 ] || mcp_files
-      fi
+      sync_to_remote; commands_note
       head_record_lint "$RA" || { red_attempt "record lint" "$STATE/record-lint-$RA.log"; continue; }
       own="$(own_from)" && CHANGED="$(git -C "$WT" -c core.quotePath=false diff --name-only "$own" HEAD 2>/dev/null)" || terminal env-worktree "cannot diff this branch's own changes in $WT — a diff that cannot be read must not skip every when-scoped lane"
       run_checks "$RA"; ckrc=$?

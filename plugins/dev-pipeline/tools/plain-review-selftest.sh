@@ -526,9 +526,17 @@ dev_run "$W" --own-pr yes
 [ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && grep -qx '+work' "$T/prompt" && ok "(p49) a tag named origin/develop gives no rules and hides no change" || bad "(p49) tag: rc=$RC got=$GOT $(grep '^+++' "$T/prompt")"
 git -C "$W" tag -d origin/develop >/dev/null
 dev_run "$W"
-[ "$RC" -eq 0 ] && [ "${GOT%% *}" = main-rule ] && grep -qF "git -C $W remote set-head origin develop" "$T/o21.err" && ok "(p49) any other PR: the default branch gives the rules, and a line says so" || bad "(p49) other: rc=$RC got=$GOT $(cat "$T/o21.err")"
+[ "$RC" -eq 0 ] && [ "${GOT%% *}" = main-rule ] && grep -qF "git -C $W remote set-head -- origin develop" "$T/o21.err" && ok "(p49) any other PR: the default branch gives the rules, and a line says so" || bad "(p49) other: rc=$RC got=$GOT $(cat "$T/o21.err")"
 bash -c "$(sed -n 's/.*run \(git -C .*\), then start.*/\1/p' "$T/o21.err")"; dev_run "$W"
 [ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && [ ! -s "$T/o21.err" ] && ok "(p49) after the command of that line, develop counts for it too" || bad "(p49) set-head: rc=$RC got=$GOT $(cat "$T/o21.err")"
+# shellcheck disable=SC2016  # the names hold what a shell would run
+for n in "-it's" 'a$(>ran)'; do
+  git -C "$W" push -q origin "develop:refs/heads/$n"; git -C "$W" fetch -q origin; git -C "$W" remote set-head origin main
+  bash "$TOOL" own-base "$W" "origin/$n" no >/dev/null 2>"$T/o22.err"; (cd "$T" && bash -c "$(sed -n 's/.*run \(git -C .*\), then start.*/\1/p' "$T/o22.err")")
+  [ "$(git -C "$W" symbolic-ref refs/remotes/origin/HEAD)" = "refs/remotes/origin/$n" ] && [ ! -e "$T/ran" ] \
+    && ok "(p49) the command works as pasted on a base named $n" || bad "(p49) $n: HEAD=$(git -C "$W" symbolic-ref refs/remotes/origin/HEAD) $(cat "$T/o22.err")"
+  git -C "$W" push -q origin ":refs/heads/$n"; git -C "$W" remote set-head -- origin develop; git -C "$W" fetch -q -p origin
+done
 # a clone that tracks no main: the default branch is read from origin, and nothing stops. followRemoteHEAD=never as an older git does
 git clone -q --single-branch -b develop "$T/dev.git" "$T/dev1" 2>/dev/null; git -C "$T/dev1" config remote.origin.followRemoteHEAD never
 git -C "$T/dev1" remote set-head origin -d 2>/dev/null; git -C "$T/dev1" remote set-branches --add origin work; git -C "$T/dev1" fetch -q origin
@@ -541,6 +549,64 @@ dev_run "$T/dev1"; [ "$RC" -eq 0 ] && [ "${GOT%% *}" = main-rule ] \
 git -C "$T/dev1" tag -d refs/remotes/origin/main >/dev/null
 git -C "$W" checkout -q main; mkdir -p "$W/.claude"; echo '{"baseBranch":"develop"}' > "$W/.claude/second-shift.config.json"; git -C "$W" add -Af && git -C "$W" commit -qm released && git -C "$W" push -q origin main
 dev_run "$T/dev1"; [ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && [ ! -s "$T/o21.err" ] && ok "(p49) a clone without the default branch: the config there names develop" || bad "(p49) clone, released: rc=$RC got=$GOT $(cat "$T/o21/why" "$T/o21.err" 2>/dev/null)"
+
+# (p50) the file tools of each session are held to its copy and its scratch folder, and a link of the PR is a text file in the copy
+SP="$T/it's a [dir]"; mkdir -p "$SP/tree" "$SP/scratch"; echo x > "$SP/tree/a.txt"
+for k in github jira; do
+  more=(); [ "$k" = github ] || more=("$MW" "$T/mcp.json" main)
+  SETS="$(bash "$TOOL" args "$SP/tree" "$SP/scratch" Bash 120000 "$T/none.md" "$k" ${more[@]+"${more[@]}"} | awk 'p { print; exit } $0 == "--settings" { p = 1 }')"
+  HCMD="$(jq -r '.hooks.PreToolUse[0].hooks[0].command // empty' <<<"$SETS")"; got=""
+  for f in "$SP/tree/a.txt" "$SP/scratch/verdict.md" "$R/src/a.txt"; do
+    jq -cn --arg f "$f" --arg d "$SP/tree" '{cwd:$d,hook_event_name:"PreToolUse",tool_name:"Read",tool_input:{file_path:$f}}' | bash -c "$HCMD" >/dev/null 2>&1; got="$got$?"
+  done
+  jq -e --arg k "$k" '.hooks.PreToolUse[0].matcher == "Read|Grep|Glob" and .hooks.PreToolUse[0].hooks[0].onFailure == "block" and .env.CLAUDE_CODE_DISABLE_FILE_MENTIONS == "1"
+      and (.hooks | has("PermissionRequest")) == ($k == "jira")' <<<"$SETS" >/dev/null && [ "$got" = 002 ] \
+    && ok "(p50) $k: the hook lets a read in the two folders pass and blocks one in the checkout, and a mention loads no file" || bad "(p50) $k: reads=$got $SETS"
+done
+git -C "$R" checkout -qf -b links main; ln -s /etc/hosts "$R/src/away"; ln -s ../docs "$R/src/near"; git -C "$R" add -A && git -C "$R" commit -qm links
+bash "$TOOL" tree "$R" links docs/plans "$T/tree-links"; RC=$?
+[ "$RC" -eq 0 ] && [ -z "$(find "$T/tree-links" -type l)" ] && [ "$(cat "$T/tree-links/src/away") $(cat "$T/tree-links/src/near")" = "/etc/hosts ../docs" ] \
+  && ok "(p50) each link of the PR is a regular file that holds its target" || bad "(p50) links: rc=$RC $(ls -l "$T/tree-links/src")"
+
+# (p51) which config counts for another person's PR, and where it comes from
+C="$T/conf"; git init -q -b main "$C" && git -C "$C" config user.email t@example.com && git -C "$C" config user.name t
+git -C "$C" commit -q --allow-empty -m none; mkdir -p "$C/.claude"; CF="$C/.claude/second-shift.config.json"
+git -C "$C" checkout -qb with; echo '{"v":"base"}' > "$CF"; git -C "$C" add -Af; git -C "$C" commit -qm with; WB="$(git -C "$C" rev-parse HEAD)"
+git -C "$C" checkout -qb broken; echo '{"v":' > "$CF"; git -C "$C" commit -qam broken; BB="$(git -C "$C" rev-parse HEAD)"
+git -C "$C" checkout -q with; echo '{"v":"edited"}' > "$CF"; echo '{"v":"env"}' > "$T/env.json"
+conf() { bash "$TOOL" config "$C" "$1" 2>&1 | paste -sd '|' -; }
+[ "$(conf with)" = "base $WB|{\"v\":\"base\"}" ] && ok "(p51) the base's, and no edit of a tracked file on disk" || bad "(p51) base: $(conf with)"
+[ "$(SECOND_SHIFT_CONFIG="$T/env.json" conf with)" = "env $T/env.json|{\"v\":\"env\"}" ] && [ "$(SECOND_SHIFT_CONFIG="$CF" conf with)" = "base $WB|{\"v\":\"base\"}" ] && [ "$(SECOND_SHIFT_CONFIG="$T/absent.json" conf with)" = "base $WB|{\"v\":\"base\"}" ] \
+  && ok "(p51) an untracked SECOND_SHIFT_CONFIG wins; a tracked one and one that names no file do not count" || bad "(p51) env: $(SECOND_SHIFT_CONFIG="$CF" conf with) $(SECOND_SHIFT_CONFIG="$T/absent.json" conf with)"
+[ "$(conf broken)" = "base $BB|{\"v\":" ] && ok "(p51) a config that is not JSON is told apart from a missing one" || bad "(p51) broken: $(conf broken)"
+[ "$(conf main)" = none ] && ok "(p51) with none in the base, a tracked one on disk does not count" || bad "(p51) tracked: $(conf main)"
+git -C "$C" checkout -qf main; mkdir -p "$C/.claude"; echo '{"v":"mine"}' > "$CF"
+[ "$(conf main)" = "main $CF|{\"v\":\"mine\"}" ] && ok "(p51) with none in the base, an untracked one of the main checkout counts" || bad "(p51) untracked: $(conf main)"
+bash "$TOOL" config "$C" no-such >/dev/null 2>&1; RC=$?; [ "$RC" -eq 1 ] && ok "(p51) a commit that cannot be read is exit 1" || bad "(p51) rc=$RC"
+
+# (p52) the default branch has no config, so the folder of the record is not known: the record and its plan stay out by name
+N="$T/unconf"; git init -q --bare "$T/unconf.git"; git -C "$T/unconf.git" symbolic-ref HEAD refs/heads/main
+git init -q -b main "$N" && git -C "$N" config user.email t@example.com && git -C "$N" config user.name t && git -C "$N" remote add origin "$T/unconf.git"
+echo base > "$N/a.txt"; git -C "$N" add -A && git -C "$N" commit -qm base; git -C "$N" checkout -qb work; mkdir -p "$N/specs/in" "$N/.claude/rules"
+echo '{"paths":{"plansDir":"specs"}}' > "$N/.claude/second-shift.config.json"; echo work > "$N/a.txt"
+for f in specs/r-7-decisions.md specs/in/R-7-Plan.md .claude/rules/r-7-plan.md r-7-plan.md; do echo "secret-row $f" > "$N/$f"; done
+for f in specs/r-7-notes.md specs/r-70-plan.md; do echo "shown-row" > "$N/$f"; done
+git -C "$N" add -Af && git -C "$N" commit -qm work; git -C "$N" push -q origin main work; git -C "$N" fetch -q origin; H13="$(git -C "$N" rev-parse HEAD)"
+printf '%s\n' 'Do the work.' 'The record is r-7-decisions.md.' 'Its plan is r-7-plan.md.' 'Look at specs/r-7-notes.md.' > "$T/unconf-ticket.md"
+named_run() { # named_run <record name> [<flag>...]: what of the record the session could see, and the number of other rows
+  local rec="$1"; shift
+  FAKE_MODE=verdict bash "$TOOL" run --worktree "$N" --base origin/main --head "$H13" --out "$T/o23" --ticket "$T/unconf-ticket.md" --record "$rec" "$@" >/dev/null 2>&1; RC=$?
+  GOT="$(grep -ihoE 'secret-row [^ ]*|r-7-decisions|r-7-plan' "$T/prompt" | sort -u | paste -sd ' ' -)|$(cd "$T/o23/tree" && find . -iname 'r-7-*' | sort | paste -sd ' ' -)|$(grep -c '^+shown-row$' "$T/prompt")|$(grep -c 'specs/r-7-notes.md\.$' "$T/prompt")"
+}
+for own in yes no; do for p in plain-review outsider-review; do
+  named_run r-7-decisions.md --own-pr "$own" --prompt "$HERE/../skills/run/$p.md"
+  [ "$RC" -eq 0 ] && [ "$GOT" = '|./specs/r-7-notes.md|2|1' ] && ok "(p52) $p, --own-pr $own: no copy, diff or ticket text holds the record or its plan, in any folder" || bad "(p52) $p $own: rc=$RC $GOT"
+done; done
+named_run r-7-notes.md; [ "$RC" -eq 0 ] && [[ "$GOT" == *'secret-row specs/r-7-decisions.md'* && "$GOT" == *'./specs/r-7-notes.md'* ]] \
+  && ok "(p52) a name that does not end in -decisions.md leaves no file out" || bad "(p52) other name: rc=$RC $GOT"
+git -C "$N" checkout -q main; mkdir -p "$N/.claude"; echo '{}' > "$N/.claude/second-shift.config.json"; git -C "$N" add -Af && git -C "$N" commit -qm config && git -C "$N" push -q origin main; git -C "$N" fetch -q origin
+named_run r-7-decisions.md; [ "$RC" -eq 0 ] && [[ "$GOT" == *'secret-row specs/r-7-decisions.md'* ]] \
+  && ok "(p52) with a config on the default branch, its plans folder alone stays out" || bad "(p52) configured: rc=$RC $GOT"
 
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
 bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
