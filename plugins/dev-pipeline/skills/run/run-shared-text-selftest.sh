@@ -121,5 +121,17 @@ broken_mid_run() { # broken_mid_run <role> <file> <block> <sessions started>
 fixture lost-review; broken_mid_run build "$REVIEW" verdict-style 1
 fixture lost-build; broken_mid_run review "$BUILD" build-reply 2
 
+# ---- the command that finds a path that a disk can open under a plain name, as the review skill has it ----
+SD_MARK='<your scratch dir>'
+found() { bash -c "${LOOK//$SD_MARK/$T}"; }   # found: its lines for the list $T/changed
+LOOK="$(sed -n 's/^ *\(LC_ALL=C grep .*<your scratch dir>\/changed\)$/\1/p' "$REVIEW")"
+{ printf 'M\t%s\n' docs/日本語.md docs/Документ.md docs/été.md .claude/settings.json src/a.ts; printf 'M\tdocs/%b.md\n' '\357\254\223'; } > "$T/changed"   # the last one is U+FB13
+got="$(found)"; rc=$?
+[ -n "$LOOK" ] && [ "$rc" -eq 1 ] && [ -z "$got" ] && ok "a list with none of the eleven characters: no line, exit 1" || bad "a list with none: rc=$rc [$got] command: $LOOK"
+printf 'M\t.claude/%bx.md\n' '\305\277' '\342\204\252' '\303\237' '\341\272\236' '\357\254\200' '\357\254\201' '\357\254\202' '\357\254\203' '\357\254\204' '\357\254\205' '\357\254\206' > "$T/want"
+cat "$T/want" >> "$T/changed"
+got="$(found | sed 's/^[0-9]*://')"
+[ "$(wc -l < "$T/want")" -eq 11 ] && [ "$got" = "$(cat "$T/want")" ] && ok "a path with any of the eleven characters is printed, and no other path" || bad "the eleven characters: $(tr '\n' '|' <<<"$got")"
+
 echo "[run-shared-text-selftest] summary: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

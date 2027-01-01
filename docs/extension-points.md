@@ -19,7 +19,7 @@ The first row that fits is your answer.
 | Change a **value**: a command, a path, a label, the globs of your UI files | Config: `commands`, `paths`, `tracker.labels`, `reviewers.webComponentGlobs`. Each key is in [`config-schema.md`](config-schema.md) |
 | Add a **check of your own**: a linter, a contract test, a build | Config: `commands.<id>.extraLanes`. It runs after the built-in `lint`, `typecheck`, `test` and `format`, and it blocks. A build command fits here |
 | Give a shipped agent **domain knowledge** | An extension file under `.claude/second-shift/`, from the table below |
-| Add a **reviewer of your own** to `/review-toolkit:review-lead` | An agent file, `.claude/agents/<name>.md`, and its bare name in `reviewers.add`. Its own `model:` is not read: it runs at the `code` tier unless `reviewers.modelOverrides` names it. The lane never starts it, so a domain rule for the lane goes in `review-context.md` |
+| Add a **reviewer of your own** to `/review-toolkit:review-lead` | An agent file, `.claude/agents/<name>.md`, and its bare name in `reviewers.add`. Its own `model:` is not read: it runs at the `code` tier unless `reviewers.modelOverrides` names it. On another person's PR, it does not start when the PR changes `.claude/agents/` or a file that this folder links to, and the report names its area as not reviewed. The lane never starts it, so a domain rule for the lane goes in `review-context.md` |
 | Turn on **design fidelity** | Config: `design.provider`. The render check is in [`live-render.md`](live-render.md) |
 
 - Something that differs between repos as a value is config.
