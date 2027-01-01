@@ -118,10 +118,13 @@ review.
    - For the operator's own PR, `<local>` is the PR's `headRefName` and `<ref>` is `refs/heads/<headRefName>`,
      so that the operator can push from it. First run `git show-ref --verify 'refs/heads/<local>'`. When it
      finds the branch, run these two commands in place of the last three:
-     `git checkout '<local>' --`, then `git pull --no-rebase --ff-only <remote> <headRefOid>`.
+     `git checkout '<local>' --`, then `git pull --no-rebase --ff-only <remote> <headRefOid>`. When one of
+     the two fails, check the PR out with the `<local>` and the `<ref>` of a PR from someone else. Git refuses
+     a branch that another worktree holds, and the worktree of a run often still holds the branch of its PR.
+     The PR stays the operator's own. Tell the operator in one line which branch is checked out and why.
    - Then `git rev-parse HEAD` must print `<headRefOid>`, and `gh pr view --json number,headRefOid`, with no
-     PR number, must print this PR. When a command or one of these checks fails, give the operator the reason
-     and end the turn. No review runs.
+     PR number, must print this PR. When one of these checks fails, or a command for which the lines above name
+     no other way, give the operator the reason and end the turn. No review runs.
    - When that `headRefOid` is another sha, the PR moved after you looked. For a PR from someone else, finish
      the review on the commit that is checked out, and say so to the operator in one line: a newer commit gets
      a new review. For the operator's own PR, follow the rule at the end of this skill on a PR that moved.
@@ -501,6 +504,13 @@ review.
      frame URL. Under github, the ticket's text and comments are those of `<your scratch dir>/ticket.json`.
      Follow its section "When a review loads this skill", and tell it that you may not
      read the PR body and the PR's comments yet. In a later review, compare every screen again.
+   - That skill reads the PR's newest head, which can be newer than `<headRefOid>`. Just before each
+     comparison, also the one of step 8, run `gh pr view <pr> --json headRefOid`. When it prints another sha,
+     or fails, do not compare. After a comparison, look at the `Head` item of its report: when the code was
+     read at another sha than `<headRefOid>`, or the head moved during the run, no result of that comparison
+     counts. In both cases the reason in `## Notes` is `the PR moved, and the frames were not compared at the
+     reviewed commit`, or that the head could not be read. When you take a newer commit of the operator's own
+     PR, compare the frames again at that commit.
    - Its findings are findings of this review. Give each one the next free `B<n>`. The picture line
      of a finding is for step 9 only: the verdict names no local picture file.
    - A screen of an `RS-n` row that it did not compare on the running page still gets the comparison

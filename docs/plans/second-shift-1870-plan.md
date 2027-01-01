@@ -35,3 +35,8 @@
 - [x] 5.5 A second amendment in one handoff build keeps the first (`plugins/dev-pipeline/skills/run/run.sh`, `plugins/dev-pipeline/skills/build/SKILL.md`)
 - [x] 5.6 A cut file list, and the checkout of the operator's own PR by the judged commit (`plugins/dev-pipeline/skills/review/SKILL.md`)
 - [x] 5.7 The changed record rows: D-4, D-6, D-8, D-10, D-11 and D-22 (`docs/plans/second-shift-1870-decisions.md`)
+
+## 6. The second review. Instruction text, so no test
+
+- [x] 6.1 The operator's own PR when another worktree holds its branch, and no frame result from another commit (`plugins/dev-pipeline/skills/review/SKILL.md`)
+- [x] 6.2 The changed record rows: D-11 and D-12 (`docs/plans/second-shift-1870-decisions.md`)
