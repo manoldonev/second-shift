@@ -408,6 +408,14 @@ mcp_run m6 main "$(git -C "$MW" rev-parse HEAD)" >/dev/null 2>&1; RC=$?
 SETS="$(awk 'p { print; exit } $0 == "--settings" { p = 1 }' "$T/args")"
 [ "$RC" -eq 0 ] && jq -e '.enabledPlugins == {"tracker@acme":true,"other@acme":true}' <<<"$SETS" >/dev/null \
   && ok "(p44) a settings.local.json that the PR commits does not count" || bad "(p44) tracked: rc=$RC $(jq -c .enabledPlugins <<<"$SETS")"
+# by name in the index, since the disk can ignore case
+git -C "$MW" rm -q --cached .claude/settings.local.json
+git -C "$MW" -c core.ignorecase=false update-index --add --cacheinfo "100644,$(git -C "$MW" hash-object -w .claude/settings.local.json),.Claude/settings.local.json"
+git -C "$MW" commit -qm "track it in another letter case"
+mcp_run m7 main "$(git -C "$MW" rev-parse HEAD)" >/dev/null 2>&1; RC=$?
+SETS="$(awk 'p { print; exit } $0 == "--settings" { p = 1 }' "$T/args")"
+[ "$RC" -eq 0 ] && [ "$(git -C "$MW" ls-files | grep -ic 'settings.local.json')" -eq 1 ] && jq -e '.enabledPlugins == {"tracker@acme":true,"other@acme":true}' <<<"$SETS" >/dev/null \
+  && ok "(p44) nor does one that the PR commits in a folder of another letter case" || bad "(p44) other case: rc=$RC $(jq -c .enabledPlugins <<<"$SETS") $(git -C "$MW" ls-files)"
 
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
 bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?

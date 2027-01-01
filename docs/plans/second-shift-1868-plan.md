@@ -34,3 +34,9 @@
 
 - [x] 6.1 Docs that describe these parts (`docs/`, `plugins/dev-pipeline/skills/run/SKILL.md`)
 - [x] 6.2 The checks that cover the change, and the record rows that the build changed
+
+## 7. After the first review
+
+- [x] 7.1 Tests: the diff command of each reviewer prompt, and a tracked local settings file in a folder of another letter case (`plugins/review-toolkit/workflows/runtime-shim-selftest.mjs`, `plain-review-selftest.sh`)
+- [x] 7.2 Quotes in the other review commands (`plugins/review-toolkit/workflows/code-review.mjs`, `plugins/review-toolkit/agents/`, `mutation-review`, `shakedown`, the lead-pass checklist)
+- [x] 7.3 The lookup of the tracked local settings (`plain-review.sh`), and the checkout texts without the other plugin's name (`review-lead/SKILL.md`, `pr-preflight/SKILL.md`)

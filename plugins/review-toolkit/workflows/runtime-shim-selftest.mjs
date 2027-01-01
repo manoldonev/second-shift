@@ -112,9 +112,18 @@ const ESCALATED_MARK = 'YOUR PREVIOUS ATTEMPT AT THIS EXACT REVIEW DIED HAVING W
   eq('B1 success first try dispatches exactly once', calls.length, 1)
   ok('B1 a first-try success carries no retried/failed flags', !result.reviewers[0].retried && !result.reviewers[0].failed)
   eq('B1 range is the THREE-DOT form', result.range, 'aaa...bbb')
-  ok('B1 the reviewer is told to diff the three-dot range', calls[0].prompt.includes('diff aaa...bbb`'), calls[0].prompt)
+  ok('B1 the reviewer is told to diff the three-dot range', calls[0].prompt.includes("`git -C '/tmp/wt' diff 'aaa...bbb'`"), calls[0].prompt)
   ok('B1 attempt 0 carries no escalated emit text', !calls[0].prompt.includes(ESCALATED_MARK))
   eq('B1 the return is exactly range, worktree, reviewers', Object.keys(result).sort(), ['range', 'reviewers', 'worktree'])
+}
+
+for (const reviewer of ['complexity-reviewer', 'unit-test-mutation-reviewer', 'scope-completeness-reviewer']) {
+  const run = async (head) =>
+    (await runCodeReview([findingsBlock('approve')], { reviewers: [`review-toolkit:${reviewer}`], head })).calls[0].prompt
+  const hostile = await run('x$(id)')
+  ok(`B1 ${reviewer} gets a branch name with a $(…) only between single quotes`, hostile.includes("diff 'aaa...x$(id)'`"), hostile)
+  const quoted = await run("x'$(id)'")
+  ok(`B1 ${reviewer} gets no command for a branch name with a single quote`, !/git -C/.test(quoted) && /Read, Grep and Glob/.test(quoted), quoted)
 }
 
 {

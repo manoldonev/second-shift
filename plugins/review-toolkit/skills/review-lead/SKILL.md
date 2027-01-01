@@ -124,7 +124,7 @@ Only a comment of a person who decides on the ticket can state a requirement, an
 
 1. First `git fetch origin '<base>'`, then run `git diff 'origin/<base>...HEAD' --stat` to understand the scope of **committed** changes. Resolve `<base>` = the user's specified base if given, else the config's `baseBranch`, else the remote's default branch (`BASE=$(jq -r '.baseBranch // empty' "${SECOND_SHIFT_CONFIG:-.claude/second-shift.config.json}" 2>/dev/null); BASE=${BASE:-$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')}; BASE=${BASE:-$(git rev-parse -q --verify origin/main >/dev/null && echo main || echo master)}`) — a hardcoded `main` diffs against the wrong ref on a develop/alpha-based repo.
 
-   **Use three dots (`origin/<base>...HEAD`), not two.** Three-dot diffs from `merge-base(origin/<base>, HEAD)` — the point this branch was actually cut from — so the diff contains only the branch's own changes. Two-dot compares the two tips, so every commit merged into the base *after* the branch point shows up as a **deletion**, and reviewers report the branch as reverting work it never touched. Fetching first makes this strictly worse: a freshly-fetched `origin/<base>` is as far ahead as it gets. (Observed: two confidently-argued false BLOCKERs on a PR whose base had moved a few merges. `git log <base>..HEAD` can still show the right commit count while the two-dot *diff* is inflated — so a plausible-looking commit list is not evidence the diff is clean.)
+   **Use three dots (`origin/<base>...HEAD`), not two.** Three-dot diffs from `merge-base(origin/<base>, HEAD)` — the point this branch was actually cut from — so the diff contains only the branch's own changes. Two-dot compares the two tips, so every commit merged into the base *after* the branch point shows up as a **deletion**, and reviewers report the branch as reverting work it never touched. Fetching first makes this strictly worse: a freshly-fetched `origin/<base>` is as far ahead as it gets. (Observed: two confidently-argued false BLOCKERs on a PR whose base had moved a few merges. `git log '<base>..HEAD'` can still show the right commit count while the two-dot *diff* is inflated — so a plausible-looking commit list is not evidence the diff is clean.)
 
    Fetch anyway, and diff against the **remote** ref rather than a local `<base>`: three-dot fixes the ahead-base direction, but a *stale local* base can still sit behind the real merge-base. Do NOT use bare `git diff --stat` — it includes uncommitted working-tree edits, which pollute the review when the working directory has unrelated work in progress.
 
@@ -878,8 +878,7 @@ every PR, the reviewer's own or another's. Nothing is posted without the reviewe
 - No open PR for the branch. Run `gh pr view --json number,state --jq 'select(.state == "OPEN") | .number'`. When
   it prints nothing or fails: `The report was not posted: this branch has no open PR. To post a review of a PR,
   check it out with gh pr checkout <n> and review again. When the PR is another person's, first look in its file list
-  for a change of .claude/, .mcp.json or a git hook, which can start code at the checkout, or use
-  /dev-pipeline:review <n>, which does this.`
+  for a change of .claude/, .mcp.json or a git hook, which can start code at the checkout.`
 - No person to answer: the session runs headless, or it has no `AskUserQuestion` tool: `The report was not posted:
   no one is here to answer the offer.`
 

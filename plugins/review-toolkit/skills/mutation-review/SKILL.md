@@ -36,7 +36,7 @@ Idioms below are illustrated with a common matcher vocabulary; use your test fra
 
 ## Diff scoping
 
-Use `git diff <base>...<head>` (the explicit commit range the dispatch names), not `git diff HEAD`. Scope mutants to lines changed in that range only. Three dots, not two: three-dot measures from `merge-base(<base>, <head>)`, so commits that landed on the base branch after the branch point stay out of the range. Under two-dot they appear as deletions and you would propose mutants for code this ticket never touched.
+Use `git diff '<base>...<head>'` (the explicit commit range the dispatch names), not `git diff HEAD`. Scope mutants to lines changed in that range only. Three dots, not two: three-dot measures from `merge-base(<base>, <head>)`, so commits that landed on the base branch after the branch point stay out of the range. Under two-dot they appear as deletions and you would propose mutants for code this ticket never touched.
 
 ## Blocker-class mutants
 

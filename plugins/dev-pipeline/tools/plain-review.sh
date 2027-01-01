@@ -85,8 +85,10 @@ project_settings() { # project_settings <checkout> <main checkout> <base or ''>:
   else echo '{}'; fi
 }
 local_settings() { # local_settings <main checkout> <base or ''>: the operator's settings.local.json. A tracked one can be the PR's
-  local d
-  [ -z "$2" ] || ! d="$(cd "$1/.claude" 2>/dev/null && pwd -P)" || ! git -C "$d" ls-files --error-unmatch -- ":(icase)settings.local.json" >/dev/null 2>&1 \
+  local d p
+  # from the root, because git matches the folder that it runs in with its letter case, icase or not
+  [ -z "$2" ] || ! d="$(cd "$1/.claude" 2>/dev/null && pwd -P)" || ! p="$(git -C "$d" rev-parse --show-prefix 2>/dev/null)" \
+    || ! git -C "$d" ls-files --error-unmatch -- ":(top,icase,literal)${p}settings.local.json" >/dev/null 2>&1 \
     || { echo '{}'; return; }
   json_object "$1/.claude/settings.local.json"
 }

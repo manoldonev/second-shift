@@ -352,7 +352,7 @@ For each boundary field the diff renames, removes or retypes:
   reader at file:line. Check every reader, not only the ones in the hunk; one tolerant reader does
   not clear an intolerant one.
 - **Reverse — new writes, old reader. Warning** only when you cite, at file:line in the base
-  branch (`git show origin/<base>:<path>`), the base reader's intolerance of the new shape: a
+  branch (`git show 'origin/<base>:<path>'`), the base reader's intolerance of the new shape: a
   throw, a strict validator, a `switch` with no default, or a dereference of a field the new
   writer no longer sets. No citation, no finding. This is the rolling-deploy window (old
   instances still consuming during the rollout) and passes the Pre-Emit Gate's "concrete today"
