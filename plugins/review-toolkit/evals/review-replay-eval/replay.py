@@ -629,7 +629,7 @@ def start_boxed(argv: list[str], cwd: Path, env: dict, work: Path, rules: dict, 
         raise KitError("the kit is stopping")
     box, tmp = work / "sandbox", work / "tmp"
     box.mkdir(exist_ok=True)
-    tmp.mkdir(exist_ok=True)
+    tmp.mkdir(mode=0o700, exist_ok=True)  # plain-review.sh out-dir adds a folder level in a temp folder that others can open
     settings = sandbox_settings(rules)
     # git stops on a config file it may not read, and warns on an ignore or attributes file
     (box / "gitconfig").write_text("[core]\n\texcludesFile = /dev/null\n\tattributesFile = /dev/null\n")

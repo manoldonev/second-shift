@@ -457,7 +457,7 @@ st() { cat "$T/$1/status" 2>/dev/null || echo '(none)'; }
   && ok "(p30) <out>/status is ok on a draft and names the failed step: no-verdict, timeout, ticket, diff, tree; a usage exit writes none" \
   || bad "(p30) o1=$(st o1) o3=$(st o3) o4=$(st o4) s1=$(st s1) s2=$(st s2) s3=$(st s3) o6=$(st o6)"
 
-mkdir -p "$T/tmp"; D="$(TMPDIR="$T/tmp" bash "$TOOL" out-dir "$HEAD_SHA")"
+mkdir -p -m 0700 "$T/tmp"; D="$(TMPDIR="$T/tmp" bash "$TOOL" out-dir "$HEAD_SHA")"
 mkdir -p "$D/scratch"; echo stale > "$D/why"; echo 'verdict: approve' > "$D/verdict.md"; echo stale > "$D/scratch/old"; echo ok > "$D/status"
 TMPDIR="$T/tmp" FAKE_MODE=none bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --plans-dir docs/plans >/dev/null 2>&1; RC=$?
 [ "$D" = "$T/tmp/plain-review-$HEAD_SHA" ] && [ "$RC" -eq 1 ] && [ "$(cat "$D/why")" = "the blind review returned no verdict" ] \
@@ -465,6 +465,53 @@ TMPDIR="$T/tmp" FAKE_MODE=none bash "$TOOL" run --worktree "$R" --base main --he
   && ok "(p21) with no --out, run uses out-dir <head>, after clearing what an earlier run left there" || bad "(p21) D=$D rc=$RC why=$(cat "$D/why" 2>/dev/null)"
 bash "$TOOL" out-dir 'not-a-sha' >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 2 ] && ok "(p22) out-dir refuses anything but a hex sha: exit 2" || bad "(p22) rc=$RC"
+
+# (p58) in a temp folder that is not private, the folders of a review lie in one private folder of the user
+PLAIN="second-shift-$(id -u)"
+od() { TMPDIR="$1" bash "$TOOL" out-dir "$HEAD_SHA" 2>&1; echo "rc=$?"; }
+mode() { ls -ld "$1" | cut -c1-10; }
+shared_tmp() { mkdir "$1" && chmod 1777 "$1"; }
+reviews_in() { # reviews_in <temp folder> <the private folder expected in it>: what is wrong, or nothing
+  local i want="$2/plain-review-$HEAD_SHA" got rc
+  for i in 1 2 3 4 5 6 7 8; do od "$1" > "$1.$i" & done; wait
+  got="$(cat "$1".[1-8] | sort -u | tr '\n' ' ')"; [ "$got" = "$want rc=0 " ] || echo "at the same time: $got"
+  for i in "" -pass-1; do
+    TMPDIR="$1" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --plans-dir docs/plans ${i:+--out "$want$i"} >/dev/null 2>&1; rc=$?
+    [ "$rc" -eq 0 ] && [ "$(cat "$want$i/status" 2>&1)" = ok ] || echo "run $i: rc=$rc"
+  done
+  [ "$(mode "$2")" = drwx------ ] || echo "mode: $(mode "$2")"
+}
+S="$T/shared"; shared_tmp "$S"; wrong="$(reviews_in "$S" "$S/$PLAIN")"
+[ -z "$wrong" ] && [ "$(ls -A "$S")" = "$PLAIN" ] && [ "$(od "$S")" = "$S/$PLAIN/plain-review-$HEAD_SHA"$'\n'rc=0 ] \
+  && ok "(p58) calls at the same time and a later one print one path, and the reviews write in one folder of mode 0700" || bad "(p58) $wrong; $(ls -A "$S")"
+
+kinds="link wide"; [ "$(id -u)" -eq 0 ] || kinds="$kinds locked"   # root can write in any folder
+for k in $kinds; do
+  S="$T/taken-$k"; shared_tmp "$S"; held="$S/$PLAIN"
+  case "$k" in
+    link) mkdir -m 0700 "$T/elsewhere"; ln -s "$T/elsewhere" "$held" ;;
+    wide) mkdir "$held"; chmod 0755 "$held" ;;
+    locked) mkdir -m 0500 "$held" ;;
+  esac
+  before="$(mode "$held")"; wrong="$(reviews_in "$S" "$held.1")"
+  [ "$(mode "$held")" = "$before" ] && [ -z "$(ls -A "$held/")" ] || wrong="$wrong; the first name changed: $(mode "$held") $(ls -A "$held/")"
+  case "$k" in link) rm "$held" ;; *) rmdir "$held" ;; esac
+  [ "$(od "$S")" = "$held.1/plain-review-$HEAD_SHA"$'\n'rc=0 ] || wrong="$wrong; once the name is free: $(od "$S")"
+  [ -z "$wrong" ] && ok "(p58) the first name is taken ($k): the next one serves, also once the first is free, and nothing is written there" || bad "(p58) $k: $wrong"
+done
+
+mkdir -m 0700 "$T/own-tmp"; ln -s "$T/own-tmp" "$T/tmp-link"
+S="$T/all-taken"; shared_tmp "$S"; for n in "" .1 .2 .3 .4 .5 .6 .7 .8 .9; do mkdir "$S/$PLAIN$n"; chmod 0755 "$S/$PLAIN$n"; done
+places="own-tmp tmp-link all-taken ticket.md/tmp"
+[ "$(id -u)" -eq 0 ] || { mkdir "$T/read-only"; chmod 0555 "$T/read-only"; places="$places read-only"; }
+wrong=""; for p in $places; do
+  GOT="$(od "$T/$p")"; [ "$GOT" = "$T/$p/plain-review-$HEAD_SHA"$'\n'rc=0 ] || wrong="$wrong $p: $GOT"
+done
+[ -z "$wrong" ] && [ -z "$(ls -A "$T/own-tmp")" ] \
+  && ok "(p58) out-dir prints a path right in the temp folder when that is private, when no name can be had and when it cannot be made" || bad "(p58)$wrong"
+GOT="$(umask 022; od "$T/made/tmp")"
+[ "$GOT" = "$T/made/tmp/$PLAIN/plain-review-$HEAD_SHA"$'\n'rc=0 ] && [ "$(mode "$T/made/tmp/$PLAIN")" = drwx------ ] \
+  && ok "(p58) out-dir makes a temp folder that is missing before it looks at the mode" || bad "(p58) missing: $GOT"
 
 bash "$TOOL" run --worktree "$R" >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 2 ] && ok "(p13) run without its required flags is usage: exit 2" || bad "(p13) rc=$RC"

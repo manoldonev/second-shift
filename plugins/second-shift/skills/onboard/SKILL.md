@@ -54,8 +54,11 @@ settings and the lockfile stay untouched. Never offer this section yourself.
 ## Step 0 — Preconditions
 Run: `command -v jq gh git`; `gh auth status`; `git rev-parse --show-toplevel`.
 Missing prerequisite → stop, print the install/login command, done.
+Then run `mktemp -d` once. It makes a folder that only the user can open. Write the path that it printed
+in place of `<tmp>` in each later command, because a shell variable does not last until the next command.
+Each temp file of this run goes there.
 If `.claude/second-shift.config.json` already exists: this is a RE-onboard. Edit that file key by key and never write the whole file:
-1. Copy it to a path outside the repo.
+1. Copy it to `<tmp>/second-shift.config.before.json`.
 2. Run detection, and run the grill (Step 3) and config-lint (Step 5) on the present file. Change
    nothing yet. When the lint is not installed, fetch it at the ref that the screen will propose (Step 2).
 3. The review screen lists each key that you want to add, change or remove, with the old value, the
@@ -303,8 +306,8 @@ accepted config as pure JSON, so a stub the human does not fill in is simply abs
 file (`config-lint` runs `jq empty` and would reject a comment).
 
 **Before you render the screen, GRILL the draft.** Write the draft config (pure JSON, comments
-stripped — the same document Step 4 would emit) to a temp file, then run
-`bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/config-grill.sh" <repo-root> "$TMPDIR/second-shift-draft.json"`
+stripped — the same document Step 4 would emit) to `<tmp>/second-shift-draft.json`, then run
+`bash "${CLAUDE_PLUGIN_ROOT}/skills/onboard/tools/config-grill.sh" <repo-root> "<tmp>/second-shift-draft.json"`
 and parse its JSON. It reports what `config-lint` structurally cannot: a capability that is
 detectably OFF. Absence is legal for every optional key, so the lint never looks at the tree,
 and nothing downstream looks either — a capability that is off simply never runs and the run
@@ -363,11 +366,11 @@ with `dev-pipeline@second-shift`, then `review-toolkit@second-shift`.
 - Found → `SECOND_SHIFT_TIER_DOC="<review-toolkit installPath>/model-tiering.md" bash "<dev-pipeline installPath>/tools/config-lint.sh" .claude/second-shift.config.json`
   (review-toolkit not installed → fetch its `model-tiering.md` as below and point the variable at it.)
 - Not installed yet (normal on first onboard), or a pin that the human kept (Step 2) → fetch the SAME files at `<ref>`:
-  `gh api "repos/manoldonev/second-shift/contents/plugins/dev-pipeline/tools/config-lint.sh?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/config-lint.sh"`,
-  `gh api "repos/manoldonev/second-shift/contents/schema/second-shift.config.schema.json?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/second-shift.config.schema.json"`
+  `gh api "repos/manoldonev/second-shift/contents/plugins/dev-pipeline/tools/config-lint.sh?ref=<ref>" --jq .content | base64 --decode > "<tmp>/config-lint.sh"`,
+  `gh api "repos/manoldonev/second-shift/contents/schema/second-shift.config.schema.json?ref=<ref>" --jq .content | base64 --decode > "<tmp>/second-shift.config.schema.json"`
   (the lint reads the schema from its own folder)
-  and `gh api "repos/manoldonev/second-shift/contents/plugins/review-toolkit/model-tiering.md?ref=<ref>" --jq .content | base64 --decode > "$TMPDIR/model-tiering.md"`,
-  then run `SECOND_SHIFT_TIER_DOC="$TMPDIR/model-tiering.md" bash "$TMPDIR/config-lint.sh" .claude/second-shift.config.json`.
+  and `gh api "repos/manoldonev/second-shift/contents/plugins/review-toolkit/model-tiering.md?ref=<ref>" --jq .content | base64 --decode > "<tmp>/model-tiering.md"`,
+  then run `SECOND_SHIFT_TIER_DOC="<tmp>/model-tiering.md" bash "<tmp>/config-lint.sh" .claude/second-shift.config.json`.
   Without the alphabet a tier-named `reviewers.modelOverrides` value is rejected ("cannot read
   the tier alphabet").
   (Any ref onboard can resolve is ≥ v2.1.0 — the first release that ships onboard also ships
