@@ -1,0 +1,30 @@
+# Plan — one blind review by Codex, as an opinion
+
+## 1. The inputs and the folder of an attempt
+
+- [ ] 1.1 Test AC-2: `take` after a real `plain-review.sh run` with a stand-in; a moved base, a second review of the same commit, and each refusal (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [ ] 1.2 Test AC-3: two folders of mode 0700, no temp folder, a used folder and one that is used again after a missing login (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [ ] 1.3 `take`: the checks, the copy and the changed prompt (plugins/dev-pipeline/tools/codex-review.sh)
+
+## 2. The gate
+
+- [ ] 2.1 Test AC-9 and AC-10: no record, one made-up record, each changed field, later lines, broken lines, an open folder; no command starts the stand-in for anything but its version (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [ ] 2.2 `combination` and the check of the record (plugins/dev-pipeline/tools/codex-review.sh)
+
+## 3. The session
+
+- [ ] 3.1 Test AC-4 and AC-5: the start folder, the flags, the profile, the environment and the login (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [ ] 3.2 Test AC-6: a detached child, a child that ignores the TERM, a process of someone else, a failed look, a late cancel (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [ ] 3.3 `review`: the start, the watch and the stop (plugins/dev-pipeline/tools/codex-review.sh)
+
+## 4. The result
+
+- [ ] 4.1 Test AC-7: each bad ending, log and answer has its own reason; an approve with `None.` counts (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [ ] 4.2 Test AC-8: the fields of the ending and the head of the opinion (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [ ] 4.3 The check of the log and the answer, `ending` and the output (plugins/dev-pipeline/tools/codex-review.sh)
+
+## 5. The review skill and the suites
+
+- [ ] 5.1 The copy after the plain blind review, and the last step; AC-1 is exempt from a test (plugins/dev-pipeline/skills/review/SKILL.md)
+- [ ] 5.2 The new suite is a slow one (tools/slow-suites.txt)
+- [ ] 5.3 AC-11: run the suite of `plain-review.sh`, which has no change in the diff
