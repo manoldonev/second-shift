@@ -457,7 +457,7 @@ st() { cat "$T/$1/status" 2>/dev/null || echo '(none)'; }
   && ok "(p30) <out>/status is ok on a draft and names the failed step: no-verdict, timeout, ticket, diff, tree; a usage exit writes none" \
   || bad "(p30) o1=$(st o1) o3=$(st o3) o4=$(st o4) s1=$(st s1) s2=$(st s2) s3=$(st s3) o6=$(st o6)"
 
-mkdir -p -m 0700 "$T/tmp"; D="$(TMPDIR="$T/tmp" bash "$TOOL" out-dir "$HEAD_SHA")"
+mkdir -p "$T/tmp"; chmod 0700 "$T/tmp"; D="$(TMPDIR="$T/tmp" bash "$TOOL" out-dir "$HEAD_SHA")"
 mkdir -p "$D/scratch"; echo stale > "$D/why"; echo 'verdict: approve' > "$D/verdict.md"; echo stale > "$D/scratch/old"; echo ok > "$D/status"
 TMPDIR="$T/tmp" FAKE_MODE=none bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --plans-dir docs/plans >/dev/null 2>&1; RC=$?
 [ "$D" = "$T/tmp/plain-review-$HEAD_SHA" ] && [ "$RC" -eq 1 ] && [ "$(cat "$D/why")" = "the blind review returned no verdict" ] \
@@ -469,7 +469,7 @@ bash "$TOOL" out-dir 'not-a-sha' >/dev/null 2>&1; RC=$?
 # (p58) in a temp folder that is not private, the folders of a review lie in one private folder of the user
 PLAIN="second-shift-$(id -u)"
 od() { TMPDIR="$1" bash "$TOOL" out-dir "$HEAD_SHA" 2>&1; echo "rc=$?"; }
-mode() { ls -ld "$1" | cut -c1-10; }
+mode() { local l; l="$(ls -ld "$1")"; printf '%s\n' "${l:0:10}"; }
 shared_tmp() { mkdir "$1" && chmod 1777 "$1"; }
 reviews_in() { # reviews_in <temp folder> <the private folder expected in it>: what is wrong, or nothing
   local i want="$2/plain-review-$HEAD_SHA" got rc
