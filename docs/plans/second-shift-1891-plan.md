@@ -20,6 +20,9 @@
 - [x] 3.3 Test AC-6: a valid verdict counts after a non-zero exit, and when the ending cannot be built or saved (`plugins/dev-pipeline/tools/plain-review-selftest.sh`, `plugins/dev-pipeline/skills/run/run-joined-selftest.sh`)
 - [x] 3.4 `ending`, the two callers save its answer, and `add_cost` reads it (`plugins/dev-pipeline/tools/plain-review.sh`, `plugins/dev-pipeline/skills/run/run.sh`)
 
+- [x] 3.5 Test: a request and flags that change in the out folder before the start do not reach the session (`plugins/dev-pipeline/tools/plain-review-selftest.sh`)
+- [x] 3.6 `run` starts the session from a private folder and keeps a copy in the out folder (`plugins/dev-pipeline/tools/plain-review.sh`)
+
 ## 4. What goes
 
 - [x] 4.1 `deny`, `draft` and `reason` as commands, the old form of `args`, `plain_disallowed`, `plain_args`, `plain_draft` and `BOUNDED_CWD`, with the cases moved to the new commands (`plugins/dev-pipeline/tools/plain-review.sh`, `plugins/dev-pipeline/skills/run/run.sh`, `plugins/dev-pipeline/tools/plain-review-selftest.sh`)

@@ -554,12 +554,13 @@ ending() { # ending <request> <exit code or timeout> <result-json> <session-stde
   return "$got"
 }
 
-SESSION=""; MCP_DIR=""
+# PRIVATE_DIR holds what starts the session. Another account can own the out dir and change a file there before the session reads it
+SESSION=""; PRIVATE_DIR=""
 # Claude Code kills what it stops about 1.4 seconds after the TERM, so the file with the tokens goes before the wait. A
 # session that is stopped ends its own MCP servers and hooks, which is what the wait is for
 session_stop() {
   local t=0   # fifths of a second
-  [ -z "$MCP_DIR" ] || rm -rf -- "$MCP_DIR"
+  [ -z "$PRIVATE_DIR" ] || rm -rf -- "$PRIVATE_DIR"
   [ -n "$SESSION" ] || return 0
   kill -TERM "$SESSION" 2>/dev/null
   while kill -0 "$SESSION" 2>/dev/null; do
@@ -569,9 +570,6 @@ session_stop() {
   wait "$SESSION" 2>/dev/null; SESSION=""
 }
 stopped() { trap "" TERM INT HUP; exit 143; }
-mcp_file() { # mcp_file <worktree> <base>: writes $MCP_DIR/mcp.json, in a private dir that no session is given
-  MCP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/plain-review-mcp.XXXXXX")" && mcp_config "$1" "$MCP_DIR/mcp.json" --base "$2"
-}
 
 out_dir() { case "$1" in ''|*[!0-9a-f]*) return 2 ;; esac; printf '%s\n' "${TMPDIR:-/tmp}/plain-review-$1"; }
 
@@ -616,18 +614,20 @@ run() {
   base="$(given_base "$wt" "$base")" && blind_diff "$wt" "$base" "$head" "$plans" "$pf" ${names[@]+"${names[@]}"} > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
   prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why prompt "the blind review's prompt could not be written"; return; }
   trap session_stop EXIT; trap stopped TERM INT HUP
-  [ "$tracker" = github ] || mcp_file "$wt" "$own" || { why setup "the blind review's MCP config could not be written"; return; }
+  d="$(mktemp -d "${TMPDIR:-/tmp}/plain-review-private.XXXXXX")" && PRIVATE_DIR="$(physical "$d")"
+  [ "$tracker" = github ] || { [ -n "$PRIVATE_DIR" ] && mcp_config "$wt" "$PRIVATE_DIR/mcp.json" --base "$own"; } || { why setup "the blind review's MCP config could not be written"; return; }
   rules "$wt" "$own" "$head" > "$out/rules.md" 2>/dev/null || { why setup "the base branch's rules could not be read for the blind review"; return; }
   [ -z "$model" ] || more+=(--arg model "$model")
-  [ "$tracker" = github ] || more+=(--arg checkout "$wt" --arg servers "$MCP_DIR/mcp.json" --arg base "$own")
-  jq -n --arg commit "$head" --arg role "$(basename "$pf" .md)" --arg tree "$out/tree" --arg scratch "$out/scratch" --arg prompt "$out/prompt.md" --arg rules "$out/rules.md" --arg limit "$secs" \
-      ${more[@]+"${more[@]}"} '$ARGS.named + {hidden: $ARGS.positional}' --args "${reads[@]}" > "$out/request" && args "$out/request" > "$out/args" && [ -s "$out/args" ] \
+  [ "$tracker" = github ] || more+=(--arg checkout "$wt" --arg servers "$PRIVATE_DIR/mcp.json" --arg base "$own")
+  [ -n "$PRIVATE_DIR" ] && jq -n --arg commit "$head" --arg role "$(basename "$pf" .md)" --arg tree "$out/tree" --arg scratch "$out/scratch" --arg prompt "$out/prompt.md" --arg rules "$out/rules.md" --arg limit "$secs" \
+      ${more[@]+"${more[@]}"} '$ARGS.named + {hidden: $ARGS.positional}' --args "${reads[@]}" > "$PRIVATE_DIR/request" && args "$PRIVATE_DIR/request" > "$PRIVATE_DIR/args" \
+      && [ -s "$PRIVATE_DIR/args" ] && cp "$PRIVATE_DIR/request" "$PRIVATE_DIR/args" "$out/" \
     || { why setup "the blind review's flags could not be written"; return; }
   local rc="" e got text="the ending could not be read" t0 t=0; t0="$(date +%s)"; echo "$t0" > "$out/start"; rm -f "$out/wall"
   ended() { local t1; t1="$(date +%s)"; echo "$t1" > "$out/end"; echo $((t1 - t0)) > "$out/wall"; }
   # a signal before the id is saved would leave the session running, so it waits for the id
   local held=""; trap 'held=1' TERM INT HUP
-  session "${PLAIN_CLAUDE:-claude}" "$out/request" "$out/args" >"$out/result.json" 2> "$out/session.err" &
+  session "${PLAIN_CLAUDE:-claude}" "$PRIVATE_DIR/request" "$PRIVATE_DIR/args" >"$out/result.json" 2> "$out/session.err" &
   SESSION=$!
   trap stopped TERM INT HUP; [ -z "$held" ] || stopped
   while kill -0 "$SESSION" 2>/dev/null; do

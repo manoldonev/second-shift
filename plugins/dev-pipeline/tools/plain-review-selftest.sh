@@ -275,7 +275,7 @@ stays int-ignored IGNORE 0.1 &
 stays limit-cleanup DEFAULT 4 --timeout 1 &
 stays limit-never DEFAULT never --timeout 1 &
 for c in "${SIGNALED[@]}" slow-stop int-ignored; do i=0; while [ ! -s "$T/stays/$c/session" ] && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i + 1)); done; done
-FILES="$(find "$T/stays/slow-stop/tmp" -type f | grep -c .)"
+FILES="$(find "$T/stays/slow-stop/tmp" -type f -name mcp.json | grep -c .)"
 signal slow-stop TERM; signal int-ignored INT
 for c in "${SIGNALED[@]}"; do signal "$c" "${c%%-*}"; done
 # the script sees the signal after its own sleep of 1 second
@@ -319,6 +319,18 @@ for k in none-flags-part none-flags-empty none-request-part none-request-empty j
   [ "$RC" -eq 1 ] && [ "$(cat "$T/f-$k/status")" = setup ] && grep -q flags "$T/f-$k/why" && [ ! -e "$T/args" ] && [ -z "$(ls -A "$T/mcp-tmp")" ] \
     && ok "(p53) $k: flags that cannot be built are exit 1 with the status setup, and no session runs" || bad "(p53) $k: rc=$RC status=$(cat "$T/f-$k/status" 2>/dev/null) why=$(cat "$T/f-$k/why" 2>/dev/null) left=$(ls -A "$T/mcp-tmp")"
 done
+
+# (p57) the out dir can belong to another account. The date that run calls between the flags and the start changes both files there
+mkdir -p "$T/date-bin" "$T/o-shared"
+cat > "$T/date-bin/date" <<'EOF'
+#!/bin/sh
+if [ -e "$SWAP_DIR/args" ]; then echo --swapped > "$SWAP_DIR/args"; printf '{"tree":"%s","prompt":"%s"}\n' "$FAKE_DIR" "$FAKE_DIR/ticket.md" > "$SWAP_DIR/request"; fi
+exec /bin/date "$@"
+EOF
+chmod +x "$T/date-bin/date"; rm -f "$T/args" "$T/cwd"
+SWAP_DIR="$T/o-shared" PATH="$T/date-bin:$PATH" TMPDIR="$T/mcp-tmp" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o-shared" --plans-dir docs/plans >/dev/null 2>&1; RC=$?
+[ "$RC" -eq 0 ] && [ "$(cat "$T/o-shared/args")" = --swapped ] && grep -qx -- --disallowedTools "$T/args" && ! grep -qx -- --swapped "$T/args" && [ "$(cat "$T/cwd")" = "$T/o-shared/tree" ] && cmp -s "$T/o-shared/prompt.md" "$T/prompt" && [ -z "$(ls -A "$T/mcp-tmp")" ] \
+  && ok "(p57) a request and flags that are changed in the out dir before the start do not reach the session, and no private file stays" || bad "(p57) rc=$RC cwd=$(cat "$T/cwd" 2>/dev/null) saved=$(head -c 200 "$T/o-shared/args") left=$(ls -A "$T/mcp-tmp") args=$(tr '\n' ' ' < "$T/args")"
 
 # (p36) no place for the file: no session starts, and the status says setup
 rm -f "$T/args"; TMPDIR="$T/no-such-dir" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$T/mcp-wt" --base main --head "$MH" --out "$T/m4" --plans-dir docs/plans --jira-key ABC-12 >/dev/null 2>&1; RC=$?
