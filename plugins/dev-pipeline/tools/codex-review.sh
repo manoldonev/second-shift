@@ -67,7 +67,7 @@ codex_prompt() { # codex_prompt <attempt> <draft path in the saved prompt>: 1 wh
 }
 
 take() {
-  local head="" since="" src start f
+  local head="" since="" src times f re=$'^([0-9]{1,12})\n([0-9]{1,12})\n([0-9]{1,12})$'
   while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || usage
     case "$1" in --head) head="$2" ;; --since) since="$2" ;; *) usage ;; esac
@@ -79,12 +79,15 @@ take() {
   TEMP="$(mktemp -d "${TMPDIR:-/tmp}/codex-review.XXXXXXXXXX" 2>/dev/null)" && private_dir "$TEMP" && TEMP="$(physical "$TEMP")" \
     || because "no private folder could be made in ${TMPDIR:-/tmp}" || return
   src="$(bash "$HERE/plain-review.sh" out-dir "$head")" && src="$(physical "$src")" || because "there is no blind review of $head to copy the inputs from" || return
-  for f in diff.diff ticket.md rules.md prompt.md request start; do
+  for f in diff.diff ticket.md rules.md prompt.md request start end wall; do
     [ -f "$src/$f" ] && [ -r "$src/$f" ] || because "the blind review of $head left no $f" || return
   done
   [ -d "$src/tree" ] || because "the blind review of $head left no tree" || return
-  start="$(cat "$src/start")"
-  [[ "$start" =~ ^[0-9]{1,12}$ ]] && [ "$((10#$start))" -ge "$((10#$since))" ] || because "the blind review of $head is older than this review" || return
+  times="$(cat "$src/start" "$src/end" "$src/wall")"
+  [[ "$times" =~ $re ]] || because "the times of the blind review of $head could not be read" || return
+  [ "$((10#${BASH_REMATCH[1]}))" -ge "$((10#$since))" ] || because "the blind review of $head is older than this review" || return
+  # a run clears the folder and writes its start, and a run that was already there still writes its own end and wall
+  [ "$((10#${BASH_REMATCH[2]} - 10#${BASH_REMATCH[1]}))" -eq "$((10#${BASH_REMATCH[3]}))" ] || because "another review of $head wrote into the folder of the blind review while it ran" || return
   jq -es --arg head "$head" --arg role "$ROLE" --arg src "$src" 'length == 1 and (.[0] | type == "object" and .commit == $head and .role == $role
       and .tree == $src + "/tree" and .scratch == $src + "/scratch" and .prompt == $src + "/prompt.md" and .rules == $src + "/rules.md")' "$src/request" >/dev/null 2>&1 \
     || because "the request of the blind review names another commit, role or folder" || return
@@ -92,7 +95,7 @@ take() {
   cp "$src/request" "$TEMP/request" && cp -Rp "$src/tree" "$TEMP/tree" && cp "$src/diff.diff" "$src/ticket.md" "$src/rules.md" "$src/prompt.md" "$TEMP/" || because "the inputs of the blind review could not be copied" || return
   # a second review of this commit clears and writes the same folder
   for f in request diff.diff ticket.md rules.md prompt.md; do cmp -s "$src/$f" "$TEMP/$f" || because "the inputs of the blind review changed while they were copied" || return; done
-  diff -rq "$src/tree" "$TEMP/tree" >/dev/null 2>&1 && [ "$(cat "$src/start" 2>/dev/null)" = "$start" ] || because "the inputs of the blind review changed while they were copied" || return
+  diff -rq "$src/tree" "$TEMP/tree" >/dev/null 2>&1 && [ "$(cat "$src/start" "$src/end" "$src/wall" 2>/dev/null)" = "$times" ] || because "the inputs of the blind review changed while they were copied" || return
   codex_prompt "$TEMP" "$src/scratch/verdict.md" > "$TEMP/codex-prompt.md" || because "a paragraph that Codex needs in other words is not in the prompt of the blind review exactly once" || return
   mkdir "$TEMP/empty" "$TEMP/scratch" "$TEMP/home" && printf '%s\n' "$head" > "$TEMP/commit" || because "the folder $TEMP could not be written" || return
   printf '%s\n' "$TEMP"; TEMP=""
@@ -136,14 +139,14 @@ settings_hash() {
     done <<<"$list"; } | hash256
 }
 
-PROGRAM="" VERSION=unknown COMBINATION="" CLEAN=()
+PROGRAM="" PROGRAM_HASH="" VERSION=unknown COMBINATION="" CLEAN=()
 combination() {
-  local hash start settings
+  local start settings
   PROGRAM="$(type -P codex)" && PROGRAM="$(/usr/bin/perl -MCwd=realpath -e 'print realpath(shift) // exit 1' "$PROGRAM" 2>/dev/null)" && [ -f "$PROGRAM" ] && [ -x "$PROGRAM" ] \
     || because "the program codex was not found" || return
   # Mach-O, a Mach-O file for more than one processor, and ELF
   case "$(od -An -tx1 -N4 "$PROGRAM" 2>/dev/null | tr -d ' \n')" in cffaedfe|cafebabe|7f454c46) ;; *) because "the program codex was not found: $PROGRAM is a script and no binary" || return ;; esac
-  hash="$(hash256 2>/dev/null < "$PROGRAM")" || because "the program $PROGRAM could not be read" || return
+  PROGRAM_HASH="$(hash256 2>/dev/null < "$PROGRAM")" || because "the program $PROGRAM could not be read" || return
   TEMP="$(mktemp -d "${TMPDIR:-/tmp}/codex-version.XXXXXXXXXX" 2>/dev/null)" || because "no private folder could be made in ${TMPDIR:-/tmp}" || return
   clean_env "$TEMP" "$TEMP" "$TEMP"
   VERSION="$(cd "$TEMP" && "${CLEAN[@]}" "$PROGRAM" --version 2>/dev/null </dev/null)" || VERSION=""
@@ -151,7 +154,7 @@ combination() {
   case "$VERSION" in ''|*[[:cntrl:]]*) VERSION=unknown; because "the version of $PROGRAM could not be read" || return ;; esac
   start="$(hash256 2>/dev/null < "$SELF")" || because "the script $SELF could not be read" || return
   settings="$(settings_hash)" || because "the system-wide settings of Codex could not be read" || return
-  COMBINATION="$(jq -cn --arg version "$VERSION" --arg program "$hash" --arg system "$(uname -srm)" --arg start "$start" --arg settings "$settings" \
+  COMBINATION="$(jq -cn --arg version "$VERSION" --arg program "$PROGRAM_HASH" --arg system "$(uname -srm)" --arg start "$start" --arg settings "$settings" \
     '{provider: "codex"} + $ARGS.named')" || because "the combination could not be written"
 }
 
@@ -173,6 +176,8 @@ passed() {
     *) because "the last isolation test of this combination did not pass" ;;
   esac
 }
+
+unchanged() { [ "$(hash256 2>/dev/null < "$PROGRAM")" = "$PROGRAM_HASH" ] || because "the program $PROGRAM was replaced after it was checked"; }
 
 logged_in() {
   [ -f "$CODEX_LOGIN_HOME/auth.json" ] && [ -s "$CODEX_LOGIN_HOME/auth.json" ] && return 0
@@ -258,6 +263,8 @@ judge() { # judge <events> <answer file>: {said, reason, answer, tokens}; said i
       | if .[0] == "verdict: approve" then $f == ["None."]
         elif .[0] == "verdict: needs-work" then ($f | length > 0) and ($f[0] | finding) and all($f[]; finding or test("^[ \t]+[^ \t]"))
         else false end);
+    def call: .type == "command_execution" or .type == "tool_call";
+    def kind: if .type == "tool_call" then "tool_call with the tool \(.tool)" else .type end;
     . as $log | split("\n") as $l | [$l[:-1][] | (fromjson? // null)] as $e | [$e[] | objects | select(.type | type == "string")] as $o
     | def count($t): [$o[] | select(.type == $t)] | length;
     [$o[] | select(.type | startswith("item."))] as $i
@@ -265,10 +272,12 @@ judge() { # judge <events> <answer file>: {said, reason, answer, tokens}; said i
     | ($i | map(.item | objects | select((.id | type == "string" and . != "") and (.type | type == "string")))) as $items
     | ($items | map(select((.type | . == "agent_message" or . == "reasoning" or . == "command_execution") or (.type == "tool_call" and (.tool == "exec" or .tool == "wait")) | not))) as $others
     | (if ($items | length) < ($i | length) then null else
-        reduce $i[] as $x ({open: {}, done: {}, bad: false}; $x.item.id as $id | $x.item.type as $t
+        reduce $i[] as $x ({open: {}, done: {}}; $x.item.id as $id | ($x.item | kind) as $t
           | if $x.type == "item.started" then (if .open[$id] or .done[$id] then .bad = true else .open[$id] = $t end)
             elif $x.type == "item.updated" then (if .open[$id] == $t then . else .bad = true end)
-            elif .done[$id] or (.open[$id] != null and .open[$id] != $t) then .bad = true
+            elif .done[$id] then .bad = true
+            elif .open[$id] == null and ($x.item | call) then .unstarted = $t
+            elif .open[$id] != null and .open[$id] != $t then .other = "\(.open[$id]) ended as \($t)"
             else .done[$id] = true | if $x.item.status == "in_progress" then . else del(.open[$id]) end end) end) as $run
     | ([$i[] | select(.type == "item.completed") | .item | objects | select(.type == "agent_message")] | last) as $a
     | ($a.text | if type == "string" then form else [] end) as $lines
@@ -281,10 +290,13 @@ judge() { # judge <events> <answer file>: {said, reason, answer, tokens}; said i
        elif $o[0].type != "thread.started" or $o[1].type != "turn.started" or $o[-1].type != "turn.completed" then "the event log is out of order"
        elif ($o | length) != ($i | length) + 3 or any($i[]; .type | . == "item.started" or . == "item.updated" or . == "item.completed" | not) then "the event log holds an unknown event"
        elif $run == null then "the event log holds an item event with no item, id or type"
-       elif $others != [] then "the event log holds \($others[0].type)\(if $others[0].type == "tool_call" then " with the tool \($others[0].tool)" else "" end), which a review does not use"
+       elif $others != [] then "the event log holds \($others[0] | kind), which a review does not use"
        elif $run.bad then "the items of the event log are out of order"
+       elif $run.unstarted then "a \($run.unstarted) in the event log has no start"
+       elif $run.other then "in the event log a \($run.other)"
        elif any($run.open[]; . == "agent_message") then "the answer did not end"
        elif $run.open != {} or any($i[]; .type == "item.completed" and .item.status == "in_progress") then "a call in the event log did not end"
+       elif any($i[]; .type == "item.completed" and .item.type == "command_execution" and (.item.status | . == "completed" or . == "failed" | not)) then "a shell call in the event log ended neither completed nor failed"
        elif $a == null or ($a.text | type) != "string" then "Codex gave no answer"
        elif $last == "" then "Codex saved no answer"
        elif ($last | sub("\n+$"; "")) != ($a.text | sub("\n+$"; "")) then "the saved answer is not the last one of the event log"
@@ -342,9 +354,9 @@ review() {
   ID="$(basename "$A")"; COMMIT="$(cat "$A/commit")"
   [ ! -e "$A/events.jsonl" ] || because "Codex has already started in $A, and a folder serves one session" || return
   trap canceled TERM INT HUP
-  combination && passed && logged_in && { start_flags || because "the flags of the session could not be written"; } || { save_ending not-started null false "$WHY"; return 1; }
+  combination && passed && logged_in && { start_flags || because "the flags of the session could not be written"; } && clean_env "$A/home" "$CODEX_LOGIN_HOME" "$A/scratch" \
+    && unchanged || { save_ending not-started null false "$WHY"; return 1; }
   (set -C; : > "$A/events.jsonl") 2>/dev/null || because "Codex has already started in $A, and a folder serves one session" || return
-  clean_env "$A/home" "$CODEX_LOGIN_HOME" "$A/scratch"
   # bash 3.2 and 5 print their notice of a killed job on stderr
   exec 2>/dev/null
   # a signal before the id is saved would leave the session running, so it waits for the id
@@ -361,7 +373,7 @@ review() {
     if [ $((SECONDS - began)) -ge "$secs" ]; then rc=timeout; break; fi
     sleep 0.3
   done
-  [ -n "$rc" ] || { wait "$SESSION"; rc=$?; ENDED=1; }
+  [ -n "$rc" ] || { wait "$SESSION"; rc=$?; ENDED=1; [ $((SECONDS - began)) -lt "$secs" ] || rc=timeout; }
   stop 30; find_left
   f="$A/last.md"; [ -f "$f" ] || f=/dev/null
   if j="$(judge "$A/events.jsonl" "$f")" && [ -n "$j" ]; then

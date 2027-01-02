@@ -30,3 +30,13 @@
 - [x] 5.1 The copy after the plain blind review, and the last step; AC-1 is exempt from a test (plugins/dev-pipeline/skills/review/SKILL.md)
 - [x] 5.2 The new suite is a slow one (tools/slow-suites.txt)
 - [x] 5.3 AC-11: run the suite of `plain-review.sh`, which has no change in the diff
+
+## 6. The later criteria of the ticket
+
+- [x] 6.1 Test AC-2: a second review of the commit at the same time, one that still runs and one that has ended (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [x] 6.2 `take` compares `start`, `end` and `wall` (plugins/dev-pipeline/tools/codex-review.sh)
+- [x] 6.3 Test AC-7: a call with no start, with another tool at its end or declined, and a session that ends by itself after its limit (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [x] 6.4 The check of the calls and of the time after the end (plugins/dev-pipeline/tools/codex-review.sh)
+- [x] 6.5 Test AC-9: a program that is replaced after its check (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [x] 6.6 The second hash of the program right before the start (plugins/dev-pipeline/tools/codex-review.sh)
+- [x] 6.7 The request counts for one review, and the opinion is only shown; AC-1 is exempt from a test (plugins/dev-pipeline/skills/review/SKILL.md)

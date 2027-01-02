@@ -7,7 +7,8 @@
 #
 # Operator-safe: no network, no real claude or codex. `codex` is a stand-in that is compiled here with cc, because the script
 # refuses a program that is no binary. The events have the shape of codex-rs/exec/src/exec_events.rs at rust-v0.180.0
-# (https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/exec/src/exec_events.rs). Exit code = number of failed checks.
+# (https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/exec/src/exec_events.rs), and event_processor_with_jsonl_output.rs
+# beside it says which of them come in which order. Exit code = number of failed checks.
 # shellcheck disable=SC2016  # the stand-ins are written with literal $ signs
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,9 +53,14 @@ cat "$F/events"; cat "$F/stderr" >&2
 exit "$(cat "$F/rc")"
 EOF
 chmod +x "$F/codex.sh"
-cat > "$T/claude" <<'EOF'
-#!/usr/bin/env bash
+# other bytes that start the same stand-in
+cc -DDIR="\"$F/.\"" -o "$T/other-codex" "$T/codex.c" || { echo "  FAIL cc could not build the second stand-in for codex"; exit 1; }
+{ printf '#!/usr/bin/env bash\nF=%q\n' "$F"; cat <<'EOF'; } > "$T/claude"
 cat >/dev/null
+if [ -f "$F/wait" ]; then
+  w="$(cat "$F/wait")"; : > "$w.on"
+  for _ in $(seq 300); do [ ! -e "$w" ] || break; sleep 0.1; done
+fi
 printf '{"subtype":"success","result":"verdict: approve\\n## Findings\\nNone."}\n'
 EOF
 chmod +x "$T/claude"
@@ -70,7 +76,8 @@ THREAD='{"type":"thread.started","thread_id":"0199a213-81c0-7800-8aa1-bbab2a035a
 DONE='{"type":"turn.completed","usage":{"input_tokens":24763,"cached_input_tokens":24448,"cache_write_input_tokens":0,"output_tokens":122,"reasoning_output_tokens":7}}'
 CALL1='{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"ls","aggregated_output":"","exit_code":null,"status":"in_progress"}}'
 CALL2='{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"ls","aggregated_output":"src\n","exit_code":0,"status":"completed"}}'
-WRAP='{"type":"item.completed","item":{"id":"item_1","type":"tool_call","tool":"exec"}}'
+FAILED1="$(jq -c '.item.id = "item_4"' <<<"$CALL1")" FAILED2="$(jq -c '.item |= (.id = "item_4" | .status = "failed" | .exit_code = 1)' <<<"$CALL2")"
+WRAP1='{"type":"item.started","item":{"id":"item_1","type":"tool_call","tool":"exec"}}' WRAP2='{"type":"item.completed","item":{"id":"item_1","type":"tool_call","tool":"exec"}}'
 THINK='{"type":"item.completed","item":{"id":"item_2","type":"reasoning","text":"hm"}}'
 APPROVE=$'verdict: approve\n## Findings\nNone.'
 WORK=$'verdict: needs-work\n## Findings\n- [blocker] B1 src/a.txt:2 — it breaks\n  the caller at src/b.txt:1\n- [note] N1 src/a.txt:1-2 — it is heavy'
@@ -78,7 +85,7 @@ message() { jq -cn --arg id "$1" --arg t "$2" '{type: "item.completed", item: {i
 says() { # says <answer> [<event>...]: a complete log with that answer, or the given events
   printf '%s' "$1" > "$F/last"; echo 0 > "$F/rc"; : > "$F/stderr"; rm -f "$F/act" "$F/child"
   if [ $# -gt 1 ]; then shift; printf '%s\n' "$@" > "$F/events"
-  else printf '%s\n' "$THREAD" "$TURN" "$CALL1" "$CALL2" "$WRAP" "$THINK" "$(message item_3 "$1")" "$DONE" > "$F/events"; fi
+  else printf '%s\n' "$THREAD" "$TURN" "$WRAP1" "$CALL1" "$CALL2" "$WRAP2" "$FAILED1" "$FAILED2" "$THINK" "$(message item_3 "$1")" "$DONE" > "$F/events"; fi
 }
 echo 'codex-cli 0.180.0' > "$F/version"; says "$APPROVE"
 
@@ -123,7 +130,7 @@ refused() { # refused <case> <take arguments...>
 COUNT="$(find "$T/tmp" -maxdepth 1 -name 'codex-review.*' | wc -l)"
 refused "a blind review from before this review" --head "$H" --since "$(($(cat "$OUT/start") + 1))"
 refused "another commit" --head "$BASE" --since "$SINCE"
-for f in diff.diff ticket.md rules.md prompt.md request start; do rm "$OUT/$f"; refused "no $f" --head "$H" --since "$SINCE"; done
+for f in diff.diff ticket.md rules.md prompt.md request start end wall; do rm "$OUT/$f"; refused "no $f" --head "$H" --since "$SINCE"; done
 rm -r "$OUT/tree"; refused "no tree" --head "$H" --since "$SINCE"
 for e in '.commit = "abc"' '.role = "pass-1-review"' '.tree = "/elsewhere/tree"' '.checkout = "/x" | .servers = "/y" | .base = "z"'; do
   jq "$e" "$T/saved/request" > "$OUT/request"; refused "a request with $e" --head "$H" --since "$SINCE"
@@ -134,6 +141,18 @@ for p in 'Your working directory is a checkout' 'The agent files in the checkout
 done
 printf '#!/bin/bash\n/bin/cp "$@" || exit\necho more >> %q\n' "$OUT/diff.diff" > "$T/tools/cp"; chmod +x "$T/tools/cp"
 refused "inputs that change during the copy" --head "$H" --since "$SINCE"; rm "$T/tools/cp"
+# two blind reviews of the commit at the same time. The second one starts at least a second later, because the times are in seconds
+on() { local _; for _ in $(seq 200); do [ ! -e "$1" ] || return 0; sleep 0.1; done; return 1; }
+begin() { echo "$F/$1" > "$F/wait"; rm -f "$F/$1" "$F/$1.on"; plain main "$T/ticket$2" & LAST=$!; on "$F/$1.on" || bad "(c3) the blind review $1 did not start"; }
+for end in runs ended; do
+  begin own 1; OWN=$LAST; sleep 1.2; begin second 2
+  if [ "$end" = ended ]; then : > "$F/second"; wait "$LAST"; fi
+  : > "$F/own"; wait "$OWN"
+  GOT="$(take)"; RC=$?
+  [ "$RC" -eq 1 ] && [[ "$GOT" == "No Codex opinion: "*"another review"* ]] && ok "(c3) a second review that wrote into the folder and $end: no attempt" || bad "(c3) a second review that $end: rc=$RC $GOT"
+  : > "$F/second"; wait "$LAST" 2>/dev/null; restore
+done
+rm "$F/wait"
 [ "$(find "$T/tmp" -maxdepth 1 -name 'codex-review.*' | wc -l)" -eq "$COUNT" ] && ok "(c3) a refused copy leaves no folder" || bad "(c3) folders are left"
 
 # (c4) with no record nothing starts but the version
@@ -202,6 +221,12 @@ line passed > "$RECORD"; echo 'codex-cli 0.181.0' > "$F/version"; closed "anothe
 mv "$T/bin/codex" "$T/codex.bin"; cp "$F/codex.sh" "$T/bin/codex"; closed "a program that is a script"; [[ "$REFUSED" == *"not found"* ]] || bad "(c8) a script: $REFUSED"
 rm "$T/bin/codex"; GOT="$(HOME="$T/home" TMPDIR="$T/tmp" PATH=/usr/bin:/bin:/usr/sbin:/sbin bash "$TOOL" review --attempt "$A")"; RC=$?
 [ "$RC" -eq 1 ] && [[ "$GOT" == *"not found"* ]] && ok "(c8) no program: no opinion" || bad "(c8) no program: rc=$RC $GOT"; mv "$T/codex.bin" "$T/bin/codex"
+# jq reads the record after the program was checked, so a stand-in for it can replace the program in between
+line passed > "$RECORD"; cp "$T/bin/codex" "$T/codex.bin"
+printf '#!/bin/bash\ncase "$*" in *"inputs | fromjson"*) cp %q %q && mv -f %q %q ;; esac\nexec %q "$@"\n' "$T/other-codex" "$T/bin/new" "$T/bin/new" "$T/bin/codex" "$(type -P jq)" > "$T/tools/jq"; chmod +x "$T/tools/jq"
+closed "a program that is replaced after the check"
+cmp -s "$T/other-codex" "$T/bin/codex" && [[ "$REFUSED" == *"replaced"* ]] && [ "$(jq -r .ending "$A/ending")" = not-started ] || bad "(c8) a replaced program: $REFUSED"
+rm "$T/tools/jq"; mv -f "$T/codex.bin" "$T/bin/codex"
 # The managed preferences of macOS. Only a device profile can force a real one, so osascript is a stand-in. A script that throws
 # ends it with exit 1 and an empty stdout (recorded on macOS 27.3)
 printf '#!/bin/bash\n[ "$*" != -s ] || { echo Darwin; exit; }\nexec %q "$@"\n' "$(type -P uname)" > "$T/tools/uname"
@@ -248,13 +273,18 @@ says "$APPROVE" "$THREAD" "$TURN" '{"type":"item.completed"}' "$M" "$DONE"; wors
 says "$APPROVE" "$THREAD" "$TURN" '{"type":"item.completed","item":{"id":"item_1","type":"file_change","changes":[{"path":"a","kind":"add"}],"status":"completed"}}' "$M" "$DONE"; worse "a file change" finished known
 says "$APPROVE" "$THREAD" "$TURN" '{"type":"item.completed","item":{"id":"item_1","type":"tool_call","tool":"browse"}}' "$M" "$DONE"; worse "another tool" finished known
 says "$APPROVE" "$THREAD" "$TURN" '{"type":"turn.paused"}' "$M" "$DONE"; worse "an unknown event" finished known
-says "$APPROVE" "$THREAD" "$TURN" "$CALL2" "$CALL2" "$M" "$DONE"; worse "an item that ended two times" finished known
+says "$APPROVE" "$THREAD" "$TURN" "$CALL1" "$CALL2" "$CALL2" "$M" "$DONE"; worse "an item that ended two times" finished known
+says "$APPROVE" "$THREAD" "$TURN" "$CALL2" "$M" "$DONE"; worse "a shell call with no start" finished known
+says "$APPROVE" "$THREAD" "$TURN" "$WRAP2" "$M" "$DONE"; worse "a tool call with no start" finished known
+says "$APPROVE" "$THREAD" "$TURN" "$WRAP1" "${WRAP2/exec/wait}" "$M" "$DONE"; worse "a tool call that ended with another tool" finished known
+says "$APPROVE" "$THREAD" "$TURN" "$CALL1" "$(jq -c '.item.status = "declined"' <<<"$CALL2")" "$M" "$DONE"; worse "a shell call that was declined" finished known
 says "$APPROVE" "$THREAD" "$TURN" "$M" '{"type":"turn.failed","error":{"message":"made-up failure text"}}'; worse "a failed turn" finished unknown; [[ "$REFUSED" == *"made-up failure text"* ]] || bad "(c9) the failure text is not shown: $REFUSED"
 says "$APPROVE" "$THREAD" "$TURN" "$DONE"; worse "no answer in the log" finished known
 says "$APPROVE"; rm "$F/last"; worse "no saved answer" finished known
 says "$APPROVE" "$THREAD" "$TURN" "$M" "$(message item_4 "$WORK")" "$DONE"; worse "an answer that is not the last one" finished known
 says $'I think it is fine.\nverdict: approve\n## Findings\nNone.'; worse "an answer in another form" finished known
 [ "$(sort -u "$REASONS" | wc -l)" -eq "$(wc -l < "$REASONS")" ] && ok "(c9) each of them has its own reason" || bad "(c9) the same reason twice: $(sort "$REASONS" | uniq -d)"
+says "$APPROVE" "$THREAD" "$TURN" "$WRAP1" "$M" "$DONE"; worse "a tool call with no end" finished known
 for a in 'verdict: approve' $'verdict: approve\n## Findings\n- [note] N1 a:1 — x' $'verdict: needs-work\n## Findings\nNone.' $'verdict: needs-work\n## Findings\n  indented first' $'verdict: needs-work\n## Findings\n- [note] N1 a:1 — x\nmore text' "$WORK"$'\n## Notes'; do
   says "$a"; worse "the answer '$(tr '\n' '|' <<<"$a")'" finished known
 done
@@ -269,6 +299,10 @@ says "$APPROVE"; child DEFAULT 1; GOT="$(cr review --attempt "$(take)")"; RC=$?
 [ "$RC" -eq 0 ] && [ -s "$F/child" ] && gone "$(cat "$F/child")" && ok "(c10) a detached child is gone after a normal end, and the opinion counts" || bad "(c10) normal: rc=$RC $GOT"
 says "$APPROVE"; child DEFAULT 60; A="$(take)"; no_opinion "$A" --timeout 2; RC=$?
 [ "$RC" -eq 0 ] && [ -s "$F/child" ] && gone "$(cat "$F/child")" && [ "$(jq -r '"\(.ending) \(.exit)"' "$A/ending")" = "timeout null" ] && ok "(c10) it is gone after a time limit, and there is no opinion" || bad "(c10) limit: $REFUSED"
+# a long wait between two looks, in which the limit passes and then the session ends by itself
+printf '#!/bin/bash\nexec /bin/sleep 5\n' > "$T/tools/sleep"; chmod +x "$T/tools/sleep"
+says "$APPROVE"; echo '/bin/sleep 3' > "$F/act"; A="$(take)"; no_opinion "$A" --timeout 2; RC=$?; rm "$T/tools/sleep"
+[ "$RC" -eq 0 ] && [ "$(jq -r '"\(.ending) \(.tokens | type)"' "$A/ending")" = "timeout object" ] && ok "(c10) a session that ended by itself after the limit counts as past it" || bad "(c10) late end: $REFUSED"
 says "$APPROVE"; child IGNORE 60; A="$(take)"
 in_back() { HOME="$T/home" TMPDIR="$T/tmp" PATH="$T/tools:$T/bin:$PATH" bash "$TOOL" review --attempt "$1" > "$T/out" 2>&1 & BACK=$!; }
 in_back "$A"; for _ in $(seq 100); do [ ! -s "$F/child" ] || break; sleep 0.1; done; sleep 1
