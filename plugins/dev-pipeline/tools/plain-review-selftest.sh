@@ -41,6 +41,8 @@ case "$FAKE_MODE" in
   verdict) printf '{"subtype":"success","result":"Done.\\n```\\nverdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n```","total_cost_usd":0.25}\n' ;;
   none) printf '{"subtype":"success","result":"I could not decide."}\n' ;;
   slow) sleep 30 ;;
+  ends) cat "$FAKE_DIR/says-out"; cat "$FAKE_DIR/says-err" >&2; exit "$FAKE_RC" ;;
+  killed) kill -KILL $$ ;;
 esac
 EOF
 chmod +x "$T/claude"
@@ -131,13 +133,12 @@ echo '{"disabledMcpjsonServers":["user-off"]}' > "$T/mcp-cfg/settings.json"
 cat > "$T/claude-mcp" <<'EOF'
 #!/usr/bin/env bash
 prev=""; for a in "$@"; do [ "$prev" = --mcp-config ] && { cp "$a" "$FAKE_DIR/mcp.json"; echo "$a" > "$FAKE_DIR/mcp-path"; ls -l "$a" | cut -c1-10 > "$FAKE_DIR/mcp-mode"; }; prev="$a"; done
-[ "$FAKE_MODE" != hang ] || { echo $$ > "$FAKE_DIR/hang-pid"; exec sleep 30; }
 exec "$FAKE_DIR/claude" "$@"
 EOF
 chmod +x "$T/claude-mcp"
 mcp_run() { # mcp_run <out> <base> <head>: the session as the skills start it, from the linked worktree
   rm -f "$T"/mcp.json "$T"/mcp-path "$T"/mcp-mode
-  TMPDIR="$T/mcp-tmp" CLAUDE_CONFIG_DIR="$T/mcp-cfg" PLAIN_CLAUDE="$T/claude-mcp" FAKE_MODE="${MODE:-verdict}" \
+  TMPDIR="$T/mcp-tmp" CLAUDE_CONFIG_DIR="$T/mcp-cfg" PLAIN_CLAUDE="$T/claude-mcp" FAKE_MODE=verdict \
     bash "$TOOL" run --worktree "$T/mcp-wt" --base "$2" --head "$3" --out "$T/$1" --plans-dir docs/plans --jira-key ABC-12
 }
 mcp_run m1 main "$MH" >"$T/m1.log" 2>&1; RC=$?
@@ -200,14 +201,87 @@ git -C "$MW" reset -q --hard main~1
 [ "$RC$RC2" = 00 ] && jq -e '.mcpServers | has("file-srv")' "$T/own.json" >/dev/null && jq -e '(.mcpServers | keys) == ["both","local-srv"]' "$T/added.json" >/dev/null \
   && ok "(p34) with none in the base, an untracked .mcp.json of the main checkout counts and a tracked one does not" || bad "(p34) none in the base: rc=$RC,$RC2 $(jq -c '.mcpServers | keys' "$T/own.json" "$T/added.json" 2>&1)"
 
-# (p35) a signal: the session is stopped, then its file goes
-rm -f "$T/hang-pid"; MODE=hang; mcp_run m3 main "$MH" >/dev/null 2>&1 & PID=$!
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$T/hang-pid" ] && break; sleep 0.5; done
-CH="$(cat "$T/hang-pid" 2>/dev/null)"; RP="$(ps -o ppid= -p "${CH:-0}" 2>/dev/null | tr -d ' ')"
-FILES="$(find "$T/mcp-tmp" -type f | grep -c .)"
-[ -z "$RP" ] || kill -TERM "$RP"; wait "$PID"; RC=$?; MODE=verdict
-[ "$FILES" -eq 1 ] && [ "$RC" -eq 143 ] && ! kill -0 "$CH" 2>/dev/null && [ -z "$(ls -A "$T/mcp-tmp")" ] \
-  && ok "(p35) a TERM stops the session and removes its MCP file" || bad "(p35) rc=$RC files before=$FILES session=${CH:-none} left=$(ls -A "$T/mcp-tmp")"
+# (p35) the end of a session that is still running: by a signal to the script alone, and at the time limit. The cases run
+# side by side, each in its own dir. A background job starts with INT ignored, so perl sets how the script gets it
+cat > "$T/claude-stays" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null
+if [ "$CLEANUP" = never ]; then trap '' TERM; else trap 'sleep "$CLEANUP"; : > "$FAKE_DIR/cleaned"; exit 143' TERM; fi
+echo "$PPID" > "$FAKE_DIR/script"; echo $$ > "$FAKE_DIR/session"
+while :; do sleep 0.1; done
+EOF
+chmod +x "$T/claude-stays"
+stays() { # stays <case> <DEFAULT|IGNORE: the script's INT> <seconds of the session's cleanup, or never> [<flag of run>...]
+  local c="$T/stays/$1" int="$2" cleanup="$3"; shift 3
+  TMPDIR="$c/tmp" CLAUDE_CONFIG_DIR="$T/mcp-cfg" PLAIN_CLAUDE="$T/claude-stays" FAKE_DIR="$c" CLEANUP="$cleanup" \
+    perl -e '$SIG{INT} = shift; exec @ARGV' "$int" bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$c/out" --plans-dir docs/plans "$@" > "$c/log" 2>&1
+  echo $? > "$c/rc"
+}
+runs() { kill -0 "$(cat "$T/stays/$1/$2" 2>/dev/null || echo none)" 2>/dev/null; } # runs <case> <script|session>
+signal() { kill "-$2" "$(cat "$T/stays/$1/script" 2>/dev/null || echo none)" 2>/dev/null; } # signal <case> <signal>
+ended_in() { local i=0; while [ ! -s "$T/stays/$2/rc" ] && [ "$i" -lt $(($1 * 5)) ]; do sleep 0.2; i=$((i + 1)); done; [ -s "$T/stays/$2/rc" ]; } # ended_in <seconds> <case>
+SIGNALED=(); for s in TERM HUP INT; do for k in github jira none; do SIGNALED+=("$s-$k"); done; done
+AT_START=(start-github start-jira start-none)
+for c in "${SIGNALED[@]}" "${AT_START[@]}" slow-stop int-ignored limit-cleanup limit-never; do mkdir -p "$T/stays/$c/tmp"; done
+# the script signals itself once the session runs, just before the command that saves its process id
+cat > "$T/at-start.sh" <<'EOF'
+unset BASH_ENV
+set -T
+trap 'if [ "$BASH_COMMAND" = "SESSION=\$!" ]; then while [ ! -s "$FAKE_DIR/session" ]; do sleep 0.1; done; : > "$FAKE_DIR/sent"; kill -TERM $$; fi' DEBUG
+EOF
+for c in "${SIGNALED[@]}" "${AT_START[@]}"; do
+  case "$c" in *-github) kind=(--ticket "$T/ticket.md") ;; *-jira) kind=(--jira-key ABC-12) ;; *) kind=() ;; esac
+  case "$c" in start-*) env_file="$T/at-start.sh" ;; *) env_file="" ;; esac
+  BASH_ENV="$env_file" stays "$c" DEFAULT 0.1 ${kind[@]+"${kind[@]}"} &
+done
+stays slow-stop DEFAULT 3 --jira-key ABC-12 &
+stays int-ignored IGNORE 0.1 &
+stays limit-cleanup DEFAULT 4 --timeout 1 &
+stays limit-never DEFAULT never --timeout 1 &
+for c in "${SIGNALED[@]}" slow-stop int-ignored; do i=0; while [ ! -s "$T/stays/$c/session" ] && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i + 1)); done; done
+FILES="$(find "$T/stays/slow-stop/tmp" -type f | grep -c .)"
+signal slow-stop TERM; signal int-ignored INT
+for c in "${SIGNALED[@]}"; do signal "$c" "${c%%-*}"; done
+# the script sees the signal after its own sleep of 1 second
+i=0; while [ -n "$(ls -A "$T/stays/slow-stop/tmp")" ] && runs slow-stop session && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+[ "$FILES" -eq 1 ] && [ -z "$(ls -A "$T/stays/slow-stop/tmp")" ] && runs slow-stop session \
+  && ok "(p35) a stop removes the MCP file while the session still cleans up" || bad "(p35) files before=$FILES left=$(ls -A "$T/stays/slow-stop/tmp") session runs=$(runs slow-stop session && echo yes || echo no)"
+signal slow-stop TERM; signal slow-stop HUP
+ended_in 20 slow-stop; [ "$(cat "$T/stays/slow-stop/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/slow-stop/cleaned" ] && ! runs slow-stop session \
+  && ok "(p35) further signals do not cut the stop short: the session finishes its cleanup, then the script exits 143" || bad "(p35) slow stop: rc=$(cat "$T/stays/slow-stop/rc" 2>/dev/null) cleaned=$(ls "$T/stays/slow-stop")"
+wrong=""; for c in "${SIGNALED[@]}"; do
+  ended_in 20 "$c"; [ "$(cat "$T/stays/$c/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/$c/cleaned" ] && ! runs "$c" session && [ -z "$(ls -A "$T/stays/$c/tmp")" ] || wrong="$wrong $c:rc=$(cat "$T/stays/$c/rc" 2>/dev/null)"
+done
+[ -z "$wrong" ] && ok "(p35) a TERM, a HUP or an INT to the script alone ends the session and exits 143, with a GitHub ticket, a Jira key and no ticket" || bad "(p35)$wrong"
+wrong=""; for c in "${AT_START[@]}"; do
+  ended_in 20 "$c"; [ -e "$T/stays/$c/sent" ] && [ "$(cat "$T/stays/$c/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/$c/cleaned" ] && ! runs "$c" session && [ -z "$(ls -A "$T/stays/$c/tmp")" ] \
+    || wrong="$wrong $c:rc=$(cat "$T/stays/$c/rc" 2>/dev/null),sent=$([ -e "$T/stays/$c/sent" ] && echo yes || echo no),session=$(runs "$c" session && echo runs || echo gone)"
+done
+[ -z "$wrong" ] && ok "(p35) a TERM between the start of the session and the saving of its process id ends the session too, and exits 143" || bad "(p35) at the start:$wrong"
+runs int-ignored session && [ ! -e "$T/stays/int-ignored/rc" ] && ok "(p35) an INT that the caller told the script to ignore stays ignored" || bad "(p35) ignored INT: rc=$(cat "$T/stays/int-ignored/rc" 2>/dev/null)"
+signal int-ignored TERM; ended_in 20 int-ignored
+ended_in 30 limit-cleanup; W="$(cat "$T/stays/limit-cleanup/out/wall" 2>/dev/null || echo 99)"
+[ "$(cat "$T/stays/limit-cleanup/out/status" 2>/dev/null)" = timeout ] && [ -e "$T/stays/limit-cleanup/cleaned" ] && [ "$W" -lt 10 ] \
+  && ok "(p35) at the time limit, a session finishes a cleanup of 4 seconds, and the run goes on before the 10 seconds are over" || bad "(p35) cleanup at the limit: wall=$W status=$(cat "$T/stays/limit-cleanup/out/status" 2>/dev/null) $(ls "$T/stays/limit-cleanup")"
+ended_in 40 limit-never; W="$(cat "$T/stays/limit-never/out/wall" 2>/dev/null || echo 0)"
+[ "$(cat "$T/stays/limit-never/out/status" 2>/dev/null)" = timeout ] && ! runs limit-never session && [ "$W" -ge 10 ] && [ "$W" -le 25 ] \
+  && ok "(p35) a session that ignores TERM is killed after about 10 seconds" || bad "(p35) ignored TERM: wall=$W status=$(cat "$T/stays/limit-never/out/status" 2>/dev/null)"
+for c in "$T"/stays/*/session; do kill -KILL "$(cat "$c")" 2>/dev/null; done; wait
+
+# (p53) flags that cannot be built: no session starts, for either kind
+mkdir -p "$T/jq-bin"; REAL_JQ="$(command -v jq)"; export REAL_JQ
+cat > "$T/jq-bin/jq" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in *" --arg scratch "*) exit 1 ;; esac
+exec "$REAL_JQ" "$@"
+EOF
+chmod +x "$T/jq-bin/jq"
+for k in none jira; do
+  kind=(); [ "$k" = none ] || kind=(--jira-key ABC-12)
+  rm -f "$T/args"; PATH="$T/jq-bin:$PATH" TMPDIR="$T/mcp-tmp" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/f-$k" --plans-dir docs/plans ${kind[@]+"${kind[@]}"} >/dev/null 2>&1; RC=$?
+  [ "$RC" -eq 1 ] && [ "$(cat "$T/f-$k/status")" = setup ] && grep -q flags "$T/f-$k/why" && [ ! -e "$T/args" ] && [ -z "$(ls -A "$T/mcp-tmp")" ] \
+    && ok "(p53) $k: flags that cannot be built are exit 1 with the status setup, and no session runs" || bad "(p53) $k: rc=$RC status=$(cat "$T/f-$k/status" 2>/dev/null) why=$(cat "$T/f-$k/why" 2>/dev/null) left=$(ls -A "$T/mcp-tmp")"
+done
 
 # (p36) no place for the file: no session starts, and the status says setup
 rm -f "$T/args"; TMPDIR="$T/no-such-dir" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$T/mcp-wt" --base main --head "$MH" --out "$T/m4" --plans-dir docs/plans --jira-key ABC-12 >/dev/null 2>&1; RC=$?
@@ -228,9 +302,45 @@ FAKE_MODE=none bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" -
 [ "$RC" -eq 1 ] && [ "$(cat "$T/o3/why")" = "the blind review returned no verdict" ] && [ ! -s "$T/o3/verdict.md" ] \
   && ok "(p9) a final message with no verdict is exit 1, and why says so" || bad "(p9) rc=$RC why=$(cat "$T/o3/why" 2>/dev/null)"
 
-FAKE_MODE=slow bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o4" --plans-dir docs/plans --timeout 2 >/dev/null 2>&1; RC=$?
-[ "$RC" -eq 1 ] && [ "$(cat "$T/o4/why")" = "the blind review ran past 2s" ] && [ -s "$T/o4/end" ] \
-  && ok "(p10) a session past --timeout is stopped: exit 1, and why says so" || bad "(p10) rc=$RC why=$(cat "$T/o4/why" 2>/dev/null)"
+# (p54) the reason of a session that ended with no verdict: one line on stderr of run, and never in why. The shapes of the
+# results are those of SDKResultMessage, https://code.claude.com/docs/en/agent-sdk/typescript
+accents() { printf 'é%.0s' $(seq 1 "$1"); }
+ends() { # ends <case> <exit code of the session, or killed> <its result> <its stderr>: a run in the background, in a dir of its own
+  local c="$T/ends/$1" mode=ends; mkdir -p "$c"; printf '%s' "$3" > "$c/says-out"; printf '%b' "$4" > "$c/says-err"
+  [ "$2" != killed ] || mode=killed
+  { FAKE_DIR="$c" FAKE_RC="$2" FAKE_MODE="$mode" bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$c/out" --plans-dir docs/plans >/dev/null 2>"$c/err"; echo $? > "$c/rc"; } &
+}
+reason_is() { # reason_is <case> <exit code> <the text> <label>
+  local c="$T/ends/$1"
+  [ "$(cat "$c/rc")" = 1 ] && [ "$(cat "$c/err")" = "plain-review: the session ended with exit $2: $3" ] && [ "$(cat "$c/out/status")" = no-verdict ] && [ "$(cat "$c/out/why")" = "the blind review returned no verdict" ] \
+    && ok "(p54) $4" || bad "(p54) $4: rc=$(cat "$c/rc") why=$(cat "$c/out/why" 2>/dev/null) stderr=$(cat "$c/err")"
+}
+ends result 1 '{"subtype":"success","is_error":true,"result":"You hit\nthe \u001b[1mlimit"}' 'noise\n'
+ends errors 1 '{"subtype":"error_max_turns","is_error":true,"errors":["Too many turns","again"]}' 'noise\n'
+ends subtype 1 '{"subtype":"error_during_execution","is_error":true,"errors":[]}' 'noise\n'
+ends stderr 3 '' 'first\nthe \0033[31mlast\n  \n\n'
+ends no-error 0 '{"subtype":"success","is_error":false,"result":"I could not decide."}' 'a warning'
+ends nothing 1 '' ''
+ends long 1 "{\"subtype\":\"success\",\"is_error\":true,\"result\":\"$(accents 400)\"}" ''
+ends killed killed '' ''
+ends verdict 1 '{"subtype":"success","is_error":true,"result":"verdict: approve\n## Findings\nNone."}' 'noise\n'
+wait
+reason_is result 1 'You hit the  [1mlimit' "an error result gives its result, on one line with no control character"
+reason_is errors 1 'Too many turns; again' "an error result with errors alone gives them"
+reason_is subtype 1 'error_during_execution' "an error result with neither gives its subtype"
+reason_is stderr 3 'the  [31mlast' "an empty result gives the last line of stderr that is not empty"
+reason_is no-error 0 'a warning' "a result that is no error gives the line of stderr too"
+reason_is nothing 1 'it gave no error text' "a session that says nothing gives the words for no text"
+reason_is long 1 "$(accents 300)" "the text is cut to 300 characters"
+reason_is killed 137 'it gave no error text' "a session that something else killed gives its exit code, and no other line"
+[ "$(cat "$T/ends/verdict/rc")" = 0 ] && [ ! -s "$T/ends/verdict/err" ] && ok "(p54) a valid verdict of a session that ends with an error counts, and prints no reason" || bad "(p54) verdict with an error: rc=$(cat "$T/ends/verdict/rc") $(cat "$T/ends/verdict/err")"
+GOT="$(bash "$TOOL" reason 7 "$T/no-such-result" "$T/no-such-err" 2>&1)"; RC=$?; bash "$TOOL" reason 7 "$T/no-such-result" >/dev/null 2>&1; RC2=$?
+[ "$RC" -eq 0 ] && [ "$GOT" = "the session ended with exit 7: it gave no error text" ] && [ "$RC2" -eq 2 ] \
+  && ok "(p54) reason on its own: a missing file counts as empty, and a missing argument is usage" || bad "(p54) reason: rc=$RC,$RC2 $GOT"
+
+FAKE_MODE=slow bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o4" --plans-dir docs/plans --timeout 2 >/dev/null 2>"$T/o4.err"; RC=$?
+[ "$RC" -eq 1 ] && [ "$(cat "$T/o4/why")" = "the blind review ran past 2s" ] && [ -s "$T/o4/end" ] && ! grep -q 'ended with exit' "$T/o4.err" \
+  && ok "(p10) a session past --timeout is stopped: exit 1, why says so, and no reason line comes" || bad "(p10) rc=$RC why=$(cat "$T/o4/why" 2>/dev/null)"
 W1="$(cat "$T/o1/wall" 2>/dev/null)"; W4="$(cat "$T/o4/wall" 2>/dev/null)"
 case "$W1" in ''|*[!0-9]*) W1=-1 ;; esac; case "$W4" in ''|*[!0-9]*) W4=-1 ;; esac
 [ "$W1" -ge 0 ] && [ "$W4" -ge 2 ] && [ ! -e "$T/o6/wall" ] \
