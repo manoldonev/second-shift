@@ -58,8 +58,9 @@
 #                       <draft>, and one JSON object on how it ended: attempt, commit and role of the request, ending (finished,
 #                       crashed or timeout), exit, reason, cost_usd and model. 0 with a verdict, 1 without. No output when the
 #                       object cannot be built. The reason can hold anything, so it goes in no comment
-#   plain-review.sh out-dir <head-sha>   ${TMPDIR:-/tmp}/plain-review-<sha>: the out dir `run` uses with no --out, so a
-#                                        later shell that holds only the head sha finds it again
+#   plain-review.sh out-dir <head-sha>   the out dir `run` uses with no --out, so a later shell that holds only the head sha
+#                       finds it again: plain-review-<sha> in ${TMPDIR:-/tmp}. When others can open that temp folder, it lies there
+#                       in second-shift-<uid>, mode 0700, which this makes, or in the same name with .1 to .9 when that is taken
 #   plain-review.sh run --worktree <dir> --base <ref> --head <sha> [--out <dir>] [--plans-dir <dir>]
 #                       [--ticket <file> | --jira-key <KEY>] [--record <name>] [--model <m>] [--timeout <s>]
 #                       [--prompt <file>] [--own-pr <yes|no>] [--deny-read <path>]...
@@ -78,7 +79,7 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,74p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,75p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
@@ -576,7 +577,28 @@ session_stop() {
 }
 stopped() { trap "" TERM INT HUP; exit 143; }
 
-out_dir() { case "$1" in ''|*[!0-9a-f]*) return 2 ;; esac; printf '%s\n' "${TMPDIR:-/tmp}/plain-review-$1"; }
+private_dir() { # private_dir <dir>: the user owns it and its mode gives nothing to the group and to others; a link counts as its target
+  [ -d "$1" ] && [ -O "$1" ] || return 1
+  case "$(ls -ldL -- "$1" 2>/dev/null)" in d???--[-S]--[-T]*) return 0 ;; esac
+  return 1
+}
+usable_dir() { [ ! -L "$1" ] && [ -w "$1" ] && [ -x "$1" ] && private_dir "$1"; }
+out_dir() {
+  local t="${TMPDIR:-/tmp}" d n names=("" .1 .2 .3 .4 .5 .6 .7 .8 .9)
+  case "$1" in ''|*[!0-9a-f]*) return 2 ;; esac
+  mkdir -p -- "$t" 2>/dev/null
+  if ! private_dir "$t"; then
+    d="$t/second-shift-$EUID"
+    # every name is looked at before one is made, so a name that becomes free does not move the folders of a review
+    for n in "${names[@]}"; do usable_dir "$d$n" && { printf '%s\n' "$d$n/plain-review-$1"; return; }; done
+    # a call at the same time can have made the name first, so a mkdir that fails does not decide
+    for n in "${names[@]}"; do
+      mkdir -m 0700 -- "$d$n" 2>/dev/null
+      usable_dir "$d$n" && { printf '%s\n' "$d$n/plain-review-$1"; return; }
+    done
+  fi
+  printf '%s\n' "$t/plain-review-$1"
+}
 
 run() {
   local wt="" base="" head="" out="" plans="" ticket="" jira="" record="" model="" secs=3600 pf="$PROMPT_FILE_DEFAULT" mine=no deny=() d
