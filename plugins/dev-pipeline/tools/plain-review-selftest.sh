@@ -182,10 +182,12 @@ request() { # request <jq edit of a request with the required values alone> [<jq
 }
 # (p55) args reads the request alone
 flag() { awk -v f="$1" 'p { print; exit } $0 == f { p = 1 }' "$T/flags"; }
+# shellcheck disable=SC2016  # $t is jq's
 request 'jira | .init = $t + "/init.json"'; CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?
 ARGS_OFF="$(flag --settings | jq -c '[.deniedMcpServers[].serverName]')"
 [ "$RC" -eq 0 ] && [ "$ARGS_OFF" = "$(off jira "" "$T/init.json")" ] && [ "$(flag --mcp-config)" = "$T/x.json" ] && [ "$(flag --tools)" = Read,Grep,Glob,ToolSearch ] && ! grep -qx -- --strict-mcp-config "$T/flags" \
   && ok "(p55) a Jira request gives its server file, the ticket reads and the denied connectors of its init event" || bad "(p55) jira: rc=$RC $ARGS_OFF"
+# shellcheck disable=SC2016  # $t is jq's
 request '.attempt = "id-1" | .name = "a name" | .model = "opus" | .hidden += [$t + "/b"]'; bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?
 [ "$RC" -eq 0 ] && [ "$(flag --session-id)|$(flag -n)|$(flag --model)" = "id-1|a name|opus" ] && [[ "$(flag --disallowedTools)" == *",Read(/$T/repo/**),Read(/$T/b/**),"* ]] && [ "$(flag --tools)" = Read,Grep,Glob ] \
   && grep -qx -- --strict-mcp-config "$T/flags" && [ "$(flag --settings | jq -r .env.BASH_MAX_TIMEOUT_MS)" = 3300000 ] && ok "(p55) the id, the name, the model, the hidden folders and the limit become flags" || bad "(p55) github: rc=$RC $(tr '\n' ' ' < "$T/flags")"
