@@ -30,7 +30,6 @@
 #   plain-review.sh rules <worktree> <base> <head>   the base's instruction files as text, for --append-system-prompt-file:
 #                       CLAUDE.md, .claude/CLAUDE.md, .claude/rules/, the CLAUDE.md or else the AGENTS.md of each folder above
 #                       a changed file, and their imports. Nothing when the base has none; 1 when it cannot be read
-#   plain-review.sh deny <base-disallowed> <read-dir>...   the session's --disallowedTools
 #   plain-review.sh left-out <worktree> <base> <record-name>   the names of the record and its plan, one a line, when the default
 #                       branch has no config and the name ends in -decisions.md; else nothing. With no origin, the base counts as
 #                       the default branch. tree, diff and strip take them as <name>s and leave them out in every folder, but tree and
@@ -47,12 +46,14 @@
 #   plain-review.sh ticket-text github < <issue-json> | jira <KEY> | none   the ticket block: from `gh issue view --json
 #                       title,body,comments`, the fetch instruction under jira, or none
 #   plain-review.sh prompt <draft> <ticket-file> <diff-file> <true|false: a ticket is given> [<prompt-file>]
-#   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <rules-file> github    the session's flags, one per line; its
-#                       file tools open only what is in <tree> and <scratch>;
-#   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <rules-file> jira <checkout> <mcp-config-file> <base> [<init event file>]
-#                       under jira, with the ticket reads; the last file is the one of mcp-settings
-#   plain-review.sh session <program> <args-file>   becomes the session: <program> -p with the flags of the file, without
-#                       SECOND_SHIFT_CONFIG. The caller gives the folder and the input. 1 when there are no flags
+#   plain-review.sh args <request>   the session's flags, one per line; its file tools open only what is in `tree` and `scratch`.
+#                       The request is one JSON object with the strings commit, role, tree, scratch, prompt, rules and limit
+#                       (seconds), and with hidden, the list of folders that the session must not read. attempt (the caller's id
+#                       of this session), name and model are optional. For a Jira ticket it has checkout, servers (the file of
+#                       mcp-config), base and, when there is one, init (the file of mcp-settings). The paths are absolute.
+#                       1, and no flags, when they cannot be built
+#   plain-review.sh session <program> <request> <args-file>   becomes the session: <program> -p with the flags of the file, in the
+#                       request's tree, with its prompt as the input and without SECOND_SHIFT_CONFIG. 1 when there is nothing to start
 #   plain-review.sh draft <result-json> <out> the verdict the final message carries, fences and trailing prose dropped; 1 when none
 #   plain-review.sh reason <exit code> <result-json> <session-stderr>   one line that says why a session gave no verdict: its exit
 #                       code and a text of at most 300 characters. The text can hold anything, so it goes in no comment
@@ -76,7 +77,7 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,72p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,73p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
@@ -313,7 +314,7 @@ rules() {
 # //<absolute path>; each directory is named as it exists, physical, never as a glob, so a projects/ that links
 # outside needs a rule of its own. The read dirs are taken as given
 deny() {
-  local base="$1" d c p out=""; shift
+  local d c p out=""
   for d in "$@"; do out="$out,Read(/$d/**)"; done
   for d in "$HOME"/.claude "$HOME"/.claude-* ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR"}; do
     c="$(cd "$d" 2>/dev/null && pwd -P)" || continue
@@ -321,7 +322,7 @@ deny() {
     p="$(cd "$d/projects" 2>/dev/null && pwd -P)" || continue
     case "$p/" in "$c/"*) ;; *) out="$out,Read(/$p/**)" ;; esac
   done
-  printf '%s,Agent,Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch%s%s' "$base" "$(atlassian_writes)" "$out"
+  printf 'AskUserQuestion,EnterWorktree,ExitWorktree,Agent,Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch%s%s' "$(atlassian_writes)" "$out"
 }
 
 # Without the PR's own Claude settings, MCP config and local instructions, which a headless session would load. The
@@ -475,6 +476,15 @@ prompt() {
     { print fill($0, "{out}", out) }' "${5:-$PROMPT_FILE_DEFAULT}"
 }
 
+request_values() { # request_values <request>: its strings, one a line in the order that args reads, an absent one empty, then the hidden folders; 1 or more when it is wrong
+  jq -ers 'def line: type == "string" and . != "" and (test("[\n\r]") | not);
+    select(length == 1) | .[0] | objects
+    | select(([.commit, .role, .tree, .scratch, .prompt, .rules, .limit] | all(line)) and (.limit | test("^[0-9]+$"))
+        and ([.attempt, .name, .model, .checkout, .servers, .base, .init] | all(. == null or line))
+        and ([.checkout, .servers, .base] | map(. == null) | (any | not) or all) and (.init == null or .base != null)
+        and (.hidden | type == "array" and length > 0 and all(line)))
+    | (.tree, .scratch, .prompt, .rules, .limit, (.attempt, .name, .model, .checkout, .servers, .base, .init | . // "")), .hidden[]' "$1"
+}
 # Only its own tree and scratch are added. Under github no MCP server loads, so no tracker or code-host tool can fetch the
 # record. Under jira the servers load as they do for the lane sessions, and the hook allows the ticket reads: every
 # other MCP tool needs a grant this session never gets, and --permission-prompts none denies it. With user settings alone
@@ -482,26 +492,37 @@ prompt() {
 # The operator's own settings can add folders and allow reads, so the --reads hook holds the file tools to the two. A file
 # that the prompt names with an @ would load without a tool call, so such mentions are off
 args() {
-  local sets jira='{}' mcp=(--strict-mcp-config) rules=() files="Read,Grep,Glob" tools
+  local values k d tree scratch prompt rules limit attempt name model checkout servers base init hidden=()
+  local ms dis sets jira='{}' more=(--strict-mcp-config) files="Read,Grep,Glob" tools
+  values="$(request_values "$1" 2>/dev/null)" && [ -n "$values" ] || return 1
+  { for k in tree scratch prompt rules limit attempt name model checkout servers base init; do IFS= read -r "${k?}"; done
+    while IFS= read -r d; do hidden+=("$d"); done; } <<<"$values"
+  [ -d "$tree" ] && [ -f "$prompt" ] && [ -r "$prompt" ] || return 1
+  # a session's own waits end 5 minutes inside its time limit, as in run.sh's inner_ms
+  ms=$((10#$limit - 300)); [ "$ms" -ge 120 ] || ms=120; ms=$((ms * 1000)); [ "$ms" -le 2147483647 ] || ms=2147483647
+  dis="$(deny "${hidden[@]}")" || return 1
   tools="$files"
   # without ToolSearch every MCP tool's schema loads at the start
-  [ "$6" = jira ] && { tools="$files,ToolSearch"; mcp=(--mcp-config "$8"); jira="$(mcp_settings "$7" jira "$9" "${10:-}")" || return 1; }
-  [ ! -s "$5" ] || rules=(--append-system-prompt-file "$5")
-  sets="$(jq -cn --arg ms "$4" --arg hook "$HERE/lane-permission-hook.sh" --arg tree "$1" --arg scratch "$2" --argjson jira "$jira" '$jira
+  [ -z "$checkout" ] || { tools="$files,ToolSearch"; more=(--mcp-config "$servers"); jira="$(mcp_settings "$checkout" jira "$base" "$init")" || return 1; }
+  [ ! -s "$rules" ] || more+=(--append-system-prompt-file "$rules")
+  [ -z "$attempt" ] || more+=(--session-id "$attempt")
+  [ -z "$name" ] || more+=(-n "$name")
+  [ -z "$model" ] || more+=(--model "$model")
+  sets="$(jq -cn --arg ms "$ms" --arg hook "$HERE/lane-permission-hook.sh" --arg tree "$tree" --arg scratch "$scratch" --argjson jira "$jira" '$jira
     * {env:{CLAUDE_CODE_DISABLE_BACKGROUND_TASKS:"1",CLAUDE_CODE_DISABLE_FILE_MENTIONS:"1",CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD:"0",BASH_DEFAULT_TIMEOUT_MS:$ms,BASH_MAX_TIMEOUT_MS:$ms},
-       hooks:{PreToolUse:[{matcher:"Read|Grep|Glob",hooks:[{type:"command",command:"bash \($hook | @sh) --reads \($tree | @sh) \($scratch | @sh)",onFailure:"block"}]}]}}')" || return 1
-  printf '%s\n' --permission-mode acceptEdits --permission-prompts none --disallowedTools "$3" \
-    --setting-sources user "${mcp[@]}" ${rules[@]+"${rules[@]}"} --add-dir "$1" --add-dir "$2" --output-format json \
+       hooks:{PreToolUse:[{matcher:"Read|Grep|Glob",hooks:[{type:"command",command:"bash \($hook | @sh) --reads \($tree | @sh) \($scratch | @sh)",onFailure:"block"}]}]}}')" && [ -n "$sets" ] || return 1
+  printf '%s\n' --permission-mode acceptEdits --permission-prompts none --disallowedTools "$dis" \
+    --setting-sources user "${more[@]}" --add-dir "$tree" --add-dir "$scratch" --output-format json \
     --settings "$sets" --tools "$tools" --allowedTools "$files" --max-turns 150
 }
 
 # Each caller stops the process that it started, so this one becomes the session and leaves no process in between
 session() {
-  local a flags=()
-  [ -r "$2" ] && [ -s "$2" ] || return 1
-  while IFS= read -r a; do flags+=("$a"); done < "$2"
+  local a tree prompt flags=()
+  tree="$(jq -r '.tree' "$2" 2>/dev/null)" && prompt="$(jq -r '.prompt' "$2" 2>/dev/null)" && [ -r "$prompt" ] && [ -r "$3" ] && [ -s "$3" ] && cd "$tree" 2>/dev/null || return 1
+  while IFS= read -r a; do flags+=("$a"); done < "$3"
   unset SECOND_SHIFT_CONFIG
-  exec "$1" -p "${flags[@]}"
+  exec "$1" -p "${flags[@]}" < "$prompt"
 }
 
 draft() {
@@ -567,12 +588,12 @@ run() {
   why() { printf '%s\n' "$1" > "$out/status"; printf '%s\n' "$2" > "$out/why"; return 1; }
   mkdir -p "$out/scratch" || { echo "plain-review: cannot create $out" >&2; return 2; }
   out="$(physical "$out")"
-  local dis ms a own reads=() names=()
+  local a own reads=() names=() more=()
   reads=("$(physical "$wt")"); for d in ${deny[@]+"${deny[@]}"}; do reads+=("$(physical "$d")"); done
   for d in "${reads[@]}"; do
     case "$out/" in "${d%/}/"*) echo "plain-review: the out dir $out is inside the denied path $d, so the session could not read its own tree" >&2; return 2 ;; esac
   done
-  rm -rf "$out/tree" "$out/scratch"/* && rm -f "$out"/{why,status,verdict.md,ticket,ticket.md,diff.diff,rules.md,prompt.md,args,result.json,session.err,start,end,wall} \
+  rm -rf "$out/tree" "$out/scratch"/* && rm -f "$out"/{why,status,verdict.md,ticket,ticket.md,diff.diff,rules.md,prompt.md,request,args,result.json,session.err,start,end,wall} \
     || { echo "plain-review: cannot clear $out" >&2; return 2; }
   own="$(own_base "$wt" "$base" "$mine")" || { why setup "the repo's own base branch (baseBranch, else the default branch) could not be read from origin for the blind review: fetch it, then start the review again"; return; }
   [ -n "$plans" ] || plans="$(plans_dir "$wt" "$own")"
@@ -585,18 +606,19 @@ run() {
   echo "$has" > "$out/ticket"
   base="$(given_base "$wt" "$base")" && blind_diff "$wt" "$base" "$head" "$plans" "$pf" ${names[@]+"${names[@]}"} > "$out/diff.diff" 2>/dev/null || { why diff "the diff could not be read for the blind review"; return; }
   prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why prompt "the blind review's prompt could not be written"; return; }
-  dis="$(deny "AskUserQuestion,EnterWorktree,ExitWorktree" "${reads[@]}")"
-  ms=$((secs - 300)); [ "$ms" -ge 120 ] || ms=120; ms=$((ms * 1000)); [ "$ms" -le 2147483647 ] || ms=2147483647
   trap session_stop EXIT; trap stopped TERM INT HUP
   [ "$tracker" = github ] || mcp_file "$wt" "$own" || { why setup "the blind review's MCP config could not be written"; return; }
   rules "$wt" "$own" "$head" > "$out/rules.md" 2>/dev/null || { why setup "the base branch's rules could not be read for the blind review"; return; }
-  { args "$out/tree" "$out/scratch" "$dis" "$ms" "$out/rules.md" "$tracker" "$wt" "$MCP_DIR/mcp.json" "$own" && { [ -z "$model" ] || printf '%s\n' --model "$model"; }; } > "$out/args" \
+  [ -z "$model" ] || more+=(--arg model "$model")
+  [ "$tracker" = github ] || more+=(--arg checkout "$wt" --arg servers "$MCP_DIR/mcp.json" --arg base "$own")
+  jq -n --arg commit "$head" --arg role "$(basename "$pf" .md)" --arg tree "$out/tree" --arg scratch "$out/scratch" --arg prompt "$out/prompt.md" --arg rules "$out/rules.md" --arg limit "$secs" \
+      ${more[@]+"${more[@]}"} '$ARGS.named + {hidden: $ARGS.positional}' --args "${reads[@]}" > "$out/request" && args "$out/request" > "$out/args" && [ -s "$out/args" ] \
     || { why setup "the blind review's flags could not be written"; return; }
   local t0 t=0; t0="$(date +%s)"; echo "$t0" > "$out/start"; rm -f "$out/wall"
   ended() { local t1; t1="$(date +%s)"; echo "$t1" > "$out/end"; echo $((t1 - t0)) > "$out/wall"; }
   # a signal before the id is saved would leave the session running, so it waits for the id
   local held=""; trap 'held=1' TERM INT HUP
-  ( cd "$out/tree" && session "${PLAIN_CLAUDE:-claude}" "$out/args" ) <"$out/prompt.md" > "$out/result.json" 2> "$out/session.err" &
+  session "${PLAIN_CLAUDE:-claude}" "$out/request" "$out/args" >"$out/result.json" 2> "$out/session.err" &
   SESSION=$!
   trap stopped TERM INT HUP; [ -z "$held" ] || stopped
   while kill -0 "$SESSION" 2>/dev/null; do
@@ -612,7 +634,6 @@ run() {
 cmd="$1"; shift
 case "$cmd" in
   atlassian-writes) [ $# -eq 0 ] || usage; atlassian_writes ;;
-  deny) [ $# -ge 1 ] || usage; deny "$@" ;;
   tree) [ $# -ge 4 ] || usage; tree "$@" ;;
   diff) [ $# -ge 4 ] || usage; blind_diff "$@" ;;
   loaded) [ $# -eq 2 ] || usage; loaded_from "$@" ;;
@@ -626,8 +647,8 @@ case "$cmd" in
   mcp-settings) [ $# -ge 2 ] && [ $# -le 4 ] || usage; mcp_settings "$@" ;;
   base-settings) [ $# -eq 2 ] || usage; base_settings "$@" ;;
   rules) [ $# -eq 3 ] || usage; rules "$@" ;;
-  args) [ $# -eq 9 ] || [ $# -eq 10 ] || { [ $# -eq 6 ] && [ "$6" != jira ]; } || usage; args "$@" ;;
-  session) [ $# -eq 2 ] || usage; session "$@" ;;
+  args) [ $# -eq 1 ] || usage; args "$@" ;;
+  session) [ $# -eq 3 ] || usage; session "$@" ;;
   draft) [ $# -eq 2 ] || usage; draft "$@" ;;
   reason) [ $# -eq 3 ] || usage; reason "$@" ;;
   out-dir) [ $# -eq 1 ] || usage; out_dir "$1" || usage ;;

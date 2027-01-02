@@ -63,8 +63,8 @@ DIS="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$T/args")"
 ALW="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$T/args")"
 TLS="$(awk 'p { print; exit } $0 == "--tools" { p = 1 }' "$T/args")"
 [ "$TLS" = "Read,Grep,Glob" ] && [ "$ALW" = "Read,Grep,Glob" ] && case ",$DIS," in *",Bash,"*",Read(/$R/**),Read(/$T/lane-scratch/**),"*) true ;; *) false ;; esac \
-  && grep -qx -- '--strict-mcp-config' "$T/args" && grep -qx opus "$T/args" \
-  && ok "(p4) Read/Grep/Glob only, no MCP, and reads of the checkout and each --deny-read path denied" || bad "(p4) tools=$TLS allow=$ALW deny=$DIS"
+  && grep -qx -- '--strict-mcp-config' "$T/args" && grep -qx opus "$T/args" && ! grep -qx -e '--session-id' -e '-n' "$T/args" \
+  && ok "(p4) Read/Grep/Glob only, no MCP, no session id or name, and reads of the checkout and each --deny-read path denied" || bad "(p4) tools=$TLS allow=$ALW deny=$DIS"
 WRITES="addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext"
 # the version 2 names are from support.atlassian.com/atlassian-rovo-mcp-server/docs/supported-tools: one write per verb
 WRITES_V2="addOrEditJiraIssueComment approveJsmRequestResolverPlans archiveConfluenceContent completeConfluenceTask convertJiraIssueHierarchy copyConfluenceContent createJiraIssue decideJsmRequestApproval deleteJiraIssue disableConfluencePublicLink editJiraIssue enableConfluencePublicLink manageJiraProjectVersion moveConfluenceContent removeConfluenceReaction reopenConfluenceTask replaceConfluenceContentPermissions restoreConfluenceContentVersion setConfluenceSpaceInstructions starConfluenceContent transitionJiraIssue unarchiveConfluenceContent unstarConfluenceContent unwatchConfluenceContent updateJiraProject uploadAttachmentToJiraIssue watchJiraIssue executeWrite executeDestructive"
@@ -174,8 +174,39 @@ off() { CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" mcp-settings "$MW" "$@" | jq
 MINE='"local-off","toggled-off","both-off","user-srv","plugin:tracker:jira","claude.ai Atlassian Rovo"'
 [ "$(off jira "" "$T/init.json")" = "[$MINE,\"claude.ai Mail (my team)\",\"claude.ai Design\"]" ] && [ "$(off jira,figma "" "$T/init.json")" = "[$MINE,\"claude.ai Mail (my team)\"]" ] \
   && ok "(p33) with an init event, each connected connector with no listed read of the families is denied too, and no other server" || bad "(p33) jira $(off jira "" "$T/init.json") both $(off jira,figma "" "$T/init.json")"
-ARGS_OFF="$(CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" args "$T/m1/tree" "$T/m1/scratch" X 1000 "$T/none" jira "$MW" "$T/x.json" main "$T/init.json" | awk 'p { print; exit } $0 == "--settings" { p = 1 }' | jq -c '[.deniedMcpServers[].serverName]')"
-[ "$ARGS_OFF" = "$(off jira "" "$T/init.json")" ] && ok "(p33) the jira form of args takes the same file" || bad "(p33) args: $ARGS_OFF"
+request() { # request <jq edit of a request with the required values alone> [<jq flag>...]
+  local edit="$1"; shift
+  jq -n --arg t "$T" "$@" '{commit:"abc",role:"plain-review",tree:($t + "/m1/tree"),scratch:($t + "/m1/scratch"),prompt:($t + "/m1/prompt.md"),rules:($t + "/none.md"),limit:"3600",hidden:[$t + "/repo"]}
+    | def jira: . + {checkout:($t + "/mcp-main"),servers:($t + "/x.json"),base:"main"}; '"$edit" > "$T/request.json"
+}
+# (p55) args reads the request alone
+flag() { awk -v f="$1" 'p { print; exit } $0 == f { p = 1 }' "$T/flags"; }
+request 'jira | .init = $t + "/init.json"'; CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?
+ARGS_OFF="$(flag --settings | jq -c '[.deniedMcpServers[].serverName]')"
+[ "$RC" -eq 0 ] && [ "$ARGS_OFF" = "$(off jira "" "$T/init.json")" ] && [ "$(flag --mcp-config)" = "$T/x.json" ] && [ "$(flag --tools)" = Read,Grep,Glob,ToolSearch ] && ! grep -qx -- --strict-mcp-config "$T/flags" \
+  && ok "(p55) a Jira request gives its server file, the ticket reads and the denied connectors of its init event" || bad "(p55) jira: rc=$RC $ARGS_OFF"
+request '.attempt = "id-1" | .name = "a name" | .model = "opus" | .hidden += [$t + "/b"]'; bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?
+[ "$RC" -eq 0 ] && [ "$(flag --session-id)|$(flag -n)|$(flag --model)" = "id-1|a name|opus" ] && [[ "$(flag --disallowedTools)" == *",Read(/$T/repo/**),Read(/$T/b/**),"* ]] && [ "$(flag --tools)" = Read,Grep,Glob ] \
+  && grep -qx -- --strict-mcp-config "$T/flags" && [ "$(flag --settings | jq -r .env.BASH_MAX_TIMEOUT_MS)" = 3300000 ] && ok "(p55) the id, the name, the model, the hidden folders and the limit become flags" || bad "(p55) github: rc=$RC $(tr '\n' ' ' < "$T/flags")"
+request .; bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?
+[ "$RC" -eq 0 ] && ! grep -qx -e --session-id -e -n -e --model "$T/flags" && ok "(p55) without them there is no such flag" || bad "(p55) bare: rc=$RC $(tr '\n' ' ' < "$T/flags")"
+wrong=""
+refuses() { local o; o="$(bash "$TOOL" args "$T/request.json" 2>&1)"; RC=$?; [ "$RC" -eq 1 ] && [ -z "$o" ] || wrong="$wrong [$1: rc=$RC]"; } # refuses <label>
+for e in 'del(.commit)' 'del(.role)' 'del(.tree)' 'del(.scratch)' 'del(.prompt)' 'del(.rules)' 'del(.limit)' '.commit = ""' '.role = 7' '.scratch += "\nx"' '.name = "a\nb"' '.model = ""' '.limit = "1.5"' '.limit = "-1"' '.limit = 3600' \
+  'del(.hidden)' '.hidden = []' '.hidden = "/x"' '.hidden += [7]' '.hidden += [""]' '.tree += "-gone"' '.prompt += "-gone"' 'jira | del(.servers)' 'jira | del(.checkout)' 'jira | del(.base)' '.init = "/x"' '[.]'; do
+  request "$e"; refuses "$e"
+done
+request ., .; refuses "two objects"; echo '{not json' > "$T/request.json"; refuses "no JSON"; rm "$T/request.json"; refuses "no file"
+[ -z "$wrong" ] && ok "(p55) a request that is missing, incomplete or wrong is exit 1 with no output" || bad "(p55) accepted:$wrong"
+request '.limit = "0"'; bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?; bash "$TOOL" args >/dev/null 2>&1; RC2=$?
+[ "$RC" -eq 0 ] && [ "$(flag --settings | jq -r .env.BASH_MAX_TIMEOUT_MS)" = 120000 ] && [ "$RC2" -eq 2 ] && ok "(p55) a limit of 0 counts, and no request is usage" || bad "(p55) limit 0: rc=$RC,$RC2"
+# session starts nothing without its folder, its input or its flags, and ends with the code of the program
+wrong=""; printf '#!/bin/sh\necho started; exit 7\n' > "$T/program"; chmod +x "$T/program"; : > "$T/no-flags"
+starts() { local o; o="$(bash "$TOOL" session "$T/program" "$T/request.json" "$2" 2>&1)"; RC=$?; [ "$RC|$o" = "$3" ] || wrong="$wrong [$1: rc=$RC $o]"; } # starts <label> <flag file> <exit code|output>
+request .; starts good "$T/flags" '7|started'; starts "empty flags" "$T/no-flags" '1|'; starts "no flags" "$T/gone" '1|'
+request '.tree += "-gone"'; starts "no folder" "$T/flags" '1|'; request '.prompt += "-gone"'; starts "no input" "$T/flags" '1|'
+bash "$TOOL" session "$T/program" "$T/request.json" >/dev/null 2>&1; RC=$?
+[ -z "$wrong" ] && [ "$RC" -eq 2 ] && ok "(p55) session starts nothing when its folder, input or flags are not there" || bad "(p55) session: usage=$RC$wrong"
 jq -c '.subtype = "status"' "$T/init.json" > "$T/other.json"; echo '{not json' > "$T/broken.json"
 wrong=""; for f in "$T/no-such-init.json" "$T/other.json" "$T/broken.json" ""; do [ "$(off jira "" "$f")" = "[$MINE]" ] || wrong="$wrong '$f'"; done
 [ -z "$wrong" ] && ok "(p33) a file that is missing or is no init event adds no name" || bad "(p33) names added for:$wrong"
@@ -270,17 +301,18 @@ ended_in 40 limit-never; W="$(cat "$T/stays/limit-never/out/wall" 2>/dev/null ||
   && ok "(p35) a session that ignores TERM is killed after about 10 seconds" || bad "(p35) ignored TERM: wall=$W status=$(cat "$T/stays/limit-never/out/status" 2>/dev/null)"
 for c in "$T"/stays/*/session; do kill -KILL "$(cat "$c")" 2>/dev/null; done; wait
 
-# (p53) flags that cannot be built: no session starts, for either kind
+# (p53) a request or flags that cannot be built: no session starts, for either kind. The jq at $JQ_AT fails after some output, or ends well with none
 mkdir -p "$T/jq-bin"; REAL_JQ="$(command -v jq)"; export REAL_JQ
 cat > "$T/jq-bin/jq" <<'EOF'
 #!/usr/bin/env bash
-case " $* " in *" --arg scratch "*) exit 1 ;; esac
+case " $* " in *" $JQ_AT "*) [ "$JQ_DOES" = empty ] && exit 0; printf '{"part'; exit 1 ;; esac
 exec "$REAL_JQ" "$@"
 EOF
 chmod +x "$T/jq-bin/jq"
-for k in none jira; do
-  kind=(); [ "$k" = none ] || kind=(--jira-key ABC-12)
-  rm -f "$T/args"; PATH="$T/jq-bin:$PATH" TMPDIR="$T/mcp-tmp" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/f-$k" --plans-dir docs/plans ${kind[@]+"${kind[@]}"} >/dev/null 2>&1; RC=$?
+for k in none-flags-part none-flags-empty none-request-part none-request-empty jira-flags-part jira-flags-empty; do
+  kind=(); [ "${k%%-*}" = none ] || kind=(--jira-key ABC-12)
+  at="--argjson jira"; [[ "$k" != *-request-* ]] || at="--arg commit"
+  rm -f "$T/args"; JQ_AT="$at" JQ_DOES="${k##*-}" PATH="$T/jq-bin:$PATH" TMPDIR="$T/mcp-tmp" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/f-$k" --plans-dir docs/plans ${kind[@]+"${kind[@]}"} >/dev/null 2>&1; RC=$?
   [ "$RC" -eq 1 ] && [ "$(cat "$T/f-$k/status")" = setup ] && grep -q flags "$T/f-$k/why" && [ ! -e "$T/args" ] && [ -z "$(ls -A "$T/mcp-tmp")" ] \
     && ok "(p53) $k: flags that cannot be built are exit 1 with the status setup, and no session runs" || bad "(p53) $k: rc=$RC status=$(cat "$T/f-$k/status" 2>/dev/null) why=$(cat "$T/f-$k/why" 2>/dev/null) left=$(ls -A "$T/mcp-tmp")"
 done
@@ -681,8 +713,9 @@ dev_run "$T/dev1"; [ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && [ ! -s "$T/o2
 # (p50) the file tools of each session are held to its copy and its scratch folder, and a link of the PR is a text file in the copy
 SP="$T/it's a [dir]"; mkdir -p "$SP/tree" "$SP/scratch"; echo x > "$SP/tree/a.txt"
 for k in github jira; do
-  more=(); [ "$k" = github ] || more=("$MW" "$T/mcp.json" main)
-  SETS="$(bash "$TOOL" args "$SP/tree" "$SP/scratch" Bash 120000 "$T/none.md" "$k" ${more[@]+"${more[@]}"} | awk 'p { print; exit } $0 == "--settings" { p = 1 }')"
+  # shellcheck disable=SC2016  # $sp is jq's
+  edit='.tree = $sp + "/tree" | .scratch = $sp + "/scratch"'; [ "$k" = github ] || edit="$edit | jira"
+  request "$edit" --arg sp "$SP"; bash "$TOOL" args "$T/request.json" > "$T/flags"; SETS="$(flag --settings)"
   HCMD="$(jq -r '.hooks.PreToolUse[0].hooks[0].command // empty' <<<"$SETS")"; got=""
   for f in "$SP/tree/a.txt" "$SP/scratch/verdict.md" "$R/src/a.txt"; do
     jq -cn --arg f "$f" --arg d "$SP/tree" '{cwd:$d,hook_event_name:"PreToolUse",tool_name:"Read",tool_input:{file_path:$f}}' | bash -c "$HCMD" >/dev/null 2>&1; got="$got$?"

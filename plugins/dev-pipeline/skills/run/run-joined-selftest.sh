@@ -241,6 +241,18 @@ PATH="$d/bin:$PATH" run_case "$d"; expect approved "(j14) the plain session gets
 has_posted 1 -x 'Joined review: no session id for the blind review, so this verdict is the lane review alone.' && [ "$(cat "$FAKE_GH/plain-calls" 2>/dev/null || echo 0)" = 0 ] \
   && join_tail 1 && jq -e '.blind_status == "setup" and .blind == null and .vd.blind == null' <<<"$(devjson 1)" >/dev/null \
   && ok "(j14) a plain session that cannot start posts the lane's verdict alone, and the line's blind_status is setup" || bad "(j14) plain-calls=$(cat "$FAKE_GH/plain-calls" 2>/dev/null) dev=$(devjson 1)"
+# (j17) the plain session's flags cannot be built: args fails after some output in round 1, and ends well with none in round 2
+fixture j17; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_PLAIN_PLAN"; mkdir -p "$d/bin"
+cat > "$d/bin/bash" <<'EOF'
+#!/bin/bash
+case "$*" in */"plain-review.sh args "*/plain-1.1.request) echo --permission-mode; exit 1 ;; */"plain-review.sh args "*/plain-2.*.request) exit 0 ;; esac
+exec /bin/bash "$@"
+EOF
+chmod +x "$d/bin/bash"
+PATH="$d/bin:$PATH" run_case "$d"; expect approved "(j17) two rounds without the flags of the plain session"
+[ "$(cat "$FAKE_GH/plain-calls" 2>/dev/null || echo 0)" = 0 ] && [ "$(devjson 1 | jq -r .blind_status) $(devjson 2 | jq -r .blind_status)" = "setup setup" ] \
+  && has_posted 2 "^Joined review: the blind review's flags could not be written" \
+  && ok "(j17) flags that are cut short or empty start no plain session, and its status is setup" || bad "(j17) plain-calls=$(cat "$FAKE_GH/plain-calls" 2>/dev/null) $(devjson 1) $(devjson 2)"
 # (j15) pass 1 cannot start, so the plain session never launches: its status is not-started. The round is a miss and
 # posts nothing, so the token is read from the run's state; the re-spawned round posts with status ok
 fixture j15; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; : > "$FAKE_PLAIN_PLAN"; fail_od 2

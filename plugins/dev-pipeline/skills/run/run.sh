@@ -369,7 +369,7 @@ cap COST_CEIL RUN_COST_CEILING 100
 cap CHECKS_RED_MAX RUN_CHECKS_RED_MAX 3 int
 cap LANE_TO RUN_LANE_TIMEOUT 1800 int
 # The blind sessions of a review round: pass 1, the plain review and, on a flagged PR, the outsider session; under jira
-# each fetches its own ticket (plain_ticket, plain_args)
+# each fetches its own ticket (plain_ticket, blind_request)
 PLAIN_PROMPT_FILE="$SKILL_DIR/plain-review.md"; PASS1_PROMPT_FILE="$SKILL_DIR/pass-1-review.md"; OUTSIDER_PROMPT_FILE="$SKILL_DIR/outsider-review.md"
 # a session's own waits end 5 minutes inside its bound, never below the harness's own 120 s / 600 s, so a hung
 # command or dispatch fails inside the session while it can still commit and report; capped at the JS timer maximum
@@ -444,7 +444,7 @@ group_stop() { # group_stop <pgid>: TERM the group, KILL it after 10 s
 }
 bounded() { # bounded <secs> <logfile> <cmd...> — a bash watchdog (macOS ships no `timeout`) over a command that leads its own process group; TERM, then KILL after 10s: the cap is a bound
   local secs="$1" log="$2"; shift 2
-  ( cd "${BOUNDED_CWD:-$WT}" && exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- "$@" ) > "$log" 2>"$log.err" < "${BOUNDED_STDIN:-/dev/null}" & CHILD=$!
+  ( cd "$WT" && exec perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!\n"' -- "$@" ) > "$log" 2>"$log.err" < "${BOUNDED_STDIN:-/dev/null}" & CHILD=$!
   local t=0   # fifths of a second waited, counted rather than read from $SECONDS: a laptop's sleep must not use up a session's bound
   while kill -0 "$CHILD" 2>/dev/null; do
     if [ "$t" -ge $((secs * 5)) ]; then reap; return 124; fi
@@ -1311,10 +1311,6 @@ review_allowlist() { # Agent is for the design-fidelity reviewer alone
 # is given, and the plain review (plain-review.md), whose draft the review session judges and the scheduler joins with its own into one
 # verdict and posts. On a PR that tools/outsider-signals.sh flags, the outsider session (outsider-review.md) runs beside
 # them. Their parts are tools/plain-review.sh's alone; the review skills compose the same ones --
-plain_disallowed() { # plain_disallowed <lane scratch>
-  local wt; wt="$(cd "$WT" 2>/dev/null && pwd -P)" || wt="$WT"
-  bash "$TOOLS/plain-review.sh" deny "$DISALLOWED" "$MAIN_ROOT" "$wt" "$1"
-}
 plain_tree() { bash "$TOOLS/plain-review.sh" tree "$WT" "$HEAD_SHA" "$OWN_PLANS" "$1" ${LEFT_OUT[@]+"${LEFT_OUT[@]}"}; }
 plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body and comments, less the lane's own comments and every line that names the plans dir or the
   # record; under jira, the instruction to fetch it, since this process reads no Jira ticket and the session can. A github
@@ -1332,10 +1328,12 @@ plain_ticket() { # plain_ticket <out>: under github, the ticket's title, body an
   fi
   bash "$TOOLS/plain-review.sh" ticket-text none > "$1"; return 1
 }
-plain_args() { # plain_args <tree> <scratch> <rules file>
-  local jira=()
-  [ "$TRACKER" != jira ] || jira=("$MAIN_ROOT" "$MCP_ROOT/base-servers.json" "$OWN_BASE" "$MCP_ROOT/init.json")
-  bash "$TOOLS/plain-review.sh" args "$1" "$2" "$(plain_disallowed "$SCRATCH")" "$REVIEW_BASH_MS" "$3" "$TRACKER" ${jira[@]+"${jira[@]}"}
+blind_request() { # blind_request <plain|pass1|outsider> <attempt> <prompt file> <session id> <the attempt whose inputs it reads>: what the session gets, as plain-review.sh args reads it
+  local r="$PLAIN_ROOT/$1-$2" wt jira=(); wt="$(cd "$WT" 2>/dev/null && pwd -P)" || wt="$WT"
+  [ "$TRACKER" != jira ] || jira=(--arg checkout "$MAIN_ROOT" --arg servers "$MCP_ROOT/base-servers.json" --arg base "$OWN_BASE" --arg init "$MCP_ROOT/init.json")
+  jq -n --arg attempt "$4" --arg commit "$HEAD_SHA" --arg role "$(basename "$3" .md)" --arg name "$ISSUE-$1-$(printf '%s' "$2" | tr -c 'A-Za-z0-9-' '-')" --arg model "$REVIEW_MODEL" \
+    --arg tree "$r/tree" --arg scratch "$r/scratch" --arg prompt "$STATE/$1-$2.prompt" --arg rules "$STATE/rules-$5.md" --arg limit "$REVIEW_TO" \
+    ${jira[@]+"${jira[@]}"} '$ARGS.named + {hidden: $ARGS.positional}' --args "$MAIN_ROOT" "$wt" "$SCRATCH"
 }
 plain_draft() { bash "$TOOLS/plain-review.sh" draft "$1" "$2"; }
 blind_name() { case "$1" in pass1) printf 'pass 1' ;; outsider) printf 'the outsider session' ;; *) printf 'the blind review' ;; esac; }
@@ -1358,14 +1356,14 @@ blind_start() { # blind_start <plain|pass1|outsider> <attempt> <prompt file> [<t
   bash "$TOOLS/plain-review.sh" prompt "$r/scratch/verdict.md" "$STATE/plain-ticket-$from.md" "$diff" "$PLAIN_TICKET" "$3" > "$STATE/$k-$2.prompt" \
     || { BLIND_WHY="$n's prompt could not be written"; blind_status "$k" "$2" prompt; return 1; }
   sid="$(new_uuid)" || { BLIND_WHY="no session id for $n"; blind_status "$k" "$2" setup; return 1; }
-  { plain_args "$r/tree" "$r/scratch" "$STATE/rules-$from.md" && printf '%s\n' --session-id "$sid" -n "$ISSUE-$k-$(printf '%s' "$2" | tr -c 'A-Za-z0-9-' '-')" --model "$REVIEW_MODEL"; } > "$STATE/$k-$2.args" \
+  blind_request "$k" "$2" "$3" "$sid" "$from" > "$STATE/$k-$2.request" && bash "$TOOLS/plain-review.sh" args "$STATE/$k-$2.request" > "$STATE/$k-$2.args" && [ -s "$STATE/$k-$2.args" ] \
     || { BLIND_WHY="$n's flags could not be written"; blind_status "$k" "$2" setup; return 1; }
   say "session: $k $2 $sid ~/.claude*/projects/*/$sid.jsonl"
   date +%s > "$STATE/$k-$2.start"
   # the subshell stops its own session, never its sibling's, at its bound and on a signal. HUP too: a closed terminal, or a
   # HUP to a detached run's group, reaches the subshell directly
-  ( PLAIN_PID=""; PASS1_PID=""; OUTSIDER_PID=""; trap 'trap "" HUP INT TERM; reap; exit 143' TERM INT HUP; BOUNDED_CWD="$r/tree"; BOUNDED_STDIN="$STATE/$k-$2.prompt"
-    bounded "$REVIEW_TO" "$STATE/$k-$2.json" env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"} bash "$TOOLS/plain-review.sh" session "$CLAUDE" "$STATE/$k-$2.args"; rc=$?
+  ( PLAIN_PID=""; PASS1_PID=""; OUTSIDER_PID=""; trap 'trap "" HUP INT TERM; reap; exit 143' TERM INT HUP
+    bounded "$REVIEW_TO" "$STATE/$k-$2.json" env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"} bash "$TOOLS/plain-review.sh" session "$CLAUDE" "$STATE/$k-$2.request" "$STATE/$k-$2.args"; rc=$?
     date +%s > "$STATE/$k-$2.end"; exit "$rc" ) & BLIND_PID=$!
 }
 session_wall() { # session_wall <start file> <end file>: whole seconds between the two epochs, or nothing
