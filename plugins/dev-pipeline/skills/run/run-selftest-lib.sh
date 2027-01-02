@@ -198,7 +198,7 @@ if [ -n "${PASS1_SESSION:-}" ]; then
 fi
 if [ -n "${PLAIN_SESSION:-}" ]; then
   k=$(cat "$S/plain-calls" 2>/dev/null || echo 0); k=$((k+1)); echo "$k" > "$S/plain-calls"
-  cat > "$S/plain-prompt-$k.txt"; printf '%s\n' "$@" > "$S/plain-args-$k.txt"; pwd -P > "$S/plain-cwd-$k.txt"; find . | sort > "$S/plain-tree-$k.txt"
+  cat > "$S/plain-prompt-$k.txt"; printf '%s\n' "$@" > "$S/plain-args-$k.txt"; pwd -P > "$S/plain-cwd-$k.txt"; env > "$S/plain-env-$k.txt"; find . | sort > "$S/plain-tree-$k.txt"
   # what the session could open — its cwd and each --add-dir — searched for the record's own row, the record file and history
   { pwd -P; prev=""; for a in "$@"; do [ "$prev" = --add-dir ] && echo "$a"; prev="$a"; done; } > "$S/plain-dirs-$k.txt"
   : > "$S/plain-reach-$k.txt"

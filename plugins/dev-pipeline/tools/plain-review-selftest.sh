@@ -35,7 +35,7 @@ printf '%s\n' '# Add two' '' 'Append two to a.txt.' 'Record: docs/plans/repo-7-d
 
 cat > "$T/claude" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$@" > "$FAKE_DIR/args"; pwd -P > "$FAKE_DIR/cwd"; cat > "$FAKE_DIR/prompt"
+printf '%s\n' "$@" > "$FAKE_DIR/args"; pwd -P > "$FAKE_DIR/cwd"; cat > "$FAKE_DIR/prompt"; env > "$FAKE_DIR/env"
 ls -A > "$FAKE_DIR/tree"; [ -e docs/plans ] && echo plans >> "$FAKE_DIR/tree"
 case "$FAKE_MODE" in
   verdict) printf '{"subtype":"success","result":"Done.\\n```\\nverdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n```","total_cost_usd":0.25}\n' ;;
@@ -48,12 +48,14 @@ EOF
 chmod +x "$T/claude"
 export PLAIN_CLAUDE="$T/claude" FAKE_DIR="$T"
 
-HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o1" --plans-dir docs/plans \
+SECOND_SHIFT_CONFIG="$T/no-config.json" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o1" --plans-dir docs/plans \
   --ticket "$T/ticket.md" --record repo-7-decisions.md --deny-read "$T/lane-scratch" --model opus >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 0 ] && [ "$(head -1 "$T/o1/verdict.md")" = "verdict: needs-work" ] && grep -qF -- '- [blocker] B1 src/a.txt:2 — bad' "$T/o1/verdict.md" \
   && ! grep -q '```' "$T/o1/verdict.md" && ok "(p1) the verdict in the final message is the draft, fences dropped" || bad "(p1) rc=$RC $(cat "$T/o1/verdict.md" "$T/o1/why" 2>/dev/null)"
 [ "$(cat "$T/cwd")" = "$T/o1/tree" ] && grep -qx 'src' "$T/tree" && ! grep -qx '.git' "$T/tree" && ! grep -qx 'plans' "$T/tree" \
   && ok "(p2) the session runs in a tree of the head with no .git and no plans dir" || bad "(p2) cwd=$(cat "$T/cwd") tree=$(tr '\n' ' ' < "$T/tree")"
+cmp -s "$T/o1/prompt.md" "$T/prompt" && [ "$(awk 'p { print; exit } $0 == "--model" { p = 1 }' "$T/args")" = opus ] && grep -q '^FAKE_MODE=verdict$' "$T/env" && ! grep -q '^SECOND_SHIFT_CONFIG=' "$T/env" \
+  && ok "(p2) it gets the prompt file as its input, the model and the caller's environment without SECOND_SHIFT_CONFIG" || bad "(p2) args=$(tr '\n' ' ' < "$T/args") env: $(grep '^SECOND_SHIFT\|^FAKE' "$T/env")"
 grep -qx '+two' "$T/prompt" && ! grep -q 'secret-record-row\|repo-7-decisions' "$T/prompt" && grep -qx 'Append two to a.txt.' "$T/prompt" \
   && grep -qF "saves it to \`$T/o1/scratch/verdict.md\`" "$T/prompt" && ! grep -q '^<!--' "$T/prompt" \
   && ok "(p3) the prompt holds the diff less the plans dir and the ticket less the record line, below the header" || bad "(p3) $(head -c 600 "$T/prompt")"
@@ -227,7 +229,7 @@ for c in "${SIGNALED[@]}" "${AT_START[@]}" slow-stop int-ignored limit-cleanup l
 cat > "$T/at-start.sh" <<'EOF'
 unset BASH_ENV
 set -T
-trap 'if [ "$BASH_COMMAND" = "SESSION=\$!" ]; then while [ ! -s "$FAKE_DIR/session" ]; do sleep 0.1; done; : > "$FAKE_DIR/sent"; kill -TERM $$; fi' DEBUG
+trap 'if [ "$BASH_COMMAND" = "SESSION=\$!" ]; then for _ in {1..150}; do [ ! -s "$FAKE_DIR/session" ] || break; sleep 0.1; done; : > "$FAKE_DIR/sent"; kill -TERM $$; fi' DEBUG
 EOF
 for c in "${SIGNALED[@]}" "${AT_START[@]}"; do
   case "$c" in *-github) kind=(--ticket "$T/ticket.md") ;; *-jira) kind=(--jira-key ABC-12) ;; *) kind=() ;; esac

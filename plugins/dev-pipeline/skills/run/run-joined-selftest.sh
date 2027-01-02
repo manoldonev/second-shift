@@ -18,13 +18,18 @@ above() { posted "$1" | sed '/^lane vs blind: /,$d'; }   # the k-th body without
 
 # (j1) the plain session returns before the lane review starts; the plain one cannot reach the record
 fixture j1; printf 'build-pr\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; export FAKE_PLAIN_PLAN="$d/plain-plan"; printf 'plain-slow\n' > "$FAKE_PLAIN_PLAN"
-run_case "$d"; expect approved "(j1) the default review is joined"
+RUN_REVIEW_TIMEOUT=3600 HERDR_PROBE=x RUN_WATCH_EDITOR=x run_case "$d"; expect approved "(j1) the default review is joined"
 [ "$(cat "$FAKE_GH/plain-calls" 2>/dev/null)" = 1 ] && [ "$(cat "$FAKE_GH/plain-seen-2.txt" 2>/dev/null)" = 1 ] \
   && ok "(j1) one plain session, returned before the lane review started" || bad "(j1) plain calls=$(cat "$FAKE_GH/plain-calls" 2>/dev/null) plain returned at the review's start=$(cat "$FAKE_GH/plain-seen-2.txt" 2>/dev/null)"
 pa="$FAKE_GH/plain-args-1.txt"; tree="$(cat "$FAKE_GH/plain-cwd-1.txt")"
 [ "$(flag_of "$pa" --tools)" = 'Read,Grep,Glob' ] && [ "$(flag_of "$pa" --allowedTools)" = 'Read,Grep,Glob' ] && grep -qx -- --strict-mcp-config "$pa" \
   && [ "$(grep -cx -- --add-dir "$pa")" -eq 2 ] && grep -qxF "$tree" "$pa" && grep -qx "${tree%/tree}/scratch" "$pa" \
   && ok "(j1) the plain session has and is allowed Read, Grep and Glob only, with no MCP server, and is given its tree and scratch alone" || bad "(j1) plain args: $(tr '\n' ' ' < "$pa")"
+[[ "$tree" == */plain-1.1/tree ]] && cmp -s "$(SD)/plain-1.1.prompt" "$FAKE_GH/plain-prompt-1.txt" && [ "$(flag_of "$pa" --model)" = "$(sed -n 's/.* \[run\] models: .*, review \([^ ]*\) .*/\1/p' <<<"$OUT")" ] \
+  && grep -q '^FAKE_GH=' "$FAKE_GH/plain-env-1.txt" && ! grep -E '^(SECOND_SHIFT_CONFIG|RUN_REVIEW_TIMEOUT|HERDR_PROBE|RUN_WATCH_EDITOR)=' "$FAKE_GH/plain-env-1.txt" \
+  && ok "(j1) it runs in its tree on its prompt and the review model, without the config, the watch's variables and the run's limits" || bad "(j1) cwd=$tree model=$(flag_of "$pa" --model)"
+[ "$(flag_of "$pa" --session-id)" = "$(sed -n 's/.* session: plain 1\.1 \([^ ]*\) .*/\1/p' <<<"$OUT")" ] && [ "$(flag_of "$pa" -n)" = 42-plain-1-1 ] \
+  && ok "(j1) its id is the one that the log names, and its name has the ticket, the kind and the attempt" || bad "(j1) id=$(flag_of "$pa" --session-id) name=$(flag_of "$pa" -n) $(grep 'session: plain' <<<"$OUT")"
 dis="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$pa")"
 main_p="$(cd "$d/main" && pwd -P)"; wt_p="$(cd "$d" && pwd -P)/wt/42"
 [[ ",$dis," == *",Agent,"* && ",$dis," == *",Bash,"* && ",$dis," == *",Write,"* && "$dis" == *"Read(/$main_p/**)"* && "$dis" == *"Read(/$wt_p/**)"* && "$dis" == *"-scratch."*"/**)"* ]] \

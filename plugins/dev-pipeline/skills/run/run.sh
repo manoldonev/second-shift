@@ -1349,7 +1349,7 @@ blind_status() { # blind_status <plain|pass1|outsider> <attempt> <token>: the to
   printf '%s\n' "$3" > "$STATE/$1-$2.status"
 }
 blind_start() { # blind_start <plain|pass1|outsider> <attempt> <prompt file> [<the attempt whose inputs it reads, when that is another one>]: the session in the background, its subshell in BLIND_PID; 1 with BLIND_WHY
-  local k="$1" n r="$PLAIN_ROOT/$1-$2" from="${4:-$2}" diff sid a args=()
+  local k="$1" n r="$PLAIN_ROOT/$1-$2" from="${4:-$2}" diff sid
   n="$(blind_name "$k")"; BLIND_PID=""; diff="$STATE/plain-diff-$from.diff"
   plain_tree "$r/tree" && mkdir -p "$r/scratch" || { BLIND_WHY="$n's tree could not be written"; blind_status "$k" "$2" tree; return 1; }
   # its prompt asks for the agent files too, which the other two sessions never get
@@ -1358,15 +1358,14 @@ blind_start() { # blind_start <plain|pass1|outsider> <attempt> <prompt file> [<t
   bash "$TOOLS/plain-review.sh" prompt "$r/scratch/verdict.md" "$STATE/plain-ticket-$from.md" "$diff" "$PLAIN_TICKET" "$3" > "$STATE/$k-$2.prompt" \
     || { BLIND_WHY="$n's prompt could not be written"; blind_status "$k" "$2" prompt; return 1; }
   sid="$(new_uuid)" || { BLIND_WHY="no session id for $n"; blind_status "$k" "$2" setup; return 1; }
-  plain_args "$r/tree" "$r/scratch" "$STATE/rules-$from.md" > "$STATE/$k-$2.args" || { BLIND_WHY="$n's flags could not be written"; blind_status "$k" "$2" setup; return 1; }
-  while IFS= read -r a; do args+=("$a"); done < "$STATE/$k-$2.args"
+  { plain_args "$r/tree" "$r/scratch" "$STATE/rules-$from.md" && printf '%s\n' --session-id "$sid" -n "$ISSUE-$k-$(printf '%s' "$2" | tr -c 'A-Za-z0-9-' '-')" --model "$REVIEW_MODEL"; } > "$STATE/$k-$2.args" \
+    || { BLIND_WHY="$n's flags could not be written"; blind_status "$k" "$2" setup; return 1; }
   say "session: $k $2 $sid ~/.claude*/projects/*/$sid.jsonl"
   date +%s > "$STATE/$k-$2.start"
   # the subshell stops its own session, never its sibling's, at its bound and on a signal. HUP too: a closed terminal, or a
   # HUP to a detached run's group, reaches the subshell directly
   ( PLAIN_PID=""; PASS1_PID=""; OUTSIDER_PID=""; trap 'trap "" HUP INT TERM; reap; exit 143' TERM INT HUP; BOUNDED_CWD="$r/tree"; BOUNDED_STDIN="$STATE/$k-$2.prompt"
-    bounded "$REVIEW_TO" "$STATE/$k-$2.json" env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"} -u SECOND_SHIFT_CONFIG "$CLAUDE" -p --session-id "$sid" \
-      -n "$ISSUE-$k-$(printf '%s' "$2" | tr -c 'A-Za-z0-9-' '-')" --model "$REVIEW_MODEL" "${args[@]}"; rc=$?
+    bounded "$REVIEW_TO" "$STATE/$k-$2.json" env ${WATCH_UNSET[@]+"${WATCH_UNSET[@]}"} bash "$TOOLS/plain-review.sh" session "$CLAUDE" "$STATE/$k-$2.args"; rc=$?
     date +%s > "$STATE/$k-$2.end"; exit "$rc" ) & BLIND_PID=$!
 }
 session_wall() { # session_wall <start file> <end file>: whole seconds between the two epochs, or nothing

@@ -51,7 +51,9 @@
 #                       file tools open only what is in <tree> and <scratch>;
 #   plain-review.sh args <tree> <scratch> <disallowed> <bash-ms> <rules-file> jira <checkout> <mcp-config-file> <base> [<init event file>]
 #                       under jira, with the ticket reads; the last file is the one of mcp-settings
-#   plain-review.sh draft <result-json> <out>   the verdict the final message carries, fences and trailing prose dropped; 1 when none
+#   plain-review.sh session <program> <args-file>   becomes the session: <program> -p with the flags of the file, without
+#                       SECOND_SHIFT_CONFIG. The caller gives the folder and the input. 1 when there are no flags
+#   plain-review.sh draft <result-json> <out> the verdict the final message carries, fences and trailing prose dropped; 1 when none
 #   plain-review.sh reason <exit code> <result-json> <session-stderr>   one line that says why a session gave no verdict: its exit
 #                       code and a text of at most 300 characters. The text can hold anything, so it goes in no comment
 #   plain-review.sh out-dir <head-sha>   ${TMPDIR:-/tmp}/plain-review-<sha>: the out dir `run` uses with no --out, so a
@@ -74,7 +76,7 @@ set -uo pipefail
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,70p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,72p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
@@ -493,6 +495,15 @@ args() {
     --settings "$sets" --tools "$tools" --allowedTools "$files" --max-turns 150
 }
 
+# Each caller stops the process that it started, so this one becomes the session and leaves no process in between
+session() {
+  local a flags=()
+  [ -r "$2" ] && [ -s "$2" ] || return 1
+  while IFS= read -r a; do flags+=("$a"); done < "$2"
+  unset SECOND_SHIFT_CONFIG
+  exec "$1" -p "${flags[@]}"
+}
+
 draft() {
   jq -r 'select(.subtype == "success") | .result // empty' "$1" 2>/dev/null \
     | awk '/^```/ { next } !on && /^verdict: (approve|needs-work)[ \t]*$/ { on = 1 }
@@ -556,12 +567,12 @@ run() {
   why() { printf '%s\n' "$1" > "$out/status"; printf '%s\n' "$2" > "$out/why"; return 1; }
   mkdir -p "$out/scratch" || { echo "plain-review: cannot create $out" >&2; return 2; }
   out="$(physical "$out")"
-  local dis ms a own flags=() reads=() names=()
+  local dis ms a own reads=() names=()
   reads=("$(physical "$wt")"); for d in ${deny[@]+"${deny[@]}"}; do reads+=("$(physical "$d")"); done
   for d in "${reads[@]}"; do
     case "$out/" in "${d%/}/"*) echo "plain-review: the out dir $out is inside the denied path $d, so the session could not read its own tree" >&2; return 2 ;; esac
   done
-  rm -rf "$out/tree" "$out/scratch"/* && rm -f "$out"/{why,status,verdict.md,ticket,ticket.md,diff.diff,rules.md,prompt.md,result.json,session.err,start,end,wall} \
+  rm -rf "$out/tree" "$out/scratch"/* && rm -f "$out"/{why,status,verdict.md,ticket,ticket.md,diff.diff,rules.md,prompt.md,args,result.json,session.err,start,end,wall} \
     || { echo "plain-review: cannot clear $out" >&2; return 2; }
   own="$(own_base "$wt" "$base" "$mine")" || { why setup "the repo's own base branch (baseBranch, else the default branch) could not be read from origin for the blind review: fetch it, then start the review again"; return; }
   [ -n "$plans" ] || plans="$(plans_dir "$wt" "$own")"
@@ -579,14 +590,13 @@ run() {
   trap session_stop EXIT; trap stopped TERM INT HUP
   [ "$tracker" = github ] || mcp_file "$wt" "$own" || { why setup "the blind review's MCP config could not be written"; return; }
   rules "$wt" "$own" "$head" > "$out/rules.md" 2>/dev/null || { why setup "the base branch's rules could not be read for the blind review"; return; }
-  a="$(args "$out/tree" "$out/scratch" "$dis" "$ms" "$out/rules.md" "$tracker" "$wt" "$MCP_DIR/mcp.json" "$own")" || { why setup "the blind review's flags could not be written"; return; }
-  while IFS= read -r d; do flags+=("$d"); done <<<"$a"
-  [ -z "$model" ] || flags+=(--model "$model")
+  { args "$out/tree" "$out/scratch" "$dis" "$ms" "$out/rules.md" "$tracker" "$wt" "$MCP_DIR/mcp.json" "$own" && { [ -z "$model" ] || printf '%s\n' --model "$model"; }; } > "$out/args" \
+    || { why setup "the blind review's flags could not be written"; return; }
   local t0 t=0; t0="$(date +%s)"; echo "$t0" > "$out/start"; rm -f "$out/wall"
   ended() { local t1; t1="$(date +%s)"; echo "$t1" > "$out/end"; echo $((t1 - t0)) > "$out/wall"; }
   # a signal before the id is saved would leave the session running, so it waits for the id
   local held=""; trap 'held=1' TERM INT HUP
-  ( cd "$out/tree" && exec env -u SECOND_SHIFT_CONFIG "${PLAIN_CLAUDE:-claude}" -p "${flags[@]}" ) < "$out/prompt.md" > "$out/result.json" 2> "$out/session.err" &
+  ( cd "$out/tree" && session "${PLAIN_CLAUDE:-claude}" "$out/args" ) <"$out/prompt.md" > "$out/result.json" 2> "$out/session.err" &
   SESSION=$!
   trap stopped TERM INT HUP; [ -z "$held" ] || stopped
   while kill -0 "$SESSION" 2>/dev/null; do
@@ -617,6 +627,7 @@ case "$cmd" in
   base-settings) [ $# -eq 2 ] || usage; base_settings "$@" ;;
   rules) [ $# -eq 3 ] || usage; rules "$@" ;;
   args) [ $# -eq 9 ] || [ $# -eq 10 ] || { [ $# -eq 6 ] && [ "$6" != jira ]; } || usage; args "$@" ;;
+  session) [ $# -eq 2 ] || usage; session "$@" ;;
   draft) [ $# -eq 2 ] || usage; draft "$@" ;;
   reason) [ $# -eq 3 ] || usage; reason "$@" ;;
   out-dir) [ $# -eq 1 ] || usage; out_dir "$1" || usage ;;
