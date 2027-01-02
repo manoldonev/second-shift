@@ -198,7 +198,7 @@ if [ -n "${PASS1_SESSION:-}" ]; then
 fi
 if [ -n "${PLAIN_SESSION:-}" ]; then
   k=$(cat "$S/plain-calls" 2>/dev/null || echo 0); k=$((k+1)); echo "$k" > "$S/plain-calls"
-  cat > "$S/plain-prompt-$k.txt"; printf '%s\n' "$@" > "$S/plain-args-$k.txt"; pwd -P > "$S/plain-cwd-$k.txt"; find . | sort > "$S/plain-tree-$k.txt"
+  cat > "$S/plain-prompt-$k.txt"; printf '%s\n' "$@" > "$S/plain-args-$k.txt"; pwd -P > "$S/plain-cwd-$k.txt"; env > "$S/plain-env-$k.txt"; find . | sort > "$S/plain-tree-$k.txt"
   # what the session could open — its cwd and each --add-dir — searched for the record's own row, the record file and history
   { pwd -P; prev=""; for a in "$@"; do [ "$prev" = --add-dir ] && echo "$a"; prev="$a"; done; } > "$S/plain-dirs-$k.txt"
   : > "$S/plain-reach-$k.txt"
@@ -207,8 +207,12 @@ if [ -n "${PLAIN_SESSION:-}" ]; then
     find "$dd" -name .git -o -name '*-decisions.md' >> "$S/plain-reach-$k.txt" 2>/dev/null
   done < "$S/plain-dirs-$k.txt"
   plan=$(sed -n "${k}p" "${FAKE_PLAIN_PLAN:-/dev/null}" 2>/dev/null); [ -n "$plan" ] || plan=plain-approve
-  r=""
+  r=""; cost=0.5; code=0
   case "$plan" in
+    plain-free)          cost=0; r=$'verdict: approve\n## Findings\nNone.' ;;
+    plain-exit-1)        code=1; r=$'verdict: approve\n## Findings\nNone.' ;;
+    plain-blocks-ending) for s in "$S"/../main/.claude/pipeline-state/run-42/*/; do mkdir "$s$(basename "$(dirname "$(pwd -P)")").ending"; done; r=$'verdict: approve\n## Findings\nNone.' ;;   # a folder where the run saves the ending
+    plain-crash-free)    printf '{"subtype":"error_during_execution","is_error":true,"errors":["the process died"],"total_cost_usd":0,"modelUsage":{}}\n'; exit 1 ;;   # code.claude.com/docs/en/agent-sdk/cost-tracking
     plain-approve)       r=$'verdict: approve\n## Findings\nNone.' ;;
     plain-blocker-agree) r=$'```\nverdict: needs-work\n## Findings\n- [blocker] B1 src/a.ts:4 — the defect the lane saw\n- [note] N1 src/a.ts:9 — a plain note\n```' ;;
     plain-blocker-new)   r=$'verdict: needs-work\n## Findings\n- [blocker] B1 src/other.ts:20 — a defect only plain saw\n  Scenario: an empty list → a crash' ;;
@@ -222,8 +226,8 @@ if [ -n "${PLAIN_SESSION:-}" ]; then
     plain-crash)         printf '{"subtype":"error_during_execution","total_cost_usd":0.5}\n'; exit 1 ;;
   esac
   date +%s > "$S/plain-returned-$k"
-  jq -n --arg r "$r" '{subtype:"success",result:$r,total_cost_usd:0.5,num_turns:2,usage:{input_tokens:1,output_tokens:2,cache_read_input_tokens:3,cache_creation_input_tokens:4},
-    modelUsage:{"claude-sonnet-5-5":{costUSD:0.5}}}'; exit 0
+  jq -n --arg r "$r" --argjson c "$cost" '{subtype:"success",result:$r,total_cost_usd:$c,num_turns:2,usage:{input_tokens:1,output_tokens:2,cache_read_input_tokens:3,cache_creation_input_tokens:4},
+    modelUsage:{"claude-sonnet-5-5":{costUSD:$c}}}'; exit "$code"
 fi
 n=$(cat "$S/calls" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$S/calls"
 plan=$(sed -n "${n}p" "$FAKE_CLAUDE_PLAN"); prompt="$(cat)"; [ -n "$prompt" ] || prompt="${@: -1}"   # stdin is the contract; the argv fallback lets (q12) fail for the real reason against an argv-passing run.sh

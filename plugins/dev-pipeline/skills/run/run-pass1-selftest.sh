@@ -82,6 +82,9 @@ RUN_REVIEW_TIMEOUT=3 run_case "$d"; expect approved "(p5) a pass 1 past the revi
   && ok "(p5) the slow pass 1 is stopped at RUN_REVIEW_TIMEOUT and no review session starts on it" \
   || bad "(p5) calls=$(cat "$FAKE_GH/calls") $(grep 'pass 1' <<<"$OUT" | tail -n 2)"
 
+jq -e '.ending == "timeout" and .exit == "timeout" and .reason == null and .cost_usd == "unknown" and .role == "pass-1-review" and (.commit | test("^[0-9a-f]{40}$"))' "$(SD)/pass1-1.1.ending" >/dev/null 2>&1 && grep -q '^unpriced: pass1-1\.1 (' "$FAKE_GH/issue-comments" \
+  && ok "(p5) its saved ending is timeout, and the closing comment names it as unpriced" || bad "(p5) ending: $(cat "$(SD)/pass1-1.1.ending" 2>&1) $(grep '^unpriced' "$FAKE_GH/issue-comments")"
+
 # (p6) the review approves and never mentions the pass-1 blocker: the posted verdict is a needs-work that lists it, and the
 # next build reads it. Round 2 is a later review, so its prompt carries every rule on a pass-1 id
 fixture p6; printf 'build-pr\nreview-approve\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'pass1-blocker\npass1-none\n' > "$FAKE_PASS1_PLAN"; : > "$FAKE_PLAIN_PLAN"

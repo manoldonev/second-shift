@@ -35,25 +35,28 @@ printf '%s\n' '# Add two' '' 'Append two to a.txt.' 'Record: docs/plans/repo-7-d
 
 cat > "$T/claude" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$@" > "$FAKE_DIR/args"; pwd -P > "$FAKE_DIR/cwd"; cat > "$FAKE_DIR/prompt"
+printf '%s\n' "$@" > "$FAKE_DIR/args"; pwd -P > "$FAKE_DIR/cwd"; cat > "$FAKE_DIR/prompt"; env > "$FAKE_DIR/env"
 ls -A > "$FAKE_DIR/tree"; [ -e docs/plans ] && echo plans >> "$FAKE_DIR/tree"
 case "$FAKE_MODE" in
   verdict) printf '{"subtype":"success","result":"Done.\\n```\\nverdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n```","total_cost_usd":0.25}\n' ;;
   none) printf '{"subtype":"success","result":"I could not decide."}\n' ;;
   slow) sleep 30 ;;
-  ends) cat "$FAKE_DIR/says-out"; cat "$FAKE_DIR/says-err" >&2; exit "$FAKE_RC" ;;
+  ends) [ -z "${FAKE_BLOCK:-}" ] || mkdir ../ending   # where run saves the ending
+    cat "$FAKE_DIR/says-out"; cat "$FAKE_DIR/says-err" >&2; exit "$FAKE_RC" ;;
   killed) kill -KILL $$ ;;
 esac
 EOF
 chmod +x "$T/claude"
 export PLAIN_CLAUDE="$T/claude" FAKE_DIR="$T"
 
-HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o1" --plans-dir docs/plans \
+SECOND_SHIFT_CONFIG="$T/no-config.json" HOME="$T/home" CLAUDE_CONFIG_DIR="$T/cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o1" --plans-dir docs/plans \
   --ticket "$T/ticket.md" --record repo-7-decisions.md --deny-read "$T/lane-scratch" --model opus >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 0 ] && [ "$(head -1 "$T/o1/verdict.md")" = "verdict: needs-work" ] && grep -qF -- '- [blocker] B1 src/a.txt:2 — bad' "$T/o1/verdict.md" \
   && ! grep -q '```' "$T/o1/verdict.md" && ok "(p1) the verdict in the final message is the draft, fences dropped" || bad "(p1) rc=$RC $(cat "$T/o1/verdict.md" "$T/o1/why" 2>/dev/null)"
 [ "$(cat "$T/cwd")" = "$T/o1/tree" ] && grep -qx 'src' "$T/tree" && ! grep -qx '.git' "$T/tree" && ! grep -qx 'plans' "$T/tree" \
   && ok "(p2) the session runs in a tree of the head with no .git and no plans dir" || bad "(p2) cwd=$(cat "$T/cwd") tree=$(tr '\n' ' ' < "$T/tree")"
+cmp -s "$T/o1/prompt.md" "$T/prompt" && [ "$(awk 'p { print; exit } $0 == "--model" { p = 1 }' "$T/args")" = opus ] && grep -q '^FAKE_MODE=verdict$' "$T/env" && ! grep -q '^SECOND_SHIFT_CONFIG=' "$T/env" \
+  && ok "(p2) it gets the prompt file as its input, the model and the caller's environment without SECOND_SHIFT_CONFIG" || bad "(p2) args=$(tr '\n' ' ' < "$T/args") env: $(grep '^SECOND_SHIFT\|^FAKE' "$T/env")"
 grep -qx '+two' "$T/prompt" && ! grep -q 'secret-record-row\|repo-7-decisions' "$T/prompt" && grep -qx 'Append two to a.txt.' "$T/prompt" \
   && grep -qF "saves it to \`$T/o1/scratch/verdict.md\`" "$T/prompt" && ! grep -q '^<!--' "$T/prompt" \
   && ok "(p3) the prompt holds the diff less the plans dir and the ticket less the record line, below the header" || bad "(p3) $(head -c 600 "$T/prompt")"
@@ -61,8 +64,8 @@ DIS="$(awk 'p { print; exit } $0 == "--disallowedTools" { p = 1 }' "$T/args")"
 ALW="$(awk 'p { print; exit } $0 == "--allowedTools" { p = 1 }' "$T/args")"
 TLS="$(awk 'p { print; exit } $0 == "--tools" { p = 1 }' "$T/args")"
 [ "$TLS" = "Read,Grep,Glob" ] && [ "$ALW" = "Read,Grep,Glob" ] && case ",$DIS," in *",Bash,"*",Read(/$R/**),Read(/$T/lane-scratch/**),"*) true ;; *) false ;; esac \
-  && grep -qx -- '--strict-mcp-config' "$T/args" && grep -qx opus "$T/args" \
-  && ok "(p4) Read/Grep/Glob only, no MCP, and reads of the checkout and each --deny-read path denied" || bad "(p4) tools=$TLS allow=$ALW deny=$DIS"
+  && grep -qx -- '--strict-mcp-config' "$T/args" && grep -qx opus "$T/args" && ! grep -qx -e '--session-id' -e '-n' "$T/args" \
+  && ok "(p4) Read/Grep/Glob only, no MCP, no session id or name, and reads of the checkout and each --deny-read path denied" || bad "(p4) tools=$TLS allow=$ALW deny=$DIS"
 WRITES="addCommentToJiraIssue addWorklogToJiraIssue createIssueLink createJiraIssue editJiraIssue transitionJiraIssue createConfluencePage updateConfluencePage createConfluenceFooterComment createConfluenceInlineComment createCompassComponent createCompassComponentRelationship createCompassCustomFieldDefinition addTeamworkGraphContext"
 # the version 2 names are from support.atlassian.com/atlassian-rovo-mcp-server/docs/supported-tools: one write per verb
 WRITES_V2="addOrEditJiraIssueComment approveJsmRequestResolverPlans archiveConfluenceContent completeConfluenceTask convertJiraIssueHierarchy copyConfluenceContent createJiraIssue decideJsmRequestApproval deleteJiraIssue disableConfluencePublicLink editJiraIssue enableConfluencePublicLink manageJiraProjectVersion moveConfluenceContent removeConfluenceReaction reopenConfluenceTask replaceConfluenceContentPermissions restoreConfluenceContentVersion setConfluenceSpaceInstructions starConfluenceContent transitionJiraIssue unarchiveConfluenceContent unstarConfluenceContent unwatchConfluenceContent updateJiraProject uploadAttachmentToJiraIssue watchJiraIssue executeWrite executeDestructive"
@@ -172,8 +175,54 @@ off() { CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" mcp-settings "$MW" "$@" | jq
 MINE='"local-off","toggled-off","both-off","user-srv","plugin:tracker:jira","claude.ai Atlassian Rovo"'
 [ "$(off jira "" "$T/init.json")" = "[$MINE,\"claude.ai Mail (my team)\",\"claude.ai Design\"]" ] && [ "$(off jira,figma "" "$T/init.json")" = "[$MINE,\"claude.ai Mail (my team)\"]" ] \
   && ok "(p33) with an init event, each connected connector with no listed read of the families is denied too, and no other server" || bad "(p33) jira $(off jira "" "$T/init.json") both $(off jira,figma "" "$T/init.json")"
-ARGS_OFF="$(CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" args "$T/m1/tree" "$T/m1/scratch" X 1000 "$T/none" jira "$MW" "$T/x.json" main "$T/init.json" | awk 'p { print; exit } $0 == "--settings" { p = 1 }' | jq -c '[.deniedMcpServers[].serverName]')"
-[ "$ARGS_OFF" = "$(off jira "" "$T/init.json")" ] && ok "(p33) the jira form of args takes the same file" || bad "(p33) args: $ARGS_OFF"
+request() { # request <jq edit of a request with the required values alone> [<jq flag>...]
+  local edit="$1"; shift
+  jq -n --arg t "$T" "$@" '{commit:"abc",role:"plain-review",tree:($t + "/m1/tree"),scratch:($t + "/m1/scratch"),prompt:($t + "/m1/prompt.md"),rules:($t + "/none.md"),limit:"3600",hidden:[$t + "/repo"]}
+    | def jira: . + {checkout:($t + "/mcp-main"),servers:($t + "/x.json"),base:"main"}; '"$edit" > "$T/request.json"
+}
+# (p55) args reads the request alone
+flag() { awk -v f="$1" 'p { print; exit } $0 == f { p = 1 }' "$T/flags"; }
+# shellcheck disable=SC2016  # $t is jq's
+request 'jira | .init = $t + "/init.json"'; CLAUDE_CONFIG_DIR="$T/mcp-cfg" bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?
+ARGS_OFF="$(flag --settings | jq -c '[.deniedMcpServers[].serverName]')"
+[ "$RC" -eq 0 ] && [ "$ARGS_OFF" = "$(off jira "" "$T/init.json")" ] && [ "$(flag --mcp-config)" = "$T/x.json" ] && [ "$(flag --tools)" = Read,Grep,Glob,ToolSearch ] && ! grep -qx -- --strict-mcp-config "$T/flags" \
+  && ok "(p55) a Jira request gives its server file, the ticket reads and the denied connectors of its init event" || bad "(p55) jira: rc=$RC $ARGS_OFF"
+# shellcheck disable=SC2016  # $t is jq's
+request '.attempt = "id-1" | .name = "a name" | .model = "opus" | .hidden += [$t + "/b"]'; bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?
+[ "$RC" -eq 0 ] && [ "$(flag --session-id)|$(flag -n)|$(flag --model)" = "id-1|a name|opus" ] && [[ "$(flag --disallowedTools)," == *",Read(/$T/repo/**),Read(/$T/b/**),"* ]] && [ "$(flag --tools)" = Read,Grep,Glob ] \
+  && grep -qx -- --strict-mcp-config "$T/flags" && [ "$(flag --settings | jq -r .env.BASH_MAX_TIMEOUT_MS)" = 3300000 ] && ok "(p55) the id, the name, the model, the hidden folders and the limit become flags" || bad "(p55) github: rc=$RC $(tr '\n' ' ' < "$T/flags")"
+request .; bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?
+[ "$RC" -eq 0 ] && ! grep -qx -e --session-id -e -n -e --model "$T/flags" && ok "(p55) without them there is no such flag" || bad "(p55) bare: rc=$RC $(tr '\n' ' ' < "$T/flags")"
+wrong=""
+refuses() { local o; o="$(bash "$TOOL" args "$T/request.json" 2>&1)"; RC=$?; [ "$RC" -eq 1 ] && [ -z "$o" ] || wrong="$wrong [$1: rc=$RC]"; } # refuses <label>
+for e in 'del(.commit)' 'del(.role)' 'del(.tree)' 'del(.scratch)' 'del(.prompt)' 'del(.rules)' 'del(.limit)' '.commit = ""' '.role = 7' '.scratch += "\nx"' '.name = "a\nb"' '.model = ""' '.limit = "1.5"' '.limit = "-1"' '.limit = 3600' \
+  'del(.hidden)' '.hidden = []' '.hidden = "/x"' '.hidden += [7]' '.hidden += [""]' '.tree += "-gone"' '.prompt += "-gone"' 'jira | del(.servers)' 'jira | del(.checkout)' 'jira | del(.base)' '.init = "/x"' '[.]'; do
+  request "$e"; refuses "$e"
+done
+request ., .; refuses "two objects"; echo '{not json' > "$T/request.json"; refuses "no JSON"; rm "$T/request.json"; refuses "no file"
+[ -z "$wrong" ] && ok "(p55) a request that is missing, incomplete or wrong is exit 1 with no output" || bad "(p55) accepted:$wrong"
+request '.limit = "0"'; bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?; bash "$TOOL" args >/dev/null 2>&1; RC2=$?
+[ "$RC" -eq 0 ] && [ "$(flag --settings | jq -r .env.BASH_MAX_TIMEOUT_MS)" = 120000 ] && [ "$RC2" -eq 2 ] && ok "(p55) a limit of 0 counts, and no request is usage" || bad "(p55) limit 0: rc=$RC,$RC2"
+# session starts nothing without its folder, its input or its flags, and ends with the code of the program
+wrong=""; printf '#!/bin/sh\necho started; exit 7\n' > "$T/program"; chmod +x "$T/program"; : > "$T/no-flags"
+starts() { local o; o="$(bash "$TOOL" session "$T/program" "$T/request.json" "$2" 2>&1)"; RC=$?; [ "$RC|$o" = "$3" ] || wrong="$wrong [$1: rc=$RC $o]"; } # starts <label> <flag file> <exit code|output>
+request .; starts good "$T/flags" '7|started'; starts "empty flags" "$T/no-flags" '1|'; starts "no flags" "$T/gone" '1|'
+request '.tree += "-gone"'; starts "no folder" "$T/flags" '1|'; request '.prompt += "-gone"'; starts "no input" "$T/flags" '1|'
+bash "$TOOL" session "$T/program" "$T/request.json" >/dev/null 2>&1; RC=$?
+[ -z "$wrong" ] && [ "$RC" -eq 2 ] && ok "(p55) session starts nothing when its folder, input or flags are not there" || bad "(p55) session: usage=$RC$wrong"
+# the flag file changes after the check of session and before its read: the cd stands between the two
+cat > "$T/at-read.sh" <<'EOF'
+unset BASH_ENV
+set -T
+trap 'case "$BASH_COMMAND" in "cd \"\$tree\""*) rm "$GOING"; case "$LEAVES" in folder) mkdir "$GOING" ;; empty) : > "$GOING" ;; esac; : > "$GOING.hit" ;; esac' DEBUG
+EOF
+request .; export GOING="$T/going"; wrong=""
+for b in /bin/bash "$(command -v bash)"; do for l in nothing folder empty; do
+  rm -rf "$GOING" "$GOING.hit"; cp "$T/flags" "$GOING"
+  GOT="$(BASH_ENV="$T/at-read.sh" LEAVES="$l" "$b" "$TOOL" session "$T/program" "$T/request.json" "$GOING" 2>&1)"; RC=$?
+  [ "$RC|$GOT" = '1|' ] && [ -e "$GOING.hit" ] || wrong="$wrong [$b, $l: rc=$RC $GOT]"
+done; done
+[ -z "$wrong" ] && ok "(p55) session starts nothing when the flag file goes away, becomes a folder or is emptied after its check, in each bash here" || bad "(p55) flags gone after the check:$wrong"
 jq -c '.subtype = "status"' "$T/init.json" > "$T/other.json"; echo '{not json' > "$T/broken.json"
 wrong=""; for f in "$T/no-such-init.json" "$T/other.json" "$T/broken.json" ""; do [ "$(off jira "" "$f")" = "[$MINE]" ] || wrong="$wrong '$f'"; done
 [ -z "$wrong" ] && ok "(p33) a file that is missing or is no init event adds no name" || bad "(p33) names added for:$wrong"
@@ -227,7 +276,7 @@ for c in "${SIGNALED[@]}" "${AT_START[@]}" slow-stop int-ignored limit-cleanup l
 cat > "$T/at-start.sh" <<'EOF'
 unset BASH_ENV
 set -T
-trap 'if [ "$BASH_COMMAND" = "SESSION=\$!" ]; then while [ ! -s "$FAKE_DIR/session" ]; do sleep 0.1; done; : > "$FAKE_DIR/sent"; kill -TERM $$; fi' DEBUG
+trap 'if [ "$BASH_COMMAND" = "SESSION=\$!" ]; then for _ in {1..150}; do [ ! -s "$FAKE_DIR/session" ] || break; sleep 0.1; done; : > "$FAKE_DIR/sent"; kill -TERM $$; fi' DEBUG
 EOF
 for c in "${SIGNALED[@]}" "${AT_START[@]}"; do
   case "$c" in *-github) kind=(--ticket "$T/ticket.md") ;; *-jira) kind=(--jira-key ABC-12) ;; *) kind=() ;; esac
@@ -239,7 +288,7 @@ stays int-ignored IGNORE 0.1 &
 stays limit-cleanup DEFAULT 4 --timeout 1 &
 stays limit-never DEFAULT never --timeout 1 &
 for c in "${SIGNALED[@]}" slow-stop int-ignored; do i=0; while [ ! -s "$T/stays/$c/session" ] && [ "$i" -lt 150 ]; do sleep 0.2; i=$((i + 1)); done; done
-FILES="$(find "$T/stays/slow-stop/tmp" -type f | grep -c .)"
+FILES="$(find "$T/stays/slow-stop/tmp" -type f -name mcp.json | grep -c .)"
 signal slow-stop TERM; signal int-ignored INT
 for c in "${SIGNALED[@]}"; do signal "$c" "${c%%-*}"; done
 # the script sees the signal after its own sleep of 1 second
@@ -250,7 +299,7 @@ signal slow-stop TERM; signal slow-stop HUP
 ended_in 20 slow-stop; [ "$(cat "$T/stays/slow-stop/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/slow-stop/cleaned" ] && ! runs slow-stop session \
   && ok "(p35) further signals do not cut the stop short: the session finishes its cleanup, then the script exits 143" || bad "(p35) slow stop: rc=$(cat "$T/stays/slow-stop/rc" 2>/dev/null) cleaned=$(ls "$T/stays/slow-stop")"
 wrong=""; for c in "${SIGNALED[@]}"; do
-  ended_in 20 "$c"; [ "$(cat "$T/stays/$c/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/$c/cleaned" ] && ! runs "$c" session && [ -z "$(ls -A "$T/stays/$c/tmp")" ] || wrong="$wrong $c:rc=$(cat "$T/stays/$c/rc" 2>/dev/null)"
+  ended_in 20 "$c"; [ "$(cat "$T/stays/$c/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/$c/cleaned" ] && ! runs "$c" session && [ -z "$(ls -A "$T/stays/$c/tmp")" ] && [ ! -e "$T/stays/$c/out/ending" ] || wrong="$wrong $c:rc=$(cat "$T/stays/$c/rc" 2>/dev/null)"
 done
 [ -z "$wrong" ] && ok "(p35) a TERM, a HUP or an INT to the script alone ends the session and exits 143, with a GitHub ticket, a Jira key and no ticket" || bad "(p35)$wrong"
 wrong=""; for c in "${AT_START[@]}"; do
@@ -268,20 +317,41 @@ ended_in 40 limit-never; W="$(cat "$T/stays/limit-never/out/wall" 2>/dev/null ||
   && ok "(p35) a session that ignores TERM is killed after about 10 seconds" || bad "(p35) ignored TERM: wall=$W status=$(cat "$T/stays/limit-never/out/status" 2>/dev/null)"
 for c in "$T"/stays/*/session; do kill -KILL "$(cat "$c")" 2>/dev/null; done; wait
 
-# (p53) flags that cannot be built: no session starts, for either kind
+# (p53) a request or flags that cannot be built: no session starts, for either kind. The jq at $JQ_AT fails after some output, or ends well with none
 mkdir -p "$T/jq-bin"; REAL_JQ="$(command -v jq)"; export REAL_JQ
 cat > "$T/jq-bin/jq" <<'EOF'
 #!/usr/bin/env bash
-case " $* " in *" --arg scratch "*) exit 1 ;; esac
+case " $* " in *" $JQ_AT "*) [ "$JQ_DOES" = empty ] && exit 0; printf '{"part'; exit 1 ;; esac
 exec "$REAL_JQ" "$@"
 EOF
 chmod +x "$T/jq-bin/jq"
-for k in none jira; do
-  kind=(); [ "$k" = none ] || kind=(--jira-key ABC-12)
-  rm -f "$T/args"; PATH="$T/jq-bin:$PATH" TMPDIR="$T/mcp-tmp" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/f-$k" --plans-dir docs/plans ${kind[@]+"${kind[@]}"} >/dev/null 2>&1; RC=$?
+for k in none-flags-part none-flags-empty none-request-part none-request-empty jira-flags-part jira-flags-empty; do
+  kind=(); [ "${k%%-*}" = none ] || kind=(--jira-key ABC-12)
+  at="--argjson jira"; [[ "$k" != *-request-* ]] || at="--arg commit"
+  rm -f "$T/args"; JQ_AT="$at" JQ_DOES="${k##*-}" PATH="$T/jq-bin:$PATH" TMPDIR="$T/mcp-tmp" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/f-$k" --plans-dir docs/plans ${kind[@]+"${kind[@]}"} >/dev/null 2>&1; RC=$?
   [ "$RC" -eq 1 ] && [ "$(cat "$T/f-$k/status")" = setup ] && grep -q flags "$T/f-$k/why" && [ ! -e "$T/args" ] && [ -z "$(ls -A "$T/mcp-tmp")" ] \
     && ok "(p53) $k: flags that cannot be built are exit 1 with the status setup, and no session runs" || bad "(p53) $k: rc=$RC status=$(cat "$T/f-$k/status" 2>/dev/null) why=$(cat "$T/f-$k/why" 2>/dev/null) left=$(ls -A "$T/mcp-tmp")"
 done
+
+# (p57) the out dir can belong to another account. The date that run calls between the flags and the start changes both files there
+mkdir -p "$T/date-bin" "$T/o-shared"
+cat > "$T/date-bin/date" <<'EOF'
+#!/bin/sh
+if [ -e "$SWAP_DIR/args" ]; then echo --swapped > "$SWAP_DIR/args"; printf '{"attempt":"swapped","commit":"swapped","role":"swapped","tree":"%s","prompt":"%s"}\n' "$FAKE_DIR" "$FAKE_DIR/ticket.md" > "$SWAP_DIR/request"; fi
+exec /bin/date "$@"
+EOF
+chmod +x "$T/date-bin/date"; rm -f "$T/args" "$T/cwd"
+# /bin/bash is 3.2 on macOS, which closes a <(...) argument early
+SWAP_DIR="$T/o-shared" PATH="$T/date-bin:$PATH" TMPDIR="$T/mcp-tmp" FAKE_MODE=verdict /bin/bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o-shared" --plans-dir docs/plans >/dev/null 2>&1; RC=$?
+[ "$RC" -eq 0 ] && [ "$(cat "$T/o-shared/args")" = --swapped ] && grep -qx -- --disallowedTools "$T/args" && ! grep -qx -- --swapped "$T/args" && [ "$(cat "$T/cwd")" = "$T/o-shared/tree" ] && cmp -s "$T/o-shared/prompt.md" "$T/prompt" && [ -z "$(ls -A "$T/mcp-tmp")" ] \
+  && ok "(p57) a request and flags that are changed in the out dir before the start do not reach the session, and no private file stays" || bad "(p57) rc=$RC cwd=$(cat "$T/cwd" 2>/dev/null) saved=$(head -c 200 "$T/o-shared/args") left=$(ls -A "$T/mcp-tmp") args=$(tr '\n' ' ' < "$T/args")"
+own_ending() { # own_ending <ending> <label>: the saved ending names the request that started the session, and not the changed copy
+  [ "$(jq -r .commit "$T/o-shared/request")" = swapped ] && jq -e --arg h "$HEAD_SHA" --arg e "$1" '.ending == $e and .attempt == null and .commit == $h and .role == "plain-review"' "$T/o-shared/ending" >/dev/null 2>&1 \
+    && ok "(p57) $2: the ending has the attempt, the commit and the role of the session's own request" || bad "(p57) $2: $(cat "$T/o-shared/ending" 2>&1)"
+}
+own_ending finished "a session that ends by itself"
+SWAP_DIR="$T/o-shared" PATH="$T/date-bin:$PATH" TMPDIR="$T/mcp-tmp" FAKE_MODE=slow bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o-shared" --plans-dir docs/plans --timeout 1 >/dev/null 2>&1
+own_ending timeout "a stop at the time limit"
 
 # (p36) no place for the file: no session starts, and the status says setup
 rm -f "$T/args"; TMPDIR="$T/no-such-dir" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$T/mcp-wt" --base main --head "$MH" --out "$T/m4" --plans-dir docs/plans --jira-key ABC-12 >/dev/null 2>&1; RC=$?
@@ -324,7 +394,34 @@ ends nothing 1 '' ''
 ends long 1 "{\"subtype\":\"success\",\"is_error\":true,\"result\":\"$(accents 400)\"}" ''
 ends killed killed '' ''
 ends verdict 1 '{"subtype":"success","is_error":true,"result":"verdict: approve\n## Findings\nNone."}' 'noise\n'
+GOOD='{"subtype":"success","is_error":false,"result":"verdict: approve\n## Findings\nNone.","total_cost_usd":0,"modelUsage":{"m-two":{},"m-one":{}}}'
+ends free 0 "$GOOD" ''
+# a crash result can hold a cost of 0: https://code.claude.com/docs/en/agent-sdk/cost-tracking
+ends crash-free 1 '{"subtype":"error_during_execution","is_error":true,"errors":["gone"],"total_cost_usd":0,"modelUsage":{}}' ''
+ends crash-paid 1 '{"subtype":"error_during_execution","is_error":true,"errors":["gone"],"total_cost_usd":0.5,"modelUsage":{"m-one":{}}}' ''
+trap '' PIPE   # a CI runner ignores it, and then a write to a jq that has ended is an error and no silent end
+for k in part empty; do JQ_AT="--argjson got" JQ_DOES="$k" PATH="$T/jq-bin:$PATH" ends "unbuilt-$k" 0 "$GOOD" ''; done
+trap - PIPE
+JQ_AT="--argjson got" JQ_DOES=part PATH="$T/jq-bin:$PATH" ends unbuilt-none 3 '' 'noise\n'
+FAKE_BLOCK=1 ends unsaved 0 "$GOOD" ''
 wait
+ending_is() { # ending_is <case> <jq test> <label>: the ending that run saved, whose commit and role are those of the request
+  local f="$T/ends/$1/out/ending"
+  jq -e --arg h "$HEAD_SHA" 'keys == ["attempt","commit","cost_usd","ending","exit","model","reason","role"] and .attempt == null and .commit == $h and .role == "plain-review" and ('"$2"')' "$f" >/dev/null 2>&1 \
+    && ok "(p56) $3" || bad "(p56) $3: $(cat "$f" 2>&1)"
+}
+ending_is free '.ending == "finished" and .exit == 0 and .reason == null and .cost_usd == 0 and .model == "m-one,m-two"' "a finished session: its cost of 0 counts, and each model is named"
+ending_is no-error '.ending == "finished" and .exit == 0 and .reason == "a warning"' "a session that finishes without a verdict is finished, with the reason"
+ending_is crash-free '.ending == "crashed" and .exit == 1 and .reason == "gone" and .cost_usd == "unknown" and .model == "unknown"' "a crash with a cost of 0 has an unknown cost"
+ending_is crash-paid '.ending == "crashed" and .cost_usd == 0.5 and .model == "m-one"' "a crash with a cost keeps it"
+ending_is verdict '.ending == "crashed" and .exit == 1 and .reason == "verdict: approve ## Findings None." and .cost_usd == "unknown"' "a verdict with a non-zero exit is crashed"
+ending_is killed '.ending == "crashed" and .exit == 137 and .reason == "it gave no error text"' "a killed session is crashed"
+for c in unbuilt-part unbuilt-empty unsaved; do
+  [ "$(cat "$T/ends/$c/rc") $(cat "$T/ends/$c/out/status")" = "0 ok" ] && [ ! -f "$T/ends/$c/out/ending" ] && [ "$(cat "$T/ends/$c/err")" = "plain-review: the ending could not be read" ] && grep -qx 'verdict: approve' "$T/ends/$c/out/verdict.md" \
+    && ok "(p56) $c: the verdict counts without an ending, and stderr says so" || bad "(p56) $c: rc=$(cat "$T/ends/$c/rc") $(cat "$T/ends/$c/err")"
+done
+[ "$(cat "$T/ends/unbuilt-none/rc") $(cat "$T/ends/unbuilt-none/out/status")" = "1 no-verdict" ] && [ "$(tail -n 1 "$T/ends/unbuilt-none/err")" = "plain-review: the session ended with exit 3: the ending could not be read" ] \
+  && ok "(p56) with no verdict and no ending, the line with the reason says so" || bad "(p56) unbuilt-none: $(cat "$T/ends/unbuilt-none/err")"
 reason_is result 1 'You hit the  [1mlimit' "an error result gives its result, on one line with no control character"
 reason_is errors 1 'Too many turns; again' "an error result with errors alone gives them"
 reason_is subtype 1 'error_during_execution' "an error result with neither gives its subtype"
@@ -334,13 +431,18 @@ reason_is nothing 1 'it gave no error text' "a session that says nothing gives t
 reason_is long 1 "$(accents 300)" "the text is cut to 300 characters"
 reason_is killed 137 'it gave no error text' "a session that something else killed gives its exit code, and no other line"
 [ "$(cat "$T/ends/verdict/rc")" = 0 ] && [ ! -s "$T/ends/verdict/err" ] && ok "(p54) a valid verdict of a session that ends with an error counts, and prints no reason" || bad "(p54) verdict with an error: rc=$(cat "$T/ends/verdict/rc") $(cat "$T/ends/verdict/err")"
-GOT="$(bash "$TOOL" reason 7 "$T/no-such-result" "$T/no-such-err" 2>&1)"; RC=$?; bash "$TOOL" reason 7 "$T/no-such-result" >/dev/null 2>&1; RC2=$?
-[ "$RC" -eq 0 ] && [ "$GOT" = "the session ended with exit 7: it gave no error text" ] && [ "$RC2" -eq 2 ] \
-  && ok "(p54) reason on its own: a missing file counts as empty, and a missing argument is usage" || bad "(p54) reason: rc=$RC,$RC2 $GOT"
+GOT="$(bash "$TOOL" ending "$T/no-such-request" 7 "$T/no-such-result" "$T/no-such-err" "$T/no-draft.md" 2>&1)"; RC=$?; bash "$TOOL" ending "$T/no-such-request" 7 "$T/no-such-result" >/dev/null 2>&1; RC2=$?
+[ "$RC" -eq 1 ] && jq -e '.commit == null and .exit == 7 and .reason == "it gave no error text"' <<<"$GOT" >/dev/null && [ "$RC2" -eq 2 ] \
+  && ok "(p54) ending on its own: a missing file counts as empty, and a missing argument is usage" || bad "(p54) ending: rc=$RC,$RC2 $GOT"
 
 FAKE_MODE=slow bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o4" --plans-dir docs/plans --timeout 2 >/dev/null 2>"$T/o4.err"; RC=$?
 [ "$RC" -eq 1 ] && [ "$(cat "$T/o4/why")" = "the blind review ran past 2s" ] && [ -s "$T/o4/end" ] && ! grep -q 'ended with exit' "$T/o4.err" \
   && ok "(p10) a session past --timeout is stopped: exit 1, why says so, and no reason line comes" || bad "(p10) rc=$RC why=$(cat "$T/o4/why" 2>/dev/null)"
+FAKE_MODE=slow bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o24" --plans-dir docs/plans --timeout 0 >/dev/null 2>&1; RC=$?
+wrong=""; for o in o4 o24; do
+  [ "$(cat "$T/$o/status")" = timeout ] && jq -e --arg h "$HEAD_SHA" '. == {attempt: null, commit: $h, role: "plain-review", ending: "timeout", exit: "timeout", reason: null, cost_usd: "unknown", model: "unknown"}' "$T/$o/ending" >/dev/null 2>&1 || wrong="$wrong $o: $(cat "$T/$o/ending" 2>&1)"
+done
+[ "$RC" -eq 1 ] && [ -z "$wrong" ] && ok "(p10) its ending is timeout, and a limit of 0 ends at once the same way" || bad "(p10) rc=$RC$wrong"
 W1="$(cat "$T/o1/wall" 2>/dev/null)"; W4="$(cat "$T/o4/wall" 2>/dev/null)"
 case "$W1" in ''|*[!0-9]*) W1=-1 ;; esac; case "$W4" in ''|*[!0-9]*) W4=-1 ;; esac
 [ "$W1" -ge 0 ] && [ "$W4" -ge 2 ] && [ ! -e "$T/o6/wall" ] \
@@ -679,8 +781,9 @@ dev_run "$T/dev1"; [ "$RC" -eq 0 ] && [ "$GOT" = develop-rule ] && [ ! -s "$T/o2
 # (p50) the file tools of each session are held to its copy and its scratch folder, and a link of the PR is a text file in the copy
 SP="$T/it's a [dir]"; mkdir -p "$SP/tree" "$SP/scratch"; echo x > "$SP/tree/a.txt"
 for k in github jira; do
-  more=(); [ "$k" = github ] || more=("$MW" "$T/mcp.json" main)
-  SETS="$(bash "$TOOL" args "$SP/tree" "$SP/scratch" Bash 120000 "$T/none.md" "$k" ${more[@]+"${more[@]}"} | awk 'p { print; exit } $0 == "--settings" { p = 1 }')"
+  # shellcheck disable=SC2016  # $sp is jq's
+  edit='.tree = $sp + "/tree" | .scratch = $sp + "/scratch"'; [ "$k" = github ] || edit="$edit | jira"
+  request "$edit" --arg sp "$SP"; bash "$TOOL" args "$T/request.json" > "$T/flags"; SETS="$(flag --settings)"
   HCMD="$(jq -r '.hooks.PreToolUse[0].hooks[0].command // empty' <<<"$SETS")"; got=""
   for f in "$SP/tree/a.txt" "$SP/scratch/verdict.md" "$R/src/a.txt"; do
     jq -cn --arg f "$f" --arg d "$SP/tree" '{cwd:$d,hook_event_name:"PreToolUse",tool_name:"Read",tool_input:{file_path:$f}}' | bash -c "$HCMD" >/dev/null 2>&1; got="$got$?"
@@ -747,7 +850,7 @@ named_run r-7-decisions.md; [ "$RC" -eq 0 ] && [[ "$GOT" == *'secret-row specs/r
   && ok "(p52) with a config on the default branch, its plans folder alone stays out" || bad "(p52) configured: rc=$RC $GOT"
 
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
-bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
+bash "$TOOL" ending "$T/none" 0 "$T/trail.json" "$T/none" "$T/trail.md" >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && [ "$(tail -1 "$T/trail.md")" = "- [note] N1 src/a.txt:1 — meh" ] && grep -qx 'loose line' "$T/trail.md" && grep -qx '  Scenario: two → bad' "$T/trail.md" \
   && ok "(p32) the draft ends at the verdict's last line: prose after it is dropped, every finding before it kept" || bad "(p32) rc=$RC $(tr '\n' '|' < "$T/trail.md" 2>/dev/null)"
 
