@@ -10,6 +10,8 @@
 
 - [x] 2.1 Test AC-9 and AC-10: no record, one made-up record, each changed field, later lines, broken lines, an open folder; no command starts the stand-in for anything but its version (plugins/dev-pipeline/tools/codex-review-selftest.sh)
 - [x] 2.2 `combination` and the check of the record (plugins/dev-pipeline/tools/codex-review.sh)
+- [x] 2.3 Test AC-9: a forced setting of macOS that is new, changed, gone or cannot be read closes the way (plugins/dev-pipeline/tools/codex-review-selftest.sh)
+- [x] 2.4 The forced settings count in `settings` (plugins/dev-pipeline/tools/codex-review.sh)
 
 ## 3. The session
 

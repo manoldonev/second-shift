@@ -202,6 +202,23 @@ line passed > "$RECORD"; echo 'codex-cli 0.181.0' > "$F/version"; closed "anothe
 mv "$T/bin/codex" "$T/codex.bin"; cp "$F/codex.sh" "$T/bin/codex"; closed "a program that is a script"; [[ "$REFUSED" == *"not found"* ]] || bad "(c8) a script: $REFUSED"
 rm "$T/bin/codex"; GOT="$(HOME="$T/home" TMPDIR="$T/tmp" PATH=/usr/bin:/bin:/usr/sbin:/sbin bash "$TOOL" review --attempt "$A")"; RC=$?
 [ "$RC" -eq 1 ] && [[ "$GOT" == *"not found"* ]] && ok "(c8) no program: no opinion" || bad "(c8) no program: rc=$RC $GOT"; mv "$T/codex.bin" "$T/bin/codex"
+# The managed preferences of macOS. Only a device profile can force a real one, so osascript is a stand-in. A script that throws
+# ends it with exit 1 and an empty stdout (recorded on macOS 27.3)
+printf '#!/bin/bash\n[ "$*" != -s ] || { echo Darwin; exit; }\nexec %q "$@"\n' "$(type -P uname)" > "$T/tools/uname"
+printf '#!/bin/bash\ncat %q\nexit "$(cat %q)"\n' "$F/managed" "$F/managed-rc" > "$T/tools/osascript"; chmod +x "$T/tools/uname" "$T/tools/osascript"
+managed() { printf '%s' "$1" > "$F/managed"; echo "$2" > "$F/managed-rc"; }
+line passed > "$RECORD"
+managed '{"config_toml_base64":"YT0x"}' 0; closed "a managed setting that came after the test"
+cr combination | jq -c '. + {result: "passed", at: "2027-01-02T10:00:00Z"}' > "$RECORD"
+managed '{"config_toml_base64":"YT0y"}' 0; closed "another value of a managed setting"
+managed '{"requirements_toml_base64":"YT0x"}' 0; closed "the same value in the other managed key"
+managed none 0; closed "a managed setting that is gone"
+managed '' 1; line passed > "$RECORD"; closed "managed settings that cannot be read"; [[ "$REFUSED" == *"could not be read"* ]] || bad "(c8) managed settings: $REFUSED"
+managed '' 0; closed "managed settings with no answer"
+managed '{"config_toml_base64":"YT0x"}' 0; cr combination | jq -c '. + {result: "passed", at: "2027-01-02T10:00:00Z"}' > "$RECORD"
+A3="$(take)"; GOT="$(cr review --attempt "$A3")"; RC=$?
+[ "$RC" -eq 0 ] && [ "$(started)" -eq 1 ] && ok "(c8) a test that passed with the same managed setting opens the way" || bad "(c8) the same managed setting: rc=$RC $GOT"
+rm "$T/tools/uname" "$T/tools/osascript"; : > "$F/calls"
 { line not-passed; line started; line passed; } > "$RECORD"
 GOT="$(cr review --attempt "$A")"; RC=$?; [ "$RC" -eq 0 ] && [ "$(started)" -eq 1 ] && ok "(c8) a later passed opens the way again" || bad "(c8) later passed: rc=$RC $GOT"
 

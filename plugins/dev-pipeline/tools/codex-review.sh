@@ -102,11 +102,34 @@ take() {
 
 clean_env() { CLEAN=(/usr/bin/env -i PATH="$SYSTEM_PATH" HOME="$1" CODEX_HOME="$2" TMPDIR="$3" USER="$(id -un)" LANG=en_US.UTF-8); } # clean_env <home> <codex home> <temp folder>
 
+# On macOS a device profile can force settings that rank above the flags of the session. The domain, the keys and the calls are
+# those of codex-rs/config/src/loader/macos.rs at rust-v0.180.0. `defaults read` does not tell a forced value from the user's own
+managed_settings() { # the forced settings as one JSON object, or none; 1 when they cannot be read
+  local m
+  [ "$(uname -s)" = Darwin ] || { echo none; return; }
+  # shellcheck disable=SC2016  # $ is JavaScript's
+  m="$(osascript -l JavaScript -e '
+    ObjC.import("Foundation");
+    ObjC.bindFunction("CFPreferencesAppValueIsForced", ["bool", ["id", "id"]]);
+    ObjC.bindFunction("CFPreferencesCopyAppValue", ["id", ["id", "id"]]);
+    const found = {}, domain = $("com.openai.codex");
+    for (const key of ["config_toml_base64", "requirements_toml_base64"]) {
+      if (!$.CFPreferencesAppValueIsForced($(key), domain)) continue;
+      const value = ObjC.unwrap($.CFPreferencesCopyAppValue($(key), domain));
+      if (typeof value !== "string") throw new Error(key);
+      found[key] = value;
+    }
+    Object.keys(found).length ? JSON.stringify(found) : "none"' 2>/dev/null)" || return 1
+  case "$m" in none|'{'*'}') printf '%s\n' "$m" ;; *) return 1 ;; esac
+}
 settings_hash() {
-  local d=/etc/codex list f
-  [ -e "$d" ] || [ -L "$d" ] || { echo none; return; }
-  list="$(cd "$d" 2>/dev/null && find -L . ! -type d 2>/dev/null | LC_ALL=C sort)" || return 1
-  { while IFS= read -r f; do
+  local d=/etc/codex list="" f managed
+  managed="$(managed_settings)" || return 1
+  if [ -e "$d" ] || [ -L "$d" ]; then
+    list="$(cd "$d" 2>/dev/null && find -L . ! -type d 2>/dev/null | LC_ALL=C sort)" || return 1
+  elif [ "$managed" = none ]; then echo none; return; fi
+  { [ "$managed" = none ] || printf 'managed\0%s\0' "$managed"
+    while IFS= read -r f; do
       [ -n "$f" ] || continue
       [ -f "$d/$f" ] || exit 1
       printf '%s\0' "$f"; cat "$d/$f" 2>/dev/null || exit 1; printf '\0'
@@ -127,7 +150,7 @@ combination() {
   rm -rf -- "$TEMP"; TEMP=""
   case "$VERSION" in ''|*[[:cntrl:]]*) VERSION=unknown; because "the version of $PROGRAM could not be read" || return ;; esac
   start="$(hash256 2>/dev/null < "$SELF")" || because "the script $SELF could not be read" || return
-  settings="$(settings_hash)" || because "the settings in /etc/codex could not be read" || return
+  settings="$(settings_hash)" || because "the system-wide settings of Codex could not be read" || return
   COMBINATION="$(jq -cn --arg version "$VERSION" --arg program "$hash" --arg system "$(uname -srm)" --arg start "$start" --arg settings "$settings" \
     '{provider: "codex"} + $ARGS.named')" || because "the combination could not be written"
 }
