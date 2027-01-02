@@ -210,6 +210,19 @@ request .; starts good "$T/flags" '7|started'; starts "empty flags" "$T/no-flags
 request '.tree += "-gone"'; starts "no folder" "$T/flags" '1|'; request '.prompt += "-gone"'; starts "no input" "$T/flags" '1|'
 bash "$TOOL" session "$T/program" "$T/request.json" >/dev/null 2>&1; RC=$?
 [ -z "$wrong" ] && [ "$RC" -eq 2 ] && ok "(p55) session starts nothing when its folder, input or flags are not there" || bad "(p55) session: usage=$RC$wrong"
+# the flag file changes after the check of session and before its read: the cd stands between the two
+cat > "$T/at-read.sh" <<'EOF'
+unset BASH_ENV
+set -T
+trap 'case "$BASH_COMMAND" in "cd \"\$tree\""*) rm "$GOING"; case "$LEAVES" in folder) mkdir "$GOING" ;; empty) : > "$GOING" ;; esac; : > "$GOING.hit" ;; esac' DEBUG
+EOF
+request .; export GOING="$T/going"; wrong=""
+for b in /bin/bash "$(command -v bash)"; do for l in nothing folder empty; do
+  rm -rf "$GOING" "$GOING.hit"; cp "$T/flags" "$GOING"
+  GOT="$(BASH_ENV="$T/at-read.sh" LEAVES="$l" "$b" "$TOOL" session "$T/program" "$T/request.json" "$GOING" 2>&1)"; RC=$?
+  [ "$RC|$GOT" = '1|' ] && [ -e "$GOING.hit" ] || wrong="$wrong [$b, $l: rc=$RC $GOT]"
+done; done
+[ -z "$wrong" ] && ok "(p55) session starts nothing when the flag file goes away, becomes a folder or is emptied after its check, in each bash here" || bad "(p55) flags gone after the check:$wrong"
 jq -c '.subtype = "status"' "$T/init.json" > "$T/other.json"; echo '{not json' > "$T/broken.json"
 wrong=""; for f in "$T/no-such-init.json" "$T/other.json" "$T/broken.json" ""; do [ "$(off jira "" "$f")" = "[$MINE]" ] || wrong="$wrong '$f'"; done
 [ -z "$wrong" ] && ok "(p33) a file that is missing or is no init event adds no name" || bad "(p33) names added for:$wrong"
@@ -324,13 +337,21 @@ done
 mkdir -p "$T/date-bin" "$T/o-shared"
 cat > "$T/date-bin/date" <<'EOF'
 #!/bin/sh
-if [ -e "$SWAP_DIR/args" ]; then echo --swapped > "$SWAP_DIR/args"; printf '{"tree":"%s","prompt":"%s"}\n' "$FAKE_DIR" "$FAKE_DIR/ticket.md" > "$SWAP_DIR/request"; fi
+if [ -e "$SWAP_DIR/args" ]; then echo --swapped > "$SWAP_DIR/args"; printf '{"attempt":"swapped","commit":"swapped","role":"swapped","tree":"%s","prompt":"%s"}\n' "$FAKE_DIR" "$FAKE_DIR/ticket.md" > "$SWAP_DIR/request"; fi
 exec /bin/date "$@"
 EOF
 chmod +x "$T/date-bin/date"; rm -f "$T/args" "$T/cwd"
-SWAP_DIR="$T/o-shared" PATH="$T/date-bin:$PATH" TMPDIR="$T/mcp-tmp" FAKE_MODE=verdict bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o-shared" --plans-dir docs/plans >/dev/null 2>&1; RC=$?
+# /bin/bash is 3.2 on macOS, which closes a <(...) argument early
+SWAP_DIR="$T/o-shared" PATH="$T/date-bin:$PATH" TMPDIR="$T/mcp-tmp" FAKE_MODE=verdict /bin/bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o-shared" --plans-dir docs/plans >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 0 ] && [ "$(cat "$T/o-shared/args")" = --swapped ] && grep -qx -- --disallowedTools "$T/args" && ! grep -qx -- --swapped "$T/args" && [ "$(cat "$T/cwd")" = "$T/o-shared/tree" ] && cmp -s "$T/o-shared/prompt.md" "$T/prompt" && [ -z "$(ls -A "$T/mcp-tmp")" ] \
   && ok "(p57) a request and flags that are changed in the out dir before the start do not reach the session, and no private file stays" || bad "(p57) rc=$RC cwd=$(cat "$T/cwd" 2>/dev/null) saved=$(head -c 200 "$T/o-shared/args") left=$(ls -A "$T/mcp-tmp") args=$(tr '\n' ' ' < "$T/args")"
+own_ending() { # own_ending <ending> <label>: the saved ending names the request that started the session, and not the changed copy
+  [ "$(jq -r .commit "$T/o-shared/request")" = swapped ] && jq -e --arg h "$HEAD_SHA" --arg e "$1" '.ending == $e and .attempt == null and .commit == $h and .role == "plain-review"' "$T/o-shared/ending" >/dev/null 2>&1 \
+    && ok "(p57) $2: the ending has the attempt, the commit and the role of the session's own request" || bad "(p57) $2: $(cat "$T/o-shared/ending" 2>&1)"
+}
+own_ending finished "a session that ends by itself"
+SWAP_DIR="$T/o-shared" PATH="$T/date-bin:$PATH" TMPDIR="$T/mcp-tmp" FAKE_MODE=slow bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o-shared" --plans-dir docs/plans --timeout 1 >/dev/null 2>&1
+own_ending timeout "a stop at the time limit"
 
 # (p36) no place for the file: no session starts, and the status says setup
 rm -f "$T/args"; TMPDIR="$T/no-such-dir" CLAUDE_CONFIG_DIR="$T/mcp-cfg" FAKE_MODE=verdict bash "$TOOL" run --worktree "$T/mcp-wt" --base main --head "$MH" --out "$T/m4" --plans-dir docs/plans --jira-key ABC-12 >/dev/null 2>&1; RC=$?

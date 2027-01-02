@@ -520,9 +520,12 @@ args() {
 
 # Each caller stops the process that it started, so this one becomes the session and leaves no process in between
 session() {
-  local a tree prompt flags=()
+  local a all tree prompt flags=()
   tree="$(jq -r '.tree' "$2" 2>/dev/null)" && prompt="$(jq -r '.prompt' "$2" 2>/dev/null)" && [ -r "$prompt" ] && [ -r "$3" ] && [ -s "$3" ] && cd "$tree" 2>/dev/null || return 1
-  while IFS= read -r a; do flags+=("$a"); done < "$3"
+  # the file can go away after the check, and without its flags the program would run with no limits on its tools
+  all="$(cat "$3" 2>/dev/null)" && [ -n "$all" ] || return 1
+  while IFS= read -r a; do flags+=("$a"); done <<<"$all"
+  [ ${#flags[@]} -gt 0 ] || return 1
   unset SECOND_SHIFT_CONFIG
   exec "$1" -p "${flags[@]}" < "$prompt"
 }
@@ -539,11 +542,13 @@ physical() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"; }
 
 # A crashed session can report a cost of 0 that is not true (code.claude.com/docs/en/agent-sdk/cost-tracking), so a 0 counts only when it finished
 ending() { # ending <request> <exit code or timeout> <result-json> <session-stderr> <draft>
-  local got=1 o
+  local got=1 o q
+  # first, because bash 3.2 closes a <(...) argument once a command of the function has ended
+  q="$(json_object "$1")"
   [ "$2" = timeout ] || ! draft "$3" "$5" || got=0
-  o="$(jq -cRs --arg end "$2" --argjson got "$got" --slurpfile q <(json_object "$1") --slurpfile r <(json_object "$3") '
+  o="$(jq -cRs --arg end "$2" --argjson got "$got" --argjson q "$q" --slurpfile r <(json_object "$3") '
     def text: strings | explode | map(if . < 32 or (. >= 127 and . < 160) then 32 else . end) | implode | gsub("^ +| +$"; "") | select(. != "");
-    . as $err | $q[0] as $q | $r[0] as $r | ($r.is_error == true or $r.subtype != "success") as $failed
+    . as $err | $r[0] as $r | ($r.is_error == true or $r.subtype != "success") as $failed
     | (if $end == "timeout" then $end elif $end == "0" and ($failed | not) then "finished" else "crashed" end) as $ending
     | {attempt: $q.attempt, commit: $q.commit, role: $q.role, ending: $ending, exit: ($end | tonumber? // .),
        reason: (if $ending == "timeout" or ($ending == "finished" and $got == 0) then null else
@@ -619,8 +624,9 @@ run() {
   rules "$wt" "$own" "$head" > "$out/rules.md" 2>/dev/null || { why setup "the base branch's rules could not be read for the blind review"; return; }
   [ -z "$model" ] || more+=(--arg model "$model")
   [ "$tracker" = github ] || more+=(--arg checkout "$wt" --arg servers "$PRIVATE_DIR/mcp.json" --arg base "$own")
-  [ -n "$PRIVATE_DIR" ] && jq -n --arg commit "$head" --arg role "$(basename "$pf" .md)" --arg tree "$out/tree" --arg scratch "$out/scratch" --arg prompt "$out/prompt.md" --arg rules "$out/rules.md" --arg limit "$secs" \
-      ${more[@]+"${more[@]}"} '$ARGS.named + {hidden: $ARGS.positional}' --args "${reads[@]}" > "$PRIVATE_DIR/request" && args "$PRIVATE_DIR/request" > "$PRIVATE_DIR/args" \
+  local req
+  [ -n "$PRIVATE_DIR" ] && req="$(jq -n --arg commit "$head" --arg role "$(basename "$pf" .md)" --arg tree "$out/tree" --arg scratch "$out/scratch" --arg prompt "$out/prompt.md" --arg rules "$out/rules.md" --arg limit "$secs" \
+      ${more[@]+"${more[@]}"} '$ARGS.named + {hidden: $ARGS.positional}' --args "${reads[@]}")" && printf '%s\n' "$req" > "$PRIVATE_DIR/request" && args "$PRIVATE_DIR/request" > "$PRIVATE_DIR/args" \
       && [ -s "$PRIVATE_DIR/args" ] && cp "$PRIVATE_DIR/request" "$PRIVATE_DIR/args" "$out/" \
     || { why setup "the blind review's flags could not be written"; return; }
   local rc="" e got text="the ending could not be read" t0 t=0; t0="$(date +%s)"; echo "$t0" > "$out/start"; rm -f "$out/wall"
@@ -636,7 +642,8 @@ run() {
   done 2>/dev/null   # bash 3.2 prints its notice of a killed job here, and bash 5 at the wait
   [ -n "$rc" ] || { wait "$SESSION" 2>/dev/null; rc=$?; SESSION=""; }
   ended
-  e="$(ending "$out/request" "$rc" "$out/result.json" "$out/session.err" "$out/verdict.md")"; got=$?
+  # a stop has removed the private folder, and another account can have changed the copy in the out dir
+  e="$(ending <(printf '%s\n' "$req" 2>/dev/null) "$rc" "$out/result.json" "$out/session.err" "$out/verdict.md")"; got=$?
   if [ -n "$e" ] && { printf '%s\n' "$e" > "$out/ending"; } 2>/dev/null; then text="$(jq -r .reason <<<"$e")"
   else rm -f "$out/ending" 2>/dev/null; echo "plain-review: $text" >&2; fi
   [ "$rc" != timeout ] || { why timeout "the blind review ran past ${secs}s"; return; }

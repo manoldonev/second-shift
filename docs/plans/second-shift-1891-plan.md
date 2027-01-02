@@ -22,6 +22,10 @@
 
 - [x] 3.5 Test: a request and flags that change in the out folder before the start do not reach the session (`plugins/dev-pipeline/tools/plain-review-selftest.sh`)
 - [x] 3.6 `run` starts the session from a private folder and keeps a copy in the out folder (`plugins/dev-pipeline/tools/plain-review.sh`)
+- [x] 3.7 Test AC-3: the flag file goes away, becomes a folder or is emptied after the check of `session`, in bash 3.2 and bash 5 (`plugins/dev-pipeline/tools/plain-review-selftest.sh`)
+- [x] 3.8 `session` reads the whole flag file before the start (`plugins/dev-pipeline/tools/plain-review.sh`)
+- [x] 3.9 Test AC-4: a changed copy in the out folder does not change the ending, also at the time limit (`plugins/dev-pipeline/tools/plain-review-selftest.sh`)
+- [x] 3.10 `run` gives `ending` the request that started the session (`plugins/dev-pipeline/tools/plain-review.sh`)
 
 ## 4. What goes
 
