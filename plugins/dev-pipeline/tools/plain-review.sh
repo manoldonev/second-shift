@@ -100,7 +100,8 @@ main_checkout() { # main_checkout <dir in any worktree>: the physical path, whic
 json_object() { # json_object <file>: the one object it holds, or {} when it is missing or holds anything else
   local j; j="$(jq -cs 'if length == 1 and (.[0] | type) == "object" then .[0] else {} end' "$1" 2>/dev/null)"
   [ -n "$j" ] || j='{}'
-  printf '%s\n' "$j"
+  # a caller that ignores SIGPIPE, as a CI runner does, would see an error line when the reader ends first
+  printf '%s\n' "$j" 2>/dev/null
 }
 base_blob() { # base_blob <worktree> <commit> <path>: the sha of the file there, through the links inside that tree; 1 when there is none
   local l; l="$(printf '%s\n' "$2:$3" | git -C "$1" cat-file --batch-check --follow-symlinks 2>/dev/null | head -n 1)"

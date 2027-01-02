@@ -189,7 +189,7 @@ ARGS_OFF="$(flag --settings | jq -c '[.deniedMcpServers[].serverName]')"
   && ok "(p55) a Jira request gives its server file, the ticket reads and the denied connectors of its init event" || bad "(p55) jira: rc=$RC $ARGS_OFF"
 # shellcheck disable=SC2016  # $t is jq's
 request '.attempt = "id-1" | .name = "a name" | .model = "opus" | .hidden += [$t + "/b"]'; bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?
-[ "$RC" -eq 0 ] && [ "$(flag --session-id)|$(flag -n)|$(flag --model)" = "id-1|a name|opus" ] && [[ "$(flag --disallowedTools)" == *",Read(/$T/repo/**),Read(/$T/b/**),"* ]] && [ "$(flag --tools)" = Read,Grep,Glob ] \
+[ "$RC" -eq 0 ] && [ "$(flag --session-id)|$(flag -n)|$(flag --model)" = "id-1|a name|opus" ] && [[ "$(flag --disallowedTools)," == *",Read(/$T/repo/**),Read(/$T/b/**),"* ]] && [ "$(flag --tools)" = Read,Grep,Glob ] \
   && grep -qx -- --strict-mcp-config "$T/flags" && [ "$(flag --settings | jq -r .env.BASH_MAX_TIMEOUT_MS)" = 3300000 ] && ok "(p55) the id, the name, the model, the hidden folders and the limit become flags" || bad "(p55) github: rc=$RC $(tr '\n' ' ' < "$T/flags")"
 request .; bash "$TOOL" args "$T/request.json" > "$T/flags"; RC=$?
 [ "$RC" -eq 0 ] && ! grep -qx -e --session-id -e -n -e --model "$T/flags" && ok "(p55) without them there is no such flag" || bad "(p55) bare: rc=$RC $(tr '\n' ' ' < "$T/flags")"
@@ -366,7 +366,9 @@ ends free 0 "$GOOD" ''
 # a crash result can hold a cost of 0: https://code.claude.com/docs/en/agent-sdk/cost-tracking
 ends crash-free 1 '{"subtype":"error_during_execution","is_error":true,"errors":["gone"],"total_cost_usd":0,"modelUsage":{}}' ''
 ends crash-paid 1 '{"subtype":"error_during_execution","is_error":true,"errors":["gone"],"total_cost_usd":0.5,"modelUsage":{"m-one":{}}}' ''
+trap '' PIPE   # a CI runner ignores it, and then a write to a jq that has ended is an error and no silent end
 for k in part empty; do JQ_AT="--argjson got" JQ_DOES="$k" PATH="$T/jq-bin:$PATH" ends "unbuilt-$k" 0 "$GOOD" ''; done
+trap - PIPE
 JQ_AT="--argjson got" JQ_DOES=part PATH="$T/jq-bin:$PATH" ends unbuilt-none 3 '' 'noise\n'
 FAKE_BLOCK=1 ends unsaved 0 "$GOOD" ''
 wait
