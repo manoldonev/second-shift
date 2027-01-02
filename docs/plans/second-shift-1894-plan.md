@@ -7,6 +7,8 @@
 - [x] 1.3 Test AC-2 and AC-3: TERM, HUP and INT to the script alone, for each ticket kind, and the MCP file is gone before the session (`plugins/dev-pipeline/tools/plain-review-selftest.sh`)
 - [x] 1.4 Test AC-4: a cleanup of 4 seconds finishes at the time limit, and a session that ignores TERM is killed after about 10 seconds (`plugins/dev-pipeline/tools/plain-review-selftest.sh`)
 - [x] 1.5 The traps on each path, and one stop function that removes the MCP file, sends TERM, waits and then sends KILL (`plugins/dev-pipeline/tools/plain-review.sh`)
+- [x] 1.6 Test AC-2: a TERM after the session has started and before its process id is saved, for each ticket kind (`plugins/dev-pipeline/tools/plain-review-selftest.sh`)
+- [x] 1.7 A signal at that moment is held until the id is saved, and the stop then runs (`plugins/dev-pipeline/tools/plain-review.sh`)
 
 ## 2. The reason of a session with no verdict
 

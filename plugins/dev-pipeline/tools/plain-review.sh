@@ -527,6 +527,7 @@ session_stop() {
   done
   wait "$SESSION" 2>/dev/null; SESSION=""
 }
+stopped() { trap "" TERM INT HUP; exit 143; }
 mcp_file() { # mcp_file <worktree> <base>: writes $MCP_DIR/mcp.json, in a private dir that no session is given
   MCP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/plain-review-mcp.XXXXXX")" && mcp_config "$1" "$MCP_DIR/mcp.json" --base "$2"
 }
@@ -575,7 +576,7 @@ run() {
   prompt "$out/scratch/verdict.md" "$out/ticket.md" "$out/diff.diff" "$has" "$pf" > "$out/prompt.md" || { why prompt "the blind review's prompt could not be written"; return; }
   dis="$(deny "AskUserQuestion,EnterWorktree,ExitWorktree" "${reads[@]}")"
   ms=$((secs - 300)); [ "$ms" -ge 120 ] || ms=120; ms=$((ms * 1000)); [ "$ms" -le 2147483647 ] || ms=2147483647
-  trap session_stop EXIT; trap 'trap "" TERM INT HUP; exit 143' TERM INT HUP
+  trap session_stop EXIT; trap stopped TERM INT HUP
   [ "$tracker" = github ] || mcp_file "$wt" "$own" || { why setup "the blind review's MCP config could not be written"; return; }
   rules "$wt" "$own" "$head" > "$out/rules.md" 2>/dev/null || { why setup "the base branch's rules could not be read for the blind review"; return; }
   a="$(args "$out/tree" "$out/scratch" "$dis" "$ms" "$out/rules.md" "$tracker" "$wt" "$MCP_DIR/mcp.json" "$own")" || { why setup "the blind review's flags could not be written"; return; }
@@ -583,8 +584,11 @@ run() {
   [ -z "$model" ] || flags+=(--model "$model")
   local t0 t=0; t0="$(date +%s)"; echo "$t0" > "$out/start"; rm -f "$out/wall"
   ended() { local t1; t1="$(date +%s)"; echo "$t1" > "$out/end"; echo $((t1 - t0)) > "$out/wall"; }
+  # a signal before the id is saved would leave the session running, so it waits for the id
+  local held=""; trap 'held=1' TERM INT HUP
   ( cd "$out/tree" && exec env -u SECOND_SHIFT_CONFIG "${PLAIN_CLAUDE:-claude}" -p "${flags[@]}" ) < "$out/prompt.md" > "$out/result.json" 2> "$out/session.err" &
   SESSION=$!
+  trap stopped TERM INT HUP; [ -z "$held" ] || stopped
   while kill -0 "$SESSION" 2>/dev/null; do
     if [ "$t" -ge "$secs" ]; then session_stop; ended; why timeout "the blind review ran past ${secs}s"; return; fi
     sleep 1; t=$((t + 1))

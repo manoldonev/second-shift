@@ -221,10 +221,18 @@ runs() { kill -0 "$(cat "$T/stays/$1/$2" 2>/dev/null || echo none)" 2>/dev/null;
 signal() { kill "-$2" "$(cat "$T/stays/$1/script" 2>/dev/null || echo none)" 2>/dev/null; } # signal <case> <signal>
 ended_in() { local i=0; while [ ! -s "$T/stays/$2/rc" ] && [ "$i" -lt $(($1 * 5)) ]; do sleep 0.2; i=$((i + 1)); done; [ -s "$T/stays/$2/rc" ]; } # ended_in <seconds> <case>
 SIGNALED=(); for s in TERM HUP INT; do for k in github jira none; do SIGNALED+=("$s-$k"); done; done
-for c in "${SIGNALED[@]}" slow-stop int-ignored limit-cleanup limit-never; do mkdir -p "$T/stays/$c/tmp"; done
-for c in "${SIGNALED[@]}"; do
+AT_START=(start-github start-jira start-none)
+for c in "${SIGNALED[@]}" "${AT_START[@]}" slow-stop int-ignored limit-cleanup limit-never; do mkdir -p "$T/stays/$c/tmp"; done
+# the script signals itself once the session runs, just before the command that saves its process id
+cat > "$T/at-start.sh" <<'EOF'
+unset BASH_ENV
+set -T
+trap 'if [ "$BASH_COMMAND" = "SESSION=\$!" ]; then while [ ! -s "$FAKE_DIR/session" ]; do sleep 0.1; done; : > "$FAKE_DIR/sent"; kill -TERM $$; fi' DEBUG
+EOF
+for c in "${SIGNALED[@]}" "${AT_START[@]}"; do
   case "$c" in *-github) kind=(--ticket "$T/ticket.md") ;; *-jira) kind=(--jira-key ABC-12) ;; *) kind=() ;; esac
-  stays "$c" DEFAULT 0.1 ${kind[@]+"${kind[@]}"} &
+  case "$c" in start-*) env_file="$T/at-start.sh" ;; *) env_file="" ;; esac
+  BASH_ENV="$env_file" stays "$c" DEFAULT 0.1 ${kind[@]+"${kind[@]}"} &
 done
 stays slow-stop DEFAULT 3 --jira-key ABC-12 &
 stays int-ignored IGNORE 0.1 &
@@ -245,6 +253,11 @@ wrong=""; for c in "${SIGNALED[@]}"; do
   ended_in 20 "$c"; [ "$(cat "$T/stays/$c/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/$c/cleaned" ] && ! runs "$c" session && [ -z "$(ls -A "$T/stays/$c/tmp")" ] || wrong="$wrong $c:rc=$(cat "$T/stays/$c/rc" 2>/dev/null)"
 done
 [ -z "$wrong" ] && ok "(p35) a TERM, a HUP or an INT to the script alone ends the session and exits 143, with a GitHub ticket, a Jira key and no ticket" || bad "(p35)$wrong"
+wrong=""; for c in "${AT_START[@]}"; do
+  ended_in 20 "$c"; [ -e "$T/stays/$c/sent" ] && [ "$(cat "$T/stays/$c/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/$c/cleaned" ] && ! runs "$c" session && [ -z "$(ls -A "$T/stays/$c/tmp")" ] \
+    || wrong="$wrong $c:rc=$(cat "$T/stays/$c/rc" 2>/dev/null),sent=$([ -e "$T/stays/$c/sent" ] && echo yes || echo no),session=$(runs "$c" session && echo runs || echo gone)"
+done
+[ -z "$wrong" ] && ok "(p35) a TERM between the start of the session and the saving of its process id ends the session too, and exits 143" || bad "(p35) at the start:$wrong"
 runs int-ignored session && [ ! -e "$T/stays/int-ignored/rc" ] && ok "(p35) an INT that the caller told the script to ignore stays ignored" || bad "(p35) ignored INT: rc=$(cat "$T/stays/int-ignored/rc" 2>/dev/null)"
 signal int-ignored TERM; ended_in 20 int-ignored
 ended_in 30 limit-cleanup; W="$(cat "$T/stays/limit-cleanup/out/wall" 2>/dev/null || echo 99)"
