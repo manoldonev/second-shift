@@ -54,9 +54,10 @@
 #                       1, and no flags, when they cannot be built
 #   plain-review.sh session <program> <request> <args-file>   becomes the session: <program> -p with the flags of the file, in the
 #                       request's tree, with its prompt as the input and without SECOND_SHIFT_CONFIG. 1 when there is nothing to start
-#   plain-review.sh draft <result-json> <out> the verdict the final message carries, fences and trailing prose dropped; 1 when none
-#   plain-review.sh reason <exit code> <result-json> <session-stderr>   one line that says why a session gave no verdict: its exit
-#                       code and a text of at most 300 characters. The text can hold anything, so it goes in no comment
+#   plain-review.sh ending <request> <exit code, or timeout> <result-json> <session-stderr> <draft>   the session's verdict in
+#                       <draft>, and one JSON object on how it ended: attempt, commit and role of the request, ending (finished,
+#                       crashed or timeout), exit, reason, cost_usd and model. 0 with a verdict, 1 without. No output when the
+#                       object cannot be built. The reason can hold anything, so it goes in no comment
 #   plain-review.sh out-dir <head-sha>   ${TMPDIR:-/tmp}/plain-review-<sha>: the out dir `run` uses with no --out, so a
 #                                        later shell that holds only the head sha finds it again
 #   plain-review.sh run --worktree <dir> --base <ref> --head <sha> [--out <dir>] [--plans-dir <dir>]
@@ -66,18 +67,18 @@
 #     it, come from the own-base branch. --own-pr (default no) says that the operator wrote the PR.
 #     --prompt is the session's prompt file (default skills/run/plain-review.md); one that cannot be read is exit 2.
 #     An <out> inside the worktree or a --deny-read path is exit 2: the session could not read its own tree there.
-#     Clears what an earlier run left in <out>, then writes <out>/verdict.md, <out>/ticket (true|false),
+#     Clears what an earlier run left in <out>, then writes <out>/verdict.md, <out>/ticket (true|false), <out>/request, <out>/ending,
 #     <out>/result.json, <out>/start and <out>/end (epoch seconds), <out>/wall (whole seconds, only once the session
 #     has ended), <out>/why on a failure, and <out>/status: ok on a draft, else tree, ticket, diff, prompt, setup, timeout or
 #     no-verdict, the step that failed. Exit 0 a draft · 1 no draft (<out>/why says why) · 2 usage, with no status ·
-#     143 stopped by a TERM, HUP or INT. With no-verdict, the line of `reason` is on stderr.
+#     143 stopped by a TERM, HUP or INT. With no-verdict, a line with the exit code and the reason is on stderr.
 # Env: PLAIN_CLAUDE (default claude) is the session binary for `run`.
 set -uo pipefail
 # the tree and the diff are the objects as pushed, whatever replace ref the checkout carries
 export GIT_NO_REPLACE_OBJECTS=1
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROMPT_FILE_DEFAULT="$HERE/../skills/run/plain-review.md"
-usage() { sed -n '7,73p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,74p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # A rule names a verb and a product, so a write that Atlassian adds later is denied with no edit here, unless its verb is
 # new. executeWrite and executeDestructive run any tool by name; executeRead stays, because some reads need it
@@ -525,7 +526,7 @@ session() {
   exec "$1" -p "${flags[@]}" < "$prompt"
 }
 
-draft() {
+draft() { # draft <result-json> <out>: the verdict that the final message carries, fences and trailing prose dropped; 1 when none
   jq -r 'select(.subtype == "success") | .result // empty' "$1" 2>/dev/null \
     | awk '/^```/ { next } !on && /^verdict: (approve|needs-work)[ \t]*$/ { on = 1 }
         on { l[++n] = $0; if (n == 1 || /^##+ |^- |^[ \t]+[^ \t]|^None/) last = n }
@@ -535,14 +536,21 @@ draft() {
 
 physical() { (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"; }
 
-reason() { # reason <exit code> <result-json> <session-stderr>
-  jq -Rrs --arg rc "$1" --slurpfile r <(json_object "$2") '
+# A crashed session can report a cost of 0 that is not true (code.claude.com/docs/en/agent-sdk/cost-tracking), so a 0 counts only when it finished
+ending() { # ending <request> <exit code or timeout> <result-json> <session-stderr> <draft>
+  local got=1 o
+  [ "$2" = timeout ] || ! draft "$3" "$5" || got=0
+  o="$(jq -cRs --arg end "$2" --argjson got "$got" --slurpfile q <(json_object "$1") --slurpfile r <(json_object "$3") '
     def text: strings | explode | map(if . < 32 or (. >= 127 and . < 160) then 32 else . end) | implode | gsub("^ +| +$"; "") | select(. != "");
-    . as $err | $r[0] as $r
-    | first((if $r.is_error == true or $r.subtype != "success" then $r.result, ([$r.errors | arrays | .[] | strings] | join("; ")), $r.subtype else empty end | text),
-        ($err | text), "it gave no error text")
-    | "the session ended with exit \($rc): \(.[:300])"' \
-    < <({ tr '\000' ' ' < "$3" | LC_ALL=C awk '/[^[:space:][:cntrl:]]/ { l = $0 } END { print l }'; } 2>/dev/null)
+    . as $err | $q[0] as $q | $r[0] as $r | ($r.is_error == true or $r.subtype != "success") as $failed
+    | (if $end == "timeout" then $end elif $end == "0" and ($failed | not) then "finished" else "crashed" end) as $ending
+    | {attempt: $q.attempt, commit: $q.commit, role: $q.role, ending: $ending, exit: ($end | tonumber? // .),
+       reason: (if $ending == "timeout" or ($ending == "finished" and $got == 0) then null else
+         first((if $failed then $r.result, ([$r.errors | arrays | .[] | strings] | join("; ")), $r.subtype else empty end | text), ($err | text), "it gave no error text") | .[:300] end),
+       cost_usd: ($r.total_cost_usd | if type == "number" and (. != 0 or $ending == "finished") then . else "unknown" end),
+       model: ([$r.modelUsage | objects | keys[]] | join(",") | if . == "" then "unknown" else . end)}' \
+    < <({ tr '\000' ' ' < "$4" | LC_ALL=C awk '/[^[:space:][:cntrl:]]/ { l = $0 } END { print l }'; } 2>/dev/null))" && [ -n "$o" ] && printf '%s\n' "$o"
+  return "$got"
 }
 
 SESSION=""; MCP_DIR=""
@@ -593,7 +601,7 @@ run() {
   for d in "${reads[@]}"; do
     case "$out/" in "${d%/}/"*) echo "plain-review: the out dir $out is inside the denied path $d, so the session could not read its own tree" >&2; return 2 ;; esac
   done
-  rm -rf "$out/tree" "$out/scratch"/* && rm -f "$out"/{why,status,verdict.md,ticket,ticket.md,diff.diff,rules.md,prompt.md,request,args,result.json,session.err,start,end,wall} \
+  rm -rf "$out/tree" "$out/scratch"/* && rm -f "$out"/{why,status,verdict.md,ticket,ticket.md,diff.diff,rules.md,prompt.md,request,args,ending,result.json,session.err,start,end,wall} \
     || { echo "plain-review: cannot clear $out" >&2; return 2; }
   own="$(own_base "$wt" "$base" "$mine")" || { why setup "the repo's own base branch (baseBranch, else the default branch) could not be read from origin for the blind review: fetch it, then start the review again"; return; }
   [ -n "$plans" ] || plans="$(plans_dir "$wt" "$own")"
@@ -614,7 +622,7 @@ run() {
   jq -n --arg commit "$head" --arg role "$(basename "$pf" .md)" --arg tree "$out/tree" --arg scratch "$out/scratch" --arg prompt "$out/prompt.md" --arg rules "$out/rules.md" --arg limit "$secs" \
       ${more[@]+"${more[@]}"} '$ARGS.named + {hidden: $ARGS.positional}' --args "${reads[@]}" > "$out/request" && args "$out/request" > "$out/args" && [ -s "$out/args" ] \
     || { why setup "the blind review's flags could not be written"; return; }
-  local t0 t=0; t0="$(date +%s)"; echo "$t0" > "$out/start"; rm -f "$out/wall"
+  local rc="" e got text="the ending could not be read" t0 t=0; t0="$(date +%s)"; echo "$t0" > "$out/start"; rm -f "$out/wall"
   ended() { local t1; t1="$(date +%s)"; echo "$t1" > "$out/end"; echo $((t1 - t0)) > "$out/wall"; }
   # a signal before the id is saved would leave the session running, so it waits for the id
   local held=""; trap 'held=1' TERM INT HUP
@@ -622,11 +630,16 @@ run() {
   SESSION=$!
   trap stopped TERM INT HUP; [ -z "$held" ] || stopped
   while kill -0 "$SESSION" 2>/dev/null; do
-    if [ "$t" -ge "$secs" ]; then session_stop; ended; why timeout "the blind review ran past ${secs}s"; return; fi
+    if [ "$t" -ge "$secs" ]; then session_stop; rc=timeout; break; fi
     sleep 1; t=$((t + 1))
   done 2>/dev/null   # bash 3.2 prints its notice of a killed job here, and bash 5 at the wait
-  local rc; wait "$SESSION" 2>/dev/null; rc=$?; SESSION=""; ended
-  draft "$out/result.json" "$out/verdict.md" || { echo "plain-review: $(reason "$rc" "$out/result.json" "$out/session.err")" >&2; why no-verdict "the blind review returned no verdict"; return; }
+  [ -n "$rc" ] || { wait "$SESSION" 2>/dev/null; rc=$?; SESSION=""; }
+  ended
+  e="$(ending "$out/request" "$rc" "$out/result.json" "$out/session.err" "$out/verdict.md")"; got=$?
+  if [ -n "$e" ] && { printf '%s\n' "$e" > "$out/ending"; } 2>/dev/null; then text="$(jq -r .reason <<<"$e")"
+  else rm -f "$out/ending" 2>/dev/null; echo "plain-review: $text" >&2; fi
+  [ "$rc" != timeout ] || { why timeout "the blind review ran past ${secs}s"; return; }
+  [ "$got" -eq 0 ] || { echo "plain-review: the session ended with exit $rc: $text" >&2; why no-verdict "the blind review returned no verdict"; return; }
   echo ok > "$out/status"
 }
 
@@ -649,8 +662,7 @@ case "$cmd" in
   rules) [ $# -eq 3 ] || usage; rules "$@" ;;
   args) [ $# -eq 1 ] || usage; args "$@" ;;
   session) [ $# -eq 3 ] || usage; session "$@" ;;
-  draft) [ $# -eq 2 ] || usage; draft "$@" ;;
-  reason) [ $# -eq 3 ] || usage; reason "$@" ;;
+  ending) [ $# -eq 5 ] || usage; ending "$@" ;;
   out-dir) [ $# -eq 1 ] || usage; out_dir "$1" || usage ;;
   run) run "$@" ;;
   *) usage ;;

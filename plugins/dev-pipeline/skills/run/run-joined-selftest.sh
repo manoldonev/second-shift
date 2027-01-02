@@ -124,6 +124,31 @@ join_tail 1 && jq -e '.vd.blind == null and ([.f[] | select(.src == "blind")] | 
 grep -q '^The blind review returned no findings: .*Review on pass 1 alone\.' "$FAKE_GH/prompt-2.txt" && ! grep -qx '<blind>' "$FAKE_GH/prompt-2.txt" \
   && ok "(j4) plain-crash: the review prompt says why the blind draft is missing, and the review runs on pass 1 alone" \
   || bad "(j4) plain-crash prompt: $(sed -n "/^## The blind review's findings$/,/^## Pass 2/p" "$FAKE_GH/prompt-2.txt" | tr '\n' '|')"
+jq -e --arg id "$(flag_of "$FAKE_GH/plain-args-1.txt" --session-id)" --arg h "$(devjson 1 | jq -r .head)" '. == {attempt: $id, commit: $h, role: "plain-review", ending: "crashed", exit: 1, reason: "error_during_execution", cost_usd: 0.5, model: "unknown"}' "$(SD)/plain-1.1.ending" >/dev/null 2>&1 \
+  && ! grep -q '^unpriced: ' "$FAKE_GH/issue-comments" \
+  && ok "(j4) plain-crash: the saved ending is crashed, with the session, the head and the reason, and its cost is known" || bad "(j4) plain-crash ending: $(cat "$(SD)/plain-1.1.ending" 2>&1) $(grep '^unpriced' "$FAKE_GH/issue-comments")"
+# (j18) what each ending costs, and a verdict that a non-zero exit follows
+ending_n() { cat "$(SD)/plain-$1."*.ending 2>/dev/null; }   # ending_n <round>
+fixture j18; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-crash-free\nplain-free\nplain-exit-1\n' > "$FAKE_PLAIN_PLAN"
+run_case "$d"; expect approved "(j18) a crash with a cost of 0, a finished session with a cost of 0, a verdict with exit 1"
+jq -e '.ending == "crashed" and .cost_usd == "unknown" and .model == "unknown" and .reason == "the process died"' <<<"$(ending_n 1)" >/dev/null && [ "$(devjson 1 | jq -c .blind.usd)" = 0 ] \
+  && jq -e '.ending == "finished" and .exit == 0 and .cost_usd == 0 and .reason == null and .model == "claude-sonnet-5-5"' <<<"$(ending_n 2)" >/dev/null \
+  && grep -q '^unpriced: plain-1\.1 (' "$FAKE_GH/issue-comments" \
+  && ok "(j18) the closing comment names the crashed session alone as unpriced, and the posted data line keeps its 0" || bad "(j18) endings: $(ending_n 1) $(ending_n 2) $(grep '^unpriced' "$FAKE_GH/issue-comments") usd=$(devjson 1 | jq -c .blind.usd)"
+jq -e '.ending == "crashed" and .exit == 1 and .cost_usd == 0.5' <<<"$(ending_n 3)" >/dev/null && jq -e '.blind_status == "ok" and .vd.blind == "approve"' <<<"$(devjson 3)" >/dev/null \
+  && ok "(j18) the verdict before the non-zero exit counts with the status ok, and the ending says crashed" || bad "(j18) exit 1: $(ending_n 3) $(devjson 3)"
+# (j19) an ending that cannot be built, in round 1, or saved, in round 2
+fixture j19; printf 'build-pr\nreview-needs-work\nbuild-push-only\nreview-approve\n' > "$FAKE_CLAUDE_PLAN"; printf 'plain-approve\nplain-blocks-ending\n' > "$FAKE_PLAIN_PLAN"; mkdir -p "$d/bin"
+cat > "$d/bin/jq" <<EOF
+#!/bin/bash
+case "\$*" in *" --argjson got "*) [ -e "$d/gh/pr-comment-bodies" ] || { printf '{"part'; exit 1; } ;; esac
+exec "$(command -v jq)" "\$@"
+EOF
+chmod +x "$d/bin/jq"
+PATH="$d/bin:$PATH" run_case "$d"; expect approved "(j19) no ending in two rounds"
+[ "$(devjson 1 | jq -r .blind_status) $(devjson 2 | jq -r .blind_status)" = "ok ok" ] && [ ! -e "$(SD)/plain-1.1.ending" ] && [ -z "$(ending_n 2)" ] \
+  && [ "$(grep -c 'the blind review: the ending could not be read$' <<<"$OUT")" -eq 2 ] && grep -q '^unpriced: .*plain-1\.1 .*plain-2\.' "$FAKE_GH/issue-comments" \
+  && ok "(j19) the verdict of each round counts, one line in the log says so, and the sessions are unpriced" || bad "(j19) $(devjson 1 | jq -r .blind_status) $(devjson 2 | jq -r .blind_status) $(grep 'the ending could' <<<"$OUT") $(grep '^unpriced' "$FAKE_GH/issue-comments")"
 # (j4t) an unreadable github ticket: the plain review still runs, on the diff alone, and the dev block says so
 nt_ok() { # nt_ok <label>: the plain prompt carries the no-ticket line and not the ticket-requirement paragraph; the dev block says no ticket
   local pp="$FAKE_GH/plain-prompt-1.txt"

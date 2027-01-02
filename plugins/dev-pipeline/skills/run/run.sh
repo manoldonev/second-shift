@@ -487,8 +487,8 @@ read_denials() { # read_denials <result-json> <out> — the file is written only
   then mv "$2.tmp" "$2"
   else rm -f "$2.tmp" "$2"; fi
 }
-add_cost() { # a session with no total_cost_usd (killed at its bound, crashed) is UNPRICED, never $0
-  local c n; n="$(basename "$1" .json)"; c="$(jq -r '.total_cost_usd | numbers' "$1" 2>/dev/null)"
+add_cost() { # add_cost <result file, or a blind session's ending>: a session with no cost there (killed at its bound, crashed) is UNPRICED, never $0
+  local c n; n="$(basename "${1%.ending}" .json)"; c="$(jq -r '(.cost_usd, .total_cost_usd) | numbers' "$1" 2>/dev/null)"
   if [ -z "$c" ]; then UNPRICED="${UNPRICED:+$UNPRICED }$n"; say "unpriced: $n left no total_cost_usd — the run's cost is a lower bound"; return 0; fi
   COST="$(LC_ALL=C awk -v a="$COST" -v b="$c" 'BEGIN{print a+b}')"
 }
@@ -1335,7 +1335,6 @@ blind_request() { # blind_request <plain|pass1|outsider> <attempt> <prompt file>
     --arg tree "$r/tree" --arg scratch "$r/scratch" --arg prompt "$STATE/$1-$2.prompt" --arg rules "$STATE/rules-$5.md" --arg limit "$REVIEW_TO" \
     ${jira[@]+"${jira[@]}"} '$ARGS.named + {hidden: $ARGS.positional}' --args "$MAIN_ROOT" "$wt" "$SCRATCH"
 }
-plain_draft() { bash "$TOOLS/plain-review.sh" draft "$1" "$2"; }
 blind_name() { case "$1" in pass1) printf 'pass 1' ;; outsider) printf 'the outsider session' ;; *) printf 'the blind review' ;; esac; }
 blind_inputs() { # blind_inputs <attempt>: the ticket, the base's rules and the diff the blind sessions read; 1 with BLIND_WHY
   BLIND_WHY=""; PLAIN_TICKET=false; ticket_refresh
@@ -1370,11 +1369,14 @@ session_wall() { # session_wall <start file> <end file>: whole seconds between t
   local a b; a="$(cat "$1" 2>/dev/null)" && b="$(cat "$2" 2>/dev/null)" && [ -n "$a" ] && [ -n "$b" ] && echo $((b - a))
 }
 blind_collect() { # blind_collect <plain|pass1|outsider> <attempt> <pid>: waits for the session and counts its cost; 0 with its draft at $STATE/<kind>-verdict-<attempt>.md, 1 with BLIND_WHY
-  local rc n d="$STATE/$1-verdict-$2.md"; n="$(blind_name "$1")"; BLIND_WHY=""
-  wait "$3"; rc=$?
-  add_cost "$STATE/$1-$2.json"
-  [ "$rc" -ne 124 ] || { BLIND_WHY="$n ran past ${REVIEW_TO}s"; blind_status "$1" "$2" timeout; return 1; }
-  plain_draft "$STATE/$1-$2.json" "$d" || { say "$n: $(bash "$TOOLS/plain-review.sh" reason "$rc" "$STATE/$1-$2.json" "$STATE/$1-$2.json.err")"; BLIND_WHY="$n returned no verdict"; blind_status "$1" "$2" no-verdict; return 1; }
+  local rc n e got text="the ending could not be read" s="$STATE/$1-$2" d="$STATE/$1-verdict-$2.md"; n="$(blind_name "$1")"; BLIND_WHY=""
+  wait "$3"; rc=$?; [ "$rc" -ne 124 ] || rc=timeout
+  e="$(bash "$TOOLS/plain-review.sh" ending "$s.request" "$rc" "$s.json" "$s.json.err" "$d")"; got=$?
+  if [ -n "$e" ] && { printf '%s\n' "$e" > "$s.ending"; } 2>/dev/null; then text="$(jq -r .reason <<<"$e")"
+  else rm -f "$s.ending" 2>/dev/null; say "$n: $text" >&2; fi
+  add_cost "$s.ending"
+  [ "$rc" != timeout ] || { BLIND_WHY="$n ran past ${REVIEW_TO}s"; blind_status "$1" "$2" timeout; return 1; }
+  [ "$got" -eq 0 ] || { say "$n: the session ended with exit $rc: $text"; BLIND_WHY="$n returned no verdict"; blind_status "$1" "$2" no-verdict; return 1; }
   # the findings of pass 1 and of the outsider session are what the review session is given: a draft without the section hands it nothing to read
   [ "$1" = plain ] || grep -qE '^## Findings[[:space:]]*$' "$d" || { BLIND_WHY="$n returned no findings block"; return 1; }
   blind_status "$1" "$2" ok

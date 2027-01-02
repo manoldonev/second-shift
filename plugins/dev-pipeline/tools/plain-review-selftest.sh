@@ -41,7 +41,8 @@ case "$FAKE_MODE" in
   verdict) printf '{"subtype":"success","result":"Done.\\n```\\nverdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n```","total_cost_usd":0.25}\n' ;;
   none) printf '{"subtype":"success","result":"I could not decide."}\n' ;;
   slow) sleep 30 ;;
-  ends) cat "$FAKE_DIR/says-out"; cat "$FAKE_DIR/says-err" >&2; exit "$FAKE_RC" ;;
+  ends) [ -z "${FAKE_BLOCK:-}" ] || mkdir ../ending   # where run saves the ending
+    cat "$FAKE_DIR/says-out"; cat "$FAKE_DIR/says-err" >&2; exit "$FAKE_RC" ;;
   killed) kill -KILL $$ ;;
 esac
 EOF
@@ -283,7 +284,7 @@ signal slow-stop TERM; signal slow-stop HUP
 ended_in 20 slow-stop; [ "$(cat "$T/stays/slow-stop/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/slow-stop/cleaned" ] && ! runs slow-stop session \
   && ok "(p35) further signals do not cut the stop short: the session finishes its cleanup, then the script exits 143" || bad "(p35) slow stop: rc=$(cat "$T/stays/slow-stop/rc" 2>/dev/null) cleaned=$(ls "$T/stays/slow-stop")"
 wrong=""; for c in "${SIGNALED[@]}"; do
-  ended_in 20 "$c"; [ "$(cat "$T/stays/$c/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/$c/cleaned" ] && ! runs "$c" session && [ -z "$(ls -A "$T/stays/$c/tmp")" ] || wrong="$wrong $c:rc=$(cat "$T/stays/$c/rc" 2>/dev/null)"
+  ended_in 20 "$c"; [ "$(cat "$T/stays/$c/rc" 2>/dev/null)" = 143 ] && [ -e "$T/stays/$c/cleaned" ] && ! runs "$c" session && [ -z "$(ls -A "$T/stays/$c/tmp")" ] && [ ! -e "$T/stays/$c/out/ending" ] || wrong="$wrong $c:rc=$(cat "$T/stays/$c/rc" 2>/dev/null)"
 done
 [ -z "$wrong" ] && ok "(p35) a TERM, a HUP or an INT to the script alone ends the session and exits 143, with a GitHub ticket, a Jira key and no ticket" || bad "(p35)$wrong"
 wrong=""; for c in "${AT_START[@]}"; do
@@ -358,7 +359,32 @@ ends nothing 1 '' ''
 ends long 1 "{\"subtype\":\"success\",\"is_error\":true,\"result\":\"$(accents 400)\"}" ''
 ends killed killed '' ''
 ends verdict 1 '{"subtype":"success","is_error":true,"result":"verdict: approve\n## Findings\nNone."}' 'noise\n'
+GOOD='{"subtype":"success","is_error":false,"result":"verdict: approve\n## Findings\nNone.","total_cost_usd":0,"modelUsage":{"m-two":{},"m-one":{}}}'
+ends free 0 "$GOOD" ''
+# a crash result can hold a cost of 0: https://code.claude.com/docs/en/agent-sdk/cost-tracking
+ends crash-free 1 '{"subtype":"error_during_execution","is_error":true,"errors":["gone"],"total_cost_usd":0,"modelUsage":{}}' ''
+ends crash-paid 1 '{"subtype":"error_during_execution","is_error":true,"errors":["gone"],"total_cost_usd":0.5,"modelUsage":{"m-one":{}}}' ''
+for k in part empty; do JQ_AT="--argjson got" JQ_DOES="$k" PATH="$T/jq-bin:$PATH" ends "unbuilt-$k" 0 "$GOOD" ''; done
+JQ_AT="--argjson got" JQ_DOES=part PATH="$T/jq-bin:$PATH" ends unbuilt-none 3 '' 'noise\n'
+FAKE_BLOCK=1 ends unsaved 0 "$GOOD" ''
 wait
+ending_is() { # ending_is <case> <jq test> <label>: the ending that run saved, whose commit and role are those of the request
+  local f="$T/ends/$1/out/ending"
+  jq -e --arg h "$HEAD_SHA" 'keys == ["attempt","commit","cost_usd","ending","exit","model","reason","role"] and .attempt == null and .commit == $h and .role == "plain-review" and ('"$2"')' "$f" >/dev/null 2>&1 \
+    && ok "(p56) $3" || bad "(p56) $3: $(cat "$f" 2>&1)"
+}
+ending_is free '.ending == "finished" and .exit == 0 and .reason == null and .cost_usd == 0 and .model == "m-one,m-two"' "a finished session: its cost of 0 counts, and each model is named"
+ending_is no-error '.ending == "finished" and .exit == 0 and .reason == "a warning"' "a session that finishes without a verdict is finished, with the reason"
+ending_is crash-free '.ending == "crashed" and .exit == 1 and .reason == "gone" and .cost_usd == "unknown" and .model == "unknown"' "a crash with a cost of 0 has an unknown cost"
+ending_is crash-paid '.ending == "crashed" and .cost_usd == 0.5 and .model == "m-one"' "a crash with a cost keeps it"
+ending_is verdict '.ending == "crashed" and .exit == 1 and .reason == "verdict: approve ## Findings None." and .cost_usd == "unknown"' "a verdict with a non-zero exit is crashed"
+ending_is killed '.ending == "crashed" and .exit == 137 and .reason == "it gave no error text"' "a killed session is crashed"
+for c in unbuilt-part unbuilt-empty unsaved; do
+  [ "$(cat "$T/ends/$c/rc") $(cat "$T/ends/$c/out/status")" = "0 ok" ] && [ ! -f "$T/ends/$c/out/ending" ] && [ "$(cat "$T/ends/$c/err")" = "plain-review: the ending could not be read" ] && grep -qx 'verdict: approve' "$T/ends/$c/out/verdict.md" \
+    && ok "(p56) $c: the verdict counts without an ending, and stderr says so" || bad "(p56) $c: rc=$(cat "$T/ends/$c/rc") $(cat "$T/ends/$c/err")"
+done
+[ "$(cat "$T/ends/unbuilt-none/rc") $(cat "$T/ends/unbuilt-none/out/status")" = "1 no-verdict" ] && [ "$(tail -n 1 "$T/ends/unbuilt-none/err")" = "plain-review: the session ended with exit 3: the ending could not be read" ] \
+  && ok "(p56) with no verdict and no ending, the line with the reason says so" || bad "(p56) unbuilt-none: $(cat "$T/ends/unbuilt-none/err")"
 reason_is result 1 'You hit the  [1mlimit' "an error result gives its result, on one line with no control character"
 reason_is errors 1 'Too many turns; again' "an error result with errors alone gives them"
 reason_is subtype 1 'error_during_execution' "an error result with neither gives its subtype"
@@ -368,13 +394,18 @@ reason_is nothing 1 'it gave no error text' "a session that says nothing gives t
 reason_is long 1 "$(accents 300)" "the text is cut to 300 characters"
 reason_is killed 137 'it gave no error text' "a session that something else killed gives its exit code, and no other line"
 [ "$(cat "$T/ends/verdict/rc")" = 0 ] && [ ! -s "$T/ends/verdict/err" ] && ok "(p54) a valid verdict of a session that ends with an error counts, and prints no reason" || bad "(p54) verdict with an error: rc=$(cat "$T/ends/verdict/rc") $(cat "$T/ends/verdict/err")"
-GOT="$(bash "$TOOL" reason 7 "$T/no-such-result" "$T/no-such-err" 2>&1)"; RC=$?; bash "$TOOL" reason 7 "$T/no-such-result" >/dev/null 2>&1; RC2=$?
-[ "$RC" -eq 0 ] && [ "$GOT" = "the session ended with exit 7: it gave no error text" ] && [ "$RC2" -eq 2 ] \
-  && ok "(p54) reason on its own: a missing file counts as empty, and a missing argument is usage" || bad "(p54) reason: rc=$RC,$RC2 $GOT"
+GOT="$(bash "$TOOL" ending "$T/no-such-request" 7 "$T/no-such-result" "$T/no-such-err" "$T/no-draft.md" 2>&1)"; RC=$?; bash "$TOOL" ending "$T/no-such-request" 7 "$T/no-such-result" >/dev/null 2>&1; RC2=$?
+[ "$RC" -eq 1 ] && jq -e '.commit == null and .exit == 7 and .reason == "it gave no error text"' <<<"$GOT" >/dev/null && [ "$RC2" -eq 2 ] \
+  && ok "(p54) ending on its own: a missing file counts as empty, and a missing argument is usage" || bad "(p54) ending: rc=$RC,$RC2 $GOT"
 
 FAKE_MODE=slow bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o4" --plans-dir docs/plans --timeout 2 >/dev/null 2>"$T/o4.err"; RC=$?
 [ "$RC" -eq 1 ] && [ "$(cat "$T/o4/why")" = "the blind review ran past 2s" ] && [ -s "$T/o4/end" ] && ! grep -q 'ended with exit' "$T/o4.err" \
   && ok "(p10) a session past --timeout is stopped: exit 1, why says so, and no reason line comes" || bad "(p10) rc=$RC why=$(cat "$T/o4/why" 2>/dev/null)"
+FAKE_MODE=slow bash "$TOOL" run --worktree "$R" --base main --head "$HEAD_SHA" --out "$T/o24" --plans-dir docs/plans --timeout 0 >/dev/null 2>&1; RC=$?
+wrong=""; for o in o4 o24; do
+  [ "$(cat "$T/$o/status")" = timeout ] && jq -e --arg h "$HEAD_SHA" '. == {attempt: null, commit: $h, role: "plain-review", ending: "timeout", exit: "timeout", reason: null, cost_usd: "unknown", model: "unknown"}' "$T/$o/ending" >/dev/null 2>&1 || wrong="$wrong $o: $(cat "$T/$o/ending" 2>&1)"
+done
+[ "$RC" -eq 1 ] && [ -z "$wrong" ] && ok "(p10) its ending is timeout, and a limit of 0 ends at once the same way" || bad "(p10) rc=$RC$wrong"
 W1="$(cat "$T/o1/wall" 2>/dev/null)"; W4="$(cat "$T/o4/wall" 2>/dev/null)"
 case "$W1" in ''|*[!0-9]*) W1=-1 ;; esac; case "$W4" in ''|*[!0-9]*) W4=-1 ;; esac
 [ "$W1" -ge 0 ] && [ "$W4" -ge 2 ] && [ ! -e "$T/o6/wall" ] \
@@ -782,7 +813,7 @@ named_run r-7-decisions.md; [ "$RC" -eq 0 ] && [[ "$GOT" == *'secret-row specs/r
   && ok "(p52) with a config on the default branch, its plans folder alone stays out" || bad "(p52) configured: rc=$RC $GOT"
 
 printf '{"subtype":"success","result":"verdict: needs-work\\n## Findings\\n- [blocker] B1 src/a.txt:2 — bad\\n  Scenario: two → bad\\nloose line\\n- [note] N1 src/a.txt:1 — meh\\n\\nI could not save the file; the harness will."}\n' > "$T/trail.json"
-bash "$TOOL" draft "$T/trail.json" "$T/trail.md"; RC=$?
+bash "$TOOL" ending "$T/none" 0 "$T/trail.json" "$T/none" "$T/trail.md" >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && [ "$(tail -1 "$T/trail.md")" = "- [note] N1 src/a.txt:1 — meh" ] && grep -qx 'loose line' "$T/trail.md" && grep -qx '  Scenario: two → bad' "$T/trail.md" \
   && ok "(p32) the draft ends at the verdict's last line: prose after it is dropped, every finding before it kept" || bad "(p32) rc=$RC $(tr '\n' '|' < "$T/trail.md" 2>/dev/null)"
 
